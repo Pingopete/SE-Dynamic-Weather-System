@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Shown in Pulsar's plugin list. Pulsar reads this as its PluginData type, so the root must be
+     PluginData with xsi:type GitHubPlugin. Id is left out on purpose: Pulsar derives it from the
+     folder name (WeatherSurfaces.dll). -->
+<PluginData xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:type="GitHubPlugin">
+  <FriendlyName>Weather Surfaces</FriendlyName>
+  <Author>Pete</Author>
+  <Description>Draws snow and dust over grid surfaces that face the sky or the wind. Early test build, driven by /ws chat commands.</Description>
+</PluginData>

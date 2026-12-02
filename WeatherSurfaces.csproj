@@ -1,0 +1,102 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net48</TargetFramework>
+    <AssemblyName>Weather Surfaces</AssemblyName>
+    <RootNamespace>WeatherSurfaces</RootNamespace>
+    <LangVersion>latest</LangVersion>
+    <Nullable>disable</Nullable>
+    <ImplicitUsings>false</ImplicitUsings>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <PlatformTarget>x64</PlatformTarget>
+    <CopyLocalLockFileAssemblies>false</CopyLocalLockFileAssemblies>
+    <GameBin>C:\Program Files (x86)\Steam\steamapps\common\SpaceEngineers\Bin64</GameBin>
+    <PulsarLocal>C:\Users\Pete\Desktop\pulsar\Legacy\Local\WeatherSurfaces</PulsarLocal>
+    <DeployToPulsarOnBuild>true</DeployToPulsarOnBuild>
+    <!-- Hot reload: the swappable logic copy the bootstrap (HotReloadBootstrap.cs) loads from bytes. Never
+         file-locked, so it can be overwritten while the game runs. Must match BootstrapPlugin.LogicDirectory. -->
+    <WsLogicDir>$(APPDATA)\SpaceEngineers\WeatherSurfaces\bin</WsLogicDir>
+  </PropertyGroup>
+  <ItemGroup>
+    <EmbeddedResource Include="Shaders\Overlay.hlsli" LogicalName="Overlay.hlsli" />
+  </ItemGroup>
+  <ItemGroup>
+    <Reference Include="0Harmony">
+      <HintPath>$(GameBin)\0Harmony.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <Reference Include="Sandbox.Common">
+      <HintPath>$(GameBin)\Sandbox.Common.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <Reference Include="Sandbox.Game">
+      <HintPath>$(GameBin)\Sandbox.Game.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <Reference Include="SpaceEngineers.Game">
+      <HintPath>$(GameBin)\SpaceEngineers.Game.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <Reference Include="VRage">
+      <HintPath>$(GameBin)\VRage.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <Reference Include="VRage.Game">
+      <HintPath>$(GameBin)\VRage.Game.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <Reference Include="VRage.Library">
+      <HintPath>$(GameBin)\VRage.Library.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <Reference Include="VRage.Math">
+      <HintPath>$(GameBin)\VRage.Math.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <Reference Include="VRage.Render">
+      <HintPath>$(GameBin)\VRage.Render.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <Reference Include="SharpDX">
+      <HintPath>$(GameBin)\SharpDX.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <Reference Include="SharpDX.D3DCompiler">
+      <HintPath>$(GameBin)\SharpDX.D3DCompiler.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <Reference Include="SharpDX.Direct3D11">
+      <HintPath>$(GameBin)\SharpDX.Direct3D11.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <Reference Include="SharpDX.DXGI">
+      <HintPath>$(GameBin)\SharpDX.DXGI.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <Reference Include="Sandbox.Graphics">
+      <HintPath>$(GameBin)\Sandbox.Graphics.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <Reference Include="VRage.Input">
+      <HintPath>$(GameBin)\VRage.Input.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+  </ItemGroup>
+  <Target Name="DeployToPulsar" AfterTargets="Build" Condition="'$(DeployToPulsarOnBuild)' == 'true'">
+    <MakeDir Directories="$(PulsarLocal);$(WsLogicDir)" />
+    <!-- 1. The swappable logic copy (+ symbols for line numbers). Always succeeds, game running or not. -->
+    <Copy SourceFiles="$(TargetPath)" DestinationFiles="$(WsLogicDir)\WeatherSurfaces.Logic.dll" />
+    <Copy SourceFiles="$(TargetDir)$(TargetName).pdb" DestinationFiles="$(WsLogicDir)\WeatherSurfaces.Logic.pdb" Condition="Exists('$(TargetDir)$(TargetName).pdb')" />
+    <!-- 2. The bootstrap the loader itself loads. Pulsar only finds a plugin in a subfolder of Local when the
+         DLL is named plugin.dll or <folder name>.dll. It is locked while the game runs: that is expected (only
+         bootstrap changes need it), so do not retry and do not fail the build. -->
+    <Copy SourceFiles="$(TargetPath)" DestinationFiles="$(PulsarLocal)\plugin.dll" Retries="0" ContinueOnError="true">
+      <Output TaskParameter="CopiedFiles" ItemName="WsBootstrapCopied" />
+    </Copy>
+    <Message Importance="high" Text="WS: logic deployed for hot reload -> $(WsLogicDir)\WeatherSurfaces.Logic.dll" />
+    <Message Importance="high" Condition="'@(WsBootstrapCopied)' == ''" Text="WS: plugin.dll is locked (game running) - bootstrap NOT updated. Fine unless HotReloadBootstrap.cs changed." />
+    <Message Importance="high" Condition="'@(WsBootstrapCopied)' != ''" Text="WS: bootstrap deployed -> $(PulsarLocal)\plugin.dll" />
+    <Delete Files="$(PulsarLocal)\Weather Surfaces.dll" />
+    <Copy SourceFiles="plugin.xml" DestinationFiles="$(PulsarLocal)\plugin.xml" Condition="Exists('plugin.xml')" />
+    <Copy SourceFiles="manifest.xml" DestinationFiles="$(PulsarLocal)\manifest.xml" Condition="Exists('manifest.xml')" />
+  </Target>
+</Project>

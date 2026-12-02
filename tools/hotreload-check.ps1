@@ -1,0 +1,131 @@
+# Offline check of the hot-reload path. Run after building; the game must not be needed.
+# (Adapted from Realistic Sound Plus's tools\hotreload-selftest.ps1.)
+#
+# Emulates the plugin loader: loads the bootstrap from a file, lets it start the logic from the
+# deployed byte-loaded copy, then asks for two reloads and checks that the game patches always
+# belong to the newest copy and never to an idle one.
+#
+# Usage:  powershell -ExecutionPolicy Bypass -File tools\hotreload-check.ps1
+
+param(
+    [string]$GameBin = "C:\Program Files (x86)\Steam\steamapps\common\SpaceEngineers\Bin64",
+    [string]$PluginDll = (Join-Path $PSScriptRoot "..\bin\Debug\net48\Weather Surfaces.dll")
+)
+
+$ErrorActionPreference = "Stop"
+$failed = $false
+$testStart = Get-Date
+
+# The loader loads its own copy from a file. Use a temp copy so the build output is never locked by this test.
+$work = Join-Path ([IO.Path]::GetTempPath()) ("ws-hotreload-" + [Guid]::NewGuid().ToString("N"))
+New-Item -ItemType Directory -Force $work | Out-Null
+$pluginCopy = Join-Path $work "plugin.dll"
+Copy-Item (Resolve-Path $PluginDll).Path $pluginCopy -Force
+
+Add-Type -TypeDefinition @"
+using System; using System.IO; using System.Reflection; using System.Collections.Generic;
+public static class WsTestResolver {
+    public static string Bin; static readonly Dictionary<string, Assembly> Cache = new Dictionary<string, Assembly>();
+    public static void Install() { AppDomain.CurrentDomain.AssemblyResolve += (s, e) => {
+        string name = new AssemblyName(e.Name).Name; Assembly a;
+        if (Cache.TryGetValue(name, out a)) return a;
+        Cache[name] = null;
+        string p = Path.Combine(Bin, name + ".dll");
+        if (File.Exists(p)) { a = Assembly.LoadFrom(p); Cache[name] = a; }
+        return a; }; }
+}
+"@
+[WsTestResolver]::Bin = $GameBin
+[WsTestResolver]::Install()
+$all = [Reflection.BindingFlags]"Instance,Static,Public,NonPublic"
+
+function Get-WsPatches {
+    $harmony = [AppDomain]::CurrentDomain.GetAssemblies() | Where-Object { $_.GetName().Name -eq "0Harmony" } | Select-Object -First 1
+    $ht = $harmony.GetType("HarmonyLib.Harmony")
+    $rows = @()
+    foreach ($m in @($ht.GetMethod("GetAllPatchedMethods").Invoke($null, @()))) {
+        $info = $ht.GetMethod("GetPatchInfo").Invoke($null, @($m))
+        if (-not $info) { continue }
+        foreach ($kind in "Prefixes", "Postfixes", "Transpilers", "Finalizers") {
+            foreach ($p in @($info.$kind)) {
+                if ($p.owner -eq "pete.weather-surfaces") {
+                    $rows += [pscustomobject]@{ Target = "$($m.DeclaringType.Name).$($m.Name)"; Kind = $kind; PatchAssembly = $p.PatchMethod.DeclaringType.Assembly }
+                }
+            }
+        }
+    }
+    return $rows
+}
+function Count-In($rows, $asm) { @($rows | Where-Object { [object]::ReferenceEquals($_.PatchAssembly, $asm) }).Count }
+function Expect([string]$what, [bool]$condition) {
+    Write-Host ("  {0}  {1}" -f $(if ($condition) { "ok    " } else { "FAILED" }), $what)
+    if (-not $condition) { $script:failed = $true }
+}
+
+Write-Host "== 1. loader view ==" -ForegroundColor Cyan
+$pluginAsm = [Reflection.Assembly]::LoadFrom($pluginCopy)
+$vrage = [Reflection.Assembly]::LoadFrom((Join-Path $GameBin "VRage.dll"))
+# In the game the renderer is already loaded when plugins start; the patches look its types up by name.
+[Reflection.Assembly]::LoadFrom((Join-Path $GameBin "VRage.Render11.dll")) | Out-Null
+$ipluginType = $vrage.GetType("VRage.Plugins.IPlugin")
+$impls = @($pluginAsm.GetTypes() | Where-Object { $ipluginType.IsAssignableFrom($_) -and -not $_.IsAbstract })
+Expect ("exactly one type for the loader to start: " + (($impls | ForEach-Object FullName) -join ", ")) ($impls.Count -eq 1)
+
+# The game creates MyLog.Default at startup; a bare test process has none, so give it one (it writes nowhere).
+$mylog = $vrage.GetType("VRage.Utils.MyLog")
+$defProp = $mylog.GetProperty("Default", $all)
+if ($null -eq $defProp.GetValue($null)) {
+    $ctor = $mylog.GetConstructors([Reflection.BindingFlags]"Instance,Public,NonPublic") | Sort-Object { $_.GetParameters().Count } | Select-Object -First 1
+    $ctorArgs = @($ctor.GetParameters() | ForEach-Object { if ($_.ParameterType -eq [bool]) { $false } else { $null } })
+    $defProp.SetValue($null, $ctor.Invoke($ctorArgs), $null)
+}
+
+Write-Host "`n== 2. first start ==" -ForegroundColor Cyan
+$bt = $pluginAsm.GetType("WeatherSurfaces.BootstrapPlugin")
+$logicPath = $bt.GetField("LogicPath").GetValue($null)
+Write-Host "  logic copy: $logicPath"
+Expect "deployed logic copy exists (build the project first)" (Test-Path $logicPath)
+$boot = [Activator]::CreateInstance($bt)
+$boot.Init($null)
+$core1 = $bt.GetField("_core", $all).GetValue($boot)
+$asm1 = $bt.GetField("_coreAssembly", $all).GetValue($boot)
+Expect "logic started" ($null -ne $core1)
+Expect "logic runs from a separate, byte-loaded copy (no file lock)" ((-not [object]::ReferenceEquals($asm1, $pluginAsm)) -and [string]::IsNullOrEmpty($asm1.Location))
+$pt1 = $asm1.GetType("WeatherSurfaces.Plugin")
+Write-Host ("  HostedByBootstrap={0}  BuildStamp={1}  LoadGeneration={2}" -f $pt1.GetProperty("HostedByBootstrap").GetValue($null), $pt1.GetProperty("BuildStamp").GetValue($null), $pt1.GetProperty("LoadGeneration").GetValue($null))
+$p1 = @(Get-WsPatches)
+$p1 | ForEach-Object { Write-Host ("  patch: {0} [{1}]" -f $_.Target, $_.Kind) }
+Expect "6 game patches applied (frame feed, 3 pass hooks, compiler prefix + postfix)" ($p1.Count -eq 6)
+Expect "all of them belong to the running copy, none to plugin.dll" ((Count-In $p1 $asm1) -eq $p1.Count -and (Count-In $p1 $pluginAsm) -eq 0)
+$boot.Update()
+Expect "an Update outside the game does not throw" $true
+
+Write-Host "`n== 3. hot reload ==" -ForegroundColor Cyan
+$pt1.GetMethod("RequestHotReload").Invoke($null, @())
+$boot.Update()
+$core2 = $bt.GetField("_core", $all).GetValue($boot)
+$asm2 = $bt.GetField("_coreAssembly", $all).GetValue($boot)
+Expect "a new logic instance from a new assembly copy is running" (($null -ne $core2) -and (-not [object]::ReferenceEquals($core1, $core2)) -and (-not [object]::ReferenceEquals($asm1, $asm2)))
+$pt2 = $asm2.GetType("WeatherSurfaces.Plugin")
+Expect ("new copy reports load #2 (got #" + $pt2.GetProperty("LoadGeneration").GetValue($null) + ")") ($pt2.GetProperty("LoadGeneration").GetValue($null) -eq 2)
+$p2 = @(Get-WsPatches)
+Expect "still 6 game patches" ($p2.Count -eq 6)
+Expect "all of them moved to the new copy; the old copy holds none" ((Count-In $p2 $asm2) -eq 6 -and (Count-In $p2 $asm1) -eq 0 -and (Count-In $p2 $pluginAsm) -eq 0)
+Expect "the three copies have different module ids" (@($pluginAsm.ManifestModule.ModuleVersionId, $asm1.ManifestModule.ModuleVersionId, $asm2.ManifestModule.ModuleVersionId | Select-Object -Unique).Count -eq 3)
+
+Write-Host "`n== 4. second reload, then shut down ==" -ForegroundColor Cyan
+$pt2.GetMethod("RequestHotReload").Invoke($null, @())
+$boot.Update()
+$asm3 = $bt.GetField("_coreAssembly", $all).GetValue($boot)
+$p3 = @(Get-WsPatches)
+Expect "third copy owns all 6 patches" ((Count-In $p3 $asm3) -eq 6 -and $p3.Count -eq 6)
+$boot.Dispose()
+Expect "no patches left after Dispose" (@(Get-WsPatches).Count -eq 0)
+
+# The bootstrap arms a hang recorder on every reload; this process is not a game loop, so remove anything it wrote.
+Get-ChildItem "$env:APPDATA\SpaceEngineers\WeatherSurfaces" -Filter "hotreload-hang-*.txt" -ErrorAction SilentlyContinue |
+    Where-Object { $_.LastWriteTime -ge $testStart } | Remove-Item -Force -ErrorAction SilentlyContinue
+
+Write-Host ""
+if ($failed) { Write-Host "HOT-RELOAD CHECK FAILED" -ForegroundColor Red; exit 1 }
+Write-Host "HOT-RELOAD CHECK PASSED" -ForegroundColor Green

@@ -1,0 +1,1015 @@
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.Globalization;
+using Sandbox.Definitions;
+using Sandbox.Game.Entities;
+using Sandbox.Game.Entities.Character;
+using Sandbox.Game.Entities.Cube;
+using Sandbox.Game.GameSystems;
+using Sandbox.Game.World;
+using VRage.Game.Entity;
+using VRageMath;
+
+namespace WeatherSurfaces
+{
+    /// <summary>
+    /// Game-thread model of what is around the camera, kept deliberately small:
+    ///
+    ///   - the ground: one build-up record for everything that is not a tracked object
+    ///     (terrain, far grids, loose items);
+    ///   - a handful of nearby grids, each with its own build-up record and its own sealed-room
+    ///     map;
+    ///   - the local character, with its own record.
+    ///
+    /// Each record is six numbers (see <see cref="DepositRecord"/>). Nothing is tracked per
+    /// block. The render side gets a short table of boxes each frame; a pixel finds the box it
+    /// is in and uses that object's record and map.
+    ///
+    /// Sealed-room maps are worked out here with the same block-by-block airtightness rules the
+    /// game uses for pressurisation, one grid at a time, a millisecond per frame, and packed
+    /// side by side into one 3D texture.
+    /// </summary>
+    internal static class Scene
+    {
+        public const int MaxEntries = 8;
+        private const int MaxGrids = 6;
+
+        /// <summary>Largest box mapped along any axis, in cells. Bigger grids are mapped in a window around the camera.</summary>
+        private const int MaxAxis = 192;
+        private const int MaxAtlasWidth = 2048;
+        private const long MaxAtlasBytes = 96L * 1024 * 1024;
+        private const double SearchRadius = 150.0;
+        private const int RetrackTicks = 30;
+        private const int DepositTicks = 6;
+        private const int ShareTicks = 15;
+
+        /// <summary>Marks a character's entry in the table (in place of a map offset).</summary>
+        public const float CharacterEntry = -2f;
+        private const float CharacterMargin = 0.35f;
+
+        private static readonly long StepBudget = Stopwatch.Frequency / 1000;   // 1 ms of flood per frame
+        private static readonly long RefreshDelay = Stopwatch.Frequency * 3;    // rest before a grid is mapped again
+
+        internal struct Entry
+        {
+            public MatrixD WorldInv;
+            public Vector3D Scale;   // local metres -> box units, per axis
+            public Vector3D Offset;  // added after scaling
+            public Vector3 Size;     // box size in those units
+            public float AtlasX;     // where this grid's sealed-room map starts in the atlas, or -1
+            public float PX, PY, PZ, NX, NY, NZ;
+
+            /// <summary>Velocity of the falling material relative to this object, world axes, m/s (wind + fall - the object's own motion).</summary>
+            public Vector3 Flow;
+        }
+
+        internal sealed class Atlas
+        {
+            public byte[] Data;
+            public int X, Y, Z;
+            public int Version;
+        }
+
+        internal sealed class Frame
+        {
+            public readonly Entry[] Entries = new Entry[MaxEntries];
+            public int Count;
+            public Vector3 GroundRow0, GroundRow1, GroundRow2;
+
+            /// <summary>The same flow for anything standing still: wind + fall.</summary>
+            public Vector3 GroundFlow;
+            public float GPX, GPY, GPZ, GNX, GNY, GNZ;
+            public float MaxDepth;
+            public Atlas Atlas;
+
+            /// <summary>Centre of the planet the camera is on, and how far out its terrain can reach. Radius 0 = not on a planet.</summary>
+            public Vector3D PlanetCentre;
+            public float PlanetRadius;
+        }
+
+        private sealed class TrackedGrid
+        {
+            public MyCubeGrid Grid;
+            public DepositRecord Record;
+
+            /// <summary>Latest flood result, one byte per cell: <see cref="ShelterFlood.Sealed"/> where outside air cannot reach.</summary>
+            public byte[] Map;
+
+            /// <summary>
+            /// Per cell, how much of the grid's build-up reaches it, 0 to 1. Open cells creep up to 1 while
+            /// a storm is delivering; sealed cells creep down to 0. This is what makes a room that has just
+            /// been opened fill gradually, and one that has just been closed clear gradually.
+            /// </summary>
+            public float[] Share;
+            public long LastShare;
+
+            /// <summary>Per cell: <see cref="KindAir"/>, <see cref="KindSolid"/> or <see cref="KindPane"/>.</summary>
+            public byte[] Kind;
+            public Vector3I MapMin;
+            public Vector3I MapDims;
+            public int SealedCells;
+            public long LastFlood;
+            public long LastSeen;
+            public int AtlasX = -1;
+            public double Volume;
+        }
+
+        private static readonly object Sync = new object();
+        private static readonly Frame Shared = new Frame();
+        private static readonly List<TrackedGrid> Tracked = new List<TrackedGrid>();
+        private static readonly Dictionary<long, DepositRecord> Records = new Dictionary<long, DepositRecord>();
+
+        /// <summary>Grids that recently dropped out of the tracked set, with their maps, kept for a couple of minutes.</summary>
+        private static readonly Dictionary<long, TrackedGrid> Known = new Dictionary<long, TrackedGrid>();
+        private static readonly long KnownLifetime = Stopwatch.Frequency * 120;
+        private static readonly DepositRecord Ground = new DepositRecord();
+        private static readonly List<MyEntity> Nearby = new List<MyEntity>();
+        private static readonly List<KeyValuePair<double, MyCubeGrid>> Candidates = new List<KeyValuePair<double, MyCubeGrid>>();
+        private static readonly ShelterFlood Flood = new ShelterFlood();
+        private static readonly Func<Vector3I, Vector3I, bool> BlockedDelegate = IsBlocked;
+
+        private static DepositRecord _character;
+        private static long _characterId;
+        private static TrackedGrid _floodTarget;
+        private static MyCubeGrid _floodGrid;
+        private static Atlas _atlas;
+        private static bool _atlasDirty;
+        private static int _atlasVersion;
+        private static int _tick;
+        private static long _lastDeposit;
+        private static long _floodStarted;
+        private static double _lastFloodSeconds;
+        private static bool _idle = true;
+        private static object _session;
+        private static Vector3D _planetCentre;
+        private static float _planetRadius;
+
+        /// <summary>Deepest ground value, for the shader's fallback path when the table is not reaching it.</summary>
+        public static float FallbackAmount;
+
+        /// <summary>Render thread: copies the current table.</summary>
+        public static void CopyFrame(Frame destination)
+        {
+            lock (Sync)
+            {
+                Array.Copy(Shared.Entries, destination.Entries, MaxEntries);
+                destination.Count = Shared.Count;
+                destination.GroundRow0 = Shared.GroundRow0;
+                destination.GroundRow1 = Shared.GroundRow1;
+                destination.GroundRow2 = Shared.GroundRow2;
+                destination.GPX = Shared.GPX; destination.GPY = Shared.GPY; destination.GPZ = Shared.GPZ;
+                destination.GNX = Shared.GNX; destination.GNY = Shared.GNY; destination.GNZ = Shared.GNZ;
+                destination.MaxDepth = Shared.MaxDepth;
+                destination.Atlas = Shared.Atlas;
+                destination.PlanetCentre = Shared.PlanetCentre;
+                destination.PlanetRadius = Shared.PlanetRadius;
+                destination.GroundFlow = Shared.GroundFlow;
+            }
+        }
+
+        public static void Update()
+        {
+            try
+            {
+                var camera = MySector.MainCamera;
+                object session = MySession.Static;
+                if (session == null || camera == null)
+                {
+                    Reset();
+                    return;
+                }
+
+                if (!ReferenceEquals(session, _session))
+                {
+                    // Entity ids mean nothing in another world.
+                    Reset();
+                    _session = session;
+                }
+
+                long now = Stopwatch.GetTimestamp();
+                float deepest = DeepestRecord();
+                bool wanted = WeatherState.Intensity > 0f || WeatherState.DebugView || deepest > 0f;
+                if (!wanted)
+                {
+                    if (!_idle)
+                        GoIdle();
+                    _lastDeposit = now;
+                    return;
+                }
+
+                _idle = false;
+                Vector3D cameraPosition = camera.Position;
+
+                DropClosedGrids();
+                if (_tick++ % RetrackTicks == 0)
+                    Retrack(cameraPosition, now);
+
+                if (_tick % DepositTicks == 0)
+                {
+                    float seconds = _lastDeposit == 0 ? 0f : (float)((now - _lastDeposit) / (double)Stopwatch.Frequency);
+                    _lastDeposit = now;
+                    Deposit(Math.Min(seconds, 1f), now);
+                }
+
+                if (WeatherState.ShelterEnabled)
+                {
+                    StepFlood(cameraPosition, now);
+                    if (_tick % ShareTicks == 0)
+                        UpdateShares(now);
+                }
+                else
+                {
+                    CancelFlood();
+                }
+
+                if (_atlasDirty)
+                    RebuildAtlas();
+
+                Publish();
+            }
+            catch (Exception ex)
+            {
+                Plugin.Log("Scene tracking failed: " + ex);
+                Reset();
+            }
+        }
+
+        public static void Reset()
+        {
+            CancelFlood();
+            Tracked.Clear();
+            Known.Clear();
+            Records.Clear();
+            Ground.Set(0f);
+            _character = null;
+            _characterId = 0;
+            _atlas = null;
+            _atlasDirty = false;
+            _session = null;
+            _lastDeposit = 0;
+            GoIdle();
+        }
+
+        /// <summary>Sets every record to fully covered, or clears them all.</summary>
+        public static void SetAll(float value)
+        {
+            Ground.Set(value);
+            _character?.Set(value);
+            foreach (DepositRecord record in Records.Values)
+                record.Set(value);
+            _idle = false;
+        }
+
+        public static string Status()
+        {
+            if (_idle)
+                return "Idle: nothing falling and nothing built up.";
+
+            int maps = 0, cells = 0;
+            foreach (TrackedGrid tracked in Tracked)
+            {
+                if (tracked.Map != null)
+                {
+                    maps++;
+                    cells += tracked.SealedCells;
+                }
+            }
+
+            string text = "Tracking " + Tracked.Count + " grid" + (Tracked.Count == 1 ? "" : "s")
+                + (_character != null ? " and you" : "") + ". Ground " + Ground.Max.ToString("0.00", CultureInfo.InvariantCulture) + ".";
+
+            if (!WeatherState.ShelterEnabled)
+                return text + "\nSealed-room test is off.";
+
+            return text + "\nSealed maps " + maps + "/" + Tracked.Count + ", " + cells + " sealed or solid cells"
+                + (Flood.Running ? ", mapping" : "") + ", last pass " + _lastFloodSeconds.ToString("0.00", CultureInfo.InvariantCulture) + " s";
+        }
+
+        // ---- tracking ------------------------------------------------------------------------------------------
+
+        private static void GoIdle()
+        {
+            _idle = true;
+            FallbackAmount = 0f;
+            lock (Sync)
+            {
+                Shared.Count = 0;
+                Shared.MaxDepth = 0f;
+                Shared.GPX = Shared.GPY = Shared.GPZ = Shared.GNX = Shared.GNY = Shared.GNZ = 0f;
+            }
+        }
+
+        private static float DeepestRecord()
+        {
+            float deepest = Ground.Max;
+            if (_character != null)
+                deepest = Math.Max(deepest, _character.Max);
+            foreach (TrackedGrid tracked in Tracked)
+                deepest = Math.Max(deepest, tracked.Record.Max);
+            return deepest;
+        }
+
+        private static void DropClosedGrids()
+        {
+            for (int i = Tracked.Count - 1; i >= 0; i--)
+            {
+                MyCubeGrid grid = Tracked[i].Grid;
+                if (grid.Closed || grid.MarkedForClose || grid.Physics == null)
+                {
+                    if (ReferenceEquals(Tracked[i], _floodTarget))
+                        CancelFlood();
+                    if (Tracked[i].Map != null)
+                        _atlasDirty = true;
+                    Tracked.RemoveAt(i);
+                }
+            }
+        }
+
+        // The grids nearest the camera, the one it is inside first. Small boxes sort first so that a
+        // ship parked inside a hangar is found before the hangar.
+        private static void Retrack(Vector3D cameraPosition, long now)
+        {
+            FindPlanet(cameraPosition);
+            int before = Tracked.Count;
+
+            Nearby.Clear();
+            Candidates.Clear();
+            var sphere = new BoundingSphereD(cameraPosition, SearchRadius);
+            MyGamePruningStructure.GetAllTopMostEntitiesInSphere(ref sphere, Nearby);
+
+            foreach (MyEntity entity in Nearby)
+            {
+                if (!(entity is MyCubeGrid grid) || grid.Physics == null || grid.MarkedForClose || grid.Closed)
+                    continue;
+
+                Vector3 local = (Vector3)Vector3D.Transform(cameraPosition, grid.PositionComp.WorldMatrixNormalizedInv);
+                BoundingBox box = grid.PositionComp.LocalAABB;
+                box.Inflate(grid.GridSize);
+                double distance = box.Distance(local);
+                // Inside: larger grids first (negative scores). Outside: nearer first.
+                Candidates.Add(new KeyValuePair<double, MyCubeGrid>(distance <= 0.0 ? -grid.BlocksCount : distance, grid));
+            }
+
+            Nearby.Clear();
+            Candidates.Sort((a, b) => a.Key.CompareTo(b.Key));
+
+            var keep = new List<TrackedGrid>(MaxGrids);
+            for (int i = 0; i < Candidates.Count && keep.Count < MaxGrids; i++)
+            {
+                MyCubeGrid grid = Candidates[i].Value;
+                TrackedGrid existing = Tracked.Find(t => ReferenceEquals(t.Grid, grid));
+                if (existing == null && Known.TryGetValue(grid.EntityId, out TrackedGrid known) && ReferenceEquals(known.Grid, grid))
+                {
+                    // Seen a moment ago: pick up its map and room shares where they were left, rather than
+                    // starting again (which would make a half-filled room jump to full or empty).
+                    existing = known;
+                    Known.Remove(grid.EntityId);
+                    RecordFor(grid.EntityId, now);
+                    existing.LastShare = now;
+                    existing.AtlasX = -1;
+                    _atlasDirty = true;
+                }
+
+                if (existing == null)
+                {
+                    existing = new TrackedGrid { Grid = grid, Record = RecordFor(grid.EntityId, now) };
+                    _atlasDirty = true;
+                }
+
+                Vector3 size = grid.PositionComp.LocalAABB.Size;
+                existing.Volume = (double)size.X * size.Y * size.Z;
+                keep.Add(existing);
+            }
+
+            foreach (TrackedGrid old in Tracked)
+            {
+                if (!keep.Contains(old))
+                {
+                    if (ReferenceEquals(old, _floodTarget))
+                        CancelFlood();
+                    if (old.Map != null)
+                        _atlasDirty = true;
+
+                    // Out of the tracked set, but remembered for a while in case it comes straight back.
+                    old.LastSeen = now;
+                    old.Record.LastTicks = now;
+                    Known[old.Grid.EntityId] = old;
+                }
+            }
+
+            if (Known.Count > 0)
+                ForgetOldGrids(now);
+
+            keep.Sort((a, b) => a.Volume.CompareTo(b.Volume));
+            Tracked.Clear();
+            Tracked.AddRange(keep);
+            Candidates.Clear();
+
+            if (Tracked.Count != before)
+                Diag.Mark("scene: tracking " + Tracked.Count + " grids (was " + before + ")");
+
+            if (Records.Count > 512)
+                PruneRecords();
+        }
+
+        private static void ForgetOldGrids(long now)
+        {
+            List<long> remove = null;
+            foreach (KeyValuePair<long, TrackedGrid> pair in Known)
+            {
+                MyCubeGrid grid = pair.Value.Grid;
+                if (grid.Closed || grid.MarkedForClose || now - pair.Value.LastSeen > KnownLifetime)
+                    (remove ?? (remove = new List<long>())).Add(pair.Key);
+            }
+
+            if (remove == null)
+                return;
+
+            foreach (long id in remove)
+                Known.Remove(id);
+        }
+
+        // The ground's build-up belongs to the planet the camera is on. Terrain anywhere else
+        // (another planet or a moon in the sky, an asteroid) is left alone.
+        private static void FindPlanet(Vector3D cameraPosition)
+        {
+            _planetRadius = 0f;
+
+            MyPlanet planet = MyGamePruningStructure.GetClosestPlanet(cameraPosition);
+            if (planet == null)
+                return;
+
+            Vector3D centre = planet.PositionComp.GetPosition();
+            float reach = Math.Max(planet.MaximumRadius, planet.AtmosphereRadius);
+            if (Vector3D.Distance(cameraPosition, centre) > reach * 1.3)
+                return; // well out in space: not "on" it
+
+            _planetCentre = centre;
+            _planetRadius = planet.MaximumRadius * 1.02f;
+        }
+
+        // A record outlives tracking, so a grid that drops out of range and comes back keeps what it had,
+        // less the fade for the time it was away.
+        private static DepositRecord RecordFor(long entityId, long now)
+        {
+            if (Records.TryGetValue(entityId, out DepositRecord record))
+            {
+                if (record.LastTicks != 0)
+                    record.Fade((float)((now - record.LastTicks) / (double)Stopwatch.Frequency), WeatherState.FadeSeconds);
+            }
+            else
+            {
+                record = new DepositRecord();
+                Records[entityId] = record;
+            }
+
+            record.LastTicks = now;
+            return record;
+        }
+
+        private static void PruneRecords()
+        {
+            var remove = new List<long>();
+            foreach (KeyValuePair<long, DepositRecord> pair in Records)
+            {
+                if (pair.Value.Max <= 0f && !ReferenceEquals(pair.Value, _character) && !Tracked.Exists(t => ReferenceEquals(t.Record, pair.Value)))
+                    remove.Add(pair.Key);
+            }
+
+            foreach (long id in remove)
+                Records.Remove(id);
+        }
+
+        // ---- build-up ------------------------------------------------------------------------------------------
+
+        private static void Deposit(float seconds, long now)
+        {
+            float intensity = WeatherState.Intensity;
+            float fall = WeatherState.FallSpeedNow;
+            float build = WeatherState.BuildSeconds;
+            float fade = WeatherState.FadeSeconds;
+            Vector3 groundFlow = WeatherState.GroundFlow;
+
+            // Ground frame: X east, Y up, Z north.
+            var groundLocal = new Vector3(
+                Vector3.Dot(groundFlow, WeatherState.East), Vector3.Dot(groundFlow, WeatherState.Up), Vector3.Dot(groundFlow, WeatherState.North));
+            Ground.Integrate(groundLocal, intensity, fall, seconds, build, fade);
+            Ground.LastTicks = now;
+            FallbackAmount = Ground.Max;
+
+            foreach (TrackedGrid tracked in Tracked)
+            {
+                MyCubeGrid grid = tracked.Grid;
+                Vector3 flow = groundFlow - grid.Physics.LinearVelocity;
+                Vector3 local = (Vector3)Vector3D.TransformNormal((Vector3D)flow, grid.PositionComp.WorldMatrixNormalizedInv);
+                // A ship parked inside another grid's sealed hangar gets nothing new; what it carries in fades.
+                bool sheltered = IsSealedAt(grid.PositionComp.WorldAABB.Center, tracked);
+                tracked.Record.Integrate(local, sheltered ? 0f : intensity, fall, seconds, build, fade);
+                tracked.Record.LastTicks = now;
+            }
+
+            MyCharacter character = MySession.Static.LocalCharacter;
+            if (character == null || character.Closed || character.MarkedForClose)
+            {
+                _character = null;
+                _characterId = 0;
+                return;
+            }
+
+            if (_character == null || _characterId != character.EntityId)
+            {
+                _characterId = character.EntityId;
+                _character = RecordFor(_characterId, now);
+            }
+
+            // Seated in a cockpit the character rides with the ship, so take the velocity from whatever carries it.
+            MyEntity carrier = character.GetTopMostParent();
+            Vector3 velocity = carrier?.Physics != null ? carrier.Physics.LinearVelocity : Vector3.Zero;
+            Vector3 characterLocal = (Vector3)Vector3D.TransformNormal((Vector3D)(groundFlow - velocity), character.PositionComp.WorldMatrixNormalizedInv);
+            bool indoors = IsSealedAt(character.PositionComp.WorldAABB.Center, null);
+            _character.Integrate(characterLocal, indoors ? 0f : intensity, fall, seconds, build, fade);
+            _character.LastTicks = now;
+        }
+
+        private static bool IsSealedAt(Vector3D world, TrackedGrid except)
+        {
+            if (!WeatherState.ShelterEnabled)
+                return false;
+
+            foreach (TrackedGrid tracked in Tracked)
+            {
+                if (tracked.Map == null || ReferenceEquals(tracked, except))
+                    continue;
+
+                Vector3I cell = tracked.Grid.WorldToGridInteger(world) - tracked.MapMin;
+                Vector3I dims = tracked.MapDims;
+                if (cell.X < 0 || cell.Y < 0 || cell.Z < 0 || cell.X >= dims.X || cell.Y >= dims.Y || cell.Z >= dims.Z)
+                    continue;
+
+                if (tracked.Map[cell.X + dims.X * (cell.Y + dims.Y * cell.Z)] == ShelterFlood.Sealed)
+                    return true;
+            }
+
+            return false;
+        }
+
+        // ---- sealed-room maps ----------------------------------------------------------------------------------
+
+        private static void StepFlood(Vector3D cameraPosition, long now)
+        {
+            if (_classifying)
+            {
+                if (StepClassify())
+                    FinishFlood(now);
+                return;
+            }
+
+            if (!Flood.Running)
+            {
+                TrackedGrid next = null;
+                foreach (TrackedGrid tracked in Tracked)
+                {
+                    if (tracked.Map == null)
+                    {
+                        next = tracked;
+                        break;
+                    }
+
+                    if (now - tracked.LastFlood > RefreshDelay && (next == null || tracked.LastFlood < next.LastFlood))
+                        next = tracked;
+                }
+
+                if (next == null)
+                    return;
+
+                BeginFlood(next, cameraPosition, now);
+            }
+
+            if (Flood.Step(BlockedDelegate, StepBudget))
+                BeginClassify();
+        }
+
+        private static void BeginFlood(TrackedGrid target, Vector3D cameraPosition, long now)
+        {
+            MyCubeGrid grid = target.Grid;
+
+            // One spare cell all round, so the outside air has a way around the grid.
+            Vector3I min = grid.Min - Vector3I.One;
+            Vector3I max = grid.Max + Vector3I.One;
+            Vector3I cameraCell = grid.WorldToGridInteger(cameraPosition);
+            ClampAxis(ref min.X, ref max.X, cameraCell.X);
+            ClampAxis(ref min.Y, ref max.Y, cameraCell.Y);
+            ClampAxis(ref min.Z, ref max.Z, cameraCell.Z);
+
+            _floodTarget = target;
+            _floodGrid = grid;
+            _floodStarted = now;
+            Flood.Begin(min, max - min + Vector3I.One);
+        }
+
+        private static void ClampAxis(ref int min, ref int max, int centre)
+        {
+            if (max - min + 1 <= MaxAxis)
+                return;
+
+            int low = Math.Max(min, Math.Min(centre - MaxAxis / 2, max - MaxAxis + 1));
+            min = low;
+            max = low + MaxAxis - 1;
+        }
+
+        private static void CancelFlood()
+        {
+            Flood.Cancel();
+            _floodTarget = null;
+            _floodGrid = null;
+            _classifying = false;
+            _pendingMap = null;
+            _pendingKind = null;
+            ClassifyBlocks.Clear();
+        }
+
+        // ---- what kind of cell is it? --------------------------------------------------------------------------
+        //
+        // The flood says which cells the outside air reaches. The shader also needs to know which cells are
+        // simply block, so that it can look THROUGH them to the space a surface really faces:
+        //   - a slanted or corner window pane crosses the middle of its own cell; what matters is the cell
+        //     beyond, and for a corner pane that may be two cells away, past a neighbouring window;
+        //   - a pane is see-through, so the layer on its outer side shows from indoors. That must only happen
+        //     for real window panes, not for every block with a bit of glass on its room side (a ceiling
+        //     light, an inset terrarium), where the far side of the glass is the block's own insides.
+
+        public const byte KindAir = 0;
+        public const byte KindSolid = 1;
+        public const byte KindPane = 2;
+
+        private static readonly List<MySlimBlock> ClassifyBlocks = new List<MySlimBlock>();
+        private static readonly Dictionary<MyCubeBlockDefinition, bool> PaneDefinitions = new Dictionary<MyCubeBlockDefinition, bool>();
+
+        private static bool _classifying;
+        private static byte[] _pendingMap;
+        private static byte[] _pendingKind;
+        private static int _pendingSealed;
+        private static int _classifyIndex;
+
+        private static void BeginClassify()
+        {
+            _pendingMap = Flood.BuildResult(out _pendingSealed);
+            _pendingKind = new byte[_pendingMap.Length];
+            _classifyIndex = 0;
+
+            // Work from a copy of the block list: this is spread over several frames and the grid may change meanwhile.
+            ClassifyBlocks.Clear();
+            ClassifyBlocks.AddRange(_floodGrid.GetBlocks());
+            _classifying = true;
+        }
+
+        /// <summary>Continues for one time slice. True when every block has been looked at.</summary>
+        private static bool StepClassify()
+        {
+            long start = Stopwatch.GetTimestamp();
+            Vector3I boxMin = Flood.Min;
+            Vector3I dims = Flood.Dims;
+
+            while (_classifyIndex < ClassifyBlocks.Count)
+            {
+                MySlimBlock block = ClassifyBlocks[_classifyIndex++];
+                try
+                {
+                    // Only panes need marking for now: the shader treats a solid block's cell and a sealed
+                    // room's air the same way, so nothing is gained by telling those two apart.
+                    if (!IsPane(block))
+                        continue;
+
+                    Vector3I min = block.Min, max = block.Max;
+                    for (int z = min.Z; z <= max.Z; z++)
+                    for (int y = min.Y; y <= max.Y; y++)
+                    for (int x = min.X; x <= max.X; x++)
+                    {
+                        int lx = x - boxMin.X, ly = y - boxMin.Y, lz = z - boxMin.Z;
+                        if (lx < 0 || ly < 0 || lz < 0 || lx >= dims.X || ly >= dims.Y || lz >= dims.Z)
+                            continue;
+
+                        _pendingKind[lx + dims.X * (ly + dims.Y * lz)] = KindPane;
+                    }
+                }
+                catch
+                {
+                    // A block that went away mid-pass: leave its cells as air.
+                }
+
+                if ((_classifyIndex & 15) == 0 && Stopwatch.GetTimestamp() - start > StepBudget)
+                    return false;
+            }
+
+            ClassifyBlocks.Clear();
+            _classifying = false;
+            return true;
+        }
+
+        // Thin glass with the weather right behind it: window blocks of every shape, and cockpit canopies.
+        // Told apart by name, because nothing in a block's definition says how thick its glass is.
+        private static bool IsPane(MySlimBlock block)
+        {
+            MyCubeBlockDefinition definition = block.BlockDefinition;
+            if (definition == null)
+                return false;
+
+            if (!PaneDefinitions.TryGetValue(definition, out bool pane))
+            {
+                string name = definition.Id.SubtypeName ?? string.Empty;
+                pane = name.IndexOf("Window", StringComparison.OrdinalIgnoreCase) >= 0
+                    || name.IndexOf("Cockpit", StringComparison.OrdinalIgnoreCase) >= 0
+                    || name.IndexOf("Canopy", StringComparison.OrdinalIgnoreCase) >= 0;
+                PaneDefinitions[definition] = pane;
+            }
+
+            return pane;
+        }
+
+        private static void FinishFlood(long now)
+        {
+            TrackedGrid target = _floodTarget;
+            byte[] data = _pendingMap;
+            byte[] kind = _pendingKind;
+            int sealedCells = _pendingSealed;
+            _floodTarget = null;
+            _floodGrid = null;
+            _pendingMap = null;
+            _pendingKind = null;
+            if (target == null || data == null || kind == null)
+                return;
+
+            _lastFloodSeconds = (now - _floodStarted) / (double)Stopwatch.Frequency;
+            target.LastFlood = now;
+            if (target.Map == null)
+                Diag.Mark("scene: first sealed-room map for a grid, " + Flood.Dims.X + "x" + Flood.Dims.Y + "x" + Flood.Dims.Z
+                    + " cells in " + _lastFloodSeconds.ToString("0.00", CultureInfo.InvariantCulture) + " s");
+
+            bool sameBox = target.Map != null && target.MapMin == Flood.Min && target.MapDims == Flood.Dims;
+            if (sameBox && Same(target.Map, data) && target.Kind != null && Same(target.Kind, kind))
+                return;
+
+            if (target.Kind == null || !Same(target.Kind, kind))
+                _atlasDirty = true;
+
+            target.Map = data;
+            target.Kind = kind;
+            target.MapMin = Flood.Min;
+            target.MapDims = Flood.Dims;
+            target.SealedCells = sealedCells;
+
+            if (!sameBox || target.Share == null || target.Share.Length != data.Length)
+            {
+                // First sight of this grid (or its mapped box moved): take things as they are. What is open
+                // now shares fully in the grid's build-up, what is sealed has none.
+                target.Share = new float[data.Length];
+                for (int i = 0; i < data.Length; i++)
+                    target.Share[i] = data[i] == ShelterFlood.Sealed ? 0f : 1f;
+                target.LastShare = now;
+                _atlasDirty = true;
+            }
+
+            // Otherwise nothing jumps: UpdateShares moves each changed cell towards its new state over time.
+        }
+
+        // A few times a second: open cells gain their share at the build rate while the storm delivers,
+        // sealed cells lose it at the fade rate. Open cells keep what they have when the storm stops;
+        // the grid's own record does the fading then.
+        private static void UpdateShares(long now)
+        {
+            float intensity = WeatherState.Intensity;
+            float build = Math.Max(WeatherState.BuildSeconds, 0.1f);
+            float fade = Math.Max(WeatherState.FadeSeconds, 0.1f);
+
+            foreach (TrackedGrid tracked in Tracked)
+            {
+                float[] share = tracked.Share;
+                byte[] map = tracked.Map;
+                if (share == null || map == null || share.Length != map.Length)
+                    continue;
+
+                float seconds = Math.Min((float)((now - tracked.LastShare) / (double)Stopwatch.Frequency), 1f);
+                tracked.LastShare = now;
+                if (seconds <= 0f)
+                    continue;
+
+                float gain = intensity * seconds / build;
+                float loss = seconds / fade;
+                bool changed = false;
+
+                for (int i = 0; i < share.Length; i++)
+                {
+                    float value = share[i];
+                    if (map[i] == ShelterFlood.Sealed)
+                    {
+                        if (value <= 0f)
+                            continue;
+                        share[i] = Math.Max(0f, value - loss);
+                        changed = true;
+                    }
+                    else if (value < 1f && gain > 0f)
+                    {
+                        share[i] = Math.Min(1f, value + gain);
+                        changed = true;
+                    }
+                }
+
+                if (changed)
+                    _atlasDirty = true;
+            }
+        }
+
+        private static bool Same(byte[] a, byte[] b)
+        {
+            if (a.Length != b.Length)
+                return false;
+
+            for (int i = 0; i < a.Length; i++)
+            {
+                if (a[i] != b[i])
+                    return false;
+            }
+
+            return true;
+        }
+
+        // All maps side by side along X in one 3D texture.
+        private static void RebuildAtlas()
+        {
+            _atlasDirty = false;
+
+            int width = 0, height = 1, depth = 1;
+            foreach (TrackedGrid tracked in Tracked)
+            {
+                tracked.AtlasX = -1;
+                if (tracked.Map == null)
+                    continue;
+
+                int newHeight = Math.Max(height, tracked.MapDims.Y);
+                int newDepth = Math.Max(depth, tracked.MapDims.Z);
+                int newWidth = width + tracked.MapDims.X;
+                if (newWidth > MaxAtlasWidth || (long)newWidth * newHeight * newDepth > MaxAtlasBytes)
+                    continue; // does not fit: this grid goes without a map
+
+                tracked.AtlasX = width;
+                width = newWidth;
+                height = newHeight;
+                depth = newDepth;
+            }
+
+            if (width == 0)
+            {
+                _atlas = null;
+                return;
+            }
+
+            // One byte per cell (must match WS_MapAt and friends in Overlay.hlsli):
+            //   0..253  air; how much of the build-up is kept OUT. 0 = shares fully (also what the shader
+            //           reads outside any map), 253 = gets none (a sealed room).
+            //   254     a window pane's cell: looked through, and see-through from the other side
+            //   255     solid block: looked through
+            var data = new byte[width * height * depth];
+            foreach (TrackedGrid tracked in Tracked)
+            {
+                if (tracked.AtlasX < 0)
+                    continue;
+
+                Vector3I dims = tracked.MapDims;
+                float[] share = tracked.Share;
+                byte[] kind = tracked.Kind;
+                for (int z = 0; z < dims.Z; z++)
+                {
+                    for (int y = 0; y < dims.Y; y++)
+                    {
+                        int source = dims.X * (y + dims.Y * z);
+                        int target = tracked.AtlasX + width * (y + height * z);
+                        for (int x = 0; x < dims.X; x++)
+                        {
+                            byte cellKind = kind != null ? kind[source + x] : KindAir;
+                            data[target + x] = cellKind == KindSolid ? (byte)255
+                                : cellKind == KindPane ? (byte)254
+                                : (byte)(253f - share[source + x] * 253f + 0.5f);
+                        }
+                    }
+                }
+            }
+
+            Atlas previous = _atlas;
+            _atlas = new Atlas { Data = data, X = width, Y = height, Z = depth, Version = ++_atlasVersion };
+            if (previous == null || previous.X != width || previous.Y != height || previous.Z != depth)
+                Diag.Mark("scene: sealed-room maps packed, " + width + "x" + height + "x" + depth + " (" + (data.Length / 1024) + " KB)");
+        }
+
+        // Can air not pass between these two neighbouring cells? Mirrors the game's own rule
+        // (MyCubeGridGasContext.IsAirtightBetweenPositions), which is internal.
+        private static bool IsBlocked(Vector3I from, Vector3I to)
+        {
+            try
+            {
+                MyCubeGrid grid = _floodGrid;
+                MySlimBlock a = grid.GetCubeBlock(from);
+                MySlimBlock b = grid.GetCubeBlock(to);
+
+                if (a == b)
+                    return a != null && AirtightByDefinition(a) == true;
+
+                Vector3I step = to - from;
+                if (a != null && MyGridGasSystem.IsAirtightBlock(a, from, new Vector3(step.X, step.Y, step.Z)))
+                    return true;
+
+                return b != null && MyGridGasSystem.IsAirtightBlock(b, to, new Vector3(-step.X, -step.Y, -step.Z));
+            }
+            catch
+            {
+                // An unusual block the pressurisation tables do not cover: treat it as open.
+                return false;
+            }
+        }
+
+        private static bool? AirtightByDefinition(MySlimBlock block)
+        {
+            MyCubeBlockDefinition definition = block.BlockDefinition;
+            if (definition == null)
+                return false;
+
+            // A block that is not built up to its final stage does not seal.
+            var models = definition.BuildProgressModels;
+            if (models != null && models.Length != 0 && block.BuildLevelRatio < models[models.Length - 1].BuildRatioUpperBound)
+                return false;
+
+            return definition.IsAirTight;
+        }
+
+        // ---- hand-over to the render side ----------------------------------------------------------------------
+
+        private static void Publish()
+        {
+            MyCharacter character = _character != null ? MySession.Static.LocalCharacter : null;
+
+            lock (Sync)
+            {
+                int count = 0;
+
+                if (character != null && !character.Closed)
+                {
+                    BoundingBox box = character.PositionComp.LocalAABB;
+                    box.Inflate(CharacterMargin);
+                    Vector3 size = box.Size;
+                    if (size.X > 0.01f && size.Y > 0.01f && size.Z > 0.01f)
+                    {
+                        ref Entry entry = ref Shared.Entries[count++];
+                        entry.WorldInv = character.PositionComp.WorldMatrixNormalizedInv;
+                        entry.Scale = new Vector3D(1.0 / size.X, 1.0 / size.Y, 1.0 / size.Z);
+                        entry.Offset = new Vector3D(-box.Min.X / size.X, -box.Min.Y / size.Y, -box.Min.Z / size.Z);
+                        entry.Size = Vector3.One;
+                        entry.AtlasX = CharacterEntry;
+                        SetDepths(ref entry, _character);
+
+                        MyEntity carrier = character.GetTopMostParent();
+                        entry.Flow = WeatherState.GroundFlow - (carrier?.Physics != null ? carrier.Physics.LinearVelocity : Vector3.Zero);
+                    }
+                }
+
+                foreach (TrackedGrid tracked in Tracked)
+                {
+                    if (count >= MaxEntries)
+                        break;
+
+                    MyCubeGrid grid = tracked.Grid;
+                    Vector3I min = tracked.Map != null ? tracked.MapMin : grid.Min - Vector3I.One;
+                    Vector3I dims = tracked.Map != null ? tracked.MapDims : grid.Max - grid.Min + new Vector3I(3, 3, 3);
+                    double scale = 1.0 / grid.GridSize;
+
+                    ref Entry entry = ref Shared.Entries[count++];
+                    entry.WorldInv = grid.PositionComp.WorldMatrixNormalizedInv;
+                    entry.Scale = new Vector3D(scale);
+                    // A cell with index i is centred on i * gridSize in grid space, so it spans (i - 0.5) to (i + 0.5).
+                    entry.Offset = new Vector3D(0.5 - min.X, 0.5 - min.Y, 0.5 - min.Z);
+                    entry.Size = new Vector3(dims.X, dims.Y, dims.Z);
+                    entry.AtlasX = tracked.Map != null && WeatherState.ShelterEnabled ? tracked.AtlasX : -1f;
+                    SetDepths(ref entry, tracked.Record);
+                    entry.Flow = WeatherState.GroundFlow - grid.Physics.LinearVelocity;
+                }
+
+                Shared.Count = count;
+                Shared.GroundRow0 = WeatherState.East;
+                Shared.GroundRow1 = WeatherState.Up;
+                Shared.GroundRow2 = WeatherState.North;
+                Shared.GPX = Ground.Sides[0]; Shared.GPY = Ground.Sides[1]; Shared.GPZ = Ground.Sides[2];
+                Shared.GNX = Ground.Sides[3]; Shared.GNY = Ground.Sides[4]; Shared.GNZ = Ground.Sides[5];
+                Shared.MaxDepth = DeepestRecord();
+                Shared.Atlas = WeatherState.ShelterEnabled ? _atlas : null;
+                Shared.PlanetCentre = _planetCentre;
+                Shared.PlanetRadius = _planetRadius;
+                Shared.GroundFlow = WeatherState.GroundFlow;
+            }
+        }
+
+        private static void SetDepths(ref Entry entry, DepositRecord record)
+        {
+            entry.PX = record.Sides[0]; entry.PY = record.Sides[1]; entry.PZ = record.Sides[2];
+            entry.NX = record.Sides[3]; entry.NY = record.Sides[4]; entry.NZ = record.Sides[5];
+        }
+    }
+}
