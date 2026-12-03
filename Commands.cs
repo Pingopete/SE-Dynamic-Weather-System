@@ -191,6 +191,42 @@ namespace WeatherSurfaces
                     Say(verb + " set.");
                     break;
 
+                case "drops":
+                    if (option == "trails")
+                    {
+                        WeatherState.RainSmallTrails = args.Length > 2 ? args[2].ToLowerInvariant() == "on" : !WeatherState.RainSmallTrails;
+                        Say("Small drop trails " + (WeatherState.RainSmallTrails ? "on." : "off."));
+                        break;
+                    }
+
+                    if (option == "amount" && args.Length > 2 && args[2].ToLowerInvariant() == "auto")
+                    {
+                        WeatherState.RainDropAmountAuto = true;
+                        Say("Drop amount: auto (follows the storm intensity).");
+                    }
+                    else if (args.Length > 2 && TryParse(args[2], out float dropValue) && (option == "size" || option == "amount" || option == "bend" || option == "push" || option == "mist" || option == "film" || option == "frost" || option == "peak"))
+                    {
+                        if (option == "size") WeatherState.RainDropSize = MathHelper.Clamp(dropValue, 0.4f, 3f);
+                        else if (option == "amount")
+                        {
+                            WeatherState.RainDropAmount = MathHelper.Clamp(dropValue, 0f, 4f);
+                            WeatherState.RainDropAmountAuto = false;
+                        }
+                        else if (option == "push") WeatherState.RainWindPush = MathHelper.Clamp(dropValue, 0f, 4f);
+                        else if (option == "mist") WeatherState.RainMist = MathHelper.Clamp(dropValue, 0f, 1f);
+                        else if (option == "film") WeatherState.RainFilm = MathHelper.Clamp(dropValue, 0f, 2f);
+                        else if (option == "frost") WeatherState.RainFrost = MathHelper.Clamp(dropValue, 0f, 1f);
+                        else if (option == "peak") WeatherState.RainPeakWind = MathHelper.Clamp(dropValue, 5f, 200f);
+                        else WeatherState.RainBend = MathHelper.Clamp(dropValue, 0f, 3f);
+                        Say("Rain drops: size " + Number(WeatherState.RainDropSize, "0.##") + ", amount " + (WeatherState.RainDropAmountAuto ? "auto" : Number(WeatherState.RainDropAmount, "0.##"))
+                            + ", bend " + Number(WeatherState.RainBend, "0.##") + ", wind push " + Number(WeatherState.RainWindPush, "0.##") + ", mist " + Number(WeatherState.RainMist, "0.##") + ", frost " + Number(WeatherState.RainFrost, "0.##") + ", film " + Number(WeatherState.RainFilm, "0.##") + ".");
+                    }
+                    else
+                    {
+                        Say("Usage: /ws drops size <0.4 to 3> | amount <0 to 4>|auto | bend <0 to 3> | push <0 to 4> | mist <0 to 1> | frost <0 to 1> | film <0 to 2> | peak <m/s>");
+                    }
+                    break;
+
                 case "shelter":
                     if (option == "on" || option == "off")
                         WeatherState.ShelterEnabled = option == "on";
@@ -228,7 +264,7 @@ namespace WeatherSurfaces
                     break;
 
                 default:
-                    Say("Commands: /ws <0-1> | off | fill | clear | snow | dust | rain | wind [deg|auto|calm] | speed <m/s>|auto | fall <m/s>|auto | build | fade | scatter | probe | shelter on|off | terrain on|off | debug | menu | reload | hotreload | status");
+                    Say("Commands: /ws <0-1> | off | fill | clear | snow | dust | rain | wind [deg|auto|calm] | speed <m/s>|auto | fall <m/s>|auto | build | fade | scatter | probe | drops size|amount|bend|push|mist|frost|film|peak <n> | shelter on|off | terrain on|off | debug | menu | reload | hotreload | status");
                     break;
             }
         }

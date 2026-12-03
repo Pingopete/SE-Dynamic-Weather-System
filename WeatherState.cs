@@ -63,6 +63,43 @@ namespace WeatherSurfaces
         /// <summary>How far in front of a surface the sealed-room test looks, in grid cells.</summary>
         public static float Probe = 0.6f;
 
+        /// <summary>Rain: size of the drops. 1 is the normal size.</summary>
+        public static float RainDropSize = 1f;
+
+        /// <summary>Rain: how many drops a fully wet surface carries. 1 is normal, 0 leaves only the wet sheen.</summary>
+        public static float RainDropAmount = 1f;
+
+        /// <summary>Rain: take the drop amount from the storm's intensity instead of the hand-set value.</summary>
+        public static bool RainDropAmountAuto = true;
+
+        /// <summary>Rain: how far a drop on glass bends the view through it. 1 is normal, 0 turns the bending off.</summary>
+        public static float RainBend = 1f;
+
+        /// <summary>Rain: how hard air moving across a surface pushes the drops on it. 1 is the realistic amount, 0 leaves gravity alone.</summary>
+        public static float RainWindPush = 1f;
+
+        /// <summary>
+        /// The air speed across a surface, m/s, at which rain on it reaches its peak movement: the surface
+        /// fully streaked. Everything wind does to drops is worked out against this one speed, so
+        /// halving it makes the whole progression from sitting drops to streaks happen at half the speed.
+        /// </summary>
+        public static float RainPeakWind = 50f;
+
+        /// <summary>What air speeds are multiplied by before they act on drops: the rules are tuned for a peak at 50 m/s.</summary>
+        public static float AirScale => 50f / Math.Max(RainPeakWind, 5f);
+
+        /// <summary>Rain on glass: how misted the pane is between drops, 0 to 1. Mist dims and blurs the view; drops and their trails are clear windows through it.</summary>
+        public static float RainMist = 0.3f;
+
+        /// <summary>Rain: strength of the thin film of water that runs over a wet surface and warps what is seen through glass. 1 is normal, 0 turns it off.</summary>
+        public static float RainFilm = 0f;
+
+        /// <summary>Rain on glass: fine, rough distortion over the whole wet pane, like frosted glass. 0 to 1.</summary>
+        public static float RainFrost = 0.7f;
+
+        /// <summary>Rain: small drops leave short streaks of their own when they run.</summary>
+        public static bool RainSmallTrails = true;
+
         /// <summary>Keep surfaces inside sealed rooms clear.</summary>
         public static bool ShelterEnabled = true;
 
@@ -99,15 +136,128 @@ namespace WeatherSurfaces
         /// <summary>Air density at the camera relative to a full atmosphere. 0 where there is no air.</summary>
         public static float AirDensity = 1f;
 
+        /// <summary>
+        /// Air pressure at the camera, 0 in vacuum to 1 at a full atmosphere. This is the game's own air
+        /// density there (the value that drives atmospheric thrusters and parachutes), the same reading
+        /// Realistic Sound Plus muffles sound by at its default settings. Weather needs air: every
+        /// effect thins out with this.
+        /// </summary>
+        public static float AirPressure = 1f;
+
+        /// <summary>How hard the storm is acting here: its intensity, less where the air is thin, nothing in vacuum.</summary>
+        public static float StormHere => Intensity * AirPressure;
+
         /// <summary>Flow seen by anything standing still: wind plus fall, m/s.</summary>
         public static Vector3 GroundFlow = Vector3.Down;
 
+        /// <summary>Rain drop amount in use right now (hand-set or auto).</summary>
+        public static float RainDropAmountNow = 1f;
+
         private static int _tick;
+        private static bool _dropAmountStarted;
+
+        /// <summary>
+        /// The drop amount that goes with a storm intensity: a drizzle leaves a few drops, half
+        /// intensity gives about the normal amount, a full downpour the most the shader draws.
+        /// Some remain at intensity 0, so a surface that is still wet after the storm keeps a few
+        /// drops until it dries.
+        /// </summary>
+        public static float AutoDropAmount(float intensity)
+        {
+            return 0.25f + 1.75f * MathHelper.Clamp(intensity, 0f, 1f);
+        }
+
+        /// <summary>How fast gravity runs a drop down a wall at 1 g, m/s.</summary>
+        public const float GravityPace = 0.35f;
+
+        /// <summary>
+        /// The wind's push on a drop is this times the square of the air's speed (times air density).
+        /// Set so that air across a wall at 14 m/s (50 km/h) at sea level pushes as hard as gravity
+        /// pulls: about what drops on a car's side window do.
+        /// </summary>
+        public const float WindPace = 0.0018f;
+
+        /// <summary>The most the wind adds to a drop's speed, m/s: twice what gravity manages. Faster than that a drop is torn off.</summary>
+        public const float MaxWindPace = 0.7f;
+
+        /// <summary>The air's velocity where the camera is, world axes, m/s. (The falling material's own fall is not part of it.)</summary>
+        public static Vector3 Air => WindDirection * WindSpeedNow;
+
+        /// <summary>
+        /// The velocity that carries a rain drop on an object: gravity's pull plus the push of the air
+        /// past it. Both vectors in the same frame (the object's own); the result is in that frame too.
+        /// A drop on a given surface gets the part of this that lies along the surface.
+        /// </summary>
+        public static Vector3 DropRate(Vector3 up, Vector3 airPastObject)
+        {
+            return DropRate(up, airPastObject, DropLarge);
+        }
+
+        // Drops come in three sizes, and size decides how they move. A drop sticks because its edge
+        // grips the surface; the grip grows with the drop's width, gravity's pull with its volume and
+        // the wind's push with its face. So big drops let go first and run fastest, medium ones need a
+        // fair wind, and small ones stay put until it blows hard.
+        public const int DropLarge = 0, DropMedium = 1, DropSmall = 2, DropSizes = 3;
+
+        // Per size: speed down a wall at 1 g (m/s); wind push per (m/s) squared; the speed below which
+        // the drop's grip holds it; the most the wind adds (m/s).
+        private static readonly float[] SizeGravity = { GravityPace, 0.10f, 0.03f };
+        private static readonly float[] SizeWind = { WindPace, 0.0012f, 0.0009f };
+        private static readonly float[] SizeGrip = { 0.04f, 0.12f, 0.15f };
+        private static readonly float[] SizeMaxWind = { MaxWindPace, 0.6f, 0.2f };
+
+        /// <summary>The same for one size of drop. Returns zero while the drop's grip holds it.</summary>
+        public static Vector3 DropRate(Vector3 up, Vector3 airPastObject, int size)
+        {
+            airPastObject *= AirScale;
+            Vector3 pull = -up * (SizeGravity[size] * MathHelper.Clamp(Gravity, 0f, 1.5f));
+
+            float airSpeed = airPastObject.Length();
+            float push = airSpeed * SizeWind[size] * MathHelper.Clamp(AirDensity, 0f, 2f) * RainWindPush;
+            Vector3 blown = airPastObject * push;
+            float blownSpeed = airSpeed * push;
+            if (blownSpeed > SizeMaxWind[size])
+                blown *= SizeMaxWind[size] / blownSpeed;
+
+            Vector3 rate = pull + blown;
+
+            // Held below the grip speed, free above it, with a short run-in between so drops ease
+            // into motion instead of all starting on the same frame.
+            float grip = SizeGrip[size];
+            float t = MathHelper.Clamp((rate.Length() - grip * 0.8f) / (grip * 0.45f), 0f, 1f);
+            return rate * (t * t * (3f - 2f * t));
+        }
+
+        // Called ten times a second. The automatic amount follows the intensity over a few
+        // seconds instead of jumping with it.
+        private static void UpdateDropAmount()
+        {
+            if (!RainDropAmountAuto)
+            {
+                RainDropAmountNow = RainDropAmount * AirPressure;
+                _dropAmountStarted = false;
+                return;
+            }
+
+            // Thin air holds fewer drops; vacuum none. The amount is what falls, so drops go one by
+            // one and shrink as they go, instead of all fading together.
+            float target = AutoDropAmount(Intensity) * AirPressure;
+            if (!_dropAmountStarted)
+            {
+                RainDropAmountNow = target;
+                _dropAmountStarted = true;
+                return;
+            }
+
+            RainDropAmountNow += MathHelper.Clamp(target - RainDropAmountNow, -0.03f, 0.03f);
+        }
 
         public static void UpdateFromGame()
         {
             if (++_tick % 6 != 0)
                 return;
+
+            UpdateDropAmount();
 
             var camera = MySector.MainCamera;
             if (camera == null || MySession.Static == null)
@@ -120,6 +270,7 @@ namespace WeatherSurfaces
 
             Gravity = gravity.Length() / 9.81f;
             AirDensity = ReadAirDensity(position);
+            AirPressure = MathHelper.Clamp(AirDensity, 0f, 1f);
             FallSpeedNow = FallSpeedAuto ? AutoFallSpeed(Type, Gravity, AirDensity) : Math.Max(0f, FallSpeed);
 
             UpdateFrame();

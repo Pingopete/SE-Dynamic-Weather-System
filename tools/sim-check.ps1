@@ -1,0 +1,115 @@
+# Runs the rain drop simulation (DropSim.cs) on a real Direct3D device without the game, and
+# writes one of its water maps to a picture so the drops and their trails can be looked at.
+#
+# The run: rain on a wall in still air for a while, then a side wind that rises and swings,
+# so trails laid before, during and after the change are all in the picture.
+#
+# Usage:  powershell -ExecutionPolicy Bypass -File tools\sim-check.ps1 [-Out picture.png]
+
+param(
+    [string]$GameBin = "C:\Program Files (x86)\Steam\steamapps\common\SpaceEngineers\Bin64",
+    [string]$PluginDll = (Join-Path $PSScriptRoot "..\bin\Debug\net48\Weather Surfaces.dll"),
+    [string]$Out = "",
+    [float]$StillSeconds = 8,
+    [float]$WindSeconds = 4,
+    [float]$Wind = 16,
+    [float]$Swing = 0.7,
+    [int]$Crop = 900
+)
+
+$ErrorActionPreference = "Stop"
+
+$resolver = [ResolveEventHandler] {
+    param($sender, $e)
+    $name = (New-Object Reflection.AssemblyName $e.Name).Name
+    $path = Join-Path $GameBin "$name.dll"
+    if (Test-Path $path) { return [Reflection.Assembly]::LoadFrom($path) }
+    return $null
+}
+[AppDomain]::CurrentDomain.add_AssemblyResolve($resolver)
+
+foreach ($name in "SharpDX", "SharpDX.DXGI", "SharpDX.Direct3D11", "SharpDX.D3DCompiler", "VRage.Math") {
+    [Reflection.Assembly]::LoadFrom((Join-Path $GameBin "$name.dll")) | Out-Null
+}
+Add-Type -AssemblyName System.Drawing
+$plugin = [Reflection.Assembly]::Load([IO.File]::ReadAllBytes((Resolve-Path $PluginDll).Path))
+$all = [Reflection.BindingFlags]"Public,NonPublic,Static,Instance"
+
+$sim = $plugin.GetType("WeatherSurfaces.DropSim")
+$step = $sim.GetMethod("StepFor", $all)
+
+$device = New-Object SharpDX.Direct3D11.Device ([SharpDX.Direct3D.DriverType]::Hardware)
+Write-Host ("device: feature level {0}" -f $device.FeatureLevel)
+
+
+$frames = [int](($StillSeconds + $WindSeconds) * 60)
+$watch = [Diagnostics.Stopwatch]::StartNew()
+$ok = $true
+for ($i = 0; $i -lt $frames; $i++) {
+    $t = $i / 60.0
+    $air = New-Object VRageMath.Vector3 0, 0, 0
+    if ($t -gt $StillSeconds) {
+        # The wind comes up over a second, then swings from level to 40 degrees upward.
+        $rise = [Math]::Min(1.0, ($t - $StillSeconds))
+        $swing = [Math]::Max(0.0, ($t - $StillSeconds - 1.5) / [Math]::Max(0.1, $WindSeconds - 1.5)) * $Swing
+        $air = New-Object VRageMath.Vector3 0, ([float]($Wind * $rise * [Math]::Sin($swing))), ([float]($Wind * $rise * [Math]::Cos($swing)))
+    }
+
+    $call = New-Object object[] 8
+    $call[0] = $device.PSObject.BaseObject
+    $call[1] = [long]42
+    $call[2] = (New-Object VRageMath.Vector3 10.3, 5.1, -2.7).PSObject.BaseObject
+    $call[3] = (New-Object VRageMath.Vector3 0, 1, 0).PSObject.BaseObject
+    $call[4] = $air.PSObject.BaseObject
+    $call[5] = [float](1 / 60.0)
+    $call[6] = [float]1
+    $call[7] = [float]1
+    $ok = $step.Invoke($null, $call)
+    if (-not $ok) { break }
+}
+$device.ImmediateContext.Flush()
+$watch.Stop()
+
+$count = $sim.GetProperty("DropCount", $all).GetValue($null)
+Write-Host ("{0} frames in {1:0.0} s ({2:0.00} ms a frame, simulation and drawing), {3} drops alive" -f $frames, $watch.Elapsed.TotalSeconds, ($watch.Elapsed.TotalMilliseconds / $frames), $count)
+
+if (-not $ok) { Write-Host "SIMULATION FAILED (see the message above)" -ForegroundColor Red; exit 1 }
+
+# Map 0 looks along the grid's X axis: a wall. Across the picture is Z, down the picture is -Y.
+$res = $sim.GetField("Resolution", $all).GetValue($null)
+$map = $sim.GetMethod("ReadMap", $all).Invoke($null, [object[]]@(0))
+$wet = 0
+for ($i = 0; $i -lt $map.Length; $i += 4) { if ($map[$i] -gt 8 -or $map[$i + 2] -gt 8) { $wet++ } }
+Write-Host ("wall map: {0:0.0}% of the square under water" -f (100.0 * $wet / ($res * $res)))
+if ($count -lt 100 -or $wet -lt 1000) { Write-Host "SIMULATION CHECK FAILED: nothing was drawn" -ForegroundColor Red; exit 1 }
+
+if ($Out) {
+    $period = $sim.GetField("Period", $all).GetValue($null)
+    # Where the camera is in the repeating map.
+    $cu = (5.1 / $period); $cu = ($cu - [Math]::Floor($cu)) * $res
+    $cv = (-2.7 / $period); $cv = ($cv - [Math]::Floor($cv)) * $res
+    $bmp = New-Object Drawing.Bitmap $Crop, $Crop, ([Drawing.Imaging.PixelFormat]::Format24bppRgb)
+    $data = $bmp.LockBits((New-Object Drawing.Rectangle 0, 0, $Crop, $Crop), [Drawing.Imaging.ImageLockMode]::WriteOnly, $bmp.PixelFormat)
+    $bytes = New-Object byte[] ($data.Stride * $Crop)
+    for ($y = 0; $y -lt $Crop; $y++) {
+        # picture row y, top = higher up the wall (larger Y)
+        $my = ([int]($cu + $Crop / 2 - $y) % $res + $res) % $res
+        for ($x = 0; $x -lt $Crop; $x++) {
+            $mx = ([int]($cv - $Crop / 2 + $x) % $res + $res) % $res
+            # the map's U runs along Y and its V along Z
+            $at = ($mx * $res + $my) * 4
+            $water = [Math]::Min(225, [int]([Math]::Max($map[$at], $map[$at + 2]) * 1.6))
+            $wiped = [int]($map[$at + 1] * 0.25)
+            $o = $y * $data.Stride + $x * 3
+            $bytes[$o] = [byte][Math]::Min(255, 30 + $water)          # blue
+            $bytes[$o + 1] = [byte][Math]::Min(255, 30 + $water)      # green
+            $bytes[$o + 2] = [byte][Math]::Min(255, 30 - [Math]::Min(22, $wiped) + $water)   # red: darker where wiped
+        }
+    }
+    [Runtime.InteropServices.Marshal]::Copy($bytes, 0, $data.Scan0, $bytes.Length)
+    $bmp.UnlockBits($data)
+    $bmp.Save($Out, [Drawing.Imaging.ImageFormat]::Png)
+    Write-Host "written $Out"
+}
+
+Write-Host "SIMULATION CHECK PASSED" -ForegroundColor Green

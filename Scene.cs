@@ -62,6 +62,19 @@ namespace WeatherSurfaces
 
             /// <summary>Velocity of the falling material relative to this object, world axes, m/s (wind + fall - the object's own motion).</summary>
             public Vector3 Flow;
+
+            /// <summary>Rain drops on this object: how far they have been carried so far (object frame, metres, wrapped), the length of that path, and how fast they are being carried now.</summary>
+            public Vector3 Moved;
+            public float Path;
+            public Vector3 Rate;
+
+            /// <summary>The same for medium and small drops. (The three above are for large ones.)</summary>
+            public Vector3 MovedM, RateM, MovedS, RateS;
+            public float PathM, PathS;
+
+            /// <summary>Which entity this is, and "up" and the air past it in its own frame. For the rain drop simulation.</summary>
+            public long Id;
+            public Vector3 UpLocal, AirLocal;
         }
 
         internal sealed class Atlas
@@ -79,6 +92,19 @@ namespace WeatherSurfaces
 
             /// <summary>The same flow for anything standing still: wind + fall.</summary>
             public Vector3 GroundFlow;
+
+            /// <summary>Rain drops on anything standing still, world axes: see <see cref="Entry.Moved"/>.</summary>
+            public Vector3 GroundMoved;
+            public float GroundPath;
+            public Vector3 GroundRate;
+            public Vector3 GroundMovedM, GroundRateM, GroundMovedS, GroundRateS;
+            public float GroundPathM, GroundPathS;
+
+            /// <summary>A clock for how drops come and go, in seconds that pass faster the harder it rains (wrapped), and how fast it is running.</summary>
+            public float Supply, SupplyRate;
+
+            /// <summary>Stopwatch time the drop travel was last added up, so the render side can carry it on to the moment it draws.</summary>
+            public long MotionTicks;
             public float GPX, GPY, GPZ, GNX, GNY, GNZ;
             public float MaxDepth;
             public Atlas Atlas;
@@ -129,6 +155,23 @@ namespace WeatherSurfaces
         private static readonly ShelterFlood Flood = new ShelterFlood();
         private static readonly Func<Vector3I, Vector3I, bool> BlockedDelegate = IsBlocked;
 
+        /// <summary>How far rain drops have been carried on one object. Added up every update; never worked out from the clock.</summary>
+        private sealed class DropTravel
+        {
+            // One of each per drop size (WeatherState.DropLarge, DropMedium, DropSmall).
+            public readonly Vector3D[] Moved = new Vector3D[WeatherState.DropSizes];
+            public readonly double[] Path = new double[WeatherState.DropSizes];
+            public long LastSeen;
+        }
+
+        private const double TravelWrap = 2048.0;
+        private const double SupplyWrap = 1024.0;
+        private static double _supply;
+        private static readonly Dictionary<long, DropTravel> Travels = new Dictionary<long, DropTravel>();
+        private static readonly DropTravel GroundTravel = new DropTravel();
+        private static readonly List<long> StaleTravels = new List<long>();
+        private static long _lastTravel;
+
         private static DepositRecord _character;
         private static long _characterId;
         private static TrackedGrid _floodTarget;
@@ -165,6 +208,14 @@ namespace WeatherSurfaces
                 destination.PlanetCentre = Shared.PlanetCentre;
                 destination.PlanetRadius = Shared.PlanetRadius;
                 destination.GroundFlow = Shared.GroundFlow;
+                destination.GroundMoved = Shared.GroundMoved;
+                destination.GroundPath = Shared.GroundPath;
+                destination.GroundRate = Shared.GroundRate;
+                destination.GroundMovedM = Shared.GroundMovedM; destination.GroundPathM = Shared.GroundPathM; destination.GroundRateM = Shared.GroundRateM;
+                destination.GroundMovedS = Shared.GroundMovedS; destination.GroundPathS = Shared.GroundPathS; destination.GroundRateS = Shared.GroundRateS;
+                destination.Supply = Shared.Supply;
+                destination.SupplyRate = Shared.SupplyRate;
+                destination.MotionTicks = Shared.MotionTicks;
             }
         }
 
@@ -241,6 +292,8 @@ namespace WeatherSurfaces
             Tracked.Clear();
             Known.Clear();
             Records.Clear();
+            Travels.Clear();
+            _lastTravel = 0;
             Ground.Set(0f);
             _character = null;
             _characterId = 0;
@@ -485,10 +538,12 @@ namespace WeatherSurfaces
 
         private static void Deposit(float seconds, long now)
         {
-            float intensity = WeatherState.Intensity;
+            // Nothing arrives where there is no air to carry it, and what has built up goes up to
+            // five times sooner in vacuum (still by patches shrinking, never by fading through).
+            float intensity = WeatherState.StormHere;
             float fall = WeatherState.FallSpeedNow;
             float build = WeatherState.BuildSeconds;
-            float fade = WeatherState.FadeSeconds;
+            float fade = WeatherState.FadeSeconds / (1f + 4f * (1f - WeatherState.AirPressure));
             Vector3 groundFlow = WeatherState.GroundFlow;
 
             // Ground frame: X east, Y up, Z north.
@@ -778,7 +833,7 @@ namespace WeatherSurfaces
         // the grid's own record does the fading then.
         private static void UpdateShares(long now)
         {
-            float intensity = WeatherState.Intensity;
+            float intensity = WeatherState.StormHere;
             float build = Math.Max(WeatherState.BuildSeconds, 0.1f);
             float fade = Math.Max(WeatherState.FadeSeconds, 0.1f);
 
@@ -947,6 +1002,13 @@ namespace WeatherSurfaces
         {
             MyCharacter character = _character != null ? MySession.Static.LocalCharacter : null;
 
+            // Rain drops: time since their travel was last added up. A long gap (a hitch, a pause) counts as a short one.
+            long travelNow = Stopwatch.GetTimestamp();
+            float travelSeconds = _lastTravel == 0 ? 0f : (float)Math.Min((travelNow - _lastTravel) / (double)Stopwatch.Frequency, 0.1);
+            _lastTravel = travelNow;
+            if (_tick % 600 == 0)
+                DropStaleTravels(travelNow);
+
             lock (Sync)
             {
                 int count = 0;
@@ -967,7 +1029,9 @@ namespace WeatherSurfaces
                         SetDepths(ref entry, _character);
 
                         MyEntity carrier = character.GetTopMostParent();
-                        entry.Flow = WeatherState.GroundFlow - (carrier?.Physics != null ? carrier.Physics.LinearVelocity : Vector3.Zero);
+                        Vector3 carrierVelocity = carrier?.Physics != null ? carrier.Physics.LinearVelocity : Vector3.Zero;
+                        entry.Flow = WeatherState.GroundFlow - carrierVelocity;
+                        Carry(ref entry, character.EntityId, carrierVelocity, travelSeconds, travelNow);
                     }
                 }
 
@@ -990,6 +1054,7 @@ namespace WeatherSurfaces
                     entry.AtlasX = tracked.Map != null && WeatherState.ShelterEnabled ? tracked.AtlasX : -1f;
                     SetDepths(ref entry, tracked.Record);
                     entry.Flow = WeatherState.GroundFlow - grid.Physics.LinearVelocity;
+                    Carry(ref entry, grid.EntityId, grid.Physics.LinearVelocity, travelSeconds, travelNow);
                 }
 
                 Shared.Count = count;
@@ -1003,7 +1068,76 @@ namespace WeatherSurfaces
                 Shared.PlanetCentre = _planetCentre;
                 Shared.PlanetRadius = _planetRadius;
                 Shared.GroundFlow = WeatherState.GroundFlow;
+
+                Shared.GroundRate = WeatherState.DropRate(WeatherState.Up, WeatherState.Air, WeatherState.DropLarge);
+                Shared.GroundRateM = WeatherState.DropRate(WeatherState.Up, WeatherState.Air, WeatherState.DropMedium);
+                Shared.GroundRateS = WeatherState.DropRate(WeatherState.Up, WeatherState.Air, WeatherState.DropSmall);
+                Add(GroundTravel, WeatherState.DropLarge, Shared.GroundRate, travelSeconds, travelNow, out Shared.GroundMoved, out Shared.GroundPath);
+                Add(GroundTravel, WeatherState.DropMedium, Shared.GroundRateM, travelSeconds, travelNow, out Shared.GroundMovedM, out Shared.GroundPathM);
+                Add(GroundTravel, WeatherState.DropSmall, Shared.GroundRateS, travelSeconds, travelNow, out Shared.GroundMovedS, out Shared.GroundPathS);
+
+                // Drops come and go on a clock that runs faster the harder it rains. Added up like the
+                // travel, so a change of intensity changes its pace, never its reading.
+                Shared.SupplyRate = 0.3f + WeatherState.Intensity;
+                _supply += Shared.SupplyRate * travelSeconds;
+                _supply -= SupplyWrap * Math.Floor(_supply / SupplyWrap);
+                Shared.Supply = (float)_supply;
+                Shared.MotionTicks = travelNow;
             }
+        }
+
+        // Rain drops on one object: work out what carries them now, in the object's own frame, and
+        // add this update's share to how far they have been carried.
+        private static void Carry(ref Entry entry, long entityId, Vector3 velocity, float seconds, long now)
+        {
+            Vector3 up = (Vector3)Vector3D.TransformNormal((Vector3D)WeatherState.Up, entry.WorldInv);
+            Vector3 air = (Vector3)Vector3D.TransformNormal((Vector3D)(WeatherState.Air - velocity), entry.WorldInv);
+entry.Id = entityId;
+            entry.UpLocal = up;
+            entry.AirLocal = air * WeatherState.AirScale;
+            entry.Rate = WeatherState.DropRate(up, air, WeatherState.DropLarge);
+            entry.RateM = WeatherState.DropRate(up, air, WeatherState.DropMedium);
+            entry.RateS = WeatherState.DropRate(up, air, WeatherState.DropSmall);
+
+            if (!Travels.TryGetValue(entityId, out DropTravel travel))
+                Travels[entityId] = travel = new DropTravel();
+
+            Add(travel, WeatherState.DropLarge, entry.Rate, seconds, now, out entry.Moved, out entry.Path);
+            Add(travel, WeatherState.DropMedium, entry.RateM, seconds, now, out entry.MovedM, out entry.PathM);
+            Add(travel, WeatherState.DropSmall, entry.RateS, seconds, now, out entry.MovedS, out entry.PathS);
+        }
+
+        private static void Add(DropTravel travel, int size, Vector3 rate, float seconds, long now, out Vector3 movedNow, out float pathNow)
+        {
+            // Kept within a couple of kilometres so the shader's single-precision numbers stay
+            // good to a fraction of a millimetre. Wrapping shows as one rearrangement of the
+            // drops, after more than half an hour of them running.
+            Vector3D moved = travel.Moved[size] + (Vector3D)rate * seconds;
+            moved.X -= TravelWrap * Math.Round(moved.X / TravelWrap);
+            moved.Y -= TravelWrap * Math.Round(moved.Y / TravelWrap);
+            moved.Z -= TravelWrap * Math.Round(moved.Z / TravelWrap);
+            travel.Moved[size] = moved;
+
+            double path = travel.Path[size] + rate.Length() * seconds;
+            path -= TravelWrap * Math.Floor(path / TravelWrap);
+            travel.Path[size] = path;
+            travel.LastSeen = now;
+
+            movedNow = (Vector3)moved;
+            pathNow = (float)path;
+        }
+
+        private static void DropStaleTravels(long now)
+        {
+            StaleTravels.Clear();
+            foreach (KeyValuePair<long, DropTravel> pair in Travels)
+            {
+                if (now - pair.Value.LastSeen > KnownLifetime)
+                    StaleTravels.Add(pair.Key);
+            }
+
+            foreach (long key in StaleTravels)
+                Travels.Remove(key);
         }
 
         private static void SetDepths(ref Entry entry, DepositRecord record)

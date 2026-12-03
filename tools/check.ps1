@@ -66,12 +66,12 @@ else {
     }
     # The glass material is hooked through a different file; it must end up reading the same buffer and texture.
     $glassText = $override.GetMethod("DescribeGlass", $all).Invoke($null, $describeArgs)
-    $glassOk = ($glassText -match "total 0 1040") -and ($glassText -match "slot:WS_Extra 12 0") -and ($glassText -match "slot:WS_SealedMap 40 0")
+    $glassOk = ($glassText -match "total 0 2000") -and ($glassText -match "slot:WS_Extra 12 0") -and ($glassText -match "slot:WS_SealedMap 40 0")
     if (-not $glassOk) { $failed = $true }
     Write-Host ("  glass pane shader reads the same buffer and maps: {0}" -f $(if ($glassOk) { "ok" } else { "NO - the glass hook is not reaching the shader" }))
     $expected = [ordered]@{
-        "total" = @(0, 1040); "ws_tune" = @(0, 16); "ws_misc" = @(16, 16); "ws_groundRow0" = @(32, 16); "ws_groundRow1" = @(48, 16)
-        "ws_groundRow2" = @(64, 16); "ws_groundPos" = @(80, 16); "ws_groundNeg" = @(96, 16); "ws_entries" = @(112, 768); "ws_planet" = @(880, 16); "ws_flowGround" = @(896, 16); "ws_entryFlow" = @(912, 128)
+        "total" = @(0, 2000); "ws_tune" = @(0, 16); "ws_misc" = @(16, 16); "ws_groundRow0" = @(32, 16); "ws_groundRow1" = @(48, 16)
+        "ws_groundRow2" = @(64, 16); "ws_groundPos" = @(80, 16); "ws_groundNeg" = @(96, 16); "ws_entries" = @(112, 768); "ws_planet" = @(880, 16); "ws_flowGround" = @(896, 16); "ws_entryFlow" = @(912, 128); "ws_rain" = @(1040, 16); "ws_air" = @(1056, 16); "ws_motionGround" = @(1072, 32); "ws_motion" = @(1104, 256); "ws_motionMGround" = @(1360, 32); "ws_motionM" = @(1392, 256); "ws_motionSGround" = @(1648, 32); "ws_motionS" = @(1680, 256); "ws_storm" = @(1936, 16); "ws_sim" = @(1952, 16); "ws_simOrigin" = @(1968, 16); "ws_simInfo" = @(1984, 16)
         "slot:WS_Extra" = @(12, 0); "slot:WS_SealedMap" = @(40, 0)
     }
     foreach ($key in $expected.Keys) {
@@ -115,6 +115,9 @@ foreach ($target in @(@("VRageRender.MyRenderingPass", "Begin"), @("VRage.Render
     Write-Host ("  {0}.{1}: {2} postfix" -f $target[0], $target[1], $count)
     if ($count -ne 1) { $failed = $true }
 }
+$sceneFound = $shelterFeed.GetProperty("SceneForOldGlass", $all).GetValue($null)
+Write-Host ("  scene picture and depth found for the older glass pass (seated-in cockpits): {0}" -f $sceneFound)
+if (-not $sceneFound) { $failed = $true }
 # The real device accessor needs a running renderer; without one the per-frame update must simply do nothing.
 $noDevice = [Func[SharpDX.Direct3D11.Device]] { $null }
 $shelterFeed.GetField("_device", $all).SetValue($null, $noDevice)

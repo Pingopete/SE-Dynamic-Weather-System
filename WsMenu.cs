@@ -21,7 +21,10 @@ namespace WeatherSurfaces
     internal sealed class WsMenu : MyGuiScreenBase
     {
         private const float Width = 0.52f;
-        private const float Height = 0.88f;
+        private const float Height = 0.98f;
+        private const float SectionGap = 0.019f;  // space above a section bar
+        private const float SliderRow = 0.031f;
+        private const float ToggleRow = 0.030f;
         private const float Left = -0.24f;       // labels start here
         private const float SliderX = 0.0f;      // slider centre
         private const float SliderWidth = 0.17f;
@@ -103,7 +106,7 @@ namespace WeatherSurfaces
             AddSlider(ref y, "Fade time (s)", 2f, 900f, 0, () => WeatherState.FadeSeconds, v => WeatherState.FadeSeconds = v, 120f, null,
                 "Seconds for a fully covered surface to clear once nothing new arrives on it.");
 
-            float windBar = y + 0.026f;
+            float windBar = y + SectionGap;
             AddSection(ref y, "Wind");
             MyGuiControlButton fromView = SmallButton(new Vector2(ButtonX - 0.012f, windBar), "Set the direction so the wind blows the way you are looking.", 0.10f);
             fromView.Text = "FROM VIEW";
@@ -131,15 +134,34 @@ namespace WeatherSurfaces
                 new AutoSwitch(() => WeatherState.FallSpeedAuto, v => WeatherState.FallSpeedAuto = v),
                 "How fast the material falls in still air. Against the wind speed this sets how steeply it comes in. With AUTO on it is worked out from the material (snow about 1.5 m/s on Earth, dust 0.5, rain 7), this planet's gravity and its air density, and the slider is locked.");
 
+            AddSlider(ref y, "Peak wind (m/s)", 10f, 100f, 0, () => WeatherState.RainPeakWind, v => WeatherState.RainPeakWind = v, 50f, null,
+                "The air speed across a surface at which rain on it reaches its peak movement, with the surface fully streaked. From still air up to this speed drops go smoothly from sitting, to running, to streaks. Lower it and all of that happens at lower speeds.");
+
+            AddSection(ref y, "Rain");
+            AddSlider(ref y, "Drop size", 0.4f, 3f, 2, () => WeatherState.RainDropSize, v => WeatherState.RainDropSize = v, 1f, null,
+                "Size of the drops, sitting and running alike. 1 is normal.");
+            AddSlider(ref y, "Drop amount", 0f, 4f, 2,
+                () => WeatherState.RainDropAmountAuto ? WeatherState.RainDropAmountNow : WeatherState.RainDropAmount,
+                v => WeatherState.RainDropAmount = v, 1f,
+                new AutoSwitch(() => WeatherState.RainDropAmountAuto, v => WeatherState.RainDropAmountAuto = v),
+                "How many drops a fully wet surface carries, sitting and running alike. 1 is normal, 0 leaves only the wet sheen, and above 1.25 further layers of drops are stacked on top. With AUTO on it follows the storm intensity (a drizzle leaves a few drops, half intensity about the normal amount, a full downpour the most) and the slider is locked.");
+            AddSlider(ref y, "Distortion", 0f, 3f, 2, () => WeatherState.RainBend, v => WeatherState.RainBend = v, 1f, null,
+                "Master control: how far water on glass bends the view, applied equally to drops, trails, frost and warble. It does not change how much of each there is; the sliders below do that. 1 is normal; 0 turns all bending off.");
+            AddSlider(ref y, "Glass mist", 0f, 1f, 2, () => WeatherState.RainMist, v => WeatherState.RainMist = v, 0.3f, null,
+                "How fogged a wet pane is between the drops. Mist dims and blurs the view; drops, their trails and the paths they have just swept are clear windows through it. 0 turns it off.");
+            AddSlider(ref y, "Glass frost", 0f, 1f, 2, () => WeatherState.RainFrost, v => WeatherState.RainFrost = v, 0.7f, null,
+                "Fine, rough grain over a pane in the rain, like frosted glass. This is its strength in the heaviest rain in still air; it thins as the rain eases and as the wind rises, and drifts slowly the way the drops go. Drops and the paths they have just swept are clear of it. 0 turns it off.");
+            AddSlider(ref y, "Water warble", 0f, 2f, 2, () => WeatherState.RainFilm, v => WeatherState.RainFilm = v, 0f, null,
+                "Slow, wide ripples of a film of water running over the surface. Off at 0, which is the default.");
+
+            AddToggle(ref y, "Small drop trails", () => WeatherState.RainSmallTrails, v => WeatherState.RainSmallTrails = v,
+                "Small drops leave short streaks of their own when they run.");
+
             AddSection(ref y, "Surfaces");
-            AddSlider(ref y, "Scatter", 0f, 1f, 2, () => WeatherState.Scatter, v => WeatherState.Scatter = v, 0.3f, null,
-                "Loose specks on sides that are not collecting. 0 turns them off.");
             AddToggle(ref y, "Keep sealed rooms clear", () => WeatherState.ShelterEnabled, v => WeatherState.ShelterEnabled = v,
                 "Surfaces inside rooms the outside air cannot reach collect nothing.");
             AddToggle(ref y, "Terrain collects too", () => WeatherState.TerrainEnabled, v => WeatherState.TerrainEnabled = v,
                 "Draw the layer on planet and asteroid terrain as well as on grids.");
-            AddToggle(ref y, "Debug view", () => WeatherState.DebugView, v => WeatherState.DebugView = v,
-                "Paints the sealed-room test instead of the layer: red sealed, green open, blue outside any mapped grid.");
 
             y += 0.004f;
             MyGuiControlLabel status = Label(string.Empty, new Vector2(Left, y), 0.46f, "White");
@@ -220,7 +242,7 @@ namespace WeatherSurfaces
 
         private void AddSection(ref float y, string title)
         {
-            y += 0.026f;
+            y += SectionGap;
             var panel = new MyGuiControlParent(
                 position: new Vector2(0f, y),
                 size: new Vector2(Width - 0.03f, 0.028f),
@@ -238,7 +260,7 @@ namespace WeatherSurfaces
             Add(stripe);
 
             Add(Label(title.ToUpperInvariant(), new Vector2(Left, y), 0.66f, "White"));
-            y += 0.036f;
+            y += 0.033f;
         }
 
         /// <summary>The "auto" flag beside a slider: when on, the slider shows the automatic value and is locked.</summary>
@@ -279,14 +301,14 @@ namespace WeatherSurfaces
             Func<bool> locked = null;
             if (auto != null)
             {
-                MyGuiControlButton button = SmallButton(new Vector2(ButtonX, y), "AUTO: take this value from the game's weather and lock the slider. Click again to set it by hand.");
+                MyGuiControlButton button = SmallButton(new Vector2(ButtonX, y), "AUTO: work this value out automatically and lock the slider. Click again to set it by hand.");
                 Add(button);
                 _toggles.Add(new ToggleBinding(label + " auto", button, () => auto.Set(!auto.Get()), () => "AUTO", auto.Get));
                 locked = auto.Get;
             }
 
             _sliders.Add(new SliderBinding(slider, valueLabel, decimals, get, set, defaultValue, locked));
-            y += 0.042f;
+            y += SliderRow;
         }
 
         private void AddToggle(ref float y, string label, Func<bool> get, Action<bool> set, string tooltip)
@@ -298,7 +320,7 @@ namespace WeatherSurfaces
             MyGuiControlButton button = SmallButton(new Vector2(ButtonX, y), tooltip);
             Add(button);
             _toggles.Add(new ToggleBinding(label, button, () => set(!get()), () => get() ? "ON" : "OFF", get));
-            y += 0.036f;
+            y += ToggleRow;
         }
 
         // A button that shows the current choice and steps to the next one when clicked.
@@ -311,7 +333,7 @@ namespace WeatherSurfaces
             MyGuiControlButton button = SmallButton(new Vector2(ButtonX, y), tooltip);
             Add(button);
             _toggles.Add(new ToggleBinding(label, button, next, getText, () => true));
-            y += 0.036f;
+            y += ToggleRow;
         }
 
         // ---- control helpers (same construction as RspSettingsMenu) ------------------------------------------------

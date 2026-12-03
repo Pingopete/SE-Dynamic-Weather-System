@@ -1,5 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
+    <!-- Optimised in every configuration: the game runs this build, and nobody steps through it in a debugger. -->
+    <Optimize>true</Optimize>
     <TargetFramework>net48</TargetFramework>
     <AssemblyName>Weather Surfaces</AssemblyName>
     <RootNamespace>WeatherSurfaces</RootNamespace>

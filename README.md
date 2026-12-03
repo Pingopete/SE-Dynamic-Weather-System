@@ -29,9 +29,37 @@ flow = wind velocity + fall velocity - the object's own velocity
 - **Rooms fill and clear gradually.** Each cell holds a share, 0 to 1, of its grid's build-up. An open cell's share rises at the build rate while the storm delivers; a sealed cell's falls at the fade rate. Open an airlock and it fills from where it was; close it and it clears. The share scales the amount before the patches are worked out, so the layer grows and shrinks rather than fading in or switching on.
 - **In the shader** a pixel finds the tracked object whose box contains it, blends that object's six amounts by the way the surface faces, scales by the cell's share, and grows patches from that amount. A character's record applies only to the character's own (skinned) mesh, not to the floor and walls inside its box.
 
-### Rain (first pass)
+### Rain
 
-Rain is the third material. Nothing piles up; a surface gets wet (darker where the material soaks, shinier everywhere) and water beads and runs on it. The amount comes from the same per-object records as snow. The motion is driven by one vector per surface, the slide: gravity's pull along the surface plus the drag of the air moving across it, using that object's own flow. A level surface in still air has no slide, so its drops sit still; a wall has them running straight down; a ship's windscreen at speed has the air pushing them back and up. Drops are worked out afresh each frame from position and the game's clock, in the object's own frame so they stay put on a moving ship. On glass they are drawn as small bright lenses; they do not bend the view through them yet.
+Rain is the third material. Like every material it has two layers. The slow one is the surface getting wet: darker where the material soaks it up and shinier everywhere, built up and faded by the same per-object records as snow. The quick one is the rain arriving: drops, which follow how hard it is raining now (eased over a few seconds), not how wet the surface has become.
+
+**Near the camera, drops are real objects.** For the grid the camera is in or right beside, the plugin keeps a few thousand drops, each with a place, a size and a speed, and moves them every frame (`DropSim.cs`):
+
+- Size decides how a drop moves. Gravity's pull grows with a drop's volume and its grip with its width, so its speed down a wall goes with the square of its size (0.35 m/s for the largest at 1 g); the wind's push grows with its face and with the square of the air's speed. Below its grip speed a drop stays put. So in still air only the big ones run, a fair wind sets the middling ones going, and it takes a gale to shift the small ones.
+- A sitting drop swells while it rains, until it is big enough to let go. A drop that lands on another joins it. A running drop takes up every drop it touches and grows, and loses a little water to its trail as it goes.
+- A running drop has a path of its own: its heading drifts to one side and back, less the harder the wind pushes. Big ones move in fits and starts.
+
+The drops are drawn each frame into three "water maps", one looking along each axis of the grid, each covering a square 2.7 m across around the camera at 1.6 mm a pixel. The maps are not wiped between frames, only faded. So the water a drop left behind is still there next frame: a trail is the path the drop really took. It bends where the wind turned, lasts a few seconds (less in a wind), thins as it dries and parts into beads. A map holds the drops, the trails, and where a drop has lately been (which is what clears the mist, the frost and the small drops from its path). A surface reads the map it faces most squarely: three texture reads, where the method before this did a few hundred calculations per pixel.
+
+Drawing into the maps is done on a Direct3D context of the plugin's own, and the finished list of commands is played on the game's context with "restore state afterwards", so nothing the game has set up is disturbed.
+
+**Everywhere else within 12 m** (further surfaces of that grid, other grids, the ground, characters) and for drops too fine for the maps, small drops and specks are worked out in the shader from position alone. They sit still until it blows hard, then stretch and slide; how far they have slid is added up by the plugin update by update, never worked out from the clock, so a change of wind or of a ship's speed cannot make them jump.
+
+On metal and paint water is bumps that catch the light. On glass it has no colour of its own; what shows is the scene behind the pane. The game already gives the glass shader the finished picture of everything solid and its depth (it uses them for the safe-zone shield), in the newer of its two ways of drawing glass; for the older one, which draws the ship you are seated in among others, the plugin puts them in the same two slots itself. The water changes that picture in separate ways, each with its own setting:
+
+- **Drops and trails** are small lenses: the scene taken from a little to one side, further the steeper the water's surface. Small drops are steeper, so a bright light behind the pane scatters into sparkles in the specks around it.
+- **Mist:** the pane between drops is fogged. The view there is dimmed and blurred, and a drop, its trail and the path it has just swept are clear windows through it.
+- **Frost:** fine, rough grain over the whole wet pane breaks the view up, like frosted glass. Also cleared by drops.
+- **Warble** (off by default): slow, wide ripples of a film of water running over the pane.
+
+One master setting, distortion, scales how far all of these bend the view; it does not change how much of each there is. A sample that would land on something in front of the pane is not used. On the side the water is on, the sky's reflection and the sun's glint are added.
+
+### Air pressure
+
+Weather needs air. Every effect is scaled by the air pressure at the camera, 0 in vacuum to 1 at a full atmosphere. It is the game's own air density there (`MyPlanet.GetAirDensity`, the value that drives atmospheric thrusters and parachutes), which is also what Realistic Sound Plus muffles sound by at its default settings, so the two mods agree on where the air ends.
+
+- **Build-up** (snow, dust, wet surfaces): nothing new arrives in vacuum, and what is there goes up to five times sooner, by patches shrinking as always.
+- **Drops:** the drop amount is multiplied by the pressure, so drops go one by one and shrink as they go. The real drops near the camera also boil off, in a couple of seconds in vacuum.
 
 ### Fall speed
 
@@ -43,6 +71,7 @@ Ctrl+W opens and closes the menu while you are in a world. It sits to the right 
 
 - **Storm:** intensity, material, build time, fade time.
 - **Wind:** direction (0 to 360 degrees) and speed, each with an AUTO switch that locks the slider and takes the value from the game's weather; fall speed; FROM VIEW sets the direction from where you are looking.
+- **Rain:** drop size, drop amount (0 to 4, with AUTO), distortion (master, 1 is normal), glass mist (0 to 1), glass frost (0 to 1), water warble (0 = off).
 - **Surfaces:** scatter, sealed rooms on/off, terrain on/off, debug view.
 - **Buttons:** Fill and Clear set everything to fully covered or bare at once; Shaders rebuilds the overlay; Hot reload swaps in the newest DLL.
 
@@ -64,6 +93,10 @@ AUTO is a stand-in for now: direction is the way the game's current storm is tra
 | `/ws speed 8`, `/ws speed auto` | Wind speed in m/s, or automatic |
 | `/ws fall 1.5`, `/ws build 30`, `/ws fade 120` | Fall speed, build time, fade time |
 | `/ws scatter 0.3`, `/ws probe 0.6` | Speck amount; sealed-room probe distance in cells |
+| `/ws drops size 1`, `/ws drops amount 1`, `/ws drops amount auto`, `/ws drops bend 1` | Rain drops: size (0.4 to 3), how many (0 to 2), how far the ones on glass bend the view (0 to 3) |
+| `/ws drops push 1` | How hard moving air pushes drops (0 to 4). 1 is the realistic amount, 0 leaves gravity alone. Not in the menu |
+| `/ws drops peak 50` | Air speed across a surface (m/s) at which rain on it reaches its peak movement, fully streaked. Also in the menu's Wind section |
+| `/ws drops mist 0.3`, `/ws drops frost 0.3`, `/ws drops film 0` | Mist and frost on wet glass (0 to 1); the wide warble (0 to 2, 0 = off) |
 | `/ws shelter on`, `/ws shelter off` | Sealed-room test, and its status |
 | `/ws terrain on`, `/ws terrain off` | Terrain collects or not |
 | `/ws debug` | Toggle the debug view |
@@ -108,7 +141,7 @@ powershell -ExecutionPolicy Bypass -File "D:\Projects\Space Engineers Stuff\Plug
 powershell -ExecutionPolicy Bypass -File "D:\Projects\Space Engineers Stuff\Plugins\Weather Surfaces\tools\hotreload-check.ps1"
 ```
 
-Both run without the game. `check.ps1` compiles the override against the installed game's block, character and terrain shaders, reads the plugin's buffer layout back out of the compiled shader and compares it with what the plugin writes, applies every game patch, and tests the sealed-room flood, the position maths and the build-up rules. `hotreload-check.ps1` starts the bootstrap, reloads twice and checks the game patches always belong to the newest copy. Run both after a game update.
+All three run without the game. `sim-check.ps1` runs the rain drop simulation on a real graphics device, checks that it draws, and can write a water map to a picture. `check.ps1` compiles the override against the installed game's block, character and terrain shaders, reads the plugin's buffer layout back out of the compiled shader and compares it with what the plugin writes, applies every game patch, and tests the sealed-room flood, the position maths and the build-up rules. `hotreload-check.ps1` starts the bootstrap, reloads twice and checks the game patches always belong to the newest copy. Run both after a game update.
 
 ## Known limits of this build
 
@@ -129,4 +162,10 @@ Both run without the game. `check.ps1` compiles the override against the install
 - Where two covered panes overlap on screen, the game's order-independent blending decides the mix rather than strict front-to-back order.
 - Which blocks count as see-through panes is decided by name. A modded window whose name has none of `Window`, `Cockpit` or `Canopy` collects on its outside but shows nothing from indoors; a thick block with one of those words in its name may show outside snow on its room-side glass.
 - The map has one value per grid cell, so it cannot tell a block's inner details from its outer ones. Parts inside a block that sits in the hull (a cockpit's dashboard under its canopy, for example) can collect as if they were outside.
+- For the same reason, two things inside a window block's own cell are not told apart. A window with an inner and an outer pane shows drops (or the back of the snow) on both when seen from indoors, and the frame faces on the room side of a slanted window collect as if they were outside. The fix is to read where the glass sits in each window model and pass that to the shader; not done yet.
+- Wet glass shows only solid things behind the pane, bent or blurred. Where mist or the film covers a pane, the pane is drawn solid, so other see-through things behind it (another pane, smoke, thruster flames) are mixed in by the game's blending without being bent or blurred, and show fainter than through dry glass.
+- Real drops, trails and merging exist only within about 1.3 m of the camera, on the one grid the camera is in or beside. Beyond that, and on other grids, the ground and characters, there are only the small drops.
+- A surface reads the water map it faces most squarely, so two surfaces directly behind one another along a grid axis show the same drops, and on a steeply slanted pane drops are stretched a little.
+- The water maps do not know which surfaces are indoors. Drops are simply not shown where a surface is sheltered, so a drop can appear to run out from under a sheltered edge.
+- After roughly half an hour of small drops sliding on an object, they rearrange once (the added-up distance wraps to keep the numbers exact).
 - Reflections do not show the layer.

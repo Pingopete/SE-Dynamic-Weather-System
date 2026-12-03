@@ -38,12 +38,29 @@ namespace WeatherSurfaces
         //   55     planet the camera is on: xyz centre relative to the camera, w how far its terrain reaches (0 = none)
         //   56     flow for anything standing still: wind + fall, world axes, m/s
         //   57..64 the same for each entry, less the entry's own velocity
+        //   65     rain drops: x size, y how many, z how far drops on glass bend the view, w 1 = set, 2 = set and small drops leave trails
+        //   66     air: x fall speed of the material (m/s), y air density, z what air speeds are multiplied by before they act on drops, w 1 = set
+        //   67, 68 rain drops on anything standing still: how far carried (xyz) and the path length (w); how fast now (xyz), w 1 = set
+        //   69..84 the same pair for each entry, in the entry's own frame
+        //   85..102, 103..120  the same again for medium drops, then for small ones (67..84 are large ones)
+        //   121    x the clock drops come and go on (seconds, faster in heavier rain, wrapped), y storm intensity now, z mist on glass, w water film
+        //   122    rain drop simulation: xyz middle of its square in the grid's own metres, w which entry it belongs to (-1 none)
+        //   123    xyz what to take off a position in that entry's box to get the grid's own metres, w how hard it is raining (eased)
+        //   124    x metres the water maps repeat over, y half the side of the square in use, z metres per map pixel, w frost on glass
         // New fields are added at the END, so a shader built for an older layout still reads what it expects
         // during the moments after a hot reload when it is still the one in use.
         private const int HeaderVectors = 7;
         private const int EntryVectors = 6;
-        private const int TailVectors = 1 + 1 + Scene.MaxEntries;
+        private const int MotionVectors = 2 + Scene.MaxEntries * 2;   // one pair for the ground, one per entry
+        private const int TailVectors = 1 + 1 + Scene.MaxEntries + 1 + 1 + MotionVectors * 3 + 1 + 3;
+        private const int AirIndex = RainIndex + 4;
+        private const int MotionIndex = AirIndex + 4;
+        private const int MotionMIndex = MotionIndex + MotionVectors * 4;
+        private const int MotionSIndex = MotionMIndex + MotionVectors * 4;
+        private const int StormIndex = MotionSIndex + MotionVectors * 4;
+        private const int SimIndex = StormIndex + 4;
         private const int FlowIndex = PlanetIndex + 4;
+        private const int RainIndex = FlowIndex + 4 + Scene.MaxEntries * 4;
         private const int PlanetIndex = (HeaderVectors + Scene.MaxEntries * EntryVectors) * 4;
         private const int FloatCount = (HeaderVectors + Scene.MaxEntries * EntryVectors + TailVectors) * 4;
 
@@ -54,6 +71,21 @@ namespace WeatherSurfaces
         }
 
         public static bool Ready { get; private set; }
+
+        /// <summary>
+        /// The game has two ways of drawing glass. The newer one gives the glass shader the finished
+        /// picture of everything solid and its depth (slots 18 and 21); the older one, used for the
+        /// ship you are seated in among others, leaves those slots empty. Rain drops on glass need
+        /// both to show the view through them, so the plugin fills the slots for the older pass.
+        /// </summary>
+        public static bool SceneForOldGlass { get; private set; }
+
+        private const int SceneColorSlot = 18;   // LBUFFER_SLOT in the game's shaders
+        private const int SceneDepthSlot = 21;   // DEPTHBUFFER_SLOT
+        private static Type _oldGlassPass;
+        private static Func<ShaderResourceView> _sceneColor;
+        private static Func<ShaderResourceView> _sceneDepth;
+        private static int _sceneErrors;
 
         private static readonly Scene.Frame Frame = new Scene.Frame();
 
@@ -112,6 +144,10 @@ namespace WeatherSurfaces
                 else
                     Plugin.Log("Transparent pass hook not found; glass panes will not collect.");
 
+                SceneForOldGlass = FindScene();
+                if (!SceneForOldGlass)
+                    Plugin.Log("Scene picture for the older glass pass not found; rain drops on the glass of the ship you are seated in will not show the view through them.");
+
                 _stopped = false;
                 Ready = true;
                 Plugin.Log("Render pass hooks installed (constants b" + ConstantSlot + ", sealed-room maps t" + TextureSlot + ").");
@@ -157,7 +193,10 @@ namespace WeatherSurfaces
                 }
 
                 Constants data = default;
-                Fill(data.Data, Frame, camera, _view != null);
+                // Seconds since the game thread last added up the drop travel. Capped, so drops stop when the game is paused.
+                double ahead = (System.Diagnostics.Stopwatch.GetTimestamp() - Frame.MotionTicks) / (double)System.Diagnostics.Stopwatch.Frequency;
+                RunDrops(device, camera, ahead);
+                Fill(data.Data, Frame, camera, _view != null, (float)Math.Max(0.0, Math.Min(ahead, 0.1)));
                 device.ImmediateContext.UpdateSubresource(ref data, _constants);
             }
             catch (Exception ex)
@@ -166,8 +205,70 @@ namespace WeatherSurfaces
             }
         }
 
+        private static int _simEntry = -1;
+        private static Vector3 _simCentre, _simOrigin;
+        private static float _dropLevel;
+        private static long _lastDrops;
+
+        // The rain drop simulation (DropSim.cs) belongs to the grid the camera is in or right beside.
+        // It runs here, once a frame, before anything is drawn.
+        private static void RunDrops(Device device, Vector3D camera, double sinceGameUpdate)
+        {
+            long now = System.Diagnostics.Stopwatch.GetTimestamp();
+            float seconds = _lastDrops == 0 ? 0f : (float)Math.Min((now - _lastDrops) / (double)System.Diagnostics.Stopwatch.Frequency, 0.1);
+            _lastDrops = now;
+
+            // No game updates for a while means the game is paused or loading: hold everything still.
+            if (sinceGameUpdate > 0.25)
+                seconds = 0f;
+
+            // Drops follow how hard it is raining now, eased over a few seconds.
+            bool raining = WeatherState.Type == WeatherState.TypeRain;
+            float want = raining ? WeatherState.Intensity : 0f;
+            _dropLevel += MathHelper.Clamp(want - _dropLevel, -seconds / 3f, seconds / 3f);
+
+            _simEntry = -1;
+            if (_dropLevel <= 0f && DropSim.DropCount == 0)
+                return;
+
+            for (int i = 0; i < Frame.Count; i++)
+            {
+                ref Scene.Entry entry = ref Frame.Entries[i];
+                if (entry.AtlasX == Scene.CharacterEntry)
+                    continue;
+
+                Vector3D local = Vector3D.Transform(camera, entry.WorldInv);
+                Vector3D cell = local * entry.Scale + entry.Offset;
+                Vector3D margin = entry.Scale * DropSim.Reach;
+                if (cell.X < -margin.X || cell.Y < -margin.Y || cell.Z < -margin.Z
+                    || cell.X > entry.Size.X + margin.X || cell.Y > entry.Size.Y + margin.Y || cell.Z > entry.Size.Z + margin.Z)
+                    continue;
+
+                var input = new DropSim.Inputs
+                {
+                    Grid = entry.Id,
+                    Camera = (Vector3)local,
+                    Up = entry.UpLocal,
+                    Air = entry.AirLocal,
+                    Seconds = seconds,
+                    Level = _dropLevel,
+                    Amount = WeatherState.RainDropAmountNow,
+                    Size = WeatherState.RainDropSize,
+                };
+
+                if (DropSim.Step(device, ref input))
+                {
+                    _simEntry = i;
+                    _simCentre = (Vector3)local;
+                    _simOrigin = (Vector3)(entry.Offset / entry.Scale);
+                }
+
+                break;
+            }
+        }
+
         /// <summary>Writes the constant buffer contents. Separate and free of Direct3D so it can be checked without the game.</summary>
-        internal static void Fill(float* f, Scene.Frame frame, Vector3D camera, bool mapsBound)
+        internal static void Fill(float* f, Scene.Frame frame, Vector3D camera, bool mapsBound, float ahead)
         {
             for (int i = 0; i < FloatCount; i++)
                 f[i] = 0f;
@@ -191,6 +292,32 @@ namespace WeatherSurfaces
             Put(f + FlowIndex, frame.GroundFlow, 0f);
             for (int i = 0; i < frame.Count; i++)
                 Put(f + FlowIndex + 4 + i * 4, frame.Entries[i].Flow, 0f);
+            Put(f + RainIndex, new Vector3(WeatherState.RainDropSize, WeatherState.RainDropAmountNow, WeatherState.RainBend), WeatherState.RainSmallTrails ? 2f : 1f);
+            Put(f + AirIndex, new Vector3(WeatherState.FallSpeedNow, MathHelper.Clamp(WeatherState.AirDensity, 0f, 2f), WeatherState.AirScale), 1f);
+
+            // Drop travel is added up on the game thread; carry it on to the moment being drawn.
+            PutMotion(f + MotionIndex, frame.GroundMoved, frame.GroundPath, frame.GroundRate, ahead);
+            PutMotion(f + MotionMIndex, frame.GroundMovedM, frame.GroundPathM, frame.GroundRateM, ahead);
+            PutMotion(f + MotionSIndex, frame.GroundMovedS, frame.GroundPathS, frame.GroundRateS, ahead);
+            for (int i = 0; i < frame.Count; i++)
+            {
+                ref Scene.Entry moving = ref frame.Entries[i];
+                PutMotion(f + MotionIndex + 8 + i * 8, moving.Moved, moving.Path, moving.Rate, ahead);
+                PutMotion(f + MotionMIndex + 8 + i * 8, moving.MovedM, moving.PathM, moving.RateM, ahead);
+                PutMotion(f + MotionSIndex + 8 + i * 8, moving.MovedS, moving.PathS, moving.RateS, ahead);
+            }
+
+            f[StormIndex] = frame.Supply + frame.SupplyRate * ahead;
+            f[StormIndex + 1] = WeatherState.StormHere;
+            f[StormIndex + 2] = WeatherState.RainMist;
+            f[StormIndex + 3] = WeatherState.RainFilm;
+
+            Put(f + SimIndex, _simCentre, _simEntry);
+            Put(f + SimIndex + 4, _simOrigin, _dropLevel);
+            f[SimIndex + 8] = DropSim.Period;
+            f[SimIndex + 9] = DropSim.Reach;
+            f[SimIndex + 10] = DropSim.Period / DropSim.Resolution;
+            f[SimIndex + 11] = WeatherState.RainFrost;
 
             for (int i = 0; i < frame.Count; i++)
             {
@@ -206,6 +333,13 @@ namespace WeatherSurfaces
                 Put(e + 16, new Vector3(entry.PX, entry.PY, entry.PZ), 0f);
                 Put(e + 20, new Vector3(entry.NX, entry.NY, entry.NZ), 0f);
             }
+        }
+
+        // How far drops have been carried, carried on to the moment being drawn, and how fast they are going.
+        private static void PutMotion(float* target, Vector3 moved, float path, Vector3 rate, float ahead)
+        {
+            Put(target, moved + rate * ahead, path + rate.Length() * ahead);
+            Put(target + 4, rate, 1f);
         }
 
         private static void Put(float* target, Vector3 xyz, float w)
@@ -281,7 +415,11 @@ namespace WeatherSurfaces
 
             try
             {
-                Bind(_contextFromPass(__instance));
+                DeviceContext context = _contextFromPass(__instance);
+                Bind(context);
+
+                if (SceneForOldGlass && context != null && __instance.GetType() == _oldGlassPass)
+                    BindScene(context);
             }
             catch (Exception ex)
             {
@@ -304,6 +442,63 @@ namespace WeatherSurfaces
             }
         }
 
+        private static bool FindScene()
+        {
+            try
+            {
+                Type gbuffer = AccessTools.TypeByName("VRage.Render11.Resources.MyGBuffer");
+                Type bindable = AccessTools.TypeByName("VRage.Render11.Resources.ISrvBindable");
+                Type depthStencil = AccessTools.TypeByName("VRage.Render11.Resources.IDepthStencil");
+                _oldGlassPass = AccessTools.TypeByName("VRageRender.MyTransparentModelPass");
+                if (gbuffer == null || bindable == null || depthStencil == null || _oldGlassPass == null)
+                    return false;
+
+                FieldInfo main = AccessTools.Field(gbuffer, "Main");
+                PropertyInfo color = AccessTools.Property(gbuffer, "LBuffer");
+                PropertyInfo resolved = AccessTools.Property(gbuffer, "ResolvedDepthStencil");
+                PropertyInfo depth = AccessTools.Property(depthStencil, "SrvDepth");
+                PropertyInfo view = AccessTools.Property(bindable, "Srv");
+                if (main == null || color == null || resolved == null || depth == null || view == null)
+                    return false;
+
+                Expression buffer = Expression.Field(null, main);
+                _sceneColor = Expression.Lambda<Func<ShaderResourceView>>(Expression.Convert(
+                    Expression.Property(Expression.Convert(Expression.Property(buffer, color), bindable), view), typeof(ShaderResourceView))).Compile();
+                _sceneDepth = Expression.Lambda<Func<ShaderResourceView>>(Expression.Convert(
+                    Expression.Property(Expression.Convert(Expression.Property(Expression.Property(buffer, resolved), depth), bindable), view), typeof(ShaderResourceView))).Compile();
+                return true;
+            }
+            catch (Exception ex)
+            {
+                Plugin.Log("Scene picture lookup failed: " + ex.Message);
+                return false;
+            }
+        }
+
+        // Raw Direct3D, like the plugin's own slots. If the picture happens to be the target being
+        // drawn to at that moment, Direct3D leaves the slot empty by itself and the shader falls back.
+        private static void BindScene(DeviceContext context)
+        {
+            try
+            {
+                ShaderResourceView color = _sceneColor();
+                ShaderResourceView depth = _sceneDepth();
+                if (color == null || depth == null)
+                    return;
+
+                context.PixelShader.SetShaderResource(SceneColorSlot, color);
+                context.PixelShader.SetShaderResource(SceneDepthSlot, depth);
+            }
+            catch (Exception ex)
+            {
+                if (System.Threading.Interlocked.Increment(ref _sceneErrors) == 3)
+                {
+                    SceneForOldGlass = false;
+                    Plugin.Log("Scene picture for the older glass pass turned off after errors: " + ex.Message);
+                }
+            }
+        }
+
         private static void Bind(DeviceContext context)
         {
             if (context == null)
@@ -315,6 +510,8 @@ namespace WeatherSurfaces
 
             context.PixelShader.SetConstantBuffer(ConstantSlot, constants);
             context.PixelShader.SetShaderResource(TextureSlot, _view);
+            context.PixelShader.SetShaderResource(DropSim.TextureSlot, DropSim.View);
+            context.PixelShader.SetSampler(DropSim.SamplerSlot, DropSim.Sampler);
         }
 
         /// <summary>Call after the patches are removed.</summary>
@@ -335,6 +532,7 @@ namespace WeatherSurfaces
             try { view?.Dispose(); } catch { }
             try { texture?.Dispose(); } catch { }
             try { constants?.Dispose(); } catch { }
+            DropSim.Reset();
         }
 
         private static void LogError(string where, Exception ex)

@@ -42,6 +42,14 @@ struct WS_Entry
     float4 depthNeg;    // build-up on the -X, -Y, -Z sides
 };
 
+// How rain drops on one object are carried along its surfaces. The plugin adds the distance up
+// frame by frame (see WS_Runners for why), in the object's own frame.
+struct WS_Motion
+{
+    float4 moved;       // xyz = how far drops have been carried so far, metres (wrapped); w = the length of that path, metres (wrapped)
+    float4 rate;        // xyz = how fast they are being carried now, m/s; w = 1 when set
+};
+
 // The plugin's own buffer and texture (ShelterFeed.cs), in slots the game does not use.
 // When they are not bound everything here reads zero and the simple fallback is used.
 // New fields go at the END (see ShelterFeed.cs).
@@ -58,11 +66,28 @@ cbuffer WS_Extra : register(b12)
     float4 ws_planet;       // planet the camera is on: xyz = centre relative to the camera, w = how far its terrain reaches (0 = none)
     float4 ws_flowGround;   // velocity of the falling material for anything standing still: wind + fall, world axes, m/s
     float4 ws_entryFlow[8]; // the same for each entry, less the entry's own velocity
+    float4 ws_rain;         // rain drops: x = size (1 = normal), y = how many (1 = normal), z = how far drops on glass bend the view (1 = normal), w = 1 when set
+    float4 ws_air;          // x = fall speed of the material (m/s), y = air density (1 = Earth at sea level, 0 = none), z = what air speeds are multiplied by before they act on drops (see the peak wind speed setting), w = 1 when set
+    WS_Motion ws_motionGround;  // how rain drops are being carried on anything standing still (world axes)
+    WS_Motion ws_motion[8];     // the same for each entry, in the entry's own frame
+    WS_Motion ws_motionMGround; // the two above are for large drops; these are the same for medium ones
+    WS_Motion ws_motionM[8];
+    WS_Motion ws_motionSGround; // and for small ones
+    WS_Motion ws_motionS[8];
+    float4 ws_storm;            // x = the clock drops come and go on (seconds, faster in heavier rain, wrapped), y = storm intensity now, z = mist on glass, w = water film
+    float4 ws_sim;              // rain drop simulation: xyz = middle of its square in the grid's own metres, w = which entry it belongs to (-1 none)
+    float4 ws_simOrigin;        // xyz = what to take off a position in that entry's box to get the grid's own metres, w = how hard it is raining (eased)
+    float4 ws_simInfo;          // x = metres the water maps repeat over, y = half the side of the square in use, z = metres per map pixel, w = frost on glass
 };
 
 // Every sealed-room map side by side along X. One value per grid cell: how much of the
 // build-up is kept out (1 in a sealed room or a solid block, 0 in the open).
 Texture3D<float> WS_SealedMap : register(t40);
+
+// The rain drop simulation's water maps (DropSim.cs): one looking along each axis of the grid the
+// camera is in. Red = drops, green = where a drop has lately wiped, blue = the trails drops left.
+Texture2DArray<float4> WS_Water : register(t41);
+SamplerState WS_WaterSampler : register(s12);
 
 // The camera offset the plugin sends is wrapped to this many metres, so every noise
 // lattice below must repeat on a period that divides it (period = 256 * cells per metre).
@@ -409,14 +434,14 @@ float WS_Hash2(float2 id, float seed)
 
 // The frame a surface's water is worked out in: the object the pixel belongs to, so that drops
 // stay put on a moving ship, or the world for the ground. Gives the pixel's position in metres
-// in that frame, the frame's three axes in world space, and the flow past the object.
-void WS_RainFrame(float3 camRel, bool terrain, out float3 pos, out float3 ax, out float3 ay, out float3 az, out float3 flow)
+// in that frame, the frame's three axes in world space, and which entry it is (-1 = the ground).
+void WS_RainFrame(float3 camRel, bool terrain, out float3 pos, out float3 ax, out float3 ay, out float3 az, out int index)
 {
     pos = camRel + WS_CAM_MOD;
     ax = float3(1, 0, 0);
     ay = float3(0, 1, 0);
     az = float3(0, 0, 1);
-    flow = ws_flowGround.xyz;
+    index = -1;
 
     [branch]
     if (!terrain && ws_tune.w > 0.5)
@@ -443,114 +468,534 @@ void WS_RainFrame(float3 camRel, bool terrain, out float3 pos, out float3 ax, ou
                 ay = e.row1.xyz / scale.y;
                 az = e.row2.xyz / scale.z;
                 pos = cell / scale;
-                flow = ws_entryFlow[i].xyz;
+                index = i;
                 break;
             }
         }
     }
 }
 
-// Water on a surface, in a flat picture of it: st.x runs the way the water slides, st.y across.
-//   speed  = how fast drops slide, m/s (0 on a level surface in still air)
-//   amount = how wet, 0 to 1
-// Returns x = how much water is at this spot (0 to 1), yz = which way its surface leans there
-// (along, across), for the light to catch.
-float3 WS_RainDrops(float2 st, float speed, float amount, float dist)
+// The three rain settings from the menu: x = drop size, y = how many drops, z = how far drops
+// on glass bend the view. All 1 when the plugin is not sending them.
+float3 WS_RainTune()
 {
-    float3 result = float3(0, 0, 0);
-    float time = frame_.frameTime;
-
-    // Beads: small drops that sit where they landed, on every wet surface. Each lives for a
-    // while, dries off, and another turns up somewhere else.
-    {
-        float size = 0.022;
-        float2 id = floor(st / size);
-        float life = frac(time * (0.03 + 0.05 * WS_Hash2(id, 2.0)) + WS_Hash2(id, 3.0));
-        float alive = smoothstep(0.0, 0.08, life) * (1.0 - smoothstep(0.75, 1.0, life));
-        float present = step(WS_Hash2(id, 1.0), amount * 0.55) * alive;
-
-        float2 centre = (id + 0.5 + (float2(WS_Hash2(id, 4.0), WS_Hash2(id, 5.0)) - 0.5) * 0.55) * size;
-        float radius = size * (0.14 + 0.26 * WS_Hash2(id, 6.0));
-        float2 d = (st - centre) / radius;
-        float bead = saturate(1.0 - dot(d, d)) * present;
-
-        result = float3(bead, d * bead);
-    }
-
-    // Runners: drops heavy enough to slide. Each keeps to its own lane at its own speed, wanders
-    // a little, and leaves a thin trail behind it.
-    [branch]
-    if (speed > 0.0)
-    {
-        float lane = 0.05;
-        float column = floor(st.y / lane);
-        float r1 = WS_Hash2(float2(column, 0.0), 7.0);
-
-        float pace = speed * (0.35 + 1.3 * r1 * r1);
-        float u = st.x - time * pace + r1 * 9.7;       // position in a picture that moves with the lane's drops
-        float spacing = 0.45 + 0.5 * WS_Hash2(float2(column, 0.0), 8.0);
-        float2 id = float2(column, floor(u / spacing));
-
-        // Fewer runners when barely moving: on a nearly level surface most water just sits.
-        float present = step(WS_Hash2(id, 9.0), amount * 0.6 * saturate(speed * 8.0));
-
-        float head = (id.y + 0.3 + 0.4 * WS_Hash2(id, 10.0)) * spacing;
-        float ahead = u - head;                         // > 0 in front of the drop, < 0 behind it
-        float centre = (column + 0.5 + (WS_Hash2(id, 11.0) - 0.5) * 0.45) * lane + sin(u * 23.0 + r1 * 6.28) * lane * 0.08;
-        float aside = st.y - centre;
-
-        float2 radii = float2(0.013, 0.008) * (0.7 + 0.6 * WS_Hash2(id, 12.0));
-        float2 d = float2(ahead, aside) / radii;
-        float drop = saturate(1.0 - dot(d, d)) * present;
-
-        float tail = clamp(0.10 + speed * 0.5, 0.10, 0.40);
-        float width = radii.y * 0.55;
-        float trail = saturate(1.0 - (aside * aside) / (width * width)) * saturate(1.0 + ahead / tail) * step(ahead, 0.0) * present * 0.45;
-
-        result.x = max(result.x, max(drop, trail));
-        result.yz += d * drop + float2(0.0, aside / width) * trail;
-    }
-
-    // Too small to see from far off, where they would only sparkle.
-    return result * saturate(1.0 - dist / 25.0);
+    return ws_rain.w > 0.5 ? max(ws_rain.xyz, float3(0.25, 0.0, 0.0)) : float3(1, 1, 1);
 }
 
-// The water at a pixel. Returns how much (0 to 1), and `lean`: which way the water's surface
-// tilts there, in world space, to be added to the surface's normal.
-float WS_Rain(float3 camRel, float3 geomN, bool terrain, float wet, out float3 lean)
+// Smooth one- and two-dimensional noise, 0 to 1.
+float WS_Noise1(float x, float lane, float salt)
+{
+    float i = floor(x);
+    float f = x - i;
+    f = f * f * (3.0 - 2.0 * f);
+    return lerp(WS_Hash2(float2(i, lane), salt), WS_Hash2(float2(i + 1.0, lane), salt), f);
+}
+
+float WS_Noise2(float2 p, float salt)
+{
+    float2 i = floor(p);
+    float2 f = p - i;
+    f = f * f * (3.0 - 2.0 * f);
+    return lerp(
+        lerp(WS_Hash2(i, salt), WS_Hash2(i + float2(1, 0), salt), f.x),
+        lerp(WS_Hash2(i + float2(0, 1), salt), WS_Hash2(i + float2(1, 1), salt), f.x), f.y);
+}
+
+// The storm as the plugin sends it: x = the clock drops come and go on (seconds, running faster
+// the harder it rains), y = how hard it is raining now, z = mist on glass, w = water film.
+float4 WS_Storm()
+{
+    return ws_motionMGround.rate.w > 0.5 ? ws_storm : float4(frame_.frameTime, 0.5, 0.0, 0.0);
+}
+
+// Everything below describes water in a flat picture of the surface, in metres. The picture's
+// two axes are fixed on the surface; they do not turn with the wind. Water is returned as
+//   x  = how much of this spot is under water (0 to 1)
+//   yz = which way the water's surface slopes here, along the picture's two axes: 0 on top of a
+//        drop, about 1 at its rim, pointing away from the drop's middle
+//   w  = how high the water stands here (0 to 1)
+float4 WS_AddWater(float4 drops, float4 more)
+{
+    return float4(max(drops.x, more.x), drops.yz + more.yz, max(drops.w, more.w));
+}
+
+// How drops of one size are being carried on this surface, laid into the picture.
+//
+// Where a drop is does NOT come from the clock times a speed: with that, the smallest change in
+// speed (a gust, a ship picking up pace) moves every drop by that change times all the time that
+// has passed, and they leap about. The plugin adds up, frame by frame, how far drops of each size
+// have been carried on each object, and whole sheets of drops are slid that far.
+struct WS_Carry
+{
+    float2 gone;    // how far they have been carried so far
+    float2 dir;     // which way they are going now (unit length)
+    float speed;    // how fast, m/s; 0 while their grip on the surface holds them
+    float steady;   // that speed over the full carrying speed (which is not all along this surface)
+    float path;     // the length of the whole way carried
+};
+
+WS_Carry WS_CarryOf(float4 moved, float4 rate, float3 nL, float3 e1, float3 e2)
+{
+    float3 slide = rate.xyz - nL * dot(rate.xyz, nL);
+    float speed = length(slide);
+    bool sliding = rate.w > 0.5 && speed > 0.004;
+
+    WS_Carry c;
+    c.gone = float2(dot(moved.xyz, e1), dot(moved.xyz, e2));
+    c.dir = sliding ? float2(dot(slide, e1), dot(slide, e2)) / speed : float2(1, 0);
+    c.speed = sliding ? speed : 0.0;
+    c.steady = saturate(speed / max(length(rate.xyz), 1e-4));
+    c.path = moved.w;
+    return c;
+}
+
+// What one size of drop is like.
+struct WS_Kind
+{
+    float cell;         // spacing of the places a drop can be, m
+    float rMin, rMax;   // radius of a full-grown drop, m
+    float jitter;       // how far from the middle of its place a drop may sit (0 to 0.5)
+    float drawn;        // how much longer than wide once it moves at all
+    float stretch;      // further lengthening per m/s
+    float trail;        // seconds its streak holds water (0 = leaves none)
+    float reachMax;     // and the longest that streak gets, m
+    float wander;       // how far its path swings to either side, m
+    float wanderLen;    // over what distance, m
+    float stride;       // length of its fits and starts, m (0 = moves evenly)
+    float lifeTime;     // seconds of rain one drop lasts
+    float lifeRun;      // metres of travel one drop lasts
+    float gain;         // how strongly its surface bends light (small drops are steeper)
+    float salt;
+};
+
+// Large, medium, small, and specks (small ones that only show up close).
+//                                   cell    rMin    rMax    jit  drawn stretch trail reach  wander wLen  stride life  run  gain  salt
+static const WS_Kind WS_KINDS[4] =
+{
+    { 0.26,   0.0055, 0.0095, 0.2, 0.45, 0.6,    3.0,  0.7,   0.018, 0.14, 0.043, 45.0, 2.5, 1.0,   0.0 },
+    { 0.08,   0.0030, 0.0055, 0.2, 0.30, 1.5,    0.8,  0.06,  0.004, 0.04, 0.0,   35.0, 0.5, 1.2, 200.0 },
+    { 0.018,  0.0014, 0.0040, 0.1, 0.05, 0.4,    0.5,  0.08,  0.0035, 0.02, 0.03,  30.0, 0.2, 1.6, 400.0 },
+    { 0.0065, 0.0006, 0.0019, 0.1, 0.05, 0.5,    0.0,  0.0,   0.0013, 0.008, 0.012, 25.0, 0.1, 2.5, 600.0 }
+};
+
+// The sheets of drops laid over one another. Listed large to small, because a larger drop's
+// fresh path takes the smaller drops that were in it.
+struct WS_SheetOf
+{
+    int kind;           // which row of WS_KINDS
+    int size;           // which carrying it rides on: 0 large, 1 medium, 2 small
+    float factor;       // its share of the distance carried, so drops of one size overtake one another
+    float2 turned;      // cosine and sine of the lattice's own fixed angle, so sheets do not line up
+    float2 shift;       // and its own offset
+    float2 shiftSet;    // further offset for each extra set (see `total` in WS_RainDrops)
+    int reach;          // how many places ahead to look for the drop whose streak this is
+    int sets;           // how many sets it can be stacked to
+    float share;        // how many of its places are taken when the surface is fully wet
+};
+
+// The small drops are spread over several sheets on purpose. A sheet moves as one, so with a
+// single sheet every small drop would set off at the same moment and at the same pace. Here
+// some ride with the small size (which lets go in a stronger wind) and some with the medium
+// size (which lets go sooner), each sheet at its own share of the distance; and on top of that
+// every drop goes in fits and starts of its own.
+static const WS_SheetOf WS_LAYERS[9] =
+{
+    //k  s  factor  turned             shift            shiftSet           reach sets share
+    { 2, 2, 0.5,     1.0,    0.0,      0.0,    0.0,     0.0071, 0.0113,    8,    4,   0.17 },
+    { 2, 2, 0.8,     0.7317, 0.6816,   0.0041, 0.0093,  0.0053, 0.0029,    8,    4,   0.17 },
+    { 2, 2, 1.2,    -0.2675, 0.9636,   0.0113, 0.0027,  0.0037, 0.0081,    8,    4,   0.17 },
+    { 2, 1, 0.35,    0.3624, 0.9320,   0.0067, 0.0131,  0.0091, 0.0043,    8,    4,   0.17 },
+    { 2, 1, 0.7,    -0.8011, 0.5985,   0.0019, 0.0057,  0.0023, 0.0109,    8,    4,   0.16 },
+    { 2, 1, 1.1,     0.9801, 0.1987,   0.0149, 0.0071,  0.0061, 0.0017,    8,    4,   0.16 },
+    { 3, 2, 0.6,     0.9211, 0.3894,   0.0,    0.0,     0.0031, 0.0047,    2,    4,   0.25 },
+    { 3, 2, 1.0,    -0.5048, 0.8632,   0.0023, 0.0011,  0.0017, 0.0029,    2,    4,   0.25 },
+    { 3, 1, 0.6,     0.1700, 0.9854,   0.0037, 0.0043,  0.0041, 0.0013,    2,    4,   0.25 }
+};
+
+// The drop in one place of a sheet, seen from a spot `q` on the sheet. `id` is the place.
+//
+// A drop has a life. It lands small, swells as more rain joins it, and at the end it is gone and
+// a new small one takes the place. The life is measured in rain fallen (`clock`) and in distance
+// carried, so drops turn over faster in heavy rain, and faster still when the wind is driving
+// them off the surface.
+//
+// While its size is being carried, a drop runs: it stretches into a teardrop, follows a
+// wandering path of its own (the calmer the air, the wider it swings), and leaves a streak
+// behind it along that same path. The streak stays where it was laid, thins, parts into a
+// line of small beads and dries. The path it has swept stays clear of smaller drops for longer.
+//   factor  = this sheet's share of the distance carried
+//   lumps   = noise fixed on the surface: where a drying streak holds on longest
+//   cleared = raised to how freshly a drop has swept this spot (1 just now)
+float4 WS_DropAt(float2 q, float2 id, WS_Kind k, WS_Carry c, float factor, float chance, float clock, float lumps, inout float cleared)
+{
+    float4 result = float4(0, 0, 0, 0);
+
+    float2 perp = float2(-c.dir.y, c.dir.x);
+    float pace = c.speed * factor;
+    float moving = saturate(pace * 20.0);
+
+    float2 home = (id + 0.5 + (float2(WS_Hash2(id, k.salt + 10.0), WS_Hash2(id, k.salt + 11.0)) - 0.5) * (2.0 * k.jitter)) * k.cell;
+    float2 rel = q - home;
+    float side = dot(rel, perp);
+    float fromHome = dot(rel, c.dir);
+
+    // Wind straightens a path; gravity alone lets it wander.
+    float wanderNow = k.wander * c.steady * (1.0 - smoothstep(0.35, 0.9, pace));
+
+    // Only spots near the drop's path can have any of its water.
+    [branch]
+    if (abs(side) < wanderNow + k.rMax * 1.6)
+    {
+        float life = frac(
+            clock * (floor((0.6 + 0.8 * WS_Hash2(id, k.salt + 15.0)) / k.lifeTime * 1024.0 + 0.5) / 1024.0)
+            + c.path * factor / k.lifeRun + WS_Hash2(id, k.salt + 16.0));
+        float grown = smoothstep(0.0, 0.3, life);
+
+        // Fades out at the end of its life, and shrinks away when there is less rain to keep it.
+        float show = smoothstep(0.0, 0.12, chance - WS_Hash2(id, k.salt + 9.0)) * (1.0 - smoothstep(0.9, 1.0, life));
+        float pick = WS_Hash2(id, k.salt + 12.0);
+        float size = lerp(k.rMin, k.rMax, pick * pick) * (0.45 + 0.55 * grown) * (0.6 + 0.4 * show);
+
+        // Fits and starts: over one stride the drop goes from standing still to three times its
+        // sheet's pace, then catches; on average it keeps the sheet's pace.
+        float rush = 0.5;
+        float slip = 0.0;
+        if (k.stride > 0.0)
+        {
+            float stride = k.stride * (0.6 + 0.8 * WS_Hash2(id, k.salt + 13.0));
+            float f = frac(c.path * factor / stride + WS_Hash2(id, k.salt + 14.0));
+            rush = f * f;
+            slip = stride * c.steady * (f * rush - f);
+        }
+
+        float ahead = fromHome - slip;      // > 0 in front of the drop, < 0 behind it
+        float behind = -ahead;
+
+        // The wandering path. It is a function of where on the surface this spot is, so the
+        // streak a drop has laid keeps its shape while the drop moves on along it.
+        float aside = side;
+        if (k.wander > 0.0)
+        {
+            float along = (c.path * factor + fromHome / max(c.steady, 0.25)) / k.wanderLen;
+            aside -= (WS_Noise1(along, id.x * 31.0 + id.y * 57.0, k.salt + 18.0) - 0.5) * 2.0 * wanderNow;
+        }
+
+        // The drop. At rest: nearly round, squashed a little along a direction of its own.
+        // Moving: a teardrop, round in front, drawn out and narrowing behind, longer the faster it goes.
+        float len = 1.0 + moving * (k.drawn + k.stretch * pace + (k.stride > 0.0 ? 0.6 * rush : 0.0));
+        float2 radii = float2(size * len, size);
+        float taper = saturate(behind / (radii.x * 1.8)) * moving;
+        float2 d = float2(ahead, aside) / (radii * float2(1.0 + 0.8 * moving * step(0.0, behind), 1.0 - 0.45 * taper));
+
+        float turn = WS_Hash2(id, k.salt + 7.0) * 3.14159;
+        float2 axis = float2(cos(turn), sin(turn));
+        d += axis * dot(d, axis) * (0.6 * WS_Hash2(id, k.salt + 8.0) * (1.0 - moving));
+
+        float r = dot(d, d);
+        float drop = (1.0 - smoothstep(0.7, 1.0, r)) * show;
+
+        float streak = 0.0;
+        float across = 0.0;
+
+        [branch]
+        if (k.trail > 0.0 && moving > 0.0)
+        {
+            // `old` runs from 0 right behind the drop to 1 where the streak has dried. Whole for
+            // the first fifth, then it parts at the thin spots first, leaving beads at the
+            // lumps, and those shrink away in turn.
+            float reach = min(k.reachMax, pace * k.trail);
+            float old = saturate(behind / max(reach, 1e-4));
+            float width = size * lerp(0.7, 0.4, old);
+            across = aside / width;
+            float held = smoothstep(0.0, 0.25, 0.25 + 0.75 * lumps - old * 1.5) * (1.0 - 0.5 * old);
+            streak = saturate(1.0 - across * across) * held * step(0.0, behind) * step(behind, reach) * moving * show;
+
+            // The swept path is a little wider than the drop and stays clear for longer than the
+            // streak lasts.
+            float swept = min(k.reachMax * 1.1, pace * k.trail * 1.4);
+            float fresh = step(-radii.x, behind) * (1.0 - smoothstep(swept * 0.5, swept, behind));
+            cleared = max(cleared, fresh * (1.0 - smoothstep(size * 0.8, size * 1.2, abs(aside))) * moving * show);
+        }
+
+        float2 slope = c.dir * (d.x * drop) + perp * (d.y * drop + across * streak);
+        result = float4(max(drop, streak * 0.7), slope * k.gain, max(saturate(1.0 - r) * show, streak * 0.4));
+    }
+
+    return result;
+}
+
+// One sheet of drops of one size: a lattice of places, slid across the surface by this sheet's
+// share of the distance carried. However the wind or the ship changes, the sheet only ever moves
+// on from where it was.
+//   turned     = cosine and sine of the lattice's own fixed angle, so sheets do not line up
+//   reachCells = how many places ahead to look for the drop whose streak or swept path this is
+float4 WS_Sheet(float2 st, WS_Carry c, WS_Kind k, float factor, float2 turned, float2 shift, float chance, float clock, float lumps, int reachCells, inout float cleared)
+{
+    float2 p = st - c.gone * factor;
+    float2 q = float2(p.x * turned.x + p.y * turned.y, p.y * turned.x - p.x * turned.y) + shift;
+
+    WS_Carry cs = c;
+    cs.dir = float2(c.dir.x * turned.x + c.dir.y * turned.y, c.dir.y * turned.x - c.dir.x * turned.y);
+
+    // A streak lies behind its drop, so the drop that put water here is in this place or in one
+    // of the places a line from here in the direction of travel passes through. Walk that line.
+    float pace = c.speed * factor;
+    float2 pos = q / k.cell;
+    float2 id = floor(pos);
+    float2 way = float2(cs.dir.x >= 0.0 ? 1.0 : -1.0, cs.dir.y >= 0.0 ? 1.0 : -1.0);
+    float2 per = 1.0 / max(abs(cs.dir), 1e-4);
+    float2 next = float2(way.x > 0.0 ? id.x + 1.0 - pos.x : pos.x - id.x, way.y > 0.0 ? id.y + 1.0 - pos.y : pos.y - id.y) * per;
+    float limit = pace > 0.0025 ? (min(k.reachMax * 1.1, pace * k.trail * 1.4) + k.rMax * 6.0) / k.cell : -1.0;
+
+    float4 result = float4(0, 0, 0, 0);
+
+    [loop]
+    for (int n = 0; n < reachCells; n++)
+    {
+        [branch]
+        if (WS_Hash2(id, k.salt + 9.0) < chance)
+            result = WS_AddWater(result, WS_DropAt(q, id, k, cs, factor, chance, clock, lumps, cleared));
+
+        if (min(next.x, next.y) > limit)
+            break;
+
+        if (next.x < next.y)
+        {
+            next.x += per.x;
+            id.x += way.x;
+        }
+        else
+        {
+            next.y += per.y;
+            id.y += way.y;
+        }
+    }
+
+    // Slopes back into the picture's own axes.
+    result.yz = float2(result.y * turned.x - result.z * turned.y, result.z * turned.x + result.y * turned.y);
+    return result;
+}
+
+// The small drops and specks at a spot: the ones too fine for the water maps to hold. They sit
+// still until it blows hard. Used everywhere it rains; near the camera the water maps add the
+// larger drops and their trails on top.
+//   small  = how small drops are being carried here
+//   amount = how much rain this surface is getting, 0 to 1
+//   wiped  = how freshly a larger drop has swept this spot (it took the small ones with it)
+float4 WS_RainDrops(float2 st, WS_Carry small, WS_Carry medium, float amount, float wiped, float dist)
+{
+    float3 tune = WS_RainTune();
+    float clock = WS_Storm().x;
+
+    // Bigger drops: the same picture, drawn larger.
+    st /= tune.x;
+    small.gone /= tune.x;
+    small.path /= tune.x;
+    small.speed /= tune.x;
+    medium.gone /= tune.x;
+    medium.path /= tune.x;
+    medium.speed /= tune.x;
+
+    // Small drops leave short streaks of their own when they run, if that is switched on.
+    float trails = ws_rain.w > 1.5 ? 1.0 : 0.0;
+
+    // How many drops. Up to 1 this fills the first set of sheets; beyond that each further 1
+    // switches in another set on top, so the amount can go well past "every place taken".
+    float total = amount * 0.8 * tune.y;
+
+    // They creep, they do not race: in a rising wind they keep their round shapes and thin out
+    // (see `calm` in WS_Rain) while the streaks of the larger drops take over the surface.
+    float held = 1.0;
+    float fineFade = saturate(1.0 - dist / (5.0 * tune.x));
+    float4 drops = float4(0, 0, 0, 0);
+    float unused = 0.0;
+
+    [loop]
+    for (int s = 0; s < 9; s++)
+    {
+        WS_SheetOf layer = WS_LAYERS[s];
+        float fade = layer.kind == 3 ? fineFade : 1.0;
+
+        [loop]
+        for (int a = 0; a < layer.sets; a++)
+        {
+            float chance = saturate(total - (float)a) * held * layer.share;
+
+            [branch]
+            if (chance > 0.0 && fade > 0.0)
+            {
+                WS_Kind k = WS_KINDS[layer.kind];
+                k.salt += 1000.0 * a + 50.0 * s;
+                k.trail *= trails;
+
+                WS_Carry rides = small;
+                if (layer.size == 1)
+                    rides = medium;
+
+                drops = WS_AddWater(drops, WS_Sheet(st, rides, k, layer.factor, layer.turned, layer.shift + layer.shiftSet * a, chance, clock, 0.5, layer.reach, unused) * fade);
+            }
+        }
+    }
+
+    return drops * (1.0 - wiped);
+}
+
+// How far out rain on surfaces is drawn at all, metres.
+static const float WS_RAIN_RANGE = 12.0;
+
+// The water at a pixel. Returns how much of the spot is under water (0 to 1), and
+//   lean  = which way the water's surface tilts there, in world space (0 on top of a drop,
+//           about 1 at its rim)
+//   extra = x: how much of this spot a drop or its fresh path has wiped clean (for mist and
+//           frost on glass); y: how much of a film of water lies over it; z: how frosted it is;
+//           w: how calm the air over it is (1 still, towards 0 as wind strips it clean)
+//   open  = how exposed the surface is: 0 in a sealed room, 1 in the open
+//   frost = the frost setting, for glass; 0 for anything else
+//
+// Drops follow how hard it is raining NOW (eased over a few seconds), not how wet the surface
+// has become: they are the rain arriving. The slow wetting of the surface is drawn separately.
+float WS_Rain(float3 camRel, float3 geomN, bool terrain, float open, float frost, out float3 lean, out float4 extra)
 {
     lean = float3(0, 0, 0);
+    extra = float4(0, 0, 0, 1);
     float water = 0.0;
     float dist = length(camRel);
+    float level = ws_simOrigin.w;
+    float4 storm = WS_Storm();
 
     [branch]
-    if (wet > 0.02 && dist < 25.0)
+    if (open > 0.02 && dist < WS_RAIN_RANGE && (level > 0.005 || frost > 0.0 || ws_sim.w > -0.5))
     {
-        float3 pos, ax, ay, az, flow;
-        WS_RainFrame(camRel, terrain, pos, ax, ay, az, flow);
+        float3 pos, ax, ay, az;
+        int index;
+        WS_RainFrame(camRel, terrain, pos, ax, ay, az, index);
 
         // Everything in the object's own frame from here.
         float3 nL = float3(dot(ax, geomN), dot(ay, geomN), dot(az, geomN));
-        float3 upL = float3(dot(ax, WS_UP), dot(ay, WS_UP), dot(az, WS_UP));
-        float3 flowL = float3(dot(ax, flow), dot(ay, flow), dot(az, flow));
 
-        // What moves a drop: gravity's pull along the surface, and the air dragging across it.
-        // The two factors set how fast a drop on a wall runs (about a third of a metre a second)
-        // and how hard the air has to blow to match that (about 17 m/s).
-        float3 pull = -upL + nL * dot(upL, nL);
-        float3 drag = flowL - nL * dot(flowL, nL);
-        float3 slide = pull * 0.35 + drag * 0.02;
-        float speed = length(slide);
+        float4 movedL = ws_motionGround.moved;
+        float4 movedS = ws_motionSGround.moved, rateS = ws_motionSGround.rate;
+        float4 movedM = ws_motionMGround.moved, rateM = ws_motionMGround.rate;
+        float3 flow = ws_flowGround.xyz;
+        if (index >= 0)
+        {
+            movedL = ws_motion[index].moved;
+            movedS = ws_motionS[index].moved;
+            rateS = ws_motionS[index].rate;
+            movedM = ws_motionM[index].moved;
+            rateM = ws_motionM[index].rate;
+            flow = ws_entryFlow[index].xyz;
+        }
 
-        // A flat picture of the surface: one axis along the slide, one across it.
+        // A flat picture of the surface. Its axes depend only on which way the surface faces.
         float3 spare = abs(nL.y) < 0.9 ? float3(0, 1, 0) : float3(1, 0, 0);
-        float3 along = speed > 0.005 ? slide / speed : normalize(cross(nL, spare));
-        float3 across = cross(nL, along);
+        float3 e1 = normalize(cross(nL, spare));
+        float3 e2 = cross(nL, e1);
+        float2 st = float2(dot(pos, e1), dot(pos, e2));
 
-        float3 drops = WS_RainDrops(float2(dot(pos, along), dot(pos, across)), speed > 0.005 ? speed : 0.0, wet, dist);
-        water = drops.x;
+        // Rain reaches what does not face away from its fall.
+        float3 flowL = float3(dot(ax, flow), dot(ay, flow), dot(az, flow));
+        float reached = open * smoothstep(-0.35, 0.1, dot(nL, -flowL) / max(length(flowL), 1e-3));
+        // Shear: how hard the air crossing this surface pulls at the water on it (the same measure the
+        // drop simulation uses, here for something as fine as mist). `calm` falls smoothly from 1
+        // in still air towards 0 as the air strips the surface clean; there are no speed bands.
+        float3 airL = flowL + float3(dot(ax, WS_UP), dot(ay, WS_UP), dot(az, WS_UP)) * ws_air.x;
+        float3 crossing = airL - nL * dot(airL, nL);
+        float airScale = ws_air.w > 0.5 ? ws_air.z : 1.0;
+        float shear = dot(crossing, crossing) * airScale * airScale * (ws_air.w > 0.5 ? ws_air.y : 1.0) / 1600.0;
+        float calm = 1.0 / (1.0 + shear * shear);
 
-        float3 leanL = along * drops.y + across * drops.z;
+        float amount = reached * level * calm;
+        float close = saturate(1.0 - dist / WS_RAIN_RANGE);
+
+        float2 slope = float2(0, 0);    // along e1, e2
+        float3 leanL = float3(0, 0, 0); // extra tilt worked out in the object's axes
+        float wiped = 0.0;
+
+        // Near the camera, on the grid the camera is in: the water maps (DropSim.cs). They hold
+        // real drops and the trails those drops really left. A surface reads the map it faces
+        // most squarely.
+        [branch]
+        if (index >= 0 && abs(ws_sim.w - (float)index) < 0.5)
+        {
+            float3 local = pos - ws_simOrigin.xyz;
+            float3 off = abs(local - ws_sim.xyz);
+            float inside = saturate((ws_simInfo.y - max(off.x, max(off.y, off.z))) / 0.2);
+
+            [branch]
+            if (inside > 0.0)
+            {
+                float3 facing = abs(nL);
+                float axis = (facing.x >= facing.y && facing.x >= facing.z) ? 0.0 : (facing.y >= facing.z ? 1.0 : 2.0);
+                float2 flat = axis < 0.5 ? local.yz : (axis < 1.5 ? local.xz : local.xy);
+                float3 mapU = axis < 0.5 ? float3(0, 1, 0) : float3(1, 0, 0);
+                float3 mapV = axis > 1.5 ? float3(0, 1, 0) : float3(0, 0, 1);
+
+                float2 uv = flat / ws_simInfo.x;
+                float texel = ws_simInfo.z / ws_simInfo.x;
+                float4 here = WS_Water.SampleLevel(WS_WaterSampler, float3(uv, axis), 0);
+                float4 alongU = WS_Water.SampleLevel(WS_WaterSampler, float3(uv + float2(texel, 0), axis), 0);
+                float4 alongV = WS_Water.SampleLevel(WS_WaterSampler, float3(uv + float2(0, texel), axis), 0);
+
+                // Red is the drops, blue the trails they left. A trail does not stay a clean line
+                // as it dries: it parts into beads, sooner where the surface holds it less.
+                float grip = lerp(0.03, 0.14, WS_Noise2(flat * 110.0, 37.0));
+                float fromDrops = smoothstep(0.02, 0.07, here.r);
+                float fromTrail = smoothstep(grip, grip + 0.05, here.b);
+                float mapped = max(fromDrops, fromTrail) * reached * inside;
+
+                // The water's slope from how its height changes to the next pixel. A drop's height
+                // is drawn in proportion to its size, which makes the slope at its rim 1 for every size.
+                float height = max(here.r, here.b);
+                float2 rise = float2(max(alongU.r, alongU.b) - height, max(alongV.r, alongV.b) - height) / ws_simInfo.z;
+                leanL = (mapU * rise.x + mapV * rise.y) * (-0.004 * mapped);
+
+                water = mapped;
+                wiped = here.g * inside;
+            }
+        }
+
+        // The small drops and specks, everywhere.
+        [branch]
+        if (amount > 0.01)
+        {
+            float4 fine = WS_RainDrops(st, WS_CarryOf(movedS, rateS, nL, e1, e2), WS_CarryOf(movedM, rateM, nL, e1, e2), amount, wiped, dist) * close;
+            water = max(water, fine.x);
+            slope += fine.yz;
+        }
+
+        // A thin film of water over the whole surface while it rains: slow, wide ripples that run
+        // the way the large drops do. Off unless asked for.
+        float film = storm.w * amount;
+
+        [branch]
+        if (film > 0.01)
+        {
+            float2 gone = float2(dot(movedL.xyz, e1), dot(movedL.xyz, e2));
+            float2 wide = (st - gone * 0.7) * 7.0;
+            float2 fine = (st - gone * 1.3) * 19.0 + 11.3;
+            slope += (float2(WS_Noise2(wide, 51.0), WS_Noise2(wide, 52.0)) - 0.5
+                + (float2(WS_Noise2(fine, 53.0), WS_Noise2(fine, 54.0)) - 0.5) * 0.5) * (0.3 * film * close);
+        }
+
+        // Frost: fine, rough grain over the whole of a wet pane, like frosted glass. A drop and
+        // its fresh path are clear of it.
+        // Strongest in the heaviest rain in still air; it thins as the rain eases, and with the wind
+        // much sooner than the drops do (half gone at about a third of the peak wind speed). It drifts the way the drops go, as fast as the slowest of the small drops.
+        float frostWind = shear * 4.0;
+        float frosted = frost * reached * level / (1.0 + frostWind * frostWind) * (1.0 - max(wiped, water)) * close;
+
+        [branch]
+        if (frosted > 0.01)
+        {
+            float2 grain = (st - float2(dot(movedS.xyz, e1), dot(movedS.xyz, e2)) * 0.5) * 520.0;
+            slope += (float2(WS_Noise2(grain, 61.0), WS_Noise2(grain, 62.0)) - 0.5) * (1.1 * frosted);
+        }
+
+        extra = float4(max(wiped, water), smoothstep(0.0, 0.15, film) * close, frosted, calm);
+
+        leanL += e1 * slope.x + e2 * slope.y;
+        leanL -= nL * dot(leanL, nL);
         lean = ax * leanL.x + ay * leanL.y + az * leanL.z;
     }
 
@@ -585,7 +1030,9 @@ void WS_Apply(PixelInterface pixel, inout MaterialOutputInterface output, float3
             // up, shinier everywhere, with drops on top that catch the light.
             float wet = saturate(depth * 1.25);
             float3 lean;
-            float water = WS_Rain(camRel, geomN, terrain, wet, lean);
+            float4 extra;
+            float open = (1.0 - shelter.x) * (terrain ? saturate(wet * 4.0) : 1.0);
+            float water = WS_Rain(camRel, geomN, terrain, open, 0.0, lean, extra);
 
             output.base_color *= lerp(1.0, 0.6, wet * (1.0 - saturate(output.metalness)));
             output.gloss = lerp(output.gloss, max(output.gloss, 0.75), wet);
@@ -698,17 +1145,131 @@ void WS_ApplyGlass(PixelInterface pixel, inout float4 color, out float weight)
         [branch]
         if (WS_IsRain())
         {
-            // Drops on glass: each one a small bright lens. The pane stays see-through around
-            // them and partly through them. (Bending the view through each drop comes later.)
-            float3 lean;
-            float water = WS_Rain(camRel, side, false, saturate(depth * 1.25), lean);
+            // Rain on glass. Water has no colour of its own; what shows is the scene behind the
+            // pane, changed by the water on it in three ways:
+            //   drops  each is a small lens: the scene taken from a little to one side, further
+            //          the steeper the drop's surface. Small drops are steeper, so a bright light
+            //          behind the pane scatters into sparkles in the specks around it.
+            //   frost  fine, rough grain over the wet pane breaks the view up, like frosted glass.
+            //   film   (off unless asked for) a thin sheet of water running over the pane warps
+            //          the whole view in slow, wide ripples.
+            //   mist   the pane between drops is fogged with droplets too fine to see: the view
+            //          is dimmed and blurred there, and a drop, its streak and the path it has
+            //          just swept are clear windows through it.
+            // On top come the sky mirrored in the water and the sun's glint.
+            layerColor = float3(0, 0, 0);
+            layerGloss = 0.0;
+            opacity = 0.0;      // the shared lighting below is for snow and dust
 
-            layerColor = float3(0.62, 0.68, 0.74);
-            layerGloss = 0.9;
-            opacity = water * 0.5;
-            through = 0.45;
-            boost = 4.0;
-            lightN = normalize(side + lean * 0.9);
+            float3 lean;
+            float4 extra;
+            float wetNow = saturate(depth * 1.25);
+            float water = WS_Rain(camRel, side, false, 1.0 - shelter.x, ws_simInfo.w, lean, extra);
+
+            // The game hands the glass shader the finished picture of everything solid, and its
+            // depth. One of its two ways of drawing glass (the one used for the ship you are
+            // seated in) does not; the plugin binds them there itself. Should neither have
+            // happened, the picture reads as empty, and only drops are drawn, without a view
+            // through them, instead of black.
+            float2 size;
+            TextureRefraction.GetDimensions(size.x, size.y);
+            bool hasScene = size.x > 1.0;
+
+            float mist = hasScene ? saturate(WS_Storm().z) * saturate(ws_simOrigin.w) * (1.0 - extra.x) : 0.0;
+            float film = hasScene ? extra.y : 0.0;
+            float frost = hasScene ? smoothstep(0.0, 0.1, extra.z) : 0.0;
+
+            // How much of this pixel the water takes over from the bare pane.
+            float cover = saturate(max(max(water, frost), max(mist, film)));
+
+            [branch]
+            if (cover > 0.001)
+            {
+                float paneDepth = linearize_depth(pixel.screen_position.z, frame_.Environment.projection_matrix);
+                float3 view = normalize(get_camera_position() - pixel.custom.positionw);
+
+                float3 wetPane = color.rgb;
+                float solid = saturate(color.a + 0.3);
+
+                [branch]
+                if (hasScene)
+                {
+                    // Where the bent line of sight lands on screen.
+                    float2 uv = pixel.screen_position.xy / size;
+                    float3 shifted = camRel - lean * (0.09 * WS_RainTune().z * length(camRel));
+                    float4 clipHere = mul(float4(camRel, 1), frame_.Environment.view_projection_matrix);
+                    float4 clipBent = mul(float4(shifted, 1), frame_.Environment.view_projection_matrix);
+                    float2 bend = (clipBent.xy / max(clipBent.w, 1e-4) - clipHere.xy / max(clipHere.w, 1e-4)) * float2(0.5, -0.5);
+                    float2 uvLow = 0.5 / size;
+                    float2 uvHigh = (frame_.Screen.resolution - 0.5) / size;
+                    float2 uvBent = clamp(uv + bend * frame_.Screen.resolution / size, uvLow, uvHigh);
+
+                    // Never pull in something that stands in front of the pane (depths are negative,
+                    // nearer is larger).
+                    float bentDepth = linearize_depth(TextureDepth.SampleLevel(PointSampler, uvBent, 0), frame_.Environment.projection_matrix);
+                    if (bentDepth > paneDepth + 0.05)
+                        uvBent = uv;
+
+                    float3 behind = TextureRefraction.SampleLevel(LinearSampler, uvBent, 0).rgb;
+
+                    // Mist: the same view blurred (six more looks in a ring around it), a little
+                    // dimmer, with a little of the daylight scattered back.
+                    float fog = mist * (1.0 - water);
+
+                    [branch]
+                    if (fog > 0.01)
+                    {
+                        static const float2 ring[6] =
+                        {
+                            float2(0.866, 0.5), float2(0.0, 1.0), float2(-0.866, 0.5),
+                            float2(-0.866, -0.5), float2(0.0, -1.0), float2(0.866, -0.5)
+                        };
+
+                        float2 spread = frame_.Screen.resolution.y * 0.009 / size;
+                        float3 blurred = behind;
+
+                        [unroll]
+                        for (int tap = 0; tap < 6; tap++)
+                            blurred += TextureRefraction.SampleLevel(LinearSampler, clamp(uvBent + ring[tap] * spread, uvLow, uvHigh), 0).rgb;
+
+                        float3 daylight = AmbientDiffuse(side, GetAmbientFarFactor(-paneDepth)) * frame_.Light.ambientDiffuseFactor;
+                        behind = lerp(behind, blurred * (0.88 / 7.0) + daylight * 0.05, fog);
+                    }
+
+                    // Seen through the pane as well as the water, and darker towards a drop's rim,
+                    // where the light is turned too far aside to reach the eye.
+                    float rim = smoothstep(0.55, 1.0, saturate(length(lean))) * water;
+                    wetPane = (behind * (1.0 - color.a) + color.rgb) * lerp(1.0, 0.5, rim);
+                    solid = 1.0;
+                }
+                else
+                {
+                    cover = water;
+                }
+
+                // Mirror and glint only on the side the water is on: all of it on a drop, a
+                // little on the film.
+                [branch]
+                if (dot(side, view) > 0.0)
+                {
+                    float3 dropN = normalize(side + lean * 0.9);
+                    float ambientFar = GetAmbientFarFactor(-paneDepth);
+                    float shadow = CalculateShadow(pixel.custom.positionw, 1);
+
+                    // Water mirrors little of the sky face on and nearly all of it at a glancing angle.
+                    float3 mirrored = 2.0 * dot(dropN, view) * dropN - view;
+                    mirrored.x = -mirrored.x;   // the game's sky maps are flipped this way
+                    float glance = 1.0 - saturate(dot(dropN, view));
+                    float glance2 = glance * glance;
+                    float3 shine = SampleIBL(mirrored, frame_.Light.SkipIBLevels + 0.5, ambientFar) * (0.02 + 0.98 * glance2 * glance2 * glance);
+                    shine += MainDirectionalLightT(float4(0, 0, 0, 1), float4(1, 1, 1, 1), 0.92, dropN, view).rgb * shadow;
+                    wetPane += shine * saturate(water + 0.25 * film);
+                }
+
+                color.rgb = lerp(color.rgb, wetPane, cover);
+                color.a = lerp(color.a, solid, cover);
+                weight = lerp(1.0, 8.0, water);
+            }
         }
         else
         {
