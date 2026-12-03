@@ -22,8 +22,8 @@ namespace WeatherSurfaces
     {
         private const float Width = 0.52f;
         private const float Height = 0.98f;
-        private const float SectionGap = 0.019f;  // space above a section bar
-        private const float SliderRow = 0.029f;
+        private const float SectionGap = 0.012f;  // space above a section bar
+        private const float SliderRow = 0.025f;
         private const float ToggleRow = 0.028f;
         private const float Left = -0.24f;       // labels start here
         private const float SliderX = 0.0f;      // slider centre
@@ -138,12 +138,20 @@ namespace WeatherSurfaces
                 "The air speed across a surface at which rain on it reaches its peak movement, with the surface fully streaked. From still air up to this speed drops go smoothly from sitting, to running, to streaks. Lower it and all of that happens at lower speeds.");
 
             AddSection(ref y, "Rain");
-            AddSlider(ref y, "Small drop size", 0.4f, 3f, 2, () => WeatherState.RainDropSize, v => WeatherState.RainDropSize = v, 1f, null,
-                "Size of the small drops and specks. 1 is normal.");
-            AddSlider(ref y, "Large drop size", 0.4f, 3f, 2, () => WeatherState.RainLargeSize, v => WeatherState.RainLargeSize = v, 1f, null,
-                "Size of the large drops, the ones that run and leave long trails. 1 is normal.");
+            AddSlider(ref y, "Drop size", 0.4f, 3f, 2, () => WeatherState.RainDropSize, v => WeatherState.RainDropSize = v, 1f, null,
+                "Size of every drop. 1 is normal. There are no kinds of drop: each lands small, swells, and its size decides how it moves.");
+            AddSlider(ref y, "Size spread", 0f, 2f, 2, () => WeatherState.RainSpread, v => WeatherState.RainSpread = v, 0.6f, null,
+                "How far apart the smallest and largest drops are. Drops grow by swelling and by absorbing one another; this sets how big they may get. 0 keeps all drops much alike (up to 3 mm); 2 lets running drops grow to 9 mm. The biggest drops are always the ones that run.");
+            AddSlider(ref y, "Small drop grip", 0f, 2f, 2, () => WeatherState.RainSmallGrip, v => WeatherState.RainSmallGrip = v, 1f, null,
+                "How much harder small drops hold on than large ones. Lower it and smaller drops start to run too; at 0 every drop lets go as easily as the largest. Raise it and only the biggest move. 1 is normal.");
             AddSlider(ref y, "Drop friction", 0.25f, 4f, 2, () => WeatherState.RainFriction, v => WeatherState.RainFriction = v, 1f, null,
                 "How strongly a surface holds on to drops, small and large. Higher is stickier: drops run slower at any given wind or slope and need more push to start. Lower lets them slide faster. 1 is normal.");
+            AddSlider(ref y, "Drop wander", 0f, 2f, 2, () => WeatherState.RainWander, v => WeatherState.RainWander = v, 1f, null,
+                "How much a running drop's heading drifts from side to side. Each drop drifts by its own amount. 1 is normal; 0 runs them dead straight.");
+            AddSlider(ref y, "Trail jaggedness", 0f, 2f, 2, () => WeatherState.RainJag, v => WeatherState.RainJag = v, 1f, null,
+                "How sharply a running drop kinks: it catches every centimetre or so and goes off at a new angle, so its trail is a run of short straight pieces. 0 leaves only the smooth wander.");
+            AddSlider(ref y, "Speed variation", 0f, 1.5f, 2, () => WeatherState.RainVary, v => WeatherState.RainVary = v, 1f, null,
+                "How uneven a running drop's speed is: how much drops differ from one another, and how much one drop hangs and surges along its run. 1 is normal; 0 is even.");
             AddSlider(ref y, "Drop amount", 0f, 4f, 2,
                 () => WeatherState.RainDropAmountAuto ? WeatherState.RainDropAmountNow : WeatherState.RainDropAmount,
                 v => WeatherState.RainDropAmount = v, 1f,
@@ -156,10 +164,11 @@ namespace WeatherSurfaces
             AddSlider(ref y, "Glass frost", 0f, 1f, 2, () => WeatherState.RainFrost, v => WeatherState.RainFrost = v, 0.7f, null,
                 "Fine, rough grain over a pane in the rain, like frosted glass. This is its strength in the heaviest rain in still air; it thins as the rain eases and as the wind rises, and drifts slowly the way the drops go. Drops and the paths they have just swept are clear of it. 0 turns it off.");
 
-            AddToggle(ref y, "Small drop trails", () => WeatherState.RainSmallTrails, v => WeatherState.RainSmallTrails = v,
-                "Small drops leave short streaks of their own when they run.");
-
             AddSection(ref y, "Surfaces");
+            AddToggle(ref y, "Detailed surfaces", () => WeatherState.RainDetailedSurfaces, v => WeatherState.RainDetailedSurfaces = v,
+                "Read which way nearby surfaces really face from the block models, so drops on slanted glass run down the slope and are pushed up it by a head wind. Off: surfaces are taken to face along the grid's axes, except the one pane you are looking at. The status text shows what it costs.");
+            AddToggle(ref y, "Drops on glass only", () => WeatherState.RainGlassOnly, v => WeatherState.RainGlassOnly = v,
+                "Draw rain drops on glass only. Metal and other surfaces keep the wet look but skip the drops, which costs less. The drops are still simulated everywhere near you; this only saves the drawing.");
             AddToggle(ref y, "Keep sealed rooms clear", () => WeatherState.ShelterEnabled, v => WeatherState.ShelterEnabled = v,
                 "Surfaces inside rooms the outside air cannot reach collect nothing.");
             AddToggle(ref y, "Terrain collects too", () => WeatherState.TerrainEnabled, v => WeatherState.TerrainEnabled = v,
@@ -226,6 +235,8 @@ namespace WeatherSurfaces
                 .Append(WeatherState.FallSpeedNow.ToString("0.0", CultureInfo.InvariantCulture)).Append(" m/s (gravity ")
                 .Append(WeatherState.Gravity.ToString("0.00", CultureInfo.InvariantCulture)).Append(" g, air ")
                 .Append(WeatherState.AirDensity.ToString("0.00", CultureInfo.InvariantCulture)).AppendLine(").");
+sb.AppendLine(Scene.ViewedStatus);
+            sb.AppendLine(Scene.SurfaceStatus);
             sb.Append(Scene.Status());
             return sb.ToString();
         }

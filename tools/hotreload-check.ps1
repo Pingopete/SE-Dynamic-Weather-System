@@ -95,7 +95,7 @@ $pt1 = $asm1.GetType("WeatherSurfaces.Plugin")
 Write-Host ("  HostedByBootstrap={0}  BuildStamp={1}  LoadGeneration={2}" -f $pt1.GetProperty("HostedByBootstrap").GetValue($null), $pt1.GetProperty("BuildStamp").GetValue($null), $pt1.GetProperty("LoadGeneration").GetValue($null))
 $p1 = @(Get-WsPatches)
 $p1 | ForEach-Object { Write-Host ("  patch: {0} [{1}]" -f $_.Target, $_.Kind) }
-Expect "6 game patches applied (frame feed, 3 pass hooks, compiler prefix + postfix)" ($p1.Count -eq 6)
+Expect "7 game patches applied (frame feed, 3 pass hooks, compiler prefix + postfix, camera hook)" ($p1.Count -eq 7)
 Expect "all of them belong to the running copy, none to plugin.dll" ((Count-In $p1 $asm1) -eq $p1.Count -and (Count-In $p1 $pluginAsm) -eq 0)
 $boot.Update()
 Expect "an Update outside the game does not throw" $true
@@ -109,8 +109,8 @@ Expect "a new logic instance from a new assembly copy is running" (($null -ne $c
 $pt2 = $asm2.GetType("WeatherSurfaces.Plugin")
 Expect ("new copy reports load #2 (got #" + $pt2.GetProperty("LoadGeneration").GetValue($null) + ")") ($pt2.GetProperty("LoadGeneration").GetValue($null) -eq 2)
 $p2 = @(Get-WsPatches)
-Expect "still 6 game patches" ($p2.Count -eq 6)
-Expect "all of them moved to the new copy; the old copy holds none" ((Count-In $p2 $asm2) -eq 6 -and (Count-In $p2 $asm1) -eq 0 -and (Count-In $p2 $pluginAsm) -eq 0)
+Expect "still 7 game patches" ($p2.Count -eq 7)
+Expect "all of them moved to the new copy; the old copy holds none" ((Count-In $p2 $asm2) -eq 7 -and (Count-In $p2 $asm1) -eq 0 -and (Count-In $p2 $pluginAsm) -eq 0)
 Expect "the three copies have different module ids" (@($pluginAsm.ManifestModule.ModuleVersionId, $asm1.ManifestModule.ModuleVersionId, $asm2.ManifestModule.ModuleVersionId | Select-Object -Unique).Count -eq 3)
 
 Write-Host "`n== 4. second reload, then shut down ==" -ForegroundColor Cyan
@@ -118,7 +118,7 @@ $pt2.GetMethod("RequestHotReload").Invoke($null, @())
 $boot.Update()
 $asm3 = $bt.GetField("_coreAssembly", $all).GetValue($boot)
 $p3 = @(Get-WsPatches)
-Expect "third copy owns all 6 patches" ((Count-In $p3 $asm3) -eq 6 -and $p3.Count -eq 6)
+Expect "third copy owns all 7 patches" ((Count-In $p3 $asm3) -eq 7 -and $p3.Count -eq 7)
 $boot.Dispose()
 Expect "no patches left after Dispose" (@(Get-WsPatches).Count -eq 0)
 

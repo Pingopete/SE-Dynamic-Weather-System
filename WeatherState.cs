@@ -75,6 +75,24 @@ namespace WeatherSurfaces
         /// </summary>
         public static float RainFriction = 1f;
 
+        /// <summary>Rain: how much a running drop's heading drifts from side to side. 1 is normal, 0 runs them dead straight.</summary>
+        public static float RainWander = 1f;
+
+        /// <summary>Rain: how uneven a running drop's speed is, from drop to drop and over one drop's run. 1 is normal, 0 is even.</summary>
+        public static float RainVary = 1f;
+
+        /// <summary>Rain: how far apart the smallest and largest drops are. 0 = all much alike (up to 3 mm), 2 = very unlike (up to 9 mm).</summary>
+        public static float RainSpread = 0.6f;
+
+        /// <summary>Rain: how much harder small drops hold on than large ones. 1 is normal; 0 lets every drop go as easily as the largest; 2 pins small drops hard.</summary>
+        public static float RainSmallGrip = 1f;
+
+        /// <summary>Rain: how sharply a running drop's path kinks. 1 is normal, 0 leaves only the smooth wander.</summary>
+        public static float RainJag = 1f;
+
+        /// <summary>Rain: read which way nearby surfaces really face from the block models, so drops on slanted glass are driven along it.</summary>
+        public static bool RainDetailedSurfaces = true;
+
         /// <summary>Rain: how many drops a fully wet surface carries. 1 is normal, 0 leaves only the wet sheen.</summary>
         public static float RainDropAmount = 1f;
 
@@ -106,8 +124,8 @@ namespace WeatherSurfaces
         /// <summary>Rain on glass: fine, rough distortion over the whole wet pane, like frosted glass. 0 to 1.</summary>
         public static float RainFrost = 0.7f;
 
-        /// <summary>Rain: small drops leave short streaks of their own when they run.</summary>
-        public static bool RainSmallTrails = true;
+        /// <summary>Rain: draw drops on glass only. Other surfaces keep the wet look but skip the drops, which is cheaper.</summary>
+        public static bool RainGlassOnly;
 
         /// <summary>Keep surfaces inside sealed rooms clear.</summary>
         public static bool ShelterEnabled = true;

@@ -14,7 +14,8 @@ param(
     [float]$WindSeconds = 4,
     [float]$Wind = 16,
     [float]$Swing = 0.7,
-    [int]$Crop = 900
+    [int]$Crop = 900,
+    [float]$Pressure = 1
 )
 
 $ErrorActionPreference = "Stop"
@@ -38,6 +39,7 @@ $all = [Reflection.BindingFlags]"Public,NonPublic,Static,Instance"
 $sim = $plugin.GetType("WeatherSurfaces.DropSim")
 $step = $sim.GetMethod("StepFor", $all)
 
+$plugin.GetType("WeatherSurfaces.WeatherState").GetField("AirPressure", $all).SetValue($null, [float]$Pressure)
 $device = New-Object SharpDX.Direct3D11.Device ([SharpDX.Direct3D.DriverType]::Hardware)
 Write-Host ("device: feature level {0}" -f $device.FeatureLevel)
 
@@ -71,6 +73,8 @@ $device.ImmediateContext.Flush()
 $watch.Stop()
 
 $count = $sim.GetProperty("DropCount", $all).GetValue($null)
+$movingNow = $sim.GetProperty("MovingCount", $all).GetValue($null)
+Write-Host ("{0} of them moving" -f $movingNow)
 Write-Host ("{0} frames in {1:0.0} s ({2:0.00} ms a frame, simulation and drawing), {3} drops alive" -f $frames, $watch.Elapsed.TotalSeconds, ($watch.Elapsed.TotalMilliseconds / $frames), $count)
 
 if (-not $ok) { Write-Host "SIMULATION FAILED (see the message above)" -ForegroundColor Red; exit 1 }
@@ -79,7 +83,7 @@ if (-not $ok) { Write-Host "SIMULATION FAILED (see the message above)" -Foregrou
 $res = $sim.GetField("Resolution", $all).GetValue($null)
 $map = $sim.GetMethod("ReadMap", $all).Invoke($null, [object[]]@(0))
 $wet = 0
-for ($i = 0; $i -lt $map.Length; $i += 4) { if ($map[$i] -gt 8 -or $map[$i + 2] -gt 8) { $wet++ } }
+for ($i = 0; $i -lt $map.Length; $i += 4) { if ($map[$i] -gt 8 -or $map[$i + 2] -gt 8 -or $map[$i + 3] -gt 8) { $wet++ } }
 Write-Host ("wall map: {0:0.0}% of the square under water" -f (100.0 * $wet / ($res * $res)))
 if ($count -lt 100 -or $wet -lt 1000) { Write-Host "SIMULATION CHECK FAILED: nothing was drawn" -ForegroundColor Red; exit 1 }
 
@@ -98,7 +102,7 @@ if ($Out) {
             $mx = ([int]($cv - $Crop / 2 + $x) % $res + $res) % $res
             # the map's U runs along Y and its V along Z
             $at = ($mx * $res + $my) * 4
-            $water = [Math]::Min(225, [int]([Math]::Max($map[$at], $map[$at + 2]) * 1.6))
+            $water = [Math]::Min(225, [int]([Math]::Max([Math]::Max($map[$at], $map[$at + 2]), $map[$at + 3]) * 1.6))
             $wiped = [int]($map[$at + 1] * 0.25)
             $o = $y * $data.Stride + $x * 3
             $bytes[$o] = [byte][Math]::Min(255, 30 + $water)          # blue

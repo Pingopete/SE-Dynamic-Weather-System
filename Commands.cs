@@ -192,10 +192,17 @@ namespace WeatherSurfaces
                     break;
 
                 case "drops":
-                    if (option == "trails")
+                    if (option == "surfaces")
                     {
-                        WeatherState.RainSmallTrails = args.Length > 2 ? args[2].ToLowerInvariant() == "on" : !WeatherState.RainSmallTrails;
-                        Say("Small drop trails " + (WeatherState.RainSmallTrails ? "on." : "off."));
+                        WeatherState.RainDetailedSurfaces = args.Length > 2 ? args[2].ToLowerInvariant() == "on" : !WeatherState.RainDetailedSurfaces;
+                        Say("Detailed surfaces: " + (WeatherState.RainDetailedSurfaces ? "on. " : "off. ") + Scene.SurfaceStatus);
+                        break;
+                    }
+
+                    if (option == "glass")
+                    {
+                        WeatherState.RainGlassOnly = args.Length > 2 ? args[2].ToLowerInvariant() == "on" : !WeatherState.RainGlassOnly;
+                        Say("Drops on glass only: " + (WeatherState.RainGlassOnly ? "on." : "off."));
                         break;
                     }
 
@@ -204,7 +211,7 @@ namespace WeatherSurfaces
                         WeatherState.RainDropAmountAuto = true;
                         Say("Drop amount: auto (follows the storm intensity).");
                     }
-                    else if (args.Length > 2 && TryParse(args[2], out float dropValue) && (option == "size" || option == "amount" || option == "bend" || option == "push" || option == "mist" || option == "film" || option == "frost" || option == "peak" || option == "large" || option == "friction"))
+                    else if (args.Length > 2 && TryParse(args[2], out float dropValue) && (option == "size" || option == "amount" || option == "bend" || option == "push" || option == "mist" || option == "film" || option == "frost" || option == "peak" || option == "large" || option == "friction" || option == "wander" || option == "vary" || option == "spread" || option == "grip" || option == "jag"))
                     {
                         if (option == "size") WeatherState.RainDropSize = MathHelper.Clamp(dropValue, 0.4f, 3f);
                         else if (option == "amount")
@@ -219,13 +226,18 @@ namespace WeatherSurfaces
                         else if (option == "peak") WeatherState.RainPeakWind = MathHelper.Clamp(dropValue, 5f, 200f);
                         else if (option == "large") WeatherState.RainLargeSize = MathHelper.Clamp(dropValue, 0.4f, 3f);
                         else if (option == "friction") WeatherState.RainFriction = MathHelper.Clamp(dropValue, 0.25f, 4f);
+                        else if (option == "wander") WeatherState.RainWander = MathHelper.Clamp(dropValue, 0f, 2f);
+                        else if (option == "vary") WeatherState.RainVary = MathHelper.Clamp(dropValue, 0f, 1.5f);
+                        else if (option == "spread") WeatherState.RainSpread = MathHelper.Clamp(dropValue, 0f, 2f);
+                        else if (option == "grip") WeatherState.RainSmallGrip = MathHelper.Clamp(dropValue, 0f, 2f);
+                        else if (option == "jag") WeatherState.RainJag = MathHelper.Clamp(dropValue, 0f, 2f);
                         else WeatherState.RainBend = MathHelper.Clamp(dropValue, 0f, 3f);
                         Say("Rain drops: size " + Number(WeatherState.RainDropSize, "0.##") + ", amount " + (WeatherState.RainDropAmountAuto ? "auto" : Number(WeatherState.RainDropAmount, "0.##"))
                             + ", bend " + Number(WeatherState.RainBend, "0.##") + ", wind push " + Number(WeatherState.RainWindPush, "0.##") + ", mist " + Number(WeatherState.RainMist, "0.##") + ", frost " + Number(WeatherState.RainFrost, "0.##") + ", film " + Number(WeatherState.RainFilm, "0.##") + ".");
                     }
                     else
                     {
-                        Say("Usage: /ws drops size <0.4 to 3> | amount <0 to 4>|auto | bend <0 to 3> | push <0 to 4> | mist <0 to 1> | frost <0 to 1> | film <0 to 2> | peak <m/s> | large <0.4 to 3> | friction <0.25 to 4>");
+                        Say("Usage: /ws drops size <0.4 to 3> | amount <0 to 4>|auto | bend <0 to 3> | push <0 to 4> | mist <0 to 1> | frost <0 to 1> | film <0 to 2> | peak <m/s> | large <0.4 to 3> | friction <0.25 to 4> | wander <0 to 2> | vary <0 to 1.5> | spread <0 to 2> | grip <0 to 2> | jag <0 to 2>");
                     }
                     break;
 

@@ -9,6 +9,7 @@ using Sandbox.Game.Entities.Cube;
 using Sandbox.Game.GameSystems;
 using Sandbox.Game.World;
 using VRage.Game.Entity;
+using HarmonyLib;
 using VRageMath;
 
 namespace WeatherSurfaces
@@ -75,6 +76,13 @@ namespace WeatherSurfaces
             /// <summary>Which entity this is, and "up" and the air past it in its own frame. For the rain drop simulation.</summary>
             public long Id;
             public Vector3 UpLocal, AirLocal;
+
+            /// <summary>
+            /// The camera is being carried along with this object (a ship being flown, say). Positions on
+            /// it are then worked out from where the camera was when this entry was taken, not where it
+            /// is at the moment of drawing: see <see cref="Frame.CameraThen"/>.
+            /// </summary>
+            public bool Rides;
         }
 
         internal sealed class Atlas
@@ -105,6 +113,20 @@ namespace WeatherSurfaces
 
             /// <summary>Which way the surface the camera is looking at faces, world axes; zero when not known. For the rain drop simulation.</summary>
             public Vector3 ViewedNormal;
+
+            /// <summary>
+            /// Where the camera was at the moment the entries were taken. An entry's place and the camera's
+            /// place must come from the same moment. The game draws a moving ship where it is at draw time,
+            /// up to one update later than the entry was taken, by a different amount every frame; pairing
+            /// the old ship position with the new camera position put everything on the ship in the wrong
+            /// place by the ship's speed times that gap, which showed as the rain jumping about in flight.
+            /// For an object the camera rides on, the camera's place within it hardly changes, so the
+            /// pair taken together is right whatever the gap.
+            /// </summary>
+            public Vector3D CameraThen;
+
+            /// <summary>Which way the surfaces near the camera really face; null when that is switched off or not built yet.</summary>
+            public SurfaceMap Surface;
 
             /// <summary>Stopwatch time the drop travel was last added up, so the render side can carry it on to the moment it draws.</summary>
             public long MotionTicks;
@@ -162,11 +184,73 @@ namespace WeatherSurfaces
         private sealed class DropTravel
         {
             // One of each per drop size (WeatherState.DropLarge, DropMedium, DropSmall).
+            public Vector3 Flow;
+            public bool HasFlow;
             public readonly Vector3D[] Moved = new Vector3D[WeatherState.DropSizes];
             public readonly double[] Path = new double[WeatherState.DropSizes];
             public long LastSeen;
         }
 
+        private static readonly MyEntity[] EntryEntities = new MyEntity[MaxEntries];
+        private static bool _cameraHooked;
+
+        /// <summary>
+        /// Hooks the moment the game hands the camera to the renderer for a frame. See <see cref="CameraSent"/>.
+        /// </summary>
+        public static bool ApplyCameraHook(Harmony harmony)
+        {
+            try
+            {
+                var method = AccessTools.Method(AccessTools.TypeByName("VRageRender.MyRenderProxy"), "SetCameraViewMatrix");
+                if (method == null)
+                {
+                    Plugin.Log("Camera hook not found; rain on a ship in flight may shift with its speed.");
+                    return false;
+                }
+
+                harmony.Patch(method, postfix: new HarmonyMethod(typeof(Scene), nameof(CameraSent)));
+                _cameraHooked = true;
+                return true;
+            }
+            catch (Exception ex)
+            {
+                Plugin.Log("Camera hook failed: " + ex.Message);
+                return false;
+            }
+        }
+
+        // The renderer draws a frame from a camera and a set of object positions that the game sends
+        // together. To place a pixel on a ship, the shader needs that ship's position and the camera's
+        // position as a pair from one such moment; then, for a ship the camera rides on, it does not
+        // matter which frame the renderer is actually drawing, because the camera's place within the
+        // ship is the same in all of them. This is that moment: the camera is being sent, and every
+        // tracked object is where it will be sent as. (Taking the camera in the plugin's own update
+        // instead was one game update out of step with the ship, which shifted all the rain on a
+        // moving ship by its speed times one update.)
+        private static void CameraSent(Vector3D cameraPosition)
+        {
+            try
+            {
+                lock (Sync)
+                {
+                    Shared.CameraThen = cameraPosition;
+                    for (int i = 0; i < Shared.Count; i++)
+                    {
+                        MyEntity entity = EntryEntities[i];
+                        if (entity != null && !entity.Closed && entity.PositionComp != null)
+                            Shared.Entries[i].WorldInv = entity.PositionComp.WorldMatrixNormalizedInv;
+                    }
+                }
+            }
+            catch
+            {
+                // Never let this reach the game's camera code.
+            }
+        }
+
+        private static Vector3D _cameraThen;
+        private static Vector3 _cameraVelocity;
+        private static long _cameraTicks;
         private const double TravelWrap = 2048.0;
         private const double SupplyWrap = 1024.0;
         private static double _supply;
@@ -218,6 +302,8 @@ namespace WeatherSurfaces
                 destination.GroundMovedS = Shared.GroundMovedS; destination.GroundPathS = Shared.GroundPathS; destination.GroundRateS = Shared.GroundRateS;
                 destination.Supply = Shared.Supply;
                 destination.ViewedNormal = Shared.ViewedNormal;
+                destination.CameraThen = Shared.CameraThen;
+                destination.Surface = Shared.Surface;
                 destination.SupplyRate = Shared.SupplyRate;
                 destination.MotionTicks = Shared.MotionTicks;
             }
@@ -283,6 +369,7 @@ namespace WeatherSurfaces
 
                 if (_tick % 10 == 0)
                     FindViewedSurface(camera.Position, camera.ForwardVector);
+                UpdateSurfaceMap(cameraPosition, now);
 
                 Publish();
             }
@@ -1009,6 +1096,17 @@ namespace WeatherSurfaces
         {
             MyCharacter character = _character != null ? MySession.Static.LocalCharacter : null;
 
+            // The camera's own velocity, to tell which objects it is riding on.
+            Vector3D cameraNow = MySector.MainCamera != null ? MySector.MainCamera.Position : _cameraThen;
+            long cameraTicks = Stopwatch.GetTimestamp();
+            double cameraSeconds = (cameraTicks - _cameraTicks) / (double)Stopwatch.Frequency;
+            if (_cameraTicks != 0 && cameraSeconds > 0.001 && cameraSeconds < 0.25)
+                _cameraVelocity = (Vector3)((cameraNow - _cameraThen) / cameraSeconds);
+            else
+                _cameraVelocity = Vector3.Zero;
+            _cameraThen = cameraNow;
+            _cameraTicks = cameraTicks;
+
             // Rain drops: time since their travel was last added up. A long gap (a hitch, a pause) counts as a short one.
             long travelNow = Stopwatch.GetTimestamp();
             float travelSeconds = _lastTravel == 0 ? 0f : (float)Math.Min((travelNow - _lastTravel) / (double)Stopwatch.Frequency, 0.1);
@@ -1028,6 +1126,7 @@ namespace WeatherSurfaces
                     if (size.X > 0.01f && size.Y > 0.01f && size.Z > 0.01f)
                     {
                         ref Entry entry = ref Shared.Entries[count++];
+                        EntryEntities[count - 1] = character;
                         entry.WorldInv = character.PositionComp.WorldMatrixNormalizedInv;
                         entry.Scale = new Vector3D(1.0 / size.X, 1.0 / size.Y, 1.0 / size.Z);
                         entry.Offset = new Vector3D(-box.Min.X / size.X, -box.Min.Y / size.Y, -box.Min.Z / size.Z);
@@ -1053,6 +1152,7 @@ namespace WeatherSurfaces
                     double scale = 1.0 / grid.GridSize;
 
                     ref Entry entry = ref Shared.Entries[count++];
+                    EntryEntities[count - 1] = grid;
                     entry.WorldInv = grid.PositionComp.WorldMatrixNormalizedInv;
                     entry.Scale = new Vector3D(scale);
                     // A cell with index i is centred on i * gridSize in grid space, so it spans (i - 0.5) to (i + 0.5).
@@ -1090,6 +1190,8 @@ namespace WeatherSurfaces
                 _supply -= SupplyWrap * Math.Floor(_supply / SupplyWrap);
                 Shared.Supply = (float)_supply;
                 Shared.MotionTicks = travelNow;
+                if (!_cameraHooked)
+                    Shared.CameraThen = cameraNow;
             }
         }
 
@@ -1100,6 +1202,22 @@ namespace WeatherSurfaces
             Vector3 up = (Vector3)Vector3D.TransformNormal((Vector3D)WeatherState.Up, entry.WorldInv);
             Vector3 air = (Vector3)Vector3D.TransformNormal((Vector3D)(WeatherState.Air - velocity), entry.WorldInv);
 entry.Id = entityId;
+
+            // Which way the rain is coming at this object decides which of its faces rain reaches. Ease
+            // it over a second and a half, so that reversing a ship or tipping its nose does not switch
+            // the drops on a pane off in one frame: the water already there takes time to go.
+            if (!Travels.TryGetValue(entityId, out DropTravel flowing))
+                Travels[entityId] = flowing = new DropTravel();
+            if (!flowing.HasFlow)
+            {
+                flowing.Flow = entry.Flow;
+                flowing.HasFlow = true;
+            }
+            flowing.Flow += (entry.Flow - flowing.Flow) * Math.Min(1f, seconds / 1.5f);
+            entry.Flow = flowing.Flow;
+            // Riding: moving, and the camera is moving with it.
+            float pace = velocity.Length();
+            entry.Rides = pace > 0.3f && (velocity - _cameraVelocity).Length() < 0.5f + 0.1f * pace;
             entry.UpLocal = up;
             entry.AirLocal = air * WeatherState.AirScale;
             entry.Rate = WeatherState.DropRate(up, air, WeatherState.DropLarge);
@@ -1149,6 +1267,10 @@ entry.Id = entityId;
 
         private static readonly List<Sandbox.Engine.Physics.MyPhysics.HitInfo> ViewHits = new List<Sandbox.Engine.Physics.MyPhysics.HitInfo>();
         private static Vector3 _viewedNormal;
+        private static string _viewedBy = "";
+
+        /// <summary>What the search for the viewed surface's slant last found, for the menu.</summary>
+        public static string ViewedStatus = "Viewed surface: not looked for yet.";
 
         // The rain drop simulation lays its water onto three flat maps, one per grid axis, and knows
         // nothing of how a surface really slants. For the one surface that matters most, the pane the
@@ -1164,7 +1286,84 @@ entry.Id = entityId;
                 Vector3 normal = Vector3.Zero;
                 double best = double.MaxValue;
 
-                for (int pass = 0; pass < 2; pass++)
+                // First choice: the block models themselves, triangle by triangle. This sees the glass
+                // as it is drawn, slant and all, where the collision shapes used below are often a
+                // plain box around the block (a cockpit canopy at 45 degrees came back as a flat face).
+                string found = "none";
+
+                // Along the line of sight, both out from the camera and back towards it, step from one
+                // triangle to the next and take the nearest one that is GLASS. Anything else on the way
+                // (a seat, a dashboard, the inside of a cockpit's shell) is passed over: from the pilot's
+                // seat the first thing in the way is usually part of the cockpit, not its canopy. Only if
+                // no glass is found at all is the nearest other triangle used.
+                Vector3 local = Vector3.Zero, otherNormal = Vector3.Zero, otherLocal = Vector3.Zero;
+                double otherBest = double.MaxValue;
+                foreach (TrackedGrid tracked in Tracked)
+                for (int way = 0; way < 2; way++)
+                {
+                    MyCubeGrid grid = tracked.Grid;
+                    if (grid == null || grid.Closed)
+                        continue;
+
+                    Vector3D from = way == 0 ? camera : far, to = way == 0 ? far : camera;
+                    Vector3D along = Vector3D.Normalize(to - from);
+
+                    for (int step = 0; step < 10 && Vector3D.DistanceSquared(from, to) > 0.0025; step++)
+                    {
+                        var sight = new LineD(from, to);
+                        if (!grid.GetIntersectionWithLine(ref sight, out VRage.Game.Models.MyIntersectionResultLineTriangleEx? triangle, VRage.Game.Components.IntersectionFlags.ALL_TRIANGLES) || !triangle.HasValue)
+                            break;
+
+                        Vector3D point = triangle.Value.IntersectionPointInWorldSpace;
+                        double distance = Vector3D.Distance(point, camera);
+
+                        bool glass = false;
+                        try
+                        {
+                            var model = (triangle.Value.Entity as MyEntity)?.Model;
+                            glass = model != null && model.GetDrawTechnique(triangle.Value.Triangle.TriangleIndex) == VRageRender.Import.MyMeshDrawTechnique.GLASS;
+                        }
+                        catch
+                        {
+                            glass = false;
+                        }
+
+                        if (distance > 0.05)
+                        {
+                            Vector3 hitNormal = triangle.Value.NormalInWorldSpace;
+                            Vector3 hitLocal = (Vector3)Vector3D.TransformNormal((Vector3D)hitNormal, grid.PositionComp.WorldMatrixNormalizedInv);
+                            if (glass && distance < best)
+                            {
+                                best = distance;
+                                normal = hitNormal;
+                                local = hitLocal;
+                                found = "glass";
+                            }
+                            else if (!glass && distance < otherBest)
+                            {
+                                otherBest = distance;
+                                otherNormal = hitNormal;
+                                otherLocal = hitLocal;
+                            }
+                        }
+
+                        if (glass)
+                            break;
+
+                        from = point + along * 0.03;
+                    }
+                }
+
+                if (found == "none" && otherNormal.LengthSquared() > 0.5f)
+                {
+                    normal = otherNormal;
+                    local = otherLocal;
+                    found = "model (no glass in the way)";
+                }
+
+                bool fromModel = normal.LengthSquared() > 0.5f;
+
+                for (int pass = 0; pass < 2 && !fromModel; pass++)
                 {
                     ViewHits.Clear();
                     if (pass == 0)
@@ -1179,11 +1378,20 @@ entry.Id = entityId;
                         {
                             best = distance;
                             normal = hit.HkHitInfo.Normal;
+                            found = "collision shape";
                         }
                     }
                 }
 
                 _viewedNormal = normal.LengthSquared() > 0.5f ? Vector3.Normalize(normal) : Vector3.Zero;
+
+                ViewedStatus = found == "none" ? "Viewed surface: not found." : "Viewed surface: slant from " + found
+                    + (found != "collision shape" ? ", facing (" + local.X.ToString("0.00", CultureInfo.InvariantCulture) + ", " + local.Y.ToString("0.00", CultureInfo.InvariantCulture) + ", " + local.Z.ToString("0.00", CultureInfo.InvariantCulture) + ") in its grid." : ".");
+                if (found != _viewedBy)
+                {
+                    _viewedBy = found;
+                    Plugin.Log("Slant of the viewed surface now from: " + found + ". " + ViewedStatus);
+                }
             }
             catch
             {
@@ -1192,6 +1400,182 @@ entry.Id = entityId;
 
             lock (Sync)
                 Shared.ViewedNormal = _viewedNormal;
+        }
+
+        /// <summary>
+        /// Which way the surfaces near the camera really face, for the rain drop simulation.
+        ///
+        /// The simulation lays its water on three flat maps, one per grid axis, and left to itself
+        /// treats every surface as facing squarely along one of them. This is a coarse companion to
+        /// each water map (cells of about 3 cm) holding the true direction of the surface there,
+        /// taken from the triangles of the block models themselves, with glass given the say where
+        /// glass and something else share a cell. A drop then runs down the real slope of a slanted
+        /// pane and is pushed up it by a head wind, on every pane at once, in view or not.
+        ///
+        /// Blocks with a model of their own are read (cockpits, windows, doors, machines). Plain
+        /// armour is not: it has no model of its own, and stays as "faces along its axis".
+        /// </summary>
+        internal sealed class SurfaceMap
+        {
+            public long Grid;
+            public int N;               // cells across one map; a power of two
+            public float Cell;          // metres per cell; the map repeats every N cells, like the water maps
+            public Vector3[][] Normals; // per axis, per cell: the direction faced, in the grid's frame; zero = not known
+            public int Blocks, Triangles, GlassCells;
+            public double Milliseconds;
+        }
+
+        private const int SurfaceCells = 128;
+        private static SurfaceMap _surface;
+        private static long _surfaceTicks;
+        private static byte[][] _surfaceRank;
+
+        /// <summary>What the last surface map took to build, for the menu.</summary>
+        public static string SurfaceStatus = "Detailed surfaces: off.";
+
+        // Rebuilt every few seconds while it rains, for the grid the simulation is on. The cost is
+        // measured and shown, because it depends entirely on how many modelled blocks are close by.
+        private static void UpdateSurfaceMap(Vector3D camera, long now)
+        {
+            if (!WeatherState.RainDetailedSurfaces || WeatherState.Type != WeatherState.TypeRain || WeatherState.Intensity <= 0f)
+            {
+                if (_surface != null || !WeatherState.RainDetailedSurfaces)
+                    SurfaceStatus = WeatherState.RainDetailedSurfaces ? "Detailed surfaces: waiting for rain." : "Detailed surfaces: off.";
+                _surface = null;
+                lock (Sync)
+                    Shared.Surface = null;
+                return;
+            }
+
+            if (_surfaceTicks != 0 && now - _surfaceTicks < Stopwatch.Frequency * 3)
+                return;
+
+            long wanted = ShelterFeed.SimGrid;
+            MyCubeGrid grid = null;
+            foreach (TrackedGrid tracked in Tracked)
+            {
+                if (tracked.Grid != null && !tracked.Grid.Closed && tracked.Grid.EntityId == wanted)
+                    grid = tracked.Grid;
+            }
+
+            if (grid == null)
+                return;
+
+            _surfaceTicks = now;
+            long started = Stopwatch.GetTimestamp();
+
+            int n = SurfaceCells;
+            float cell = DropSim.Period / n;
+            float reach = DropSim.Reach;
+            var map = new SurfaceMap { Grid = grid.EntityId, N = n, Cell = cell, Normals = new[] { new Vector3[n * n], new Vector3[n * n], new Vector3[n * n] } };
+            if (_surfaceRank == null)
+                _surfaceRank = new[] { new byte[n * n], new byte[n * n], new byte[n * n] };
+            for (int axis = 0; axis < 3; axis++)
+                Array.Clear(_surfaceRank[axis], 0, n * n);
+
+            Vector3 eye = (Vector3)Vector3D.Transform(camera, grid.PositionComp.WorldMatrixNormalizedInv);
+            float gridSize = grid.GridSize;
+
+            foreach (MySlimBlock slim in grid.GetBlocks())
+            {
+                MyCubeBlock fat = slim.FatBlock;
+                if (fat == null || fat.Closed || fat.Model == null)
+                    continue;
+
+                // Near enough to matter?
+                Vector3 centre = (Vector3)fat.PositionComp.LocalMatrixRef.Translation;
+                float size = fat.PositionComp.LocalVolume.Radius;
+                if (Math.Abs(centre.X - eye.X) > reach + size || Math.Abs(centre.Y - eye.Y) > reach + size || Math.Abs(centre.Z - eye.Z) > reach + size)
+                    continue;
+
+                VRage.Game.Models.MyModel model = fat.Model;
+                Matrix toGrid = (Matrix)fat.PositionComp.LocalMatrixRef;
+                int count;
+                try
+                {
+                    count = model.GetTrianglesCount();
+                }
+                catch
+                {
+                    continue;
+                }
+
+                map.Blocks++;
+                for (int t = 0; t < count; t++)
+                {
+                    VRage.Game.Models.MyTriangleVertexIndices corners = model.GetTriangle(t);
+                    Vector3 a = Vector3.Transform(model.GetVertex(corners.I0), toGrid);
+                    Vector3 b = Vector3.Transform(model.GetVertex(corners.I1), toGrid);
+                    Vector3 c = Vector3.Transform(model.GetVertex(corners.I2), toGrid);
+
+                    Vector3 normal = Vector3.Cross(b - a, c - a);
+                    float area2 = normal.Length();
+                    if (area2 < 1e-7f)
+                        continue;
+                    normal /= area2;
+
+                    // The map this triangle's pixels read: the axis it faces most squarely, with the
+                    // same slight preference among the axes as the shader has.
+                    float fx = Math.Abs(normal.X), fy = Math.Abs(normal.Y) * 1.03f, fz = Math.Abs(normal.Z) * 1.06f;
+                    int axis = fx >= fy && fx >= fz ? 0 : (fy >= fz ? 1 : 2);
+
+                    Vector2 pa = SurfaceAcross(a, axis), pb = SurfaceAcross(b, axis), pc = SurfaceAcross(c, axis);
+                    Vector2 middle = SurfaceAcross(eye, axis);
+                    float minX = Math.Min(pa.X, Math.Min(pb.X, pc.X)), maxX = Math.Max(pa.X, Math.Max(pb.X, pc.X));
+                    float minY = Math.Min(pa.Y, Math.Min(pb.Y, pc.Y)), maxY = Math.Max(pa.Y, Math.Max(pb.Y, pc.Y));
+                    if (maxX < middle.X - reach || minX > middle.X + reach || maxY < middle.Y - reach || minY > middle.Y + reach)
+                        continue;
+
+                    bool glass = model.GetDrawTechnique(t) == VRageRender.Import.MyMeshDrawTechnique.GLASS;
+                    byte rank = glass ? (byte)2 : (byte)1;
+                    map.Triangles++;
+
+                    int x0 = (int)Math.Floor(Math.Max(minX, middle.X - reach) / cell), x1 = (int)Math.Floor(Math.Min(maxX, middle.X + reach) / cell);
+                    int y0 = (int)Math.Floor(Math.Max(minY, middle.Y - reach) / cell), y1 = (int)Math.Floor(Math.Min(maxY, middle.Y + reach) / cell);
+                    bool small = x1 - x0 <= 1 && y1 - y0 <= 1;
+
+                    for (int y = y0; y <= y1; y++)
+                    for (int x = x0; x <= x1; x++)
+                    {
+                        // A triangle smaller than a cell counts for the cells it touches; a larger one
+                        // only for cells whose middle it covers.
+                        if (!small && !Covers(pa, pb, pc, (x + 0.5f) * cell, (y + 0.5f) * cell))
+                            continue;
+
+                        int at = (x & (n - 1)) + (y & (n - 1)) * n;
+                        if (rank > _surfaceRank[axis][at])
+                        {
+                            if (glass && _surfaceRank[axis][at] < 2)
+                                map.GlassCells++;
+                            _surfaceRank[axis][at] = rank;
+                            map.Normals[axis][at] = normal;
+                        }
+                    }
+                }
+            }
+
+            map.Milliseconds = (Stopwatch.GetTimestamp() - started) * 1000.0 / Stopwatch.Frequency;
+            _surface = map;
+            lock (Sync)
+                Shared.Surface = map;
+
+            SurfaceStatus = "Detailed surfaces: " + map.Milliseconds.ToString("0.0", CultureInfo.InvariantCulture) + " ms every 3 s ("
+                + map.Blocks + " blocks, " + map.Triangles + " triangles, " + map.GlassCells + " glass cells).";
+        }
+
+        private static Vector2 SurfaceAcross(Vector3 v, int axis)
+        {
+            return axis == 0 ? new Vector2(v.Y, v.Z) : axis == 1 ? new Vector2(v.X, v.Z) : new Vector2(v.X, v.Y);
+        }
+
+        private static bool Covers(Vector2 a, Vector2 b, Vector2 c, float x, float y)
+        {
+            float d1 = (x - b.X) * (a.Y - b.Y) - (a.X - b.X) * (y - b.Y);
+            float d2 = (x - c.X) * (b.Y - c.Y) - (b.X - c.X) * (y - c.Y);
+            float d3 = (x - a.X) * (c.Y - a.Y) - (c.X - a.X) * (y - a.Y);
+            bool negative = d1 < 0f || d2 < 0f || d3 < 0f;
+            bool positive = d1 > 0f || d2 > 0f || d3 > 0f;
+            return !(negative && positive);
         }
 
         private static void SetDepths(ref Entry entry, DepositRecord record)

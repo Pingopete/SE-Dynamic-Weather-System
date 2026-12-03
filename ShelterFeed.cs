@@ -38,7 +38,7 @@ namespace WeatherSurfaces
         //   55     planet the camera is on: xyz centre relative to the camera, w how far its terrain reaches (0 = none)
         //   56     flow for anything standing still: wind + fall, world axes, m/s
         //   57..64 the same for each entry, less the entry's own velocity
-        //   65     rain drops: x size, y how many, z how far drops on glass bend the view, w 1 = set, 2 = set and small drops leave trails
+        //   65     rain drops: x size, y how many, z how far drops on glass bend the view, w 1 = set, 2 = set and drops are drawn on glass only
         //   66     air: x fall speed of the material (m/s), y air density, z what air speeds are multiplied by before they act on drops, w 1 = set
         //   67, 68 rain drops on anything standing still: how far carried (xyz) and the path length (w); how fast now (xyz), w 1 = set
         //   69..84 the same pair for each entry, in the entry's own frame
@@ -209,6 +209,50 @@ namespace WeatherSurfaces
         private static Vector3 _simCentre, _simOrigin;
         private static float _dropLevel;
         private static long _lastDrops;
+        private static long _easedFor;
+        private static Vector3 _easedAir, _easedPane;
+
+        private static long _simGrid;
+
+        /// <summary>Which grid the rain drop simulation belongs to at the moment (an entity id), 0 for none.</summary>
+        public static long SimGrid => _simGrid;
+
+        // Which tracked grid the simulation should belong to. It stays with the grid it has for as
+        // long as the camera is within reach of that grid: changing grids throws every drop away, and
+        // picking afresh each frame did exactly that whenever the camera came near a smaller grid (a
+        // door on a hinge, a parked rover, a rotor head). Otherwise the largest grid within reach.
+        private static int PickSimEntry(Vector3D camera)
+        {
+            int best = -1;
+            float bestVolume = -1f;
+            for (int i = 0; i < Frame.Count; i++)
+            {
+                ref Scene.Entry entry = ref Frame.Entries[i];
+                if (entry.AtlasX == Scene.CharacterEntry)
+                    continue;
+
+                Vector3D local = Vector3D.Transform(entry.Rides ? Frame.CameraThen : camera, entry.WorldInv);
+                Vector3D cell = local * entry.Scale + entry.Offset;
+                Vector3D margin = entry.Scale * DropSim.Reach;
+                if (cell.X < -margin.X || cell.Y < -margin.Y || cell.Z < -margin.Z
+                    || cell.X > entry.Size.X + margin.X || cell.Y > entry.Size.Y + margin.Y || cell.Z > entry.Size.Z + margin.Z)
+                    continue;
+
+                if (entry.Id == _simGrid)
+                    return i;
+
+                float volume = (float)(entry.Size.X / entry.Scale.X * entry.Size.Y / entry.Scale.Y * entry.Size.Z / entry.Scale.Z);
+                if (volume > bestVolume)
+                {
+                    bestVolume = volume;
+                    best = i;
+                }
+            }
+
+            if (best >= 0)
+                _simGrid = Frame.Entries[best].Id;
+            return best;
+        }
 
         // The rain drop simulation (DropSim.cs) belongs to the grid the camera is in or right beside.
         // It runs here, once a frame, before anything is drawn.
@@ -231,30 +275,49 @@ namespace WeatherSurfaces
             if (_dropLevel <= 0f && DropSim.DropCount == 0)
                 return;
 
-            for (int i = 0; i < Frame.Count; i++)
+            int chosen = PickSimEntry(camera);
+            for (int i = chosen; i >= 0 && i < Frame.Count; i++)
             {
                 ref Scene.Entry entry = ref Frame.Entries[i];
                 if (entry.AtlasX == Scene.CharacterEntry)
                     continue;
 
-                Vector3D local = Vector3D.Transform(camera, entry.WorldInv);
+                Vector3D local = Vector3D.Transform(entry.Rides ? Frame.CameraThen : camera, entry.WorldInv);
                 Vector3D cell = local * entry.Scale + entry.Offset;
                 Vector3D margin = entry.Scale * DropSim.Reach;
                 if (cell.X < -margin.X || cell.Y < -margin.Y || cell.Z < -margin.Z
                     || cell.X > entry.Size.X + margin.X || cell.Y > entry.Size.Y + margin.Y || cell.Z > entry.Size.Z + margin.Z)
                     continue;
 
+                // The air past the grid and the slant of the viewed pane both twitch from one update to
+                // the next (a ship's speed wavers; the ray that finds the pane lands on a neighbouring
+                // face). Ease them over a quarter of a second. Neither moves a drop's place, only how
+                // drops are driven, so easing them cannot make the rain swim.
+                float ease = _easedFor == entry.Id ? Math.Min(1f, seconds / 0.25f) : 1f;
+                _easedFor = entry.Id;
+                _easedAir += (entry.AirLocal - _easedAir) * ease;
+                Vector3 paneNow = (Vector3)Vector3D.TransformNormal((Vector3D)Frame.ViewedNormal, entry.WorldInv);
+                if (Vector3.Dot(paneNow, _easedPane) < 0f)
+                    paneNow = -paneNow;
+                _easedPane += (paneNow - _easedPane) * ease;
+
                 var input = new DropSim.Inputs
                 {
                     Grid = entry.Id,
                     Camera = (Vector3)local,
                     Up = entry.UpLocal,
-                    Air = entry.AirLocal,
+                    Air = _easedAir,
                     Seconds = seconds,
                     Level = _dropLevel,
                     Amount = WeatherState.RainDropAmountNow,
-                    Size = WeatherState.RainLargeSize,
-                    Pane = (Vector3)Vector3D.TransformNormal((Vector3D)Frame.ViewedNormal, entry.WorldInv),
+                    Size = WeatherState.RainDropSize,
+                    Wander = WeatherState.RainWander,
+                    Vary = WeatherState.RainVary,
+                    Spread = WeatherState.RainSpread,
+                    SmallGrip = WeatherState.RainSmallGrip,
+                    Jag = WeatherState.RainJag,
+                    Surface = Frame.Surface,
+                    Pane = _easedPane.LengthSquared() > 0.25f ? Vector3.Normalize(_easedPane) : Vector3.Zero,
                     Slip = 1f / Math.Max(WeatherState.RainFriction, 0.1f),
                 };
 
@@ -294,7 +357,7 @@ namespace WeatherSurfaces
             Put(f + FlowIndex, frame.GroundFlow, 0f);
             for (int i = 0; i < frame.Count; i++)
                 Put(f + FlowIndex + 4 + i * 4, frame.Entries[i].Flow, 0f);
-            Put(f + RainIndex, new Vector3(WeatherState.RainDropSize, WeatherState.RainDropAmountNow, WeatherState.RainBend), WeatherState.RainSmallTrails ? 2f : 1f);
+            Put(f + RainIndex, new Vector3(WeatherState.RainDropSize, WeatherState.RainDropAmountNow, WeatherState.RainBend), WeatherState.RainGlassOnly ? 2f : 1f);
             Put(f + AirIndex, new Vector3(WeatherState.FallSpeedNow, MathHelper.Clamp(WeatherState.AirDensity, 0f, 2f), WeatherState.AirScale), 1f);
 
             // Drop travel is added up on the game thread; carry it on to the moment being drawn.
@@ -326,7 +389,7 @@ namespace WeatherSurfaces
                 ref Scene.Entry entry = ref frame.Entries[i];
                 float* e = f + (HeaderVectors + i * EntryVectors) * 4;
 
-                ShelterMath.BuildRows(ref entry.WorldInv, camera, entry.Scale, entry.Offset, out Vector4 r0, out Vector4 r1, out Vector4 r2);
+                ShelterMath.BuildRows(ref entry.WorldInv, entry.Rides ? frame.CameraThen : camera, entry.Scale, entry.Offset, out Vector4 r0, out Vector4 r1, out Vector4 r2);
                 Put(e, r0);
                 Put(e + 4, r1);
                 Put(e + 8, r2);

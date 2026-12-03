@@ -594,23 +594,11 @@ struct WS_SheetOf
     float share;        // how many of its places are taken when the surface is fully wet
 };
 
-// The small drops are spread over several sheets on purpose. A sheet moves as one, so with a
-// single sheet every small drop would set off at the same moment and at the same pace. Here
-// some ride with the small size (which lets go in a stronger wind) and some with the medium
-// size (which lets go sooner), each sheet at its own share of the distance; and on top of that
-// every drop goes in fits and starts of its own.
-static const WS_SheetOf WS_LAYERS[9] =
+static const WS_SheetOf WS_LAYERS[2] =
 {
     //k  s  factor  turned             shift            shiftSet           reach sets share
-    { 2, 2, 0.5,     1.0,    0.0,      0.0,    0.0,     0.0071, 0.0113,    8,    4,   0.17 },
-    { 2, 2, 0.8,     0.7317, 0.6816,   0.0041, 0.0093,  0.0053, 0.0029,    8,    4,   0.17 },
-    { 2, 2, 1.2,    -0.2675, 0.9636,   0.0113, 0.0027,  0.0037, 0.0081,    8,    4,   0.17 },
-    { 2, 1, 0.35,    0.3624, 0.9320,   0.0067, 0.0131,  0.0091, 0.0043,    8,    4,   0.17 },
-    { 2, 1, 0.7,    -0.8011, 0.5985,   0.0019, 0.0057,  0.0023, 0.0109,    8,    4,   0.16 },
-    { 2, 1, 1.1,     0.9801, 0.1987,   0.0149, 0.0071,  0.0061, 0.0017,    8,    4,   0.16 },
-    { 3, 2, 0.6,     0.9211, 0.3894,   0.0,    0.0,     0.0031, 0.0047,    2,    4,   0.25 },
-    { 3, 2, 1.0,    -0.5048, 0.8632,   0.0023, 0.0011,  0.0017, 0.0029,    2,    4,   0.25 },
-    { 3, 1, 0.6,     0.1700, 0.9854,   0.0037, 0.0043,  0.0041, 0.0013,    2,    4,   0.25 }
+    { 2, 2, 1.0,     1.0,    0.0,      0.0,    0.0,     0.0071, 0.0113,    1,    4,   1.0  },
+    { 3, 2, 1.0,     0.9211, 0.3894,   0.0,    0.0,     0.0031, 0.0047,    1,    4,   0.75 }
 };
 
 // The drop in one place of a sheet, seen from a spot `q` on the sheet. `id` is the place.
@@ -778,63 +766,55 @@ float4 WS_Sheet(float2 st, WS_Carry c, WS_Kind k, float factor, float2 turned, f
     return result;
 }
 
-// The small drops and specks at a spot: the ones too fine for the water maps to hold. They sit
-// still until it blows hard. Used everywhere it rains; near the camera the water maps add the
-// larger drops and their trails on top.
-//   small  = how small drops are being carried here
+// Drops where the water maps do not reach, and specks too fine for the maps to hold: a plain
+// field of sitting drops worked out from position alone. They never move and have no settings
+// of their own; they take their size and number from the same settings as the real drops, and
+// only stand in for them. Near the camera the maps supply every drop big enough to matter.
 //   amount = how much rain this surface is getting, 0 to 1
-//   wiped  = how freshly a larger drop has swept this spot (it took the small ones with it)
-float4 WS_RainDrops(float2 st, WS_Carry small, WS_Carry medium, float amount, float wiped, float dist, out float swept)
+//   wiped  = how freshly a real drop has swept this spot
+//   inside = how far inside the water maps' square this spot is (0 outside, 1 well inside)
+float4 WS_RainDrops(float2 st, float amount, float wiped, float inside, float dist)
 {
     float3 tune = WS_RainTune();
     float clock = WS_Storm().x;
 
     // Bigger drops: the same picture, drawn larger.
     st /= tune.x;
-    small.gone /= tune.x;
-    small.path /= tune.x;
-    small.speed /= tune.x;
-    medium.gone /= tune.x;
-    medium.path /= tune.x;
-    medium.speed /= tune.x;
-
-    // Small drops leave short streaks of their own when they run, if that is switched on.
-    float trails = ws_rain.w > 1.5 ? 1.0 : 0.0;
 
     // How many drops. Up to 1 this fills the first set of sheets; beyond that each further 1
-    // switches in another set on top, so the amount can go well past "every place taken".
+    // switches in another set on top.
     float total = amount * 0.8 * tune.y;
-
-    // They creep, they do not race: in a rising wind they keep their round shapes and thin out
-    // (see `calm` in WS_Rain) while the streaks of the larger drops take over the surface.
-    float held = 1.0;
     float fineFade = saturate(1.0 - dist / (5.0 * tune.x));
+
+    WS_Carry still;
+    still.gone = float2(0, 0);
+    still.dir = float2(1, 0);
+    still.speed = 0.0;
+    still.steady = 0.0;
+    still.path = 0.0;
+
     float4 drops = float4(0, 0, 0, 0);
-    swept = 0.0;
+    float unused = 0.0;
 
     [loop]
-    for (int s = 0; s < 9; s++)
+    for (int s = 0; s < 2; s++)
     {
         WS_SheetOf layer = WS_LAYERS[s];
-        float fade = layer.kind == 3 ? fineFade : 1.0;
+
+        // Only where the water maps do not reach. Inside them every drop is a real one, which can move.
+        float fade = (layer.kind == 3 ? fineFade : 1.0) * (1.0 - inside);
 
         [loop]
         for (int a = 0; a < layer.sets; a++)
         {
-            float chance = saturate(total - (float)a) * held * layer.share;
+            float chance = saturate(total - (float)a) * layer.share;
 
             [branch]
             if (chance > 0.0 && fade > 0.0)
             {
                 WS_Kind k = WS_KINDS[layer.kind];
                 k.salt += 1000.0 * a + 50.0 * s;
-                k.streak = trails;
-
-                WS_Carry rides = small;
-                if (layer.size == 1)
-                    rides = medium;
-
-                drops = WS_AddWater(drops, WS_Sheet(st, rides, k, layer.factor, layer.turned, layer.shift + layer.shiftSet * a, chance, clock, 0.5, layer.reach, swept) * fade);
+                drops = WS_AddWater(drops, WS_Sheet(st, still, k, layer.factor, layer.turned, layer.shift + layer.shiftSet * a, chance, clock, 0.5, layer.reach, unused) * fade);
             }
         }
     }
@@ -877,15 +857,12 @@ float WS_Rain(float3 camRel, float3 geomN, bool terrain, float open, float frost
 
         float4 movedL = ws_motionGround.moved;
         float4 movedS = ws_motionSGround.moved, rateS = ws_motionSGround.rate;
-        float4 movedM = ws_motionMGround.moved, rateM = ws_motionMGround.rate;
         float3 flow = ws_flowGround.xyz;
         if (index >= 0)
         {
             movedL = ws_motion[index].moved;
             movedS = ws_motionS[index].moved;
             rateS = ws_motionS[index].rate;
-            movedM = ws_motionM[index].moved;
-            rateM = ws_motionM[index].rate;
             flow = ws_entryFlow[index].xyz;
         }
 
@@ -897,7 +874,9 @@ float WS_Rain(float3 camRel, float3 geomN, bool terrain, float open, float frost
 
         // Rain reaches what does not face away from its fall.
         float3 flowL = float3(dot(ax, flow), dot(ay, flow), dot(az, flow));
-        float reached = open * smoothstep(-0.35, 0.1, dot(nL, -flowL) / max(length(flowL), 1e-3));
+        // Only a face turned well away from the fall is out of the rain. (The band used to end at a
+        // face side-on to it, so a windscreen lost every drop the moment the ship reversed or dipped.)
+        float reached = open * smoothstep(-0.9, -0.3, dot(nL, -flowL) / max(length(flowL), 1e-3));
         // Shear: how hard the air crossing this surface pulls at the water on it (the same measure the
         // drop simulation uses, here for something as fine as mist). `calm` falls smoothly from 1
         // in still air towards 0 as the air strips the surface clean; there are no speed bands.
@@ -907,12 +886,16 @@ float WS_Rain(float3 camRel, float3 geomN, bool terrain, float open, float frost
         float shear = dot(crossing, crossing) * airScale * airScale * (ws_air.w > 0.5 ? ws_air.y : 1.0) / 1600.0;
         float calm = 1.0 / (1.0 + shear * shear);
 
-        float amount = reached * level * calm;
+        // The stand-in drops cannot move, so they go early as the wind rises: none is left sitting
+        // still on a surface whose real drops are all running.
+        float standWind = shear * 4.0;
+        float amount = reached * level / (1.0 + standWind * standWind);
         float close = saturate(1.0 - dist / WS_RAIN_RANGE);
 
         float2 slope = float2(0, 0);    // along e1, e2
         float3 leanL = float3(0, 0, 0); // extra tilt worked out in the object's axes
         float wiped = 0.0;
+        float inMaps = 0.0;
 
         // Near the camera, on the grid the camera is in: the water maps (DropSim.cs). They hold
         // real drops and the trails those drops really left. A surface reads the map it faces
@@ -927,7 +910,9 @@ float WS_Rain(float3 camRel, float3 geomN, bool terrain, float open, float frost
             [branch]
             if (inside > 0.0)
             {
-                float3 facing = abs(nL);
+                // A slight preference among the axes: a pane at exactly 45 degrees, the commonest slant,
+                // faces two maps equally, and without this it reads one or the other pixel by pixel.
+                float3 facing = abs(nL) * float3(1.0, 1.03, 1.06);
                 float axis = (facing.x >= facing.y && facing.x >= facing.z) ? 0.0 : (facing.y >= facing.z ? 1.0 : 2.0);
                 float2 flat = axis < 0.5 ? local.yz : (axis < 1.5 ? local.xz : local.xy);
                 float3 mapU = axis < 0.5 ? float3(0, 1, 0) : float3(1, 0, 0);
@@ -939,21 +924,22 @@ float WS_Rain(float3 camRel, float3 geomN, bool terrain, float open, float frost
                 float4 alongU = WS_Water.SampleLevel(WS_WaterSampler, float3(uv + float2(texel, 0), axis), 0);
                 float4 alongV = WS_Water.SampleLevel(WS_WaterSampler, float3(uv + float2(0, texel), axis), 0);
 
-                // Red is the drops, blue the trails they left. A trail does not stay a clean line
+                // Red is the moving drops, alpha the sitting ones, blue the trails drops left. A trail does not stay a clean line
                 // as it dries: it parts into beads, sooner where the surface holds it less.
                 float grip = lerp(0.03, 0.14, WS_Noise2(flat * 110.0, 37.0));
-                float fromDrops = smoothstep(0.02, 0.07, here.r);
+                float fromDrops = smoothstep(0.02, 0.07, max(here.r, here.a));
                 float fromTrail = smoothstep(grip, grip + 0.05, here.b);
                 float mapped = max(fromDrops, fromTrail) * reached * inside;
 
                 // The water's slope from how its height changes to the next pixel. A drop's height
                 // is drawn in proportion to its size, which makes the slope at its rim 1 for every size.
-                float height = max(here.r, here.b);
-                float2 rise = float2(max(alongU.r, alongU.b) - height, max(alongV.r, alongV.b) - height) / ws_simInfo.z;
+                float height = max(max(here.r, here.b), here.a);
+                float2 rise = float2(max(max(alongU.r, alongU.b), alongU.a) - height, max(max(alongV.r, alongV.b), alongV.a) - height) / ws_simInfo.z;
                 leanL = (mapU * rise.x + mapV * rise.y) * (-0.004 * mapped);
 
                 water = mapped;
                 wiped = here.g * inside;
+                inMaps = inside;
             }
         }
 
@@ -961,10 +947,7 @@ float WS_Rain(float3 camRel, float3 geomN, bool terrain, float open, float frost
         [branch]
         if (amount > 0.01)
         {
-            // A running small drop wipes the mist and the frost from its path too.
-            float sweptSmall;
-            float4 fine = WS_RainDrops(st, WS_CarryOf(movedS, rateS, nL, e1, e2), WS_CarryOf(movedM, rateM, nL, e1, e2), amount, wiped, dist, sweptSmall) * close;
-            wiped = max(wiped, sweptSmall * close);
+            float4 fine = WS_RainDrops(st, amount, wiped, inMaps, dist) * close;
             water = max(water, fine.x);
             slope += fine.yz;
         }
@@ -1037,7 +1020,14 @@ void WS_Apply(PixelInterface pixel, inout MaterialOutputInterface output, float3
             float3 lean;
             float4 extra;
             float open = (1.0 - shelter.x) * (terrain ? saturate(wet * 4.0) : 1.0);
-            float water = WS_Rain(camRel, geomN, terrain, open, 0.0, lean, extra);
+            // With "drops on glass only" switched on, anything that is not glass skips the drops
+            // altogether and keeps only the wet look below.
+            float water = 0.0;
+            lean = float3(0, 0, 0);
+
+            [branch]
+            if (ws_rain.w < 1.5)
+                water = WS_Rain(camRel, geomN, terrain, open, 0.0, lean, extra);
 
             output.base_color *= lerp(1.0, 0.6, wet * (1.0 - saturate(output.metalness)));
             output.gloss = lerp(output.gloss, max(output.gloss, 0.75), wet);

@@ -54,6 +54,19 @@ On metal and paint water is bumps that catch the light. On glass it has no colou
 
 One master setting, distortion, scales how far all of these bend the view; it does not change how much of each there is. A sample that would land on something in front of the pane is not used. On the side the water is on, the sky's reflection and the sun's glint are added.
 
+### One drop system (branch `refactored-raindrops`)
+
+The description above is of the two-part version: real drops in the water maps for the large ones, and separate small drops worked out in the shader. On this branch there is one system. Every drop near the camera is in the simulation, whatever its size, and there are no kinds of drop.
+
+- A drop lands small, swells while it rains and joins any drop it lands on. Its size decides the rest: once gravity and wind beat its grip (the friction setting, and a grip of its own so drops of one size do not all go together) it lets go, runs, takes up what it touches and leaves a trail that is its real path.
+- Sitting drops cost almost nothing. They are drawn into a fourth channel of the map and left; a fifteenth of them are looked at each frame to swell, dry, be redrawn, or let go. Only moving drops are stepped every frame. That allows up to 20,000 sitting and 2,500 moving drops per map.
+- Every moving drop has a heading that drifts by its own amount and a speed with its own rhythm of hanging and surging. Two settings scale these for all drops: drop wander and speed variation.
+- The maps cover 2 m across at 1.2 mm a pixel (it was 3.5 m at 2 mm), so small drops can be held.
+- Beyond the maps, and for specks finer than a pixel, the shader draws a plain field of sitting drops from position alone. They do not move and have no settings of their own.
+- One set of controls: drop size, drop amount, drop friction, drop wander, speed variation, peak wind.
+
+**Positions on a ship being flown.** An object's place and the camera's place must come from the same moment. The game draws a moving ship where it is at draw time, up to one update later than the plugin recorded it, by a different amount every frame. Pairing the recorded ship with the draw-time camera put everything on the ship in the wrong place by the ship's speed times that gap, which showed as every rain layer jumping about in flight. For an object the camera is riding on, the plugin now uses the camera position recorded together with the object.
+
 ### Heavy rain baseline
 
 `presets/heavy-rain.txt` holds the settings that were first judged to look right for heavy rain (2 December 2026): small drops at 0.68 size, large drops at 0.4, drop amount 3.07 set by hand, distortion 1.09, peak wind 100 m/s, friction 0.83, mist 0.67, frost 0.13, small drop trails on, warble off. It is the reference point for further tuning, and the likely top end of what AUTO should aim for in the heaviest rain.

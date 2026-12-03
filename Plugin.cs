@@ -63,6 +63,7 @@ namespace WeatherSurfaces
                 FrameFeed.Apply(_harmony);
                 ShelterFeed.Apply(_harmony);
                 ShaderMemo.Apply(_harmony);
+                Scene.ApplyCameraHook(_harmony);
 
                 // If the override on disk is already current it is active straight away. Shaders the game
                 // compiled before the first load were built without it, so they then need one reload; after
