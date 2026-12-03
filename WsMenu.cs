@@ -152,11 +152,11 @@ namespace WeatherSurfaces
                 "How sharply a running drop kinks: it catches every centimetre or so and goes off at a new angle, so its trail is a run of short straight pieces. 0 leaves only the smooth wander.");
             AddSlider(ref y, "Speed variation", 0f, 1.5f, 2, () => WeatherState.RainVary, v => WeatherState.RainVary = v, 1f, null,
                 "How uneven a running drop's speed is: how much drops differ from one another, and how much one drop hangs and surges along its run. 1 is normal; 0 is even.");
-            AddSlider(ref y, "Drop amount", 0f, 4f, 2,
+            AddSlider(ref y, "Rain rate", 0f, 4f, 2,
                 () => WeatherState.RainDropAmountAuto ? WeatherState.RainDropAmountNow : WeatherState.RainDropAmount,
                 v => WeatherState.RainDropAmount = v, 1f,
                 new AutoSwitch(() => WeatherState.RainDropAmountAuto, v => WeatherState.RainDropAmountAuto = v),
-                "How many drops a fully wet surface carries, sitting and running alike. 1 is normal, 0 leaves only the wet sheen, and above 1.25 further layers of drops are stacked on top. With AUTO on it follows the storm intensity (a drizzle leaves a few drops, half intensity about the normal amount, a full downpour the most) and the slider is locked.");
+                "How fast rain lands on a surface: at 1, about 30 new drops a square metre a second in the heaviest rain, and less in proportion as the storm eases. It does not set how many drops there are; that comes out of drops landing, joining, running off and drying. With AUTO on it follows the storm intensity and the slider is locked.");
             AddSlider(ref y, "Distortion", 0f, 3f, 2, () => WeatherState.RainBend, v => WeatherState.RainBend = v, 1f, null,
                 "Master control: how far water on glass bends the view, applied equally to drops, trails, frost and warble. It does not change how much of each there is; the sliders below do that. 1 is normal; 0 turns all bending off.");
             AddSlider(ref y, "Glass mist", 0f, 1f, 2, () => WeatherState.RainMist, v => WeatherState.RainMist = v, 0.3f, null,

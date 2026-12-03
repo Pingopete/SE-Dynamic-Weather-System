@@ -102,6 +102,7 @@ namespace WeatherSurfaces
             public readonly int[] Free = new int[MaxSitting];
             public readonly int[] Buckets = new int[HashSide * HashSide];
             public int Used, FreeCount, Count, Cursor;
+            public float Landing;       // rain that has arrived but not yet come to a whole drop
 
             public readonly Drop[] Moving = new Drop[MaxMoving];
             public int MovingCount;
@@ -111,6 +112,7 @@ namespace WeatherSurfaces
                 Array.Clear(R, 0, R.Length);
                 Array.Clear(Buckets, 0, Buckets.Length);
                 Used = FreeCount = Count = Cursor = MovingCount = 0;
+                Landing = 0f;
             }
         }
 
@@ -238,7 +240,7 @@ float4 PSRub(DropOut i) : SV_Target
 }";
 
         // What is the same for every drop on the map being stepped.
-        private static float _downX, _downY, _airX, _airY, _shearPerSize, _seconds, _level, _wander, _vary, _boil, _dry, _maxR = 0.0048f, _smallGrip = 1f, _jag = 1f;
+        private static float _downX, _downY, _airX, _airY, _shearPerSize, _seconds, _level, _wander, _vary, _boil, _dry, _maxR = 0.0048f, _smallGrip = 1f, _jag = 1f, _rain = 1f;
         private static Vector3 _down3, _air3;
         private static int _axis, _surfaceN;
         private static float _gravityK, _windK, _shearK, _surfaceInv;
@@ -336,6 +338,7 @@ float4 PSRub(DropOut i) : SV_Target
                     _surfaceN = surface != null ? surface.N : 1;
                     _surfaceInv = surface != null ? 1f / surface.Cell : 1f;
                     _smallGrip = input.SmallGrip;
+                    _rain = MathHelper.Clamp(input.Amount, 0f, 4f);
                     _jag = input.Jag;
                     _seconds = seconds;
                     _level = input.Level;
@@ -616,9 +619,10 @@ float4 PSRub(DropOut i) : SV_Target
 
             int visit = plane.Used / Slices + 1;
             float since = _seconds * Slices;        // about how long since each of these was last looked at
-            // It swells at a rate set against the size ceiling: about a minute of steady rain takes a
-            // newly landed drop to the size that lets go on a wall.
-            float change = since * (0.003f * _maxR * _level - _dry - _boil);
+            // It swells at a rate set against the size ceiling: at a rain rate of 1, about a minute of
+            // the heaviest rain takes a newly landed drop to the size that lets go on a wall. This is
+            // the rain that falls straight onto the drop, so it goes with the rain rate too.
+            float change = since * (0.003f * _maxR * _level * _rain - _dry - _boil);
 
             for (int n = 0; n < visit; n++)
             {
@@ -632,7 +636,9 @@ float4 PSRub(DropOut i) : SV_Target
                 float x = plane.X[i], y = plane.Y[i];
 
                 // It swells while it rains and dries when it does not.
-                r = Math.Min(_maxR, r + change);
+                // And it loses a little to the air all the time, the more the smaller it is: in light
+                // rain the smallest drops dwindle and go while the larger ones still grow.
+                r = Math.Min(_maxR, r + change - since * 0.000003f * (0.0015f / r));
 
                 if (r < MinRadius || Math.Abs(x - _centre.X) > Reach || Math.Abs(y - _centre.Y) > Reach)
                 {
@@ -668,9 +674,15 @@ float4 PSRub(DropOut i) : SV_Target
         // joins it.
         private static void Arrive(Plane plane, float amount, float drawn)
         {
+            // Rain lands at a rate: so many drops a square metre a second, set by how hard it is
+            // raining and by the rain rate setting. Nothing sets how many drops there are. That comes
+            // out of the balance between rain landing and drops joining, running off and drying.
+            // (It used to be a quota that was topped up, so rain stopped landing once the quota was
+            // full and fell fastest where most had just been swept away.)
             float area = 4f * Reach * Reach;
-            int target = (int)Math.Min(MaxSitting - 1, 1500f * area * _level * Math.Min(amount, 4f));
-            int arrive = (int)Math.Ceiling((target - plane.Count) * Math.Min(1f, _seconds / 5f));
+            plane.Landing += 30f * area * _level * _rain * _seconds;
+            int arrive = (int)plane.Landing;
+            plane.Landing -= arrive;
             arrive = Math.Min(arrive, 1500);
 
             for (int n = 0; n < arrive; n++)
