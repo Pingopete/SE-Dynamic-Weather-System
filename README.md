@@ -147,6 +147,21 @@ powershell -ExecutionPolicy Bypass -File "D:\Projects\Space Engineers Stuff\Plug
 
 All three run without the game. `sim-check.ps1` runs the rain drop simulation on a real graphics device, checks that it draws, and can write a water map to a picture. `check.ps1` compiles the override against the installed game's block, character and terrain shaders, reads the plugin's buffer layout back out of the compiled shader and compares it with what the plugin writes, applies every game patch, and tests the sealed-room flood, the position maths and the build-up rules. `hotreload-check.ps1` starts the bootstrap, reloads twice and checks the game patches always belong to the newest copy. Run both after a game update.
 
+## Open issues
+
+### Graphics device lost, 2 December 2026, 20:25 (not diagnosed)
+
+The game stopped with "Graphics device driver has crashed" after about three hours of play and eleven hot reloads in the session, on an RTX 5080. What the logs show (`SpaceEngineers_20261202_172755339.log` and the matching `VRageRender-DirectX11` log):
+
+- 20:25:11 the game's main menu screen closed; about four seconds later the render thread stopped answering, and the game thread waited on it for 14 seconds.
+- 20:25:29 every Direct3D call on every render thread failed at once with `DXGI_ERROR_DEVICE_REMOVED`. The rain drop simulation's call was one of them (`DropSim.Step`, at the point where its commands are played on the game's context) and it switched itself off, as designed.
+- The driver's own crash report (Aftermath) returned nothing, and the reason code for the removal was not logged.
+- The game's last memory report, 15 seconds before, listed 11.7 GB of textures.
+
+What is not known: whether the plugin caused it. The simulation is the only new work on the graphics card and its call is in the failure list, but so is every other call, so that alone shows nothing. Two things to rule out next time: graphics memory growing across hot reloads (each reload makes new water maps; the old ones should be released), and the simulation's drawing when the frame rate drops very low.
+
+If it happens again: note whether a hot reload or the Shaders button was used shortly before, and whether the game's menu was open.
+
 ## Known limits of this build
 
 - Build-up is not saved. It is lost on a hot reload, a world reload or a restart.
