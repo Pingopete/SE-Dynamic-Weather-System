@@ -1,0 +1,20 @@
+# Heavy rain baseline. Pete's in-game settings on 2026-12-02, the first set he called excellent.
+# Same "key=value" form as %AppData%\SpaceEngineers\WeatherSurfaces\settings.txt: copy these
+# lines over the matching ones there (with the game closed, or before a hot reload) to get this look.
+intensity=1
+type=rain
+fallSpeedAuto=1
+windDirectionAuto=1
+windSpeedAuto=1
+rainDropSize=0.6772
+rainLargeSize=0.4
+rainDropAmount=3.0654
+rainDropAmountAuto=0
+rainBend=1.0858
+rainWindPush=1
+rainPeakWind=100
+rainFriction=0.8336
+rainMist=0.6703
+rainFrost=0.1311
+rainWarble=0
+rainSmallTrails=1

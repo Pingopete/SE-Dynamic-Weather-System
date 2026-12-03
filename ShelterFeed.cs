@@ -253,7 +253,9 @@ namespace WeatherSurfaces
                     Seconds = seconds,
                     Level = _dropLevel,
                     Amount = WeatherState.RainDropAmountNow,
-                    Size = WeatherState.RainDropSize,
+                    Size = WeatherState.RainLargeSize,
+                    Pane = (Vector3)Vector3D.TransformNormal((Vector3D)Frame.ViewedNormal, entry.WorldInv),
+                    Slip = 1f / Math.Max(WeatherState.RainFriction, 0.1f),
                 };
 
                 if (DropSim.Step(device, ref input))

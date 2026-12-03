@@ -30,6 +30,10 @@
       <HintPath>$(GameBin)\Sandbox.Common.dll</HintPath>
       <Private>false</Private>
     </Reference>
+    <Reference Include="HavokWrapper">
+      <HintPath>$(GameBin)\HavokWrapper.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
     <Reference Include="Sandbox.Game">
       <HintPath>$(GameBin)\Sandbox.Game.dll</HintPath>
       <Private>false</Private>

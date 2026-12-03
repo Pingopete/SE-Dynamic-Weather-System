@@ -204,7 +204,7 @@ namespace WeatherSurfaces
                         WeatherState.RainDropAmountAuto = true;
                         Say("Drop amount: auto (follows the storm intensity).");
                     }
-                    else if (args.Length > 2 && TryParse(args[2], out float dropValue) && (option == "size" || option == "amount" || option == "bend" || option == "push" || option == "mist" || option == "film" || option == "frost" || option == "peak"))
+                    else if (args.Length > 2 && TryParse(args[2], out float dropValue) && (option == "size" || option == "amount" || option == "bend" || option == "push" || option == "mist" || option == "film" || option == "frost" || option == "peak" || option == "large" || option == "friction"))
                     {
                         if (option == "size") WeatherState.RainDropSize = MathHelper.Clamp(dropValue, 0.4f, 3f);
                         else if (option == "amount")
@@ -217,13 +217,15 @@ namespace WeatherSurfaces
                         else if (option == "film") WeatherState.RainFilm = MathHelper.Clamp(dropValue, 0f, 2f);
                         else if (option == "frost") WeatherState.RainFrost = MathHelper.Clamp(dropValue, 0f, 1f);
                         else if (option == "peak") WeatherState.RainPeakWind = MathHelper.Clamp(dropValue, 5f, 200f);
+                        else if (option == "large") WeatherState.RainLargeSize = MathHelper.Clamp(dropValue, 0.4f, 3f);
+                        else if (option == "friction") WeatherState.RainFriction = MathHelper.Clamp(dropValue, 0.25f, 4f);
                         else WeatherState.RainBend = MathHelper.Clamp(dropValue, 0f, 3f);
                         Say("Rain drops: size " + Number(WeatherState.RainDropSize, "0.##") + ", amount " + (WeatherState.RainDropAmountAuto ? "auto" : Number(WeatherState.RainDropAmount, "0.##"))
                             + ", bend " + Number(WeatherState.RainBend, "0.##") + ", wind push " + Number(WeatherState.RainWindPush, "0.##") + ", mist " + Number(WeatherState.RainMist, "0.##") + ", frost " + Number(WeatherState.RainFrost, "0.##") + ", film " + Number(WeatherState.RainFilm, "0.##") + ".");
                     }
                     else
                     {
-                        Say("Usage: /ws drops size <0.4 to 3> | amount <0 to 4>|auto | bend <0 to 3> | push <0 to 4> | mist <0 to 1> | frost <0 to 1> | film <0 to 2> | peak <m/s>");
+                        Say("Usage: /ws drops size <0.4 to 3> | amount <0 to 4>|auto | bend <0 to 3> | push <0 to 4> | mist <0 to 1> | frost <0 to 1> | film <0 to 2> | peak <m/s> | large <0.4 to 3> | friction <0.25 to 4>");
                     }
                     break;
 

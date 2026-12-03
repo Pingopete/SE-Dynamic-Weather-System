@@ -23,8 +23,8 @@ namespace WeatherSurfaces
         private const float Width = 0.52f;
         private const float Height = 0.98f;
         private const float SectionGap = 0.019f;  // space above a section bar
-        private const float SliderRow = 0.031f;
-        private const float ToggleRow = 0.030f;
+        private const float SliderRow = 0.029f;
+        private const float ToggleRow = 0.028f;
         private const float Left = -0.24f;       // labels start here
         private const float SliderX = 0.0f;      // slider centre
         private const float SliderWidth = 0.17f;
@@ -138,8 +138,12 @@ namespace WeatherSurfaces
                 "The air speed across a surface at which rain on it reaches its peak movement, with the surface fully streaked. From still air up to this speed drops go smoothly from sitting, to running, to streaks. Lower it and all of that happens at lower speeds.");
 
             AddSection(ref y, "Rain");
-            AddSlider(ref y, "Drop size", 0.4f, 3f, 2, () => WeatherState.RainDropSize, v => WeatherState.RainDropSize = v, 1f, null,
-                "Size of the drops, sitting and running alike. 1 is normal.");
+            AddSlider(ref y, "Small drop size", 0.4f, 3f, 2, () => WeatherState.RainDropSize, v => WeatherState.RainDropSize = v, 1f, null,
+                "Size of the small drops and specks. 1 is normal.");
+            AddSlider(ref y, "Large drop size", 0.4f, 3f, 2, () => WeatherState.RainLargeSize, v => WeatherState.RainLargeSize = v, 1f, null,
+                "Size of the large drops, the ones that run and leave long trails. 1 is normal.");
+            AddSlider(ref y, "Drop friction", 0.25f, 4f, 2, () => WeatherState.RainFriction, v => WeatherState.RainFriction = v, 1f, null,
+                "How strongly a surface holds on to drops, small and large. Higher is stickier: drops run slower at any given wind or slope and need more push to start. Lower lets them slide faster. 1 is normal.");
             AddSlider(ref y, "Drop amount", 0f, 4f, 2,
                 () => WeatherState.RainDropAmountAuto ? WeatherState.RainDropAmountNow : WeatherState.RainDropAmount,
                 v => WeatherState.RainDropAmount = v, 1f,
@@ -151,8 +155,6 @@ namespace WeatherSurfaces
                 "How fogged a wet pane is between the drops. Mist dims and blurs the view; drops, their trails and the paths they have just swept are clear windows through it. 0 turns it off.");
             AddSlider(ref y, "Glass frost", 0f, 1f, 2, () => WeatherState.RainFrost, v => WeatherState.RainFrost = v, 0.7f, null,
                 "Fine, rough grain over a pane in the rain, like frosted glass. This is its strength in the heaviest rain in still air; it thins as the rain eases and as the wind rises, and drifts slowly the way the drops go. Drops and the paths they have just swept are clear of it. 0 turns it off.");
-            AddSlider(ref y, "Water warble", 0f, 2f, 2, () => WeatherState.RainFilm, v => WeatherState.RainFilm = v, 0f, null,
-                "Slow, wide ripples of a film of water running over the surface. Off at 0, which is the default.");
 
             AddToggle(ref y, "Small drop trails", () => WeatherState.RainSmallTrails, v => WeatherState.RainSmallTrails = v,
                 "Small drops leave short streaks of their own when they run.");

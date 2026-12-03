@@ -54,6 +54,10 @@ On metal and paint water is bumps that catch the light. On glass it has no colou
 
 One master setting, distortion, scales how far all of these bend the view; it does not change how much of each there is. A sample that would land on something in front of the pane is not used. On the side the water is on, the sky's reflection and the sun's glint are added.
 
+### Heavy rain baseline
+
+`presets/heavy-rain.txt` holds the settings that were first judged to look right for heavy rain (2 December 2026): small drops at 0.68 size, large drops at 0.4, drop amount 3.07 set by hand, distortion 1.09, peak wind 100 m/s, friction 0.83, mist 0.67, frost 0.13, small drop trails on, warble off. It is the reference point for further tuning, and the likely top end of what AUTO should aim for in the heaviest rain.
+
 ### Air pressure
 
 Weather needs air. Every effect is scaled by the air pressure at the camera, 0 in vacuum to 1 at a full atmosphere. It is the game's own air density there (`MyPlanet.GetAirDensity`, the value that drives atmospheric thrusters and parachutes), which is also what Realistic Sound Plus muffles sound by at its default settings, so the two mods agree on where the air ends.

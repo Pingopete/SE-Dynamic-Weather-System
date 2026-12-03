@@ -66,6 +66,15 @@ namespace WeatherSurfaces
         /// <summary>Rain: size of the drops. 1 is the normal size.</summary>
         public static float RainDropSize = 1f;
 
+        /// <summary>Rain: size of the large drops, the ones that run and leave long trails. 1 is the normal size.</summary>
+        public static float RainLargeSize = 1f;
+
+        /// <summary>
+        /// Rain: how strongly a surface holds on to drops. Every drop's speed is divided by it, and a drop
+        /// needs that much more push to start moving at all. 1 is normal; higher is stickier and slower.
+        /// </summary>
+        public static float RainFriction = 1f;
+
         /// <summary>Rain: how many drops a fully wet surface carries. 1 is normal, 0 leaves only the wet sheen.</summary>
         public static float RainDropAmount = 1f;
 
@@ -219,7 +228,7 @@ namespace WeatherSurfaces
             if (blownSpeed > SizeMaxWind[size])
                 blown *= SizeMaxWind[size] / blownSpeed;
 
-            Vector3 rate = pull + blown;
+            Vector3 rate = (pull + blown) / Math.Max(RainFriction, 0.1f);
 
             // Held below the grip speed, free above it, with a short run-in between so drops ease
             // into motion instead of all starting on the same frame.

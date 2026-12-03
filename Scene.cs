@@ -103,6 +103,9 @@ namespace WeatherSurfaces
             /// <summary>A clock for how drops come and go, in seconds that pass faster the harder it rains (wrapped), and how fast it is running.</summary>
             public float Supply, SupplyRate;
 
+            /// <summary>Which way the surface the camera is looking at faces, world axes; zero when not known. For the rain drop simulation.</summary>
+            public Vector3 ViewedNormal;
+
             /// <summary>Stopwatch time the drop travel was last added up, so the render side can carry it on to the moment it draws.</summary>
             public long MotionTicks;
             public float GPX, GPY, GPZ, GNX, GNY, GNZ;
@@ -214,6 +217,7 @@ namespace WeatherSurfaces
                 destination.GroundMovedM = Shared.GroundMovedM; destination.GroundPathM = Shared.GroundPathM; destination.GroundRateM = Shared.GroundRateM;
                 destination.GroundMovedS = Shared.GroundMovedS; destination.GroundPathS = Shared.GroundPathS; destination.GroundRateS = Shared.GroundRateS;
                 destination.Supply = Shared.Supply;
+                destination.ViewedNormal = Shared.ViewedNormal;
                 destination.SupplyRate = Shared.SupplyRate;
                 destination.MotionTicks = Shared.MotionTicks;
             }
@@ -276,6 +280,9 @@ namespace WeatherSurfaces
 
                 if (_atlasDirty)
                     RebuildAtlas();
+
+                if (_tick % 10 == 0)
+                    FindViewedSurface(camera.Position, camera.ForwardVector);
 
                 Publish();
             }
@@ -1138,6 +1145,53 @@ entry.Id = entityId;
 
             foreach (long key in StaleTravels)
                 Travels.Remove(key);
+        }
+
+        private static readonly List<Sandbox.Engine.Physics.MyPhysics.HitInfo> ViewHits = new List<Sandbox.Engine.Physics.MyPhysics.HitInfo>();
+        private static Vector3 _viewedNormal;
+
+        // The rain drop simulation lays its water onto three flat maps, one per grid axis, and knows
+        // nothing of how a surface really slants. For the one surface that matters most, the pane the
+        // camera is looking through, find the slant here so drops on it can be pushed along the glass
+        // the way they really would be. A line is cast both out from the camera and back towards it
+        // (the camera is often inside the cockpit's own collision shape, which a line starting inside
+        // does not hit), and the nearest hit within a few metres is taken.
+        private static void FindViewedSurface(Vector3D camera, Vector3 forward)
+        {
+            try
+            {
+                Vector3D far = camera + (Vector3D)forward * 4.0;
+                Vector3 normal = Vector3.Zero;
+                double best = double.MaxValue;
+
+                for (int pass = 0; pass < 2; pass++)
+                {
+                    ViewHits.Clear();
+                    if (pass == 0)
+                        Sandbox.Engine.Physics.MyPhysics.CastRay(camera, far, ViewHits, 0);
+                    else
+                        Sandbox.Engine.Physics.MyPhysics.CastRay(far, camera, ViewHits, 0);
+
+                    foreach (Sandbox.Engine.Physics.MyPhysics.HitInfo hit in ViewHits)
+                    {
+                        double distance = Vector3D.Distance(hit.Position, camera);
+                        if (distance > 0.15 && distance < best)
+                        {
+                            best = distance;
+                            normal = hit.HkHitInfo.Normal;
+                        }
+                    }
+                }
+
+                _viewedNormal = normal.LengthSquared() > 0.5f ? Vector3.Normalize(normal) : Vector3.Zero;
+            }
+            catch
+            {
+                _viewedNormal = Vector3.Zero;
+            }
+
+            lock (Sync)
+                Shared.ViewedNormal = _viewedNormal;
         }
 
         private static void SetDepths(ref Entry entry, DepositRecord record)

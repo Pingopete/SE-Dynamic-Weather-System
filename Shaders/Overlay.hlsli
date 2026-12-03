@@ -566,16 +566,17 @@ struct WS_Kind
     float lifeRun;      // metres of travel one drop lasts
     float gain;         // how strongly its surface bends light (small drops are steeper)
     float salt;
+    float streak;       // 1 = draws the streak it leaves, 0 = leaves it unseen (its swept path still counts)
 };
 
 // Large, medium, small, and specks (small ones that only show up close).
 //                                   cell    rMin    rMax    jit  drawn stretch trail reach  wander wLen  stride life  run  gain  salt
 static const WS_Kind WS_KINDS[4] =
 {
-    { 0.26,   0.0055, 0.0095, 0.2, 0.45, 0.6,    3.0,  0.7,   0.018, 0.14, 0.043, 45.0, 2.5, 1.0,   0.0 },
-    { 0.08,   0.0030, 0.0055, 0.2, 0.30, 1.5,    0.8,  0.06,  0.004, 0.04, 0.0,   35.0, 0.5, 1.2, 200.0 },
-    { 0.018,  0.0014, 0.0040, 0.1, 0.05, 0.4,    0.5,  0.08,  0.0035, 0.02, 0.03,  30.0, 0.2, 1.6, 400.0 },
-    { 0.0065, 0.0006, 0.0019, 0.1, 0.05, 0.5,    0.0,  0.0,   0.0013, 0.008, 0.012, 25.0, 0.1, 2.5, 600.0 }
+    { 0.26,   0.0055, 0.0095, 0.2, 0.45, 0.6,    3.0,  0.7,   0.018, 0.14, 0.043, 45.0, 2.5, 1.0,   0.0, 1.0 },
+    { 0.08,   0.0030, 0.0055, 0.2, 0.30, 1.5,    0.8,  0.06,  0.004, 0.04, 0.0,   35.0, 0.5, 1.2, 200.0, 1.0 },
+    { 0.018,  0.0014, 0.0040, 0.1, 0.05, 0.4,    0.5,  0.08,  0.0035, 0.02, 0.03,  30.0, 0.2, 1.6, 400.0, 1.0 },
+    { 0.0065, 0.0006, 0.0019, 0.1, 0.05, 0.5,    0.0,  0.0,   0.0013, 0.008, 0.012, 25.0, 0.1, 2.5, 600.0, 1.0 }
 };
 
 // The sheets of drops laid over one another. Listed large to small, because a larger drop's
@@ -654,7 +655,8 @@ float4 WS_DropAt(float2 q, float2 id, WS_Kind k, WS_Carry c, float factor, float
         // Fades out at the end of its life, and shrinks away when there is less rain to keep it.
         float show = smoothstep(0.0, 0.12, chance - WS_Hash2(id, k.salt + 9.0)) * (1.0 - smoothstep(0.9, 1.0, life));
         float pick = WS_Hash2(id, k.salt + 12.0);
-        float size = lerp(k.rMin, k.rMax, pick * pick) * (0.45 + 0.55 * grown) * (0.6 + 0.4 * show);
+        // The faster it runs, the more of its water is strung out behind it and the smaller its head.
+        float size = lerp(k.rMin, k.rMax, pick * pick) * (0.45 + 0.55 * grown) * (0.6 + 0.4 * show) * lerp(1.0, 0.4, saturate(pace * 4.0));
 
         // Fits and starts: over one stride the drop goes from standing still to three times its
         // sheet's pace, then catches; on average it keeps the sheet's pace.
@@ -708,7 +710,7 @@ float4 WS_DropAt(float2 q, float2 id, WS_Kind k, WS_Carry c, float factor, float
             float width = size * lerp(0.7, 0.4, old);
             across = aside / width;
             float held = smoothstep(0.0, 0.25, 0.25 + 0.75 * lumps - old * 1.5) * (1.0 - 0.5 * old);
-            streak = saturate(1.0 - across * across) * held * step(0.0, behind) * step(behind, reach) * moving * show;
+            streak = saturate(1.0 - across * across) * held * step(0.0, behind) * step(behind, reach) * moving * show * k.streak;
 
             // The swept path is a little wider than the drop and stays clear for longer than the
             // streak lasts.
@@ -782,7 +784,7 @@ float4 WS_Sheet(float2 st, WS_Carry c, WS_Kind k, float factor, float2 turned, f
 //   small  = how small drops are being carried here
 //   amount = how much rain this surface is getting, 0 to 1
 //   wiped  = how freshly a larger drop has swept this spot (it took the small ones with it)
-float4 WS_RainDrops(float2 st, WS_Carry small, WS_Carry medium, float amount, float wiped, float dist)
+float4 WS_RainDrops(float2 st, WS_Carry small, WS_Carry medium, float amount, float wiped, float dist, out float swept)
 {
     float3 tune = WS_RainTune();
     float clock = WS_Storm().x;
@@ -808,7 +810,7 @@ float4 WS_RainDrops(float2 st, WS_Carry small, WS_Carry medium, float amount, fl
     float held = 1.0;
     float fineFade = saturate(1.0 - dist / (5.0 * tune.x));
     float4 drops = float4(0, 0, 0, 0);
-    float unused = 0.0;
+    swept = 0.0;
 
     [loop]
     for (int s = 0; s < 9; s++)
@@ -826,13 +828,13 @@ float4 WS_RainDrops(float2 st, WS_Carry small, WS_Carry medium, float amount, fl
             {
                 WS_Kind k = WS_KINDS[layer.kind];
                 k.salt += 1000.0 * a + 50.0 * s;
-                k.trail *= trails;
+                k.streak = trails;
 
                 WS_Carry rides = small;
                 if (layer.size == 1)
                     rides = medium;
 
-                drops = WS_AddWater(drops, WS_Sheet(st, rides, k, layer.factor, layer.turned, layer.shift + layer.shiftSet * a, chance, clock, 0.5, layer.reach, unused) * fade);
+                drops = WS_AddWater(drops, WS_Sheet(st, rides, k, layer.factor, layer.turned, layer.shift + layer.shiftSet * a, chance, clock, 0.5, layer.reach, swept) * fade);
             }
         }
     }
@@ -959,7 +961,10 @@ float WS_Rain(float3 camRel, float3 geomN, bool terrain, float open, float frost
         [branch]
         if (amount > 0.01)
         {
-            float4 fine = WS_RainDrops(st, WS_CarryOf(movedS, rateS, nL, e1, e2), WS_CarryOf(movedM, rateM, nL, e1, e2), amount, wiped, dist) * close;
+            // A running small drop wipes the mist and the frost from its path too.
+            float sweptSmall;
+            float4 fine = WS_RainDrops(st, WS_CarryOf(movedS, rateS, nL, e1, e2), WS_CarryOf(movedM, rateM, nL, e1, e2), amount, wiped, dist, sweptSmall) * close;
+            wiped = max(wiped, sweptSmall * close);
             water = max(water, fine.x);
             slope += fine.yz;
         }
@@ -1175,7 +1180,7 @@ void WS_ApplyGlass(PixelInterface pixel, inout float4 color, out float weight)
             TextureRefraction.GetDimensions(size.x, size.y);
             bool hasScene = size.x > 1.0;
 
-            float mist = hasScene ? saturate(WS_Storm().z) * saturate(ws_simOrigin.w) * (1.0 - extra.x) : 0.0;
+            float mist = hasScene ? saturate(WS_Storm().z) * saturate(ws_simOrigin.w * 3.0) * (0.6 + 0.4 * saturate(ws_simOrigin.w)) * (1.0 - extra.x) : 0.0;
             float film = hasScene ? extra.y : 0.0;
             float frost = hasScene ? smoothstep(0.0, 0.1, extra.z) : 0.0;
 
@@ -1239,7 +1244,7 @@ void WS_ApplyGlass(PixelInterface pixel, inout float4 color, out float weight)
                     // Seen through the pane as well as the water, and darker towards a drop's rim,
                     // where the light is turned too far aside to reach the eye.
                     float rim = smoothstep(0.55, 1.0, saturate(length(lean))) * water;
-                    wetPane = (behind * (1.0 - color.a) + color.rgb) * lerp(1.0, 0.5, rim);
+                    wetPane = (behind * (1.0 - color.a) + color.rgb) * lerp(1.0, 0.8, rim);
                     solid = 1.0;
                 }
                 else

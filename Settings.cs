@@ -90,6 +90,8 @@ namespace WeatherSurfaces
                 case "rainBend": WeatherState.RainBend = Clamp(value, WeatherState.RainBend, 0f, 3f); break;
                 case "rainWindPush": WeatherState.RainWindPush = Clamp(value, WeatherState.RainWindPush, 0f, 4f); break;
                 case "rainPeakWind": WeatherState.RainPeakWind = Clamp(value, WeatherState.RainPeakWind, 5f, 200f); break;
+                case "rainLargeSize": WeatherState.RainLargeSize = Clamp(value, WeatherState.RainLargeSize, 0.4f, 3f); break;
+                case "rainFriction": WeatherState.RainFriction = Clamp(value, WeatherState.RainFriction, 0.25f, 4f); break;
                 case "rainMist": WeatherState.RainMist = Clamp(value, WeatherState.RainMist, 0f, 1f); break;
                 case "rainWarble": WeatherState.RainFilm = Clamp(value, WeatherState.RainFilm, 0f, 2f); break;
                 case "rainFrost": WeatherState.RainFrost = Clamp(value, WeatherState.RainFrost, 0f, 1f); break;
@@ -121,6 +123,8 @@ namespace WeatherSurfaces
             sb.Append("rainBend=").AppendLine(Text(WeatherState.RainBend));
             sb.Append("rainWindPush=").AppendLine(Text(WeatherState.RainWindPush));
             sb.Append("rainPeakWind=").AppendLine(Text(WeatherState.RainPeakWind));
+            sb.Append("rainLargeSize=").AppendLine(Text(WeatherState.RainLargeSize));
+            sb.Append("rainFriction=").AppendLine(Text(WeatherState.RainFriction));
             sb.Append("rainMist=").AppendLine(Text(WeatherState.RainMist));
             sb.Append("rainWarble=").AppendLine(Text(WeatherState.RainFilm));
             sb.Append("rainFrost=").AppendLine(Text(WeatherState.RainFrost));

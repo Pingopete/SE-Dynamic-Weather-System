@@ -66,6 +66,8 @@ namespace WeatherSurfaces
             public float Level;             // how hard it is raining, 0 to 1
             public float Amount;            // the drop amount setting (1 = normal)
             public float Size;              // the drop size setting (1 = normal): how large drops are drawn
+            public Vector3 Pane;            // which way the surface the camera looks at faces, in the grid's frame; zero if not known
+            public float Slip;              // how easily drops slide (1 = normal); every speed is multiplied by it
         }
 
         private struct Drop
@@ -224,7 +226,22 @@ float4 PSDrop(DropOut i) : SV_Target
                 for (int axis = 0; axis < 3; axis++)
                 {
                     Vector2 centre = Across(input.Camera, axis);
-                    Simulate(Planes[axis], centre, Across(-input.Up, axis), Across(input.Air, axis), airSpeed, seconds, input.Level, input.Amount);
+
+                    // A map stands for surfaces facing along its axis, so by default a drop on it gets
+                    // the part of gravity and of the wind that lies in the map's plane. For the map the
+                    // viewed pane reads, use the pane's real slant: the part of each along the glass.
+                    Vector3 down = -input.Up, air = input.Air;
+                    Vector3 pane = input.Pane;
+                    float px = Math.Abs(pane.X), py = Math.Abs(pane.Y), pz = Math.Abs(pane.Z);
+                    int paneAxis = px >= py && px >= pz ? 0 : (py >= pz ? 1 : 2);
+                    if (pane.LengthSquared() > 0.5f && paneAxis == axis)
+                    {
+                        down -= pane * Vector3.Dot(down, pane);
+                        air -= pane * Vector3.Dot(air, pane);
+                    }
+
+                    float slip = input.Slip > 0f ? input.Slip : 1f;
+                    Simulate(Planes[axis], centre, Across(down, axis) * slip, Across(air, axis), airSpeed, seconds, input.Level, input.Amount, slip);
 
                     FirstFlat[axis] = flat;
                     Quad(ref flat, 0f, 0f, 1f, 1f, redStep, greenStep, blueStep);
@@ -327,7 +344,7 @@ float4 PSDrop(DropOut i) : SV_Target
             return t * t * (3f - 2f * t);
         }
 
-        private static void Simulate(Plane plane, Vector2 centre, Vector2 down, Vector2 air, float airSpeed, float seconds, float level, float amount)
+        private static void Simulate(Plane plane, Vector2 centre, Vector2 down, Vector2 air, float airSpeed, float seconds, float level, float amount, float slip)
         {
             Drop[] drops = plane.Drops;
             float gravity = WeatherState.GravityPace * MathHelper.Clamp(WeatherState.Gravity, 0f, 1.5f);
@@ -335,7 +352,7 @@ float4 PSDrop(DropOut i) : SV_Target
             float rootSeconds = (float)Math.Sqrt(seconds);
             float ease = Math.Min(1f, seconds / 0.08f);
             float downX = down.X * gravity, downY = down.Y * gravity;
-            float airX = air.X * wind, airY = air.Y * wind;
+            float airX = air.X * wind * slip, airY = air.Y * wind * slip;
             // In thin air water boils off: a drop shrinks and is gone, in a couple of seconds in vacuum.
             float boil = seconds * 0.002f * (1f - WeatherState.AirPressure);
             float sitting = seconds * (0.00008f * level - 0.00025f * (1f - level)) - boil;
