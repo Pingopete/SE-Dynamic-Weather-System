@@ -252,6 +252,11 @@ namespace WeatherSurfaces
                     Say("Terrain " + (WeatherState.TerrainEnabled ? "collects too." : "is left alone."));
                     break;
 
+                case "perf":
+                    Perf.Enabled = option == null ? !Perf.Enabled : option == "on";
+                    Say(Perf.Enabled ? "Timing on: slow work, late frames and late game updates go to the game log, with a summary every ten seconds." : "Timing off.");
+                    break;
+
                 case "debug":
                     WeatherState.DebugView = option == null ? !WeatherState.DebugView : option == "on";
                     Say(WeatherState.DebugView ? "Debug view on: red sealed, green open, blue outside any mapped grid." : "Debug view off.");
@@ -278,7 +283,7 @@ namespace WeatherSurfaces
                     break;
 
                 default:
-                    Say("Commands: /ws <0-1> | off | fill | clear | snow | dust | rain | wind [deg|auto|calm] | speed <m/s>|auto | fall <m/s>|auto | build | fade | scatter | probe | drops size|amount|bend|push|mist|frost|film|peak <n> | shelter on|off | terrain on|off | debug | menu | reload | hotreload | status");
+                    Say("Commands: /ws <0-1> | off | fill | clear | snow | dust | rain | wind [deg|auto|calm] | speed <m/s>|auto | fall <m/s>|auto | build | fade | scatter | probe | drops size|amount|bend|push|mist|frost|film|peak <n> | shelter on|off | terrain on|off | debug | perf on|off | menu | reload | hotreload | status");
                     break;
             }
         }

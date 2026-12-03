@@ -181,7 +181,7 @@ namespace WeatherSurfaces
             frame.Entries[0].Size = Vector3.One;
             frame.Entries[0].AtlasX = -1f;
 
-            float* f = stackalloc float[504];
+            float* f = stackalloc float[604];
             frame.GroundFlow = new Vector3(6, -1.5f, 0);
             frame.Entries[1].Flow = new Vector3(-40, -1.5f, 2);
             frame.PlanetCentre = new Vector3D(10, 60000, 0);

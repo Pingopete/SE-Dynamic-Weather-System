@@ -68,6 +68,7 @@ namespace WeatherSurfaces
             long now = Stopwatch.GetTimestamp();
             long last = Interlocked.Exchange(ref _lastTick, now);
             _stackLoggedForTick = 0;
+            _hitchLoggedForTick = 0;
 
             double gap = (now - last) / (double)Stopwatch.Frequency;
             if (gap < StallSeconds || last == 0 || _reports >= MaxReports)
@@ -100,11 +101,23 @@ namespace WeatherSurfaces
             {
                 while (!_stop)
                 {
-                    Thread.Sleep(500);
+                    // Looking every 20 ms while hitches are being hunted (a few are caught, then it
+                    // goes back to twice a second).
+                    bool hunting = Perf.Enabled && _hitchStacks < MaxHitchStacks;
+                    Thread.Sleep(hunting ? 20 : 500);
                     if (_stop)
                         return;
 
                     double stuck = (Stopwatch.GetTimestamp() - Interlocked.Read(ref _lastTick)) / (double)Stopwatch.Frequency;
+
+                    // A short stall: what is the game thread doing 90 ms into an update that should take 16?
+                    if (hunting && stuck > 0.09 && stuck < 1.0 && _hitchLoggedForTick == 0 && Interlocked.Read(ref _lastTick) != 0)
+                    {
+                        _hitchLoggedForTick = 1;
+                        _hitchStacks++;
+                        Plugin.Log("Hitch: " + (stuck * 1000.0).ToString("0", CultureInfo.InvariantCulture) + " ms into a stalled game update, the game thread is in:\n" + CaptureStack(_gameThread, 30));
+                    }
+
                     if (stuck < HangSeconds || _stackLoggedForTick != 0 || _reports >= MaxReports)
                         continue;
 
@@ -127,6 +140,14 @@ namespace WeatherSurfaces
 #pragma warning disable 618
         private static string CaptureStack(Thread thread)
         {
+            return CaptureStack(thread, 14);
+        }
+
+        private const int MaxHitchStacks = 8;
+        private static int _hitchStacks, _hitchLoggedForTick;
+
+        private static string CaptureStack(Thread thread, int most)
+        {
             if (thread == null)
                 return "    (game thread unknown)";
 
@@ -137,7 +158,7 @@ namespace WeatherSurfaces
                 suspended = true;
                 string[] frames = new StackTrace(thread, false).ToString().Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries);
                 var sb = new StringBuilder();
-                for (int i = 0; i < frames.Length && i < 14; i++)
+                for (int i = 0; i < frames.Length && i < most; i++)
                     sb.Append("    ").AppendLine(frames[i].Trim());
                 return sb.ToString().TrimEnd();
             }

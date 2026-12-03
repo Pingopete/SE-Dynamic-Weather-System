@@ -133,11 +133,68 @@ namespace WeatherSurfaces
 
         public static bool RainGlassOnly;
 
+        // ---- the planet-wide weather model (WeatherMap.cs) and how its map is shown (Sky.cs) ----
+        public static bool SkyModel = true;
+        public static bool HideStock = true;        // the game's own clouds and weather put out of sight (StockWeather.cs)
+        public static float SkySpeed = 120f;        // planet time against the player's
+        public static float SkySystems = 7f;        // pressure systems kept going at once
+        public static int SkyShow;                  // 0 cloud; 1 ground wetness, 2 warmth, 3 humidity, 4 wind, 5 lift, 6 height
+        public static float SkyHeight = 2000f;      // metres above the usual level of the ground
+        public static bool SkyDrive = true;         // the model sets the storm strength and the wind where the camera is
+        public static float IntensityHand;          // the strength set by hand, kept while the model has it
+        private static bool _driving;
+
+        /// <summary>The strength to save: the one set by hand, whoever has it just now.</summary>
+        public static float IntensityToSave => _driving ? IntensityHand : Intensity;
+        public static float SkyBright = 2f;
+        public static float SkyOpacity = 1f;        // how dense the cloud is
+        public static float SkyDepth = 3500f;       // metres from the cloud base to the highest tops
+        // The shape of the cloud (the Clouds page of the menu). See Sky.cs.
+        public static float CloudLump = 9000f;      // metres across of the block of lumps
+        public static float CloudWisp = 1700f;      // metres across of the block of wisps
+        public static float CloudErode = 0.62f;     // how much the wisps eat the edges
+        public static float CloudGroups = 0.38f;    // how much lumps gather in groups
+        public static float CloudCover = 2.4f;      // cover for the cloud on the map
+        public static float CloudShallow = 0.3f;    // how tall fair-weather cloud is, as a share of the depth
+        public static float CloudRise = 2.2f;       // how fast the tops rise as the map's cloud thickens
+        public static float CloudBillow = 0.48f;    // share of rounded billows in the lumps
+        public static float CloudSwirl = 0.2f;
+        public static float CloudDrift = 0.16f;     // how far the wind carries the lumps before they start again
+        public static float CloudUnderlight = 0.6f; // light on the underside
+        public static float SkySteps = 48f;         // steps along each line of sight through the cloud
+
+        /// <summary>The share of the rain that gets round as fine spray to surfaces it does not fall on directly. See DropSim.Exposure.</summary>
+        public static float RainLee = 0.3f;
+
+        /// <summary>Anything with a block somewhere above it is kept out of the weather, airtight room or not.</summary>
+        public static bool RoofShelter = true;
+
+        /// <summary>How strongly drops on glass glint from the suit light and nearby lamps. 0 = off. See Lights.cs.</summary>
+        public static float RainGlint = 1f;
+
         /// <summary>Rain on the helmet visor in first person. See Visor.cs.</summary>
         public static bool RainVisor = true;
 
         /// <summary>How much rain the visor gets against everything else: 1 = normal, 0 = none.</summary>
         public static float RainVisorAmount = 1f;
+
+        /// <summary>How much the visor shifts with footfalls and jolts: 1 = about 5% at a sprint, 0 = none.</summary>
+        public static float RainVisorBob = 1f;
+
+        /// <summary>How large everything on the visor is seen: 1 = normal, 2 = twice the size (fewer in view), 0.55 = about half.</summary>
+        public static float RainVisorScale = 1f;
+
+        /// <summary>The visor's own effects, shown whenever it is down. Each 1 = normal, 0 = off. See Visor.cs.</summary>
+        public static float VisorGrime = 1f, VisorGlare = 1f, VisorBreath = 1f, VisorFrame = 1f;
+
+        /// <summary>The picture of lens dirt the visor's grime is drawn from: a file name in Visor.DirtFolder, or "" for the built-in pattern.</summary>
+        public static string VisorDirt = "Lens dirt 1.jpg";
+
+        /// <summary>Colour fringing towards the edge of the visor. 1 = normal, 0 = none.</summary>
+        public static float VisorFringe = 1f;
+
+        /// <summary>How far out of focus the water and grime on the visor are (the eye is set on the world beyond). 0 = sharp.</summary>
+        public static float VisorFocus = 1f;
 
         /// <summary>How far water on the visor bends the view. The visor's own; the Distortion setting is for glass panes.</summary>
         public static float RainVisorBend = 1f;
@@ -320,10 +377,41 @@ namespace WeatherSurfaces
 
             UpdateFrame();
 
+            // The weather model, where it is running and allowed to, sets the storm strength here from
+            // the rain on its map, and is what "auto" wind means. The strength set by hand is kept and
+            // comes back when the model lets go.
+            bool driving = SkyDrive && SkyModel && WeatherMap.HereValid;
+            if (driving)
+            {
+                if (!_driving)
+                    IntensityHand = Intensity;
+                Intensity += (WeatherMap.HereRain - Intensity) * 0.08f;     // ten times a second: eases over a second or two
+                if (Intensity < 0.002f && WeatherMap.HereRain <= 0f)
+                    Intensity = 0f;
+            }
+            else if (_driving)
+            {
+                Intensity = IntensityHand;
+            }
+
+            _driving = driving;
+
             float angle = WindAngle;
             float speed = WindSpeed;
-            if (WindDirectionAuto || WindSpeedAuto)
+            if (driving)
+            {
+                Vector3 wind = WeatherMap.HereWind;
+                wind -= Up * Vector3.Dot(wind, Up);
+                float length = wind.Length();
+                if (WindDirectionAuto && length > 0.05f)
+                    angle = AngleFromDirection(wind / length);
+                if (WindSpeedAuto)
+                    speed = length;
+            }
+            else if (WindDirectionAuto || WindSpeedAuto)
+            {
                 ReadGameWeather(position, ref angle, ref speed);
+            }
 
             WindAngleNow = angle;
             WindSpeedNow = Math.Max(0f, speed);

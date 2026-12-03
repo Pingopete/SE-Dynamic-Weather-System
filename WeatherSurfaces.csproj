@@ -22,6 +22,7 @@
     <EmbeddedResource Include="Shaders\Overlay.hlsli" LogicalName="Overlay.hlsli" />
   </ItemGroup>
   <ItemGroup>
+    <Reference Include="System.Drawing" />
     <Reference Include="0Harmony">
       <HintPath>$(GameBin)\0Harmony.dll</HintPath>
       <Private>false</Private>
@@ -102,6 +103,11 @@
     <Message Importance="high" Condition="'@(WsBootstrapCopied)' == ''" Text="WS: plugin.dll is locked (game running) - bootstrap NOT updated. Fine unless HotReloadBootstrap.cs changed." />
     <Message Importance="high" Condition="'@(WsBootstrapCopied)' != ''" Text="WS: bootstrap deployed -> $(PulsarLocal)\plugin.dll" />
     <Delete Files="$(PulsarLocal)\Weather Surfaces.dll" />
+    <!-- Pictures of lens dirt for the visor: read from this folder at run time, so more can be dropped in. -->
+    <ItemGroup>
+      <WsLensDirt Include="LensDirt\*.*" />
+    </ItemGroup>
+    <Copy SourceFiles="@(WsLensDirt)" DestinationFolder="$(APPDATA)\SpaceEngineers\WeatherSurfaces\LensDirt" SkipUnchangedFiles="true" />
     <Copy SourceFiles="plugin.xml" DestinationFiles="$(PulsarLocal)\plugin.xml" Condition="Exists('plugin.xml')" />
     <Copy SourceFiles="manifest.xml" DestinationFiles="$(PulsarLocal)\manifest.xml" Condition="Exists('manifest.xml')" />
   </Target>

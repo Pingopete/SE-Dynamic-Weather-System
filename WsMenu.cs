@@ -40,19 +40,19 @@ namespace WeatherSurfaces
 
         // Which group of pages is showing: the surface effects (rain, snow, dust), or the weather
         // systems that will come to drive them. Kept while the game runs.
-        private const int GroupSurface = 0, GroupWeather = 1, GroupStatus = 2;
+        private const int GroupSurface = 0, GroupWeather = 1, GroupStatus = 2, GroupClouds = 3;
         private static int _group = GroupSurface;
 
         // How far down each group's page is scrolled. Both are kept in the settings file, so the menu
         // opens where it was left, in the next game run too.
-        private static readonly float[] ScrollAt = new float[3];
+        private static readonly float[] ScrollAt = new float[4];
         private MyGuiControlScrollablePanel _scroll;
         private MyGuiControls _target;      // where Add puts a control: the screen itself, or the scrolling page
 
         public static int SavedGroup
         {
             get { return _group; }
-            set { _group = value < 0 || value > GroupStatus ? GroupSurface : value; }
+            set { _group = value < 0 || value > GroupClouds ? GroupSurface : value; }
         }
 
         public static float GetSavedScroll(int group)
@@ -81,6 +81,7 @@ namespace WeatherSurfaces
         private readonly List<SliderBinding> _sliders = new List<SliderBinding>();
         private readonly List<ToggleBinding> _toggles = new List<ToggleBinding>();
         private readonly List<ReadoutBinding> _readouts = new List<ReadoutBinding>();
+        private readonly List<DropdownBinding> _dropdowns = new List<DropdownBinding>();
 
         public static bool IsOpen => _open != null && _open.State != MyGuiScreenState.CLOSED;
 
@@ -130,6 +131,7 @@ namespace WeatherSurfaces
             _sliders.Clear();
             _toggles.Clear();
             _readouts.Clear();
+            _dropdowns.Clear();
 
             float y = -Height * 0.5f + 0.040f;
             Add(Label("Weather Surfaces", new Vector2(Left, y), 0.90f, "Blue"));
@@ -137,9 +139,10 @@ namespace WeatherSurfaces
 
             // The two groups of pages. The lit one is the heading of everything below it.
             y += 0.034f;
-            AddTab(new Vector2(-0.146f, y), 0.192f, "SURFACE EFFECTS", GroupSurface, "Rain, snow and dust on surfaces: what you see on grids, glass, characters and terrain.");
-            AddTab(new Vector2(0.050f, y), 0.192f, "WEATHER SYSTEMS", GroupWeather, "The clouds and storm systems that drive the surface effects. Not built yet.");
-            AddTab(new Vector2(0.197f, y), 0.094f, "STATUS", GroupStatus, "What the plugin is doing right now: shaders, wind, which grid has the rain drops, what the surface maps cost.");
+            AddTab(new Vector2(-0.167f, y), 0.150f, "SURFACE EFFECTS", GroupSurface, "Rain, snow and dust on surfaces: what you see on grids, glass, characters and terrain.");
+            AddTab(new Vector2(-0.041f, y), 0.094f, "CLOUDS", GroupClouds, "How the clouds look: where they sit, how tall they stand, their shape, their light, and what they cost to draw.");
+            AddTab(new Vector2(0.085f, y), 0.150f, "WEATHER SYSTEMS", GroupWeather, "The model of the planet's weather that the clouds and the surface effects are driven by.");
+            AddTab(new Vector2(0.204f, y), 0.080f, "STATUS", GroupStatus, "What the plugin is doing right now: shaders, wind, which grid has the rain drops, what the surface maps cost.");
             y += 0.034f;
 
             // The page itself scrolls, between the tabs and the buttons at the bottom, so it can hold
@@ -161,6 +164,10 @@ namespace WeatherSurfaces
             else if (_group == GroupWeather)
             {
                 WeatherPage(ref y);
+            }
+            else if (_group == GroupClouds)
+            {
+                CloudsPage(ref y);
             }
             else
             {
@@ -284,26 +291,63 @@ namespace WeatherSurfaces
                     new AutoSwitch(() => WeatherState.RainDropAmountAuto, v => WeatherState.RainDropAmountAuto = v),
                     "How fast rain lands on a surface: at 1, about 30 new drops a square metre a second in the heaviest rain, and less in proportion as the storm eases. It does not set how many drops there are; that comes out of drops landing, joining, running off and drying. With AUTO on it follows the intensity (15 at full intensity) and the slider is locked.");
 
+                AddSlider(ref y, "Spray share", 0f, 1f, 2, () => WeatherState.RainLee, v => WeatherState.RainLee = v, 0.3f, null,
+                    "Rain lands on a surface by its angle to the rain's own direction (wind and fall together): all of it square on, none where the rain runs parallel to the surface or it faces away. This is the share that gets round anyway as fine spray: most to surfaces side-on to the rain, least to ones facing straight away. It lands as small drops that gather and run by the same rules, only later and less often. 0 leaves sheltered faces dry.");
+
                 AddSection(ref y, "Rain: glass");
                 AddSlider(ref y, "Distortion", 0f, 3f, 2, () => WeatherState.RainBend, v => WeatherState.RainBend = v, 1f, null,
                     "Master control: how far water on glass bends the view, applied equally to drops, trails, frost and warble. It does not change how much of each there is; the sliders below do that. 1 is normal; 0 turns all bending off.");
+                AddSlider(ref y, "Lamp glints", 0f, 5f, 2, () => WeatherState.RainGlint, v => WeatherState.RainGlint = v, 1f, null,
+                    "How strongly drops on glass catch your suit light and the lighting blocks close by (up to seven, within 25 m). A drop shows a lamp the way it shows the world behind the pane, bent by the same Distortion; a lamp on your side is seen at its reflection in the pane. Within about 8 m. There are no shadows in it: a lamp behind a wall still glints. 0 turns it off.");
                 AddSlider(ref y, "Glass mist", 0f, 1f, 2, () => WeatherState.RainMist, v => WeatherState.RainMist = v, 0.3f, null,
                     "How fogged a wet pane is between the drops. Mist dims and blurs the view; drops, their trails and the paths they have just swept are clear windows through it. 0 turns it off.");
                 AddSlider(ref y, "Glass frost", 0f, 1f, 2, () => WeatherState.RainFrost, v => WeatherState.RainFrost = v, 0.7f, null,
                     "Fine, rough grain over a pane in the rain, like frosted glass. This is its full strength. It builds up gradually as rain lands, is stripped off by fast air, and has to build up again afterwards; it drifts slowly the way the drops go. Drops and the paths they have just swept are clear of it. 0 turns it off.");
-                AddSlider(ref y, "Frost build time (s)", 1f, 15f, 1, () => WeatherState.RainFrostSeconds, v => WeatherState.RainFrostSeconds = v, 8f, null,
-                    "Seconds for frost to come back, in the heaviest rain: both after wind has stripped the pane and where drops have wiped paths through it (mist returns to those paths in the same time). Lighter rain takes longer in proportion.");
+                AddSlider(ref y, "Frost and mist build time (s)", 1f, 15f, 1, () => WeatherState.RainFrostSeconds, v => WeatherState.RainFrostSeconds = v, 8f, null,
+                    "Seconds for frost and mist to gather on glass, in the heaviest rain: when the rain starts, after wind has stripped the frost, and where drops have wiped paths through them. Lighter rain takes longer in proportion.");
                 AddSlider(ref y, "Frost wind hold", 0.25f, 6f, 2, () => WeatherState.RainFrostHold, v => WeatherState.RainFrostHold = v, 1f, null,
                     "How well frost holds against wind. The air speed needed to strip it is multiplied by this: at 2 it survives twice the wind it does at 1, at 0.5 half. It comes off the same way, only later or sooner. 1 is normal.");
             }
 
+            // The visor is there whatever the weather; only what lands on it depends on the material.
+            AddSection(ref y, "Helmet visor");
+            AddToggle(ref y, "Helmet visor", () => WeatherState.RainVisor, v => WeatherState.RainVisor = v,
+                "In first person with the helmet closed, you look out through a visor: its frame around the edge of the view, grime on the glass, glare from bright lights, your breath fogging it, and whatever the weather puts on it. The game draws no visor of its own in first person. Off: none of it.");
+            AddSlider(ref y, "Visor frame and tint", 0f, 1.5f, 2, () => WeatherState.VisorFrame, v => WeatherState.VisorFrame = v, 1f, null,
+                "How strongly the visor itself shows: the helmet's frame darkening the edge of the view, a faint cool tint, and a slight bending of the view towards the edge. The frame shifts with your head. 0 leaves the view clear to the corners.");
+            string[] dirtFiles = Visor.DirtNames();
+            var dirtNames = new string[dirtFiles.Length + 1];
+            dirtNames[0] = "Built-in pattern";
+            for (int i = 0; i < dirtFiles.Length; i++)
+                dirtNames[i + 1] = System.IO.Path.GetFileNameWithoutExtension(dirtFiles[i]);
+            AddDropdown(ref y, "Lens dirt", dirtNames,
+                () =>
+                {
+                    int at = Array.FindIndex(dirtFiles, f => string.Equals(f, WeatherState.VisorDirt, StringComparison.OrdinalIgnoreCase));
+                    return at + 1;
+                },
+                choice => WeatherState.VisorDirt = choice <= 0 || choice > dirtFiles.Length ? "" : dirtFiles[choice - 1],
+                "The picture the visor's grime is drawn from. Its brightness is taken as how thick the dirt is and its colour tints the glow. Any .png, .jpg or .bmp put in the LensDirt folder beside the plugin's settings shows here the next time the menu opens. 'Built-in pattern' uses none.");
+            AddSlider(ref y, "Visor grime", 0f, 2f, 2, () => WeatherState.VisorGrime, v => WeatherState.VisorGrime = v, 1f, null,
+                "Dust on the outside of the visor, drawn from the lens dirt picture chosen above. It does not blur the view: it catches light, so a bright point on or behind it (a drop with a lamp in it, a lamp itself) blooms on the dust around it, in the dust's own shape and colour. It settles over a few minutes; running drops cut clean paths through it and steady rain washes most of it off. 0 keeps the visor clean.");
+            AddSlider(ref y, "Visor focus blur", 0f, 5f, 2, () => WeatherState.VisorFocus, v => WeatherState.VisorFocus = v, 1f, null,
+                "How far out of focus the visor is. Your eye is set on the world, far off, and the visor is a hand's width away, so what is on it blurs: drops lose their edges, dust swells into soft discs, a lit drop spreads into a disc of light. Only what the visor adds is blurred (water, grime and scratches alike); the world stays sharp, and so does the frame. 0 is off.");
+            AddSlider(ref y, "Visor colour fringe", 0f, 3f, 2, () => WeatherState.VisorFringe, v => WeatherState.VisorFringe = v, 1f, null,
+                "Colour fringing: the visor bends red, green and blue by slightly different amounts, so the edges of things split into colours, more towards the edge of the view. It is the visor's own and only shows with the visor down. 0 turns it off.");
+            AddSlider(ref y, "Visor scratches", 0f, 3f, 2, () => WeatherState.VisorGlare, v => WeatherState.VisorGlare = v, 1f, null,
+                "Fine scratches in the visor, running every way. They only show where they catch light: a scratch throws light sideways across itself, so around a bright source the scratches that run round it light up as arcs, and shift as your head moves. 0 turns them off.");
+            AddSlider(ref y, "Visor breath", 0f, 2f, 2, () => WeatherState.VisorBreath, v => WeatherState.VisorBreath = v, 1f, null,
+                "Your breath misting a patch low on the visor at each breath out, clearing again in a couple of seconds. It is the same mist the rain makes, so drops cut clear paths through it. Running and sprinting make the breaths quicker and heavier, and it takes a while to settle. 0 turns it off.");
+            AddSlider(ref y, "Visor scale", 0.55f, 3f, 2, () => WeatherState.RainVisorScale, v => WeatherState.RainVisorScale = v, 1f, null,
+                "How large everything on the visor is seen: drops, trails, grime and the gaps between them together. Below 1 everything is smaller and more of it is in view; above 1 larger and less. It is the visor moved further from or nearer to the eye; nothing about how the drops behave changes. 1 is normal.");
+            AddSlider(ref y, "Visor head bob", 0f, 2f, 2, () => WeatherState.RainVisorBob, v => WeatherState.RainVisorBob = v, 1f, null,
+                "How much the visor shifts as your head moves inside the helmet, in all three directions. G-force throws the head the other way to any change of speed, yours or your ship's: land hard and the visor seems to rise. Each footfall knocks it down, a little forward and to one side (harder and quicker at a run or a sprint, no two alike). Forward and back show as the water growing and shrinking. Each knock dies away in a few swings. At 1 a sprint moves it about 5% of the visor; 0 turns it off.");
+
             if (rain)
             {
-                AddSection(ref y, "Rain: helmet visor");
-                AddToggle(ref y, "Rain on helmet visor", () => WeatherState.RainVisor, v => WeatherState.RainVisor = v,
-                    "In first person with the helmet closed, rain lands on the visor: the same drops, trails, mist and frost as on a window, on a dome around your view. They run down whichever way you look and are blown across by the wind and by your own movement. Under a roof or in a closed cockpit nothing new lands. The water is kept while the visor is up, so it is still wet when lowered.");
+                AddSection(ref y, "Rain: on the visor");
                 AddSlider(ref y, "Visor rain amount", 0f, 5f, 2, () => WeatherState.RainVisorAmount, v => WeatherState.RainVisorAmount = v, 1f, null,
-                    "How much rain the visor gets, against everything else. It multiplies the rain landing on the visor; below 1 it also thins the visor's mist and frost. Every other rain setting applies to the visor as it is. 1 is normal; 0 is none.");
+                    "How much rain the visor gets, against everything else. It multiplies the rain landing on the visor; below 1 it also thins the visor's mist and frost. Every other rain setting applies to the visor as it is. Under a roof or in a closed cockpit nothing new lands; the water is kept while the visor is up. 1 is normal; 0 is none.");
                 AddSlider(ref y, "Visor distortion", 0f, 20f, 1, () => WeatherState.RainVisorBend, v => WeatherState.RainVisorBend = v, 1f, null,
                     "How far water on the visor bends the view: drops, trails and frost. The visor's own control; the Distortion slider above is for glass panes only. 1 is normal; 0 turns the bending off. High values make each drop take in the world from far to one side, so a bright light shows in drops across much of the view.");
             }
@@ -319,6 +363,8 @@ namespace WeatherSurfaces
 
             AddToggle(ref y, "Keep sealed rooms clear", () => WeatherState.ShelterEnabled, v => WeatherState.ShelterEnabled = v,
                 "Surfaces inside rooms the outside air cannot reach collect nothing.");
+            AddToggle(ref y, "Roofs keep the weather off", () => WeatherState.RoofShelter, v => WeatherState.RoofShelter = v,
+                "Anything with a block somewhere above it collects nothing, whether or not the room is airtight. Needs 'Keep sealed rooms clear' on. Off: only rooms the game counts as airtight are kept clear. A change shows after the room maps are next worked out, within a few seconds.");
             AddToggle(ref y, "Terrain collects too", () => WeatherState.TerrainEnabled, v => WeatherState.TerrainEnabled = v,
                 "Draw the layer on planet and asteroid terrain as well as on grids.");
         }
@@ -326,11 +372,78 @@ namespace WeatherSurfaces
         // Everything under WEATHER SYSTEMS. Clouds and storm systems will be set up here.
         private void WeatherPage(ref float y)
         {
-            AddSection(ref y, "Clouds and storms");
-            Add(Label("Nothing here yet. Procedural clouds and storm systems will be set up", new Vector2(Left, y), 0.52f, "White"));
-            y += 0.022f;
-            Add(Label("on this page, and will drive the intensity of the surface effects.", new Vector2(Left, y), 0.52f, "White"));
-            y += 0.030f;
+            AddSection(ref y, "Planet weather model");
+            AddToggle(ref y, "Weather model", () => WeatherState.SkyModel, v => WeatherState.SkyModel = v,
+                "A very simple model of the weather of the planet you are at, on a map of the whole planet about 3 km to a cell: wind in bands by latitude stirred by a few slow pressure systems, water rising off wet ground, cloud forming where humid air is lifted, rain falling from thick cloud. Its map is shown on the planet as one flat layer, to judge the model by; it does not drive the surface effects yet.");
+            AddToggle(ref y, "Hide the game's own weather", () => WeatherState.HideStock, v => WeatherState.HideStock = v,
+                "Puts the game's own cloud layers and its weather out of sight, so the model's layer is the only weather showing. The game's clouds are simply not drawn, and its weather is held at no strength: no fog, rain, sound or lightning from it, and it no longer changes what solar panels and wind turbines get. Nothing is deleted; turn this off and it all comes back.");
+            AddToggle(ref y, "Model drives the weather here", () => WeatherState.SkyDrive, v => WeatherState.SkyDrive = v,
+                "The model sets the storm strength where you are from the rain on its map: under a raining part of the map the surface effects come on, at the strength the map has, and ease off as it passes. Wind set to auto takes its direction and speed from the model too. The Intensity slider does nothing while this is on; your own setting comes back when it is turned off.");
+            AddSlider(ref y, "Time speed (x)", 0f, 2000f, 0, () => WeatherState.SkySpeed, v => WeatherState.SkySpeed = v, 120f, null,
+                "How fast the planet's weather runs against your own time. At 120 a minute of yours is two hours of weather. 0 stops it. Above a few hundred the model cannot keep up on every update and runs as fast as it can.");
+            AddSlider(ref y, "Pressure systems", 0f, 24f, 0, () => WeatherState.SkySystems, v => WeatherState.SkySystems = v, 7f, null,
+                "How many slow-moving lows and highs are kept going at once. They are only wind: air turning round a middle, rising in a low and sinking in a high. Storms form where they lift humid air. 0 leaves only the bands of wind, the mountains and the warm wet ground to make weather.");
+            AddDropdown(ref y, "Show", new[] { "Cloud", "Ground wetness", "Warmth", "Humidity", "Wind speed", "Lift", "Height of the ground" },
+                () => WeatherState.SkyShow, choice => WeatherState.SkyShow = choice,
+                "What to show on the planet. Cloud is the model's result. The others are its workings, in false colour from blue (low) through green to red (high): what the ground gives it, and the fields it carries.");
+
+            y += 0.004f;
+            MyGuiControlLabel model = Label(string.Empty, new Vector2(Left, y), 0.48f, "White");
+            model.OriginAlign = MyGuiDrawAlignEnum.HORISONTAL_LEFT_AND_VERTICAL_TOP;
+            Add(model);
+            _readouts.Add(new ReadoutBinding(model, () => WeatherMap.Status));
+            y += 0.09f;
+        }
+
+        // Everything under CLOUDS: how the weather model's map is drawn as cloud (Sky.cs).
+        private void CloudsPage(ref float y)
+        {
+            AddSection(ref y, "Where the cloud is");
+            AddSlider(ref y, "Cloud base height (m)", 200f, 15000f, 0, () => WeatherState.SkyHeight, v => WeatherState.SkyHeight = v, 2000f, null,
+                "How far above the low ground of the planet (its plains) the underside of the cloud is. It is one level round the whole planet, so over high country it is nearer the ground, and mountains stand up into it.");
+            AddSlider(ref y, "Cloud depth (m)", 300f, 12000f, 0, () => WeatherState.SkyDepth, v => WeatherState.SkyDepth = v, 3500f, null,
+                "How far the very tallest cloud can stand above the cloud base: the top of a rain cloud. How much of this other cloud uses is set by the next two.");
+            AddSlider(ref y, "Fair-weather height", 0.05f, 1f, 2, () => WeatherState.CloudShallow, v => WeatherState.CloudShallow = v, 0.3f, null,
+                "How tall cloud stands where the weather model has only a little of it, as a share of the cloud depth. At 0.3 fair-weather heaps fill the bottom third. At 1 all cloud is the full depth.");
+            AddSlider(ref y, "Rise with the weather", 0f, 10f, 1, () => WeatherState.CloudRise, v => WeatherState.CloudRise = v, 2.2f, null,
+                "How fast the tops climb as the weather model's cloud thickens. The height of the cloud at each place comes from the model: the more cloud its map has there the taller it stands, and where the map rains it always reaches the full depth. At 0 only rain cloud rises above the fair-weather height; higher values make cloud tower well before it rains.");
+            AddSlider(ref y, "Cover from the model", 0.5f, 6f, 1, () => WeatherState.CloudCover, v => WeatherState.CloudCover = v, 2.4f, null,
+                "How much sky a given amount of cloud on the weather model's map fills. Lower leaves more blue between the heaps; higher joins them into sheets sooner.");
+
+            AddSection(ref y, "Shape");
+            AddSlider(ref y, "Lump size (m)", 2000f, 40000f, 0, () => WeatherState.CloudLump, v => WeatherState.CloudLump = v, 9000f, null,
+                "The scale of the main shapes. The cloud is cut out of a block of noise that repeats; this is how far it is across. The single heaps are about a quarter of it.");
+            AddSlider(ref y, "Billows", 0f, 1f, 2, () => WeatherState.CloudBillow, v => WeatherState.CloudBillow = v, 0.48f, null,
+                "The mix of the two kinds of noise the lumps are made of. At 0 they are all soft noise (the Perlin kind): smooth, drifting, shapeless rises. At 1 they are all rounded cells (the Worley kind): the cauliflower or popcorn look of heaped cloud. Between, soft shapes with rounded tops.");
+            AddSlider(ref y, "Grouping", 0f, 0.8f, 2, () => WeatherState.CloudGroups, v => WeatherState.CloudGroups = v, 0.38f, null,
+                "How much the heaps gather into groups with clear air between, instead of sitting evenly over the sky.");
+            AddSlider(ref y, "Swirl", 0f, 1.5f, 2, () => WeatherState.CloudSwirl, v => WeatherState.CloudSwirl = v, 0.2f, null,
+                "Bends and curls the lumps by pushing them about with more, larger noise. 0 leaves them as the noise has them. High values pull them into strands and hooks.");
+            AddSlider(ref y, "Wisp size (m)", 300f, 6000f, 0, () => WeatherState.CloudWisp, v => WeatherState.CloudWisp = v, 1700f, null,
+                "The scale of the fine detail that eats into the edges of the lumps.");
+            AddSlider(ref y, "Edge wisps", 0f, 1f, 2, () => WeatherState.CloudErode, v => WeatherState.CloudErode = v, 0.62f, null,
+                "How much the fine detail eats into the edges. 0 leaves smooth, solid blobs; high values make ragged, torn edges and thin the smaller heaps away.");
+            AddSlider(ref y, "Wind drift", 0f, 0.5f, 2, () => WeatherState.CloudDrift, v => WeatherState.CloudDrift = v, 0.16f, null,
+                "How far the weather model's wind carries the shapes before they are started again. Higher shows more movement, and draws the shapes out more where the wind differs from place to place.");
+
+            AddSection(ref y, "Light");
+            AddSlider(ref y, "Cloud brightness", 0f, 20f, 1, () => WeatherState.SkyBright, v => WeatherState.SkyBright = v, 2f, null,
+                "How bright the cloud is in sunlight. The game's picture has no fixed scale of brightness, so set this by eye against the planet.");
+            AddSlider(ref y, "Cloud density", 0.05f, 4f, 2, () => WeatherState.SkyOpacity, v => WeatherState.SkyOpacity = v, 1f, null,
+                "How thick the cloud itself is. Higher is more solid, with darker undersides; lower is thin and hazy.");
+            AddSlider(ref y, "Light on the underside", 0f, 2f, 2, () => WeatherState.CloudUnderlight, v => WeatherState.CloudUnderlight = v, 0.6f, null,
+                "Light from the sky and off the ground, which is all that lights the underside and the shaded folds. Lower for darker, heavier bases; higher for softer, paler cloud.");
+
+            AddSection(ref y, "Cost");
+            AddSlider(ref y, "Cloud quality (steps)", 8f, 128f, 0, () => WeatherState.SkySteps, v => WeatherState.SkySteps = v, 48f, null,
+                "How many steps each line of sight is walked in through the cloud. More is smoother and costs more of the graphics card: this is the setting to lower if the clouds cost too many frames.");
+
+            y += 0.004f;
+            MyGuiControlLabel clouds = Label(string.Empty, new Vector2(Left, y), 0.48f, "White");
+            clouds.OriginAlign = MyGuiDrawAlignEnum.HORISONTAL_LEFT_AND_VERTICAL_TOP;
+            Add(clouds);
+            _readouts.Add(new ReadoutBinding(clouds, () => Sky.Status));
+            y += 0.05f;
         }
 
         private void AddTab(Vector2 position, float width, string caption, int group, string tooltip)
@@ -368,6 +481,8 @@ namespace WeatherSurfaces
                 _toggles[i].Poll();
             for (int i = 0; i < _readouts.Count; i++)
                 _readouts[i].Refresh();
+            for (int i = 0; i < _dropdowns.Count; i++)
+                _dropdowns[i].Poll();
 
             return result;
         }
@@ -426,6 +541,7 @@ namespace WeatherSurfaces
                 .Append(WeatherState.AirDensity.ToString("0.00", CultureInfo.InvariantCulture)).AppendLine(").");
             sb.AppendLine(DropStatus());
             sb.AppendLine(Visor.Status);
+            sb.AppendLine(Lights.Status);
             sb.AppendLine(Scene.ViewedStatus);
             sb.AppendLine(Scene.SurfaceStatus);
             sb.Append(Scene.Status());
@@ -525,6 +641,58 @@ namespace WeatherSurfaces
             Add(button);
             _toggles.Add(new ToggleBinding(label, button, () => set(!get()), () => get() ? "ON" : "OFF", get));
             y += ToggleRow;
+        }
+
+        // A drop-down list (same control as the filter lists in RspSettingsMenu). Read back in Update.
+        private void AddDropdown(ref float y, string label, string[] options, Func<int> get, Action<int> set, string tooltip)
+        {
+            y += 0.006f;
+            MyGuiControlLabel labelControl = Label(label, new Vector2(Left, y), 0.56f, "White");
+            SetHint(labelControl, tooltip);
+            Add(labelControl);
+
+            var combo = new MyGuiControlCombobox(
+                position: new Vector2(-0.085f, y),
+                size: new Vector2(0.32f, 0.035f),
+                openAreaItemsCount: 8,
+                toolTip: tooltip,
+                originAlign: MyGuiDrawAlignEnum.HORISONTAL_LEFT_AND_VERTICAL_CENTER);
+            SetHint(combo, tooltip);
+            for (int i = 0; i < options.Length; i++)
+                combo.AddItem(i, options[i], null, null, false);
+
+            int now = get();
+            combo.SelectItemByKey(now >= 0 && now < options.Length ? now : 0, false);
+            Add(combo);
+            _dropdowns.Add(new DropdownBinding(combo, options.Length, set));
+            y += 0.040f;
+        }
+
+        private sealed class DropdownBinding
+        {
+            private readonly MyGuiControlCombobox _combo;
+            private readonly int _count;
+            private readonly Action<int> _set;
+            private long _last;
+
+            public DropdownBinding(MyGuiControlCombobox combo, int count, Action<int> set)
+            {
+                _combo = combo;
+                _count = count;
+                _set = set;
+                _last = combo.GetSelectedKey();
+            }
+
+            public void Poll()
+            {
+                long key = _combo.GetSelectedKey();
+                if (key == _last || key < 0 || key >= _count)
+                    return;
+
+                _last = key;
+                _set((int)key);
+                Diag.Mark("menu: drop-down -> " + key);
+            }
         }
 
         // ---- control helpers (same construction as RspSettingsMenu) ------------------------------------------------

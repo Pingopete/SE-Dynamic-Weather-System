@@ -95,6 +95,9 @@ namespace WeatherSurfaces
             public float Vary;              // how uneven a running drop's speed is (1 = normal)
             public float Spread;            // how far apart the smallest and largest drops are (0 nearly alike, 2 very unlike)
             public float SmallGrip;         // how much harder small drops hold on than large ones (1 = normal, 0 = no harder)
+            public Vector3 Fall;            // which way the rain is travelling past the grid, in its frame (wind and fall together); zero = land evenly everywhere
+            public bool GlassOnly;          // drops are only drawn on glass: keep them only where the surface map shows glass
+            public float Lee;               // the share of the rain that gets round as fine spray, to surfaces it does not fall on directly
             public float WipeSeconds;       // how long a path a drop has wiped stays clear of mist and frost; 0 = nine seconds
             public float Jag;               // how sharply a running drop's path kinks (1 = normal, 0 = smooth)
             public Scene.SurfaceMap[] Surfaces; // per level, which way the surfaces around the camera really face; null to assume they face along the grid's axes
@@ -119,6 +122,8 @@ namespace WeatherSurfaces
             public readonly int[] Buckets = new int[HashSide * HashSide];
             public int Used, FreeCount, Count, Cursor;
             public float Landing;       // rain that has arrived but not yet come to a whole drop
+            public bool Placed;         // LastX and LastY hold where the square was last step
+            public float LastX, LastY, Seeding;
 
             public readonly Drop[] Moving = new Drop[MaxMoving];
             public int MovingCount;
@@ -129,6 +134,8 @@ namespace WeatherSurfaces
                 Array.Clear(Buckets, 0, Buckets.Length);
                 Used = FreeCount = Count = Cursor = MovingCount = 0;
                 Landing = 0f;
+                Placed = false;
+                Seeding = 0f;
             }
         }
 
@@ -224,10 +231,11 @@ namespace WeatherSurfaces
         public static readonly Set Main = new Set("grid", Period, Reach, Resolution, HashSide, Levels, -1);
 
         /// <summary>
-        /// The visor: one map, looking along the view, 0.8 m across at 0.4 mm a pixel (the visor is a
-        /// hand's width from the eye, so its drops are seen far larger than those on a window).
+        /// The visor: one map, looking along the view, 1.2 m across at 0.6 mm a pixel (the visor is a
+        /// hand's width from the eye, so its drops are seen far larger than those on a window). Only
+        /// the middle of it is in view at the usual scale; the rest is there for the scale setting.
         /// </summary>
-        public static readonly Set Visor = new Set("visor", 0.8f, 0.34f, 2048, 64, 1, 2);
+        public static readonly Set Visor = new Set("visor", 1.2f, 0.52f, 2048, 64, 1, 2);
 
         private static Set _set = Main;
         private static readonly Random Rng = new Random(12345);
@@ -331,7 +339,10 @@ float4 PSRub(DropOut i) : SV_Target
         private static int _axis, _surfaceN;
         private static float _gravityK, _windK, _shearK, _surfaceInv;
         private static Vector3[] _surface;
+        private static byte[] _glass;       // the surface map's kinds for this map, when only glass is to hold drops; else null
         private static Vector2 _centre;
+        private static Vector3 _fall3;      // unit; zero when rain lands evenly
+        private static float _lee;
         private static float _pace = 1f;    // 1 / the level's scale: a drop's real speed, in the level's own lengths
 
         /// <summary>Moves the drops on by one frame and redraws the maps. Render thread.</summary>
@@ -460,8 +471,11 @@ float4 PSRub(DropOut i) : SV_Target
                     _shearK = density / 400f;
                     Scene.SurfaceMap surface = input.Surfaces != null && level < input.Surfaces.Length ? input.Surfaces[level] : null;
                     _surface = surface != null && surface.Grid == input.Grid ? surface.Normals[axis] : null;
+                    _glass = input.GlassOnly && _surface != null && surface.Kinds != null ? surface.Kinds[axis] : null;
                     _surfaceN = surface != null ? surface.N : 1;
                     _surfaceInv = surface != null ? scale / surface.Cell : 1f;
+                    _fall3 = input.Fall.LengthSquared() > 1e-6f ? Vector3.Normalize(input.Fall) : Vector3.Zero;
+                    _lee = MathHelper.Clamp(input.Lee, 0f, 1f);
                     _smallGrip = input.SmallGrip;
                     _rain = MathHelper.Clamp(input.Amount, 0f, 20f);
                     _jag = input.Jag;
@@ -485,6 +499,7 @@ float4 PSRub(DropOut i) : SV_Target
                     FirstSitting[map] = _drawn;
                     StepMoving(plane);
                     StepSitting(plane, drawn);
+                    SeedEntered(plane, drawn);
                     Arrive(plane, input.Amount, drawn);
                     SittingDrawn[map] = _drawn - FirstSitting[map];
 
@@ -650,6 +665,53 @@ float4 PSRub(DropOut i) : SV_Target
             wantY = downY * size * size + blownY * ease;
         }
 
+        // With drops drawn on glass only, a drop anywhere else is work for nothing: most of every
+        // map is not glass. Is there glass at this spot, or in a cell beside it? (The cells beside
+        // count so that drops at the very edge of a pane are kept.)
+        private static bool OnGlass(float x, float y)
+        {
+            int cx = (int)Math.Floor(x * _surfaceInv), cy = (int)Math.Floor(y * _surfaceInv), mask = _surfaceN - 1;
+            byte[] kinds = _glass;
+            return kinds[(cx & mask) + (cy & mask) * _surfaceN] == 2
+                || kinds[((cx + 1) & mask) + (cy & mask) * _surfaceN] == 2 || kinds[((cx - 1) & mask) + (cy & mask) * _surfaceN] == 2
+                || kinds[(cx & mask) + ((cy + 1) & mask) * _surfaceN] == 2 || kinds[(cx & mask) + ((cy - 1) & mask) * _surfaceN] == 2;
+        }
+
+        // How much of the rain reaches the surface at this spot, 0 to 1, and how much of that is
+        // rain falling straight onto it (the rest is spray).
+        //
+        // Rain falling onto a surface: in proportion to how squarely the surface faces the way the
+        // rain is coming from. Full when square on, none when the rain runs parallel to it or it
+        // faces away. Spray: a small share carried round by the air to every surface, most to one
+        // side-on to the rain and least to one facing straight away. One rule for every surface;
+        // there is no separate lee side.
+        //
+        // Where the surface map does not say which way the surface faces (plain armour, or no
+        // surface at all), the better of the two ways it could face along this map's axis is taken.
+        private static float Exposure(float x, float y, out float direct)
+        {
+            direct = 1f;
+            if (_fall3.X == 0f && _fall3.Y == 0f && _fall3.Z == 0f)
+                return 1f;
+
+            float facing;
+            Vector3 n = Vector3.Zero;
+            if (_surface != null)
+                n = _surface[((int)Math.Floor(x * _surfaceInv) & (_surfaceN - 1)) + ((int)Math.Floor(y * _surfaceInv) & (_surfaceN - 1)) * _surfaceN];
+
+            if (n.X != 0f || n.Y != 0f || n.Z != 0f)
+                facing = -Vector3.Dot(n, _fall3);
+            else
+                facing = Math.Abs(_axis == 0 ? _fall3.X : _axis == 1 ? _fall3.Y : _fall3.Z);
+
+            direct = facing > 0f ? facing : 0f;
+            float spray = _lee * (0.35f + 0.325f * (facing + 1f));
+            float all = direct + spray * (1f - direct);
+            if (all > 1f) all = 1f;
+            direct = all > 1e-5f ? direct / all : 0f;
+            return all;
+        }
+
         // The speed below which a drop of this size stays put. `hold` is the drop's own grip
         // against the others, so that drops of one size do not all let go together.
         private static float GripSpeed(float r, float hold)
@@ -730,7 +792,8 @@ float4 PSRub(DropOut i) : SV_Target
                     RemoveSitting(plane, hit);
                 }
 
-                bool gone = d.R < MinRadius || Math.Abs(d.X - _centre.X) > _set.Reach || Math.Abs(d.Y - _centre.Y) > _set.Reach;
+                bool gone = d.R < MinRadius || Math.Abs(d.X - _centre.X) > _set.Reach || Math.Abs(d.Y - _centre.Y) > _set.Reach
+                    || (_glass != null && !OnGlass(d.X, d.Y));
 
                 // Nothing moving it any more and it has come to rest: it is a sitting drop again.
                 if (!gone && wantSpeed < 0.002f && speed < 0.004f)
@@ -756,7 +819,9 @@ float4 PSRub(DropOut i) : SV_Target
             // It swells at a rate set against the size ceiling: at a rain rate of 1, about a minute of
             // the heaviest rain takes a newly landed drop to the size that lets go on a wall. This is
             // the rain that falls straight onto the drop, so it goes with the rain rate too.
-            float change = since * (0.003f * _maxR * _level * _rain - _dry - _boil);
+            // (How much of that rain reaches this drop goes by the surface it is on: see Exposure.)
+            float swell = since * 0.003f * _maxR * _level * _rain;
+            float loss = since * (_dry + _boil);
 
             for (int n = 0; n < visit; n++)
             {
@@ -772,9 +837,9 @@ float4 PSRub(DropOut i) : SV_Target
                 // It swells while it rains and dries when it does not.
                 // And it loses a little to the air all the time, the more the smaller it is: in light
                 // rain the smallest drops dwindle and go while the larger ones still grow.
-                r = Math.Min(_maxR, r + change - since * 0.000003f * (0.0015f / r));
+                r = Math.Min(_maxR, r + swell * Exposure(x, y, out _) - loss - since * 0.000003f * (0.0015f / r));
 
-                if (r < MinRadius || Math.Abs(x - _centre.X) > _set.Reach || Math.Abs(y - _centre.Y) > _set.Reach)
+                if (r < MinRadius || Math.Abs(x - _centre.X) > _set.Reach || Math.Abs(y - _centre.Y) > _set.Reach || (_glass != null && !OnGlass(x, y)))
                 {
                     RemoveSitting(plane, i);
                     continue;
@@ -804,6 +869,66 @@ float4 PSRub(DropOut i) : SV_Target
             }
         }
 
+        // The square a map covers moves with the camera. The strip it newly takes in has just been
+        // wiped and holds nothing, and left to the rain alone it took seconds to fill: walking up
+        // to a row of windows, the leading edge of each level showed bare glass for a moment. But
+        // that glass has been out in the same rain as the rest. So the strip is given drops at once,
+        // as many to the square metre as the rest of the square holds, each the size of a drop
+        // picked from those already there. They are ordinary drops from then on.
+        private static void SeedEntered(Plane plane, float drawn)
+        {
+            float reach = _set.Reach, side = 2f * reach;
+            if (!plane.Placed)
+            {
+                plane.Placed = true;
+                plane.LastX = _centre.X;
+                plane.LastY = _centre.Y;
+                return;
+            }
+
+            float dx = _centre.X - plane.LastX, dy = _centre.Y - plane.LastY;
+            plane.LastX = _centre.X;
+            plane.LastY = _centre.Y;
+
+            // Two strips: one along the edge the square moved towards in x, the full height; one
+            // along the edge it moved towards in y, across what the first does not cover.
+            float ax = Math.Min(Math.Abs(dx), side), ay = Math.Min(Math.Abs(dy), side);
+            float areaX = ax * side, areaY = (side - ax) * ay, area = areaX + areaY;
+            if (area <= 0f || plane.Count < 50 || plane.Used <= 0)
+                return;
+
+            plane.Seeding += plane.Count / (side * side) * area;
+            int seed = (int)plane.Seeding;
+            plane.Seeding -= seed;
+            seed = Math.Min(seed, 4000);
+
+            for (int n = 0; n < seed; n++)
+            {
+                float x, y;
+                if (Rng.NextDouble() * area < areaX)
+                {
+                    float into = (float)Rng.NextDouble() * ax;
+                    x = dx > 0f ? _centre.X + reach - into : _centre.X - reach + into;
+                    y = _centre.Y + ((float)Rng.NextDouble() * 2f - 1f) * reach;
+                }
+                else
+                {
+                    float into = (float)Rng.NextDouble() * ay;
+                    y = dy > 0f ? _centre.Y + reach - into : _centre.Y - reach + into;
+                    x = (dx > 0f ? _centre.X - reach : _centre.X - reach + ax) + (float)Rng.NextDouble() * (side - ax);
+                }
+
+                float r = 0f;
+                for (int tries = 0; tries < 4 && r <= 0f; tries++)
+                    r = plane.R[Rng.Next(plane.Used)];
+                if (r <= 0f || Touching(plane, x, y, r) >= 0)
+                    continue;
+
+                if (AddSitting(plane, x, y, r, 0.6f + 0.8f * (float)Rng.NextDouble()))
+                    Sit(x, y, r, drawn);
+            }
+        }
+
         // New rain. The number of drops follows how hard it is raining. One that lands on another
         // joins it.
         private static void Arrive(Plane plane, float amount, float drawn)
@@ -823,9 +948,20 @@ float4 PSRub(DropOut i) : SV_Target
             {
                 float x = _centre.X + ((float)Rng.NextDouble() * 2f - 1f) * _set.Reach;
                 float y = _centre.Y + ((float)Rng.NextDouble() * 2f - 1f) * _set.Reach;
+
+                // Less lands where the surface is turned from the rain; and what gets there as
+                // spray lands as fine drops.
+                if (_glass != null && !OnGlass(x, y))
+                    continue;
+
+                float reaches = Exposure(x, y, out float direct);
+                if (reaches < 1f && Rng.NextDouble() >= reaches)
+                    continue;
+
                 float pick = (float)Rng.NextDouble();
                 pick *= pick;
-                float r = 0.0012f + Math.Max(0f, 0.42f * _maxR - 0.0012f) * pick * pick;
+                float largest = Rng.NextDouble() < direct ? 0.42f : 0.2f;
+                float r = 0.0012f + Math.Max(0f, largest * _maxR - 0.0012f) * pick * pick;
 
                 int hit = Touching(plane, x, y, r);
                 if (hit >= 0)

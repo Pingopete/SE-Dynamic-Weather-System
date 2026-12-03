@@ -44,6 +44,14 @@ struct WS_Entry
 
 // How rain drops on one object are carried along its surfaces. The plugin adds the distance up
 // frame by frame (see WS_Runners for why), in the object's own frame.
+// A lamp near the camera, for glints in drops on glass (Lights.cs).
+struct WS_Light
+{
+    float4 place;       // xyz = where it is from the camera, w = how far it reaches, metres
+    float4 color;       // rgb = its colour times its strength, w = cosine of half its beam (-1: shines all round)
+    float4 aim;         // xyz = which way a beam points
+};
+
 struct WS_Motion
 {
     float4 moved;       // xyz = how far drops have been carried so far, metres (wrapped); w = the length of that path, metres (wrapped)
@@ -78,7 +86,9 @@ cbuffer WS_Extra : register(b12)
     float4 ws_sim;              // rain drop simulation: xyz = middle of its square in the grid's own metres, w = which entry it belongs to (-1 none)
     float4 ws_simOrigin;        // xyz = what to take off a position in that entry's box to get the grid's own metres, w = how hard it is raining (eased)
     float4 ws_simInfo;          // x = metres the water maps repeat over, y = half the side of the square in use, z = metres per map pixel, w = frost on glass
-    float4 ws_more;             // x = how well frost on glass holds against wind (1 normal; the wind speed that strips it goes up in proportion)
+    float4 ws_more;             // x = how well frost on glass holds against wind (1 normal), y = how many lamps follow, z = how strongly drops glint from them, w = how much mist has gathered on glass
+    WS_Light ws_lights[8];
+    float4 ws_last;             // y = how far frost has built up in full rain, z = how far mist has (both 0 to 1); x = the share of the rain that gets round as spray to surfaces it does not fall on (must match DropSim.Exposure), w = 1 when set
 };
 
 // Every sealed-room map side by side along X. One value per grid cell: how much of the
@@ -176,6 +186,14 @@ float WS_Lookup(float3 camRel, float3 n, float3 geomN, float probe, bool terrain
 
     int count = (int)(ws_tune.z + 0.5);
 
+    // The build-up comes from the first tracked object whose box the pixel is in. Shelter is asked
+    // of every one whose box it is in, and the most sheltered answer stands. (It used to be asked
+    // of the first only. Where boxes overlap, a part hung on a hinge or rotor inside a room, a
+    // ship parked in a hangar, the answer then came from a grid that knows nothing of the room:
+    // a screen on a subgrid indoors was rained on, and a pane of the base inside a subgrid's box
+    // was not known to be a pane.)
+    bool owned = false;
+
     [loop]
     for (int i = 0; i < count; i++)
     {
@@ -204,12 +222,14 @@ float WS_Lookup(float3 camRel, float3 n, float3 geomN, float probe, bool terrain
                 dot(e.row1.xyz, n) / max(length(e.row1.xyz), 1e-6),
                 dot(e.row2.xyz, n) / max(length(e.row2.xyz), 1e-6));
 
-            if (!terrain)
+            if (!terrain && !owned)
             {
                 depth = WS_SideBlend(nLocal, e.depthPos.xyz, e.depthNeg.xyz);
                 float3 entryMax = max(e.depthPos.xyz, e.depthNeg.xyz);
                 around = max(entryMax.x, max(entryMax.y, entryMax.z));
             }
+
+            owned = true;
 
             [branch]
             if (hasMap && shelterOn)
@@ -248,7 +268,7 @@ float WS_Lookup(float3 camRel, float3 n, float3 geomN, float probe, bool terrain
                     keptOut = min(keptOut, WS_KeptOut(WS_MapAt(e, home + pick * towards)));
                 }
 
-                shelter.x = keptOut;
+                shelter.x = max(shelter.x, keptOut);
 
                 // Is this surface part of a window pane? A flat pane lies right on the boundary of its
                 // block's cell, and its glass is only a few centimetres thick, so asking one spot
@@ -265,10 +285,8 @@ float WS_Lookup(float3 camRel, float3 n, float3 geomN, float probe, bool terrain
                         isPane = 1.0;
                 }
 
-                shelter.z = isPane;
+                shelter.z = max(shelter.z, isPane);
             }
-
-            break;
         }
     }
 
@@ -828,6 +846,10 @@ float4 WS_RainDrops(float2 st, float amount, float wiped, float inside, float di
 static const float WS_RAIN_RANGE = 15.0;
 static const float WS_RAIN_FADE = 5.0;
 
+// Mist and frost on glass cost little and carry further: in full to 20 m, gone at 25.
+static const float WS_HAZE_RANGE = 25.0;
+static const float WS_HAZE_FADE = 5.0;
+
 // The water maps come in three nested sets, each this many times wider than the first, with
 // drops as many times larger. Must match DropSim.Scales.
 static const float3 WS_SIM_SCALES = float3(1.0, 2.85, 8.11);
@@ -837,7 +859,7 @@ static const float3 WS_SIM_SCALES = float3(1.0, 2.85, 8.11);
 //           about 1 at its rim)
 //   extra = x: how much of this spot a drop or its fresh path has wiped clean (for mist and
 //           frost on glass); y: how much of a film of water lies over it; z: how frosted it is;
-//           w: how calm the air over it is (1 still, towards 0 as wind strips it clean)
+//           w: how much of the mist a face in full rain has, this face has by now for its angle to the rain, 0 to 1
 //   open  = how exposed the surface is: 0 in a sealed room, 1 in the open
 //   frost = the frost setting, for glass; 0 for anything else
 //
@@ -853,7 +875,7 @@ float WS_Rain(float3 camRel, float3 geomN, bool terrain, float open, float frost
     float4 storm = WS_Storm();
 
     [branch]
-    if (open > 0.02 && dist < WS_RAIN_RANGE && (level > 0.005 || frost > 0.0 || ws_sim.w > -0.5))
+    if (open > 0.02 && dist < WS_HAZE_RANGE && (level > 0.005 || frost > 0.0 || ws_sim.w > -0.5))
     {
         float3 pos, ax, ay, az;
         int index;
@@ -883,7 +905,16 @@ float WS_Rain(float3 camRel, float3 geomN, bool terrain, float open, float frost
         float3 flowL = float3(dot(ax, flow), dot(ay, flow), dot(az, flow));
         // Only a face turned well away from the fall is out of the rain. (The band used to end at a
         // face side-on to it, so a windscreen lost every drop the moment the ship reversed or dipped.)
-        float reached = open * smoothstep(-0.9, -0.3, dot(nL, -flowL) / max(length(flowL), 1e-3));
+        //
+        // How much rain lands on a surface by its angle is the simulation's business now (DropSim.
+        // Exposure): square to the rain gets all of it, parallel to it or turned away gets only the
+        // spray. This is the same sum, used here only to hide water where none of it can be meant
+        // for this face: with spray set to nothing, on a face turned from the rain.
+        float facingRain = dot(nL, -flowL) / max(length(flowL), 1e-3);
+        float sprayShare = ws_last.w > 0.5 ? saturate(ws_last.x) : 0.0;
+        float fallsOn = max(facingRain, 0.0);
+        float exposure = saturate(fallsOn + sprayShare * (0.35 + 0.325 * (facingRain + 1.0)) * (1.0 - fallsOn));
+        float reached = open * smoothstep(0.0, 0.08, exposure);
         // Shear: how hard the air crossing this surface pulls at the water on it (the same measure the
         // drop simulation uses, here for something as fine as mist). `calm` falls smoothly from 1
         // in still air towards 0 as the air strips the surface clean; there are no speed bands.
@@ -895,7 +926,8 @@ float WS_Rain(float3 camRel, float3 geomN, bool terrain, float open, float frost
 
         float standWind = shear * 4.0;
         float amount = reached * level / (1.0 + standWind * standWind);     // for the film of water only
-        float close = saturate((WS_RAIN_RANGE - dist) / WS_RAIN_FADE);
+        float close = saturate((WS_RAIN_RANGE - dist) / WS_RAIN_FADE);    // drops, trails, film
+        float hazy = saturate((WS_HAZE_RANGE - dist) / WS_HAZE_FADE);     // frost (and, in the glass part, mist)
 
         float2 slope = float2(0, 0);    // along e1, e2
         float3 leanL = float3(0, 0, 0); // extra tilt worked out in the object's axes
@@ -1030,16 +1062,45 @@ float WS_Rain(float3 camRel, float3 geomN, bool terrain, float open, float frost
         // whatever frost the ship still has built up.
         float frostHold = ws_more.x > 0.01 ? ws_more.x : 1.0;
         float frostWind = shear * 4.0 / (frostHold * frostHold);
-        float frosted = frost * reached / (1.0 + frostWind * frostWind) * (1.0 - max(wiped, water)) * close;
+        // Frost, like mist, gathers with the water that reaches the face: most where the rain
+        // falls square on, a share of it where only spray gets round.
+        //
+        // They gather at the rate the rain reaches the face. The plugin keeps how far frost and
+        // mist have got on a face that takes all of the rain (ws_last.y, ws_last.z); a face that
+        // takes a share of it is where that one would be after the same share of the time:
+        //   built on this face = 1 - (1 - built in full rain) ^ share
+        // So a face turned from the rain frosts over later, and in the end as fully. What comes
+        // out here is that as a fraction of the full-rain figure the caller already has.
+        float share = max(exposure, 0.02);
+        float builtFrost = saturate(ws_last.y), builtMist = saturate(ws_last.z);
+        float frostShare = ws_last.w > 0.5 ? (1.0 - pow(1.0 - builtFrost, share)) / max(builtFrost, 1e-3) : sqrt(exposure);
+        float hazeShare = ws_last.w > 0.5 ? (1.0 - pow(1.0 - builtMist, share)) / max(builtMist, 1e-3) : sqrt(exposure);
+        frostShare = saturate(frostShare);
+        hazeShare = saturate(hazeShare);
+
+        // A path a drop has wiped fills in again at the same rate: slowly on a face that gets little.
+        wiped = pow(saturate(wiped), share);
+
+        float frosted = frost * reached * frostShare / (1.0 + frostWind * frostWind) * (1.0 - max(wiped, water)) * hazy;
 
         [branch]
         if (frosted > 0.01)
         {
-            float2 grain = (st - float2(dot(movedS.xyz, e1), dot(movedS.xyz, e2)) * 0.5) * 520.0;
-            slope += (float2(WS_Noise2(grain, 61.0), WS_Noise2(grain, 62.0)) - 0.5) * (1.1 * frosted);
+            // The grain is about 2 mm across. From more than a few metres that is finer than a pixel
+            // and the frost stops reading as frost, so with distance the grain is made coarser: twice
+            // as coarse for each doubling of the distance past 2 m (which keeps it in step with the drops, larger on each wider set of maps). It goes in whole steps, each
+            // faded into the next, because grain that grew smoothly would swim as the camera moved.
+            float2 grainAt = st - float2(dot(movedS.xyz, e1), dot(movedS.xyz, e2)) * 0.5;
+            float coarser = log2(max(dist / 2.0, 1.0));
+            float step0 = floor(coarser);
+            float2 grain0 = grainAt * (520.0 * exp2(-step0));
+            float2 grain1 = grain0 * 0.5;
+            float2 rough0 = float2(WS_Noise2(grain0, 61.0), WS_Noise2(grain0, 62.0));
+            float2 rough1 = float2(WS_Noise2(grain1, 61.0), WS_Noise2(grain1, 62.0));
+            slope += (lerp(rough0, rough1, coarser - step0) - 0.5) * (1.1 * frosted);
         }
 
-        extra = float4(max(wiped, water), smoothstep(0.0, 0.15, film) * close, frosted, calm);
+        extra = float4(max(wiped, water), smoothstep(0.0, 0.15, film) * close, frosted, hazeShare);
 
         leanL += e1 * slope.x + e2 * slope.y;
         leanL -= nL * dot(leanL, nL);
@@ -1183,6 +1244,18 @@ void WS_ApplyGlass(PixelInterface pixel, inout float4 color, out float weight)
             WS_Amount(camRel, -n, -n, false, depthFar, aroundFar, shelterFar);
 
         bool farSide = depthFar > depthNear;
+
+        // For rain, which side counts must not hang on which has the deeper build-up: the two are
+        // often all but equal, the answer then changed from frame to frame, and with it whether
+        // the pane was in the rain at all, so its drops flickered on and off. Rain is on the side
+        // the weather can reach: the less sheltered one, and between two alike, the one facing
+        // the fall.
+        [branch]
+        if (WS_IsRain() && shelterNear.z > 0.5)
+        {
+            float openNear = 1.0 - shelterNear.x, openFar = 1.0 - shelterFar.x;
+            farSide = abs(openFar - openNear) > 0.1 ? openFar > openNear : dot(n, ws_flowGround.xyz) > 0.0;
+        }
         float3 side = farSide ? -n : n;
         float depth = farSide ? depthFar : depthNear;
         float around = farSide ? aroundFar : aroundNear;
@@ -1229,8 +1302,10 @@ void WS_ApplyGlass(PixelInterface pixel, inout float4 color, out float weight)
             TextureRefraction.GetDimensions(size.x, size.y);
             bool hasScene = size.x > 1.0;
 
-            float seen = saturate((WS_RAIN_RANGE - length(camRel)) / WS_RAIN_FADE);
-            float mist = hasScene ? saturate(WS_Storm().z) * saturate(ws_simOrigin.w * 3.0) * (0.6 + 0.4 * saturate(ws_simOrigin.w)) * (1.0 - extra.x) * seen : 0.0;
+            float seen = saturate((WS_HAZE_RANGE - length(camRel)) / WS_HAZE_FADE);
+            // Mist is built up over time by the plugin (ws_more.w), like frost.
+            float mistSet = saturate(WS_Storm().z) * saturate(ws_more.w);
+            float mist = hasScene ? mistSet * saturate(ws_simOrigin.w * 3.0) * (0.6 + 0.4 * saturate(ws_simOrigin.w)) * (1.0 - extra.x) * seen * (1.0 - shelter.x) * extra.w : 0.0;
             float film = hasScene ? extra.y : 0.0;
             float frost = hasScene ? smoothstep(0.0, 0.1, extra.z) : 0.0;
 
@@ -1244,7 +1319,7 @@ void WS_ApplyGlass(PixelInterface pixel, inout float4 color, out float weight)
             // every billboard behind the glass, in reverse. So a pane that has mist, frost or film
             // anywhere on it is taken over by the same share all over, wiped paths included: the
             // billboard then shows evenly through it, dimmed, and the streaks are only in the mist.
-            float wholePane = max(max(saturate(WS_Storm().z) * saturate(ws_simOrigin.w * 3.0), ws_simInfo.w), film);
+            float wholePane = max(max(mistSet * saturate(ws_simOrigin.w * 3.0), ws_simInfo.w), film) * (1.0 - shelter.x);
             float even = hasScene ? 0.65 * smoothstep(0.0, 0.05, wholePane) * seen : 0.0;
             cover = max(cover, even);
 
@@ -1330,6 +1405,61 @@ void WS_ApplyGlass(PixelInterface pixel, inout float4 color, out float weight)
                     float3 shine = SampleIBL(mirrored, frame_.Light.SkipIBLevels + 0.5, ambientFar) * (0.02 + 0.98 * glance2 * glance2 * glance);
                     shine += MainDirectionalLightT(float4(0, 0, 0, 1), float4(1, 1, 1, 1), 0.92, dropN, view).rgb * shadow;
                     wetPane += shine * saturate(water + 0.25 * film);
+                }
+
+                // Glints from lamps: the suit light and the lighting blocks close by. The game never
+                // lights glass with these, so the plugin hands over a few.
+                //
+                // A drop shows a lamp the same way it shows the world behind the pane: the line of
+                // sight is bent by the water's tilt (the same tilt, the same amount, the same
+                // Distortion setting), and where the bent line points at the lamp, the lamp is seen.
+                // A lamp on the viewer's side of the pane is looked for at its mirror image in the
+                // pane, as if its reflection were a light behind the glass. So a glint sits at one
+                // spot inside a drop and slides across it as the eye or the lamp moves; flat water
+                // bends nothing and shows a lamp only where its reflection in the pane would be.
+                // No shadows (a lamp behind a wall still glints). Up close only: further out the
+                // drops are too coarse to hold a point of light.
+                float glintNear = saturate((8.0 - length(camRel)) / 4.0);
+
+                [branch]
+                if (ws_more.y > 0.5 && water + film > 0.01 && glintNear > 0.0)
+                {
+                    // (Three times the bend the picture behind gets: a lamp is a point, and at the
+                    // same bend only the few drops right at its reflection caught it.)
+                    float3 sight = normalize(camRel - lean * (0.27 * WS_RainTune().z * length(camRel)));
+                    float eyeSide = dot(side, -camRel);
+
+                    float3 glints = float3(0, 0, 0);
+                    int lamps = min((int)(ws_more.y + 0.5), 8);
+
+                    [loop]
+                    for (int lamp = 0; lamp < lamps; lamp++)
+                    {
+                        WS_Light source = ws_lights[lamp];
+
+                        // How much of the lamp's light reaches this spot of the pane.
+                        float3 to = source.place.xyz - camRel;
+                        float away = length(to);
+                        float3 toward = to / max(away, 1e-3);
+                        float reach = saturate(1.0 - away / max(source.place.w, 0.01));
+                        float beam = source.color.w > -0.5 ? smoothstep(source.color.w, source.color.w + 0.12, dot(-toward, source.aim.xyz)) : 1.0;
+
+                        // Where the lamp is seen: itself if it is beyond the pane, its mirror image if not.
+                        float lampSide = dot(side, to);
+                        float3 seenAt = source.place.xyz;
+                        if (lampSide * eyeSide > 0.0)
+                            seenAt -= side * (2.0 * lampSide);
+
+                        // How nearly the bent line of sight points at it, against how large it looks.
+                        float far = max(length(seenAt), 1e-3);
+                        float wide = clamp(0.16 / far, 0.01, 0.09);
+                        float off = 2.0 * (1.0 - dot(sight, seenAt / far));
+                        float spark = exp(-off / (wide * wide));
+
+                        glints += source.color.rgb * (reach * reach * beam * spark);
+                    }
+
+                    wetPane += glints * (10.0 * ws_more.z * glintNear * saturate(water + 0.25 * film));
                 }
 
                 color.rgb = lerp(color.rgb, wetPane, cover);

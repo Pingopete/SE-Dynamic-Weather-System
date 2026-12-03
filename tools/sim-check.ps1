@@ -16,7 +16,11 @@ param(
     [float]$Swing = 0.7,
     [int]$Crop = 900,
     [float]$Pressure = 1,
-    [float]$Rate = 1
+    [float]$Rate = 1,
+    [string]$Wear = "",
+    [string]$Sky = "",
+    [int]$SkySteps = 1500,
+    [string]$Clouds = ""
 )
 
 $ErrorActionPreference = "Stop"
@@ -132,3 +136,80 @@ if ($Out) {
 }
 
 Write-Host "SIMULATION CHECK PASSED" -ForegroundColor Green
+
+# With -Wear <file.png>: the visor's wear (Visor.BakeSource) as a picture, to look at. Left half: grime.
+# Right half: scratches. A 900-pixel crop of each at one texel to a pixel.
+if ($Wear) {
+    $wearArgs = New-Object object[] 2
+    $wearArgs[0] = $device.PSObject.BaseObject
+    $wearArgs[1] = [int]0
+    $picture = $plugin.GetType("WeatherSurfaces.Visor").GetMethod("WearPicture", $all).Invoke($null, $wearArgs)
+    $side = [int]$wearArgs[1]
+    $n = 900
+    $bmp = New-Object Drawing.Bitmap (2 * $n), $n, ([Drawing.Imaging.PixelFormat]::Format24bppRgb)
+    $data = $bmp.LockBits((New-Object Drawing.Rectangle 0, 0, (2 * $n), $n), [Drawing.Imaging.ImageLockMode]::WriteOnly, $bmp.PixelFormat)
+    $bytes = New-Object byte[] ($data.Stride * $n)
+    for ($y = 0; $y -lt $n; $y++) {
+        $row = $y * $data.Stride
+        $src = $y * $side * 4
+        for ($x = 0; $x -lt $n; $x++) {
+            $g = $picture[$src + $x * 4]
+            $s = $picture[$src + $x * 4 + 1]
+            $o = $row + $x * 3
+            $bytes[$o] = $g; $bytes[$o + 1] = $g; $bytes[$o + 2] = $g
+            $o = $row + ($n + $x) * 3
+            $bytes[$o] = $s; $bytes[$o + 1] = $s; $bytes[$o + 2] = $s
+        }
+    }
+    [Runtime.InteropServices.Marshal]::Copy($bytes, 0, $data.Scan0, $bytes.Length)
+    $bmp.UnlockBits($data)
+    $bmp.Save($Wear, [Drawing.Imaging.ImageFormat]::Png)
+    Write-Host "visor wear written to $Wear"
+}
+
+# With -Sky <file.png>: the planet weather model (WeatherMap.cs) run on a made-up planet, as a map
+# to look at: north at the top, cloud white, rain blue. Also checks that the layer's shaders build.
+if ($Sky) {
+    $skyCheck = $plugin.GetType("WeatherSurfaces.Sky").GetMethod("SelfCheck", $all).Invoke($null, @())
+    Write-Host ("weather map layer: {0}" -f $skyCheck)
+    $modelArgs = New-Object object[] 2
+    $modelArgs[0] = [int]$SkySteps
+    $modelArgs[1] = [string]""
+    $cells = $plugin.GetType("WeatherSurfaces.WeatherMap").GetMethod("SelfCheck", $all).Invoke($null, $modelArgs)
+    Write-Host ("weather model: {0}" -f $modelArgs[1])
+    $w = 128; $h = 64; $k = 7
+    $bmp = New-Object Drawing.Bitmap ($w * $k), ($h * $k), ([Drawing.Imaging.PixelFormat]::Format24bppRgb)
+    $data = $bmp.LockBits((New-Object Drawing.Rectangle 0, 0, ($w * $k), ($h * $k)), [Drawing.Imaging.ImageLockMode]::WriteOnly, $bmp.PixelFormat)
+    $bytes = New-Object byte[] ($data.Stride * $h * $k)
+    for ($y = 0; $y -lt $h * $k; $y++) {
+        $row = $y * $data.Stride
+        $cy = [int][Math]::Floor($y / $k)
+        for ($x = 0; $x -lt $w * $k; $x++) {
+            $at = ([int][Math]::Floor($x / $k) + $cy * $w) * 2
+            $c = $cells[$at]; $r = $cells[$at + 1]
+            $o = $row + $x * 3
+            $bytes[$o] = [byte][Math]::Min(255, 25 + $c * 0.75 + $r * 0.6)      # blue
+            $bytes[$o + 1] = [byte][Math]::Min(255, 25 + $c * 0.75 - $r * 0.2)  # green
+            $bytes[$o + 2] = [byte][Math]::Min(255, 25 + $c * 0.75 - $r * 0.4)  # red
+        }
+    }
+    [Runtime.InteropServices.Marshal]::Copy($bytes, 0, $data.Scan0, $bytes.Length)
+    $bmp.UnlockBits($data)
+    $bmp.Save($Sky, [Drawing.Imaging.ImageFormat]::Png)
+    Write-Host "weather map written to $Sky"
+}
+
+# With -Clouds <folder>: the clouds of that same made-up planet, drawn by the computer's own
+# software drawing from a few set places, to look at: orbit.png, ground.png, above.png, under.png.
+if ($Clouds) {
+    $modelArgs = New-Object object[] 2
+    $modelArgs[0] = [int]$SkySteps
+    $modelArgs[1] = [string]""
+    $cells = $plugin.GetType("WeatherSurfaces.WeatherMap").GetMethod("SelfCheck", $all).Invoke($null, $modelArgs)
+    $names = @("orbit", "ground", "above", "under")
+    for ($n = 0; $n -lt 4; $n++) {
+        $a = New-Object object[] 3
+        $a[0] = [byte[]]$cells; $a[1] = [string](Join-Path $Clouds ($names[$n] + ".png")); $a[2] = [int]$n
+        Write-Host ("clouds: {0}" -f $plugin.GetType("WeatherSurfaces.Sky").GetMethod("Picture", $all).Invoke($null, $a))
+    }
+}

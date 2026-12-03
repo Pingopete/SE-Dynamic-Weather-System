@@ -52,7 +52,7 @@ namespace WeatherSurfaces
         private const int HeaderVectors = 7;
         private const int EntryVectors = 6;
         private const int MotionVectors = 2 + Scene.MaxEntries * 2;   // one pair for the ground, one per entry
-        private const int TailVectors = 1 + 1 + Scene.MaxEntries + 1 + 1 + MotionVectors * 3 + 1 + 3 + 1;
+        private const int TailVectors = 1 + 1 + Scene.MaxEntries + 1 + 1 + MotionVectors * 3 + 1 + 3 + 1 + Lights.Max * 3 + 1;
         private const int AirIndex = RainIndex + 4;
         private const int MotionIndex = AirIndex + 4;
         private const int MotionMIndex = MotionIndex + MotionVectors * 4;
@@ -60,6 +60,9 @@ namespace WeatherSurfaces
         private const int StormIndex = MotionSIndex + MotionVectors * 4;
         private const int SimIndex = StormIndex + 4;
         private const int MoreIndex = SimIndex + 12;
+        private const int LightsIndex = MoreIndex + 4;
+        private const int LastIndex = LightsIndex + Lights.Max * 12;
+        private static readonly Lights.Lamp[] Lamps = new Lights.Lamp[Lights.Max];
         private const int FlowIndex = PlanetIndex + 4;
         private const int RainIndex = FlowIndex + 4 + Scene.MaxEntries * 4;
         private const int PlanetIndex = (HeaderVectors + Scene.MaxEntries * EntryVectors) * 4;
@@ -165,9 +168,12 @@ namespace WeatherSurfaces
         /// <summary>Render thread, once per frame, before any geometry pass is recorded.</summary>
         public static void OnFrame(Vector3D camera)
         {
+            Perf.FrameMark();
+            CameraNow = camera;
             if (!Ready || _stopped)
                 return;
 
+            long frameStarted = Perf.Now();
             try
             {
                 Device device = _device();
@@ -190,14 +196,20 @@ namespace WeatherSurfaces
                 }
                 else if (atlas.Version != _textureVersion)
                 {
+                    long tUpload = Perf.Now();
                     Upload(device, atlas);
+                    Perf.Took("draw: room maps to the graphics card", tUpload, 2.0);
                 }
 
                 Constants data = default;
                 // Seconds since the game thread last added up the drop travel. Capped, so drops stop when the game is paused.
                 double ahead = (System.Diagnostics.Stopwatch.GetTimestamp() - Frame.MotionTicks) / (double)System.Diagnostics.Stopwatch.Frequency;
+                long tDrops = Perf.Now();
                 RunDrops(device, camera, ahead);
-                Visor.Step(device, _dropSeconds, _dropLevel, _frostBuilt);
+                Perf.Took("draw: window drops", tDrops, 12.0);
+                tDrops = Perf.Now();
+                Visor.Step(device, _dropSeconds, _dropLevel, _frostBuilt * AirHaze);
+                Perf.Took("draw: visor drops", tDrops, 3.0);
                 Fill(data.Data, Frame, camera, _view != null, (float)Math.Max(0.0, Math.Min(ahead, 0.1)));
                 device.ImmediateContext.UpdateSubresource(ref data, _constants);
             }
@@ -205,11 +217,14 @@ namespace WeatherSurfaces
             {
                 LogError("frame update", ex);
             }
+
+            Perf.RenderSpent(frameStarted);
         }
 
         private static int _simEntry = -1;
         private static Vector3 _simCentre, _simOrigin;
-        private static float _dropLevel, _dropSeconds;
+        private static float _dropLevel, _dropSeconds, _simWait;
+        private static long _simStepped;
 
         /// <summary>For the visor's drawing pass: the graphics device, and the game's finished picture of the world.</summary>
         internal static Device CurrentDevice()
@@ -217,12 +232,43 @@ namespace WeatherSurfaces
             return _device != null ? _device() : null;
         }
 
+        /// <summary>The game's depth of everything solid in the finished picture.</summary>
+        internal static ShaderResourceView SceneDepth()
+        {
+            return _sceneDepth != null ? _sceneDepth() : null;
+        }
+
+        /// <summary>Where the camera is for the frame being drawn.</summary>
+        internal static Vector3D CameraNow;
+
         internal static ShaderResourceView SceneColor()
         {
             return _sceneColor != null ? _sceneColor() : null;
         }
         private static long _lastDrops;
-        private static float _frostBuilt;
+        private static float _frostBuilt, _mistBuilt;
+
+        /// <summary>How much of the mist on glass has gathered, 0 to 1. Like frost it builds while it rains; unlike frost, wind does not take it.</summary>
+        internal static float MistBuilt => _mistBuilt * AirHaze;
+
+        /// <summary>How far frost and mist have built up on a surface in full rain, before the air's thinning: 0 to 1.</summary>
+        internal static float FrostBuiltRaw => _frostBuilt;
+        internal static float MistBuiltRaw => _mistBuilt;
+
+        /// <summary>
+        /// Mist and frost thin with the air, smoothly: all of them down to about a third of an
+        /// atmosphere, none by the time there is next to no air. (They used to take no notice of
+        /// the air at all, so climbing out of an atmosphere they stayed at full strength until the
+        /// last of the wetness under them dried, and then went in a single frame.)
+        /// </summary>
+        internal static float AirHaze
+        {
+            get
+            {
+                float t = MathHelper.Clamp((WeatherState.AirPressure - 0.02f) / 0.28f, 0f, 1f);
+                return t * t * (3f - 2f * t);
+            }
+        }
         private static long _easedFor;
         private static Vector3 _easedAir, _easedPane;
 
@@ -335,6 +381,10 @@ namespace WeatherSurfaces
             float strip = _frostBuilt * frostWind * frostWind * 1.5f + (_dropLevel < 0.05f ? _frostBuilt / 30f : 0f);
             _frostBuilt = MathHelper.Clamp(_frostBuilt + seconds * (gather - strip), 0f, 1f);
 
+            // Mist gathers the same way, in the same time, and goes over half a minute once the rain stops.
+            float mistGather = _dropLevel * MathHelper.Clamp(WeatherState.RainDropAmountNow, 0f, 1f) * 3f / Math.Max(WeatherState.RainFrostSeconds, 0.5f) * (1f - _mistBuilt);
+            _mistBuilt = MathHelper.Clamp(_mistBuilt + seconds * (mistGather - (_dropLevel < 0.05f ? _mistBuilt / 30f : 0f)), 0f, 1f);
+
             _simEntry = -1;
             if (_dropLevel <= 0f && DropSim.DropCount == 0)
                 return;
@@ -382,9 +432,29 @@ namespace WeatherSurfaces
                     Jag = WeatherState.RainJag,
                     Surfaces = Frame.Surfaces,
                     WipeSeconds = WeatherState.RainFrostSeconds,
+                    Fall = (Vector3)Vector3D.TransformNormal((Vector3D)entry.Flow, entry.WorldInv),
+                    Lee = WeatherState.RainLee,
+                    GlassOnly = WeatherState.RainGlassOnly,
                     Pane = _easedPane.LengthSquared() > 0.25f ? Vector3.Normalize(_easedPane) : Vector3.Zero,
                     Slip = 1f / Math.Max(WeatherState.RainFriction, 0.1f),
                 };
+
+                // The drops are moved on at most about 75 times a second. At higher frame rates the
+                // frames between show the maps as they are: a drop crosses a small part of a pixel in
+                // that time, and it halves the work at 120 frames a second.
+                _simWait += seconds;
+                bool same = entry.Id == _simStepped;
+                if (same && _simWait < 0.0133f && DropSim.View != null)
+                {
+                    _simEntry = i;
+                    _simCentre = (Vector3)local;
+                    _simOrigin = (Vector3)(entry.Offset / entry.Scale);
+                    break;
+                }
+
+                input.Seconds = Math.Min(_simWait, 0.05f);
+                _simWait = 0f;
+                _simStepped = entry.Id;
 
                 if (DropSim.Step(device, ref input))
                 {
@@ -411,7 +481,13 @@ namespace WeatherSurfaces
             f[4] = WeatherState.DebugView ? 1f : 0f;
             f[5] = WeatherState.ShelterEnabled ? 1f : 0f;
             f[6] = WeatherState.TerrainEnabled ? 1f : 0f;
-            f[7] = frame.MaxDepth;
+            // The shader does nothing at all when this is 0. It used to be the deepest build-up alone, so
+            // once the wetness under them had dried, whatever drops, mist and frost were still fading
+            // went in one frame. They keep it alive now until they are gone themselves.
+            float stillFading = Math.Max(_mistBuilt * AirHaze * WeatherState.RainMist, WeatherState.RainFrost * _frostBuilt * AirHaze) * Math.Min(_dropLevel * 3f, 1f);
+            if (_simEntry >= 0 && DropSim.DropCount > 0)
+                stillFading = Math.Max(stillFading, 0.01f);
+            f[7] = Math.Max(frame.MaxDepth, Math.Min(stillFading, 1f));
 
             Put(f + 8, frame.GroundRow0, 0f);
             Put(f + 12, frame.GroundRow1, 0f);
@@ -447,8 +523,26 @@ namespace WeatherSurfaces
             f[SimIndex + 8] = DropSim.Period;
             f[SimIndex + 9] = DropSim.Reach;
             f[SimIndex + 10] = DropSim.Period / DropSim.Resolution;
-            f[SimIndex + 11] = WeatherState.RainFrost * _frostBuilt;
+            f[SimIndex + 11] = WeatherState.RainFrost * _frostBuilt * AirHaze;
             f[MoreIndex] = WeatherState.RainFrostHold;
+
+            // Lamps near the camera, for glints in drops on glass: where each is from the camera, how
+            // far it reaches, its colour, and for a beam which way it points and how wide it is.
+            int lamps = WeatherState.RainGlint > 0f ? Lights.Copy(Lamps) : 0;
+            f[MoreIndex + 1] = lamps;
+            f[MoreIndex + 2] = WeatherState.RainGlint;
+            f[MoreIndex + 3] = _mistBuilt * AirHaze;
+            f[LastIndex] = WeatherState.RainLee;
+            f[LastIndex + 1] = _frostBuilt;
+            f[LastIndex + 2] = _mistBuilt;
+            f[LastIndex + 3] = 1f;
+            for (int i = 0; i < lamps; i++)
+            {
+                float* l = f + LightsIndex + i * 12;
+                Put(l, (Vector3)(Lamps[i].Place - camera), Lamps[i].Range);
+                Put(l + 4, Lamps[i].Color, Lamps[i].Cone);
+                Put(l + 8, Lamps[i].Aim, 0f);
+            }
 
             for (int i = 0; i < frame.Count; i++)
             {
@@ -634,6 +728,20 @@ namespace WeatherSurfaces
         {
             if (context == null)
                 return;
+
+            long bindStarted = Perf.Now();
+            try
+            {
+                BindNow(context);
+            }
+            finally
+            {
+                Perf.RenderSpent(bindStarted);
+            }
+        }
+
+        private static void BindNow(DeviceContext context)
+        {
 
             Buffer constants = _constants;
             if (constants == null)

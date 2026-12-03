@@ -1,0 +1,107 @@
+using System;
+using System.Reflection;
+using HarmonyLib;
+using Sandbox.Game.SessionComponents;
+using Sandbox.Game.World;
+
+namespace WeatherSurfaces
+{
+    /// <summary>
+    /// Puts the game's own clouds and weather out of sight while the planet weather model is being
+    /// judged, so that what is seen from orbit is the model's layer and nothing else.
+    ///
+    /// Two things, both undone the moment the setting is turned off or the plugin unloads:
+    ///
+    /// The cloud layers. The game draws them as textured spheres round each planet
+    /// (MyCloudRenderer.Render); that draw is skipped. Nothing is removed from the game, the layers
+    /// are still there and come straight back.
+    ///
+    /// The weather where the player is. The game has a setting of its own for how strongly the
+    /// current weather applies (MySectorWeatherComponent.WeatherIntensityOverride, which the game's
+    /// own admin tools use); it is held at nothing. The weather the game has running carries on
+    /// in the game's records, but its fog, particles, sound and lightning fade out, and so do the
+    /// changes it makes to sunlight and wind for solar panels and turbines.
+    /// </summary>
+    internal static class StockWeather
+    {
+        private static bool _held;
+
+        public static void Apply(Harmony harmony)
+        {
+            try
+            {
+                Type clouds = AccessTools.TypeByName("VRageRender.MyCloudRenderer");
+                MethodInfo render = clouds != null ? AccessTools.Method(clouds, "Render") : null;
+                if (render == null)
+                {
+                    Plugin.Log("Stock weather: the game's cloud drawing was not found; its clouds will stay visible.");
+                    return;
+                }
+
+                harmony.Patch(render, prefix: new HarmonyMethod(typeof(StockWeather), nameof(DrawClouds)));
+            }
+            catch (Exception ex)
+            {
+                Plugin.Log("Stock weather: could not hook the game's cloud drawing: " + ex.Message);
+            }
+        }
+
+        // Render thread. False skips the game's draw.
+        private static bool DrawClouds()
+        {
+            return !WeatherState.HideStock;
+        }
+
+        /// <summary>Game thread, every update.</summary>
+        public static void Update()
+        {
+            try
+            {
+                bool hold = WeatherState.HideStock;
+                if (!hold && !_held)
+                    return;
+
+                MySectorWeatherComponent weather = MySession.Static?.GetComponent<MySectorWeatherComponent>();
+                if (weather == null)
+                    return;
+
+                if (hold)
+                {
+                    // Set every update: cheap, and it survives the session being reloaded.
+                    weather.WeatherIntensityOverride = 0f;
+                    if (!_held)
+                        Plugin.Log("Stock weather: the game's clouds and weather are hidden.");
+                    _held = true;
+                }
+                else
+                {
+                    weather.WeatherIntensityOverride = null;
+                    _held = false;
+                    Plugin.Log("Stock weather: the game's clouds and weather are back as the game has them.");
+                }
+            }
+            catch (Exception ex)
+            {
+                Plugin.Log("Stock weather: " + ex.Message);
+            }
+        }
+
+        /// <summary>On unload: hand the weather back to the game.</summary>
+        public static void Reset()
+        {
+            try
+            {
+                if (!_held)
+                    return;
+
+                _held = false;
+                MySectorWeatherComponent weather = MySession.Static?.GetComponent<MySectorWeatherComponent>();
+                if (weather != null)
+                    weather.WeatherIntensityOverride = null;
+            }
+            catch
+            {
+            }
+        }
+    }
+}

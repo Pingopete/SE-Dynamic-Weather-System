@@ -65,6 +65,7 @@ namespace WeatherSurfaces
                 ShaderMemo.Apply(_harmony);
                 Scene.ApplyCameraHook(_harmony);
                 Visor.Apply(_harmony);
+                StockWeather.Apply(_harmony);
                 // VanillaWeather.Apply(_harmony) is left out on purpose: the game's own weather is to run
                 // exactly as the game has it for now. The code is still in VanillaWeather.cs.
 
@@ -84,6 +85,8 @@ namespace WeatherSurfaces
         public void Update()
         {
             Diag.Tick();
+            Perf.UpdateMark();
+            long updateStarted = Perf.Now();
 
             if (_reloadPending)
             {
@@ -97,10 +100,30 @@ namespace WeatherSurfaces
             ShaderMemo.Tick();
             Commands.TryRegister();
             PollMenuHotkey();
+            long t = Perf.Now();
             WeatherState.UpdateFromGame();
+            Perf.Took("game: weather readings", t);
+            t = Perf.Now();
             Scene.Update();
+            Perf.Took("game: scene (all of it)", t);
+            t = Perf.Now();
             Visor.UpdateGame();
+            Perf.Took("game: visor", t);
+            t = Perf.Now();
+            WeatherMap.Update();
+            StockWeather.Update();
+            Perf.Took("game: weather model", t);
+            t = Perf.Now();
+            Lights.UpdateGame();
+            Perf.Took("game: lamps", t);
+
+            // Scene.ProbeToLog() is left out: it was for tracking down rain indoors (it writes what
+            // the room maps say about the block being looked at) and does a search of its own.
+            t = Perf.Now();
             Settings.Update();
+            Perf.Took("game: settings file", t);
+            Perf.Report();
+            Perf.GameSpent(updateStarted);
         }
 
         // Ctrl+W toggles the menu. Only while in a world, and only when the game itself has focus (or the menu is
@@ -192,6 +215,7 @@ namespace WeatherSurfaces
                 Settings.SaveNow();
                 WsMenu.CloseIfOpen();
                 Commands.Unregister();
+                StockWeather.Reset();
                 Log("unload: menu closed, chat unregistered; removing game patches");
                 _harmony?.UnpatchAll(HarmonyId);
                 Log("unload: patches removed; releasing render resources");
