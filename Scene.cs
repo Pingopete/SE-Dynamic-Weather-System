@@ -83,6 +83,9 @@ namespace WeatherSurfaces
             /// is at the moment of drawing: see <see cref="Frame.CameraThen"/>.
             /// </summary>
             public bool Rides;
+
+            /// <summary>The player is seated in or flying this grid.</summary>
+            public bool Own;
         }
 
         internal sealed class Atlas
@@ -125,8 +128,8 @@ namespace WeatherSurfaces
             /// </summary>
             public Vector3D CameraThen;
 
-            /// <summary>Which way the surfaces near the camera really face; null when that is switched off or not built yet.</summary>
-            public SurfaceMap Surface;
+            /// <summary>Which way the surfaces around the camera really face, one map for each level of the drop simulation; null when that is switched off, and an entry is null until it is built.</summary>
+            public SurfaceMap[] Surfaces;
 
             /// <summary>Stopwatch time the drop travel was last added up, so the render side can carry it on to the moment it draws.</summary>
             public long MotionTicks;
@@ -303,7 +306,7 @@ namespace WeatherSurfaces
                 destination.Supply = Shared.Supply;
                 destination.ViewedNormal = Shared.ViewedNormal;
                 destination.CameraThen = Shared.CameraThen;
-                destination.Surface = Shared.Surface;
+                destination.Surfaces = Shared.Surfaces;
                 destination.SupplyRate = Shared.SupplyRate;
                 destination.MotionTicks = Shared.MotionTicks;
             }
@@ -475,6 +478,24 @@ namespace WeatherSurfaces
 
         // The grids nearest the camera, the one it is inside first. Small boxes sort first so that a
         // ship parked inside a hangar is found before the hangar.
+        private static MyCubeGrid _ownGrid;
+
+        private static MyCubeGrid OwnGrid()
+        {
+            try
+            {
+                MyEntity seat = MySession.Static?.LocalCharacter?.GetTopMostParent();
+                if (seat is MyCubeGrid seated)
+                    return seated;
+
+                return (MySession.Static?.ControlledEntity?.Entity as MyEntity)?.GetTopMostParent() as MyCubeGrid;
+            }
+            catch
+            {
+                return null;
+            }
+        }
+
         private static void Retrack(Vector3D cameraPosition, long now)
         {
             FindPlanet(cameraPosition);
@@ -484,6 +505,11 @@ namespace WeatherSurfaces
             Candidates.Clear();
             var sphere = new BoundingSphereD(cameraPosition, SearchRadius);
             MyGamePruningStructure.GetAllTopMostEntitiesInSphere(ref sphere, Nearby);
+
+            // The grid the player is seated in or flying always comes first. Beside a large base, with
+            // more than six grids about, a small ship used to be squeezed out of the tracked set: its
+            // glass then lost its real drops and showed only the plain stand-in ones.
+            _ownGrid = OwnGrid();
 
             foreach (MyEntity entity in Nearby)
             {
@@ -495,7 +521,7 @@ namespace WeatherSurfaces
                 box.Inflate(grid.GridSize);
                 double distance = box.Distance(local);
                 // Inside: larger grids first (negative scores). Outside: nearer first.
-                Candidates.Add(new KeyValuePair<double, MyCubeGrid>(distance <= 0.0 ? -grid.BlocksCount : distance, grid));
+                Candidates.Add(new KeyValuePair<double, MyCubeGrid>(ReferenceEquals(grid, _ownGrid) ? double.MinValue : (distance <= 0.0 ? -grid.BlocksCount : distance), grid));
             }
 
             Nearby.Clear();
@@ -1153,6 +1179,7 @@ namespace WeatherSurfaces
 
                     ref Entry entry = ref Shared.Entries[count++];
                     EntryEntities[count - 1] = grid;
+                    entry.Own = ReferenceEquals(grid, _ownGrid);
                     entry.WorldInv = grid.PositionComp.WorldMatrixNormalizedInv;
                     entry.Scale = new Vector3D(scale);
                     // A cell with index i is centred on i * gridSize in grid space, so it spans (i - 0.5) to (i + 0.5).
@@ -1217,7 +1244,16 @@ entry.Id = entityId;
             entry.Flow = flowing.Flow;
             // Riding: moving, and the camera is moving with it.
             float pace = velocity.Length();
-            entry.Rides = pace > 0.3f && (velocity - _cameraVelocity).Length() < 0.5f + 0.1f * pace;
+            // Told mainly by place: the camera is inside this object's box (or within a couple of
+            // metres of it), and only loosely by matching speed. The camera's speed is worked out from
+            // two positions a frame apart and is noisy; a tight match on it failed on odd frames, and
+            // on those frames everything on the ship was placed the other way, which showed as a
+            // faint doubled, shifted copy of the rain in flight.
+            Vector3D cameraCell = Vector3D.Transform(_cameraThen, entry.WorldInv) * entry.Scale + entry.Offset;
+            Vector3D slack = entry.Scale * 2.0;
+            bool within = cameraCell.X > -slack.X && cameraCell.Y > -slack.Y && cameraCell.Z > -slack.Z
+                && cameraCell.X < entry.Size.X + slack.X && cameraCell.Y < entry.Size.Y + slack.Y && cameraCell.Z < entry.Size.Z + slack.Z;
+            entry.Rides = pace > 0.3f && within && (velocity - _cameraVelocity).Length() < 3f + 0.5f * pace;
             entry.UpLocal = up;
             entry.AirLocal = air * WeatherState.AirScale;
             entry.Rate = WeatherState.DropRate(up, air, WeatherState.DropLarge);
@@ -1426,28 +1462,30 @@ entry.Id = entityId;
         }
 
         private const int SurfaceCells = 128;
-        private static SurfaceMap _surface;
+        private static SurfaceMap[] _surfaces;
         private static long _surfaceTicks;
+        private static int _surfaceNext;
         private static byte[][] _surfaceRank;
 
         /// <summary>What the last surface map took to build, for the menu.</summary>
         public static string SurfaceStatus = "Detailed surfaces: off.";
 
-        // Rebuilt every few seconds while it rains, for the grid the simulation is on. The cost is
+        // Rebuilt every few seconds while it rains, for the grid the simulation is on: one level of
+        // the simulation each second, in turn, so no single update carries all three. The cost is
         // measured and shown, because it depends entirely on how many modelled blocks are close by.
         private static void UpdateSurfaceMap(Vector3D camera, long now)
         {
             if (!WeatherState.RainDetailedSurfaces || WeatherState.Type != WeatherState.TypeRain || WeatherState.Intensity <= 0f)
             {
-                if (_surface != null || !WeatherState.RainDetailedSurfaces)
+                if (_surfaces != null || !WeatherState.RainDetailedSurfaces)
                     SurfaceStatus = WeatherState.RainDetailedSurfaces ? "Detailed surfaces: waiting for rain." : "Detailed surfaces: off.";
-                _surface = null;
+                _surfaces = null;
                 lock (Sync)
-                    Shared.Surface = null;
+                    Shared.Surfaces = null;
                 return;
             }
 
-            if (_surfaceTicks != 0 && now - _surfaceTicks < Stopwatch.Frequency * 3)
+            if (_surfaceTicks != 0 && now - _surfaceTicks < Stopwatch.Frequency)
                 return;
 
             long wanted = ShelterFeed.SimGrid;
@@ -1464,9 +1502,12 @@ entry.Id = entityId;
             _surfaceTicks = now;
             long started = Stopwatch.GetTimestamp();
 
+            // A level's map covers that level's square, with cells as much larger as the level is.
+            int level = _surfaceNext;
+            _surfaceNext = (_surfaceNext + 1) % DropSim.Levels;
             int n = SurfaceCells;
-            float cell = DropSim.Period / n;
-            float reach = DropSim.Reach;
+            float cell = DropSim.Period * DropSim.Scales[level] / n;
+            float reach = DropSim.Reach * DropSim.Scales[level];
             var map = new SurfaceMap { Grid = grid.EntityId, N = n, Cell = cell, Normals = new[] { new Vector3[n * n], new Vector3[n * n], new Vector3[n * n] } };
             if (_surfaceRank == null)
                 _surfaceRank = new[] { new byte[n * n], new byte[n * n], new byte[n * n] };
@@ -1555,12 +1596,27 @@ entry.Id = entityId;
             }
 
             map.Milliseconds = (Stopwatch.GetTimestamp() - started) * 1000.0 / Stopwatch.Frequency;
-            _surface = map;
+            // A new array each time: the render thread may be reading the old one.
+            var maps = new SurfaceMap[DropSim.Levels];
+            if (_surfaces != null)
+                Array.Copy(_surfaces, maps, maps.Length);
+            maps[level] = map;
+            _surfaces = maps;
             lock (Sync)
-                Shared.Surface = map;
+                Shared.Surfaces = maps;
 
-            SurfaceStatus = "Detailed surfaces: " + map.Milliseconds.ToString("0.0", CultureInfo.InvariantCulture) + " ms every 3 s ("
-                + map.Blocks + " blocks, " + map.Triangles + " triangles, " + map.GlassCells + " glass cells).";
+            var status = new System.Text.StringBuilder("Detailed surfaces, one level a second:");
+            string[] names = { " near ", "; mid ", "; far " };
+            for (int i = 0; i < maps.Length; i++)
+            {
+                status.Append(names[Math.Min(i, 2)]);
+                if (maps[i] == null || maps[i].Grid != grid.EntityId)
+                    status.Append("not built yet");
+                else
+                    status.Append(maps[i].Milliseconds.ToString("0.0", CultureInfo.InvariantCulture)).Append(" ms (").Append(maps[i].Blocks).Append(" blocks, ").Append(maps[i].GlassCells).Append(" glass cells)");
+            }
+
+            SurfaceStatus = status.Append('.').ToString();
         }
 
         private static Vector2 SurfaceAcross(Vector3 v, int axis)

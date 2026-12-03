@@ -15,7 +15,8 @@ param(
     [float]$Wind = 16,
     [float]$Swing = 0.7,
     [int]$Crop = 900,
-    [float]$Pressure = 1
+    [float]$Pressure = 1,
+    [float]$Rate = 1
 )
 
 $ErrorActionPreference = "Stop"
@@ -65,7 +66,7 @@ for ($i = 0; $i -lt $frames; $i++) {
     $call[4] = $air.PSObject.BaseObject
     $call[5] = [float](1 / 60.0)
     $call[6] = [float]1
-    $call[7] = [float]1
+    $call[7] = [float]$Rate
     $ok = $step.Invoke($null, $call)
     if (-not $ok) { break }
 }
@@ -79,6 +80,11 @@ Write-Host ("{0} frames in {1:0.0} s ({2:0.00} ms a frame, simulation and drawin
 
 if (-not $ok) { Write-Host "SIMULATION FAILED (see the message above)" -ForegroundColor Red; exit 1 }
 
+# The helmet visor: its drawing shaders must build and its own water must run.
+$visor = $plugin.GetType("WeatherSurfaces.Visor").GetMethod("SelfCheck", $all).Invoke($null, [object[]]@($device.PSObject.BaseObject))
+Write-Host ("visor: {0}" -f $visor)
+if ($visor -notlike "ok:*") { Write-Host "VISOR CHECK FAILED" -ForegroundColor Red; exit 1 }
+
 # Map 0 looks along the grid's X axis: a wall. Across the picture is Z, down the picture is -Y.
 $res = $sim.GetField("Resolution", $all).GetValue($null)
 $map = $sim.GetMethod("ReadMap", $all).Invoke($null, [object[]]@(0))
@@ -86,6 +92,15 @@ $wet = 0
 for ($i = 0; $i -lt $map.Length; $i += 4) { if ($map[$i] -gt 8 -or $map[$i + 2] -gt 8 -or $map[$i + 3] -gt 8) { $wet++ } }
 Write-Host ("wall map: {0:0.0}% of the square under water" -f (100.0 * $wet / ($res * $res)))
 if ($count -lt 100 -or $wet -lt 1000) { Write-Host "SIMULATION CHECK FAILED: nothing was drawn" -ForegroundColor Red; exit 1 }
+
+# The wider levels (maps 3 and 6 are their wall maps) must hold water too.
+foreach ($slice in 3, 6) {
+    $outer = $sim.GetMethod("ReadMap", $all).Invoke($null, [object[]]@($slice))
+    $outerWet = 0
+    for ($i = 0; $i -lt $outer.Length; $i += 4) { if ($outer[$i] -gt 8 -or $outer[$i + 2] -gt 8 -or $outer[$i + 3] -gt 8) { $outerWet++ } }
+    Write-Host ("wall map of level {0}: {1:0.0}% of the square under water" -f ($slice / 3), (100.0 * $outerWet / ($res * $res)))
+    if ($outerWet -lt 1000) { Write-Host "SIMULATION CHECK FAILED: nothing was drawn on an outer level" -ForegroundColor Red; exit 1 }
+}
 
 if ($Out) {
     $period = $sim.GetField("Period", $all).GetValue($null)

@@ -124,8 +124,26 @@ namespace WeatherSurfaces
         /// <summary>Rain on glass: fine, rough distortion over the whole wet pane, like frosted glass. 0 to 1.</summary>
         public static float RainFrost = 0.7f;
 
+        /// <summary>Rain on glass: seconds for frost to build from bare to full in the heaviest rain at a rain rate of 1.</summary>
+        public static float RainFrostSeconds = 8f;
+
         /// <summary>Rain: draw drops on glass only. Other surfaces keep the wet look but skip the drops, which is cheaper.</summary>
+        /// <summary>How well frost on glass holds against wind: the air speed that strips it is multiplied by this. 1 = normal.</summary>
+        public static float RainFrostHold = 1f;
+
         public static bool RainGlassOnly;
+
+        /// <summary>Rain on the helmet visor in first person. See Visor.cs.</summary>
+        public static bool RainVisor = true;
+
+        /// <summary>How much rain the visor gets against everything else: 1 = normal, 0 = none.</summary>
+        public static float RainVisorAmount = 1f;
+
+        /// <summary>How far water on the visor bends the view. The visor's own; the Distortion setting is for glass panes.</summary>
+        public static float RainVisorBend = 1f;
+
+        /// <summary>Keep the game's own weather particles (rain, snow, their mist) visible indoors and when seated. See VanillaWeather.cs.</summary>
+        public static bool VanillaIndoors = true;
 
         /// <summary>Keep surfaces inside sealed rooms clear.</summary>
         public static bool ShelterEnabled = true;
@@ -191,7 +209,7 @@ namespace WeatherSurfaces
         /// </summary>
         public static float AutoDropAmount(float intensity)
         {
-            return 0.25f + 1.75f * MathHelper.Clamp(intensity, 0f, 1f);
+            return 0.25f + 14.75f * MathHelper.Clamp(intensity, 0f, 1f);     // 15 in the heaviest rain
         }
 
         /// <summary>How fast gravity runs a drop down a wall at 1 g, m/s.</summary>
@@ -276,7 +294,7 @@ namespace WeatherSurfaces
                 return;
             }
 
-            RainDropAmountNow += MathHelper.Clamp(target - RainDropAmountNow, -0.03f, 0.03f);
+            RainDropAmountNow += MathHelper.Clamp(target - RainDropAmountNow, -0.25f, 0.25f);
         }
 
         public static void UpdateFromGame()

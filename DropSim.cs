@@ -54,11 +54,26 @@ namespace WeatherSurfaces
         /// <summary>The maps repeat over this many metres; the part in use is a little smaller, so what scrolls into view has always been wiped first.</summary>
         public const float Period = 4.2f;
         public const float Reach = 1.85f;           // half the side of the square in use
-        public const int Resolution = 3072;         // 1.4 mm a pixel; about 113 MB for the three maps
+        public const int Resolution = 3072;         // 1.4 mm a pixel on the nearest level; about 113 MB for each level's three maps
         public const float FullRadius = 0.008f;     // a drop this big is drawn at full height
 
-        private const int MaxSitting = 45000;       // per map
-        private const int MaxMoving = 2500;
+        /// <summary>
+        /// The maps come in nested sets ("levels"), each covering a larger square around the camera
+        /// than the one before, at the same number of pixels. A level is the same simulation with
+        /// every length multiplied by its scale: its square is that much wider and its drops that
+        /// much larger, which is what its pixels can show at the distance it is seen from. Drops
+        /// travel at the same real speed on every level. Must match WS_SIM_SCALES in Overlay.hlsli.
+        /// </summary>
+        public const int Levels = 3;
+        public static readonly float[] Scales = { 1f, 2.85f, 8.11f };
+
+        /// <summary>Half the side of the widest square: how far out there are drops at all (15 m).</summary>
+        public static float FarReach => Reach * Scales[Levels - 1];
+
+        private const int Maps = Levels * 3;
+
+        private const int MaxSitting = 120000;      // per map
+        private const int MaxMoving = 6000;
         private const float MinRadius = 0.0011f;
         private const float MaxRadius = 0.009f;
         private const int HashSide = 512;           // buckets across one period, 8 mm each
@@ -80,12 +95,13 @@ namespace WeatherSurfaces
             public float Vary;              // how uneven a running drop's speed is (1 = normal)
             public float Spread;            // how far apart the smallest and largest drops are (0 nearly alike, 2 very unlike)
             public float SmallGrip;         // how much harder small drops hold on than large ones (1 = normal, 0 = no harder)
+            public float WipeSeconds;       // how long a path a drop has wiped stays clear of mist and frost; 0 = nine seconds
             public float Jag;               // how sharply a running drop's path kinks (1 = normal, 0 = smooth)
-            public Scene.SurfaceMap Surface; // which way the surfaces near the camera really face; null to assume they face along the grid's axes
+            public Scene.SurfaceMap[] Surfaces; // per level, which way the surfaces around the camera really face; null to assume they face along the grid's axes
         }
 
         // A drop that is moving.
-        private struct Drop
+        internal struct Drop
         {
             public float X, Y, R, VX, VY, Wander, Phase, Stride, Flat, Torn;
             public float Kink, KinkLeft;    // the sideways turn it is on now, and how far until the next
@@ -94,7 +110,7 @@ namespace WeatherSurfaces
             public float Grip;      // how firmly it holds, against the others
         }
 
-        private sealed class Plane
+        internal sealed class Plane
         {
             // Sitting drops: a pool, with the free places kept on a stack.
             public readonly float[] X = new float[MaxSitting], Y = new float[MaxSitting], R = new float[MaxSitting], Grip = new float[MaxSitting];
@@ -131,22 +147,93 @@ namespace WeatherSurfaces
             public float PX, PY, A, B, C, D;
         }
 
-        private const int MaxFlat = 3 * (6 + 4 * 4 * 6);
-        private const int MaxInstances = 3 * (MaxSitting / Slices + 4000 + MaxMoving);
+        private const int MaxFlat = Maps * (6 + 4 * 4 * 6);
+        private const int MaxInstances = Maps * (MaxSitting / Slices + 4000 + MaxMoving);
 
-        private static readonly Plane[] Planes = { new Plane(), new Plane(), new Plane() };
         private static readonly Instance[] Instances = new Instance[MaxInstances];
         private static readonly Vertex[] Flat = new Vertex[MaxFlat];
-        private static readonly int[] FirstFlat = new int[3], BandVertices = new int[3];
-        private static readonly int[] FirstSitting = new int[3], SittingDrawn = new int[3], FirstMoving = new int[3], MovingDrawn = new int[3];
-        private static readonly float[] FadeDebt = new float[4];
+        private static readonly int[] FirstFlat = new int[Maps], BandVertices = new int[Maps];
+        private static readonly int[] FirstSitting = new int[Maps], SittingDrawn = new int[Maps], FirstMoving = new int[Maps], MovingDrawn = new int[Maps];
+
+        /// <summary>
+        /// One independent body of water: its drops and the maps they are drawn into. There are two.
+        /// The main one belongs to the grid the camera is in or beside. The visor's is a small one
+        /// laid over a dome around the eye, for rain on a helmet visor in first person. Both are
+        /// worked by the same rules and drawn with the same shaders; `_set` says which one a step
+        /// is working on.
+        /// </summary>
+        internal sealed class Set
+        {
+            public readonly string Name;
+            public readonly float Period, Reach;    // metres the maps repeat over; half the side of the square in use
+            public readonly int Resolution, HashSide, Levels;
+            public readonly int OnlyAxis;           // -1: a map for each axis; otherwise only that axis has one
+            public readonly Plane[] Planes;
+            public Texture2D Maps;
+            public RenderTargetView[] Targets;
+            public ShaderResourceView View;
+            public long Grid;
+            public int Frame;
+            public readonly float[] FadeDebt, Waited, StepSeconds, FadeSteps;
+            public readonly bool[] Stepped;
+
+            public int MapCount => Levels * 3;
+
+            public Set(string name, float period, float reach, int resolution, int hashSide, int levels, int onlyAxis)
+            {
+                Name = name; Period = period; Reach = reach; Resolution = resolution; HashSide = hashSide; Levels = levels; OnlyAxis = onlyAxis;
+                Planes = new Plane[levels * 3];
+                for (int i = 0; i < Planes.Length; i++)
+                    Planes[i] = onlyAxis < 0 || i % 3 == onlyAxis ? new Plane() : null;
+                FadeDebt = new float[levels * 4];
+                Waited = new float[levels];
+                StepSeconds = new float[levels];
+                FadeSteps = new float[levels * 4];
+                Stepped = new bool[levels];
+            }
+
+            public int MovingCount
+            {
+                get
+                {
+                    int count = 0;
+                    foreach (Plane plane in Planes)
+                        count += plane != null ? plane.MovingCount : 0;
+                    return count;
+                }
+            }
+
+            public int DropCount
+            {
+                get
+                {
+                    int count = MovingCount;
+                    foreach (Plane plane in Planes)
+                        count += plane != null ? plane.Count : 0;
+                    return count;
+                }
+            }
+
+            public void Clear()
+            {
+                foreach (Plane plane in Planes)
+                    plane?.Clear();
+            }
+        }
+
+        public static readonly Set Main = new Set("grid", Period, Reach, Resolution, HashSide, Levels, -1);
+
+        /// <summary>
+        /// The visor: one map, looking along the view, 0.8 m across at 0.4 mm a pixel (the visor is a
+        /// hand's width from the eye, so its drops are seen far larger than those on a window).
+        /// </summary>
+        public static readonly Set Visor = new Set("visor", 0.8f, 0.34f, 2048, 64, 1, 2);
+
+        private static Set _set = Main;
         private static readonly Random Rng = new Random(12345);
 
         private static Device _device;
         private static DeviceContext _context;
-        private static Texture2D _maps;
-        private static RenderTargetView[] _targets;
-        private static ShaderResourceView _view;
         private static SamplerState _sampler;
         private static Buffer _flatBuffer, _instanceBuffer;
         private static Buffer[] _shifts;
@@ -155,16 +242,15 @@ namespace WeatherSurfaces
         private static InputLayout _flatLayout, _dropLayout;
         private static BlendState _blendMoving, _blendSitting, _blendRub, _blendFade, _blendOff;
         private static RasterizerState _raster;
-        private static long _grid;
         private static bool _failed;
         private static int _drawn;
 
-        /// <summary>The maps, for the shader. Null until the first step.</summary>
-        public static ShaderResourceView View => _view;
+        /// <summary>The main maps, for the shader. Null until the first step.</summary>
+        public static ShaderResourceView View => Main.View;
         public static SamplerState Sampler => _sampler;
 
-        public static int DropCount => Planes[0].Count + Planes[1].Count + Planes[2].Count + MovingCount;
-        public static int MovingCount => Planes[0].MovingCount + Planes[1].MovingCount + Planes[2].MovingCount;
+        public static int DropCount => Main.DropCount;
+        public static int MovingCount => Main.MovingCount;
 
         private const string ShaderSource = @"
 cbuffer Shift : register(b0) { float4 shift; };
@@ -246,9 +332,16 @@ float4 PSRub(DropOut i) : SV_Target
         private static float _gravityK, _windK, _shearK, _surfaceInv;
         private static Vector3[] _surface;
         private static Vector2 _centre;
+        private static float _pace = 1f;    // 1 / the level's scale: a drop's real speed, in the level's own lengths
 
         /// <summary>Moves the drops on by one frame and redraws the maps. Render thread.</summary>
         public static bool Step(Device device, ref Inputs input)
+        {
+            return Step(Main, device, ref input);
+        }
+
+        /// <summary>The same for either body of water: the grid's, or the visor's.</summary>
+        public static bool Step(Set set, Device device, ref Inputs input)
         {
             if (_failed || device == null)
                 return false;
@@ -261,12 +354,18 @@ float4 PSRub(DropOut i) : SV_Target
                     Create(device);
                 }
 
-                if (input.Grid != _grid)
+                _set = set;
+                bool fresh = _set.Maps == null;
+                if (fresh)
+                    CreateMaps(device);
+
+                if (input.Grid != _set.Grid || fresh)
                 {
-                    _grid = input.Grid;
-                    for (int i = 0; i < 3; i++)
-                        Planes[i].Clear();
-                    foreach (RenderTargetView target in _targets)
+                    _set.Grid = input.Grid;
+                    if (ReferenceEquals(_set, Main))
+                        Plugin.Log("Rain drops: now worked out for grid " + input.Grid + ".");
+                    _set.Clear();
+                    foreach (RenderTargetView target in _set.Targets)
                         _context.ClearRenderTargetView(target, new SharpDX.Mathematics.Interop.RawColor4(0, 0, 0, 0));
                 }
 
@@ -284,17 +383,43 @@ float4 PSRub(DropOut i) : SV_Target
                 // What to take off each of the four values this frame. The maps hold whole steps of
                 // 1/255, so the amount is saved up until it comes to at least one step: otherwise at
                 // a high frame rate nothing would ever fade.
-                float redStep = Owed(0, seconds / 0.35f);
-                float greenStep = Owed(1, seconds / 9f);
-                float blueStep = Owed(2, seconds / 4f);
-                float alphaStep = Owed(3, seconds / 12f);
+                //
+                // The nearest level is stepped every frame. The two wider ones take turns, each
+                // stepped every other frame for the time of both: their drops cross a pixel far more
+                // slowly, so nothing is seen of it, and it saves a third of the work.
+                _set.Frame++;
+                for (int level = 0; level < _set.Levels; level++)
+                {
+                    _set.Waited[level] = Math.Min(_set.Waited[level] + seconds, 0.1f);
+                    _set.Stepped[level] = level == 0 || (_set.Frame & 1) == (level & 1);
+                    if (!_set.Stepped[level])
+                        continue;
+
+                    float waited = _set.Waited[level];
+                    _set.Waited[level] = 0f;
+                    _set.StepSeconds[level] = waited;
+                    _set.FadeSteps[level * 4] = Owed(level * 4, waited / 0.35f);
+                    _set.FadeSteps[level * 4 + 1] = Owed(level * 4 + 1, waited / (input.WipeSeconds > 0f ? Math.Max(input.WipeSeconds, 0.5f) : 9f));
+                    _set.FadeSteps[level * 4 + 2] = Owed(level * 4 + 2, waited / 4f);
+                    _set.FadeSteps[level * 4 + 3] = Owed(level * 4 + 3, waited / 12f);
+                }
 
                 int flat = 0;
                 _drawn = 0;
-                for (int axis = 0; axis < 3; axis++)
+                for (int map = 0; map < _set.MapCount; map++)
                 {
-                    Plane plane = Planes[axis];
-                    _centre = Across(input.Camera, axis);
+                    // Each level is worked in its own lengths: real metres divided by its scale. In
+                    // those lengths every level is the same size and holds drops of the same sizes,
+                    // so one set of rules serves them all.
+                    int level = map / 3, axis = map % 3;
+                    if (!_set.Stepped[level] || (_set.OnlyAxis >= 0 && axis != _set.OnlyAxis))
+                        continue;
+
+                    seconds = _set.StepSeconds[level];
+                    float scale = Scales[level];
+                    Plane plane = _set.Planes[map];
+                    _centre = Across(input.Camera, axis) / scale;
+                    _pace = 1f / scale;
 
                     // A map stands for surfaces facing along its axis, so by default a drop on it gets
                     // the part of gravity and of the wind that lies in the map's plane. For the map the
@@ -333,12 +458,12 @@ float4 PSRub(DropOut i) : SV_Target
                     _gravityK = gravity;
                     _windK = wind;
                     _shearK = density / 400f;
-                    Scene.SurfaceMap surface = input.Surface;
+                    Scene.SurfaceMap surface = input.Surfaces != null && level < input.Surfaces.Length ? input.Surfaces[level] : null;
                     _surface = surface != null && surface.Grid == input.Grid ? surface.Normals[axis] : null;
                     _surfaceN = surface != null ? surface.N : 1;
-                    _surfaceInv = surface != null ? 1f / surface.Cell : 1f;
+                    _surfaceInv = surface != null ? scale / surface.Cell : 1f;
                     _smallGrip = input.SmallGrip;
-                    _rain = MathHelper.Clamp(input.Amount, 0f, 4f);
+                    _rain = MathHelper.Clamp(input.Amount, 0f, 20f);
                     _jag = input.Jag;
                     _seconds = seconds;
                     _level = input.Level;
@@ -357,27 +482,27 @@ float4 PSRub(DropOut i) : SV_Target
                     _boil = 0.002f * thin * thin;
 
                     // Order matters for what is drawn: sitting drops first, then moving ones.
-                    FirstSitting[axis] = _drawn;
+                    FirstSitting[map] = _drawn;
                     StepMoving(plane);
                     StepSitting(plane, drawn);
                     Arrive(plane, input.Amount, drawn);
-                    SittingDrawn[axis] = _drawn - FirstSitting[axis];
+                    SittingDrawn[map] = _drawn - FirstSitting[map];
 
-                    FirstMoving[axis] = _drawn;
+                    FirstMoving[map] = _drawn;
                     for (int i = 0; i < plane.MovingCount && _drawn < MaxInstances; i++)
                         Describe(ref plane.Moving[i], ref Instances[_drawn++], seconds, drawn);
-                    MovingDrawn[axis] = _drawn - FirstMoving[axis];
+                    MovingDrawn[map] = _drawn - FirstMoving[map];
 
-                    FirstFlat[axis] = flat;
-                    Quad(ref flat, 0f, 0f, 1f, 1f, redStep, greenStep, blueStep, alphaStep);
+                    FirstFlat[map] = flat;
+                    Quad(ref flat, 0f, 0f, 1f, 1f, _set.FadeSteps[level * 4], _set.FadeSteps[level * 4 + 1], _set.FadeSteps[level * 4 + 2], _set.FadeSteps[level * 4 + 3]);
 
                     int bandStart = flat;
-                    float edge = Period * 0.5f;
-                    Wipe(ref flat, _centre.X - edge, _centre.Y - edge, _centre.X - Reach, _centre.Y + edge);
-                    Wipe(ref flat, _centre.X + Reach, _centre.Y - edge, _centre.X + edge, _centre.Y + edge);
-                    Wipe(ref flat, _centre.X - Reach, _centre.Y - edge, _centre.X + Reach, _centre.Y - Reach);
-                    Wipe(ref flat, _centre.X - Reach, _centre.Y + Reach, _centre.X + Reach, _centre.Y + edge);
-                    BandVertices[axis] = flat - bandStart;
+                    float edge = _set.Period * 0.5f;
+                    Wipe(ref flat, _centre.X - edge, _centre.Y - edge, _centre.X - _set.Reach, _centre.Y + edge);
+                    Wipe(ref flat, _centre.X + _set.Reach, _centre.Y - edge, _centre.X + edge, _centre.Y + edge);
+                    Wipe(ref flat, _centre.X - _set.Reach, _centre.Y - edge, _centre.X + _set.Reach, _centre.Y - _set.Reach);
+                    Wipe(ref flat, _centre.X - _set.Reach, _centre.Y + _set.Reach, _centre.X + _set.Reach, _centre.Y + edge);
+                    BandVertices[map] = flat - bandStart;
                 }
 
                 Upload(_flatBuffer, Flat, flat * sizeof(Vertex));
@@ -385,11 +510,14 @@ float4 PSRub(DropOut i) : SV_Target
 
                 _context.InputAssembler.PrimitiveTopology = PrimitiveTopology.TriangleList;
                 _context.Rasterizer.State = _raster;
-                _context.Rasterizer.SetViewport(0, 0, Resolution, Resolution);
+                _context.Rasterizer.SetViewport(0, 0, _set.Resolution, _set.Resolution);
 
-                for (int axis = 0; axis < 3; axis++)
+                for (int axis = 0; axis < _set.MapCount; axis++)
                 {
-                    _context.OutputMerger.SetRenderTargets(_targets[axis]);
+                    if (!_set.Stepped[axis / 3] || (_set.OnlyAxis >= 0 && axis % 3 != _set.OnlyAxis))
+                        continue;
+
+                    _context.OutputMerger.SetRenderTargets(_set.Targets[axis]);
 
                     _context.InputAssembler.InputLayout = _flatLayout;
                     _context.InputAssembler.SetVertexBuffers(0, new VertexBufferBinding(_flatBuffer, sizeof(Vertex), 0));
@@ -447,8 +575,14 @@ float4 PSRub(DropOut i) : SV_Target
         public static bool StepFor(Device device, long grid, Vector3 camera, Vector3 up, Vector3 air, float seconds, float level, float amount)
         {
             var input = new Inputs { Grid = grid, Camera = camera, Up = up, Air = air, Seconds = seconds, Level = level, Amount = amount, Size = 1f, Slip = 1f, Wander = 1f, Vary = 1f, Spread = 0.6f, SmallGrip = 1f, Jag = 1f };
-            return Step(device, ref input);
+            long started = System.Diagnostics.Stopwatch.GetTimestamp();
+            bool ok = Step(device, ref input);
+            LastStepTicks = System.Diagnostics.Stopwatch.GetTimestamp() - started;
+            return ok;
         }
+
+        /// <summary>How long the last StepFor took, in Stopwatch ticks.</summary>
+        public static long LastStepTicks;
 
         /// <summary>The two coordinates a map looking along `axis` is laid out in. Must match the shader.</summary>
         private static Vector2 Across(Vector3 v, int axis)
@@ -458,9 +592,9 @@ float4 PSRub(DropOut i) : SV_Target
 
         private static float Owed(int channel, float amount)
         {
-            FadeDebt[channel] += amount;
-            float steps = (float)Math.Floor(FadeDebt[channel] * 255f);
-            FadeDebt[channel] -= steps / 255f;
+            _set.FadeDebt[channel] += amount;
+            float steps = (float)Math.Floor(_set.FadeDebt[channel] * 255f);
+            _set.FadeDebt[channel] -= steps / 255f;
             return steps / 255f;
         }
 
@@ -552,7 +686,7 @@ float4 PSRub(DropOut i) : SV_Target
                 // And it kinks. A real drop does not sweep a smooth curve: it catches on the surface
                 // every centimetre or so and goes off at a new angle, so its trail is a run of short
                 // straight pieces. Each piece is a few millimetres to a couple of centimetres long.
-                d.KinkLeft -= wantSpeed * seconds;
+                d.KinkLeft -= wantSpeed * seconds * _pace;
                 if (d.KinkLeft <= 0f)
                 {
                     d.Kink = ((float)Rng.NextDouble() - 0.5f) * 1.8f * _jag;
@@ -568,7 +702,7 @@ float4 PSRub(DropOut i) : SV_Target
 
                 // A speed of its own: it hangs, lets go, runs at up to three times its pace, and
                 // catches again, on its own rhythm.
-                d.Phase += wantSpeed * seconds / d.Stride;
+                d.Phase += wantSpeed * seconds * _pace / d.Stride;
                 float f = d.Phase - (float)Math.Floor(d.Phase);
                 float surge = Math.Max(0f, 1f + (3f * f * f - 1f) * Math.Min(_vary, 1.5f));
                 wantX *= surge;
@@ -576,8 +710,8 @@ float4 PSRub(DropOut i) : SV_Target
 
                 d.VX += (wantX - d.VX) * ease;
                 d.VY += (wantY - d.VY) * ease;
-                d.X += d.VX * seconds;
-                d.Y += d.VY * seconds;
+                d.X += d.VX * seconds * _pace;
+                d.Y += d.VY * seconds * _pace;
 
                 float speed = (float)Math.Sqrt(d.VX * d.VX + d.VY * d.VY);
 
@@ -596,7 +730,7 @@ float4 PSRub(DropOut i) : SV_Target
                     RemoveSitting(plane, hit);
                 }
 
-                bool gone = d.R < MinRadius || Math.Abs(d.X - _centre.X) > Reach || Math.Abs(d.Y - _centre.Y) > Reach;
+                bool gone = d.R < MinRadius || Math.Abs(d.X - _centre.X) > _set.Reach || Math.Abs(d.Y - _centre.Y) > _set.Reach;
 
                 // Nothing moving it any more and it has come to rest: it is a sitting drop again.
                 if (!gone && wantSpeed < 0.002f && speed < 0.004f)
@@ -640,7 +774,7 @@ float4 PSRub(DropOut i) : SV_Target
                 // rain the smallest drops dwindle and go while the larger ones still grow.
                 r = Math.Min(_maxR, r + change - since * 0.000003f * (0.0015f / r));
 
-                if (r < MinRadius || Math.Abs(x - _centre.X) > Reach || Math.Abs(y - _centre.Y) > Reach)
+                if (r < MinRadius || Math.Abs(x - _centre.X) > _set.Reach || Math.Abs(y - _centre.Y) > _set.Reach)
                 {
                     RemoveSitting(plane, i);
                     continue;
@@ -679,16 +813,16 @@ float4 PSRub(DropOut i) : SV_Target
             // out of the balance between rain landing and drops joining, running off and drying.
             // (It used to be a quota that was topped up, so rain stopped landing once the quota was
             // full and fell fastest where most had just been swept away.)
-            float area = 4f * Reach * Reach;
+            float area = 4f * _set.Reach * _set.Reach;
             plane.Landing += 30f * area * _level * _rain * _seconds;
             int arrive = (int)plane.Landing;
             plane.Landing -= arrive;
-            arrive = Math.Min(arrive, 1500);
+            arrive = Math.Min(arrive, 6000);
 
             for (int n = 0; n < arrive; n++)
             {
-                float x = _centre.X + ((float)Rng.NextDouble() * 2f - 1f) * Reach;
-                float y = _centre.Y + ((float)Rng.NextDouble() * 2f - 1f) * Reach;
+                float x = _centre.X + ((float)Rng.NextDouble() * 2f - 1f) * _set.Reach;
+                float y = _centre.Y + ((float)Rng.NextDouble() * 2f - 1f) * _set.Reach;
                 float pick = (float)Rng.NextDouble();
                 pick *= pick;
                 float r = 0.0012f + Math.Max(0f, 0.42f * _maxR - 0.0012f) * pick * pick;
@@ -769,21 +903,21 @@ float4 PSRub(DropOut i) : SV_Target
 
         private static int Bucket(float x, float y)
         {
-            const float scale = HashSide / Period;
-            int bx = (int)Math.Floor(x * scale) & (HashSide - 1);
-            int by = (int)Math.Floor(y * scale) & (HashSide - 1);
-            return bx + by * HashSide;
+            float scale = _set.HashSide / _set.Period;
+            int bx = (int)Math.Floor(x * scale) & (_set.HashSide - 1);
+            int by = (int)Math.Floor(y * scale) & (_set.HashSide - 1);
+            return bx + by * _set.HashSide;
         }
 
         // The first sitting drop overlapping a circle.
         private static int Touching(Plane plane, float x, float y, float r)
         {
-            const float scale = HashSide / Period;
+            float scale = _set.HashSide / _set.Period;
             int cx = (int)Math.Floor(x * scale), cy = (int)Math.Floor(y * scale);
             for (int oy = -1; oy <= 1; oy++)
             for (int ox = -1; ox <= 1; ox++)
             {
-                int bucket = ((cx + ox) & (HashSide - 1)) + ((cy + oy) & (HashSide - 1)) * HashSide;
+                int bucket = ((cx + ox) & (_set.HashSide - 1)) + ((cy + oy) & (_set.HashSide - 1)) * _set.HashSide;
                 for (int j = plane.Buckets[bucket] - 1; j >= 0; j = plane.Next[j] - 1)
                 {
                     float dx = plane.X[j] - x, dy = plane.Y[j] - y, reach = (plane.R[j] + r) * 0.8f;
@@ -804,12 +938,12 @@ float4 PSRub(DropOut i) : SV_Target
                 return;
 
             ref Instance o = ref Instances[_drawn++];
-            float u = x * (1f / Period), v = y * (1f / Period);
+            float u = x * (1f / _set.Period), v = y * (1f / _set.Period);
             o.U = u - (float)Math.Floor(u);
             o.V = v - (float)Math.Floor(v);
             o.AX = 1f;
             o.AY = 0f;
-            o.Long = r * drawn * (1f / Period);
+            o.Long = r * drawn * (1f / _set.Period);
             o.Wide = o.Long;
             o.LocX = 1f;
             o.LocY = 1f;
@@ -838,15 +972,15 @@ float4 PSRub(DropOut i) : SV_Target
 
             float flat = d.Flat;
             float front = d.R * drawn * (1f + moving * (0.3f + Math.Min(speed * 0.8f, 1.2f)) + 2f * flat);
-            float back = Math.Max(front * (1f + 0.8f * moving), speed * seconds * 1.5f);
+            float back = Math.Max(front * (1f + 0.8f * moving), speed * seconds * _pace * 1.5f);
 
-            float u = d.X * (1f / Period), v = d.Y * (1f / Period);
+            float u = d.X * (1f / _set.Period), v = d.Y * (1f / _set.Period);
             o.U = u - (float)Math.Floor(u);
             o.V = v - (float)Math.Floor(v);
             o.AX = ax;
             o.AY = ay;
-            o.Long = back * (1f / Period);
-            o.Wide = d.R * drawn * 1.15f * (1f / Period);
+            o.Long = back * (1f / _set.Period);
+            o.Wide = d.R * drawn * 1.15f * (1f / _set.Period);
             o.LocX = back / front;
             o.LocY = 1.15f;
 
@@ -884,7 +1018,7 @@ float4 PSRub(DropOut i) : SV_Target
         // A rectangle given in metres, to be wiped. The map repeats, so it may come out as up to four pieces.
         private static void Wipe(ref int used, float x0, float y0, float x1, float y1)
         {
-            float u0 = x0 / Period, u1 = x1 / Period, w0 = y0 / Period, w1 = y1 / Period;
+            float u0 = x0 / _set.Period, u1 = x1 / _set.Period, w0 = y0 / _set.Period, w1 = y1 / _set.Period;
             float baseU = (float)Math.Floor(u0), baseW = (float)Math.Floor(w0);
             u0 -= baseU; u1 -= baseU; w0 -= baseW; w1 -= baseW;
 
@@ -918,12 +1052,17 @@ float4 PSRub(DropOut i) : SV_Target
         {
             _device = device;
             _context = new DeviceContext(device);
+            CreateRest(device);
+        }
 
-            _maps = new Texture2D(device, new Texture2DDescription
+        // The maps of the body of water being stepped. Made when it is first used.
+        private static void CreateMaps(Device device)
+        {
+            _set.Maps = new Texture2D(device, new Texture2DDescription
             {
-                Width = Resolution,
-                Height = Resolution,
-                ArraySize = 3,
+                Width = _set.Resolution,
+                Height = _set.Resolution,
+                ArraySize = _set.MapCount,
                 MipLevels = 1,
                 Format = Format.R8G8B8A8_UNorm,
                 SampleDescription = new SampleDescription(1, 0),
@@ -931,17 +1070,24 @@ float4 PSRub(DropOut i) : SV_Target
                 BindFlags = BindFlags.RenderTarget | BindFlags.ShaderResource,
             });
 
-            _targets = new RenderTargetView[3];
-            for (int i = 0; i < 3; i++)
+            _set.Targets = new RenderTargetView[_set.MapCount];
+            for (int i = 0; i < _set.MapCount; i++)
             {
                 var slice = new RenderTargetViewDescription { Format = Format.R8G8B8A8_UNorm, Dimension = RenderTargetViewDimension.Texture2DArray };
                 slice.Texture2DArray.MipSlice = 0;
                 slice.Texture2DArray.FirstArraySlice = i;
                 slice.Texture2DArray.ArraySize = 1;
-                _targets[i] = new RenderTargetView(device, _maps, slice);
+                _set.Targets[i] = new RenderTargetView(device, _set.Maps, slice);
             }
 
-            _view = new ShaderResourceView(device, _maps);
+            _set.View = new ShaderResourceView(device, _set.Maps);
+            _set.Grid = 0;
+            _set.Clear();
+        }
+
+        // What both bodies of water share: shaders, buffers, states.
+        private static void CreateRest(Device device)
+        {
             _sampler = new SamplerState(device, new SamplerStateDescription
             {
                 Filter = Filter.MinMagMipLinear,
@@ -1001,13 +1147,6 @@ float4 PSRub(DropOut i) : SV_Target
             raster.CullMode = CullMode.None;
             raster.IsDepthClipEnabled = false;
             _raster = new RasterizerState(device, raster);
-
-            foreach (RenderTargetView target in _targets)
-                device.ImmediateContext.ClearRenderTargetView(target, new SharpDX.Mathematics.Interop.RawColor4(0, 0, 0, 0));
-
-            _grid = 0;
-            for (int i = 0; i < 3; i++)
-                Planes[i].Clear();
         }
 
         private static BlendState Blend(Device device, bool on, BlendOperation operation, ColorWriteMaskFlags writes)
@@ -1030,7 +1169,8 @@ float4 PSRub(DropOut i) : SV_Target
         /// <summary>One map's contents, four bytes a pixel (moving drops, wiped, trail, sitting drops). For looking at it outside the game.</summary>
         public static byte[] ReadMap(int axis)
         {
-            Texture2DDescription description = _maps.Description;
+            _set = Main;
+            Texture2DDescription description = _set.Maps.Description;
             description.ArraySize = 1;
             description.Usage = ResourceUsage.Staging;
             description.BindFlags = BindFlags.None;
@@ -1039,11 +1179,11 @@ float4 PSRub(DropOut i) : SV_Target
             using (var copy = new Texture2D(_device, description))
             {
                 DeviceContext immediate = _device.ImmediateContext;
-                immediate.CopySubresourceRegion(_maps, axis, null, copy, 0);
+                immediate.CopySubresourceRegion(_set.Maps, axis, null, copy, 0);
                 SharpDX.DataBox box = immediate.MapSubresource(copy, 0, MapMode.Read, MapFlags.None);
-                var result = new byte[Resolution * Resolution * 4];
-                for (int y = 0; y < Resolution; y++)
-                    Marshal.Copy(box.DataPointer + y * box.RowPitch, result, y * Resolution * 4, Resolution * 4);
+                var result = new byte[_set.Resolution * _set.Resolution * 4];
+                for (int y = 0; y < _set.Resolution; y++)
+                    Marshal.Copy(box.DataPointer + y * box.RowPitch, result, y * _set.Resolution * 4, _set.Resolution * 4);
 
                 immediate.UnmapSubresource(copy, 0);
                 return result;
@@ -1052,16 +1192,27 @@ float4 PSRub(DropOut i) : SV_Target
 
         public static void Release()
         {
-            ShaderResourceView view = _view;
-            _view = null;
-
-            Dispose(ref view);
-            Dispose(ref _sampler);
-            if (_targets != null)
+            foreach (Set set in new[] { Main, Visor })
             {
-                for (int i = 0; i < _targets.Length; i++)
-                    Dispose(ref _targets[i]);
-                _targets = null;
+                ShaderResourceView view = set.View;
+                set.View = null;
+                Dispose(ref view);
+                if (set.Targets != null)
+                {
+                    for (int i = 0; i < set.Targets.Length; i++)
+                        Dispose(ref set.Targets[i]);
+                    set.Targets = null;
+                }
+
+                Dispose(ref set.Maps);
+            }
+
+            Dispose(ref _sampler);
+            if (_set.Targets != null)
+            {
+                for (int i = 0; i < _set.Targets.Length; i++)
+                    Dispose(ref _set.Targets[i]);
+                _set.Targets = null;
             }
 
             if (_shifts != null)
@@ -1071,7 +1222,7 @@ float4 PSRub(DropOut i) : SV_Target
                 _shifts = null;
             }
 
-            Dispose(ref _maps);
+            Dispose(ref _set.Maps);
             Dispose(ref _flatBuffer);
             Dispose(ref _instanceBuffer);
             Dispose(ref _vsFlat);

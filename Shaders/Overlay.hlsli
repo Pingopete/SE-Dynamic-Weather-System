@@ -78,6 +78,7 @@ cbuffer WS_Extra : register(b12)
     float4 ws_sim;              // rain drop simulation: xyz = middle of its square in the grid's own metres, w = which entry it belongs to (-1 none)
     float4 ws_simOrigin;        // xyz = what to take off a position in that entry's box to get the grid's own metres, w = how hard it is raining (eased)
     float4 ws_simInfo;          // x = metres the water maps repeat over, y = half the side of the square in use, z = metres per map pixel, w = frost on glass
+    float4 ws_more;             // x = how well frost on glass holds against wind (1 normal; the wind speed that strips it goes up in proportion)
 };
 
 // Every sealed-room map side by side along X. One value per grid cell: how much of the
@@ -822,8 +823,14 @@ float4 WS_RainDrops(float2 st, float amount, float wiped, float inside, float di
     return drops * (1.0 - wiped);
 }
 
-// How far out rain on surfaces is drawn at all, metres.
-static const float WS_RAIN_RANGE = 12.0;
+// How far out rain on surfaces is drawn at all, metres, and the distance over which it fades
+// out before that: in full to 10 m, gone at 15.
+static const float WS_RAIN_RANGE = 15.0;
+static const float WS_RAIN_FADE = 5.0;
+
+// The water maps come in three nested sets, each this many times wider than the first, with
+// drops as many times larger. Must match DropSim.Scales.
+static const float3 WS_SIM_SCALES = float3(1.0, 2.85, 8.11);
 
 // The water at a pixel. Returns how much of the spot is under water (0 to 1), and
 //   lean  = which way the water's surface tilts there, in world space (0 on top of a drop,
@@ -886,71 +893,117 @@ float WS_Rain(float3 camRel, float3 geomN, bool terrain, float open, float frost
         float shear = dot(crossing, crossing) * airScale * airScale * (ws_air.w > 0.5 ? ws_air.y : 1.0) / 1600.0;
         float calm = 1.0 / (1.0 + shear * shear);
 
-        // The stand-in drops cannot move, so they go early as the wind rises: none is left sitting
-        // still on a surface whose real drops are all running.
         float standWind = shear * 4.0;
-        float amount = reached * level / (1.0 + standWind * standWind);
-        float close = saturate(1.0 - dist / WS_RAIN_RANGE);
+        float amount = reached * level / (1.0 + standWind * standWind);     // for the film of water only
+        float close = saturate((WS_RAIN_RANGE - dist) / WS_RAIN_FADE);
 
         float2 slope = float2(0, 0);    // along e1, e2
         float3 leanL = float3(0, 0, 0); // extra tilt worked out in the object's axes
         float wiped = 0.0;
-        float inMaps = 0.0;
 
-        // Near the camera, on the grid the camera is in: the water maps (DropSim.cs). They hold
-        // real drops and the trails those drops really left. A surface reads the map it faces
-        // most squarely.
+        // On the grid the camera is in or beside: the water maps (DropSim.cs). They hold real
+        // drops and the trails those drops really left. A surface reads the map it faces most
+        // squarely, from the finest set of maps that reaches it, and near that set's edge passes
+        // over to the next.
+        //
+        // The maps are laid out in the frame of the one grid they belong to, so the spot is found in
+        // that grid's frame directly. (It used to be taken from whichever tracked grid's box the
+        // pixel fell in first, and the maps were read only if that was the right grid. Where the
+        // boxes of two grids overlap, a parked ship or a part on a rotor beside a base, that
+        // gave the base's panes to the other grid, and they lost their drops.) Anything inside the
+        // grid's box reads the maps, whichever grid it is part of, except characters.
+        bool mapsOwn = index >= 0 && abs(ws_sim.w - (float)index) < 0.5;
+        float3 mapPos = pos, mapN = nL, mapX = ax, mapY = ay, mapZ = az;
+        bool mapsHere = mapsOwn;
+
         [branch]
-        if (index >= 0 && abs(ws_sim.w - (float)index) < 0.5)
+        if (!mapsOwn && !terrain && !WS_SKINNED && ws_sim.w > -0.5 && ws_tune.w > 0.5)
         {
-            float3 local = pos - ws_simOrigin.xyz;
+            WS_Entry se = ws_entries[(int)(ws_sim.w + 0.5)];
+            float3 seCell = float3(
+                dot(se.row0.xyz, camRel) + se.row0.w,
+                dot(se.row1.xyz, camRel) + se.row1.w,
+                dot(se.row2.xyz, camRel) + se.row2.w);
+            float3 seScale = max(float3(length(se.row0.xyz), length(se.row1.xyz), length(se.row2.xyz)), 1e-6);
+            mapX = se.row0.xyz / seScale.x;
+            mapY = se.row1.xyz / seScale.y;
+            mapZ = se.row2.xyz / seScale.z;
+            mapPos = seCell / seScale;
+            mapN = float3(dot(mapX, geomN), dot(mapY, geomN), dot(mapZ, geomN));
+            mapsHere = all(seCell >= 0.0) && all(seCell < se.box.xyz);
+        }
+
+        [branch]
+        if (mapsHere)
+        {
+            float3 local = mapPos - ws_simOrigin.xyz;
             float3 off = abs(local - ws_sim.xyz);
-            float inside = saturate((ws_simInfo.y - max(off.x, max(off.y, off.z))) / 0.2);
+            float furthest = max(off.x, max(off.y, off.z));
+
+            float scale = WS_SIM_SCALES.x, scaleNext = WS_SIM_SCALES.y, set = 0.0;
+            if (furthest >= ws_simInfo.y * WS_SIM_SCALES.x) { scale = WS_SIM_SCALES.y; scaleNext = WS_SIM_SCALES.z; set = 3.0; }
+            if (furthest >= ws_simInfo.y * WS_SIM_SCALES.y) { scale = WS_SIM_SCALES.z; scaleNext = 0.0; set = 6.0; }
+            float inside = saturate((ws_simInfo.y * scale - furthest) / (0.2 * scale));
 
             [branch]
             if (inside > 0.0)
             {
                 // A slight preference among the axes: a pane at exactly 45 degrees, the commonest slant,
                 // faces two maps equally, and without this it reads one or the other pixel by pixel.
-                float3 facing = abs(nL) * float3(1.0, 1.03, 1.06);
+                float3 facing = abs(mapN) * float3(1.0, 1.03, 1.06);
                 float axis = (facing.x >= facing.y && facing.x >= facing.z) ? 0.0 : (facing.y >= facing.z ? 1.0 : 2.0);
                 float2 flat = axis < 0.5 ? local.yz : (axis < 1.5 ? local.xz : local.xy);
                 float3 mapU = axis < 0.5 ? float3(0, 1, 0) : float3(1, 0, 0);
                 float3 mapV = axis > 1.5 ? float3(0, 1, 0) : float3(0, 0, 1);
 
-                float2 uv = flat / ws_simInfo.x;
+                float2 uv = flat / (ws_simInfo.x * scale);
                 float texel = ws_simInfo.z / ws_simInfo.x;
-                float4 here = WS_Water.SampleLevel(WS_WaterSampler, float3(uv, axis), 0);
-                float4 alongU = WS_Water.SampleLevel(WS_WaterSampler, float3(uv + float2(texel, 0), axis), 0);
-                float4 alongV = WS_Water.SampleLevel(WS_WaterSampler, float3(uv + float2(0, texel), axis), 0);
+                float4 here = WS_Water.SampleLevel(WS_WaterSampler, float3(uv, set + axis), 0);
+                float4 alongU = WS_Water.SampleLevel(WS_WaterSampler, float3(uv + float2(texel, 0), set + axis), 0);
+                float4 alongV = WS_Water.SampleLevel(WS_WaterSampler, float3(uv + float2(0, texel), set + axis), 0);
+
+                // Near the edge of this set of maps, pass over to the next one out. (Past the last
+                // there is nothing to pass to, and the water there has already faded with distance.)
+                [branch]
+                if (inside < 1.0 && scaleNext > 0.0)
+                {
+                    float2 uvNext = flat / (ws_simInfo.x * scaleNext);
+                    here = lerp(WS_Water.SampleLevel(WS_WaterSampler, float3(uvNext, set + 3.0 + axis), 0), here, inside);
+                    alongU = lerp(WS_Water.SampleLevel(WS_WaterSampler, float3(uvNext + float2(texel, 0), set + 3.0 + axis), 0), alongU, inside);
+                    alongV = lerp(WS_Water.SampleLevel(WS_WaterSampler, float3(uvNext + float2(0, texel), set + 3.0 + axis), 0), alongV, inside);
+                    inside = 1.0;
+                }
 
                 // Red is the moving drops, alpha the sitting ones, blue the trails drops left. A trail does not stay a clean line
                 // as it dries: it parts into beads, sooner where the surface holds it less.
-                float grip = lerp(0.03, 0.14, WS_Noise2(flat * 110.0, 37.0));
+                float grip = lerp(0.03, 0.14, WS_Noise2(flat * (110.0 / scale), 37.0));
                 float fromDrops = smoothstep(0.02, 0.07, max(here.r, here.a));
                 float fromTrail = smoothstep(grip, grip + 0.05, here.b);
-                float mapped = max(fromDrops, fromTrail) * reached * inside;
+                float mapped = max(fromDrops, fromTrail) * reached * inside * close;
 
                 // The water's slope from how its height changes to the next pixel. A drop's height
                 // is drawn in proportion to its size, which makes the slope at its rim 1 for every size.
+                // (The wider sets hold larger drops of the same shape, so the same sum serves them.)
                 float height = max(max(here.r, here.b), here.a);
                 float2 rise = float2(max(max(alongU.r, alongU.b), alongU.a) - height, max(max(alongV.r, alongV.b), alongV.a) - height) / ws_simInfo.z;
                 leanL = (mapU * rise.x + mapV * rise.y) * (-0.004 * mapped);
 
+                // That is in the axes of the grid the maps belong to; the rest here is in the axes of
+                // the object the pixel is part of.
+                if (!mapsOwn)
+                {
+                    float3 leanW = mapX * leanL.x + mapY * leanL.y + mapZ * leanL.z;
+                    leanL = float3(dot(ax, leanW), dot(ay, leanW), dot(az, leanW));
+                }
+
                 water = mapped;
-                wiped = here.g * inside;
-                inMaps = inside;
+                wiped = here.g * inside * close;
             }
         }
 
-        // The small drops and specks, everywhere.
-        [branch]
-        if (amount > 0.01)
-        {
-            float4 fine = WS_RainDrops(st, amount, wiped, inMaps, dist) * close;
-            water = max(water, fine.x);
-            slope += fine.yz;
-        }
+        // There are no stand-in drops any more: every drop drawn is one the simulation holds. (The
+        // patterned ones that used to fill in beyond the maps are still in this file, WS_RainDrops,
+        // not called.)
 
         // A thin film of water over the whole surface while it rains: slow, wide ripples that run
         // the way the large drops do. Off unless asked for.
@@ -968,10 +1021,16 @@ float WS_Rain(float3 camRel, float3 geomN, bool terrain, float open, float frost
 
         // Frost: fine, rough grain over the whole of a wet pane, like frosted glass. A drop and
         // its fresh path are clear of it.
-        // Strongest in the heaviest rain in still air; it thins as the rain eases, and with the wind
-        // much sooner than the drops do (half gone at about a third of the peak wind speed). It drifts the way the drops go, as fast as the slowest of the small drops.
-        float frostWind = shear * 4.0;
-        float frosted = frost * reached * level / (1.0 + frostWind * frostWind) * (1.0 - max(wiped, water)) * close;
+        // How much frost there is has been built up by the plugin over time (it gathers as rain
+        // lands and is stripped by fast air; see ShelterFeed.RunDrops) and arrives in `frost`. Here it
+        // is only thinned on the faces the air is crossing fastest right now, so a pane out of the
+        // wind keeps what it has. It drifts the way the drops go, as fast as the slowest of the small drops.
+        //
+        // The thinning by face is immediate both ways: a pane the air stops crossing shows at once
+        // whatever frost the ship still has built up.
+        float frostHold = ws_more.x > 0.01 ? ws_more.x : 1.0;
+        float frostWind = shear * 4.0 / (frostHold * frostHold);
+        float frosted = frost * reached / (1.0 + frostWind * frostWind) * (1.0 - max(wiped, water)) * close;
 
         [branch]
         if (frosted > 0.01)
@@ -1170,12 +1229,24 @@ void WS_ApplyGlass(PixelInterface pixel, inout float4 color, out float weight)
             TextureRefraction.GetDimensions(size.x, size.y);
             bool hasScene = size.x > 1.0;
 
-            float mist = hasScene ? saturate(WS_Storm().z) * saturate(ws_simOrigin.w * 3.0) * (0.6 + 0.4 * saturate(ws_simOrigin.w)) * (1.0 - extra.x) : 0.0;
+            float seen = saturate((WS_RAIN_RANGE - length(camRel)) / WS_RAIN_FADE);
+            float mist = hasScene ? saturate(WS_Storm().z) * saturate(ws_simOrigin.w * 3.0) * (0.6 + 0.4 * saturate(ws_simOrigin.w)) * (1.0 - extra.x) * seen : 0.0;
             float film = hasScene ? extra.y : 0.0;
             float frost = hasScene ? smoothstep(0.0, 0.1, extra.z) : 0.0;
 
             // How much of this pixel the water takes over from the bare pane.
             float cover = saturate(max(max(water, frost), max(mist, film)));
+
+            // The game does not draw see-through things in order of distance; it mixes all that lie
+            // along a line of sight by weight. Where the water takes over the pane, a billboard behind
+            // it (thruster flame, drill dust, a storm wall) is mostly lost; where it does not, the
+            // billboard shows in full. With mist cleared in streaks, that printed the streaks onto
+            // every billboard behind the glass, in reverse. So a pane that has mist, frost or film
+            // anywhere on it is taken over by the same share all over, wiped paths included: the
+            // billboard then shows evenly through it, dimmed, and the streaks are only in the mist.
+            float wholePane = max(max(saturate(WS_Storm().z) * saturate(ws_simOrigin.w * 3.0), ws_simInfo.w), film);
+            float even = hasScene ? 0.65 * smoothstep(0.0, 0.05, wholePane) * seen : 0.0;
+            cover = max(cover, even);
 
             [branch]
             if (cover > 0.001)

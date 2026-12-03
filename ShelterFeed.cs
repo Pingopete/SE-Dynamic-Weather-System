@@ -46,19 +46,20 @@ namespace WeatherSurfaces
         //   121    x the clock drops come and go on (seconds, faster in heavier rain, wrapped), y storm intensity now, z mist on glass, w water film
         //   122    rain drop simulation: xyz middle of its square in the grid's own metres, w which entry it belongs to (-1 none)
         //   123    xyz what to take off a position in that entry's box to get the grid's own metres, w how hard it is raining (eased)
-        //   124    x metres the water maps repeat over, y half the side of the square in use, z metres per map pixel, w frost on glass
+        //   124    x metres the water maps repeat over, y half the side of the square in use, z metres per map pixel, w frost on glass: the setting times how much has built up
         // New fields are added at the END, so a shader built for an older layout still reads what it expects
         // during the moments after a hot reload when it is still the one in use.
         private const int HeaderVectors = 7;
         private const int EntryVectors = 6;
         private const int MotionVectors = 2 + Scene.MaxEntries * 2;   // one pair for the ground, one per entry
-        private const int TailVectors = 1 + 1 + Scene.MaxEntries + 1 + 1 + MotionVectors * 3 + 1 + 3;
+        private const int TailVectors = 1 + 1 + Scene.MaxEntries + 1 + 1 + MotionVectors * 3 + 1 + 3 + 1;
         private const int AirIndex = RainIndex + 4;
         private const int MotionIndex = AirIndex + 4;
         private const int MotionMIndex = MotionIndex + MotionVectors * 4;
         private const int MotionSIndex = MotionMIndex + MotionVectors * 4;
         private const int StormIndex = MotionSIndex + MotionVectors * 4;
         private const int SimIndex = StormIndex + 4;
+        private const int MoreIndex = SimIndex + 12;
         private const int FlowIndex = PlanetIndex + 4;
         private const int RainIndex = FlowIndex + 4 + Scene.MaxEntries * 4;
         private const int PlanetIndex = (HeaderVectors + Scene.MaxEntries * EntryVectors) * 4;
@@ -196,6 +197,7 @@ namespace WeatherSurfaces
                 // Seconds since the game thread last added up the drop travel. Capped, so drops stop when the game is paused.
                 double ahead = (System.Diagnostics.Stopwatch.GetTimestamp() - Frame.MotionTicks) / (double)System.Diagnostics.Stopwatch.Frequency;
                 RunDrops(device, camera, ahead);
+                Visor.Step(device, _dropSeconds, _dropLevel, _frostBuilt);
                 Fill(data.Data, Frame, camera, _view != null, (float)Math.Max(0.0, Math.Min(ahead, 0.1)));
                 device.ImmediateContext.UpdateSubresource(ref data, _constants);
             }
@@ -207,8 +209,20 @@ namespace WeatherSurfaces
 
         private static int _simEntry = -1;
         private static Vector3 _simCentre, _simOrigin;
-        private static float _dropLevel;
+        private static float _dropLevel, _dropSeconds;
+
+        /// <summary>For the visor's drawing pass: the graphics device, and the game's finished picture of the world.</summary>
+        internal static Device CurrentDevice()
+        {
+            return _device != null ? _device() : null;
+        }
+
+        internal static ShaderResourceView SceneColor()
+        {
+            return _sceneColor != null ? _sceneColor() : null;
+        }
         private static long _lastDrops;
+        private static float _frostBuilt;
         private static long _easedFor;
         private static Vector3 _easedAir, _easedPane;
 
@@ -217,14 +231,24 @@ namespace WeatherSurfaces
         /// <summary>Which grid the rain drop simulation belongs to at the moment (an entity id), 0 for none.</summary>
         public static long SimGrid => _simGrid;
 
+        /// <summary>For the menu: whether the simulation ran this frame, and whether the camera is inside the box of the grid it is on.</summary>
+        public static bool SimRunning => _simEntry >= 0;
+        public static bool SimInside;
+
         // Which tracked grid the simulation should belong to. It stays with the grid it has for as
         // long as the camera is within reach of that grid: changing grids throws every drop away, and
         // picking afresh each frame did exactly that whenever the camera came near a smaller grid (a
         // door on a hinge, a parked rover, a rotor head). Otherwise the largest grid within reach.
         private static int PickSimEntry(Vector3D camera)
         {
-            int best = -1;
-            float bestVolume = -1f;
+            // In order: the grid the player is seated in; the grid in use, while the camera is inside
+            // its box; the largest grid the camera is inside; the grid in use, while it is within
+            // reach; the largest within reach. (Reach is 15 m. Staying with the grid in use for as
+            // long as it was within reach, as this did when reach was under 2 m, kept the drops on
+            // a parked ship while the player walked all over the base beside it.)
+            int best = -1, current = -1, bestInside = -1;
+            bool currentInside = false;
+            float bestVolume = -1f, bestInsideVolume = -1f;
             for (int i = 0; i < Frame.Count; i++)
             {
                 ref Scene.Entry entry = ref Frame.Entries[i];
@@ -233,13 +257,25 @@ namespace WeatherSurfaces
 
                 Vector3D local = Vector3D.Transform(entry.Rides ? Frame.CameraThen : camera, entry.WorldInv);
                 Vector3D cell = local * entry.Scale + entry.Offset;
-                Vector3D margin = entry.Scale * DropSim.Reach;
+                Vector3D margin = entry.Scale * DropSim.FarReach;
                 if (cell.X < -margin.X || cell.Y < -margin.Y || cell.Z < -margin.Z
                     || cell.X > entry.Size.X + margin.X || cell.Y > entry.Size.Y + margin.Y || cell.Z > entry.Size.Z + margin.Z)
                     continue;
 
-                if (entry.Id == _simGrid)
+                // The grid the player is in comes before everything; then the grid already in use.
+                if (entry.Own)
+                {
+                    _simGrid = entry.Id;
+                    SimInside = true;
                     return i;
+                }
+
+                bool within = cell.X >= 0 && cell.Y >= 0 && cell.Z >= 0 && cell.X <= entry.Size.X && cell.Y <= entry.Size.Y && cell.Z <= entry.Size.Z;
+                if (entry.Id == _simGrid)
+                {
+                    current = i;
+                    currentInside = within;
+                }
 
                 float volume = (float)(entry.Size.X / entry.Scale.X * entry.Size.Y / entry.Scale.Y * entry.Size.Z / entry.Scale.Z);
                 if (volume > bestVolume)
@@ -247,7 +283,20 @@ namespace WeatherSurfaces
                     bestVolume = volume;
                     best = i;
                 }
+
+                if (within && volume > bestInsideVolume)
+                {
+                    bestInsideVolume = volume;
+                    bestInside = i;
+                }
             }
+
+            SimInside = currentInside || bestInside >= 0;
+            if (current >= 0 && (currentInside || bestInside < 0))
+                return current;
+
+            if (bestInside >= 0)
+                best = bestInside;
 
             if (best >= 0)
                 _simGrid = Frame.Entries[best].Id;
@@ -265,11 +314,26 @@ namespace WeatherSurfaces
             // No game updates for a while means the game is paused or loading: hold everything still.
             if (sinceGameUpdate > 0.25)
                 seconds = 0f;
+            _dropSeconds = seconds;
 
             // Drops follow how hard it is raining now, eased over a few seconds.
             bool raining = WeatherState.Type == WeatherState.TypeRain;
             float want = raining ? WeatherState.Intensity : 0f;
             _dropLevel += MathHelper.Clamp(want - _dropLevel, -seconds / 3f, seconds / 3f);
+
+            // Frost is built up, not switched on. It gathers as rain lands (at a rain rate of 1 in the
+            // heaviest rain, about 45 seconds from bare to full), is stripped off by fast air in a
+            // second or two, and once stripped has to gather again from wherever it got to. When
+            // the rain stops it goes over half a minute.
+            Vector3 frostAir = _simEntry >= 0 ? _easedAir : WeatherState.Air * WeatherState.AirScale;
+            float frostHold = Math.Max(WeatherState.RainFrostHold, 0.1f);
+            float frostWind = frostAir.LengthSquared() * MathHelper.Clamp(WeatherState.AirDensity, 0f, 2f) / 1600f * 4f / (frostHold * frostHold);
+            // Gathering closes 95% of the gap to full in the build time, in the heaviest rain. (It used
+            // to go with the rain rate as well, up to four times over, so at today's rates the
+            // setting was a quarter of what it said.)
+            float gather = _dropLevel * MathHelper.Clamp(WeatherState.RainDropAmountNow, 0f, 1f) * 3f / Math.Max(WeatherState.RainFrostSeconds, 0.5f) * (1f - _frostBuilt);
+            float strip = _frostBuilt * frostWind * frostWind * 1.5f + (_dropLevel < 0.05f ? _frostBuilt / 30f : 0f);
+            _frostBuilt = MathHelper.Clamp(_frostBuilt + seconds * (gather - strip), 0f, 1f);
 
             _simEntry = -1;
             if (_dropLevel <= 0f && DropSim.DropCount == 0)
@@ -284,7 +348,7 @@ namespace WeatherSurfaces
 
                 Vector3D local = Vector3D.Transform(entry.Rides ? Frame.CameraThen : camera, entry.WorldInv);
                 Vector3D cell = local * entry.Scale + entry.Offset;
-                Vector3D margin = entry.Scale * DropSim.Reach;
+                Vector3D margin = entry.Scale * DropSim.FarReach;
                 if (cell.X < -margin.X || cell.Y < -margin.Y || cell.Z < -margin.Z
                     || cell.X > entry.Size.X + margin.X || cell.Y > entry.Size.Y + margin.Y || cell.Z > entry.Size.Z + margin.Z)
                     continue;
@@ -316,7 +380,8 @@ namespace WeatherSurfaces
                     Spread = WeatherState.RainSpread,
                     SmallGrip = WeatherState.RainSmallGrip,
                     Jag = WeatherState.RainJag,
-                    Surface = Frame.Surface,
+                    Surfaces = Frame.Surfaces,
+                    WipeSeconds = WeatherState.RainFrostSeconds,
                     Pane = _easedPane.LengthSquared() > 0.25f ? Vector3.Normalize(_easedPane) : Vector3.Zero,
                     Slip = 1f / Math.Max(WeatherState.RainFriction, 0.1f),
                 };
@@ -382,7 +447,8 @@ namespace WeatherSurfaces
             f[SimIndex + 8] = DropSim.Period;
             f[SimIndex + 9] = DropSim.Reach;
             f[SimIndex + 10] = DropSim.Period / DropSim.Resolution;
-            f[SimIndex + 11] = WeatherState.RainFrost;
+            f[SimIndex + 11] = WeatherState.RainFrost * _frostBuilt;
+            f[MoreIndex] = WeatherState.RainFrostHold;
 
             for (int i = 0; i < frame.Count; i++)
             {
@@ -597,6 +663,7 @@ namespace WeatherSurfaces
             try { view?.Dispose(); } catch { }
             try { texture?.Dispose(); } catch { }
             try { constants?.Dispose(); } catch { }
+            Visor.Reset();
             DropSim.Reset();
         }
 

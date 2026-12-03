@@ -216,7 +216,7 @@ namespace WeatherSurfaces
                         if (option == "size") WeatherState.RainDropSize = MathHelper.Clamp(dropValue, 0.4f, 3f);
                         else if (option == "amount")
                         {
-                            WeatherState.RainDropAmount = MathHelper.Clamp(dropValue, 0f, 4f);
+                            WeatherState.RainDropAmount = MathHelper.Clamp(dropValue, 0f, 20f);
                             WeatherState.RainDropAmountAuto = false;
                         }
                         else if (option == "push") WeatherState.RainWindPush = MathHelper.Clamp(dropValue, 0f, 4f);
@@ -237,7 +237,7 @@ namespace WeatherSurfaces
                     }
                     else
                     {
-                        Say("Usage: /ws drops size <0.4 to 3> | amount <0 to 4>|auto | bend <0 to 3> | push <0 to 4> | mist <0 to 1> | frost <0 to 1> | film <0 to 2> | peak <m/s> | large <0.4 to 3> | friction <0.25 to 4> | wander <0 to 2> | vary <0 to 1.5> | spread <0 to 2> | grip <0 to 2> | jag <0 to 2>");
+                        Say("Usage: /ws drops size <0.4 to 3> | amount <0 to 20>|auto | bend <0 to 3> | push <0 to 4> | mist <0 to 1> | frost <0 to 1> | film <0 to 2> | peak <m/s> | large <0.4 to 3> | friction <0.25 to 4> | wander <0 to 2> | vary <0 to 1.5> | spread <0 to 2> | grip <0 to 2> | jag <0 to 2>");
                     }
                     break;
 

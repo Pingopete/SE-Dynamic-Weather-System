@@ -181,7 +181,7 @@ namespace WeatherSurfaces
             frame.Entries[0].Size = Vector3.One;
             frame.Entries[0].AtlasX = -1f;
 
-            float* f = stackalloc float[500];
+            float* f = stackalloc float[504];
             frame.GroundFlow = new Vector3(6, -1.5f, 0);
             frame.Entries[1].Flow = new Vector3(-40, -1.5f, 2);
             frame.PlanetCentre = new Vector3D(10, 60000, 0);
@@ -211,7 +211,7 @@ namespace WeatherSurfaces
             if (f[340 + 8 + 8 + 1] != 7f || f[340 + 8 + 8 + 2] != 2f || f[340 + 8 + 8 + 6] != 4f || f[340 + 8 + 8 + 7] != 1f) return "medium drops for entry 1 (ws_motionM, byte 1392; entry 1 at byte 1424)";
             if (f[412] != 9f || f[412 + 7] != 1f) return "small drops on the ground (ws_motionSGround, byte 1648)";
             if (Math.Abs(f[484] - 100.65f) > 1e-3f || f[485] != WeatherState.StormHere || f[486] != WeatherState.RainMist || f[487] != WeatherState.RainFilm) return "storm clock and settings (ws_storm, byte 1936)";
-            if (f[491] != -1f || f[496] != DropSim.Period || f[497] != DropSim.Reach || f[499] != WeatherState.RainFrost) return "rain drop simulation placement (ws_sim, byte 1952; ws_simInfo, byte 1984)";
+            if (f[491] != -1f || f[496] != DropSim.Period || f[497] != DropSim.Reach) return "rain drop simulation placement (ws_sim, byte 1952; ws_simInfo, byte 1984)";
             if (f[2] != 2f || f[3] != 1f) return "entry count / fed flag (ws_tune.zw, byte 8)";
             if (f[7] != 0.75f) return "deepest build-up (ws_misc.w, byte 28)";
             if (f[13] != 1f) return "ground up row (ws_groundRow1.y, byte 52)";

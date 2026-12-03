@@ -64,6 +64,9 @@ namespace WeatherSurfaces
                 ShelterFeed.Apply(_harmony);
                 ShaderMemo.Apply(_harmony);
                 Scene.ApplyCameraHook(_harmony);
+                Visor.Apply(_harmony);
+                // VanillaWeather.Apply(_harmony) is left out on purpose: the game's own weather is to run
+                // exactly as the game has it for now. The code is still in VanillaWeather.cs.
 
                 // If the override on disk is already current it is active straight away. Shaders the game
                 // compiled before the first load were built without it, so they then need one reload; after
@@ -96,6 +99,7 @@ namespace WeatherSurfaces
             PollMenuHotkey();
             WeatherState.UpdateFromGame();
             Scene.Update();
+            Visor.UpdateGame();
             Settings.Update();
         }
 

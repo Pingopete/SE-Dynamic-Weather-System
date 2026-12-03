@@ -85,7 +85,7 @@ namespace WeatherSurfaces
                 case "scatter": WeatherState.Scatter = Clamp(value, WeatherState.Scatter, 0f, 1f); break;
                 case "probe": WeatherState.Probe = Clamp(value, WeatherState.Probe, 0.1f, 2f); break;
                 case "rainDropSize": WeatherState.RainDropSize = Clamp(value, WeatherState.RainDropSize, 0.4f, 3f); break;
-                case "rainDropAmount": WeatherState.RainDropAmount = Clamp(value, WeatherState.RainDropAmount, 0f, 4f); break;
+                case "rainDropAmount": WeatherState.RainDropAmount = Clamp(value, WeatherState.RainDropAmount, 0f, 20f); break;
                 case "rainDropAmountAuto": WeatherState.RainDropAmountAuto = value == "1"; break;
                 case "rainBend": WeatherState.RainBend = Clamp(value, WeatherState.RainBend, 0f, 3f); break;
                 case "rainWindPush": WeatherState.RainWindPush = Clamp(value, WeatherState.RainWindPush, 0f, 4f); break;
@@ -101,7 +101,17 @@ namespace WeatherSurfaces
                 case "rainMist": WeatherState.RainMist = Clamp(value, WeatherState.RainMist, 0f, 1f); break;
                 case "rainWarble": WeatherState.RainFilm = Clamp(value, WeatherState.RainFilm, 0f, 2f); break;
                 case "rainFrost": WeatherState.RainFrost = Clamp(value, WeatherState.RainFrost, 0f, 1f); break;
+                case "rainFrostSeconds": WeatherState.RainFrostSeconds = Clamp(value, WeatherState.RainFrostSeconds, 1f, 15f); break;
+                case "rainFrostHold": WeatherState.RainFrostHold = Clamp(value, WeatherState.RainFrostHold, 0.25f, 6f); break;
+                case "rainVisor": WeatherState.RainVisor = value == "1"; break;
+                case "rainVisorBend": WeatherState.RainVisorBend = Clamp(value, WeatherState.RainVisorBend, 0f, 20f); break;
+                case "rainVisorAmount": WeatherState.RainVisorAmount = Clamp(value, WeatherState.RainVisorAmount, 0f, 5f); break;
                 case "rainGlassOnly": WeatherState.RainGlassOnly = value == "1"; break;
+                case "vanillaIndoors": WeatherState.VanillaIndoors = value == "1"; break;
+                case "menuGroup": WsMenu.SavedGroup = (int)Clamp(value, 0f, 0f, 2f); break;
+                case "menuScroll0": WsMenu.SetSavedScroll(0, Clamp(value, 0f, 0f, 100f)); break;
+                case "menuScroll1": WsMenu.SetSavedScroll(1, Clamp(value, 0f, 0f, 100f)); break;
+                case "menuScroll2": WsMenu.SetSavedScroll(2, Clamp(value, 0f, 0f, 100f)); break;
                 case "shelter": WeatherState.ShelterEnabled = value == "1"; break;
                 case "terrain": WeatherState.TerrainEnabled = value == "1"; break;
                 case "debug": WeatherState.DebugView = value == "1"; break;
@@ -140,7 +150,16 @@ namespace WeatherSurfaces
             sb.Append("rainMist=").AppendLine(Text(WeatherState.RainMist));
             sb.Append("rainWarble=").AppendLine(Text(WeatherState.RainFilm));
             sb.Append("rainFrost=").AppendLine(Text(WeatherState.RainFrost));
+            sb.Append("rainFrostSeconds=").AppendLine(Text(WeatherState.RainFrostSeconds));
+            sb.Append("rainFrostHold=").AppendLine(Text(WeatherState.RainFrostHold));
+            sb.Append("rainVisor=").AppendLine(WeatherState.RainVisor ? "1" : "0");
+            sb.Append("rainVisorBend=").AppendLine(Text(WeatherState.RainVisorBend));
+            sb.Append("rainVisorAmount=").AppendLine(Text(WeatherState.RainVisorAmount));
             sb.Append("rainGlassOnly=").AppendLine(WeatherState.RainGlassOnly ? "1" : "0");
+            sb.Append("vanillaIndoors=").AppendLine(WeatherState.VanillaIndoors ? "1" : "0");
+            sb.Append("menuGroup=").AppendLine(WsMenu.SavedGroup.ToString(CultureInfo.InvariantCulture));
+            for (int i = 0; i < 3; i++)
+                sb.Append("menuScroll").Append(i).Append('=').AppendLine(Text(WsMenu.GetSavedScroll(i)));
             sb.Append("shelter=").AppendLine(WeatherState.ShelterEnabled ? "1" : "0");
             sb.Append("terrain=").AppendLine(WeatherState.TerrainEnabled ? "1" : "0");
             sb.Append("debug=").AppendLine(WeatherState.DebugView ? "1" : "0");
