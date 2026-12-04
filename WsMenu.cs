@@ -379,7 +379,7 @@ namespace WeatherSurfaces
                 "Puts the game's own cloud layers and its weather out of sight, so the model's layer is the only weather showing. The game's clouds are simply not drawn, and its weather is held at no strength: no fog, rain, sound or lightning from it, and it no longer changes what solar panels and wind turbines get. Nothing is deleted; turn this off and it all comes back.");
             AddToggle(ref y, "Model drives the weather here", () => WeatherState.SkyDrive, v => WeatherState.SkyDrive = v,
                 "The model sets the storm strength where you are from the rain on its map: under a raining part of the map the surface effects come on, at the strength the map has, and ease off as it passes. Wind set to auto takes its direction and speed from the model too. The Intensity slider does nothing while this is on; your own setting comes back when it is turned off.");
-            AddSlider(ref y, "Time speed (x)", 0f, 2000f, 0, () => WeatherState.SkySpeed, v => WeatherState.SkySpeed = v, 120f, null,
+            AddRatioSlider(ref y, "Time speed (x)", 2000f, () => WeatherState.SkySpeed, v => WeatherState.SkySpeed = v, 120f,
                 "How fast the planet's weather runs against your own time. At 120 a minute of yours is two hours of weather. 0 stops it. Above a few hundred the model cannot keep up on every update and runs as fast as it can.");
             AddSlider(ref y, "Pressure systems", 0f, 24f, 0, () => WeatherState.SkySystems, v => WeatherState.SkySystems = v, 7f, null,
                 "How many slow-moving lows and highs are kept going at once. They are only wind: air turning round a middle, rising in a low and sinking in a high. Storms form where they lift humid air. 0 leaves only the bands of wind, the mountains and the warm wet ground to make weather.");
@@ -422,7 +422,9 @@ namespace WeatherSurfaces
             AddSlider(ref y, "Wisp size (m)", 300f, 6000f, 0, () => WeatherState.CloudWisp, v => WeatherState.CloudWisp = v, 1700f, null,
                 "The scale of the fine detail that eats into the edges of the lumps.");
             AddSlider(ref y, "Edge wisps", 0f, 1f, 2, () => WeatherState.CloudErode, v => WeatherState.CloudErode = v, 0.62f, null,
-                "How much the fine detail eats into the edges. 0 leaves smooth, solid blobs; high values make ragged, torn edges and thin the smaller heaps away.");
+                "How much the fine detail eats into the edges. The edges are bitten into by rounded noise at three sizes, each much finer than the last, which leaves small rounded bumps. 0 leaves smooth, solid blobs; high values cut deep and thin the smaller heaps away.");
+            AddSlider(ref y, "Edge hardness", 1f, 12f, 1, () => WeatherState.CloudSharp, v => WeatherState.CloudSharp = v, 2f, null,
+                "How suddenly the cloud begins at its edge. At 1 it thins away gradually and the edge is soft and hazy. Higher and it is solid nearly to the edge, so the bumps the wisps cut show crisply, like the hard outline of a heaped cloud.");
             AddSlider(ref y, "Wind drift", 0f, 0.5f, 2, () => WeatherState.CloudDrift, v => WeatherState.CloudDrift = v, 0.16f, null,
                 "How far the weather model's wind carries the shapes before they are started again. Higher shows more movement, and draws the shapes out more where the wind differs from place to place.");
 
@@ -434,16 +436,33 @@ namespace WeatherSurfaces
             AddSlider(ref y, "Light on the underside", 0f, 2f, 2, () => WeatherState.CloudUnderlight, v => WeatherState.CloudUnderlight = v, 0.6f, null,
                 "Light from the sky and off the ground, which is all that lights the underside and the shaded folds. Lower for darker, heavier bases; higher for softer, paler cloud.");
 
+            AddSlider(ref y, "Sunset colour", 0f, 4f, 2, () => WeatherState.CloudSunset, v => WeatherState.CloudSunset = v, 1f, null,
+                "How strongly the air colours low sunlight. Sunlight reaching cloud near the edge of night has come a long way through the air, which takes the blue out first: yellow, then orange, then deep red, then nothing where the planet is in the way, with a dim purple from the sky left on the cloud beyond. Higher and the colour starts further into the day side and goes deeper. 0 leaves sunlight white right up to the shadow of the planet.");
+            AddSlider(ref y, "Haze", 0f, 4f, 2, () => WeatherState.CloudHaze, v => WeatherState.CloudHaze = v, 1f, null,
+                "How much the air between you and the cloud pales it. Far cloud takes on the colour of the lit air in front of it (blue-white by day, red at dusk) and keeps its shape. 0 leaves far cloud as crisp as near.");
+            AddSlider(ref y, "Shadows on the ground", 0f, 1f, 2, () => WeatherState.CloudGroundShadow, v => WeatherState.CloudGroundShadow = v, 0.6f, null,
+                "How dark the shadow of the cloud is on the ground, on ships and on anything else under it. At 1 no direct sunlight gets through thick cloud.");
+            AddToggle(ref y, "Shadows in the game's sunlight", () => WeatherState.CloudSunShadow, v => WeatherState.CloudSunShadow = v,
+                "On: cloud shadow is given to the game's own lighting as shadow, the same as the shadow of a mountain. Only sunlight is cut; lamps, glowing things and the light of the sky are not, and the game's haze lies over the shadow as it does over everything else. Off: the shadow is laid over the finished picture, which dims everything alike, haze included, and looks pasted on at a distance. Needs the game's shadows turned on in its graphics settings; if they are off, the old way is used.");
+            AddSlider(ref y, "Overcast dimming", 0f, 1f, 2, () => WeatherState.CloudOvercast, v => WeatherState.CloudOvercast = v, 0.5f, null,
+                "How much thick cloud overhead dims the light of the sky on everything near you, so that under an overcast the shade is dull as well as the sun being gone. It follows the weather model's cloud where you are, and eases in and out.");
+            AddSlider(ref y, "Shafts of light", 0f, 4f, 2, () => WeatherState.CloudRays, v => WeatherState.CloudRays = v, 1f, null,
+                "Beams of sunlight and bars of shadow in the air under broken cloud, seen from below the cloud base. Strongest looking towards the sun. 0 turns them off, which also saves some of the cost.");
+
             AddSection(ref y, "Cost");
+            AddSlider(ref y, "Draw scale (1/x)", 1f, 4f, 0, () => WeatherState.CloudScale, v => WeatherState.CloudScale = v, 2f, null,
+                "The cloud is worked out on a picture this many times smaller than the screen each way, and built up to full size over several frames. At 2 a quarter of the pixels are worked out each frame, at 3 a ninth, at 4 a sixteenth. This is the setting that saves the most. 1 works out every pixel every frame.");
+            AddSlider(ref y, "Build-up (frames)", 1f, 128f, 0, () => WeatherState.CloudFrames, v => WeatherState.CloudFrames = v, 12f, null,
+                "How many frames the picture of the cloud is built up over. More is smoother and sharper when you are still, but cloud takes longer to settle after you turn or move fast. 1 shows each frame's rough picture as it is.");
             AddSlider(ref y, "Cloud quality (steps)", 8f, 128f, 0, () => WeatherState.SkySteps, v => WeatherState.SkySteps = v, 48f, null,
-                "How many steps each line of sight is walked in through the cloud. More is smoother and costs more of the graphics card: this is the setting to lower if the clouds cost too many frames.");
+                "How many steps each line of sight is walked in through the cloud. More is smoother and costs more of the graphics card. With the build-up over frames this can be lower than it looks like it should be.");
 
             y += 0.004f;
             MyGuiControlLabel clouds = Label(string.Empty, new Vector2(Left, y), 0.48f, "White");
             clouds.OriginAlign = MyGuiDrawAlignEnum.HORISONTAL_LEFT_AND_VERTICAL_TOP;
             Add(clouds);
             _readouts.Add(new ReadoutBinding(clouds, () => Sky.Status));
-            y += 0.05f;
+            y += 0.10f;
         }
 
         private void AddTab(Vector2 position, float width, string caption, int group, string tooltip)
@@ -631,6 +650,24 @@ namespace WeatherSurfaces
             y += SliderRow;
         }
 
+        // A slider from 0 to `max` whose travel is by ratio and not by amount: each step along it
+        // multiplies the value, so the low end has room for 1, 2 and 5 and the high end still reaches
+        // `max`. The far left is exactly 0.
+        private void AddRatioSlider(ref float y, string label, float max, Func<float> get, Action<float> set, float defaultValue, string tooltip)
+        {
+            double whole = Math.Log(1.0 + max);
+            Func<float, float> along = value => (float)(Math.Log(1.0 + Math.Max(value, 0f)) / whole);
+            Func<float, float> valueAt = place =>
+            {
+                double value = Math.Exp(MathHelper.Clamp(place, 0f, 1f) * whole) - 1.0;
+                value = value < 10.0 ? Math.Round(value * 10.0) / 10.0 : value < 100.0 ? Math.Round(value) : Math.Round(value / 5.0) * 5.0;
+                return (float)Math.Min(value, max);
+            };
+
+            AddSlider(ref y, label, 0f, 1f, 3, () => along(get()), place => set(valueAt(place)), along(defaultValue), null, tooltip);
+            _sliders[_sliders.Count - 1].Show = () => get().ToString(get() < 10f ? "0.0" : "0", CultureInfo.InvariantCulture);
+        }
+
         private void AddToggle(ref float y, string label, Func<bool> get, Action<bool> set, string tooltip)
         {
             MyGuiControlLabel labelControl = Label(label, new Vector2(Left, y), 0.56f, "White");
@@ -783,6 +820,9 @@ namespace WeatherSurfaces
             private readonly Func<bool> _locked;
             private float _lastValue;
 
+            /// <summary>What to write beside the slider, where that is not simply the slider's own number.</summary>
+            public Func<string> Show;
+
             public SliderBinding(WsSlider slider, MyGuiControlLabel valueLabel, int decimals, Func<float> get, Action<float> set, float defaultValue, Func<bool> locked)
             {
                 _slider = slider;
@@ -832,7 +872,7 @@ namespace WeatherSurfaces
                 _slider.Locked = _locked != null && _locked();
                 _slider.Value = _get();
                 _lastValue = _slider.Value; // the slider clamps
-                _valueLabel.Text = _get().ToString("F" + _decimals, CultureInfo.InvariantCulture);
+                _valueLabel.Text = Show != null ? Show() : _get().ToString("F" + _decimals, CultureInfo.InvariantCulture);
             }
         }
 

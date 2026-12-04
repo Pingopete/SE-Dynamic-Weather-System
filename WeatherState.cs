@@ -161,6 +161,19 @@ namespace WeatherSurfaces
         public static float CloudSwirl = 0.2f;
         public static float CloudDrift = 0.16f;     // how far the wind carries the lumps before they start again
         public static float CloudUnderlight = 0.6f; // light on the underside
+        public static bool CloudSunShadow = true;       // cloud shadow goes into the game's own sunlight (SunShadow.cs); off, it is laid over the finished picture
+        public static float CloudOvercast = 0.5f;       // how much thick cloud overhead dims the light of the sky on everything near
+
+        /// <summary>How much cloud is overhead, 0 to 1, eased. And what the game's sky light is multiplied by for it (render thread reads this).</summary>
+        public static float Overcast;
+        public static float AmbientDim = 1f;
+        public static float CloudGroundShadow = 0.6f;   // how dark cloud shadow on the ground is
+        public static float CloudRays = 1f;         // shafts of light and shadow in the air under the cloud
+        public static float CloudHaze = 1f;         // how much the air between pales far cloud
+        public static float CloudSunset = 1f;       // how strongly the air reddens low sunlight
+        public static float CloudSharp = 2f;        // how hard the edge of the cloud is
+        public static float CloudScale = 2f;        // the walk is done on a picture this many times smaller each way
+        public static float CloudFrames = 12f;      // frames the kept picture is built up over
         public static float SkySteps = 48f;         // steps along each line of sight through the cloud
 
         /// <summary>The share of the rain that gets round as fine spray to surfaces it does not fall on directly. See DropSim.Exposure.</summary>
@@ -395,6 +408,11 @@ namespace WeatherSurfaces
             }
 
             _driving = driving;
+
+            // Thick cloud overhead takes the light of the sky down with it, for everything near the camera.
+            float overhead = SkyModel && WeatherMap.HereValid ? MathHelper.Clamp(WeatherMap.HereCloud * 1.8f, 0f, 1f) * AirPressure : 0f;
+            Overcast += (overhead - Overcast) * 0.05f;
+            AmbientDim = 1f - 0.7f * MathHelper.Clamp(CloudOvercast, 0f, 1f) * Overcast;
 
             float angle = WindAngle;
             float speed = WindSpeed;

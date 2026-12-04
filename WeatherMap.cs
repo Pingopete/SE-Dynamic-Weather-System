@@ -92,6 +92,7 @@ namespace WeatherSurfaces
         /// </summary>
         public static bool HereValid;
         public static float HereRain;
+        public static float HereCloud;
         public static Vector3 HereWind;
 
         private static float _meanGround = 60000f;     // the radius of the low ground: what cloud height is measured from
@@ -777,6 +778,7 @@ namespace WeatherSurfaces
             float cosLat = (float)Math.Cos(lat), sinLat = (float)Math.Sin(lat), cosLon = (float)Math.Cos(lon), sinLon = (float)Math.Sin(lon);
             HereWind = new Vector3(-sinLon, 0f, cosLon) * windEast + new Vector3(-sinLat * cosLon, cosLat, -sinLat * sinLon) * windNorth;
             HereRain = MathHelper.Clamp(Between(Rain, fx, fy), 0f, 1f);
+            HereCloud = Math.Max(Between(_cloud, fx, fy), 0f);
             HereValid = true;
 
             float cover = 0f, wetting = 0f;

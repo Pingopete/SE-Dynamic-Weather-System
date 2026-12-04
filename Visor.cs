@@ -1166,6 +1166,18 @@ float4 PSBake(VOut i) : SV_Target
             }
         }
 
+        /// <summary>The camera of the frame being drawn, as the game's renderer has it. False if it is not to be had.</summary>
+        internal static bool Camera(out Matrix view, out Matrix projection)
+        {
+            view = Matrix.Identity;
+            projection = Matrix.Identity;
+            if (_view == null || _projection == null)
+                return false;
+            view = _view();
+            projection = _projection();
+            return true;
+        }
+
         // Render thread. The finished picture of the world is in the game's main colour buffer.
         private static void WorldFinished()
         {

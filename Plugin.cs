@@ -66,6 +66,7 @@ namespace WeatherSurfaces
                 Scene.ApplyCameraHook(_harmony);
                 Visor.Apply(_harmony);
                 StockWeather.Apply(_harmony);
+                SunShadow.Apply(_harmony);
                 // VanillaWeather.Apply(_harmony) is left out on purpose: the game's own weather is to run
                 // exactly as the game has it for now. The code is still in VanillaWeather.cs.
 

@@ -206,8 +206,8 @@ if ($Clouds) {
     $modelArgs[0] = [int]$SkySteps
     $modelArgs[1] = [string]""
     $cells = $plugin.GetType("WeatherSurfaces.WeatherMap").GetMethod("SelfCheck", $all).Invoke($null, $modelArgs)
-    $names = @("orbit", "ground", "above", "under")
-    for ($n = 0; $n -lt 4; $n++) {
+    $names = @("orbit", "ground", "above", "under", "dusk")
+    for ($n = 0; $n -lt 5; $n++) {
         $a = New-Object object[] 3
         $a[0] = [byte[]]$cells; $a[1] = [string](Join-Path $Clouds ($names[$n] + ".png")); $a[2] = [int]$n
         Write-Host ("clouds: {0}" -f $plugin.GetType("WeatherSurfaces.Sky").GetMethod("Picture", $all).Invoke($null, $a))

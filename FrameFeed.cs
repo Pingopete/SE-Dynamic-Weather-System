@@ -31,6 +31,7 @@ namespace WeatherSurfaces
         private static int _voxelPad;                             // wind direction (3 floats)
         private static int _fogPad;                               // amount
         private static int _postRes0;                             // layer type
+        private static int _skyDiffuse = -1, _skySpecular = -1;   // the game's own two settings for the light of the sky, dimmed under thick cloud
 
         private static FieldInfo _dataField;
         private static MethodInfo _hook;
@@ -72,6 +73,18 @@ namespace WeatherSurfaces
                 {
                     Plugin.Log("Frame constants layout is not as expected; the overlay will stay off.");
                     return false;
+                }
+
+                try
+                {
+                    int light = Offset(frame, "EnvironmentLight", out Type lightType);
+                    _skyDiffuse = light + Offset(lightType, "AmbientDiffuseFactor", out _);
+                    _skySpecular = light + Offset(lightType, "AmbientSpecularFactor", out _);
+                }
+                catch (Exception ex)
+                {
+                    _skyDiffuse = _skySpecular = -1;
+                    Plugin.Log("The game's sky light settings were not found (" + ex.Message + "); thick cloud will not dim the light near you.");
                 }
 
                 _cameraPosition = BuildCameraAccessor();
@@ -173,6 +186,13 @@ namespace WeatherSurfaces
             fixed (T* pointer = &data)
             {
                 byte* b = (byte*)pointer;
+
+                float dim = WeatherState.AmbientDim;
+                if (_skyDiffuse >= 0 && _skySpecular + 4 <= _size && dim < 0.999f && dim > 0.05f)
+                {
+                    *(float*)(b + _skyDiffuse) *= dim;
+                    *(float*)(b + _skySpecular) *= dim;
+                }
 
                 *(float*)(b + _fogPad) = amount;
                 *(float*)(b + _postRes0) = WeatherState.Type;
