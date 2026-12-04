@@ -439,7 +439,7 @@ namespace WeatherSurfaces
             AddSlider(ref y, "Sunset colour", 0f, 4f, 2, () => WeatherState.CloudSunset, v => WeatherState.CloudSunset = v, 1f, null,
                 "How strongly the air colours low sunlight. Sunlight reaching cloud near the edge of night has come a long way through the air, which takes the blue out first: yellow, then orange, then deep red, then nothing where the planet is in the way, with a dim purple from the sky left on the cloud beyond. Higher and the colour starts further into the day side and goes deeper. 0 leaves sunlight white right up to the shadow of the planet.");
             AddSlider(ref y, "Haze", 0f, 4f, 2, () => WeatherState.CloudHaze, v => WeatherState.CloudHaze = v, 1f, null,
-                "How much the air between you and the cloud pales it. Far cloud takes on the colour of the lit air in front of it (blue-white by day, red at dusk) and keeps its shape. 0 leaves far cloud as crisp as near.");
+                "How much air there is to look through. With our own air on this is how thick the air is altogether: the depth of the blue of the sky and how soon far ground and far cloud pale. With it off, it is only how much far cloud pales.");
             AddSlider(ref y, "Shadows on the ground", 0f, 1f, 2, () => WeatherState.CloudGroundShadow, v => WeatherState.CloudGroundShadow = v, 0.6f, null,
                 "How dark the shadow of the cloud is on the ground, on ships and on anything else under it. At 1 no direct sunlight gets through thick cloud.");
             AddToggle(ref y, "Shadows in the game's sunlight", () => WeatherState.CloudSunShadow, v => WeatherState.CloudSunShadow = v,
@@ -447,7 +447,17 @@ namespace WeatherSurfaces
             AddSlider(ref y, "Overcast dimming", 0f, 1f, 2, () => WeatherState.CloudOvercast, v => WeatherState.CloudOvercast = v, 0.5f, null,
                 "How much thick cloud overhead dims the light of the sky on everything near you, so that under an overcast the shade is dull as well as the sun being gone. It follows the weather model's cloud where you are, and eases in and out.");
             AddSlider(ref y, "Shafts of light", 0f, 4f, 2, () => WeatherState.CloudRays, v => WeatherState.CloudRays = v, 1f, null,
-                "Beams of sunlight and bars of shadow in the air under broken cloud, seen from below the cloud base. Strongest looking towards the sun. 0 turns them off, which also saves some of the cost.");
+                "Beams of sunlight and bars of shadow in the air. With our own air on, 1 is full: air the sun does not reach gets no sunlight at all, and lower lets some through, down to none at 0 (values over 1 do nothing more). With it off, this is how strongly the game's picture is dimmed and brightened.");
+
+            AddSection(ref y, "Air");
+            AddToggle(ref y, "Our own air", () => WeatherState.OwnAir, v => WeatherState.OwnAir = v,
+                "On: the air is drawn by this plugin and the game's own is left out. The blue of the sky, the paling of far ground and far cloud, the red of dusk and the shafts of light are then all one thing, worked out along each line of sight: at every step the air is lit only if the sun gets to it, past cloud and past ships, blocks and ridges (from the game's own shadow maps, which reach a kilometre or two). Off: the game's air is used, with shafts as a simple dimming and brightening over it.");
+            AddSlider(ref y, "Air brightness", 0f, 8f, 2, () => WeatherState.AirBright, v => WeatherState.AirBright = v, 1f, null,
+                "How bright our air is: the sky, and the haze over far things. It goes with Cloud brightness, so set that first and then this, by eye, until the sky sits right against the cloud and the ground.");
+            AddSlider(ref y, "Air depth (m)", 1000f, 12000f, 0, () => WeatherState.AirDepth, v => WeatherState.AirDepth = v, 4000f, null,
+                "The height over which the air thins to about a third. Higher and the blue reaches further up and the planet has a thicker rim of air seen from space.");
+            AddSlider(ref y, "Mist near the ground", 0f, 30f, 1, () => WeatherState.AirMist, v => WeatherState.AirMist = v, 2f, null,
+                "Damp and dust in the lowest kilometre or so. It is what shafts of light past ships, structures and ridges show up in: clean air is too clear to show a beam over a short distance. Higher and near things haze over sooner and beams are stronger.");
 
             AddSection(ref y, "Cost");
             AddSlider(ref y, "Draw scale (1/x)", 1f, 4f, 0, () => WeatherState.CloudScale, v => WeatherState.CloudScale = v, 2f, null,

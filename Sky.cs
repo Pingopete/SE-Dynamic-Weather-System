@@ -61,7 +61,7 @@ cbuffer Sky : register(b0)
     float4 more;        // x = depth of the slab in metres, y = steps, z = unused, w = metres the lumps are carried per m/s of wind
     float4 tuneA;       // x = size of the lumps in metres, y = size of the wisps, z = how much the wisps eat the edges, w = how much the lumps gather in groups
     float4 tuneB;       // x = cover for the cloud on the map, y = how tall fair-weather cloud is (share of the depth), z = how fast it rises with the weather, w = share of rounded billows in the lumps
-    float4 tuneC;       // x = swirl, y = light on the underside
+    float4 tuneC;       // x = swirl, y = light on the underside, z = 1 if the air is ours to draw (the game's is hidden), w = 1 if the game's shadow maps are to hand
     float4 tuneD;       // x = how hard the edge is, y = frame number, z = 1 if there is a kept picture to build on, w = share of the new picture taken each frame
     float4 shift;       // xy = this frame's nudge of the lines of sight, as a share of the screen; zw = one cell of the small picture, as a share of the screen
     float4 wasRight;    // last frame's camera axes
@@ -70,13 +70,14 @@ cbuffer Sky : register(b0)
     float4 wasAt;       // where last frame's camera was, from this frame's
     float4 tuneE;       // x = how dark cloud shadow on the ground is, y = how strong the shafts of light and shadow in the air are, z = how much haze, w = how strongly the air reddens low sunlight
     float4 tuneF;       // x = the height over which the air thins to about a third, y = the radius of the low ground, z = how much the camera moved or turned this frame (0 still, 1 a lot), w = 1 if cloud shadow has gone into the game's own sunlight this frame
+    float4 tuneG;       // x = how bright the air is, y = how much mist there is close to the ground
 };
 
 Texture2D<float4> Map : register(t0);
 Texture2D<float> Depth : register(t1);
 Texture3D<float4> Puff : register(t2);  // r = soft noise, g = rounded billows, b = fine wisps, a = more soft noise; repeats
 Texture2D<float4> Now : register(t3);   // this frame's walk, small
-Texture2D<float> Far : register(t4);    // how far off the cloud in it is
+Texture2D<float4> Far : register(t4);   // small: r = how far off the cloud is, g = cloud shadow on what the game drew, b = how far off that is
 Texture2D<float4> Was : register(t5);   // the kept picture
 Texture2D<float> Lit : register(t7);    // small: cloud shadow on what the game drew, for the game's own sunlight
 Texture2D<float4> Air : register(t6);   // small: r = cloud shadow on what is seen, g = shadowed air in front of it, b = lit air in front of it
@@ -327,15 +328,139 @@ float Shade(float3 p, int samples)
     return sum * part * 0.008 * ground.w * saturate(high * 8.0);
 }
 
-struct Walked { float4 colour : SV_Target0; float far : SV_Target1; float4 air : SV_Target2; };
+// ---- the game's own shadow maps: where ships, blocks and the ground stand between a place and the sun ----
+// (The game's own settings for them, bound as the game binds them. Laid out as in the game's Shadows/Csm.hlsli.)
+cbuffer CSM : register(b4)
+{
+    matrix CascadeMatrix[8];
+    matrix CascadeMatrixExtruded[8];
+    float4 SplitDist[2];
+    float4 CascadeScale[8];
+    float ResolutionInv;
+    float ZBias;
+    int CascadeCount;
+    uint ValidCascades;
+};
+
+Texture2DArray<float> Maps : register(t8);
+
+// 1 if the sun reaches a place (from the camera) past everything solid near by, 0 if not; 1 beyond where the game's shadow maps reach.
+float SunReaches(float3 p)
+{
+    [loop] for (int n = 0; n < min(CascadeCount, 8); n++)
+    {
+        if ((ValidCascades & (1u << n)) == 0)
+            continue;
+        float4 at = mul(float4(p, 1.0), CascadeMatrix[n]);
+        float3 place = at.xyz / at.w;
+        if (all(place == saturate(place)))
+            return place.z <= Maps.SampleLevel(Exact, float3(place.xy, n), 0) ? 1.0 : 0.0;
+    }
+
+    return 1.0;
+}
+
+// The air along a line of sight, from the camera out to `end`: the light it sends towards the
+// camera (the blue of the sky, the paling of far things, the red of dusk) and how much of what
+// is behind it still shows. It is one sum for all of those, and for shafts of light as well:
+// at every step the air is only lit if the sun gets to it, past cloud and past anything solid.
+//
+// The first stretch, close to the camera, is walked finely and asks the game's shadow maps
+// (ships, blocks, ridges). The rest is walked in longer and longer steps and asks the cloud.
+// What is nearer than `split` (the cloud on this line, if any) and what is beyond it are handed
+// back apart, so the cloud can be put between them.
+void AirWalk(float3 dir, float end, float split, float start, out float3 nearLight, out float3 nearShows, out float3 farLight, out float3 farShows)
+{
+    nearLight = 0.0; farLight = 0.0;
+    nearShows = 1.0; farShows = 1.0;
+
+    // Only inside the air: from where the line enters it (the camera, if the camera is in it) to where it leaves.
+    float2 air = Meets(dir, tuneF.y + tuneF.x * 8.0);
+    if (air.y < air.x || air.y <= 0.0)
+        return;
+    float begin = max(air.x, 0.0);
+    end = min(end, air.y);
+    if (end <= begin + 1.0)
+        return;
+
+    float thin = 8000.0 / tuneF.x;                                  // a small planet's thin skin of air made up for
+    float3 blue = float3(5.8e-6, 13.5e-6, 33.1e-6) * thin * tuneE.z;  // what clean air scatters, per metre at the ground
+    float grey = 3.0e-6 * thin * tuneE.z;                           // what dust and damp scatter, all colours alike
+    float mist = 2.0e-5 * tuneG.y;                                  // and more of it close to the ground
+
+    float towards = dot(dir, sun.xyz);
+    float blueWay = 0.75 * (1.0 + towards * towards);
+    float greyWay = min(0.4224 / pow(max(1.5776 - 1.52 * towards, 0.002), 1.5), 12.0);
+    float strength = ground.y * tuneG.x;
+    float rays = saturate(tuneE.y);
+
+    // Cloud over the camera, for the near stretch (asked once, not at every step).
+    float overhead = exp(-Shade(float3(0.0, 0.0, 0.0), 3));
+
+    float close = begin < 1.0 ? min(end, 1500.0) : begin;      // the near stretch only exists with the camera in the air
+    float3 shows = 1.0;
+    bool beyond = false;
+    [loop] for (int n = 0; n < 24; n++)
+    {
+        // Twelve steps close by, twelve beyond; in each the steps lengthen with distance.
+        bool near = n < 12;
+        if (near && close <= begin + 1.0)
+            continue;
+        float a = near ? begin : close, b = near ? close : end;
+        if (b <= a + 1.0)
+            continue;
+        float k = near ? n : n - 12;
+        float t0 = a + (b - a) * (k / 12.0) * (k / 12.0), t1 = a + (b - a) * ((k + 1.0) / 12.0) * ((k + 1.0) / 12.0);
+        float t = lerp(t0, t1, start), pace = t1 - t0;
+
+        float3 p = dir * t, rel = p - planet.xyz;
+        float r = length(rel), height = max(r - tuneF.y, 0.0);
+        float thick = exp(-height / tuneF.x), damp = exp(-height / 1200.0);
+
+        float lit = near ? (tuneC.w > 0.5 ? SunReaches(p) : 1.0) * overhead : exp(-Shade(p, 2));
+        lit = 1.0 - (1.0 - lit) * rays;
+
+        float noon = dot(rel, sun.xyz) / r;
+        float3 scatter = blue * thick * blueWay + (grey * thick + mist * damp) * greyWay;
+        float3 stops = blue * thick + (grey * thick + mist * damp) * 1.1;
+        float3 glow = (Sunlight(rel) * lit * scatter + SkyLight(noon) * (blue * thick + mist * damp) * 0.6) * strength;
+
+        // Each step: its light, dimmed by the air already passed; then it dims what is beyond it.
+        float3 passes = exp(-stops * pace);
+        float3 given = glow * (1.0 - passes) / max(stops, 1e-9);
+        if (!beyond && t >= split)
+        {
+            beyond = true;
+            nearShows = shows;
+            shows = 1.0;
+        }
+
+        if (beyond)
+            farLight += shows * given;
+        else
+            nearLight += shows * given;
+        shows *= passes;
+    }
+
+    if (beyond)
+        farShows = shows;
+    else
+        nearShows = shows;
+}
+
+struct Walked { float4 colour : SV_Target0; float4 far : SV_Target1; float4 air : SV_Target2; };
 
 // 1. The walk, on the small picture.
+//    colour: the cloud and (with our own air) the air before and behind it, for lines that reach the cloud or the sky.
+//    far:    r = how far off the cloud is, g = cloud shadow on what the game drew (only used if the game's own
+//            sunlight could not be given it), b = how far off what the game drew is, a = 1 if `air` was worked out here.
+//    air:    the air alone, as far as what the game drew, for lines stopped short of the cloud by something solid.
 Walked PSWalk(VOut i)
 {
     Walked o;
     o.colour = 0.0;
     o.far = 0.0;
-    o.air = 0.0;
+    o.air = float4(0.0, 0.0, 0.0, 1.0);
 
     float2 uv = i.uv + shift.xy;
     float stretch;
@@ -350,141 +475,178 @@ Walked PSWalk(VOut i)
 
     // Cloud shadow on it, unless the game's own sunlight has already been given it.
     if (drawn > 0.0 && tuneE.x > 0.0 && tuneF.w < 0.5)
-        o.air.r = 1.0 - exp(-Shade(dir * surface, 5));
+        o.far.g = 1.0 - exp(-Shade(dir * surface, 5));
 
-    // Shafts of light and shadow in the air under the cloud: the air between the camera and what
-    // is seen (the ground, or the underside of the cloud) is walked, and at each step it is asked
-    // whether the sun gets down to it through the cloud. Air in shadow is darker and air in the
-    // light is brighter, most of all looking towards the sun.
-    // The air that counts is the air under the cloud base. From under the base that is from the
-    // camera on; from up in the cloud or above it, it is the stretch of the line of sight that
-    // dips below the base, seen through whatever cloud is in the way (which the last number says).
-    float height = length(planet.xyz);
-    float2 under = Meets(dir, planet.w);
-    float airFrom = 0.0, airTo = 0.0;
-    if (height < planet.w)
-        airTo = min(surface, under.y);
-    else if (under.y >= under.x && under.x > 0.0)
+    float grain = frac(52.9829189 * frac(dot(i.pos.xy + tuneD.y * 5.588238, float2(0.06711056, 0.00583715))));
+    bool ownAir = tuneC.z > 0.5;
+
+    // Anything solid that is nearer than the cloud hides all of it, and that is seen to at full
+    // size when the picture is put over the world. Here it is left out of the cloud's picture, so
+    // that the edge of a ship or a hand against the cloud is not blurred by the small picture or
+    // dragged about by the kept one.
+    float solid = Solid(dir, uv, stretch);
+    bool hidden = enters && solid < from;
+    o.far.b = solid;
+
+    // The air alone, for lines stopped by something solid before the cloud, or that never meet the cloud's slab.
+    if (ownAir && (hidden || !enters))
     {
-        airFrom = under.x;
-        airTo = min(surface, under.y);
-        o.air.a = 1.0;
+        float3 l0, s0, l1, s1;
+        AirWalk(dir, solid, 1e9, enters ? 0.5 : grain, l0, s0, l1, s1);
+        o.air = float4(l0, dot(s0, float3(0.3, 0.5, 0.2)));
+        o.far.a = 1.0;      // this cell has the air alone in it
+
+        // A line that never meets the cloud's slab has only air on it: that goes into the kept
+        // picture too, so open sky is built up over frames like the rest and joins on to it without a seam.
+        if (!enters)
+        {
+            o.colour = float4(l0, 1.0 - o.air.a);
+            o.far.r = 50000.0;
+        }
     }
 
-    airTo = min(airTo, airFrom + 60000.0);
-    if (tuneE.y > 0.0 && airTo > airFrom + 1.0 && dot(-planet.xyz, sun.xyz) > 0.03 * height)
+    if (!ownAir && tuneE.y > 0.0)
     {
-        float pace = (airTo - airFrom) / 12.0, litAir = 0.0, allAir = 0.0;
-        float start = frac(52.9829189 * frac(dot(i.pos.xy, float2(0.06711056, 0.00583715))));
-        [loop] for (int n = 0; n < 12; n++)
+        // Without our own air: shafts as a dimming and brightening of the game's picture. The air
+        // that counts is the air under the cloud base: from under the base that is from the camera
+        // on; from above, the stretch of the line that dips below it (hidden by cloud in the way).
+        float height = length(planet.xyz);
+        float2 under = Meets(dir, planet.w);
+        float airFrom = 0.0, airTo = 0.0, behind = 0.0;
+        if (height < planet.w)
+            airTo = min(surface, under.y);
+        else if (under.y >= under.x && under.x > 0.0)
         {
-            float3 p = dir * (airFrom + pace * (n + start));
-            float amount = exp(-max(length(p - planet.xyz) - tuneF.y, 0.0) / tuneF.x) * pace;
-            litAir += amount * exp(-Shade(p, 2));
-            allAir += amount;
+            airFrom = under.x;
+            airTo = min(surface, under.y);
+            behind = 1.0;
         }
 
-        float hazy = 1.0 - exp(-allAir * 2.3e-5 * max(tuneE.z, 0.2));
-        float lit = litAir / max(allAir, 1.0);
-        float sunward = saturate(dot(dir, sun.xyz));
-        o.air.g = (1.0 - lit) * hazy;
-        o.air.b = lit * hazy * (0.25 + 2.0 * sunward * sunward * sunward * sunward);
+        airTo = min(airTo, airFrom + 60000.0);
+        if (airTo > airFrom + 1.0 && dot(-planet.xyz, sun.xyz) > 0.03 * height)
+        {
+            float pace = (airTo - airFrom) / 12.0, litAir = 0.0, allAir = 0.0;
+            float start = frac(52.9829189 * frac(dot(i.pos.xy, float2(0.06711056, 0.00583715))));
+            [loop] for (int n = 0; n < 12; n++)
+            {
+                float3 p = dir * (airFrom + pace * (n + start));
+                float amount = exp(-max(length(p - planet.xyz) - tuneF.y, 0.0) / tuneF.x) * pace;
+                litAir += amount * exp(-Shade(p, 2));
+                allAir += amount;
+            }
+
+            float hazy = 1.0 - exp(-allAir * 2.3e-5 * max(tuneE.z, 0.2));
+            float lit = litAir / max(allAir, 1.0);
+            float sunward = saturate(dot(dir, sun.xyz));
+            o.air = float4(0.0, (1.0 - lit) * hazy, lit * hazy * (0.25 + 2.0 * sunward * sunward * sunward * sunward), behind);
+        }
+        else
+            o.air = float4(0.0, 0.0, 0.0, behind);
     }
 
     if (!enters)
         return o;
 
-    // Anything solid that is nearer than the cloud hides all of it, and that is seen to at full
-    // size when the picture is put over the world. Here it is left out, so that the edge of a
-    // ship or a hand against the cloud is not blurred by the small picture or dragged about by the kept one.
-    float solid = Solid(dir, uv, stretch);
-    if (solid < from)
+    if (hidden)
         solid = 1e9;
 
     to = min(min(to, solid), from + 150000.0);
     until = min(min(until, solid), again + 150000.0);
     float near = max(to - from, 0.0), beyond = max(until - again, 0.0);
-    o.far = from + 0.5 * near;
-    if (near + beyond < 1.0)
-        return o;
+    o.far.r = from + 0.5 * near;
 
-    // Walk them, as one length with the gap left out. Each pixel starts a different part of a
-    // step in, and a different part each frame, so the steps show as fine grain that the kept picture averages away.
-    float steps = more.y;
-    float stride = (near + beyond) / steps;
-    float gone = stride * frac(52.9829189 * frac(dot(i.pos.xy + tuneD.y * 5.588238, float2(0.06711056, 0.00583715))));
-
-    // The air between the camera and the cloud: how much there is out to space along this line, from the camera.
-    float airHere = AirOut(-planet.xyz, dir);
-
-    // Cloud throws light mostly onwards: it is brightest looked at towards the sun.
-    float towards = dot(dir, sun.xyz);
-    float onward = 0.64 / pow(max(1.36 - 1.2 * towards, 0.05), 1.5);
-    float phase = 0.7 + 0.3 * min(onward / 0.4, 6.0);
-
-    float through = 1.0;        // how much of what is behind still shows
+    float through = 1.0;        // how much of what is behind the cloud still shows
     float3 light = 0.0;
     float reached = 0.0, counted = 0.0;
-    [loop] for (int k = 0; k < 128; k++)
+    if (near + beyond >= 1.0)
     {
-        if (k >= steps || through < 0.02)
-            break;
+        // Walk the two stretches as one length with the gap left out. Each pixel starts a different
+        // part of a step in, and a different part each frame, so the steps show as fine grain that
+        // the kept picture averages away.
+        float steps = more.y;
+        float stride = (near + beyond) / steps;
+        float gone = stride * grain;
 
-        float t = gone < near ? from + gone : again + (gone - near);
-        float3 p = dir * t;
-        float h, rainy;
-        float d = Cloud(p, true, t, h, rainy);
-        if (d > 0.002)
+        // The air between the camera and the cloud: how much there is out to space along this line, from the camera.
+        float airHere = AirOut(-planet.xyz, dir);
+
+        // Cloud throws light mostly onwards: it is brightest looked at towards the sun.
+        float towards = dot(dir, sun.xyz);
+        float onward = 0.64 / pow(max(1.36 - 1.2 * towards, 0.05), 1.5);
+        float phase = 0.7 + 0.3 * min(onward / 0.4, 6.0);
+
+        [loop] for (int k = 0; k < 128; k++)
         {
-            // How much cloud is between here and the sun.
-            // Six looks, each nearly twice as far as the last, out to about four times the depth of the
-            // cloud: far enough for one cloud to shade another a long way off when the sun is low.
-            float between = 0.0, reach = more.x * 0.08;
-            float3 q = p;
-            [loop] for (int j = 0; j < 6; j++)
+            if (k >= steps || through < 0.02)
+                break;
+
+            float t = gone < near ? from + gone : again + (gone - near);
+            float3 p = dir * t;
+            float h, rainy;
+            float d = Cloud(p, true, t, h, rainy);
+            if (d > 0.002)
             {
-                q += sun.xyz * reach;
-                float h2, r2;
-                between += Cloud(q, false, t, h2, r2) * reach * (1.0 + 1.2 * r2);
-                reach *= 1.9;
+                // How much cloud is between here and the sun. Six looks, each nearly twice as far as the
+                // last, out to about four times the depth of the cloud: far enough for one cloud to
+                // shade another a long way off when the sun is low.
+                float between = 0.0, reach = more.x * 0.08;
+                float3 q = p;
+                [loop] for (int j = 0; j < 6; j++)
+                {
+                    q += sun.xyz * reach;
+                    float h2, r2;
+                    between += Cloud(q, false, t, h2, r2) * reach * (1.0 + 1.2 * r2);
+                    reach *= 1.9;
+                }
+
+                float thickness = 0.008 * ground.w * (1.0 + 1.2 * rainy);
+                between *= 0.008 * ground.w;
+
+                // Light that has bounced about inside the cloud gets further in than light straight from the sun.
+                float sunlight = max(max(exp(-between), 0.7 * exp(-0.25 * between)), 0.22 * exp(-0.05 * between));
+
+                float3 rel = p - planet.xyz;
+                float noon = dot(normalize(rel), sun.xyz);
+                float3 sunColour = Sunlight(rel);
+
+                // Light from the sky all round, and off the ground below: this is what the underside of an overcast is lit by.
+                float3 skyLight = SkyLight(noon) * (0.34 + 0.4 * h) * (1.0 - 0.4 * rainy);
+                float3 shade = (sunColour * sunlight * phase + skyLight * tuneC.y) * ground.y;
+
+                // Haze, when the air is not being walked as well: the air between the camera and this
+                // bit of cloud takes some of its light out and puts its own in.
+                if (tuneE.z > 0.0 && !ownAir)
+                {
+                    float kept = exp(-abs(airHere - AirOut(rel, dir)) * tuneF.x * 2.3e-5 * tuneE.z);
+                    float3 haze = (sunColour * float3(0.33, 0.5, 0.9) * 0.55 + SkyLight(noon) * 0.25) * ground.y;
+                    shade = shade * kept + haze * (1.0 - kept);
+                }
+
+                float stops = 1.0 - exp(-d * thickness * stride);
+                light += through * stops * shade;
+                reached += through * stops * t;
+                counted += through * stops;
+                through *= 1.0 - stops;
             }
 
-            float thickness = 0.008 * ground.w * (1.0 + 1.2 * rainy);
-            between *= 0.008 * ground.w;
-
-            // Light that has bounced about inside the cloud gets further in than light straight from the sun.
-            float sunlight = max(max(exp(-between), 0.7 * exp(-0.25 * between)), 0.22 * exp(-0.05 * between));
-
-            float3 rel = p - planet.xyz;
-            float noon = dot(normalize(rel), sun.xyz);
-            float3 sunColour = Sunlight(rel);
-
-            // Light from the sky all round, and off the ground below: this is what the underside of an overcast is lit by.
-            float3 skyLight = SkyLight(noon) * (0.34 + 0.4 * h) * (1.0 - 0.4 * rainy);
-            float3 shade = (sunColour * sunlight * phase + skyLight * tuneC.y) * ground.y;
-
-            // Haze: the air between the camera and this bit of cloud takes some of its light out and
-            // puts its own in, so far cloud pales and blues by day and reddens at dusk, and keeps its shape.
-            if (tuneE.z > 0.0)
-            {
-                float kept = exp(-abs(airHere - AirOut(rel, dir)) * tuneF.x * 2.3e-5 * tuneE.z);
-                float3 haze = (sunColour * float3(0.33, 0.5, 0.9) * 0.55 + SkyLight(noon) * 0.25) * ground.y;
-                shade = shade * kept + haze * (1.0 - kept);
-            }
-
-            float stops = 1.0 - exp(-d * thickness * stride);
-            light += through * stops * shade;
-            reached += through * stops * t;
-            counted += through * stops;
-            through *= 1.0 - stops;
+            gone += stride;
         }
 
-        gone += stride;
+        if (counted > 0.001)
+            o.far.r = reached / counted;
     }
 
     o.colour = float4(light, 1.0 - through);
-    if (counted > 0.001)
-        o.far = reached / counted;
+
+    // With our own air: the air in front of the cloud over it, the air behind it showing through it.
+    if (ownAir)
+    {
+        float3 l0, s0, l1, s1;
+        AirWalk(dir, solid, counted > 0.001 ? o.far.r : 1e9, grain, l0, s0, l1, s1);
+        float before = dot(s0, float3(0.3, 0.5, 0.2)), after = dot(s1, float3(0.3, 0.5, 0.2));
+        o.colour = float4(l0 + s0 * (light + through * l1), 1.0 - before * through * after);
+    }
+
     return o;
 }
 
@@ -497,7 +659,7 @@ float4 PSKeep(VOut i) : SV_Target
     if (tuneD.z < 0.5)
         return now;
 
-    float far = Far.SampleLevel(Exact, at, 0);
+    float far = Far.SampleLevel(Exact, at, 0).r;
     if (far <= 0.0)
         return now;
 
@@ -575,33 +737,67 @@ float4 PSDraw(VOut i) : SV_Target
         return float4(shade * ground.y * (0.25 + lit) * 0.8, 0.8);
     }
 
-    // The small picture of shadow and shafts, smoothed over a few of its cells.
-    float2 at = i.uv - shift.xy, cell = shift.zw * 0.75;
-    float4 air = (Air.SampleLevel(Smooth, at + cell, 0) + Air.SampleLevel(Smooth, at - cell, 0)
-        + Air.SampleLevel(Smooth, at + float2(cell.x, -cell.y), 0) + Air.SampleLevel(Smooth, at + float2(-cell.x, cell.y), 0)) * 0.25;
+    // The small picture's cells round here. They are joined up into a full-size one by how near
+    // each is, but a cell only counts if what it saw was about as far off as what is here: so the
+    // air in front of a ship is not smeared with the sky beside it.
+    float2 size = 1.0 / shift.zw, at = (i.uv - shift.xy) * size - 0.5, corner = floor(at), part = at - corner;
+    float4 air = 0.0;
+    float shadow = 0.0, weights = 0.0, aired = 0.0;
+    [unroll] for (int n = 0; n < 4; n++)
+    {
+        float2 step = float2(n & 1, n >> 1);
+        float2 cell = (corner + step + 0.5) * shift.zw;
+        float4 seen = Far.SampleLevel(Exact, cell, 0);
+        float weight = (step.x > 0.5 ? part.x : 1.0 - part.x) * (step.y > 0.5 ? part.y : 1.0 - part.y) + 0.01;
+        weight /= 0.03 + abs(min(seen.b, 1e6) - min(solid, 1e6)) / max(min(solid, 1e6), 1.0);
+        shadow += seen.g * weight;
+        weights += weight;
+
+        // With our own air, only cells that worked the air out alone have it (the others have it in the kept picture).
+        float has = tuneC.z > 0.5 ? seen.a : 1.0;
+        air += Air.SampleLevel(Exact, cell, 0) * weight * has;
+        aired += weight * has;
+    }
+
+    shadow /= weights;
+    bool haveAir = aired > weights * 0.02;
+    air /= max(aired, 1e-6);
 
     // The cloud itself, unless something solid is nearer than it.
     float from, to, again, until;
-    float4 cloud = 0.0;
-    if (Slab(dir, from, to, again, until) && solid >= from)
-        cloud = Was.Load(int3(i.pos.xy, 0));
+    bool cloudy = Slab(dir, from, to, again, until) && solid >= from;
+    float4 cloud = cloudy ? Was.Load(int3(i.pos.xy, 0)) : float4(0.0, 0.0, 0.0, 0.0);
 
-    // Shadowed air is darker, but never dark: the sky still lights it. (Taken all the way down, a
-    // long look through shadowed air under the cloud came out as a black band along the horizon.)
-    // Seen from above the base, the air under it is behind the cloud, and hidden by it.
+    // Cloud shadow laid over the picture: only if the game's own sunlight could not be given it.
+    float shaded = 1.0 - shadow * tuneE.x * (1.0 - tuneF.w);
+
+    if (tuneC.z > 0.5)
+    {
+        // Our own air. Where the cloud or the sky is seen, the kept picture has the air in it already;
+        // where something solid is nearer, the air in front of it comes from the small picture.
+        // (Right at the edge of the cloud's slab the cells round here may have none of the one wanted: the other is as good there.)
+        if (cloudy || solid > 1e8 || !haveAir)
+        {
+            float4 kept = Was.Load(int3(i.pos.xy, 0));
+            return float4(kept.rgb, 1.0 - (1.0 - kept.a) * shaded);
+        }
+
+        return float4(air.rgb, 1.0 - air.a * shaded);
+    }
+
+    // The game's air: shafts as a dimming and brightening of the picture. Shadowed air is darker,
+    // but never dark: the sky still lights it. Seen from above the base, the air under it is behind the cloud.
     float seen = lerp(1.0, 1.0 - cloud.a, saturate(air.a));
     float shafts = 1.0 - 0.55 * (1.0 - exp(-air.g * tuneE.y * 1.5)) * seen;
     float3 beams = Sunlight(-planet.xyz) * float3(1.0, 0.95, 0.85) * air.b * tuneE.y * ground.y * 0.6 * seen;
-
-    // What is behind is dimmed by the cloud in front of it, by cloud shadow lying on it, and by shadowed air; lit air is added over everything.
-    float shows = (1.0 - cloud.a) * (1.0 - air.r * tuneE.x * (1.0 - tuneF.w)) * shafts;
+    float shows = (1.0 - cloud.a) * shaded * shafts;
     return float4(cloud.rgb * shafts + beams, 1.0 - shows);
 }";
 
         [StructLayout(LayoutKind.Sequential)]
         private struct Constants
         {
-            public Vector4 Planet, Ground, Sun, Lens, Right, Up, Back, More, TuneA, TuneB, TuneC, TuneD, Shift, WasRight, WasUp, WasBack, WasAt, TuneE, TuneF;
+            public Vector4 Planet, Ground, Sun, Lens, Right, Up, Back, More, TuneA, TuneB, TuneC, TuneD, Shift, WasRight, WasUp, WasBack, WasAt, TuneE, TuneF, TuneG;
         }
 
         private const int PuffSide = 128;
@@ -675,12 +871,25 @@ float4 PSDraw(VOut i) : SV_Target
                 More = new Vector4(MathHelper.Clamp(WeatherState.SkyDepth, 300f, 12000f), MathHelper.Clamp(WeatherState.SkySteps, 8f, 128f), 0f, MathHelper.Clamp(WeatherState.CloudDrift, 0f, 1f) * lowRadius / 35f),
                 TuneA = new Vector4(MathHelper.Clamp(WeatherState.CloudLump, 500f, 60000f), MathHelper.Clamp(WeatherState.CloudWisp, 100f, 20000f), MathHelper.Clamp(WeatherState.CloudErode, 0f, 1f), MathHelper.Clamp(WeatherState.CloudGroups, 0f, 0.9f)),
                 TuneB = new Vector4(MathHelper.Clamp(WeatherState.CloudCover, 0.1f, 10f), MathHelper.Clamp(WeatherState.CloudShallow, 0.05f, 1f), MathHelper.Clamp(WeatherState.CloudRise, 0f, 10f), MathHelper.Clamp(WeatherState.CloudBillow, 0f, 1f)),
-                TuneC = new Vector4(MathHelper.Clamp(WeatherState.CloudSwirl, 0f, 3f), MathHelper.Clamp(WeatherState.CloudUnderlight, 0f, 4f), 0f, 0f),
+                TuneC = new Vector4(MathHelper.Clamp(WeatherState.CloudSwirl, 0f, 3f), MathHelper.Clamp(WeatherState.CloudUnderlight, 0f, 4f), WeatherState.OwnAir ? 1f : 0f, 0f),
+                TuneG = new Vector4(MathHelper.Clamp(WeatherState.AirBright, 0f, 20f), MathHelper.Clamp(WeatherState.AirMist, 0f, 40f), 0f, 0f),
                 TuneD = new Vector4(MathHelper.Clamp(WeatherState.CloudSharp, 1f, 16f), 0f, 0f, 1f),
                 TuneE = new Vector4(MathHelper.Clamp(WeatherState.CloudGroundShadow, 0f, 1f), MathHelper.Clamp(WeatherState.CloudRays, 0f, 8f), MathHelper.Clamp(WeatherState.CloudHaze, 0f, 8f), MathHelper.Clamp(WeatherState.CloudSunset, 0f, 8f)),
-                TuneF = new Vector4(MathHelper.Clamp(lowRadius * 0.1f, 3000f, 9000f), lowRadius, 0f, 0f),
+                TuneF = new Vector4(MathHelper.Clamp(WeatherState.AirDepth, 1000f, 12000f), lowRadius, 0f, 0f),
             };
         }
+
+        /// <summary>
+        /// The game's shadow maps and the settings that go with them, as last seen at its lighting step
+        /// (SunShadow.cs). With these the air can be asked whether a ship or a ridge stands between it and the sun.
+        /// </summary>
+        public static volatile ShaderResourceView ShadowMaps;
+        public static volatile Buffer ShadowSettings;
+
+        private static long _drawnTicks;
+
+        /// <summary>True while the cloud and air are being drawn each frame: the game's own air may then be left out.</summary>
+        public static bool Alive => !_failed && (System.Diagnostics.Stopwatch.GetTimestamp() - _drawnTicks) < System.Diagnostics.Stopwatch.Frequency / 2;
 
         /// <summary>
         /// On whichever thread the game is setting its lighting down on, just before it lights the
@@ -857,6 +1066,11 @@ float4 PSDraw(VOut i) : SV_Target
                 data.TuneF.Z = stirred;
                 data.TuneF.W = shaded ? 1f : 0f;
 
+                ShaderResourceView maps = ShadowMaps;
+                Buffer mapSettings = ShadowSettings;
+                bool mapped = maps != null && mapSettings != null && !maps.IsDisposed && !mapSettings.IsDisposed;
+                data.TuneC.W = mapped ? 1f : 0f;
+
                 _context.UpdateSubresource(ref data, _constants);
                 if (_uploaded != _version)
                 {
@@ -886,7 +1100,15 @@ float4 PSDraw(VOut i) : SV_Target
                     _context.PixelShader.SetShaderResource(0, _mapView);
                     _context.PixelShader.SetShaderResource(1, depth);
                     _context.PixelShader.SetShaderResource(2, _puffView);
+                    if (mapped)
+                    {
+                        _context.PixelShader.SetConstantBuffer(4, mapSettings);
+                        _context.PixelShader.SetShaderResource(8, maps);
+                    }
+
                     _context.Draw(3, 0);
+                    _context.PixelShader.SetShaderResource(8, null);
+                    _context.PixelShader.SetConstantBuffer(4, null);
 
                     // 2. Laid into the kept picture.
                     _context.OutputMerger.SetRenderTargets(KeptTarget[into]);
@@ -907,6 +1129,7 @@ float4 PSDraw(VOut i) : SV_Target
                 _context.PixelShader.SetShaderResource(1, depth);
                 _context.PixelShader.SetShaderResource(5, KeptView[into]);
                 _context.PixelShader.SetShaderResource(6, _airView);
+                _context.PixelShader.SetShaderResource(4, _farView);
                 _context.Draw(3, 0);
 
                 // Nothing of ours left bound: these are drawn into again next frame.
@@ -922,6 +1145,7 @@ float4 PSDraw(VOut i) : SV_Target
                 {
                     _keptNow = into;
                     _keptGood = true;
+                    _drawnTicks = now;
                 }
 
                 _wasCamera = camera;
@@ -1087,7 +1311,7 @@ float4 PSDraw(VOut i) : SV_Target
                                 More = new Vector4(depthOfCloud, 48f, 0f, WeatherState.CloudDrift * low / 35f),
                                 TuneA = new Vector4(WeatherState.CloudLump, WeatherState.CloudWisp, WeatherState.CloudErode, WeatherState.CloudGroups),
                                 TuneB = new Vector4(WeatherState.CloudCover, WeatherState.CloudShallow, WeatherState.CloudRise, WeatherState.CloudBillow),
-                                TuneC = new Vector4(WeatherState.CloudSwirl, WeatherState.CloudUnderlight, 0f, 0f),
+                                TuneC = new Vector4(WeatherState.CloudSwirl, WeatherState.CloudUnderlight, WeatherState.OwnAir ? 1f : 0f, 0f),
                                 TuneD = new Vector4(WeatherState.CloudSharp, round, round > 0 ? 1f : 0f, 1f / Math.Min(round + 1, 12)),
                                 Shift = new Vector4((Spread(round % 16 + 1, 2) - 0.5f) / smallWide, (Spread(round % 16 + 1, 3) - 0.5f) / smallTall, 1f / smallWide, 1f / smallTall),
                                 WasRight = new Vector4(right, 0f),
@@ -1095,7 +1319,8 @@ float4 PSDraw(VOut i) : SV_Target
                                 WasBack = new Vector4(-forward, 0f),
                                 WasAt = Vector4.Zero,
                                 TuneE = new Vector4(WeatherState.CloudGroundShadow, WeatherState.CloudRays, WeatherState.CloudHaze, WeatherState.CloudSunset),
-                                TuneF = new Vector4(low * 0.1f, low, 0f, 0f),
+                                TuneF = new Vector4(WeatherState.AirDepth, low, 0f, 0f),
+                                TuneG = new Vector4(WeatherState.AirBright, WeatherState.AirMist, 0f, 0f),
                             };
                             context.UpdateSubresource(ref data, _constants);
 
@@ -1124,12 +1349,15 @@ float4 PSDraw(VOut i) : SV_Target
 
                         // Something to see the cloud against: black space from orbit, a blue sky otherwise.
                         context.OutputMerger.SetRenderTargets(target);
-                        context.ClearRenderTargetView(target, place == 0 ? new SharpDX.Mathematics.Interop.RawColor4(0.02f, 0.03f, 0.05f, 1f) : new SharpDX.Mathematics.Interop.RawColor4(0.16f, 0.32f, 0.62f, 1f));
+                        context.ClearRenderTargetView(target, (place == 0 || WeatherState.OwnAir) ? new SharpDX.Mathematics.Interop.RawColor4(0.02f, 0.03f, 0.05f, 1f) : new SharpDX.Mathematics.Interop.RawColor4(0.16f, 0.32f, 0.62f, 1f));
                         context.OutputMerger.SetBlendState(_blend);
                         context.PixelShader.Set(_draw);
                         context.PixelShader.SetShaderResource(5, KeptView[kept]);
                         context.PixelShader.SetShaderResource(6, _airView);
+                        context.PixelShader.SetShaderResource(4, _farView);
+                        context.PixelShader.SetShaderResource(1, emptyView);
                         context.Draw(3, 0);
+                        context.PixelShader.SetShaderResource(4, null);
                         context.PixelShader.SetShaderResource(5, null);
                         context.PixelShader.SetShaderResource(6, null);
                         context.CopyResource(picture, read);
@@ -1371,7 +1599,7 @@ float4 PSDraw(VOut i) : SV_Target
         {
             ReleasePictures();
             Target(device, smallWide, smallTall, Format.R16G16B16A16_Float, out _now, out _nowTarget, out _nowView);
-            Target(device, smallWide, smallTall, Format.R32_Float, out _far, out _farTarget, out _farView);
+            Target(device, smallWide, smallTall, Format.R32G32B32A32_Float, out _far, out _farTarget, out _farView);
             Target(device, smallWide, smallTall, Format.R16G16B16A16_Float, out _air, out _airTarget, out _airView);
             for (int n = 0; n < 2; n++)
                 Target(device, wide, tall, Format.R16G16B16A16_Float, out Kept[n], out KeptTarget[n], out KeptView[n]);

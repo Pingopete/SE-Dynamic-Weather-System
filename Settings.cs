@@ -131,6 +131,10 @@ namespace WeatherSurfaces
                 case "skySteps": WeatherState.SkySteps = Clamp(value, WeatherState.SkySteps, 8f, 128f); break;
                 case "cloudGroundShadow": WeatherState.CloudGroundShadow = Clamp(value, WeatherState.CloudGroundShadow, 0f, 1f); break;
                 case "cloudRays": WeatherState.CloudRays = Clamp(value, WeatherState.CloudRays, 0f, 8f); break;
+                case "ownAir": WeatherState.OwnAir = value == "1"; break;
+                case "airBright": WeatherState.AirBright = Clamp(value, WeatherState.AirBright, 0f, 20f); break;
+                case "airMist": WeatherState.AirMist = Clamp(value, WeatherState.AirMist, 0f, 40f); break;
+                case "airDepth": WeatherState.AirDepth = Clamp(value, WeatherState.AirDepth, 1000f, 12000f); break;
                 case "cloudSunShadow": WeatherState.CloudSunShadow = value == "1"; break;
                 case "cloudOvercast": WeatherState.CloudOvercast = Clamp(value, WeatherState.CloudOvercast, 0f, 1f); break;
                 case "cloudHaze": WeatherState.CloudHaze = Clamp(value, WeatherState.CloudHaze, 0f, 8f); break;
@@ -224,6 +228,10 @@ namespace WeatherSurfaces
             sb.Append("skySteps=").AppendLine(Text(WeatherState.SkySteps));
             sb.Append("cloudGroundShadow=").AppendLine(Text(WeatherState.CloudGroundShadow));
             sb.Append("cloudRays=").AppendLine(Text(WeatherState.CloudRays));
+            sb.Append("ownAir=").AppendLine(WeatherState.OwnAir ? "1" : "0");
+            sb.Append("airBright=").AppendLine(Text(WeatherState.AirBright));
+            sb.Append("airMist=").AppendLine(Text(WeatherState.AirMist));
+            sb.Append("airDepth=").AppendLine(Text(WeatherState.AirDepth));
             sb.Append("cloudSunShadow=").AppendLine(WeatherState.CloudSunShadow ? "1" : "0");
             sb.Append("cloudOvercast=").AppendLine(Text(WeatherState.CloudOvercast));
             sb.Append("cloudHaze=").AppendLine(Text(WeatherState.CloudHaze));

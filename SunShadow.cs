@@ -27,7 +27,9 @@ namespace WeatherSurfaces
     {
         private static Func<object, DeviceContext> _contextOf;
         private static readonly Dictionary<Type, PropertyInfo> TargetOf = new Dictionary<Type, PropertyInfo>();
-        private static bool _failed, _told;
+        private static bool _failed, _told, _mapsTold;
+        private static FieldInfo _shadows;
+        private static readonly Dictionary<string, PropertyInfo> Members = new Dictionary<string, PropertyInfo>();
 
         public static void Apply(Harmony harmony)
         {
@@ -45,6 +47,17 @@ namespace WeatherSurfaces
 
                 _contextOf = rc => device.GetValue(rc, null) as DeviceContext;
                 harmony.Patch(render, prefix: new HarmonyMethod(typeof(SunShadow), nameof(BeforeLighting)));
+
+                Type managers = AccessTools.TypeByName("VRage.Render11.Common.MyManagers");
+                _shadows = managers != null ? AccessTools.Field(managers, "Shadows") : null;
+
+                // The game's own air (the blue of the sky and the haze over far ground) is left out while ours is being drawn.
+                Type air = AccessTools.TypeByName("VRageRender.MyAtmosphereRenderer");
+                MethodInfo drawAir = air != null ? AccessTools.Method(air, "RenderGBuffer") : null;
+                if (drawAir != null)
+                    harmony.Patch(drawAir, prefix: new HarmonyMethod(typeof(SunShadow), nameof(DrawGameAir)));
+                else
+                    Plugin.Log("Our own air: the game's drawing of its air was not found, so both would show; turn \"Our own air\" off.");
             }
             catch (Exception ex)
             {
@@ -52,9 +65,77 @@ namespace WeatherSurfaces
             }
         }
 
+        // False leaves the game's air out.
+        private static bool DrawGameAir()
+        {
+            return !(WeatherState.OwnAir && WeatherState.SkyModel && WeatherState.SkyShow == 0 && Sky.Alive);
+        }
+
+        // A member of one of the game's own objects, by name, whatever its type is called.
+        private static object Read(object from, string name)
+        {
+            if (from == null)
+                return null;
+
+            Type kind = from.GetType();
+            string key = kind.FullName + "." + name;
+            PropertyInfo member;
+            lock (Members)
+            {
+                if (!Members.TryGetValue(key, out member))
+                {
+                    member = kind.GetProperty(name, BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance);
+                    if (member == null)
+                    {
+                        foreach (Type face in kind.GetInterfaces())
+                        {
+                            member = face.GetProperty(name);
+                            if (member != null)
+                                break;
+                        }
+                    }
+
+                    Members[key] = member;
+                }
+            }
+
+            return member?.GetValue(from, null);
+        }
+
+        // The game's shadow maps of this frame and the settings that go with them, for the air to ask.
+        private static void NoteShadowMaps()
+        {
+            try
+            {
+                object cascades = Read(_shadows?.GetValue(null), "ShadowCascades");
+                var maps = Read(Read(cascades, "CascadeShadowmapArray"), "Srv") as ShaderResourceView;
+                var settings = Read(Read(cascades, "CascadeConstantBuffer"), "Buffer") as SharpDX.Direct3D11.Buffer;
+                Sky.ShadowMaps = maps;
+                Sky.ShadowSettings = settings;
+                if (!_mapsTold)
+                {
+                    _mapsTold = true;
+                    Plugin.Log(maps != null && settings != null
+                        ? "Shafts of light: the game's shadow maps are to hand, so ships and ridges will cast them."
+                        : "Shafts of light: the game's shadow maps were not found; only cloud will cast them.");
+                }
+            }
+            catch (Exception ex)
+            {
+                Sky.ShadowMaps = null;
+                Sky.ShadowSettings = null;
+                if (!_mapsTold)
+                {
+                    _mapsTold = true;
+                    Plugin.Log("Shafts of light: could not reach the game's shadow maps (" + ex.Message + "); only cloud will cast them.");
+                }
+            }
+        }
+
         // Whichever thread the game is setting its lighting down on. __0 is the list being written, __2 the picture of where the sun reaches.
         private static void BeforeLighting(object __0, object __2)
         {
+            NoteShadowMaps();
             if (_failed || __0 == null || __2 == null)
                 return;
 

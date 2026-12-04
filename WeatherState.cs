@@ -161,6 +161,10 @@ namespace WeatherSurfaces
         public static float CloudSwirl = 0.2f;
         public static float CloudDrift = 0.16f;     // how far the wind carries the lumps before they start again
         public static float CloudUnderlight = 0.6f; // light on the underside
+        public static bool OwnAir = true;           // the air (sky colour, haze, shafts of light) is drawn by us and the game's own is left out
+        public static float AirBright = 1f;         // how bright our air is against the cloud
+        public static float AirMist = 2f;           // mist close to the ground: what shafts of light past ships and ridges show up in
+        public static float AirDepth = 4000f;       // the height over which the air thins to about a third
         public static bool CloudSunShadow = true;       // cloud shadow goes into the game's own sunlight (SunShadow.cs); off, it is laid over the finished picture
         public static float CloudOvercast = 0.5f;       // how much thick cloud overhead dims the light of the sky on everything near
 
