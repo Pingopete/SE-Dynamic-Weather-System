@@ -104,8 +104,30 @@ namespace WeatherSurfaces
             _open = null;
         }
 
+        // Where the middle of the menu goes: against the right edge of the screen, with the same gap
+        // from it as the menu has from the top and the bottom. (The game measures across in units
+        // of four thirds of the screen's height, with a half at the middle of the screen: so how
+        // far over the right edge is depends on how wide the screen is.)
+        private static Vector2 Place()
+        {
+            float across = 16f / 9f;
+            try
+            {
+                Vector2I screen = Sandbox.MySandboxGame.ScreenSize;
+                if (screen.X > 0 && screen.Y > 0)
+                    across = screen.X / (float)screen.Y;
+            }
+            catch
+            {
+            }
+
+            float edge = 0.5f + 0.5f * across * 0.75f;
+            float gap = (1f - Height) * 0.5f * 0.75f;
+            return new Vector2(edge - gap - Width * 0.5f, 0.5f);
+        }
+
         private WsMenu()
-            : base(new Vector2(0.72f, 0.5f), Background, new Vector2(Width, Height), true)
+            : base(Place(), Background, new Vector2(Width, Height), true)
         {
             EnabledBackgroundFade = false;
             DrawMouseCursor = true;
@@ -392,87 +414,166 @@ namespace WeatherSurfaces
             model.OriginAlign = MyGuiDrawAlignEnum.HORISONTAL_LEFT_AND_VERTICAL_TOP;
             Add(model);
             _readouts.Add(new ReadoutBinding(model, () => WeatherMap.Status));
-            y += 0.09f;
+            y += 0.17f;
         }
 
         // Everything under CLOUDS: how the weather model's map is drawn as cloud (Sky.cs).
         private void CloudsPage(ref float y)
         {
             AddSection(ref y, "Where the cloud is");
-            AddSlider(ref y, "Cloud base height (m)", 200f, 15000f, 0, () => WeatherState.SkyHeight, v => WeatherState.SkyHeight = v, 2000f, null,
-                "How far above the low ground of the planet (its plains) the underside of the cloud is. It is one level round the whole planet, so over high country it is nearer the ground, and mountains stand up into it.");
+            AddSlider(ref y, "Lowest cloud base (m)", 50f, 15000f, 0, () => WeatherState.SkyHeight, v => WeatherState.SkyHeight = v, 2000f, null,
+                "The lowest the base of any cloud can be, in metres over the planet's low ground. That is where cloud forms in damp air over low country. Everything else only ever puts the base higher than this, and is worked out, not set: drier air has to rise further before it turns to cloud, by 25 m for each per cent short of full its humidity is where it stands; broad high country lifts the base with it (see Base follows high ground); and where wind is forced up a slope the base lifts to the crest.");
             AddSlider(ref y, "Cloud depth (m)", 300f, 12000f, 0, () => WeatherState.SkyDepth, v => WeatherState.SkyDepth = v, 3500f, null,
                 "How far the very tallest cloud can stand above the cloud base: the top of a rain cloud. How much of this other cloud uses is set by the next two.");
+            AddSlider(ref y, "Base follows high ground", 0f, 1f, 2, () => WeatherState.BaseFollow, v => WeatherState.BaseFollow = v, 0.6f, null,
+                "The level at which air turns to cloud is much the same over a whole region, so the base of the cloud is flat, and a mountain taller than it stands in the cloud. Broad high country raises it, gently. This is how much of the way: at 0 the base is one height everywhere and all high ground is in cloud; at 1 it rises the full height of the land, taken over some tens of kilometres, so only single peaks and ridges reach into it. Apart from this, where the weather model has wind forced up a slope the base lifts to the crest, which is the cloud that forms on and streams off a peak.");
             AddSlider(ref y, "Fair-weather height", 0.05f, 1f, 2, () => WeatherState.CloudShallow, v => WeatherState.CloudShallow = v, 0.3f, null,
                 "How tall cloud stands where the weather model has only a little of it, as a share of the cloud depth. At 0.3 fair-weather heaps fill the bottom third. At 1 all cloud is the full depth.");
-            AddSlider(ref y, "Rise with the weather", 0f, 10f, 1, () => WeatherState.CloudRise, v => WeatherState.CloudRise = v, 2.2f, null,
-                "How fast the tops climb as the weather model's cloud thickens. The height of the cloud at each place comes from the model: the more cloud its map has there the taller it stands, and where the map rains it always reaches the full depth. At 0 only rain cloud rises above the fair-weather height; higher values make cloud tower well before it rains.");
             AddSlider(ref y, "Cover from the model", 0.5f, 6f, 1, () => WeatherState.CloudCover, v => WeatherState.CloudCover = v, 2.4f, null,
                 "How much sky a given amount of cloud on the weather model's map fills. Lower leaves more blue between the heaps; higher joins them into sheets sooner.");
 
-            AddSection(ref y, "Shape");
-            AddSlider(ref y, "Lump size (m)", 2000f, 40000f, 0, () => WeatherState.CloudLump, v => WeatherState.CloudLump = v, 9000f, null,
-                "The scale of the main shapes. The cloud is cut out of a block of noise that repeats; this is how far it is across. The single heaps are about a quarter of it.");
-            AddSlider(ref y, "Billows", 0f, 1f, 2, () => WeatherState.CloudBillow, v => WeatherState.CloudBillow = v, 0.48f, null,
-                "The mix of the two kinds of noise the lumps are made of. At 0 they are all soft noise (the Perlin kind): smooth, drifting, shapeless rises. At 1 they are all rounded cells (the Worley kind): the cauliflower or popcorn look of heaped cloud. Between, soft shapes with rounded tops.");
-            AddSlider(ref y, "Grouping", 0f, 0.8f, 2, () => WeatherState.CloudGroups, v => WeatherState.CloudGroups = v, 0.38f, null,
-                "How much the heaps gather into groups with clear air between, instead of sitting evenly over the sky.");
-            AddSlider(ref y, "Swirl", 0f, 1.5f, 2, () => WeatherState.CloudSwirl, v => WeatherState.CloudSwirl = v, 0.2f, null,
-                "Bends and curls the lumps by pushing them about with more, larger noise. 0 leaves them as the noise has them. High values pull them into strands and hooks.");
-            AddSlider(ref y, "Wisp size (m)", 300f, 6000f, 0, () => WeatherState.CloudWisp, v => WeatherState.CloudWisp = v, 1700f, null,
-                "The scale of the fine detail that eats into the edges of the lumps.");
-            AddSlider(ref y, "Edge wisps", 0f, 1f, 2, () => WeatherState.CloudErode, v => WeatherState.CloudErode = v, 0.62f, null,
-                "How much the fine detail eats into the edges. The edges are bitten into by rounded noise at three sizes, each much finer than the last, which leaves small rounded bumps. 0 leaves smooth, solid blobs; high values cut deep and thin the smaller heaps away.");
+            AddSection(ref y, "Regular clouds");
             AddSlider(ref y, "Edge hardness", 1f, 12f, 1, () => WeatherState.CloudSharp, v => WeatherState.CloudSharp = v, 2f, null,
                 "How suddenly the cloud begins at its edge. At 1 it thins away gradually and the edge is soft and hazy. Higher and it is solid nearly to the edge, so the bumps the wisps cut show crisply, like the hard outline of a heaped cloud.");
+            AddSlider(ref y, "Swirl", 0f, 1.5f, 2, () => WeatherState.CloudSwirl, v => WeatherState.CloudSwirl = v, 0.2f, null,
+                "Bends and curls the clusters and chunks by pushing them about with more, larger noise. 0 leaves them as the noise has them. High values pull them into strands.");
             AddSlider(ref y, "Wind drift", 0f, 0.5f, 2, () => WeatherState.CloudDrift, v => WeatherState.CloudDrift = v, 0.16f, null,
                 "How far the weather model's wind carries the shapes before they are started again. Higher shows more movement, and draws the shapes out more where the wind differs from place to place.");
+            AddSubtitle(ref y, "Level 1");
+            AddSlider(ref y, "Size (m)", 500f, 12000f, 0, () => WeatherState.Shape1Size, v => WeatherState.Shape1Size = v, 6000f, null,
+                "Start here, looking at the whole planet. The weather model above says where there is cloud and how much. Everything in this section cuts that cloud down with noise, at four sizes, one after another, each working on what the one before left. This is the first and largest: it breaks the model's cloud into clusters with clear air between. The size is roughly that of one cluster.");
+            AddSlider(ref y, "Strength", 0f, 1f, 2, () => WeatherState.Shape1Strength, v => WeatherState.Shape1Strength = v, 0.5f, null,
+                "How much the clusters cut away. 0 and this size is not there at all: the model's cloud is left whole. 1 and it is cut right through wherever the noise is low, most where the model has little cloud.");
+            AddSlider(ref y, "Reach", 0.1f, 2f, 2, () => WeatherState.Shape1Reach, v => WeatherState.Shape1Reach = v, 2f, null,
+                "How far in from the edge of the cloud this size cuts. Low, and only the thin outer skin is nibbled, leaving the body solid with a rough surface. At 1 it reaches the middle, weakly. At 2 it cuts right through.");
+            AddSlider(ref y, "Roundness", 0f, 1f, 2, () => WeatherState.Shape1Round, v => WeatherState.Shape1Round = v, 0.48f, null,
+                "The kind of noise this size is made of. 0 is smooth, drifting noise: soft shapes with no pattern to them. 1 is rounded cells packed together: cauliflower heaps.");
+            AddSubtitle(ref y, "Level 2");
+            AddSlider(ref y, "Size (m)", 200f, 4000f, 0, () => WeatherState.Shape2Size, v => WeatherState.Shape2Size = v, 1800f, null,
+                "The second size: breaks each cluster into chunks, the separate heaps of cloud. Keep it a few times smaller than the clusters.");
+            AddSlider(ref y, "Strength", 0f, 1f, 2, () => WeatherState.Shape2Strength, v => WeatherState.Shape2Strength = v, 1f, null,
+                "How much the chunks cut away from the clusters. 0 leaves each cluster as one mass.");
+            AddSlider(ref y, "Reach", 0.1f, 2f, 2, () => WeatherState.Shape2Reach, v => WeatherState.Shape2Reach = v, 2f, null,
+                "How far in from the edge of the cloud this size cuts. Low, and only the thin outer skin is nibbled, leaving the body solid with a rough surface. At 1 it reaches the middle, weakly. At 2 it cuts right through.");
+            AddSlider(ref y, "Roundness", 0f, 1f, 2, () => WeatherState.Shape2Round, v => WeatherState.Shape2Round = v, 0.48f, null,
+                "The kind of noise this size is made of. 0 is smooth, drifting noise: soft shapes with no pattern to them. 1 is rounded cells packed together: cauliflower heaps.");
+            AddSubtitle(ref y, "Edge 1");
+            AddDropdown(ref y, "Noise", new[] { "Puffy (inverted Worley)", "Cells (Worley)", "Smooth (value noise)", "Streaks (ridged value noise)" }, () => WeatherState.Shape3Kind, v => WeatherState.Shape3Kind = v,
+                "The kind of noise the bites are made of. Puffy (inverted Worley): Worley (cell) noise with a ball-shaped profile, at small sizes and turned inside out, so the bites fall between the cells and leave rounded heads packed together: the cauliflower look of a growing cloud. Cells (Worley): the same noise at larger sizes and the right way out: broad rounded lobes. Smooth (value noise): soft drifting noise with no pattern to it: gentle swells and hollows. Streaks (ridged value noise): thin curling cuts along the lines where two smooth noises cross: stringy and torn.");
+            AddSlider(ref y, "Size (m)", 50f, 1200f, 0, () => WeatherState.Shape3Size, v => WeatherState.Shape3Size = v, 350f, null,
+                "The third size: rounded bites out of each chunk, which leave the bumps of a heaped cloud between them. Come in close to set this: it is left out at distances where it would be smaller than a pixel (beyond about 80 times this size it is gone).");
+            AddSlider(ref y, "Strength", 0f, 1f, 2, () => WeatherState.Shape3Strength, v => WeatherState.Shape3Strength = v, 0.5f, null,
+                "How much the detail cuts away from the chunks. How far in from the edge it goes is Detail reach, below.");
+            AddSlider(ref y, "Reach", 0.1f, 2f, 2, () => WeatherState.Shape3Reach, v => WeatherState.Shape3Reach = v, 0.7f, null,
+                "How far in from the edge of the cloud this size cuts. Low, and only the thin outer skin is nibbled, leaving the body solid with a rough surface. At 1 it reaches the middle, weakly. At 2 it cuts right through.");
+            AddSubtitle(ref y, "Edge 2");
+            AddDropdown(ref y, "Noise", new[] { "Puffy (inverted Worley)", "Cells (Worley)", "Smooth (value noise)", "Streaks (ridged value noise)" }, () => WeatherState.Shape4Kind, v => WeatherState.Shape4Kind = v,
+                "The kind of noise the bites are made of. Puffy (inverted Worley): Worley (cell) noise with a ball-shaped profile, at small sizes and turned inside out, so the bites fall between the cells and leave rounded heads packed together: the cauliflower look of a growing cloud. Cells (Worley): the same noise at larger sizes and the right way out: broad rounded lobes. Smooth (value noise): soft drifting noise with no pattern to it: gentle swells and hollows. Streaks (ridged value noise): thin curling cuts along the lines where two smooth noises cross: stringy and torn.");
+            AddSlider(ref y, "Size (m)", 15f, 300f, 0, () => WeatherState.Shape4Size, v => WeatherState.Shape4Size = v, 80f, null,
+                "The fourth and smallest size: the crisp texture of the surface, seen from the ground or flying through. It is only worked out for cloud near you.");
+            AddSlider(ref y, "Strength", 0f, 1f, 2, () => WeatherState.Shape4Strength, v => WeatherState.Shape4Strength = v, 0.3f, null,
+                "How much the fine detail cuts away.");
+            AddSlider(ref y, "Reach", 0.1f, 2f, 2, () => WeatherState.Shape4Reach, v => WeatherState.Shape4Reach = v, 0.7f, null,
+                "How far in from the edge of the cloud this size cuts. Low, and only the thin outer skin is nibbled, leaving the body solid with a rough surface. At 1 it reaches the middle, weakly. At 2 it cuts right through.");
+
+            AddSection(ref y, "Convecting cells");
+            AddSlider(ref y, "Rise with rising air", 0f, 6f, 1, () => WeatherState.CloudRise, v => WeatherState.CloudRise = v, 2f, null,
+                "How tall cloud stands goes by how hard the weather model has the air rising there: over warm ground, up windward slopes, into lows. Sinking or still air has only the shallow fair-weather layer, however much cloud is in it. This is how much height a given amount of rising gives: higher, and gentler rising gets cloud to the top of the weather. Where cloud gets to the top, it spreads into an anvil. Rain has no say in the height: rain comes of deep cloud, not the other way about.");
+            AddSlider(ref y, "Cell map: width (m)", 500f, 8000f, 0, () => WeatherState.ConvectionSize, v => WeatherState.ConvectionSize = v, 2500f, null,
+                "Where the model has the air rising, the cloud does not go up as one mound: it goes up in separate towers, one to each rising bubble of air. The model says where air rises and how hard; this pattern says where each bubble is inside that. This is roughly the width of one. Each tower gets its own height.");
+            AddSlider(ref y, "Cell map: how much blooms", 0.05f, 1f, 2, () => WeatherState.ConvectionAmount, v => WeatherState.ConvectionAmount = v, 0.55f, null,
+                "How much of a place where the air is rising actually goes up into towers. Low, and a few towers stand apart over a wide shallow layer. Higher, and they crowd together until they fill it. Over the last fifth of the setting the towers also stop differing in height, so that at 1 the whole of a rising place goes up as one mass, as high as the rising takes it.");
+            AddSubtitle(ref y, "Edge 1");
+            AddDropdown(ref y, "Noise", new[] { "Puffy (inverted Worley)", "Cells (Worley)", "Smooth (value noise)", "Streaks (ridged value noise)" }, () => WeatherState.TowerEdgeKind, v => WeatherState.TowerEdgeKind = v,
+                "The kind of noise the bites are made of. Puffy (inverted Worley): Worley (cell) noise with a ball-shaped profile, at small sizes and turned inside out, so the bites fall between the cells and leave rounded heads packed together: the cauliflower look of a growing cloud. Cells (Worley): the same noise at larger sizes and the right way out: broad rounded lobes. Smooth (value noise): soft drifting noise with no pattern to it: gentle swells and hollows. Streaks (ridged value noise): thin curling cuts along the lines where two smooth noises cross: stringy and torn.");
+            AddSlider(ref y, "Size (m)", 100f, 3000f, 0, () => WeatherState.TowerEdgeSize, v => WeatherState.TowerEdgeSize = v, 700f, null,
+                "Rising towers are one solid mass of cloud: the Level 1 and Level 2 noise that parts regular cloud is kept out of them, and so are the regular clouds' two edges. Their sides and tops are shaped by two edges of their own, which only ever bite in from the outside. This is the first and larger: roughly the size of one bite, and of the head left between bites.");
+            AddSlider(ref y, "Strength", 0f, 3f, 2, () => WeatherState.TowerEdgeStrength, v => WeatherState.TowerEdgeStrength = v, 0.8f, null,
+                "How deep each bite into a tower's side is. 0 leaves the sides smooth. Up to 1 the bites deepen. Past 1 they cannot get deeper, so more and more of each bite is a full one: the clefts widen and the heads between them get smaller.");
+            AddSlider(ref y, "Reach", 0.1f, 3f, 2, () => WeatherState.TowerEdgeReach, v => WeatherState.TowerEdgeReach = v, 1f, null,
+                "How far in from the surface of a tower the bites can go, as a share of the way to its middle: at 1 the outer third, at 2 two thirds, at 3 right to the middle. Further in than that the tower is left whole, however strong the bites. 3 is as far as it goes: past the middle there is nothing left to keep the tower in one piece.");
+            AddSubtitle(ref y, "Edge 2");
+            AddDropdown(ref y, "Noise", new[] { "Puffy (inverted Worley)", "Cells (Worley)", "Smooth (value noise)", "Streaks (ridged value noise)" }, () => WeatherState.TowerEdge2Kind, v => WeatherState.TowerEdge2Kind = v,
+                "The kind of noise the bites are made of. Puffy (inverted Worley): Worley (cell) noise with a ball-shaped profile, at small sizes and turned inside out, so the bites fall between the cells and leave rounded heads packed together: the cauliflower look of a growing cloud. Cells (Worley): the same noise at larger sizes and the right way out: broad rounded lobes. Smooth (value noise): soft drifting noise with no pattern to it: gentle swells and hollows. Streaks (ridged value noise): thin curling cuts along the lines where two smooth noises cross: stringy and torn.");
+            AddSlider(ref y, "Size (m)", 30f, 1000f, 0, () => WeatherState.TowerEdge2Size, v => WeatherState.TowerEdge2Size = v, 220f, null,
+                "The second, smaller edge on towers: bites into what the first has left, for the small bumps on the heads. It is left out at distances where it would be smaller than a pixel.");
+            AddSlider(ref y, "Strength", 0f, 3f, 2, () => WeatherState.TowerEdge2Strength, v => WeatherState.TowerEdge2Strength = v, 0.6f, null,
+                "How deep the second edge's bites are. Past 1, more of each bite is a full one.");
+            AddSlider(ref y, "Reach", 0.1f, 3f, 2, () => WeatherState.TowerEdge2Reach, v => WeatherState.TowerEdge2Reach = v, 0.6f, null,
+                "How far in from the surface the second edge's bites can go, as a share of the way to the middle of the tower (at 3, all the way). Keep it shorter than the first edge's for small bumps that sit on the larger heads.");
 
             AddSection(ref y, "Light");
-            AddSlider(ref y, "Cloud brightness", 0f, 20f, 1, () => WeatherState.SkyBright, v => WeatherState.SkyBright = v, 2f, null,
-                "How bright the cloud is in sunlight. The game's picture has no fixed scale of brightness, so set this by eye against the planet.");
+            AddSlider(ref y, "Cloud brightness", 0f, 4f, 2, () => WeatherState.SkyBright, v => WeatherState.SkyBright = v, 1f, null,
+                "How bright the cloud is, as a multiple of what the game's own sun gives it. At 1 the cloud is lit by the same sun, at the same strength, as the ground and your ship, which makes thick cloud facing the sun a little brighter than anything else in the picture, as it is in life. It moves the cloud only: the sky and the haze have Air brightness. The line at the bottom of this page says what the game's sun is.");
             AddSlider(ref y, "Cloud density", 0.05f, 4f, 2, () => WeatherState.SkyOpacity, v => WeatherState.SkyOpacity = v, 1f, null,
                 "How thick the cloud itself is. Higher is more solid, with darker undersides; lower is thin and hazy.");
-            AddSlider(ref y, "Light on the underside", 0f, 2f, 2, () => WeatherState.CloudUnderlight, v => WeatherState.CloudUnderlight = v, 0.6f, null,
-                "Light from the sky and off the ground, which is all that lights the underside and the shaded folds. Lower for darker, heavier bases; higher for softer, paler cloud.");
+            AddSlider(ref y, "Light from sky and ground", 0f, 2f, 2, () => WeatherState.CloudUnderlight, v => WeatherState.CloudUnderlight = v, 1f, null,
+                "The light that reaches cloud from all round and not straight from the sun: sunlight the air overhead has scattered down, and sunlight the lit ground below sends back up. It is what lights the underside and the shaded folds. Both are worked out from the sun where the cloud is, so they redden and fail with it at the edge of night, and the sky gives a little for a short while after (twilight). 1 is as worked out; 0 leaves cloud lit by the sun alone, black wherever the sun does not reach.");
 
             AddSlider(ref y, "Sunset colour", 0f, 4f, 2, () => WeatherState.CloudSunset, v => WeatherState.CloudSunset = v, 1f, null,
-                "How strongly the air colours low sunlight. Sunlight reaching cloud near the edge of night has come a long way through the air, which takes the blue out first: yellow, then orange, then deep red, then nothing where the planet is in the way, with a dim purple from the sky left on the cloud beyond. Higher and the colour starts further into the day side and goes deeper. 0 leaves sunlight white right up to the shadow of the planet.");
-            AddSlider(ref y, "Haze", 0f, 4f, 2, () => WeatherState.CloudHaze, v => WeatherState.CloudHaze = v, 1f, null,
-                "How much air there is to look through. With our own air on this is how thick the air is altogether: the depth of the blue of the sky and how soon far ground and far cloud pale. With it off, it is only how much far cloud pales.");
+                "How much the air takes out of low sunlight. Sunlight near the edge of night has come a long way through the air, which takes the blue out first: yellow, then orange, then deep red, then nothing. 1 is clean air, as on a clear day on Earth. Higher is dustier, damper air: deeper red, and the light gives out a little sooner, so the dark edge moves a little towards the day. How wide the band of colour is belongs to the next setting, not this one.");
+            AddSlider(ref y, "Sunset band (world size)", 0.02f, 2f, 2, () => WeatherState.SunsetWorld, v => WeatherState.SunsetWorld = v, 1f, null,
+                "How wide the band of colour at the edge of night is. What sets it in life is how big the world is against the depth of its air. On a big world a low sun's light runs nearly level through the air for a very long way, so it reddens deeply and is gone within a few degrees of the edge: a narrow, rich band. On a small world the ground curves away, the light is soon out of the air again, and the colour is weak and spread wide. This is the size of world the light is worked out for, in Earths: 1 gives the Earth's band, in proportion, on this planet. Lower widens and weakens it, down to this planet's true size, which is as low as it goes.");
             AddSlider(ref y, "Shadows on the ground", 0f, 1f, 2, () => WeatherState.CloudGroundShadow, v => WeatherState.CloudGroundShadow = v, 0.6f, null,
                 "How dark the shadow of the cloud is on the ground, on ships and on anything else under it. At 1 no direct sunlight gets through thick cloud.");
             AddToggle(ref y, "Shadows in the game's sunlight", () => WeatherState.CloudSunShadow, v => WeatherState.CloudSunShadow = v,
                 "On: cloud shadow is given to the game's own lighting as shadow, the same as the shadow of a mountain. Only sunlight is cut; lamps, glowing things and the light of the sky are not, and the game's haze lies over the shadow as it does over everything else. Off: the shadow is laid over the finished picture, which dims everything alike, haze included, and looks pasted on at a distance. Needs the game's shadows turned on in its graphics settings; if they are off, the old way is used.");
             AddSlider(ref y, "Overcast dimming", 0f, 1f, 2, () => WeatherState.CloudOvercast, v => WeatherState.CloudOvercast = v, 0.5f, null,
-                "How much thick cloud overhead dims the light of the sky on everything near you, so that under an overcast the shade is dull as well as the sun being gone. It follows the weather model's cloud where you are, and eases in and out.");
-            AddSlider(ref y, "Shafts of light", 0f, 4f, 2, () => WeatherState.CloudRays, v => WeatherState.CloudRays = v, 1f, null,
-                "Beams of sunlight and bars of shadow in the air. With our own air on, 1 is full: air the sun does not reach gets no sunlight at all, and lower lets some through, down to none at 0 (values over 1 do nothing more). With it off, this is how strongly the game's picture is dimmed and brightened.");
+                "How much thick cloud overhead dims the light of the sky on everything near you: the soft light that fills the shade, not the sun. It does nothing under a clear or lightly clouded sky. It comes in as the model's cloud where you are passes about a third cover, is full at about four fifths or wherever it rains, and eases in and out over a few seconds. At 1, full overcast leaves 15% of the sky's light. The line at the bottom of this page says what it is doing now.");
+            AddSlider(ref y, "Shafts of light", 0f, 10f, 1, () => WeatherState.CloudRays, v => WeatherState.CloudRays = v, 1f, null,
+                "Beams of sunlight and bars of shadow in the air. With our own air on: up to 1, how much of the sunlight is kept from air the sun does not reach (at 1, all of it, which is as it is in life). Past 1 it is pushed further than life: mist and dust in sunlight send more of it towards you, so the beams are brighter. The air in shadow is left as it is, and there is no more or less mist or haze than before. Beams show in mist and dust, so they need some Haze intensity, and humid air, to show at all. With our own air off, this is how strongly the game's picture is dimmed and brightened.");
 
-            AddSection(ref y, "Air");
+            AddSection(ref y, "Atmosphere");
             AddToggle(ref y, "Our own air", () => WeatherState.OwnAir, v => WeatherState.OwnAir = v,
                 "On: the air is drawn by this plugin and the game's own is left out. The blue of the sky, the paling of far ground and far cloud, the red of dusk and the shafts of light are then all one thing, worked out along each line of sight: at every step the air is lit only if the sun gets to it, past cloud and past ships, blocks and ridges (from the game's own shadow maps, which reach a kilometre or two). Off: the game's air is used, with shafts as a simple dimming and brightening over it.");
-            AddSlider(ref y, "Air brightness", 0f, 8f, 2, () => WeatherState.AirBright, v => WeatherState.AirBright = v, 1f, null,
-                "How bright our air is: the sky, and the haze over far things. It goes with Cloud brightness, so set that first and then this, by eye, until the sky sits right against the cloud and the ground.");
+            AddToggle(ref y, "Sunlight on the world takes the air's colour", () => WeatherState.TintGameSun, v => WeatherState.TintGameSun = v,
+                "On: the game's own sunlight, which lights the ground, ships and everything else, is given the colour and strength our air gives the sun where you are: white by day, yellow, orange and red as the sun gets low, and gone once it has set. So rock and cloud are lit by the same sun. Off: the game's sun stays white right up to the edge of night, as the game has it. The game has one colour of sun for the whole view, which is given the colour for where the camera is; ground further off than a couple of kilometres is then put right for where it is, so the edge of night looks the same from the ground, from high up and from space. Needs Our own air on.");
+            AddToggle(ref y, "Stars fade in bright light", () => WeatherState.StarFade, v => WeatherState.StarFade = v,
+                "On: the stars and the rest of the far sky (whatever skybox the game or a mod has) fade out when there is something bright to look at, as they do to the eye and to a camera, which cannot be set for sunlit ground and for stars at once. They go altogether while a sunlit planet fills much of the view or you look towards the sun, coming back over a second or so when you look away; and, place by place, they are not seen through lit air or cloud, so none show in the day sky or through mist. Off: the far sky is always shown at full. It does not yet know about a bright ship in view.");
+            AddSlider(ref y, "Density", 0f, 4f, 2, () => WeatherState.CloudHaze, v => WeatherState.CloudHaze = v, 1f, null,
+                "How much air there is to look through. With our own air on this is how thick the air is altogether: the depth of the blue of the sky and how soon far ground and far cloud pale. With it off, it is only how much far cloud pales.");
+            AddSlider(ref y, "Density fall off", 1f, 12f, 1, () => WeatherState.AirHorizon, v => WeatherState.AirHorizon = v, 1f, null,
+                "Pushes the haze out towards the edge of what you can see. At 1 the air counts the same whichever way you look through it. Higher, and air looked straight through (down at the ground below you from high up, or straight overhead) counts for that many times less, while air looked along (out to the horizon, or across the rim of the planet from space) counts in full. So the ground under you clears and the haze stays at the horizon. It works on everything our air does: the blue of the sky, the paling and reddening of far things, mist and shafts of light. It needs Our own air on.");
+            AddRatioSlider(ref y, "Air brightness", 50f, () => WeatherState.AirBright, v => WeatherState.AirBright = v, 1f,
+                "How bright our air is (the sky, the haze over far things and the shafts of light), as a multiple of what the game's own sun gives it. At 1 the air scatters that sun's light as real air does, which leaves a clear sky several times dimmer than sunlit cloud. Much above that, the haze over the planet outshines the cloud, and the game darkens the whole picture to make up for it, so the cloud looks grey.");
             AddSlider(ref y, "Air depth (m)", 1000f, 12000f, 0, () => WeatherState.AirDepth, v => WeatherState.AirDepth = v, 4000f, null,
                 "The height over which the air thins to about a third. Higher and the blue reaches further up and the planet has a thicker rim of air seen from space.");
-            AddSlider(ref y, "Mist near the ground", 0f, 30f, 1, () => WeatherState.AirMist, v => WeatherState.AirMist = v, 2f, null,
-                "Damp and dust in the lowest kilometre or so. It is what shafts of light past ships, structures and ridges show up in: clean air is too clear to show a beam over a short distance. Higher and near things haze over sooner and beams are stronger.");
+            AddSlider(ref y, "Haze intensity", 0f, 30f, 1, () => WeatherState.AirMist, v => WeatherState.AirMist = v, 2f, null,
+                "Haze is the air itself, which scatters blue: it is what makes the sky blue and far things pale and bluish, and it is the same everywhere. Mist is water in the air near the ground, which scatters all colours alike and so is white. It is not the same everywhere: it goes by how humid the weather model has the air, over a wide area, so it lies thick over wet country and under rain and thins away to nothing over desert, changing smoothly from one to the other. This is how much mist fully humid air has. Mist is what shafts of light and the shadows of clouds show up in: both are worked out in it as they are in the haze.");
+            AddSlider(ref y, "Haze height (m)", 100f, 6000f, 0, () => WeatherState.AirMistHeight, v => WeatherState.AirMistHeight = v, 1200f, null,
+                "How high the mist reaches. It is thickest at the low ground and thins steadily upwards: at this height there is about a third of it left, at twice this height about a ninth. Low keeps it lying in the valleys and over the plains; high fills the air well up the mountains. It is measured from the planet's low ground, not from the ground under you, so high country stands above low mist.");
+            AddSlider(ref y, "Haze fall off", 0.3f, 5f, 2, () => WeatherState.AirMistSharp, v => WeatherState.AirMistSharp = v, 1f, null,
+                "How the haze near the ground thins with height. At 1 it thins steadily: a third left at Haze height, a ninth at twice that. Higher, and it stays nearly even up to about Haze height and then is gone quickly above it: a layer with a top to it, like a bank of fog. Lower, and it thins at once but trails a long way up.");
+            AddSlider(ref y, "Haze humidity contrast", 0f, 5f, 2, () => WeatherState.AirMistContrast, v => WeatherState.AirMistContrast = v, 1f, null,
+                "How much the weather model's humidity counts for where the haze near the ground is. At 0 it is the same everywhere, whatever the humidity. At 1 it follows the humidity gently. Higher, and it gathers more and more into the most humid places (wet country, under rain) and clears from everywhere else, so there are distinct hazy regions and clear ones. Raise Haze intensity with it, since less of the planet then has any.");
+            AddSlider(ref y, "Haze extra patchiness", 0f, 1f, 2, () => WeatherState.AirMistPatchy, v => WeatherState.AirMistPatchy = v, 0f, null,
+                "Where the haze lies already follows the weather model's humidity closely: wet ground and dry, air that has given up its water as cloud, damp air carried in on the wind. That is what makes it lie in one valley and not the next and come and go as the weather moves, and Haze humidity contrast says how strongly. This adds something that is not from the model, for when that is not variety enough: noise that gathers the haze into banks some ten or twenty kilometres across, drifting and changing slowly. At 0, the default, there is none of it. It never puts haze where the air is too dry for it.");
 
             AddSection(ref y, "Cost");
             AddSlider(ref y, "Draw scale (1/x)", 1f, 4f, 0, () => WeatherState.CloudScale, v => WeatherState.CloudScale = v, 2f, null,
                 "The cloud is worked out on a picture this many times smaller than the screen each way, and built up to full size over several frames. At 2 a quarter of the pixels are worked out each frame, at 3 a ninth, at 4 a sixteenth. This is the setting that saves the most. 1 works out every pixel every frame.");
             AddSlider(ref y, "Build-up (frames)", 1f, 128f, 0, () => WeatherState.CloudFrames, v => WeatherState.CloudFrames = v, 12f, null,
                 "How many frames the picture of the cloud is built up over. More is smoother and sharper when you are still, but cloud takes longer to settle after you turn or move fast. 1 shows each frame's rough picture as it is.");
-            AddSlider(ref y, "Cloud quality (steps)", 8f, 128f, 0, () => WeatherState.SkySteps, v => WeatherState.SkySteps = v, 48f, null,
-                "How many steps each line of sight is walked in through the cloud. More is smoother and costs more of the graphics card. With the build-up over frames this can be lower than it looks like it should be.");
+            AddSlider(ref y, "Step near you (m)", 30f, 300f, 0, () => WeatherState.StepNear, v => WeatherState.StepNear = v, 90f, null,
+                "Each line of sight is walked through the cloud in steps. A step is as long as it needs to be for how far off it is: this long right by you, and longer in proportion further away. Shorter shows finer shapes in near cloud and costs more of the graphics card. If small, hard-edged detail in a cloud looks crumpled or swims, this is too long for it.");
+            AddSlider(ref y, "Step growth (% of distance)", 0.2f, 25f, 1, () => WeatherState.StepGrow, v => WeatherState.StepGrow = v, 0.6f, null,
+                "How much longer a step gets with distance: at 0.6, a step 10 km away is 60 m longer than one by you, and one 100 km away is 600 m longer. Lower keeps far cloud finer and costs more; higher is cheaper and blurs far cloud.");
+            AddSlider(ref y, "Most steps on a line", 16f, 128f, 0, () => WeatherState.SkySteps, v => WeatherState.SkySteps = v, 64f, null,
+                "A limit on how many close looks at the cloud one line of sight may have, so the cost cannot run away where you look a long way through cloud. Where a line would need more than this at the step lengths set above, all its steps are made longer by the same share, so the line is still finished: so with a low limit, the two settings above stop making any difference. Open air is strode across and does not count.");
 
-            y += 0.004f;
+            y += 0.006f;
+            MyGuiControlLabel frames = Label(string.Empty, new Vector2(Left, y), 0.56f, "White");
+            frames.OriginAlign = MyGuiDrawAlignEnum.HORISONTAL_LEFT_AND_VERTICAL_TOP;
+            SetHint(frames, "How fast the game is drawing, to judge the settings above by. FPS and frame: now, smoothed over about a third of a second. Average: over about the last ten seconds. Slowest: the longest single frame of the last few seconds, which is what a stutter shows up as.");
+            Add(frames);
+            _readouts.Add(new ReadoutBinding(frames, () => Sky.FrameStatus));
+            y += 0.03f;
+
             MyGuiControlLabel clouds = Label(string.Empty, new Vector2(Left, y), 0.48f, "White");
             clouds.OriginAlign = MyGuiDrawAlignEnum.HORISONTAL_LEFT_AND_VERTICAL_TOP;
             Add(clouds);
-            _readouts.Add(new ReadoutBinding(clouds, () => Sky.Status));
-            y += 0.10f;
+            _readouts.Add(new ReadoutBinding(clouds, () => Sky.Status + "\n" + WeatherState.OvercastStatus));
+            y += 0.13f;
         }
 
         private void AddTab(Vector2 position, float width, string caption, int group, string tooltip)
@@ -588,6 +689,14 @@ namespace WeatherSurfaces
         }
 
         // ---- rows ----------------------------------------------------------------------------------------------
+
+        /// <summary>A small heading inside a section, over a group of sliders that belong together.</summary>
+        private void AddSubtitle(ref float y, string title)
+        {
+            y += 0.004f;
+            Add(Label(title, new Vector2(Left, y), 0.50f, "Blue"));
+            y += 0.021f;
+        }
 
         private void AddSection(ref float y, string title)
         {

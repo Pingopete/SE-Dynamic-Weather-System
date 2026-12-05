@@ -31,7 +31,9 @@ namespace WeatherSurfaces
         private static int _voxelPad;                             // wind direction (3 floats)
         private static int _fogPad;                               // amount
         private static int _postRes0;                             // layer type
-        private static int _skyDiffuse = -1, _skySpecular = -1;   // the game's own two settings for the light of the sky, dimmed under thick cloud
+        private static int _skyDiffuse = -1, _skySpecular = -1;
+        private static int _sunColour = -1, _sunFactor = -1;      // the game's sun: its colour times its strength, and how much of it lights a matt surface
+        private static bool _sunTold;   // the game's own two settings for the light of the sky, dimmed under thick cloud
 
         private static FieldInfo _dataField;
         private static MethodInfo _hook;
@@ -80,10 +82,12 @@ namespace WeatherSurfaces
                     int light = Offset(frame, "EnvironmentLight", out Type lightType);
                     _skyDiffuse = light + Offset(lightType, "AmbientDiffuseFactor", out _);
                     _skySpecular = light + Offset(lightType, "AmbientSpecularFactor", out _);
+                    _sunColour = light + Offset(lightType, "SunColorRaw", out _);
+                    _sunFactor = light + Offset(lightType, "SunDiffuseFactor", out _);
                 }
                 catch (Exception ex)
                 {
-                    _skyDiffuse = _skySpecular = -1;
+                    _skyDiffuse = _skySpecular = _sunColour = _sunFactor = -1;
                     Plugin.Log("The game's sky light settings were not found (" + ex.Message + "); thick cloud will not dim the light near you.");
                 }
 
@@ -186,6 +190,45 @@ namespace WeatherSurfaces
             fixed (T* pointer = &data)
             {
                 byte* b = (byte*)pointer;
+
+                // The game's sun, as its own lighting uses it: a matt white surface square on to it
+                // reads colour times factor over pi (Lighting/LightingModel.hlsli). Cloud and air take their light from the same number.
+                if (_sunColour >= 0 && _sunFactor >= 0 && _sunColour + 12 <= _size && _sunFactor + 4 <= _size)
+                {
+                    float* s = (float*)(b + _sunColour);
+                    float factor = *(float*)(b + _sunFactor) / (float)Math.PI;
+                    var gives = new Vector3(s[0] * factor, s[1] * factor, s[2] * factor);
+                    if (gives.X >= 0f && gives.Y >= 0f && gives.Z >= 0f && gives.X < 1e4f && gives.Y < 1e4f && gives.Z < 1e4f)
+                    {
+                        WeatherState.SunGives = gives;
+
+                        // The game lights the world with one sun of one colour, white, right up to the edge
+                        // of night. Ours is reddened and dimmed by the air it has come through. So that
+                        // rock, ships and cloud are all lit by the same sun, the game's is given the colour
+                        // ours has where the camera is. (After the reading above: the cloud and the air
+                        // work the colour out for themselves, place by place, from the sun as the game has it.)
+                        if (WeatherState.TintGameSun && WeatherState.OwnAir && WeatherState.SkyModel
+                            && System.Diagnostics.Stopwatch.GetTimestamp() - Sky.SunTintTicks < System.Diagnostics.Stopwatch.Frequency / 2)
+                        {
+                            Vector3 tint = Sky.SunTint;
+                            s[0] *= tint.X;
+                            s[1] *= tint.Y;
+                            s[2] *= tint.Z;
+                        }
+                        WeatherState.SunStatus = "white in full sun reads " + gives.X.ToString("0.0") + ", " + gives.Y.ToString("0.0") + ", " + gives.Z.ToString("0.0") + " in the game's picture (from the game's own sun).";
+                        if (!_sunTold)
+                        {
+                            _sunTold = true;
+                            Plugin.Log("Cloud and air brightness: taken from the game's sun, " + WeatherState.SunStatus);
+                        }
+                    }
+                }
+                else if (!_sunTold)
+                {
+                    _sunTold = true;
+                    WeatherState.SunStatus = "the game's sun could not be read; 16 is assumed for white in full sun.";
+                    Plugin.Log("Cloud and air brightness: " + WeatherState.SunStatus);
+                }
 
                 float dim = WeatherState.AmbientDim;
                 if (_skyDiffuse >= 0 && _skySpecular + 4 <= _size && dim < 0.999f && dim > 0.05f)

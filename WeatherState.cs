@@ -139,42 +139,71 @@ namespace WeatherSurfaces
         public static float SkySpeed = 120f;        // planet time against the player's
         public static float SkySystems = 7f;        // pressure systems kept going at once
         public static int SkyShow;                  // 0 cloud; 1 ground wetness, 2 warmth, 3 humidity, 4 wind, 5 lift, 6 height
-        public static float SkyHeight = 2000f;      // metres above the usual level of the ground
+        public static float SkyHeight = 2000f;      // the lowest the base of any cloud can be, in metres over the planet's low ground: where it is in damp air over low country. Dry air and high ground only ever put it higher.
         public static bool SkyDrive = true;         // the model sets the storm strength and the wind where the camera is
         public static float IntensityHand;          // the strength set by hand, kept while the model has it
         private static bool _driving;
 
         /// <summary>The strength to save: the one set by hand, whoever has it just now.</summary>
         public static float IntensityToSave => _driving ? IntensityHand : Intensity;
-        public static float SkyBright = 2f;
+        public static float SkyBright = 1f;         // how bright cloud is, as a multiple of what the game's sun gives it (1 = as lit by that sun)
+
+        /// <summary>What a white surface square on to the sun reads in the game's picture, from the game's own sun (FrameFeed). Cloud and air are both lit by it.</summary>
+        public static VRageMath.Vector3 SunGives = new VRageMath.Vector3(16f, 16f, 16f);
+        public static string SunStatus = "the game's sun has not been read yet.";
         public static float SkyOpacity = 1f;        // how dense the cloud is
         public static float SkyDepth = 3500f;       // metres from the cloud base to the highest tops
         // The shape of the cloud (the Clouds page of the menu). See Sky.cs.
-        public static float CloudLump = 9000f;      // metres across of the block of lumps
-        public static float CloudWisp = 1700f;      // metres across of the block of wisps
-        public static float CloudErode = 0.62f;     // how much the wisps eat the edges
-        public static float CloudGroups = 0.38f;    // how much lumps gather in groups
+        // The four sizes of noise that cut the model's cloud down, largest first: the size of one lump in metres, and how strongly it cuts (0 = not at all).
+        // Each also has its reach: how far in from the edge of the cloud it cuts (short = the skin only, 2 = right through).
+        // The first two also have how rounded their noise is (0 smooth drifting noise, 1 rounded cells packed together).
+        public static float Shape1Size = 6000f, Shape1Strength = 0.5f, Shape1Reach = 2f, Shape1Round = 0.48f;       // clusters
+        public static float Shape2Size = 1800f, Shape2Strength = 1f, Shape2Reach = 2f, Shape2Round = 0.48f;         // chunks out of the clusters
+        public static float Shape3Size = 350f, Shape3Strength = 0.5f, Shape3Reach = 0.7f;       // detail on the chunks
+        public static float Shape4Size = 80f, Shape4Strength = 0.3f, Shape4Reach = 0.7f;        // fine detail
+        public static int Shape3Kind, Shape4Kind;      // which kind of noise each of the two edges of regular cloud is made of (0 puffy, 1 cells, 2 smooth, 3 streaks)
+
+        // Convection cells: where the model has the air rising, the cloud goes up in separate towers. The width of one, how rounded the pattern is, and how much of a rising place blooms.
+        public static float StepNear = 90f;         // the length of a step of the walk through the cloud right by the camera, metres
+        public static float StepGrow = 0.6f;        // how much longer a step gets with distance: per cent of the distance
+        public static float ConvectionSize = 2500f, ConvectionAmount = 0.55f;
+        // The two noises that bite into the sides of towers: the size of one bite (m), how strongly, how far in, and which kind of noise (0 puffy, 1 cells, 2 smooth, 3 streaks).
+        public static float TowerEdgeSize = 700f, TowerEdgeStrength = 0.8f, TowerEdgeReach = 1f;
+        public static int TowerEdgeKind;
+        public static float TowerEdge2Size = 220f, TowerEdge2Strength = 0.6f, TowerEdge2Reach = 0.6f;
+        public static int TowerEdge2Kind;
+        public static bool StarFade = true;         // stars and the far sky fade out when something bright is in view, or behind lit air and cloud
+
         public static float CloudCover = 2.4f;      // cover for the cloud on the map
         public static float CloudShallow = 0.3f;    // how tall fair-weather cloud is, as a share of the depth
-        public static float CloudRise = 2.2f;       // how fast the tops rise as the map's cloud thickens
-        public static float CloudBillow = 0.48f;    // share of rounded billows in the lumps
+        public static float CloudRise = 2f;         // how much height a given amount of rising air gives the cloud (1 = the model's full measure of rising gets it half way up)
         public static float CloudSwirl = 0.2f;
         public static float CloudDrift = 0.16f;     // how far the wind carries the lumps before they start again
-        public static float CloudUnderlight = 0.6f; // light on the underside
+        public static float CloudUnderlight = 1f;   // light from the sky and off the ground, as a multiple of what is worked out (1 = as worked out)
         public static bool OwnAir = true;           // the air (sky colour, haze, shafts of light) is drawn by us and the game's own is left out
-        public static float AirBright = 1f;         // how bright our air is against the cloud
+        public static bool TintGameSun = true;      // the game's own sunlight on the world is given the colour our air gives the sun where the camera is
+        public static float AirBright = 1f;         // how bright our air is, as a multiple of what the game's sun gives it (1 = as lit by that sun)
         public static float AirMist = 2f;           // mist close to the ground: what shafts of light past ships and ridges show up in
         public static float AirDepth = 4000f;       // the height over which the air thins to about a third
+        public static float AirHorizon = 1f;        // how much less the air counts looked straight through than looked along: pushes haze out to the horizon (1 = the same)
+        public static float BaseFollow = 0.6f;      // how much of the way the cloud base follows broad high ground up (0 = one level everywhere, 1 = all the way)
+        public static float AirMistHeight = 1200f;  // the height over the low ground over which the mist thins to about a third, metres
+        public static float AirMistSharp = 1f;      // how sharply the haze near the ground falls off with height: 1 steadily, more = even up to its height and then gone, less = a long thin tail
+        public static float AirMistContrast = 1f;   // how much humidity counts for where the haze near the ground is: 0 the same everywhere, more = only in the most humid places
+        public static float AirMistPatchy;          // extra, not from the weather model: how much noise gathers the haze near the ground into slowly drifting banks (0 = none, the model's humidity alone)
         public static bool CloudSunShadow = true;       // cloud shadow goes into the game's own sunlight (SunShadow.cs); off, it is laid over the finished picture
         public static float CloudOvercast = 0.5f;       // how much thick cloud overhead dims the light of the sky on everything near
 
         /// <summary>How much cloud is overhead, 0 to 1, eased. And what the game's sky light is multiplied by for it (render thread reads this).</summary>
         public static float Overcast;
         public static float AmbientDim = 1f;
+        public static string OvercastStatus = "Overhead: not known yet.";
         public static float CloudGroundShadow = 0.6f;   // how dark cloud shadow on the ground is
         public static float CloudRays = 1f;         // shafts of light and shadow in the air under the cloud
         public static float CloudHaze = 1f;         // how much the air between pales far cloud
-        public static float CloudSunset = 1f;       // how strongly the air reddens low sunlight
+        public static float CloudSunset = 1f;       // how strongly the air reddens low sunlight (1 = clean air)
+        public static float SunsetWorld = 1f;       // the size of world low sunlight is worked out for, in Earths: sets how wide the band of colour at the edge of night is
+
         public static float CloudSharp = 2f;        // how hard the edge of the cloud is
         public static float CloudScale = 2f;        // the walk is done on a picture this many times smaller each way
         public static float CloudFrames = 12f;      // frames the kept picture is built up over
@@ -414,9 +443,19 @@ namespace WeatherSurfaces
             _driving = driving;
 
             // Thick cloud overhead takes the light of the sky down with it, for everything near the camera.
-            float overhead = SkyModel && WeatherMap.HereValid ? MathHelper.Clamp(WeatherMap.HereCloud * 1.8f, 0f, 1f) * AirPressure : 0f;
+            // How overcast it is goes by the same measure the cloud is drawn by (the model's cloud times
+            // "Cover from the model"), so that a sky that looks covered counts as covered: nothing up
+            // to about a third cover, full from about four fifths, and full wherever it rains.
+            float cover = SkyModel && WeatherMap.HereValid ? MathHelper.Clamp(WeatherMap.HereCloud * CloudCover, 0f, 1f) : 0f;
+            float overhead = MathHelper.Clamp((cover - 0.3f) / 0.5f, 0f, 1f);
+            if (SkyModel && WeatherMap.HereValid)
+                overhead = Math.Max(overhead, MathHelper.Clamp(WeatherMap.HereRain * 3f, 0f, 1f));
+            overhead *= MathHelper.Clamp(AirPressure * 4f, 0f, 1f);
             Overcast += (overhead - Overcast) * 0.05f;
-            AmbientDim = 1f - 0.7f * MathHelper.Clamp(CloudOvercast, 0f, 1f) * Overcast;
+            AmbientDim = 1f - 0.85f * MathHelper.Clamp(CloudOvercast, 0f, 1f) * Overcast;
+            OvercastStatus = "Overhead: the model has " + (WeatherMap.HereValid ? WeatherMap.HereCloud : 0f).ToString("0.00", System.Globalization.CultureInfo.InvariantCulture)
+                + " cloud here, counted as " + (Overcast * 100f).ToString("0", System.Globalization.CultureInfo.InvariantCulture)
+                + "% overcast; the light of the sky is at " + (AmbientDim * 100f).ToString("0", System.Globalization.CultureInfo.InvariantCulture) + "%.";
 
             float angle = WindAngle;
             float speed = WindSpeed;

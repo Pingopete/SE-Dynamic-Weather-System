@@ -3,6 +3,8 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using System.Globalization;
 using System.Text;
+using System.Threading;
+using System.Threading.Tasks;
 using Sandbox.Game.Entities;
 using Sandbox.Game.World;
 using VRage.Game;
@@ -11,44 +13,69 @@ using VRageMath;
 namespace WeatherSurfaces
 {
     /// <summary>
-    /// A very simple model of a planet's weather, on a coarse map of the whole planet.
+    /// A simple model of a planet's weather, on a map of the whole planet.
     ///
-    /// The map is 128 cells round the equator by 64 from pole to pole: on a planet of 60 km radius a
-    /// cell is about 3 km. Each cell knows three fixed things about the ground under it, read from
-    /// the planet once: how wet it is (grass and ice give water to the air, sand gives almost
-    /// none), how high it is, and how warm it would be (by latitude, height and what covers it).
+    /// There are two maps, one inside the other. The wind is worked out on a coarse one, 128 cells
+    /// round the equator by 64 from pole to pole (about 3 km a cell on a planet of 60 km radius):
+    /// set bands by latitude (easterly near the equator, westerly in the middle latitudes) stirred
+    /// by a few slow pressure systems that drift and turn the air round them. Wind is smooth, and
+    /// nothing is lost by working it out that coarsely.
     ///
-    /// On top of that, four things change with time:
-    ///   wind      set bands by latitude (easterly near the equator, westerly in the middle
-    ///             latitudes), stirred by a few slow pressure systems that drift and turn the air
-    ///             round them
+    /// The water is worked out on a fine one, four times finer each way (about 750 m a cell). Each
+    /// cell knows three fixed things about the ground under it, read from the planet itself: how wet
+    /// it is (grass and ice give water to the air, sand gives almost none), how high it is, and how
+    /// warm it would be. On top of that, three things change with time:
     ///   humidity  water in the air: rises off wet warm ground, carried by the wind
-    ///   cloud     forms where humid air is lifted (into a low, up a mountain side, over warm wet
-    ///             ground), carried by the wind, thins where air sinks or is dry
+    ///   cloud     forms where humid air is lifted, carried by the wind, thins where air sinks or is dry
     ///   rain      falls out of thick cloud
     ///
-    /// Nothing places a storm. A storm is what happens where humid air meets lift. The pressure
-    /// systems are the only things placed, and they are only wind.
+    /// Air is lifted in three ways: into a low and along the bands where the great winds meet (from
+    /// the coarse map); over warm wet ground, in patches that come and go; and up the windward
+    /// side of high ground, by the wind there blowing against the real slope under it. Down the lee
+    /// side it sinks, and cloud clears.
+    ///
+    /// Nothing places a cloud or a gap in the cloud. Where there is cloud, and what shape it has at
+    /// every size from a hillside to a weather system, is what comes of humid air being carried over
+    /// real ground by a wind that differs from place to place. The only things placed are the
+    /// pressure systems, and they are only wind.
     ///
     /// It is not an accurate model of an atmosphere and is not meant to be. It is meant to give
     /// weather that differs by place, moves, and never repeats, cheaply enough to run for a whole
-    /// planet all the time. Game thread.
+    /// planet all the time. The stepping is done on a thread of its own; the game's thread only reads
+    /// the ground (a little each update) and says how much time has passed.
     /// </summary>
     internal static class WeatherMap
     {
         public const int W = 128, H = 64;
         private const int N = W * H;
-        private const float StepSeconds = 120f;     // one step of the model, in the planet's own time
 
-        // What is fixed about each cell.
-        private static readonly float[] Wet = new float[N], High = new float[N], Warm = new float[N];
+        /// <summary>The size of the fine map, which is also the map the drawing gets.</summary>
+        public const int FineW = 512, FineH = 256;
+        private const int FN = FineW * FineH;
+
+        private const float StepSeconds = 120f;     // one step of the model, in the planet's own time
+        private const int RunIn = 700;              // steps run at once when a planet's weather is begun
+
+        // ---- the coarse map: the wind and the great risings and sinkings of the air -------------------------------
+
+        private static readonly float[] WindE = new float[N], WindN = new float[N], Lift = new float[N];
+        private static readonly float[] FirstWet = new float[N], FirstHigh = new float[N], FirstWarm = new float[N];
         private static readonly Vector3[] Dir = new Vector3[N], East = new Vector3[N], North = new Vector3[N];
         private static readonly float[] CosLat = new float[H], Lat = new float[H];
+        private static readonly float[] Clump = new float[W];
+        private static readonly float[] WanderNorth = new float[W], WanderSouth = new float[W];
+        private static readonly float[] SpareCoarse = new float[N];
 
-        // What changes.
-        private static float[] _humid = new float[N], _cloud = new float[N];
-        private static float[] _spare = new float[N];
-        private static readonly float[] Rain = new float[N], WindE = new float[N], WindN = new float[N], Lift = new float[N];
+        // ---- the fine map: the ground, and the water in the air -----------------------------------------------------
+
+        private static readonly float[] Wet = new float[FN], High = new float[FN], Warm = new float[FN];
+        private static readonly float[] FineCos = new float[FineH];
+        private static float[] _humid = new float[FN], _cloud = new float[FN];
+        private static float[] _spare = new float[FN];
+        private static readonly float[] Rain = new float[FN], AirE = new float[FN], AirN = new float[FN], Rise = new float[FN];
+        private static readonly float[] Climb = new float[FN];      // the part of the rising that is wind climbing a slope, 0 to 1.2 (sinking down a lee slope is 0)
+        private static readonly float[] Updraft = new float[FN];    // all the rising there is at each place: the great risings, the wind climbing slopes, and warm ground setting off its own
+        private static readonly float[] Looked = new float[FN];
 
         private sealed class Swirl
         {
@@ -63,43 +90,67 @@ namespace WeatherSurfaces
 
         private static MyPlanet _planet;
         private static float _radius = 60000f;
-        private const int RunIn = 1000;         // steps run at once when a planet's weather is begun
-        private static int _runIn;
-        private static int _sampled;            // cells of the ground read so far
-        private static double _owed;            // planet time not yet stepped
+        private static float _span = 7000f;         // metres between the lowest and the highest ground
+        private static float _lowShare;             // how far up from the lowest ground to the highest the low ground is, 0 to 1
+        private static float _lowGround = 60000f;   // the radius of the low ground: what cloud height is measured from
+        private static int _first;                  // cells of the coarse first reading of the ground done
+        private static int _detail;                 // cells of the fine reading done
+        private static volatile bool _started;      // the first reading is done: the weather can run
+        private static volatile int _runIn;
+        private static double _owed;                // planet time not yet stepped
         private static long _lastTicks;
-        private static double _clock;           // planet time since the model started, seconds
+        private static double _clock;               // planet time since the model started, seconds
         private static readonly Dictionary<string, int> Ground = new Dictionary<string, int>();
-        private static bool _groundLogged;
-        private static int _tick;
+        private static volatile int _generation;    // goes up whenever the model is begun again or stopped: the stepping thread of an older one then ends
+        private static readonly object Time = new object();
+        private static double _stepMilliseconds;
 
         // ---- handed to the drawing side ---------------------------------------------------------------------------
 
         private static readonly object Sync = new object();
-        private static readonly byte[] Shared = new byte[N * 4];
+        private static readonly byte[] Shared = new byte[FN * 8];
+        private static readonly byte[] Work = new byte[FN * 8];
+
+        /// <summary>What a full byte of rising stands for (see Read).</summary>
+        public const float UpdraftSpan = 2f;
+
+        /// <summary>The most high ground raises a cloud base, in metres: what a full byte of the fifth lot of bytes stands for.</summary>
+        public static float GroundLift => _span * (1f - _lowShare);
+
+        /// <summary>How far the planet's average radius is above the low ground, in metres. (Far terrain is drawn pulled towards the average radius: see Sky.cs.)</summary>
+        public static float AverageUp => MathHelper.Clamp(_average - _lowGround, 0f, GroundLift);
+
+        private static float _average;      // the planet's average radius, as the game has it
+
+        // How much dry air raises the base at the most: in air with no water in it at all. Rising air
+        // cools about a degree in 125 m more than its dew point does, and bone dry air is some twenty
+        // degrees off: 2500 m. In between it goes by how humid the air is, cell by cell, with no step
+        // or limit short of that. (It is here as the measure a full byte of it stands for.)
+        public const float DryLift = 2500f;
         private static int _sharedVersion;
         private static Vector3D _centre;
         private static float _groundRadius, _topRadius;
         private static Vector3 _sun = Vector3.Up;
+        private static Vector3 _cameraWay = Vector3.Up;
+        private static string _name = "?";
         private static bool _ready;
 
         /// <summary>For the menu.</summary>
         public static string Status = "Weather model: off.";
 
         /// <summary>
-        /// What the model has where the camera is, for the surface effects (game thread): whether
-        /// there is anything to go by, rain from 0 to 1, and the wind in the world, m/s.
+        /// What the model has where the camera is, for the surface effects: whether there is anything
+        /// to go by, rain from 0 to 1, how much cloud, and the wind in the world, m/s.
         /// </summary>
-        public static bool HereValid;
+        public static volatile bool HereValid;
         public static float HereRain;
         public static float HereCloud;
         public static Vector3 HereWind;
 
-        private static float _meanGround = 60000f;     // the radius of the low ground: what cloud height is measured from
-
         /// <summary>
         /// Render thread: the planet the map is of, and the map itself if it has changed since
-        /// `version`. Four bytes a cell: cloud, rain, the field chosen to look at, and wetness of the ground.
+        /// `version`. Four bytes a cell: cloud, rain, and either the wind (east, north) or the field chosen to look at.
+        /// After all of those, four more bytes a cell: how far the cloud base is raised there by high ground (a share of GroundLift) and by dry air (a share of DryLift), how hard the air is rising there (a share of UpdraftSpan; sinking air is 0), and how much of that is wind climbing a slope (1 = as hard as it is counted).
         /// </summary>
         public static bool Read(byte[] into, ref int version, out Vector3D centre, out float groundRadius, out float topRadius, out Vector3 sun)
         {
@@ -136,6 +187,15 @@ namespace WeatherSurfaces
 
                 Vector3D camera = MySector.MainCamera.Position;
                 MyPlanet planet = MyGamePruningStructure.GetClosestPlanet(camera);
+
+                // The game only answers with a planet while the camera is inside the box the planet's
+                // ground is kept in, which ends not far above the air. Further out than that, the planet
+                // we already have is held on to (out to six times its radius from its middle, for now),
+                // so backing away from it does not throw the weather away and start it again on return.
+                if ((planet == null || !planet.HasAtmosphere) && _planet != null && !_planet.Closed
+                    && Vector3D.DistanceSquared(camera, _planet.PositionComp.GetPosition()) < 36.0 * (double)_planet.MaximumRadius * _planet.MaximumRadius)
+                    planet = _planet;
+
                 if (planet == null || !planet.HasAtmosphere || planet.Closed)
                 {
                     Stop("Weather model: no planet with air near by.");
@@ -145,55 +205,34 @@ namespace WeatherSurfaces
                 if (!ReferenceEquals(planet, _planet))
                     Begin(planet);
 
+                Vector3D middle = planet.PositionComp.GetPosition();
                 lock (Sync)
                 {
-                    _centre = planet.PositionComp.GetPosition();
+                    _centre = middle;
                     _groundRadius = planet.MinimumRadius;      // nothing of the planet is below this
-                    _topRadius = _meanGround;
+                    _average = planet.AverageRadius;
+                    _topRadius = _lowGround;
                     _sun = MySector.DirectionToSunNormalized;
+                    _cameraWay = (Vector3)Vector3D.Normalize(camera - middle);
                 }
 
-                if (_sampled < N)
+                if (!_started)
                 {
-                    ReadGround(planet);
-                    Status = "Weather model: reading the ground of \"" + planet.StorageName + "\", " + (100 * _sampled / N) + "%.";
+                    ReadFirst(planet);
+                    Status = "Weather model: reading the ground of \"" + _name + "\", " + (100 * _first / N) + "%.";
                     return;
                 }
 
-                // Planet time runs faster than the player's, by the speed set in the menu.
+                // The ground in detail: a millisecond's worth each update, until it is all read.
+                if (_detail < FN)
+                    ReadDetail(planet);
+
+                // Planet time runs faster than the player's, by the speed set in the menu. The stepping thread takes it from here.
                 long now = Stopwatch.GetTimestamp();
                 double real = _lastTicks == 0 ? 0.0 : Math.Min((now - _lastTicks) / (double)Stopwatch.Frequency, 0.1);
                 _lastTicks = now;
-                _owed += real * MathHelper.Clamp(WeatherState.SkySpeed, 0f, 5000f);
-
-                // Just begun: the model starts from a clear sky, and at a low time speed would take a long
-                // while to make any weather. So it is run on quickly, a few steps an update, for about a
-                // day and a half of its own time before it settles to the speed set.
-                if (_runIn > 0)
-                {
-                    for (int n = 0; n < 6 && _runIn > 0; n++, _runIn--)
-                        Step();
-                    Publish(planet, camera);
-                    if (_runIn > 0)
-                    {
-                        Status = "Weather model: letting the weather of \"" + planet.StorageName + "\" build up, " + (100 - 100 * _runIn / RunIn) + "%.";
-                        return;
-                    }
-                }
-
-                int steps = 0;
-                while (_owed >= StepSeconds && steps < 3)
-                {
-                    _owed -= StepSeconds;
-                    Step();
-                    steps++;
-                }
-
-                if (_owed > StepSeconds * 6)
-                    _owed = StepSeconds * 6;    // cannot keep up at this speed: do not save it up
-
-                if (steps > 0 || ++_tick % 30 == 0)
-                    Publish(planet, camera);
+                lock (Time)
+                    _owed = Math.Min(_owed + real * MathHelper.Clamp(WeatherState.SkySpeed, 0f, 5000f), StepSeconds * 12);     // what it cannot keep up with is not saved up
             }
             catch (Exception ex)
             {
@@ -203,11 +242,20 @@ namespace WeatherSurfaces
             }
         }
 
+        /// <summary>On unload: ends the stepping thread.</summary>
+        public static void Shutdown()
+        {
+            Stop("Weather model: off.");
+        }
+
         private static void Stop(string status)
         {
+            if (_planet != null || _started)
+                _generation++;
             Status = status;
             HereValid = false;
             _planet = null;
+            _started = false;
             _lastTicks = 0;
             lock (Sync)
                 _ready = false;
@@ -215,21 +263,25 @@ namespace WeatherSurfaces
 
         private static void Begin(MyPlanet planet)
         {
+            _generation++;
             _planet = planet;
             _radius = planet.AverageRadius;
+            _name = planet.StorageName;
             Setup();
         }
 
         private static void Setup()
         {
-            _sampled = 0;
+            _first = 0;
+            _detail = 0;
+            _started = false;
             _runIn = RunIn;
             _owed = 0;
             _clock = 0;
             _lastTicks = 0;
-            _groundLogged = false;
             Ground.Clear();
             Swirls.Clear();
+            HereValid = false;
             lock (Sync)
                 _ready = false;
 
@@ -248,36 +300,51 @@ namespace WeatherSurfaces
                     North[at] = new Vector3(-sinLat * cosLon, CosLat[j], -sinLat * sinLon);
                 }
             }
+
+            for (int y = 0; y < FineH; y++)
+                FineCos[y] = (float)Math.Cos((0.5 - (y + 0.5) / FineH) * Math.PI);
         }
 
         /// <summary>
         /// For looking at outside the game (tools\sim-check.ps1 -Sky): runs the model on a made-up
         /// planet (wet middle latitudes, a dry belt, a few mountain ranges, cold poles) for a number
-        /// of steps, and hands back its map, two bytes a cell: cloud and rain.
+        /// of steps, and hands back its map at the coarse size, two bytes a cell: cloud and rain.
         /// </summary>
         public static byte[] SelfCheck(int steps, out string summary)
         {
+            _generation++;
             _planet = null;
             _radius = 60000f;
+            _span = 7000f;
             Setup();
             WeatherState.SkySystems = 7f;
-            for (int at = 0; at < N; at++)
+            for (int y = 0; y < FineH; y++)
             {
-                int i = at % W, j = at / W;
-                float lat = Math.Abs(MathHelper.ToDegrees(Lat[j]));
-                float lumps = Patch(i * 0.09f, j * 0.09f);
-                float dryBelt = MathHelper.Clamp(1f - Math.Abs(lat - 24f) / 12f, 0f, 1f);
-                Wet[at] = MathHelper.Clamp(0.25f + 0.6f * lumps - 0.7f * dryBelt, 0.05f, 0.85f);
-                High[at] = MathHelper.Clamp((Patch(i * 0.16f + 9f, j * 0.16f) - 0.55f) * 2.2f, 0f, 1f);
-                Warm[at] = -15f + 45f * CosLat[j] - 28f * High[at];
-                _humid[at] = Saturation(Warm[at]) * (0.35f + 0.5f * Wet[at]);
-                _cloud[at] = 0f;
+                float lat = Math.Abs(90f - (y + 0.5f) * 180f / FineH);
+                for (int x = 0; x < FineW; x++)
+                {
+                    int at = x + y * FineW;
+                    float i = x * (float)W / FineW, j = y * (float)H / FineH;
+                    float lumps = Patch(i * 0.09f, j * 0.09f);
+                    float dryBelt = MathHelper.Clamp(1f - Math.Abs(lat - 24f) / 12f, 0f, 1f);
+                    Wet[at] = MathHelper.Clamp(0.25f + 0.6f * lumps - 0.7f * dryBelt, 0.05f, 0.85f);
+
+                    // Ranges of hills with ridges and valleys in them, so there are slopes at the fine size as well as the coarse.
+                    float range = MathHelper.Clamp((Patch(i * 0.16f + 9f, j * 0.16f) - 0.5f) * 2.4f, 0f, 1f);
+                    High[at] = MathHelper.Clamp(range * (0.55f + 0.45f * Patch(i * 0.9f + 3f, j * 0.9f + 5f)), 0f, 1f);
+                    Warm[at] = -15f + 45f * FineCos[y] - 28f * High[at];
+                    _humid[at] = Saturation(Warm[at]) * (0.35f + 0.5f * Wet[at]);
+                    _cloud[at] = 0f;
+                }
             }
 
-            _sampled = N;
+            _started = true;
+            _runIn = 0;
+
             // How far the wind and the lift move from one step to the next, at worst: a jump here is a fault.
             float windJump = 0f, liftJump = 0f;
             var lastE = new float[N]; var lastN = new float[N]; var lastLift = new float[N];
+            var watch = Stopwatch.StartNew();
             for (int n = 0; n < steps; n++)
             {
                 Step();
@@ -293,175 +360,235 @@ namespace WeatherSurfaces
                 Array.Copy(WindE, lastE, N); Array.Copy(WindN, lastN, N); Array.Copy(Lift, lastLift, N);
             }
 
+            watch.Stop();
+            _started = false;
+
+            // Down to the coarse size for the picture: each coarse cell is the middle of its sixteen fine ones, near enough.
             var picture = new byte[N * 2];
             float cover = 0f, raining = 0f, thickest = 0f;
-            for (int at = 0; at < N; at++)
+            for (int at = 0; at < FN; at++)
             {
-                picture[at * 2] = (byte)(MathHelper.Clamp(_cloud[at], 0f, 1f) * 255f);
-                picture[at * 2 + 1] = (byte)(Rain[at] * 255f);
                 cover += MathHelper.Clamp(_cloud[at], 0f, 1f);
                 raining += Rain[at] > 0.05f ? 1f : 0f;
                 thickest = Math.Max(thickest, _cloud[at]);
             }
 
+            for (int j = 0; j < H; j++)
+            for (int i = 0; i < W; i++)
+            {
+                float sumCloud = 0f, sumRain = 0f;
+                for (int v = 0; v < 4; v++)
+                for (int u = 0; u < 4; u++)
+                {
+                    int at = i * 4 + u + (j * 4 + v) * FineW;
+                    sumCloud += MathHelper.Clamp(_cloud[at], 0f, 1f);
+                    sumRain += Rain[at];
+                }
+
+                picture[(i + j * W) * 2] = (byte)(sumCloud / 16f * 255f);
+                picture[(i + j * W) * 2 + 1] = (byte)(sumRain / 16f * 255f);
+            }
+
             summary = steps + " steps (" + (_clock / 86400.0).ToString("0.0", CultureInfo.InvariantCulture) + " days), " + Swirls.Count
-                + " pressure systems, mean cloud " + (cover / N).ToString("0.00", CultureInfo.InvariantCulture) + ", thickest "
-                + thickest.ToString("0.00", CultureInfo.InvariantCulture) + ", raining in " + (100f * raining / N).ToString("0", CultureInfo.InvariantCulture) + "% of cells; biggest change in one step: wind "
-                + windJump.ToString("0.0", CultureInfo.InvariantCulture) + " m/s, lift " + liftJump.ToString("0.00", CultureInfo.InvariantCulture);
+                + " pressure systems, mean cloud " + (cover / FN).ToString("0.00", CultureInfo.InvariantCulture) + ", thickest "
+                + thickest.ToString("0.00", CultureInfo.InvariantCulture) + ", raining in " + (100f * raining / FN).ToString("0", CultureInfo.InvariantCulture) + "% of cells; biggest change in one step: wind "
+                + windJump.ToString("0.0", CultureInfo.InvariantCulture) + " m/s, lift " + liftJump.ToString("0.00", CultureInfo.InvariantCulture)
+                + "; a step takes " + (watch.Elapsed.TotalMilliseconds / Math.Max(steps, 1)).ToString("0.0", CultureInfo.InvariantCulture) + " ms";
             return picture;
         }
 
         // ---- the ground -------------------------------------------------------------------------------------------
 
-        // A slice of the cells each update: where the surface is, and what it is made of.
-        private static void ReadGround(MyPlanet planet)
+        // What the ground is at one spot: how high (0 at the planet's lowest, 1 at its highest), how wet, and how it shifts the warmth.
+        private static void Spot(MyPlanet planet, Vector3 way, float low, float span, Vector3 middle, out float height, out float wet, out float shift, out string name)
+        {
+            Vector3 outward = way * planet.AverageRadius;
+            Vector3D surface = planet.GetClosestSurfacePointLocal(ref outward);
+            height = MathHelper.Clamp(((float)surface.Length() - low) / span, 0f, 1f);
+
+            name = "?";
+            try
+            {
+                // The game measures the surface from the planet's middle, but asks for a spot to name the
+                // material of measured from the corner of the planet's block of voxels. And it is asked in
+                // the way that works everything out afresh: its usual way goes through a small store of
+                // recent answers that its own terrain building is using at the same time.
+                Vector3 spot = (Vector3)surface + middle;
+                MyVoxelMaterialDefinition material = null;
+                if (planet.Provider != null && planet.Provider.Material != null)
+                {
+                    planet.Provider.Material.GetMaterialForPositionDebug(ref spot, out var found);
+                    material = found.Material;
+                }
+
+                if (material != null)
+                    name = material.Id.SubtypeName;    // its own name: the game's "type" of a material only tells rock from ice
+            }
+            catch
+            {
+            }
+
+            // How much water the ground gives the air, and how it shifts the warmth.
+            string kind = name.ToLowerInvariant();
+            wet = 0.3f;
+            shift = 0f;
+            if (kind.Contains("sand") || kind.Contains("desert")) { wet = 0.06f; shift = 6f; }
+            else if (kind.Contains("dry") || kind.Contains("bare") || kind.Contains("old")) { wet = 0.35f; shift = 3f; }
+            else if (kind.Contains("grass") || kind.Contains("wood") || kind.Contains("moss")) { wet = 0.8f; }
+            else if (kind.Contains("soil") || kind.Contains("mud")) { wet = 0.55f; }
+            else if (kind.Contains("ice")) { wet = 0.7f; shift = -6f; }
+            else if (kind.Contains("snow")) { wet = 0.45f; shift = -10f; }
+            else if (kind.Contains("rock") || kind.Contains("stone")) { wet = 0.2f; }
+        }
+
+        // The first reading: one spot to each coarse cell, a slice each update. It takes a second or two, and the weather starts from it.
+        private static void ReadFirst(MyPlanet planet)
         {
             float low = planet.MinimumRadius, span = Math.Max(planet.MaximumRadius - planet.MinimumRadius, 1f);
-
-            // The game measures the surface from the planet\x27s middle, but asks for a spot to name the
-            // material of measured from the corner of the planet\x27s block of voxels. The middle is at
-            // the middle of that block.
             Vector3 middle = planet.SizeInMetresHalf;
-            for (int n = 0; n < 96 && _sampled < N; n++, _sampled++)
+            for (int n = 0; n < 96 && _first < N; n++, _first++)
             {
-                int at = _sampled, j = at / W;
-                Vector3 outward = Dir[at] * planet.AverageRadius;
-                Vector3D surface = planet.GetClosestSurfacePointLocal(ref outward);
-                float height = MathHelper.Clamp(((float)surface.Length() - low) / span, 0f, 1f);
-
-                string name = "?";
-                try
-                {
-                    Vector3 spot = (Vector3)surface + middle;
-                    // The game's way of asking that works everything out afresh. Its usual way goes through a
-                    // small store of recent answers that its own terrain building is using at the same time,
-                    // and gave a different planet from one reading to the next.
-                    VRage.Game.MyVoxelMaterialDefinition material = null;
-                    if (planet.Provider != null && planet.Provider.Material != null)
-                    {
-                        planet.Provider.Material.GetMaterialForPositionDebug(ref spot, out var found);
-                        material = found.Material;
-                    }
-
-                    if (material != null)
-                        name = material.Id.SubtypeName;    // its own name: the game\x27s "type" of a material only tells rock from ice
-                }
-                catch
-                {
-                }
-
+                int at = _first, j = at / W;
+                Spot(planet, Dir[at], low, span, middle, out float height, out float wet, out float shift, out string name);
                 Ground.TryGetValue(name, out int seen);
                 Ground[name] = seen + 1;
-
-                // How much water the ground gives the air, and how it shifts the warmth.
-                string kind = name.ToLowerInvariant();
-                float wet = 0.3f, shift = 0f;
-                if (kind.Contains("sand") || kind.Contains("desert")) { wet = 0.06f; shift = 6f; }
-                else if (kind.Contains("dry") || kind.Contains("bare") || kind.Contains("old")) { wet = 0.35f; shift = 3f; }
-                else if (kind.Contains("grass") || kind.Contains("wood") || kind.Contains("moss")) { wet = 0.8f; }
-                else if (kind.Contains("soil") || kind.Contains("mud")) { wet = 0.55f; }
-                else if (kind.Contains("ice")) { wet = 0.7f; shift = -6f; }
-                else if (kind.Contains("snow")) { wet = 0.45f; shift = -10f; }
-                else if (kind.Contains("rock") || kind.Contains("stone")) { wet = 0.2f; }
-
-                Wet[at] = wet;
-                High[at] = height;
+                FirstWet[at] = wet;
+                FirstHigh[at] = height;
 
                 // Warm at the equator, cold at the poles, colder with height. Degrees, roughly.
-                Warm[at] = -15f + 45f * CosLat[j] - 28f * height + shift;
+                FirstWarm[at] = -15f + 45f * CosLat[j] - 28f * height + shift;
             }
 
-            if (_sampled < N)
+            if (_first < N)
                 return;
 
-            // The usual height of the ground, each cell counted by its area: cloud height is measured from it.
-            float heights = 0f, areas = 0f;
-            for (int at = 0; at < N; at++)
-            {
-                heights += High[at] * CosLat[at / W];
-                areas += CosLat[at / W];
-            }
+            _span = span;
 
-            // Measured from the low ground, not the average: the average is pulled up by the mountains
-            // and sits a kilometre or two over the plains, where most of the planet is. The level that
-            // one cell in ten is below.
-            var sorted = (float[])High.Clone();
+            // Cloud height is measured from the low ground, not the average: the average is pulled up by
+            // the mountains and sits a kilometre or two over the plains, where most of the planet is.
+            // The level that one cell in ten is below.
+            var sorted = (float[])FirstHigh.Clone();
             Array.Sort(sorted);
-            _meanGround = low + span * sorted[N / 10];
-            Plugin.Log("Weather model: low ground at " + (_meanGround / 1000f).ToString("0.00", CultureInfo.InvariantCulture) + " km from the middle, the average at "
-                + ((low + span * heights / Math.Max(areas, 1f)) / 1000f).ToString("0.00", CultureInfo.InvariantCulture) + " km.");
+            _lowShare = sorted[N / 10];
+            _lowGround = low + span * sorted[N / 10];
 
-            // Smooth the ground a little: one cell is one reading, and one odd reading is not a climate.
-            Smooth(Wet, 0.5f);
-            Smooth(Wet, 0.5f);
-            Smooth(High, 0.35f);
-            Smooth(Warm, 0.35f);
-            EvenPoles(Wet);
-            EvenPoles(High);
-            EvenPoles(Warm);
+            // One cell is one reading, and one odd reading is not a climate: smoothed a little.
+            Smooth(FirstWet, W, H, 0.5f, SpareCoarse);
+            Smooth(FirstWet, W, H, 0.5f, SpareCoarse);
+            Smooth(FirstHigh, W, H, 0.35f, SpareCoarse);
+            Smooth(FirstWarm, W, H, 0.35f, SpareCoarse);
+            EvenPoles(FirstWet, W, H, CosLat, SpareCoarse);
+            EvenPoles(FirstHigh, W, H, CosLat, SpareCoarse);
+            EvenPoles(FirstWarm, W, H, CosLat, SpareCoarse);
 
-            for (int at = 0; at < N; at++)
+            // The fine map starts as the coarse reading spread out, and is overwritten spot by spot as the ground is read in detail.
+            for (int y = 0; y < FineH; y++)
             {
-                _humid[at] = Saturation(Warm[at]) * (0.35f + 0.5f * Wet[at]);
-                _cloud[at] = 0f;
+                float gy = (y + 0.5f) / FineH * H - 0.5f;
+                for (int x = 0; x < FineW; x++)
+                {
+                    float gx = (x + 0.5f) / FineW * W - 0.5f;
+                    int at = x + y * FineW;
+                    Wet[at] = Between(FirstWet, W, H, gx, gy);
+                    High[at] = Between(FirstHigh, W, H, gx, gy);
+                    Warm[at] = Between(FirstWarm, W, H, gx, gy);
+                    _humid[at] = Saturation(Warm[at]) * (0.35f + 0.5f * Wet[at]);
+                    _cloud[at] = 0f;
+                }
             }
 
-            if (!_groundLogged)
+            var text = new StringBuilder("Weather model: ground of \"" + _name + "\" first read at " + N + " spots (radius "
+                + (planet.AverageRadius / 1000f).ToString("0.0", CultureInfo.InvariantCulture) + " km; the low ground is at "
+                + (_lowGround / 1000f).ToString("0.00", CultureInfo.InvariantCulture) + " km from the middle). Found:");
+            foreach (KeyValuePair<string, int> pair in Ground)
+                text.Append(' ').Append(pair.Key).Append(' ').Append(100 * pair.Value / N).Append("%;");
+            text.Append(" Now reading it in detail at " + FN + " spots, a little each update.");
+            Plugin.Log(text.ToString());
+
+            // The weather can begin: its stepping goes on a thread of its own from here.
+            _started = true;
+            int generation = _generation;
+            Task.Factory.StartNew(() => Run(generation), TaskCreationOptions.LongRunning);
+        }
+
+        // The ground in detail: one spot to each fine cell, as many each update as fit in about a
+        // millisecond. They are taken scattered over the whole planet, not row by row, so everywhere
+        // sharpens together. The weather goes on running all the while, on what has been read so far.
+        private static void ReadDetail(MyPlanet planet)
+        {
+            float low = planet.MinimumRadius, span = Math.Max(planet.MaximumRadius - planet.MinimumRadius, 1f);
+            Vector3 middle = planet.SizeInMetresHalf;
+            long until = Stopwatch.GetTimestamp() + Stopwatch.Frequency / 1000;
+            while (_detail < FN)
             {
-                _groundLogged = true;
-                var text = new StringBuilder("Weather model: ground of \"" + planet.StorageName + "\" read at " + N + " spots (radius "
-                    + (planet.AverageRadius / 1000f).ToString("0.0", CultureInfo.InvariantCulture) + " km, a cell is about "
-                    + (planet.AverageRadius * MathHelper.TwoPi / W / 1000f).ToString("0.0", CultureInfo.InvariantCulture) + " km). Found:");
-                foreach (KeyValuePair<string, int> pair in Ground)
-                    text.Append(' ').Append(pair.Key).Append(' ').Append(100 * pair.Value / N).Append("%;");
-                Plugin.Log(text.ToString());
+                int at = (int)(((long)_detail * 7919L) % FN);      // every cell once, in a scattered order
+                int x = at % FineW, y = at / FineW;
+                double lat = (0.5 - (y + 0.5) / FineH) * Math.PI, lon = (x + 0.5) / FineW * Math.PI * 2.0 - Math.PI;
+                float cosLat = (float)Math.Cos(lat);
+                var way = new Vector3(cosLat * (float)Math.Cos(lon), (float)Math.Sin(lat), cosLat * (float)Math.Sin(lon));
+                Spot(planet, way, low, span, middle, out float height, out float wet, out float shift, out _);
+                High[at] = height;
+                Wet[at] = wet;
+                Warm[at] = -15f + 45f * cosLat - 28f * height + shift;
+                _detail++;
+                if ((_detail & 15) == 0 && Stopwatch.GetTimestamp() > until)
+                    break;
+            }
+
+            if (_detail >= FN)
+            {
+                // One spot is one reading: a single rock in a meadow is not a patch of dry ground. How wet
+                // and how warm are evened out a little between neighbours. How high is left exactly as read:
+                // the slopes are what the wind is set against.
+                var spare = new float[FN];
+                Smooth(Wet, FineW, FineH, 0.5f, spare);
+                Smooth(Warm, FineW, FineH, 0.5f, spare);
+                Plugin.Log("Weather model: the ground of \"" + _name + "\" is read in detail.");
             }
         }
 
-        private static void Smooth(float[] field, float amount)
+        private static void Smooth(float[] field, int wide, int tall, float amount, float[] spare)
         {
-            float[] spare = _spare;
-            for (int j = 0; j < H; j++)
+            for (int j = 0; j < tall; j++)
             {
-                int up = Math.Max(j - 1, 0) * W, down = Math.Min(j + 1, H - 1) * W, row = j * W;
-                for (int i = 0; i < W; i++)
+                int up = Math.Max(j - 1, 0) * wide, down = Math.Min(j + 1, tall - 1) * wide, row = j * wide;
+                for (int i = 0; i < wide; i++)
                 {
-                    int left = (i + W - 1) % W, right = (i + 1) % W;
+                    int left = (i + wide - 1) % wide, right = (i + 1) % wide;
                     float around = (field[row + left] + field[row + right] + field[up + i] + field[down + i]) * 0.25f;
                     spare[row + i] = field[row + i] + (around - field[row + i]) * amount;
                 }
             }
 
-            Array.Copy(spare, field, N);
+            Array.Copy(spare, field, wide * tall);
         }
 
-        // Towards the poles the cells of a row get narrow: at the last row, a few tens of metres
-        // against three kilometres at the equator. Left alone, each of those slivers goes its own
-        // way and the map shows as spokes round the pole. So each row near a pole is averaged
-        // along itself, over as many cells as make up the width of one cell at the equator: the
-        // model then has the same fineness everywhere on the ground.
-        private static void EvenPoles(float[] field)
+        // Towards the poles the cells of a row get narrow: at the last row, a few metres against the
+        // best part of a kilometre at the equator. Left alone, each of those slivers goes its own way
+        // and the map shows as spokes round the pole. So each row near a pole is averaged along
+        // itself, over as many cells as make up the width of one cell at the equator: the model then
+        // has the same fineness everywhere on the ground.
+        private static void EvenPoles(float[] field, int wide, int tall, float[] cos, float[] spare)
         {
-            float[] spare = _spare;
-            for (int j = 0; j < H; j++)
+            for (int j = 0; j < tall; j++)
             {
-                int reach = Math.Min((int)(0.5f / Math.Max(CosLat[j], 0.004f)), W / 2 - 1);
+                int reach = Math.Min((int)(0.5f / Math.Max(cos[j], 0.002f)), wide / 2 - 1);
                 if (reach < 1)
                     continue;
 
-                int row = j * W;
+                int row = j * wide;
                 float sum = 0f;
                 for (int i = -reach; i <= reach; i++)
-                    sum += field[row + (i + W) % W];
+                    sum += field[row + (i + wide) % wide];
 
                 float share = 1f / (2 * reach + 1);
-                for (int i = 0; i < W; i++)
+                for (int i = 0; i < wide; i++)
                 {
-                    spare[i] = sum * share;
-                    sum += field[row + (i + reach + 1) % W] - field[row + (i - reach + W) % W];
+                    spare[row + i] = sum * share;
+                    sum += field[row + (i + reach + 1) % wide] - field[row + (i - reach + wide) % wide];
                 }
 
-                Array.Copy(spare, 0, field, row, W);
+                Array.Copy(spare, row, field, row, wide);
             }
         }
 
@@ -471,69 +598,164 @@ namespace WeatherSurfaces
             return MathHelper.Clamp(0.25f + 0.025f * (warm + 15f), 0.12f, 1.4f);
         }
 
+        // ---- the stepping, on its own thread ----------------------------------------------------------------------
+
+        private static void Run(int generation)
+        {
+            try
+            {
+                long handed = 0;
+                while (generation == _generation)
+                {
+                    int done = 0;
+                    if (_runIn > 0)
+                    {
+                        // Just begun: the model starts from a clear sky, and at a low time speed would take a
+                        // long while to make any weather. So it is run on as fast as it will go, for about a
+                        // day of its own time, before it settles to the speed set.
+                        for (; done < 8 && _runIn > 0 && generation == _generation; done++, _runIn--)
+                            Step();
+                    }
+                    else
+                    {
+                        for (; done < 8 && generation == _generation; done++)
+                        {
+                            lock (Time)
+                            {
+                                if (_owed < StepSeconds)
+                                    break;
+                                _owed -= StepSeconds;
+                            }
+
+                            Step();
+                        }
+                    }
+
+                    // The map goes to the drawing a few times a second while the weather is moving, and now and then when it is not
+                    // (the place of the camera and the field being looked at may have changed).
+                    long now = Stopwatch.GetTimestamp();
+                    if (generation == _generation && ((done > 0 && now - handed > Stopwatch.Frequency / 5) || now - handed > Stopwatch.Frequency / 2))
+                    {
+                        HandOver();
+                        handed = now;
+                    }
+
+                    if (done == 0)
+                        Thread.Sleep(8);
+                }
+            }
+            catch (Exception ex)
+            {
+                Status = "Weather model: stopped (" + ex.Message + ").";
+                Plugin.Log("Weather model stopped: " + ex);
+            }
+        }
+
         // ---- one step of the model --------------------------------------------------------------------------------
 
         private static void Step()
         {
+            long began = Stopwatch.GetTimestamp();
             float dt = StepSeconds;
             _clock += dt;
-            float radius = _radius;
+            float radius = _radius, span = _span;
+            float turn = (float)(_clock / 3600.0);
 
             MoveSwirls(dt, radius);
             FindWind(radius);
 
-            // Water rises off wet ground into air that can take more.
-            for (int at = 0; at < N; at++)
+            // The wind and the rising of the air at each fine cell: the coarse map's, and the rising and
+            // sinking that comes of that wind blowing over the slope of the ground right here. A wind
+            // of 10 m/s up a slope of one in ten lifts the air at 1 m/s, which is a great deal.
+            float cellNorth = MathHelper.Pi * radius / FineH;
+            Parallel.For(0, FineH, y =>
             {
-                // Towards what this ground can keep the air at: nearly full over grass, far from it over sand.
-                float room = Saturation(Warm[at]) * (0.45f + 0.55f * Wet[at]) - _humid[at];
-                if (room > 0f)
-                    _humid[at] += room * dt / 3000f;
-            }
+                float gy = (y + 0.5f) / FineH * H - 0.5f;
+                float cellEast = MathHelper.TwoPi * radius * Math.Max(FineCos[y], 0.02f) / FineW;
+                int row = y * FineW, up = Math.Max(y - 1, 0) * FineW, down = Math.Min(y + 1, FineH - 1) * FineW;
+                for (int x = 0; x < FineW; x++)
+                {
+                    float gx = (x + 0.5f) / FineW * W - 0.5f;
+                    int at = row + x;
+                    float east = Between(WindE, W, H, gx, gy), north = Between(WindN, W, H, gx, gy);
+                    float slopeEast = (High[row + (x + 1) % FineW] - High[row + (x + FineW - 1) % FineW]) * span / (2f * cellEast);
+                    float slopeNorth = (High[up + x] - High[down + x]) * span / (2f * cellNorth);     // rows run from north to south
+                    float climbing = east * slopeEast + north * slopeNorth;                           // m/s upwards
+                    AirE[at] = east;
+                    AirN[at] = north;
+                    float forced = MathHelper.Clamp(climbing / 3.4f, -1f, 1.2f);
+                    Climb[at] = Math.Max(forced, 0f);
+                    Rise[at] = Between(Lift, W, H, gx, gy) + forced;
+                }
+            });
+
+            // Water rises off wet ground into air that can take more: towards what this ground can keep
+            // the air at, nearly full over grass, far from it over sand.
+            Parallel.For(0, FineH, y =>
+            {
+                for (int at = y * FineW, end = at + FineW; at < end; at++)
+                {
+                    float room = Saturation(Warm[at]) * (0.45f + 0.55f * Wet[at]) - _humid[at];
+                    if (room > 0f)
+                        _humid[at] += room * dt / 3000f;
+                }
+            });
 
             // The wind carries the humidity and the cloud along.
             Carry(ref _humid, dt, radius);
             Carry(ref _cloud, dt, radius);
 
-            float turn = (float)(_clock / 3600.0);
-            for (int j = 0; j < H; j++)
-            for (int i = 0; i < W; i++)
+            float[] humidity = _humid, clouds = _cloud;
+            Parallel.For(0, FineH, y =>
             {
-                int at = i + j * W;
-                float lift = Lift[at];
-
-                // Warm wet ground sets off lift of its own, in patches that come and go.
-                // Only the strongest patches count: showers in clumps, clear air between.
-                float patch = Math.Max(Patch(i * 0.27f + turn * 0.7f, j * 0.27f - turn * 0.4f) - 0.62f, 0f) * 2.6f;
-                lift += patch * 0.9f * MathHelper.Clamp((Warm[at] + 5f) / 30f, 0f, 1f) * (0.2f + 0.8f * Wet[at]);
-
-                // Lifted air cools and can hold less: what it can no longer hold becomes cloud.
-                float holds = Saturation(Warm[at]) * (1f - 0.6f * MathHelper.Clamp(lift, 0f, 1.2f));
-                float humid = _humid[at], cloud = _cloud[at];
-                if (humid > holds)
+                float gy = (y + 0.5f) / FineH * H;
+                for (int x = 0; x < FineW; x++)
                 {
-                    float forms = (humid - holds) * Math.Min(1f, dt / 300f);
-                    cloud += forms;
-                    humid -= forms;
+                    int at = x + y * FineW;
+                    float gx = (x + 0.5f) / FineW * W;
+                    float lift = Rise[at];
+
+                    // Warm wet ground sets off lift of its own, in patches that come and go. Where one
+                    // starts on even ground is chance, as it is in the air itself; only the strongest count.
+                    // (Two sizes of it, the smaller turned to lie across the larger, so the patches are
+                    // rounded and uneven and do not line up with the rows and columns of the map.)
+                    float px = gx * 0.27f + turn * 0.7f, py = gy * 0.27f - turn * 0.4f;
+                    float chance = Patch(px, py) * 0.62f + Patch((px * 0.8f - py * 0.6f) * 2.7f + 13.7f, (px * 0.6f + py * 0.8f) * 2.7f + 4.1f) * 0.38f;
+                    float patch = Math.Max(chance - 0.58f, 0f) * 3.2f;
+                    lift += patch * 0.9f * MathHelper.Clamp((Warm[at] + 5f) / 30f, 0f, 1f) * (0.2f + 0.8f * Wet[at]);
+
+                    Updraft[at] = lift;
+
+                    // Lifted air cools and can hold less: what it can no longer hold becomes cloud.
+                    float holds = Saturation(Warm[at]) * (1f - 0.6f * MathHelper.Clamp(lift, 0f, 1.2f));
+                    float humid = humidity[at], cloud = clouds[at];
+                    if (humid > holds)
+                    {
+                        float forms = (humid - holds) * Math.Min(1f, dt / 300f);
+                        cloud += forms;
+                        humid -= forms;
+                    }
+
+                    // Cloud thins on its own, faster in sinking or dry air.
+                    float dries = 0.35f + Math.Max(-lift, 0f) * 3f + MathHelper.Clamp(1f - humid / Math.Max(holds, 0.05f), 0f, 1f);
+                    cloud -= cloud * Math.Min(1f, dries * dt / 3600f);
+
+                    // Rain comes of cloud, never the other way about. Cloud that has grown thick sheds
+                    // water, which takes the cloud with it. How much of that reaches the ground as rain
+                    // goes by how deep the cloud is, and the cloud is deep where the air is rising: a
+                    // thick flat sheet gives little, the same cloud heaped up by rising air gives a lot.
+                    float sheds = Math.Max(cloud - 0.36f, 0f);
+                    cloud -= sheds * Math.Min(1f, dt / 1800f);
+                    Rain[at] = MathHelper.Clamp(sheds * 2.4f * (0.3f + 0.7f * MathHelper.Clamp(lift * 1.5f, 0f, 1f)), 0f, 1f);
+
+                    humidity[at] = MathHelper.Clamp(humid, 0f, 2f);
+                    clouds[at] = MathHelper.Clamp(cloud, 0f, 1.5f);
                 }
+            });
 
-                // Cloud thins on its own, faster in sinking or dry air.
-                float dries = 0.35f + Math.Max(-lift, 0f) * 3f + MathHelper.Clamp(1f - humid / Math.Max(holds, 0.05f), 0f, 1f);
-                cloud -= cloud * Math.Min(1f, dries * dt / 3600f);
-
-                // Thick cloud rains, and the rain takes the cloud with it.
-                float rain = Math.Max(cloud - 0.36f, 0f);
-                cloud -= rain * Math.Min(1f, dt / 1800f);
-                Rain[at] = MathHelper.Clamp(rain * 2.4f, 0f, 1f);
-
-                _humid[at] = MathHelper.Clamp(humid, 0f, 2f);
-                _cloud[at] = MathHelper.Clamp(cloud, 0f, 1.5f);
-            }
-
-            Smooth(_humid, 0.06f);
-            Smooth(_cloud, 0.04f);
-            EvenPoles(_humid);
-            EvenPoles(_cloud);
+            EvenPoles(_humid, FineW, FineH, FineCos, _spare);
+            EvenPoles(_cloud, FineW, FineH, FineCos, _spare);
+            _stepMilliseconds = _stepMilliseconds * 0.9 + (Stopwatch.GetTimestamp() - began) * 100.0 / Stopwatch.Frequency;
         }
 
         // Smooth lumps, 0 to 1.
@@ -569,6 +791,7 @@ namespace WeatherSurfaces
                 }
 
                 float lat = (float)Math.Asin(MathHelper.Clamp(swirl.At.Y, -1f, 1f));
+
                 // Towards the pole for a low, a little towards the equator for a high; by the size of the
                 // planet, so a system crosses some twenty degrees in its life whatever the planet. It
                 // stops short of the pole and of the equator: a system never changes hemisphere.
@@ -605,24 +828,48 @@ namespace WeatherSurfaces
             return -13f * (float)Math.Cos(3f * lat) * (float)Math.Pow(Math.Max(Math.Cos(lat), 0.0), 0.4);
         }
 
+        // The wind and the great risings and sinkings of the air, on the coarse map.
         private static void FindWind(float radius)
         {
+            // How strong the rising at the equator is at each place round it: four or five clumps, drifting
+            // west with the easterlies and changing as they go. (Read off a ring, so it joins up all the way round.)
+            float days = (float)(_clock / 86400.0);
+            for (int i = 0; i < W; i++)
+            {
+                double angle = i * (Math.PI * 2.0 / W) + days * 0.5;
+                float x = (float)Math.Cos(angle), y = (float)Math.Sin(angle);
+                float clump = Patch(x * 1.6f + 7.3f, y * 1.6f + 3.1f + days * 0.2f) * 0.6f + Patch(x * 3.4f + 21.7f, y * 3.4f + 9.2f - days * 0.3f) * 0.4f;
+                Clump[i] = MathHelper.Clamp((clump - 0.42f) * 3.2f, -0.25f, 1.5f);
+
+                // The belts below do not sit on exact lines of latitude on a real planet: they snake
+                // towards the pole in one place and the equator in another, in three or four long waves
+                // round the planet that shift slowly, each hemisphere on its own. Radians, about six degrees either way.
+                double ring = i * (Math.PI * 2.0 / W);
+                float rx = (float)Math.Cos(ring) * 1.1f, ry = (float)Math.Sin(ring) * 1.1f;
+                WanderNorth[i] = (Patch(rx + 31.4f, ry + 12.9f + days * 0.15f) - 0.5f) * 0.4f;
+                WanderSouth[i] = (Patch(rx + 57.2f, ry + 40.3f - days * 0.15f) - 0.5f) * 0.4f;
+            }
+
             for (int j = 0; j < H; j++)
             {
-                float band = Band(Lat[j]);
-                float across = 1.8f * (float)Math.Sin(6f * Lat[j]);     // a slow drift towards and away from the poles
+                // How much of the wander there is here: none at the equator or the poles, most half way between.
+                float sway = (float)Math.Sin(2f * Math.Abs(Lat[j]));
 
-                // The air's own rising and sinking by latitude: up in a band at the equator, where the
+                // The air's own rising and sinking by latitude: up in clumps at the equator, where the
                 // two sets of easterlies meet; down around 27 degrees, where deserts are; up a little
                 // around 58, where the westerlies meet the polar air; gently down everywhere else.
-                float degrees = Math.Abs(MathHelper.ToDegrees(Lat[j]));
-                float turnOver = -0.12f + 0.55f * (float)Math.Exp(-degrees * degrees / 60f)
-                    - 0.4f * (float)Math.Exp(-(degrees - 27f) * (degrees - 27f) / 70f)
-                    + 0.25f * (float)Math.Exp(-(degrees - 58f) * (degrees - 58f) / 80f);
                 for (int i = 0; i < W; i++)
                 {
                     int at = i + j * W;
-                    float east = band, north = across, lift = turnOver;
+                    float lat = Lat[j] + (Lat[j] >= 0f ? WanderNorth[i] : WanderSouth[i]) * sway;
+                    float band = Band(lat);
+                    float across = 1.8f * (float)Math.Sin(6f * lat);     // a slow drift towards and away from the poles
+                    float degrees = Math.Abs(MathHelper.ToDegrees(lat));
+                    float equator = 0.55f * (float)Math.Exp(-degrees * degrees / 60f);
+                    float turnOver = -0.12f
+                        - 0.4f * (float)Math.Exp(-(degrees - 27f) * (degrees - 27f) / 70f)
+                        + 0.25f * (float)Math.Exp(-(degrees - 58f) * (degrees - 58f) / 80f);
+                    float east = band, north = across, lift = turnOver + equator * Clump[i];
                     Vector3 here = Dir[at];
 
                     foreach (Swirl swirl in Swirls)
@@ -634,16 +881,19 @@ namespace WeatherSurfaces
                             continue;
 
                         float grown = (float)Math.Sin(Math.PI * swirl.Age / swirl.Life);
+
                         // Dies away to nothing by the edge of its reach, so no cell sees it switch on or off.
+                        // And a calm eye: the wind builds up from the middle, not at once.
                         float edge = MathHelper.Clamp(4f - rel, 0f, 1f);
                         float speed = swirl.Strength * grown * rel * (float)Math.Exp(1f - rel) * edge * edge * (3f - 2f * edge)
-                            * (rel / (rel + 0.35f)) * 1.35f;    // a calm eye: the wind builds up from the middle, not at once
+                            * (rel / (rel + 0.35f)) * 1.35f;
 
                         // Round the middle: the way round depends on the hemisphere. And a little inwards for a low.
                         Vector3 round = Vector3.Cross(swirl.At, here);
                         float length = round.Length();
                         if (length < 1e-5f)
                             continue;
+
                         // The turning fades to nothing at the equator, as it does on a real planet, so
                         // nothing flips over as a system nears it.
                         float spin = MathHelper.Clamp(swirl.At.Y / 0.12f, -1f, 1f);
@@ -673,133 +923,183 @@ namespace WeatherSurfaces
                     Lift[at] = lift;
                 }
             }
-
-            // Wind blowing up a slope lifts the air; down one, it sinks.
-            for (int j = 1; j < H - 1; j++)
-            for (int i = 0; i < W; i++)
-            {
-                int at = i + j * W;
-                float slopeE = High[(i + 1) % W + j * W] - High[(i + W - 1) % W + j * W];
-                float slopeN = High[i + (j - 1) * W] - High[i + (j + 1) * W];
-                Lift[at] += MathHelper.Clamp((WindE[at] * slopeE + WindN[at] * slopeN) * 0.35f, -0.6f, 0.8f);
-            }
         }
 
-        // Carries a field along with the wind: each cell takes the value from where its air came from.
+        // Carries a fine field along with the wind: each cell takes the value from where its air
+        // came from. That place falls between cells, and what is there is read off a smooth curve
+        // through the sixteen cells round it, which keeps narrow streaks and sharp edges far better
+        // than a straight blend of the nearest four (which blurs a little at every step, and after a
+        // few hundred steps has blurred everything fine away). The curve is held between the least and
+        // the most of the nearest four, so it cannot make water that was not there.
         private static void Carry(ref float[] field, float dt, float radius)
         {
             float[] from = field, into = _spare;
-            float cellNorth = MathHelper.Pi * radius / H;
-            for (int j = 0; j < H; j++)
+            float cellNorth = MathHelper.Pi * radius / FineH;
+            Parallel.For(0, FineH, y =>
             {
-                float cellEast = MathHelper.TwoPi * radius * Math.Max(CosLat[j], 0.08f) / W;
-                for (int i = 0; i < W; i++)
+                float cellEast = MathHelper.TwoPi * radius * Math.Max(FineCos[y], 0.08f) / FineW;
+                for (int x = 0; x < FineW; x++)
                 {
-                    int at = i + j * W;
-                    float x = i - WindE[at] * dt / cellEast;
-                    float y = j + WindN[at] * dt / cellNorth;      // rows run from north to south
-                    y = MathHelper.Clamp(y, 0f, H - 1.001f);
-                    int x0 = (int)Math.Floor(x), y0 = (int)y;
-                    float fx = x - x0, fy = y - y0;
-                    int xa = ((x0 % W) + W) % W, xb = (xa + 1) % W;
-                    float top = from[xa + y0 * W] + (from[xb + y0 * W] - from[xa + y0 * W]) * fx;
-                    float bottom = from[xa + (y0 + 1) * W] + (from[xb + (y0 + 1) * W] - from[xa + (y0 + 1) * W]) * fx;
-                    into[at] = top + (bottom - top) * fy;
+                    int at = x + y * FineW;
+                    float sx = x - AirE[at] * dt / cellEast;
+                    float sy = MathHelper.Clamp(y + AirN[at] * dt / cellNorth, 0f, FineH - 1.001f);      // rows run from north to south
+                    int x1 = (int)Math.Floor(sx), y1 = (int)sy;
+                    float fx = sx - x1, fy = sy - y1;
+                    float wx0 = ((-0.5f * fx + 1f) * fx - 0.5f) * fx, wx1 = (1.5f * fx - 2.5f) * fx * fx + 1f, wx2 = ((-1.5f * fx + 2f) * fx + 0.5f) * fx, wx3 = (0.5f * fx - 0.5f) * fx * fx;
+                    float wy0 = ((-0.5f * fy + 1f) * fy - 0.5f) * fy, wy1 = (1.5f * fy - 2.5f) * fy * fy + 1f, wy2 = ((-1.5f * fy + 2f) * fy + 0.5f) * fy, wy3 = (0.5f * fy - 0.5f) * fy * fy;
+                    int xa = ((x1 - 1) % FineW + FineW) % FineW, xb = (xa + 1) % FineW, xc = (xa + 2) % FineW, xd = (xa + 3) % FineW;
+                    int ra = Math.Max(y1 - 1, 0) * FineW, rb = y1 * FineW, rc = Math.Min(y1 + 1, FineH - 1) * FineW, rd = Math.Min(y1 + 2, FineH - 1) * FineW;
+                    float a = from[ra + xa] * wx0 + from[ra + xb] * wx1 + from[ra + xc] * wx2 + from[ra + xd] * wx3;
+                    float b = from[rb + xa] * wx0 + from[rb + xb] * wx1 + from[rb + xc] * wx2 + from[rb + xd] * wx3;
+                    float c = from[rc + xa] * wx0 + from[rc + xb] * wx1 + from[rc + xc] * wx2 + from[rc + xd] * wx3;
+                    float d = from[rd + xa] * wx0 + from[rd + xb] * wx1 + from[rd + xc] * wx2 + from[rd + xd] * wx3;
+                    float value = a * wy0 + b * wy1 + c * wy2 + d * wy3;
+                    float p = from[rb + xb], q = from[rb + xc], r = from[rc + xb], s = from[rc + xc];
+                    float least = Math.Min(Math.Min(p, q), Math.Min(r, s)), most = Math.Max(Math.Max(p, q), Math.Max(r, s));
+                    into[at] = value < least ? least : value > most ? most : value;
                 }
-            }
+            });
 
             _spare = from;
             field = into;
         }
 
         // A field at a place between cells.
-        private static float Between(float[] field, float x, float y)
+        private static float Between(float[] field, int wide, int tall, float x, float y)
         {
-            y = MathHelper.Clamp(y, 0f, H - 1.001f);
+            y = MathHelper.Clamp(y, 0f, tall - 1.001f);
             int x0 = (int)Math.Floor(x), y0 = (int)y;
             float fx = x - x0, fy = y - y0;
-            int xa = ((x0 % W) + W) % W, xb = (xa + 1) % W;
-            float top = field[xa + y0 * W] + (field[xb + y0 * W] - field[xa + y0 * W]) * fx;
-            float bottom = field[xa + (y0 + 1) * W] + (field[xb + (y0 + 1) * W] - field[xa + (y0 + 1) * W]) * fx;
+            int xa = ((x0 % wide) + wide) % wide, xb = (xa + 1) % wide;
+            float top = field[xa + y0 * wide] + (field[xb + y0 * wide] - field[xa + y0 * wide]) * fx;
+            float bottom = field[xa + (y0 + 1) * wide] + (field[xb + (y0 + 1) * wide] - field[xa + (y0 + 1) * wide]) * fx;
             return top + (bottom - top) * fy;
         }
 
-        // ---- out to the drawing side, and to the menu -----------------------------------------------------------------
+        // ---- out to the drawing side, and to the menu -------------------------------------------------------------
 
-        private static void Publish(MyPlanet planet, Vector3D camera)
+        /// <summary>For looking at outside the game: the map of the model as it stands, as the drawing would get it.</summary>
+        public static void BuildNow(byte[] into)
         {
-            int show = WeatherState.SkyShow;
+            Fill(into, 0);
+        }
+
+        // The stepping thread: the map for the drawing, what the weather is where the camera is, and the line for the menu.
+        private static void HandOver()
+        {
+            Fill(Work, WeatherState.SkyShow);
+            Vector3 way;
             lock (Sync)
             {
-                for (int at = 0; at < N; at++)
-                {
-                    float third;
-                    switch (show)
-                    {
-                        case 1: third = Wet[at]; break;
-                        case 2: third = (Warm[at] + 30f) / 70f; break;
-                        case 3: third = _humid[at] / 1.2f; break;
-                        case 4: third = (float)Math.Sqrt(WindE[at] * WindE[at] + WindN[at] * WindN[at]) / 35f; break;
-                        case 5: third = 0.5f + Lift[at] * 0.5f; break;
-                        case 6: third = High[at]; break;
-                        default: third = 0f; break;
-                    }
-
-                    Shared[at * 4] = (byte)(MathHelper.Clamp(_cloud[at], 0f, 1f) * 255f);
-                    Shared[at * 4 + 1] = (byte)(Rain[at] * 255f);
-                    if (show == 0)
-                    {
-                        // In the cloud view the last two carry the wind (east, north; 40 m/s either way), which
-                        // the drawing uses to pull the fine structure of the cloud along with the air.
-                        Shared[at * 4 + 2] = (byte)(MathHelper.Clamp(0.5f + WindE[at] / 80f, 0f, 1f) * 255f);
-                        Shared[at * 4 + 3] = (byte)(MathHelper.Clamp(0.5f + WindN[at] / 80f, 0f, 1f) * 255f);
-                    }
-                    else
-                    {
-                        Shared[at * 4 + 2] = (byte)(MathHelper.Clamp(third, 0f, 1f) * 255f);
-                        Shared[at * 4 + 3] = (byte)(Wet[at] * 255f);
-                    }
-                }
-
+                System.Buffer.BlockCopy(Work, 0, Shared, 0, Shared.Length);
                 _sharedVersion++;
                 _ready = true;
+                way = _cameraWay;
             }
 
-            // What it is doing where the camera is.
-            Vector3 toCamera = (Vector3)Vector3D.Normalize(camera - planet.PositionComp.GetPosition());
-            float lat = (float)Math.Asin(MathHelper.Clamp(toCamera.Y, -1f, 1f)), lon = (float)Math.Atan2(toCamera.Z, toCamera.X);
-            int ci = MathHelper.Clamp((int)((lon + MathHelper.Pi) / MathHelper.TwoPi * W), 0, W - 1);
-            int cj = MathHelper.Clamp((int)((0.5f - lat / MathHelper.Pi) * H), 0, H - 1);
-            int here = ci + cj * W;
-
-            // For the surface effects: between the four cells round the camera, so nothing steps as a cell edge is crossed.
-            float fx = (lon + MathHelper.Pi) / MathHelper.TwoPi * W - 0.5f, fy = (0.5f - lat / MathHelper.Pi) * H - 0.5f;
-            float windEast = Between(WindE, fx, fy), windNorth = Between(WindN, fx, fy);
+            // What it is doing where the camera is: between the four cells round it, so nothing steps as a cell edge is crossed.
+            float lat = (float)Math.Asin(MathHelper.Clamp(way.Y, -1f, 1f)), lon = (float)Math.Atan2(way.Z, way.X);
+            float fx = (lon + MathHelper.Pi) / MathHelper.TwoPi * FineW - 0.5f, fy = (0.5f - lat / MathHelper.Pi) * FineH - 0.5f;
+            float windEast = Between(AirE, FineW, FineH, fx, fy), windNorth = Between(AirN, FineW, FineH, fx, fy);
             float cosLat = (float)Math.Cos(lat), sinLat = (float)Math.Sin(lat), cosLon = (float)Math.Cos(lon), sinLon = (float)Math.Sin(lon);
             HereWind = new Vector3(-sinLon, 0f, cosLon) * windEast + new Vector3(-sinLat * cosLon, cosLat, -sinLat * sinLon) * windNorth;
-            HereRain = MathHelper.Clamp(Between(Rain, fx, fy), 0f, 1f);
-            HereCloud = Math.Max(Between(_cloud, fx, fy), 0f);
+            HereRain = MathHelper.Clamp(Between(Rain, FineW, FineH, fx, fy), 0f, 1f);
+            HereCloud = Math.Max(Between(_cloud, FineW, FineH, fx, fy), 0f);
             HereValid = true;
 
-            float cover = 0f, wetting = 0f;
-            for (int at = 0; at < N; at++)
+            float cover = 0f, wetting = 0f, whole = 0f;
+            for (int y = 0; y < FineH; y++)
             {
-                cover += MathHelper.Clamp(_cloud[at], 0f, 1f) * CosLat[at / W];
-                wetting += Rain[at] > 0.05f ? CosLat[at / W] : 0f;
+                float area = FineCos[y];
+                for (int at = y * FineW, end = at + FineW; at < end; at++)
+                {
+                    cover += MathHelper.Clamp(_cloud[at], 0f, 1f) * area;
+                    wetting += Rain[at] > 0.05f ? area : 0f;
+                }
+
+                whole += area * FineW;
             }
 
-            float whole = 0f;
-            for (int j = 0; j < H; j++)
-                whole += CosLat[j] * W;
-
-            Status = "Weather model: \"" + planet.StorageName + "\", day " + (_clock / 86400.0).ToString("0.00", CultureInfo.InvariantCulture)
+            int runIn = _runIn;
+            Status = "Weather model: \"" + _name + "\", " + (runIn > 0 ? "letting the weather build up (" + (100 - 100 * runIn / RunIn) + "%), " : string.Empty)
+                + "day " + (_clock / 86400.0).ToString("0.00", CultureInfo.InvariantCulture)
                 + ", " + Swirls.Count + " pressure systems, cloud over " + (100f * cover / whole).ToString("0", CultureInfo.InvariantCulture)
                 + "% of the planet, raining over " + (100f * wetting / whole).ToString("0", CultureInfo.InvariantCulture) + "%."
                 + "\nUnder you (latitude " + MathHelper.ToDegrees(lat).ToString("0", CultureInfo.InvariantCulture) + "): cloud "
-                + _cloud[here].ToString("0.00", CultureInfo.InvariantCulture) + ", rain " + Rain[here].ToString("0.00", CultureInfo.InvariantCulture)
-                + ", humidity " + _humid[here].ToString("0.00", CultureInfo.InvariantCulture) + ", ground wetness " + Wet[here].ToString("0.00", CultureInfo.InvariantCulture)
-                + ", " + Warm[here].ToString("0", CultureInfo.InvariantCulture) + " degrees, wind "
-                + Math.Sqrt(WindE[here] * WindE[here] + WindN[here] * WindN[here]).ToString("0", CultureInfo.InvariantCulture) + " m/s.";
+                + HereCloud.ToString("0.00", CultureInfo.InvariantCulture) + ", rain " + HereRain.ToString("0.00", CultureInfo.InvariantCulture)
+                + ", humidity " + Between(_humid, FineW, FineH, fx, fy).ToString("0.00", CultureInfo.InvariantCulture)
+                + ", ground wetness " + Between(Wet, FineW, FineH, fx, fy).ToString("0.00", CultureInfo.InvariantCulture)
+                + ", " + Between(Warm, FineW, FineH, fx, fy).ToString("0", CultureInfo.InvariantCulture) + " degrees, wind "
+                + Math.Sqrt(windEast * windEast + windNorth * windNorth).ToString("0", CultureInfo.InvariantCulture) + " m/s, air rising "
+                + Between(Rise, FineW, FineH, fx, fy).ToString("0.00", CultureInfo.InvariantCulture) + "."
+                + "\nGround read in detail: " + (100L * _detail / FN) + "%. A step of the weather takes "
+                + _stepMilliseconds.ToString("0.0", CultureInfo.InvariantCulture) + " ms, on a thread of its own.";
         }
+
+        // The map as bytes. For the cloud view: cloud, rain, and the wind (east, north; 40 m/s either
+        // way), which the drawing uses to pull the fine structure of the cloud along with the air. For
+        // one of the model's own fields: cloud, rain, the field, and the wetness of the ground.
+        private static void Fill(byte[] into, int show)
+        {
+            float[] looked = null;
+            if (show != 0)
+            {
+                looked = Looked;
+                for (int at = 0; at < FN; at++)
+                {
+                    switch (show)
+                    {
+                        case 1: looked[at] = Wet[at]; break;
+                        case 2: looked[at] = (Warm[at] + 30f) / 70f; break;
+                        case 3: looked[at] = _humid[at] / 1.2f; break;
+                        case 4: looked[at] = (float)Math.Sqrt(AirE[at] * AirE[at] + AirN[at] * AirN[at]) / 35f; break;
+                        case 5: looked[at] = 0.5f + Rise[at] * 0.5f; break;
+                        default: looked[at] = High[at]; break;
+                    }
+                }
+            }
+
+            float[] clouds = _cloud, humid = _humid;
+            float span = _span, lowShare = _lowShare, liftSpan = Math.Max(GroundLift, 1f);
+
+            Parallel.For(0, FineH, y =>
+            {
+                for (int x = 0; x < FineW; x++)
+                {
+                    int at = x + y * FineW, o = at * 4;
+                    float amount = Math.Max(clouds[at], 0f);
+
+                    into[o] = (byte)(MathHelper.Clamp(amount, 0f, 1f) * 255f);
+                    into[o + 1] = (byte)(MathHelper.Clamp(Rain[at], 0f, 1f) * 255f);
+                    if (looked == null)
+                    {
+                        into[o + 2] = (byte)(MathHelper.Clamp(0.5f + AirE[at] / 80f, 0f, 1f) * 255f);
+                        into[o + 3] = (byte)(MathHelper.Clamp(0.5f + AirN[at] / 80f, 0f, 1f) * 255f);
+                    }
+                    else
+                    {
+                        into[o + 2] = (byte)(MathHelper.Clamp(looked[at], 0f, 1f) * 255f);
+                        into[o + 3] = (byte)(MathHelper.Clamp(Wet[at], 0f, 1f) * 255f);
+                    }
+
+                    // How high the base of the cloud is here, over the height set for it. Cloud begins
+                    // where rising air has cooled enough, and that is so far above the ground the air
+                    // started from: so the base rides up over high ground. And the drier the air, the
+                    // further it has to rise first. (The drawing takes this over a few kilometres round,
+                    // so the base follows the lie of the land and not each peak.)
+                    if (into.Length >= FN * 8)
+                    {
+                        float ground = Math.Max(High[at] - lowShare, 0f) * span;
+                        float dry = DryLift * (1f - MathHelper.Clamp(humid[at], 0f, 1f));
+                        into[FN * 4 + at * 4] = (byte)(MathHelper.Clamp(ground / liftSpan, 0f, 1f) * 255f);
+                        into[FN * 4 + at * 4 + 1] = (byte)(dry / DryLift * 255f);
+                        into[FN * 4 + at * 4 + 2] = (byte)(MathHelper.Clamp(Updraft[at] / UpdraftSpan, 0f, 1f) * 255f);
+                        into[FN * 4 + at * 4 + 3] = (byte)(MathHelper.Clamp(Climb[at] / 1.2f, 0f, 1f) * 255f);
+                    }
+                }
+            });
+        }
+
+
     }
 }

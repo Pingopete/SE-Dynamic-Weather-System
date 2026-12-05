@@ -217,6 +217,7 @@ namespace WeatherSurfaces
                 WsMenu.CloseIfOpen();
                 Commands.Unregister();
                 StockWeather.Reset();
+                WeatherMap.Shutdown();
                 Log("unload: menu closed, chat unregistered; removing game patches");
                 _harmony?.UnpatchAll(HarmonyId);
                 Log("unload: patches removed; releasing render resources");
