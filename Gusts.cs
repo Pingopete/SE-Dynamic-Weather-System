@@ -34,6 +34,9 @@ namespace WeatherSurfaces
         /// <summary>The gust at the camera just now, -1 (a lull) to 1 (a gust).</summary>
         public static float Here;
 
+        /// <summary>The same without its smallest patches: the swell of the gust, which is what is heard. -1 to 1.</summary>
+        public static float HereBroad;
+
         /// <summary>Carries the air on by the steady wind (m/s), and works out the gust at the camera.</summary>
         public static void Update(Vector3 wind, Vector3D camera)
         {
@@ -62,7 +65,9 @@ namespace WeatherSurfaces
             }
 
             Strength = MathHelper.Clamp(WeatherState.Gustiness, 0f, 2f) * Natural;
-            Here = Near(Wrapped(camera, 256.0) - DriftWrapped(256.0)) * 2f - 1f;
+            Vector3 at = Wrapped(camera, Wrap) - DriftWrapped(Wrap);
+            Here = Near(at) * 2f - 1f;
+            HereBroad = (0.5f * Noise(at / 128f, 8) + 0.35f * Noise(at / 32f, 32)) / 0.85f * 2f - 1f;
         }
 
         /// <summary>How far the air has gone, each part brought into 0 to `wrap` metres (the noise repeats over that).</summary>
@@ -79,10 +84,29 @@ namespace WeatherSurfaces
                 (float)(value.Z - Math.Floor(value.Z / wrap) * wrap));
         }
 
-        /// <summary>The pattern near the ground, 0 to 1: patches 32 m across with smaller ones of 8 m on them. Repeats every 256 m.</summary>
+        /// <summary>The pattern repeats over this many metres.</summary>
+        public const double Wrap = 1024.0;
+
+        /// <summary>
+        /// What the grass shader is to take off a blade's place (which it has from the camera, with the camera's own place
+        /// brought into `cameraWrap` metres added on) to get where that blade is in the gusty air: so far has the air gone,
+        /// less the camera's place, plus the camera's place as the shader has it. Brought into the pattern's own repeat.
+        /// </summary>
+        public static Vector3 DriftFor(Vector3D camera, double cameraWrap)
+        {
+            Vector3 wrapped = Wrapped(camera, cameraWrap);
+            return Wrapped(_drift - camera + (Vector3D)wrapped, Wrap);
+        }
+
+        /// <summary>
+        /// The pattern near the ground, 0 to 1: gusts some 128 m across, with patches of 32 m on them and ripples of 8 m on
+        /// those. Repeats every 1024 m. (It was patches of 32 m and 8 m only, repeating every 256 m. In a fresh wind those
+        /// went by in a second or less, too quick for a gust to be felt as one, and the whole pattern came round again
+        /// every eight seconds or so.)
+        /// </summary>
         public static float Near(Vector3 p)
         {
-            return 0.65f * Noise(p / 32f, 8) + 0.35f * Noise(p / 8f, 32);
+            return 0.5f * Noise(p / 128f, 8) + 0.35f * Noise(p / 32f, 32) + 0.15f * Noise(p / 8f, 128);
         }
 
         public static float Noise(Vector3 p, int period)

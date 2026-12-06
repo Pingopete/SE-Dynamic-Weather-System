@@ -42,7 +42,13 @@ namespace WeatherSurfaces
                     // small patch of the pattern as the camera goes through it. (The pattern has
                     // patches down to 8 m. Flying through those at speed the wind here went up and
                     // down many times a second, and the sound with it: a chopping, like rotor blades.)
-                    _gust += (Gusts.Here - _gust) * 0.02f;
+                    //
+                    // That is done by leaving the smallest patches out of what is listened to (Gusts.HereBroad), not by
+                    // slowing the whole thing down. It used to follow the gust at the camera over about a second, and the
+                    // loudness followed that over half a second more: so the sound rose a second and a half after the grass
+                    // bent and the wind read high, and a gust that was over in a second was hardly heard at all. Now it is
+                    // within a quarter of a second of them.
+                    _gust += (Gusts.HereBroad - _gust) * 0.15f;
                     float speed = WeatherState.WindSpeedSteady * Math.Max(0.1f, 1f + Gusts.Strength * _gust);
 
                     // Nothing under a light breeze; all of it in a gale. Louder than in proportion as it rises, as wind is.
@@ -51,7 +57,7 @@ namespace WeatherSurfaces
                 }
 
                 // (It follows that within half a second or so: quick enough for a gust to be heard to come and go, slow enough to be one smooth swell.)
-                _volume += (wanted - _volume) * 0.035f;
+                _volume += (wanted - _volume) * 0.1f;
                 if (_volume < 0.003f && wanted <= 0f)
                 {
                     Stop();

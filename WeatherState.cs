@@ -151,7 +151,10 @@ namespace WeatherSurfaces
         public static bool IntensityAuto = true;    // the strength comes from the rain where the camera is (while the model drives the weather here); off, it is as set by hand
         public static bool BuildAuto = true, FadeAuto = true;      // how fast surfaces get covered and clear again goes by the weather; off, as set by hand
         public static float LightningColour = 1f;       // how much of its own colour a flash has (0 = white, 1 = as lightning is, to 2 for more)
+        public static float LightningGround = 1f;       // how much light a flash throws on the ground and what stands on it (a scale; 0 = none)
+        public static float LightningReach = 1f;        // how readily convection makes lightning (1 = only tall, hard-rising towers; higher lets lower and gentler ones)
         public static float LightningLength = 1f;       // how long flashes go on (a scale on the usual: 1 = a few tenths of a second)
+        public static float LightningAcross = 0.3f;     // of the flashes that do not come to ground, the share seen as a channel running across under the cloud
         public static float LightningBolts = 0.35f;     // the share of flashes that come to ground as a bolt (the rest stay in the cloud)
         public static float Lightning = 1f, LightningLight = 1f, ThunderVolume = 1f;     // lightning: how often (a scale on what the weather gives; 0 = none), how bright, and how loud its thunder
         public static float AirStepsFar = 20f;      // how many steps the air beyond the nearest stretch is walked in

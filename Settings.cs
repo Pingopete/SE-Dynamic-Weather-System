@@ -256,7 +256,10 @@ namespace WeatherSurfaces
                 case "fadeAuto": WeatherState.FadeAuto = value == "1"; break;
                 case "lightning": WeatherState.Lightning = Clamp(value, WeatherState.Lightning, 0f, 100f); break;
                 case "lightningColour": WeatherState.LightningColour = Clamp(value, WeatherState.LightningColour, 0f, 2f); break;
+                case "lightningGround": WeatherState.LightningGround = Clamp(value, WeatherState.LightningGround, 0f, 20f); break;
+                case "lightningReach": WeatherState.LightningReach = Clamp(value, WeatherState.LightningReach, 0.25f, 8f); break;
                 case "lightningLength": WeatherState.LightningLength = Clamp(value, WeatherState.LightningLength, 0.2f, 5f); break;
+                case "lightningAcross": WeatherState.LightningAcross = Clamp(value, WeatherState.LightningAcross, 0f, 1f); break;
                 case "lightningBolts": WeatherState.LightningBolts = Clamp(value, WeatherState.LightningBolts, 0f, 1f); break;
                 case "lightningLight": WeatherState.LightningLight = Clamp(value, WeatherState.LightningLight, 0f, 8f); break;
                 case "thunderVolume": WeatherState.ThunderVolume = Clamp(value, WeatherState.ThunderVolume, 0f, 2f); break;
@@ -440,7 +443,10 @@ namespace WeatherSurfaces
             sb.Append("fadeAuto=").AppendLine(WeatherState.FadeAuto ? "1" : "0");
             sb.Append("lightning=").AppendLine(Text(WeatherState.Lightning));
             sb.Append("lightningColour=").AppendLine(Text(WeatherState.LightningColour));
+            sb.Append("lightningGround=").AppendLine(Text(WeatherState.LightningGround));
+            sb.Append("lightningReach=").AppendLine(Text(WeatherState.LightningReach));
             sb.Append("lightningLength=").AppendLine(Text(WeatherState.LightningLength));
+            sb.Append("lightningAcross=").AppendLine(Text(WeatherState.LightningAcross));
             sb.Append("lightningBolts=").AppendLine(Text(WeatherState.LightningBolts));
             sb.Append("lightningLight=").AppendLine(Text(WeatherState.LightningLight));
             sb.Append("thunderVolume=").AppendLine(Text(WeatherState.ThunderVolume));

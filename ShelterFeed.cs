@@ -299,7 +299,7 @@ namespace WeatherSurfaces
 
         private static int _simEntry = -1;
         private static Vector3 _simCentre, _simOrigin;
-        private static float _dropLevel, _dropSeconds, _simWait;
+        private static float _dropLevel, _dropSeconds, _simWait, _inCloud;
         public static float DropLevel => _dropLevel;
         private static long _simStepped;
 
@@ -442,6 +442,12 @@ namespace WeatherSurfaces
             // Drops follow how hard it is raining now, eased over a few seconds.
             bool raining = WeatherState.Type == WeatherState.TypeRain;
             float want = raining ? WeatherState.Intensity : 0f;
+
+            // Inside cloud there is water in the air whether or not rain is falling: a windscreen flown through cloud gathers
+            // drops. A little, a fifth of what the heaviest rain gives in the thickest cloud, and only where the air is not
+            // freezing the rain into snow (the same test as rain itself).
+            _inCloud = WeatherState.Type == WeatherState.TypeRain || WeatherState.Intensity <= 0f ? 0.2f * Sky.CloudHere : 0f;
+            want = Math.Max(want, _inCloud);
             _dropLevel += MathHelper.Clamp(want - _dropLevel, -seconds / 3f, seconds / 3f);
 
             // Frost is built up, not switched on. It gathers as rain lands (at a rain rate of 1 in the
@@ -510,7 +516,7 @@ namespace WeatherSurfaces
                     Air = _easedAir,
                     Seconds = seconds,
                     Level = _dropLevel,
-                    Amount = WeatherState.RainDropAmountNow,
+                    Amount = Math.Max(WeatherState.RainDropAmountNow, 14f * _inCloud * MathHelper.Clamp(WeatherState.AirPressure, 0f, 1f)),      // (in cloud with no rain there is no amount worked out from the rain: as much as that little rain would give)
                     Size = WeatherState.RainDropSize,
                     Wander = WeatherState.RainWander,
                     Vary = WeatherState.RainVary,

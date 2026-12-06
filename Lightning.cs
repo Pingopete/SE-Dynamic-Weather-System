@@ -31,6 +31,7 @@ namespace WeatherSurfaces
             public Vector3D At, To;         // in the cloud, and where its bolt comes to ground (the same place if it has none)
             public long Start;
             public float Power, Seed, Lasts;
+            public float Leader;            // seconds its bolt takes to find its way down, before the first bright stroke (0 if it has no bolt)
             public float Stretch;           // how drawn out it is against the usual: its strokes that much further apart and slower to die away
             public int Strokes;
             public bool Bolt, Heard;
@@ -52,8 +53,8 @@ namespace WeatherSurfaces
         // Thunder is sounded from several places at once: a clap goes on for many seconds, and the next flash must not cut it
         // off. (There was one, and each new clap stopped the last: with flashes coming often, only the first instant of any
         // of them was ever heard.) Each new clap takes one that has finished, or failing that the one that began longest ago.
-        private static readonly MyEntity3DSoundEmitter[] Thunders = new MyEntity3DSoundEmitter[8];
-        private static readonly long[] ThunderBegan = new long[8];
+        private static readonly MyEntity3DSoundEmitter[] Thunders = new MyEntity3DSoundEmitter[12];
+        private static readonly long[] ThunderBegan = new long[12];
         private static int _made;
 
         /// <summary>What it is doing, for the status page.</summary>
@@ -133,9 +134,34 @@ namespace WeatherSurfaces
                             break;
                     }
 
-                    double off = 700.0 * Rng.NextDouble(), way = Rng.NextDouble() * Math.PI * 2.0;
+                    // (Close to the middle of its tower: within a hundred and fifty metres of where the tower was found, and
+                    // its bolt comes down nearly under that. It was put anywhere within seven hundred metres, and its bolt
+                    // further out again: a bolt could come down out of clear air beside a cloud.)
+                    double off = 150.0 * Rng.NextDouble(), way = Rng.NextDouble() * Math.PI * 2.0;
                     Vector3D aside = (Vector3D)east * (Math.Cos(way) * off) + (Vector3D)north * (Math.Sin(way) * off);
                     bool bolt = Rng.NextDouble() < MathHelper.Clamp(WeatherState.LightningBolts, 0f, 1f);
+
+                    // Of those that do not come to ground, some are seen all the same: a channel that runs out sideways under
+                    // the cloud base, a kilometre or several long, forking as it goes, and ends in the air or in the cloud
+                    // further along. It is drawn as a bolt is, growing along its length and then blazing.
+                    bool across = !bolt && Rng.NextDouble() < MathHelper.Clamp(WeatherState.LightningAcross, 0f, 1f);
+                    Vector3D acrossFrom = chosen.Cloud, acrossTo = chosen.Cloud;
+                    if (across)
+                    {
+                        Vector3D up = chosen.Cloud - chosen.Ground;
+                        double tall = up.Length();
+                        if (tall > 1.0)
+                        {
+                            up /= tall;
+                            double depth = MathHelper.Clamp(WeatherState.SkyDepth, 300f, 12000f);
+                            double heading = Rng.NextDouble() * Math.PI * 2.0, length = 1200.0 + 4000.0 * Rng.NextDouble() * Rng.NextDouble();
+                            Vector3D along = (Vector3D)east * Math.Cos(heading) + (Vector3D)north * Math.Sin(heading);
+                            acrossFrom = chosen.Cloud + aside - up * (0.4 * depth + 40.0 + 80.0 * Rng.NextDouble());        // just under the base
+                            acrossTo = acrossFrom + along * length + up * ((Rng.NextDouble() - 0.6) * 0.12 * length);
+                        }
+                        else
+                            across = false;
+                    }
                     // How long it goes on. Flashes are not all alike: most have two or three strokes, a few one, a few five or
                     // six, and some are quick and some drawn out, each about its usual value as such things are (a bell curve,
                     // cut off at its ends). The setting scales the whole: the strokes further apart and longer in dying, and
@@ -143,15 +169,26 @@ namespace WeatherSurfaces
                     float asked = MathHelper.Clamp(WeatherState.LightningLength, 0.2f, 5f);
                     float stretch = asked * MathHelper.Clamp(1f + 0.3f * Bell(), 0.4f, 2f);
                     int strokes = (int)MathHelper.Clamp((float)Math.Round((2.6f + 1.1f * Bell()) * (float)Math.Sqrt(asked)), 1f, 8f);
+                    // A bolt first finds its way down, faintly, and blazes when it touches: and it nearly always strikes
+                    // twice or more down the channel it has made. (The way down takes a few hundredths of a second in life;
+                    // here a little longer, a tenth and more, so that it can be seen to happen.)
+                    // (And not the same for each: some drop almost at once, some creep down for half a second. Scattered widely
+                    // about a sixth of a second, the long ones further from it than the short ones.)
+                    bool drawn = bolt || across;
+                    float leader = drawn ? stretch * MathHelper.Clamp(0.16f * (float)Math.Exp(0.65 * Bell()), 0.04f, 0.7f) : 0f;
+                    if (bolt)
+                        strokes = Math.Max(strokes, 2);
+                    bolt = drawn;       // (from here on: whether it has a channel to draw)
                     var flash = new Flash
                     {
-                        At = chosen.Cloud + aside,
-                        To = bolt ? chosen.Ground + aside * (0.3 + Rng.NextDouble()) : chosen.Cloud + aside,
+                        At = across ? acrossFrom : chosen.Cloud + aside,
+                        To = bolt ? chosen.Ground + aside * (0.5 + 1.5 * Rng.NextDouble()) : across ? acrossTo : chosen.Cloud + aside,
                         Start = now,
                         Power = (0.5f + (float)Rng.NextDouble()) * (bolt ? 1.3f : 1f) * (0.6f + 0.4f * chosen.Strength),
                         Seed = (float)(1.0 + Rng.NextDouble() * 900.0),
                         Strokes = strokes,
-                        Lasts = (0.25f + strokes * 0.08f) * stretch,
+                        Lasts = (0.25f + strokes * 0.08f) * stretch + leader,
+                        Leader = leader,
                         Stretch = stretch,
                         Bolt = bolt,
                         // Its colour. The channel is white-hot air and by itself nearly white, a little to the blue. What is seen
@@ -213,18 +250,25 @@ namespace WeatherSurfaces
                 if (loud <= 0.006f)
                     return;
 
-                int pick = 0;
+                // One that is free; and if none is, this clap is not sounded: the ones already rolling are left to finish.
+                // (The oldest used to be taken over, so with flashes coming often every clap was cut off within a second by
+                // the next. And one counts as busy for its first two seconds whatever it says: a sound read from disc as it
+                // plays says for a moment after it is started that it is not playing, and was being taken as free and started
+                // over again by the very next clap.)
+                long nowTicks = System.Diagnostics.Stopwatch.GetTimestamp();
+                int pick = -1;
                 for (int n = 0; n < Thunders.Length; n++)
                 {
-                    if (Thunders[n] == null || !Thunders[n].IsPlaying)
+                    bool fresh = ThunderBegan[n] != 0 && Seconds(ThunderBegan[n], nowTicks) < 2.0;
+                    if (Thunders[n] == null || (!fresh && !Thunders[n].IsPlaying))
                     {
                         pick = n;
                         break;
                     }
-
-                    if (ThunderBegan[n] < ThunderBegan[pick])
-                        pick = n;
                 }
+
+                if (pick < 0)
+                    return;
 
                 if (Thunders[pick] == null)
                     Thunders[pick] = new MyEntity3DSoundEmitter(null);
@@ -235,7 +279,7 @@ namespace WeatherSurfaces
                 _thunder.SetPosition(camera + (length > 1.0 ? towards / length : Vector3D.Up) * Math.Min(length, 1000.0));
                 _thunder.CustomVolume = Math.Min(loud, 1.5f);
                 _thunder.CustomMaxDistance = 6000f;
-                _thunder.PlaySound(new MySoundPair("WM_Lightning"), true);
+                _thunder.PlaySound(new MySoundPair("WM_Lightning"), false);
 
                 // And how dull. The air takes the high part of a sound first: a crack close by, a low rumble from far off.
                 // The game gives no way to take the high part out of a sound, only to play it lower and slower, which is the
@@ -280,6 +324,11 @@ namespace WeatherSurfaces
             if (age < 0.0 || age > flash.Lasts)
                 return 0f;
 
+            // Finding its way down: faint, and flickering a little as it goes.
+            if (age < flash.Leader)
+                return flash.Power * (0.05f + 0.03f * (float)Math.Abs(Math.Sin(age * 90.0 + flash.Seed)));
+            age -= flash.Leader;
+
             double sum = 0.0;
             for (int i = 0; i < flash.Strokes; i++)
             {
@@ -318,7 +367,12 @@ namespace WeatherSurfaces
                     // (White with none of its colour; its own colour at 1; pushed further from white past that. Kept as bright either way.)
                     Vector3 tint = Vector3.Max(Vector3.One + (flash.Hue - Vector3.One) * colour, new Vector3(0.05f));
                     tint /= Math.Max(0.3f * tint.X + 0.5f * tint.Y + 0.2f * tint.Z, 0.05f);
-                    var hue = new Vector4(tint, 0f);
+                    // (How far down its bolt has got; and once down, 1 and how much is left of the branches, which die away over the first stroke.)
+                    double aged = Seconds(flash.Start, now);
+                    float grown = !flash.Bolt ? 1f
+                        : aged < flash.Leader ? (float)(aged / Math.Max(flash.Leader, 1e-3))
+                        : 1f + MathHelper.Clamp(1f - (float)((aged - flash.Leader) / (0.2 * flash.Stretch)), 0f, 1f);
+                    var hue = new Vector4(tint, grown);
                     if (bright > best0)
                     {
                         at1 = at0; to1 = to0; hue1 = hue0; best1 = best0;

@@ -283,7 +283,7 @@ namespace WeatherSurfaces
                     v[1] = WeatherState.WindDirection.Y * lean;
                     v[2] = WeatherState.WindDirection.Z * lean;
 
-                    Vector3 gone = Gusts.DriftWrapped(WrapMetres);
+                    Vector3 gone = Gusts.DriftFor(camera, WrapMetres);
                     float* g = (float*)(b + _gustDrift);
                     g[0] = gone.X;
                     g[1] = gone.Y;

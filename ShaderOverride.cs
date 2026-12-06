@@ -232,14 +232,14 @@ float WsGustNoise(float3 p, float period)
 
 // What the grass multiplies the wind by at one blade (as four numbers, of which it takes the mean).
 // `local` is where the blade is in its patch of ground, `rows` that patch's place in the world from
-// the camera, `camera` the camera's own place and `gone` how far the gusty air has been carried
-// (both brought into 256 m), `strength` how gusty it is, `ripple` what the game's own ripple was fed.
+// the camera, `camera` the camera's own place (brought into 256 m) and `gone` what to take off the sum
+// of those to get the blade's place in the gusty air (Gusts.DriftFor; the pattern repeats over 1024 m), `strength` how gusty it is, `ripple` what the game's own ripple was fed.
 float4 WsGrassWaves(float3 local, float4 row0, float4 row1, float4 row2, float3 camera, float3 gone, float strength, float4 ripple)
 {
     // (If the patch's place is not to be had at this stage of drawing, the blade's place in its patch has to do.)
     float3 world = any(row0.xyz) ? float3(dot(row0, float4(local, 1)), dot(row1, float4(local, 1)), dot(row2, float4(local, 1))) : local;
     float3 at = world + camera - gone;
-    float gust = 0.65 * WsGustNoise(at / 32.0, 8.0) + 0.35 * WsGustNoise(at / 8.0, 32.0);
+    float gust = 0.5 * WsGustNoise(at / 128.0, 8.0) + 0.35 * WsGustNoise(at / 32.0, 32.0) + 0.15 * WsGustNoise(at / 8.0, 128.0);
     float blows = max(1.0 + strength * (gust * 2.0 - 1.0), 0.1);
     float4 flutter = abs(frac(ripple + 0.5) * 2.0 - 1.0);
     flutter = flutter * flutter * (3.0 - 2.0 * flutter);
