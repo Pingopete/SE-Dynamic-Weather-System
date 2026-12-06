@@ -47,8 +47,10 @@ namespace WeatherSurfaces
         }
 
         // Render thread. False skips the game's draw.
-        private static bool DrawClouds()
+        private static bool DrawClouds(object rc)
         {
+            // (And this is the place in the frame for the plugin's own sky: see Visor.BeforeSeeThrough.)
+            Visor.BeforeSeeThrough(rc);
             return !WeatherState.HideStock;
         }
 

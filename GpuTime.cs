@@ -1,0 +1,301 @@
+using System;
+using System.Collections.Generic;
+using System.Globalization;
+using System.Text;
+using SharpDX.Direct3D11;
+
+namespace WeatherSurfaces
+{
+    /// <summary>
+    /// How long the graphics card spends on each part of what the plugin draws.
+    ///
+    /// The time the processor spends handing work over (Perf.cs) says nothing of how long the card then
+    /// takes over it, and nearly all of the plugin's cost is on the card. So while timing is on
+    /// (/ws perf), the card is asked the time before and after each part of the plugin's drawing, and
+    /// the differences are added up and written to the game log every ten seconds, as milliseconds a
+    /// frame.
+    ///
+    /// Only the plugin's own drawing is timed: its passes are marked where they are handed over. What
+    /// the plugin adds to the game's own drawing (the wet surfaces, puddles and drops in the game's
+    /// surface shaders, the sky's light in its lighting) is inside the game's passes and is not in these
+    /// figures.
+    ///
+    /// The answers come back some frames after they are asked for, and are never waited for.
+    /// </summary>
+    internal static class GpuTime
+    {
+        private const int Marks = 40, Frames = 6;
+
+        private sealed class Frame
+        {
+            public readonly Query[] At = new Query[Marks];
+            public readonly string[] Name = new string[Marks];
+            public Query Whole;
+            public int Count;
+            public bool Asked;
+        }
+
+        // What the card answers for a whole frame: how many of its clock's ticks make a second, and whether the clock jumped
+        // in the frame. Sixteen bytes, which is what the card writes. (The library's own description of this answer is not
+        // the size the card expects, and asked for with that, the answer was refused every time and no frame was ever read.)
+        [System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Sequential, Size = 16)]
+        private struct Span
+        {
+            public long Frequency;
+            public int Disjoint;
+            public int Spare;
+        }
+
+        private static readonly object Sync = new object();
+        private static readonly Frame[] Ring = new Frame[Frames];
+        private static readonly Dictionary<string, double> Sums = new Dictionary<string, double>();
+        private static readonly List<string> Order = new List<string>();
+        private static Device _device;
+        private static int _now = -1, _counted;
+        private static long _lastReport;
+        private static bool _failed;
+        private static int _notWhole, _disjoint, _notMark, _empty;      // why frames gave no reading, since the last report
+        private static string _notMarkName = "";
+
+        private static bool On => Perf.Enabled && !_failed;
+
+        /// <summary>Once a frame, on the drawing thread, before the plugin's own drawing is handed over.</summary>
+        public static void NewFrame(Device device)
+        {
+            if (!On || device == null)
+                return;
+
+            try
+            {
+                lock (Sync)
+                {
+                    if (!ReferenceEquals(device, _device))
+                    {
+                        Release();
+                        _device = device;
+                        for (int f = 0; f < Frames; f++)
+                        {
+                            Ring[f] = new Frame { Whole = new Query(device, new QueryDescription { Type = QueryType.TimestampDisjoint }) };
+                            for (int m = 0; m < Marks; m++)
+                                Ring[f].At[m] = new Query(device, new QueryDescription { Type = QueryType.Timestamp });
+                        }
+
+                        _now = -1;
+                    }
+
+                    DeviceContext immediate = device.ImmediateContext;
+                    if (_now >= 0)
+                    {
+                        immediate.End(Ring[_now].Whole);
+                        Ring[_now].Asked = true;
+                    }
+
+                    // The oldest frame's answers, if it was asked and they are all in.
+                    int next = (_now + 1) % Frames;
+                    Frame old = Ring[next];
+                    if (old.Asked)
+                        Read(immediate, old);
+                    old.Asked = false;
+                    old.Count = 0;
+                    _now = next;
+                    immediate.Begin(old.Whole);
+
+                    long ticks = System.Diagnostics.Stopwatch.GetTimestamp();
+                    if (_lastReport == 0)
+                        _lastReport = ticks;
+                    if ((ticks - _lastReport) / (double)System.Diagnostics.Stopwatch.Frequency >= 10.0 && _counted == 0)
+                    {
+                        // (Said, not passed over in silence: for a whole afternoon this wrote nothing at all and gave no reason.)
+                        _lastReport = ticks;
+                        Plugin.Log("Graphics card time: no frame in the last ten seconds could be read. Frames with nothing marked: " + _empty + "; whose span was not ready: " + _notWhole
+                            + "; whose clock had jumped: " + _disjoint + "; with a mark not ready: " + _notMark + (_notMark > 0 ? " (last: " + _notMarkName + ")" : "") + ".");
+                        _empty = _notWhole = _disjoint = _notMark = 0;
+                    }
+                    else if ((ticks - _lastReport) / (double)System.Diagnostics.Stopwatch.Frequency >= 10.0)
+                    {
+                        _empty = _notWhole = _disjoint = _notMark = 0;
+                        _lastReport = ticks;
+                        var sb = new StringBuilder();
+                        double all = 0.0;
+                        foreach (string name in Order)
+                        {
+                            double ms = Sums[name] / _counted;
+                            all += ms;
+                            sb.Append("\n    ").Append(ms.ToString("0.00", CultureInfo.InvariantCulture).PadLeft(7)).Append(" ms  ").Append(name);
+                        }
+
+                        Plugin.Log("Graphics card time, the plugin's own drawing, a frame (mean of " + _counted + " frames; in all "
+                            + all.ToString("0.00", CultureInfo.InvariantCulture) + " ms" + (_notMark > 0 ? "; not counted, the card gave no answer for it: " + _notMarkName : "") + "):" + sb);
+                        Sums.Clear();
+                        Order.Clear();
+                        _counted = 0;
+                    }
+                }
+            }
+            catch (Exception ex)
+            {
+                _failed = true;
+                Plugin.Log("Graphics card timing stopped: " + ex.Message);
+            }
+        }
+
+        private static void Read(DeviceContext immediate, Frame frame)
+        {
+            if (frame.Count == 0)
+            {
+                _empty++;
+                return;
+            }
+
+            if (!immediate.GetData(frame.Whole, AsynchronousFlags.DoNotFlush, out Span whole))
+            {
+                _notWhole++;
+                return;
+            }
+
+            if (whole.Disjoint != 0 || whole.Frequency <= 0)
+            {
+                _disjoint++;
+                return;
+            }
+
+            // A mark the card has no answer for only loses the parts on either side of it, not the whole frame. (One part of the
+            // drawing is handed to the game by a way the card never answers for: with the whole frame thrown away for it, no
+            // frame was ever read.)
+            var times = new long[frame.Count];
+            for (int m = 0; m < frame.Count; m++)
+            {
+                if (!immediate.GetData(frame.At[m], AsynchronousFlags.DoNotFlush, out long at))
+                {
+                    _notMark++;
+                    _notMarkName = frame.Name[m] ?? (m + 1 < frame.Count ? frame.Name[m + 1] : "a start");
+                    at = 0;
+                }
+
+                times[m] = at;
+            }
+
+            for (int m = 1; m < frame.Count; m++)
+            {
+                string name = frame.Name[m];
+                if (name == null || times[m] == 0 || times[m - 1] == 0)
+                    continue;
+
+                double ms = (times[m] - times[m - 1]) * 1000.0 / whole.Frequency;
+                if (ms < 0.0 || ms > 1000.0)
+                    continue;
+                if (!Sums.ContainsKey(name))
+                {
+                    Sums[name] = 0.0;
+                    Order.Add(name);
+                }
+
+                Sums[name] += ms;
+            }
+
+            _counted++;
+        }
+
+        /// <summary>The start of a run of the plugin's drawing: the time is asked, and nothing is counted up to here.</summary>
+        public static void Open(DeviceContext context)
+        {
+            Mark(context, null);
+        }
+
+        /// <summary>The end of a part: the time since the mark before it is counted against `name`.</summary>
+        public static void Close(DeviceContext context, string name)
+        {
+            Mark(context, name);
+        }
+
+        private static void Mark(DeviceContext context, string name)
+        {
+            if (!On || context == null)
+                return;
+
+            try
+            {
+                lock (Sync)
+                {
+                    if (_now < 0)
+                        return;
+                    Frame frame = Ring[_now];
+                    if (frame.Count >= Marks)
+                        return;
+                    frame.Name[frame.Count] = name;
+                    context.End(frame.At[frame.Count]);
+                    frame.Count++;
+                }
+            }
+            catch (Exception ex)
+            {
+                _failed = true;
+                Plugin.Log("Graphics card timing stopped: " + ex.Message);
+            }
+        }
+
+        /// <summary>For trying it without the game: thirty frames with one part marked in each, and what came of them.</summary>
+        public static string SelfCheck(Device device)
+        {
+            Perf.Enabled = true;
+            // (Each frame does a little real work and waits for it: with nothing to do, the card never gets round to
+            // answering at all, which says nothing about the timer.)
+            var desc = new Texture2DDescription { Width = 64, Height = 64, ArraySize = 1, MipLevels = 1, Format = SharpDX.DXGI.Format.R8G8B8A8_UNorm, SampleDescription = new SharpDX.DXGI.SampleDescription(1, 0), Usage = ResourceUsage.Default, BindFlags = BindFlags.RenderTarget };
+            var stage = desc;
+            stage.Usage = ResourceUsage.Staging;
+            stage.BindFlags = BindFlags.None;
+            stage.CpuAccessFlags = CpuAccessFlags.Read;
+            using (var picture = new Texture2D(device, desc))
+            using (var target = new RenderTargetView(device, picture))
+            using (var copy = new Texture2D(device, stage))
+            using (var context = new DeviceContext(device))
+            {
+                for (int n = 0; n < 30; n++)
+                {
+                    NewFrame(device);
+                    Open(context);
+                    context.ClearRenderTargetView(target, new SharpDX.Mathematics.Interop.RawColor4(1, 0, 0, 1));
+                    Close(context, "a test part");
+                    using (CommandList commands = context.FinishCommandList(false))
+                        device.ImmediateContext.ExecuteCommandList(commands, true);
+                    device.ImmediateContext.CopyResource(picture, copy);
+                    device.ImmediateContext.MapSubresource(copy, 0, MapMode.Read, SharpDX.Direct3D11.MapFlags.None);
+                    device.ImmediateContext.UnmapSubresource(copy, 0);
+                }
+            }
+
+            lock (Sync)
+                return (_failed ? "FAILED; " : "") + "frames read: " + _counted + "; nothing marked: " + _empty + "; span not ready: " + _notWhole + "; clock jumped: " + _disjoint
+                    + "; mark not ready: " + _notMark + (_notMark > 0 ? " (" + _notMarkName + ")" : "");
+        }
+
+        public static void Release()
+        {
+            lock (Sync)
+            {
+                for (int f = 0; f < Frames; f++)
+                {
+                    if (Ring[f] == null)
+                        continue;
+                    try
+                    {
+                        Ring[f].Whole?.Dispose();
+                        foreach (Query one in Ring[f].At)
+                            one?.Dispose();
+                    }
+                    catch
+                    {
+                    }
+
+                    Ring[f] = null;
+                }
+
+                _device = null;
+                _now = -1;
+                _counted = 0;
+                Sums.Clear();
+                Order.Clear();
+            }
+        }
+    }
+}

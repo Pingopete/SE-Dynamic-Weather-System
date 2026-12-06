@@ -32,6 +32,7 @@ namespace WeatherSurfaces
             public Vector3 Color;   // colour times strength
             public float Cone;      // cosine of the half-angle of its beam; -1 for a lamp that shines all round
             public Vector3 Aim;     // which way a beam points
+            public float Wide;      // how wide it looks, as an angle, if that is not to go by how far off it is (0: it is a lamp, and does); for lightning
         }
 
         private static readonly object Sync = new object();

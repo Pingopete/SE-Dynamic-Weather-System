@@ -79,8 +79,17 @@ namespace WeatherSurfaces
         private const int HashSide = 512;           // buckets across one period, 8 mm each
         private const int Slices = 15;              // a sitting drop is looked at once in this many frames
 
+        /// <summary>
+        /// In place of a grid's id when there is no grid within reach: the drops are worked out for the open ground
+        /// (east, up and north for axes). Nothing reads those maps. They are kept going so that there is always a
+        /// body of drops that has been out in the rain where the camera is; when a grid comes within reach its maps
+        /// start with as many drops, of those sizes, as that held.
+        /// </summary>
+        public const long OnGround = -1;
+
         public struct Inputs
         {
+            public bool Unseen;             // nothing reads the maps (see OnGround): only the nearest level is kept going, and stands for the rest
             public long Grid;               // which grid the maps belong to; they start afresh when it changes
             public Vector3 Camera;          // camera, in that grid's own metres
             public Vector3 Up;              // "up" in the grid's frame
@@ -124,6 +133,7 @@ namespace WeatherSurfaces
             public float Landing;       // rain that has arrived but not yet come to a whole drop
             public bool Placed;         // LastX and LastY hold where the square was last step
             public float LastX, LastY, Seeding;
+            public float Tilt;          // how nearly level the surfaces this map stands for are: 0 upright, 1 level (see Set.ClearKeeping)
 
             // What is remembered of the water when the drops are thrown away (the camera has gone to another grid): how many
             // drops there were to the square metre, and the sizes of a handful of them. Not where they were or the trails they
@@ -251,7 +261,7 @@ namespace WeatherSurfaces
             }
 
             /// <summary>Clears the drops but remembers how wet things were, so the next square starts as wet.</summary>
-            public void ClearKeeping()
+            public void ClearKeeping(Vector3 up)
             {
                 foreach (Plane plane in Planes)
                 {
@@ -259,6 +269,59 @@ namespace WeatherSurfaces
                         continue;
                     plane.Remember(2f * Reach);
                     plane.Clear();
+                }
+
+                // What was remembered goes to the map that will stand for surfaces of the same slant, not to the one with
+                // the same number. A map of upright surfaces holds few drops, with trails, because the big ones run off; a
+                // map of level ones holds many big ones, because nothing runs. The new frame's axes need not be the old
+                // one's (a base whose "up" is another axis than the ground's, or a ship's): given by number, a window got
+                // what a floor had held, and every drop on it let go at once.
+                for (int level = 0; level < Levels; level++)
+                {
+                    Plane[] three = { Planes[level * 3], Planes[level * 3 + 1], Planes[level * 3 + 2] };
+                    if (three[0] == null || three[1] == null || three[2] == null)
+                        continue;
+
+                    var tilts = new float[3];
+                    var density = new float[3];
+                    var counts = new int[3];
+                    var sizes = new float[3][];
+                    for (int axis = 0; axis < 3; axis++)
+                    {
+                        tilts[axis] = three[axis].Tilt;
+                        density[axis] = three[axis].KeptDensity;
+                        counts[axis] = three[axis].KeptCount;
+                        sizes[axis] = (float[])three[axis].KeptR.Clone();
+                    }
+
+                    for (int axis = 0; axis < 3; axis++)
+                    {
+                        float tilt = Math.Abs(axis == 0 ? up.X : axis == 1 ? up.Y : up.Z);
+                        int from = counts[axis] > 0 ? axis : -1;
+                        for (int other = 0; other < 3; other++)
+                        {
+                            if (counts[other] > 0 && (from < 0 || Math.Abs(tilts[other] - tilt) < Math.Abs(tilts[from] - tilt) - 0.05f))
+                                from = other;
+                        }
+
+                        three[axis].KeptDensity = from >= 0 ? density[from] : 0f;
+                        three[axis].KeptCount = from >= 0 ? counts[from] : 0;
+                        if (from >= 0)
+                            Array.Copy(sizes[from], three[axis].KeptR, sizes[from].Length);
+                    }
+
+                    // A wider level with nothing remembered takes what the nearest level has for the same slant. Every level
+                    // is the same simulation in its own lengths, with as many drops to its own square and of the same sizes
+                    // in its own measure: and on the open ground only the nearest is kept going (Inputs.Unseen).
+                    for (int axis = 0; axis < 3 && level > 0; axis++)
+                    {
+                        Plane first = Planes[axis];
+                        if (three[axis].KeptCount > 0 || first == null || first.KeptCount <= 0)
+                            continue;
+                        three[axis].KeptDensity = first.KeptDensity;
+                        three[axis].KeptCount = first.KeptCount;
+                        Array.Copy(first.KeptR, three[axis].KeptR, first.KeptR.Length);
+                    }
                 }
             }
         }
@@ -418,14 +481,14 @@ float4 PSRub(DropOut i) : SV_Target
                 {
                     _set.Grid = input.Grid;
                     if (ReferenceEquals(_set, Main))
-                        Plugin.Log("Rain drops: now worked out for grid " + input.Grid + ".");
+                        Plugin.Log(input.Grid == OnGround ? "Rain drops: no grid within reach; kept going on the open ground, so the next glass to come near is as wet as it should be." : "Rain drops: now worked out for grid " + input.Grid + ".");
                     if (fresh)
                     {
                         _set.Clear();
                         _set.Hurry = ReferenceEquals(_set, Main) ? 3f : 0f;      // (not the visor: it has just been put on, and is dry)
                     }
                     else
-                        _set.ClearKeeping();
+                        _set.ClearKeeping(input.Up);
                     foreach (RenderTargetView target in _set.Targets)
                         _context.ClearRenderTargetView(target, new SharpDX.Mathematics.Interop.RawColor4(0, 0, 0, 0));
                 }
@@ -458,7 +521,9 @@ float4 PSRub(DropOut i) : SV_Target
                 for (int level = 0; level < _set.Levels; level++)
                 {
                     _set.Waited[level] = Math.Min(_set.Waited[level] + seconds, 0.1f);
-                    _set.Stepped[level] = level == 0 || (_set.Frame & 1) == (level & 1);
+                    _set.Stepped[level] = level == 0 || (!input.Unseen && (_set.Frame & 1) == (level & 1));
+                    if (input.Unseen && level > 0)
+                        _set.Waited[level] = 0f;        // (not kept going at all: see Inputs.Unseen)
                     if (!_set.Stepped[level])
                         continue;
 
@@ -485,6 +550,7 @@ float4 PSRub(DropOut i) : SV_Target
                     seconds = _set.StepSeconds[level];
                     float scale = Scales[level];
                     Plane plane = _set.Planes[map];
+                    plane.Tilt = Math.Abs(axis == 0 ? input.Up.X : axis == 1 ? input.Up.Y : input.Up.Z);
                     _centre = Across(input.Camera, axis) / scale;
                     _pace = 1f / scale;
 
@@ -595,6 +661,7 @@ float4 PSRub(DropOut i) : SV_Target
                 Upload(_flatBuffer, Flat, flat * sizeof(Vertex));
                 Upload(_instanceBuffer, Instances, _drawn * sizeof(Instance));
 
+                GpuTime.Open(_context);
                 _context.InputAssembler.PrimitiveTopology = PrimitiveTopology.TriangleList;
                 _context.Rasterizer.State = _raster;
                 _context.Rasterizer.SetViewport(0, 0, _set.Resolution, _set.Resolution);
@@ -630,6 +697,7 @@ float4 PSRub(DropOut i) : SV_Target
                     Draw(_psMoving, _blendMoving, FirstMoving[axis], MovingDrawn[axis]);
                 }
 
+                GpuTime.Close(_context, ReferenceEquals(_set, Main) ? "drops on glass and surfaces: their water maps" : "drops on the visor: their water map");
                 using (CommandList commands = _context.FinishCommandList(false))
                     device.ImmediateContext.ExecuteCommandList(commands, true);
 
@@ -661,7 +729,7 @@ float4 PSRub(DropOut i) : SV_Target
         /// <summary>The same, with the inputs spelled out. For running it outside the game.</summary>
         public static bool StepFor(Device device, long grid, Vector3 camera, Vector3 up, Vector3 air, float seconds, float level, float amount)
         {
-            var input = new Inputs { Grid = grid, Camera = camera, Up = up, Air = air, Seconds = seconds, Level = level, Amount = amount, Size = 1f, Slip = 1f, Wander = 1f, Vary = 1f, Spread = 0.6f, SmallGrip = 1f, Jag = 1f };
+            var input = new Inputs { Grid = grid, Unseen = grid == OnGround, Camera = camera, Up = up, Air = air, Seconds = seconds, Level = level, Amount = amount, Size = 1f, Slip = 1f, Wander = 1f, Vary = 1f, Spread = 0.6f, SmallGrip = 1f, Jag = 1f };
             long started = System.Diagnostics.Stopwatch.GetTimestamp();
             bool ok = Step(device, ref input);
             LastStepTicks = System.Diagnostics.Stopwatch.GetTimestamp() - started;

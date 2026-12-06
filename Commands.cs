@@ -254,7 +254,7 @@ namespace WeatherSurfaces
 
                 case "perf":
                     Perf.Enabled = option == null ? !Perf.Enabled : option == "on";
-                    Say(Perf.Enabled ? "Timing on: slow work, late frames and late game updates go to the game log, with a summary every ten seconds." : "Timing off.");
+                    Say(Perf.Enabled ? "Timing on: slow work, late frames and late game updates go to the game log, with a summary every ten seconds, and the graphics card's time on each part of the plugin's drawing." : "Timing off.");
                     break;
 
                 case "debug":

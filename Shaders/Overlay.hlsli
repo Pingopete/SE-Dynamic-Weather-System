@@ -49,7 +49,7 @@ struct WS_Light
 {
     float4 place;       // xyz = where it is from the camera, w = how far it reaches, metres
     float4 color;       // rgb = its colour times its strength, w = cosine of half its beam (-1: shines all round)
-    float4 aim;         // xyz = which way a beam points
+    float4 aim;         // xyz = which way a beam points, w = how wide it looks as an angle (0: by how far off it is; set for lightning, which is a lit patch of sky)
 };
 
 struct WS_Motion
@@ -1002,9 +1002,19 @@ float WS_Rain(float3 camRel, float3 geomN, bool terrain, float open, float frost
         // boxes of two grids overlap, a parked ship or a part on a rotor beside a base, that
         // gave the base's panes to the other grid, and they lost their drops.) Anything inside the
         // grid's box reads the maps, whichever grid it is part of, except characters.
+        //
+        // And so does anything outside its box that is within the maps' reach and is not moving against
+        // that grid: a parked ship beside a base, another building across the yard. A map of drops is
+        // flat and covers the whole square round the camera, so there are drops in it for a pane
+        // anywhere in that square; they are not that pane's own, only as many and as big as the rain
+        // here keeps up, which is all that can be told by looking. (Outside the box nothing used to be
+        // read, and the windows of every grid but one were bare until the camera went over to them.)
+        // Something moving against the grid the maps belong to is left out, fading over half a metre a
+        // second: the drops would stay where they are while its glass slid through them.
         bool mapsOwn = index >= 0 && abs(ws_sim.w - (float)index) < 0.5;
         float3 mapPos = pos, mapN = nL, mapX = ax, mapY = ay, mapZ = az;
         bool mapsHere = mapsOwn;
+        float mapsStill = 1.0;
 
         [branch]
         if (!mapsOwn && !terrain && !WS_SKINNED && ws_sim.w > -0.5 && ws_tune.w > 0.5)
@@ -1020,7 +1030,9 @@ float WS_Rain(float3 camRel, float3 geomN, bool terrain, float open, float frost
             mapZ = se.row2.xyz / seScale.z;
             mapPos = seCell / seScale;
             mapN = float3(dot(mapX, geomN), dot(mapY, geomN), dot(mapZ, geomN));
-            mapsHere = all(seCell >= 0.0) && all(seCell < se.box.xyz);
+            if (!(all(seCell >= 0.0) && all(seCell < se.box.xyz)))
+                mapsStill = saturate(1.0 - (length(flow - ws_entryFlow[(int)(ws_sim.w + 0.5)].xyz) - 0.3) / 0.5);
+            mapsHere = mapsStill > 0.0;
         }
 
         [branch]
@@ -1069,7 +1081,7 @@ float WS_Rain(float3 camRel, float3 geomN, bool terrain, float open, float frost
                 float grip = lerp(0.03, 0.14, WS_Noise2(flat * (110.0 / scale), 37.0));
                 float fromDrops = smoothstep(0.02, 0.07, max(here.r, here.a));
                 float fromTrail = smoothstep(grip, grip + 0.05, here.b);
-                float mapped = max(fromDrops, fromTrail) * reached * inside * close;
+                float mapped = max(fromDrops, fromTrail) * reached * inside * close * mapsStill;
 
                 // The water's slope from how its height changes to the next pixel. A drop's height
                 // is drawn in proportion to its size, which makes the slope at its rim 1 for every size.
@@ -1087,7 +1099,7 @@ float WS_Rain(float3 camRel, float3 geomN, bool terrain, float open, float frost
                 }
 
                 water = mapped;
-                wiped = here.g * inside * close;
+                wiped = here.g * inside * close * mapsStill;
             }
         }
 
@@ -1578,7 +1590,7 @@ void WS_ApplyGlass(PixelInterface pixel, inout float4 color, out float weight)
 
                         // How nearly the bent line of sight points at it, against how large it looks.
                         float far = max(length(seenAt), 1e-3);
-                        float wide = clamp(0.16 / far, 0.01, 0.09);
+                        float wide = source.aim.w > 0.0 ? source.aim.w : clamp(0.16 / far, 0.01, 0.09);
                         float off = 2.0 * (1.0 - dot(sight, seenAt / far));
                         float spark = exp(-off / (wide * wide));
 

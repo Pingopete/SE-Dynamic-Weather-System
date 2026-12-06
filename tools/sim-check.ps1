@@ -135,6 +135,48 @@ if ($Out) {
     Write-Host "written $Out"
 }
 
+# Going over to another frame: the open ground (no grid within reach: only the nearest level is kept going there), and
+# from that to a grid whose "up" is another axis. With no rain landing and nothing drying, so every drop found afterwards
+# was seeded from what was remembered. Each time the new maps must start about as wet as the old ones were, on every level.
+function Step-Sim([long]$grid, [float]$ux, [float]$uy, [float]$uz, [int]$times) {
+    for ($n = 0; $n -lt $times; $n++) {
+        $call = New-Object object[] 8
+        $call[0] = $device.PSObject.BaseObject
+        $call[1] = $grid
+        $call[2] = (New-Object VRageMath.Vector3 10.3, 5.1, -2.7).PSObject.BaseObject
+        $call[3] = (New-Object VRageMath.Vector3 $ux, $uy, $uz).PSObject.BaseObject
+        $call[4] = (New-Object VRageMath.Vector3 0, 0, 0).PSObject.BaseObject
+        $call[5] = [float](1 / 60.0)
+        $call[6] = [float]1      # raining, so nothing dries...
+        $call[7] = [float]0      # ...but at a rate of nothing, so nothing lands either
+        if (-not $step.Invoke($null, $call)) { Write-Host "SIMULATION FAILED on going over to another frame" -ForegroundColor Red; exit 1 }
+    }
+}
+
+function Get-Wet([int]$slice) {
+    $device.ImmediateContext.Flush()
+    $m = $sim.GetMethod("ReadMap", $all).Invoke($null, [object[]]@($slice))
+    $w = 0
+    for ($i = 0; $i -lt $m.Length; $i += 4) { if ($m[$i] -gt 8 -or $m[$i + 2] -gt 8 -or $m[$i + 3] -gt 8) { $w++ } }
+    return $w
+}
+
+Step-Sim 42 0 1 0 40
+$before = $sim.GetProperty("DropCount", $all).GetValue($null)
+$wallBefore = Get-Wet 0
+Step-Sim -1 0 1 0 40
+$onGround = $sim.GetProperty("DropCount", $all).GetValue($null)
+Write-Host ("over to the open ground: {0} drops before, {1} after (the nearest level only)" -f $before, $onGround)
+if ($onGround -lt $before * 0.1) { Write-Host "SIMULATION CHECK FAILED: the open ground did not start as wet as the grid was" -ForegroundColor Red; exit 1 }
+
+Step-Sim 77 1 0 0 40
+$onGrid = $sim.GetProperty("DropCount", $all).GetValue($null)
+$wall0 = Get-Wet 1      # with "up" along X, maps 1 and 2 are the walls
+$wall1 = Get-Wet 4
+$wall2 = Get-Wet 7
+Write-Host ("over to a grid with another axis up: {0} drops; wall maps under water, by level: {1}, {2}, {3} pixels (the nearest level's wall before: {4})" -f $onGrid, $wall0, $wall1, $wall2, $wallBefore)
+if ($onGrid -lt $onGround * 2 -or $wall0 -lt 1000 -or $wall1 -lt 1000 -or $wall2 -lt 1000) { Write-Host "SIMULATION CHECK FAILED: a grid coming within reach did not start wet on every level" -ForegroundColor Red; exit 1 }
+
 Write-Host "SIMULATION CHECK PASSED" -ForegroundColor Green
 
 # With -Wear <file.png>: the visor's wear (Visor.BakeSource) as a picture, to look at. Left half: grime.

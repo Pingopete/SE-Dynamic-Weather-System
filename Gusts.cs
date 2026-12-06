@@ -43,6 +43,8 @@ namespace WeatherSurfaces
             long now = Stopwatch.GetTimestamp();
             float dt = _last == 0 ? 0f : Math.Min((now - _last) / (float)Stopwatch.Frequency, 0.1f);
             _last = now;
+            if (WeatherState.Held)
+                dt = 0f;        // (the game is paused and the weather held: the gusts stand where they are)
             if (wind.X == wind.X && wind.Y == wind.Y && wind.Z == wind.Z)
                 _drift += (Vector3D)(wind * dt);
 

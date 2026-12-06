@@ -1238,6 +1238,95 @@ float4 PSBake(VOut i) : SV_Target
             return true;
         }
 
+        // ---- the sky, before the game's see-through things -------------------------------------------------------
+        //
+        // The game draws a frame in this order: everything solid, lit; its air; its clouds; then what is see-through, over
+        // that: flames, smoke, and glass, which bends the picture as it stands at that moment. The sky used to be drawn at the
+        // very end, over all of it. So a drop on a window could only ever show the world without cloud, rain or lightning,
+        // and then had the cloud laid over it as if it were part of the far view: against a cloudy sky the drops were all but
+        // wiped out. Now the sky is drawn where the game's own clouds would be (they are hidden, see StockWeather), so
+        // glass, drops, flames and smoke all go over it as they should, and a drop shows the lit cloud behind it.
+        //
+        // The game records its see-through pass on another thread while it does other things, and plays the record back
+        // later; the sky cannot be drawn into the middle of a record from here (it reads results back from the card, which
+        // only the drawing thread may). So that one pass is told to draw directly on the drawing thread instead, which the
+        // game has a switch for. The switch is thrown at the end of a frame, when the pass is neither recording nor playing.
+        private static bool _skyEarly, _serialTried;
+        private static FieldInfo _parallel;
+        private static PropertyInfo _mainContext;
+        private static int _earlyFaults;
+
+        /// <summary>For the status page.</summary>
+        public static string SkyOrder = "at the end of the frame";
+
+        private static void MakeSerial()
+        {
+            if (_serialTried)
+                return;
+            _serialTried = true;
+            try
+            {
+                Type pass = AccessTools.TypeByName("VRageRender.MyTransparentRendering");
+                Type render = AccessTools.TypeByName("VRageRender.MyRender11");
+                _parallel = pass != null ? AccessTools.Field(pass, "PARALLEL_RENDERING") : null;
+                _mainContext = render != null ? AccessTools.Property(render, "RC") : null;
+                if (_parallel == null || _mainContext == null || _parallel.FieldType != typeof(bool))
+                {
+                    Plugin.Log("Sky: the game's switch for drawing its see-through pass directly was not found; the sky stays at the end of the frame.");
+                    _parallel = null;
+                    return;
+                }
+
+                _parallel.SetValue(null, false);
+                Plugin.Log("Sky: the game's see-through pass is drawn directly from now on, so the sky can go in before it.");
+            }
+            catch (Exception ex)
+            {
+                _parallel = null;
+                Plugin.Log("Sky: could not have the see-through pass drawn directly (" + ex.Message + "); the sky stays at the end of the frame.");
+            }
+        }
+
+        /// <summary>Where the game would draw its own clouds. `rc`: what it is drawing with.</summary>
+        internal static void BeforeSeeThrough(object rc)
+        {
+            if (_failed || _parallel == null || !WeatherState.SkyBeforeGlass || _earlyFaults > 3 || !(_draw || WeatherState.SkyModel))
+            {
+                SkyOrder = "at the end of the frame";
+                return;
+            }
+
+            try
+            {
+                // (Only if this really is the drawing thread's own: for a frame after the switch is thrown it may not be.)
+                if (rc == null || !ReferenceEquals(rc, _mainContext.GetValue(null, null)))
+                    return;
+
+                Device device = ShelterFeed.CurrentDevice();
+                ShaderResourceView world = ShelterFeed.SceneColor();
+                if (device == null || world == null)
+                    return;
+
+                if (!ReferenceEquals(device, _device))
+                {
+                    Release();
+                    Create(device);
+                }
+
+                if (world.NativePointer != _sceneKey && !Adopt(device, world))
+                    return;
+
+                Sky.Draw(device, _target, _width, _height, _view(), _projection());
+                _skyEarly = true;
+                SkyOrder = "before the game's glass, flames and smoke";
+            }
+            catch (Exception ex)
+            {
+                if (++_earlyFaults <= 3)
+                    Plugin.Log("Sky: drawing before the see-through pass failed (" + ex.Message + ").");
+            }
+        }
+
         // Render thread. The finished picture of the world is in the game's main colour buffer.
         private static void WorldFinished()
         {
@@ -1269,7 +1358,10 @@ float4 PSBake(VOut i) : SV_Target
                     return;
 
                 Matrix projection = _projection();
-                Sky.Draw(device, _target, _width, _height, _view(), projection);
+                if (!_skyEarly)
+                    Sky.Draw(device, _target, _width, _height, _view(), projection);
+                _skyEarly = false;
+                MakeSerial();
                 if (!visor)
                     return;
 
@@ -1303,6 +1395,7 @@ float4 PSBake(VOut i) : SV_Target
                 _context.UpdateSubresource(GrimeBytes, _grimeTexture, 0, GrimeSide);
                 CopyScene(_copy, _copyView);
 
+                GpuTime.Open(_context);
                 _context.InputAssembler.PrimitiveTopology = PrimitiveTopology.TriangleList;
                 _context.InputAssembler.InputLayout = null;
                 _context.VertexShader.Set(_vs);
@@ -1390,6 +1483,7 @@ float4 PSBake(VOut i) : SV_Target
                     _context.Draw(3, 0);
                 }
 
+                GpuTime.Close(_context, "the visor: its glass, drops, mist and wear");
                 using (CommandList commands = _context.FinishCommandList(false))
                     device.ImmediateContext.ExecuteCommandList(commands, true);
                 Perf.Took("draw: visor picture (handing it over)", started, 3.0);

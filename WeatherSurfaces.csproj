@@ -75,6 +75,10 @@
       <HintPath>$(GameBin)\SharpDX.Direct3D11.dll</HintPath>
       <Private>false</Private>
     </Reference>
+    <Reference Include="SharpDX.XAudio2">
+      <HintPath>$(GameBin)\SharpDX.XAudio2.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
     <Reference Include="SharpDX.DXGI">
       <HintPath>$(GameBin)\SharpDX.DXGI.dll</HintPath>
       <Private>false</Private>

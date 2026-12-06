@@ -257,7 +257,7 @@ namespace WeatherSurfaces
                 double real = _lastTicks == 0 ? 0.0 : Math.Min((now - _lastTicks) / (double)Stopwatch.Frequency, 0.1);
                 _lastTicks = now;
                 lock (Time)
-                    _owed = Math.Min(_owed + real * MathHelper.Clamp(WeatherState.SkySpeed, 0f, 5000f), StepSeconds * 12);     // what it cannot keep up with is not saved up
+                    _owed = Math.Min(_owed + real * MathHelper.Clamp(WeatherState.SpeedNow, 0f, 5000f), StepSeconds * 12);     // what it cannot keep up with is not saved up
             }
             catch (Exception ex)
             {

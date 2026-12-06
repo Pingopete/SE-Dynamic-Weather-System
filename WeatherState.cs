@@ -153,6 +153,9 @@ namespace WeatherSurfaces
         public static float LightningColour = 1f;       // how much of its own colour a flash has (0 = white, 1 = as lightning is, to 2 for more)
         public static float LightningGround = 1f;       // how much light a flash throws on the ground and what stands on it (a scale; 0 = none)
         public static float LightningReach = 1f;        // how readily convection makes lightning (1 = only tall, hard-rising towers; higher lets lower and gentler ones)
+        // Thunder made from each flash's own shape (ThunderSynth), not the game's recording; and how it is to sound.
+        public static bool ThunderMade = true, ThunderHeadphones = true;
+        public static float ThunderCrack = 1f, ThunderPeals = 1f, ThunderWidth = 1f;
         public static float LightningLength = 1f;       // how long flashes go on (a scale on the usual: 1 = a few tenths of a second)
         public static float LightningAcross = 0.3f;     // of the flashes that do not come to ground, the share seen as a channel running across under the cloud
         public static float LightningBolts = 0.35f;     // the share of flashes that come to ground as a bolt (the rest stay in the cloud)
@@ -213,6 +216,7 @@ namespace WeatherSurfaces
         public static float PrecipDetail = 0.8f;    // how much rain falls in cores with gaps between, under the one cloud (0 = evenly)
         public static float RainHere;               // how hard it is raining where the camera is, as drawn, 0 to 1
         public static float PrecipSharp = 3f, PrecipRipple = 1f;        // falling rain seen from a distance: how sharp its edge is, and how much the gusts show in it
+        public static bool PrecipSlantAuto = true;      // the rain's slant worked out from how the wind slackens towards the ground, not set by hand
         public static float PrecipDensity = 1f, PrecipSlant = 0.15f;     // falling rain seen from a distance: how thick it is in the air (0 = not drawn), and how much of the wind slants it
         public static float TowerEdge2Far = 1f;     // how many times further off than usual the second noise on a tower's sides is still worked out
         public static float AnvilStream = 1f;       // how far an anvil streams downwind of its tower
@@ -297,6 +301,28 @@ namespace WeatherSurfaces
         public static float WetSheen = 0.4f;        // how glossy wet ground and wet surfaces get, short of standing water (0 a damp sheen, 1 nearly a mirror)
         public static float SkyMirrorDull = 1f;     // how bright the sky is mirrored in surfaces that are not standing water (a scale)
         public static float Puddles = 1f;           // how much of flat wet ground stands in puddles (0 = none)
+        // For finding faults in what the sky builds up over frames; none of these is kept.
+        public static bool KeepCloudOff, KeepSolidOff, KeepAirOff;      // each frame's picture used as it comes: of the cloud; of the cloud and rain in front of solid things; of the air
+        // Whether the weather goes on while the game is paused. Off, it is held: the model, the drift of the cloud, the gusts
+        // and the lightning all stand still, and go on from where they were.
+        public static bool RunWhilePaused;
+
+        /// <summary>The weather is being held still just now, because the game is paused.</summary>
+        public static bool Held
+        {
+            get
+            {
+                try { return !RunWhilePaused && Sandbox.MySandboxGame.IsPaused; }
+                catch { return false; }
+            }
+        }
+
+        /// <summary>How fast the planet's weather is running just now against the player's time: the setting, or nothing while it is held.</summary>
+        public static float SpeedNow => Held ? 0f : SkySpeed;
+
+        public static bool SkyBeforeGlass = true;   // the sky is drawn before the game's see-through things (glass, flames), not over them; not kept
+        public static bool KeepByMotion = true;     // what was kept is trusted less the further things have shifted on the screen
+        public static bool KeepCutOnly = true;      // something solid has its own picture of the cloud only where it cuts the cloud short
         public static float SkyLightTest = 0f;      // for finding a fault, not kept: 1 = the sky's light is worked out once and then left as it is, 2 = it goes on being worked out but is not handed to the game
         public static float SkyLight = 0.03f;          // how much of the light of the sky as drawn is given to the game to light surfaces with (0 = none: the game's own even light)
         public static float SkyMirror = 1f, SkyMirrorSharp = 1f;    // the sky as mirrored in glossy surfaces (puddles, wet ground, polished metal): how bright, and how sharply
@@ -553,6 +579,7 @@ namespace WeatherSurfaces
                 + " cloud here, counted as " + (Overcast * 100f).ToString("0", System.Globalization.CultureInfo.InvariantCulture)
                 + "% overcast; the light of the sky is at " + (AmbientDim * 100f).ToString("0", System.Globalization.CultureInfo.InvariantCulture) + "%.";
 
+            HeightOverGround(position);
             float angle = WindAngle;
             float speed = WindSpeed;
             if (driving)
@@ -562,8 +589,16 @@ namespace WeatherSurfaces
                 float length = wind.Length();
                 if (WindDirectionAuto && length > 0.05f)
                     angle = AngleFromDirection(wind / length);
+                // (The model's wind is the wind up at the cloud. What blows where the camera is, is that held back by the ground:
+                // about half of it standing on the ground, more the higher up, all of it at the cloud. It used to be taken
+                // whole: a steady twelve metres a second at the cloud, an ordinary day, was a near gale on the ground, the
+                // grass was always laid over and the wind was always loud.)
                 if (WindSpeedAuto)
-                    speed = length;
+                {
+                    WindShareHere = Sky.SurfaceShare(OverGround);
+                    WindAloft = length;
+                    speed = length * WindShareHere;
+                }
             }
             else if (WindDirectionAuto || WindSpeedAuto)
             {
@@ -593,6 +628,40 @@ namespace WeatherSurfaces
             float earth = type == TypeRain ? 7f : type == TypeDust ? 0.5f : 1.5f;
             float density = MathHelper.Clamp(airDensity, 0.25f, 2f);
             return earth * (float)Math.Sqrt(gravity / density);
+        }
+
+        /// <summary>The weather's own wind over the camera, at the cloud, m/s; and what share of it blows where the camera is.</summary>
+        public static float WindAloft, WindShareHere = 1f;
+
+        private static float _overGround = 2f;
+
+        /// <summary>How high the camera is over the ground under it; and how high that ground is over the planet's low ground. Metres.</summary>
+        public static float OverGround => _overGround;
+        public static float GroundHigh;
+
+        // Wind sound: the height of ground (over the planet's low ground) from which the wind over it is the open, high-country
+        // one; it comes in over the next 1500 m.
+        public static float WindHighGround = 3000f;
+
+        // How high the camera is over the ground under it, metres.
+        private static float HeightOverGround(Vector3D position)
+        {
+            try
+            {
+                MyPlanet planet = MyGamePruningStructure.GetClosestPlanet(position);
+                if (planet != null)
+                {
+                    Vector3D ground = planet.GetClosestSurfacePointGlobal(ref position);
+                    double out0 = (position - planet.PositionComp.GetPosition()).Length(), out1 = (ground - planet.PositionComp.GetPosition()).Length();
+                    _overGround = (float)Math.Max(out0 - out1, 0.0);
+                    GroundHigh = (float)(out1 - planet.MinimumRadius);
+                }
+            }
+            catch
+            {
+            }
+
+            return _overGround;
         }
 
         private static float ReadAirDensity(Vector3D position)

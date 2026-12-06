@@ -483,6 +483,7 @@ namespace WeatherSurfaces
                 return;
 
             int chosen = PickSimEntry(camera);
+            bool found = false;
             for (int i = chosen; i >= 0 && i < Frame.Count; i++)
             {
                 ref Scene.Entry entry = ref Frame.Entries[i];
@@ -495,6 +496,9 @@ namespace WeatherSurfaces
                 if (cell.X < -margin.X || cell.Y < -margin.Y || cell.Z < -margin.Z
                     || cell.X > entry.Size.X + margin.X || cell.Y > entry.Size.Y + margin.Y || cell.Z > entry.Size.Z + margin.Z)
                     continue;
+
+                found = true;
+                _noGridFor = 0f;
 
                 // The air past the grid and the slant of the viewed pane both twitch from one update to
                 // the next (a ship's speed wavers; the ray that finds the pane lands on a neighbouring
@@ -558,6 +562,78 @@ namespace WeatherSurfaces
 
                 break;
             }
+
+            if (!found)
+                RunDropsOnGround(device, camera, seconds);
+        }
+
+        private static float _noGridFor;
+        private static Vector3D _groundFrom;
+
+        // No grid within reach: the drops are kept going all the same, worked out for the open ground (east, up and north
+        // for axes; one map of level surfaces and two of upright ones). Nothing is drawn from those maps. What they are for
+        // is that there is always a body of drops that has been out in the rain where the camera is, as many and as big as
+        // that rain keeps up: so when a grid does come within reach, its glass starts with those (DropSim remembers how many
+        // drops to the square metre and a sample of their sizes whenever its maps go over to another frame, and seeds the
+        // new maps with them at once). The simulation used to stop away from grids, and walking up to a base out of the
+        // rain its windows were as they had been left, or bare.
+        //
+        // Not until two seconds have gone by with no grid within reach: walking along the edge of a grid's reach would
+        // otherwise throw the drops away and seed them again at every step. And cheaply, since none of it is seen: thirty
+        // times a second at most, and only the nearest of the three levels of maps, which stands for the other two (they
+        // are the same simulation at other sizes). About a quarter of the work the drops are beside a grid.
+        private static void RunDropsOnGround(Device device, Vector3D camera, float seconds)
+        {
+            _noGridFor += seconds;
+            if (_noGridFor < 2f)
+                return;
+
+            Vector3 east = Frame.GroundRow0, up = Frame.GroundRow1, north = Frame.GroundRow2;
+            if (up.LengthSquared() < 0.5f)
+                return;
+
+            bool same = _simStepped == DropSim.OnGround;
+            if (!same || (camera - _groundFrom).LengthSquared() > 2000.0 * 2000.0)
+                _groundFrom = camera;
+
+            _simWait += seconds;
+            if (same && _simWait < 0.033f && DropSim.View != null)
+                return;
+
+            Vector3 rel = (Vector3)(camera - _groundFrom);
+            Vector3 air = WeatherState.Air * WeatherState.AirScale, fall = Frame.GroundFlow;
+            float ease = _easedFor == DropSim.OnGround ? Math.Min(1f, _simWait / 0.25f) : 1f;
+            _easedFor = DropSim.OnGround;
+            _easedAir += (new Vector3(Vector3.Dot(east, air), Vector3.Dot(up, air), Vector3.Dot(north, air)) - _easedAir) * ease;
+
+            var input = new DropSim.Inputs
+            {
+                Grid = DropSim.OnGround,
+                Unseen = true,
+                Camera = new Vector3(Vector3.Dot(east, rel), Vector3.Dot(up, rel), Vector3.Dot(north, rel)),
+                Up = Vector3.UnitY,
+                Air = _easedAir,
+                Seconds = Math.Min(_simWait, 0.05f),
+                Level = _dropLevel,
+                Amount = Math.Max(WeatherState.RainDropAmountNow, 14f * _inCloud * MathHelper.Clamp(WeatherState.AirPressure, 0f, 1f)),
+                Size = WeatherState.RainDropSize,
+                Wander = WeatherState.RainWander,
+                Vary = WeatherState.RainVary,
+                Spread = WeatherState.RainSpread,
+                SmallGrip = WeatherState.RainSmallGrip,
+                Jag = WeatherState.RainJag,
+                Surfaces = null,
+                WipeSeconds = WeatherState.RainFrostSeconds,
+                Fall = new Vector3(Vector3.Dot(east, fall), Vector3.Dot(up, fall), Vector3.Dot(north, fall)),
+                Lee = WeatherState.RainLee,
+                GlassOnly = WeatherState.RainGlassOnly,
+                Pane = Vector3.Zero,
+                Slip = 1f / Math.Max(WeatherState.RainFriction, 0.1f),
+            };
+
+            _simWait = 0f;
+            _simStepped = DropSim.OnGround;
+            DropSim.Step(device, ref input);
         }
 
         /// <summary>Writes the constant buffer contents. Separate and free of Direct3D so it can be checked without the game.</summary>
@@ -622,6 +698,34 @@ namespace WeatherSurfaces
             // Lamps near the camera, for glints in drops on glass: where each is from the camera, how
             // far it reaches, its colour, and for a beam which way it points and how wide it is.
             int lamps = WeatherState.RainGlint > 0f ? Lights.Copy(Lamps) : 0;
+
+            // Lightning, as one more light for drops on glass to catch (two, if two flashes are lit at once): where the flash
+            // is, however far off, as bright as it is from here, and wide, since what is seen of a flash is mostly the
+            // cloud it lights up: a patch of sky some twenty degrees across, not a point. (`Wide`: how wide, as an angle.)
+            int flashes = 0;
+            if (WeatherState.RainGlint > 0f && WeatherSurfaces.Lightning.Active)
+            {
+                WeatherSurfaces.Lightning.Fill(camera, out Vector4 at0, out _, out Vector4 hue0, out Vector4 at1, out _, out Vector4 hue1);
+                for (int n = 0; n < 2; n++)
+                {
+                    Vector4 at = n == 0 ? at0 : at1, hue = n == 0 ? hue0 : hue1;
+                    if (at.W <= 0.001f)
+                        continue;
+                    int slot = lamps < Lamps.Length ? lamps++ : Lamps.Length - 1 - flashes;       // (in place of the last lamp, if all eight are taken)
+                    var to = new Vector3(at.X, at.Y, at.Z);
+                    float far = to.Length();
+                    Lamps[slot] = new Lights.Lamp
+                    {
+                        Place = camera + (Vector3D)to,
+                        Range = far * 1000f + 1000f,
+                        Color = new Vector3(hue.X, hue.Y, hue.Z) * (at.W * 0.6f / (1f + far * far / (2500f * 2500f))),
+                        Cone = -1f,
+                        Aim = Vector3.Zero,
+                        Wide = 0.35f,
+                    };
+                    flashes++;
+                }
+            }
             f[MoreIndex + 1] = lamps;
             f[MoreIndex + 2] = WeatherState.RainGlint;
             f[MoreIndex + 3] = _mistBuilt * AirHaze;
@@ -654,7 +758,7 @@ namespace WeatherSurfaces
                 float* l = f + LightsIndex + i * 12;
                 Put(l, (Vector3)(Lamps[i].Place - camera), Lamps[i].Range);
                 Put(l + 4, Lamps[i].Color, Lamps[i].Cone);
-                Put(l + 8, Lamps[i].Aim, 0f);
+                Put(l + 8, Lamps[i].Aim, Lamps[i].Wide);
             }
 
             for (int i = 0; i < frame.Count; i++)

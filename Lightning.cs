@@ -34,7 +34,8 @@ namespace WeatherSurfaces
             public float Leader;            // seconds its bolt takes to find its way down, before the first bright stroke (0 if it has no bolt)
             public float Stretch;           // how drawn out it is against the usual: its strokes that much further apart and slower to die away
             public int Strokes;
-            public bool Bolt, Heard;
+            public bool Bolt, Heard, Across;
+            public System.Threading.Tasks.Task<ThunderSynth.Made> Sound;       // its thunder, being made or made (null: the game's own is used)
             public Vector3 Hue;             // its own colour at full saturation
         }
 
@@ -117,7 +118,7 @@ namespace WeatherSurfaces
                 // flashes in it as it would have had. Counted against the usual time speed (120 times), so at that it is as
                 // above; ten times faster, ten times as often. (Not below a quarter, nor past forty times.)
                 double pace = MathHelper.Clamp(WeatherState.SkySpeed / 120f, 0.25f, 40f);
-                double rate = setting * Math.Min(all, 6f) / 12.0 * pace;
+                double rate = WeatherState.Held ? 0.0 : setting * Math.Min(all, 6f) / 12.0 * pace;       // (none while the weather is held with the game paused)
                 int lit;
                 lock (Sync)
                     lit = Flashes.Count;
@@ -191,12 +192,14 @@ namespace WeatherSurfaces
                         Leader = leader,
                         Stretch = stretch,
                         Bolt = bolt,
+                        Across = across,
                         // Its colour. The channel is white-hot air and by itself nearly white, a little to the blue. What is seen
                         // is usually bluer: the blue of the light gets through air and rain best, and glowing nitrogen adds
                         // blue and violet of its own. Most flashes are blue-white; a good many are plainly violet (commonest
                         // seen through rain); a few, seen through a lot of dusty or hazy air, come out pale yellow.
                         Hue = Tint(Rng.NextDouble()),
                     };
+                    flash.Sound = MakeThunder(camera, flash);
                     lock (Sync)
                         Flashes.Add(flash);
                     _made++;
@@ -210,7 +213,23 @@ namespace WeatherSurfaces
                         Flash flash = Flashes[i];
                         double age = Seconds(flash.Start, now);
                         double far = Vector3D.Distance(flash.Bolt ? (flash.At + flash.To) * 0.5 : flash.At, camera);
-                        if (!flash.Heard && age >= Math.Min(far / 343.0, 40.0))
+                        if (!flash.Heard && flash.Sound != null)
+                        {
+                            // Its own thunder, made from its shape: begun when the nearest of the channel has had time to be heard.
+                            if (flash.Sound.IsFaulted || flash.Sound.IsCanceled)
+                                flash.Sound = null;
+                            else if (flash.Sound.IsCompleted && age >= Math.Min(flash.Sound.Result.Delay, 60.0))
+                            {
+                                flash.Heard = true;
+                                float loud = Loudness(flash, flash.Sound.Result.Delay * 343.0);
+                                if (loud > 0.006f && !ThunderVoice.Play(flash.Sound.Result.Samples, loud * 0.8f))
+                                    Thunder(camera, flash, far);
+                                flash.Sound = null;
+                            }
+
+                            Flashes[i] = flash;
+                        }
+                        else if (!flash.Heard && age >= Math.Min(far / 343.0, 40.0))
                         {
                             flash.Heard = true;
                             Flashes[i] = flash;
@@ -222,13 +241,70 @@ namespace WeatherSurfaces
                     }
                 }
 
+                ThunderVoice.Tidy();
                 Status = "Lightning: " + Spots.Count + " place" + (Spots.Count == 1 ? "" : "s") + " in reach that can make it (strength in all "
                     + all.ToString("0.0", System.Globalization.CultureInfo.InvariantCulture) + "), a flash about every "
-                    + (rate > 1e-4 ? (1.0 / rate).ToString("0", System.Globalization.CultureInfo.InvariantCulture) + " s" : "never") + "; " + _made + " so far.";
+                    + (rate > 1e-4 ? (1.0 / rate).ToString("0", System.Globalization.CultureInfo.InvariantCulture) + " s" : "never") + "; " + _made + " so far. Thunder: " + (!WeatherState.ThunderMade ? "the game's own" : ThunderVoice.Problem.Length > 0 ? "the game's own (" + ThunderVoice.Problem + ")" : "made from each flash, " + ThunderVoice.Count + " sounding") + ".";
             }
             catch (Exception ex)
             {
                 Status = "Lightning: " + ex.Message;
+            }
+        }
+
+        // How loud, by how far. Sound spreads out, so it falls to half for each doubling of the distance (taken from a
+        // kilometre, where a flash is as loud as it gets here); and the air soaks it up besides, a little for every kilometre,
+        // which is what ends it: plain at five kilometres, faint at fifteen, gone by twenty-five or so.
+        private static float Loudness(Flash flash, double far)
+        {
+            float setting = MathHelper.Clamp(WeatherState.ThunderVolume, 0f, 2f);
+            if (setting <= 0.001f || WeatherState.AirPressure < 0.05f)
+                return 0f;
+            double km = far / 1000.0;
+            return setting * flash.Power * (float)(Math.Min(1.0 / Math.Max(km, 0.7), 1.4) * Math.Exp(-km / 9.0)) * (WeatherState.IndoorsHere ? 0.6f : 1f);
+        }
+
+        // A flash's thunder made from its own shape (ThunderSynth), begun at once on another thread: there are seconds before
+        // it is wanted. Where the flash is, is put as the listener has it: to the right, up (away from the ground), and ahead
+        // as the camera faces, level. Null if thunder is not being made, or the flash is too far off to hear.
+        private static System.Threading.Tasks.Task<ThunderSynth.Made> MakeThunder(Vector3D camera, Flash flash)
+        {
+            try
+            {
+                if (!WeatherState.ThunderMade || WeatherState.ThunderVolume <= 0.001f || WeatherState.AirPressure < 0.05f)
+                    return null;
+                if (Vector3D.Distance(flash.At, camera) > 30000.0)
+                    return null;
+
+                Vector3 up = WeatherState.Up;
+                var eyes = Sandbox.Game.World.MySector.MainCamera;
+                Vector3 ahead = eyes != null ? (Vector3)eyes.WorldMatrix.Forward : Vector3.Forward;
+                ahead -= up * Vector3.Dot(ahead, up);
+                if (ahead.LengthSquared() < 1e-4f)
+                    ahead = Vector3.CalculatePerpendicularVector(up);
+                ahead.Normalize();
+                Vector3 right = Vector3.Cross(ahead, up);
+
+                Vector3 top = (Vector3)(flash.At - camera), end = (Vector3)(flash.To - camera);
+                var topL = new double[] { Vector3.Dot(top, right), Vector3.Dot(top, up), Vector3.Dot(top, ahead) };
+                double[] endL = flash.Bolt ? new double[] { Vector3.Dot(end, right), Vector3.Dot(end, up), Vector3.Dot(end, ahead) } : null;
+                bool across = flash.Across;
+                // (How high the ears are over the ground: for a bolt to the ground, over where it lands.)
+                double eye = flash.Bolt && !across ? Math.Max(-endL[1], 1.0) : 2.0;
+                int strokes = flash.Strokes, seed = (int)(flash.Seed * 1000f);
+                var tune = new ThunderSynth.Tune
+                {
+                    Headphones = WeatherState.ThunderHeadphones,
+                    Indoors = WeatherState.IndoorsHere ? 0.7 : 0.0,
+                    Crack = WeatherState.ThunderCrack,
+                    Peals = WeatherState.ThunderPeals,
+                    Width = WeatherState.ThunderWidth,
+                };
+                return System.Threading.Tasks.Task.Run(() => ThunderSynth.Make(topL, endL, across, eye, strokes, seed, tune));
+            }
+            catch
+            {
+                return null;
             }
         }
 
@@ -392,6 +468,7 @@ namespace WeatherSurfaces
         {
             try
             {
+                ThunderVoice.Stop();
                 foreach (MyEntity3DSoundEmitter one in Thunders)
                     one?.StopSound(true);
             }

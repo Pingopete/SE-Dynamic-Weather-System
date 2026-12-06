@@ -36,6 +36,7 @@ namespace WeatherSurfaces
         private static long _lastTick;
         private static int _reports;
         private static int _stackLoggedForTick;
+        private static long _lastStackTicks;
 
         /// <summary>Notes that something happened. Safe from any thread.</summary>
         public static void Mark(string what)
@@ -118,13 +119,23 @@ namespace WeatherSurfaces
                         Plugin.Log("Hitch: " + (stuck * 1000.0).ToString("0", CultureInfo.InvariantCulture) + " ms into a stalled game update, the game thread is in:\n" + CaptureStack(_gameThread, 30));
                     }
 
-                    if (stuck < HangSeconds || _stackLoggedForTick != 0 || _reports >= MaxReports)
+                    if (stuck < HangSeconds || _reports >= MaxReports)
                         continue;
 
+                    // Said once when it has been stuck five seconds, and then again every twenty for as long as it stays
+                    // stuck, with more of the stack. (It used to be said once and never again until the next update: the
+                    // game hung for good while loading a world, long after the one report had been spent on an ordinary
+                    // slow part of the load, and nothing was written about where it was.)
+                    long nowTicks = Stopwatch.GetTimestamp();
+                    if (_stackLoggedForTick != 0 && (nowTicks - _lastStackTicks) / (double)Stopwatch.Frequency < 20.0)
+                        continue;
+
+                    bool again = _stackLoggedForTick != 0;
                     _stackLoggedForTick = 1;
+                    _lastStackTicks = nowTicks;
                     _reports++;
                     Plugin.Log("The game thread has not updated for " + stuck.ToString("0.0", CultureInfo.InvariantCulture)
-                        + " s. It is currently in:\n" + CaptureStack(_gameThread)
+                        + " s. It is currently in:\n" + CaptureStack(_gameThread, again ? 45 : 14)
                         + "\nRecent plugin activity, oldest first:\n" + Dump());
                 }
             }
