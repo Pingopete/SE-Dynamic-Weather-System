@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
 using System.Text;
@@ -40,6 +41,118 @@ namespace WeatherSurfaces
             catch (Exception ex)
             {
                 Plugin.Log("Could not read settings: " + ex.Message);
+            }
+        }
+
+        // ---- the settings as one piece of text: for the menu's undo, and for named presets ---------------------------
+
+        /// <summary>Every setting as text, without where the menu itself was left (its page and how far it was scrolled).</summary>
+        public static string Snapshot()
+        {
+            var sb = new System.Text.StringBuilder();
+            foreach (string line in Serialize().Split('\n'))
+            {
+                string kept = line.TrimEnd('\r');
+                if (kept.Length > 0 && !kept.StartsWith("menu", StringComparison.Ordinal))
+                    sb.Append(kept).Append('\n');
+            }
+
+            return sb.ToString();
+        }
+
+        /// <summary>Puts back settings taken with Snapshot (or read from a preset). Where the menu was left is not touched.</summary>
+        public static void Restore(string text)
+        {
+            if (string.IsNullOrEmpty(text))
+                return;
+
+            foreach (string line in text.Split('\n'))
+            {
+                int split = line.IndexOf('=');
+                if (split <= 0 || line.StartsWith("menu", StringComparison.Ordinal))
+                    continue;
+
+                try
+                {
+                    Apply(line.Substring(0, split).Trim(), line.Substring(split + 1).Trim());
+                }
+                catch
+                {
+                }
+            }
+        }
+
+        private static string PresetDir => Path.Combine(ShaderInstaller.DataDir, "presets");
+
+        /// <summary>A name made fit to be a file's name; null if nothing is left of it.</summary>
+        private static string PresetFile(string name)
+        {
+            var sb = new System.Text.StringBuilder();
+            foreach (char c in (name ?? string.Empty).Trim())
+                if (Array.IndexOf(Path.GetInvalidFileNameChars(), c) < 0 && c != '.')
+                    sb.Append(c);
+            string clean = sb.ToString().Trim();
+            if (clean.Length > 48)
+                clean = clean.Substring(0, 48).Trim();
+            return clean.Length == 0 ? null : clean;
+        }
+
+        /// <summary>The names of the saved presets, in order.</summary>
+        public static List<string> Presets()
+        {
+            var names = new List<string>();
+            try
+            {
+                if (Directory.Exists(PresetDir))
+                    foreach (string file in Directory.GetFiles(PresetDir, "*.txt"))
+                        names.Add(Path.GetFileNameWithoutExtension(file));
+                names.Sort(StringComparer.OrdinalIgnoreCase);
+            }
+            catch (Exception ex)
+            {
+                Plugin.Log("Could not list presets: " + ex.Message);
+            }
+
+            return names;
+        }
+
+        /// <summary>Saves the settings as they are now under a name. Says what happened.</summary>
+        public static string SavePreset(string name)
+        {
+            string clean = PresetFile(name);
+            if (clean == null)
+                return "Type a name for the preset first.";
+
+            try
+            {
+                Directory.CreateDirectory(PresetDir);
+                string path = Path.Combine(PresetDir, clean + ".txt");
+                bool was = File.Exists(path);
+                File.WriteAllText(path, Snapshot());
+                return (was ? "Preset replaced: " : "Preset saved: ") + clean;
+            }
+            catch (Exception ex)
+            {
+                return "Could not save the preset: " + ex.Message;
+            }
+        }
+
+        /// <summary>Puts a saved preset's settings in place. Says what happened.</summary>
+        public static string LoadPreset(string name)
+        {
+            string clean = PresetFile(name);
+            try
+            {
+                string path = clean == null ? null : Path.Combine(PresetDir, clean + ".txt");
+                if (path == null || !File.Exists(path))
+                    return "No such preset.";
+
+                Restore(File.ReadAllText(path));
+                return "Preset loaded: " + clean + "  (Ctrl+Z puts back what you had)";
+            }
+            catch (Exception ex)
+            {
+                return "Could not load the preset: " + ex.Message;
             }
         }
 
@@ -107,10 +220,26 @@ namespace WeatherSurfaces
                 case "rainVisor": WeatherState.RainVisor = value == "1"; break;
                 case "visorDirt": WeatherState.VisorDirt = value; break;
                 case "visorFocusBlur": WeatherState.VisorFocus = Clamp(value, WeatherState.VisorFocus, 0f, 5f); break;
+                case "visorShake": WeatherState.VisorShake = Clamp(value, WeatherState.VisorShake, 0f, 4f); break;
                 case "visorFringe": WeatherState.VisorFringe = Clamp(value, WeatherState.VisorFringe, 0f, 3f); break;
                 case "visorGrime": WeatherState.VisorGrime = Clamp(value, WeatherState.VisorGrime, 0f, 2f); break;
                 case "visorGlare": WeatherState.VisorGlare = Clamp(value, WeatherState.VisorGlare, 0f, 3f); break;
-                case "visorBreath": WeatherState.VisorBreath = Clamp(value, WeatherState.VisorBreath, 0f, 2f); break;
+                case "visorBreath": WeatherState.VisorBreath = Clamp(value, WeatherState.VisorBreath, 0f, 6f); break;
+                case "visorBreathAuto": WeatherState.VisorBreathAuto = value == "1"; break;
+                case "visorBreathSpread": WeatherState.VisorBreathSpread = Clamp(value, WeatherState.VisorBreathSpread, 0f, 1f); break;
+                case "wetShineFar": WeatherState.WetShineFar = Clamp(value, WeatherState.WetShineFar, 0f, 20000f); break;
+                case "puddleSize": WeatherState.PuddleSize = Clamp(value, WeatherState.PuddleSize, 0.1f, 20f); break;
+                case "puddleCover": WeatherState.PuddleCover = Clamp(value, WeatherState.PuddleCover, 0f, 1f); break;
+                case "wetSheen": WeatherState.WetSheen = Clamp(value, WeatherState.WetSheen, 0f, 1f); break;
+                case "skyMirrorDull": WeatherState.SkyMirrorDull = Clamp(value, WeatherState.SkyMirrorDull, 0f, 8f); break;
+                case "puddles": WeatherState.Puddles = Clamp(value, WeatherState.Puddles, 0f, 3f); break;
+                case "skyLight": WeatherState.SkyLight = Clamp(value, WeatherState.SkyLight, 0f, 8f); break;
+                case "skyMirror": WeatherState.SkyMirror = Clamp(value, WeatherState.SkyMirror, 0f, 100f); break;
+                case "skyMirrorSharp": WeatherState.SkyMirrorSharp = Clamp(value, WeatherState.SkyMirrorSharp, 0.1f, 8f); break;
+                case "skyLightIndoors": WeatherState.SkyLightIndoors = Clamp(value, WeatherState.SkyLightIndoors, 0f, 1f); break;
+                case "skyLightKeeps": WeatherState.SkyLightKeeps = Clamp(value, WeatherState.SkyLightKeeps, 0f, 1f); break;
+                case "rainStreakGrow": WeatherState.RainStreakGrow = Clamp(value, WeatherState.RainStreakGrow, 0.1f, 6f); break;
+                case "rainStreakFar": WeatherState.RainStreakFar = Clamp(value, WeatherState.RainStreakFar, 35f, 600f); break;
                 case "visorFrame": WeatherState.VisorFrame = Clamp(value, WeatherState.VisorFrame, 0f, 1.5f); break;
                 case "rainVisorBob": WeatherState.RainVisorBob = Clamp(value, WeatherState.RainVisorBob, 0f, 2f); break;
                 case "rainVisorScale": WeatherState.RainVisorScale = Clamp(value, WeatherState.RainVisorScale, 0.55f, 3f); break;
@@ -121,6 +250,22 @@ namespace WeatherSurfaces
                 case "rainLee": WeatherState.RainLee = Clamp(value, WeatherState.RainLee, 0f, 1f); break;
                 case "skyModel": WeatherState.SkyModel = value == "1"; break;
                 case "hideStock": WeatherState.HideStock = value == "1"; break;
+                case "typeAuto": WeatherState.TypeAuto = value == "1"; break;
+                case "intensityAuto": WeatherState.IntensityAuto = value == "1"; break;
+                case "buildAuto": WeatherState.BuildAuto = value == "1"; break;
+                case "fadeAuto": WeatherState.FadeAuto = value == "1"; break;
+                case "lightning": WeatherState.Lightning = Clamp(value, WeatherState.Lightning, 0f, 100f); break;
+                case "lightningColour": WeatherState.LightningColour = Clamp(value, WeatherState.LightningColour, 0f, 2f); break;
+                case "lightningLength": WeatherState.LightningLength = Clamp(value, WeatherState.LightningLength, 0.2f, 5f); break;
+                case "lightningBolts": WeatherState.LightningBolts = Clamp(value, WeatherState.LightningBolts, 0f, 1f); break;
+                case "lightningLight": WeatherState.LightningLight = Clamp(value, WeatherState.LightningLight, 0f, 8f); break;
+                case "thunderVolume": WeatherState.ThunderVolume = Clamp(value, WeatherState.ThunderVolume, 0f, 2f); break;
+                case "airStepsFar": WeatherState.AirStepsFar = Clamp(value, WeatherState.AirStepsFar, 8f, 64f); break;
+                case "rainVolume": WeatherState.RainVolume = Clamp(value, WeatherState.RainVolume, 0f, 2f); break;
+                case "windVolume": WeatherState.WindVolume = Clamp(value, WeatherState.WindVolume, 0f, 2f); break;
+                case "gustiness": WeatherState.Gustiness = Clamp(value, WeatherState.Gustiness, 0f, 2f); break;
+                case "grassBend": WeatherState.GrassBend = Clamp(value, WeatherState.GrassBend, 0f, 3f); break;
+                case "dailyHeating": WeatherState.DailyHeating = Clamp(value, WeatherState.DailyHeating, 0f, 3f); break;
                 case "skySpeed": WeatherState.SkySpeed = Clamp(value, WeatherState.SkySpeed, 0f, 5000f); break;
                 case "skySystems": WeatherState.SkySystems = Clamp(value, WeatherState.SkySystems, 0f, 24f); break;
                 case "skyShow": WeatherState.SkyShow = (int)Clamp(value, 0f, 0f, 6f); break;
@@ -173,8 +318,28 @@ namespace WeatherSurfaces
                 case "shape1Round": WeatherState.Shape1Round = Clamp(value, WeatherState.Shape1Round, 0f, 1f); break;
                 case "shape2Round": WeatherState.Shape2Round = Clamp(value, WeatherState.Shape2Round, 0f, 1f); break;
                 case "stepNear": WeatherState.StepNear = Clamp(value, WeatherState.StepNear, 20f, 500f); break;
-                case "stepGrow": WeatherState.StepGrow = Clamp(value, WeatherState.StepGrow, 0.05f, 30f); break;
+                case "stepFar": WeatherState.StepFar = Clamp(value, WeatherState.StepFar, 20f, 5000f); break;
+                case "stepFarAt": WeatherState.StepFarAt = Clamp(value, WeatherState.StepFarAt, 1000f, 200000f); break;
                 case "convectionSize": WeatherState.ConvectionSize = Clamp(value, WeatherState.ConvectionSize, 200f, 20000f); break;
+                case "towerEdgeRise": WeatherState.TowerEdgeRise = Clamp(value, WeatherState.TowerEdgeRise, 1f, 10f); break;
+                case "precipDensity": WeatherState.PrecipDensity = Clamp(value, WeatherState.PrecipDensity, 0f, 10f); break;
+                case "precipSharp": WeatherState.PrecipSharp = Clamp(value, WeatherState.PrecipSharp, 0.25f, 20f); break;
+                case "precipRipple": WeatherState.PrecipRipple = Clamp(value, WeatherState.PrecipRipple, 0f, 3f); break;
+                case "rainStreakBend": WeatherState.RainStreakBend = Clamp(value, WeatherState.RainStreakBend, 0f, 8f); break;
+                case "rainStreakLength": WeatherState.RainStreakLength = Clamp(value, WeatherState.RainStreakLength, 0.1f, 6f); break;
+                case "rainStreakSpeed": WeatherState.RainStreakSpeed = Clamp(value, WeatherState.RainStreakSpeed, 0.05f, 4f); break;
+                case "rainStreakWidth": WeatherState.RainStreakWidth = Clamp(value, WeatherState.RainStreakWidth, 0.2f, 8f); break;
+                case "rainStreakShow": WeatherState.RainStreakShow = Clamp(value, WeatherState.RainStreakShow, 0f, 4f); break;
+                case "rainStreaks": WeatherState.RainStreaks = Clamp(value, WeatherState.RainStreaks, 0f, 12f); break;
+                case "rainStreaksAuto": WeatherState.RainStreaksAuto = value == "1"; break;
+                case "rainStreakLamp": WeatherState.RainStreakLamp = Clamp(value, WeatherState.RainStreakLamp, 0f, 4f); break;
+                case "rainStreakLight": WeatherState.RainStreakLight = Clamp(value, WeatherState.RainStreakLight, 0f, 4f); break;
+                case "precipDetail": WeatherState.PrecipDetail = Clamp(value, WeatherState.PrecipDetail, 0f, 1f); break;
+                case "precipSlant": WeatherState.PrecipSlant = Clamp(value, WeatherState.PrecipSlant, 0f, 1f); break;
+                case "towerEdge2Far": WeatherState.TowerEdge2Far = Clamp(value, WeatherState.TowerEdge2Far, 0.1f, 20f); break;
+                case "anvilStream": WeatherState.AnvilStream = Clamp(value, WeatherState.AnvilStream, 0f, 1f); break;
+                case "ceilingNeeds": WeatherState.CeilingNeeds = Clamp(value, WeatherState.CeilingNeeds, 0.2f, 4f); break;
+                case "cellLife": WeatherState.CellLife = Clamp(value, WeatherState.CellLife, 0f, 240f); break;
                 case "convectionAmount": WeatherState.ConvectionAmount = Clamp(value, WeatherState.ConvectionAmount, 0.05f, 1f); break;
                 case "towerEdgeSize": WeatherState.TowerEdgeSize = Clamp(value, WeatherState.TowerEdgeSize, 50f, 5000f); break;
                 case "towerEdgeStrength": WeatherState.TowerEdgeStrength = Clamp(value, WeatherState.TowerEdgeStrength, 0f, 3f); break;
@@ -190,11 +355,12 @@ namespace WeatherSurfaces
                 case "lightAllRound": WeatherState.CloudUnderlight = Clamp(value, WeatherState.CloudUnderlight, 0f, 4f); break;
                 case "rainGlassOnly": WeatherState.RainGlassOnly = value == "1"; break;
                 case "vanillaIndoors": WeatherState.VanillaIndoors = value == "1"; break;
-                case "menuGroup": WsMenu.SavedGroup = (int)Clamp(value, 0f, 0f, 3f); break;
+                case "menuGroup": WsMenu.SavedGroup = (int)Clamp(value, 0f, 0f, 4f); break;
                 case "menuScroll0": WsMenu.SetSavedScroll(0, Clamp(value, 0f, 0f, 100f)); break;
                 case "menuScroll1": WsMenu.SetSavedScroll(1, Clamp(value, 0f, 0f, 100f)); break;
                 case "menuScroll2": WsMenu.SetSavedScroll(2, Clamp(value, 0f, 0f, 100f)); break;
                 case "menuScroll3": WsMenu.SetSavedScroll(3, Clamp(value, 0f, 0f, 100f)); break;
+                case "menuScroll4": WsMenu.SetSavedScroll(4, Clamp(value, 0f, 0f, 100f)); break;
                 case "shelter": WeatherState.ShelterEnabled = value == "1"; break;
                 case "terrain": WeatherState.TerrainEnabled = value == "1"; break;
                 case "debug": WeatherState.DebugView = value == "1"; break;
@@ -238,9 +404,25 @@ namespace WeatherSurfaces
             sb.Append("rainVisor=").AppendLine(WeatherState.RainVisor ? "1" : "0");
             sb.Append("visorDirt=").AppendLine(WeatherState.VisorDirt ?? "");
             sb.Append("visorFocusBlur=").AppendLine(Text(WeatherState.VisorFocus));
+            sb.Append("visorShake=").AppendLine(Text(WeatherState.VisorShake));
             sb.Append("visorFringe=").AppendLine(Text(WeatherState.VisorFringe));
             sb.Append("visorGrime=").AppendLine(Text(WeatherState.VisorGrime));
             sb.Append("visorGlare=").AppendLine(Text(WeatherState.VisorGlare));
+            sb.Append("visorBreathAuto=").AppendLine(WeatherState.VisorBreathAuto ? "1" : "0");
+            sb.Append("visorBreathSpread=").AppendLine(Text(WeatherState.VisorBreathSpread));
+            sb.Append("wetShineFar=").AppendLine(Text(WeatherState.WetShineFar));
+            sb.Append("puddleSize=").AppendLine(Text(WeatherState.PuddleSize));
+            sb.Append("puddleCover=").AppendLine(Text(WeatherState.PuddleCover));
+            sb.Append("wetSheen=").AppendLine(Text(WeatherState.WetSheen));
+            sb.Append("skyMirrorDull=").AppendLine(Text(WeatherState.SkyMirrorDull));
+            sb.Append("puddles=").AppendLine(Text(WeatherState.Puddles));
+            sb.Append("skyLight=").AppendLine(Text(WeatherState.SkyLight));
+            sb.Append("skyMirror=").AppendLine(Text(WeatherState.SkyMirror));
+            sb.Append("skyMirrorSharp=").AppendLine(Text(WeatherState.SkyMirrorSharp));
+            sb.Append("skyLightIndoors=").AppendLine(Text(WeatherState.SkyLightIndoors));
+            sb.Append("skyLightKeeps=").AppendLine(Text(WeatherState.SkyLightKeeps));
+            sb.Append("rainStreakGrow=").AppendLine(Text(WeatherState.RainStreakGrow));
+            sb.Append("rainStreakFar=").AppendLine(Text(WeatherState.RainStreakFar));
             sb.Append("visorBreath=").AppendLine(Text(WeatherState.VisorBreath));
             sb.Append("visorFrame=").AppendLine(Text(WeatherState.VisorFrame));
             sb.Append("rainVisorBob=").AppendLine(Text(WeatherState.RainVisorBob));
@@ -252,6 +434,22 @@ namespace WeatherSurfaces
             sb.Append("rainLee=").AppendLine(Text(WeatherState.RainLee));
             sb.Append("skyModel=").AppendLine(WeatherState.SkyModel ? "1" : "0");
             sb.Append("hideStock=").AppendLine(WeatherState.HideStock ? "1" : "0");
+            sb.Append("typeAuto=").AppendLine(WeatherState.TypeAuto ? "1" : "0");
+            sb.Append("intensityAuto=").AppendLine(WeatherState.IntensityAuto ? "1" : "0");
+            sb.Append("buildAuto=").AppendLine(WeatherState.BuildAuto ? "1" : "0");
+            sb.Append("fadeAuto=").AppendLine(WeatherState.FadeAuto ? "1" : "0");
+            sb.Append("lightning=").AppendLine(Text(WeatherState.Lightning));
+            sb.Append("lightningColour=").AppendLine(Text(WeatherState.LightningColour));
+            sb.Append("lightningLength=").AppendLine(Text(WeatherState.LightningLength));
+            sb.Append("lightningBolts=").AppendLine(Text(WeatherState.LightningBolts));
+            sb.Append("lightningLight=").AppendLine(Text(WeatherState.LightningLight));
+            sb.Append("thunderVolume=").AppendLine(Text(WeatherState.ThunderVolume));
+            sb.Append("airStepsFar=").AppendLine(Text(WeatherState.AirStepsFar));
+            sb.Append("rainVolume=").AppendLine(Text(WeatherState.RainVolume));
+            sb.Append("windVolume=").AppendLine(Text(WeatherState.WindVolume));
+            sb.Append("gustiness=").AppendLine(Text(WeatherState.Gustiness));
+            sb.Append("grassBend=").AppendLine(Text(WeatherState.GrassBend));
+            sb.Append("dailyHeating=").AppendLine(Text(WeatherState.DailyHeating));
             sb.Append("skySpeed=").AppendLine(Text(WeatherState.SkySpeed));
             sb.Append("skySystems=").AppendLine(Text(WeatherState.SkySystems));
             sb.Append("skyShow=").AppendLine(WeatherState.SkyShow.ToString(CultureInfo.InvariantCulture));
@@ -302,8 +500,28 @@ namespace WeatherSurfaces
             sb.Append("shape1Round=").AppendLine(Text(WeatherState.Shape1Round));
             sb.Append("shape2Round=").AppendLine(Text(WeatherState.Shape2Round));
             sb.Append("stepNear=").AppendLine(Text(WeatherState.StepNear));
-            sb.Append("stepGrow=").AppendLine(Text(WeatherState.StepGrow));
+            sb.Append("stepFar=").AppendLine(Text(WeatherState.StepFar));
+            sb.Append("stepFarAt=").AppendLine(Text(WeatherState.StepFarAt));
             sb.Append("convectionSize=").AppendLine(Text(WeatherState.ConvectionSize));
+            sb.Append("towerEdgeRise=").AppendLine(Text(WeatherState.TowerEdgeRise));
+            sb.Append("precipDensity=").AppendLine(Text(WeatherState.PrecipDensity));
+            sb.Append("precipSharp=").AppendLine(Text(WeatherState.PrecipSharp));
+            sb.Append("precipRipple=").AppendLine(Text(WeatherState.PrecipRipple));
+            sb.Append("rainStreakBend=").AppendLine(Text(WeatherState.RainStreakBend));
+            sb.Append("rainStreakLength=").AppendLine(Text(WeatherState.RainStreakLength));
+            sb.Append("rainStreakSpeed=").AppendLine(Text(WeatherState.RainStreakSpeed));
+            sb.Append("rainStreakWidth=").AppendLine(Text(WeatherState.RainStreakWidth));
+            sb.Append("rainStreakShow=").AppendLine(Text(WeatherState.RainStreakShow));
+            sb.Append("rainStreaksAuto=").AppendLine(WeatherState.RainStreaksAuto ? "1" : "0");
+            sb.Append("rainStreaks=").AppendLine(Text(WeatherState.RainStreaks));
+            sb.Append("rainStreakLamp=").AppendLine(Text(WeatherState.RainStreakLamp));
+            sb.Append("rainStreakLight=").AppendLine(Text(WeatherState.RainStreakLight));
+            sb.Append("precipDetail=").AppendLine(Text(WeatherState.PrecipDetail));
+            sb.Append("precipSlant=").AppendLine(Text(WeatherState.PrecipSlant));
+            sb.Append("towerEdge2Far=").AppendLine(Text(WeatherState.TowerEdge2Far));
+            sb.Append("anvilStream=").AppendLine(Text(WeatherState.AnvilStream));
+            sb.Append("ceilingNeeds=").AppendLine(Text(WeatherState.CeilingNeeds));
+            sb.Append("cellLife=").AppendLine(Text(WeatherState.CellLife));
             sb.Append("convectionAmount=").AppendLine(Text(WeatherState.ConvectionAmount));
             sb.Append("towerEdgeSize=").AppendLine(Text(WeatherState.TowerEdgeSize));
             sb.Append("towerEdgeStrength=").AppendLine(Text(WeatherState.TowerEdgeStrength));
@@ -320,7 +538,7 @@ namespace WeatherSurfaces
             sb.Append("rainGlassOnly=").AppendLine(WeatherState.RainGlassOnly ? "1" : "0");
             sb.Append("vanillaIndoors=").AppendLine(WeatherState.VanillaIndoors ? "1" : "0");
             sb.Append("menuGroup=").AppendLine(WsMenu.SavedGroup.ToString(CultureInfo.InvariantCulture));
-            for (int i = 0; i < 4; i++)
+            for (int i = 0; i < 5; i++)
                 sb.Append("menuScroll").Append(i).Append('=').AppendLine(Text(WsMenu.GetSavedScroll(i)));
             sb.Append("shelter=").AppendLine(WeatherState.ShelterEnabled ? "1" : "0");
             sb.Append("terrain=").AppendLine(WeatherState.TerrainEnabled ? "1" : "0");

@@ -49,6 +49,26 @@ namespace WeatherSurfaces
         private static bool _reloadWhenReady;
         private static bool _usingDevOverlay;
 
+        /// <summary>Which set of shader files is in the folder the game compiles from (what the last check found or published).</summary>
+        public static string Fingerprint { get; private set; }
+
+        // Which set the game itself last reloaded its shaders with, kept for as long as the game runs (a hot reload of the plugin does not lose it).
+        private const string LoadedKey = "WeatherSurfaces.ShadersLoaded";
+
+        /// <summary>To be called whenever the game is asked to reload its shaders: it now has the set that is in the folder.</summary>
+        public static void NoteLoaded()
+        {
+            AppDomain.CurrentDomain.SetData(LoadedKey, Fingerprint);
+        }
+
+        /// <summary>
+        /// True if the game has not reloaded its shaders since the set in the folder was put there. That happens when the plugin
+        /// is hot reloaded while a new set is still being checked: the files get published, but the reload that should follow is
+        /// lost with the old copy of the plugin, and the next copy finds the folder current and does nothing. The game then goes
+        /// on drawing with the shaders of the build before, for as long as it runs.
+        /// </summary>
+        public static bool GameIsBehind => Fingerprint != null && !string.Equals(AppDomain.CurrentDomain.GetData(LoadedKey) as string, Fingerprint, StringComparison.Ordinal);
+
         /// <summary>
         /// Starts installing the current overlay. Returns true when the override on disk was already
         /// current and is now active; otherwise the check runs in the background and <see cref="Poll"/>
@@ -76,6 +96,7 @@ namespace WeatherSurfaces
                 return false;
             }
 
+            Fingerprint = plan.Fingerprint;
             if (plan.AlreadyLive)
             {
                 SetIncludeFolder(true);

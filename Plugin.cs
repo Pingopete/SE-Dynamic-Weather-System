@@ -75,7 +75,7 @@ namespace WeatherSurfaces
                 // a hot reload they already have it. A changed overlay is checked in the background first and
                 // reloads the shaders itself when it goes live (see Update).
                 bool current = ShaderInstaller.Begin(true, out _);
-                _reloadPending = current && LoadGeneration <= 1;
+                _reloadPending = current && (LoadGeneration <= 1 || ShaderInstaller.GameIsBehind);
             }
             catch (Exception ex)
             {
@@ -94,11 +94,13 @@ namespace WeatherSurfaces
                 _reloadPending = false;
                 Diag.Mark("shaders: reload requested (first load)");
                 MyRenderProxy.ReloadEffects();
+                ShaderInstaller.NoteLoaded();
                 Log("Requested shader reload.");
             }
 
             PollShaderCheck();
             ShaderMemo.Tick();
+            NoteShelter();
             Commands.TryRegister();
             PollMenuHotkey();
             long t = Perf.Now();
@@ -155,6 +157,30 @@ namespace WeatherSurfaces
             }
         }
 
+        // For finding out why rain or wet gets into a building: what the maps of shelter say where the camera is, written to the
+        // log every ten seconds while it rains, when it has changed.
+        private static long _shelterNoted;
+        private static string _shelterSaid;
+
+        private static void NoteShelter()
+        {
+            try
+            {
+                long now = System.Diagnostics.Stopwatch.GetTimestamp();
+                if (now - _shelterNoted < 10 * System.Diagnostics.Stopwatch.Frequency || MyAPIGateway.Session == null || WeatherState.Intensity <= 0f)
+                    return;
+                _shelterNoted = now;
+                string said = (Scene.Status() + " | " + ShelterFeed.RoomStatus + " | " + Sky.FallsStatus).Replace('\n', '|');
+                if (said == _shelterSaid)
+                    return;
+                _shelterSaid = said;
+                Log("Shelter: " + said);
+            }
+            catch
+            {
+            }
+        }
+
         // A background check of a new overlay has finished: reload the game's shaders if it passed, and say so.
         private static void PollShaderCheck()
         {
@@ -170,6 +196,7 @@ namespace WeatherSurfaces
                     // Everything the reload will ask for was compiled moments ago; hand those results straight back.
                     ShaderMemo.Serve(20.0);
                     MyRenderProxy.ReloadEffects();
+                    ShaderInstaller.NoteLoaded();
                     Log("Requested shader reload.");
                 }
 
@@ -217,6 +244,9 @@ namespace WeatherSurfaces
                 WsMenu.CloseIfOpen();
                 Commands.Unregister();
                 StockWeather.Reset();
+                WindSound.Stop();
+                RainSound.Stop();
+                Lightning.Stop();
                 WeatherMap.Shutdown();
                 Log("unload: menu closed, chat unregistered; removing game patches");
                 _harmony?.UnpatchAll(HarmonyId);

@@ -54,7 +54,10 @@ namespace WeatherSurfaces
             {
                 var camera = MySector.MainCamera;
                 MySession session = MySession.Static;
-                if (camera == null || session == null || WeatherState.RainGlint <= 0f || WeatherState.Type != WeatherState.TypeRain || WeatherState.Intensity <= 0f)
+                // (Wanted for glints in drops on glass, and for the rain seen falling, which the lamps light as it passes through their beams: either is enough.)
+                bool glints = WeatherState.RainGlint > 0f && WeatherState.Type == WeatherState.TypeRain && WeatherState.Intensity > 0f;
+                bool falling = WeatherState.RainStreaksAround > 0f;
+                if (camera == null || session == null || !(glints || falling))
                 {
                     lock (Sync)
                         _sharedCount = 0;

@@ -77,6 +77,27 @@ namespace WeatherSurfaces
         private static readonly float[] Updraft = new float[FN];    // all the rising there is at each place: the great risings, the wind climbing slopes, and warm ground setting off its own
         private static readonly float[] Looked = new float[FN];
 
+        // How much the sun has heated the ground at each place: 0 after a long night, about 1 under
+        // a clear noon sun that has been there a while, a little more on dry ground. It follows the
+        // sun slowly (a couple of hours of the planet's time), so ground goes on being warm after
+        // the sun has passed over and takes a while to warm in the morning; cloud overhead keeps
+        // most of the sun off it.
+        private static readonly float[] Heat = new float[FN];
+        private static readonly float[] FineSin = new float[FineH], FineCosLon = new float[FineW], FineSinLon = new float[FineW];
+        private const float HeatMiddle = 0.3f;
+
+        // How far the sun's heating has put the ground from its usual warmth, as a share of the
+        // most, for a given setting of how much the heating counts. Up to 1 the setting counts by
+        // day and by night alike. Past 1 it counts for more by day only: the day's heating is
+        // multiplied, and the night is left as cold as it is at 1 and no colder. (Multiplied at
+        // night as well, a high setting did not only stir up the day side: it stilled the night
+        // side below what it is with no heating at all, and the cloud there thinned to a film.)
+        private static float Swing(float heated, float daily)
+        {
+            float off = heated - HeatMiddle;
+            return off >= 0f ? off * daily : off * Math.Min(daily, 1f);
+        }      // about what the heating comes to taken over a whole day and night
+
         private sealed class Swirl
         {
             public Vector3 At;              // where it is: a direction from the planet's middle
@@ -146,6 +167,10 @@ namespace WeatherSurfaces
         public static float HereRain;
         public static float HereCloud;
         public static Vector3 HereWind;
+        public static float HereWarmth = 10f;       // how warm the ground is where the camera is, degrees
+        public static float HereDamp = 0.5f;        // how damp the air is where the camera is: what it holds against what it could (0 dry, 1 full)
+        public static float HereRising;     // how hard the air is rising where the camera is (0 = not at all, 1 = hard)
+        public static float HereDrawn;      // how much of the wind here is air drawn towards rising air and blown out from under rain, m/s
 
         /// <summary>
         /// Render thread: the planet the map is of, and the map itself if it has changed since
@@ -278,6 +303,15 @@ namespace WeatherSurfaces
             _runIn = RunIn;
             _owed = 0;
             _clock = 0;
+            Array.Clear(Heat, 0, FN);
+            for (int y = 0; y < FineH; y++)
+                FineSin[y] = (float)Math.Sin((0.5 - (y + 0.5) / FineH) * Math.PI);
+            for (int x = 0; x < FineW; x++)
+            {
+                double lon = (x + 0.5) / FineW * Math.PI * 2.0 - Math.PI;
+                FineCosLon[x] = (float)Math.Cos(lon);
+                FineSinLon[x] = (float)Math.Sin(lon);
+            }
             _lastTicks = 0;
             Ground.Clear();
             Swirls.Clear();
@@ -318,6 +352,7 @@ namespace WeatherSurfaces
             _span = 7000f;
             Setup();
             WeatherState.SkySystems = 7f;
+            _sun = Vector3.Normalize(new Vector3(-0.5f, 0.3f, -0.8f));
             for (int y = 0; y < FineH; y++)
             {
                 float lat = Math.Abs(90f - (y + 0.5f) * 180f / FineH);
@@ -706,23 +741,44 @@ namespace WeatherSurfaces
             Carry(ref _cloud, dt, radius);
 
             float[] humidity = _humid, clouds = _cloud;
+            Vector3 sun;
+            lock (Sync)
+                sun = _sun;
+            float daily = MathHelper.Clamp(WeatherState.DailyHeating, 0f, 3f);
             Parallel.For(0, FineH, y =>
             {
                 float gy = (y + 0.5f) / FineH * H;
+                float sunEast = sun.X * FineCos[y], sunUpHere = sun.Y * FineSin[y], sunSouth = sun.Z * FineCos[y];
                 for (int x = 0; x < FineW; x++)
                 {
                     int at = x + y * FineW;
                     float gx = (x + 0.5f) / FineW * W;
                     float lift = Rise[at];
 
-                    // Warm wet ground sets off lift of its own, in patches that come and go. Where one
-                    // starts on even ground is chance, as it is in the air itself; only the strongest count.
+                    // The sun heats the ground: more the higher it stands, more on dry ground than
+                    // wet (which spends the heat on drying out), and much less under cloud. The
+                    // ground follows it slowly, and cools when it has gone.
+                    float sunUp = Math.Max(sunEast * FineCosLon[x] + sunUpHere + sunSouth * FineSinLon[x], 0f);
+                    float gets = sunUp * (1f - 0.7f * Math.Min(clouds[at], 1f)) * (1.3f - 0.6f * Wet[at]);
+                    float heated = Heat[at] + (gets - Heat[at]) * Math.Min(1f, dt / 7200f);
+                    Heat[at] = heated;
+
+                    // How much warmer or colder than its usual that leaves the ground, as a share of
+                    // the most (-0.3 at the end of the night to about 1), and in degrees (14 at the most).
+                    float eager = Swing(heated, daily);
+                    float warmNow = Warm[at] + 14f * eager;
+
+                    // Warm ground sets off lift of its own, in patches that come and go. Ground the
+                    // sun has heated sets off far more of them, over more of its area, and ground
+                    // that has cooled through the night hardly any: so the rising builds through
+                    // the day where the sun is on the land, and dies down after dark. Just where a
+                    // patch starts on even ground is still chance, as it is in the air itself.
                     // (Two sizes of it, the smaller turned to lie across the larger, so the patches are
                     // rounded and uneven and do not line up with the rows and columns of the map.)
                     float px = gx * 0.27f + turn * 0.7f, py = gy * 0.27f - turn * 0.4f;
                     float chance = Patch(px, py) * 0.62f + Patch((px * 0.8f - py * 0.6f) * 2.7f + 13.7f, (px * 0.6f + py * 0.8f) * 2.7f + 4.1f) * 0.38f;
-                    float patch = Math.Max(chance - 0.58f, 0f) * 3.2f;
-                    lift += patch * 0.9f * MathHelper.Clamp((Warm[at] + 5f) / 30f, 0f, 1f) * (0.2f + 0.8f * Wet[at]);
+                    float patch = Math.Max(chance - (0.58f - 0.3f * eager), 0f) * 3.2f;
+                    lift += patch * 0.9f * MathHelper.Clamp((warmNow + 5f) / 30f, 0f, 1f) * (0.2f + 0.8f * Wet[at]);
 
                     Updraft[at] = lift;
 
@@ -976,6 +1032,15 @@ namespace WeatherSurfaces
             return top + (bottom - top) * fy;
         }
 
+        /// <summary>How warm the ground is in a direction from the planet's middle, in degrees, as the sun has left it just now.</summary>
+        public static float WarmthAt(Vector3 way)
+        {
+            float lat = (float)Math.Asin(MathHelper.Clamp(way.Y, -1f, 1f)), lon = (float)Math.Atan2(way.Z, way.X);
+            float fx = (lon + MathHelper.Pi) / MathHelper.TwoPi * FineW - 0.5f, fy = (0.5f - lat / MathHelper.Pi) * FineH - 0.5f;
+            return Between(Warm, FineW, FineH, fx, fy)
+                + 14f * Swing(Between(Heat, FineW, FineH, fx, fy), MathHelper.Clamp(WeatherState.DailyHeating, 0f, 3f));
+        }
+
         // ---- out to the drawing side, and to the menu -------------------------------------------------------------
 
         /// <summary>For looking at outside the game: the map of the model as it stands, as the drawing would get it.</summary>
@@ -1001,10 +1066,36 @@ namespace WeatherSurfaces
             float lat = (float)Math.Asin(MathHelper.Clamp(way.Y, -1f, 1f)), lon = (float)Math.Atan2(way.Z, way.X);
             float fx = (lon + MathHelper.Pi) / MathHelper.TwoPi * FineW - 0.5f, fy = (0.5f - lat / MathHelper.Pi) * FineH - 0.5f;
             float windEast = Between(AirE, FineW, FineH, fx, fy), windNorth = Between(AirN, FineW, FineH, fx, fy);
+            // The wind near the ground is also what the weather over it is doing. Air is drawn in
+            // towards where it is rising, from all round, to replace what goes up; and under
+            // rain the air the rain drags down hits the ground and spreads outwards, hard. So
+            // the wind here leans towards stronger rising near by and away from heavier rain,
+            // by how fast each changes across the couple of kilometres round the camera.
+            // (At the size of the model's cells: it knows a rising place, not each tower in it.)
+            float inEast = Between(Updraft, FineW, FineH, fx + 2f, fy) - Between(Updraft, FineW, FineH, fx - 2f, fy);
+            float inNorth = Between(Updraft, FineW, FineH, fx, fy - 2f) - Between(Updraft, FineW, FineH, fx, fy + 2f);
+            float outEast = Between(Rain, FineW, FineH, fx - 2f, fy) - Between(Rain, FineW, FineH, fx + 2f, fy);
+            float outNorth = Between(Rain, FineW, FineH, fx, fy + 2f) - Between(Rain, FineW, FineH, fx, fy - 2f);
+            float drawnEast = inEast * 6f + outEast * 14f, drawnNorth = inNorth * 6f + outNorth * 14f;
+            float drawn = (float)Math.Sqrt(drawnEast * drawnEast + drawnNorth * drawnNorth);
+            if (drawn > 12f)
+            {
+                drawnEast *= 12f / drawn;
+                drawnNorth *= 12f / drawn;
+                drawn = 12f;
+            }
+
+            HereDrawn = drawn;
+            HereRising = Math.Max(Between(Updraft, FineW, FineH, fx, fy), 0f);
+            windEast += drawnEast;
+            windNorth += drawnNorth;
             float cosLat = (float)Math.Cos(lat), sinLat = (float)Math.Sin(lat), cosLon = (float)Math.Cos(lon), sinLon = (float)Math.Sin(lon);
             HereWind = new Vector3(-sinLon, 0f, cosLon) * windEast + new Vector3(-sinLat * cosLon, cosLat, -sinLat * sinLon) * windNorth;
             HereRain = MathHelper.Clamp(Between(Rain, FineW, FineH, fx, fy), 0f, 1f);
             HereCloud = Math.Max(Between(_cloud, FineW, FineH, fx, fy), 0f);
+            HereWarmth = Between(Warm, FineW, FineH, fx, fy) + 14f * Swing(Between(Heat, FineW, FineH, fx, fy), MathHelper.Clamp(WeatherState.DailyHeating, 0f, 3f));
+            // How damp the air is here: what it holds against what it could hold at this warmth (0 dry, 1 holding all it can).
+            HereDamp = MathHelper.Clamp(Between(_humid, FineW, FineH, fx, fy) / Math.Max(Saturation(HereWarmth), 0.05f), 0f, 1.2f);
             HereValid = true;
 
             float cover = 0f, wetting = 0f, whole = 0f;
@@ -1050,7 +1141,7 @@ namespace WeatherSurfaces
                     switch (show)
                     {
                         case 1: looked[at] = Wet[at]; break;
-                        case 2: looked[at] = (Warm[at] + 30f) / 70f; break;
+                        case 2: looked[at] = (Warm[at] + 14f * Swing(Heat[at], MathHelper.Clamp(WeatherState.DailyHeating, 0f, 3f)) + 30f) / 70f; break;     // as the sun has left it just now
                         case 3: looked[at] = _humid[at] / 1.2f; break;
                         case 4: looked[at] = (float)Math.Sqrt(AirE[at] * AirE[at] + AirN[at] * AirN[at]) / 35f; break;
                         case 5: looked[at] = 0.5f + Rise[at] * 0.5f; break;

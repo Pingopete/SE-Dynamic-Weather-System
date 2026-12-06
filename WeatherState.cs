@@ -136,16 +136,48 @@ namespace WeatherSurfaces
         // ---- the planet-wide weather model (WeatherMap.cs) and how its map is shown (Sky.cs) ----
         public static bool SkyModel = true;
         public static bool HideStock = true;        // the game's own clouds and weather put out of sight (StockWeather.cs)
+        public static float WindSpeedSteady;        // the wind here without its gusts, m/s
+        public static float Gustiness = 1f;         // how gusty the wind near the camera is (0 = steady)
+        public static float GrassBend = 1f;         // how far the wind lays the grass over
+        public static float DailyHeating = 1f;      // how much the sun heating the ground by day counts in setting off rising air (0 = the ground is as warm at night as by day)
         public static float SkySpeed = 120f;        // planet time against the player's
         public static float SkySystems = 7f;        // pressure systems kept going at once
         public static int SkyShow;                  // 0 cloud; 1 ground wetness, 2 warmth, 3 humidity, 4 wind, 5 lift, 6 height
         public static float SkyHeight = 2000f;      // the lowest the base of any cloud can be, in metres over the planet's low ground: where it is in damp air over low country. Dry air and high ground only ever put it higher.
         public static bool SkyDrive = true;         // the model sets the storm strength and the wind where the camera is
         public static float IntensityHand;          // the strength set by hand, kept while the model has it
-        private static bool _driving;
+        private static bool _driving, _rainDriving;
+        public static bool TypeAuto = true;         // what falls (rain or snow) goes by how cold it is where the camera is; off, it is the material picked by hand
+        public static bool IntensityAuto = true;    // the strength comes from the rain where the camera is (while the model drives the weather here); off, it is as set by hand
+        public static bool BuildAuto = true, FadeAuto = true;      // how fast surfaces get covered and clear again goes by the weather; off, as set by hand
+        public static float LightningColour = 1f;       // how much of its own colour a flash has (0 = white, 1 = as lightning is, to 2 for more)
+        public static float LightningLength = 1f;       // how long flashes go on (a scale on the usual: 1 = a few tenths of a second)
+        public static float LightningBolts = 0.35f;     // the share of flashes that come to ground as a bolt (the rest stay in the cloud)
+        public static float Lightning = 1f, LightningLight = 1f, ThunderVolume = 1f;     // lightning: how often (a scale on what the weather gives; 0 = none), how bright, and how loud its thunder
+        public static float AirStepsFar = 20f;      // how many steps the air beyond the nearest stretch is walked in
+        public static float RainVolume = 0.7f;      // how loud the rain is (0 = no rain sound)
+        public static float WindVolume = 0.6f;      // how loud the wind is (0 = no wind sound)
 
         /// <summary>The strength to save: the one set by hand, whoever has it just now.</summary>
-        public static float IntensityToSave => _driving ? IntensityHand : Intensity;
+        public static float IntensityToSave => _rainDriving ? IntensityHand : Intensity;
+
+        /// <summary>
+        /// Seconds for a surface facing straight into a full-strength fall to become fully covered.
+        /// How hard it is falling already counts in what arrives (lighter rain takes longer in
+        /// proportion), so left to the weather this is one figure: a downpour soaks a bare
+        /// surface in about twenty seconds.
+        /// </summary>
+        public static float BuildNow => BuildAuto ? 20f : BuildSeconds;
+
+        /// <summary>
+        /// Seconds for a fully covered surface to clear once nothing new arrives. Left to the
+        /// weather: about a quarter of an hour in still air under an overcast sky, and sooner the
+        /// more wind there is to carry the water off and the more sun gets through to it (a third
+        /// of that in a stiff breeze under a clear sky).
+        /// </summary>
+        public static float FadeNow => FadeAuto
+            ? 900f / (1f + MathHelper.Clamp(WindSpeedSteady / 10f, 0f, 2f) + 1.2f * (1f - MathHelper.Clamp(Overcast, 0f, 1f)))
+            : FadeSeconds;
         public static float SkyBright = 1f;         // how bright cloud is, as a multiple of what the game's sun gives it (1 = as lit by that sun)
 
         /// <summary>What a white surface square on to the sun reads in the game's picture, from the game's own sun (FrameFeed). Cloud and air are both lit by it.</summary>
@@ -165,8 +197,24 @@ namespace WeatherSurfaces
 
         // Convection cells: where the model has the air rising, the cloud goes up in separate towers. The width of one, how rounded the pattern is, and how much of a rising place blooms.
         public static float StepNear = 90f;         // the length of a step of the walk through the cloud right by the camera, metres
-        public static float StepGrow = 0.6f;        // how much longer a step gets with distance: per cent of the distance
+        public static float StepFar = 400f, StepFarAt = 30000f;     // the length of a step at the far distance, and that distance, metres: steps grow evenly from the one to the other
         public static float ConvectionSize = 2500f, ConvectionAmount = 0.55f;
+        public static float TowerEdgeRise = 2f;     // how many times faster the noise on a tower's sides goes up than the cloud does (1 = with it)
+        public static float RainStreakLength = 1f, RainStreakSpeed = 1f, RainStreakWidth = 1f, RainStreakShow = 1f;     // scales on the falling drops: how long a streak is, how fast they go by, how thick, how strongly they show
+        public static float RainStreakBend = 1f;    // how far a falling drop bends the view behind it (0 = not at all)
+        public static bool RainStreaksAuto = true;  // how many falling drops goes by how hard it is raining here; off, as set by hand
+        public static float RainStreaksNow;         // how many there are just now (1 = a drop to every place, up to 3)
+        public static float RainStreakLamp = 1f;       // rain seen falling close to the camera: how strongly lamps light the drops (a scale on what is worked out; 0 = not at all)
+        public static float RainStreaks = 2f, RainStreakLight = 1f;     // rain seen falling close to the camera: how many drops, and how brightly they show
+        public static bool IndoorsHere;             // the camera is in a sealed room
+        public static float PrecipDetail = 0.8f;    // how much rain falls in cores with gaps between, under the one cloud (0 = evenly)
+        public static float RainHere;               // how hard it is raining where the camera is, as drawn, 0 to 1
+        public static float PrecipSharp = 3f, PrecipRipple = 1f;        // falling rain seen from a distance: how sharp its edge is, and how much the gusts show in it
+        public static float PrecipDensity = 1f, PrecipSlant = 0.15f;     // falling rain seen from a distance: how thick it is in the air (0 = not drawn), and how much of the wind slants it
+        public static float TowerEdge2Far = 1f;     // how many times further off than usual the second noise on a tower's sides is still worked out
+        public static float AnvilStream = 1f;       // how far an anvil streams downwind of its tower
+        public static float CeilingNeeds = 0.6f;    // how much rising it takes to get a tower from a low heap to the top of the weather
+        public static float CellLife = 40f;         // minutes of the planet's time a convection cell takes to build up, stand and sink back (0 = cells do not change)
         // The two noises that bite into the sides of towers: the size of one bite (m), how strongly, how far in, and which kind of noise (0 puffy, 1 cells, 2 smooth, 3 streaks).
         public static float TowerEdgeSize = 700f, TowerEdgeStrength = 0.8f, TowerEdgeReach = 1f;
         public static int TowerEdgeKind;
@@ -238,6 +286,23 @@ namespace WeatherSurfaces
 
         /// <summary>Colour fringing towards the edge of the visor. 1 = normal, 0 = none.</summary>
         public static float VisorFringe = 1f;
+        public static bool VisorBreathAuto = true;  // how heavily breath mists the visor goes by how damp the air is; off, as set by hand
+        public static float VisorBreathNow = 1f;    // how heavily it is misting just now
+        public static float VisorBreathSpread;      // how much of the visor breath mists: 0 only in front of the mouth, 1 all of it
+        public static float WetShineFar = 600f;     // how far off wet ground still shines, metres (0 = any distance)
+        public static float PuddleSize = 1f, PuddleCover = 0.7f;   // puddles: how big (1 = hollows of some three metres), and how much of flat ground they come to cover at the wettest
+        public static float WetSheen = 0.4f;        // how glossy wet ground and wet surfaces get, short of standing water (0 a damp sheen, 1 nearly a mirror)
+        public static float SkyMirrorDull = 1f;     // how bright the sky is mirrored in surfaces that are not standing water (a scale)
+        public static float Puddles = 1f;           // how much of flat wet ground stands in puddles (0 = none)
+        public static float SkyLightTest = 0f;      // for finding a fault, not kept: 1 = the sky's light is worked out once and then left as it is, 2 = it goes on being worked out but is not handed to the game
+        public static float SkyLight = 0.03f;          // how much of the light of the sky as drawn is given to the game to light surfaces with (0 = none: the game's own even light)
+        public static float SkyMirror = 1f, SkyMirrorSharp = 1f;    // the sky as mirrored in glossy surfaces (puddles, wet ground, polished metal): how bright, and how sharply
+        public static float SkyLightIndoors = 0.15f;    // how much of the light from all round (and of the sky mirrored in glossy surfaces) is left to what is in a sealed room or under cover
+        public static float SkyLightKeeps = 0.15f;  // how much of the game's own even light is kept beside it
+        public static float RainStreakGrow = 1f;    // how wide far drops are drawn: a scale on the least width a drop is given for its distance (1 = about a pixel)
+        public static float RainStreaksAround;      // how many falling drops are being drawn round the camera just now (a scale; 0 = none anywhere near)
+        public static float RainStreakFar = 100f;   // how far off falling drops are drawn, metres
+        public static float VisorShake = 1f;        // how much the air going past shakes the visor (0 = not at all)
 
         /// <summary>How far out of focus the water and grime on the visor are (the eye is set on the world beyond). 0 = sharp.</summary>
         public static float VisorFocus = 1f;
@@ -402,6 +467,9 @@ namespace WeatherSurfaces
 
         public static void UpdateFromGame()
         {
+            WindSound.Update();
+            RainSound.Update();
+            WeatherSurfaces.Lightning.Update(ShelterFeed.CameraNow);
             if (++_tick % 6 != 0)
                 return;
 
@@ -426,20 +494,45 @@ namespace WeatherSurfaces
             // The weather model, where it is running and allowed to, sets the storm strength here from
             // the rain on its map, and is what "auto" wind means. The strength set by hand is kept and
             // comes back when the model lets go.
+            IndoorsHere = Scene.SealedAt(position);
             bool driving = SkyDrive && SkyModel && WeatherMap.HereValid;
-            if (driving)
+
+            // What falls is what the cold makes of it: snow where the ground is at freezing or
+            // under, rain where it is warmer. (Changed over a little either side of freezing,
+            // not at one figure, so it does not flick back and forth on a slope right at the
+            // line: to snow under half a degree of frost, back to rain over a degree and a
+            // half above.) Dust is a thing of its own, and is left as it is when picked.
+            if (driving && TypeAuto && Type != TypeDust)
             {
-                if (!_driving)
+                if (Type == TypeRain && WeatherMap.HereWarmth < -0.5f)
+                    Type = TypeSnow;
+                else if (Type == TypeSnow && WeatherMap.HereWarmth > 1.5f)
+                    Type = TypeRain;
+            }
+
+            bool raining = driving && IntensityAuto;
+            if (!raining && driving)
+                RainHere = Sky.RainAt(position, out float seen) ? seen : WeatherMap.HereRain;
+            if (raining)
+            {
+                if (!_rainDriving)
                     IntensityHand = Intensity;
-                Intensity += (WeatherMap.HereRain - Intensity) * 0.08f;     // ten times a second: eases over a second or two
-                if (Intensity < 0.002f && WeatherMap.HereRain <= 0f)
+                // How hard it is raining just here: the rain that is drawn falling from the cloud,
+                // worked out for this one place (its cores and gaps, its slant, its drying up on
+                // the way down), so a sheet of rain seen coming is felt when it arrives. Only if
+                // that cannot be had, the model's rain for the whole cell.
+                float falling = Sky.RainAt(position, out float drawn) ? drawn : WeatherMap.HereRain;
+                RainHere = falling;
+                Intensity += (falling - Intensity) * 0.12f;     // ten times a second: eases over a second or so
+                if (Intensity < 0.002f && falling <= 0f)
                     Intensity = 0f;
             }
-            else if (_driving)
+            else if (_rainDriving)
             {
                 Intensity = IntensityHand;
             }
 
+            _rainDriving = raining;
             _driving = driving;
 
             // Thick cloud overhead takes the light of the sky down with it, for everything near the camera.
@@ -474,8 +567,11 @@ namespace WeatherSurfaces
                 ReadGameWeather(position, ref angle, ref speed);
             }
 
+            // The wind just here is the steady wind made gusty: faster as a gust passes, slacker
+            // in the lull after it (see Gusts). Everything near the camera goes by the gusty one.
             WindAngleNow = angle;
-            WindSpeedNow = Math.Max(0f, speed);
+            WindSpeedSteady = Math.Max(0f, speed);
+            WindSpeedNow = WindSpeedSteady * Math.Max(0.1f, 1f + Gusts.Strength * Gusts.Here);
             WindDirection = DirectionFromAngle(angle);
             GroundFlow = WindDirection * WindSpeedNow - Up * FallSpeedNow;
         }

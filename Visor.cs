@@ -40,6 +40,47 @@ namespace WeatherSurfaces
         /// <summary>The dome's radius, in the simulation's metres. Sets how large drops are seen and how many are in view: at 0.3 a 3 mm drop is a little over half a degree across.</summary>
         public static float Radius => 0.3f / MathHelper.Clamp(WeatherState.RainVisorScale, 0.55f, 3f);
 
+        /// <summary>Every shader this draws with: its text, its name in the text, and what kind it is.</summary>
+        internal static void Shaders(System.Collections.Generic.List<string[]> into)
+        {
+            foreach (string one in new[] { "VS:vs_5_0", "PS:ps_5_0", "PSGlass:ps_5_0", "PSBlur:ps_5_0", "PSDiff:ps_5_0", "PSFinal:ps_5_0" })
+                into.Add(new[] { ShaderSource, one.Split(':')[0], one.Split(':')[1] });
+            into.Add(new[] { BakeSource, "PSBake", "ps_5_0" });
+        }
+
+        private static float _buffet;
+
+        /// <summary>
+        /// The helmet shaken by the air going past it: a very small, quick trembling of the whole
+        /// visor against the eye (everything on it together: drops, grime, scratches, frame), in
+        /// metres, to add to where the head is in the helmet. It goes by how fast the air is
+        /// moving past the wearer: the wind, with its gusts, less the wearer's own speed, so a
+        /// strong gust sets it going and so does flying fast through still air; and by how much
+        /// air there is. Nothing in a light wind, or with no air.
+        /// </summary>
+        private static Vector3 Buffet()
+        {
+            float setting = MathHelper.Clamp(WeatherState.VisorShake, 0f, 4f);
+            if (setting <= 0.001f)
+                return Vector3.Zero;
+
+            Vector3 past = WeatherState.WindDirection * WeatherState.WindSpeedNow - _velocity;
+            float air = MathHelper.Clamp(WeatherState.AirPressure, 0f, 1f);
+            float force = MathHelper.Clamp((past.Length() * (float)Math.Sqrt(air) - 9f) / 55f, 0f, 1f);
+            force = force * (float)Math.Sqrt(force);
+            _buffet += (force - _buffet) * 0.15f;      // comes on and dies away over a few frames, not in a step
+            if (_buffet < 0.002f)
+                return Vector3.Zero;
+
+            // A few quick shakings of different speeds added up, which never fall into step: across, up and down, and a little in and out.
+            double t = System.Diagnostics.Stopwatch.GetTimestamp() / (double)System.Diagnostics.Stopwatch.Frequency % 1000.0;
+            float swell = 0.65f + 0.35f * (float)Math.Sin(t * 6.2832 * 1.3 + Math.Sin(t * 6.2832 * 0.37) * 2.0);
+            float x = (float)(Math.Sin(t * 6.2832 * 17.3) + 0.6 * Math.Sin(t * 6.2832 * 27.1 + 1.3) + 0.4 * Math.Sin(t * 6.2832 * 9.7 + 0.4));
+            float y = (float)(Math.Sin(t * 6.2832 * 19.9 + 2.1) + 0.6 * Math.Sin(t * 6.2832 * 23.3 + 0.2) + 0.4 * Math.Sin(t * 6.2832 * 11.9 + 1.9));
+            float z = (float)(Math.Sin(t * 6.2832 * 13.7 + 0.9) + 0.5 * Math.Sin(t * 6.2832 * 21.7 + 2.6));
+            return new Vector3(x, y, z * 0.4f) * (Radius * 0.004f * setting * _buffet * swell);
+        }
+
         /// <summary>A visor is small and curved and sheds much of what hits it: this share of the rain rate lands on it.</summary>
         private const float RateShare = 0.35f;
 
@@ -49,6 +90,9 @@ namespace WeatherSurfaces
         private static volatile bool _shown;        // and the visor is down in first person: draw it
         private static volatile float _open = 1f;       // 1 = rain can reach the visor, 0 = something is in its way
         private static Vector3 _velocity;
+
+        /// <summary>How fast whatever carries the camera (the character, or the ship it is seated in) is moving, m/s.</summary>
+        public static Vector3 CarrierVelocity => _velocity;
         private static int _tick;
         private static readonly List<MyPhysics.HitInfo> Hits = new List<MyPhysics.HitInfo>();
 
@@ -163,7 +207,19 @@ namespace WeatherSurfaces
             float out1 = Math.Max(0f, (float)Math.Sin(_breath * 6.2832f));
             _fogNow += out1 * (0.3f + 0.9f * _exertion) * dt * 1.3f - _fogNow * dt / 2.2f;
             _fogNow = MathHelper.Clamp(_fogNow, 0f, 1f);
-            _fog = _fogNow * MathHelper.Clamp(WeatherState.VisorBreath, 0f, 2f);
+            // How heavily breath mists the visor. Set by hand, or left to the air: breath
+            // condenses on the visor the more readily the damper the air is, so it is slight in
+            // dry air, heavy in air near its fill, and heavier again while it rains.
+            float strength = MathHelper.Clamp(WeatherState.VisorBreath, 0f, 6f);
+            if (WeatherState.VisorBreathAuto)
+            {
+                bool known = WeatherState.SkyModel && WeatherMap.HereValid;
+                float damp = known ? MathHelper.Clamp((WeatherMap.HereDamp - 0.5f) / 0.45f, 0f, 1f) : 0.3f;
+                strength = 0.4f + 2.6f * damp * damp + 1.2f * MathHelper.Clamp(WeatherState.StormHere * 3f, 0f, 1f);
+            }
+
+            WeatherState.VisorBreathNow = strength;
+            _fog = _fogNow * strength;
         }
 
         public static void UpdateGame()
@@ -426,7 +482,7 @@ cbuffer Visor : register(b0)
     float4 more;    // x = frost, y = which slice of the maps, z = 1 when the picture of the world has coarser copies to read, w = 1 when a picture of lens dirt is in use
     float4 head;    // xyz = where the eye is inside the dome, in the view's frame, metres (the head shifting in the helmet)
     float4 dirt;    // x = grime, y = scratches, z = breath fog now, w = how strongly the visor's own frame and tint show
-    float4 focus;   // x = how far out of focus the visor is (0 = sharp); y, z = how far frost and mist have built up in full rain
+    float4 focus;   // x = how far out of focus the visor is (0 = sharp); y, z = how far frost and mist have built up in full rain w = how much of the visor breath mists: 0 only in front of the mouth, 1 all of it
     float4 misc;    // x = seconds, for slow drift; y = which coarser copy of the wear suits this screen; z = metres one copy of the wear covers; w = colour fringing
     float4 fall;    // xyz = which way the rain is travelling past the visor, in the view's frame (zero: evenly), w = the share that gets round as spray
 };
@@ -571,9 +627,13 @@ float4 PS(VOut i) : SV_Target
     // Breath fogs a patch low on the visor at each breath out. It is part of the same mist as the
     // rain's (strictly it is on the inside and the rain's on the outside, but as one layer the
     // drops cut clear paths through it, which is the look wanted).
-    float2 low = (p - float2(0.0, -0.62 * lens.z)) / (lens.z * float2(0.78, 0.52));
+    //
+    // How much of the visor it reaches is set (focus.w): at nothing, only that patch in front of
+    // the mouth; higher, the patch spreads up and out from there; at 1, the whole visor.
+    float2 low = (p - float2(0.0, -0.62 * lens.z)) / (lens.z * float2(0.78, 0.52) * (1.0 + 4.0 * focus.w));
     float patch = saturate(1.0 - dot(low, low));
-    float breath = dirt.z * patch * patch * (0.7 + 0.6 * Noise(p * 30.0 + misc.x * 0.2));
+    float reaches = lerp(patch * patch, 1.0, smoothstep(0.55, 1.0, focus.w));
+    float breath = dirt.z * reaches * (0.7 + 0.6 * Noise(p * 30.0 + misc.x * 0.2));
 
     float clear = 1.0 - max(pow(saturate(here.g), share), water);
     float mist = saturate(look.w * hazeMist + breath) * clear;
@@ -1223,9 +1283,9 @@ float4 PSBake(VOut i) : SV_Target
                 var data = new Constants
                 {
                     Lens = new Vector4(1f / Math.Abs(projection.M11), 1f / Math.Abs(projection.M22), Radius, set.Period),
-                    Head = new Vector4(_headX * Radius, _headY * Radius, _headZ * Radius, 0f),
+                    Head = new Vector4(new Vector3(_headX, _headY, _headZ) * Radius + Buffet(), 0f),
                     Dirt = new Vector4(MathHelper.Clamp(WeatherState.VisorGrime, 0f, 2f), MathHelper.Clamp(WeatherState.VisorGlare, 0f, 3f), _fog, MathHelper.Clamp(WeatherState.VisorFrame, 0f, 1.5f)),
-                    Focus = new Vector4(focus, ShelterFeed.FrostBuiltRaw, ShelterFeed.MistBuiltRaw, 0f),
+                    Focus = new Vector4(focus, ShelterFeed.FrostBuiltRaw, ShelterFeed.MistBuiltRaw, MathHelper.Clamp(WeatherState.VisorBreathSpread, 0f, 1f)),
                     Misc = new Vector4((float)((System.Diagnostics.Stopwatch.GetTimestamp() / (double)System.Diagnostics.Stopwatch.Frequency) % 4096.0),
                         // Which coarser copy of the wear matches one screen pixel: metres of dome a pixel covers, against metres a texel covers.
                         (float)Math.Max(0.0, Math.Log(Math.Max(2.0 / Math.Abs(projection.M22) * Radius / Math.Max(_height, 1) / (WearSpan / WearSide), 1.0), 2.0)),
@@ -1426,19 +1486,19 @@ float4 PSBake(VOut i) : SV_Target
             _device = device;
             _context = new DeviceContext(device);
 
-            using (CompilationResult vs = ShaderBytecode.Compile(ShaderSource, "VS", "vs_5_0"))
-            using (CompilationResult bake = ShaderBytecode.Compile(BakeSource, "PSBake", "ps_5_0"))
-            using (CompilationResult ps = ShaderBytecode.Compile(ShaderSource, "PS", "ps_5_0"))
+            using (ShaderBin.Built vs = ShaderBin.Compile(ShaderSource, "VS", "vs_5_0"))
+            using (ShaderBin.Built bake = ShaderBin.Compile(BakeSource, "PSBake", "ps_5_0"))
+            using (ShaderBin.Built ps = ShaderBin.Compile(ShaderSource, "PS", "ps_5_0"))
             {
                 _vs = new VertexShader(device, vs.Bytecode);
                 _ps = new PixelShader(device, ps.Bytecode);
-                using (CompilationResult glass = ShaderBytecode.Compile(ShaderSource, "PSGlass", "ps_5_0"))
+                using (ShaderBin.Built glass = ShaderBin.Compile(ShaderSource, "PSGlass", "ps_5_0"))
                     _psGlass = new PixelShader(device, glass.Bytecode);
-                using (CompilationResult blur = ShaderBytecode.Compile(ShaderSource, "PSBlur", "ps_5_0"))
+                using (ShaderBin.Built blur = ShaderBin.Compile(ShaderSource, "PSBlur", "ps_5_0"))
                     _psBlur = new PixelShader(device, blur.Bytecode);
-                using (CompilationResult diff = ShaderBytecode.Compile(ShaderSource, "PSDiff", "ps_5_0"))
+                using (ShaderBin.Built diff = ShaderBin.Compile(ShaderSource, "PSDiff", "ps_5_0"))
                     _psDiff = new PixelShader(device, diff.Bytecode);
-                using (CompilationResult final = ShaderBytecode.Compile(ShaderSource, "PSFinal", "ps_5_0"))
+                using (ShaderBin.Built final = ShaderBin.Compile(ShaderSource, "PSFinal", "ps_5_0"))
                     _psFinal = new PixelShader(device, final.Bytecode);
                 _psBake = new PixelShader(device, bake.Bytecode);
             }
@@ -1621,8 +1681,8 @@ float4 PSBake(VOut i) : SV_Target
                 SampleDescription = new SampleDescription(1, 0), Usage = ResourceUsage.Default, BindFlags = BindFlags.RenderTarget,
             };
 
-            using (CompilationResult vsCode = ShaderBytecode.Compile(ShaderSource, "VS", "vs_5_0"))
-            using (CompilationResult psCode = ShaderBytecode.Compile(BakeSource, "PSBake", "ps_5_0"))
+            using (ShaderBin.Built vsCode = ShaderBin.Compile(ShaderSource, "VS", "vs_5_0"))
+            using (ShaderBin.Built psCode = ShaderBin.Compile(BakeSource, "PSBake", "ps_5_0"))
             using (var vs = new VertexShader(device, vsCode.Bytecode))
             using (var ps = new PixelShader(device, psCode.Bytecode))
             using (var texture = new Texture2D(device, description))

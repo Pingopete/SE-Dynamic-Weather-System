@@ -81,7 +81,29 @@ cbuffer Sky : register(b0)
     float4 airy;        // x = how much less the air counts looked straight through than looked along (1 = the same), y = the height over which the mist near the ground thins to about a third, metres, z = how much of the way the cloud base follows broad high ground up, w = which kind of noise the second edge of regular cloud is made of
     float4 sunHere;     // rgb = the colour the game's own sunlight has been given (what our air does to the sun where the camera is), a = 1 if it has been
     float4 eyes;        // x = how far the eye has closed down for what is bright in view (0 not at all, 1 fully: no stars), y = 1 if stars are to fade in bright light at all, z = how sharply the haze near the ground falls off with height (1 = steadily), w = one more than how much humidity counts for where that haze is
-    float4 hazy;        // x = how much the haze near the ground comes and goes in drifting patches (0 = even)
+    float4 hazy;        // x = how much the haze near the ground comes and goes in drifting patches (0 = even), y = how many lives a convection cell has in one round of the drifting (0 = cells do not change), z = how far along the noise a cell reads its strength for each new life, w = how many times faster the noise on a tower's sides is carried up than the rest
+    float4 tall;        // x = how much rising it takes to get a tower from a low heap to the top of the weather, y = how thick falling rain is in the air (0 = none is drawn), z = how much of the wind slants it, w = how far an anvil streams downwind (0 to 1)
+    float4 lasts;       // x = how many times further off than usual the second noise on a tower's sides is still worked out, y = how sharp the edge of falling rain is, z = how much the gusts show in it, w = how much rain falls in cores with gaps between
+    float4 gusty;       // xyz = how far the gusty air near the ground has been carried (metres, brought into 4096), w = how gusty it is (see Gusts.cs)
+    float4 herePos;     // xyz = where the camera is (metres, brought into 4096)
+    float4 falls;       // rain seen falling close to the camera: xyz = which way the drops are going past the camera (their own fall and the wind, less the camera's own speed), w = how hard it is raining here (0 = none drawn)
+    float4 falls2;      // x = how far the drops have gone along that way (metres, brought into 1024), y = how many there are (a scale), z = how long a drop's streak is (metres), w = how bright
+    float4 falls3;      // x = how thick a drop's streak is (a scale), y = how strongly the streaks show at all (a scale), z = how much of the sky's light is given to the game to light surfaces with, w = how much of the game's own even light is kept beside it
+    float4 fallsSide;   // xyz = which way east is where the camera is, w = how bright the sky is mirrored in glossy surfaces (a scale)
+    float4 fallsNorth;  // xyz = which way north is, w = how sharply (1 = by the surface's own gloss)
+    float4 fallsUp;     // (w = how much wider than a pixel's worth a far drop is drawn, a scale: see RainSquares)     // xyz = which way up is
+    float4 fallsAt;     // xyz = where the camera is, in metres east, north and up, counted from wherever it began and brought into 960: the place the rain is fixed to
+    float4 rainWay;     // xyz = which way the rain is going through the world (its fall and the wind), whatever the camera is doing; w = how strongly lamps light the drops (1 = as worked out)
+    float4 rooms;       // x = how many grids near by have a map of what is solid in them, y = how many steps the far air is walked in
+    float4 roomRow[12]; // for each of up to four: the three rows that turn a place from the camera into a cell of its map
+    float4 roomBox[4];  // and its box: xyz = how many cells it is each way, w = where its map starts in the picture of all of them
+    float4 falls4;      // x = how far a falling drop bends the view behind it (a scale; 0 = not at all), y = how many lamps follow, z = 1 when there is a copy of the picture behind to bend
+    float4 lampAt[8];   // lamps near the camera (Lights.cs): xyz = where each is from the camera, w = how far it reaches
+    float4 lampHue[8];  // rgb = its colour times its strength, w = cosine of half its beam (-1: shines all round)
+    float4 lampAim[8];  // xyz = which way a beam points
+    float4 flashAt[2];  // lightning (Lightning.cs), the two brightest flashes lit: xyz = where each is in the cloud, from the camera, w = how bright it is this instant (0 = none)
+    float4 flashTo[2];  // xyz = where its bolt comes to ground, from the camera, w = a number of its own for the bolt's shape (under 0: it has no bolt)
+    float4 flashHue[2]; // rgb = its colour
 };
 
 Texture2D<float4> Map : register(t0);
@@ -93,6 +115,10 @@ Texture2D<float4> Far : register(t4);   // small: r = how far off the cloud is, 
 Texture2D<float4> Was : register(t5);   // the kept picture
 Texture2D<float4> Lift : register(t9);  // from the weather model, at each place on the map: how far the cloud base is raised, r by high ground (a share of rise.x), g by dry air (a share of rise.y); and b = how hard the air is rising (a share of rise.w)
 Texture2D<float> Lit : register(t7);    // small: cloud shadow on what the game drew, for the game's own sunlight
+Texture2D<float> RainMap : register(t15);      // small: how hard it is raining round the camera at the camera's height, as drawn (see PSRainMap), for the drops seen falling to go by
+Texture2D<float4> ProbeSky : register(t14);    // tiny: the light of the whole sky and the ground by direction (see PSProbe), for adding up into the light that falls on a surface
+Texture2D<float4> BehindRain : register(t13);  // a copy of the finished picture of the world as it was before the cloud and the rain went over it: what a falling drop bends
+Texture3D<float> Rooms : register(t12);     // what is solid, and what is sealed, in the grids near by (the surface effects' own maps, ShelterFeed.cs): one number a cell, side by side for all the grids
 Texture2D<float4> Behind : register(t11);   // small: with our own air, the air beyond the cloud on each line: rgb = its light, a = how much of what is behind it shows
 Texture2D<float4> Air : register(t6);   // small: r = cloud shadow on what is seen, g = shadowed air in front of it, b = lit air in front of it
 SamplerState Round : register(s0);      // repeats round the planet, stops at the poles
@@ -269,6 +295,33 @@ bool Slab(float3 dir, out float from, out float to, out float again, out float u
     return true;
 }
 
+// The stretches of a line that the picture's walk goes over: the slab of cloud, and with it the
+// air under the cloud base, where the rain is. Rain is walked with the cloud, by the same fine
+// steps and built up over frames with it, as one thing: a curtain of rain is as sharp as the
+// cloud it hangs from and joins it without a seam. (It used to be put into the air's walk, a
+// dozen long steps that are not built up over frames: close to, a curtain was grainy and ringed
+// with bands, each a step's shell round the camera, and it did not sit right against the cloud.)
+// From under the base that is from the camera on, up into the slab; from above, where a line
+// goes down through the base, on under it and up into the slab again beyond: one stretch.
+bool Stretches(float3 dir, out float from, out float to, out float again, out float until)
+{
+    bool enters = Slab(dir, from, to, again, until);
+    if (enters && tall.y > 0.001)
+    {
+        if (length(planet.xyz) < planet.w)
+            from = 0.0;
+        else if (until > 0.0)
+        {
+            to = until;
+            again = 0.0;
+            until = 0.0;
+        }
+    }
+
+    return enters;
+}
+
+// (Lightning's own two sums are further down, after the gusts' noise, which the bolt's shape uses.)
 // A place on a map for reading it smoothly. Read the ordinary way, a coarse map is flat between
 // its cells and bends sharply at them, and anything shaped by it has facets and creases. This
 // moves the place so that the reading eases in and out of each cell instead. (`cells`: how many the map has each way at the size it is read at.)
@@ -345,11 +398,235 @@ float Seen(float away, float width)
 // everywhere (about a fifth), and high (up to twice) in a very few places: slow noise, a good deal
 // wider than a cell so that a cell has much the same all across it, raised to the fifth power,
 // which is what makes high values rare.
-float Vigour(float3 spot)
+//
+// And not for ever. A bubble of rising air has a life: it sets off, the cloud over it builds
+// higher and higher for as long as the air keeps coming up, stands a while at whatever height that
+// got it to, and sinks back when the rising gives out. Then another sets off, with a strength of
+// its own. So each place goes round that again and again (hazy.y rounds to one round of the
+// drifting; none at 0, when every cell keeps the height it has), each a different way through its
+// round from its neighbours, and reads its strength afresh each time round (hazy.z further along
+// the noise, which comes back to where it began when the drifting does). Only a strong one that
+// lasts gets all the way up. The low heaps that most bubbles make are there all the time.
+// `lingers`: 1 for the anvil, which is ice, and stays on a little after the tower that fed it has begun to sink.
+// (`part` is how far through its life the cell there is, 0 to 1; 0.6, standing at its full height, where cells do not change.)
+float VigourAt(float3 spot, float lingers, out float part)
 {
-    float own = Puff.SampleLevel(Tile, spot * (planet.w / (form.z * 4.0)) + float3(0.33, 0.77, 0.11), 0).r;
-    float twice = own * own;
-    return 0.18 + 2.3 * twice * twice * own;
+    float3 at = spot * (planet.w / (form.z * 4.0)) + float3(0.33, 0.77, 0.11);
+    float4 own4 = Puff.SampleLevel(Tile, at, 0);
+    float life = 1.0;
+    part = 0.6;
+    if (hazy.y > 0.0)
+    {
+        float when = sun.w * hazy.y + own4.a * 2.0;
+        part = frac(when);
+        own4 = Puff.SampleLevel(Tile, at + floor(when) * hazy.z, 0);
+        life = smoothstep(0.0, 0.4, part) * (1.0 - smoothstep(lerp(0.75, 0.82, lingers), 1.0, part));
+    }
+
+    float own = own4.r, twice = own * own;
+    return 0.18 + 2.3 * twice * twice * own * life;
+}
+
+float Vigour(float3 spot, float lingers)
+{
+    float part;
+    return VigourAt(spot, lingers, part);
+}
+
+// What a place (from the planet's middle) has to feed an anvil with. An anvil grows from a tower
+// that has got to the top of the weather, and from nothing else: so this is worked out the same
+// way as a tower's height is (the rising the model has there, the share of it the cell there makes
+// use of, cloud on the map to make it of), and is how much rising the tower there has to spare
+// beyond what got it to the top, 0 to 1. None, and there is no anvil. `outside` is how far the
+// place is outside the side of that tower, in metres (less than nothing inside it), by the same
+// pattern of cells that says where the towers stand.
+// The flat top of the weather, where rising air is stopped and spreads into an anvil, is a little
+// below the very top of the depth of cloud: the room over it is for the dome that the strongest
+// towers push up through their own anvil before the air falls back.
+static const float CeilingAt = 0.93;
+
+float Feeds(float3 at, float3 carried, float one, float two, float turn, float evenly, out float outside)
+{
+    outside = 0.0;
+    float3 way = normalize(at);
+    float2 where = MapPlace(way);
+    float got = Lift.SampleLevel(Round, Eased(where, float2(128.0, 64.0)), 2.0).b * rise.w * tuneB.z * lerp(Vigour(way, 0.0), 1.0, evenly);
+    float spare = saturate((got - 0.15 - tall.x) / tall.x);
+    if (spare <= 0.0)
+        return 0.0;
+
+    spare *= saturate(Map.SampleLevel(Round, where, 1.0).r * tuneB.x * 4.0);
+    float4 one4 = Puff.SampleLevel(Tile, normalize(at - carried * (one - 0.5)) * planet.w / form.z + float3(0.47, 0.21, 0.89), 0);
+    float4 two4 = Puff.SampleLevel(Tile, normalize(at - carried * (two - 0.5)) * planet.w / form.z + float3(0.91, 0.63, 0.15), 0);
+    float lean = Turns(lerp(one4.r, one4.g, 0.8), lerp(two4.r, two4.g, 0.8), turn, 0.55) - lerp(1.0, 0.0, form.w);
+    outside = -lean * form.z * 0.28;
+    return spare;
+}
+
+// The gusts (the same pattern as Gusts.cs and the grass shader have): smooth noise, 0 to 1, that
+// repeats every `period` of its cells.
+float GustHash(float3 c, float period)
+{
+    c -= period * floor(c / period);
+    uint3 u = (uint3)c;
+    uint h = u.x * 374761393u + u.y * 668265263u + u.z * 2246822519u;
+    h = (h ^ (h >> 13)) * 1274126177u;
+    return ((h ^ (h >> 16)) & 0xFFFF) / 65535.0;
+}
+
+float GustNoise(float3 p, float period)
+{
+    float3 c = floor(p), f = p - c;
+    f = f * f * (3.0 - 2.0 * f);
+    float a = lerp(GustHash(c, period), GustHash(c + float3(1, 0, 0), period), f.x);
+    float b = lerp(GustHash(c + float3(0, 1, 0), period), GustHash(c + float3(1, 1, 0), period), f.x);
+    float d = lerp(GustHash(c + float3(0, 0, 1), period), GustHash(c + float3(1, 0, 1), period), f.x);
+    float e = lerp(GustHash(c + float3(0, 1, 1), period), GustHash(c + float3(1, 1, 1), period), f.x);
+    return lerp(lerp(a, b, f.y), lerp(d, e, f.y), f.z);
+}
+
+// ---- lightning -------------------------------------------------------------------------------------
+// The light of the flashes lit just now at a place (from the camera). A flash is a channel of white-hot air, a line from
+// where it starts in the cloud to where it ends (the ground, for a bolt; the same place, for one that stays in the cloud):
+// the light at a place goes by how far it is from the nearest part of that line, falling off with the square of the distance
+// once past the first few hundred metres, and lost a little more in the cloud and rain it has to cross.
+float3 Flashes(float3 p)
+{
+    float3 sum = 0.0;
+    [unroll] for (int f = 0; f < 2; f++)
+    {
+        if (flashAt[f].w > 0.0)
+        {
+            float3 a = flashAt[f].xyz, ab = (flashTo[f].w >= 0.0 ? flashTo[f].xyz : a) - a;
+            float along = saturate(dot(p - a, ab) / max(dot(ab, ab), 1.0));
+            float3 d = p - (a + ab * along);
+            float far2 = dot(d, d);
+            sum += flashHue[f].rgb * (flashAt[f].w / (1.0 + far2 / (700.0 * 700.0)) * exp(-sqrt(far2) / 6000.0));
+        }
+    }
+
+    return sum * max(sunGives.r, max(sunGives.g, sunGives.b));
+}
+
+// A bolt as seen along a line of sight: how much of its light is on this line, 0 to 1, and how far off (`far`). The
+// channel is not straight: it goes from the cloud to the ground in a dozen and more pieces, each knocked aside from the
+// straight line by its own amount, the same every time for the same flash (`seed`).
+float Bolt(float3 dir, float3 a, float3 b, float seed, out float far)
+{
+    far = 1e9;
+    float3 ab = b - a;
+    float span = length(ab);
+    float3 side = normalize(cross(ab, float3(0.31, 1.0, 0.17)) + float3(1e-4, 0.0, 0.0)), other = normalize(cross(ab, side));
+    float sum = 0.0;
+    float3 was = a;
+    [loop] for (int k = 1; k <= 16; k++)
+    {
+        float3 key = float3(k, floor(seed), 7.0);
+        float2 kink = (float2(GustHash(key, 4096.0), GustHash(key + float3(0.0, 0.0, 3.0), 4096.0)) - 0.5) * (k < 16 ? span * 0.1 : 0.0);
+        float3 now3 = a + ab * (k / 16.0) + side * kink.x + other * kink.y;
+        float3 seg = now3 - was;
+        float sd = dot(seg, dir), ss = dot(seg, seg), wd = dot(was, dir), ws = dot(was, seg);
+        float den = ss - sd * sd;
+        float on = den > 1e-6 ? saturate((wd * sd - ws) / den) : 0.0;
+        float3 at = was + seg * on;
+        float t = dot(at, dir);
+        if (t > 0.0)
+        {
+            float miss = length(at - dir * t);
+            float wide = 0.0007 * t + 0.25;
+            float glow = wide * wide / (miss * miss + wide * wide);
+            if (glow > sum)
+            {
+                sum = glow;
+                far = t;
+            }
+        }
+
+        was = now3;
+    }
+
+    return sum;
+}
+
+// How hard it is raining (or snowing) out of the cloud over a place (from the planet's middle), 0 to 1.
+// Cloud droplets are far too small to fall. Rain comes of cloud deep enough, and going long
+// enough, for them to grow, and that happens in two ways:
+//   Out of a tower. Its rising air holds the drops up while they grow, so nothing falls while
+//   it is building; it begins as the tower nears its full height, is heaviest while it stands,
+//   and goes on as it sinks, until the cell is spent. It falls under the tower and nowhere else
+//   (the same pattern of cells says where), and harder the taller the tower has got. Only out of a tower that has got at least half way up: a low heap of cloud has not the depth to make rain.
+//   Out of thick layer cloud, lightly and widely: what the weather model has for rain, which is
+//   what its cloud sheds where it has grown thick. Less of that where the air is rising hard,
+//   since there the water is going up into the towers and comes down under them.
+//
+// And rain does not fall evenly out of the cloud that makes it. Under a raining cloud there are
+// cores where it comes down hard, lighter rain round them, and gaps between with next to none:
+// seen from the side, separate curtains hanging under the one cloud. That is a pattern of its
+// own (cores some 600 m across, with bands of 150 m or so on them), carried along with the cloud;
+// it is not the wind's gusts. (lasts.w: how much of it; none, and the rain is even under the cloud.)
+//
+// (Sky.RainAt works the same sum out on the processor, for the rain where the camera is. The two must be kept alike.)
+float Rains(float3 at)
+{
+    float3 way = normalize(at);
+    float2 where = MapPlace(way);
+    float4 cell = Map.SampleLevel(Round, where, 0);
+    float4 lifted = Lift.SampleLevel(Round, Eased(where, float2(128.0, 64.0)), 2.0);
+    float rising = lifted.b * rise.w * tuneB.z;
+
+    // How far up a tower can stand here at all. Over high ground and in dry air the base of the
+    // cloud is raised and there is less room under the top of the weather: the cloud is drawn
+    // squeezed into what room there is (see `lid` in Cloud), and a tower that has no room to
+    // stand is not there to rain, however hard the air is rising.
+    float broad = Lift.SampleLevel(Round, Eased(where, float2(32.0, 16.0)), 4.0).r * rise.x * airy.z;
+    float raised = (broad + max(lifted.r * rise.x - broad, 0.0) * saturate(lifted.a * 1.8) + lifted.g * rise.y) / more.x;
+    float room = saturate((1.0 - raised - (1.0 - CeilingAt) - tuneB.y) / max(CeilingAt - tuneB.y, 0.05));
+
+    float3 east = normalize(float3(-way.z, 0.0, way.x) + float3(1e-5, 0.0, 0.0)), north = cross(east, way);
+    float2 wind = (cell.ba - 0.5) * 80.0;
+    float3 carried = (east * wind.x + north * wind.y) * more.w;
+    float one = frac(sun.w), two = frac(sun.w + 0.5), turn = 1.0 - abs(one * 2.0 - 1.0);
+    float3 seatOne = normalize(at - carried * (one - 0.5)) * planet.w, seatTwo = normalize(at - carried * (two - 0.5)) * planet.w;
+
+    float shower = 0.0;
+    if (rising > 0.1 && cell.r * tuneB.x > 0.02)
+    {
+        float part;
+        float grown = rising * lerp(VigourAt(way, 0.0, part), 1.0, saturate((form.w - 0.8) / 0.2));
+        float level = min(saturate((grown - 0.15) / tall.x), room);
+        if (level > 0.5)
+        {
+            float4 one4 = Puff.SampleLevel(Tile, seatOne / form.z + float3(0.47, 0.21, 0.89), 0);
+            float4 two4 = Puff.SampleLevel(Tile, seatTwo / form.z + float3(0.91, 0.63, 0.15), 0);
+            float lean = Turns(lerp(one4.r, one4.g, 0.8), lerp(two4.r, two4.g, 0.8), turn, 0.55) - lerp(1.0, 0.0, form.w);
+            float falling = smoothstep(0.3, 0.5, part) * (1.0 - smoothstep(0.92, 1.0, part));
+            shower = saturate((level - 0.5) / 0.4) * saturate(lean * 8.0 * lasts.y) * falling * saturate(cell.r * tuneB.x * 4.0);
+        }
+    }
+
+    // (Layer rain only out of cloud that covers the sky there altogether. Anything less is drawn
+    // broken into separate clouds by the noise that shapes it, with clear air between, and the
+    // rain would be falling out of the gaps as well as the clouds. Only cloud at full cover has no gaps.)
+    float rate = max(cell.g * (1.0 - 0.7 * saturate(rising)) * saturate((cell.r * tuneB.x - 0.88) * 8.0), shower);
+    if (rate <= 0.0)
+        return 0.0;
+
+    // The cores and the gaps.
+    if (lasts.w > 0.001)
+    {
+        float cores = Turns(Puff.SampleLevel(Tile, seatOne / 3200.0 + float3(0.15, 0.55, 0.35), 0).g, Puff.SampleLevel(Tile, seatTwo / 3200.0 + float3(0.75, 0.05, 0.65), 0).g, turn, 0.5);
+        float bands = Turns(Puff.SampleLevel(Tile, seatOne / 800.0 + float3(0.31, 0.83, 0.09), 0).r, Puff.SampleLevel(Tile, seatTwo / 800.0 + float3(0.59, 0.27, 0.71), 0).r, turn, 0.5);
+        float heavy = saturate((0.65 * cores + 0.35 * bands - 0.38) * 3.2);
+        rate = saturate(rate * lerp(1.0, heavy * 1.8, lasts.w));
+    }
+
+    // Rain has an edge: it is raining or it is not, and from a distance a shower is a curtain
+    // with sides, not a haze that fades off. So however light the rain is at its edge, it shows:
+    // it comes in over a small part of its range, and what there is of it is never drawn fainter
+    // than a quarter of the heaviest. (lasts.y: how small a part. How hard it rains inside the
+    // edge is left as it is.)
+    float edge = saturate(rate * 4.0 * lasts.y);
+    return edge * max(rate, 0.25 * edge);
 }
 
 // And how open the place is, 1 to 0: on the crown of a bulge, or down in a crease between bulges.
@@ -419,6 +696,12 @@ float Cloud(float3 p, bool wisps, float away, out float h, out float rainy, out 
     float one = frac(sun.w), two = frac(sun.w + 0.5);
     float turn = 1.0 - abs(one * 2.0 - 1.0);
     float3 relOne = rel - carried * (one - 0.5), relTwo = rel - carried * (two - 0.5);
+    // The bulges on the sides of a tower go up faster than the tower does: the air in it is
+    // rising through it and turning over at its surface, so the surface is seen to boil upwards
+    // while the tower itself only grows slowly. So the noise that bites into a tower's sides is
+    // carried upwards more than everything else is, by so many times (hazy.w; the same at 1).
+    float3 boils = spot * (saturate(up.b * rise.w * tuneB.z) * 5.0 * (hazy.w - 1.0) * more.w);
+    float3 sideOne = relOne - boils * (one - 0.5), sideTwo = relTwo - boils * (two - 0.5);
 
     float rising = up.b * rise.w * tuneB.z;
 
@@ -444,7 +727,7 @@ float Cloud(float3 p, bool wisps, float away, out float h, out float rainy, out 
     // at the very top every part of a rising place goes up as far as the rising will take it.
     // Before, that last state came all at once at the very end of the setting.)
     float evenly = saturate((form.w - 0.8) / 0.2);
-    float grown = rising * lerp(Vigour(spot), 1.0, evenly), lean = 10.0;
+    float grown = rising * lerp(Vigour(spot, 0.0), 1.0, evenly), lean = 10.0;
     if (rising > 0.1)
     {
         // Where a tower stands is settled once, looking down from above, and is the same all the
@@ -466,11 +749,22 @@ float Cloud(float3 p, bool wisps, float away, out float h, out float rainy, out 
     }
 
     // How far up that gets the cloud: a little rising, a low heap; more, a tower; a lot, all the way to the top.
-    float level = saturate((grown - 0.15) / 0.6);
+    // (tall.x is how much rising it takes to get from a low heap to the top.)
+    float level = saturate((grown - 0.15) / tall.x);
 
     // How high the cell here gets: the top of its tower, if it has one. The same all across the cell.
-    float crown = min(lerp(tuneB.y, 1.0, level), max(lid, tuneB.y));
-    float towers = saturate((crown - tuneB.y - 0.02) / 0.08) * saturate(cell.r * tuneB.x * 4.0);     // is there a tower in this cell at all (and cloud on the map to make it of)
+    // A tower that gets to the top of the weather stops there. One with rising to spare pushes a
+    // dome up through it, over the middle of its cell where the air comes up fastest, and its
+    // anvil spreads out round that.
+    float spareHere = saturate((grown - 0.15 - tall.x) / tall.x);
+    float crown = min(lerp(tuneB.y, CeilingAt, level), max(lid - (1.0 - CeilingAt), tuneB.y))
+        + (1.0 - CeilingAt) * saturate(spareHere * 3.0) * saturate(lean * 4.0);
+    // Is there a tower in this cell at all, and cloud on the map to make it of. (The map is read
+    // eased from one of its cells to the next for this, so where the cloud runs out part way
+    // across a tower, the tower ends in a curve and not along the straight edges of the map's cells.)
+    float towers = saturate((crown - tuneB.y - 0.02) / 0.08);
+    if (towers > 0.0)
+        towers *= saturate(Map.SampleLevel(Round, Eased(MapPlace(spot), float2(512.0, 256.0)), 0).r * tuneB.x * 4.0);
 
     // The side view. A low heap is widest at its base and rounds off to its top. A tower that has
     // got a little way up narrows all the way, like a cone with a round head. One that has got
@@ -491,48 +785,84 @@ float Cloud(float3 p, bool wisps, float away, out float h, out float rainy, out 
     // the noise showed where the cloud thinned away slowly and barely at all where it stopped
     // short, and came out in patches with the smooth shape showing between.)
     float cellHalf = form.z * 0.125;
-    float inTower = min((lean - (1.0 - sideShape) * 0.11) * form.z * 0.28, (crown - h) * more.x);
+    // (A tower that has got to the top of the weather has its anvil over it there, not a top of
+    // its own to be bitten into: under the anvil only its sides count. Else the bites took the
+    // top of the tower away and left the anvil hanging over a gap.)
+    float capped = saturate(spareHere * 20.0) * saturate((CeilingAt - h - raised) / 0.02);
+    float inTower = min((lean - (1.0 - sideShape) * 0.11) * form.z * 0.28, (crown - h) * more.x + capped * cellHalf * 4.0);
     float skin = max(cellHalf * 0.6 / tuneD.x, 20.0);       // how far in the cloud goes from nothing to solid: thinner with a harder edge
-    float foot = towers * saturate(lean * 8.0 + 0.5);       // under a tower: the layer it stands on is solid too
-    float towered = towers * saturate(inTower / skin + 1.0);
 
-    // The shallow layer that all cloud starts as, and towers stand on.
-    float body = saturate(cell.r * tuneB.x * (1.0 + 4.0 * foot)) * saturate((tuneB.y - h) / (0.3 * tuneB.y));
+    // The shallow layer that all cloud starts as, and towers stand in. It is the same ordinary
+    // cloud under a tower as anywhere else, shaped by the same noise: the tower reaches down to
+    // the cloud base itself, so there is always cloud under it. (The layer used to be made solid
+    // under a tower and kept clear of all the noise, which left each tower standing on a smooth block.)
+    float body = saturate(cell.r * tuneB.x) * saturate((tuneB.y - h) / (0.3 * tuneB.y));
 
     // The anvil. Rising air cannot go on up for ever: at the top of the weather it meets air it
-    // cannot rise through, and spreads out sideways under it into a flat sheet. So wherever cloud
-    // gets to the top, an anvil grows from it, and the more of the cloud round about has got
-    // there (the rising taken over a wide patch of the map), the thicker and wider it is. It lies
-    // at the top of the weather, at one height all round the planet whatever the ground below is
-    // doing. The wind carries it off, faster than the cloud beneath because the wind is stronger
-    // up there, so it streams out downwind of what feeds it.
+    // cannot rise through, and spreads out sideways under it into a flat sheet. So an anvil grows
+    // from the top of a tower that has got all the way up, and from nothing else: it is joined to
+    // that tower, and spreads out from the tower's sides by as much as the tower has rising to
+    // spare, a cap hardly wider than the tower with a little to spare, a sheet joining up with
+    // its neighbours' with a lot. It lies at the top of the weather, at one height all round the
+    // planet whatever the ground below is doing. The wind up there draws it out downwind of its
+    // tower in one unbroken trail, fainter the further it has gone.
     float anvil = 0.0;
     float top = h + raised;             // how far up to the top of the weather, the same over hill and plain
-    if (top > 0.6)
+    if (top > 0.6 && top < CeilingAt)
     {
-        // How far the sheet is carried while its ice lasts. (Some minutes' worth of wind: a real
-        // anvil lasts longer and goes further, but this planet is a hundredth the size of a real one.)
-        float3 carriedOff = (east * wind.x + north * wind.y) * 800.0;
-        float3 half = normalize(rel - carriedOff * 0.5);
-        if (Lift.SampleLevel(Round, MapPlace(half), 5.0).b * rise.w * tuneB.z > 0.08)
+        // How far the sheet is drawn out: some minutes' worth of wind, and no more than a few
+        // towers' widths, so that it is still joined to the tower it came from. (tall.w: how much of that.)
+        float3 blows = east * wind.x + north * wind.y;
+        float speed = length(blows);
+        float3 along = blows / max(speed, 0.01);
+        float stream = min(speed * 800.0, cellHalf * 6.0) * tall.w;
+        if (Lift.SampleLevel(Round, MapPlace(normalize(rel - along * (stream * 0.5))), 5.0).b * rise.w * tuneB.z > 0.08)
         {
-            // Over what feeds it, and trailing off downwind of it, fainter the further it has gone.
-            // (Read a little to one side or another by soft noise, so its edge wanders and is not
-            // the straight edges of the map's cells.) What feeds it is the towers that have got
-            // to the top: the rising there, times how much of it the cells there make use of,
-            // the same sum as gives a tower its height. So the anvil is over the tall towers and
-            // nowhere else, one to a tower or a clump of them.
-            float3 wander = (Puff.SampleLevel(Tile, spot * (planet.w / 90000.0) + float3(0.41, 0.09, 0.77), 0).rga - 0.5) * 3000.0;     // (the same all the way up, or the sheet comes out in shelves)
-            float3 over = normalize(rel + wander), near = normalize(rel + wander - carriedOff * 0.5), off = normalize(rel + wander - carriedOff);
-            float2 overAt = MapPlace(over), nearAt = MapPlace(near), offAt = MapPlace(off);
-            float gotOver = Lift.SampleLevel(Round, overAt, 2.0).b * Vigour(over) * saturate(Map.SampleLevel(Round, overAt, 2.0).r * tuneB.x);
-            float gotNear = Lift.SampleLevel(Round, nearAt, 2.0).b * Vigour(near) * saturate(Map.SampleLevel(Round, nearAt, 2.0).r * tuneB.x) * 0.85;
-            float gotOff = Lift.SampleLevel(Round, offAt, 2.0).b * Vigour(off) * saturate(Map.SampleLevel(Round, offAt, 2.0).r * tuneB.x) * 0.7;
+            // The towers that could have fed the sheet here: the one right here, and those at four
+            // places upwind. Each gives a distance: how far the place there is outside the edge
+            // of a tower's sheet (the tower's side, moved out by as much as the tower has to
+            // spare; a long way outside where no tower has got to the top).
+            float edges[5];
+            float most = 0.0, nearest = 1e6;
+            [loop] for (int k = 0; k < 5; k++)
+            {
+                float outside;
+                float spare = Feeds(rel - along * (stream * (k * 0.25)), carried, one, two, turn, evenly, outside);
+                float sure = saturate(spare * 4.0);
+                edges[k] = outside * sure - spare * cellHalf * 3.0 + (1.0 - sure) * cellHalf * 4.0;
+                nearest = min(nearest, edges[k]);
+                most = max(most, spare);
+            }
 
-            // A tower gets to the top when that comes to 0.75 (see `level`). None until it does; from there the more there is to spare the further the sheet spreads.
-            float reaches = saturate((max(gotOver, max(gotNear, gotOff)) * rise.w * tuneB.z - 0.75) / 0.6);
-            float under = 1.0 - 0.3 * reaches * sqrt(reaches);      // thick over what feeds it, thinning to an edge
-            anvil = reaches * saturate((top - under) / 0.03) * saturate((1.0 - top) / 0.03);
+            // How far downwind of the nearest such tower this place is, as a share of how far the
+            // sheet is drawn out: nothing over the tower itself; else worked out between the two
+            // places it lies between, so that it changes evenly from one place to the next and
+            // the sheet comes out as one smooth wedge, not a step for each place looked at.
+            float gone = edges[0] < 0.0 ? 0.0 : -1.0;
+            for (int n = 1; n < 5; n++)
+                if (gone < 0.0 && edges[n] < 0.0)
+                    gone = (n - 1 + edges[n - 1] / (edges[n - 1] - edges[n])) * 0.25;
+
+            if (gone >= 0.0)
+            {
+                // Its shape from the side: flat on top, thickest over its tower, thinning evenly
+                // to nothing at its far end; drawn out further the more the tower has to spare.
+                // Thin at the edges and the underside. Smooth all over: it is ice spread out flat,
+                // and nothing is cut out of it.
+                //
+                // And it thins towards its rim all the way round, not only at its far end: it
+                // is as thick as it gets only well in from the edge, and comes down to nothing
+                // at the edge itself, so from the side it is a lens with a flat top and never a
+                // slab with a wall round it. (It was the same thickness right out to its edge,
+                // three tenths of the whole depth of the weather, and stood up from the cloud
+                // round it like something cut out with a pastry cutter.)
+                float left = saturate(1.0 - gone / max(saturate(most * 2.0), 0.05));
+                float inward = saturate(-nearest / (cellHalf * 3.0));
+                inward = inward * (2.0 - inward);
+                float thick = 0.18 * left * saturate(most * 2.5) * inward;
+                anvil = saturate(most * 4.0) * saturate(-nearest / (cellHalf * 1.2)) * saturate(left / 0.15)
+                    * saturate((top - (CeilingAt - thick)) / (thick * 0.6 + 0.01)) * saturate((CeilingAt - top) / 0.02);
+            }
         }
     }
 
@@ -542,7 +872,7 @@ float Cloud(float3 p, bool wisps, float away, out float h, out float rainy, out 
 
     // The anvil is ice, smooth and streaky, not heaped: the noise cuts it much less.
     float sheet = saturate((anvil - max(body, towers * saturate(inTower / skin))) * 4.0);
-    float heaped = 1.0 - 0.8 * sheet;
+    float heaped = 1.0 - sheet;
 
     // The cloud the weather model has here is cut down by noise at four sizes, one after another,
     // each working on what the one before left: clusters, then chunks out of the clusters, then
@@ -550,12 +880,9 @@ float Cloud(float3 p, bool wisps, float away, out float h, out float rainy, out 
     // and at no strength it is not there at all. (tuneA holds the four sizes, as the width of the
     // block of noise, which is about five of its lumps; tuneH the four strengths.)
     float d = cover;
-    // A tower is one mass of cloud: rising air fills it from the base up. The two largest sizes
-    // of noise, which cut right through ordinary cloud to part it into separate clouds, are kept
-    // out of towers altogether, sides as well as middle: cutting through, they left a tower's
-    // sides in loose pieces. A tower's sides get a noise of their own, further down, which only
-    // ever bites in from the outside.
-    float plain = heaped * (1.0 - foot);
+    // (None of these touches a tower: a tower is worked out apart, further down, as one mass with
+    // noise of its own that only ever bites in from the outside, and laid over what these leave.)
+    float plain = heaped;
 
     // Swirl: the place the noise is read at is pushed about by more of the same noise, larger, which bends and curls the shapes.
     float3 bend = 0.0;
@@ -590,7 +917,8 @@ float Cloud(float3 p, bool wisps, float away, out float h, out float rainy, out 
     // How hard the edge is: at 1 the cloud thins away gradually towards its edge, higher and it is solid nearly to the edge.
     // It is not cut off
     // at solid yet: how far past solid it goes says roughly how far inside the cloud the place is.
-    float field = d * tuneD.x;
+    // (An anvil is left as thin as it was made, whatever the edge hardness: it is thin ice cloud all through.)
+    float field = d * lerp(tuneD.x, 1.5, sheet);
 
     // 3 and 4. Detail and fine detail: rounded bites out of the outside of the body the first two
     // made, which leave the small rounded bumps of a heaped cloud between them. Each has its
@@ -600,8 +928,7 @@ float Cloud(float3 p, bool wisps, float away, out float h, out float rainy, out 
     // carved and the inside stays whole. Too far inside for either, they are not worked out.
     if (wisps && d > 0.0)
     {
-        // (Not in towers, which have edges of their own, above.)
-        float three = tuneH.z * heaped * (1.0 - foot) * Seen(away, tuneA.z), four = tuneH.w * heaped * (1.0 - foot) * Seen(away, tuneA.w);
+        float three = tuneH.z * heaped * Seen(away, tuneA.z), four = tuneH.w * heaped * Seen(away, tuneA.w);
         float rimThree = 1.0 + reach.z, rimFour = 1.0 + reach.w;
         if (three > 0.001 && field < rimThree)
         {
@@ -634,22 +961,27 @@ float Cloud(float3 p, bool wisps, float away, out float h, out float rainy, out 
     if (towers > 0.01 && inTower > -skin)
     {
         float deep = saturate(stormy.z / 3.0) * cellHalf;
-        float edging = stormy.y * (1.0 - sheet);
+        // (The same all the way up, into the anvil as well. The bites used to be left off where
+        // the anvil is, to keep the anvil smooth; but the anvil is worked out apart from the
+        // tower and takes no harm from them, and what was left smooth was the top of the tower
+        // itself: a plain drum with upright sides, the outline of its cell, standing up through
+        // the cloud wherever a tower had got to the top.)
+        float edging = stormy.y;
         if (edging > 0.001 && inTower < deep + skin)
         {
-            float first = Bites(Puff.SampleLevel(Tile, relOne / stormy.x + float3(0.29, 0.53, 0.07), 0), stormy.w);
-            float second = Bites(Puff.SampleLevel(Tile, relTwo / stormy.x + float3(0.71, 0.19, 0.67), 0), stormy.w);
+            float first = Bites(Puff.SampleLevel(Tile, sideOne / stormy.x + float3(0.29, 0.53, 0.07), 0), stormy.w);
+            float second = Bites(Puff.SampleLevel(Tile, sideTwo / stormy.x + float3(0.71, 0.19, 0.67), 0), stormy.w);
             float bite = min(Turns(first, second, turn, 0.38) * edging, 1.0);
             inTower -= bite * deep * saturate((deep + skin - inTower) / skin);
             open *= 1.0 - 0.5 * bite;
         }
 
         deep = saturate(stormy2.z / 3.0) * cellHalf;
-        edging = wisps ? stormy2.y * (1.0 - sheet) * Seen(away, stormy2.x) : 0.0;
+        edging = wisps ? stormy2.y * Seen(away / lasts.x, stormy2.x) : 0.0;
         if (edging > 0.001 && inTower > -skin && inTower < deep + skin)
         {
-            float first = Bites(Puff.SampleLevel(Tile, relOne / stormy2.x + float3(0.57, 0.13, 0.81), 0), stormy2.w);
-            float second = Bites(Puff.SampleLevel(Tile, relTwo / stormy2.x + float3(0.03, 0.69, 0.35), 0), stormy2.w);
+            float first = Bites(Puff.SampleLevel(Tile, sideOne / stormy2.x + float3(0.57, 0.13, 0.81), 0), stormy2.w);
+            float second = Bites(Puff.SampleLevel(Tile, sideTwo / stormy2.x + float3(0.03, 0.69, 0.35), 0), stormy2.w);
             inTower -= min(Turns(first, second, turn, 0.38) * edging, 1.0) * deep * saturate((deep + skin - inTower) / skin);
         }
 
@@ -705,7 +1037,12 @@ float Ridge(float3 p, int looks)
 // shallow layer at the bottom, a small part of the whole height, and looks spread evenly mostly
 // went over it, so that the shadow was the shadow of the towers and little else. They are close
 // together low down and further apart higher up.
-float ShadeBy(float3 p, int samples, bool whole)
+// `shift`: how far along its share of the line each look is taken, 0 to 1 (0.5, the middle, where
+// nothing else is asked for). With only two or three looks, taken always at the same places, the
+// same two or three heights of the weather were all that was ever asked about: cloud that lay
+// between them threw no shadow into the air and cloud that lay on one of them threw too much.
+// Given a different shift at each step of a walk, the looks between them cover every height.
+float ShadeAt(float3 p, int samples, bool whole, float shift)
 {
     float3 rel = p - planet.xyz;
     float r = length(rel);
@@ -721,7 +1058,7 @@ float ShadeBy(float3 p, int samples, bool whole)
     float all = leaves - enters, sum = 0.0;
     [loop] for (int j = 0; j < samples; j++)
     {
-        float along = (j + 0.5) / samples;
+        float along = (j + shift) / samples;
         float3 q = p + sun.xyz * (enters + all * along * along);
         float h, rainy;
         float open;
@@ -731,9 +1068,70 @@ float ShadeBy(float3 p, int samples, bool whole)
     return sum * all * 0.008 * ground.w * saturate(high * 8.0);
 }
 
+// How much of the sun's light comes out of the underside of cloud that is so thick (as ShadeAt
+// measures it) between a place and the sun: 1 with none in the way.
+//
+// Not what gets straight through. Hardly any light gets straight through a cloud: a few tens of
+// metres of it is enough to hide the sun's disc. But cloud does not take light in, it throws it
+// about, and a good deal of what goes in at the top comes out at the bottom after being thrown
+// about many times: that is why it is light under an overcast, and why the shadow of a small
+// cloud is only a dimming and the shadow of a storm is deep. How much comes through falls off
+// slowly with how thick the cloud is, one over one plus so much for each unit of thickness,
+// not by halves and halves again: so a thin cloud takes off a little, an ordinary heap about
+// half, a deep tower most, and there is every shade between. (Taken as only what gets
+// straight through, any real cloud's shadow was as dark as it could be, and the shadow was
+// either all there or not there at all, whatever the cloud.)
+float Passes(float thick)
+{
+    return 1.0 / (1.0 + 0.45 * thick);
+}
+
+float ShadeBy(float3 p, int samples, bool whole)
+{
+    return ShadeAt(p, samples, whole, 0.5);
+}
+
 float Shade(float3 p, int samples)
 {
-    return ShadeBy(p, samples, false);
+    return ShadeAt(p, samples, false, 0.5);
+}
+
+// The light of the flashes at a place in or near cloud (from the camera), with the cloud between the flash and the place
+// taken into account. A flash is inside its cloud, and its light has to come out through the cloud: so the cloud round the
+// channel glows from within, brightest near it and dimmer through more cloud, and the far side of a thick tower gets
+// little; and another cloud near by is lit on the side that faces the flash and left dark where the first cloud, or its own
+// bulk, is in the way. Three looks along the line from the place to the nearest part of the channel say how much cloud
+// that is. Light in cloud is thrown about, not simply stopped, so it falls away slowly with thickness, as the sun's does:
+// most of it is soon dimmed, but some gets a long way through.
+float3 FlashLit(float3 p)
+{
+    float3 sum = 0.0;
+    [loop] for (int f = 0; f < 2; f++)
+    {
+        if (flashAt[f].w > 0.0)
+        {
+            float3 a = flashAt[f].xyz, ab = (flashTo[f].w >= 0.0 ? flashTo[f].xyz : a) - a;
+            float along = saturate(dot(p - a, ab) / max(dot(ab, ab), 1.0));
+            float3 from3 = a + ab * along, d = p - from3;
+            float far2 = dot(d, d);
+            float gives = flashAt[f].w / (1.0 + far2 / (700.0 * 700.0));
+            if (gives > 0.002)
+            {
+                float thick = 0.0;
+                [loop] for (int j = 0; j < 3; j++)
+                {
+                    float3 q = from3 + d * ((j + 0.5) / 3.0);
+                    float h2, r2, o2;
+                    thick += Cloud(q, false, length(q), h2, r2, o2);
+                }
+
+                thick *= sqrt(far2) / 3.0 * 0.008 * ground.w;
+                sum += flashHue[f].rgb * (gives * (0.55 * exp(-0.3 * thick) + 0.3 * exp(-0.08 * thick) + 0.15 * exp(-0.02 * thick)));
+            }
+        }
+    }
+
+    return sum * max(sunGives.r, max(sunGives.g, sunGives.b));
 }
 
 // ---- the game's own shadow maps: where ships, blocks and the ground stand between a place and the sun ----
@@ -776,6 +1174,79 @@ float Layer(float low0, float low1, float over)
     return abs(fall) < 1e-3 ? exp(-low0 / over) : (exp(-low0 / over) - exp(-low1 / over)) / fall;
 }
 
+// How much rain is in the air at a place (from the planet's middle), `t` from the camera, for a stretch of sight line `pace` long.
+//   Where: below the base of the cloud there (worked out as the cloud works it out).
+//   How hard: by the cloud the drops fell out of (see Rains). That is not straight overhead.
+//   The cloud is carried along by the wind up where it is; nearer the ground the wind is
+//   slower, so the drops are left behind as they fall, further the further they have fallen:
+//   the curtain trails back from under its cloud, upwind (tall.z: by how much of the wind).
+//   How far down: in damp air, to the ground; in dry air the drops dry up on the way
+//   and the curtain fades out in mid air.
+float RainIn(float3 rel, float t, float pace)
+{
+    float r = length(rel);
+    if (r >= planet.w + sunGives.w)
+        return 0.0;
+
+    float3 spot = rel / r;
+    float2 at = MapPlace(spot);
+    float4 about = Map.SampleLevel(Round, at, 3.0);
+    if (about.r * tuneB.x <= 0.03)
+        return 0.0;
+
+    float4 lifted = Lift.SampleLevel(Round, Eased(at, float2(128.0, 64.0)), 2.0);
+    float broad = Lift.SampleLevel(Round, Eased(at, float2(32.0, 16.0)), 4.0).r * rise.x * airy.z;
+    float high = broad + max(lifted.r * rise.x - broad, 0.0) * saturate(lifted.a * 1.8);
+    float flat = clamp((t - 30000.0) / 50000.0, 0.0, 0.8);
+    float fallen = planet.w + high + lifted.g * rise.y + flat * (rise.z - lifted.r * rise.x) - r;
+    if (fallen <= 0.0)
+        return 0.0;
+
+    float3 east = normalize(float3(-spot.z, 0.0, spot.x) + float3(1e-5, 0.0, 0.0)), north = cross(east, spot);
+    float2 wind = (about.ba - 0.5) * 80.0;
+    float3 from = rel + (east * wind.x + north * wind.y) * (fallen / 8.0 * tall.z);       // (a raindrop falls at about 8 m/s)
+    float rate = Rains(from);
+    if (rate <= 0.0)
+        return 0.0;
+
+    // Rain falls out of cloud that is there to be seen, and out of nothing else. Rains goes by
+    // the weather's map and the pattern of the cells, which say where a shower belongs; the cloud
+    // as it is drawn has been bitten into and broken up after that, and a shower placed by the
+    // map alone came down through the gaps as well: in the clear middle of a ring of towers,
+    // beside a cloud and not under it. So the cloud itself is asked, as drawn with all its
+    // edges, low in it over where the drops set out: no cloud there, no rain from there.
+    float3 over = normalize(from);
+    float base = r + fallen;
+    float h1, r1, o1;
+    float above = Cloud(over * (base + more.x * tuneB.y * 0.35) + planet.xyz, true, t, h1, r1, o1);
+    above = max(above, Cloud(over * (base + more.x * tuneB.y * 0.9) + planet.xyz, true, t, h1, r1, o1));
+    rate *= saturate(above * 3.0);
+    if (rate <= 0.0)
+        return 0.0;
+
+    float dries = saturate((lifted.g - 0.35) / 0.65);
+    float rain = rate * 1.2e-3 * tall.y * saturate(fallen / 150.0) * exp(-fallen * dries / 400.0);
+
+    // Gusts. A gust carries the rain it meets along with it and leaves the air behind
+    // it thinner of rain: so rain does not fall evenly, it comes down in denser
+    // sheets with lighter air between, which sweep along with the wind. The
+    // pattern is the gusts' own, carried by the wind as they are. (Left out where
+    // a step of the walk is too long to show it.)
+    // (Read on the cloud base over where the drops set out, the same for every height they fall
+    // through: a sheet is a curtain from the cloud to the ground, leaning as the rain leans.
+    // It was read at the place itself, height and all, so it was denser in round patches
+    // hanging in the air, like balls, and not in curtains.)
+    float ripples = gusty.w * lasts.z * saturate(2.0 - pace / 80.0);
+    if (ripples > 0.001)
+    {
+        float3 set = normalize(from) * planet.w + planet.xyz + herePos.xyz - gusty.xyz;
+        float sheets = 0.6 * GustNoise(set / 128.0, 32.0) + 0.4 * GustNoise(set / 32.0, 128.0);
+        rain *= max(1.0 + ripples * 1.6 * (sheets * 2.0 - 1.0), 0.0);
+    }
+
+    return rain;
+}
+
 // The air along a line of sight, from the camera out to `end`: the light it sends towards the
 // camera (the blue of the sky, the paling of far things, the red of dusk) and how much of what
 // is behind it still shows. It is one sum for all of those, and for shafts of light as well:
@@ -785,7 +1256,7 @@ float Layer(float low0, float low1, float over)
 // (ships, blocks, ridges). The rest is walked in longer and longer steps and asks the cloud.
 // What is nearer than `split` (the cloud on this line, if any) and what is beyond it are handed
 // back apart, so the cloud can be put between them.
-void AirWalk(float3 dir, float end, float split, float start, out float3 nearLight, out float3 nearShows, out float3 farLight, out float3 farShows)
+void AirWalk(float3 dir, float end, float split, float start, bool rains, out float3 nearLight, out float3 nearShows, out float3 farLight, out float3 farShows)
 {
     nearLight = 0.0; farLight = 0.0;
     nearShows = 1.0; farShows = 1.0;
@@ -815,22 +1286,45 @@ void AirWalk(float3 dir, float end, float split, float start, out float3 nearLig
     float3 strength = tuneG.x * 0.25 * sunGives.rgb;
     float rays = saturate(tuneE.y), raysOver = max(tuneE.y, 1.0);
 
-    // Cloud over the camera, for the near stretch (asked once, not at every step).
-    float overhead = exp(-Shade(float3(0.0, 0.0, 0.0), 3));
-
+    // (A kilometre and a half, whatever the game's shadow maps say of themselves. It was tried as far as the furthest of
+    // them in use reaches: but the game does not redraw its far maps every frame, it takes them in turn, and says from
+    // frame to frame which are fit to use. So the stretch grew and shrank with every frame, and where it ended, where
+    // the air stops asking those maps and goes by cloud alone, showed as a ring of shadow round the camera that flashed.
+    // The near maps, which are drawn every frame, cover this much, and it is left at that.)
     float close = begin < 1.0 ? min(end, 1500.0) : begin;      // the near stretch only exists with the camera in the air
+
+    // Cloud's shadow along the near stretch. It is asked for at the camera, half way along the
+    // stretch and at its end, and taken evenly between those: three askings, not one at each of
+    // the twelve steps. (It used to be asked for at the camera only, and that one answer used
+    // for the whole stretch. So the air out to a kilometre and a half was all in shadow or all
+    // in sun by what was over the camera, and beyond that it went by what was really over it:
+    // the cloud's shadow in the air stopped short in a shell round the camera. Looking down, the
+    // line of sight reached the ground inside the shell, so the shadow never came down to the
+    // ground near by, and where the shell met the ground further off there was a line with dark
+    // above it and light below.)
+    float overhead = Passes(Shade(float3(0.0, 0.0, 0.0), 3)), overHalf = overhead, overEnd = overhead;
+    if (rays > 0.001 && begin < 1.0 && close > 50.0)
+    {
+        overHalf = Passes(ShadeAt(dir * (close * 0.5), 2, false, 0.3));
+        overEnd = Passes(ShadeAt(dir * close, 2, false, 0.7));
+    }
     float3 shows = 1.0;
     bool beyond = false;
-    [loop] for (int n = 0; n < 32; n++)
+    // (rooms.y: how many steps the air beyond is walked in. More, and a shaft of light far off in the haze is found and
+    // keeps its edges; each costs as much as any other.)
+    float farSteps = rooms.y >= 4.0 ? min(rooms.y, 64.0) : 20.0;
+    [loop] for (int n = 0; n < 76; n++)
     {
-        // Twelve steps close by, twelve beyond; in each the steps lengthen with distance.
+        // Twelve steps close by, and so many beyond; in each the steps lengthen with distance.
         bool near = n < 12;
+        if (!near && n - 12 >= farSteps)
+            break;
         if (near && close <= begin + 1.0)
             continue;
         float a = near ? begin : close, b = near ? close : end;
         if (b <= a + 1.0)
             continue;
-        float k = near ? n : n - 12, of = near ? 12.0 : 20.0;
+        float k = near ? n : n - 12, of = near ? 12.0 : farSteps;
         float t0 = a + (b - a) * (k / of) * (k / of), t1 = a + (b - a) * ((k + 1.0) / of) * ((k + 1.0) / of);
         float t = lerp(t0, t1, start), pace = t1 - t0;
 
@@ -866,7 +1360,12 @@ void AirWalk(float3 dir, float end, float split, float start, out float3 nearLig
 
         // (Near by, the game's shadow maps say where ships, blocks and near slopes shade the air; they
         // do not reach as far as a mountain's shadow at sunset, so the mountain is asked after as well.)
-        float lit = (near ? (tuneC.w > 0.5 ? SunReaches(p) : 1.0) * overhead : exp(-Shade(p, 2))) * (1.0 - Ridge(p, 6));
+        float part = saturate(t / max(close, 1.0)) * 2.0;
+        float overNear = part < 1.0 ? lerp(overhead, overHalf, part) : lerp(overHalf, overEnd, part - 1.0);
+        // (Beyond: two looks through the cloud at each step, at places along the sun's line that differ from step to step, see ShadeAt.
+        // From step to step only, the same in every pixel. They were made to differ from pixel to pixel as well, and the air is not
+        // built up over frames to average that away: it showed as a stipple over shadowed air and cloud that stayed put on the screen.)
+        float lit = (near ? (tuneC.w > 0.5 ? SunReaches(p) : 1.0) * overNear : Passes(ShadeAt(p, 2, false, frac(0.5 + n * 0.618)))) * (1.0 - Ridge(p, 6));
         lit = 1.0 - (1.0 - lit) * rays;
 
         float noon = dot(rel, sun.xyz) / r;
@@ -904,17 +1403,38 @@ void AirWalk(float3 dir, float end, float split, float start, out float3 nearLig
             }
         }
 
+        // Rain. Under cloud that is raining the air is full of falling drops, which scatter and
+        // block light as mist does, only far more of them: a grey curtain hanging from the cloud
+        // base, seen from as far off as the cloud is, and lit and shaded by the same sum as the
+        // rest of the air, so a shaft of sunlight shows up in it brighter than in the air round it. (See RainIn.)
+        // (Looked for at several places along a step where the step is long, and the mean taken.
+        // A shower is a kilometre or two across and has sharp sides, and far off a step of this
+        // walk is several kilometres: asked after at one place in the step, a whole step was full
+        // of rain or had none, and the rain showed as great curved bands and layers, each a
+        // step's shell round the camera, speckled where one pixel's step caught it and the next's did not.)
+        float rain = 0.0;
+        if (rains && tall.y > 0.001)
+        {
+            int looks = (int)clamp(ceil(pace / 100.0), 1.0, 6.0);       // (close by as well, where a step is a couple of hundred metres and a curtain's edge is far sharper than that)
+            [loop] for (int look = 0; look < looks; look++)
+            {
+                float tr = t0 + pace * (look + start) / looks;
+                rain += RainIn(dir * tr - planet.xyz, tr, pace / looks);
+            }
+            rain /= looks;
+        }
+
         // The mist and dust are what a shaft of light shows up in. Shafts set past 1 are pushed
         // further than life by having the sunlit mist and dust send on more of the sun's light
         // towards the eye: the beams are brighter. Nothing is taken from the air in shadow and
         // there is no more or less mist than before; only the lit part of it is brighter.
-        float3 scatter = blue * thick * blueWay + (grey * thick + mist * damp) * greyWay * raysOver;
-        float3 stops = blue * thick + (grey * thick + mist * damp) * 1.1;
+        float3 scatter = blue * thick * blueWay + (grey * thick + mist * damp + rain) * greyWay * raysOver;
+        float3 stops = blue * thick + (grey * thick + mist * damp + rain) * 1.1;
         // Light the air sends on a second time: what comes at it from all round (the sky above, the lit
         // ground below), sent on evenly. (Twice their sum is their mean over all directions, in the measure `strength` is in.)
         float3 fromSky, fromGround;
         AllRound(rel, fromSky, fromGround);
-        float3 glow = (Sunlight(rel) * lit * scatter + (fromSky + fromGround) * 2.0 * (blue * thick + mist * damp)) * strength;
+        float3 glow = (Sunlight(rel) * lit * scatter + (fromSky + fromGround) * 2.0 * (blue * thick + grey * thick + mist * damp + rain)) * strength;
 
         // Each step: its light, dimmed by the air already passed; then it dims what is beyond it.
         float3 passes = exp(-stops * pace);
@@ -946,6 +1466,16 @@ struct Walked { float4 colour : SV_Target0; float4 far : SV_Target1; float4 air 
 //    far:    r = how far off the cloud is, g = cloud shadow on what the game drew (only used if the game's own
 //            sunlight could not be given it), b = how far off what the game drew is, a = 1 if `air` was worked out here.
 //    air:    the air alone, as far as what the game drew, for lines stopped short of the cloud by something solid.
+// How many steps the walk takes over one or two stretches of a line (the second `again` on from the
+// camera, and none if it has no length), with a step `first` long by the camera that grows by `grow` for each metre further off.
+float StepsFor(float grow, float first, float from, float one, float again, float two)
+{
+    float n = log((first + grow * (from + one)) / (first + grow * from));
+    if (two > 0.0)
+        n += log((first + grow * (again + two)) / (first + grow * again));
+    return n / log(1.0 + grow);
+}
+
 Walked PSWalk(VOut i)
 {
     Walked o;
@@ -959,7 +1489,7 @@ Walked PSWalk(VOut i)
     float3 dir = Line(uv, stretch);
 
     float from, to, again, until;
-    bool enters = Slab(dir, from, to, again, until);
+    bool enters = Stretches(dir, from, to, again, until);
 
     // What the game drew here, if anything, and how far off it is.
     float drawn = Depth.SampleLevel(Exact, uv, 0);
@@ -967,7 +1497,7 @@ Walked PSWalk(VOut i)
 
     // Cloud shadow on it, unless the game's own sunlight has already been given it.
     if (drawn > 0.0 && tuneE.x > 0.0 && tuneF.w < 0.5)
-        o.far.g = 1.0 - exp(-ShadeBy(dir * surface, 8, true));
+        o.far.g = 1.0 - Passes(ShadeBy(dir * surface, 8, true));
 
     // A different number for every pixel, and for every frame. Neighbouring pixels get numbers as
     // unlike as can be, so what the steps miss comes out as fine even grain and not as blotches,
@@ -1015,7 +1545,7 @@ Walked PSWalk(VOut i)
             {
                 float3 p = dir * (airFrom + pace * (n + start));
                 float amount = exp(-max(length(p - planet.xyz) - tuneF.y, 0.0) / tuneF.x) * pace;
-                litAir += amount * exp(-Shade(p, 2));
+                litAir += amount * Passes(Shade(p, 2));
                 allAir += amount;
             }
 
@@ -1047,7 +1577,7 @@ Walked PSWalk(VOut i)
     o.far.r = from + 0.5 * near;
 
     float through = 1.0;        // how much of what is behind the cloud still shows
-    float3 light = 0.0;
+    float3 light = 0.0, flashed = 0.0;     // (flashed: the light of lightning on the cloud and rain of this line, not built up over frames)
     float reached = 0.0, counted = 0.0;
     if (near + beyond >= 1.0)
     {
@@ -1066,16 +1596,34 @@ Walked PSWalk(VOut i)
         //
         // more.y is the most close looks one line may have. How many the line would take at the
         // lengths set is worked out first (from its whole length with nothing solid in the way,
-        // so neighbouring lines agree); if that is more than it may have, every step on the line
-        // is made longer by the same share, the first included. (Lengthening only the later ones
-        // put every pixel's far steps at the same few distances, and a thin sheet of cloud out
-        // there came out as a stack of plates, one to each step.)
+        // so neighbouring lines agree). If that is more than it may have, the step by the camera
+        // is kept as it is set and the steps are made to grow faster with distance, by just as
+        // much as brings the line within what it may have: so cloud close by keeps its
+        // fineness, and what is given up is far cloud. (Before, every step on the line was made
+        // longer by the same share, the near ones too: with far cloud in view the step set for
+        // near cloud was never the one used, and the most steps on a line was what decided how
+        // fine everything was, near and far alike.) Only if no rate of growing is enough is
+        // every step made longer.
         float steps = more.y, looks = 0.0;
-        float wanted = log((more.z + tuneG.z * (from + wholeNear)) / (more.z + tuneG.z * from)) / log(1.0 + tuneG.z);
-        if (wholeBeyond > 0.0)
-            wanted += log((more.z + tuneG.z * (again + wholeBeyond)) / (more.z + tuneG.z * again)) / log(1.0 + tuneG.z);
-        float longer = max(wanted / steps, 1.0);
-        float stepNear = more.z * longer, stepGrow = tuneG.z * longer;
+        float stepNear = more.z, stepGrow = tuneG.z;
+        float wanted = StepsFor(stepGrow, stepNear, from, wholeNear, again, wholeBeyond);
+        if (wanted > steps)
+        {
+            float slow = stepGrow, fast = max(stepGrow, 1.0);
+            [loop] for (int fit = 0; fit < 8; fit++)
+            {
+                float tried = sqrt(slow * fast);
+                if (StepsFor(tried, stepNear, from, wholeNear, again, wholeBeyond) > steps)
+                    slow = tried;
+                else
+                    fast = tried;
+            }
+
+            stepGrow = fast;
+            float longer = max(StepsFor(fast, stepNear, from, wholeNear, again, wholeBeyond) / steps, 1.0);
+            stepNear *= longer;
+            stepGrow *= longer;
+        }
 
         // The air between the camera and the cloud: how much there is out to space along this line, from the camera.
         float airHere = AirOut(-planet.xyz, dir);
@@ -1089,10 +1637,18 @@ Walked PSWalk(VOut i)
         float phase = 0.7 + 0.3 * min(onward / 0.4, 6.0);
         float rim = min(0.0975 / pow(max(1.9025 - 1.9 * towards, 0.0005), 1.5) * 0.02, 9.0);
 
+        float baseOut = Meets(dir, planet.w).y;      // where the line leaves the air under the cloud base
         bool second = false;
         float t = from + (stepNear + stepGrow * from) * grain;
         float last = to;
-        [loop] for (int k = 0; k < 224; k++)
+        // (For the rain: how light is thrown on by drops. Mist throws nearly all of it onwards, so it is bright only looked at
+        // towards the sun. A raindrop is a thousand times the size and throws a good share of it out all round as well, off
+        // its faces and back from inside: half of it is taken as going evenly every way. That is what lets a shaft of
+        // sunlight show in falling rain from the side, sunlit rain bright against the rain in the cloud's shadow beside it;
+        // with the mist's rule alone the sun's part was next to nothing except towards the sun, and no shaft showed.)
+        float dropWay = 0.5 + 0.5 * min(0.4224 / pow(max(1.5776 - 1.52 * towards, 0.002), 1.5), 12.0);
+        float3 dropLight = tuneG.x * 0.25 * sunGives.rgb / 1.1;
+        [loop] for (int k = 0; k < 320; k++)
         {
             if (through < 0.02)
                 break;
@@ -1114,18 +1670,63 @@ Walked PSWalk(VOut i)
             // Nothing on the map for a few kilometres round: on, in long strides.
             float3 rel = p - planet.xyz;
             float2 place = MapPlace(normalize(rel));
-            if (Map.SampleLevel(Round, place, 2.0).r * tuneB.x < 0.015 && Lift.SampleLevel(Round, place, 5.0).b * rise.w * tuneB.z < 0.015)
+            float4 round4 = Map.SampleLevel(Round, place, 2.0);
+            float lifts5 = Lift.SampleLevel(Round, place, 5.0).b * rise.w * tuneB.z;
+            if (round4.r * tuneB.x < 0.015 && lifts5 < 0.015)
             {
                 t += stride * 4.0;
                 continue;
             }
 
-            looks += 1.0;
-            if (looks > steps * 1.5)
-                break;
+            // Under the cloud base there is only rain to find, and rain needs either rain on the weather's map or air rising
+            // hard enough for a shower, somewhere within a few kilometres: with neither, on in long strides (but never past where
+            // the line comes up out through the base, into the cloud). Without this every line under a cloudy sky was looked
+            // at closely all the way from the camera to the cloud, rain or no rain, which cost a great deal for nothing.
+            if (dot(rel, rel) < planet.w * planet.w && (tall.y <= 0.001 || (round4.g < 0.002 && lifts5 < 0.004)))
+            {
+                // (Coming up to the base, the walk into the cloud begins a different part of a step in for every pixel and frame, as it
+                // does from the camera: begun at the base itself in every pixel alike, the cloud above came out sliced into bands.)
+                t = t + stride * 4.0 > baseOut && baseOut > t ? baseOut + stride * grain : t + stride * 4.0;
+                continue;
+            }
+
+            // (Only looks inside the slab count against how many a line may have: the rain under it does not take from the cloud's fineness.)
+            if (dot(rel, rel) >= planet.w * planet.w)
+            {
+                looks += 1.0;
+                if (looks > steps * 1.5)
+                    break;
+            }
 
             float h, rainy, open;
             float d = Cloud(p, true, t, h, rainy, open);
+            float flashes = 0.0;        // how much of a flash's light this step would send to the eye, cloud or rain (worked out once, below)
+
+            // Rain, under the cloud. The air is full of falling drops, which throw light on and
+            // stop it as mist does, only far more of them: lit by the sun where the sun gets to
+            // them past the cloud (so a shaft of sunlight shows in the rain), and by the sky and
+            // the ground all round.
+            if (d <= 0.0 && h <= 0.0 && tall.y > 0.001)
+            {
+                float drops = RainIn(rel, t, stride);
+                if (drops > 0.0)
+                {
+                    float sunOn = Passes(ShadeAt(p, 4, false, grainToo)) * (1.0 - Ridge(p, 6));       // (four looks towards the sun, not two: the edge of a shaft is the edge of a cloud, and wants finding)
+                    if (tuneC.w > 0.5 && t < 1500.0)
+                        sunOn *= SunReaches(p);
+                    sunOn = 1.0 - (1.0 - sunOn) * saturate(tuneE.y);
+                    float3 skyOn, groundOn;
+                    AllRound(rel, skyOn, groundOn);
+                    float3 lights = (Sunlight(rel) * sunOn * dropWay * max(tuneE.y, 1.0) + (skyOn + groundOn) * 2.0) * dropLight;
+                    float taken = 1.0 - exp(-drops * 1.1 * stride);
+                    light += through * taken * lights;
+                    flashes = through * taken * (tuneG.x * 0.6);       // (and the rain, lit by a flash: kept apart likewise)
+                    reached += through * taken * t;
+                    counted += through * taken;
+                    through *= 1.0 - taken;
+                }
+            }
+
             t += stride;
             if (d > 0.002)
             {
@@ -1215,18 +1816,33 @@ Walked PSWalk(VOut i)
 
                 float stops = 1.0 - exp(-d * thickness * stride);
                 light += through * stops * shade;
+                // Lightning lights the cloud from inside: brightest round the flash, through the bulges more than the creases.
+                // Kept apart from the rest of the cloud's light, which is built up over many frames: a flash is over in a few
+                // frames, and built up with the rest it lingered in the kept picture and faded out slowly over the whole sky
+                // long after it was gone. It is handed on with the air instead, which is fresh every frame.
+                flashes = through * stops * ((0.4 + 0.6 * open) * 3.0 * ground.y);
                 reached += through * stops * (t - stride);
                 counted += through * stops;
                 through *= 1.0 - stops;
             }
 
+            // (The one place in the walk the flash's light is asked for, for cloud and rain alike: the compiler writes the
+            // whole of the cloud out afresh wherever it is asked for, and asked for in two places the walk took ten minutes to build.)
+            if (flashes > 0.0 && flashAt[0].w + flashAt[1].w > 0.0)
+                flashed += flashes * FlashLit(p);
         }
 
         if (counted > 0.001)
             o.far.r = reached / counted;
     }
 
-    o.colour = float4(light, 1.0 - through);
+    // The walk stops once only a fiftieth of what is behind still shows, and that fiftieth was
+    // left showing. By day it is nothing. At dusk and at night the picture is brightened many
+    // times over for the eye, and a fiftieth of a star or of a bright sky is plain to see: stars
+    // shone through the thickest cloud. So what is left when the walk stops counts as nothing,
+    // and the rest is stretched to match, so thin cloud is as it was.
+    through = saturate((through - 0.02) / 0.98);
+    o.colour = float4(light + (ownAir ? 0.0 : flashed), 1.0 - through);       // (without our own air there is nowhere fresh to put a flash, and it goes in with the rest)
 
     // Our own air, on every line: what is in front of the cloud on it, and what is beyond. It is
     // not put into the cloud's picture, which is kept and built up over frames: it is handed on
@@ -1241,8 +1857,8 @@ Walked PSWalk(VOut i)
     {
         float3 l0, s0, l1, s1;
         float still = 0.5 + (Blue.Load(int3((int2(i.pos.xy) + int2(11, 37)) & 63, 0)) - 0.5) * 0.5;       // (half a step's spread: a whole step's left the air speckled where shadow lies in it)
-        AirWalk(dir, really, counted > 0.001 && !hidden ? o.far.r : 1e9, still, l0, s0, l1, s1);
-        o.air = float4(l0, dot(s0, float3(0.3, 0.5, 0.2)));
+        AirWalk(dir, really, counted > 0.001 && !hidden ? o.far.r : 1e9, still, false, l0, s0, l1, s1);
+        o.air = float4(l0 + s0 * flashed, dot(s0, float3(0.3, 0.5, 0.2)));       // (the flash's light on the cloud, seen through the air in front of it)
         o.behind = float4(l1, dot(s1, float3(0.3, 0.5, 0.2)));
         o.far.a = counted > 0.001 && !hidden ? 2.0 : 1.0;       // 2 = there is cloud on this line, and the air is split at it
     }
@@ -1266,7 +1882,24 @@ float4 PSKeep(VOut i) : SV_Target
     // Where this bit of cloud was on the screen last frame.
     float stretch;
     float3 dir = Line(i.uv, stretch);
-    float3 place = dir * far - wasAt.xyz;
+    // The cloud itself has moved since: the wind carries its shapes along (see `carried` in Cloud),
+    // and at a fast time speed that is a long way in one frame. Looked for where the camera's
+    // own moving puts it and no further, what was kept was of the cloud beside this bit, and
+    // the cloud dragged a smear of itself along as it drifted. So it is looked for where the
+    // wind had it a frame ago. (falls4.w: how far the drifting has gone on this frame.)
+    float3 nowAt = dir * far;
+    if (falls4.w > 0.0)
+    {
+        float3 spot = normalize(nowAt - planet.xyz);
+        float2 where = MapPlace(spot);
+        float4 cell = Map.SampleLevel(Round, where, 0);
+        float3 east = normalize(float3(-spot.z, 0.0, spot.x) + float3(1e-5, 0.0, 0.0)), north = cross(east, spot);
+        float2 wind = (cell.ba - 0.5) * 80.0;
+        float lifts = saturate(Lift.SampleLevel(Round, Eased(where, float2(128.0, 64.0)), 2.0).b * rise.w * tuneB.z) * 5.0;
+        nowAt -= (east * wind.x + north * wind.y + spot * lifts) * (more.w * falls4.w);
+    }
+
+    float3 place = nowAt - wasAt.xyz;
     float ahead = -dot(place, wasBack.xyz);
     if (ahead <= 1.0)
         return now;
@@ -1286,10 +1919,192 @@ float4 PSKeep(VOut i) : SV_Target
     // left nearly alone so it can go on smoothing for as many frames as are asked for (held hard,
     // small bits of cloud flicker, because each frame's nudged picture catches them differently).
     // The more the camera moves or turns, the harder it is held.
-    float4 room = (most - least) * lerp(4.0, 0.25, tuneF.z) + lerp(0.5, 0.01, tuneF.z);
+    // (With the camera still it used to be left almost alone, four times the spread round about
+    // and half as much again: nothing was ever turned away, and cloud that changed, as it does
+    // all the time, left its old self showing for as many frames as the picture is built up over.)
+    float4 room = (most - least) * lerp(1.2, 0.25, tuneF.z) + lerp(0.08, 0.01, tuneF.z);
+
+    // Beside anything solid that is nearer than the cloud (a ship, a tower, a ridge) what was kept
+    // is not to be trusted: a moment ago that thing may have been in front of this bit of sky,
+    // and what was kept for it then is nothing at all. Left to build up from that, the cloud
+    // newly uncovered behind a moving ship came in over as many frames as the picture is built
+    // up over, and showed as a pale trail drawn out behind it. So within two cells of such an
+    // edge the kept picture is held hard to what is seen round about now.
+    float edge = 0.0;
+    [unroll] for (int n = 0; n < 8; n++)
+    {
+        float2 off = float2(n < 4 ? (n < 2 ? 1.0 : 2.0) * (n % 2 == 0 ? 1.0 : -1.0) : 0.0, n >= 4 ? (n < 6 ? 1.0 : 2.0) * (n % 2 == 0 ? 1.0 : -1.0) : 0.0);
+        edge = max(edge, Far.SampleLevel(Exact, at + off * shift.zw, 0).b < far * 0.98 ? 1.0 : 0.0);
+    }
+
+    room = lerp(room, 0.01, edge);
     was = clamp(was, least - room, most + room);
 
+    // (Held to what is seen now, but still built up over frames: replaced outright with this frame's rough picture, the edge of every window bar had a band of hatching along it.)
     return lerp(was, now, tuneD.w);
+}
+
+// ---- the light of the sky -------------------------------------------------------------------------
+// The game lights a surface with its sun and with one even light from all round that knows nothing of
+// this sky. At sunset its sun is gone and the ground is black, though a quarter of the sky may be
+// blazing red cloud. So the sky as it is drawn here is looked at all round, coarsely, and what it
+// sends is given to the game to light surfaces with in place of its own even light.
+//
+// First, the light coming from each direction: a picture 32 by 16 (fine enough to be seen mirrored in wet ground and in a ship's side as well), the whole sphere, east and west
+// across and up and down the picture. Each is one rough look that way: the cloud in a few long
+// steps with a simple sum for its light, the air as it is always walked, and for the half that
+// looks down, the ground as the sun and the sky light it.
+float3 ProbeWay(float2 uv)
+{
+    float lon = (uv.x - 0.5) * 6.2831853, lat = (0.5 - uv.y) * 3.1415927;
+    return float3(cos(lat) * cos(lon), sin(lat), cos(lat) * sin(lon));
+}
+
+float4 PSProbe(VOut i) : SV_Target
+{
+    float3 dir = ProbeWay(i.uv);
+
+    // The ground, where the look meets it.
+    float2 lands = Meets(dir, tuneF.y);
+    bool down = lands.y > lands.x && lands.x > 0.0;
+    float reach = down ? lands.x : 1e9;
+    float3 beyond = 0.0;
+    if (down)
+    {
+        float3 place = dir * reach, rel = place - planet.xyz;
+        float3 fromSky, fromGround;
+        AllRound(rel, fromSky, fromGround);
+        float noon = max(dot(normalize(rel), sun.xyz), 0.0);
+        beyond = (Sunlight(rel) * noon * Passes(Shade(place, 2)) * (1.0 - Ridge(place, 6)) + fromSky) * 0.18 * ground.y * sunGives.rgb;
+    }
+
+    // The cloud on the way.
+    float3 light = 0.0;
+    float through = 1.0, reached = 0.0, counted = 0.0;
+    float from, to, again, until;
+    if (Slab(dir, from, to, again, until) && from < reach)
+    {
+        to = min(to, reach);
+        float stride = (to - from) / 10.0;
+        [loop] for (int k = 0; k < 10; k++)
+        {
+            float t = from + stride * (k + 0.5);
+            float3 p = dir * t, rel = p - planet.xyz;
+            float h, rainy, open;
+            float d = Cloud(p, false, t, h, rainy, open);
+            if (d > 0.002)
+            {
+                float between = ShadeAt(p, 2, false, 0.5);
+                float sunlight = (0.45 * exp(-between) + 0.4 * exp(-0.35 * between) + 0.15 * exp(-0.1 * between)) * (1.0 - Ridge(p, 6));
+                float3 fromSky, fromGround;
+                AllRound(rel, fromSky, fromGround);
+                float3 shade = (Sunlight(rel) * sunlight + (fromSky * lerp(0.3, 1.0, h) + fromGround * lerp(1.0, 0.3, h)) * tuneC.y) * ground.y * sunGives.rgb;
+                float stops = 1.0 - exp(-d * 0.008 * ground.w * stride);
+                light += through * stops * shade;
+                reached += through * stops * t;
+                counted += through * stops;
+                through *= 1.0 - stops;
+            }
+        }
+    }
+
+    // And the air, in front of the cloud and beyond it.
+    float3 l0, s0, l1, s1;
+    AirWalk(dir, reach, counted > 0.001 ? reached / counted : 1e9, 0.5, true, l0, s0, l1, s1);
+    // (Held to what a picture can hold: nothing less than none, nothing past ten thousand, and a sum that came to no number at
+    // all counts as none. One such cell is added into the light on every surface, and all of that light is then no number either.)
+    return float4(min(max(l0 + s0 * (light + through * (l1 + s1 * beyond)), 0.0), 1e4), 1.0);
+}
+
+// How hard it is raining where the camera is, as drawn: the very sum the rain in the air is drawn
+// by (RainIn), asked at the camera's own place, for the plugin to read back. So the rain that is felt
+// (drops falling round the camera, on glass and the visor, the wet on surfaces, the sound) begins and
+// ends where the curtain that is seen does. (As the rate times the amount, before it is held to 1.)
+//
+// And round the camera, as a map: 384 by 384 places at the camera's height, east and north of it out
+// to two and a half times as far as falling drops are drawn (a cell a metre or two across). Each drop seen falling asks this map whether it
+// is raining where the drop is, not where the camera is: so standing dry beside a curtain of rain
+// the drops are seen inside the curtain and not round the camera, and walking into it they begin
+// at its edge. (Rain varies across the country far more than up and down, so one height does.)
+float RainReach()
+{
+    // (Two and a half times as far as drops are drawn: a drop well above or below the camera is looked up where the rain
+    // it belongs to crosses the camera's height, and in a strong wind that is a long way to one side of it.)
+    return max(fallsAt.w, 100.0) * 2.5;
+}
+
+float4 PSRainMap(VOut i) : SV_Target
+{
+    float2 off = (i.uv - 0.5) * 2.0 * RainReach();
+    float3 place = fallsSide.xyz * off.x + fallsNorth.xyz * off.y;
+    return RainIn(place - planet.xyz, length(off), 1.0) / 1.2e-3;
+}
+
+// (r: at the camera. g: the most anywhere on the map, so the plugin knows whether there are any drops to draw at all.)
+float4 PSHere(VOut i) : SV_Target
+{
+    float most = 0.0;
+    [loop] for (int y = 0; y < 384; y += 12)
+        [loop] for (int x = 0; x < 384; x += 12)
+            most = max(most, RainMap.Load(int3(x, y, 0)));
+    return float4(RainIn(-planet.xyz, 0.0, 1.0) / 1.2e-3, most, 0.0, 0.0);
+}
+
+// Then the light that falls on a surface facing each way: a picture 8 by 4 of surfaces, each
+// lit by all of the first picture that is on its side, most by what is square on to it. (As a
+// white surface would show it: so much light, over pi.) falls3.z: how much of it is used;
+// falls3.w: how much of the game's own even light is kept beside it (carried in the picture's
+// fourth number as one more than that, which is also how the game's shaders know it is there).
+//
+// The picture has a fifth row that is not light: it carries where the planet's middle is from the
+// camera and how big the planet is, and which way the sun is. With those the game's lighting can
+// tell how much daylight there is at each surface it lights, against how much there was where
+// the sky was looked at, and give a far hillside on the night side less of this light and one
+// further into the day more. (falls4.xyz, in this go only: where the sky was looked at from, from the camera.)
+float4 PSGather(VOut i) : SV_Target
+{
+    // (Sixth and seventh rows: the maps of the grids near by, as the falling rain has them: for each of up to four, the three
+    // rows that turn a place from the camera into a cell of its map, twelve in all, and then the four boxes. With those the
+    // game's lighting can tell whether a grid stands the way a surface mirrors. How many there are goes in the fifth row.)
+    if (i.pos.y >= 5.0)
+    {
+        int k = ((int)i.pos.y - 5) * 8 + (int)i.pos.x;
+        if (k < 12)
+            return roomRow[k];
+        return roomBox[k - 12];
+    }
+
+    if (i.pos.y >= 4.0)
+        return i.pos.x < 1.0 ? float4(planet.xyz + falls4.xyz, tuneF.y) : i.pos.x < 2.0 ? float4(sun.xyz, falls3.z) : i.pos.x < 3.0 ? float4(fallsSide.w, fallsNorth.w, falls2.y, 0.0) : float4(rooms.x, 0.0, 0.0, 0.0);     // (third: how bright the sky is mirrored, and how sharply)
+
+    float3 facing = ProbeWay(float2(i.uv.x, i.pos.y / 4.0));
+    float3 sum = 0.0;
+    [loop] for (int y = 0; y < 64; y++)
+    {
+        float lat = (0.5 - (y + 0.5) / 64.0) * 3.1415927;
+        float patch = cos(lat) * (6.2831853 / 128.0) * (3.1415927 / 64.0);
+        [loop] for (int x = 0; x < 128; x++)
+        {
+            float3 way = ProbeWay(float2((x + 0.5) / 128.0, (y + 0.5) / 64.0));
+            sum += ProbeSky.Load(int3(x, y, 0)).rgb * (max(dot(facing, way), 0.0) * patch);
+        }
+    }
+
+    // Lightning, on everything: each flash lit just now is a light in the sky, on the side of a surface that faces it and a
+    // little all round (the cloud it lights is wide). This is not scaled by how much of the sky's light is in use: a flash
+    // is as bright as it is.
+    float3 flashed = 0.0;
+    [unroll] for (int f = 0; f < 2; f++)
+    {
+        if (flashAt[f].w > 0.0)
+        {
+            float3 to = flashAt[f].xyz - falls4.xyz;
+            float far2 = max(dot(to, to), 1.0);
+            flashed += flashHue[f].rgb * (flashAt[f].w * (0.75 * max(dot(facing, to / sqrt(far2)), 0.0) + 0.25) / (1.0 + far2 / (2500.0 * 2500.0)));
+        }
+    }
+
+    return float4(sum / 3.1415927 * falls3.z + flashed * (0.5 * max(sunGives.r, max(sunGives.g, sunGives.b)) * ground.y), 1.0 + saturate(falls3.w));
 }
 
 // Before the game lights the world: cloud shadow on everything it drew, on a small picture...
@@ -1300,7 +2115,7 @@ float PSShade(VOut i) : SV_Target
     float drawn = Depth.SampleLevel(Exact, i.uv, 0);
     if (drawn <= 0.0)
         return 0.0;
-    return 1.0 - exp(-ShadeBy(dir * (abs(lens.w / (drawn + lens.z)) * stretch), 10, true));
+    return 1.0 - Passes(ShadeBy(dir * (abs(lens.w / (drawn + lens.z)) * stretch), 10, true));
 }
 
 // ...which is then multiplied into the game's own picture of where the sun reaches (1 lit, 0 in
@@ -1376,6 +2191,211 @@ float Stars(float3 dir, float solid, float3 added)
     return lerp(seen, 1.0, saturate((dot(dir, sun.xyz) - 0.995) / 0.004));
 }
 
+// Whether something stands in the rain's way before it gets to a place (from the camera): 1 if so.
+// Rain comes down a slant, by the wind: so the dry place behind a wall is not straight under its
+// top but leans downwind of it, there is no rain under a roof with open sides, and as a gust
+// passes the dry place shifts. It is found by going back from the place the way the rain came,
+// a cell at a time for up to ten cells, through the map each grid near by keeps of which of its
+// cells are solid and which are in a sealed room (the surface effects use the same maps to keep
+// rain off what is indoors). Only grids: the ground's own overhangs are not in any map.
+float RainStopped(float3 place)
+{
+    int count = (int)(rooms.x + 0.5);
+    [loop] for (int e = 0; e < count; e++)
+    {
+        float4 r0 = roomRow[e * 3], r1 = roomRow[e * 3 + 1], r2 = roomRow[e * 3 + 2], box = roomBox[e];
+        float3 cell = float3(dot(r0.xyz, place) + r0.w, dot(r1.xyz, place) + r1.w, dot(r2.xyz, place) + r2.w);
+        if (any(cell < -11.0) || any(cell > box.xyz + 11.0))
+            continue;
+
+        float3 upwind = float3(dot(r0.xyz, -rainWay.xyz), dot(r1.xyz, -rainWay.xyz), dot(r2.xyz, -rainWay.xyz));
+        upwind /= max(max(abs(upwind.x), max(abs(upwind.y), abs(upwind.z))), 1e-4);     // a cell at a time along whichever way it goes fastest, so no cell is stepped over
+        [loop] for (int j = 0; j < 10; j++)
+        {
+            // (From the next cell on, not the drop's own. The map has one answer for a whole cell, and a cell with a sloped block
+            // or a half block in it counts as solid all through: so a drop falling through the open half of such a cell, just over
+            // a sloping roof, was taken to be inside the block, and no rain fell near a roof of slopes. A drop that really is inside
+            // a block cannot be seen anyway, and one in a sealed room still has the room, or its roof, in the next cell up.)
+            float3 c = cell + upwind * (j + 1.0);
+            if (all(c >= 0.0) && all(c < box.xyz) && Rooms.Load(int4((int3)c + int3((int)(box.w + 0.5), 0, 0), 0)) > 0.5)
+                return 1.0;
+        }
+    }
+
+    return 0.0;
+}
+
+// Whether a grid's blocks stand between a lamp and a place its light would fall (both from the
+// camera): 1 if so. A lamp shut in a building lights the room it is in, not the rain outside.
+// Gone through the same maps as RainStopped, a cell at a time from the lamp towards the place
+// for up to 24 cells (the walls round a lamp are near the lamp), beginning a cell and a half
+// out from the lamp: the lamp is a block itself and its own cell is solid.
+float LampWalled(float3 lamp, float3 place)
+{
+    int count = (int)(rooms.x + 0.5);
+    [loop] for (int e = 0; e < count; e++)
+    {
+        float4 r0 = roomRow[e * 3], r1 = roomRow[e * 3 + 1], r2 = roomRow[e * 3 + 2], box = roomBox[e];
+        float3 cell = float3(dot(r0.xyz, lamp) + r0.w, dot(r1.xyz, lamp) + r1.w, dot(r2.xyz, lamp) + r2.w);
+        if (any(cell < -2.0) || any(cell > box.xyz + 2.0))
+            continue;
+
+        float3 go = place - lamp;
+        float3 along = float3(dot(r0.xyz, go), dot(r1.xyz, go), dot(r2.xyz, go));
+        float cells = max(abs(along.x), max(abs(along.y), abs(along.z)));
+        along /= max(cells, 1e-4);
+        [loop] for (int j = 0; j < 24; j++)
+        {
+            float gone = 1.5 + j;
+            if (gone >= cells)
+                break;
+            float3 c = cell + along * gone;
+            if (all(c >= 0.0) && all(c < box.xyz) && Rooms.Load(int4((int3)c + int3((int)(box.w + 0.5), 0, 0), 0)) > 0.5)
+                return 1.0;
+        }
+    }
+
+    return 0.0;
+}
+
+// Rain seen falling close to the camera: how much of this pixel has a drop's streak across it, 0 to 1.
+//
+// The drops are in the world, not round the camera. The ground about the camera is ruled into
+// squares, and over each square there is one line the drops come down, one after another, each
+// a streak as long as it falls in the time of one look. The squares are fixed to the ground
+// (counted in metres east and north from wherever the camera began, fallsAt), so walking past
+// the rain it stays where it is and goes by like anything else that is standing there: near
+// drops go by fast and far ones slowly, and turning or stopping does nothing to them. The wind
+// leans the lines over (falls.xy: how far a drop is carried sideways for each metre it falls),
+// about the height the camera is at, so a gust slants them without moving them along.
+//
+// A line of sight is followed across the squares one at a time, and in each the line of drops
+// there is looked for: where the sight line passes nearest it, whether a drop is at that height
+// just now, and whether the sight line goes through it. That place is a real place, so the drop
+// is hidden by anything solid nearer, and is left out if a grid's blocks stand in the rain's way
+// there (RainStopped). Small squares, 0.3 m, out to 6 m; larger ones, 1.2 m, from there to 35 m; and 2.4 m ones on to 100 m.
+// (`lens` gathers, for whatever drops are on this line: x = which side of each drop's middle the line passes, -1 to 1; y = how much drop; z = how far off.)
+float RainSquares(float3 dir, float solid, float2 from2, float2 way2, float high, float climbs, float square, float begin, float finish, float salt, inout float3 lens)
+{
+    float run = dot(way2, way2);
+    if (run < 1e-5)
+        return 0.0;         // looking straight along the lines of drops: nothing to draw as a streak
+
+    finish = min(finish, solid);
+    float period = 960.0 / square, gap = 1.6 + square, sum = 0.0;
+    float filled = min(max(falls2.z, 0.05) / gap, 0.6);       // how much of the way to the next drop a streak takes up
+    float true1 = 0.0025 * falls3.x;
+    // One line of drops is drawn to a square, but real rain has as many drops over every 0.3 m square as the nearest squares show:
+    // a line of drops in a larger square stands for all the lines that would be in it, so many times over. Far off a drop is much
+    // thinner than it can be drawn and is drawn fainter to make up; standing for so many, it is that many times less faint (never more than solid).
+    float stands2 = (square / 0.3) * (square / 0.3);
+
+    float2 at = from2 + way2 * begin, here = floor(at / square), turn = sign(way2);
+    float2 each = square / max(abs(way2), 1e-6);
+    float2 next = ((here + max(turn, 0.0)) * square - at) * turn / max(abs(way2), 1e-6);
+    float t = begin;
+    [loop] for (int n = 0; n < 26; n++)
+    {
+        if (t > finish)
+            break;
+
+        // How hard it is raining where the line of sight crosses this square (see PSRainMap), asked once for the square and
+        // before any of its drops is looked for: so a square with no rain in it costs one look at the map and nothing more,
+        // and one in light rain has only as many lots of drops looked for as it can hold. (It used to be asked for each drop
+        // that the line of sight was found to pass through, after all the work of finding it: every square had every lot of
+        // drops worked out, rain or no rain, and nearly all of that was thrown away.)
+        //
+        // By the rain itself there, 0 to 1 of the heaviest: not by how thick it is drawn, which the Amount setting scales.
+        //
+        // Where the place really is, not where its line of drops stands at the camera's height: the lines lean with the
+        // wind, so a drop above the camera is upwind of that and one below is downwind, by the lean times its height. And
+        // the rain itself is not straight up and down either: the curtain trails back from under its cloud as it falls (see
+        // RainIn), by so much of the wind (tall.z), so the same curtain is somewhere else again at that height. Both are
+        // allowed for, and the map, which is of the camera's height, is asked at the place that answers for this one. The
+        // map is read cell by cell, not blended between cells: a curtain has a sharp edge and the drops keep it.
+        //
+        // A shower is drawn out to its edge no fainter than a quarter of the heaviest, so that its edge shows: that floor
+        // is rain too thin to see drops falling in, and none are drawn in it. The drops are in the curtains.
+        // (falls.z: whether the drops go by the rain at all, or are as many as set whatever the weather.)
+        float most = falls.w;
+        if (falls.z > 0.5)
+        {
+            float2 placed = way2 * t - falls.xy * (climbs * t * (1.0 + 0.9 * tall.z));
+            float there = saturate(RainMap.SampleLevel(Exact, saturate(0.5 + placed / (2.0 * RainReach())), 0) / max(tall.y, 0.01));
+            most = falls.w * saturate((there - 0.3) / 0.7);
+        }
+
+        [loop] for (int lot = 0; lot < 12; lot++)       // (as many lots of drops to a square as it holds; each costs as much as the first)
+        {
+            float chance = saturate(most - lot);
+            if (chance <= 0.0)
+                break;
+
+            // Where in its square this line of drops stands (not at the middle, or the rain would be in rows).
+            float3 key = float3(here, salt + lot * 9.0);
+            float2 stands = (here + 0.15 + 0.7 * float2(GustHash(key, period), GustHash(key + float3(0.0, 0.0, 3.0), period))) * square;
+            float nearest = dot(stands - from2, way2) / run;
+            if (nearest <= begin || nearest >= finish)
+                continue;
+
+            float wide = max(true1, 0.0011 * fallsUp.w * nearest);        // a drop is a couple of millimetres across, which further off is far less than a pixel: it is drawn no thinner than can be seen, and fainter for it
+            float2 past = from2 + way2 * nearest - stands;
+            float miss = length(past);
+            if (miss >= wide)
+                continue;
+
+            float z = (high + climbs * nearest + falls2.x) / gap + GustHash(key + float3(0.0, 0.0, 5.0), period) * 37.0;
+            float slot = floor(z), within = frac(z);
+            if (GustHash(float3(here, slot * 7.0 + salt + lot), period) >= chance)
+                continue;
+
+            float drop = (1.0 - miss / wide) * smoothstep(0.0, filled * 0.2, within) * (1.0 - smoothstep(filled * 0.8, filled, within)) * min(true1 / wide * stands2, 1.0);
+            if (drop > 0.001 && rooms.x > 0.5)
+                drop *= 1.0 - RainStopped(dir * nearest);
+            drop *= 0.4 + 0.6 * GustHash(float3(here.yx, slot + salt), period);
+            sum += drop;
+            lens += float3(dot(past, float2(-way2.y, way2.x)) / (sqrt(run) * wide), 1.0, nearest) * drop;
+        }
+
+        // On to the next square the line of sight crosses.
+        if (next.x < next.y)
+        {
+            t = begin + next.x;
+            next.x += each.x;
+            here.x += turn.x;
+        }
+        else
+        {
+            t = begin + next.y;
+            next.y += each.y;
+            here.y += turn.y;
+        }
+    }
+
+    return sum;
+}
+
+float Streaks(float3 dir, float solid, out float3 lens)
+{
+    lens = 0.0;
+    if (falls.w <= 0.001)
+        return 0.0;
+
+    // The line of sight in metres east, north and up, and then with the lean of the rain taken
+    // out of it, so that the lines of drops stand straight up and only east and north are left to cross.
+    float3 way = float3(dot(dir, fallsSide.xyz), dot(dir, fallsNorth.xyz), dot(dir, fallsUp.xyz));
+    float2 way2 = way.xy + falls.xy * way.z;
+    // (And squares of 2.4 m from 35 m out to about 100 m, for rain seen falling a good way off.)
+    float sum = RainSquares(dir, solid, fallsAt.xy, way2, fallsAt.z, way.z, 0.3, 0.0, 6.0, 3.0, lens)
+        + RainSquares(dir, solid, fallsAt.xy, way2, fallsAt.z, way.z, 1.2, 6.0, 35.0, 41.0, lens)
+        + RainSquares(dir, solid, fallsAt.xy, way2, fallsAt.z, way.z, 2.4, 35.0, min(120.0, fallsAt.w), 83.0, lens);
+
+    // And further still if asked for (fallsAt.w: how far), in squares as large as it takes to get there in the same number of them: the further, the fewer drops to the metre.
+    if (fallsAt.w > 120.0)
+        sum += RainSquares(dir, solid, fallsAt.xy, way2, fallsAt.z, way.z, max((fallsAt.w - 120.0) / 22.0, 4.8), 120.0, fallsAt.w, 127.0, lens);
+    return saturate(sum * falls3.y);
+}
+
 Drawn PSDraw(VOut i)
 {
     float stretch;
@@ -1400,7 +2420,7 @@ Drawn PSDraw(VOut i)
 
     // The cloud itself, unless something solid is nearer than it.
     float from, to, again, until;
-    bool cloudy = Slab(dir, from, to, again, until) && solid >= from;
+    bool cloudy = Stretches(dir, from, to, again, until) && solid >= from;
     float4 cloud = cloudy ? Was.Load(int3(i.pos.xy, 0)) : float4(0.0, 0.0, 0.0, 0.0);
     bool clouded = cloud.a > 0.02;
 
@@ -1412,7 +2432,7 @@ Drawn PSDraw(VOut i)
     // none). Averaging nine is also what smooths the air, which is not built up over frames.
     float2 size = 1.0 / shift.zw, at = (i.uv - shift.xy) * size - 0.5, corner = floor(at + 0.5), part = at - corner;
     float4 air = 0.0, behind = 0.0;
-    float shadow = 0.0, weights = 0.0, aired = 0.0, cloudAt = 0.0;
+    float shadow = 0.0, weights = 0.0, aired = 0.0, cloudAt = 0.0, sawTo = 0.0;
     [unroll] for (int n = 0; n < 9; n++)
     {
         float2 step = float2(n - (n / 3) * 3, n / 3) - 1.0;
@@ -1430,6 +2450,7 @@ Drawn PSDraw(VOut i)
         air += Air.SampleLevel(Exact, cell, 0) * weight * has;
         behind += Behind.SampleLevel(Exact, cell, 0) * weight * has;
         cloudAt += min(seen.r, 400000.0) * weight * has;
+        sawTo += min(seen.b, 1e6) * weight * has;
         aired += weight * has;
     }
 
@@ -1438,6 +2459,24 @@ Drawn PSDraw(VOut i)
     air /= max(aired, 1e-6);
     behind /= max(aired, 1e-6);
     cloudAt /= max(aired, 1e-6);
+    sawTo /= max(aired, 1e-6);
+
+    // On the very edge of something near (a ridge against the sky, a ship) none of the small
+    // picture's cells round about may have seen it: all of them looked past it at the sky. The
+    // air they have is the air of a line that goes on for ever, bright at sunset, and laid on
+    // the near thing it drew a glowing line round every dark outline. Where what is here is
+    // much nearer than anything the cells saw, it gets no more of their air than its own
+    // distance is of theirs: next to none, which is what a near thing has in front of it.
+    if (tuneC.z > 0.5)
+    {
+        float share = saturate(min(solid, 1e6) / max(sawTo, 1.0) * 1.5);
+        if (share < 1.0)
+        {
+            air.rgb *= share;
+            air.a = lerp(1.0, air.a, share);
+            cloud *= share;
+        }
+    }
 
     // Cloud shadow laid over the picture: only if the game's own sunlight could not be given it.
     float shaded = 1.0 - shadow * tuneE.x * (1.0 - tuneF.w);
@@ -1451,7 +2490,83 @@ Drawn PSDraw(VOut i)
         float through = 1.0 - cloud.a;
         float3 warmed = cloud.a > 0.001 ? Reddens(dir, cloudAt) : 1.0;
         float3 added = air.rgb + air.a * warmed * (cloud.rgb + through * behind.rgb);
-        return Lay(added, air.a * through * behind.a * shaded, Reddens(dir, solid) * SunFix(dir, solid) * Stars(dir, solid, added));
+        float3 tinted = Reddens(dir, solid) * SunFix(dir, solid) * Stars(dir, solid, added);
+
+        // Lightning: the bolt itself, where it is not behind anything solid; dimmed by the air it is seen through, and by
+        // the cloud if it is beyond the cloud on this line.
+        [unroll] for (int f = 0; f < 2; f++)
+        {
+            if (flashAt[f].w > 0.0 && flashTo[f].w >= 0.0)
+            {
+                float boltFar;
+                float bolt = Bolt(dir, flashAt[f].xyz, flashTo[f].xyz, flashTo[f].w, boltFar);
+                if (bolt > 0.002 && boltFar < solid)
+                    added += lerp(flashHue[f].rgb, 1.0, 0.5) * (bolt * flashAt[f].w * 8.0 * ground.y * max(sunGives.r, max(sunGives.g, sunGives.b)) * air.a * (clouded && boltFar > cloudAt ? through : 1.0));
+            }
+        }
+
+        // Rain falling close by. A drop is clear water: it has no colour of its own, it gathers
+        // light like a lens. So a streak mostly makes brighter whatever is seen through it (a
+        // lamp, a lit window, a bright sky behind it lights it up; against the dark it hardly
+        // shows), and adds a little of the daylight from all round that it scatters.
+        //
+        // Each drop is lit where it is. The sun's part of the daylight reaches it only if the
+        // sun does: not in the shadow of a ship or a wall (the game's own shadow maps, which
+        // reach a kilometre or so), and less under cloud. A lamp near by lights the drops in
+        // its reach, and only those: rain falling through a spotlight's beam shows the beam.
+        // And what is seen through a drop is not what is straight behind it: a drop bends the
+        // view like a lens, turned over and pulled in from the sides (falls4.x: how far).
+        float showsHere = air.a * through * behind.a * shaded;
+        float3 lens;
+        float streaked = Streaks(dir, solid, lens);
+        if (streaked > 0.0)
+        {
+            float away = lens.z / max(lens.y, 1e-4);
+            float3 where = dir * away;
+
+            float3 fromSky, fromGround;
+            AllRound(-planet.xyz, fromSky, fromGround);
+            float sunOn = (tuneC.w > 0.5 && away < 1500.0 ? SunReaches(where) : 1.0) * Passes(Shade(where, 2));
+            float3 daylight = (Sunlight(-planet.xyz) * 0.25 * sunOn + fromSky + fromGround) * ground.y * sunGives.rgb;
+
+            float3 lamps = 0.0;
+            int count = (int)(falls4.y + 0.5);
+            [loop] for (int n = 0; n < count; n++)
+            {
+                float3 to = lampAt[n].xyz - where;
+                float far = length(to);
+                float reach = saturate(1.0 - far / max(lampAt[n].w, 0.01));
+                float beam = lampHue[n].w > -0.5 ? smoothstep(lampHue[n].w, lampHue[n].w + 0.12, dot(-to / max(far, 1e-3), lampAim[n].xyz)) : 1.0;
+                float lights = reach * reach * beam;
+                if (lights > 0.001 && rooms.x > 0.5)
+                    lights *= 1.0 - LampWalled(lampAt[n].xyz, where);
+                lamps += lampHue[n].rgb * lights;
+            }
+
+            float gathers = 1.0 + 0.9 * falls2.w * streaked;
+            if (falls4.z > 0.5 && falls4.x > 0.001)
+            {
+                // What the drop shows in place of what is straight behind it.
+                float2 bent = float2(lens.x / max(lens.y, 1e-4) * 0.6, -1.0) * (falls4.x * 0.03 / max(away, 0.6));
+                float3 seenThrough = BehindRain.SampleLevel(Smooth, i.uv + bent, 0).rgb;
+                added = added * gathers + seenThrough * (streaked * showsHere) * tinted * gathers;
+                tinted *= 1.0 - streaked;
+            }
+            else
+            {
+                added *= gathers;
+                tinted *= gathers;
+            }
+
+            // (A lamp's light on a drop counts for a good deal more than the daylight's does, weight
+            // for weight: a drop in a beam is lit from one side against the dark and throws the
+            // light back at the eye, which is why rain shows so plainly in a headlamp. At what it
+            // was given before, the same share as daylight, it could not be seen at all.)
+            // (And it does not go by the setting for how brightly drops show against what is behind them: turned down, that took the lamps down with it.)
+            added += (daylight * 0.06 * falls2.w + lamps * 0.9 * rainWay.w) * streaked;
+        }
+
+        return Lay(added, showsHere, tinted);
     }
 
     // The game's air: shafts as a dimming and brightening of the picture. Shadowed air is darker,
@@ -1466,7 +2581,7 @@ Drawn PSDraw(VOut i)
         [StructLayout(LayoutKind.Sequential)]
         private struct Constants
         {
-            public Vector4 Planet, Ground, Sun, Lens, Right, Up, Back, More, TuneA, TuneB, TuneC, TuneD, Shift, WasRight, WasUp, WasBack, WasAt, TuneE, TuneF, TuneG, TuneH, SunGives, Rise, Reach, Form, Stormy, Stormy2, Airy, SunHere, Eyes, Hazy;
+            public Vector4 Planet, Ground, Sun, Lens, Right, Up, Back, More, TuneA, TuneB, TuneC, TuneD, Shift, WasRight, WasUp, WasBack, WasAt, TuneE, TuneF, TuneG, TuneH, SunGives, Rise, Reach, Form, Stormy, Stormy2, Airy, SunHere, Eyes, Hazy, Tall, Lasts, Gusty, HerePos, Falls, Falls2, Falls3, FallsSide, FallsNorth, FallsUp, FallsAt, RainWay, Rooms, RoomA0, RoomA1, RoomA2, RoomB0, RoomB1, RoomB2, RoomC0, RoomC1, RoomC2, RoomD0, RoomD1, RoomD2, BoxA, BoxB, BoxC, BoxD, Falls4, LampAt0, LampAt1, LampAt2, LampAt3, LampAt4, LampAt5, LampAt6, LampAt7, LampHue0, LampHue1, LampHue2, LampHue3, LampHue4, LampHue5, LampHue6, LampHue7, LampAim0, LampAim1, LampAim2, LampAim3, LampAim4, LampAim5, LampAim6, LampAim7, FlashAt0, FlashAt1, FlashTo0, FlashTo1, FlashHue0, FlashHue1;
         }
 
         private const int PuffSide = 128;
@@ -1474,7 +2589,59 @@ Drawn PSDraw(VOut i)
         private static Device _device;
         private static DeviceContext _context;
         private static VertexShader _vs;
-        private static PixelShader _walk, _keep, _draw, _shadeShader, _lay;
+        private static Task _shadersMaking;
+
+        /// <summary>Every shader this draws with: its text, its name in the text, and what kind it is.</summary>
+        internal static void Shaders(System.Collections.Generic.List<string[]> into)
+        {
+            foreach (string one in new[] { "VS:vs_5_0", "PSWalk:ps_5_0", "PSKeep:ps_5_0", "PSDraw:ps_5_0", "PSShade:ps_5_0", "PSLay:ps_5_0", "PSProbe:ps_5_0", "PSGather:ps_5_0", "PSHere:ps_5_0", "PSRainMap:ps_5_0" })
+                into.Add(new[] { ShaderSource, one.Split(':')[0], one.Split(':')[1] });
+        }
+        private static PixelShader _walk, _keep, _draw, _shadeShader, _lay, _probeShader, _gatherShader;
+        private static Texture2D _probe, _skyLight;
+        private static RenderTargetView _probeTarget, _skyLightTarget;
+        private static ShaderResourceView _probeView, _skyLightView;
+        private static int _probeTurn;
+
+        // The rain where the camera is, as the graphics card draws it, read back a frame late.
+        private static PixelShader _hereShader, _rainMapShader;
+        private static Texture2D _rainMap;
+        private static RenderTargetView _rainMapTarget;
+        private static ShaderResourceView _rainMapView;
+        private static volatile float _hereAround;
+        private static Texture2D _here, _hereCopy;
+        private static RenderTargetView _hereTarget;
+        private static ShaderResourceView _hereView;
+        private static bool _hereAsked;
+        private static Vector3D _hereAskedAt, _hereAt;
+        private static volatile float _hereRain;
+        private static long _hereTicks;
+        private static volatile bool _skyLightReady;
+
+        /// <summary>For the status page: how many times the sky's light has been worked out, and how many times it has been handed to the game's lighting.</summary>
+        public static int SkyLightMade, SkyLightHanded;
+
+        public static string SkyLightStatus()
+        {
+            bool patched = false;
+            try
+            {
+                patched = System.IO.File.Exists(System.IO.Path.Combine(ShaderInstaller.LiveDir, ShaderOverride.PostBaseRelativePath));
+            }
+            catch
+            {
+            }
+
+            return "Sky light on the world: " + (WeatherState.SkyLight <= 0.00001f ? "off (set to 0)" : !WeatherState.OwnAir ? "off (needs \"Our own air\")" : "on")
+                + "; worked out " + SkyLightMade + " times, handed to the game's lighting " + SkyLightHanded + " times; the game's lighting shader "
+                + (patched ? "has our change in its folder (it is in use after a shader reload)." : "does NOT have our change: press Shaders.");
+        }
+
+        /// <summary>The light the sky sends to a surface facing each way (8 by 4, all round), for the game's lighting to use; null until there is one.</summary>
+        /// <summary>The sky itself by direction (32 by 16, all round), for the game's lighting to mirror in glossy and wet surfaces; null until there is one.</summary>
+        public static ShaderResourceView SkySeen => SkyLight != null ? _probeView : null;
+
+        public static ShaderResourceView SkyLight => _skyLightReady && !_failed && WeatherState.SkyLight > 0.00001f && WeatherState.SkyModel && WeatherState.OwnAir ? _skyLightView : null;
         private static Buffer _constants, _shadeConstants;
         private static BlendState _blend, _multiply;
         private static DeviceContext _shadeContext;
@@ -1499,9 +2666,72 @@ Drawn PSDraw(VOut i)
         private static ShaderResourceView _puffView;
         private static Task<byte[]> _puffMaking;
         private static readonly byte[] Cells = new byte[WeatherMap.FineW * WeatherMap.FineH * 8];
-        private static int _version = -1, _uploaded = -2;
+        private static int _version = -1;
+        private static bool _mapStale = true;
+
+        // The weather model moves on in steps (two minutes of the planet's time each), and hands
+        // over a new map at each. Shown as they come, everything the map drives (where the cloud
+        // is, how high, the haze, the wind) jumps at each step, which shows plainly when the
+        // planet's time is run fast. So the map that is drawn is not the newest one: it slides from
+        // the one before to the newest over the time a step takes, and is level with the newest
+        // just as the next arrives. It is one step behind the model, and never jumps.
+        private static readonly byte[] Latest = new byte[WeatherMap.FineW * WeatherMap.FineH * 8];     // the newest from the model
+        private static readonly byte[] From = new byte[WeatherMap.FineW * WeatherMap.FineH * 8];       // what was being shown when it arrived
+        private static long _arrived, _before;      // when the newest arrived, and the one before it
+        private static double _stepTakes = 1.0;     // seconds between the last two
+        private static float _slid = 1f;            // how far from the one to the other the map that is drawn has got
+        private static bool _anyMap;
+
+        // Once a frame, on the render thread, after asking the model for its map. `fresh`: a new one has just come.
+        private static void SlideMap(bool fresh)
+        {
+            long now = System.Diagnostics.Stopwatch.GetTimestamp();
+            double frequency = System.Diagnostics.Stopwatch.Frequency;
+            if (fresh)
+            {
+                if (!_anyMap)
+                {
+                    // The first: nothing to slide from.
+                    System.Buffer.BlockCopy(Latest, 0, Cells, 0, Latest.Length);
+                    _anyMap = true;
+                    _slid = 1f;
+                    _mapStale = true;
+                    _arrived = _before = now;
+                    return;
+                }
+
+                System.Buffer.BlockCopy(Cells, 0, From, 0, Cells.Length);     // from wherever the drawn map has got to, so even a step that comes early does not jump
+                _before = _arrived;
+                _arrived = now;
+                _stepTakes = Math.Min(Math.Max((_arrived - _before) / frequency, 0.03), 300.0);
+                _slid = 0f;
+            }
+
+            if (!_anyMap || _slid >= 1f)
+                return;
+
+            // Not every frame: when it has moved on by a sixtieth of the way (more often could not be told apart), and at the end.
+            float to = (float)Math.Min((now - _arrived) / frequency / _stepTakes, 1.0);
+            if (to < 1f && to - _slid < 1f / 60f)
+                return;
+
+            _slid = to;
+            int share = (int)(to * 256f + 0.5f);
+            byte[] from = From, latest = Latest, shown = Cells;
+            Parallel.For(0, 64, part =>
+            {
+                int begin = (int)((long)shown.Length * part / 64), end = (int)((long)shown.Length * (part + 1) / 64);
+                for (int n = begin; n < end; n++)
+                    shown[n] = (byte)(from[n] + (((latest[n] - from[n]) * share) >> 8));
+            });
+
+            if (to >= 1f)
+                System.Buffer.BlockCopy(Latest, 0, Cells, 0, Latest.Length);    // exactly the newest at the end, with nothing lost to rounding
+            _mapStale = true;
+        }
         private static bool _failed;
         private static long _lastTicks;
+        private static float _driftStep;   // how far that went on the last frame
         private static double _drift;      // rounds of the drifting of the lumps
 
         // The small picture of this frame's walk, how far off its cloud is, and the two full-size
@@ -1683,6 +2913,10 @@ Drawn PSDraw(VOut i)
         // What every pass needs to know: where the planet and the sun are, the camera, and the settings of the cloud.
         private static Constants Basics(Vector3D centre, Vector3D camera, float groundRadius, float lowRadius, Vector3 sun, Matrix view, Matrix projection)
         {
+            _rainCentre = centre;
+            _rainLow = lowRadius;
+            _rainKnown = true;
+            WeatherSurfaces.Lightning.Fill(camera, out Vector4 flashAt0, out Vector4 flashTo0, out Vector4 flashHue0, out Vector4 flashAt1, out Vector4 flashTo1, out Vector4 flashHue1);
             return new Constants
             {
                 Planet = new Vector4((Vector3)(centre - camera), lowRadius + MathHelper.Clamp(WeatherState.SkyHeight, 50f, 30000f)),
@@ -1703,10 +2937,37 @@ Drawn PSDraw(VOut i)
                 Stormy = new Vector4(MathHelper.Clamp(WeatherState.TowerEdgeSize, 50f, 5000f) * 5f, MathHelper.Clamp(WeatherState.TowerEdgeStrength, 0f, 3f), MathHelper.Clamp(WeatherState.TowerEdgeReach, 0.05f, 3f), MathHelper.Clamp(WeatherState.TowerEdgeKind, 0, 3)),
                 Stormy2 = new Vector4(MathHelper.Clamp(WeatherState.TowerEdge2Size, 20f, 2000f) * 5f, MathHelper.Clamp(WeatherState.TowerEdge2Strength, 0f, 3f), MathHelper.Clamp(WeatherState.TowerEdge2Reach, 0.05f, 3f), MathHelper.Clamp(WeatherState.TowerEdge2Kind, 0, 3)),
                 Eyes = _eyes,
-                Hazy = new Vector4(MathHelper.Clamp(WeatherState.AirMistPatchy, 0f, 1f), 0f, 0f, 0f),
+                Hazy = new Vector4(MathHelper.Clamp(WeatherState.AirMistPatchy, 0f, 1f), CellLives(out float cellStep), cellStep, MathHelper.Clamp(WeatherState.TowerEdgeRise, 1f, 10f)),
+                Tall = new Vector4(MathHelper.Clamp(WeatherState.CeilingNeeds, 0.2f, 4f), MathHelper.Clamp(WeatherState.PrecipDensity, 0f, 10f), MathHelper.Clamp(WeatherState.PrecipSlant, 0f, 1f), MathHelper.Clamp(WeatherState.AnvilStream, 0f, 1f)),
+                Lasts = new Vector4(MathHelper.Clamp(WeatherState.TowerEdge2Far, 0.1f, 20f), MathHelper.Clamp(WeatherState.PrecipSharp, 0.25f, 20f), MathHelper.Clamp(WeatherState.PrecipRipple, 0f, 3f), MathHelper.Clamp(WeatherState.PrecipDetail, 0f, 1f)),
+                Gusty = new Vector4(WeatherSurfaces.Gusts.DriftWrapped(4096.0), WeatherSurfaces.Gusts.Strength),
+                HerePos = new Vector4(WeatherSurfaces.Gusts.Wrapped(camera, 4096.0), 0f),
+                Falls = _falls,
+                Falls2 = _falls2,
+                Falls3 = new Vector4(MathHelper.Clamp(WeatherState.RainStreakWidth, 0.2f, 8f), MathHelper.Clamp(WeatherState.RainStreakShow, 0f, 4f), MathHelper.Clamp(WeatherState.SkyLight, 0f, 8f), MathHelper.Clamp(WeatherState.SkyLightKeeps, 0f, 1f)),
+                FallsSide = new Vector4(_fallsSide.X, _fallsSide.Y, _fallsSide.Z, MathHelper.Clamp(WeatherState.SkyMirror, 0f, 100f)),
+                FallsNorth = new Vector4(_fallsNorth.X, _fallsNorth.Y, _fallsNorth.Z, MathHelper.Clamp(WeatherState.SkyMirrorSharp, 0.1f, 8f)),
+                FallsUp = _fallsUp,
+                FallsAt = _fallsAt,
+                FlashAt0 = flashAt0, FlashAt1 = flashAt1, FlashTo0 = flashTo0, FlashTo1 = flashTo1, FlashHue0 = flashHue0, FlashHue1 = flashHue1,
+                RainWay = _rainWay,
+                Rooms = new Vector4(ShelterFeed.RoomView != null ? ShelterFeed.RoomCount : 0, MathHelper.Clamp(WeatherState.AirStepsFar, 8f, 64f), 0f, 0f),
+                RoomA0 = Room(0), RoomA1 = Room(1), RoomA2 = Room(2), BoxA = Room(3),
+                RoomB0 = Room(4), RoomB1 = Room(5), RoomB2 = Room(6), BoxB = Room(7),
+                RoomC0 = Room(8), RoomC1 = Room(9), RoomC2 = Room(10), BoxC = Room(11),
+                RoomD0 = Room(12), RoomD1 = Room(13), RoomD2 = Room(14), BoxD = Room(15),
+                Falls4 = new Vector4(MathHelper.Clamp(WeatherState.RainStreakBend, 0f, 8f), _nearLamps, _seenNow ? 1f : 0f, _driftStep),
+                LampAt0 = LampAt(0, camera), LampHue0 = LampHue(0), LampAim0 = LampAim(0),
+                LampAt1 = LampAt(1, camera), LampHue1 = LampHue(1), LampAim1 = LampAim(1),
+                LampAt2 = LampAt(2, camera), LampHue2 = LampHue(2), LampAim2 = LampAim(2),
+                LampAt3 = LampAt(3, camera), LampHue3 = LampHue(3), LampAim3 = LampAim(3),
+                LampAt4 = LampAt(4, camera), LampHue4 = LampHue(4), LampAim4 = LampAim(4),
+                LampAt5 = LampAt(5, camera), LampHue5 = LampHue(5), LampAim5 = LampAim(5),
+                LampAt6 = LampAt(6, camera), LampHue6 = LampHue(6), LampAim6 = LampAim(6),
+                LampAt7 = LampAt(7, camera), LampHue7 = LampHue(7), LampAim7 = LampAim(7),
                 Airy = new Vector4(MathHelper.Clamp(WeatherState.AirHorizon, 1f, 20f), MathHelper.Clamp(WeatherState.AirMistHeight, 50f, 10000f), MathHelper.Clamp(WeatherState.BaseFollow, 0f, 1f), MathHelper.Clamp(WeatherState.Shape4Kind, 0, 3)),
                 SunHere = SunHereNow(),
-                TuneG = new Vector4(MathHelper.Clamp(WeatherState.AirBright, 0f, 50f), MathHelper.Clamp(WeatherState.AirMist, 0f, 40f), MathHelper.Clamp(WeatherState.StepGrow, 0.05f, 30f) * 0.01f, WorldRatio(lowRadius)),
+                TuneG = new Vector4(MathHelper.Clamp(WeatherState.AirBright, 0f, 50f), MathHelper.Clamp(WeatherState.AirMist, 0f, 40f), StepGrows(), WorldRatio(lowRadius)),
                 TuneD = new Vector4(MathHelper.Clamp(WeatherState.CloudSharp, 1f, 16f), 0f, 0f, 1f),
                 TuneH = ShapeStrengths(),
                 TuneE = new Vector4(MathHelper.Clamp(WeatherState.CloudGroundShadow, 0f, 1f), MathHelper.Clamp(WeatherState.CloudRays, 0f, 12f), MathHelper.Clamp(WeatherState.CloudHaze, 0f, 8f), MathHelper.Clamp(WeatherState.CloudSunset, 0f, 8f)),
@@ -1830,7 +3091,11 @@ Drawn PSDraw(VOut i)
 
             try
             {
-                if (!WeatherMap.Read(Cells, ref _version, out Vector3D centre, out float groundRadius, out float topRadius, out Vector3 sun))
+                int had = _version;
+                bool read = WeatherMap.Read(Latest, ref _version, out Vector3D centre, out float groundRadius, out float topRadius, out Vector3 sun);
+                if (read)
+                    SlideMap(_version != had);
+                if (!read)
                 {
                     Status = "Clouds: waiting for the weather model.";
                     return;
@@ -1852,6 +3117,23 @@ Drawn PSDraw(VOut i)
                     return;
                 }
 
+                // The shaders too, the first time after their text has changed: built off to the side, all
+                // at once, and nothing is drawn until they are ready. (Built here, in turn, on the game's
+                // drawing thread, they held the whole game still for most of a minute at every load.)
+                // Once built they are kept on disc (ShaderBin), and this is over in a moment.
+                if (_shadersMaking == null)
+                {
+                    var wanted = new System.Collections.Generic.List<string[]>();
+                    Shaders(wanted);
+                    _shadersMaking = Task.Run(() => ShaderBin.CompileEach(wanted));       // (each on a thread with a deep stack: see there)
+                }
+
+                if (!_shadersMaking.IsCompleted)
+                {
+                    Status = "Clouds: building the shaders (only after they have changed).";
+                    return;
+                }
+
                 if (!ReferenceEquals(device, _device))
                 {
                     Release();
@@ -1870,7 +3152,9 @@ Drawn PSDraw(VOut i)
                 long now = System.Diagnostics.Stopwatch.GetTimestamp();
                 double passed = _lastTicks == 0 ? 0.0 : (now - _lastTicks) / (double)System.Diagnostics.Stopwatch.Frequency;
                 _lastTicks = now;
-                _drift = (_drift + Math.Min(passed, 0.1) * MathHelper.Clamp(WeatherState.SkySpeed, 0f, 600f) / 120.0 / 25.0) % 64.0;
+                NoteFalls((float)Math.Min(passed, 0.1));
+                _driftStep = (float)(Math.Min(passed, 0.1) * MathHelper.Clamp(WeatherState.SkySpeed, 0f, 600f) / 120.0 / 25.0);
+                _drift = (_drift + _driftStep) % 64.0;
 
                 // The camera's axes in the world are the rows of the view turned back (it only turns).
                 var right = new Vector3(view.M11, view.M21, view.M31);
@@ -1911,12 +3195,12 @@ Drawn PSDraw(VOut i)
                 data.TuneC.W = mapped ? 1f : 0f;
 
                 _context.UpdateSubresource(ref data, _constants);
-                if (_uploaded != _version)
+                if (_mapStale)
                 {
                     _context.UpdateSubresource(Cells, _map, 0, WeatherMap.FineW * 4);
                     _context.GenerateMips(_mapView);
                     UploadLift(_context);
-                    _uploaded = _version;
+                    _mapStale = false;
                 }
 
                 _context.InputAssembler.PrimitiveTopology = PrimitiveTopology.TriangleList;
@@ -1958,12 +3242,70 @@ Drawn PSDraw(VOut i)
                     _context.Rasterizer.SetViewport(0, 0, width, height);
                     _context.PixelShader.Set(_keep);
                     _context.PixelShader.SetShaderResource(3, _nowView);
+                    _context.PixelShader.SetShaderResource(0, _mapView);       // (the wind, for where the cloud was a frame ago)
+                    _context.PixelShader.SetShaderResource(9, _liftView);
                     _context.PixelShader.SetShaderResource(4, _farView);
                     _context.PixelShader.SetShaderResource(5, KeptView[_keptNow]);
                     _context.Draw(3, 0);
                 }
 
                 // 3. Over the world.
+                // A copy of the picture as the game left it, for falling drops to bend (only while there are any).
+                _seenAhead = false;
+                if (_falls.W > 0.001f && WeatherState.RainStreakBend > 0.001f && !_seenFailed)
+                {
+                    try
+                    {
+                        using (Texture2D world = target.ResourceAs<Texture2D>())
+                        {
+                            Texture2DDescription d = world.Description;
+                            if (_seenTexture == null || _seenWide != d.Width || _seenTall != d.Height || _seenFormat != d.Format)
+                            {
+                                _seenView?.Dispose();
+                                _seenTexture?.Dispose();
+                                _seenTexture = new Texture2D(device, new Texture2DDescription
+                                {
+                                    Width = d.Width, Height = d.Height, MipLevels = 1, ArraySize = 1, Format = d.Format,
+                                    SampleDescription = new SampleDescription(1, 0), Usage = ResourceUsage.Default, BindFlags = BindFlags.ShaderResource,
+                                });
+                                _seenView = new ShaderResourceView(device, _seenTexture);
+                                _seenWide = d.Width;
+                                _seenTall = d.Height;
+                                _seenFormat = d.Format;
+                            }
+
+                            if (d.SampleDescription.Count == 1)
+                            {
+                                _context.CopyResource(world, _seenTexture);
+                                _seenAhead = true;
+                            }
+                        }
+                    }
+                    catch (Exception ex)
+                    {
+                        _seenFailed = true;
+                        Plugin.Log("Falling rain: the picture behind could not be copied (" + ex.Message + "); drops will brighten what is behind them but not bend it.");
+                    }
+                }
+
+                // How hard it is raining round the camera, for the drops seen falling (PSRainMap).
+                if (_rainMapShader != null)
+                {
+                    if (_rainMap == null)
+                        Target(device, 384, 384, Format.R16_Float, out _rainMap, out _rainMapTarget, out _rainMapView);
+                    _context.OutputMerger.SetBlendState(null);
+                    _context.OutputMerger.SetRenderTargets(_rainMapTarget);
+                    _context.Rasterizer.SetViewport(0, 0, 384, 384);
+                    _context.PixelShader.Set(_rainMapShader);
+                    _context.PixelShader.SetShaderResource(0, _mapView);
+                    _context.PixelShader.SetShaderResource(9, _liftView);
+                    _context.PixelShader.SetShaderResource(2, _puffView);
+                    _context.PixelShader.SetShaderResource(10, _blueView);
+                    _context.Draw(3, 0);
+                    _context.OutputMerger.SetRenderTargets((RenderTargetView)null);
+                }
+
+                _seenNow = _seenAhead;
                 _context.OutputMerger.SetRenderTargets(target);
                 _context.OutputMerger.SetBlendState(_blend);
                 _context.Rasterizer.SetViewport(0, 0, width, height);
@@ -1975,7 +3317,13 @@ Drawn PSDraw(VOut i)
                 _context.PixelShader.SetShaderResource(6, _airView);
                 _context.PixelShader.SetShaderResource(11, _behindView);
                 _context.PixelShader.SetShaderResource(4, _farView);
+                _context.PixelShader.SetShaderResource(12, ShelterFeed.RoomView);
+                _context.PixelShader.SetShaderResource(13, _seenAhead ? _seenView : null);
+                _context.PixelShader.SetShaderResource(15, _rainMapView);
                 _context.Draw(3, 0);
+                _context.PixelShader.SetShaderResource(15, null);
+                _context.PixelShader.SetShaderResource(12, null);
+                _context.PixelShader.SetShaderResource(13, null);
 
                 // Nothing of ours left bound: these are drawn into again next frame.
                 _context.PixelShader.SetShaderResource(6, null);
@@ -1983,6 +3331,160 @@ Drawn PSDraw(VOut i)
                 _context.PixelShader.SetShaderResource(3, null);
                 _context.PixelShader.SetShaderResource(4, null);
                 _context.PixelShader.SetShaderResource(5, null);
+
+                // A copy of the finished picture, sky and cloud and all, for glossy surfaces to mirror next frame: the game's
+                // lighting looks up in it whatever lies the way a surface mirrors (see ShaderOverride, WS_AmbientSpecular).
+                // It is the picture already drawn, at its full size, so a puddle shows the clouds as sharply as the sky does.
+                _shownReady = false;
+                if (WeatherState.SkyLight > 0.00001f && WeatherState.SkyMirror > 0.001f && !_shownFailed)
+                {
+                    try
+                    {
+                        using (Texture2D world = target.ResourceAs<Texture2D>())
+                        {
+                            Texture2DDescription d = world.Description;
+                            if (_shownTexture == null || _shownWide != d.Width || _shownTall != d.Height || _shownFormat != d.Format)
+                            {
+                                _shownView?.Dispose();
+                                _shownTexture?.Dispose();
+                                _shownTexture = new Texture2D(device, new Texture2DDescription
+                                {
+                                    Width = d.Width, Height = d.Height, MipLevels = 1, ArraySize = 1, Format = d.Format,
+                                    SampleDescription = new SampleDescription(1, 0), Usage = ResourceUsage.Default, BindFlags = BindFlags.ShaderResource,
+                                });
+                                _shownView = new ShaderResourceView(device, _shownTexture);
+                                _shownWide = d.Width;
+                                _shownTall = d.Height;
+                                _shownFormat = d.Format;
+                            }
+
+                            if (d.SampleDescription.Count == 1)
+                            {
+                                _context.OutputMerger.SetRenderTargets((RenderTargetView)null);
+                                _context.CopyResource(world, _shownTexture);
+                                _shownReady = true;
+                            }
+                        }
+                    }
+                    catch (Exception ex)
+                    {
+                        _shownFailed = true;
+                        Plugin.Log("Sky reflections: the finished picture could not be copied (" + ex.Message + "); surfaces will mirror the coarse picture of the sky only.");
+                    }
+                }
+
+                // The rain where the camera is, as drawn: last frame's answer is read, and this frame's asked for.
+                if (_hereShader != null)
+                {
+                    if (_here == null)
+                    {
+                        Target(device, 1, 1, Format.R32G32_Float, out _here, out _hereTarget, out _hereView);
+                        _hereCopy = new Texture2D(device, new Texture2DDescription
+                        {
+                            Width = 1, Height = 1, ArraySize = 1, MipLevels = 1, Format = Format.R32G32_Float,
+                            SampleDescription = new SampleDescription(1, 0), Usage = ResourceUsage.Staging, CpuAccessFlags = CpuAccessFlags.Read,
+                        });
+                    }
+
+                    if (_hereAsked)
+                    {
+                        try
+                        {
+                            DataBox box = device.ImmediateContext.MapSubresource(_hereCopy, 0, MapMode.Read, SharpDX.Direct3D11.MapFlags.None);       // (waited for: it was asked for a frame ago, so it is there; asked for without waiting, some drivers refuse every time)
+                            // (When the answer is not ready the card hands back nothing at all, with no error: nothing is read then.
+                            // It was read regardless, which threw, and that stopped the clouds being drawn at all.)
+                            float got = float.NaN, around = 0f;
+                            if (box.DataPointer != IntPtr.Zero)
+                            {
+                                got = BitConverter.ToSingle(BitConverter.GetBytes(System.Runtime.InteropServices.Marshal.ReadInt32(box.DataPointer)), 0);
+                                around = BitConverter.ToSingle(BitConverter.GetBytes(System.Runtime.InteropServices.Marshal.ReadInt32(box.DataPointer, 4)), 0);
+                                device.ImmediateContext.UnmapSubresource(_hereCopy, 0);
+                            }
+
+                            if (!float.IsNaN(got) && !float.IsInfinity(got))
+                            {
+                                _hereRain = Math.Max(got, 0f);
+                                _hereAround = float.IsNaN(around) || float.IsInfinity(around) ? 0f : Math.Max(around, 0f);
+                                _hereAt = _hereAskedAt;
+                                _hereTicks = System.Diagnostics.Stopwatch.GetTimestamp();
+                            }
+                        }
+                        catch (Exception)
+                        {
+                            // (Not ready yet: the last answer stands.)
+                        }
+                    }
+
+                    _context.OutputMerger.SetBlendState(null);
+                    _context.OutputMerger.SetRenderTargets(_hereTarget);
+                    _context.Rasterizer.SetViewport(0, 0, 1, 1);
+                    _context.PixelShader.Set(_hereShader);
+                    _context.PixelShader.SetShaderResource(15, _rainMapView);
+                    _context.Draw(3, 0);
+                    _context.PixelShader.SetShaderResource(15, null);
+                    _context.OutputMerger.SetRenderTargets((RenderTargetView)null);
+                    _context.CopyResource(_here, _hereCopy);
+                    _hereAsked = true;
+                    _hereAskedAt = camera;
+                }
+
+                // The light of the sky, all round, for the game to light surfaces with next frame: every fourth frame is plenty.
+                if (WeatherState.SkyLight > 0.00001f && WeatherState.OwnAir && (++_probeTurn % 4 == 0 || WeatherSurfaces.Lightning.Active) && !(_skyLightReady && Math.Abs(WeatherState.SkyLightTest - 1f) < 0.5f))
+                {
+                    if (_probe == null)
+                    {
+                        Target(device, 128, 64, Format.R16G16B16A16_Float, out _probe, out _probeTarget, out _probeView);
+                        Target(device, 8, 7, Format.R32G32B32A32_Float, out _skyLight, out _skyLightTarget, out _skyLightView);
+                    }
+
+                    // (Without the game's shadow maps, which only cover what is in front of the camera.)
+                    //
+                    // The sky is looked at from the ground under the camera, not from the camera: it
+                    // is the ground and what stands on it that this light is for. (From the camera,
+                    // flying high in clear air over country deep in haze or already in the planet's
+                    // shadow, the ground below was lit as if it stood up there in the open.)
+                    Constants around = data;
+                    around.TuneC = new Vector4(data.TuneC.X, data.TuneC.Y, data.TuneC.Z, 0f);
+                    Vector3D out3 = camera - centre;
+                    double high = out3.Length();
+                    Vector3D origin = camera;
+                    if (high > 1.0)
+                    {
+                        var way = (Vector3)(out3 / high);
+                        float u = (float)(Math.Atan2(way.Z, way.X) / (Math.PI * 2.0) + 0.5), v = (float)(0.5 - Math.Asin(MathHelper.Clamp(way.Y, -1f, 1f)) / Math.PI);
+                        // (Only brought down when the camera is well up in the air, and then to a kilometre and a half over the
+                        // ground, not onto it. It used to be put on the ground as the weather model has it, whenever the camera was
+                        // above that: but the model's ground is the country smoothed over some kilometres, and standing on a hill or
+                        // a mountainside the camera is hundreds of metres above it. The sky was then being looked at from down inside
+                        // the hill, where the model has every ridge round about standing between it and a low sun: at dusk the air
+                        // it saw was all in shadow, and the ground got no light from a sky that was still plainly bright.)
+                        double ground = _rainLow + LiftEased(u, v, 4).X * WeatherMap.GroundLift + 1500.0;
+                        if (high > ground)
+                            origin = centre + (Vector3D)way * ground;
+                    }
+
+                    around.Planet = new Vector4((Vector3)(centre - origin), data.Planet.W);
+                    around.Falls4 = new Vector4((Vector3)(origin - camera), 0f);
+                    _context.UpdateSubresource(ref around, _constants);
+                    _context.OutputMerger.SetBlendState(null);
+                    _context.PixelShader.SetShaderResource(0, _mapView);
+                    _context.PixelShader.SetShaderResource(9, _liftView);
+                    _context.PixelShader.SetShaderResource(2, _puffView);
+                    _context.PixelShader.SetShaderResource(10, _blueView);
+                    _context.OutputMerger.SetRenderTargets(_probeTarget);
+                    _context.Rasterizer.SetViewport(0, 0, 128, 64);
+                    _context.PixelShader.Set(_probeShader);
+                    _context.Draw(3, 0);
+                    _context.OutputMerger.SetRenderTargets(_skyLightTarget);
+                    _context.Rasterizer.SetViewport(0, 0, 8, 7);
+                    _context.PixelShader.Set(_gatherShader);
+                    _context.PixelShader.SetShaderResource(14, _probeView);
+                    _context.Draw(3, 0);
+                    _context.PixelShader.SetShaderResource(14, null);
+                    _context.OutputMerger.SetRenderTargets((RenderTargetView)null);
+                    _skyLightReady = true;
+                    SkyLightMade++;
+                }
 
                 using (CommandList commands = _context.FinishCommandList(false))
                     device.ImmediateContext.ExecuteCommandList(commands, true);
@@ -2071,7 +3573,448 @@ Drawn PSDraw(VOut i)
         /// drawing, a few frames over, at half size, so the picture is what the game would show.
         /// </summary>
         /// <summary>The made-up storm of the storm views: how far across it is (metres, to where it has thinned to about a third) and how hard it rains at its middle (0 to 1).</summary>
-        public static float TestStormWide = 5000f, TestStormRain = 0.9f, TestStormLift = 0.9f;
+        public static float TestStormWide = 5000f, TestStormRain = 0.9f, TestStormLift = 0.9f, TestDrift = 0.3f, TestNight = 0f, TestRain = 0f, TestRoof = 0f, TestProbe = 0f;
+        private static string TestProbeSaid = "";
+        private static Constants _testData;
+
+        // How many lives a convection cell has in one round of the drifting (3000 seconds of the
+        // planet's time), from how long one life is. The drifting starts again after 64 rounds, so
+        // it is made a whole number of lives in 64 rounds, and the step along the noise from one
+        // life to the next a whole number of widths of the noise in that many: then nothing jumps
+        // when the drifting starts again.
+        // ---- the rain at a place, worked out here as the shader works it out -----------------------------------------
+        //
+        // The surface effects near the camera (drops, wetting, the rain itself) go by how hard it
+        // is raining where the camera is. That is the same rain as is drawn falling from the cloud:
+        // the same cloud map, the same towers and the point each has got to in its life, the same
+        // cores and gaps under them, the same slant on the wind. So it is the same sum, done here
+        // for the one place. (Rains and the rain part of AirWalk, in the shader above: keep alike.)
+
+        private static Vector3D _rainCentre;
+        private static float _rainLow;
+        private static bool _rainKnown;
+
+        private static float Sat(float v) { return v < 0f ? 0f : v > 1f ? 1f : v; }
+        private static float Frac(float v) { return v - (float)Math.Floor(v); }
+        private static float Smooth(float a, float b, float v) { float t = Sat((v - a) / (b - a)); return t * t * (3f - 2f * t); }
+        private static float TurnsOf(float first, float second, float turn, float middle)
+        {
+            return Sat(middle + ((first - middle) * turn + (second - middle) * (1f - turn)) / (float)Math.Sqrt(turn * turn + (1f - turn) * (1f - turn)));
+        }
+
+        // The block of noise at a place in it (it repeats), between its eight nearest values.
+        private static Vector4 PuffAt(byte[] puff, Vector3 p)
+        {
+            int side = PuffSide;
+            float x = Frac(p.X) * side - 0.5f, y = Frac(p.Y) * side - 0.5f, z = Frac(p.Z) * side - 0.5f;
+            int x0 = (int)Math.Floor(x), y0 = (int)Math.Floor(y), z0 = (int)Math.Floor(z);
+            float fx = x - x0, fy = y - y0, fz = z - z0;
+            var sum = Vector4.Zero;
+            for (int k = 0; k < 8; k++)
+            {
+                int xi = ((x0 + (k & 1)) % side + side) % side, yi = ((y0 + ((k >> 1) & 1)) % side + side) % side, zi = ((z0 + (k >> 2)) % side + side) % side;
+                float w = ((k & 1) != 0 ? fx : 1f - fx) * ((k & 2) != 0 ? fy : 1f - fy) * ((k & 4) != 0 ? fz : 1f - fz);
+                int o = (xi + (yi + zi * side) * side) * 4;
+                sum += new Vector4(puff[o], puff[o + 1], puff[o + 2], puff[o + 3]) * (w / 255f);
+            }
+
+            return sum;
+        }
+
+        // The weather map (cloud, rain, wind east, wind north) at a place on it, between its four nearest cells.
+        private static Vector4 MapAt(float u, float v, int plane)
+        {
+            int wide = WeatherMap.FineW, tall = WeatherMap.FineH, start = plane * wide * tall * 4;
+            float x = u * wide - 0.5f, y = MathHelper.Clamp(v * tall - 0.5f, 0f, tall - 1.001f);
+            int x0 = (int)Math.Floor(x), y0 = (int)y;
+            float fx = x - x0, fy = y - y0;
+            var sum = Vector4.Zero;
+            for (int k = 0; k < 4; k++)
+            {
+                int xi = ((x0 + (k & 1)) % wide + wide) % wide, yi = y0 + (k >> 1);
+                float w = ((k & 1) != 0 ? fx : 1f - fx) * ((k & 2) != 0 ? fy : 1f - fy);
+                int o = start + (xi + yi * wide) * 4;
+                sum += new Vector4(Cells[o], Cells[o + 1], Cells[o + 2], Cells[o + 3]) * (w / 255f);
+            }
+
+            return sum;
+        }
+
+        // The second map (ground height, dry rise, rising, climbing) as the shader reads it for
+        // the rising: taken over blocks of four cells by four, and eased from one block to the next.
+        private static Vector4 LiftEased(float u, float v, int block = 4)
+        {
+            int wide = WeatherMap.FineW, tall = WeatherMap.FineH, start = wide * tall * 4;
+            float x = u * (wide / block) - 0.5f, y = v * (tall / block) - 0.5f;
+            int x0 = (int)Math.Floor(x), y0 = (int)Math.Floor(y);
+            float fx = x - x0, fy = y - y0;
+            fx = fx * fx * (3f - 2f * fx);
+            fy = fy * fy * (3f - 2f * fy);
+            var sum = Vector4.Zero;
+            for (int k = 0; k < 4; k++)
+            {
+                int bx = ((x0 + (k & 1)) % (wide / block) + wide / block) % (wide / block), by = Math.Min(Math.Max(y0 + (k >> 1), 0), tall / block - 1);
+                var total = Vector4.Zero;
+                for (int j = 0; j < block; j++)
+                {
+                    for (int i = 0; i < block; i++)
+                    {
+                        int o = start + (bx * block + i + (by * block + j) * wide) * 4;
+                        total += new Vector4(Cells[o], Cells[o + 1], Cells[o + 2], Cells[o + 3]);
+                    }
+                }
+
+                sum += total * (((k & 1) != 0 ? fx : 1f - fx) * ((k & 2) != 0 ? fy : 1f - fy) / (block * block * 255f));
+            }
+
+            return sum;
+        }
+
+        // (What RainsHere found where it was last asked: how hard the air is rising there, and how far up a tower stands, 0 to 1 of the way to the top of the weather.)
+        private static float _askedRising, _askedLevel;
+
+        /// <summary>
+        /// How much lightning a place can make, 0 to 1, with where the ground is under it and a place in the cloud over it.
+        /// Lightning comes of air rising hard through a deep cloud: so it goes by how hard the weather model has the air
+        /// rising there and by how near the top of the weather the tower stands that the rising makes (the same two things
+        /// that give a cloud its anvil), and there has to be rain falling out of it. A shower from a low heap makes none.
+        /// </summary>
+        public static float ThunderAt(Vector3D place, out Vector3D ground, out Vector3D cloud)
+        {
+            ground = cloud = place;
+            try
+            {
+                Task<byte[]> making = _puffMaking;
+                if (!_rainKnown || making == null || making.Status != TaskStatus.RanToCompletion)
+                    return 0f;
+
+                Vector3D rel = place - _rainCentre;
+                double r = rel.Length();
+                if (r < 1.0)
+                    return 0f;
+
+                var way = (Vector3)(rel / r);
+                float u = (float)(Math.Atan2(way.Z, way.X) / (Math.PI * 2.0) + 0.5), v = (float)(0.5 - Math.Asin(MathHelper.Clamp(way.Y, -1f, 1f)) / Math.PI);
+                float planetW = _rainLow + MathHelper.Clamp(WeatherState.SkyHeight, 50f, 30000f), depth = MathHelper.Clamp(WeatherState.SkyDepth, 300f, 12000f);
+                ground = _rainCentre + (Vector3D)way * (_rainLow + LiftEased(u, v, 4).X * WeatherMap.GroundLift);
+                cloud = _rainCentre + (Vector3D)way * (planetW + depth * 0.4f);
+
+                float rate = RainsHere(making.Result, way * planetW, planetW, (float)_drift);
+                if (rate <= 0.05f)
+                    return 0f;
+                return Sat((_askedLevel - 0.7f) / 0.3f) * Sat((_askedRising - 0.25f) / 0.75f);
+            }
+            catch
+            {
+                return 0f;
+            }
+        }
+
+        private static float RainsHere(byte[] puff, Vector3 at, float planetW, float drift)
+        {
+            Vector3 way = Vector3.Normalize(at);
+            float u = (float)(Math.Atan2(way.Z, way.X) / (Math.PI * 2.0) + 0.5), v = (float)(0.5 - Math.Asin(MathHelper.Clamp(way.Y, -1f, 1f)) / Math.PI);
+            Vector4 cell = MapAt(u, v, 0);
+            float cover = MathHelper.Clamp(WeatherState.CloudCover, 0.1f, 10f);
+            Vector4 lifted = LiftEased(u, v, 4);
+            float rising = lifted.Z * WeatherMap.UpdraftSpan * MathHelper.Clamp(WeatherState.CloudRise, 0f, 8f);
+            _askedRising = rising;
+            _askedLevel = 0f;
+            float depth = MathHelper.Clamp(WeatherState.SkyDepth, 300f, 12000f), shallow = MathHelper.Clamp(WeatherState.CloudShallow, 0.05f, 1f);
+            float broad = LiftEased(u, v, 16).X * WeatherMap.GroundLift * MathHelper.Clamp(WeatherState.BaseFollow, 0f, 1f);
+            float raised = (broad + Math.Max(lifted.X * WeatherMap.GroundLift - broad, 0f) * Sat(lifted.W * 1.8f) + lifted.Y * WeatherMap.DryLift) / depth;
+            float room = Sat((1f - raised - 0.07f - shallow) / Math.Max(0.93f - shallow, 0.05f));
+            float formZ = MathHelper.Clamp(WeatherState.ConvectionSize, 200f, 20000f) * 4f, formW = MathHelper.Clamp(WeatherState.ConvectionAmount, 0.05f, 1f);
+            float tallX = MathHelper.Clamp(WeatherState.CeilingNeeds, 0.2f, 4f), sharp = MathHelper.Clamp(WeatherState.PrecipSharp, 0.25f, 20f);
+
+            Vector3 east = Vector3.Normalize(new Vector3(-way.Z, 0f, way.X) + new Vector3(1e-5f, 0f, 0f)), north = Vector3.Cross(east, way);
+            Vector3 carried = (east * ((cell.Z - 0.5f) * 80f) + north * ((cell.W - 0.5f) * 80f)) * (MathHelper.Clamp(WeatherState.CloudDrift, 0f, 1f) * _rainLow / 35f);
+            float one = Frac(drift), two = Frac(drift + 0.5f), turn = 1f - Math.Abs(one * 2f - 1f);
+            Vector3 seatOne = Vector3.Normalize(at - carried * (one - 0.5f)) * planetW, seatTwo = Vector3.Normalize(at - carried * (two - 0.5f)) * planetW;
+
+            float shower = 0f;
+            if (rising > 0.1f && cell.X * cover > 0.02f)
+            {
+                // (VigourAt.)
+                Vector3 spotAt = way * (planetW / (formZ * 4f)) + new Vector3(0.33f, 0.77f, 0.11f);
+                Vector4 own4 = PuffAt(puff, spotAt);
+                float life = 1f, part = 0.6f;
+                float lives = CellLives(out float lifeStep);
+                if (lives > 0f)
+                {
+                    float when = drift * lives + own4.W * 2f;
+                    part = Frac(when);
+                    own4 = PuffAt(puff, spotAt + new Vector3((float)Math.Floor(when) * lifeStep));
+                    life = Smooth(0f, 0.4f, part) * (1f - Smooth(0.75f, 1f, part));
+                }
+
+                float own = own4.X, vigour = 0.18f + 2.3f * own * own * own * own * own * life;
+                float evenly = Sat((formW - 0.8f) / 0.2f);
+                float level = Math.Min(Sat((rising * (vigour + (1f - vigour) * evenly) - 0.15f) / tallX), room);
+                _askedLevel = level;
+                if (level > 0.5f)
+                {
+                    Vector4 one4 = PuffAt(puff, seatOne / formZ + new Vector3(0.47f, 0.21f, 0.89f)), two4 = PuffAt(puff, seatTwo / formZ + new Vector3(0.91f, 0.63f, 0.15f));
+                    float lean = TurnsOf(one4.X + (one4.Y - one4.X) * 0.8f, two4.X + (two4.Y - two4.X) * 0.8f, turn, 0.55f) - (1f - formW);
+                    float falling = Smooth(0.3f, 0.5f, part) * (1f - Smooth(0.92f, 1f, part));
+                    shower = Sat((level - 0.5f) / 0.4f) * Sat(lean * 8f * sharp) * falling * Sat(cell.X * cover * 4f);
+                }
+            }
+
+            float rate = Math.Max(cell.Y * (1f - 0.7f * Sat(rising)) * Sat((cell.X * cover - 0.88f) * 8f), shower);
+            if (rate <= 0f)
+                return 0f;
+
+            float detail = MathHelper.Clamp(WeatherState.PrecipDetail, 0f, 1f);
+            if (detail > 0.001f)
+            {
+                float cores = TurnsOf(PuffAt(puff, seatOne / 3200f + new Vector3(0.15f, 0.55f, 0.35f)).Y, PuffAt(puff, seatTwo / 3200f + new Vector3(0.75f, 0.05f, 0.65f)).Y, turn, 0.5f);
+                float bands = TurnsOf(PuffAt(puff, seatOne / 800f + new Vector3(0.31f, 0.83f, 0.09f)).X, PuffAt(puff, seatTwo / 800f + new Vector3(0.59f, 0.27f, 0.71f)).X, turn, 0.5f);
+                float heavy = Sat((0.65f * cores + 0.35f * bands - 0.38f) * 3.2f);
+                rate = Sat(rate * (1f + (heavy * 1.8f - 1f) * detail));
+            }
+
+            float edge = Sat(rate * 4f * sharp);
+            return edge * Math.Max(rate, 0.25f * edge);
+        }
+
+        /// <summary>
+        /// How hard it is raining at a place in the world, 0 to 1, as drawn: what falls from the
+        /// cloud the drops there set out from, less what has dried up on the way down. False if
+        /// it cannot be said yet (no planet, or the noise is not made).
+        /// </summary>
+        public static bool RainAt(Vector3D place, out float rate)
+        {
+            rate = 0f;
+            try
+            {
+                // Near the camera, the graphics card's own answer for the camera's place, if it is fresh: the very rain that is drawn.
+                // (The sum below goes by the weather's map and cannot ask the cloud as it is finally drawn, so it rained in gaps the curtains leave.)
+                long hereTicks = _hereTicks;
+                if (hereTicks != 0 && System.Diagnostics.Stopwatch.GetTimestamp() - hereTicks < System.Diagnostics.Stopwatch.Frequency && Vector3D.DistanceSquared(place, _hereAt) < 60.0 * 60.0)
+                {
+                    rate = Sat(_hereRain);
+                    return true;
+                }
+
+                Task<byte[]> making = _puffMaking;
+                if (!_rainKnown || making == null || making.Status != TaskStatus.RanToCompletion)
+                    return false;
+
+                Vector3 rel = (Vector3)(place - _rainCentre);
+                float r = rel.Length(), planetW = _rainLow + MathHelper.Clamp(WeatherState.SkyHeight, 50f, 30000f);
+                if (r < 1f)
+                    return false;
+
+                // How far below the cloud base. (The base as it is over the country round about; the lift it gets over one hill is left out here.)
+                Vector3 spot = rel / r;
+                float u = (float)(Math.Atan2(spot.Z, spot.X) / (Math.PI * 2.0) + 0.5), v = (float)(0.5 - Math.Asin(MathHelper.Clamp(spot.Y, -1f, 1f)) / Math.PI);
+                Vector4 lifted = LiftEased(u, v);
+                float fallen = planetW + lifted.Y * WeatherMap.DryLift - r;
+                if (fallen <= 0f)
+                    return true;
+
+                Vector4 about = MapAt(u, v, 0);
+                Vector3 east = Vector3.Normalize(new Vector3(-spot.Z, 0f, spot.X) + new Vector3(1e-5f, 0f, 0f)), north = Vector3.Cross(east, spot);
+                Vector3 blown = (east * ((about.Z - 0.5f) * 80f) + north * ((about.W - 0.5f) * 80f)) * (fallen / 8f * MathHelper.Clamp(WeatherState.PrecipSlant, 0f, 1f));
+                float dries = Sat((lifted.Y - 0.35f) / 0.65f);
+                rate = RainsHere(making.Result, rel + blown, planetW, (float)_drift) * Sat(fallen / 150f) * (float)Math.Exp(-fallen * dries / 400f);
+
+                // The gusts' sheets, as drawn (the rain part of AirWalk).
+                float ripples = WeatherSurfaces.Gusts.Strength * MathHelper.Clamp(WeatherState.PrecipRipple, 0f, 3f);
+                if (ripples > 0.001f && rate > 0f)
+                {
+                    Vector3 set = WeatherSurfaces.Gusts.Wrapped(place + (Vector3D)blown, 4096.0) - WeatherSurfaces.Gusts.DriftWrapped(4096.0);
+                    float sheets = 0.6f * WeatherSurfaces.Gusts.Noise(set / 128f, 32) + 0.4f * WeatherSurfaces.Gusts.Noise(set / 32f, 128);
+                    rate = Sat(rate * Math.Max(1f + ripples * 1.6f * (sheets * 2f - 1f), 0f));
+                }
+
+                // And the one scale on all the rain there is ("Amount"): as it is drawn thicker or thinner, so it is felt.
+                rate = Sat(rate * MathHelper.Clamp(WeatherState.PrecipDensity, 0f, 10f));
+
+                return true;
+            }
+            catch
+            {
+                return false;
+            }
+        }
+
+        /// <summary>
+        /// How hard it is raining on the ground under a place in the world (the place is put down
+        /// onto the ground as the weather model has it there), and how warm that ground is, in
+        /// degrees. False if it cannot be said yet.
+        /// </summary>
+        public static bool RainOnGround(Vector3D place, out float rate, out float warmth)
+        {
+            rate = 0f;
+            warmth = 10f;
+            if (!_rainKnown)
+                return false;
+
+            Vector3D rel = place - _rainCentre;
+            double r = rel.Length();
+            if (r < 1.0)
+                return false;
+
+            Vector3 way = (Vector3)(rel / r);
+            float u = (float)(Math.Atan2(way.Z, way.X) / (Math.PI * 2.0) + 0.5), v = (float)(0.5 - Math.Asin(MathHelper.Clamp(way.Y, -1f, 1f)) / Math.PI);
+            float ground = _rainLow + LiftEased(u, v, 4).X * WeatherMap.GroundLift;
+            warmth = WeatherMap.WarmthAt(way);
+            return RainAt(_rainCentre + (Vector3D)way * ground, out rate);
+        }
+
+        // ---- rain seen falling close to the camera ---------------------------------------------------------------
+        private static Texture2D _seenTexture;
+        private static ShaderResourceView _seenView;
+        private static int _seenWide, _seenTall;
+        private static Format _seenFormat;
+        private static bool _seenAhead, _seenFailed, _seenNow;
+        private static Texture2D _shownTexture;
+        private static ShaderResourceView _shownView;
+        private static int _shownWide, _shownTall;
+        private static Format _shownFormat;
+        private static volatile bool _shownReady;
+        private static bool _shownFailed;
+
+        /// <summary>Last frame's finished picture, for glossy surfaces to mirror. Null when there is none.</summary>
+        public static ShaderResourceView SkyShown => _shownReady && SkyLight != null ? _shownView : null;
+        private static readonly Lights.Lamp[] NearLamps = new Lights.Lamp[Lights.Max];
+        private static int _nearLamps;
+        private static Vector4 _falls, _falls2, _rainWay, _fallsSide = new Vector4(1f, 0f, 0f, 0f), _fallsNorth = new Vector4(0f, 0f, 1f, 0f), _fallsUp = new Vector4(0f, 1f, 0f, 0f), _fallsAt;
+        private static Vector3D _walked, _fallsCamera;
+        private static Vector2 _lean;
+        private static bool _fallsHad;
+
+        private static Vector4 LampAt(int n, Vector3D camera)
+        {
+            return n < _nearLamps ? new Vector4((Vector3)(NearLamps[n].Place - camera), NearLamps[n].Range) : Vector4.Zero;
+        }
+
+        private static Vector4 LampHue(int n)
+        {
+            return n < _nearLamps ? new Vector4(NearLamps[n].Color, NearLamps[n].Cone) : Vector4.Zero;
+        }
+
+        private static Vector4 LampAim(int n)
+        {
+            return n < _nearLamps ? new Vector4(NearLamps[n].Aim, 0f) : Vector4.Zero;
+        }
+
+        private static Vector4 Room(int n)
+        {
+            float[] d = ShelterFeed.RoomData;
+            return new Vector4(d[n * 4], d[n * 4 + 1], d[n * 4 + 2], d[n * 4 + 3]);
+        }
+        private static double _fallen;
+        private static float _fallsShown;
+        private static bool _fallsFollow;
+
+        /// <summary>For the status page: what the drops seen falling are going by.</summary>
+        public static string FallsStatus = "Falling drops: not worked out yet.";
+
+        /// <summary>Once a frame: which way and how fast the rain is going past the camera, how hard it is raining here, and how far the drops have got.</summary>
+        private static void NoteFalls(float seconds)
+        {
+            try
+            {
+                // How many: on auto, by how hard it is raining here (the heaviest rain is two drops to a
+                // place); by hand, as set, whatever the weather is doing. Being indoors does not turn
+                // it off: each drop is left out by itself if a grid's blocks stand in the rain's way
+                // (RainStopped), so from inside, the rain is still seen falling outside. Only where
+                // there is no map of the grid to go by is it turned off indoors.
+                bool blind = WeatherState.IndoorsHere && (ShelterFeed.RoomView == null || ShelterFeed.RoomCount == 0);
+                float want = blind ? 0f
+                    : WeatherState.Type == WeatherState.TypeRain ? MathHelper.Clamp(WeatherState.StormHere, 0f, 1f) * MathHelper.Clamp(WeatherState.RainStreaks, 0f, 12f) : 0f;
+                WeatherState.RainStreaksNow = want;
+
+                // On auto, how many drops there are goes by the rain where each drop is, not where the camera is (the card's
+                // map of the rain round the camera, PSRainMap): two to a place in the heaviest rain, as before. So what is
+                // handed over is that scale, for as long as it is raining anywhere on the map; the card does the rest.
+                // (Until the card has answered, by the rain at the camera, as it used to be.)
+                bool follows = !blind;     // (always by the rain where each drop is: there used to be a setting for as many everywhere whatever the weather, which was only ever in the way)
+                float scale = want;
+                if (follows)
+                {
+                    bool asked = _hereTicks != 0 && System.Diagnostics.Stopwatch.GetTimestamp() - _hereTicks < System.Diagnostics.Stopwatch.Frequency;
+                    // (Whether the card's answer has been read back only decides whether the drops are drawn at all. The drops go by
+                    // the map on the card whether or not anything has been read back from it: they used to fall back to the rain at
+                    // the camera whenever the answer was late or could not be read, which on some machines is always, and then they
+                    // were all round the camera as before, curtain or no curtain.)
+                    bool any = asked ? _hereAround > 0.002f : true;
+                    scale = WeatherState.Type == WeatherState.TypeRain && any ? MathHelper.Clamp(WeatherState.RainStreaks, 0f, 12f) : 0f;      // (the setting is the scale: so many drops to a place where the rain is at its heaviest)
+                }
+
+                WeatherState.RainStreaksAround = scale;
+                _nearLamps = scale > 0f ? Math.Min(Lights.Copy(NearLamps), 8) : 0;
+                _fallsShown += (scale - _fallsShown) * Math.Min(1f, seconds * 3f);
+                if (_fallsShown < 0.003f && scale <= 0f)
+                    _fallsShown = 0f;
+                _fallsFollow = follows;
+                FallsStatus = blind ? "Falling drops: off (indoors, with no map of the grid to go by)."
+                    : follows ? "Falling drops: each goes by the rain where it is. Rain at the camera " + _hereRain.ToString("0.00", System.Globalization.CultureInfo.InvariantCulture)
+                        + ", the most within reach " + _hereAround.ToString("0.00", System.Globalization.CultureInfo.InvariantCulture) + " (each is the rain times Amount)."
+                    : "Falling drops: by the rain at the camera only (the graphics card has not answered with its map of the rain).";
+
+                // Where the camera has got to, in metres east, north and up, added up as it moves
+                // (and kept within 960 m each way): what the rain is fixed to. Counted this way, and
+                // not from the middle of the world, nothing far off is used that could swing the
+                // rain about when east and north turn a little as the camera goes round the planet.
+                Vector3 east = WeatherState.East, north = WeatherState.North, up = WeatherState.Up;
+                Vector3D camera = ShelterFeed.CameraNow;
+                Vector3 moved = _fallsHad ? (Vector3)(camera - _fallsCamera) : Vector3.Zero;
+                if (moved.LengthSquared() > 500f * 500f)
+                    moved = Vector3.Zero;       // carried off somewhere else altogether
+                _fallsCamera = camera;
+                _fallsHad = true;
+                _walked += new Vector3D(Vector3.Dot(moved, east), Vector3.Dot(moved, north), Vector3.Dot(moved, up));
+                _walked = new Vector3D(_walked.X - Math.Floor(_walked.X / 960.0) * 960.0, _walked.Y - Math.Floor(_walked.Y / 960.0) * 960.0, _walked.Z - Math.Floor(_walked.Z / 960.0) * 960.0);
+
+                // The rain's own fall and the wind, with its gusts: how fast it comes down, and how far it is carried sideways for each metre of that.
+                Vector3 through = WeatherState.GroundFlow;
+                float down = Math.Max(-Vector3.Dot(through, up), 0.5f);
+                var lean = new Vector2(Vector3.Dot(through, east) / down, Vector3.Dot(through, north) / down);
+                if (lean.LengthSquared() > 9f)
+                    lean *= 3f / lean.Length();
+                _lean += (lean - _lean) * Math.Min(1f, seconds * 1.5f);     // (a gust leans it over a second, not at once)
+                _fallen = (_fallen + down * MathHelper.Clamp(WeatherState.RainStreakSpeed, 0.05f, 4f) * seconds) % 1024.0;
+                _rainWay = new Vector4(through.LengthSquared() > 0.01f ? Vector3.Normalize(through) : -up, MathHelper.Clamp(WeatherState.RainStreakLamp, 0f, 4f));
+
+                // A drop is seen as a streak as long as it falls while the eye takes one look: about a thirtieth of a second.
+                float length = MathHelper.Clamp(down * 0.033f, 0.15f, 3f) * MathHelper.Clamp(WeatherState.RainStreakLength, 0.1f, 6f);
+                _falls = new Vector4(_lean.X, _lean.Y, _fallsFollow ? 1f : 0f, _fallsShown);
+                _falls2 = new Vector4((float)_fallen, MathHelper.Clamp(WeatherState.SkyMirrorDull, 0f, 8f), length, MathHelper.Clamp(WeatherState.RainStreakLight, 0f, 4f));
+                _fallsSide = new Vector4(east, 0f);
+                _fallsNorth = new Vector4(north, 0f);
+                _fallsUp = new Vector4(up, MathHelper.Clamp(WeatherState.RainStreakGrow, 0.1f, 6f));
+                _fallsAt = new Vector4((Vector3)_walked, MathHelper.Clamp(WeatherState.RainStreakFar, 35f, 600f));
+            }
+            catch
+            {
+                _falls = Vector4.Zero;
+            }
+        }
+
+        // How much longer a step of the walk gets for each metre further off: from the step set for
+        // right by the camera to the step set for the far distance, evenly, and on at the same rate beyond.
+        private static float StepGrows()
+        {
+            float near = MathHelper.Clamp(WeatherState.StepNear, 20f, 500f);
+            float far = MathHelper.Clamp(WeatherState.StepFar, near, 5000f);
+            return Math.Max((far - near) / MathHelper.Clamp(WeatherState.StepFarAt, 1000f, 200000f), 0.0005f);
+        }
+
+        private static float CellLives(out float step)
+        {
+            step = 0f;
+            float minutes = WeatherState.CellLife;
+            if (minutes < 1f)
+                return 0f;
+
+            float inAll = Math.Max(1f, (float)Math.Round(64.0 * 3000.0 / (minutes * 60.0)));
+            step = Math.Max(1f, (float)Math.Round(0.23 * inAll)) / inAll;
+            return inAll / 64f;
+        }
 
         public static string Picture(byte[] cloudAndRain, string path, int place)
         {
@@ -2169,6 +4112,8 @@ Drawn PSDraw(VOut i)
                     Vector3 sun = dusk ? Vector3.Normalize(out_ * -0.04f + east * 1f + north * 0.25f) : Vector3.Normalize(out_ * 0.75f + east * 0.5f + north * 0.45f);
                     if (stormView)
                         sun = Vector3.Normalize(out_ * 0.7f - east * 0.55f - north * 0.45f);
+                    if (TestNight > 0.5f)
+                        sun = Vector3.Normalize(out_ * -0.8f + east * 0.5f + north * 0.3f);     // the sun on the far side of the planet: night here
 
                     var colour = new Texture2DDescription
                     {
@@ -2216,10 +4161,24 @@ Drawn PSDraw(VOut i)
                                 Stormy = new Vector4(MathHelper.Clamp(WeatherState.TowerEdgeSize, 50f, 5000f) * 5f, MathHelper.Clamp(WeatherState.TowerEdgeStrength, 0f, 3f), MathHelper.Clamp(WeatherState.TowerEdgeReach, 0.05f, 3f), MathHelper.Clamp(WeatherState.TowerEdgeKind, 0, 3)),
                 Stormy2 = new Vector4(MathHelper.Clamp(WeatherState.TowerEdge2Size, 20f, 2000f) * 5f, MathHelper.Clamp(WeatherState.TowerEdge2Strength, 0f, 3f), MathHelper.Clamp(WeatherState.TowerEdge2Reach, 0.05f, 3f), MathHelper.Clamp(WeatherState.TowerEdge2Kind, 0, 3)),
                 Eyes = _eyes,
-                Hazy = new Vector4(MathHelper.Clamp(WeatherState.AirMistPatchy, 0f, 1f), 0f, 0f, 0f),
+                Hazy = new Vector4(MathHelper.Clamp(WeatherState.AirMistPatchy, 0f, 1f), CellLives(out float cellStep), cellStep, MathHelper.Clamp(WeatherState.TowerEdgeRise, 1f, 10f)),
+                Tall = new Vector4(MathHelper.Clamp(WeatherState.CeilingNeeds, 0.2f, 4f), MathHelper.Clamp(WeatherState.PrecipDensity, 0f, 10f), MathHelper.Clamp(WeatherState.PrecipSlant, 0f, 1f), MathHelper.Clamp(WeatherState.AnvilStream, 0f, 1f)),
+                Lasts = new Vector4(MathHelper.Clamp(WeatherState.TowerEdge2Far, 0.1f, 20f), MathHelper.Clamp(WeatherState.PrecipSharp, 0.25f, 20f), MathHelper.Clamp(WeatherState.PrecipRipple, 0f, 3f), MathHelper.Clamp(WeatherState.PrecipDetail, 0f, 1f)),
+                                Falls = TestRain > 0f ? new Vector4(0.35f, 0f, 0f, TestRain) : Vector4.Zero,
+                                FallsSide = new Vector4(east, 1f),
+                                FallsNorth = new Vector4(north, 1f),
+                                FallsUp = new Vector4(out_, 1f),
+                                FallsAt = new Vector4(13.3f, 7.1f, 4.9f, MathHelper.Clamp(WeatherState.RainStreakFar, 35f, 600f)),
+                                Falls2 = new Vector4(3.7f, 1f, 0.3f * WeatherState.RainStreakLength, 1f),
+                                // For trying the rain's shadow without the game: a made-up grid of 2.5 m cells round the camera with a roof over one half of it.
+                                RainWay = new Vector4(Vector3.Normalize(-out_ + east * 0.35f), 1f),
+                                Rooms = new Vector4(TestRoof > 0.5f ? 1f : 0f, 0f, 0f, 0f),
+                                RoomA0 = new Vector4(east / 2.5f, 8f), RoomA1 = new Vector4(out_ / 2.5f, 4f), RoomA2 = new Vector4(north / 2.5f, 8f),
+                                BoxA = new Vector4(16f, 16f, 16f, 0f),
+                                Falls3 = new Vector4(MathHelper.Clamp(WeatherState.RainStreakWidth, 0.2f, 8f), MathHelper.Clamp(WeatherState.RainStreakShow, 0f, 4f), 0f, 0f),
                                 Airy = new Vector4(MathHelper.Clamp(WeatherState.AirHorizon, 1f, 20f), MathHelper.Clamp(WeatherState.AirMistHeight, 50f, 10000f), MathHelper.Clamp(WeatherState.BaseFollow, 0f, 1f), MathHelper.Clamp(WeatherState.Shape4Kind, 0, 3)),
                                 SunHere = SunHereNow(),
-                                Sun = new Vector4(sun, 0.3f),
+                                Sun = new Vector4(sun, TestDrift),
                                 Lens = new Vector4(0.9f * wide / tall * 0.75f, 0.675f, 0f, 1f),
                                 Right = new Vector4(right, 0f),
                                 Up = new Vector4(up, 0f),
@@ -2236,10 +4195,11 @@ Drawn PSDraw(VOut i)
                                 WasAt = Vector4.Zero,
                                 TuneE = new Vector4(WeatherState.CloudGroundShadow, WeatherState.CloudRays, WeatherState.CloudHaze, WeatherState.CloudSunset),
                                 TuneF = new Vector4(WeatherState.AirDepth, low, 0f, 0f),
-                                TuneG = new Vector4(WeatherState.AirBright, WeatherState.AirMist, WeatherState.StepGrow * 0.01f, WorldRatio(low)),
+                                TuneG = new Vector4(WeatherState.AirBright, WeatherState.AirMist, StepGrows(), WorldRatio(low)),
                                 TuneH = ShapeStrengths(),
                             };
                             context.UpdateSubresource(ref data, _constants);
+                            _testData = data;
 
                             int into = 1 - kept;
                             context.OutputMerger.SetBlendState(null);
@@ -2268,7 +4228,7 @@ Drawn PSDraw(VOut i)
 
                         // Something to see the cloud against: black space from orbit, a blue sky otherwise.
                         context.OutputMerger.SetRenderTargets(target);
-                        context.ClearRenderTargetView(target, (place == 0 || WeatherState.OwnAir) ? new SharpDX.Mathematics.Interop.RawColor4(0.02f, 0.03f, 0.05f, 1f) : new SharpDX.Mathematics.Interop.RawColor4(0.16f, 0.32f, 0.62f, 1f));
+                        context.ClearRenderTargetView(target, TestNight > 0.5f ? new SharpDX.Mathematics.Interop.RawColor4(0.5f, 0.1f, 0.5f, 1f) : (place == 0 || WeatherState.OwnAir) ? new SharpDX.Mathematics.Interop.RawColor4(0.02f, 0.03f, 0.05f, 1f) : new SharpDX.Mathematics.Interop.RawColor4(0.16f, 0.32f, 0.62f, 1f));
                         context.OutputMerger.SetBlendState(_blend);
                         context.PixelShader.Set(_draw);
                         context.PixelShader.SetShaderResource(5, KeptView[kept]);
@@ -2276,11 +4236,101 @@ Drawn PSDraw(VOut i)
                 context.PixelShader.SetShaderResource(11, _behindView);
                         context.PixelShader.SetShaderResource(4, _farView);
                         context.PixelShader.SetShaderResource(1, emptyView);
+                        Texture3D roof = null;
+                        ShaderResourceView roofView = null;
+                        if (TestRoof > 0.5f)
+                        {
+                            var cells = new byte[16 * 16 * 16];
+                            for (int z = 0; z < 16; z++)
+                                for (int x = 0; x < 9; x++)
+                                    cells[x + 6 * 16 + z * 256] = 255;      // a roof two cells over the camera, over the half of the grid to one side
+                            var handle = System.Runtime.InteropServices.GCHandle.Alloc(cells, System.Runtime.InteropServices.GCHandleType.Pinned);
+                            try
+                            {
+                                roof = new Texture3D(device, new Texture3DDescription { Width = 16, Height = 16, Depth = 16, MipLevels = 1, Format = Format.R8_UNorm, Usage = ResourceUsage.Immutable, BindFlags = BindFlags.ShaderResource },
+                                    new[] { new SharpDX.DataBox(handle.AddrOfPinnedObject(), 16, 256) });
+                            }
+                            finally
+                            {
+                                handle.Free();
+                            }
+
+                            roofView = new ShaderResourceView(device, roof);
+                            context.PixelShader.SetShaderResource(12, roofView);
+                        }
+
                         context.Draw(3, 0);
+                        context.PixelShader.SetShaderResource(12, null);
+                        roofView?.Dispose();
+                        roof?.Dispose();
                         context.PixelShader.SetShaderResource(4, null);
                         context.PixelShader.SetShaderResource(5, null);
                         context.PixelShader.SetShaderResource(6, null);
                 context.PixelShader.SetShaderResource(11, null);
+
+                        // For trying the light of the sky without the game: the two small passes, and what comes out of them in figures.
+                        if (TestProbe > 0.5f)
+                        {
+                            Target(device, 128, 64, Format.R32G32B32A32_Float, out Texture2D probeTex, out RenderTargetView probeTarget, out ShaderResourceView probeView);
+                            Target(device, 8, 4, Format.R32G32B32A32_Float, out Texture2D lightTex, out RenderTargetView lightTarget, out ShaderResourceView lightView);
+                            Constants around = _testData;
+                            around.TuneC = new Vector4(_testData.TuneC.X, _testData.TuneC.Y, _testData.TuneC.Z, 0f);
+                            around.Falls3 = new Vector4(_testData.Falls3.X, _testData.Falls3.Y, 1f, 0.15f);
+                            context.UpdateSubresource(ref around, _constants);
+                            context.OutputMerger.SetBlendState(null);
+                            context.PixelShader.SetShaderResource(0, _mapView);
+                            context.PixelShader.SetShaderResource(9, _liftView);
+                            context.PixelShader.SetShaderResource(2, _puffView);
+                            context.PixelShader.SetShaderResource(10, _blueView);
+                            context.OutputMerger.SetRenderTargets(probeTarget);
+                            context.Rasterizer.SetViewport(0, 0, 128, 64);
+                            context.PixelShader.Set(_probeShader);
+                            context.Draw(3, 0);
+                            context.OutputMerger.SetRenderTargets(lightTarget);
+                            context.Rasterizer.SetViewport(0, 0, 8, 4);
+                            context.PixelShader.Set(_gatherShader);
+                            context.PixelShader.SetShaderResource(14, probeView);
+                            context.Draw(3, 0);
+                            context.PixelShader.SetShaderResource(14, null);
+                            context.OutputMerger.SetRenderTargets((RenderTargetView)null);
+
+                            var said = new System.Text.StringBuilder();
+                            foreach (var pair in new[] { new System.Collections.Generic.KeyValuePair<string, Texture2D>("sky by direction (16x8)", probeTex), new System.Collections.Generic.KeyValuePair<string, Texture2D>("light on a surface (8x4)", lightTex) })
+                            {
+                                Texture2DDescription d = pair.Value.Description;
+                                d.Usage = ResourceUsage.Staging;
+                                d.BindFlags = BindFlags.None;
+                                d.CpuAccessFlags = CpuAccessFlags.Read;
+                                using (var staged = new Texture2D(device, d))
+                                {
+                                    context.CopyResource(pair.Value, staged);
+                                    DataBox got = context.MapSubresource(staged, 0, MapMode.Read, SharpDX.Direct3D11.MapFlags.None);
+                                    said.Append("\n  ").Append(pair.Key).Append(':');
+                                    for (int y = 0; y < d.Height; y++)
+                                    {
+                                        float* row = (float*)((byte*)got.DataPointer + y * got.RowPitch);
+                                        float r = 0f, g = 0f, b = 0f, a = 0f;
+                                        for (int x = 0; x < d.Width; x++)
+                                        {
+                                            r += row[x * 4];
+                                            g += row[x * 4 + 1];
+                                            b += row[x * 4 + 2];
+                                            a += row[x * 4 + 3];
+                                        }
+
+                                        said.Append("\n    row ").Append(y).Append(" mean rgb ").Append((r / d.Width).ToString("0.000")).Append(' ').Append((g / d.Width).ToString("0.000")).Append(' ')
+                                            .Append((b / d.Width).ToString("0.000")).Append(" a ").Append((a / d.Width).ToString("0.00"));
+                                    }
+
+                                    context.UnmapSubresource(staged, 0);
+                                }
+                            }
+
+                            TestProbeSaid = said.ToString();
+                            probeView.Dispose(); probeTarget.Dispose(); probeTex.Dispose();
+                            lightView.Dispose(); lightTarget.Dispose(); lightTex.Dispose();
+                        }
+
                         context.CopyResource(picture, read);
 
                         DataBox box = context.MapSubresource(read, 0, MapMode.Read, SharpDX.Direct3D11.MapFlags.None);
@@ -2309,7 +4359,7 @@ Drawn PSDraw(VOut i)
                     Release();
                 }
 
-                return "ok: " + path;
+                return "ok: " + path + (TestProbe > 0.5f ? TestProbeSaid + "\n  (a white surface in the sun reads " + WeatherState.SunGives + ")" : "");
             }
             catch (Exception ex)
             {
@@ -2462,13 +4512,21 @@ Drawn PSDraw(VOut i)
         {
             _device = device;
             _context = new DeviceContext(device);
-            using (CompilationResult vs = ShaderBytecode.Compile(ShaderSource, "VS", "vs_5_0"))
-            using (CompilationResult walk = ShaderBytecode.Compile(ShaderSource, "PSWalk", "ps_5_0"))
-            using (CompilationResult keep = ShaderBytecode.Compile(ShaderSource, "PSKeep", "ps_5_0"))
-            using (CompilationResult draw = ShaderBytecode.Compile(ShaderSource, "PSDraw", "ps_5_0"))
-            using (CompilationResult shade = ShaderBytecode.Compile(ShaderSource, "PSShade", "ps_5_0"))
-            using (CompilationResult lay = ShaderBytecode.Compile(ShaderSource, "PSLay", "ps_5_0"))
+            using (ShaderBin.Built vs = ShaderBin.Compile(ShaderSource, "VS", "vs_5_0"))
+            using (ShaderBin.Built walk = ShaderBin.Compile(ShaderSource, "PSWalk", "ps_5_0"))
+            using (ShaderBin.Built keep = ShaderBin.Compile(ShaderSource, "PSKeep", "ps_5_0"))
+            using (ShaderBin.Built draw = ShaderBin.Compile(ShaderSource, "PSDraw", "ps_5_0"))
+            using (ShaderBin.Built shade = ShaderBin.Compile(ShaderSource, "PSShade", "ps_5_0"))
+            using (ShaderBin.Built lay = ShaderBin.Compile(ShaderSource, "PSLay", "ps_5_0"))
+            using (ShaderBin.Built probe = ShaderBin.Compile(ShaderSource, "PSProbe", "ps_5_0"))
+            using (ShaderBin.Built gather = ShaderBin.Compile(ShaderSource, "PSGather", "ps_5_0"))
+            using (ShaderBin.Built here = ShaderBin.Compile(ShaderSource, "PSHere", "ps_5_0"))
+            using (ShaderBin.Built rainMap = ShaderBin.Compile(ShaderSource, "PSRainMap", "ps_5_0"))
             {
+                _rainMapShader = new PixelShader(device, rainMap.Bytecode);
+                _hereShader = new PixelShader(device, here.Bytecode);
+                _probeShader = new PixelShader(device, probe.Bytecode);
+                _gatherShader = new PixelShader(device, gather.Bytecode);
                 _shadeShader = new PixelShader(device, shade.Bytecode);
                 _lay = new PixelShader(device, lay.Bytecode);
                 _vs = new VertexShader(device, vs.Bytecode);
@@ -2552,7 +4610,7 @@ Drawn PSDraw(VOut i)
                 OptionFlags = ResourceOptionFlags.GenerateMipMaps,
             });
             _liftView = new ShaderResourceView(device, _lift);
-            _uploaded = -2;
+            _mapStale = true;
 
             fixed (byte* start = puff)
             {
@@ -2634,6 +4692,20 @@ Drawn PSDraw(VOut i)
 
         private static void ReleasePictures()
         {
+            _skyLightReady = false;
+            _shownReady = false;
+            _shownView?.Dispose(); _shownTexture?.Dispose();
+            _shownView = null; _shownTexture = null;
+            _hereAsked = false;
+            _hereTicks = 0;
+            _hereView?.Dispose(); _hereTarget?.Dispose(); _here?.Dispose(); _hereCopy?.Dispose();
+            _rainMapView?.Dispose(); _rainMapTarget?.Dispose(); _rainMap?.Dispose();
+            _rainMap = null; _rainMapTarget = null; _rainMapView = null;
+            _hereAround = 0f;
+            _here = null; _hereTarget = null; _hereView = null; _hereCopy = null;
+            _probeView?.Dispose(); _probeTarget?.Dispose(); _probe?.Dispose();
+            _skyLightView?.Dispose(); _skyLightTarget?.Dispose(); _skyLight?.Dispose();
+            _probe = null; _probeTarget = null; _probeView = null; _skyLight = null; _skyLightTarget = null; _skyLightView = null;
             Dispose(ref _nowView);
             Dispose(ref _nowTarget);
             Dispose(ref _now);
@@ -2700,6 +4772,8 @@ Drawn PSDraw(VOut i)
                 _failed = false;
                 _shadeFailed = false;
                 _version = -1;
+                _anyMap = false;
+                _slid = 1f;
                 _shadeVersion = -1;
             }
         }

@@ -88,6 +88,11 @@
       <Private>false</Private>
     </Reference>
   </ItemGroup>
+  <!-- The plugin's own shaders are built here, before the new plugin is put where the game reads it: so a hot reload finds them ready and never waits on the compiler. (Only those whose text has changed are built; the rest are already kept.) -->
+  <Target Name="WarmShaders" AfterTargets="Build" BeforeTargets="DeployToPulsar" Condition="Exists('tools/warm-shaders.ps1')">
+    <Exec Command="powershell -NoProfile -ExecutionPolicy Bypass -File tools/warm-shaders.ps1" ContinueOnError="true" StandardOutputImportance="high" />
+  </Target>
+
   <Target Name="DeployToPulsar" AfterTargets="Build" Condition="'$(DeployToPulsarOnBuild)' == 'true'">
     <MakeDir Directories="$(PulsarLocal);$(WsLogicDir)" />
     <!-- 1. The swappable logic copy (+ symbols for line numbers). Always succeeds, game running or not. -->

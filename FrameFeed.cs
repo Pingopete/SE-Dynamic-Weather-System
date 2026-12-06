@@ -32,6 +32,7 @@ namespace WeatherSurfaces
         private static int _fogPad;                               // amount
         private static int _postRes0;                             // layer type
         private static int _skyDiffuse = -1, _skySpecular = -1;
+        private static int _windVec = -1, _gustDrift = -1, _gustStrength = -1;     // the game's own wind for grass and trees; and, in two places the game's shaders leave unused, how far the gusty air has gone and how gusty it is
         private static int _sunColour = -1, _sunFactor = -1;      // the game's sun: its colour times its strength, and how much of it lights a matt surface
         private static bool _sunTold;   // the game's own two settings for the light of the sky, dimmed under thick cloud
 
@@ -75,6 +76,31 @@ namespace WeatherSurfaces
                 {
                     Plugin.Log("Frame constants layout is not as expected; the overlay will stay off.");
                     return false;
+                }
+
+                try
+                {
+                    // Grass and trees. (The last three numbers of the light settings and the last of the
+                    // post-process settings are padding in the game's shaders: Frame.hlsli, Light.__pad0 and Post.Res1.)
+                    int lightAt = Offset(frame, "EnvironmentLight", out Type lightKind);
+                    int drift = lightAt + Offset(lightKind, "PointShadowResolutionPadding", out _);
+                    int strength = post + Offset(postType, "Res1", out _);
+                    int vec = foliage + Offset(foliageType, "WindVector", out _);
+                    if (drift + 12 == lightAt + Marshal.SizeOf(lightKind) && strength + 4 <= _size && vec + 12 <= _size)
+                    {
+                        _gustDrift = drift;
+                        _gustStrength = strength;
+                        _windVec = vec;
+                    }
+                    else
+                    {
+                        Plugin.Log("The frame constants are not laid out as expected for the wind; grass keeps the game's own wind.");
+                    }
+                }
+                catch (Exception ex)
+                {
+                    _windVec = _gustDrift = _gustStrength = -1;
+                    Plugin.Log("The game's wind settings were not found (" + ex.Message + "); grass keeps the game's own wind.");
                 }
 
                 try
@@ -243,6 +269,27 @@ namespace WeatherSurfaces
                 *(float*)(b + _envPad0) = up.X;
                 *(float*)(b + _envPad1) = up.Y;
                 *(float*)(b + _foliagePad) = up.Z;
+
+                // The wind for the game's grass and trees is ours: which way, and how far it lays the
+                // grass over (a quarter turn would be 1; a gale lays it most of the way). With it go
+                // how far the gusty air has been carried and how gusty it is, for the grass shader
+                // to work the gusts out blade by blade.
+                Gusts.Update(WeatherState.WindDirection * WeatherState.WindSpeedSteady, camera);
+                if (_windVec >= 0)
+                {
+                    float lean = MathHelper.Clamp(WeatherState.WindSpeedSteady / 25f, 0f, 1f) * 0.9f * MathHelper.Clamp(WeatherState.GrassBend, 0f, 3f);
+                    float* v = (float*)(b + _windVec);
+                    v[0] = WeatherState.WindDirection.X * lean;
+                    v[1] = WeatherState.WindDirection.Y * lean;
+                    v[2] = WeatherState.WindDirection.Z * lean;
+
+                    Vector3 gone = Gusts.DriftWrapped(WrapMetres);
+                    float* g = (float*)(b + _gustDrift);
+                    g[0] = gone.X;
+                    g[1] = gone.Y;
+                    g[2] = gone.Z;
+                    *(float*)(b + _gustStrength) = Gusts.Strength;
+                }
 
                 float* w = (float*)(b + _voxelPad);
                 w[0] = wind.X;

@@ -10,7 +10,8 @@ param(
     [int]$Steps = 600,
     [string[]]$Set = @(),
     [string]$Tag = "",
-    [string]$Places = "5,6,7"
+    [string]$Places = "5,6,7",
+    [switch]$Live       # start from the settings saved by the game (settings.txt), not the built-in ones
 )
 
 $ErrorActionPreference = "Stop"
@@ -29,6 +30,14 @@ Add-Type -AssemblyName System.Drawing
 $plugin = [Reflection.Assembly]::Load([IO.File]::ReadAllBytes((Resolve-Path $PluginDll).Path))
 $all = [Reflection.BindingFlags]"Public,NonPublic,Static,Instance"
 $state = $plugin.GetType("WeatherSurfaces.WeatherState")
+if ($Live) {
+    # (Read here line by line: the plugin finds the file through the game, which is not running.)
+    $apply = $plugin.GetType("WeatherSurfaces.Settings").GetMethod("Apply", $all)
+    foreach ($line in Get-Content (Join-Path $env:APPDATA "SpaceEngineers\WeatherSurfaces\settings.txt")) {
+        $at = $line.IndexOf("=")
+        if ($at -gt 0) { $apply.Invoke($null, @($line.Substring(0, $at).Trim(), $line.Substring($at + 1).Trim())) | Out-Null }
+    }
+}
 foreach ($pair in (($Set -join ",") -split "," | Where-Object { $_ })) {
     $name, $value = $pair.Split("=")
     if ($name.StartsWith("Sky.")) { $plugin.GetType("WeatherSurfaces.Sky").GetField($name.Substring(4), $all).SetValue($null, [float]$value) }

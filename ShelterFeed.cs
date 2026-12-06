@@ -52,7 +52,13 @@ namespace WeatherSurfaces
         private const int HeaderVectors = 7;
         private const int EntryVectors = 6;
         private const int MotionVectors = 2 + Scene.MaxEntries * 2;   // one pair for the ground, one per entry
-        private const int TailVectors = 1 + 1 + Scene.MaxEntries + 1 + 1 + MotionVectors * 3 + 1 + 3 + 1 + Lights.Max * 3 + 1;
+        //   after the last of the above: where rain has landed on the ground round the camera (Land.cs):
+        //     the middle of the square from the camera (xyz) and half its side in metres (w, 0 = there is none);
+        //     which way east runs along it (xyz) and how many cells it is across (w); which way north runs (xyz);
+        //     then the cells, four to a vector, row by row.
+        private const int LandVectors = 3 + Land.Side * Land.Side / 4 + 2;     // (and one more after the cells: how far off wet ground shines, and how much of it stands in puddles)
+        private const int WetIndex = LandIndex + 12 + Land.Side * Land.Side;
+        private const int TailVectors = 1 + 1 + Scene.MaxEntries + 1 + 1 + MotionVectors * 3 + 1 + 3 + 1 + Lights.Max * 3 + 1 + LandVectors;
         private const int AirIndex = RainIndex + 4;
         private const int MotionIndex = AirIndex + 4;
         private const int MotionMIndex = MotionIndex + MotionVectors * 4;
@@ -62,11 +68,12 @@ namespace WeatherSurfaces
         private const int MoreIndex = SimIndex + 12;
         private const int LightsIndex = MoreIndex + 4;
         private const int LastIndex = LightsIndex + Lights.Max * 12;
+        private const int LandIndex = LastIndex + 4;
         private static readonly Lights.Lamp[] Lamps = new Lights.Lamp[Lights.Max];
         private const int FlowIndex = PlanetIndex + 4;
         private const int RainIndex = FlowIndex + 4 + Scene.MaxEntries * 4;
         private const int PlanetIndex = (HeaderVectors + Scene.MaxEntries * EntryVectors) * 4;
-        private const int FloatCount = (HeaderVectors + Scene.MaxEntries * EntryVectors + TailVectors) * 4;
+        internal const int FloatCount = (HeaderVectors + Scene.MaxEntries * EntryVectors + TailVectors) * 4;
 
         [StructLayout(LayoutKind.Sequential)]
         private struct Constants
@@ -100,6 +107,12 @@ namespace WeatherSurfaces
         private static Buffer _constants;
         private static Texture3D _texture;
         private static ShaderResourceView _view;
+
+        /// <summary>For the rain seen falling: the maps of what is solid or sealed (null if there are none), how many grids' worth are described in RoomData, and that description (16 numbers a grid).</summary>
+        public static ShaderResourceView RoomView => _view;
+        public static int RoomCount;
+        public static string RoomStatus = "Rain shadow: not looked at yet.";
+        public static readonly float[] RoomData = new float[4 * 16];
         private static int _textureVersion = -1;
         private static Vector3I _textureSize;
         private static bool _stopped;
@@ -211,6 +224,69 @@ namespace WeatherSurfaces
                 Visor.Step(device, _dropSeconds, _dropLevel, _frostBuilt * AirHaze);
                 Perf.Took("draw: visor drops", tDrops, 3.0);
                 Fill(data.Data, Frame, camera, _view != null, (float)Math.Max(0.0, Math.Min(ahead, 0.1)));
+
+                // The same maps of what is solid and what is sealed, for the rain seen falling
+                // (Sky.cs), which leaves out drops that something stands in the way of: the first
+                // four grids that have a map, each as the three rows that turn a place from the
+                // camera into a cell of its map, and its box.
+                // (Those the camera is in or beside come first: a base with other grids about it must not be left out for want of room.)
+                int rooms = 0;
+                var said = new System.Text.StringBuilder();
+                if (_view != null)
+                {
+                    // Which four. The grid the camera is inside comes first, then those it is beside, then the rest; and
+                    // within each, the largest first. (They used to be taken in the order they came, among those the camera
+                    // was beside: at a base with a few small craft parked about, the four places went to the craft and the
+                    // base itself, whose roof the camera stood under, was left out. Rain then fell through the whole building.)
+                    var order = new System.Collections.Generic.List<System.Collections.Generic.KeyValuePair<double, int>>();
+                    for (int e = 0; e < Frame.Count && e < Scene.MaxEntries; e++)
+                    {
+                        float* entry = data.Data + HeaderVectors * 4 + e * EntryVectors * 4;
+                        if (entry[15] < -0.5f)
+                            continue;       // no map (or a character)
+
+                        // Where the camera is in this grid's cells (the rows give a cell for a place from the camera; the camera is at nothing).
+                        float cx = entry[3], cy = entry[7], cz = entry[11];
+                        bool inside = cx >= 0f && cy >= 0f && cz >= 0f && cx < entry[12] && cy < entry[13] && cz < entry[14];
+                        bool near = cx > -11f && cy > -11f && cz > -11f && cx < entry[12] + 11f && cy < entry[13] + 11f && cz < entry[14] + 11f;
+                        double size = (double)entry[12] * entry[13] * entry[14];
+                        order.Add(new System.Collections.Generic.KeyValuePair<double, int>(-(size + (inside ? 1e12 : near ? 1e9 : 0.0)), e));
+                    }
+
+                    order.Sort((one, two) => one.Key.CompareTo(two.Key));
+                    for (int pick = 0; pick < order.Count && rooms < 4; pick++)
+                    {
+                        int e = order[pick].Value;
+                        {
+                            float* entry = data.Data + HeaderVectors * 4 + e * EntryVectors * 4;
+                            float cx = entry[3], cy = entry[7], cz = entry[11];
+                            bool near = cx > -11f && cy > -11f && cz > -11f && cx < entry[12] + 11f && cy < entry[13] + 11f && cz < entry[14] + 11f;
+
+                            for (int n = 0; n < 16; n++)
+                                RoomData[rooms * 16 + n] = entry[n];
+                            rooms++;
+
+                            // For the status page: what the map holds at the camera's own cell.
+                            Scene.Atlas held = Frame.Atlas;
+                            int ix = (int)Math.Floor(cx), iy = (int)Math.Floor(cy), iz = (int)Math.Floor(cz);
+                            string at = "outside its box";
+                            if (held != null && held.Data != null && ix >= 0 && iy >= 0 && iz >= 0 && ix < (int)entry[12] && iy < (int)entry[13] && iz < (int)entry[14])
+                            {
+                                int index = ix + (int)(entry[15] + 0.5f) + held.X * (iy + held.Y * iz);
+                                at = index >= 0 && index < held.Data.Length ? "its cell holds " + held.Data[index] + " of 255" : "its cell is off the map";
+                            }
+
+                            said.Append(" [grid of ").Append((int)entry[12]).Append('x').Append((int)entry[13]).Append('x').Append((int)entry[14])
+                                .Append(near ? " cells, camera in or beside it, " : " cells, camera away from it, ").Append(at).Append(']');
+                        }
+                    }
+                }
+
+                RoomStatus = rooms == 0
+                    ? "Rain shadow: no grid near by has a map of its blocks" + (_view == null ? " (there are no maps at all)." : ".")
+                    : "Rain shadow: going by " + rooms + " grid map" + (rooms == 1 ? "" : "s") + ":" + said + " (0 = open air, 253 = sealed or under cover, 254 = pane, 255 = solid).";
+
+                RoomCount = rooms;
                 device.ImmediateContext.UpdateSubresource(ref data, _constants);
             }
             catch (Exception ex)
@@ -224,6 +300,7 @@ namespace WeatherSurfaces
         private static int _simEntry = -1;
         private static Vector3 _simCentre, _simOrigin;
         private static float _dropLevel, _dropSeconds, _simWait;
+        public static float DropLevel => _dropLevel;
         private static long _simStepped;
 
         /// <summary>For the visor's drawing pass: the graphics device, and the game's finished picture of the world.</summary>
@@ -377,13 +454,23 @@ namespace WeatherSurfaces
             // Gathering closes 95% of the gap to full in the build time, in the heaviest rain. (It used
             // to go with the rain rate as well, up to four times over, so at today's rates the
             // setting was a quarter of what it said.)
-            float gather = _dropLevel * MathHelper.Clamp(WeatherState.RainDropAmountNow, 0f, 1f) * 3f / Math.Max(WeatherState.RainFrostSeconds, 0.5f) * (1f - _frostBuilt);
-            float strip = _frostBuilt * frostWind * frostWind * 1.5f + (_dropLevel < 0.05f ? _frostBuilt / 30f : 0f);
+            //
+            // How far it gets goes by how hard it is raining: all the way in rain of two fifths
+            // strength or more, part of the way in less, in proportion. And what there is beyond
+            // what the rain now falling keeps up goes over half a minute, whether the rain has
+            // stopped or only eased. (It used to gather towards full in any rain at all, however
+            // light, only more slowly, and to go only once the rain had all but stopped: with
+            // rain that comes and goes in showers and never quite stops, the glass was frosted
+            // right over all the time.)
+            float keeps = MathHelper.Clamp(_dropLevel * 2.5f, 0f, 1f);
+            float quick = MathHelper.Clamp(WeatherState.RainDropAmountNow, 0f, 1f) * 3f / Math.Max(WeatherState.RainFrostSeconds, 0.5f);
+            float gather = Math.Max(keeps - _frostBuilt, 0f) * quick;
+            float strip = _frostBuilt * frostWind * frostWind * 1.5f + Math.Max(_frostBuilt - keeps, 0f) / 30f;
             _frostBuilt = MathHelper.Clamp(_frostBuilt + seconds * (gather - strip), 0f, 1f);
 
-            // Mist gathers the same way, in the same time, and goes over half a minute once the rain stops.
-            float mistGather = _dropLevel * MathHelper.Clamp(WeatherState.RainDropAmountNow, 0f, 1f) * 3f / Math.Max(WeatherState.RainFrostSeconds, 0.5f) * (1f - _mistBuilt);
-            _mistBuilt = MathHelper.Clamp(_mistBuilt + seconds * (mistGather - (_dropLevel < 0.05f ? _mistBuilt / 30f : 0f)), 0f, 1f);
+            // Mist gathers the same way, in the same time, and goes the same way.
+            float mistGather = Math.Max(keeps - _mistBuilt, 0f) * quick;
+            _mistBuilt = MathHelper.Clamp(_mistBuilt + seconds * (mistGather - Math.Max(_mistBuilt - keeps, 0f) / 30f), 0f, 1f);
 
             _simEntry = -1;
             if (_dropLevel <= 0f && DropSim.DropCount == 0)
@@ -487,7 +574,7 @@ namespace WeatherSurfaces
             float stillFading = Math.Max(_mistBuilt * AirHaze * WeatherState.RainMist, WeatherState.RainFrost * _frostBuilt * AirHaze) * Math.Min(_dropLevel * 3f, 1f);
             if (_simEntry >= 0 && DropSim.DropCount > 0)
                 stillFading = Math.Max(stillFading, 0.01f);
-            f[7] = Math.Max(frame.MaxDepth, Math.Min(stillFading, 1f));
+            f[7] = Math.Max(Math.Max(frame.MaxDepth, Math.Min(stillFading, 1f)), Land.Valid ? Land.Most : 0f);
 
             Put(f + 8, frame.GroundRow0, 0f);
             Put(f + 12, frame.GroundRow1, 0f);
@@ -536,6 +623,26 @@ namespace WeatherSurfaces
             f[LastIndex + 1] = _frostBuilt;
             f[LastIndex + 2] = _mistBuilt;
             f[LastIndex + 3] = 1f;
+
+            f[WetIndex] = MathHelper.Clamp(WeatherState.WetShineFar, 0f, 20000f);
+            f[WetIndex + 1] = MathHelper.Clamp(WeatherState.Puddles, 0f, 3f);
+            f[WetIndex + 2] = MathHelper.Clamp(WeatherState.SkyLightIndoors, 0f, 1f);
+            f[WetIndex + 3] = Sky.SkyLight != null ? 1f : 0f;
+            f[WetIndex + 4] = MathHelper.Clamp(WeatherState.PuddleSize, 0.1f, 20f);
+            f[WetIndex + 5] = MathHelper.Clamp(WeatherState.PuddleCover, 0f, 1f);
+            f[WetIndex + 6] = MathHelper.Clamp(WeatherState.WetSheen, 0f, 1f);
+            f[WetIndex + 7] = 1f;
+
+            // Where rain has landed on the ground round the camera.
+            Land.Update(camera);
+            if (Land.Valid)
+            {
+                Put(f + LandIndex, (Vector3)(Land.Middle - camera), Land.Side * Land.Cell * 0.5f);
+                Put(f + LandIndex + 4, Land.East, Land.Side);
+                Put(f + LandIndex + 8, Land.North, 0f);
+                for (int n = 0; n < Land.Side * Land.Side; n++)
+                    f[LandIndex + 12 + n] = Land.At(n);
+            }
             for (int i = 0; i < lamps; i++)
             {
                 float* l = f + LightsIndex + i * 12;

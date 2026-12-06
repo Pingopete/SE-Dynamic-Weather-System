@@ -1,0 +1,355 @@
+using System;
+using System.Collections.Generic;
+using Sandbox.Game.Entities;
+using VRageMath;
+
+namespace WeatherSurfaces
+{
+    /// <summary>
+    /// Lightning, from the weather the plugin already works out.
+    ///
+    /// A thundercloud charges itself where air is rising hard through a deep cloud: ice and soft hail
+    /// thrown past one another in the updraft part the charge, and the harder and deeper the updraft
+    /// the faster it builds, until it breaks down as a flash. So flashes come where the weather model
+    /// has air rising strongly AND the tower that rising makes stands close to the top of the weather
+    /// (the same two things that give a cloud its anvil), and they come the more often the stronger
+    /// both are. A shallow shower, however wet, makes none.
+    ///
+    /// Places round the camera are asked after a few at a time, and those that could make lightning
+    /// are remembered for half a minute. Each flash is put in one of them. Most stay inside the
+    /// cloud and light it from within; about a third come to ground as a bolt. A flash is not one
+    /// pulse but several strokes down the same channel, tens of milliseconds apart, each dying away
+    /// quickly: that is its flicker. Thunder follows by the distance, at the speed of sound.
+    ///
+    /// The light is real light in the drawing (Sky.cs): it lights the cloud from inside, the rain,
+    /// and through the picture of the sky's light the ground and everything on it.
+    /// </summary>
+    internal static class Lightning
+    {
+        private struct Flash
+        {
+            public Vector3D At, To;         // in the cloud, and where its bolt comes to ground (the same place if it has none)
+            public long Start;
+            public float Power, Seed, Lasts;
+            public float Stretch;           // how drawn out it is against the usual: its strokes that much further apart and slower to die away
+            public int Strokes;
+            public bool Bolt, Heard;
+            public Vector3 Hue;             // its own colour at full saturation
+        }
+
+        private struct Spot
+        {
+            public Vector3D Ground, Cloud;
+            public float Strength;
+            public long Seen;
+        }
+
+        private static readonly object Sync = new object();
+        private static readonly List<Flash> Flashes = new List<Flash>();
+        private static readonly List<Spot> Spots = new List<Spot>();
+        private static readonly Random Rng = new Random();
+        private static long _last;
+        // Thunder is sounded from several places at once: a clap goes on for many seconds, and the next flash must not cut it
+        // off. (There was one, and each new clap stopped the last: with flashes coming often, only the first instant of any
+        // of them was ever heard.) Each new clap takes one that has finished, or failing that the one that began longest ago.
+        private static readonly MyEntity3DSoundEmitter[] Thunders = new MyEntity3DSoundEmitter[8];
+        private static readonly long[] ThunderBegan = new long[8];
+        private static int _made;
+
+        /// <summary>What it is doing, for the status page.</summary>
+        public static string Status = "Lightning: not started.";
+
+        /// <summary>True while a flash is lit: the picture of the sky's light is then worked out every frame.</summary>
+        public static volatile bool Active;
+
+        private static double Seconds(long from, long to)
+        {
+            return (to - from) / (double)System.Diagnostics.Stopwatch.Frequency;
+        }
+
+        /// <summary>Game thread, as often as it likes: finds where lightning can be, starts flashes, and sounds the thunder.</summary>
+        public static void Update(Vector3D camera)
+        {
+            try
+            {
+                long now = System.Diagnostics.Stopwatch.GetTimestamp();
+                double dt = _last == 0 ? 0.0 : Math.Min(Seconds(_last, now), 0.5);
+                _last = now;
+
+                float setting = MathHelper.Clamp(WeatherState.Lightning, 0f, 100f);
+                if (setting <= 0.001f || !WeatherState.SkyModel || dt <= 0.0)
+                {
+                    if (setting <= 0.001f)
+                        Status = "Lightning: off (set to 0).";
+                    return;
+                }
+
+                // Where it could be: a few places a go, anywhere within thirty kilometres.
+                Vector3 east = WeatherState.East, north = WeatherState.North;
+                for (int n = 0; n < 6; n++)
+                {
+                    double far = 30000.0 * Math.Sqrt(Rng.NextDouble()), turn = Rng.NextDouble() * Math.PI * 2.0;
+                    Vector3D place = camera + (Vector3D)east * (Math.Cos(turn) * far) + (Vector3D)north * (Math.Sin(turn) * far);
+                    float strength = Sky.ThunderAt(place, out Vector3D ground, out Vector3D cloud);
+                    if (strength < 0.05f)
+                        continue;
+
+                    var spot = new Spot { Ground = ground, Cloud = cloud, Strength = strength, Seen = now };
+                    if (Spots.Count < 24)
+                        Spots.Add(spot);
+                    else
+                        Spots[Rng.Next(Spots.Count)] = spot;
+                }
+
+                float all = 0f;
+                for (int i = Spots.Count - 1; i >= 0; i--)
+                {
+                    if (Seconds(Spots[i].Seen, now) > 30.0)
+                        Spots.RemoveAt(i);
+                    else
+                        all += Spots[i].Strength;
+                }
+
+                // How often: one storm at its fiercest flashes every few seconds; a weak one, now and then.
+                // (The places found are a sample of the storm, so their strengths together stand for how much of it there is.)
+                // And it goes with the planet's time: a storm is seen through in minutes at a fast time speed, and has as many
+                // flashes in it as it would have had. Counted against the usual time speed (120 times), so at that it is as
+                // above; ten times faster, ten times as often. (Not below a quarter, nor past forty times.)
+                double pace = MathHelper.Clamp(WeatherState.SkySpeed / 120f, 0.25f, 40f);
+                double rate = setting * Math.Min(all, 6f) / 12.0 * pace;
+                int lit;
+                lock (Sync)
+                    lit = Flashes.Count;
+
+                if (all > 0f && lit < 12 && Rng.NextDouble() < rate * dt)
+                {
+                    double pick = Rng.NextDouble() * all;
+                    Spot chosen = Spots[0];
+                    foreach (Spot spot in Spots)
+                    {
+                        chosen = spot;
+                        pick -= spot.Strength;
+                        if (pick <= 0.0)
+                            break;
+                    }
+
+                    double off = 700.0 * Rng.NextDouble(), way = Rng.NextDouble() * Math.PI * 2.0;
+                    Vector3D aside = (Vector3D)east * (Math.Cos(way) * off) + (Vector3D)north * (Math.Sin(way) * off);
+                    bool bolt = Rng.NextDouble() < MathHelper.Clamp(WeatherState.LightningBolts, 0f, 1f);
+                    // How long it goes on. Flashes are not all alike: most have two or three strokes, a few one, a few five or
+                    // six, and some are quick and some drawn out, each about its usual value as such things are (a bell curve,
+                    // cut off at its ends). The setting scales the whole: the strokes further apart and longer in dying, and
+                    // more of them.
+                    float asked = MathHelper.Clamp(WeatherState.LightningLength, 0.2f, 5f);
+                    float stretch = asked * MathHelper.Clamp(1f + 0.3f * Bell(), 0.4f, 2f);
+                    int strokes = (int)MathHelper.Clamp((float)Math.Round((2.6f + 1.1f * Bell()) * (float)Math.Sqrt(asked)), 1f, 8f);
+                    var flash = new Flash
+                    {
+                        At = chosen.Cloud + aside,
+                        To = bolt ? chosen.Ground + aside * (0.3 + Rng.NextDouble()) : chosen.Cloud + aside,
+                        Start = now,
+                        Power = (0.5f + (float)Rng.NextDouble()) * (bolt ? 1.3f : 1f) * (0.6f + 0.4f * chosen.Strength),
+                        Seed = (float)(1.0 + Rng.NextDouble() * 900.0),
+                        Strokes = strokes,
+                        Lasts = (0.25f + strokes * 0.08f) * stretch,
+                        Stretch = stretch,
+                        Bolt = bolt,
+                        // Its colour. The channel is white-hot air and by itself nearly white, a little to the blue. What is seen
+                        // is usually bluer: the blue of the light gets through air and rain best, and glowing nitrogen adds
+                        // blue and violet of its own. Most flashes are blue-white; a good many are plainly violet (commonest
+                        // seen through rain); a few, seen through a lot of dusty or hazy air, come out pale yellow.
+                        Hue = Tint(Rng.NextDouble()),
+                    };
+                    lock (Sync)
+                        Flashes.Add(flash);
+                    _made++;
+                }
+
+                // Thunder, when the sound has had time to arrive; and flashes that are over and heard are forgotten.
+                lock (Sync)
+                {
+                    for (int i = Flashes.Count - 1; i >= 0; i--)
+                    {
+                        Flash flash = Flashes[i];
+                        double age = Seconds(flash.Start, now);
+                        double far = Vector3D.Distance(flash.Bolt ? (flash.At + flash.To) * 0.5 : flash.At, camera);
+                        if (!flash.Heard && age >= Math.Min(far / 343.0, 40.0))
+                        {
+                            flash.Heard = true;
+                            Flashes[i] = flash;
+                            Thunder(camera, flash, far);
+                        }
+
+                        if (flash.Heard && age > flash.Lasts)
+                            Flashes.RemoveAt(i);
+                    }
+                }
+
+                Status = "Lightning: " + Spots.Count + " place" + (Spots.Count == 1 ? "" : "s") + " in reach that can make it (strength in all "
+                    + all.ToString("0.0", System.Globalization.CultureInfo.InvariantCulture) + "), a flash about every "
+                    + (rate > 1e-4 ? (1.0 / rate).ToString("0", System.Globalization.CultureInfo.InvariantCulture) + " s" : "never") + "; " + _made + " so far.";
+            }
+            catch (Exception ex)
+            {
+                Status = "Lightning: " + ex.Message;
+            }
+        }
+
+        // The game's own thunder, from the direction of the flash. It is only heard to a few kilometres as the game has it, so
+        // it is sounded from a kilometre off in that direction and its loudness set here: full close by, fading out by thirty kilometres.
+        private static void Thunder(Vector3D camera, Flash flash, double far)
+        {
+            try
+            {
+                float setting = MathHelper.Clamp(WeatherState.ThunderVolume, 0f, 2f);
+                if (setting <= 0.001f || WeatherState.AirPressure < 0.05f)
+                    return;
+
+                // How loud, by how far. Sound spreads out, so it falls to half for each doubling of the distance (taken from
+                // a kilometre, where a flash is as loud as it gets here); and the air soaks it up besides, a little for every
+                // kilometre, which is what ends it: plain at five kilometres, faint at fifteen, gone by twenty-five or so.
+                double km = far / 1000.0;
+                float loud = setting * flash.Power * (float)(Math.Min(1.0 / Math.Max(km, 0.7), 1.4) * Math.Exp(-km / 9.0)) * (WeatherState.IndoorsHere ? 0.6f : 1f);
+                if (loud <= 0.006f)
+                    return;
+
+                int pick = 0;
+                for (int n = 0; n < Thunders.Length; n++)
+                {
+                    if (Thunders[n] == null || !Thunders[n].IsPlaying)
+                    {
+                        pick = n;
+                        break;
+                    }
+
+                    if (ThunderBegan[n] < ThunderBegan[pick])
+                        pick = n;
+                }
+
+                if (Thunders[pick] == null)
+                    Thunders[pick] = new MyEntity3DSoundEmitter(null);
+                MyEntity3DSoundEmitter _thunder = Thunders[pick];
+                ThunderBegan[pick] = System.Diagnostics.Stopwatch.GetTimestamp();
+                Vector3D towards = (flash.Bolt ? (flash.At + flash.To) * 0.5 : flash.At) - camera;
+                double length = towards.Length();
+                _thunder.SetPosition(camera + (length > 1.0 ? towards / length : Vector3D.Up) * Math.Min(length, 1000.0));
+                _thunder.CustomVolume = Math.Min(loud, 1.5f);
+                _thunder.CustomMaxDistance = 6000f;
+                _thunder.PlaySound(new MySoundPair("WM_Lightning"), true);
+
+                // And how dull. The air takes the high part of a sound first: a crack close by, a low rumble from far off.
+                // The game gives no way to take the high part out of a sound, only to play it lower and slower, which is the
+                // nearest thing to it and is what is done: as recorded within a kilometre or two, down to a little over half
+                // its pitch by fifteen. (Realistic Sound Plus, if it is running, muffles it further in its own way.)
+                try
+                {
+                    VRage.Audio.IMySourceVoice voice = _thunder.Sound;
+                    if (voice != null)
+                        voice.FrequencyRatio = MathHelper.Lerp(1f, 0.55f, (float)MathHelper.Clamp((km - 1.5) / 13.5, 0.0, 1.0));
+                }
+                catch
+                {
+                }
+            }
+            catch
+            {
+                // (No thunder is no reason to lose the lightning.)
+            }
+        }
+
+        // A number from a bell curve about nought, one wide (the sum of two even ones through the usual turn).
+        private static float Bell()
+        {
+            double one = 1.0 - Rng.NextDouble(), two = Rng.NextDouble();
+            return (float)(Math.Sqrt(-2.0 * Math.Log(one)) * Math.Cos(2.0 * Math.PI * two));
+        }
+
+        private static Vector3 Tint(double pick)
+        {
+            Vector3 blue = new Vector3(0.62f, 0.76f, 1f), violet = new Vector3(0.74f, 0.58f, 1f), pale = new Vector3(1f, 0.93f, 0.72f);
+            if (pick < 0.6)
+                return Vector3.Lerp(new Vector3(0.8f, 0.88f, 1f), blue, (float)(pick / 0.6));
+            if (pick < 0.92)
+                return Vector3.Lerp(blue, violet, (float)((pick - 0.6) / 0.32));
+            return pale;
+        }
+
+        // How bright a flash is at an age: each stroke a sudden light that dies away in a twentieth of a second.
+        private static float Bright(Flash flash, double age)
+        {
+            if (age < 0.0 || age > flash.Lasts)
+                return 0f;
+
+            double sum = 0.0;
+            for (int i = 0; i < flash.Strokes; i++)
+            {
+                double at = (i * 0.075 + 0.02 * Math.Abs(Math.Sin(flash.Seed * (i + 1) * 12.9898))) * flash.Stretch;
+                if (age >= at)
+                    sum += (i == 0 ? 1.0 : 0.35 + 0.6 * Math.Abs(Math.Sin(flash.Seed * (i + 3) * 78.233))) * Math.Exp(-(age - at) / (0.05 * (0.5 + 0.5 * flash.Stretch)));
+            }
+
+            return (float)(sum * flash.Power);
+        }
+
+        /// <summary>
+        /// Drawing thread: the two brightest flashes lit just now, for the shaders. Each as where it is in the cloud from the
+        /// camera with how bright it is, and where its bolt comes to ground with a number of its own for the bolt's shape
+        /// (under nought if it has no bolt).
+        /// </summary>
+        public static void Fill(Vector3D camera, out Vector4 at0, out Vector4 to0, out Vector4 hue0, out Vector4 at1, out Vector4 to1, out Vector4 hue1)
+        {
+            hue0 = hue1 = Vector4.One;
+            float colour = MathHelper.Clamp(WeatherState.LightningColour, 0f, 2f);
+            at0 = at1 = Vector4.Zero;
+            to0 = to1 = new Vector4(0f, 0f, 0f, -1f);
+            float light = MathHelper.Clamp(WeatherState.LightningLight, 0f, 8f);
+            long now = System.Diagnostics.Stopwatch.GetTimestamp();
+            float best0 = 0f, best1 = 0f;
+            lock (Sync)
+            {
+                foreach (Flash flash in Flashes)
+                {
+                    float bright = Bright(flash, Seconds(flash.Start, now)) * light;
+                    if (bright <= 0.002f)
+                        continue;
+
+                    var at = new Vector4((Vector3)(flash.At - camera), bright);
+                    var to = new Vector4((Vector3)(flash.To - camera), flash.Bolt ? flash.Seed : -1f);
+                    // (White with none of its colour; its own colour at 1; pushed further from white past that. Kept as bright either way.)
+                    Vector3 tint = Vector3.Max(Vector3.One + (flash.Hue - Vector3.One) * colour, new Vector3(0.05f));
+                    tint /= Math.Max(0.3f * tint.X + 0.5f * tint.Y + 0.2f * tint.Z, 0.05f);
+                    var hue = new Vector4(tint, 0f);
+                    if (bright > best0)
+                    {
+                        at1 = at0; to1 = to0; hue1 = hue0; best1 = best0;
+                        at0 = at; to0 = to; hue0 = hue; best0 = bright;
+                    }
+                    else if (bright > best1)
+                    {
+                        at1 = at; to1 = to; hue1 = hue; best1 = bright;
+                    }
+                }
+            }
+
+            Active = best0 > 0f;
+        }
+
+        public static void Stop()
+        {
+            try
+            {
+                foreach (MyEntity3DSoundEmitter one in Thunders)
+                    one?.StopSound(true);
+            }
+            catch
+            {
+            }
+
+            Array.Clear(Thunders, 0, Thunders.Length);
+            lock (Sync)
+                Flashes.Clear();
+            Spots.Clear();
+            Active = false;
+        }
+    }
+}

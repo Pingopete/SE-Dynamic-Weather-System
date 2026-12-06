@@ -66,12 +66,13 @@ else {
     }
     # The glass material is hooked through a different file; it must end up reading the same buffer and texture.
     $glassText = $override.GetMethod("DescribeGlass", $all).Invoke($null, $describeArgs)
-    $glassOk = ($glassText -match "total 0 2416") -and ($glassText -match "slot:WS_Extra 12 0") -and ($glassText -match "slot:WS_SealedMap 40 0")
+    $glassOk = ($glassText -match "total 0 6592") -and ($glassText -match "slot:WS_Extra 12 0") -and ($glassText -match "slot:WS_SealedMap 40 0")
     if (-not $glassOk) { $failed = $true }
     Write-Host ("  glass pane shader reads the same buffer and maps: {0}" -f $(if ($glassOk) { "ok" } else { "NO - the glass hook is not reaching the shader" }))
     $expected = [ordered]@{
-        "total" = @(0, 2416); "ws_tune" = @(0, 16); "ws_misc" = @(16, 16); "ws_groundRow0" = @(32, 16); "ws_groundRow1" = @(48, 16)
+        "total" = @(0, 6592); "ws_tune" = @(0, 16); "ws_misc" = @(16, 16); "ws_groundRow0" = @(32, 16); "ws_groundRow1" = @(48, 16)
         "ws_groundRow2" = @(64, 16); "ws_groundPos" = @(80, 16); "ws_groundNeg" = @(96, 16); "ws_entries" = @(112, 768); "ws_planet" = @(880, 16); "ws_flowGround" = @(896, 16); "ws_entryFlow" = @(912, 128); "ws_rain" = @(1040, 16); "ws_air" = @(1056, 16); "ws_motionGround" = @(1072, 32); "ws_motion" = @(1104, 256); "ws_motionMGround" = @(1360, 32); "ws_motionM" = @(1392, 256); "ws_motionSGround" = @(1648, 32); "ws_motionS" = @(1680, 256); "ws_storm" = @(1936, 16); "ws_sim" = @(1952, 16); "ws_simOrigin" = @(1968, 16); "ws_simInfo" = @(1984, 16); "ws_more" = @(2000, 16); "ws_lights" = @(2016, 384); "ws_last" = @(2400, 16)
+        "ws_landAt" = @(2416, 16); "ws_landEast" = @(2432, 16); "ws_landNorth" = @(2448, 16); "ws_land" = @(2464, 4096); "ws_wet" = @(6560, 16); "ws_wet2" = @(6576, 16)
         "slot:WS_Extra" = @(12, 0); "slot:WS_SealedMap" = @(40, 0)
     }
     foreach ($key in $expected.Keys) {

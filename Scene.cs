@@ -936,7 +936,7 @@ namespace WeatherSurfaces
             if (Records.TryGetValue(entityId, out DepositRecord record))
             {
                 if (record.LastTicks != 0)
-                    record.Fade((float)((now - record.LastTicks) / (double)Stopwatch.Frequency), WeatherState.FadeSeconds);
+                    record.Fade((float)((now - record.LastTicks) / (double)Stopwatch.Frequency), WeatherState.FadeNow);
             }
             else
             {
@@ -969,8 +969,8 @@ namespace WeatherSurfaces
             // five times sooner in vacuum (still by patches shrinking, never by fading through).
             float intensity = WeatherState.StormHere;
             float fall = WeatherState.FallSpeedNow;
-            float build = WeatherState.BuildSeconds;
-            float fade = WeatherState.FadeSeconds / (1f + 4f * (1f - WeatherState.AirPressure));
+            float build = WeatherState.BuildNow;
+            float fade = WeatherState.FadeNow / (1f + 4f * (1f - WeatherState.AirPressure));
             Vector3 groundFlow = WeatherState.GroundFlow;
 
             // Ground frame: X east, Y up, Z north.
@@ -1012,6 +1012,19 @@ namespace WeatherSurfaces
             bool indoors = IsSealedAt(character.PositionComp.WorldAABB.Center, null);
             _character.Integrate(characterLocal, indoors ? 0f : intensity, fall, seconds, build, fade);
             _character.LastTicks = now;
+        }
+
+        /// <summary>Whether a place in the world is inside a sealed room of any tracked grid. Call from the game's own update, as the rest here is.</summary>
+        public static bool SealedAt(Vector3D world)
+        {
+            try
+            {
+                return IsSealedAt(world, null);
+            }
+            catch
+            {
+                return false;
+            }
         }
 
         private static bool IsSealedAt(Vector3D world, TrackedGrid except)
@@ -1364,8 +1377,8 @@ namespace WeatherSurfaces
         private static void UpdateShares(long now)
         {
             float intensity = WeatherState.StormHere;
-            float build = Math.Max(WeatherState.BuildSeconds, 0.1f);
-            float fade = Math.Max(WeatherState.FadeSeconds, 0.1f);
+            float build = Math.Max(WeatherState.BuildNow, 0.1f);
+            float fade = Math.Max(WeatherState.FadeNow, 0.1f);
 
             foreach (TrackedGrid tracked in Tracked)
             {

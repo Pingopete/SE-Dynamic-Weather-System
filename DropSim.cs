@@ -125,8 +125,30 @@ namespace WeatherSurfaces
             public bool Placed;         // LastX and LastY hold where the square was last step
             public float LastX, LastY, Seeding;
 
+            // What is remembered of the water when the drops are thrown away (the camera has gone to another grid): how many
+            // drops there were to the square metre, and the sizes of a handful of them. Not where they were or the trails they
+            // had left: only how wet the surfaces were. The new square is given that many drops of those sizes at once.
+            public float KeptDensity;
+            public readonly float[] KeptR = new float[128];
+            public int KeptCount;
+
             public readonly Drop[] Moving = new Drop[MaxMoving];
             public int MovingCount;
+
+            public void Remember(float side)
+            {
+                KeptCount = 0;
+                KeptDensity = side > 0f ? Count / (side * side) : 0f;
+                for (int n = 0; n < 512 && KeptCount < KeptR.Length && Used > 0; n++)
+                {
+                    float r = R[Rng.Next(Used)];
+                    if (r > 0f)
+                        KeptR[KeptCount++] = r;
+                }
+
+                if (KeptCount == 0)
+                    KeptDensity = 0f;
+            }
 
             public void Clear()
             {
@@ -181,6 +203,7 @@ namespace WeatherSurfaces
             public ShaderResourceView View;
             public long Grid;
             public int Frame;
+            public float Hurry;     // seconds left of catching up after a start from nothing (see Step)
             public readonly float[] FadeDebt, Waited, StepSeconds, FadeSteps;
             public readonly bool[] Stepped;
 
@@ -225,6 +248,18 @@ namespace WeatherSurfaces
             {
                 foreach (Plane plane in Planes)
                     plane?.Clear();
+            }
+
+            /// <summary>Clears the drops but remembers how wet things were, so the next square starts as wet.</summary>
+            public void ClearKeeping()
+            {
+                foreach (Plane plane in Planes)
+                {
+                    if (plane == null)
+                        continue;
+                    plane.Remember(2f * Reach);
+                    plane.Clear();
+                }
             }
         }
 
@@ -334,11 +369,20 @@ float4 PSRub(DropOut i) : SV_Target
 }";
 
         // What is the same for every drop on the map being stepped.
+        /// <summary>Every shader this draws with: its text, its name in the text, and what kind it is.</summary>
+        internal static void Shaders(System.Collections.Generic.List<string[]> into)
+        {
+            foreach (string one in new[] { "VSFlat:vs_5_0", "VSDrop:vs_5_0", "PSMoving:ps_5_0", "PSSitting:ps_5_0", "PSRub:ps_5_0", "PSFlat:ps_5_0" })
+                into.Add(new[] { ShaderSource, one.Split(':')[0], one.Split(':')[1] });
+        }
+
+        private static float _falling;
         private static float _downX, _downY, _airX, _airY, _shearPerSize, _seconds, _level, _wander, _vary, _boil, _dry, _maxR = 0.0048f, _smallGrip = 1f, _jag = 1f, _rain = 1f;
         private static Vector3 _down3, _air3;
         private static int _axis, _surfaceN;
         private static float _gravityK, _windK, _shearK, _surfaceInv;
         private static Vector3[] _surface;
+        private static float _hurry = 1f;
         private static byte[] _glass;       // the surface map's kinds for this map, when only glass is to hold drops; else null
         private static Vector2 _centre;
         private static Vector3 _fall3;      // unit; zero when rain lands evenly
@@ -375,13 +419,25 @@ float4 PSRub(DropOut i) : SV_Target
                     _set.Grid = input.Grid;
                     if (ReferenceEquals(_set, Main))
                         Plugin.Log("Rain drops: now worked out for grid " + input.Grid + ".");
-                    _set.Clear();
+                    if (fresh)
+                    {
+                        _set.Clear();
+                        _set.Hurry = ReferenceEquals(_set, Main) ? 3f : 0f;      // (not the visor: it has just been put on, and is dry)
+                    }
+                    else
+                        _set.ClearKeeping();
                     foreach (RenderTargetView target in _set.Targets)
                         _context.ClearRenderTargetView(target, new SharpDX.Mathematics.Interop.RawColor4(0, 0, 0, 0));
                 }
 
                 float seconds = MathHelper.Clamp(input.Seconds, 0f, 0.05f);
                 float slip = input.Slip > 0f ? input.Slip : 1f;
+
+                // Starting from nothing (the plugin has just been loaded, into rain that has been falling a while): for the first
+                // three seconds rain lands and drops swell twenty times as fast, a minute's worth, so the glass is as wet as
+                // glass out in that rain would be, almost at once. Drops run at their own pace throughout.
+                _hurry = _set.Hurry > 0f ? 20f : 1f;
+                _set.Hurry = Math.Max(_set.Hurry - seconds, 0f);
 
                 // How big a drop can get. Drops grow by swelling and by taking up one another, so left
                 // alone the running ones end up many times the size of the ones they run through. This
@@ -471,7 +527,15 @@ float4 PSRub(DropOut i) : SV_Target
                     _shearK = density / 400f;
                     Scene.SurfaceMap surface = input.Surfaces != null && level < input.Surfaces.Length ? input.Surfaces[level] : null;
                     _surface = surface != null && surface.Grid == input.Grid ? surface.Normals[axis] : null;
-                    _glass = input.GlassOnly && _surface != null && surface.Kinds != null ? surface.Kinds[axis] : null;
+                    // Drops are kept over the whole square whether or not they are only to be SEEN on glass (that is the shader's
+                    // business: with "drops on glass only" anything that is not glass does not read the map). They used to be
+                    // thrown away here wherever the map of surfaces did not show glass, to save work. But a map of drops is flat: a
+                    // drop at a place on it shows on whatever faces that way at that place, near or far. Kept everywhere, a window
+                    // that comes into a square finds the drops already there, as glass that has been out in the rain should. Thrown
+                    // away, every window came in bare and filled over a minute: walking up to one, the nearest square (two metres
+                    // round the camera) had held no glass and so no drops, and the pane went bare from the camera outwards; and
+                    // a kind of window the map of surfaces did not know for glass never got a drop at all.
+                    _glass = null;
                     _surfaceN = surface != null ? surface.N : 1;
                     _surfaceInv = surface != null ? scale / surface.Cell : 1f;
                     _fall3 = input.Fall.LengthSquared() > 1e-6f ? Vector3.Normalize(input.Fall) : Vector3.Zero;
@@ -481,6 +545,14 @@ float4 PSRub(DropOut i) : SV_Target
                     _jag = input.Jag;
                     _seconds = seconds;
                     _level = input.Level;
+
+                    // How much of the rain rate is landing. With the rate set by hand, that goes by how
+                    // hard it is raining. With the rate on auto it is itself worked out from how hard
+                    // it is raining, so it is not scaled by that a second time: only brought in
+                    // from nothing over the first of the rain. (Scaled twice, rain of a fifth
+                    // strength landed a twenty-fifth as many drops as the heaviest, and swelled them
+                    // a twenty-fifth as fast: in an ordinary shower hardly a drop showed for minutes.)
+                    _falling = WeatherState.RainDropAmountAuto ? Math.Min(input.Level * 6f, 1f) : input.Level;
 
                     // Drops dry out once the rain has all but stopped, not whenever it is less than the
                     // heaviest. (In proportion to the shortfall from full intensity, a moderate rain
@@ -820,7 +892,7 @@ float4 PSRub(DropOut i) : SV_Target
             // the heaviest rain takes a newly landed drop to the size that lets go on a wall. This is
             // the rain that falls straight onto the drop, so it goes with the rain rate too.
             // (How much of that rain reaches this drop goes by the surface it is on: see Exposure.)
-            float swell = since * 0.003f * _maxR * _level * _rain;
+            float swell = since * 0.003f * _maxR * _falling * _rain * _hurry;
             float loss = since * (_dry + _boil);
 
             for (int n = 0; n < visit; n++)
@@ -883,6 +955,25 @@ float4 PSRub(DropOut i) : SV_Target
                 plane.Placed = true;
                 plane.LastX = _centre.X;
                 plane.LastY = _centre.Y;
+
+                // A fresh square that follows one thrown away: as wet at once as that one was.
+                if (plane.KeptDensity > 0f && plane.KeptCount > 0)
+                {
+                    int put = (int)Math.Min(plane.KeptDensity * side * side, MaxSitting * 0.8f);
+                    for (int n = 0; n < put; n++)
+                    {
+                        float x = _centre.X + ((float)Rng.NextDouble() * 2f - 1f) * reach, y = _centre.Y + ((float)Rng.NextDouble() * 2f - 1f) * reach;
+                        float r = plane.KeptR[Rng.Next(plane.KeptCount)];
+                        if (Touching(plane, x, y, r) >= 0)
+                            continue;
+                        if (AddSitting(plane, x, y, r, 0.6f + 0.8f * (float)Rng.NextDouble()))
+                            Sit(x, y, r, drawn);
+                    }
+
+                    plane.KeptDensity = 0f;
+                    plane.KeptCount = 0;
+                }
+
                 return;
             }
 
@@ -939,7 +1030,7 @@ float4 PSRub(DropOut i) : SV_Target
             // (It used to be a quota that was topped up, so rain stopped landing once the quota was
             // full and fell fastest where most had just been swept away.)
             float area = 4f * _set.Reach * _set.Reach;
-            plane.Landing += 30f * area * _level * _rain * _seconds;
+            plane.Landing += 30f * area * _falling * _rain * _seconds * _hurry;
             int arrive = (int)plane.Landing;
             plane.Landing -= arrive;
             arrive = Math.Min(arrive, 6000);
@@ -1246,12 +1337,12 @@ float4 PSRub(DropOut i) : SV_Target
                 _shifts[i] = Buffer.Create(device, BindFlags.ConstantBuffer, ref shift, 16, ResourceUsage.Immutable);
             }
 
-            using (CompilationResult vsFlat = ShaderBytecode.Compile(ShaderSource, "VSFlat", "vs_5_0"))
-            using (CompilationResult vsDrop = ShaderBytecode.Compile(ShaderSource, "VSDrop", "vs_5_0"))
-            using (CompilationResult moving = ShaderBytecode.Compile(ShaderSource, "PSMoving", "ps_5_0"))
-            using (CompilationResult sitting = ShaderBytecode.Compile(ShaderSource, "PSSitting", "ps_5_0"))
-            using (CompilationResult rub = ShaderBytecode.Compile(ShaderSource, "PSRub", "ps_5_0"))
-            using (CompilationResult flat = ShaderBytecode.Compile(ShaderSource, "PSFlat", "ps_5_0"))
+            using (ShaderBin.Built vsFlat = ShaderBin.Compile(ShaderSource, "VSFlat", "vs_5_0"))
+            using (ShaderBin.Built vsDrop = ShaderBin.Compile(ShaderSource, "VSDrop", "vs_5_0"))
+            using (ShaderBin.Built moving = ShaderBin.Compile(ShaderSource, "PSMoving", "ps_5_0"))
+            using (ShaderBin.Built sitting = ShaderBin.Compile(ShaderSource, "PSSitting", "ps_5_0"))
+            using (ShaderBin.Built rub = ShaderBin.Compile(ShaderSource, "PSRub", "ps_5_0"))
+            using (ShaderBin.Built flat = ShaderBin.Compile(ShaderSource, "PSFlat", "ps_5_0"))
             {
                 _vsFlat = new VertexShader(device, vsFlat.Bytecode);
                 _vsDrop = new VertexShader(device, vsDrop.Bytecode);

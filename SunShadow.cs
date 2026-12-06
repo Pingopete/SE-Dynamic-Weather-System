@@ -165,6 +165,24 @@ namespace WeatherSurfaces
 
                 var mask = target?.GetValue(__2, null) as RenderTargetView;
                 DeviceContext context = _contextOf(__0);
+
+                // The light of our own sky, for the game's lighting to use in place of its even
+                // light from all round (see EnvAmbient.hlsli as patched by ShaderOverride): put
+                // where its shaders look for it, in a slot the game leaves alone.
+                try
+                {
+                    bool held = Math.Abs(WeatherState.SkyLightTest - 2f) < 0.5f;       // (for finding a fault: worked out, but not handed over)
+                    ShaderResourceView skyLight = held ? null : Sky.SkyLight;
+                    context?.PixelShader.SetShaderResource(ShaderOverride.SkyLightSlot, skyLight);
+                    context?.PixelShader.SetShaderResource(ShaderOverride.SkySeenSlot, held ? null : Sky.SkySeen);
+                    context?.PixelShader.SetShaderResource(ShaderOverride.SkyShownSlot, held ? null : Sky.SkyShown);
+                    context?.PixelShader.SetShaderResource(ShaderOverride.SkyRoomsSlot, held || Sky.SkyLight == null ? null : ShelterFeed.RoomView);
+                    if (skyLight != null && context != null)
+                        Sky.SkyLightHanded++;
+                }
+                catch
+                {
+                }
                 if (mask == null || context == null)
                 {
                     if (!_told)

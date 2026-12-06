@@ -89,6 +89,12 @@ cbuffer WS_Extra : register(b12)
     float4 ws_more;             // x = how well frost on glass holds against wind (1 normal), y = how many lamps follow, z = how strongly drops glint from them, w = how much mist has gathered on glass
     WS_Light ws_lights[8];
     float4 ws_last;             // y = how far frost has built up in full rain, z = how far mist has (both 0 to 1); x = the share of the rain that gets round as spray to surfaces it does not fall on (must match DropSim.Exposure), w = 1 when set
+    float4 ws_landAt;           // where rain has landed on the ground round the camera (Land.cs): xyz = the middle of the square from the camera, w = half its side in metres (0 = there is none)
+    float4 ws_landEast;         // xyz = which way east runs along it, w = how many cells it is across
+    float4 ws_landNorth;        // xyz = which way north runs along it
+    float4 ws_land[256];        // the cells, four to a vector, row by row: how wet (or covered) the ground is there, 0 to 1
+    float4 ws_wet;              // x = how far off wet ground still shines (metres; 0 = any distance), y = how much of flat wet ground stands in puddles (0 = none), z = how much of the light from all round is left to what is indoors, w = 1 when the sky's light is in use
+    float4 ws_wet2;             // x = how big puddles are (1 = hollows of some three metres), y = how much of flat ground they can come to cover (0 to 1), z = how glossy wet ground and wet surfaces get short of a puddle (0 to 1), w = 1 when set
 };
 
 // Every sealed-room map side by side along X. One value per grid cell: how much of the
@@ -175,6 +181,41 @@ static const bool WS_SKINNED = false;
 //   shelter.y = 1 when inside a mapped grid
 //   shelter.z = 1 when the surface is part of a window pane (its far side shows through)
 //   around    = the deepest side of the same record, for the loose scatter
+// How wet (or covered) the ground is at a place, from the square of ground the plugin keeps
+// (Land.cs): between the four nearest cells, eased from one to the next so the cells do not show.
+// -1 where the square does not reach, or there is none.
+float WS_LandCell(int2 c)
+{
+    int side = (int)(ws_landEast.w + 0.5);
+    c = clamp(c, 0, side - 1);
+    int i = c.x + c.y * side;
+    return ws_land[i >> 2][i & 3];
+}
+
+float WS_Landed(float3 camRel)
+{
+    if (ws_landAt.w < 1.0)
+        return -1.0;
+
+    float3 d = camRel - ws_landAt.xyz;
+    float2 uv = float2(dot(d, ws_landEast.xyz), dot(d, ws_landNorth.xyz)) / (2.0 * ws_landAt.w) + 0.5;
+    // (Beyond the square nothing is known of what has landed, and the ground there is left dry. It used to be given
+    // whatever had built up where the camera is: so with the camera in rain, all the ground past the square was wet
+    // and dark and the square showed as a lighter patch of ground with straight sides that followed the camera about.)
+    if (any(uv < 0.0) || any(uv > 1.0))
+        return 0.0;
+
+    float2 p = uv * ws_landEast.w - 0.5;
+    float2 f = frac(p);
+    int2 c = (int2)floor(p);
+    f = f * f * (3.0 - 2.0 * f);
+    float held = lerp(lerp(WS_LandCell(c), WS_LandCell(c + int2(1, 0)), f.x), lerp(WS_LandCell(c + int2(0, 1)), WS_LandCell(c + int2(1, 1)), f.x), f.y);
+
+    // (Towards the rim of the square it gives way to nothing, so the square has no edge to see.)
+    float2 rim = min(uv, 1.0 - uv);
+    return held * saturate(min(rim.x, rim.y) * 12.0);
+}
+
 float WS_Lookup(float3 camRel, float3 n, float3 geomN, float probe, bool terrain, bool shelterOn, out float3 shelter, out float around)
 {
     shelter = float3(0, 0, 0);
@@ -301,7 +342,8 @@ bool WS_Active(bool terrain)
     if (terrain && !(fed && ws_misc.z > 0.5))
         anything = 0.0;
 
-    return anything > 0.001 || (fed && ws_misc.x > 0.5);
+    // (And whenever the sky's light is in use, on anything but the ground: what is indoors has to be found, to keep that light off it.)
+    return anything > 0.001 || (fed && ws_misc.x > 0.5) || (fed && !terrain && ws_wet.w > 0.5 && ws_misc.y > 0.5);
 }
 
 // Step 1 of 2, shared by blocks, terrain and glass: how much has built up on a surface at
@@ -329,6 +371,22 @@ void WS_Amount(float3 camRel, float3 n, float3 geomN, bool terrain, out float de
     if (fed)
     {
         depth = WS_Lookup(camRel, n, geomN, tProbe, terrain, shelterOn, shelter, around);
+
+        // The ground is wet where rain has landed on it, not all alike for as far as can be
+        // seen: where a shower has passed and not beside it. How much has landed at this spot
+        // comes from the plugin's square of ground; which faces of a slope took more of it (the
+        // side turned to the wind) is kept from the build-up worked out where the camera is,
+        // where there is any, and otherwise the ground is taken to be wetted evenly.
+        if (terrain)
+        {
+            float landed = WS_Landed(camRel);
+            if (landed >= 0.0)
+            {
+                float share = around > 0.02 ? saturate(depth / around) : 1.0;
+                depth = landed * share;
+                around = landed;
+            }
+        }
     }
     else
     {
@@ -1131,6 +1189,13 @@ void WS_Apply(PixelInterface pixel, inout MaterialOutputInterface output, float3
         float3 shelter;
         WS_Amount(camRel, n, geomN, terrain, depth, around, shelter);
 
+        // The sky's light does not come indoors. The game's lighting, which is given that light (and the sky to mirror in
+        // glossy surfaces), knows nothing of rooms: every floor and wall inside a building mirrored the sky as if it stood
+        // in the open, and looked wet. So what is in a sealed room or under cover is marked here as shut in, in the one
+        // number the lighting takes for how much light from all round reaches a surface. (ws_wet.z: how much of it is left.)
+        if (ws_wet.w > 0.5 && !terrain)
+            output.ao *= lerp(1.0, ws_wet.z, saturate(shelter.x));
+
         [branch]
         if (WS_IsRain())
         {
@@ -1150,9 +1215,70 @@ void WS_Apply(PixelInterface pixel, inout MaterialOutputInterface output, float3
                 water = WS_Rain(camRel, geomN, terrain, open, 0.0, lean, extra);
 
             output.base_color *= lerp(1.0, 0.6, wet * (1.0 - saturate(output.metalness)));
-            output.gloss = lerp(output.gloss, max(output.gloss, 0.75), wet);
-            output.gloss = lerp(output.gloss, 0.96, water);
+
+            // Wet ground is dark from any distance, but it only shines close to: the shine is the
+            // sky mirrored in a film of water, and from far off a hillside's countless small
+            // faces mirror it every way at once and it comes to nothing. So on the ground the
+            // shine fades out with distance (all there to half of ws_wet.x, gone by the whole
+            // of it); the darkening does not. Ships and the like are left as they were.
+            float shines = terrain && ws_wet.x > 1.0 ? saturate((ws_wet.x - length(camRel)) / (0.5 * ws_wet.x)) : 1.0;
+            // (How glossy a wet surface gets, short of standing water: ws_wet2.z, from a damp sheen to nearly a mirror. Wet rock
+            // and earth are dark, not bright: it is the puddles that mirror the sky. And on the ground the drops are not drawn
+            // glossier than the wet ground is; a hillside is not a pane of glass, and with every drop on it as glossy as water
+            // a wet mountain mirrored the sky like polished metal.)
+            float sheen = ws_wet2.w > 0.5 ? lerp(0.35, 0.86, saturate(ws_wet2.z)) : 0.75;
+            output.gloss = lerp(output.gloss, max(output.gloss, sheen), wet * shines);
+            output.gloss = lerp(output.gloss, terrain ? max(output.gloss, sheen) : 0.96, water * shines);
             output.normal = normalize(detailN + lean * 0.9);
+
+            // Puddles. Water runs off a slope and stands on the flat: where the ground is nearly
+            // level and has had enough rain, hollows fill, a few at first and more and larger
+            // the wetter it gets, and dry out again last. Where the hollows are is a pattern
+            // fixed to the ground (lumps of three metres with smaller ones on them). A puddle
+            // is flat water: level whatever the ground under it does, as glossy as water gets,
+            // and darker than wet earth. That is what the sky is seen mirrored in.
+            //
+            // On a grid too: a deck, a roof, the flat top of a block. There the face has to be very
+            // nearly level, as a built floor is: within about three degrees of it in full, and none
+            // past six (a base set down by eye is seldom dead level, and that much is forgiven;
+            // anything more is a slope, and water runs off it). The pattern is fixed to the grid,
+            // so the puddles stay where they are on a ship that moves.
+            if (ws_wet.y > 0.001 && wet > 0.05)
+            {
+                float flat = dot(geomN, WS_UP);
+                // (On the ground as on a deck, only where it is very nearly level: in full within about four degrees, none
+                // past eight. Water does not stand on the side of a hill. It used to be allowed out to some twenty degrees,
+                // and whole slopes were dotted with pools.)
+                float level = terrain ? saturate((flat - 0.9903) / 0.0073) : saturate((flat - 0.9945) / 0.004);
+                if (level > 0.0)
+                {
+                    float3 ground = camRel + WS_CAM_MOD;
+                    if (!terrain)
+                    {
+                        float3 gx, gy, gz;
+                        int which;
+                        WS_RainFrame(camRel, false, ground, gx, gy, gz, which);
+                    }
+
+                    // (How big: ws_wet2.x. The pattern has to come round again in the 256 m the place is counted in, so its
+                    // lumps are a whole number to that length: the nearest such size to the one asked for.)
+                    float lumps = ws_wet2.w > 0.5 ? clamp(round(80.0 / max(ws_wet2.x, 0.05)), 4.0, 640.0) : 80.0;
+                    float hollows = 0.65 * WS_Noise(ground * (lumps / 256.0), lumps) + 0.35 * WS_Noise(ground * (lumps / 64.0), lumps * 4.0);
+                    // (How much of the flat they come to cover at the wettest: ws_wet2.y. How soon, as the ground wets: ws_wet.y.)
+                    float most = ws_wet2.w > 0.5 ? lerp(0.86, 0.2, saturate(ws_wet2.y)) : 0.38;
+                    float fills = lerp(0.86, most, saturate(wet * ws_wet.y));
+                    // (Not faded with the shine of wet ground: a puddle is flat, so it mirrors the sky
+                    // from any distance, which a rough wet hillside does not. It is only left out
+                    // where a puddle has become too small on the screen to draw, a kilometre or so off.)
+                    float puddle = smoothstep(fills, fills + 0.05, hollows) * level * saturate((1200.0 - length(camRel)) / 600.0);
+                    output.base_color *= lerp(1.0, terrain ? 0.55 : 0.85, puddle);      // (earth darkens as it soaks; paint and steel under water hardly do)
+                    // (No glossier than the drops are, 0.96. At 0.985 the game's own lamps made a highlight in a puddle too bright
+                    // for its picture to hold, and its bloom spread the broken pixel into black boxes that flashed on the screen.)
+                    output.gloss = lerp(output.gloss, 0.96, puddle);
+                    output.normal = normalize(lerp(output.normal, WS_UP, puddle * 0.97));
+                    output.ao = lerp(output.ao, 1.0, puddle * 0.5);
+                }
+            }
         }
         else
         {

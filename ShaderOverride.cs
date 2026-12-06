@@ -33,6 +33,232 @@ namespace WeatherSurfaces
         /// <summary>Define the plugin adds when the game compiles the glass material (see ShaderMemo).</summary>
         public const string GlassMacro = "WS_GLASS";
 
+        // The grass. The game's grass shader (Foliage\GrassFoliage.hlsli) leans each blade by the
+        // wind, times an even ripple. It includes that file by a quoted name, which is only ever
+        // looked for beside the file including it, so it cannot be replaced from here. What can
+        // be is Random.hlsli, which the grass shader includes first, by the other kind of name:
+        // the copy here adds the gust pattern (the same as Gusts.cs) and gives the one call the
+        // grass makes for its ripple a new meaning, so that what comes back is the gust at that
+        // blade, with a little of the old ripple left on it as flutter.
+        public const string RandomRelativePath = "Random.hlsli";
+
+        // The light of the sky. The game lights every surface, besides its sun, with one light
+        // from all round, taken from a blurred picture of its own background of stars
+        // (Lighting\EnvAmbient.hlsli, AmbientDiffuse). The copy here adds to that the light of
+        // the sky as this plugin draws it (Sky.cs, PSGather: a small picture of the light falling
+        // on a surface facing each way), when the plugin has put one in SkyLightSlot; with none
+        // there it reads nothing and the game's own light is all there is, as before.
+        public const string AmbientRelativePath = @"Lighting\EnvAmbient.hlsli";
+        public const int SkyLightSlot = 110;     // (46 and 47 were used: the game puts textures of its own there in some of its passes, and those passes drew with ours)
+        public const int SkySeenSlot = 111;
+        public const int SkyShownSlot = 112;
+        public const int SkyRoomsSlot = 113;
+        private const string LightingShader = @"Lighting\LightDir.hlsl";
+        private const string AmbientFunction = "float3 AmbientDiffuse(float3 N, float farFactor)";
+
+        // The game's main lighting shader (Lighting\LightDir.hlsl, which lights every solid surface)
+        // does not take EnvAmbient.hlsli from here: it asks for it, by way of Light.hlsli, by the
+        // kind of name that is only ever looked for beside the file asking, and so always gets the
+        // game's own. (The copy above is still what glass, particles and the like get.) What it does
+        // take from here is Postprocess\PostprocessBase.hlsli, which it includes afterwards. So the
+        // copy of that adds the same light there: where the game's own EnvAmbient.hlsli has been
+        // read and ours has not, the call the lighting makes for its light from all round is given a
+        // new meaning, the game's answer with the sky's light put in.
+        public const string PostBaseRelativePath = @"Postprocess\PostprocessBase.hlsli";
+        // (A surface facing exactly up or down the world's Y axis has neither east nor north in it, and the angle round is then
+        // nought over nought, which is not a number: every such face, the flat tops of blocks built square to the world, came out
+        // broken, and the game's bloom spread them into black boxes that flashed. Such a face is given an angle of nought.)
+        private const string SkyLightReader =
+              "Texture2D<float4> WS_SkyLight : register(t110);\r\n\r\n"
+            + "float4 WS_SkyLightCell(int2 c)\r\n{\r\n    return WS_SkyLight.Load(int3((c.x % 8 + 8) % 8, clamp(c.y, 0, 3), 0));\r\n}\r\n\r\n"
+            + "// The light falling on a surface facing a given way (in the world's axes), between the four nearest of the picture's cells.\r\n"
+            + "float4 WS_SkyLightAt(float3 facing)\r\n{\r\n"
+            + "    float2 p = float2(atan2(facing.z, abs(facing.x) + abs(facing.z) < 1e-5 ? 1.0 : facing.x) / 6.2831853 + 0.5, 0.5 - asin(clamp(facing.y, -1.0, 1.0)) / 3.1415927) * float2(8.0, 4.0) - 0.5;\r\n"
+            + "    int2 c = (int2)floor(p);\r\n    float2 f = p - floor(p);\r\n"
+            + "    return lerp(lerp(WS_SkyLightCell(c), WS_SkyLightCell(c + int2(1, 0)), f.x), lerp(WS_SkyLightCell(c + int2(0, 1)), WS_SkyLightCell(c + int2(1, 1)), f.x), f.y);\r\n}\r\n\r\n";
+
+        /// <summary>The game's PostprocessBase.hlsli with the sky's light added for the lighting shader that includes it.</summary>
+        public static string PatchPostBase(string source)
+        {
+            return source.TrimEnd() + "\r\n\r\n"
+                + "// ---- Weather Surfaces: the light of the sky, for the lighting shader ----\r\n"
+                + "#if defined(ENVAMBIENT_H__) && !defined(WS_SKYLIGHT_H__)\r\n#define WS_SKYLIGHT_H__\r\n\r\n"
+                + SkyLightReader
+                + "// (How much of the sky's light is used at all, set in the plugin: carried in the picture's fifth row.)\r\n"
+                + "float WS_SkySeenScale()\r\n{\r\n    return WS_SkyLight.Load(int3(1, 4, 0)).w;\r\n}\r\n\r\n"
+                + "// How much daylight there is in the sky over a place, by how high the sun stands there (the cosine of its angle from straight up): none well after sunset, all of it with the sun well up.\r\n"
+                + "float WS_Daylight(float sunUp)\r\n{\r\n    return smoothstep(-0.14, 0.22, sunUp);\r\n}\r\n\r\n"
+                + "// `position`: where the surface is, from the camera. The sky's light was taken at one place, on the ground by the camera; a surface\r\n"
+                + "// somewhere else gets it in the measure of the daylight where it is to the daylight there (the picture's fifth row says where the\r\n"
+                + "// planet and the sun are), so a far slope on the night side of a sunset is not lit like the ground at one's feet.\r\n"
+                + "float3 WS_AmbientDiffuse(float3 albedo, float3 normal, float farFactor, float3 position)\r\n{\r\n"
+                + "    float3 all = AmbientDiffuse(normal, farFactor);\r\n"
+                + "    float4 sky = WS_SkyLightAt(normal);\r\n"
+                + "    if (sky.a > 0.5)\r\n    {\r\n"
+                + "        float4 planet = WS_SkyLight.Load(int3(0, 4, 0));\r\n"
+                + "        float3 sunWay = WS_SkyLight.Load(int3(1, 4, 0)).xyz;\r\n"
+                + "        float share = 1.0;\r\n"
+                + "        if (planet.w > 1.0)\r\n"
+                + "            share = min((WS_Daylight(dot(normalize(position - planet.xyz), sunWay)) + 0.02) / (WS_Daylight(dot(normalize(-planet.xyz), sunWay)) + 0.02), 3.0);\r\n"
+                + "        all = (sky.a > 1.001 ? min(all, 1000.0) * (sky.a - 1.0) : 0.0) + max(sky.rgb, 0.0) * share / max(frame_.Light.ambientDiffuseFactor, 1e-3);\r\n"
+                + "    }\r\n\r\n"
+                + "    return albedo * all;\r\n}\r\n\r\n"
+                + "#define AmbientDiffuse(albedo, normal, farFactor) WS_AmbientDiffuse(albedo, normal, farFactor, input.position)\r\n\r\n"
+                + "// And what a glossy surface mirrors. The game mirrors a blurred picture of its own background, which has none of this sky in it.\r\n"
+                + "// So a surface is given the sky as it is drawn, in the direction it mirrors: sharp in still water and polished metal, more and\r\n"
+                + "// more blurred the rougher the surface, until it is the same even light as above. (Sky and cloud and the lit ground only: not ships or hills.)\r\n"
+                + "Texture2D<float4> WS_SkySeen : register(t111);\r\n\r\n"
+                + "float3 WS_SkySeenCell(int2 c)\r\n{\r\n    return WS_SkySeen.Load(int3((c.x % 128 + 128) % 128, clamp(c.y, 0, 63), 0)).rgb;\r\n}\r\n\r\n"
+                + "float3 WS_SkySeenAt(float3 way)\r\n{\r\n"
+                + "    float2 p = float2(atan2(way.z, abs(way.x) + abs(way.z) < 1e-5 ? 1.0 : way.x) / 6.2831853 + 0.5, 0.5 - asin(clamp(way.y, -1.0, 1.0)) / 3.1415927) * float2(128.0, 64.0) - 0.5;\r\n"
+                + "    int2 c = (int2)floor(p);\r\n    float2 f = p - floor(p);\r\n"
+                + "    return lerp(lerp(WS_SkySeenCell(c), WS_SkySeenCell(c + int2(1, 0)), f.x), lerp(WS_SkySeenCell(c + int2(0, 1)), WS_SkySeenCell(c + int2(1, 1)), f.x), f.y);\r\n}\r\n\r\n"
+                + "// Last frame's finished picture, at its full size. What a glossy surface mirrors lies in some direction; if that\r\n"
+                + "// direction is on the screen, the picture already holds it, drawn in full: the sky and its clouds, far hills. So it is\r\n"
+                + "// looked up there, and a puddle shows the clouds as sharply as the sky itself does. (As if all of it were far off, which\r\n"
+                + "// sky and hills are. Towards the edge of the screen it gives way to the coarse picture of the whole sky above.)\r\n"
+                + "Texture2D<float4> WS_SkyShown : register(t112);\r\n\r\n"
+                + "// Whether a grid stands the way a surface mirrors, by the maps of blocks of the grids near by (the same maps as keep\r\n"
+                + "// the rain off: one cell to a block). Gone along a cell at a time for up to 24 cells, beginning a cell and a half out\r\n"
+                + "// so that a surface does not find its own block. So where the finished picture cannot be used (what is mirrored is off\r\n"
+                + "// the screen), a building still shows in a puddle as a dark shape against the sky, in blocks, and not as open sky.\r\n"
+                + "Texture3D<float> WS_Rooms : register(t113);\r\n\r\n"
+                + "float WS_GridInWay(float3 from, float3 facing, float3 way)\r\n{\r\n"
+                + "    uint rw, rh, rd;\r\n    WS_Rooms.GetDimensions(rw, rh, rd);\r\n    if (rw == 0)\r\n        return 0.0;\r\n"
+                + "    int count = min((int)(WS_SkyLight.Load(int3(3, 4, 0)).x + 0.5), 4);\r\n"
+                + "    [loop] for (int e = 0; e < count; e++)\r\n    {\r\n"
+                + "        int k = e * 3;\r\n"
+                + "        float4 r0 = WS_SkyLight.Load(int3(k % 8, 5 + k / 8, 0)), r1 = WS_SkyLight.Load(int3((k + 1) % 8, 5 + (k + 1) / 8, 0)), r2 = WS_SkyLight.Load(int3((k + 2) % 8, 5 + (k + 2) / 8, 0));\r\n"
+                + "        float4 box = WS_SkyLight.Load(int3(4 + e, 6, 0));\r\n"
+                + "        float3 cell = float3(dot(r0.xyz, from) + r0.w, dot(r1.xyz, from) + r1.w, dot(r2.xyz, from) + r2.w);\r\n"
+                + "        // (Begun a little over half a cell out from the surface, the way it faces: a deck is the top of a row of blocks,\r\n"
+                + "        // and a line setting out along it at a low angle, begun on the deck itself, ran along inside that row and found\r\n"
+                + "        // block after block. Every puddle on a deck then mirrored a wall that was not there, and showed as nothing.)\r\n"
+                + "        cell += float3(dot(r0.xyz, facing), dot(r1.xyz, facing), dot(r2.xyz, facing)) / max(length(r0.xyz), 1e-6) * 0.6;\r\n"
+                + "        float3 along = float3(dot(r0.xyz, way), dot(r1.xyz, way), dot(r2.xyz, way));\r\n"
+                + "        along /= max(max(abs(along.x), max(abs(along.y), abs(along.z))), 1e-4);\r\n"
+                + "        [loop] for (int j = 0; j < 24; j++)\r\n        {\r\n"
+                + "            float3 c = cell + along * (1.5 + j);\r\n"
+                + "            if (all(c >= 0.0) && all(c < box.xyz) && WS_Rooms.Load(int4((int3)c + int3((int)(box.w + 0.5), 0, 0), 0)) > 0.994)\r\n"
+                + "                return 1.0;\r\n        }\r\n    }\r\n\r\n    return 0.0;\r\n}\r\n\r\n"
+                + "float3 WS_AmbientSpecular(float3 f0, float gloss, float3 N, float3 V, float farFactor, float3 position)\r\n{\r\n"
+                + "    float3 all = AmbientSpecular(f0, gloss, N, V, farFactor);\r\n"
+                + "    float4 sky = WS_SkyLight.Load(int3(0, 0, 0));\r\n"
+                + "    if (sky.a > 0.5)\r\n    {\r\n"
+                + "        float3 mirrored = reflect(-V, N);\r\n"
+                + "        // Standing water and the like mirror the sky brightly and sharply; everything duller (wet rock, paint, worn metal)\r\n"
+                + "        // only dimly and blurred, by its own gloss. The two are set apart in the plugin: mirror.x and .y are for the first,\r\n"
+                + "        // mirror.z for the second, and a surface is the first from a gloss of about 0.9 up.\r\n"
+                + "        float3 mirror = WS_SkyLight.Load(int3(2, 4, 0)).xyz;\r\n"
+                + "        float water = smoothstep(0.88, 0.95, gloss);\r\n"
+                + "        float sharp = saturate(pow(max(gloss, 1e-3), 2.0 / max(lerp(1.0, mirror.y, water), 0.05)));\r\n"
+                + "        mirror.x = lerp(mirror.z, mirror.x, water);\r\n"
+                + "        float3 far3 = WS_SkySeenAt(mirrored);\r\n"
+                + "        // (A grid in the way: what shows is its side, lit by the sky it faces, and dark as a building's side is.)\r\n"
+                + "        if (water > 0.01 && WS_GridInWay(position, N, mirrored) > 0.5)\r\n"
+                + "            far3 = WS_SkyLightAt(-mirrored).rgb / max(WS_SkySeenScale(), 1e-5) * 0.35;\r\n"
+                + "        uint shownW, shownH;\r\n"
+                + "        WS_SkyShown.GetDimensions(shownW, shownH);\r\n"
+                + "        if (shownW > 8 && sharp > 0.05)\r\n        {\r\n"
+                + "            float4 clip = mul(float4(mirrored, 0.0), frame_.Environment.view_projection_matrix);\r\n"
+                + "            if (clip.w > 1e-4)\r\n            {\r\n"
+                + "                float2 at = clip.xy / clip.w * float2(0.5, -0.5) + 0.5;\r\n"
+                + "                float2 rim = min(at, 1.0 - at);\r\n"
+                + "                float on = saturate(min(rim.x, rim.y) * 10.0);\r\n"
+                + "                if (on > 0.0)\r\n"
+                + "                    far3 = lerp(far3, min(max(WS_SkyShown.SampleLevel(DefaultSampler, at, 0).rgb, 0.0), 1e4), on);\r\n"
+                + "            }\r\n        }\r\n\r\n"
+                + "        float3 seen = lerp(WS_SkyLightAt(mirrored).rgb, far3 * (WS_SkySeenScale() * mirror.x), sharp);\r\n"
+                + "        float4 planet = WS_SkyLight.Load(int3(0, 4, 0));\r\n"
+                + "        float3 sunWay = WS_SkyLight.Load(int3(1, 4, 0)).xyz;\r\n"
+                + "        float share = planet.w > 1.0 ? min((WS_Daylight(dot(normalize(position - planet.xyz), sunWay)) + 0.02) / (WS_Daylight(dot(normalize(-planet.xyz), sunWay)) + 0.02), 3.0) : 1.0;\r\n"
+                + "        float2 brdf = AmbientBRDFTex.Sample(DefaultSampler, float2(gloss, saturate(dot(N, V))));\r\n"
+                + "        all = (sky.a > 1.001 ? min(all, 1000.0) * (sky.a - 1.0) : 0.0) + max(seen, 0.0) * share * (f0 * brdf.x + brdf.y) / max(frame_.Light.ambientSpecularFactor, 1e-3);\r\n"
+                + "    }\r\n\r\n"
+                + "    return all;\r\n}\r\n\r\n"
+                + "#define AmbientSpecular(f0, gloss, N, V, farFactor) WS_AmbientSpecular(f0, gloss, N, V, farFactor, input.position)\r\n\r\n#endif\r\n";
+        }
+
+        /// <summary>The game's EnvAmbient.hlsli with the sky's light added to its light from all round. Null if the file is not as expected.</summary>
+        public static string PatchAmbient(string source)
+        {
+// (The file asks for its neighbour by a name that is only looked for beside it; the copy lives elsewhere, so it asks by the other kind of name.)
+            source = source.Replace("#include \"Brdf.hlsli\"", "#include <Lighting/Brdf.hlsli>");
+            int at = source.IndexOf(AmbientFunction, StringComparison.Ordinal);
+            if (at < 0 || source.IndexOf(AmbientFunction, at + 1, StringComparison.Ordinal) >= 0)
+                return null;
+
+            int flip = source.IndexOf("N.x = -N.x;", at, StringComparison.Ordinal);
+            int back = source.IndexOf("return skybox;", at, StringComparison.Ordinal);
+            if (flip < 0 || back < flip || back - at > 400)
+                return null;
+
+            // (The sky's light is NOT put into this copy any more. This copy is the one billboards, particles, glass and the
+            // game's own mirror picture are lit by, in passes where nothing puts our picture in its slot for them: with Sky light
+            // on, things drawn that way came out as black boxes and shapes that flashed, by a lamp at night. They get the game's
+            // own even light, as they always did; the world's surfaces get the sky's through PostprocessBase.hlsli above.)
+            return source.Substring(0, at)
+                + "// ---- Weather Surfaces: the light of the sky ----\r\n"
+                + "#define WS_SKYLIGHT_H__\r\n"
+                + SkyLightReader
+                + source.Substring(at);
+        }
+        private const string GrassShader = @"Foliage\Foliage.hlsl";
+        private const string GrassBlock = @"
+// ---- Weather Surfaces: gusts in the grass --------------------------------------------------------
+#include <Math/Math.hlsli>
+#ifndef WS_GUSTS_H
+#define WS_GUSTS_H
+
+float WsGustHash(float3 c, float period)
+{
+    c -= period * floor(c / period);
+    uint3 u = (uint3)c;
+    uint h = u.x * 374761393u + u.y * 668265263u + u.z * 2246822519u;
+    h = (h ^ (h >> 13)) * 1274126177u;
+    return ((h ^ (h >> 16)) & 0xFFFF) / 65535.0;
+}
+
+float WsGustNoise(float3 p, float period)
+{
+    float3 c = floor(p), f = p - c;
+    f = f * f * (3.0 - 2.0 * f);
+    float a = lerp(WsGustHash(c, period), WsGustHash(c + float3(1, 0, 0), period), f.x);
+    float b = lerp(WsGustHash(c + float3(0, 1, 0), period), WsGustHash(c + float3(1, 1, 0), period), f.x);
+    float d = lerp(WsGustHash(c + float3(0, 0, 1), period), WsGustHash(c + float3(1, 0, 1), period), f.x);
+    float e = lerp(WsGustHash(c + float3(0, 1, 1), period), WsGustHash(c + float3(1, 1, 1), period), f.x);
+    return lerp(lerp(a, b, f.y), lerp(d, e, f.y), f.z);
+}
+
+// What the grass multiplies the wind by at one blade (as four numbers, of which it takes the mean).
+// `local` is where the blade is in its patch of ground, `rows` that patch's place in the world from
+// the camera, `camera` the camera's own place and `gone` how far the gusty air has been carried
+// (both brought into 256 m), `strength` how gusty it is, `ripple` what the game's own ripple was fed.
+float4 WsGrassWaves(float3 local, float4 row0, float4 row1, float4 row2, float3 camera, float3 gone, float strength, float4 ripple)
+{
+    // (If the patch's place is not to be had at this stage of drawing, the blade's place in its patch has to do.)
+    float3 world = any(row0.xyz) ? float3(dot(row0, float4(local, 1)), dot(row1, float4(local, 1)), dot(row2, float4(local, 1))) : local;
+    float3 at = world + camera - gone;
+    float gust = 0.65 * WsGustNoise(at / 32.0, 8.0) + 0.35 * WsGustNoise(at / 8.0, 32.0);
+    float blows = max(1.0 + strength * (gust * 2.0 - 1.0), 0.1);
+    float4 flutter = abs(frac(ripple + 0.5) * 2.0 - 1.0);
+    flutter = flutter * flutter * (3.0 - 2.0 * flutter);
+    return blows * (0.7 + 0.3 * flutter);
+}
+
+#ifndef ROCK_FOLIAGE
+#define smooth_triangle_wave(ripple) WsGrassWaves(position, object_.matrix_row0, object_.matrix_row1, object_.matrix_row2, float3(frame_.Screen.__pad0, frame_.Screen.__pad1, frame_.Screen.__pad2), frame_.Light.__pad0, frame_.Post.Res1, ripple)
+#endif
+
+#endif
+";
+
+        /// <summary>The game's Random.hlsli with the gusts for the grass added after it.</summary>
+        public static string PatchRandom(string source)
+        {
+            return source.TrimEnd() + "\r\n" + GrassBlock;
+        }
+
         private const string InternalCall = "FeedOutputInternal(pixel, output, cm, extras);";
         private const string IncludeAnchor = "void FeedOutputBuildTangent(";
         private const string TerrainFunction = "void FeedOutputTriplanar(";
@@ -166,6 +392,21 @@ namespace WeatherSurfaces
 
                 // Every file the override supplies: the three patched game files and the overlay itself.
                 var plan = new Plan();
+                string ambientPath = Path.Combine(vanillaShadersDir, AmbientRelativePath);
+                if (File.Exists(ambientPath) && File.Exists(Path.Combine(vanillaShadersDir, LightingShader)))
+                {
+                    string ambient = PatchAmbient(File.ReadAllText(ambientPath));
+                    string postBase = Path.Combine(vanillaShadersDir, PostBaseRelativePath);
+                    if (ambient != null && File.Exists(postBase))
+                    {
+                        plan.Files.Add(new KeyValuePair<string, string>(AmbientRelativePath, ambient));
+                        plan.Files.Add(new KeyValuePair<string, string>(PostBaseRelativePath, PatchPostBase(File.ReadAllText(postBase))));
+                    }
+                }
+
+                string randomPath = Path.Combine(vanillaShadersDir, RandomRelativePath);
+                if (File.Exists(randomPath) && File.Exists(Path.Combine(vanillaShadersDir, GrassShader)))
+                    plan.Files.Add(new KeyValuePair<string, string>(RandomRelativePath, PatchRandom(File.ReadAllText(randomPath))));
                 plan.Files.Add(new KeyValuePair<string, string>(TargetRelativePath, patched));
                 plan.Files.Add(new KeyValuePair<string, string>(TerrainRelativePath, patchedTerrain));
                 plan.Files.Add(new KeyValuePair<string, string>(GlassRelativePath, patchedGlass));
@@ -221,6 +462,44 @@ namespace WeatherSurfaces
 
                     timings.AppendLine("  " + timer.ElapsedMilliseconds + " ms: " + variant);
                     checkedCount++;
+                }
+
+                // The grass, which is drawn by a shader of another kind. If it will not build with
+                // the gusts in it (and does without), the gusts are left out and the rest goes ahead.
+                int grassAt = plan.Files.FindIndex(file => file.Key == RandomRelativePath);
+                if (grassAt >= 0 && !TryCompileStage(vanillaShadersDir, stagingDir, GrassShader, "__geometry_shader", "gs_5_0", out string grassError))
+                {
+                    if (TryCompileStage(vanillaShadersDir, null, GrassShader, "__geometry_shader", "gs_5_0", out _))
+                    {
+                        sb.AppendLine("The grass shader would not build with the gusts in it, so grass keeps the game's own wind:");
+                        sb.AppendLine(grassError);
+                        plan.Files.RemoveAt(grassAt);
+                    }
+                    else
+                    {
+                        sb.AppendLine("The grass shader could not be checked here (" + grassError + "); the gusts are left out of it.");
+                        plan.Files.RemoveAt(grassAt);
+                    }
+                }
+                else if (grassAt >= 0)
+                {
+                    sb.AppendLine("Grass shader builds with the gusts in it.");
+                }
+
+                // The game's lighting, which is where the light of the sky goes in. The same rule: if it will not build with it, it is left out.
+                int ambientAt = plan.Files.FindIndex(file => file.Key == AmbientRelativePath);
+                if (ambientAt >= 0)
+                {
+                    if (TryCompileStage(vanillaShadersDir, stagingDir, LightingShader, "__pixel_shader", "ps_5_0", out string ambientError, "WS_SkyLight"))
+                    {
+                        sb.AppendLine("Lighting shader builds with the sky's light in it, and reads it.");
+                    }
+                    else
+                    {
+                        sb.AppendLine("The lighting shader would not build with the sky's light in it, so surfaces keep the game's own light from all round:");
+                        sb.AppendLine(ambientError);
+                        plan.Files.RemoveAll(file => file.Key == AmbientRelativePath || file.Key == PostBaseRelativePath);
+                    }
                 }
 
                 if (checkedCount == 0)
@@ -360,6 +639,49 @@ namespace WeatherSurfaces
                 + "#endif\r\n";
 
             return "// Generated by the Weather Surfaces plugin from the game's own file. Do not edit; it is rebuilt on load.\r\n" + source + addition;
+        }
+
+        // `mustRead`: the name of something the built shader must be found to read (a picture of ours), or it counts as not built:
+        // a shader that builds but never got our change is no use, and building alone does not tell the two apart.
+        private static bool TryCompileStage(string vanillaDir, string overrideDir, string file, string entry, string profile, out string error, string mustRead = null)
+        {
+            string path = Path.Combine(vanillaDir, file);
+            try
+            {
+                using (var include = new IncludeHandler(path, overrideDir, vanillaDir))
+                using (CompilationResult result = ShaderBytecode.Compile(File.ReadAllText(path), entry, profile, ShaderFlags.None, EffectFlags.None, new ShaderMacro[0], include, path))
+                {
+                    if (result == null || result.HasErrors || result.Bytecode == null)
+                    {
+                        error = result?.Message ?? "compiler returned no bytecode";
+                        return false;
+                    }
+
+                    if (mustRead != null)
+                    {
+                        bool reads = false;
+                        using (var reflection = new ShaderReflection(result.Bytecode))
+                        {
+                            for (int i = 0; i < reflection.Description.BoundResources; i++)
+                                reads |= reflection.GetResourceBindingDescription(i).Name == mustRead;
+                        }
+
+                        if (!reads)
+                        {
+                            error = "it builds, but what was built does not read " + mustRead + ": the change is not reaching this shader";
+                            return false;
+                        }
+                    }
+
+                    error = null;
+                    return true;
+                }
+            }
+            catch (Exception ex)
+            {
+                error = ex.Message;
+                return false;
+            }
         }
 
         private static bool TryCompile(string vanillaDir, string overrideDir, Variant variant, out string error)
