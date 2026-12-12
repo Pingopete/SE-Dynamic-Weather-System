@@ -2582,7 +2582,17 @@ Walked PSWalk(VOut i)
     // (For trying the walk without its chance numbers, outside the game. cellFill.x, which is 0 in the game: from 1 up
     // to 2, every pixel and every frame begins the same part of a step in, that much over 1; 3, each pixel keeps a
     // number of its own but the same one every frame.)
-    if (cellFill.x > 2.5)
+    //
+    // From 5 up: the walk that finds the face of the cloud (see `anchored` in the walk below), with so many hundredths
+    // over 5 as the number of short steps it takes in the length of one ordinary step.
+    bool anchored = cellFill.x > 4.5;
+    float seekSub = max(round((cellFill.x - 5.0) * 100.0), 1.0);
+    if (anchored)
+    {
+        grain = 0.5;
+        grainToo = 0.5;
+    }
+    else if (cellFill.x > 2.5)
     {
         grain = Blue.Load(int3(int2(i.pos.xy) & 63, 0));
         grainToo = Blue.Load(int3((int2(i.pos.xy) + int2(23, 41)) & 63, 0));
@@ -2776,6 +2786,16 @@ Walked PSWalk(VOut i)
         bool second = false;
         float t = from + Paced(dir, from, stepNear, stepGrow) * grain;
         float last = to;
+        // The walk that finds the face of the cloud (`anchored`; only outside the game so far). No chance in it: every
+        // pixel and every frame takes the same steps. The ordinary steps only look for cloud. Where one lands in cloud
+        // and the one before did not, the place the cloud begins is found between the two by halving, and from there the
+        // cloud is walked in short steps, which begin at the cloud's own face and not at so many strides from the
+        // camera; so the camera moving does not slide them through the face. When they have been out of cloud for the
+        // length of an ordinary step, the ordinary steps take over again.
+        //   seekMode: 0 looking, 1 halving, 2 short steps.  seekPrev: the last place looked at with no cloud.
+        int seekMode = 0;
+        bool seekWas = true, seekLeft = false;
+        float seekPrev = from, seekLo = from, seekHi = from, seekStep = 1.0, seekSpan = 1.0, seekEmpty = 0.0, seekCount = 0.0;
         // (For the rain: how light is thrown on by drops. Mist throws nearly all of it onwards, so it is bright only looked at
         // towards the sun. A raindrop is a thousand times the size and throws a good share of it out all round as well, off
         // its faces and back from inside: half of it is taken as going evenly every way. That is what lets a shaft of
@@ -2783,9 +2803,9 @@ Walked PSWalk(VOut i)
         // with the mist's rule alone the sun's part was next to nothing except towards the sun, and no shaft showed.)
         float dropWay = 0.5 + 0.5 * min(0.4224 / pow(max(1.5776 - 1.52 * towards, 0.002), 1.5), 12.0);
         float3 dropLight = tuneG.x * 0.25 * sunGives.rgb / 1.1;
-        [loop] for (int k = 0; k < 320; k++)
+        [loop] for (int k = 0; k < 4096; k++)       // (far more than the game's settings can ask for: room for the very fine walks made outside the game to compare others with)
         {
-            if (!passed && t - Paced(dir, t, stepNear, stepGrow) * grain >= really)
+            if (!passed && seekMode != 1 && t - (seekMode == 2 ? seekStep : Paced(dir, t, stepNear, stepGrow)) * grain >= really)
             {
                 passed = true;
                 sumsTo = sums;
@@ -2809,6 +2829,9 @@ Walked PSWalk(VOut i)
                 second = true;
                 last = until;
                 t = again + Paced(dir, again, stepNear, stepGrow) * grain;
+                seekMode = 0;
+                seekWas = true;
+                seekPrev = again;
                 if (t > last)
                     break;
             }
@@ -2816,6 +2839,8 @@ Walked PSWalk(VOut i)
             // (Longer, up to four times, once less than a tenth of what is behind still shows: what such a step adds to
             // the picture is next to nothing, and how finely it is placed cannot be seen.)
             float stride = Paced(dir, t, stepNear, stepGrow) * (1.0 + 3.0 * saturate((0.1 - through) / 0.08));
+            if (seekMode == 2)
+                stride = seekStep;
 
             // How much of this step is in front of whatever is solid on the line. A step stands for a stretch of the line a
             // stride long that begins a part of a stride before the place it is looked at (`grain`: which part, different
@@ -2832,8 +2857,10 @@ Walked PSWalk(VOut i)
             float2 place = MapPlace(normalize(rel));
             float4 round4 = Map.SampleLevel(Round, place, 2.0);
             float lifts5 = Lift.SampleLevel(Round, place, 5.0).b * rise.w * tuneB.z;
-            if (round4.r * tuneB.x < 0.015 && lifts5 < 0.015)
+            if (seekMode == 0 && round4.r * tuneB.x < 0.015 && lifts5 < 0.015)
             {
+                seekWas = true;
+                seekPrev = t;
                 t += stride * 4.0;
                 continue;
             }
@@ -2842,8 +2869,11 @@ Walked PSWalk(VOut i)
             // hard enough for a shower, somewhere within a few kilometres: with neither, on in long strides (but never past where
             // the line comes up out through the base, into the cloud). Without this every line under a cloudy sky was looked
             // at closely all the way from the camera to the cloud, rain or no rain, which cost a great deal for nothing.
-            if (dot(rel, rel) < planet.w * planet.w && (tall.y <= 0.001 || (round4.g < 0.002 && lifts5 < 0.004)))
+            if (seekMode == 0 && dot(rel, rel) < planet.w * planet.w && (tall.y <= 0.001 || (round4.g < 0.002 && lifts5 < 0.004)))
             {
+                // (For the walk that finds the cloud's face: there is no cloud under the base, so the looking begins there.)
+                seekWas = true;
+                seekPrev = baseOut > t ? min(baseOut, t + stride * 4.0) : t;
                 // (Coming up to the base, the walk into the cloud begins a different part of a step in for every pixel and frame, as it
                 // does from the camera: begun at the base itself in every pixel alike, the cloud above came out sliced into bands.)
                 t = t + stride * 4.0 > baseOut && baseOut > t ? baseOut + stride * grain : t + stride * 4.0;
@@ -2851,7 +2881,7 @@ Walked PSWalk(VOut i)
             }
 
             // (Only looks inside the slab count against how many a line may have: the rain under it does not take from the cloud's fineness.)
-            if (dot(rel, rel) >= planet.w * planet.w)
+            if (seekMode == 0 && dot(rel, rel) >= planet.w * planet.w)
             {
                 looks += 1.0;
                 if (looks > steps * 1.5)
@@ -2862,7 +2892,70 @@ Walked PSWalk(VOut i)
             float d = Cloud(p, true, t, h, rainy, open);
             float flashes = 0.0;        // how much of a flash's light this step would send to the eye, cloud or rain (worked out once, below)
 
+            if (anchored)
+            {
+                bool some = d > 0.002;
+                if (seekMode == 0)
+                {
+                    if (some && seekWas)
+                    {
+                        // Cloud here and none at the last place looked at: its face is between the two.
+                        seekLo = seekPrev;
+                        seekHi = t;
+                        seekMode = 1;
+                        t = 0.5 * (seekLo + seekHi);
+                        continue;
+                    }
+
+                    if (!some)
+                    {
+                        seekWas = true;
+                        seekPrev = t;
+                    }
+                }
+                else if (seekMode == 1)
+                {
+                    if (some)
+                        seekHi = t;
+                    else
+                        seekLo = t;
+                    seekSpan = Paced(dir, seekLo, stepNear, stepGrow);
+                    seekStep = max(seekSpan / seekSub, 1.0);
+                    if (seekHi - seekLo > seekStep * 0.5)
+                    {
+                        t = 0.5 * (seekLo + seekHi);
+                        continue;
+                    }
+
+                    // Found, to within half a short step. The short steps begin there.
+                    seekMode = 2;
+                    seekEmpty = 0.0;
+                    seekCount = 0.0;
+                    t = seekLo + seekStep * 0.5;
+                    continue;
+                }
+                else
+                {
+                    seekCount += 1.0;
+                    seekEmpty = some ? 0.0 : seekEmpty + seekStep;
+                    if (seekEmpty >= seekSpan || seekCount > 96.0)
+                    {
+                        seekMode = 0;
+                        seekWas = !some;
+                        seekPrev = t;
+                        seekLeft = true;
+                    }
+                }
+            }
+
             t += stride;
+            if (seekLeft)
+            {
+                // (The ordinary step that follows stands for the stretch half a stride either side of where it looks: begun half a stride on, so it starts where the short steps left off.)
+                t += 0.5 * (Paced(dir, t, stepNear, stepGrow) - stride);
+                seekLeft = false;
+            }
+
             if (d > 0.002)
             {
                 // How much cloud is between here and the sun. Nine looks, each nearly twice as far as
@@ -6250,7 +6343,8 @@ float4 PSVolumeCopy(VOut i) : SV_Target
         public static float TestHardware = 0f, TestMove = 0f, TestSide = 0f, TestPan = 0f, TestDriftStep = 0f, TestKeep = 0f, TestWall = 0f, TestWallTilt = 0f, TestWallEdge = 0f, TestLens = 1f, TestGain = 0f, TestSteps = 0f, TestAway = 0f, TestDusk = 0f;
         //   TestGrain     0 to 1: the walk begins that part of a step in, in every pixel and every frame alike (no chance in it); 2: each pixel its own part, the same every frame; under 0: as the game.
         //   TestFine      the walk's steps made so many times shorter, and so many times more of them allowed; how much detail is found is kept as it was, so only the fineness of the walk differs.
-        public static float TestGrain = -1f, TestFine = 1f;
+        //   TestGrain 3: the walk that finds the face of the cloud and walks it from there in short steps, TestSub of them to the length of an ordinary step.
+        public static float TestGrain = -1f, TestFine = 1f, TestSub = 8f;
 
         // A direction turned about another by an angle.
         private static Vector3 TurnedAbout(Vector3 v, Vector3 about, float angle)
@@ -8052,7 +8146,7 @@ private static readonly int[][] PixelOrder = MakeOrders(8);
             float round = 2f * (float)Math.PI * Math.Max(data.Planet.W, 1000f);
             int count = MathHelper.Clamp((int)Math.Round(round / MathHelper.Clamp(WeatherState.CellSpacing, 800f, 20000f) / 2.0) * 2, 16, 1024);
             data.Cells = new Vector4(count, round / count, MathHelper.Clamp(WeatherState.CellWidth, 0.1f, 1.5f), MathHelper.Clamp(WeatherState.CellTurrets, 0f, 1f));
-            data.CellFill = new Vector4(TestGrain < 0f ? 0f : TestGrain >= 2f ? 3f : 1f + Math.Min(TestGrain, 0.999f), MathHelper.Clamp(WeatherState.DetailBySteps, 0f, 3f) * Math.Max(TestFine, 1f), TestOldBlend, MathHelper.Clamp(WeatherState.PixelShare, 0f, 2f));
+            data.CellFill = new Vector4(TestGrain < 0f ? 0f : TestGrain >= 3f ? 5f + MathHelper.Clamp((float)Math.Round(TestSub), 1f, 64f) / 100f : TestGrain >= 2f ? 3f : 1f + Math.Min(TestGrain, 0.999f), MathHelper.Clamp(WeatherState.DetailBySteps, 0f, 3f) * Math.Max(TestFine, 1f), TestOldBlend, MathHelper.Clamp(WeatherState.PixelShare, 0f, 2f));
             data.Cells2 = new Vector4(MathHelper.Clamp(WeatherState.CellVariety, 0f, 1f), MathHelper.Clamp(WeatherState.CellHighGround, 0f, 2f), MathHelper.Clamp(WeatherState.CellDrift, 0f, 3f), MathHelper.Clamp(WeatherState.CellLean, 0f, 2f));
         }
 

@@ -11,7 +11,8 @@ param(
     [string[]]$Set = @(),
     [string]$Tag = "",
     [string]$Places = "5,6,7",
-    [switch]$Live       # start from the settings saved by the game (settings.txt), not the built-in ones
+    [switch]$Live,      # start from the settings saved by the game (settings.txt), not the built-in ones
+    [string]$SettingsFile = ""     # with -Live: read this copy of settings.txt instead (the game changes its own as it is played)
 )
 
 $ErrorActionPreference = "Stop"
@@ -37,7 +38,7 @@ $state = $plugin.GetType("WeatherSurfaces.WeatherState")
 if ($Live) {
     # (Read here line by line: the plugin finds the file through the game, which is not running.)
     $apply = $plugin.GetType("WeatherSurfaces.Settings").GetMethod("Apply", $all)
-    foreach ($line in Get-Content (Join-Path $env:APPDATA "SpaceEngineers\WeatherSurfaces\settings.txt")) {
+    foreach ($line in Get-Content $(if ($SettingsFile) { $SettingsFile } else { Join-Path $env:APPDATA "SpaceEngineers\WeatherSurfaces\settings.txt" })) {
         $at = $line.IndexOf("=")
         if ($at -gt 0) { $apply.Invoke($null, @($line.Substring(0, $at).Trim(), $line.Substring($at + 1).Trim())) | Out-Null }
     }
