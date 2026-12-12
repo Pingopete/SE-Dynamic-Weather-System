@@ -6221,7 +6221,26 @@ float4 PSVolumeCopy(VOut i) : SV_Target
         /// drawing, a few frames over, at half size, so the picture is what the game would show.
         /// </summary>
         /// <summary>The made-up storm of the storm views: how far across it is (metres, to where it has thinned to about a third) and how hard it rains at its middle (0 to 1).</summary>
-        public static float TestStormWide = 5000f, TestStormRain = 0.9f, TestStormLift = 0.9f, TestDrift = 0.3f, TestNight = 0f, TestRain = 0f, TestRoof = 0f, TestProbe = 0f, TestSnow = 0f, TestHeight = 0f, TestPitch = -999f, TestLying = 0f, TestFlicker = 0f, TestWarm = 160f, TestBlock = 0f, TestOldBlend = 0f;     // (TestSnow: how much of what falls in the made-up storm is snow. TestHeight, TestPitch: the camera's height over the ground and how far up it looks, if set. TestLying: how much snow lies on the ground everywhere.)
+        public static float TestStormWide = 5000f, TestStormRain = 0.9f, TestStormLift = 0.9f, TestDrift = 0.3f, TestNight = 0f, TestRain = 0f, TestRoof = 0f, TestProbe = 0f, TestSnow = 0f, TestHeight = 0f, TestPitch = -999f, TestLying = 0f, TestFlicker = 0f, TestWarm = 160f, TestBlock = 0f, TestOldBlend = 0f;
+        // More for trying things without the game, all off as they stand (the pictures are then what they always were):
+        //   TestHardware  1: drawn by the graphics card, not by the processor standing in for one (far quicker; not the same to the last bit).
+        //   TestMove, TestSide  metres the camera goes forward / to its right between one measured frame and the next (TestFlicker frames).
+        //   TestPan       degrees it turns (about straight up) between them.
+        //   TestDriftStep how far the drifting goes on between them (the game: about 1/(64 * 50 * 60) a frame at its usual pace).
+        //   TestKeep      1: every measured frame is saved, as <name>-000.png and so on, not the last alone.
+        //   TestWall      metres: a flat solid wall that far in front of where the camera starts, facing it, standing still as the camera moves.
+        //   TestWallTilt  degrees the wall leans back (90: lying flat, seen edge on).  TestWallEdge  metres: the wall ends that far to the right of the view's middle (0: no end).
+        //   TestLens      the view made narrower by so many times (2: half as wide an angle, each pixel half as much).
+        //   TestGain      over 0: the picture is kept as whole numbers' worth of light, not in 255 steps, and saved so many times brighter (for dusk and night).
+        //   TestSteps     the most steps the walk takes, if set.  TestAway  metres from the middle of the made-up storm the camera stands, if set.  TestDusk  1: the sun low.
+        public static float TestHardware = 0f, TestMove = 0f, TestSide = 0f, TestPan = 0f, TestDriftStep = 0f, TestKeep = 0f, TestWall = 0f, TestWallTilt = 0f, TestWallEdge = 0f, TestLens = 1f, TestGain = 0f, TestSteps = 0f, TestAway = 0f, TestDusk = 0f;
+
+        // A direction turned about another by an angle.
+        private static Vector3 TurnedAbout(Vector3 v, Vector3 about, float angle)
+        {
+            float c = (float)Math.Cos(angle), sn = (float)Math.Sin(angle);
+            return v * c + Vector3.Cross(about, v) * sn + about * (Vector3.Dot(about, v) * (1f - c));
+        }     // (TestSnow: how much of what falls in the made-up storm is snow. TestHeight, TestPitch: the camera's height over the ground and how far up it looks, if set. TestLying: how much snow lies on the ground everywhere.)
         private static string TestProbeSaid = "";
         private static Constants _testData;
 
@@ -6823,7 +6842,7 @@ float4 PSVolumeCopy(VOut i) : SV_Target
                 place = 2;
             try
             {
-                using (var device = new Device(DriverType.Warp, DeviceCreationFlags.None))
+                using (var device = new Device(TestHardware > 0.5f ? DriverType.Hardware : DriverType.Warp, DeviceCreationFlags.None))
                 {
                     Release();
                     Create(device, MakePuff(PuffSide));
@@ -6897,7 +6916,7 @@ float4 PSVolumeCopy(VOut i) : SV_Target
                     {
                         // South of the storm, looking north at it: the wind (from the west) goes across the picture, left to right.
                         Vector3 stormEast = Vector3.Normalize(new Vector3(-stormWay.Z, 0f, stormWay.X)), stormNorth = Vector3.Cross(stormEast, stormWay);
-                        float round = (place == 7 ? 9000f : 13000f + (TestStormWide - 5000f) * 1.7f) / low;
+                        float round = (TestAway > 0f ? TestAway : place == 7 ? 9000f : 13000f + (TestStormWide - 5000f) * 1.7f) / low;
                         out_ = Vector3.Normalize(stormWay * (float)Math.Cos(round) - stormNorth * (float)Math.Sin(round));
                         east = Vector3.Normalize(new Vector3(-out_.Z, 0f, out_.X));
                         north = Vector3.Cross(east, out_);
@@ -6910,17 +6929,24 @@ float4 PSVolumeCopy(VOut i) : SV_Target
                         forward = Vector3.Normalize(north * (float)Math.Cos(pitch) + out_ * (float)Math.Sin(pitch));
                     }
 
-                    Vector3 right = Vector3.Normalize(Vector3.Cross(forward, place == 0 ? north : out_));
+                    // (Looking straight up or down there is no telling right from left by which way is up: north is used.)
+                    float upness = Vector3.Dot(forward, out_);
+                    Vector3 right = Vector3.Normalize(Vector3.Cross(forward, place == 0 ? north : Math.Abs(upness) > 0.999999f ? north * -Math.Sign(upness) : out_));
                     Vector3 up = Vector3.Cross(right, forward);
                     Vector3 sun = dusk ? Vector3.Normalize(out_ * -0.04f + east * 1f + north * 0.25f) : Vector3.Normalize(out_ * 0.75f + east * 0.5f + north * 0.45f);
                     if (stormView)
                         sun = Vector3.Normalize(out_ * 0.7f - east * 0.55f - north * 0.45f);
+                    if (stormView && TestDusk > 0.5f)
+                        sun = Vector3.Normalize(out_ * 0.05f - east * 0.9f - north * 0.3f);     // the sun nearly down
                     if (TestNight > 0.5f)
                         sun = Vector3.Normalize(out_ * -0.8f + east * 0.5f + north * 0.3f);     // the sun on the far side of the planet: night here
+                    bool floaty = TestGain > 0f, wall = TestWall > 0f;
+                    float lensX = 0.9f * wide / tall * 0.75f / Math.Max(TestLens, 0.01f), lensY = 0.675f / Math.Max(TestLens, 0.01f);
+                    Vector3 startRight = right, startUp = up, startForward = forward;
 
                     var colour = new Texture2DDescription
                     {
-                        Width = wide, Height = tall, ArraySize = 1, MipLevels = 1, Format = Format.R8G8B8A8_UNorm,
+                        Width = wide, Height = tall, ArraySize = 1, MipLevels = 1, Format = floaty ? Format.R32G32B32A32_Float : Format.R8G8B8A8_UNorm,
                         SampleDescription = new SampleDescription(1, 0), Usage = ResourceUsage.Default, BindFlags = BindFlags.RenderTarget,
                     };
                     var nothing = new Texture2DDescription
@@ -6938,7 +6964,18 @@ float4 PSVolumeCopy(VOut i) : SV_Target
                     using (var empty = new Texture2D(device, nothing))
                     using (var emptyView = new ShaderResourceView(device, empty))
                     using (var read = new Texture2D(device, copy))
+                    using (var wallPicture = new Texture2D(device, new Texture2DDescription
                     {
+                        Width = wall ? wide : 1, Height = wall ? tall : 1, ArraySize = 1, MipLevels = 1, Format = Format.R32_Float,
+                        SampleDescription = new SampleDescription(1, 0), Usage = ResourceUsage.Default, BindFlags = BindFlags.ShaderResource,
+                    }))
+                    using (var wallView = new ShaderResourceView(device, wallPicture))
+                    {
+                        // (What is solid in view: nothing, or the made-up wall.)
+                        ShaderResourceView solidView = wall ? wallView : emptyView;
+                        var wallDepths = wall ? new float[wide * tall] : null;
+                        byte[] pix = floaty ? new byte[wide * tall * 4] : new byte[4];
+                        Vector3 wasGone = Vector3.Zero, wasRightNow = right, wasUpNow = up, wasForwardNow = forward;
                         context.UpdateSubresource(new[] { 0f }, empty);
                         context.InputAssembler.PrimitiveTopology = PrimitiveTopology.TriangleList;
                         context.VertexShader.Set(_vs);
@@ -6953,11 +6990,37 @@ float4 PSVolumeCopy(VOut i) : SV_Target
                         int kept = 0, round = 0;
                         for (int shot = 0; shot < shots; shot++)
                         {
+                        // Where the camera has got to by this measured frame, and which way it has turned (it stands still while the picture is first built up).
+                        Vector3 gone = startForward * (TestMove * shot) + startRight * (TestSide * shot);
+                        float turned = MathHelper.ToRadians(TestPan) * shot;
+                        forward = TurnedAbout(startForward, out_, turned);
+                        right = TurnedAbout(startRight, out_, turned);
+                        up = TurnedAbout(startUp, out_, turned);
+                        float stirredNow = shot == 0 || (TestMove == 0f && TestSide == 0f && TestPan == 0f) ? 0f : MathHelper.Clamp((1f - Vector3.Dot(forward, wasForwardNow)) * 4000f + (wasGone - gone).Length() / 15f, 0f, 1f);
+                        if (wall)
+                        {
+                            // The wall, as the game would hand it over: for each pixel, one over how far in front of the camera it is (0: nothing).
+                            Vector3 lean = TurnedAbout(startForward, startRight, -MathHelper.ToRadians(TestWallTilt));
+                            Vector3 foot = startForward * TestWall - gone;      // a place on it, from the camera
+                            for (int y = 0; y < tall; y++)
+                            {
+                                for (int x = 0; x < wide; x++)
+                                {
+                                    Vector3 line = right * (((x + 0.5f) / wide * 2f - 1f) * lensX) + up * ((1f - (y + 0.5f) / tall * 2f) * lensY) + forward;
+                                    float along = Vector3.Dot(line, lean), ahead = Math.Abs(along) > 1e-6f ? Vector3.Dot(foot, lean) / along : -1f;
+                                    bool there = ahead > 0.05f && (TestWallEdge == 0f || Vector3.Dot(line * ahead + gone, startRight) < TestWallEdge);
+                                    wallDepths[x + y * wide] = there ? 1f / ahead : 0f;
+                                }
+                            }
+
+                            context.UpdateSubresource(wallDepths, wallPicture, 0, wide * 4);
+                        }
+
                         for (int upTo = shot == 0 ? rounds : round + 1; round < upTo; round++)
                         {
                             var data = new Constants
                             {
-                                Planet = new Vector4(-out_ * (low + height), low + baseHeight),
+                                Planet = new Vector4(-out_ * (low + height) - gone, low + baseHeight),
                                 Ground = new Vector4(low - 300f, WeatherState.SkyBright, 0f, WeatherState.SkyOpacity),
                                 SunGives = new Vector4(0.8f, 0.8f, 0.8f, WeatherMap.GroundLift + WeatherMap.DryLift),
                                 Rise = new Vector4(WeatherMap.GroundLift, WeatherMap.DryLift, WeatherMap.AverageUp, WeatherMap.UpdraftSpan),     // no game here to say: a picture with no exposure step, so white is kept under 1
@@ -6988,12 +7051,13 @@ float4 PSVolumeCopy(VOut i) : SV_Target
                                 Falls3 = new Vector4(MathHelper.Clamp(WeatherState.RainStreakWidth, 0.2f, 8f), MathHelper.Clamp(WeatherState.RainStreakShow, 0f, 4f), 0f, 0f),
                                 Airy = new Vector4(MathHelper.Clamp(WeatherState.AirHorizon, 1f, 20f), MathHelper.Clamp(WeatherState.AirMistHeight, 50f, 10000f), MathHelper.Clamp(WeatherState.BaseFollow, 0f, 1f), MathHelper.Clamp(WeatherState.Shape4Kind, 0, 3)),
                                 SunHere = SunHereNow(),
-                                Sun = new Vector4(sun, TestDrift),
-                                Lens = new Vector4(0.9f * wide / tall * 0.75f, 0.675f, 0f, 1f),
+                                Sun = new Vector4(sun, TestDrift + TestDriftStep * shot),
+                                Falls4 = new Vector4(0f, 0f, 0f, shot > 0 ? TestDriftStep : 0f),      // (how far the drifting went on this frame: the keeping looks for the cloud where it was)
+                                Lens = new Vector4(lensX, lensY, 0f, 1f),
                                 Right = new Vector4(right, 0f),
                                 Up = new Vector4(up, 0f),
                                 Back = new Vector4(-forward, 0f),
-                                More = new Vector4(depthOfCloud, fine ? 96f : 48f, WeatherState.StepNear, WeatherState.CloudDrift * low / 35f),
+                                More = new Vector4(depthOfCloud, TestSteps > 0f ? TestSteps : fine ? 96f : 48f, WeatherState.StepNear, WeatherState.CloudDrift * low / 35f),
                                 TuneA = ShapeSizes(),
                                 Drive = new Vector4(MathHelper.Clamp(WeatherState.DriveRising, 0f, 1f), MathHelper.Clamp(WeatherState.DriveDry, 0f, 1f), MathHelper.Clamp(WeatherState.DriveWind, 0f, 1f), 0f),
                 Shape2 = new Vector4(MathHelper.Clamp(WeatherState.TopPuff, 0f, 3f), MathHelper.Clamp(WeatherState.TopSize, 100f, 20000f) * 5f, MathHelper.Clamp(WeatherState.TopErosion, 0f, 4f), MathHelper.Clamp(WeatherState.CloudAmbientColour, 0f, 4f)),
@@ -7001,12 +7065,12 @@ float4 PSVolumeCopy(VOut i) : SV_Target
                                 TuneC = new Vector4(WeatherState.CloudSwirl, WeatherState.CloudUnderlight, WeatherState.OwnAir ? 1f : 0f, 0f),
                                 TuneD = new Vector4(WeatherState.CloudSharp, round, round > 0 ? 1f : 0f, 1f / Math.Min(round + 1, rounds)),
                                 Shift = new Vector4((Spread(round % 16 + 1, 2) - 0.5f) / smallWide, (Spread(round % 16 + 1, 3) - 0.5f) / smallTall, 1f / smallWide, 1f / smallTall),
-                                WasRight = new Vector4(right, 0f),
-                                WasUp = new Vector4(up, 0f),
-                                WasBack = new Vector4(-forward, 0f),
-                                WasAt = Vector4.Zero,
+                                WasRight = new Vector4(wasRightNow, 0f),
+                                WasUp = new Vector4(wasUpNow, 0f),
+                                WasBack = new Vector4(-wasForwardNow, 0f),
+                                WasAt = new Vector4(wasGone - gone, 0f),
                                 TuneE = new Vector4(WeatherState.CloudGroundShadow, WeatherState.CloudRays, WeatherState.CloudHaze, WeatherState.CloudSunset),
-                                TuneF = new Vector4(WeatherState.AirDepth, low, 0f, 0f),
+                                TuneF = new Vector4(WeatherState.AirDepth, low, stirredNow, 0f),
                                 TuneG = new Vector4(WeatherState.AirBright, WeatherState.AirMist, StepGrows(), WorldRatio(low)),
                                 TuneH = ShapeStrengths(),
                             };
@@ -7043,7 +7107,7 @@ float4 PSVolumeCopy(VOut i) : SV_Target
                                 context.PixelShader.SetShaderResource(9, _liftView);
                                 context.PixelShader.SetShaderResource(26, _keptView);
                                 context.PixelShader.SetShaderResource(27, _nearView);
-                                context.PixelShader.SetShaderResource(1, emptyView);
+                                context.PixelShader.SetShaderResource(1, solidView);
                                 context.PixelShader.SetShaderResource(2, _puffView);
                                 context.PixelShader.SetShaderResource(10, _blueView);
                                 context.Draw(3, 0);
@@ -7059,7 +7123,7 @@ float4 PSVolumeCopy(VOut i) : SV_Target
                     context.PixelShader.SetShaderResource(9, _liftView);
                     context.PixelShader.SetShaderResource(26, _keptView);
                     context.PixelShader.SetShaderResource(27, _nearView);
-                            context.PixelShader.SetShaderResource(1, emptyView);
+                            context.PixelShader.SetShaderResource(1, solidView);
                             context.PixelShader.SetShaderResource(2, _puffView);
                     context.PixelShader.SetShaderResource(10, _blueView);
                             context.Draw(3, 0);
@@ -7073,7 +7137,7 @@ float4 PSVolumeCopy(VOut i) : SV_Target
                             context.PixelShader.Set(_keep);
                             context.PixelShader.SetShaderResource(0, _mapView);
                             context.PixelShader.SetShaderResource(9, _liftView);
-                            context.PixelShader.SetShaderResource(1, emptyView);
+                            context.PixelShader.SetShaderResource(1, solidView);
                             context.PixelShader.SetShaderResource(3, _nowView);
                             context.PixelShader.SetShaderResource(4, _farView);
                             context.PixelShader.SetShaderResource(5, KeptView[kept]);
@@ -7092,6 +7156,11 @@ float4 PSVolumeCopy(VOut i) : SV_Target
                                 context.PixelShader.SetShaderResource(slot, null);
                             context.OutputMerger.SetRenderTargets((RenderTargetView)null);
                             kept = into;
+                            wasGone = gone;
+                            wasRightNow = right;
+                            wasUpNow = up;
+                            wasForwardNow = forward;
+                            stirredNow = 0f;
                         }
 
                         // Something to see the cloud against: black space from orbit, a blue sky otherwise.
@@ -7112,7 +7181,7 @@ float4 PSVolumeCopy(VOut i) : SV_Target
                         context.PixelShader.SetShaderResource(24, _rainFarView);
                 context.PixelShader.SetShaderResource(11, _behindView);
                         context.PixelShader.SetShaderResource(4, _farView);
-                        context.PixelShader.SetShaderResource(1, emptyView);
+                        context.PixelShader.SetShaderResource(1, solidView);
                         Texture3D roof = null;
                         ShaderResourceView roofView = null;
                         if (TestRoof > 0.5f)
@@ -7216,11 +7285,24 @@ float4 PSVolumeCopy(VOut i) : SV_Target
                         context.CopyResource(picture, read);
 
                         DataBox box = context.MapSubresource(read, 0, MapMode.Read, SharpDX.Direct3D11.MapFlags.None);
+                        fixed (byte* pixels = pix)
+                        {
+                        if (floaty)
+                        {
+                            // (Light as whole numbers, made brighter and brought down to the 255 steps the rest of this works in.)
+                            for (int y = 0; y < tall; y++)
+                            {
+                                float* lit = (float*)((byte*)box.DataPointer + y * box.RowPitch);
+                                for (int n = 0; n < wide * 4; n++)
+                                    pixels[y * wide * 4 + n] = (byte)(MathHelper.Clamp(lit[n] * TestGain, 0f, 1f) * 255f + 0.5f);
+                            }
+                        }
+
                         if (flicker)
                         {
                             for (int y = 0; y < tall; y++)
                             {
-                                byte* from = (byte*)box.DataPointer + y * box.RowPitch;
+                                byte* from = floaty ? pixels + y * wide * 4 : (byte*)box.DataPointer + y * box.RowPitch;
                                 for (int x = 0; x < wide; x++)
                                 {
                                     float light = from[x * 4] * 0.3f + from[x * 4 + 1] * 0.6f + from[x * 4 + 2] * 0.1f;
@@ -7234,13 +7316,13 @@ float4 PSVolumeCopy(VOut i) : SV_Target
                             }
                         }
 
-                        if (shot == shots - 1)
+                        if (shot == shots - 1 || TestKeep > 0.5f)
                         using (var bitmap = new System.Drawing.Bitmap(wide, tall, System.Drawing.Imaging.PixelFormat.Format32bppArgb))
                         {
                             System.Drawing.Imaging.BitmapData bits = bitmap.LockBits(new System.Drawing.Rectangle(0, 0, wide, tall), System.Drawing.Imaging.ImageLockMode.WriteOnly, bitmap.PixelFormat);
                             for (int y = 0; y < tall; y++)
                             {
-                                byte* from = (byte*)box.DataPointer + y * box.RowPitch, to = (byte*)bits.Scan0 + y * bits.Stride;
+                                byte* from = floaty ? pixels + y * wide * 4 : (byte*)box.DataPointer + y * box.RowPitch, to = (byte*)bits.Scan0 + y * bits.Stride;
                                 for (int x = 0; x < wide; x++)
                                 {
                                     to[x * 4] = from[x * 4 + 2];
@@ -7251,7 +7333,12 @@ float4 PSVolumeCopy(VOut i) : SV_Target
                             }
 
                             bitmap.UnlockBits(bits);
-                            bitmap.Save(path, System.Drawing.Imaging.ImageFormat.Png);
+                            if (shot == shots - 1)
+                                bitmap.Save(path, System.Drawing.Imaging.ImageFormat.Png);
+                            if (TestKeep > 0.5f)
+                                bitmap.Save(System.IO.Path.ChangeExtension(path, null) + "-" + shot.ToString("000") + ".png", System.Drawing.Imaging.ImageFormat.Png);
+                        }
+
                         }
 
                         context.UnmapSubresource(read, 0);
