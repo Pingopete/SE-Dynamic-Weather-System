@@ -57,6 +57,9 @@ namespace WeatherSurfaces
         private static int _notWhole, _disjoint, _notMark, _empty;      // why frames gave no reading, since the last report
         private static string _notMarkName = "";
 
+        /// <summary>What was being drawn, said with each report: the size of the picture, the settings that set the cost, where the camera is.</summary>
+        public static volatile string Note = "";
+
         private static bool On => Perf.Enabled && !_failed;
 
         /// <summary>Once a frame, on the drawing thread, before the plugin's own drawing is handed over.</summary>
@@ -125,7 +128,7 @@ namespace WeatherSurfaces
                         }
 
                         Plugin.Log("Graphics card time, the plugin's own drawing, a frame (mean of " + _counted + " frames; in all "
-                            + all.ToString("0.00", CultureInfo.InvariantCulture) + " ms" + (_notMark > 0 ? "; not counted, the card gave no answer for it: " + _notMarkName : "") + "):" + sb);
+                            + all.ToString("0.00", CultureInfo.InvariantCulture) + " ms" + (Note.Length > 0 ? "; " + Note : "") + (_notMark > 0 ? "; not counted, the card gave no answer for it: " + _notMarkName : "") + "):" + sb);
                         Sums.Clear();
                         Order.Clear();
                         _counted = 0;

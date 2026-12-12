@@ -15,6 +15,10 @@ param(
 )
 
 $ErrorActionPreference = "Stop"
+# No pop-up from Windows if this process dies as it shuts down (it has done, with a stack overflow in the .NET runtime's
+# own shutting down, after the pictures are written: a box on the screen for every picture asked for).
+Add-Type -Namespace WsCheck -Name Quiet -MemberDefinition '[DllImport("kernel32.dll")] public static extern uint SetErrorMode(uint mode);'
+[WsCheck.Quiet]::SetErrorMode(0x8003) | Out-Null
 $resolver = [ResolveEventHandler] {
     param($sender, $e)
     $name = (New-Object Reflection.AssemblyName $e.Name).Name
@@ -56,3 +60,4 @@ foreach ($n in ($Places -split "," | ForEach-Object { [int]$_ })) {
     $a[0] = [byte[]]$cells; $a[1] = [string](Join-Path $Out ($names[$n] + $Tag + ".png")); $a[2] = [int]$n
     Write-Host ("{0}" -f $plugin.GetType("WeatherSurfaces.Sky").GetMethod("Picture", $all).Invoke($null, $a))
 }
+[AppDomain]::CurrentDomain.remove_AssemblyResolve($resolver)

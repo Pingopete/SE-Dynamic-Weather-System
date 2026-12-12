@@ -50,7 +50,14 @@ namespace WeatherSurfaces
         private const float CharacterMargin = 0.35f;
 
         private static readonly long StepBudget = Stopwatch.Frequency / 1000;   // 1 ms of flood per frame
-        private static readonly long RefreshDelay = Stopwatch.Frequency * 3;    // rest before a grid is mapped again
+        private static readonly long RefreshDelay = Stopwatch.Frequency * 3;    // rest before a grid that has changed is mapped again
+
+        // A grid is mapped again only when something its map depends on has changed (see TrackedGrid.Changed); and,
+        // in case a change was ever missed, once in this long whether or not anything has. (Every grid used to be
+        // mapped again three seconds after its last map was done, for ever: about a millisecond of every update, and
+        // the result thrown away because nothing was different.)
+        private static readonly long SafetyDelay = Stopwatch.Frequency * 60;
+        private const int ChangeTicks = 10;     // how often the doors and the rest are looked at for changes, in updates
 
         internal struct Entry
         {
@@ -167,6 +174,81 @@ namespace WeatherSurfaces
             public long LastSeen;
             public int AtlasX = -1;
             public double Volume;
+
+            /// <summary>
+            /// Something the map depends on has changed since the map was last begun, so it is to be worked out again:
+            /// a block built, ground down, damaged or removed (the game says so, see <see cref="Hook"/>), or a door
+            /// opened or closed, the mapped box moved, or the way up turned (looked at a few times a second, see
+            /// <see cref="NoteChanges"/>). True to begin with: nothing is known of a grid just come upon.
+            /// </summary>
+            public volatile bool Changed = true;
+
+            /// <summary>The grid's doors as they were when the map was last begun, and what they and the rest came to then (see <see cref="Fingerprint"/>).</summary>
+            public readonly List<Sandbox.ModAPI.IMyDoor> Doors = new List<Sandbox.ModAPI.IMyDoor>();
+            public long Print;
+
+            /// <summary>Whether the game has been asked to say when this grid's blocks change, and what it was given to call.</summary>
+            public bool Hooked;
+            public readonly Action<MySlimBlock> OnBlock;
+            public readonly Action<MyCubeGrid, MyCubeGrid> OnGrids;
+
+            public TrackedGrid()
+            {
+                OnBlock = BlockChanged;
+                OnGrids = GridsChanged;
+            }
+
+            // Called by the game, on whichever thread it changes blocks on: all it does is leave a note.
+            private void BlockChanged(MySlimBlock block)
+            {
+                Changed = true;
+            }
+
+            private void GridsChanged(MyCubeGrid one, MyCubeGrid other)
+            {
+                Changed = true;
+            }
+        }
+
+        // Asks the game to say when a tracked grid's blocks change: one added or removed, one welded up, ground down
+        // or damaged (a block seals only once it is built up to its last stage), the grid split or merged. Taken back
+        // again (Unhook) the moment the grid stops being tracked, and for every grid when the plugin is unloaded or
+        // reloaded: a call left behind would be into a copy of the plugin that is no longer there.
+        private static void Hook(TrackedGrid tracked)
+        {
+            if (tracked.Hooked || tracked.Grid == null)
+                return;
+
+            // (Marked first: if one of these were ever to fail, Unhook still takes back whichever were given.)
+            tracked.Hooked = true;
+            tracked.Changed = true;     // whatever happened while nothing was listening
+            try
+            {
+                MyCubeGrid grid = tracked.Grid;
+                grid.OnBlockAdded += tracked.OnBlock;
+                grid.OnBlockRemoved += tracked.OnBlock;
+                grid.OnBlockIntegrityChanged += tracked.OnBlock;
+                grid.OnGridSplit += tracked.OnGrids;
+                grid.OnGridMerge += tracked.OnGrids;
+            }
+            catch (Exception ex)
+            {
+                Plugin.Log("Sealed rooms: could not listen for changes to a grid (" + ex.Message + "); it is mapped again every minute all the same.");
+            }
+        }
+
+        private static void Unhook(TrackedGrid tracked)
+        {
+            if (!tracked.Hooked || tracked.Grid == null)
+                return;
+
+            tracked.Hooked = false;
+            MyCubeGrid grid = tracked.Grid;
+            try { grid.OnBlockAdded -= tracked.OnBlock; } catch { }
+            try { grid.OnBlockRemoved -= tracked.OnBlock; } catch { }
+            try { grid.OnBlockIntegrityChanged -= tracked.OnBlock; } catch { }
+            try { grid.OnGridSplit -= tracked.OnGrids; } catch { }
+            try { grid.OnGridMerge -= tracked.OnGrids; } catch { }
         }
 
         private static readonly object Sync = new object();
@@ -422,6 +504,9 @@ namespace WeatherSurfaces
         public static void Reset()
         {
             CancelFlood();
+            // (Also the way out on unloading or reloading the plugin: nothing of the game's may be left calling into this copy.)
+            foreach (TrackedGrid tracked in Tracked)
+                Unhook(tracked);
             Tracked.Clear();
             Known.Clear();
             Records.Clear();
@@ -432,6 +517,7 @@ namespace WeatherSurfaces
             _characterId = 0;
             _atlas = null;
             _atlasDirty = false;
+            _spareMap = _spareKind = _spareBlock = null;
             _session = null;
             _lastDeposit = 0;
             GoIdle();
@@ -778,6 +864,7 @@ namespace WeatherSurfaces
                         CancelFlood();
                     if (Tracked[i].Map != null)
                         _atlasDirty = true;
+                    Unhook(Tracked[i]);
                     Tracked.RemoveAt(i);
                 }
             }
@@ -872,6 +959,7 @@ namespace WeatherSurfaces
                         _atlasDirty = true;
 
                     // Out of the tracked set, but remembered for a while in case it comes straight back.
+                    Unhook(old);
                     old.LastSeen = now;
                     old.Record.LastTicks = now;
                     Known[old.Grid.EntityId] = old;
@@ -885,6 +973,12 @@ namespace WeatherSurfaces
             Tracked.Clear();
             Tracked.AddRange(keep);
             Candidates.Clear();
+
+            // From here on the game says when their blocks change. (Nothing for one it is telling already. One that was
+            // out of the tracked set for a while was not listened to meanwhile, and is taken as changed. Done only once
+            // they are in the tracked set, which is where Reset looks for what to take back.)
+            foreach (TrackedGrid tracked in Tracked)
+                Hook(tracked);
 
             if (Tracked.Count != before)
                 Diag.Mark("scene: tracking " + Tracked.Count + " grids (was " + before + ")");
@@ -1062,6 +1156,17 @@ namespace WeatherSurfaces
 
             if (!Flood.Running)
             {
+                // A few times a second: have a grid's doors, its box or its way up changed since its map was begun?
+                // (Its blocks the game tells of as they change: see Hook.)
+                if (_tick % ChangeTicks == 0)
+                {
+                    foreach (TrackedGrid tracked in Tracked)
+                        NoteChanges(tracked, cameraPosition);
+                }
+
+                // Which grid next: one with no map yet before any other; then the one mapped longest ago among those
+                // that have changed and have had their rest, or that have gone a minute without being looked at.
+                // (It used to be any grid at all whose last map was three seconds old: every grid, over and over.)
                 TrackedGrid next = null;
                 foreach (TrackedGrid tracked in Tracked)
                 {
@@ -1071,7 +1176,9 @@ namespace WeatherSurfaces
                         break;
                     }
 
-                    if (now - tracked.LastFlood > RefreshDelay && (next == null || tracked.LastFlood < next.LastFlood))
+                    long since = now - tracked.LastFlood;
+                    bool due = (tracked.Changed && since > RefreshDelay) || since > SafetyDelay;
+                    if (due && (next == null || tracked.LastFlood < next.LastFlood))
                         next = tracked;
                 }
 
@@ -1085,22 +1192,102 @@ namespace WeatherSurfaces
                 BeginClassify();
         }
 
-        private static void BeginFlood(TrackedGrid target, Vector3D cameraPosition, long now)
+        // The box of cells a grid's map covers, as things stand: the whole grid, or for a very large one a window round the camera.
+        private static void FloodBox(MyCubeGrid grid, Vector3D cameraPosition, out Vector3I min, out Vector3I dims)
         {
-            MyCubeGrid grid = target.Grid;
-
             // One spare cell all round, so the outside air has a way around the grid.
-            Vector3I min = grid.Min - Vector3I.One;
+            min = grid.Min - Vector3I.One;
             Vector3I max = grid.Max + Vector3I.One;
             Vector3I cameraCell = grid.WorldToGridInteger(cameraPosition);
             ClampAxis(ref min.X, ref max.X, cameraCell.X);
             ClampAxis(ref min.Y, ref max.Y, cameraCell.Y);
             ClampAxis(ref min.Z, ref max.Z, cameraCell.Z);
+            dims = max - min + Vector3I.One;
+        }
+
+        // What a map depends on besides which blocks stand where, boiled down to one number: whether each door is
+        // shut (a door seals only when shut), and for cover from above whether that is on and which of the grid's
+        // axes is up. Taken when a map is begun, and compared a few times a second after.
+        private static long Fingerprint(TrackedGrid tracked)
+        {
+            long print = 17;
+            List<Sandbox.ModAPI.IMyDoor> doors = tracked.Doors;
+            for (int i = 0; i < doors.Count; i++)
+            {
+                Sandbox.ModAPI.IMyDoor door = doors[i];
+                print = print * 31 + (int)door.Status * 2 + (door.IsFullyClosed ? 1 : 0);
+            }
+
+            // (The same reckoning as CoverFromAbove: a ship that rolls over is roofed by another side of itself.)
+            MyCubeGrid grid = tracked.Grid;
+            int roof = 0;
+            if (WeatherState.RoofShelter && grid.GridSizeEnum == VRage.Game.MyCubeSize.Large)
+            {
+                Vector3 up = (Vector3)Vector3D.TransformNormal((Vector3D)WeatherState.Up, grid.PositionComp.WorldMatrixNormalizedInv);
+                float ax = Math.Abs(up.X), ay = Math.Abs(up.Y), az = Math.Abs(up.Z);
+                int axis = ax >= ay && ax >= az ? 0 : (ay >= az ? 1 : 2);
+                bool upIsHigh = (axis == 0 ? up.X : axis == 1 ? up.Y : up.Z) > 0f;
+                roof = 1 + axis * 2 + (upIsHigh ? 1 : 0);
+            }
+
+            return print * 31 + roof;
+        }
+
+        // Game thread, a few times a second for each tracked grid that is not being mapped: marks it as changed if
+        // a door has opened or shut, the box its map covers has moved (blocks added at its edge, or for a very large
+        // grid the camera has moved along it), or its way up has turned. Cheap: a look at each door, no more.
+        private static void NoteChanges(TrackedGrid tracked, Vector3D cameraPosition)
+        {
+            if (tracked.Changed || tracked.Map == null)
+                return;
+
+            try
+            {
+                MyCubeGrid grid = tracked.Grid;
+                if (grid == null || grid.Closed || grid.MarkedForClose)
+                    return;
+
+                FloodBox(grid, cameraPosition, out Vector3I min, out Vector3I dims);
+                if (min != tracked.MapMin || dims != tracked.MapDims || Fingerprint(tracked) != tracked.Print)
+                    tracked.Changed = true;
+            }
+            catch
+            {
+                // (A door that has gone, say: the map is to be made again in any case.)
+                tracked.Changed = true;
+            }
+        }
+
+        private static void BeginFlood(TrackedGrid target, Vector3D cameraPosition, long now)
+        {
+            MyCubeGrid grid = target.Grid;
+            FloodBox(grid, cameraPosition, out Vector3I min, out Vector3I dims);
+
+            // What this map is made from, noted before it is begun: anything that changes from here on (the map takes
+            // several updates to make) marks the grid as changed again, and it is mapped once more after its rest.
+            target.Changed = false;
+            target.Doors.Clear();
+            try
+            {
+                foreach (MyCubeBlock fat in grid.GetFatBlocks())
+                {
+                    if (fat is Sandbox.ModAPI.IMyDoor door)
+                        target.Doors.Add(door);
+                }
+
+                target.Print = Fingerprint(target);
+            }
+            catch
+            {
+                // (The doors could not be read: nothing to compare with, so the grid is simply mapped again after its rest.)
+                target.Doors.Clear();
+                target.Changed = true;
+            }
 
             _floodTarget = target;
             _floodGrid = grid;
             _floodStarted = now;
-            Flood.Begin(min, max - min + Vector3I.One);
+            Flood.Begin(min, dims);
         }
 
         private static void ClampAxis(ref int min, ref int max, int centre)
@@ -1116,6 +1303,9 @@ namespace WeatherSurfaces
         private static void CancelFlood()
         {
             Flood.Cancel();
+            // (A map given up part-way was never made: its grid still wants one, whatever was noted when it was begun.)
+            if (_floodTarget != null)
+                _floodTarget.Changed = true;
             _floodTarget = null;
             _floodGrid = null;
             _classifying = false;
@@ -1150,19 +1340,38 @@ namespace WeatherSurfaces
 
         private static void BeginClassify()
         {
-            _pendingMap = Flood.BuildResult(out _pendingSealed);
-            _pendingKind = new byte[_pendingMap.Length];
+            // The arrays a map is worked out in are used again where they can be: those of the last map that turned out
+            // no different from the one its grid already had (the usual case for the once-a-minute check), which were
+            // never handed to anything else. (Three new arrays of a byte a cell, megabytes for a large base, were made
+            // for every map before.) One that is taken up as a grid's map is not used again: the grid keeps it.
+            byte[] spareMap = _spareMap, spareKind = _spareKind, spareBlock = _spareBlock;
+            _spareMap = _spareKind = _spareBlock = null;
+            _pendingMap = Flood.BuildResult(spareMap, out _pendingSealed);
+            _pendingKind = Cleared(spareKind, _pendingMap.Length);
             // Cover from above is worked out for large-block grids only. A small-block grid is a
             // vehicle or a fitting, not a building: a scaffold of small trusses hung in front of a
             // row of windows was "roofing" them cell by cell, and its 0.5 m cells made the answer
             // flicker with every small change of view.
-            _pendingBlock = WeatherState.RoofShelter && _floodGrid.GridSizeEnum == VRage.Game.MyCubeSize.Large ? new byte[_pendingMap.Length] : null;
+            _pendingBlock = WeatherState.RoofShelter && _floodGrid.GridSizeEnum == VRage.Game.MyCubeSize.Large ? Cleared(spareBlock, _pendingMap.Length) : null;
             _classifyIndex = 0;
 
             // Work from a copy of the block list: this is spread over several frames and the grid may change meanwhile.
             ClassifyBlocks.Clear();
             ClassifyBlocks.AddRange(_floodGrid.GetBlocks());
             _classifying = true;
+        }
+
+        // Arrays from a map that was thrown away, for the next one to be worked out in (see BeginClassify). Game thread only.
+        private static byte[] _spareMap, _spareKind, _spareBlock;
+
+        // An array of that many zeros: the spare one if it is the right size, or a new one.
+        private static byte[] Cleared(byte[] spare, int count)
+        {
+            if (spare == null || spare.Length != count)
+                return new byte[count];
+
+            Array.Clear(spare, 0, count);
+            return spare;
         }
 
         /// <summary>Continues for one time slice. True when every block has been looked at.</summary>
@@ -1264,6 +1473,9 @@ namespace WeatherSurfaces
                     }
                 }
             }
+
+            // (Done with: nothing else ever saw it, so the next map can be worked out in it.)
+            _spareBlock = blocks;
         }
 
         private static readonly Dictionary<MyCubeBlockDefinition, bool> RoofDefinitions = new Dictionary<MyCubeBlockDefinition, bool>();
@@ -1346,7 +1558,12 @@ namespace WeatherSurfaces
 
             bool sameBox = target.Map != null && target.MapMin == Flood.Min && target.MapDims == Flood.Dims;
             if (sameBox && Same(target.Map, data) && target.Kind != null && Same(target.Kind, kind))
+            {
+                // No different: thrown away, and its arrays kept for the next map to be worked out in.
+                _spareMap = data;
+                _spareKind = kind;
                 return;
+            }
 
             if (target.Kind == null || !Same(target.Kind, kind))
                 _atlasDirty = true;
@@ -1396,26 +1613,47 @@ namespace WeatherSurfaces
                 float loss = seconds / fade;
                 bool changed = false;
 
+                // The maps are packed again only when a cell would come out as a different byte: a share moves a
+                // little at every pass, but the byte it is packed as (254 steps from none to all) only now and then,
+                // and never for a cell that is packed as a pane or as solid whatever its share. (Any share moving at
+                // all used to have every map packed again and sent to the graphics card, four times a second for as
+                // long as a room was filling or clearing.)
+                byte[] kind = tracked.Kind;
+                if (kind != null && kind.Length != share.Length)
+                    kind = null;
+
                 for (int i = 0; i < share.Length; i++)
                 {
-                    float value = share[i];
+                    float value = share[i], moved;
                     if (map[i] == ShelterFlood.Sealed)
                     {
                         if (value <= 0f)
                             continue;
-                        share[i] = Math.Max(0f, value - loss);
-                        changed = true;
+                        moved = Math.Max(0f, value - loss);
                     }
                     else if (value < 1f && gain > 0f)
                     {
-                        share[i] = Math.Min(1f, value + gain);
-                        changed = true;
+                        moved = Math.Min(1f, value + gain);
                     }
+                    else
+                    {
+                        continue;
+                    }
+
+                    share[i] = moved;
+                    if (!changed && (kind == null || kind[i] == KindAir) && ShareByte(moved) != ShareByte(value))
+                        changed = true;
                 }
 
                 if (changed)
                     _atlasDirty = true;
             }
+        }
+
+        // The byte an air cell is packed as, from its share of the build-up: 0 = shares fully, 253 = gets none.
+        private static byte ShareByte(float share)
+        {
+            return (byte)(253f - share * 253f + 0.5f);
         }
 
         private static bool Same(byte[] a, byte[] b)
@@ -1487,7 +1725,7 @@ namespace WeatherSurfaces
                             byte cellKind = kind != null ? kind[source + x] : KindAir;
                             data[target + x] = cellKind == KindSolid ? (byte)255
                                 : cellKind == KindPane ? (byte)254
-                                : (byte)(253f - share[source + x] * 253f + 0.5f);
+                                : ShareByte(share[source + x]);
                         }
                     }
                 }

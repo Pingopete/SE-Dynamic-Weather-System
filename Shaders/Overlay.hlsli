@@ -92,9 +92,13 @@ cbuffer WS_Extra : register(b12)
     float4 ws_landAt;           // where rain has landed on the ground round the camera (Land.cs): xyz = the middle of the square from the camera, w = half its side in metres (0 = there is none)
     float4 ws_landEast;         // xyz = which way east runs along it, w = how many cells it is across
     float4 ws_landNorth;        // xyz = which way north runs along it
-    float4 ws_land[256];        // the cells, four to a vector, row by row: how wet (or covered) the ground is there, 0 to 1
+    float4 ws_land[256];        // the cells, four to a vector, row by row. Each is two things in one number: how much snow lies there in its whole part (0 to 1023), how wet the ground is in its fraction
     float4 ws_wet;              // x = how far off wet ground still shines (metres; 0 = any distance), y = how much of flat wet ground stands in puddles (0 = none), z = how much of the light from all round is left to what is indoors, w = 1 when the sky's light is in use
-    float4 ws_wet2;             // x = how big puddles are (1 = hollows of some three metres), y = how much of flat ground they can come to cover (0 to 1), z = how glossy wet ground and wet surfaces get short of a puddle (0 to 1), w = 1 when set
+    float4 ws_wet2;             // x = how big puddles are (1 = hollows of some three metres), y = how much of flat ground they can come to cover (0 to 1), z = how glossy wet ground and wet surfaces get short of a puddle (0 to 1), w = over a half when set, and then how bright snow on the ground is (1 = as it is)
+    float4 ws_landAt2;          // the same further off, in wider cells (for hills and mountains seen at a distance): the middle of that square from the camera, w = half its side (0 = none)
+    float4 ws_landEast2;        // xyz = which way east runs along it, w = how many cells it is across
+    float4 ws_landNorth2;       // xyz = which way north runs along it, w = how far off what has landed is drawn in full, metres (and ws_landNorth.w: the stretch it fades out over beyond that)
+    float4 ws_land2[256];       // its cells, as ws_land
 };
 
 // Every sealed-room map side by side along X. One value per grid cell: how much of the
@@ -181,39 +185,87 @@ static const bool WS_SKINNED = false;
 //   shelter.y = 1 when inside a mapped grid
 //   shelter.z = 1 when the surface is part of a window pane (its far side shows through)
 //   around    = the deepest side of the same record, for the loose scatter
-// How wet (or covered) the ground is at a place, from the square of ground the plugin keeps
-// (Land.cs): between the four nearest cells, eased from one to the next so the cells do not show.
-// -1 where the square does not reach, or there is none.
-float WS_LandCell(int2 c)
+// What has landed on the ground at a place, from the two squares of ground the plugin keeps (Land.cs): x = how wet it is,
+// y = how much snow lies on it (each 0 to 1), z = 1 (or -1 if there are no squares). Between the four nearest cells,
+// eased from one to the next so the cells do not show. The near square where it reaches; towards its rim it gives way to
+// the far one, and that towards its own rim to nothing, so neither has an edge to see.
+float2 WS_LandOpen(float held)
+{
+    return float2(frac(held), floor(held) / 1023.0);
+}
+
+float2 WS_LandCell(int2 c)
 {
     int side = (int)(ws_landEast.w + 0.5);
     c = clamp(c, 0, side - 1);
     int i = c.x + c.y * side;
-    return ws_land[i >> 2][i & 3];
+    return WS_LandOpen(ws_land[i >> 2][i & 3]);
 }
 
-float WS_Landed(float3 camRel)
+float2 WS_LandCell2(int2 c)
+{
+    int side = (int)(ws_landEast2.w + 0.5);
+    c = clamp(c, 0, side - 1);
+    int i = c.x + c.y * side;
+    return WS_LandOpen(ws_land2[i >> 2][i & 3]);
+}
+
+float3 WS_Landed(float3 camRel)
 {
     if (ws_landAt.w < 1.0)
-        return -1.0;
+        return float3(0.0, 0.0, -1.0);
 
+    // (Beyond the squares nothing is known of what has landed, and the ground there is left as it is.)
+    float2 held = float2(0.0, 0.0);
+    float inside = 0.0;
     float3 d = camRel - ws_landAt.xyz;
     float2 uv = float2(dot(d, ws_landEast.xyz), dot(d, ws_landNorth.xyz)) / (2.0 * ws_landAt.w) + 0.5;
-    // (Beyond the square nothing is known of what has landed, and the ground there is left dry. It used to be given
-    // whatever had built up where the camera is: so with the camera in rain, all the ground past the square was wet
-    // and dark and the square showed as a lighter patch of ground with straight sides that followed the camera about.)
-    if (any(uv < 0.0) || any(uv > 1.0))
-        return 0.0;
+    if (all(uv >= 0.0) && all(uv <= 1.0))
+    {
+        float2 p = uv * ws_landEast.w - 0.5;
+        float2 f = frac(p);
+        int2 c = (int2)floor(p);
+        f = f * f * (3.0 - 2.0 * f);
+        held = lerp(lerp(WS_LandCell(c), WS_LandCell(c + int2(1, 0)), f.x), lerp(WS_LandCell(c + int2(0, 1)), WS_LandCell(c + int2(1, 1)), f.x), f.y);
+        float2 rim = min(uv, 1.0 - uv);
+        inside = saturate(min(rim.x, rim.y) * 12.0);
+    }
 
-    float2 p = uv * ws_landEast.w - 0.5;
-    float2 f = frac(p);
-    int2 c = (int2)floor(p);
-    f = f * f * (3.0 - 2.0 * f);
-    float held = lerp(lerp(WS_LandCell(c), WS_LandCell(c + int2(1, 0)), f.x), lerp(WS_LandCell(c + int2(0, 1)), WS_LandCell(c + int2(1, 1)), f.x), f.y);
+    [branch]
+    if (inside < 1.0)
+    {
+        float2 further = float2(0.0, 0.0);
+        if (ws_landAt2.w >= 1.0)
+        {
+            d = camRel - ws_landAt2.xyz;
+            uv = float2(dot(d, ws_landEast2.xyz), dot(d, ws_landNorth2.xyz)) / (2.0 * ws_landAt2.w) + 0.5;
+            if (all(uv >= 0.0) && all(uv <= 1.0))
+            {
+                float2 p = uv * ws_landEast2.w - 0.5;
+                float2 f = frac(p);
+                int2 c = (int2)floor(p);
+                f = f * f * (3.0 - 2.0 * f);
+                further = lerp(lerp(WS_LandCell2(c), WS_LandCell2(c + int2(1, 0)), f.x), lerp(WS_LandCell2(c + int2(0, 1)), WS_LandCell2(c + int2(1, 1)), f.x), f.y);
+                // (Giving way to nothing gradually, over the outer half of its reach: from sixteen kilometres off to thirty-two.
+                // Over its outer twelfth, the snow on far country ended at what looked like a line.)
+                float2 rim = min(uv, 1.0 - uv);
+                float fades = saturate(min(rim.x, rim.y) * 10.0);
+                further *= fades * fades * (3.0 - 2.0 * fades);
+            }
+        }
 
-    // (Towards the rim of the square it gives way to nothing, so the square has no edge to see.)
-    float2 rim = min(uv, 1.0 - uv);
-    return held * saturate(min(rim.x, rim.y) * 12.0);
+        held = lerp(further, held, inside);
+    }
+
+    // How far off it is drawn is set: in full out to so far (ws_landNorth2.w), and thinning away to nothing over a stretch
+    // beyond that (ws_landNorth.w). The far square is laid out to cover both.
+    if (ws_landNorth2.w > 1.0)
+    {
+        float gone = saturate((ws_landNorth2.w + ws_landNorth.w - length(camRel)) / max(ws_landNorth.w, 1.0));
+        held *= gone * gone * (3.0 - 2.0 * gone);
+    }
+
+    return float3(held, 1.0);
 }
 
 float WS_Lookup(float3 camRel, float3 n, float3 geomN, float probe, bool terrain, bool shelterOn, out float3 shelter, out float around)
@@ -353,6 +405,10 @@ bool WS_Active(bool terrain)
 //   geomN   = the flat face direction
 //   depth   = the amount, 0 to 1      around = the deepest side of the same object (for scatter)
 //   shelter = see WS_Lookup
+// (What WS_Amount found had landed on the ground at the pixel it was last asked about: x wet, y snow, z = 1 if the squares of
+// ground are there to go by, -1 if not. Kept for WS_Apply, which draws the two of them apart.)
+static float3 WS_landNow = float3(0.0, 0.0, -1.0);
+
 void WS_Amount(float3 camRel, float3 n, float3 geomN, bool terrain, out float depth, out float around, out float3 shelter)
 {
     bool fed = ws_tune.w > 0.5;
@@ -379,12 +435,15 @@ void WS_Amount(float3 camRel, float3 n, float3 geomN, bool terrain, out float de
         // where there is any, and otherwise the ground is taken to be wetted evenly.
         if (terrain)
         {
-            float landed = WS_Landed(camRel);
-            if (landed >= 0.0)
+            // (Here it is the wet that is handed on as the amount; the snow is drawn by itself, over it: see WS_Apply.)
+            float3 landed = WS_Landed(camRel);
+            landed.xy *= here;
+            WS_landNow = landed;
+            if (landed.z >= 0.0)
             {
                 float share = around > 0.02 ? saturate(depth / around) : 1.0;
-                depth = landed * share;
-                around = landed;
+                depth = landed.x * share;
+                around = landed.x;
             }
         }
     }
@@ -409,7 +468,8 @@ void WS_Amount(float3 camRel, float3 n, float3 geomN, bool terrain, out float de
 // Step 2 of 2: turn an amount into how covered this spot is (0 to 1), and what the layer
 // looks like there.
 //   crevice = 0 to 1, how recessed the spot is (fills first)
-float WS_Layer(float3 camRel, float3 n, float depth, float around, float3 shelter, float crevice, out float3 layerColor, out float layerGloss)
+//   asSnow  = over 0.5: the layer is snow whatever the material in use is (snow lying on far ground while it rains here)
+float WS_Layer(float3 camRel, float3 n, float depth, float around, float3 shelter, float crevice, float asSnow, out float3 layerColor, out float layerGloss)
 {
     bool fed = ws_tune.w > 0.5;
     bool debugView = fed && ws_misc.x > 0.5;
@@ -421,8 +481,11 @@ float WS_Layer(float3 camRel, float3 n, float depth, float around, float3 shelte
     float dist = length(camRel);
 
     // Fine octaves fade to their average with distance so they do not shimmer.
-    float nLarge = WS_Noise(p * 0.25, 64.0);
-    float nMid = WS_Noise(p, 256.0);
+    // (The larger ones too, further off: lumps of a metre and of four metres are less than a pixel on a hillside a
+    // kilometre away. Left in, a far slope under snow was a shimmer of specks; faded to their average, it is covered
+    // evenly from where enough has fallen, with a soft edge where less has.)
+    float nLarge = lerp(0.5, WS_Noise(p * 0.25, 64.0), saturate(1.0 - (dist - 400.0) / 1200.0));
+    float nMid = lerp(0.5, WS_Noise(p, 256.0), saturate(1.0 - (dist - 150.0) / 450.0));
     float nFine = lerp(0.5, WS_Noise(p * 4.0, 1024.0), saturate(1.0 - dist / 150.0));
     float nGrain = lerp(0.5, WS_Noise(p * 16.0, 4096.0), saturate(1.0 - dist / 30.0));
     float noise = nLarge * 0.35 + nMid * 0.30 + nFine * 0.20 + nGrain * 0.15;
@@ -450,6 +513,16 @@ float WS_Layer(float3 camRel, float3 n, float depth, float around, float3 shelte
     float threshold = lerp(1.0, 0.03, saturate(depth));
     float cover = smoothstep(threshold, threshold + 0.12, value) * step(0.002, depth);
 
+    // Far off, where the lumps of the pattern are smaller than a pixel and have been faded to their average, the sum above
+    // has one value for a whole hillside, and the layer was there or not there at a single depth: a line across the ground,
+    // however gradually what fell had thinned away towards it. What a pixel there shows is many patches at once, so it
+    // is given the share of the ground the patches would have covered at this depth: nothing below a fifth, all of it from
+    // about six tenths, and evenly more between. So the edge of a fall of snow seen on a far mountain is as soft as the edge
+    // of the curtain that laid it.
+    float lumps = saturate(1.0 - (dist - 400.0) / 1200.0);
+    cover = lerp(smoothstep(0.2, 0.62, depth) * saturate(0.8 + crevice * 0.3) / 0.8, cover, lumps);
+    cover = saturate(cover);
+
     // Loose scatter on the sides that are not collecting: sparse specks that thicken as the storm builds.
     float nSpeck = WS_Noise(p * 3.0, 768.0) * 0.65 + nGrain * 0.35 + detail * 0.6;
     float speckFrom = lerp(0.95, 0.55, tScatter * saturate(around));
@@ -458,7 +531,7 @@ float WS_Layer(float3 camRel, float3 n, float depth, float around, float3 shelte
     cover = max(cover, speck * 0.8);
 
     // 0 = snow, 1 = dust.
-    float isDust = step(0.5, WS_TYPE);
+    float isDust = asSnow > 0.5 ? 0.0 : step(0.5, WS_TYPE);
     layerColor = lerp(float3(0.80, 0.84, 0.90), float3(0.42, 0.30, 0.19), isDust);
     // The layer's own surface texture gets the finer grain too.
     layerColor *= lerp(0.88, 1.0, saturate(nGrain * 0.55 + nMicro * 0.30 + nNano * 0.15));
@@ -483,7 +556,7 @@ float WS_Cover(float3 camRel, float3 n, float3 geomN, float crevice, bool terrai
     float around;
     float3 shelter;
     WS_Amount(camRel, n, geomN, terrain, depth, around, shelter);
-    return WS_Layer(camRel, n, depth, around, shelter, crevice, layerColor, layerGloss);
+    return WS_Layer(camRel, n, depth, around, shelter, crevice, 0.0, layerColor, layerGloss);
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -1184,6 +1257,18 @@ float WS_Rain(float3 camRel, float3 geomN, bool terrain, float open, float frost
 
 #ifdef WS_OPAQUE_PASS
 
+// The face of lying snow, the ground's own and what is laid over it alike: x = how light it is here (about 1), y = how
+// glossy. Snow throws light back in every direction and has next to no shine of its own: it is matt, the same all over.
+// It is not quite one even white: the wind packs it hard in some places and leaves it loose in others, in patches some
+// tens of metres across, and packed snow is a shade darker. The difference is a few parts in a hundred, and it is all
+// there is: from far enough off a snowfield IS even, and so is this. (No pattern is put in how glossy it is.)
+float2 WS_SnowFace(float3 camRel)
+{
+    float3 p = camRel + WS_CAM_MOD;
+    float packed = WS_Noise(p / 64.0, 4.0) * 0.6 + WS_Noise(p / 16.0, 16.0) * 0.4;
+    return float2(1.03 - 0.08 * packed, 0.26);
+}
+
 void WS_Apply(PixelInterface pixel, inout MaterialOutputInterface output, float3 geomNormal, bool terrain)
 {
     // Nothing built up anywhere, or a hologram / projection (those carry a negative dither value).
@@ -1208,8 +1293,12 @@ void WS_Apply(PixelInterface pixel, inout MaterialOutputInterface output, float3
         if (ws_wet.w > 0.5 && !terrain)
             output.ao *= lerp(1.0, ws_wet.z, saturate(shelter.x));
 
+        // The ground is drawn from what has landed on it, place by place: wet where rain has, and (further down) white where
+        // snow has, whichever of the two is falling where the camera is.
+        bool mapped = terrain && WS_landNow.z >= 0.0;
+
         [branch]
-        if (WS_IsRain())
+        if (WS_IsRain() || mapped)
         {
             // Rain does not cover a surface, it changes it: darker where the material soaks it
             // up, shinier everywhere, with drops on top that catch the light.
@@ -1299,7 +1388,7 @@ void WS_Apply(PixelInterface pixel, inout MaterialOutputInterface output, float3
 
             float3 layerColor;
             float layerGloss;
-            float opacity = WS_Layer(camRel, n, depth, around, shelter, crevice, layerColor, layerGloss);
+            float opacity = WS_Layer(camRel, n, depth, around, shelter, crevice, 0.0, layerColor, layerGloss);
 
             output.base_color = lerp(output.base_color, layerColor, opacity);
             output.metalness = lerp(output.metalness, 0.0, opacity);
@@ -1308,6 +1397,38 @@ void WS_Apply(PixelInterface pixel, inout MaterialOutputInterface output, float3
             output.ao = lerp(output.ao, 1.0, opacity * 0.5);
             // A settled layer hides the surface detail underneath it.
             output.normal = normalize(lerp(detailN, geomN, opacity * 0.7));
+        }
+
+        // Snow lying on the ground, where it has fallen: over whatever the ground is, wet or dry. It lies where the ground
+        // is not too steep for it: all of it up to about forty degrees, less and less from there, none on a face steeper
+        // than seventy. So a mountain is white on its shoulders and bare on its cliffs.
+        [branch]
+        if (mapped)
+        {
+            float lying = WS_landNow.y * saturate((dot(geomN, WS_UP) - 0.3) / 0.45);
+
+            [branch]
+            if (lying > 0.002)
+            {
+                float creviceToo = 1.0 - saturate(output.ao);
+                float3 snowColor;
+                float snowGloss;
+                float snowed = WS_Layer(camRel, n, lying, lying, shelter, creviceToo, 1.0, snowColor, snowGloss);
+                // (As bright as the ground's own snow is set to be: the two are the same stuff.)
+                if (ws_wet2.w > 0.5)
+                {
+                    float2 face = WS_SnowFace(camRel);
+                    snowColor = saturate(snowColor * min(ws_wet2.w, 2.2) * face.x);
+                    snowGloss = face.y;
+                }
+
+                output.base_color = lerp(output.base_color, snowColor, snowed);
+                output.metalness = lerp(output.metalness, 0.0, snowed);
+                output.gloss = lerp(output.gloss, snowGloss, snowed);
+                output.emissive = lerp(output.emissive, 0.0, snowed * 0.85);
+                output.ao = lerp(output.ao, 1.0, snowed * 0.5);
+                output.normal = normalize(lerp(normalize(output.normal), geomN, snowed * 0.7));
+            }
         }
     }
 }
@@ -1319,6 +1440,31 @@ void WS_ApplyOverlay(PixelInterface pixel, inout MaterialOutputInterface output,
 
 void WS_ApplyTerrain(PixelInterface pixel, inout MaterialOutputInterface output, float3 geomNormal)
 {
+    // The game's own snow, the snow that is part of the planet's ground: how bright it is can be set (ws_wet2.w, which
+    // is 1 for as it is). Its own colour is a dull light grey, a good deal darker than snow is, and beside cloud lit as
+    // cloud really is it looks dirty. What counts as snow is ground that is pale and has next to no colour: that is the
+    // snow and the ice, and not rock, sand or grass. Only its colour is changed, not how it is lit: so it cannot be made
+    // whiter than white, and in the low sun near the poles it is still in low sun.
+    //
+    // And it is given the same face as the snow that is laid over the ground here, so the two are one snow: see WS_SnowFace.
+    if (ws_tune.w > 0.5 && ws_wet2.w > 0.5)
+    {
+        float3 own = output.base_color;
+        float pale = dot(own, float3(0.3, 0.5, 0.2)), most = max(own.r, max(own.g, own.b)), least = min(own.r, min(own.g, own.b));
+        float snowy = smoothstep(0.30, 0.55, pale) * saturate(1.0 - (most - least) / max(most, 0.01) * 4.0);
+        [branch]
+        if (snowy > 0.01)
+        {
+            float3 camRel = ReconstructWorldPosition(pixel.screen_position.z, screen_to_uv(pixel.screen_position.xy));
+            float2 face = WS_SnowFace(camRel);
+            // (Up to 2.2 times goes into its colour, which takes the game's grey snow to white. What is asked for beyond that
+            // is given by the lighting, which lights what is white and colourless that many times brighter.)
+            output.base_color = saturate(own * lerp(1.0, min(ws_wet2.w, 2.2) * face.x, snowy));
+            output.gloss = lerp(output.gloss, face.y, snowy * 0.85);
+            output.metalness = lerp(output.metalness, 0.0, snowy);
+        }
+    }
+
     WS_Apply(pixel, output, geomNormal, true);
 }
 
@@ -1607,7 +1753,7 @@ void WS_ApplyGlass(PixelInterface pixel, inout float4 color, out float weight)
         }
         else
         {
-            opacity = WS_Layer(camRel, side, depth, around, shelter, 0.0, layerColor, layerGloss);
+            opacity = WS_Layer(camRel, side, depth, around, shelter, 0.0, 0.0, layerColor, layerGloss);
         }
 
         [branch]

@@ -112,7 +112,9 @@ namespace WeatherSurfaces
                     _sharedCount = count;
                 }
 
-                Status = "Lamps for glints: " + count + (character != null && character.LightEnabled ? " (suit light and " + (count - 1) + " on grids)." : " on grids.");
+                // (For the menu alone: put together only while it is open, not at every update as it was.)
+                if (WsMenu.IsOpen)
+                    Status = "Lamps for glints: " + count + (character != null && character.LightEnabled ? " (suit light and " + (count - 1) + " on grids)." : " on grids.");
             }
             catch (Exception ex)
             {

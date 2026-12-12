@@ -241,7 +241,10 @@ namespace WeatherSurfaces
                             s[1] *= tint.Y;
                             s[2] *= tint.Z;
                         }
-                        WeatherState.SunStatus = "white in full sun reads " + gives.X.ToString("0.0") + ", " + gives.Y.ToString("0.0") + ", " + gives.Z.ToString("0.0") + " in the game's picture (from the game's own sun).";
+                        // (Words for the status page: put together only while the menu is open, and the once it goes in the
+                        // log. They were put together every frame: three numbers turned to text and seven strings joined.)
+                        if (!_sunTold || ShelterFeed.MenuOpen())
+                            WeatherState.SunStatus = "white in full sun reads " + gives.X.ToString("0.0") + ", " + gives.Y.ToString("0.0") + ", " + gives.Z.ToString("0.0") + " in the game's picture (from the game's own sun).";
                         if (!_sunTold)
                         {
                             _sunTold = true;

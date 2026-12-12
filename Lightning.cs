@@ -221,8 +221,12 @@ namespace WeatherSurfaces
                             else if (flash.Sound.IsCompleted && age >= Math.Min(flash.Sound.Result.Delay, 60.0))
                             {
                                 flash.Heard = true;
-                                float loud = Loudness(flash, flash.Sound.Result.Delay * 343.0);
-                                if (loud > 0.006f && !ThunderVoice.Play(flash.Sound.Result.Samples, loud * 0.8f))
+                                ThunderSynth.Made made = flash.Sound.Result;
+                                float loud = Loudness(flash, made.Delay * 343.0);
+                                // (No samples: it was reckoned too faint to hear when the flash came, and never made (see
+                                // MakeThunder). If it would be heard after all, the volume having been turned well up in
+                                // the seconds since, the game's own thunder stands in for it.)
+                                if (loud > 0.006f && (made.Samples == null || !ThunderVoice.Play(made.Samples, loud * 0.8f)))
                                     Thunder(camera, flash, far);
                                 flash.Sound = null;
                             }
@@ -242,6 +246,10 @@ namespace WeatherSurfaces
                 }
 
                 ThunderVoice.Tidy();
+                // (For the status page alone: put together only while the menu is open, not at every update as it was.)
+                if (!WsMenu.IsOpen)
+                    return;
+
                 Status = "Lightning: " + Spots.Count + " place" + (Spots.Count == 1 ? "" : "s") + " in reach that can make it (strength in all "
                     + all.ToString("0.0", System.Globalization.CultureInfo.InvariantCulture) + "), a flash about every "
                     + (rate > 1e-4 ? (1.0 / rate).ToString("0", System.Globalization.CultureInfo.InvariantCulture) + " s" : "never") + "; " + _made + " so far. Thunder: " + (!WeatherState.ThunderMade ? "the game's own" : ThunderVoice.Problem.Length > 0 ? "the game's own (" + ThunderVoice.Problem + ")" : "made from each flash, " + ThunderVoice.Count + " sounding") + ".";
@@ -260,8 +268,15 @@ namespace WeatherSurfaces
             float setting = MathHelper.Clamp(WeatherState.ThunderVolume, 0f, 2f);
             if (setting <= 0.001f || WeatherState.AirPressure < 0.05f)
                 return 0f;
+            return setting * flash.Power * Carries(far) * (WeatherState.IndoorsHere ? 0.6f : 1f);
+        }
+
+        // How much of a flash's loudness gets that far (metres). On its own so that it can be asked from the thread
+        // the thunder is made on, before the making (see MakeThunder): it looks at nothing but the number given.
+        private static float Carries(double far)
+        {
             double km = far / 1000.0;
-            return setting * flash.Power * (float)(Math.Min(1.0 / Math.Max(km, 0.7), 1.4) * Math.Exp(-km / 9.0)) * (WeatherState.IndoorsHere ? 0.6f : 1f);
+            return (float)(Math.Min(1.0 / Math.Max(km, 0.7), 1.4) * Math.Exp(-km / 9.0));
         }
 
         // A flash's thunder made from its own shape (ThunderSynth), begun at once on another thread: there are seconds before
@@ -300,7 +315,22 @@ namespace WeatherSurfaces
                     Peals = WeatherState.ThunderPeals,
                     Width = WeatherState.ThunderWidth,
                 };
-                return System.Threading.Tasks.Task.Run(() => ThunderSynth.Make(topL, endL, across, eye, strokes, seed, tune));
+
+                // Most flashes are too far off for their thunder to be heard at all, and how loud one is going to be is
+                // known as soon as its channel is laid out, which costs next to nothing: it goes by how far off the
+                // nearest of the channel is, the very figure the thunder is sounded by when its time comes (Loudness,
+                // above). So that is asked first, and a thunder that would be silent is not made. (Every flash's used
+                // to be made in full, some two dozen arrays of ten to fifty seconds of sound each, and only then found
+                // too faint to play.)
+                //
+                // Where the listener goes between the flash and the thunder makes no difference to this: the sound is
+                // made for where they were at the flash, and sounded by that distance. What can change meanwhile is
+                // the volume setting and whether they are indoors. So it is reckoned as out of doors, and left unmade
+                // only if under half of what can be heard: the volume would have to be more than doubled in those
+                // seconds for it to be missed, and then the game's own thunder is played in its place.
+                float most = MathHelper.Clamp(WeatherState.ThunderVolume, 0f, 2f) * flash.Power;
+                Func<double, bool> heard = nearest => most * Carries(nearest) > 0.003f;
+                return System.Threading.Tasks.Task.Run(() => ThunderSynth.Make(topL, endL, across, eye, strokes, seed, tune, heard));
             }
             catch
             {

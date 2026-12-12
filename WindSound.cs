@@ -123,6 +123,11 @@ namespace WeatherSurfaces
                 Drive(Aloft, loud * (float)Math.Sqrt(aloft));
                 HushGame(on);
 
+                // The words below are for the status page alone, so they are put together only while the menu is open.
+                // (They were put together at every update: a dozen numbers turned to text and joined, read by nobody.)
+                if (!WsMenu.IsOpen)
+                    return;
+
                 var said = new System.Text.StringBuilder();
                 foreach (Layer one in All)
                 {

@@ -240,8 +240,9 @@ namespace WeatherSurfaces
                 bool helmet = character.OxygenComponent != null && character.OxygenComponent.HelmetEnabled;
                 var controller = session.CameraController;
                 bool firstPerson = controller is MyEntity && controller.IsInFirstPersonView;
-                // The water is kept going whether or not the visor is in view, so lowering it (or coming
-                // back from third person) shows it as wet as it would be, not starting dry.
+                // The water is kept going only while the visor is in view (see Step): lowering it, or coming
+                // back from third person, it starts dry and wets as the rain lands on it. (It used to be
+                // kept going all the time it rained, seen or not.)
                 // The visor itself (its frame, grime, glare, breath) shows whenever it is down, rain or not.
                 _wanted = WeatherState.Type == WeatherState.TypeRain;
                 _shown = helmet && firstPerson;
@@ -274,8 +275,11 @@ namespace WeatherSurfaces
                     _open = blocked ? 0f : 1f;
                 }
 
-Status = !helmet ? "Visor: helmet is open; " + DropSim.Visor.DropCount + " drops kept." : !firstPerson ? "Visor: not in first person; " + DropSim.Visor.DropCount + " drops kept." : _open < 0.5f ? "Visor: down, under cover; " + DropSim.Visor.DropCount + " drops."
-                    : "Visor: down, in the rain; " + DropSim.Visor.DropCount + " drops, " + DropSim.Visor.MovingCount + " moving.";
+                // (For the menu alone: put together only while it is open, not at every update as it was. And the water
+                // is no longer kept going with the visor out of view, so it no longer says how many drops are kept.)
+                if (WsMenu.IsOpen)
+                    Status = !helmet ? "Visor: helmet is open; its water is not kept going." : !firstPerson ? "Visor: not in first person; its water is not kept going." : _open < 0.5f ? "Visor: down, under cover; " + DropSim.Visor.DropCount + " drops."
+                        : "Visor: down, in the rain; " + DropSim.Visor.DropCount + " drops, " + DropSim.Visor.MovingCount + " moving.";
             }
             catch (Exception ex)
             {
@@ -292,19 +296,261 @@ Status = !helmet ? "Visor: helmet is open; " + DropSim.Visor.DropCount + " drops
         private static long _generation = 1000;
         private static bool _running, _draw;
         private static float _exposure, _mist, _frost;
+        private static float _ice;      // how far ice has grown over the visor, 0 to 1
+        private static float _snowOn, _snowOpen;    // how hard snow is landing on the visor just now (0 to 1), and how open the visor is to it (0 under cover, 1 out in it)
+
+        /// <summary>For the status text: how much snow is on the visor.</summary>
+        public static float SnowOnNow => _snowOn;
+
+        // Snow on the visor: flakes landing on it, and melting off it.
+        //
+        // They land while snow is falling on you, out in the open: the harder it snows and the harder it is driven by the
+        // wind (or by your own speed through it), the more of them a second. What has landed melts all the time, at a
+        // pace set by how warm it is where you are: the usual at freezing, a quarter of that in hard frost, several times
+        // it above freezing. Never not at all: the visor is warm from inside. So in a steady fall the snow on it comes to
+        // a level, flakes going and others landing; in a heavy one it gains, and the visor plasters over; when the snow
+        // stops or you go indoors it clears, quickly in the warm and slowly in the cold.
+        private static void GrowSnow(float seconds)
+        {
+            _snowOpen += MathHelper.Clamp(_open - _snowOpen, -seconds / 0.4f, seconds / 0.4f);
+            bool snowing = WeatherState.Type == WeatherState.TypeSnow && WeatherState.AirPressure > 0.05f && !WeatherState.IndoorsHere;
+            float falls = snowing ? MathHelper.Clamp(WeatherState.StormHere, 0f, 1f) : 0f;
+            float driven = MathHelper.Clamp(_easedAir.Length() / 10f, 0f, 1f);
+            // (And the snow the wind is throwing about along the ground, when you are standing in a gust of it: with no snow
+            // falling at all, a ground blizzard still plasters the side of the visor it comes at.)
+            float blown = WeatherState.Type != WeatherState.TypeDust ? Sky.DriftHere : 0f;
+            float lands = MathHelper.Clamp((falls * (0.45f + 0.55f * driven) + blown * 0.9f) * _snowOpen, 0f, 1f) * MathHelper.Clamp(WeatherState.VisorSnow, 0f, 3f);
+            _snowOn += (MathHelper.Clamp(lands, 0f, 1f) - _snowOn) * Math.Min(1f, seconds * 2f);
+
+            // It melts, all of it a little all the time: so a thin edge goes first and a lump shrinks in from its rim, and a
+            // deep clump outlasts a single flake many times over.
+            float warmth = WeatherMap.HereValid ? WeatherMap.HereWarmth : -5f;
+            float melts = MathHelper.Clamp(1f + 0.15f * warmth, 0.25f, 4f) / MathHelper.Clamp(WeatherState.VisorSnowMelt, 2f, 600f);
+            float off = seconds * melts * 0.45f;        // (a flake where it lies thickest is about that deep)
+            // (Only if there is any on it: `_snowAny` is what the last pass found, and is set whenever flakes land. The
+            // whole picture, some hundred and fifty thousand places, used to be gone through every frame, snow or none.)
+            bool any = false;
+            if (_snowAny)
+            {
+                float[] snow = SnowAt;
+                for (int n = 0; n < snow.Length; n++)
+                {
+                    float v = snow[n];
+                    if (v <= 0f)
+                        continue;
+                    v -= off;
+                    snow[n] = v > 0f ? v : 0f;
+                    any |= v > 0f;
+                }
+            }
+
+            // And flakes land: so many a second, each at a place of its own.
+            _snowOwed += lands * 260f * seconds;
+            int tries = Math.Min((int)_snowOwed, 80);
+            _snowOwed -= tries;
+            if (tries > 0)
+            {
+                LandSnow(tries, _easedFall.LengthSquared() > 1e-6f ? Vector3.Normalize(_easedFall) : Vector3.Zero);
+                any = true;
+            }
+
+            _snowAny = any;
+        }
+
+        // Snow on the visor is kept flake by flake: a picture of the visor (its whole dome, and a little over), with how
+        // thick the snow lies at each place. A flake that lands adds its own lump to it, two or three blobs run together;
+        // nothing moves once it has landed.
+        private const int SnowSide = 384;
+        private static readonly float[] SnowAt = new float[SnowSide * SnowSide];
+        private static readonly byte[] SnowBytes = new byte[SnowSide * SnowSide];
+        private static float _snowOwed;
+        private static bool _snowAny, _snowShown;
+        private static float SnowSpan => Radius * 2.3f;        // metres of the visor the picture covers
+
+        // So many flakes come at the visor. Each is aimed at a place on it anywhere at all; whether it gets there goes by
+        // which way that part of the visor faces (all of what comes square at it, little of what would have to come round
+        // from behind: the same share as rain reaches it by); and whether it sticks goes by what is there already. Bare
+        // glass, warm from inside, keeps under half of what hits it. Snow keeps nearly all: so where a flake has stuck
+        // more stick, and the snow gathers into clumps with clear glass between them, not an even speckle.
+        private static void LandSnow(int tries, Vector3 falling)
+        {
+            float span = SnowSpan, radius = Radius, toCell = SnowSide / span;
+            float lee = MathHelper.Clamp(WeatherState.RainLee, 0f, 1f);
+            float size = MathHelper.Clamp(WeatherState.VisorSnowSize, 0.3f, 4f) * radius / 0.3f;
+            bool aimed = falling.LengthSquared() > 0.5f;
+            Random r = IceRandom;
+            for (int k = 0; k < tries; k++)
+            {
+                float x = ((float)r.NextDouble() - 0.5f) * span, y = ((float)r.NextDouble() - 0.5f) * span;
+                float out2 = x * x + y * y;
+                if (out2 >= radius * radius * 0.97f)
+                    continue;
+
+                if (aimed)
+                {
+                    // (The line of sight through that place: forward is -Z in the view's frame.)
+                    var through = new Vector3(x, y, -(float)Math.Sqrt(radius * radius - out2)) / radius;
+                    float facing = -Vector3.Dot(through, falling), square = Math.Max(facing, 0f);
+                    float share = Math.Max(MathHelper.Clamp(square + lee * (0.35f + 0.325f * (facing + 1f)) * (1f - square), 0f, 1f), 0.03f);
+                    if (r.NextDouble() > share)
+                        continue;
+                }
+
+                int cx = (int)(x * toCell + SnowSide * 0.5f), cy = (int)(y * toCell + SnowSide * 0.5f);
+                if (cx < 0 || cy < 0 || cx >= SnowSide || cy >= SnowSide)
+                    continue;
+                float there = SnowAt[cx + cy * SnowSide];
+                if (r.NextDouble() > 0.42 + 0.58 * MathHelper.Clamp(there * 2.5f, 0f, 1f))
+                    continue;
+
+                float wide = (0.0026f + 0.0034f * (float)r.NextDouble()) * size;
+                float deep = (0.28f + 0.32f * (float)r.NextDouble()) * (there > 0.12f ? 1.3f : 1f) * MathHelper.Clamp(WeatherState.VisorSnowDeep, 0.3f, 3f);
+                int lumps = 1 + r.Next(3);
+                for (int l = 0; l < lumps; l++)
+                {
+                    float lx = x + (l == 0 ? 0f : ((float)r.NextDouble() - 0.5f) * wide * 1.5f), ly = y + (l == 0 ? 0f : ((float)r.NextDouble() - 0.5f) * wide * 1.5f);
+                    float lr = wide * (l == 0 ? 1f : 0.5f + 0.4f * (float)r.NextDouble());
+                    int x0 = Math.Max((int)Math.Floor((lx - lr) * toCell + SnowSide * 0.5f), 0), x1 = Math.Min((int)Math.Floor((lx + lr) * toCell + SnowSide * 0.5f), SnowSide - 1);
+                    int y0 = Math.Max((int)Math.Floor((ly - lr) * toCell + SnowSide * 0.5f), 0), y1 = Math.Min((int)Math.Floor((ly + lr) * toCell + SnowSide * 0.5f), SnowSide - 1);
+                    for (int py = y0; py <= y1; py++)
+                    {
+                        for (int px = x0; px <= x1; px++)
+                        {
+                            float dx = (px + 0.5f - SnowSide * 0.5f) / toCell - lx, dy = (py + 0.5f - SnowSide * 0.5f) / toCell - ly;
+                            float q = (dx * dx + dy * dy) / (lr * lr);
+                            if (q >= 1f)
+                                continue;
+                            int at = px + py * SnowSide;
+                            SnowAt[at] = Math.Min(SnowAt[at] + deep * (1f - q) * (1f - q), 3f);
+                        }
+                    }
+                }
+            }
+        }
+
+        // Which way the air and what is falling are going past the visor, in the view's frame, eased. (Worked out whether
+        // or not it is raining: ice and snow on the visor go by it too.)
+        private static void EaseFlow(float seconds)
+        {
+            Matrix view = _view();
+            Vector3 air = Vector3.TransformNormal((WeatherState.Air - _velocity) * WeatherState.AirScale, view);
+            _easedAir += (air - _easedAir) * Math.Min(1f, seconds / 0.25f);
+            Vector3 fall = Vector3.TransformNormal(WeatherState.Air - WeatherState.Up * Math.Max(WeatherState.FallSpeedNow, 0.5f) - _velocity, view);
+            _easedFall += (fall - _easedFall) * Math.Min(1f, seconds / 0.25f);
+        }
+
+        private static float _iceSeed = 3.7f;                                   // which growth this is: a new one each time it starts from bare glass
+        private static Vector3 _iceKinds = new Vector3(0.8f, 0.2f, 0.5f);       // how much of each kind: ferns, plates, rime
+        private static readonly Random IceRandom = new Random();
+
+        /// <summary>For the status text: how much of each kind of ice the conditions give (ferns, plates, rime).</summary>
+        public static Vector3 IceKindsNow => _iceKinds;
+
+        // Which kinds of ice, as things are. Ferns want hard frost and still, fairly dry air: time to grow, and not so much
+        // water that everything is rimed over. Plates are a film of water frozen: within a few degrees of freezing. Rime is
+        // damp air and wind: the damper and the windier, the more of the glass it clouds. In no air at all, a fine rime of
+        // frozen breath and a few small ferns.
+        private static Vector3 KindsFor(bool air, float warmth, float damp, float wind)
+        {
+            switch (WeatherState.IceKind)
+            {
+                case 1: return new Vector3(1f, 0f, 0f);
+                case 2: return new Vector3(0f, 1f, 0f);
+                case 3: return new Vector3(0f, 0f, 1f);
+            }
+
+            if (!air)
+                return new Vector3(0.45f, 0f, 0.8f);
+
+            float nearly = MathHelper.Clamp(1f + warmth / 4f, 0f, 1f);       // 1 at freezing, 0 from four degrees of frost
+            float blowing = MathHelper.Clamp(wind / 12f, 0f, 1f);
+            float ferns = (1f - 0.8f * nearly) * (1f - 0.6f * blowing) * (1f - 0.45f * damp);
+            float plates = nearly * (0.5f + 0.5f * damp);
+            float rime = MathHelper.Clamp(0.15f + 0.6f * damp + 0.6f * blowing, 0f, 1f);
+            return new Vector3(MathHelper.Clamp(ferns * 1.3f, 0f, 1f), MathHelper.Clamp(plates, 0f, 1f), rime * MathHelper.Clamp(WeatherState.IcePatches, 0f, 2f));
+        }
+
+        /// <summary>For the status text: how far ice has grown over the visor, and what it is growing towards.</summary>
+        public static float IceNow => _ice;
+        public static float IceTowards;
+
+        // Ice on the visor: how far it would grow as things are, and its growing or melting towards that.
+        //
+        // It takes cold and it takes water. Out in the air of a planet: none at freezing or over, more the harder the
+        // frost, all it can at twelve degrees of it; and of that, a quarter in the driest air and all of it in air that is
+        // holding all the water it can, with more again while snow is falling on it. In a sealed room with air in it, or a
+        // closed cockpit: none, it is warm in there. And with no air at all, out in space or on an airless moon, there is
+        // still the breath inside the helmet, freezing on a visor that is losing its heat to the dark: a light frost round
+        // the rim, never more.
+        private static void GrowIce(float seconds)
+        {
+            float most = MathHelper.Clamp(WeatherState.VisorIce, 0f, 2f);
+            float towards = 0f;
+            bool air = WeatherState.AirPressure > 0.05f;
+            if (_ice <= 0f)
+                _iceSeed = (float)(IceRandom.NextDouble() * 90.0 + 1.0);       // bare glass: what grows next is a new growth, like no other
+
+            Vector3 kinds = KindsFor(air, WeatherMap.HereValid ? WeatherMap.HereWarmth : -10f, MathHelper.Clamp(WeatherMap.HereDamp, 0f, 1f), _easedAir.Length());
+            _iceKinds += (kinds - _iceKinds) * Math.Min(1f, seconds * (_ice <= 0f ? 100f : 0.25f));
+            if (!air)
+            {
+                towards = 0.3f;
+            }
+            else if (!WeatherState.IndoorsHere && WeatherMap.HereValid)
+            {
+                float cold = MathHelper.Clamp(-WeatherMap.HereWarmth / 12f, 0f, 1f);
+                float damp = MathHelper.Clamp(WeatherMap.HereDamp, 0f, 1f);
+                float snowing = WeatherState.Type == WeatherState.TypeSnow ? MathHelper.Clamp(WeatherState.StormHere, 0f, 1f) : 0f;
+                // (And the wind: driven air brings more water to the glass and takes more heat from it.)
+                float driven = MathHelper.Clamp(_easedAir.Length() / 12f, 0f, 1f);
+                towards = cold * MathHelper.Clamp(0.2f + 0.6f * damp + 0.4f * snowing + 0.35f * driven + 0.35f * Sky.DriftHere, 0f, 1f);
+            }
+
+            towards = MathHelper.Clamp(towards * most, 0f, 1f);
+            IceTowards = towards;
+            float takes = MathHelper.Clamp(WeatherState.VisorIceSeconds, 2f, 600f);
+            // (It melts off in under half the time it takes to grow.)
+            _ice += MathHelper.Clamp(towards - _ice, -seconds / (takes * 0.4f), seconds / takes);
+            _ice = MathHelper.Clamp(_ice, 0f, 1f);
+        }
         private static Vector3 _easedAir, _easedFall;
         private static bool _failed;
+        private static float _idleFor;      // seconds the visor has been down in rain weather with no rain reaching it and nothing left on it
+        private static bool _waterStale;    // the water's picture on the graphics card is of water since thrown away: not to be shown
 
         /// <summary>Once a frame, before anything is drawn. `level` is how hard it is raining (eased), `frost` how much frost has built up.</summary>
         public static void Step(Device device, float seconds, float level, float frost)
         {
             _draw = false;
+            try
+            {
+                GrowIce(Math.Min(seconds, 0.25f));
+                GrowSnow(Math.Min(seconds, 0.25f));
+            }
+            catch
+            {
+            }
+
             if (_failed || device == null || _view == null)
                 return;
 
             try
             {
-                if (!_wanted)
+                // The water is worked only while there is someone to see it and something for it to do. Not with the visor
+                // out of view (the helmet open, or third person). And not, the visor down, once the rain has stopped
+                // where the player is and the last of the water, its trails and the frost have been gone a quarter of a
+                // minute. (It used to be worked every frame for as long as the weather was rain, visor or no visor and
+                // however dry.) When it is taken up again it starts dry, as it does after the rain has stopped.
+                bool raining = _wanted, shown = _shown;
+                bool idle = false;
+                if (raining && shown)
+                {
+                    bool nothing = level <= 0f && WeatherState.RainFrost * frost < 0.004f && DropSim.Visor.DropCount == 0;
+                    _idleFor = nothing ? Math.Min(_idleFor + seconds, 60f) : 0f;
+                    idle = _idleFor >= 15f;
+                }
+
+                if (!raining || !shown || idle)
                 {
                     // No rain any more: next time it starts dry. The visor itself is still drawn.
                     if (_running)
@@ -312,15 +558,26 @@ Status = !helmet ? "Visor: helmet is open; " + DropSim.Visor.DropCount + " drops
                         _running = false;
                         _generation++;
                         _exposure = 0f;
+
+                        // Left off while it still rains: what water there was is thrown away, and its picture on the
+                        // graphics card, which nothing wipes until the water is next worked, is not shown meanwhile
+                        // (see WorldFinished).
+                        if (raining)
+                        {
+                            DropSim.Visor.Clear();
+                            _waterStale = true;
+                        }
                     }
 
                     _mist = _frost = 0f;
+                    EaseFlow(seconds);
                     UpdateGrime(seconds, 0f, false);
                     _draw = _shown;
                     return;
                 }
 
                 _running = true;
+                _waterStale = false;        // (stepped below, under a new number: the first thing that does is wipe its picture)
                 _exposure += MathHelper.Clamp(_open - _exposure, -seconds / 0.4f, seconds / 0.4f);
 
                 Matrix view = _view();
@@ -389,6 +646,13 @@ Status = !helmet ? "Visor: helmet is open; " + DropSim.Visor.DropCount + " drops
         private static readonly float[] GrimeAt = NewGrime();
         private static readonly byte[] GrimeBytes = new byte[GrimeSide * GrimeSide];
 
+        // Drawing thread only, like the grime itself. Whether the grime has changed since it was last sent to the graphics
+        // card (true to begin with: nothing has been sent); and whether it has come to rest, so that going through it
+        // again would change nothing: 0 no, 1 every place is full, 2 every place is washed down to a third (see UpdateGrime).
+        // Anything that is ever made to write to GrimeAt must set the first and clear the second.
+        private static bool _grimeChanged = true;
+        private static int _grimeStill;
+
         private static float[] NewGrime()
         {
             var grid = new float[GrimeSide * GrimeSide];
@@ -406,12 +670,35 @@ Status = !helmet ? "Visor: helmet is open; " + DropSim.Visor.DropCount + " drops
             float settle = seconds / 180f;
             float wash = seconds * MathHelper.Clamp(rain, 0f, 1f) / 45f;
             float[] grid = GrimeAt;
-            for (int i = 0; i < grid.Length; i++)
+
+            // Left alone, every place ends at the same value and stays there: full, where the rain washes more slowly
+            // than the grime settles (rain under a quarter strength, or none), or washed down to a third, where it
+            // washes faster. Once a whole pass has changed nothing the passes stop, until a drop wipes some off below or
+            // the rain crosses from one side of that quarter to the other. (All sixty-five thousand places used to be
+            // gone through every frame for ever.) With a margin either side of the quarter, where settling and washing
+            // are nearly matched and a pass is always made.
+            bool light = rain <= 0.2f, heavy = rain >= 0.3f;
+            if (!((_grimeStill == 1 && light) || (_grimeStill == 2 && heavy)))
             {
-                float g = grid[i] + settle;
-                if (g > 0.33f)
-                    g = Math.Max(0.33f, g - wash);
-                grid[i] = g > 1f ? 1f : g;
+                bool changed = false;
+                for (int i = 0; i < grid.Length; i++)
+                {
+                    float was = grid[i];
+                    float g = was + settle;
+                    if (g > 0.33f)
+                        g = Math.Max(0.33f, g - wash);
+                    if (g > 1f)
+                        g = 1f;
+                    if (g != was)
+                    {
+                        grid[i] = g;
+                        changed = true;
+                    }
+                }
+
+                _grimeStill = changed ? 0 : light ? 1 : heavy ? 2 : 0;
+                if (changed)
+                    _grimeChanged = true;
             }
 
             if (!water)
@@ -433,7 +720,11 @@ Status = !helmet ? "Visor: helmet is open; " + DropSim.Visor.DropCount + " drops
                 {
                     int at = cx + cy * GrimeSide;
                     if (grid[at] > 0.04f)
+                    {
                         grid[at] = 0.04f;
+                        _grimeStill = 0;        // (it settles again from here: the passes above are wanted once more)
+                        _grimeChanged = true;
+                    }
                 }
             }
         }
@@ -480,11 +771,15 @@ cbuffer Visor : register(b0)
     float4 lens;    // xy = tangent of half the field of view across and up, z = dome radius, w = metres the map repeats over
     float4 look;    // x = one map pixel in map coordinates, y = metres per map pixel, z = how far water bends the view, w = mist
     float4 more;    // x = frost, y = which slice of the maps, z = 1 when the picture of the world has coarser copies to read, w = 1 when a picture of lens dirt is in use
-    float4 head;    // xyz = where the eye is inside the dome, in the view's frame, metres (the head shifting in the helmet)
+    float4 head;    // xyz = where the eye is inside the dome, in the view's frame, metres (the head shifting in the helmet), w = how far ice has grown over the visor (0 none, 1 nearly all of it)
     float4 dirt;    // x = grime, y = scratches, z = breath fog now, w = how strongly the visor's own frame and tint show
     float4 focus;   // x = how far out of focus the visor is (0 = sharp); y, z = how far frost and mist have built up in full rain w = how much of the visor breath mists: 0 only in front of the mouth, 1 all of it
     float4 misc;    // x = seconds, for slow drift; y = which coarser copy of the wear suits this screen; z = metres one copy of the wear covers; w = colour fringing
     float4 fall;    // xyz = which way the rain is travelling past the visor, in the view's frame (zero: evenly), w = the share that gets round as spray
+    float4 iceA;    // ice on the visor: x = which growth this is (a number it is all made from), y = metres from one crystal to the next, z = how much it clouds and whitens the view, w = how far it bends it
+    float4 iceB;    // xyz = how much there is of each kind: ferns, plates, rime
+    float4 iceWind; // xy = which way across the visor the air is coming from, its length how hard (0 to 1)
+    float4 snowA;   // snow landed on the visor: x = 1 if there is any, z = metres of the visor that its picture covers, w = how sharp it is (0 a soft blur with no shape, 1 solid white with a thin blurred rim)
 };
 
 Texture2D<float4> Scene : register(t0);
@@ -496,6 +791,7 @@ Texture2D<float4> Light : register(t5);    // the world, lightly blurred
 Texture2D<float4> Wide : register(t6);     // the world, heavily blurred
 Texture2D<float4> Diff : register(t7);     // what the water added to the picture, blurred (when out of focus)
 Texture2D<float4> World : register(t8);    // the world as it was before the visor
+Texture2D<float> Snowed : register(t9);    // the snow that has landed on the visor and not yet melted: how thick it lies at each place (a third of it), kept by the plugin flake by flake
 
 cbuffer Blur : register(b1)
 {
@@ -527,6 +823,7 @@ float Noise(float2 p)
     return lerp(lerp(Hash(i), Hash(i + float2(1, 0)), f.x), lerp(Hash(i + float2(0, 1)), Hash(i + float2(1, 1)), f.x), f.y);
 }
 
+" + Ice.Functions + @"
 // The visor bends the whole view a little towards its edge.
 float2 Bent(float2 uv)
 {
@@ -694,6 +991,100 @@ float4 PS(VOut i) : SV_Target
         float3 soft = lerp(light, heavy, saturate(mist * 1.6 - 0.3));
         soft = soft * 0.93 + dot(heavy, float3(0.3, 0.5, 0.2)) * 0.07 * saturate(mist);
         color = lerp(color, soft, saturate(mist * 1.25 * (1.0 - water)));
+    }
+
+    // Ice. In the cold, with water in the air to make it of, ice grows over the visor: from its rim, where the glass is
+    // coldest and the frame gives it somewhere to start, in towards the middle, the last part to go. What grows is worked
+    // out (Ice.cs): crystals with arms and branches, flat plates, and patches of fine rime, as a relief. The view is
+    // seen through that relief as it is through water on the glass: bent by its slopes, so every crystal is a small odd
+    // lens and its edges catch the light; and clouded where the rime lies. Water running on the visor clears it.
+    float icy = head.w;
+    [branch]
+    if (icy > 0.004)
+    {
+        float2 fromMiddle = (i.uv - 0.5) * 2.0;
+        float2 inFrame = fromMiddle - head.xy / max(lens.z, 1e-3) * 0.6;
+        float rim = pow(pow(abs(inFrame.x), 4.0) + pow(abs(inFrame.y) * 1.04, 4.0), 0.25);
+        float inward = saturate(1.08 - rim);
+        // (More on the side of the visor that the wind and what it carries come at, less on the side turned from it: by the
+        // same share as rain reaches each part of the visor.)
+        icy *= lerp(0.5, 1.12, saturate(share));
+        float size = max(iceA.y, 0.005), nudge = size * 0.012;
+        float3 ice = IceAt(p, icy, inward, iceWind.xy, iceB.xyz, size, iceA.x);
+
+        [branch]
+        if (ice.y > 0.003)
+        {
+            float2 slope = float2(IceAt(p + float2(nudge, 0.0), icy, inward, iceWind.xy, iceB.xyz, size, iceA.x).x - ice.x,
+                                  IceAt(p + float2(0.0, nudge), icy, inward, iceWind.xy, iceB.xyz, size, iceA.x).x - ice.x) / 0.012;
+            float iced = ice.y * (1.0 - water);
+            float2 turned = float2(slope.x * lens.y / lens.x, -slope.y) * (0.0045 * iceA.w * iced);
+            turned *= min(1.0, 0.07 / max(length(turned), 1e-5));
+
+            float3 sharp = Scene.SampleLevel(Clamped, at + turned, min(length(turned) * 40.0, 2.5)).rgb;
+            float3 soft = lerp(Light.SampleLevel(Clamped, at + turned, 0).rgb, Wide.SampleLevel(Clamped, at + turned, 0).rgb, 0.65);
+            float3 whole = Scene.SampleLevel(Clamped, at, 8.5).rgb;
+            float all = dot(whole, float3(0.3, 0.5, 0.2)), near = dot(soft, float3(0.3, 0.5, 0.2));
+            float3 pale = (all * 0.5 + near * 0.5) * float3(0.86, 0.93, 1.0);
+
+            // The patches of rime: the view behind clouded, as through frosted glass.
+            float3 seen = lerp(sharp, soft * 0.80 + pale * 0.20, saturate(ice.z * iceA.z * 1.15));
+            // The crystals themselves: ice is white where it is thick, and a relief shows as one: each arm and face is
+            // brighter on the side turned to the light and darker on the side turned from it (the light taken as coming
+            // from up and to the left, as the sky mostly does), which is what lets a crystal be seen as a solid thing and
+            // not a pale mark.
+            float lit = clamp(dot(slope, float2(0.55, -0.83)) * 0.55, -0.5, 0.9);
+            float thick = saturate(ice.x * 1.7) * saturate(iceA.z * 1.25);
+            seen = lerp(seen, (soft * 0.35 + pale * 0.95 + 0.0008) * (1.0 + lit), thick * (1.0 - 0.5 * ice.z));
+            // And their faces and edges catching the light.
+            float3 facing = normalize(float3(-slope * 0.55, 1.0));
+            float glint = pow(saturate(dot(facing, float3(-0.37, 0.52, 0.77))), 22.0) * saturate(length(slope) * 1.6);
+            seen += glint * (all * 0.9 + near * 0.6 + 0.001) * float3(0.92, 0.97, 1.0) * (0.35 + 0.65 * saturate(iceA.z)) * (1.0 - 0.75 * ice.z);
+
+            color = lerp(color, seen, iced);
+            cover = max(cover, iced);
+        }
+    }
+
+    // Snow landed on the visor. Every flake that has hit it and stuck is there, as a lump of snow where it landed (the
+    // plugin keeps them: see GrowSnow), and they lie on one another: where many have landed the lumps have run together
+    // into a clump, thicker the more of them there are. It melts from its thin edges inwards.
+    //
+    // Seen as wet snow on glass is. Thin, at the edge of a lump, it only smears the view behind. Thicker, it is white,
+    // and is seen by the light that comes THROUGH it from the far side: bright against the sky, dull against dark ground
+    // or in shadow. Thicker still it stops that light: the heart of a clump goes grey and then dark, and a visor
+    // plastered with it is a visor that cannot be seen out of. (snowA.w: how much of it is the solid white. At nothing it
+    // is all soft blur; high, white right up to a thin rim.)
+    [branch]
+    if (snowA.x > 0.5)
+    {
+        float2 on = p / max(snowA.z, 0.01) + 0.5;
+        const float one = 1.0 / 384.0;
+        float lies = Snowed.SampleLevel(Clamped, on, 0) * 3.0;
+        [branch]
+        if (lies > 0.004)
+        {
+            float2 slope = float2(Snowed.SampleLevel(Clamped, on + float2(one, 0.0), 0) - Snowed.SampleLevel(Clamped, on - float2(one, 0.0), 0),
+                                  Snowed.SampleLevel(Clamped, on + float2(0.0, one), 0) - Snowed.SampleLevel(Clamped, on - float2(0.0, one), 0)) * 3.0;
+            // (Its own fine grain, so a lump has a crisp uneven edge and a rough face, not the smooth round of how it is kept.)
+            float rough = lies * (0.8 + 0.4 * IceNoise(p * 2600.0)) + (IceNoise(p * 900.0) - 0.5) * 0.10 * saturate(lies * 5.0);
+            float smear = smoothstep(0.02, 0.20, rough) * (1.0 - water);
+            float edge = lerp(0.07, 0.24, saturate(snowA.w)), soften = lerp(0.30, 0.07, saturate(snowA.w));
+            float middle = smoothstep(edge, edge + soften, rough) * lerp(0.6, 1.0, saturate(snowA.w)) * (1.0 - water);
+
+            float3 soft = lerp(Light.SampleLevel(Clamped, at, 0).rgb, Wide.SampleLevel(Clamped, at, 0).rgb, 0.7);
+            float all = dot(Scene.SampleLevel(Clamped, at, 8.5).rgb, float3(0.3, 0.5, 0.2)), near = dot(soft, float3(0.3, 0.5, 0.2));
+            color = lerp(color, soft * 0.94 + all * 0.05, smear * 0.85);
+            // (How much light gets through: nearly all of it through a single flake, a sixth through a deep clump. And a
+            // little relief, from which way its face slopes.)
+            // (A single flake is thin: it glows with the brightest light there is behind it, white. Only where several
+            // lie on one another does it begin to stop the light.)
+            float lets = 0.16 + 0.84 * exp(-1.1 * max(rough - 0.75, 0.0));
+            float relief = 1.0 + clamp(dot(slope, float2(0.5, -0.8)) * 0.8, -0.18, 0.28);
+            float3 through = ((soft * 0.35 + max(near, all) * 0.95 * float3(0.95, 0.97, 1.0)) * 1.15 + 0.0006) * lets * relief;
+            color = lerp(color, through, middle);
+            cover = max(cover, max(smear * 0.85, middle));
+        }
     }
 
     // Everything here is the water on the visor; where there is none, the world as it is. The
@@ -999,7 +1390,7 @@ float4 PSBake(VOut i) : SV_Target
         [StructLayout(LayoutKind.Sequential)]
         private struct Constants
         {
-            public Vector4 Lens, Look, More, Head, Dirt, Focus, Misc, Fall;
+            public Vector4 Lens, Look, More, Head, Dirt, Focus, Misc, Fall, IceA, IceB, IceWind, SnowA;
         }
 
         private static Device _device;
@@ -1183,6 +1574,8 @@ float4 PSBake(VOut i) : SV_Target
         }
         private static Texture2D _grimeTexture;
         private static ShaderResourceView _grimeView;
+        private static Texture2D _snowTexture;
+        private static ShaderResourceView _snowView;
         private static Texture2D _scene, _copy;
         private static ShaderResourceView _copyView;
         private static RenderTargetView _target;
@@ -1344,7 +1737,9 @@ float4 PSBake(VOut i) : SV_Target
             {
                 Device device = ShelterFeed.CurrentDevice();
                 ShaderResourceView world = ShelterFeed.SceneColor();
-                ShaderResourceView water = DropSim.Visor.View;    // null until it first rains: the shader then reads no water
+                // (Null until it first rains: the shader then reads no water. And none while the water is left off with
+                // its last picture still on the card: see Step.)
+                ShaderResourceView water = _waterStale ? null : DropSim.Visor.View;
                 if (device == null || world == null)
                     return;
 
@@ -1375,7 +1770,14 @@ float4 PSBake(VOut i) : SV_Target
                 var data = new Constants
                 {
                     Lens = new Vector4(1f / Math.Abs(projection.M11), 1f / Math.Abs(projection.M22), Radius, set.Period),
-                    Head = new Vector4(new Vector3(_headX, _headY, _headZ) * Radius + Buffet(), 0f),
+                    Head = new Vector4(new Vector3(_headX, _headY, _headZ) * Radius + Buffet(), _ice),
+                    IceA = new Vector4(_iceSeed, 0.014f * MathHelper.Clamp(WeatherState.IceCrystal, 0.25f, 4f) * Radius / 0.3f, MathHelper.Clamp(WeatherState.IceOpacity, 0f, 1.5f), MathHelper.Clamp(WeatherState.IceDistortion, 0f, 5f)),
+                    IceB = new Vector4(_iceKinds, 0f),
+                    SnowA = new Vector4(_snowAny ? 1f : 0f, 0f, SnowSpan, MathHelper.Clamp(WeatherState.VisorSnowSharp, 0f, 1f)),
+                    // (The air past the helmet, in the view's frame: where it comes from, across the visor. Crystals grow into it.)
+                    IceWind = WeatherState.AirPressure > 0.05f && _easedAir.LengthSquared() > 0.25f
+                        ? new Vector4(-_easedAir.X, -_easedAir.Y, 0f, 0f) * (MathHelper.Clamp(_easedAir.Length() / 14f, 0f, 1f) / _easedAir.Length())
+                        : Vector4.Zero,
                     Dirt = new Vector4(MathHelper.Clamp(WeatherState.VisorGrime, 0f, 2f), MathHelper.Clamp(WeatherState.VisorGlare, 0f, 3f), _fog, MathHelper.Clamp(WeatherState.VisorFrame, 0f, 1.5f)),
                     Focus = new Vector4(focus, ShelterFeed.FrostBuiltRaw, ShelterFeed.MistBuiltRaw, MathHelper.Clamp(WeatherState.VisorBreathSpread, 0f, 1f)),
                     Misc = new Vector4((float)((System.Diagnostics.Stopwatch.GetTimestamp() / (double)System.Diagnostics.Stopwatch.Frequency) % 4096.0),
@@ -1390,9 +1792,28 @@ float4 PSBake(VOut i) : SV_Target
                 // On a context of the plugin's own, played back with "restore state afterwards", so
                 // nothing the game has set up is disturbed (the same way the water maps are drawn).
                 _context.UpdateSubresource(ref data, _constants);
-                for (int g = 0; g < GrimeBytes.Length; g++)
-                    GrimeBytes[g] = (byte)(GrimeAt[g] * 255f);
-                _context.UpdateSubresource(GrimeBytes, _grimeTexture, 0, GrimeSide);
+
+                // The grime goes to the graphics card only when it has changed since it was last sent (or the picture
+                // it is kept in there is a new one). It used to be turned into bytes and sent every frame, though once
+                // it has settled it is the same from one hour to the next.
+                if (_grimeChanged)
+                {
+                    for (int g = 0; g < GrimeBytes.Length; g++)
+                        GrimeBytes[g] = (byte)(GrimeAt[g] * 255f);
+                    _context.UpdateSubresource(GrimeBytes, _grimeTexture, 0, GrimeSide);
+                    _grimeChanged = false;
+                }
+
+                // (The snow is already sent only while there is some, or some was shown last: no change needed.)
+                if (_snowAny || _snowShown)
+                {
+                    // (Once more after the last of it has gone, so the picture on the card is clear too.)
+                    for (int g = 0; g < SnowBytes.Length; g++)
+                        SnowBytes[g] = (byte)(Math.Min(SnowAt[g], 3f) * 85f);
+                    _context.UpdateSubresource(SnowBytes, _snowTexture, 0, SnowSide);
+                    _snowShown = _snowAny;
+                }
+
                 CopyScene(_copy, _copyView);
 
                 GpuTime.Open(_context);
@@ -1440,6 +1861,7 @@ float4 PSBake(VOut i) : SV_Target
                 _context.PixelShader.SetShaderResource(1, water);
                 _context.PixelShader.SetShaderResource(5, _light[1].View);
                 _context.PixelShader.SetShaderResource(6, _far[1].View);
+                _context.PixelShader.SetShaderResource(9, _snowView);
                 _context.Rasterizer.SetViewport(0, 0, _width, _height);
                 _context.OutputMerger.SetBlendState(_blend);
                 _context.OutputMerger.SetRenderTargets(_target);
@@ -1637,6 +2059,19 @@ float4 PSBake(VOut i) : SV_Target
                 BindFlags = BindFlags.ShaderResource,
             });
             _grimeView = new ShaderResourceView(device, _grimeTexture);
+            _grimeChanged = true;       // (a new picture, with nothing in it yet: the grime is to be sent whether or not it has changed)
+            _snowTexture = new Texture2D(device, new Texture2DDescription
+            {
+                Width = SnowSide,
+                Height = SnowSide,
+                ArraySize = 1,
+                MipLevels = 1,
+                Format = Format.R8_UNorm,
+                SampleDescription = new SampleDescription(1, 0),
+                Usage = ResourceUsage.Default,
+                BindFlags = BindFlags.ShaderResource,
+            });
+            _snowView = new ShaderResourceView(device, _snowTexture);
 
             _wearTexture = new Texture2D(device, new Texture2DDescription
             {
@@ -1719,6 +2154,8 @@ float4 PSBake(VOut i) : SV_Target
             _dirtLoaded = null;
             Dispose(ref _grimeView);
             Dispose(ref _grimeTexture);
+            Dispose(ref _snowView);
+            Dispose(ref _snowTexture);
             Dispose(ref _context);
             _device = null;
         }
@@ -1805,6 +2242,174 @@ float4 PSBake(VOut i) : SV_Target
                     context.UnmapSubresource(copy, 0);
                     return result;
                 }
+            }
+        }
+
+        /// <summary>
+        /// For looking at outside the game (tools\sim-check.ps1 -Ice): the visor's ice as the game would draw it, over a
+        /// made-up view (sky, a dark ridge, one bright light), at three stages of its growth side by side. Saved as a picture.
+        /// </summary>
+        public static string IcePicture(Device device, string path)
+        {
+            const int wide = 640, tall = 360;
+            var made = new byte[wide * tall * 4];
+            for (int y = 0; y < tall; y++)
+            {
+                for (int x = 0; x < wide; x++)
+                {
+                    float v = y / (float)tall, u = x / (float)wide;
+                    float ridge = 0.62f + 0.06f * (float)Math.Sin(u * 9.0) + 0.03f * (float)Math.Sin(u * 31.0 + 1.0);
+                    Vector3 colour = v < ridge
+                        ? Vector3.Lerp(new Vector3(0.20f, 0.36f, 0.62f), new Vector3(0.70f, 0.78f, 0.86f), MathHelper.Clamp(v / ridge, 0f, 1f))
+                        : Vector3.Lerp(new Vector3(0.12f, 0.15f, 0.16f), new Vector3(0.24f, 0.26f, 0.22f), MathHelper.Clamp((v - ridge) / 0.38f, 0f, 1f));
+                    float fromLamp = (float)Math.Sqrt((x - wide * 0.70f) * (x - wide * 0.70f) + (y - tall * 0.30f) * (y - tall * 0.30f));
+                    if (fromLamp < 9f)
+                        colour = new Vector3(1f, 0.97f, 0.9f);
+                    int o = (x + y * wide) * 4;
+                    made[o] = (byte)(colour.X * 255f); made[o + 1] = (byte)(colour.Y * 255f); made[o + 2] = (byte)(colour.Z * 255f); made[o + 3] = 255;
+                }
+            }
+
+            var sceneIs = new Texture2DDescription
+            {
+                Width = wide, Height = tall, ArraySize = 1, MipLevels = 0, Format = Format.R8G8B8A8_UNorm,
+                SampleDescription = new SampleDescription(1, 0), Usage = ResourceUsage.Default,
+                BindFlags = BindFlags.ShaderResource | BindFlags.RenderTarget, OptionFlags = ResourceOptionFlags.GenerateMipMaps,
+            };
+            var outIs = new Texture2DDescription
+            {
+                Width = wide, Height = tall, ArraySize = 1, MipLevels = 1, Format = Format.R8G8B8A8_UNorm,
+                SampleDescription = new SampleDescription(1, 0), Usage = ResourceUsage.Default, BindFlags = BindFlags.RenderTarget,
+            };
+            var sampling = new SamplerStateDescription
+            {
+                Filter = Filter.MinMagMipLinear, AddressU = TextureAddressMode.Clamp, AddressV = TextureAddressMode.Clamp, AddressW = TextureAddressMode.Clamp,
+                MaximumLod = float.MaxValue, MaximumAnisotropy = 1, ComparisonFunction = Comparison.Never,
+            };
+            // (Across the top: ferns, a third grown, two thirds, and full. Along the bottom: plates; rime; and all three in a wind from the right.)
+            float[] stages = { 0.4f, 0.7f, 1f, 1f, 1f, 1f };
+            Vector3[] kinds = { new Vector3(1f, 0f, 0f), new Vector3(1f, 0f, 0f), new Vector3(1f, 0f, 0.25f), new Vector3(0f, 1f, 0.3f), new Vector3(0f, 0f, 1f), new Vector3(0.9f, 0.35f, 0.6f) };
+            Vector2[] winds = { Vector2.Zero, Vector2.Zero, Vector2.Zero, Vector2.Zero, Vector2.Zero, new Vector2(0.8f, 0.2f) };
+
+            using (ShaderBin.Built vsCode = ShaderBin.Compile(ShaderSource, "VS", "vs_5_0"))
+            using (ShaderBin.Built psCode = ShaderBin.Compile(ShaderSource, "PS", "ps_5_0"))
+            using (var vs = new VertexShader(device, vsCode.Bytecode))
+            using (var ps = new PixelShader(device, psCode.Bytecode))
+            using (var scene = new Texture2D(device, sceneIs))
+            using (var sceneView = new ShaderResourceView(device, scene))
+            using (var blurred = new Texture2D(device, new Texture2DDescription
+            {
+                Width = wide / 16, Height = tall / 16 + 1, ArraySize = 1, MipLevels = 1, Format = Format.R8G8B8A8_UNorm,
+                SampleDescription = new SampleDescription(1, 0), Usage = ResourceUsage.Default, BindFlags = BindFlags.ShaderResource,
+            }))
+            using (var blurredView = new ShaderResourceView(device, blurred))
+            using (var snowed = new Texture2D(device, new Texture2DDescription
+            {
+                Width = SnowSide, Height = SnowSide, ArraySize = 1, MipLevels = 1, Format = Format.R8_UNorm,
+                SampleDescription = new SampleDescription(1, 0), Usage = ResourceUsage.Default, BindFlags = BindFlags.ShaderResource,
+            }))
+            using (var snowedView = new ShaderResourceView(device, snowed))
+            using (var texture = new Texture2D(device, outIs))
+            using (var target = new RenderTargetView(device, texture))
+            using (var clamped = new SamplerState(device, sampling))
+            using (var constants = new Buffer(device, new BufferDescription(sizeof(Constants), ResourceUsage.Default, BindFlags.ConstantBuffer, CpuAccessFlags.None, ResourceOptionFlags.None, 0)))
+            using (var bitmap = new System.Drawing.Bitmap(wide * 3, tall * 2, System.Drawing.Imaging.PixelFormat.Format32bppArgb))
+            {
+                DeviceContext context = device.ImmediateContext;
+                context.ClearState();
+                context.UpdateSubresource(made, scene, 0, wide * 4);
+                context.GenerateMips(sceneView);
+                context.InputAssembler.PrimitiveTopology = PrimitiveTopology.TriangleList;
+                context.VertexShader.Set(vs);
+                context.PixelShader.Set(ps);
+                context.PixelShader.SetConstantBuffer(0, constants);
+                context.PixelShader.SetSampler(0, clamped);
+                context.PixelShader.SetSampler(1, clamped);
+                context.PixelShader.SetShaderResource(0, sceneView);
+                // (The view heavily blurred, which the game makes each frame: here, sixteen pixels to one.)
+                int smallWide = wide / 16, smallTall = tall / 16 + 1;
+                var small = new byte[smallWide * smallTall * 4];
+                for (int by = 0; by < smallTall; by++)
+                {
+                    for (int bx = 0; bx < smallWide; bx++)
+                    {
+                        int r = 0, g = 0, b = 0, count = 0;
+                        for (int y = by * 16; y < Math.Min(by * 16 + 16, tall); y++)
+                        {
+                            for (int x = bx * 16; x < bx * 16 + 16; x++)
+                            {
+                                int o = (x + y * wide) * 4;
+                                r += made[o]; g += made[o + 1]; b += made[o + 2]; count++;
+                            }
+                        }
+
+                        int at = (bx + by * smallWide) * 4;
+                        count = Math.Max(count, 1);
+                        if (by * 16 >= tall)
+                        {
+                            System.Array.Copy(small, at - smallWide * 4, small, at, 4);
+                            continue;
+                        }
+
+                        small[at] = (byte)(r / count); small[at + 1] = (byte)(g / count); small[at + 2] = (byte)(b / count); small[at + 3] = 255;
+                    }
+                }
+
+                context.UpdateSubresource(small, blurred, 0, smallWide * 4);
+                context.PixelShader.SetShaderResource(5, blurredView);
+                context.PixelShader.SetShaderResource(6, blurredView);
+                context.Rasterizer.SetViewport(0, 0, wide, tall);
+
+                outIs.Usage = ResourceUsage.Staging;
+                outIs.BindFlags = BindFlags.None;
+                outIs.CpuAccessFlags = CpuAccessFlags.Read;
+                using (var copy = new Texture2D(device, outIs))
+                {
+                    var row = new byte[wide * 4];
+                    for (int n = 0; n < stages.Length; n++)
+                    {
+                        var data = new Constants
+                        {
+                            Lens = new Vector4(0.70f * wide / tall, 0.70f, Radius, 1f),
+                            Look = new Vector4(1f / 512f, 1f / 512f, 1f, 0f),
+                            Head = new Vector4(0f, 0f, 0f, stages[n]),
+                            IceA = new Vector4(3.7f + n, 0.014f * MathHelper.Clamp(WeatherState.IceCrystal, 0.25f, 4f) * Radius / 0.3f, MathHelper.Clamp(WeatherState.IceOpacity, 0f, 1.5f), MathHelper.Clamp(WeatherState.IceDistortion, 0f, 5f)),
+                            IceB = new Vector4(kinds[n], 0f),
+                            IceWind = new Vector4(winds[n], 0f, 0f),
+                            SnowA = new Vector4(n >= 4 ? 1f : 0f, 0f, SnowSpan, MathHelper.Clamp(WeatherState.VisorSnowSharp, 0f, 1f)),
+                            Fall = n == 5 ? new Vector4(Vector3.Normalize(new Vector3(-1f, -0.15f, 0.25f)), 0.3f) : Vector4.Zero,
+                        };
+                        // (The last two with snow on the visor: a middling fall for a while, evenly; and a heavy one driven from the right.)
+                        if (n >= 4)
+                        {
+                            Array.Clear(SnowAt, 0, SnowAt.Length);
+                            LandSnow(n == 4 ? 9000 : 60000, n == 5 ? Vector3.Normalize(new Vector3(-1f, -0.15f, 0.25f)) : Vector3.Zero);
+                            for (int g = 0; g < SnowBytes.Length; g++)
+                                SnowBytes[g] = (byte)(Math.Min(SnowAt[g], 3f) * 85f);
+                            context.UpdateSubresource(SnowBytes, snowed, 0, SnowSide);
+                            context.PixelShader.SetShaderResource(9, snowedView);
+                        }
+
+                        context.UpdateSubresource(ref data, constants);
+                        context.OutputMerger.SetRenderTargets(target);
+                        context.Draw(3, 0);
+                        context.OutputMerger.SetRenderTargets((RenderTargetView)null);
+                        context.CopyResource(texture, copy);
+                        SharpDX.DataBox box = context.MapSubresource(copy, 0, MapMode.Read, SharpDX.Direct3D11.MapFlags.None);
+                        for (int y = 0; y < tall; y++)
+                        {
+                            Marshal.Copy(box.DataPointer + y * box.RowPitch, row, 0, wide * 4);
+                            for (int x = 0; x < wide; x++)
+                                bitmap.SetPixel((n % 3) * wide + x, (n / 3) * tall + y, System.Drawing.Color.FromArgb(255, row[x * 4], row[x * 4 + 1], row[x * 4 + 2]));
+                        }
+
+                        context.UnmapSubresource(copy, 0);
+                    }
+                }
+
+                Array.Clear(SnowAt, 0, SnowAt.Length);
+                bitmap.Save(path, System.Drawing.Imaging.ImageFormat.Png);
+                return "visor ice (top: ferns growing; bottom: plates, rime, all in a wind) written to " + path;
             }
         }
 

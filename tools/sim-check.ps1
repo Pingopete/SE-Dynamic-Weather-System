@@ -18,6 +18,7 @@ param(
     [float]$Pressure = 1,
     [float]$Rate = 1,
     [string]$Wear = "",
+    [string]$Ice = "",
     [string]$Sky = "",
     [int]$SkySteps = 1500,
     [string]$Clouds = ""
@@ -207,6 +208,11 @@ if ($Wear) {
     $bmp.UnlockBits($data)
     $bmp.Save($Wear, [Drawing.Imaging.ImageFormat]::Png)
     Write-Host "visor wear written to $Wear"
+}
+
+# With -Ice <file.png>: the ice on the visor at three stages of its growth, over a made-up view.
+if ($Ice) {
+    Write-Host ($plugin.GetType("WeatherSurfaces.Visor").GetMethod("IcePicture", $all).Invoke($null, [object[]]@($device.PSObject.BaseObject, [string]$Ice)))
 }
 
 # With -Sky <file.png>: the planet weather model (WeatherMap.cs) run on a made-up planet, as a map

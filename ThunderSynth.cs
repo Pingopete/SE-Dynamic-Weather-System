@@ -92,6 +92,16 @@ namespace WeatherSurfaces
         /// </summary>
         public static Made Make(double[] top, double[] end, bool across, double eye, int strokes, int seed, Tune tune)
         {
+            return Make(top, end, across, eye, strokes, seed, tune, null);
+        }
+
+        /// <summary>
+        /// The same, with a question asked first. `heard` is given how far off the nearest of the channel is, in metres
+        /// (the distance the first sound comes from), once the channel is laid out and before any sound is made; if it
+        /// says no, nothing is made, and what comes back has its delay but no samples (null). Null: always made.
+        /// </summary>
+        public static Made Make(double[] top, double[] end, bool across, double eye, int strokes, int seed, Tune tune, Func<double, bool> audible)
+        {
             var rng = new Random(seed);
             var pieces = new List<Piece>();
             bool headphones = tune.Headphones;
@@ -149,6 +159,12 @@ namespace WeatherSurfaces
                 last = Math.Max(last, d / Sound + p.Later);
                 length += Math.Sqrt(Sq(p.X1 - p.X0) + Sq(p.Y1 - p.Y0) + Sq(p.Z1 - p.Z0));
             }
+
+            // Too far off to be heard at all: then none of what follows is done. (Everything up to here is a few hundred
+            // short lines laid out; everything after is some two dozen arrays of the whole length of the sound, filled
+            // and filtered. It used to be done for every flash, and the result thrown away if it was too faint to play.)
+            if (audible != null && !audible(first * Sound))
+                return new Made { Samples = null, Delay = first, Note = pieces.Count + " pieces of channel; first heard after " + first.ToString("0.0") + " s; too faint to hear, so not made" };
 
             double seconds = Math.Min(last - first, 45.0) + 7.0;       // (and time for the tail to die away)
             int count = (int)(seconds * Rate);

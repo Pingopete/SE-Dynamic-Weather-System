@@ -45,8 +45,11 @@ namespace WeatherSurfaces
             Min = min;
             Dims = dims;
 
+            // The two working arrays are kept and used again whenever they are big enough. (They used to be kept only
+            // for a box of exactly the same number of cells: with grids of different sizes mapped in turn, that was
+            // two new arrays of up to several megabytes for every map. Only the first `count` of each is ever used.)
             int count = dims.X * dims.Y * dims.Z;
-            if (_reached == null || _reached.Length != count)
+            if (_reached == null || _reached.Length < count)
             {
                 _reached = new byte[count];
                 _queue = new int[count];
@@ -136,8 +139,18 @@ namespace WeatherSurfaces
         /// <summary>One byte per cell, x fastest then y then z: <see cref="Sealed"/> where the outside could not reach, 0 elsewhere.</summary>
         public byte[] BuildResult(out int sealedCells)
         {
+            return BuildResult(null, out sealedCells);
+        }
+
+        /// <summary>
+        /// The same, written into <paramref name="into"/> if that is an array of exactly the right size (every cell
+        /// of it is written), and into a new one otherwise. For a caller that has an array from an earlier result
+        /// which nothing else holds: a new one of up to several megabytes was made for every map before.
+        /// </summary>
+        public byte[] BuildResult(byte[] into, out int sealedCells)
+        {
             int count = CellCount;
-            var result = new byte[count];
+            byte[] result = into != null && into.Length == count ? into : new byte[count];
             sealedCells = 0;
             for (int i = 0; i < count; i++)
             {
@@ -145,6 +158,10 @@ namespace WeatherSurfaces
                 {
                     result[i] = Sealed;
                     sealedCells++;
+                }
+                else
+                {
+                    result[i] = 0;
                 }
             }
 

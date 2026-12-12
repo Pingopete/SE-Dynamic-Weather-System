@@ -56,7 +56,8 @@ namespace WeatherSurfaces
         //     the middle of the square from the camera (xyz) and half its side in metres (w, 0 = there is none);
         //     which way east runs along it (xyz) and how many cells it is across (w); which way north runs (xyz);
         //     then the cells, four to a vector, row by row.
-        private const int LandVectors = 3 + Land.Side * Land.Side / 4 + 2;     // (and one more after the cells: how far off wet ground shines, and how much of it stands in puddles)
+        private const int Land2Index = WetIndex + 8;        // the far square, after the two vectors of wet settings: its place, east, north, then its cells
+        private const int LandVectors = 3 + Land.Side * Land.Side / 4 + 2 + 3 + Land.Side * Land.Side / 4;     // (and one more after the cells: how far off wet ground shines, and how much of it stands in puddles)
         private const int WetIndex = LandIndex + 12 + Land.Side * Land.Side;
         private const int TailVectors = 1 + 1 + Scene.MaxEntries + 1 + 1 + MotionVectors * 3 + 1 + 3 + 1 + Lights.Max * 3 + 1 + LandVectors;
         private const int AirIndex = RainIndex + 4;
@@ -113,6 +114,8 @@ namespace WeatherSurfaces
         public static int RoomCount;
         public static string RoomStatus = "Rain shadow: not looked at yet.";
         public static readonly float[] RoomData = new float[4 * 16];
+        private static readonly System.Collections.Generic.List<System.Collections.Generic.KeyValuePair<double, int>> RoomOrder = new System.Collections.Generic.List<System.Collections.Generic.KeyValuePair<double, int>>();
+        private static long _roomSaid;      // when RoomStatus was last put together (Stopwatch ticks)
         private static int _textureVersion = -1;
         private static Vector3I _textureSize;
         private static bool _stopped;
@@ -178,6 +181,23 @@ namespace WeatherSurfaces
             }
         }
 
+        /// <summary>
+        /// Whether the menu is open, asked from the drawing thread: for status text that only the menu shows, which is
+        /// not put together while it is shut. (The menu is opened and shut on the game's own thread, and WsMenu.IsOpen
+        /// looks at it twice: caught between the two as it shuts, the answer is simply no.)
+        /// </summary>
+        internal static bool MenuOpen()
+        {
+            try
+            {
+                return WsMenu.IsOpen;
+            }
+            catch
+            {
+                return false;
+            }
+        }
+
         /// <summary>Render thread, once per frame, before any geometry pass is recorded.</summary>
         public static void OnFrame(Vector3D camera)
         {
@@ -231,14 +251,22 @@ namespace WeatherSurfaces
                 // camera into a cell of its map, and its box.
                 // (Those the camera is in or beside come first: a base with other grids about it must not be left out for want of room.)
                 int rooms = 0;
-                var said = new System.Text.StringBuilder();
+
+                // The words for the status page are put together only when something is going to read them: while the
+                // menu is open, and once a second while anything is falling, for the note in the log (Plugin.NoteShelter,
+                // every ten seconds). (They were put together every frame, a dozen strings and more, read or not.)
+                long saidNow = System.Diagnostics.Stopwatch.GetTimestamp();
+                bool saying = MenuOpen() || (WeatherState.Intensity > 0f && saidNow - _roomSaid > System.Diagnostics.Stopwatch.Frequency);
+                System.Text.StringBuilder said = saying ? new System.Text.StringBuilder() : null;
                 if (_view != null)
                 {
                     // Which four. The grid the camera is inside comes first, then those it is beside, then the rest; and
                     // within each, the largest first. (They used to be taken in the order they came, among those the camera
                     // was beside: at a base with a few small craft parked about, the four places went to the craft and the
                     // base itself, whose roof the camera stood under, was left out. Rain then fell through the whole building.)
-                    var order = new System.Collections.Generic.List<System.Collections.Generic.KeyValuePair<double, int>>();
+                    // (The list is kept from frame to frame: a new one was made every frame. Drawing thread only.)
+                    System.Collections.Generic.List<System.Collections.Generic.KeyValuePair<double, int>> order = RoomOrder;
+                    order.Clear();
                     for (int e = 0; e < Frame.Count && e < Scene.MaxEntries; e++)
                     {
                         float* entry = data.Data + HeaderVectors * 4 + e * EntryVectors * 4;
@@ -265,6 +293,8 @@ namespace WeatherSurfaces
                             for (int n = 0; n < 16; n++)
                                 RoomData[rooms * 16 + n] = entry[n];
                             rooms++;
+                            if (!saying)
+                                continue;
 
                             // For the status page: what the map holds at the camera's own cell.
                             Scene.Atlas held = Frame.Atlas;
@@ -282,9 +312,13 @@ namespace WeatherSurfaces
                     }
                 }
 
-                RoomStatus = rooms == 0
-                    ? "Rain shadow: no grid near by has a map of its blocks" + (_view == null ? " (there are no maps at all)." : ".")
-                    : "Rain shadow: going by " + rooms + " grid map" + (rooms == 1 ? "" : "s") + ":" + said + " (0 = open air, 253 = sealed or under cover, 254 = pane, 255 = solid).";
+                if (saying)
+                {
+                    _roomSaid = saidNow;
+                    RoomStatus = rooms == 0
+                        ? "Rain shadow: no grid near by has a map of its blocks" + (_view == null ? " (there are no maps at all)." : ".")
+                        : "Rain shadow: going by " + rooms + " grid map" + (rooms == 1 ? "" : "s") + ":" + said + " (0 = open air, 253 = sealed or under cover, 254 = pane, 255 = solid).";
+                }
 
                 RoomCount = rooms;
                 device.ImmediateContext.UpdateSubresource(ref data, _constants);
@@ -499,6 +533,7 @@ namespace WeatherSurfaces
 
                 found = true;
                 _noGridFor = 0f;
+                _noGridCleared = false;
 
                 // The air past the grid and the slant of the viewed pane both twitch from one update to
                 // the next (a ship's speed wavers; the ray that finds the pane lands on a neighbouring
@@ -564,76 +599,37 @@ namespace WeatherSurfaces
             }
 
             if (!found)
-                RunDropsOnGround(device, camera, seconds);
+                RunDropsOnGround(seconds);
         }
 
         private static float _noGridFor;
-        private static Vector3D _groundFrom;
+        private static bool _noGridCleared;
 
-        // No grid within reach: the drops are kept going all the same, worked out for the open ground (east, up and north
-        // for axes; one map of level surfaces and two of upright ones). Nothing is drawn from those maps. What they are for
-        // is that there is always a body of drops that has been out in the rain where the camera is, as many and as big as
-        // that rain keeps up: so when a grid does come within reach, its glass starts with those (DropSim remembers how many
-        // drops to the square metre and a sample of their sizes whenever its maps go over to another frame, and seeds the
-        // new maps with them at once). The simulation used to stop away from grids, and walking up to a base out of the
-        // rain its windows were as they had been left, or bare.
+        // No grid within reach: the drops are left as they are and nothing is worked out. Nothing reads their maps then
+        // (no entry of the table belongs to them, so no surface looks them up), and the camera has no glass near it to
+        // see them on.
         //
-        // Not until two seconds have gone by with no grid within reach: walking along the edge of a grid's reach would
-        // otherwise throw the drops away and seed them again at every step. And cheaply, since none of it is seen: thirty
-        // times a second at most, and only the nearest of the three levels of maps, which stands for the other two (they
-        // are the same simulation at other sizes). About a quarter of the work the drops are beside a grid.
-        private static void RunDropsOnGround(Device device, Vector3D camera, float seconds)
+        // (They used to be kept going all the same, worked out for the open ground thirty times a second, so that there
+        // was always a body of drops that had been out in the rain where the camera was, for the glass of the next grid
+        // to come within reach to start with. That was about a quarter of the work the drops are beside a grid, for
+        // every moment spent in the rain away from one, to save a pane from starting dry.)
+        //
+        // Coming back within reach inside half a minute, the drops go on from where they were left: walking along the
+        // edge of a grid's reach does not throw them away at every step. After half a minute they are thrown away, and
+        // the next glass to come within reach starts dry and wets as the rain lands on it.
+        private static void RunDropsOnGround(float seconds)
         {
             _noGridFor += seconds;
-            if (_noGridFor < 2f)
+            if (_noGridFor < 30f || _noGridCleared)
                 return;
 
-            Vector3 east = Frame.GroundRow0, up = Frame.GroundRow1, north = Frame.GroundRow2;
-            if (up.LengthSquared() < 0.5f)
-                return;
-
-            bool same = _simStepped == DropSim.OnGround;
-            if (!same || (camera - _groundFrom).LengthSquared() > 2000.0 * 2000.0)
-                _groundFrom = camera;
-
-            _simWait += seconds;
-            if (same && _simWait < 0.033f && DropSim.View != null)
-                return;
-
-            Vector3 rel = (Vector3)(camera - _groundFrom);
-            Vector3 air = WeatherState.Air * WeatherState.AirScale, fall = Frame.GroundFlow;
-            float ease = _easedFor == DropSim.OnGround ? Math.Min(1f, _simWait / 0.25f) : 1f;
-            _easedFor = DropSim.OnGround;
-            _easedAir += (new Vector3(Vector3.Dot(east, air), Vector3.Dot(up, air), Vector3.Dot(north, air)) - _easedAir) * ease;
-
-            var input = new DropSim.Inputs
-            {
-                Grid = DropSim.OnGround,
-                Unseen = true,
-                Camera = new Vector3(Vector3.Dot(east, rel), Vector3.Dot(up, rel), Vector3.Dot(north, rel)),
-                Up = Vector3.UnitY,
-                Air = _easedAir,
-                Seconds = Math.Min(_simWait, 0.05f),
-                Level = _dropLevel,
-                Amount = Math.Max(WeatherState.RainDropAmountNow, 14f * _inCloud * MathHelper.Clamp(WeatherState.AirPressure, 0f, 1f)),
-                Size = WeatherState.RainDropSize,
-                Wander = WeatherState.RainWander,
-                Vary = WeatherState.RainVary,
-                Spread = WeatherState.RainSpread,
-                SmallGrip = WeatherState.RainSmallGrip,
-                Jag = WeatherState.RainJag,
-                Surfaces = null,
-                WipeSeconds = WeatherState.RainFrostSeconds,
-                Fall = new Vector3(Vector3.Dot(east, fall), Vector3.Dot(up, fall), Vector3.Dot(north, fall)),
-                Lee = WeatherState.RainLee,
-                GlassOnly = WeatherState.RainGlassOnly,
-                Pane = Vector3.Zero,
-                Slip = 1f / Math.Max(WeatherState.RainFriction, 0.1f),
-            };
-
-            _simWait = 0f;
-            _simStepped = DropSim.OnGround;
-            DropSim.Step(device, ref input);
+            // Thrown away, and nothing remembered of how wet things were. The simulation is left belonging to no grid,
+            // so that whichever comes within reach next, even the one it was on, begins with its maps wiped clean; and
+            // it is stepped at once when that happens, not a frame later with the old maps still to be seen.
+            _noGridCleared = true;
+            DropSim.Main.Clear();
+            DropSim.Main.Grid = 0;
+            _simStepped = 0;
         }
 
         /// <summary>Writes the constant buffer contents. Separate and free of Direct3D so it can be checked without the game.</summary>
@@ -741,17 +737,27 @@ namespace WeatherSurfaces
             f[WetIndex + 4] = MathHelper.Clamp(WeatherState.PuddleSize, 0.1f, 20f);
             f[WetIndex + 5] = MathHelper.Clamp(WeatherState.PuddleCover, 0f, 1f);
             f[WetIndex + 6] = MathHelper.Clamp(WeatherState.WetSheen, 0f, 1f);
-            f[WetIndex + 7] = 1f;
+            f[WetIndex + 7] = MathHelper.Clamp(WeatherState.SnowBright, 0.6f, 8f);     // (over a half: the shader takes that as these being set)
 
             // Where rain has landed on the ground round the camera.
             Land.Update(camera);
             if (Land.Valid)
             {
-                Put(f + LandIndex, (Vector3)(Land.Middle - camera), Land.Side * Land.Cell * 0.5f);
-                Put(f + LandIndex + 4, Land.East, Land.Side);
-                Put(f + LandIndex + 8, Land.North, 0f);
+                Put(f + LandIndex, (Vector3)(Land.Near.Middle - camera), Land.Side * Land.Cell * 0.5f);
+                Put(f + LandIndex + 4, Land.Near.East, Land.Side);
+                Put(f + LandIndex + 8, Land.Near.North, MathHelper.Clamp(WeatherState.SnowPaintFade, 0.5f, 50f) * 1000f);       // (w: the stretch what has landed fades out over, past how far it is drawn, metres)
                 for (int n = 0; n < Land.Side * Land.Side; n++)
-                    f[LandIndex + 12 + n] = Land.At(n);
+                    f[LandIndex + 12 + n] = Land.Near.Packed(n);
+            }
+
+            // And further off, in wider cells: for hills and mountains seen at a distance.
+            if (Land.Valid && Land.Far.Laid)
+            {
+                Put(f + Land2Index, (Vector3)(Land.Far.Middle - camera), Land.Side * Land.Far.Cell * 0.5f);
+                Put(f + Land2Index + 4, Land.Far.East, Land.Side);
+                Put(f + Land2Index + 8, Land.Far.North, MathHelper.Clamp(WeatherState.SnowPaintFar, 1f, 100f) * 1000f);       // (w: how far off what has landed is drawn in full, metres)
+                for (int n = 0; n < Land.Side * Land.Side; n++)
+                    f[Land2Index + 12 + n] = Land.Far.Packed(n);
             }
             for (int i = 0; i < lamps; i++)
             {

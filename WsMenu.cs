@@ -40,19 +40,52 @@ namespace WeatherSurfaces
 
         // Which group of pages is showing: the surface effects (rain, snow, dust), or the weather
         // systems that will come to drive them. Kept while the game runs.
-        private const int GroupSurface = 0, GroupWeather = 1, GroupStatus = 2, GroupClouds = 3, GroupPrecip = 4, GroupAtmosphere = 5;
+        private const int GroupSurface = 0, GroupWeather = 1, GroupStatus = 2, GroupClouds = 3, GroupPrecip = 4, GroupAtmosphere = 5, GroupLighting = 6;
         private static int _group = GroupSurface;
+
+        // PRECIPITATION has a page for each thing that falls.
+        private const int KindRain = 0, KindSnow = 1, KindDust = 2;
+        private static int _kind = KindRain;
+
+        public static int SavedKind
+        {
+            get { return _kind; }
+            set { _kind = value < KindRain || value > KindDust ? KindRain : value; }
+        }
+
+        // SURFACE has a page for each material too. Which page is open is not which material is in use: any of the three
+        // can be looked at and set up whatever is falling.
+        private static int _surfaceKind = KindRain;
+
+        public static int SavedSurfaceKind
+        {
+            get { return _surfaceKind; }
+            set { _surfaceKind = value < KindRain || value > KindDust ? KindRain : value; }
+        }
+
+        private static int TypeOf(int kind)
+        {
+            return kind == KindSnow ? WeatherState.TypeSnow : kind == KindDust ? WeatherState.TypeDust : WeatherState.TypeRain;
+        }
+
+        // Whether a material is the one in use now: 0 no, 1 picked by hand, 2 chosen by the temperature.
+        private static int InUse(int kind)
+        {
+            if (WeatherState.Type != TypeOf(kind))
+                return 0;
+            return WeatherState.TypeAuto && kind != KindDust ? 2 : 1;
+        }
 
         // How far down each group's page is scrolled. Both are kept in the settings file, so the menu
         // opens where it was left, in the next game run too.
-        private static readonly float[] ScrollAt = new float[6];
+        private static readonly float[] ScrollAt = new float[8];       // (one for each page: more than there are, so that a new page cannot run off the end)
         private MyGuiControlScrollablePanel _scroll;
         private MyGuiControls _target;      // where Add puts a control: the screen itself, or the scrolling page
 
         public static int SavedGroup
         {
             get { return _group; }
-            set { _group = value < 0 || value > GroupPrecip ? GroupSurface : value; }
+            set { _group = value < 0 || value > GroupLighting ? GroupSurface : value; }
         }
 
         public static float GetSavedScroll(int group)
@@ -223,7 +256,11 @@ namespace WeatherSurfaces
 
             float y = -Height * 0.5f + 0.040f;
             Add(Label("Weather Surfaces", new Vector2(Left, y), 0.90f, "Blue"));
-            Add(Label("build " + (Plugin.BuildStamp ?? "?") + "  (load #" + Plugin.LoadGeneration + ")   Ctrl+W closes", new Vector2(-0.075f, y + 0.003f), 0.46f, "White"));
+            // (The test switches on the Settings page are kept from one run to the next like every other setting, and each of
+            // them makes the picture worse on purpose: so while any is on, the heading says so, in red.)
+            bool testing = false;
+            Add(Label("build " + (Plugin.BuildStamp ?? "?") + "  (load #" + Plugin.LoadGeneration + ")   " + (testing ? "A TEST SWITCH IS ON (Settings)" : "Ctrl+W closes"),
+                new Vector2(-0.075f, y + 0.003f), 0.46f, testing ? "Red" : "White"));
 
             // The two groups of pages. The lit one is the heading of everything below it.
             y += 0.034f;
@@ -233,10 +270,49 @@ namespace WeatherSurfaces
             AddTab(new Vector2(tabFirst + tabStep, y), tabWide, "PRECIPITATION", GroupPrecip, "Precipitation volumes. Rain falling from the cloud, seen from any distance, the raindrop field round you, lightning, and the local wind and gusts that drive them.");
             AddTab(new Vector2(tabFirst + 2f * tabStep, y), tabWide, "CLOUDS", GroupClouds, "How the clouds look: where they sit, how tall they stand, their shape and their light.");
             y += 0.032f;
-            AddTab(new Vector2(tabFirst, y), tabWide, "ATMOSPHERE", GroupAtmosphere, "The air: the blue of the sky, the haze over far things and near the ground, the colours of sunset, and the shafts of light in it.");
-            AddTab(new Vector2(tabFirst + tabStep, y), tabWide, "WEATHER", GroupWeather, "Weather systems. The model of the planet's weather that the clouds, the precipitation and the surface effects are driven by.");
-            AddTab(new Vector2(tabFirst + 2f * tabStep, y), tabWide, "SETTINGS", GroupStatus, "How the plugin runs: whether the weather goes on while the game is paused, what the sky costs to draw, the switches for finding faults, and what the plugin is doing right now.");
+            // (And four in the second row, each a little narrower: the names there are shorter.)
+            const float tabWide4 = 0.1138f, tabStep4 = 0.1198f, tabFirst4 = tabFirst - (tabWide - tabWide4) * 0.5f;
+            AddTab(new Vector2(tabFirst4, y), tabWide4, "ATMOSPHERE", GroupAtmosphere, "The air: the blue of the sky, the haze over far things and near the ground, and the colours of sunset. (Shafts of light in it are under LIGHTING.)");
+            AddTab(new Vector2(tabFirst4 + tabStep4, y), tabWide4, "LIGHTING", GroupLighting, "Light and shadow, for everything at once: the one record of where cloud shadow falls that the cloud, the air, the rain and the snow all read, the shadow on the ground, the shafts in the air, and the light of the sky on the world.");
+            AddTab(new Vector2(tabFirst4 + 2f * tabStep4, y), tabWide4, "GLOBAL", GroupWeather, "The planet as a whole. The model of the planet's weather that the clouds, the precipitation and the surface effects are driven by.");
+            AddTab(new Vector2(tabFirst4 + 3f * tabStep4, y), tabWide4, "SETTINGS", GroupStatus, "How the plugin runs: whether the weather goes on while the game is paused, what the sky costs to draw, the switches for finding faults, and what the plugin is doing right now.");
             y += 0.030f;
+
+            // SURFACE and PRECIPITATION each have a page for rain, one for snow and one for dust: a third row, fixed under the
+            // tabs while the page below it scrolls. It is set a little in from the tabs, under a thin line that carries the
+            // name of the group it belongs to, so it reads as part of that group and not as three more groups. The material
+            // in use just now has a bar along the foot of its button (steady if picked by hand, breathing if the temperature
+            // chose it).
+            if (_group == GroupSurface || _group == GroupPrecip)
+            {
+                bool surface = _group == GroupSurface;
+                float thin = 0.0011f;
+                try
+                {
+                    int tallPixels = Sandbox.MySandboxGame.ScreenSize.Y;
+                    if (tallPixels > 0)
+                        thin = 1.2f / tallPixels;
+                }
+                catch
+                {
+                }
+
+                float ruleAt = y - 0.013f;
+                var rule = new MyGuiControlParent(position: new Vector2(tabFirst + tabStep, ruleAt), size: new Vector2(3f * tabStep - (tabStep - tabWide), thin), backgroundColor: new Vector4(0.30f, 0.55f, 0.64f, 0.55f), toolTip: null);
+                rule.OriginAlign = MyGuiDrawAlignEnum.HORISONTAL_CENTER_AND_VERTICAL_CENTER;
+                Add(rule);
+                y += 0.003f;
+
+                const float inset = 0.012f;
+                float subWide = tabWide - inset * 2f / 3f, subStep = tabStep - inset * 2f / 3f, subFirst = tabFirst + inset * 2f / 3f;
+                AddSub(new Vector2(subFirst, y), subWide, "RAIN", KindRain, surface,
+                    surface ? "Surface, rain: wetting, puddles, drops on surfaces and glass, and rain on the visor." : "Precipitation, rain: the curtains falling from the cloud, the raindrop field round you, and (for now) the lightning and the local wind.");
+                AddSub(new Vector2(subFirst + subStep, y), subWide, "SNOW", KindSnow, surface,
+                    surface ? "Surface, snow: the layer of snow that builds up on surfaces." : "Precipitation, snow: the curtains of it falling from the cloud, and the flakes round you. Where the ground is freezing, what falls is snow.");
+                AddSub(new Vector2(subFirst + 2f * subStep, y), subWide, "DUST", KindDust, surface,
+                    surface ? "Surface, dust: the layer of dust that builds up on surfaces." : "Precipitation, dust: dust storms. Not built yet.");
+                y += 0.031f;
+            }
 
             // Undo and redo, and the presets.
             var small = new Vector2(0.062f, 0.026f);
@@ -328,6 +404,10 @@ namespace WeatherSurfaces
             {
                 AtmospherePage(ref y);
             }
+            else if (_group == GroupLighting)
+            {
+                LightingPage(ref y);
+            }
             else
             {
                 SettingsPage(ref y);
@@ -372,22 +452,37 @@ namespace WeatherSurfaces
         // depends on the material.
         private void SurfacePage(ref float y)
         {
-            bool rain = WeatherState.Type == WeatherState.TypeRain;
+            int kind = _surfaceKind, kindType = TypeOf(kind);
+            bool rain = kind == KindRain;
+            string kindName = rain ? "rain" : kind == KindSnow ? "snow" : "dust";
 
             AddSlider(ref y, "Intensity", 0f, 1f, 2, () => WeatherState.Intensity, v => WeatherState.Intensity = v, 0f,
                 new AutoSwitch(() => WeatherState.IntensityAuto, v => WeatherState.IntensityAuto = v),
-                "How hard it is coming down, for whichever material is chosen. Everything below follows it. Material builds up while this is above 0 and fades when it is 0. On auto it is the rain falling where you are, as the weather system has it and as it is drawn falling from the cloud (with \"Model drives the weather here\" on, under WEATHER). Off auto it is what you set here, and the weather is not asked.");
+                "How hard it is coming down, for whichever material is chosen. Everything below follows it. Material builds up while this is above 0 and fades when it is 0. On auto it is the rain falling where you are, as the weather system has it and as it is drawn falling from the cloud (with \"Model drives the weather here\" on, under GLOBAL). Off auto it is what you set here, and the weather is not asked.");
 
-            MyGuiControlLabel material = Label("Material", new Vector2(Left, y), 0.56f, "White");
-            Add(material);
-            AddMaterial(new Vector2(0.030f, y), "RAIN", WeatherState.TypeRain);
-            AddMaterial(new Vector2(0.115f, y), "SNOW", WeatherState.TypeSnow);
-            AddMaterial(new Vector2(0.200f, y), "DUST", WeatherState.TypeDust);
-            y += ToggleRow;
+            AddToggle(ref y, "Use " + kindName + " now", () => WeatherState.Type == kindType, v =>
+                {
+                    if (v)
+                    {
+                        // Picked by hand: it stays, whatever the temperature says.
+                        WeatherState.Type = kindType;
+                        WeatherState.TypeAuto = false;
+                    }
+                    else if (WeatherState.Type == kindType && kind != KindDust)
+                    {
+                        WeatherState.TypeAuto = true;       // handed back to the temperature
+                    }
+                    else if (WeatherState.Type == kindType)
+                    {
+                        WeatherState.Type = WeatherState.TypeRain;
+                        WeatherState.TypeAuto = true;
+                    }
+                },
+                "Whether " + kindName + " is the material in use just now: what is falling and building up on surfaces. Turn it on to make it so by hand, whatever the temperature is; that turns \"Rain or snow by temperature\" off, so it stays. Turn it off to hand the choice back to the temperature. This page can be opened and its settings changed whichever material is in use.");
             AddToggle(ref y, "Rain or snow by temperature", () => WeatherState.TypeAuto, v => WeatherState.TypeAuto = v,
-                "What falls goes by how cold the ground is where you are, as the weather model has it (latitude, height, the kind of ground, and the sun's heating by day): snow at freezing or under, rain where it is warmer, changing over a little either side of freezing so it does not flick back and forth. Needs \"Model drives the weather here\" on. Dust is left alone when picked. Off, the material is the one you pick above.");
+                "What falls goes by how cold the ground is where you are, as the weather model has it (latitude, height, the kind of ground, and the sun's heating by day): snow at freezing or under, rain where it is warmer, changing over a little either side of freezing so it does not flick back and forth. Needs \"Model drives the weather here\" on. Dust is left alone when picked. Off, the material is the one switched on by hand above, on its own page.");
 
-            AddSection(ref y, rain ? "Rain: wetting" : WeatherState.Type == WeatherState.TypeDust ? "Dust: build-up" : "Snow: build-up");
+            AddSection(ref y, rain ? "Rain: wetting" : kind == KindDust ? "Dust: build-up" : "Snow: build-up");
             AddSlider(ref y, "Build time (s)", 2f, 300f, 0, () => WeatherState.BuildAuto ? WeatherState.BuildNow : WeatherState.BuildSeconds, v => WeatherState.BuildSeconds = v, 30f,
                 new AutoSwitch(() => WeatherState.BuildAuto, v => WeatherState.BuildAuto = v),
                 "Seconds for a surface facing straight into a full-strength fall to become fully covered. Lighter falls take longer in proportion, so how fast anything is covered already follows how hard it is coming down. On auto this is 20 seconds: a downpour soaks a bare surface in about that. Off auto it is what you set.");
@@ -399,7 +494,7 @@ namespace WeatherSurfaces
                 AddSlider(ref y, "Wet ground shines out to (m)", 0f, 5000f, 0, () => WeatherState.WetShineFar, v => WeatherState.WetShineFar = v, 600f, null,
                     "Wet ground is dark from any distance, but it only shines close to: from far off a wet hillside does not glint. This is how far off the sheen on wet ground is gone; it is all there out to half of this. Ships and other grids are not affected. At 0 wet ground has its sheen at any distance.");
                 AddSlider(ref y, "Reflection in wet surfaces", 0f, 8f, 2, () => WeatherState.SkyMirrorDull, v => WeatherState.SkyMirrorDull = v, 1f, null,
-                    "How bright the sky is mirrored in surfaces that are not standing water: wet rock and earth, paint, worn metal. Each shows it blurred by its own roughness. A scale on what the sky gives. Needs Sky light on the world above 0 (Clouds page).");
+                    "How bright the sky is mirrored in surfaces that are not standing water: wet rock and earth, paint, worn metal. Each shows it blurred by its own roughness. A scale on what the sky gives. Needs Sky light on the world above 0 (Atmosphere page).");
 
                 AddSubtitle(ref y, "Puddles");
                 AddSlider(ref y, "Puddles form at", 0f, 3f, 2, () => WeatherState.Puddles, v => WeatherState.Puddles = v, 1f, null,
@@ -409,14 +504,62 @@ namespace WeatherSurfaces
                 AddSlider(ref y, "Puddle size", 0.1f, 20f, 2, () => WeatherState.PuddleSize, v => WeatherState.PuddleSize = v, 1f, null,
                     "How big the hollows are that puddles stand in. At 1 they are some three metres across with smaller ones among them; higher gives broad pools, lower many small ones. Coverage stays as set: the same share of the surface, in larger or smaller pieces.");
                 AddSlider(ref y, "Puddle reflection brightness", 0f, 100f, 1, () => WeatherState.SkyMirror, v => WeatherState.SkyMirror = v, 1f, null,
-                    "How bright the sky is mirrored in standing water (and anything else as glossy: drops on glass, polished metal). A scale on what the sky gives, which is itself scaled by Sky light on the world (Clouds page): with that at 0.02, about 50 here is the sky at its true brightness. Needs Sky light on the world above 0.");
+                    "How bright the sky is mirrored in standing water (and anything else as glossy: drops on glass, polished metal). A scale on what the sky gives, which is itself scaled by Sky light on the world (Atmosphere page): with that at 0.02, about 50 here is the sky at its true brightness. Needs Sky light on the world above 0.");
                 AddSlider(ref y, "Puddle reflection sharpness", 0.1f, 8f, 2, () => WeatherState.SkyMirrorSharp, v => WeatherState.SkyMirrorSharp = v, 1f, null,
                     "How sharp the sky is in standing water. Where what is mirrored is on the screen it is taken from the finished picture itself, as sharp as the sky is drawn; where it is off the screen (looking steeply down, the sky mirrored is overhead), from a coarse picture of the whole sky, where a cloud's shape shows and its fine edges do not. Lower blurs it.");
             }
 
-            AddSlider(ref y, "Fade time (s)", 2f, 900f, 0, () => WeatherState.FadeAuto ? WeatherState.FadeNow : WeatherState.FadeSeconds, v => WeatherState.FadeSeconds = v, 120f,
+            AddSlider(ref y, "Fade time (s)", 2f, 900f, 0, () => WeatherState.FadeAuto ? (kind == KindSnow && WeatherMap.HereValid ? Math.Max(Land.SnowLasts(WeatherMap.HereWarmth) / Math.Max(WeatherState.SpeedNow, 1e-4f), WeatherState.DryingNow) : WeatherState.DryingNow) : WeatherState.FadeSeconds, v => WeatherState.FadeSeconds = v, 120f,
                 new AutoSwitch(() => WeatherState.FadeAuto, v => WeatherState.FadeAuto = v),
                 "Seconds for a fully covered surface to clear once nothing new arrives on it. On auto it goes by the weather: about a quarter of an hour in still air under an overcast sky, sooner the more wind there is and the more sun gets through, down to about five minutes in a stiff breeze under a clear sky. Off auto it is what you set.");
+
+            if (kind == KindSnow)
+            {
+                AddSlider(ref y, "Snow brightness on the ground", 0.6f, 8f, 2, () => WeatherState.SnowBright, v => WeatherState.SnowBright = v, 1.3f, null,
+                    "How bright snow on terrain is: the planet's own snow and ice (the game's, which is a dull light grey) and the snow this lays over the ground, together. 1 is the game's own colour. Up to about 2.2 it goes into the colour of the snow, which by then is pure white. Past that the snow is lit brighter than white: at 4.4, twice as bright as a white surface in the same light, at 8 over three and a half times. Only pale, colourless ground counts as snow: rock, sand and grass are left alone. (Past 2.2 anything else that is pure white with no colour is brightened with it, white-painted blocks among them. And that part needs Sky light on the world above 0, on the Atmosphere page.) Needs the Shaders button (or a restart) once after it was changed.");
+            }
+
+            if (kind == KindSnow)
+            {
+                AddSlider(ref y, "Ground snow distance (km)", 1f, 100f, 1, () => WeatherState.SnowPaintFar, v => WeatherState.SnowPaintFar = v, 20f, null,
+                    "How far from you snow (and wet ground) that has landed is drawn on the terrain in full. Beyond this it thins away over the fade distance below, and past that there is none. What is far off is kept more coarsely the further this reaches: the far ground is kept in a thousand cells however wide it is, about two kilometres each at the usual settings, ten at the most. Changing it by much lays the far ground out afresh, from what the planet has kept.");
+                AddSlider(ref y, "Ground snow fade (km)", 0.5f, 50f, 1, () => WeatherState.SnowPaintFade, v => WeatherState.SnowPaintFade = v, 12f, null,
+                    "The stretch beyond the distance above over which snow and wet on the ground thin away to nothing. Short, and they end at what looks like a line; long, and they fade out gradually into the far country.");
+            }
+
+            // The snow page's own: what the cold and the snow put on the visor. Up here, near the top of the page, and not down
+            // among the helmet's general settings where they were.
+            if (kind == KindSnow)
+            {
+                AddSection(ref y, "Visor: frost");
+                AddSlider(ref y, "Frost amount", 0f, 2f, 2, () => WeatherState.VisorIce, v => WeatherState.VisorIce = v, 1f, null,
+                    "Ice growing over the visor in the cold: from the rim in towards the middle, in feathered crystals, the world seen through it as through frosted glass. How far it grows goes by how hard the frost is (none at freezing, all it can at twelve degrees of it) and by how much water there is in the air to make it of (a quarter in the driest air, all of it in air holding all it can, more again while snow falls on you). None in a sealed room or a closed cockpit with air in it. With no air at all there is still your breath, freezing on the cold visor: a light frost round the rim. This is a scale on all of that: 1 as worked out, 2 twice as far, 0 none. Water running on the visor clears it where it runs.");
+                AddSlider(ref y, "Frost build time (s)", 2f, 600f, 0, () => WeatherState.VisorIceSeconds, v => WeatherState.VisorIceSeconds = v, 60f, null,
+                    "Seconds for the ice to grow from nothing to covering all of the visor it can. It melts off in under half that when you come into the warm.");
+                AddDropdown(ref y, "Kind of frost", new[] { "By the conditions", "Ferns only", "Plates only", "Rime only" },
+                    () => WeatherState.IceKind, choice => WeatherState.IceKind = choice,
+                    "What the ice is made of. It is all worked out, not drawn from pictures, and no two growths are alike. Ferns: crystals that start at scattered points and grow in six arms with side branches, in hard frost and still, fairly dry air; in a wind they turn to face it and grow longest into it. Plates: flat-faced sheets with sharp edges, each tilted its own way, which is a film of water frozen: within a few degrees of freezing. Rime: a fine even roughness lying in patches, from damp air and from wind. By the conditions: each in the share that the cold, the damp and the wind where you are give. The others are for looking at one kind alone.");
+                AddSlider(ref y, "Frost opacity", 0f, 1.5f, 2, () => WeatherState.IceOpacity, v => WeatherState.IceOpacity = v, 0.8f, null,
+                    "How much ice clouds and whitens what is seen through it: the rime most, the crystals a little with their own thickness. At 0 ice is perfectly clear and shows only by how it bends the view.");
+                AddSlider(ref y, "Frost distortion", 0f, 5f, 2, () => WeatherState.IceDistortion, v => WeatherState.IceDistortion = v, 1f, null,
+                    "How far ice bends the view behind it. The ice is a relief, as water on glass is: every arm of a crystal, every tilted plate and every grain of rime is a small lens, and what is seen through it is shifted by its slope. 0 turns the bending off and leaves only the clouding.");
+                AddSlider(ref y, "Crystal size", 0.25f, 4f, 2, () => WeatherState.IceCrystal, v => WeatherState.IceCrystal = v, 1f, null,
+                    "How big the crystals are, and how far apart they start. 1 is about a centimetre and a half from one to the next on the visor: small, a few dozen pixels. Smaller is a fine close frost; 4 or so is a few large ferns or plates. The patches the ice takes in stay the size they are.");
+                AddSlider(ref y, "Rime patches", 0f, 2f, 2, () => WeatherState.IcePatches, v => WeatherState.IcePatches = v, 1f, null,
+                    "How much of the fine rime there is: the patches where the view is clouded as through frosted glass, between and over the crystals. A scale on what the damp and the wind give. 0: crystals only, on clear glass.");
+
+                AddSection(ref y, "Visor: snowflakes");
+                AddSlider(ref y, "Snowflake build rate", 0f, 3f, 2, () => WeatherState.VisorSnow, v => WeatherState.VisorSnow = v, 1f, null,
+                    "Snow landing on the visor, kept flake by flake. Each flake that hits and sticks leaves its own lump of snow where it landed; lumps lie on one another, and snow catches snow far more readily than bare glass does, so it gathers into clumps with clear glass between. A clump thickens as more lands on it, and the thicker it is the less light comes through: white at first, then grey, then dark. It all melts a little all the time, thin edges first. How many land goes by how hard it is snowing where you are, how hard the wind (or your own speed) drives it at you, the snow blowing along the ground when you stand in it, and which way each part of the visor faces: most on the side the snow comes at, little on the side turned from it. None under cover or indoors. This is a scale on how many land: 1 usual, 0 none.");
+                AddSlider(ref y, "Snowflake density", 0.3f, 3f, 2, () => WeatherState.VisorSnowDeep, v => WeatherState.VisorSnowDeep = v, 1f, null,
+                    "How thickly each flake lies where it lands. Higher, and a few flakes on one another are already a solid clump that stops the light: the visor blocks up sooner, and what is on it lasts longer before it has melted. Lower, and each is a thin smear and it takes many to make a clump. (How many land is the build rate, above; how long one lasts, the melt time, below.)");
+                AddSlider(ref y, "Snowflake size", 0.3f, 4f, 2, () => WeatherState.VisorSnowSize, v => WeatherState.VisorSnowSize = v, 1f, null,
+                    "How big the lump is that each flake leaves on the visor. At 1, some five to ten millimetres across on the glass.");
+                AddSlider(ref y, "Snowflake sharpness", 0f, 1f, 2, () => WeatherState.VisorSnowSharp, v => WeatherState.VisorSnowSharp = v, 0.6f, null,
+                    "How much of the snow on the visor is solid, and how crisp its edge is. At 0 it is all soft: smears that only blur the view behind them, with no shape. Higher, the snow turns white and solid further and further out towards its edge, and the edge sharpens: at 1 it is white right up to a thin blurred rim. The white is lit by what is behind it, through it: bright against the sky, dull against dark ground or in shadow, and darker the thicker the snow.");
+                AddSlider(ref y, "Snowflake melt time (s)", 2f, 600f, 0, () => WeatherState.VisorSnowMelt, v => WeatherState.VisorSnowMelt = v, 25f, null,
+                    "About how long a single flake lasts on the visor before it has melted, at freezing. It always melts in the end, the visor being warm from inside: in hard frost it takes up to four times as long, and above freezing a fraction of the time. A clump several flakes deep lasts that many times longer.");
+            }
 
             float windBar = y + SectionGap;
             AddSection(ref y, "Wind");
@@ -442,7 +585,7 @@ namespace WeatherSurfaces
                 new AutoSwitch(() => WeatherState.WindSpeedAuto, v => WeatherState.WindSpeedAuto = v),
                 "Wind speed. Faster wind tilts the fall further and plasters the windward side sooner. With AUTO on it follows the game's weather and the slider is locked.");
             AddSlider(ref y, "Fall speed (m/s)", 0f, 12f, 1,
-                () => WeatherState.FallSpeedAuto ? WeatherState.FallSpeedNow : WeatherState.FallSpeed,
+                () => WeatherState.FallSpeedAuto ? WeatherState.AutoFallSpeed(kindType, WeatherState.Gravity, WeatherState.AirDensity) : WeatherState.FallSpeed,
                 v => WeatherState.FallSpeed = v, 1.5f,
                 new AutoSwitch(() => WeatherState.FallSpeedAuto, v => WeatherState.FallSpeedAuto = v),
                 "How fast the material falls in still air. Against the wind speed this sets how steeply it comes in. With AUTO on it is worked out from the material (snow about 1.5 m/s on Earth, dust 0.5, rain 7), this planet's gravity and its air density, and the slider is locked.");
@@ -570,8 +713,8 @@ namespace WeatherSurfaces
                 "How fast the planet's weather runs against your own time. At 120 a minute of yours is two hours of weather. 0 stops it. Above a few hundred the model cannot keep up on every update and runs as fast as it can.");
             AddSlider(ref y, "Daily heating", 0f, 3f, 2, () => WeatherState.DailyHeating, v => WeatherState.DailyHeating = v, 1f, null,
                 "How much the sun heating the ground counts. The ground warms where the sun stands over it, more on dry ground and much less under cloud, and cools after dark; it follows the sun by a couple of hours of the planet's time. Heated ground sets off rising air over far more of its area, so towers build through the day over sunlit land and die down at night. At 0 the ground is as warm at night as by day, as it was before. 1 is the heating as worked out; higher multiplies the day's part of it, for more and stronger rising over sunlit land. The night is left as it is at 1. Show: Warmth shows the ground as the sun has left it.");
-            AddSlider(ref y, "Pressure systems", 0f, 24f, 0, () => WeatherState.SkySystems, v => WeatherState.SkySystems = v, 7f, null,
-                "How many slow-moving lows and highs are kept going at once. They are only wind: air turning round a middle, rising in a low and sinking in a high. Storms form where they lift humid air. 0 leaves only the bands of wind, the mountains and the warm wet ground to make weather.");
+            AddSlider(ref y, "Pressure systems", 0f, 10f, 0, () => WeatherState.SkySystems, v => WeatherState.SkySystems = v, 7f, null,
+                "How many slow-moving lows and highs are kept going at once. A low draws air in from all round: it turns the wind round its middle, the air rises slowly over the whole breadth of it and hard in its two arms, and the damp air it gathers turns to cloud: a wide sheet of cloud for a day or two as it passes, with bands of rain in it, even over dry country that makes little cloud of its own. A high is the other way about: sinking air and clear skies. They are not all alike: most are middling, some slight, now and then one is big or fierce; near the equator most are slight patches of gathered cloud that drift west and hardly turn. 0 leaves only the bands of wind, the mountains and the warm wet ground to make weather. With only one or two, a long time can pass before one comes over you.");
             AddDropdown(ref y, "Show", new[] { "Cloud", "Ground wetness", "Warmth", "Humidity", "Wind speed", "Lift", "Height of the ground" },
                 () => WeatherState.SkyShow, choice => WeatherState.SkyShow = choice,
                 "What to show on the planet. Cloud is the model's result. The others are its workings, in false colour from blue (low) through green to red (high): what the ground gives it, and the fields it carries.");
@@ -596,8 +739,22 @@ namespace WeatherSurfaces
                 "The level at which air turns to cloud is much the same over a whole region, so the base of the cloud is flat, and a mountain taller than it stands in the cloud. Broad high country raises it, gently. This is how much of the way: at 0 the base is one height everywhere and all high ground is in cloud; at 1 it rises the full height of the land, taken over some tens of kilometres, so only single peaks and ridges reach into it. Apart from this, where the weather model has wind forced up a slope the base lifts to the crest, which is the cloud that forms on and streams off a peak.");
             AddSlider(ref y, "Fair-weather height", 0.05f, 1f, 2, () => WeatherState.CloudShallow, v => WeatherState.CloudShallow = v, 0.3f, null,
                 "How tall cloud stands where the weather model has only a little of it, as a share of the cloud depth. At 0.3 fair-weather heaps fill the bottom third. At 1 all cloud is the full depth.");
+            AddSlider(ref y, "Top height variation", 0f, 3f, 2, () => WeatherState.TopPuff, v => WeatherState.TopPuff = v, 1f, null,
+                "How much the height of the tops of ordinary cloud differs from place to place. At 0 every top is at Fair-weather height. Higher, and the top stands taller in some places and lower in others. It only says where the top is: the cloud there is then cut and eroded by the Regular clouds settings below exactly as the rest of the cloud is, so the rises are heaps of the same cloud and not smooth domes. At 1 the tallest tops stand a little under twice Fair-weather height. It does not change towers or anvils.");
+            AddSlider(ref y, "Top height size (m)", 100f, 20000f, 0, () => WeatherState.TopSize, v => WeatherState.TopSize = v, 1500f, null,
+                "How wide each rise and dip of the tops is. Small gives many separate heaps close together; large gives broad swells, with the erosion below working on their surface.");
+            AddSlider(ref y, "Top erosion", 0f, 4f, 2, () => WeatherState.TopErosion, v => WeatherState.TopErosion = v, 1f, null,
+                "How deeply the edge erosion set below (the third and fourth sizes under Regular clouds) carves the tops. Each of those pushes the surface of the top down, by as much at each place as its noise has there: at 1, up to about one of its own lumps deep at full strength; at 4, four lumps deep. Their own sizes, strengths and kinds of noise are used as set, so the top is carved into bumps of the same size and character as the rest of the cloud's edges, and as deep on a top that has been raised as on one that has not. At 0 the top is left smooth.");
             AddSlider(ref y, "Cover from the model", 0.5f, 6f, 1, () => WeatherState.CloudCover, v => WeatherState.CloudCover = v, 2.4f, null,
                 "How much sky a given amount of cloud on the weather model's map fills. Lower leaves more blue between the heaps; higher joins them into sheets sooner.");
+
+            AddSection(ref y, "Shaped by the weather");
+            AddSlider(ref y, "Rising air: heaped or flat", 0f, 1f, 2, () => WeatherState.DriveRising, v => WeatherState.DriveRising = v, 0.6f, null,
+                "How much the rising of the air where a cloud is decides what kind of cloud it is. Where the air is going up, ordinary cloud heaps up: its tops stand taller and vary more, and its edge is firmer, as cumulus is. Where the air is still it lies lower and level, with a soft edge, as a sheet of cloud does. At 0 ordinary cloud is the same everywhere, exactly as the settings on this page make it; they are then what it is in middling weather, and this is how far the weather moves it from that. It scales Top height variation and Edge hardness from place to place.");
+            AddSlider(ref y, "Dry air: eroded or full", 0f, 1f, 2, () => WeatherState.DriveDry, v => WeatherState.DriveDry = v, 0.6f, null,
+                "How much the dryness of the air where a cloud is decides how eroded it is. Dry air round a cloud eats into it: the edge erosion below and Top erosion above bite up to twice as hard there, and the cloud is ragged and broken. In moist air they bite about half as hard, and the cloud is full and smooth-edged. At 0 the erosion is the same everywhere.");
+            AddSlider(ref y, "Wind: ragged", 0f, 1f, 2, () => WeatherState.DriveWind, v => WeatherState.DriveWind = v, 0.5f, null,
+                "How much a strong wind where a cloud is tears at it. In a gale the finest of the edge erosion bites up to two and a half times as hard and the rest somewhat harder, so the cloud is shredded at its edges. In calm air nothing is changed. At 0 the wind does not change the cloud's edges at all. It does not stretch the cloud along the wind.");
 
             AddSection(ref y, "Regular clouds");
             AddSlider(ref y, "Edge hardness", 1f, 12f, 1, () => WeatherState.CloudSharp, v => WeatherState.CloudSharp = v, 2f, null,
@@ -648,13 +805,23 @@ namespace WeatherSurfaces
                 "How tall cloud stands goes by how hard the weather model has the air rising there: over warm ground, up windward slopes, into lows. Sinking or still air has only the shallow fair-weather layer, however much cloud is in it. This is how much height a given amount of rising gives: higher, and gentler rising gets cloud to the top of the weather. Where cloud gets to the top, it spreads into an anvil. Rain has no say in the height: rain comes of deep cloud, not the other way about.");
             AddSlider(ref y, "Rising needed to reach the ceiling", 0.2f, 4f, 2, () => WeatherState.CeilingNeeds, v => WeatherState.CeilingNeeds = v, 0.6f, null,
                 "How much rising air it takes to get a tower all the way to the top of the weather (Cloud depth), where it spreads into an anvil. Low, and most towers get there and are cut off level. Higher, and ordinary towers top out lower, each at its own height, and only the strongest reach the top: so an anvil stands clear above the towers round it. An anvil only ever grows from a tower that has reached the top, and spreads further the more rising that tower has to spare.");
-            AddSlider(ref y, "Cell map: width (m)", 500f, 8000f, 0, () => WeatherState.ConvectionSize, v => WeatherState.ConvectionSize = v, 2500f, null,
-                "Where the model has the air rising, the cloud does not go up as one mound: it goes up in separate towers, one to each rising bubble of air. The model says where air rises and how hard; this pattern says where each bubble is inside that. This is roughly the width of one. Each tower gets its own height.");
-            AddSlider(ref y, "Cell map: how much blooms", 0.05f, 1f, 2, () => WeatherState.ConvectionAmount, v => WeatherState.ConvectionAmount = v, 0.55f, null,
-                "How much of a place where the air is rising actually goes up into towers. Low, and a few towers stand apart over a wide shallow layer. Higher, and they crowd together until they fill it. Over the last fifth of the setting the towers also stop differing in height, so that at 1 the whole of a rising place goes up as one mass, as high as the rising takes it.");
+            AddSlider(ref y, "Cell spacing (m)", 800f, 20000f, 0, () => WeatherState.CellSpacing, v => WeatherState.CellSpacing = v, 3000f, null,
+                "A tower grows from a cell: one place on the planet where air goes up. The cells are laid out all round the planet, this far apart, always in the same places. Each asks the weather how hard the air is rising where it is: with little, it has no tower; with more, a low heap; with a lot, a tower to the top of the weather. So where towers stand, how many and how tall all follow the weather's map of rising air, cell by cell. Smaller spacing gives more towers closer together.");
+            AddSlider(ref y, "Cell width", 0.1f, 1.5f, 2, () => WeatherState.CellWidth, v => WeatherState.CellWidth = v, 0.7f, null,
+                "How wide a tower is, as a share of the spacing. Low, and towers are slim columns standing well apart; at 1 a full-grown tower is as wide as the gap to the next and neighbours touch; higher, and they merge into one mass. A tower is narrower while it is low and reaches this width as it gets to the top. The edge settings below then bite into its sides.");
+            AddSlider(ref y, "Size variety", 0f, 1f, 2, () => WeatherState.CellVariety, v => WeatherState.CellVariety = v, 0.5f, null,
+                "How much towers differ from one another in width. At 0 every full-grown tower is the same width; at 1 some are less than a third as wide as others. Which is which is fixed to the cell.");
+            AddSlider(ref y, "Turrets", 0f, 1f, 2, () => WeatherState.CellTurrets, v => WeatherState.CellTurrets = v, 0.5f, null,
+                "How readily smaller towers gather round a large one. Round every cell that has a tower there are places for nine small ones, a third the size and never as tall. This is how many of those are taken up: none at 0, all at 1. They join the main tower at its base and make a cluster of it.");
+            AddSlider(ref y, "High ground favoured", 0f, 2f, 2, () => WeatherState.CellHighGround, v => WeatherState.CellHighGround = v, 0f, null,
+                "How much a cell over high ground is helped, and one over low ground held back. Hills and ridges set air rising: at 0 only the weather's own rising counts; higher, and cells over the high ground of the weather's map grow taller for the same rising while those over low ground grow less.");
+            AddSlider(ref y, "Drift with the wind", 0f, 3f, 2, () => WeatherState.CellDrift, v => WeatherState.CellDrift = v, 1f, null,
+                "How far the wind carries a tower during its life. It begins upwind of its cell's place, passes over it at the height of its life and ends downwind, never further than about half way to the next cell. At 0 towers stand over their places. Needs Cell life to be more than 0.");
+            AddSlider(ref y, "Lean with the wind", 0f, 2f, 2, () => WeatherState.CellLean, v => WeatherState.CellLean = v, 0.5f, null,
+                "How far a tower leans downwind as it goes up. At 0 it stands straight; at 1, in a wind of twenty metres a second, its top is about two fifths of its height downwind of its base.");
             AddSlider(ref y, "Cell life (minutes)", 0f, 240f, 0, () => WeatherState.CellLife, v => WeatherState.CellLife = v, 40f, null,
                 "How long a rising bubble of air lasts, in the planet's time (so it goes faster with Time speed). The cloud over it builds higher and higher while the air keeps rising, stands a while, then sinks back, and another starts with a strength of its own. Only a strong one gets all the way up and grows an anvil, which stays on a little after its tower has sunk. At 0 cells do not change: each keeps the height it has.");
-            AddSlider(ref y, "Edges rise faster (x)", 1f, 10f, 1, () => WeatherState.TowerEdgeRise, v => WeatherState.TowerEdgeRise = v, 2f, null,
+            AddSlider(ref y, "Edge 1 rises faster (x)", 1f, 10f, 1, () => WeatherState.TowerEdgeRise, v => WeatherState.TowerEdgeRise = v, 2f, null,
                 "How much faster the bulges on a tower's sides (Edge 1 and Edge 2 below) travel upwards than the cloud itself does, where the air is rising. At 1 they go up with the cloud. Higher, and the surface boils upwards through the tower, as rising air turning over at its surface does. It follows Wind drift and how hard the air is rising: none where the air is still.");
             AddSubtitle(ref y, "Edge 1");
             AddDropdown(ref y, "Noise", new[] { "Puffy (inverted Worley)", "Cells (Worley)", "Smooth (value noise)", "Streaks (ridged value noise)" }, () => WeatherState.TowerEdgeKind, v => WeatherState.TowerEdgeKind = v,
@@ -678,28 +845,13 @@ namespace WeatherSurfaces
             AddSlider(ref y, "Edge 2: kept out to distance (x)", 0.1f, 20f, 1, () => WeatherState.TowerEdge2Far, v => WeatherState.TowerEdge2Far = v, 1f, null,
                 "How far away Edge 2 is still worked out. It is dropped with distance, as its bumps get too small to see, to save the cost of it: all of it out to 40 times the width of its block of noise, none beyond 80 times, at 1. Higher keeps it on to that many times further; lower drops it sooner. Further costs more, and past the point where a bump is smaller than a pixel it only adds flicker.");
             AddSubtitle(ref y, "Anvil");
-            AddSlider(ref y, "Streams downwind", 0f, 1f, 2, () => WeatherState.AnvilStream, v => WeatherState.AnvilStream = v, 1f, null,
-                "How far the wind at the top of the weather draws an anvil out downwind of its tower, in one trail that gets fainter. At 0 it spreads evenly round the tower. How far a tower's anvil goes also follows how much rising that tower has to spare beyond what got it to the top: a tower that only just gets there keeps its anvil over itself. It is never drawn further than a few towers' widths, so it stays joined to the tower it came from.");
-            AddSection(ref y, "Light");
+            AddSlider(ref y, "Anvil spread", 0f, 1f, 2, () => WeatherState.AnvilStream, v => WeatherState.AnvilStream = v, 1f, null,
+                "How far an anvil reaches out beyond the sides of its tower. An anvil is a flat disc at the top of the weather, and forms over any tower whose own shape gets up that far: at 0 it is hardly wider than the tower, at 1 it reaches out about three tower-widths all round. It is thickest over the tower and thins to nothing at its rim.");
+            AddSection(ref y, "Brightness and thickness");
             AddSlider(ref y, "Cloud brightness", 0f, 4f, 2, () => WeatherState.SkyBright, v => WeatherState.SkyBright = v, 1f, null,
                 "How bright the cloud is, as a multiple of what the game's own sun gives it. At 1 the cloud is lit by the same sun, at the same strength, as the ground and your ship, which makes thick cloud facing the sun a little brighter than anything else in the picture, as it is in life. It moves the cloud only: the sky and the haze have Air brightness. The line at the bottom of this page says what the game's sun is.");
             AddSlider(ref y, "Cloud density", 0.05f, 4f, 2, () => WeatherState.SkyOpacity, v => WeatherState.SkyOpacity = v, 1f, null,
                 "How thick the cloud itself is. Higher is more solid, with darker undersides; lower is thin and hazy.");
-            AddSlider(ref y, "Light from sky and ground", 0f, 2f, 2, () => WeatherState.CloudUnderlight, v => WeatherState.CloudUnderlight = v, 1f, null,
-                "The light that reaches cloud from all round and not straight from the sun: sunlight the air overhead has scattered down, and sunlight the lit ground below sends back up. It is what lights the underside and the shaded folds. Both are worked out from the sun where the cloud is, so they redden and fail with it at the edge of night, and the sky gives a little for a short while after (twilight). 1 is as worked out; 0 leaves cloud lit by the sun alone, black wherever the sun does not reach.");
-
-            AddSlider(ref y, "Sky light on the world", 0f, 0.1f, 4, () => WeatherState.SkyLight, v => WeatherState.SkyLight = v, 0.03f, null,
-                "The game lights everything, besides its sun, with one even light from all round that knows nothing of this sky: so at sunset the ground is black under a sky half full of blazing cloud. With this, the sky as it is drawn (cloud, air and the lit ground, all round you) lights the ground, ships and characters: each surface by the part of the sky it faces, so what faces the red cloud is red and what faces the dark side stays dark. 1 is the light as worked out; higher is more. At 0 the game's own light is left as it is. Needs the Shaders button (or a restart) once after this was added.");
-            AddSlider(ref y, "Sky light indoors", 0f, 1f, 2, () => WeatherState.SkyLightIndoors, v => WeatherState.SkyLightIndoors = v, 0.15f, null,
-                "How much of the light from all round reaches what is in a sealed room or under a roof, and how much of the sky is mirrored in glossy surfaces there. The game's lighting does not know indoors from out, so without this every floor inside a building mirrors the sky and looks wet. At 0 nothing indoors gets any (lamps and the sun through an opening still light it); at 1 indoors is lit as the open is. Goes by the same maps of shelter as keep the rain off.");
-            AddSlider(ref y, "Game's own fill light kept", 0f, 1f, 2, () => WeatherState.SkyLightKeeps, v => WeatherState.SkyLightKeeps = v, 0.15f, null,
-                "How much of the game's own even light from all round is kept beside the sky's light above. It lights indoors as well as out, so a little of it keeps rooms and deep shadow from going quite black; at 1 it is all still there and the sky's light is added on top.");
-            AddSlider(ref y, "Shadows on the ground", 0f, 1f, 2, () => WeatherState.CloudGroundShadow, v => WeatherState.CloudGroundShadow = v, 0.6f, null,
-                "How dark the shadow of the cloud is on the ground, on ships and on anything else under it. At 1 no direct sunlight gets through thick cloud. How dark a cloud's shadow is follows how thick the cloud is between the ground and the sun: a thin cloud takes off a little of the sunlight, an ordinary heap about half, a deep tower nearly all of it, because light is thrown about inside cloud and much of it still comes out underneath. (Cloud density changes it too, as it changes how thick the cloud is.)");
-            AddToggle(ref y, "Shadows in the game's sunlight", () => WeatherState.CloudSunShadow, v => WeatherState.CloudSunShadow = v,
-                "On: cloud shadow is given to the game's own lighting as shadow, the same as the shadow of a mountain. Only sunlight is cut; lamps, glowing things and the light of the sky are not, and the game's haze lies over the shadow as it does over everything else. Off: the shadow is laid over the finished picture, which dims everything alike, haze included, and looks pasted on at a distance. Needs the game's shadows turned on in its graphics settings; if they are off, the old way is used.");
-            AddSlider(ref y, "Overcast dimming", 0f, 1f, 2, () => WeatherState.CloudOvercast, v => WeatherState.CloudOvercast = v, 0.5f, null,
-                "How much thick cloud overhead dims the light of the sky on everything near you: the soft light that fills the shade, not the sun. It does nothing under a clear or lightly clouded sky. It comes in as the model's cloud where you are passes about a third cover, is full at about four fifths or wherever it rains, and eases in and out over a few seconds. At 1, full overcast leaves 15% of the sky's light. The line at the bottom of this page says what it is doing now.");
 
         }
 
@@ -732,13 +884,72 @@ namespace WeatherSurfaces
             AddSlider(ref y, "Haze extra patchiness", 0f, 1f, 2, () => WeatherState.AirMistPatchy, v => WeatherState.AirMistPatchy = v, 0f, null,
                 "Where the haze lies already follows the weather model's humidity closely: wet ground and dry, air that has given up its water as cloud, damp air carried in on the wind. That is what makes it lie in one valley and not the next and come and go as the weather moves, and Haze humidity contrast says how strongly. This adds something that is not from the model, for when that is not variety enough: noise that gathers the haze into banks some ten or twenty kilometres across, drifting and changing slowly. At 0, the default, there is none of it. It never puts haze where the air is too dry for it.");
 
-            AddSection(ref y, "Light in the air");
+
+            AddSection(ref y, "Colour of the air");
+            AddSlider(ref y, "Far cloud reddening", 0f, 1f, 2, () => WeatherState.FarRedden, v => WeatherState.FarRedden = v, 0.5f, null,
+                "How much cloud and rain a long way off are reddened by the air they are seen through. Air takes the blue out of what is seen through it first, then the green: far white cloud goes cream, then pink, then orange, the more air and the more haze there is in front of it. At 1 this is all that the air does, which with a lot of haze set turns every cloud near the horizon a strong orange-pink, in daylight as at sunset. Lower keeps far cloud paler. 0: far cloud keeps its own colour. The ground and ships are not changed by this.");
             AddSlider(ref y, "Sunset colour", 0f, 4f, 2, () => WeatherState.CloudSunset, v => WeatherState.CloudSunset = v, 1f, null,
                 "How much the air takes out of low sunlight. Sunlight near the edge of night has come a long way through the air, which takes the blue out first: yellow, then orange, then deep red, then nothing. 1 is clean air, as on a clear day on Earth. Higher is dustier, damper air: deeper red, and the light gives out a little sooner, so the dark edge moves a little towards the day. How wide the band of colour is belongs to the next setting, not this one.");
             AddSlider(ref y, "Sunset band (world size)", 0.02f, 2f, 2, () => WeatherState.SunsetWorld, v => WeatherState.SunsetWorld = v, 1f, null,
                 "How wide the band of colour at the edge of night is. What sets it in life is how big the world is against the depth of its air. On a big world a low sun's light runs nearly level through the air for a very long way, so it reddens deeply and is gone within a few degrees of the edge: a narrow, rich band. On a small world the ground curves away, the light is soon out of the air again, and the colour is weak and spread wide. This is the size of world the light is worked out for, in Earths: 1 gives the Earth's band, in proportion, on this planet. Lower widens and weakens it, down to this planet's true size, which is as low as it goes.");
+        }
+
+        // Everything under LIGHTING: where light and shadow fall, for all that is drawn in the sky and under it. In the order
+        // the light goes: first the one record of cloud shadow that everything reads, then what that shadow does to the
+        // ground, then to the air, and last the light that does not come straight from the sun at all.
+        private void LightingPage(ref float y)
+        {
+            AddSection(ref y, "Light volume");
+            AddToggle(ref y, "Shared light volume", () => WeatherState.LightVolume, v => WeatherState.LightVolume = v,
+                "On: how much cloud lies between each place and the sun is worked out once, for a coarse grid that fills the weather all round you, and the cloud, the air, the rain and the blown snow all read it from there. They agree with one another about where the shadow is, and a step through cloud costs far less, because it no longer looks all the way to the sun for itself. Off: each of them works out its own shadow, as before. Turn it off and on to compare. The line under these settings says how the grid is laid out just now.");
+            AddSlider(ref y, "Cells across", 64f, 384f, 0, () => WeatherState.LightVolSide, v => WeatherState.LightVolSide = v, 192f, null,
+                "How many cells the grid has from side to side. It reaches as far as cloud can be seen, and its cells are smallest near you: with 192, about fifty metres there. More cells give a finer edge to the shadow of one cloud on another and on the air, and cost more to work out, in proportion to the square of this. The shadow close in, of one bulge of a cloud on the next, is not taken from the grid and does not get coarser with fewer cells. (Set in steps of sixteen.)");
+            AddSlider(ref y, "Levels", 8f, 64f, 0, () => WeatherState.LightVolLevels, v => WeatherState.LightVolLevels = v, 32f, null,
+                "How many levels the grid has between the cloud base and the top of the weather. They are close together low down, where most of the cloud is. More levels follow the height of the shadow inside tall cloud more closely, and cost more in proportion.");
+            AddSlider(ref y, "Worked out afresh over (frames)", 1f, 64f, 0, () => WeatherState.LightVolFrames, v => WeatherState.LightVolFrames = v, 8f, null,
+                "Over how many frames the whole grid is worked out again. At 1 all of it is done every frame, which costs the most and is never needed: cloud and the sun move slowly. At 8, an eighth of it each frame, and the shadow everything reads is at most a fraction of a second old. Higher costs less still; set very high, shadow can be seen to lag behind fast cloud at a high time speed.");
+            MyGuiControlLabel volume = Label(string.Empty, new Vector2(Left, y), 0.48f, "White");
+            volume.OriginAlign = MyGuiDrawAlignEnum.HORISONTAL_LEFT_AND_VERTICAL_TOP;
+            Add(volume);
+            _readouts.Add(new ReadoutBinding(volume, () => "Light volume: " + Sky.VolumeStatus));
+            y += 0.03f;
+
+            AddSection(ref y, "Cloud shadow on the world");
+            AddSlider(ref y, "Shadows on the ground", 0f, 1f, 2, () => WeatherState.CloudGroundShadow, v => WeatherState.CloudGroundShadow = v, 0.6f, null,
+                "How dark the shadow of the cloud is on the ground, on ships and on anything else under it. At 1 no direct sunlight gets through thick cloud. How dark a cloud's shadow is follows how thick the cloud is between the ground and the sun: a thin cloud takes off a little of the sunlight, an ordinary heap about half, a deep tower nearly all of it, because light is thrown about inside cloud and much of it still comes out underneath. (Cloud density changes it too, as it changes how thick the cloud is.)");
+            AddToggle(ref y, "Shadows in the game's sunlight", () => WeatherState.CloudSunShadow, v => WeatherState.CloudSunShadow = v,
+                "On: cloud shadow is given to the game's own lighting as shadow, the same as the shadow of a mountain. Only sunlight is cut; lamps, glowing things and the light of the sky are not, and the game's haze lies over the shadow as it does over everything else. Off: the shadow is laid over the finished picture, which dims everything alike, haze included, and looks pasted on at a distance. Needs the game's shadows turned on in its graphics settings; if they are off, the old way is used.");
+            AddToggle(ref y, "Ground shadow from the light volume", () => WeatherState.GroundShadowFromVolume, v => WeatherState.GroundShadowFromVolume = v,
+                "On: the shadow of cloud on the ground, on ships and on everything else is read from the light volume, the same record the cloud, the air and the rain read. It costs next to nothing and agrees with them exactly; its edge is as soft as the volume's cells are wide (more Cells across, above, sharpens it). Off: it is worked out for itself, by looking through the cloud towards the sun ten times for every pixel of the shadow, with all the cloud's finest detail: a crisper edge to the shadow of a small cloud, and one of the dearest things the sky does.");
+            AddSlider(ref y, "Overcast dimming", 0f, 1f, 2, () => WeatherState.CloudOvercast, v => WeatherState.CloudOvercast = v, 0.5f, null,
+                "How much thick cloud overhead dims the light of the sky on everything near you: the soft light that fills the shade, not the sun. It does nothing under a clear or lightly clouded sky. It comes in as the model's cloud where you are passes about a third cover, is full at about four fifths or wherever it rains, and eases in and out over a few seconds. At 1, full overcast leaves 15% of the sky's light. The line at the bottom of this page says what it is doing now.");
+
+            AddSection(ref y, "Light and shadow in the air");
+            AddToggle(ref y, "Air grid", () => WeatherState.AirGrid, v => WeatherState.AirGrid = v,
+                "On: the air, with its haze and the shafts of light and shadow in it, is worked out once each frame for a coarse grid that fills your view, from the light volume, and every pixel reads it from there, blended smoothly. There is no grain in it, so none to smooth away, and nothing of it is joined across the outlines of things. Off: the air is walked afresh along every line of sight, as before. Needs the light volume above, and our own air (Atmosphere). The line under these settings says how the grid is laid out.");
+            AddSlider(ref y, "Air grid: places across", 64f, 320f, 0, () => WeatherState.AirGridWide, v => WeatherState.AirGridWide = v, 160f, null,
+                "How many places the grid has across the screen (and in proportion down it). More gives finer edges to shafts of light and to the shadows of hills and ships in the air near you, and costs more in proportion to the square of this. (Set in steps of eight.)");
+            AddSlider(ref y, "Air grid: sheets in depth", 16f, 128f, 0, () => WeatherState.AirGridSheets, v => WeatherState.AirGridSheets = v, 64f, null,
+                "How many sheets the grid has going away from you. They are close together near by and further apart far off. More follows a shadow in the air more closely along your line of sight, and costs more in proportion.");
+            MyGuiControlLabel airLine = Label(string.Empty, new Vector2(Left, y), 0.48f, "White");
+            airLine.OriginAlign = MyGuiDrawAlignEnum.HORISONTAL_LEFT_AND_VERTICAL_TOP;
+            Add(airLine);
+            _readouts.Add(new ReadoutBinding(airLine, () => "Air grid: " + Sky.AirStatus));
+            y += 0.03f;
             AddSlider(ref y, "Shafts of light", 0f, 10f, 1, () => WeatherState.CloudRays, v => WeatherState.CloudRays = v, 1f, null,
                 "Beams of sunlight and bars of shadow in the air. With our own air on: up to 1, how much of the sunlight is kept from air the sun does not reach (at 1, all of it, which is as it is in life). Past 1 it is pushed further than life: mist and dust in sunlight send more of it towards you, so the beams are brighter. The air in shadow is left as it is, and there is no more or less mist or haze than before. Beams show in mist and dust, so they need some Haze intensity, and humid air, to show at all. With our own air off, this is how strongly the game's picture is dimmed and brightened.");
+
+            AddSection(ref y, "Light from the sky");
+            AddSlider(ref y, "Sky light on the world", 0f, 0.1f, 4, () => WeatherState.SkyLight, v => WeatherState.SkyLight = v, 0.03f, null,
+                "The game lights everything, besides its sun, with one even light from all round that knows nothing of this sky: so at sunset the ground is black under a sky half full of blazing cloud. With this, the sky as it is drawn (cloud, air and the lit ground, all round you) lights the ground, ships and characters: each surface by the part of the sky it faces, so what faces the red cloud is red and what faces the dark side stays dark. 1 is the light as worked out; higher is more. At 0 the game's own light is left as it is. Needs the Shaders button (or a restart) once after this was added.");
+            AddSlider(ref y, "Sky light indoors", 0f, 1f, 2, () => WeatherState.SkyLightIndoors, v => WeatherState.SkyLightIndoors = v, 0.15f, null,
+                "How much of the light from all round reaches what is in a sealed room or under a roof, and how much of the sky is mirrored in glossy surfaces there. The game's lighting does not know indoors from out, so without this every floor inside a building mirrors the sky and looks wet. At 0 nothing indoors gets any (lamps and the sun through an opening still light it); at 1 indoors is lit as the open is. Goes by the same maps of shelter as keep the rain off.");
+            AddSlider(ref y, "Game's own fill light kept", 0f, 1f, 2, () => WeatherState.SkyLightKeeps, v => WeatherState.SkyLightKeeps = v, 0.15f, null,
+                "How much of the game's own even light from all round is kept beside the sky's light above. It lights indoors as well as out, so a little of it keeps rooms and deep shadow from going quite black; at 1 it is all still there and the sky's light is added on top.");
+            AddSlider(ref y, "Light from sky and ground", 0f, 2f, 2, () => WeatherState.CloudUnderlight, v => WeatherState.CloudUnderlight = v, 1f, null,
+                "The light that reaches cloud from all round and not straight from the sun: sunlight the air overhead has scattered down, and sunlight the lit ground below sends back up. It is what lights the underside and the shaded folds. Both are worked out from the sun where the cloud is, so they redden and fail with it at the edge of night, and the sky gives a little for a short while after (twilight). 1 is as worked out; 0 leaves cloud lit by the sun alone, black wherever the sun does not reach.");
+            AddSlider(ref y, "Sky and ground colour on cloud", 0f, 4f, 2, () => WeatherState.CloudAmbientColour, v => WeatherState.CloudAmbientColour = v, 1f, null,
+                "How much of their own colour the light of the sky and the light thrown up by the ground give the cloud. The slider above sets how strong that light is; this sets how coloured. At 0 it lights the cloud just as brightly but white. At 1 it has the colour it really has there: blue from a clear sky by day, warm and then red towards the edge of night. Higher pushes that colour further than it is. The sun's own light on the cloud is not changed.");
         }
 
         // Everything under SETTINGS: how the plugin runs and what it costs, the switches for finding faults, and what it is doing now.
@@ -749,14 +960,18 @@ namespace WeatherSurfaces
                 "Off: when the game is paused the weather is held as it is. The planet's weather stops, the cloud stops drifting and changing, the gusts stand still and no lightning strikes; it all goes on from where it was when the game does. So a sky you like is still there when you come back. On: the weather goes on running while the game is paused, as it used to.");
 
             AddSection(ref y, "Cost");
-            AddSlider(ref y, "Draw scale (1/x)", 1f, 4f, 0, () => WeatherState.CloudScale, v => WeatherState.CloudScale = v, 2f, null,
+            AddSlider(ref y, "Draw scale (1/x)", 1f, 8f, 0, () => WeatherState.CloudScale, v => WeatherState.CloudScale = v, 2f, null,
                 "The cloud is worked out on a picture this many times smaller than the screen each way, and built up to full size over several frames. At 2 a quarter of the pixels are worked out each frame, at 3 a ninth, at 4 a sixteenth. This is the setting that saves the most. 1 works out every pixel every frame.");
             AddSlider(ref y, "Build-up (frames)", 1f, 128f, 0, () => WeatherState.CloudFrames, v => WeatherState.CloudFrames = v, 12f, null,
-                "How many frames the picture of the cloud is built up over. More is smoother and sharper when you are still, but cloud takes longer to settle after you turn or move fast. 1 shows each frame's rough picture as it is.");
+                "How long the picture of the cloud is built up over. One pixel of each block (the draw scale, squared) is worked out each frame, and every pixel keeps a running average of the answers that land on it and right beside it. At a draw scale of 1 or 2 the average reaches back about this many frames; at higher scales, this many times half the scale. More is steadier, above all on thin edges of cloud, and slower to follow cloud that is changing; fewer is quicker and grainier. While the camera is moving fast the average is cut back to about one round of the block, so the picture keeps up.");
+            AddSlider(ref y, "Shared with neighbouring pixels (pixels)", 0f, 2f, 2, () => WeatherState.PixelShare, v => WeatherState.PixelShare = v, 1f, null,
+                "How far the answer worked out for one pixel is shared with the pixels beside it as the picture is built up. At 0 each pixel is built from its own turns alone: the sharpest picture possible, and at a draw scale of 4 a pixel has one turn in sixteen frames, so thin edges of cloud crawl with grain. At 1 a pixel also takes the answers that land one pixel away at about half weight, and those two away at about an eighth: five or six times as much goes into each pixel, grain falls to well under half, and edges are softened by about a pixel. At 2 it is steadier and softer again. Has no effect at a draw scale of 1.");
             AddSlider(ref y, "Step at your position (m)", 20f, 300f, 0, () => WeatherState.StepNear, v => WeatherState.StepNear = v, 90f, null,
                 "Each line of sight is walked through the cloud in steps. This is the length of a step right where you are: shorter shows finer shapes and less grain in cloud close to you, and costs more. Steps get longer evenly from here out to the far distance below.");
             AddSlider(ref y, "Step at the far distance (m)", 50f, 3000f, 0, () => WeatherState.StepFar, v => WeatherState.StepFar = v, 400f, null,
                 "The length of a step at the far distance set below. Longer is cheaper and makes cloud out there coarser. Beyond the far distance steps go on getting longer at the same rate.");
+            AddSlider(ref y, "Detail the steps can find", 0f, 3f, 2, () => WeatherState.DetailBySteps, v => WeatherState.DetailBySteps = v, 1f, null,
+                "The walk's steps get longer the further off the cloud is (the two settings above). Noise whose lumps are smaller than a step cannot be found by the walk as shapes: each line of sight hits a lump or misses by chance, differently every frame, and the thin edges of far cloud crawl with grain that never settles. At 1, each size of noise (Level 2, Edge 1, Edge 2, and the towers' edges) has its shapes in full only as far out as a step is no longer than one of its lumps, and by where a step is two lumps long it is evened out: it cuts the cloud back by the same amount on the whole, without the shapes. So far cloud is the size it is near to, with a plainer edge and a still one. Higher is stricter (stiller, plainer sooner); lower lets detail go further out, grain and all; 0 turns this off. To keep detail further out without the grain, shorten the step at the far distance.");
             AddSlider(ref y, "Far air steps", 8f, 64f, 0, () => WeatherState.AirStepsFar, v => WeatherState.AirStepsFar = (float)Math.Round(v), 20f, null,
                 "How many steps the air and haze beyond the nearest stretch are walked in, on each line of sight. This is separate from the cloud's steps. More, and shafts of light and cloud shadow far off in the haze are found and keep their edges; fewer, and they smear into an even dimming. Each step costs the same, so 40 is about twice the work of 20 for that part of the picture.");
             AddSlider(ref y, "Far distance (km)", 2f, 150f, 0, () => WeatherState.StepFarAt * 0.001f, v => WeatherState.StepFarAt = v * 1000f, 30f, null,
@@ -775,22 +990,12 @@ namespace WeatherSurfaces
             MyGuiControlLabel clouds = Label(string.Empty, new Vector2(Left, y), 0.48f, "White");
             clouds.OriginAlign = MyGuiDrawAlignEnum.HORISONTAL_LEFT_AND_VERTICAL_TOP;
             Add(clouds);
-            _readouts.Add(new ReadoutBinding(clouds, () => Sky.Status + "\n" + WeatherState.OvercastStatus));
+            _readouts.Add(new ReadoutBinding(clouds, () => Sky.Status + "\nReal pixels: " + Sky.PixelStatus + "\n" + WeatherState.OvercastStatus));
             y += 0.13f;
 
             AddSection(ref y, "Finding faults");
             AddToggle(ref y, "Sky drawn before glass and flames", () => WeatherState.SkyBeforeGlass, v => WeatherState.SkyBeforeGlass = v,
                 "On: the cloud, rain, air and lightning are drawn before the game's see-through things, where its own clouds would be. Glass and the drops on it then go over the sky as they should: a drop shows the cloud and the lightning behind it, and is not washed out against a cloudy sky; thruster flames and smoke are not dimmed by cloud that is behind them. Off: as it was, the sky laid over everything at the end. Turn it off if the sun's disc, or flames and lights far off, show through cloud that should hide them: those are drawn by the game after this point.");
-            AddToggle(ref y, "Test: cloud not built up over frames", () => WeatherState.KeepCloudOff, v => WeatherState.KeepCloudOff = v,
-                "For finding which layer a smear or a ghost comes from. On: the picture of the cloud and rain against the sky is each frame's own, as it comes, with nothing kept from the frames before. It will be grainy. If a fault goes away with this on, it comes from what is kept of the cloud.");
-            AddToggle(ref y, "Test: cloud over solid things not built up", () => WeatherState.KeepSolidOff, v => WeatherState.KeepSolidOff = v,
-                "For finding faults. On: the cloud and rain in front of the ground, ships and moons are each frame's own, with nothing kept. Grainy over hills in rain. If a fault goes away with this on, it comes from what is kept in front of solid things.");
-            AddToggle(ref y, "Test: air and haze not built up", () => WeatherState.KeepAirOff, v => WeatherState.KeepAirOff = v,
-                "For finding faults. On: the air, the haze and the shafts of light in it are each frame's own, as they were before they were smoothed over frames. If a fault goes away with this on, it comes from what is kept of the air.");
-            AddToggle(ref y, "Fix: trust kept pictures less when moving fast", () => WeatherState.KeepByMotion, v => WeatherState.KeepByMotion = v,
-                "On (as it should be): the faster things shift across the screen by your own moving, the more of each frame's own picture is used and the less of what was kept, so flying fast past cloud it does not smear; a little grainier while you do. Off: as it was. Here to compare.");
-            AddToggle(ref y, "Fix: solid things share the sky's cloud picture", () => WeatherState.KeepCutOnly, v => WeatherState.KeepCutOnly = v,
-                "On (as it should be): the ground, a ship or a moon only gets its own picture of the cloud and rain where it actually hides some of them. Under a deck of cloud seen from above, or behind all the cloud, it uses the same picture as the sky beside it, so the ground does not show through the cloud. Off: as it was. Here to compare.");
             AddSlider(ref y, "Sky light fault test", 0f, 2f, 0, () => WeatherState.SkyLightTest, v => WeatherState.SkyLightTest = (float)Math.Round(v), 0f, null,
                 "Only for finding the cause of the black flashing shapes; it is not saved. 0: as normal. 1: the sky's light is worked out once and then left as it is (the passes that work it out stop running). 2: it goes on being worked out, but is not handed to the game's lighting.");
 
@@ -805,18 +1010,22 @@ namespace WeatherSurfaces
         // Everything under PRECIPITATION: the rain seen falling from the cloud at a distance, and the wind near the camera.
         private void PrecipPage(ref float y)
         {
+            if (_kind == KindSnow)
+            {
+                SnowPage(ref y);
+                return;
+            }
+
+            if (_kind == KindDust)
+            {
+                AddSection(ref y, "Dust");
+                Add(Label("Nothing here yet: dust storms are not built.", new Vector2(Left, y), 0.56f, "White"));
+                y += 0.030f;
+                return;
+            }
+
             AddSection(ref y, "Rain volumes");
-            AddSlider(ref y, "Amount", 0f, 10f, 2, () => WeatherState.PrecipDensity, v => WeatherState.PrecipDensity = v, 1f, null,
-                "One scale on all the rain there is: how thick it is drawn falling, and with it how hard it is felt where you are and how fast it wets the ground where it lands. How hard it rains at any one place is not set here: that comes from the weather. It falls under towers that are at or near their full height (none while a tower is still building), harder under taller ones, and lightly and widely under thick layer cloud where the weather model has rain. It is drawn as part of the air, a grey curtain hanging from the cloud base, so it reaches as far as the cloud does and shafts of sunlight show up in it. 0 draws none.");
-            AddSlider(ref y, "Edge sharpness", 0.25f, 20f, 2, () => WeatherState.PrecipSharp, v => WeatherState.PrecipSharp = v, 3f, null,
-                "How clearly a shower ends at its sides. Low, and rain thins away gradually into the clear air round it. Higher, and it comes in over a narrower and narrower edge, so a shower is a curtain with sides that can be picked out a long way off. How hard it rains inside the edge is not changed.");
-            AddSlider(ref y, "Cores and gaps", 0f, 1f, 2, () => WeatherState.PrecipDetail, v => WeatherState.PrecipDetail = v, 0.8f, null,
-                "Rain does not fall evenly out of the cloud that makes it. This is how much of it comes down in cores of heavy rain (some 600 m across, with narrower bands on them) with gaps of next to none between, so that one cloud has several separate curtains under it. The pattern is the rain's own, carried along with the cloud; it is not the wind's gusts. Where you stand, the rain on surfaces follows it: it comes on as a core reaches you and eases off as it passes (with \"Model drives the weather here\" on). At 0 it rains evenly under the cloud.");
-            AddSlider(ref y, "Wind slant", 0f, 1f, 2, () => WeatherState.PrecipSlantAuto ? Sky.SlantWorkedOut() : WeatherState.PrecipSlant, v => WeatherState.PrecipSlant = v, 0.15f,
-                new AutoSwitch(() => WeatherState.PrecipSlantAuto, v => WeatherState.PrecipSlantAuto = v),
-                "How far the rain is left behind its cloud as it falls. A cloud goes along with the wind up where it is, and the wind is slower towards the ground: falling rain is carried by less and less wind, so it drops behind, and a shower's foot is well back from under its cloud, upwind. On Auto this is worked out from how the wind slackens with height (as it does over open country, about twice as strong at the cloud base as at ten metres): the curtain hangs nearly straight under the cloud and sweeps back towards the ground, further in a stronger wind and under a higher cloud; the number shown is the share of the wind the foot is left behind by. Off Auto it is that share as you set it, and the curtain is a straight slant. Which way is always the weather's own wind. At 0 by hand it falls straight down.");
-            AddSlider(ref y, "Gust sheets", 0f, 3f, 2, () => WeatherState.PrecipRipple, v => WeatherState.PrecipRipple = v, 1f, null,
-                "How much the gusts show in falling rain: denser sheets with lighter air between, which sweep along with the wind and hang slanting as the rain does. They are the same gusts as move the grass, and are stronger where the wind is gustier (see Gustiness below). Seen in rain within a few kilometres; further off the sheets are too fine to draw. 0 leaves the rain even.");
+            CurtainSettings(ref y, false);
 
             AddSection(ref y, "Raindrop field");
             AddSlider(ref y, "Falling drops", 0f, 12f, 2, () => WeatherState.RainStreaks, v => WeatherState.RainStreaks = v, 2f, null,
@@ -853,9 +1062,9 @@ namespace WeatherSurfaces
             AddSlider(ref y, "Bolts across the sky", 0f, 1f, 2, () => WeatherState.LightningAcross, v => WeatherState.LightningAcross = v, 0.3f, null,
                 "Of the flashes that do not come to ground, the share that are seen as a channel all the same: running out sideways just under the cloud base for a kilometre or several, forking as it goes, and ending in the air or the cloud further along. The rest stay hidden inside the cloud and only light it. At 0 none is seen; at 1 every flash that is not a ground bolt is.");
             AddSlider(ref y, "Lightning brightness", 0f, 8f, 2, () => WeatherState.LightningLight, v => WeatherState.LightningLight = v, 1f, null,
-                "How bright a flash is: the glow in the cloud and the rain, the bolt, and the light it throws on the ground, ships and you (that last needs Sky light on the world above 0, on the Clouds page).");
+                "How bright a flash is: the glow in the cloud and the rain, the bolt, and the light it throws on the ground, ships and you (that last needs Sky light on the world above 0, on the Atmosphere page).");
             AddSlider(ref y, "Lightning on the ground", 0f, 20f, 2, () => WeatherState.LightningGround, v => WeatherState.LightningGround = v, 1f, null,
-                "How much light a flash throws on the ground, grids and characters, apart from everything else it does: a scale on what its brightness and distance give. The glow in the cloud, the rain and the haze, and the bolt, are not changed by this (Lightning brightness scales all of them together, this included). At 0 a flash lights the sky and not the world. Needs Sky light on the world above 0 (Clouds page).");
+                "How much light a flash throws on the ground, grids and characters, apart from everything else it does: a scale on what its brightness and distance give. The glow in the cloud, the rain and the haze, and the bolt, are not changed by this (Lightning brightness scales all of them together, this included). At 0 a flash lights the sky and not the world. Needs Sky light on the world above 0 (Atmosphere page).");
             AddSlider(ref y, "Lightning colour", 0f, 2f, 2, () => WeatherState.LightningColour, v => WeatherState.LightningColour = v, 1f, null,
                 "How much colour lightning has. At 0 every flash is plain white. At 1 each has the colour lightning really shows: most a blue-white, a good many plainly violet (blue and violet get through air and rain best, and glowing nitrogen adds its own), now and then a pale yellow one seen through a lot of hazy air. Past 1 the colours are pushed further from white. It colours the glow in the cloud and the rain, the light on the ground, and (less) the bolt itself, which is white-hot.");
             AddToggle(ref y, "Thunder made from each flash", () => WeatherState.ThunderMade, v => WeatherState.ThunderMade = v,
@@ -882,6 +1091,82 @@ namespace WeatherSurfaces
                 "A scale on how far the wind lays the grass over. How far it lays it comes from the wind where you are: its direction and strength from the weather model, with the gusts on it, so the grass stands in still air, leans in a breeze, and is flattened in bands that roll downwind in a gale. This multiplies that. Needs the Shaders button (or a restart) once after this was added.");
         }
 
+        // PRECIPITATION, SNOW: what is snow's own, and then the settings of the curtains that snow goes by as rain does.
+        private void SnowPage(ref float y)
+        {
+            AddSection(ref y, "Snow volumes");
+            AddSlider(ref y, "Snow fall speed", 0.3f, 8f, 1, () => WeatherState.SnowFallSpeed, v => WeatherState.SnowFallSpeed = v, 1.5f, null,
+                "How fast snow comes down, in metres a second. Rain falls at about 8; dry snow at 1 to 1.5, wet heavy flakes at 2 or more. The slower it falls the further the wind carries it on the way: a curtain of snow sweeps back behind its cloud several times as far as rain from the same cloud would, and comes to ground that much further from under it. Where the ground is near freezing what falls is part rain and part snow, and falls at a speed between. The snow left on the ground follows: it lies where the curtain as drawn comes down. The flakes seen falling close to you, and the snow that builds up on surfaces, fall at this speed too (while the fall speed on the Surface page is on auto).");
+            AddSlider(ref y, "Snow thickness", 0.25f, 10f, 2, () => WeatherState.SnowDensity, v => WeatherState.SnowDensity = v, 3f, null,
+                "How much thicker falling snow is to look through than rain falling just as hard. Snow hides far more: there is more of it in the air at once, because it falls slowly, and a flake stands in the way of more light than the drop it would melt to. 1: no thicker than rain. 3: usual, a heavy fall is a white wall a few hundred metres deep. Higher: a whiteout.");
+
+            AddSlider(ref y, "Edge sharpness", 0.25f, 20f, 2, () => WeatherState.SnowSharp, v => WeatherState.SnowSharp = v, 3f, null,
+                "How clearly a fall of snow ends at its sides: low, it thins away gradually into the clear air round it; higher, it is a curtain with sides that can be picked out a long way off. Snow's own setting; the rain has its own.");
+            AddSlider(ref y, "Cores and gaps", 0f, 1f, 2, () => WeatherState.SnowDetail, v => WeatherState.SnowDetail = v, 0.5f, null,
+                "How much of the snow comes down in cores of heavy snow with gaps of next to none between, so that one cloud has several separate curtains under it. At 0 it snows evenly under the cloud. Snow's own setting; the rain has its own.");
+            AddSlider(ref y, "Gust sheets", 0f, 3f, 2, () => WeatherState.SnowRipple, v => WeatherState.SnowRipple = v, 1.5f, null,
+                "How much the gusts show in falling snow: denser sheets with lighter air between, sweeping along with the wind. Snow is light and shows them more than rain does. Seen within a few kilometres. 0 leaves it even. Snow's own setting; the rain has its own.");
+
+            AddSection(ref y, "Blowing snow");
+            AddSlider(ref y, "Blowing snow", 0f, 5f, 2, () => WeatherState.SnowDrift, v => WeatherState.SnowDrift = v, 1f, null,
+                "Snow picked up off the ground by the wind: a layer of it a few metres deep streaming over the snow, thick right on the surface and in rolling puffs above, coming in waves with the gusts (the same gusts as make the sheets in falling rain and lay the grass over). It is there wherever snow is lying, as the weather has kept it for the whole planet, and the wind near the ground is over the speed set below. It follows the ground as it is seen, every slope and hollow. Seen along the ground it hides the ground a little way off; looked down on it is faint. This is how thick it is: 0 none, 1 usual, higher a ground blizzard.");
+            AddSlider(ref y, "Blowing snow depth (m)", 0.5f, 40f, 1, () => WeatherState.SnowDriftHeight, v => WeatherState.SnowDriftHeight = v, 5f, null,
+                "How deep the layer of blown snow is in a middling gust, in metres. In a lull it is about half that and in a hard gust half as deep again. A couple of metres is snow snaking along at knee height; ten or twenty is a ground blizzard with the tops of trees standing out of it.");
+            AddSlider(ref y, "Blowing snow likelihood", 0f, 4f, 2, () => WeatherState.SnowDriftLikely, v => WeatherState.SnowDriftLikely = v, 1f, null,
+                "How readily a given wind lifts snow off the ground. Blown snow goes by the wind near the ground where you are, as the weather model has it (the same wind as leans the grass and the falling snow, and is heard), and fades in as that wind rises through the speed set below, in the gusts first. This scales how that wind is counted: at 2 a wind of half the speed does as much, and more of each gust carries snow; at 0.5 it takes twice the wind and only the heart of the hardest gusts has any. 0: never. The STATUS text on the Settings page shows the wind here.");
+            AddSlider(ref y, "Blowing snow brightness", 0f, 5f, 2, () => WeatherState.SnowDriftBright, v => WeatherState.SnowDriftBright = v, 1f, null,
+                "A scale on how bright blown snow is. At 1 it is lit as falling snow is: by the sun where cloud and near things let it through, and by the sky and the ground.");
+            AddSlider(ref y, "Blowing snow whiteness", 0f, 1f, 2, () => WeatherState.SnowDriftWhite, v => WeatherState.SnowDriftWhite = v, 0.6f, null,
+                "The colour of blown snow. At 0 it is the colour of the light that falls on it: warm in low sun, and in the shade the blue of the sky. At 1 it is white (grey, in dim light) whatever lights it. Between, between.");
+            AddSlider(ref y, "Blowing snow distance (m)", 20f, 570f, 0, () => WeatherState.SnowDriftFar, v => WeatherState.SnowDriftFar = v, 300f, null,
+                "How far from you blown snow is drawn. It is all there out to half this distance and thins away to none at the whole of it. No further than 570 m: it lies on the real ground, which is read from the game for that far round you.");
+            AddSlider(ref y, "Blowing snow from (m/s)", 1f, 20f, 1, () => WeatherState.SnowDriftWind, v => WeatherState.SnowDriftWind = v, 7f, null,
+                "The wind near the ground at which lying snow starts to lift, in metres a second, by the weather model's wind where you are. It comes in gradually from this speed and is all there at not quite twice it. It is a thing of the gusts: only ever in the sheets of faster air that sweep along with the wind, never between them. So in a wind near this speed there are a few streamers where the hardest gusts pass, and in a gale most of the ground is streaming. Lower, and snow blows in any breeze; higher, only in a gale.");
+
+            AddSection(ref y, "Snowflake field");
+            AddSlider(ref y, "Falling flakes", 0f, 12f, 2, () => WeatherState.SnowFlakes, v => WeatherState.SnowFlakes = v, 3f, null,
+                "How dense the snow seen falling close to you is: a scale on what the weather gives. Each flake goes by how hard it is snowing where that flake is (the same snow as is drawn falling from the cloud): none where it is clear, and this many to a place where it is heaviest. Rain has its own setting for its drops; this one changes nothing about rain.");
+            AddSlider(ref y, "Flake size (x)", 0.2f, 8f, 2, () => WeatherState.SnowFlakeSize, v => WeatherState.SnowFlakeSize = v, 1f, null,
+                "A scale on how big each flake is. At 1 a flake is about two centimetres across close to.");
+            AddSlider(ref y, "Flake size with distance", 0.1f, 6f, 2, () => WeatherState.SnowFlakeGrow, v => WeatherState.SnowFlakeGrow = v, 1f, null,
+                "How big flakes are drawn as they get further off. A flake a few tens of metres away is less than a pixel: it is never drawn smaller than about a pixel for its distance, and this scales that least size. Higher, and far snow is made of bigger, plainer dots; lower, finer and fainter.");
+            AddSlider(ref y, "Flake distance (m)", 35f, 600f, 0, () => WeatherState.SnowFlakeFar, v => WeatherState.SnowFlakeFar = v, 100f, null,
+                "How far off falling flakes are drawn. Beyond it only the white of the distant snow is left. Further costs a little more.");
+            AddSlider(ref y, "Flake speed (x)", 0.05f, 4f, 2, () => WeatherState.SnowFlakeSpeed, v => WeatherState.SnowFlakeSpeed = v, 1f, null,
+                "A scale on how fast the flakes are seen to go by. At 1 they go at the speed the snow is really passing you: its own fall (Snow fall speed, above) and the wind. It changes only what is seen.");
+            AddSlider(ref y, "Flake opacity (x)", 0f, 4f, 2, () => WeatherState.SnowFlakeShow, v => WeatherState.SnowFlakeShow = v, 1f, null,
+                "A scale on how solid the flakes are: lower, fainter and more see-through; higher, more solid.");
+            AddSlider(ref y, "Lamp light on flakes", 0f, 4f, 2, () => WeatherState.SnowFlakeLamp, v => WeatherState.SnowFlakeLamp = v, 1f, null,
+                "How strongly lamps light the snow falling through their reach: the suit light, and working lights and spotlights near by. At 0 lamps do not light the flakes at all.");
+
+            AddSection(ref y, "Shared with rain");
+            Add(Label("One setting for both: changing these changes rain as well.", new Vector2(Left, y), 0.50f, "White"));
+            y += 0.026f;
+            CurtainSettings(ref y, true);
+        }
+
+        // The settings of what falls from the cloud that rain and snow both go by: there is one of each, shown on both pages.
+        // (`sharedOnly`: only the three that rain and snow have one of between them. The other three are the rain's; snow has its own.)
+        private void CurtainSettings(ref float y, bool sharedOnly)
+        {
+            AddSlider(ref y, "Amount", 0f, 10f, 2, () => WeatherState.PrecipDensity, v => WeatherState.PrecipDensity = v, 1f, null,
+                "One scale on all the rain there is: how thick it is drawn falling, and with it how hard it is felt where you are and how fast it wets the ground where it lands. How hard it rains at any one place is not set here: that comes from the weather. It falls under towers that are at or near their full height (none while a tower is still building), harder under taller ones, and lightly and widely under thick layer cloud where the weather model has rain. It is drawn as part of the air, a grey curtain hanging from the cloud base, so it reaches as far as the cloud does and shafts of sunlight show up in it. 0 draws none.");
+            if (!sharedOnly)
+                AddSlider(ref y, "Edge sharpness", 0.25f, 20f, 2, () => WeatherState.PrecipSharp, v => WeatherState.PrecipSharp = v, 3f, null,
+                "How clearly a shower ends at its sides. Low, and rain thins away gradually into the clear air round it. Higher, and it comes in over a narrower and narrower edge, so a shower is a curtain with sides that can be picked out a long way off. How hard it rains inside the edge is not changed.");
+            AddSlider(ref y, "Soften far rain", 0f, 2f, 2, () => WeatherState.RainSoften, v => WeatherState.RainSoften = v, 1f, null,
+                "Rain a long way off is made soft, to be rid of its grain: it is seen through all the rain and mist in between, and has no fine detail to keep. Nothing is done to rain within three hundred metres, so a sheet of rain beside you keeps its edge and the bands in it; from there the softening widens with distance, to its full width at two kilometres. 0: none, far rain as sharp and as grainy as it comes. 1: usual. 2: twice as wide, smoother still and with less shape to far curtains.");
+            if (!sharedOnly)
+                AddSlider(ref y, "Cores and gaps", 0f, 1f, 2, () => WeatherState.PrecipDetail, v => WeatherState.PrecipDetail = v, 0.8f, null,
+                "Rain does not fall evenly out of the cloud that makes it. This is how much of it comes down in cores of heavy rain (some 600 m across, with narrower bands on them) with gaps of next to none between, so that one cloud has several separate curtains under it. The pattern is the rain's own, carried along with the cloud; it is not the wind's gusts. Where you stand, the rain on surfaces follows it: it comes on as a core reaches you and eases off as it passes (with \"Model drives the weather here\" on). At 0 it rains evenly under the cloud.");
+            AddSlider(ref y, "Wind slant", 0f, 1f, 2, () => WeatherState.PrecipSlantAuto ? Sky.SlantWorkedOut() : WeatherState.PrecipSlant, v => WeatherState.PrecipSlant = v, 0.15f,
+                new AutoSwitch(() => WeatherState.PrecipSlantAuto, v => WeatherState.PrecipSlantAuto = v),
+                "How far the rain is left behind its cloud as it falls. A cloud goes along with the wind up where it is, and the wind is slower towards the ground: falling rain is carried by less and less wind, so it drops behind, and a shower's foot is well back from under its cloud, upwind. On Auto this is worked out from how the wind slackens with height (as it does over open country, about twice as strong at the cloud base as at ten metres): the curtain hangs nearly straight under the cloud and sweeps back towards the ground, further in a stronger wind and under a higher cloud; the number shown is the share of the wind the foot is left behind by. Off Auto it is that share as you set it, and the curtain is a straight slant. Which way is always the weather's own wind. At 0 by hand it falls straight down.");
+            if (!sharedOnly)
+                AddSlider(ref y, "Gust sheets", 0f, 3f, 2, () => WeatherState.PrecipRipple, v => WeatherState.PrecipRipple = v, 1f, null,
+                "How much the gusts show in falling rain: denser sheets with lighter air between, which sweep along with the wind and hang slanting as the rain does. They are the same gusts as move the grass, and are stronger where the wind is gustier (see Gustiness below). Seen in rain within a few kilometres; further off the sheets are too fine to draw. 0 leaves the rain even.");
+        }
+
         private void AddTab(Vector2 position, float width, string caption, int group, string tooltip)
         {
             WsButton button = SmallButton(position, tooltip, width);
@@ -889,6 +1174,33 @@ namespace WeatherSurfaces
             button.CaptionScale = 0.56f;
             Add(button);
             _toggles.Add(new ToggleBinding(caption, button, () => { _group = group; _rebuild = true; }, () => caption, () => _group == group));
+        }
+
+        private void AddSub(Vector2 position, float width, string caption, int kind, bool surface, string tooltip)
+        {
+            WsButton button = SmallButton(position, tooltip + " A bar along the foot of the button marks the material in use now: steady if picked by hand, slowly breathing if the temperature chose it.", width);
+            button.Size = new Vector2(width, 0.026f);
+            button.CaptionScale = 0.50f;
+            button.Sub = true;
+            button.Mark = () => InUse(kind);
+            Add(button);
+            _toggles.Add(new ToggleBinding((surface ? "Surface " : "Precipitation ") + caption, button, () =>
+            {
+                if (surface)
+                {
+                    if (_surfaceKind != kind)
+                        ScrollAt[GroupSurface] = 0f;    // another page: from its top
+                    _surfaceKind = kind;
+                }
+                else
+                {
+                    if (_kind != kind)
+                        ScrollAt[GroupPrecip] = 0f;
+                    _kind = kind;
+                }
+
+                _rebuild = true;
+            }, () => caption, () => (surface ? _surfaceKind : _kind) == kind));
         }
 
         private void AddMaterial(Vector2 position, string caption, int type)
@@ -913,7 +1225,7 @@ namespace WeatherSurfaces
             }
 
             // A different page was asked for, or the material was changed from outside (a chat command).
-            if (_rebuild || (_group == GroupSurface && WeatherState.Type != _builtType))
+            if (_rebuild)
             {
                 _rebuild = false;
                 WsSlider.LetGo();
@@ -988,6 +1300,10 @@ namespace WeatherSurfaces
                 .Append(", amount ").Append(WeatherState.RainDropAmountNow.ToString("0.0", c)).Append(WeatherState.RainDropAmountAuto ? " (auto)" : " (by hand)")
                 .Append("; frost built ").Append(ShelterFeed.FrostBuiltRaw.ToString("0.00", c))
                 .Append("; ground map deepest ").Append(Land.Most.ToString("0.00", c)).Append('.');
+            sb.AppendLine().Append("  Lying on the ground here, as the planet keeps it: snow ").Append(WeatherMap.HereSnow.ToString("0.00", c));
+            if (WeatherMap.HereSnow > 0.01f)
+                sb.Append(" (it came from ").Append(WeatherMap.HereSnowFrom.ToString("0", c)).Append(" degrees)");
+            sb.Append(", wet ").Append(WeatherMap.HereWetGround.ToString("0.00", c)).Append('.');
             return sb.ToString();
         }
 
@@ -1543,6 +1859,15 @@ namespace WeatherSurfaces
             /// <summary>A button that does something when clicked and has no on or off state.</summary>
             public bool Plain;
 
+            /// <summary>One of a row of pages inside a group: drawn a shade apart from the groups' own tabs.</summary>
+            public bool Sub;
+
+            /// <summary>If set: a bar along the foot of the button while this gives 1 (steady) or 2 (slowly breathing).</summary>
+            public Func<int> Mark;
+            private static readonly Color SubOnFill = new Color(40, 122, 142, 255);
+            private static readonly Color SubOffFill = new Color(24, 33, 38, 255);
+            private static readonly Color MarkFill = new Color(150, 224, 240, 255);
+
             public WsButton(Vector2 position, Vector2 size, string toolTip)
                 : base(position: position, visualStyle: MyGuiControlButtonStyleEnum.Rectangular, size: size,
                     originAlign: MyGuiDrawAlignEnum.HORISONTAL_CENTER_AND_VERTICAL_CENTER, toolTip: toolTip, text: new StringBuilder(string.Empty), textScale: 0.52f)
@@ -1557,7 +1882,15 @@ namespace WeatherSurfaces
 
                 Vector2 topLeft = GetPositionAbsoluteTopLeft();
                 Vector2 size = Size;
-                MyGuiManager.DrawRectangle(topLeft, size, Fade(Plain ? PlainFill : Lit ? OnFill : OffFill, transitionAlpha));
+                MyGuiManager.DrawRectangle(topLeft, size, Fade(Plain ? PlainFill : Sub ? (Lit ? SubOnFill : SubOffFill) : Lit ? OnFill : OffFill, transitionAlpha));
+
+                int mark = Mark != null ? Mark() : 0;
+                if (mark > 0)
+                {
+                    float breath = mark == 2 ? 0.55f + 0.45f * (float)Math.Sin(Environment.TickCount * 0.0035) : 1f;
+                    const float foot = 0.0024f;
+                    MyGuiManager.DrawRectangle(new Vector2(topLeft.X + size.X * 0.2f, topLeft.Y + size.Y - foot), new Vector2(size.X * 0.6f, foot), Fade(MarkFill, transitionAlpha * breath));
+                }
 
                 if (IsMouseOver)
                 {

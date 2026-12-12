@@ -59,6 +59,9 @@ namespace WeatherSurfaces
         // ---- the coarse map: the wind and the great risings and sinkings of the air -------------------------------
 
         private static readonly float[] WindE = new float[N], WindN = new float[N], Lift = new float[N];
+        // How far inside a low each place is (above nought, to about one and a half at the middle of a deep one), or a high
+        // (below nought): on the coarse map, and brought to each fine cell. See FindWind and Step.
+        private static readonly float[] Deep = new float[N], Low = new float[FN];
         private static readonly float[] FirstWet = new float[N], FirstHigh = new float[N], FirstWarm = new float[N];
         private static readonly Vector3[] Dir = new Vector3[N], East = new Vector3[N], North = new Vector3[N];
         private static readonly float[] CosLat = new float[H], Lat = new float[H];
@@ -83,6 +86,17 @@ namespace WeatherSurfaces
         // the sun has passed over and takes a while to warm in the morning; cloud overhead keeps
         // most of the sun off it.
         private static readonly float[] Heat = new float[FN];
+
+        // What lies on the ground, the whole planet over, whether anyone is there to see it or not: how
+        // wet it is and how much snow is on it (each 0 to 1), and the wind the snow came down in (m/s
+        // east and north, as the model has the wind: the average over the snow that lies, so where the
+        // heaviest of it fell from counts for most). From that wind anything standing on the ground can
+        // be given its snow on the side it was driven against, long after the storm has gone and without
+        // anything having been kept for the thing itself. Four numbers to each cell of the fine map,
+        // kept up in the model's own step: so a storm on the far side of the planet leaves its track of
+        // snow, the track melts in its own time, and whoever comes there later finds what is left of it.
+        private static readonly float[] LaidSnow = new float[FN], LaidWet = new float[FN], LaidE = new float[FN], LaidN = new float[FN];
+        public static float HereSnow, HereWetGround, HereSnowFrom;     // where the camera is: snow lying, wet ground (0 to 1), and the bearing the snow came from, degrees from north
         private static readonly float[] FineSin = new float[FineH], FineCosLon = new float[FineW], FineSinLon = new float[FineW];
         private const float HeatMiddle = 0.3f;
 
@@ -129,8 +143,8 @@ namespace WeatherSurfaces
         // ---- handed to the drawing side ---------------------------------------------------------------------------
 
         private static readonly object Sync = new object();
-        private static readonly byte[] Shared = new byte[FN * 8];
-        private static readonly byte[] Work = new byte[FN * 8];
+        private static readonly byte[] Shared = new byte[FN * 12];
+        private static readonly byte[] Work = new byte[FN * 12];
 
         /// <summary>What a full byte of rising stands for (see Read).</summary>
         public const float UpdraftSpan = 2f;
@@ -190,7 +204,8 @@ namespace WeatherSurfaces
 
                 if (version != _sharedVersion)
                 {
-                    System.Buffer.BlockCopy(Shared, 0, into, 0, Shared.Length);
+                    if (into != null)
+                        System.Buffer.BlockCopy(Shared, 0, into, 0, Shared.Length);
                     version = _sharedVersion;
                 }
 
@@ -240,6 +255,9 @@ namespace WeatherSurfaces
                     _sun = MySector.DirectionToSunNormalized;
                     _cameraWay = (Vector3)Vector3D.Normalize(camera - middle);
                 }
+
+                // (And the ground close round the camera, in detail: for what lies on it.)
+                NearGround.Update(planet, middle, camera);
 
                 if (!_started)
                 {
@@ -304,6 +322,10 @@ namespace WeatherSurfaces
             _owed = 0;
             _clock = 0;
             Array.Clear(Heat, 0, FN);
+            Array.Clear(LaidSnow, 0, FN);
+            Array.Clear(LaidWet, 0, FN);
+            Array.Clear(LaidE, 0, FN);
+            Array.Clear(LaidN, 0, FN);
             for (int y = 0; y < FineH; y++)
                 FineSin[y] = (float)Math.Sin((0.5 - (y + 0.5) / FineH) * Math.PI);
             for (int x = 0; x < FineW; x++)
@@ -400,9 +422,54 @@ namespace WeatherSurfaces
 
             // Down to the coarse size for the picture: each coarse cell is the middle of its sixteen fine ones, near enough.
             var picture = new byte[N * 2];
-            float cover = 0f, raining = 0f, thickest = 0f;
+            float cover = 0f, raining = 0f, thickest = 0f, snowy = 0f, wetted = 0f, snowWarmest = -100f, snowWind = 0f;
+            float frozen = 0f, frozenFalls = 0f, frozenCloud = 0f, mild = 0f, mildFalls = 0f, mildCloud = 0f;
+            float frozenDrawn = 0f, mildDrawn = 0f, frozenTowers = 0f, mildTowers = 0f;
+            float frozenLands = 0f, frozenFell = 0f, mildLands = 0f, mildFell = 0f, frozenDry = 0f, mildDry = 0f;
+            float coverSet = MathHelper.Clamp(WeatherState.CloudCover, 0.1f, 10f);     // (the cover the drawing is given, as it is set)
             for (int at = 0; at < FN; at++)
             {
+                // (How often it is falling, and how much cloud there is, on frozen ground against the rest.)
+                if (Warm[at] + 14f * Swing(Heat[at], MathHelper.Clamp(WeatherState.DailyHeating, 0f, 3f)) < 0f)
+                {
+                    frozen += 1f;
+                    frozenFalls += Rain[at] > 0.05f ? 1f : 0f;
+                    frozenCloud += MathHelper.Clamp(_cloud[at], 0f, 1f);
+                    frozenDrawn += Rain[at] * (1f - 0.7f * MathHelper.Clamp(Updraft[at], 0f, 1f)) * MathHelper.Clamp((_cloud[at] * coverSet - 0.88f) * 8f, 0f, 1f) > 0.05f ? 1f : 0f;
+                    frozenTowers += Updraft[at] > 0.5f && _cloud[at] * coverSet > 0.02f ? 1f : 0f;
+                    if (Rain[at] > 0.05f)
+                    {
+                        // (As the drawing has it: how dry the air is, and how much of what falls is left 1500 m under the cloud.)
+                        float dry = DryShare(at);
+                        frozenFell += 1f;
+                        frozenDry += dry;
+                        frozenLands += (float)Math.Exp(-1500f * MathHelper.Clamp((dry - 0.35f) / 0.65f, 0f, 1f) / 400f);
+                    }
+                }
+                else
+                {
+                    mild += 1f;
+                    mildFalls += Rain[at] > 0.05f ? 1f : 0f;
+                    mildCloud += MathHelper.Clamp(_cloud[at], 0f, 1f);
+                    mildDrawn += Rain[at] * (1f - 0.7f * MathHelper.Clamp(Updraft[at], 0f, 1f)) * MathHelper.Clamp((_cloud[at] * coverSet - 0.88f) * 8f, 0f, 1f) > 0.05f ? 1f : 0f;
+                    mildTowers += Updraft[at] > 0.5f && _cloud[at] * coverSet > 0.02f ? 1f : 0f;
+                    if (Rain[at] > 0.05f)
+                    {
+                        float dry = DryShare(at);
+                        mildFell += 1f;
+                        mildDry += dry;
+                        mildLands += (float)Math.Exp(-1500f * MathHelper.Clamp((dry - 0.35f) / 0.65f, 0f, 1f) / 400f);
+                    }
+                }
+
+                wetted += LaidWet[at] > 0.05f ? 1f : 0f;
+                if (LaidSnow[at] > 0.05f)
+                {
+                    snowy += 1f;
+                    snowWarmest = Math.Max(snowWarmest, Warm[at]);
+                    snowWind += (float)Math.Sqrt(LaidE[at] * LaidE[at] + LaidN[at] * LaidN[at]);
+                }
+
                 cover += MathHelper.Clamp(_cloud[at], 0f, 1f);
                 raining += Rain[at] > 0.05f ? 1f : 0f;
                 thickest = Math.Max(thickest, _cloud[at]);
@@ -428,6 +495,18 @@ namespace WeatherSurfaces
                 + " pressure systems, mean cloud " + (cover / FN).ToString("0.00", CultureInfo.InvariantCulture) + ", thickest "
                 + thickest.ToString("0.00", CultureInfo.InvariantCulture) + ", raining in " + (100f * raining / FN).ToString("0", CultureInfo.InvariantCulture) + "% of cells; biggest change in one step: wind "
                 + windJump.ToString("0.0", CultureInfo.InvariantCulture) + " m/s, lift " + liftJump.ToString("0.00", CultureInfo.InvariantCulture)
+                + "; frozen ground is " + (100f * frozen / FN).ToString("0", CultureInfo.InvariantCulture) + "% of the planet, with something falling on "
+                + (100f * frozenFalls / Math.Max(frozen, 1f)).ToString("0.0", CultureInfo.InvariantCulture) + "% of it and mean cloud " + (frozenCloud / Math.Max(frozen, 1f)).ToString("0.00", CultureInfo.InvariantCulture)
+                + " (the rest: " + (100f * mildFalls / Math.Max(mild, 1f)).ToString("0.0", CultureInfo.InvariantCulture) + "% and " + (mildCloud / Math.Max(mild, 1f)).ToString("0.00", CultureInfo.InvariantCulture) + ")"
+                + "; DRAWN falling from layer cloud on " + (100f * frozenDrawn / Math.Max(frozen, 1f)).ToString("0.0", CultureInfo.InvariantCulture) + "% of frozen ground and "
+                + (100f * mildDrawn / Math.Max(mild, 1f)).ToString("0.0", CultureInfo.InvariantCulture) + "% of the rest; air rising hard enough for towers over "
+                + (100f * frozenTowers / Math.Max(frozen, 1f)).ToString("0.0", CultureInfo.InvariantCulture) + "% of frozen ground and " + (100f * mildTowers / Math.Max(mild, 1f)).ToString("0.0", CultureInfo.InvariantCulture) + "% of the rest"
+                + "; where it falls the air is this dry (0 damp, 1 dry): frozen ground " + (frozenDry / Math.Max(frozenFell, 1f)).ToString("0.00", CultureInfo.InvariantCulture) + ", the rest "
+                + (mildDry / Math.Max(mildFell, 1f)).ToString("0.00", CultureInfo.InvariantCulture) + "; so of what leaves the cloud, the share left 1500 m below it: frozen ground "
+                + (100f * frozenLands / Math.Max(frozenFell, 1f)).ToString("0", CultureInfo.InvariantCulture) + "%, the rest " + (100f * mildLands / Math.Max(mildFell, 1f)).ToString("0", CultureInfo.InvariantCulture) + "%"
+                + "; snow lying on " + (100f * snowy / FN).ToString("0.0", CultureInfo.InvariantCulture) + "% of the ground (the warmest of it usually at "
+                + snowWarmest.ToString("0", CultureInfo.InvariantCulture) + " degrees; it came in winds of " + (snowWind / Math.Max(snowy, 1f)).ToString("0.0", CultureInfo.InvariantCulture)
+                + " m/s on average), wet ground on " + (100f * wetted / FN).ToString("0.0", CultureInfo.InvariantCulture) + "%"
                 + "; a step takes " + (watch.Elapsed.TotalMilliseconds / Math.Max(steps, 1)).ToString("0.0", CultureInfo.InvariantCulture) + " ms";
             return picture;
         }
@@ -721,6 +800,7 @@ namespace WeatherSurfaces
                     float forced = MathHelper.Clamp(climbing / 3.4f, -1f, 1.2f);
                     Climb[at] = Math.Max(forced, 0f);
                     Rise[at] = Between(Lift, W, H, gx, gy) + forced;
+                    Low[at] = Between(Deep, W, H, gx, gy);
                 }
             });
 
@@ -730,9 +810,16 @@ namespace WeatherSurfaces
             {
                 for (int at = y * FineW, end = at + FineW; at < end; at++)
                 {
-                    float room = Saturation(Warm[at]) * (0.45f + 0.55f * Wet[at]) - _humid[at];
+                    // And the air drawn in to a low brings its water with it from all round, and there is more and more of it
+                    // towards the middle: inside a low the air is on its way to being full whatever the ground under it is
+                    // like, and gets there several times sooner. That is what lets a low bring a long grey spell to dry
+                    // country that makes little cloud of its own. Under a high the sinking air dries out instead.
+                    float low = Low[at];
+                    float room = Saturation(Warm[at]) * MathHelper.Clamp(0.45f + 0.55f * Wet[at] + 0.5f * low, 0.2f, 1.05f) - _humid[at];
                     if (room > 0f)
-                        _humid[at] += room * dt / 3000f;
+                        _humid[at] += room * dt / 3000f * (1f + 2f * Math.Max(low, 0f));
+                    else if (low < 0f)
+                        _humid[at] += room * Math.Min(1f, dt / 6000f * -low);
                 }
             });
 
@@ -745,6 +832,12 @@ namespace WeatherSurfaces
             lock (Sync)
                 sun = _sun;
             float daily = MathHelper.Clamp(WeatherState.DailyHeating, 0f, 3f);
+
+            // (For what lands on the ground: the time this step stands for as the player has it, since how fast
+            // surfaces cover over and clear is set in the player's seconds. And the one scale on all the rain there is.)
+            float laidSeconds = dt / Math.Max(WeatherState.SpeedNow, _runIn > 0 ? 1f : 0.05f);
+            float laidBuild = Math.Max(WeatherState.BuildNow, 1f), laidFade = Math.Max(WeatherState.DryingNow, 1f);
+            float laidAmount = MathHelper.Clamp(WeatherState.PrecipDensity, 0f, 10f);
             Parallel.For(0, FineH, y =>
             {
                 float gy = (y + 0.5f) / FineH * H;
@@ -777,8 +870,16 @@ namespace WeatherSurfaces
                     // rounded and uneven and do not line up with the rows and columns of the map.)
                     float px = gx * 0.27f + turn * 0.7f, py = gy * 0.27f - turn * 0.4f;
                     float chance = Patch(px, py) * 0.62f + Patch((px * 0.8f - py * 0.6f) * 2.7f + 13.7f, (px * 0.6f + py * 0.8f) * 2.7f + 4.1f) * 0.38f;
-                    float patch = Math.Max(chance - (0.58f - 0.3f * eager), 0f) * 3.2f;
-                    lift += patch * 0.9f * MathHelper.Clamp((warmNow + 5f) / 30f, 0f, 1f) * (0.2f + 0.8f * Wet[at]);
+                    //
+                    // And the air in a low is unsettled: it is already on its way up, and damp, and a patch of rising air
+                    // that would have come to nothing outside it goes on up. So inside a low more of these patches start,
+                    // the deeper in the more, and they have the low's gathered damp to feed on and not only what the ground
+                    // gives: showers and thunderstorms break out in a low over country that seldom has them. Under a high
+                    // the sinking air holds them down, and fewer start.
+                    float low = Low[at];
+                    float unsettled = 0.12f * MathHelper.Clamp(low, 0f, 1.5f) - 0.1f * MathHelper.Clamp(-low, 0f, 1f);
+                    float patch = Math.Max(chance - (0.58f - 0.3f * eager - unsettled), 0f) * 3.2f;
+                    lift += patch * 0.9f * MathHelper.Clamp((warmNow + 5f) / 30f, 0f, 1f) * (0.2f + 0.8f * Math.Min(Wet[at] + 0.5f * Math.Max(low, 0f), 1f));
 
                     Updraft[at] = lift;
 
@@ -803,6 +904,23 @@ namespace WeatherSurfaces
                     float sheds = Math.Max(cloud - 0.36f, 0f);
                     cloud -= sheds * Math.Min(1f, dt / 1800f);
                     Rain[at] = MathHelper.Clamp(sheds * 2.4f * (0.3f + 0.7f * MathHelper.Clamp(lift * 1.5f, 0f, 1f)), 0f, 1f);
+
+                    // And what falls lands: as snow on freezing ground, as wet on warmer (the same rule, and the same
+                    // paces, as the ground near the camera is kept by: Land.cs). The snow remembers the wind it came in.
+                    float falls = MathHelper.Clamp(Rain[at] * laidAmount, 0f, 1f);
+                    float snows = falls * Land.Cold(warmNow), rains = falls - snows;
+                    LaidWet[at] = Land.Lands(LaidWet[at], rains, laidSeconds, laidBuild, laidFade);
+
+                    float lay = LaidSnow[at];
+                    float lies = Land.Lands(lay, snows, laidSeconds, laidBuild, Land.SnowLasts(warmNow) * laidSeconds / dt, true);       // (snow goes by the planet's clock: this step is dt of it)
+                    if (lies > lay)
+                    {
+                        float share = (lies - lay) / Math.Max(lies, 0.001f);
+                        LaidE[at] += (AirE[at] - LaidE[at]) * share;
+                        LaidN[at] += (AirN[at] - LaidN[at]) * share;
+                    }
+
+                    LaidSnow[at] = lies;
 
                     humidity[at] = MathHelper.Clamp(humid, 0f, 2f);
                     clouds[at] = MathHelper.Clamp(cloud, 0f, 1.5f);
@@ -859,22 +977,43 @@ namespace WeatherSurfaces
                 swirl.At = Vector3.Normalize(swirl.At + (eastWay * east + northWay * north) * (dt / radius));
             }
 
-            int wanted = MathHelper.Clamp((int)(WeatherState.SkySystems + 0.5f), 0, 24);
+            int wanted = MathHelper.Clamp((int)(WeatherState.SkySystems + 0.5f), 0, 10);
             if (Swirls.Count < wanted && Rng.NextDouble() < 0.25)
             {
+                // What kind, where, how big and how strong. Not all alike, and not evenly spread between a least and a most
+                // either: most systems are middling, a good many are slight, and now and then one is big or fierce. Size
+                // and strength each go about their usual value on a bell curve of their own, taken as so many times the
+                // usual (so half and double are as likely as each other).
+                //
+                //   in the middle latitudes: lows and (three in ten) highs, a fifth of the planet's radius to their strongest
+                //     wind as a rule, from under a tenth to nearly a half; 14 m/s as a rule, 5 to 34;
+                //   near the equator: lows only. Most are slight: a patch of gathered, rising air drifting west with the
+                //     trade winds, that hardly turns at all so close to the equator but still brings its sheet of cloud and
+                //     its rain. One in a long while is a real storm. From two degrees of the equator to twenty-four.
+                //
+                // A big system lasts longer than a small one.
                 bool tropical = Rng.NextDouble() < 0.3;
                 bool high = !tropical && Rng.NextDouble() < 0.3;
-                float lat = MathHelper.ToRadians(tropical ? 8f + 16f * (float)Rng.NextDouble() : 32f + 34f * (float)Rng.NextDouble()) * (Rng.NextDouble() < 0.5 ? 1f : -1f);
+                float lat = MathHelper.ToRadians(tropical ? 2f + 22f * (float)Rng.NextDouble() : 32f + 34f * (float)Rng.NextDouble()) * (Rng.NextDouble() < 0.5 ? 1f : -1f);
                 float lon = (float)(Rng.NextDouble() * MathHelper.TwoPi);
-                float size = radius * (tropical ? 0.16f + 0.08f * (float)Rng.NextDouble() : 0.16f + 0.16f * (float)Rng.NextDouble());
+                float sized = MathHelper.Clamp(0.2f * (float)Math.Exp(0.42 * Bell()), 0.08f, 0.48f);
+                float strong = tropical
+                    ? MathHelper.Clamp(11f * (float)Math.Exp(0.55 * Bell()), 5f, 40f)
+                    : MathHelper.Clamp(14f * (float)Math.Exp(0.4 * Bell()), 5f, 34f);
                 Swirls.Add(new Swirl
                 {
                     At = new Vector3((float)(Math.Cos(lat) * Math.Cos(lon)), (float)Math.Sin(lat), (float)(Math.Cos(lat) * Math.Sin(lon))),
-                    Radius = size,
-                    Strength = (high ? -1f : 1f) * (tropical ? 22f + 14f * (float)Rng.NextDouble() : 10f + 12f * (float)Rng.NextDouble()),
-                    Life = 3600f * (tropical ? 10f + 14f * (float)Rng.NextDouble() : 14f + 22f * (float)Rng.NextDouble()),
+                    Radius = radius * sized,
+                    Strength = (high ? -1f : 1f) * strong,
+                    Life = 3600f * MathHelper.Clamp(20f * (float)Math.Pow(sized / 0.2f, 0.8) * (0.75f + 0.5f * (float)Rng.NextDouble()), 8f, 60f),
                 });
             }
+        }
+
+        // A number on a bell curve about nought, of spread one (four evenly spread numbers added up come very near it).
+        private static double Bell()
+        {
+            return (Rng.NextDouble() + Rng.NextDouble() + Rng.NextDouble() + Rng.NextDouble() - 2.0) * 1.7320508;
         }
 
         // The set wind by latitude, m/s towards the east: easterly near the equator, westerly in the
@@ -925,7 +1064,7 @@ namespace WeatherSurfaces
                     float turnOver = -0.12f
                         - 0.4f * (float)Math.Exp(-(degrees - 27f) * (degrees - 27f) / 70f)
                         + 0.25f * (float)Math.Exp(-(degrees - 58f) * (degrees - 58f) / 80f);
-                    float east = band, north = across, lift = turnOver + equator * Clump[i];
+                    float east = band, north = across, lift = turnOver + equator * Clump[i], deep = 0f;
                     Vector3 here = Dir[at];
 
                     foreach (Swirl swirl in Swirls)
@@ -939,10 +1078,17 @@ namespace WeatherSurfaces
                         float grown = (float)Math.Sin(Math.PI * swirl.Age / swirl.Life);
 
                         // Dies away to nothing by the edge of its reach, so no cell sees it switch on or off.
-                        // And a calm eye: the wind builds up from the middle, not at once.
+                        //
+                        // And it turns fastest at its middle. The wind rises quickly from nothing at the very centre to its
+                        // strongest a little over half way out to the system's own radius, and falls off slowly from there:
+                        // so the time the air takes to go once round is shortest near the middle and longer and longer
+                        // further out, as it is in a real low, and what is carried round is wound into a spiral, the inner
+                        // turns overtaking the outer. (It used to build up slowly from the middle and be strongest at the
+                        // radius or beyond: the middle of a low turned slowest of all, and the whole of it went round nearly
+                        // as one piece, like a wheel.)
                         float edge = MathHelper.Clamp(4f - rel, 0f, 1f);
-                        float speed = swirl.Strength * grown * rel * (float)Math.Exp(1f - rel) * edge * edge * (3f - 2f * edge)
-                            * (rel / (rel + 0.35f)) * 1.35f;
+                        float speed = swirl.Strength * grown * 1.1f * (1f - (float)Math.Exp(-rel / 0.28f)) * (float)Math.Exp(-Math.Max(rel - 0.5f, 0f) * 0.45f)
+                            * edge * edge * (3f - 2f * edge);
 
                         // Round the middle: the way round depends on the hemisphere. And a little inwards for a low.
                         Vector3 round = Vector3.Cross(swirl.At, here);
@@ -972,11 +1118,28 @@ namespace WeatherSurfaces
                         }
 
                         lift += swirl.Strength / 22f * grown * (float)Math.Exp(-rel * rel * 0.6f) * arms;
+
+                        // And the whole of a low, not its arms only. Air is drawn in towards a low from all round, and what
+                        // comes in has to go up: slowly, over the whole breadth of it, far more gently than in its arms. That
+                        // slow wide rising is what lays a sheet of cloud over a region for a day or two as a low goes by,
+                        // with its rain bands inside it. (There was only the arms and the middle. Round them the low did
+                        // nothing but turn the wind: whatever cloud was there already was wound into a spiral, and no more
+                        // was made.) A high is the other way about: air sinking over the whole of it, and clear.
+                        // Deeper for a stronger system, widest at about one and a half times the radius of its strongest wind.
+                        float broad = Math.Min(Math.Abs(swirl.Strength) / 18f, 1.6f) * grown * (float)Math.Exp(-rel * rel * 0.35f) * edge;
+                        if (swirl.Strength > 0f)
+                        {
+                            deep += broad;
+                            lift += 0.3f * broad;
+                        }
+                        else
+                            deep -= 0.6f * broad;
                     }
 
                     WindE[at] = east;
                     WindN[at] = north;
                     Lift[at] = lift;
+                    Deep[at] = deep;
                 }
             }
         }
@@ -1041,6 +1204,39 @@ namespace WeatherSurfaces
                 + 14f * Swing(Between(Heat, FineW, FineH, fx, fy), MathHelper.Clamp(WeatherState.DailyHeating, 0f, 3f));
         }
 
+        /// <summary>
+        /// What lies on the ground in a direction from the planet's middle: how wet it is, how much snow is on it (each 0 to
+        /// 1), and the wind that snow came down in (m/s east and north; nothing where no snow lies). False before the model has begun.
+        /// </summary>
+        public static bool LaidAt(Vector3 way, out float wet, out float snow, out float windEast, out float windNorth)
+        {
+            wet = snow = windEast = windNorth = 0f;
+            if (!_started)
+                return false;
+
+            float lat = (float)Math.Asin(MathHelper.Clamp(way.Y, -1f, 1f)), lon = (float)Math.Atan2(way.Z, way.X);
+            float fx = (lon + MathHelper.Pi) / MathHelper.TwoPi * FineW - 0.5f, fy = (0.5f - lat / MathHelper.Pi) * FineH - 0.5f;
+            wet = Between(LaidWet, FineW, FineH, fx, fy);
+            snow = Between(LaidSnow, FineW, FineH, fx, fy);
+            windEast = Between(LaidE, FineW, FineH, fx, fy);
+            windNorth = Between(LaidN, FineW, FineH, fx, fy);
+            return true;
+        }
+
+        // How dry the air is at a cell, as the drawing is told it: 0 holding all it can, 1 bone dry.
+        //
+        // By how much water the air has against how much it could hold, cold as it is. Cold air cannot hold much: at ten
+        // degrees of frost a third of what mild air can. This used to go by the water in the air alone, so cold air was
+        // always dry air however near to full it was, and the drawing did with it what it does with dry air: it lifted the
+        // cloud base a kilometre or two, and dried up what fell from the cloud on its way down. Over frozen ground nine
+        // tenths of every fall of snow was gone before it reached the ground: curtains hanging in the air and fading out,
+        // and hardly ever a snowstorm, though the weather had as much falling over the cold country as over the mild.
+        // (Air warm enough to hold the full measure, fifteen degrees and over, is counted as it always was.)
+        private static float DryShare(int at)
+        {
+            return 1f - MathHelper.Clamp(_humid[at] / MathHelper.Clamp(Saturation(Warm[at]), 0.05f, 1f), 0f, 1f);
+        }
+
         // ---- out to the drawing side, and to the menu -------------------------------------------------------------
 
         /// <summary>For looking at outside the game: the map of the model as it stands, as the drawing would get it.</summary>
@@ -1096,6 +1292,10 @@ namespace WeatherSurfaces
             HereWarmth = Between(Warm, FineW, FineH, fx, fy) + 14f * Swing(Between(Heat, FineW, FineH, fx, fy), MathHelper.Clamp(WeatherState.DailyHeating, 0f, 3f));
             // How damp the air is here: what it holds against what it could hold at this warmth (0 dry, 1 holding all it can).
             HereDamp = MathHelper.Clamp(Between(_humid, FineW, FineH, fx, fy) / Math.Max(Saturation(HereWarmth), 0.05f), 0f, 1.2f);
+            HereSnow = Between(LaidSnow, FineW, FineH, fx, fy);
+            HereWetGround = Between(LaidWet, FineW, FineH, fx, fy);
+            float fromE = Between(LaidE, FineW, FineH, fx, fy), fromN = Between(LaidN, FineW, FineH, fx, fy);
+            HereSnowFrom = (MathHelper.ToDegrees((float)Math.Atan2(fromE, fromN)) + 540f) % 360f;       // (the way it came from: against the wind)
             HereValid = true;
 
             float cover = 0f, wetting = 0f, whole = 0f;
@@ -1152,6 +1352,7 @@ namespace WeatherSurfaces
 
             float[] clouds = _cloud, humid = _humid;
             float span = _span, lowShare = _lowShare, liftSpan = Math.Max(GroundLift, 1f);
+            float dailyNow = MathHelper.Clamp(WeatherState.DailyHeating, 0f, 3f);
 
             Parallel.For(0, FineH, y =>
             {
@@ -1181,11 +1382,22 @@ namespace WeatherSurfaces
                     if (into.Length >= FN * 8)
                     {
                         float ground = Math.Max(High[at] - lowShare, 0f) * span;
-                        float dry = DryLift * (1f - MathHelper.Clamp(humid[at], 0f, 1f));
+                        float dry = DryLift * DryShare(at);
                         into[FN * 4 + at * 4] = (byte)(MathHelper.Clamp(ground / liftSpan, 0f, 1f) * 255f);
                         into[FN * 4 + at * 4 + 1] = (byte)(dry / DryLift * 255f);
                         into[FN * 4 + at * 4 + 2] = (byte)(MathHelper.Clamp(Updraft[at] / UpdraftSpan, 0f, 1f) * 255f);
                         into[FN * 4 + at * 4 + 3] = (byte)(MathHelper.Clamp(Climb[at] / 1.2f, 0f, 1f) * 255f);
+                    }
+
+                    // And four more: how much of what falls here is snow (by how cold the ground is just now: all of it at
+                    // freezing, none a degree or two over), so the drawing can let it fall as snow falls; then the snow and
+                    // the wet lying on the ground here.
+                    if (into.Length >= FN * 12)
+                    {
+                        into[FN * 8 + at * 4] = (byte)(Land.Cold(Warm[at] + 14f * Swing(Heat[at], dailyNow)) * 255f);
+                        into[FN * 8 + at * 4 + 1] = (byte)(MathHelper.Clamp(LaidSnow[at], 0f, 1f) * 255f);
+                        into[FN * 8 + at * 4 + 2] = (byte)(MathHelper.Clamp(LaidWet[at], 0f, 1f) * 255f);
+                        into[FN * 8 + at * 4 + 3] = 255;
                     }
                 }
             });

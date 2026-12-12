@@ -20,6 +20,8 @@ namespace WeatherSurfaces
         private static string FilePath => Path.Combine(ShaderInstaller.DataDir, "settings.txt");
 
 
+        private static bool _snowHasItsOwn;     // the settings file has snow's own settings in it
+
         public static void Load()
         {
             try
@@ -34,6 +36,24 @@ namespace WeatherSurfaces
                         continue;
 
                     Apply(line.Substring(0, split).Trim(), line.Substring(split + 1).Trim());
+                }
+
+                // Settings saved before snow had its own: snow was going by the rain's, so whatever the rain's are now is what
+                // the snow has been looking like. It keeps that, as its own, and the rain's can be put back without touching it.
+                if (!_snowHasItsOwn)
+                {
+                    WeatherState.SnowFlakes = Math.Min(WeatherState.RainStreaks * 1.5f, 12f);      // (snow used to be given half as many again as the rain's setting said)
+                    WeatherState.SnowFlakeSize = WeatherState.RainStreakWidth;
+                    WeatherState.SnowFlakeGrow = WeatherState.RainStreakGrow;
+                    WeatherState.SnowFlakeFar = WeatherState.RainStreakFar;
+                    WeatherState.SnowFlakeSpeed = WeatherState.RainStreakSpeed;
+                    WeatherState.SnowFlakeShow = WeatherState.RainStreakShow;
+                    WeatherState.SnowFlakeLamp = WeatherState.RainStreakLamp;
+                    WeatherState.SnowSharp = WeatherState.PrecipSharp;
+                    WeatherState.SnowDetail = WeatherState.PrecipDetail;
+                    WeatherState.SnowRipple = WeatherState.PrecipRipple;
+                    _snowHasItsOwn = true;
+                    Plugin.Log("Settings: snow now has its own settings for the flakes and the curtains; they begin as the rain's were.");
                 }
 
                 _lastWritten = Serialize();
@@ -283,7 +303,7 @@ namespace WeatherSurfaces
                 case "grassBend": WeatherState.GrassBend = Clamp(value, WeatherState.GrassBend, 0f, 3f); break;
                 case "dailyHeating": WeatherState.DailyHeating = Clamp(value, WeatherState.DailyHeating, 0f, 3f); break;
                 case "skySpeed": WeatherState.SkySpeed = Clamp(value, WeatherState.SkySpeed, 0f, 5000f); break;
-                case "skySystems": WeatherState.SkySystems = Clamp(value, WeatherState.SkySystems, 0f, 24f); break;
+                case "skySystems": WeatherState.SkySystems = Clamp(value, WeatherState.SkySystems, 0f, 10f); break;
                 case "skyShow": WeatherState.SkyShow = (int)Clamp(value, 0f, 0f, 6f); break;
                 case "skyHeightGround": WeatherState.SkyHeight = Clamp(value, WeatherState.SkyHeight, 50f, 30000f); break;
                 case "skyDrive": WeatherState.SkyDrive = value == "1"; break;
@@ -306,12 +326,23 @@ namespace WeatherSurfaces
                 case "airMistContrast": WeatherState.AirMistContrast = Clamp(value, WeatherState.AirMistContrast, 0f, 6f); break;
                 case "airMistPatchy": WeatherState.AirMistPatchy = Clamp(value, WeatherState.AirMistPatchy, 0f, 1f); break;
                 case "cloudSunShadow": WeatherState.CloudSunShadow = value == "1"; break;
+                case "lightVolume": WeatherState.LightVolume = value == "1"; break;
+                case "groundShadowFromVolume": WeatherState.GroundShadowFromVolume = value == "1"; break;
+                case "pixelShare": WeatherState.PixelShare = Clamp(value, WeatherState.PixelShare, 0f, 2f); break;
+                case "detailBySteps": WeatherState.DetailBySteps = Clamp(value, WeatherState.DetailBySteps, 0f, 3f); break;
+                case "exactPixels": WeatherState.ExactPixels = value == "1"; break;
+                case "airGrid": WeatherState.AirGrid = value == "1"; break;
+                case "airGridWide": WeatherState.AirGridWide = Clamp(value, WeatherState.AirGridWide, 64f, 320f); break;
+                case "airGridSheets": WeatherState.AirGridSheets = Clamp(value, WeatherState.AirGridSheets, 16f, 128f); break;
+                case "lightVolSide": WeatherState.LightVolSide = Clamp(value, WeatherState.LightVolSide, 64f, 384f); break;
+                case "lightVolLevels": WeatherState.LightVolLevels = Clamp(value, WeatherState.LightVolLevels, 8f, 64f); break;
+                case "lightVolFrames": WeatherState.LightVolFrames = Clamp(value, WeatherState.LightVolFrames, 1f, 64f); break;
                 case "cloudOvercast": WeatherState.CloudOvercast = Clamp(value, WeatherState.CloudOvercast, 0f, 1f); break;
                 case "cloudHaze": WeatherState.CloudHaze = Clamp(value, WeatherState.CloudHaze, 0f, 8f); break;
                 case "sunsetDepth": WeatherState.CloudSunset = Clamp(value, WeatherState.CloudSunset, 0f, 4f); break;       // (cloudSunset and cloudUnderlight were for the old sums: left unread)
                 case "sunsetWorld": WeatherState.SunsetWorld = Clamp(value, WeatherState.SunsetWorld, 0.01f, 4f); break;
                 case "cloudSharp": WeatherState.CloudSharp = Clamp(value, WeatherState.CloudSharp, 1f, 16f); break;
-                case "cloudScale": WeatherState.CloudScale = Clamp(value, WeatherState.CloudScale, 1f, 4f); break;
+                case "cloudScale": WeatherState.CloudScale = Clamp(value, WeatherState.CloudScale, 1f, 8f); break;
                 case "cloudFrames": WeatherState.CloudFrames = Clamp(value, WeatherState.CloudFrames, 1f, 256f); break;
                 case "shape1Size": WeatherState.Shape1Size = Clamp(value, WeatherState.Shape1Size, 200f, 20000f); break;      // (cloudLump, cloudWisp, cloudErode, cloudGroups and the three erode shares were the old shape: left unread)
                 case "shape1Strength": WeatherState.Shape1Strength = Clamp(value, WeatherState.Shape1Strength, 0f, 1f); break;
@@ -322,6 +353,20 @@ namespace WeatherSurfaces
                 case "shape4Size": WeatherState.Shape4Size = Clamp(value, WeatherState.Shape4Size, 5f, 500f); break;
                 case "shape4Strength": WeatherState.Shape4Strength = Clamp(value, WeatherState.Shape4Strength, 0f, 1f); break;
                 case "cloudCover": WeatherState.CloudCover = Clamp(value, WeatherState.CloudCover, 0.1f, 10f); break;
+                case "topSize": WeatherState.TopSize = Clamp(value, WeatherState.TopSize, 100f, 20000f); break;
+                case "topErosion": WeatherState.TopErosion = Clamp(value, WeatherState.TopErosion, 0f, 4f); break;
+                case "cloudAmbientColour": WeatherState.CloudAmbientColour = Clamp(value, WeatherState.CloudAmbientColour, 0f, 4f); break;
+                case "driveRising": WeatherState.DriveRising = Clamp(value, WeatherState.DriveRising, 0f, 1f); break;
+                case "driveDry": WeatherState.DriveDry = Clamp(value, WeatherState.DriveDry, 0f, 1f); break;
+                case "driveWind": WeatherState.DriveWind = Clamp(value, WeatherState.DriveWind, 0f, 1f); break;
+                case "cellSpacing": WeatherState.CellSpacing = Clamp(value, WeatherState.CellSpacing, 800f, 20000f); break;
+                case "cellWidth": WeatherState.CellWidth = Clamp(value, WeatherState.CellWidth, 0.1f, 1.5f); break;
+                case "cellVariety": WeatherState.CellVariety = Clamp(value, WeatherState.CellVariety, 0f, 1f); break;
+                case "cellTurrets": WeatherState.CellTurrets = Clamp(value, WeatherState.CellTurrets, 0f, 1f); break;
+                case "cellHighGround": WeatherState.CellHighGround = Clamp(value, WeatherState.CellHighGround, 0f, 2f); break;
+                case "cellDrift": WeatherState.CellDrift = Clamp(value, WeatherState.CellDrift, 0f, 3f); break;
+                case "cellLean": WeatherState.CellLean = Clamp(value, WeatherState.CellLean, 0f, 2f); break;
+                case "topPuff": WeatherState.TopPuff = Clamp(value, WeatherState.TopPuff, 0f, 3f); break;
                 case "cloudShallow": WeatherState.CloudShallow = Clamp(value, WeatherState.CloudShallow, 0.05f, 1f); break;
                 case "liftRise": WeatherState.CloudRise = Clamp(value, WeatherState.CloudRise, 0f, 8f); break;       // (cloudRise went by the amount of cloud, towerSize and towerStrength were the fixed towers: left unread)
                 case "cloudBillow": WeatherState.Shape1Round = WeatherState.Shape2Round = Clamp(value, 0.48f, 0f, 1f); break;       // as it was first kept: one roundness for the two largest
@@ -350,6 +395,42 @@ namespace WeatherSurfaces
                 case "rainStreaksAuto": WeatherState.RainStreaksAuto = value == "1"; break;
                 case "rainStreakLamp": WeatherState.RainStreakLamp = Clamp(value, WeatherState.RainStreakLamp, 0f, 4f); break;
                 case "rainStreakLight": WeatherState.RainStreakLight = Clamp(value, WeatherState.RainStreakLight, 0f, 4f); break;
+                case "snowFlakes": WeatherState.SnowFlakes = Clamp(value, WeatherState.SnowFlakes, 0f, 12f); _snowHasItsOwn = true; break;
+                case "snowDrift": WeatherState.SnowDrift = Clamp(value, WeatherState.SnowDrift, 0f, 5f); break;
+                case "snowDriftHeight": WeatherState.SnowDriftHeight = Clamp(value, WeatherState.SnowDriftHeight, 0.5f, 40f); break;
+                case "snowPaintFar": WeatherState.SnowPaintFar = Clamp(value, WeatherState.SnowPaintFar, 1f, 100f); break;
+                case "snowPaintFade": WeatherState.SnowPaintFade = Clamp(value, WeatherState.SnowPaintFade, 0.5f, 50f); break;
+                case "snowBright": WeatherState.SnowBright = Clamp(value, WeatherState.SnowBright, 0.6f, 8f); break;
+                case "snowDriftBright": WeatherState.SnowDriftBright = Clamp(value, WeatherState.SnowDriftBright, 0f, 5f); break;
+                case "snowDriftWhite": WeatherState.SnowDriftWhite = Clamp(value, WeatherState.SnowDriftWhite, 0f, 1f); break;
+                case "snowDriftLikely": WeatherState.SnowDriftLikely = Clamp(value, WeatherState.SnowDriftLikely, 0f, 4f); break;
+                case "snowDriftFar": WeatherState.SnowDriftFar = Clamp(value, WeatherState.SnowDriftFar, 20f, 570f); break;
+                case "snowDriftWind": WeatherState.SnowDriftWind = Clamp(value, WeatherState.SnowDriftWind, 1f, 20f); break;
+                case "farRedden": WeatherState.FarRedden = Clamp(value, WeatherState.FarRedden, 0f, 1f); break;
+                case "snowFlakeSize": WeatherState.SnowFlakeSize = Clamp(value, WeatherState.SnowFlakeSize, 0.2f, 8f); break;
+                case "snowFlakeGrow": WeatherState.SnowFlakeGrow = Clamp(value, WeatherState.SnowFlakeGrow, 0.1f, 6f); break;
+                case "snowFlakeFar": WeatherState.SnowFlakeFar = Clamp(value, WeatherState.SnowFlakeFar, 35f, 600f); break;
+                case "snowFlakeSpeed": WeatherState.SnowFlakeSpeed = Clamp(value, WeatherState.SnowFlakeSpeed, 0.05f, 4f); break;
+                case "snowFlakeShow": WeatherState.SnowFlakeShow = Clamp(value, WeatherState.SnowFlakeShow, 0f, 4f); break;
+                case "snowFlakeLamp": WeatherState.SnowFlakeLamp = Clamp(value, WeatherState.SnowFlakeLamp, 0f, 4f); break;
+                case "snowSharp": WeatherState.SnowSharp = Clamp(value, WeatherState.SnowSharp, 0.25f, 20f); break;
+                case "snowDetail": WeatherState.SnowDetail = Clamp(value, WeatherState.SnowDetail, 0f, 1f); break;
+                case "snowRipple": WeatherState.SnowRipple = Clamp(value, WeatherState.SnowRipple, 0f, 3f); break;
+                case "snowFallSpeed": WeatherState.SnowFallSpeed = Clamp(value, WeatherState.SnowFallSpeed, 0.3f, 8f); break;
+                case "snowDensity": WeatherState.SnowDensity = Clamp(value, WeatherState.SnowDensity, 0.25f, 10f); break;
+                case "iceOpacity": WeatherState.IceOpacity = Clamp(value, WeatherState.IceOpacity, 0f, 1.5f); break;
+                case "iceDistortion": WeatherState.IceDistortion = Clamp(value, WeatherState.IceDistortion, 0f, 5f); break;
+                case "iceCrystal": WeatherState.IceCrystal = Clamp(value, WeatherState.IceCrystal, 0.25f, 4f); break;
+                case "icePatches": WeatherState.IcePatches = Clamp(value, WeatherState.IcePatches, 0f, 2f); break;
+                case "iceKind": WeatherState.IceKind = (int)Clamp(value, 0f, 0f, 3f); break;
+                case "visorSnow": WeatherState.VisorSnow = Clamp(value, WeatherState.VisorSnow, 0f, 3f); break;
+                case "visorSnowDeep": WeatherState.VisorSnowDeep = Clamp(value, WeatherState.VisorSnowDeep, 0.3f, 3f); break;
+                case "visorSnowSize": WeatherState.VisorSnowSize = Clamp(value, WeatherState.VisorSnowSize, 0.3f, 4f); break;
+                case "visorSnowSharp": WeatherState.VisorSnowSharp = Clamp(value, WeatherState.VisorSnowSharp, 0f, 1f); break;
+                case "visorSnowMelt": WeatherState.VisorSnowMelt = Clamp(value, WeatherState.VisorSnowMelt, 2f, 600f); break;
+                case "visorIce": WeatherState.VisorIce = Clamp(value, WeatherState.VisorIce, 0f, 2f); break;
+                case "visorIceSeconds": WeatherState.VisorIceSeconds = Clamp(value, WeatherState.VisorIceSeconds, 2f, 600f); break;
+                case "rainSoften": WeatherState.RainSoften = Clamp(value, WeatherState.RainSoften, 0f, 2f); break;
                 case "precipDetail": WeatherState.PrecipDetail = Clamp(value, WeatherState.PrecipDetail, 0f, 1f); break;
                 case "precipSlantAuto": WeatherState.PrecipSlantAuto = value == "1"; break;
                 case "precipSlant": WeatherState.PrecipSlant = Clamp(value, WeatherState.PrecipSlant, 0f, 1f); break;
@@ -372,7 +453,10 @@ namespace WeatherSurfaces
                 case "lightAllRound": WeatherState.CloudUnderlight = Clamp(value, WeatherState.CloudUnderlight, 0f, 4f); break;
                 case "rainGlassOnly": WeatherState.RainGlassOnly = value == "1"; break;
                 case "vanillaIndoors": WeatherState.VanillaIndoors = value == "1"; break;
-                case "menuGroup": WsMenu.SavedGroup = (int)Clamp(value, 0f, 0f, 4f); break;
+                case "menuGroup": WsMenu.SavedGroup = (int)Clamp(value, 0f, 0f, 5f); break;
+                case "menuSurfaceKind": WsMenu.SavedSurfaceKind = (int)Clamp(value, 0f, 0f, 2f); break;
+                case "menuPrecipKind": WsMenu.SavedKind = (int)Clamp(value, 0f, 0f, 2f); break;
+                case "menuScroll5": WsMenu.SetSavedScroll(5, Clamp(value, 0f, 0f, 100f)); break;
                 case "menuScroll0": WsMenu.SetSavedScroll(0, Clamp(value, 0f, 0f, 100f)); break;
                 case "menuScroll1": WsMenu.SetSavedScroll(1, Clamp(value, 0f, 0f, 100f)); break;
                 case "menuScroll2": WsMenu.SetSavedScroll(2, Clamp(value, 0f, 0f, 100f)); break;
@@ -506,6 +590,17 @@ namespace WeatherSurfaces
             sb.Append("airMistContrast=").AppendLine(Text(WeatherState.AirMistContrast));
             sb.Append("airMistPatchy=").AppendLine(Text(WeatherState.AirMistPatchy));
             sb.Append("cloudSunShadow=").AppendLine(WeatherState.CloudSunShadow ? "1" : "0");
+            sb.Append("lightVolume=").AppendLine(WeatherState.LightVolume ? "1" : "0");
+            sb.Append("groundShadowFromVolume=").AppendLine(WeatherState.GroundShadowFromVolume ? "1" : "0");
+            sb.Append("pixelShare=").AppendLine(Text(WeatherState.PixelShare));
+            sb.Append("detailBySteps=").AppendLine(Text(WeatherState.DetailBySteps));
+            sb.Append("exactPixels=").AppendLine(WeatherState.ExactPixels ? "1" : "0");
+            sb.Append("airGrid=").AppendLine(WeatherState.AirGrid ? "1" : "0");
+            sb.Append("airGridWide=").AppendLine(Text(WeatherState.AirGridWide));
+            sb.Append("airGridSheets=").AppendLine(Text(WeatherState.AirGridSheets));
+            sb.Append("lightVolSide=").AppendLine(Text(WeatherState.LightVolSide));
+            sb.Append("lightVolLevels=").AppendLine(Text(WeatherState.LightVolLevels));
+            sb.Append("lightVolFrames=").AppendLine(Text(WeatherState.LightVolFrames));
             sb.Append("cloudOvercast=").AppendLine(Text(WeatherState.CloudOvercast));
             sb.Append("cloudHaze=").AppendLine(Text(WeatherState.CloudHaze));
             sb.Append("sunsetDepth=").AppendLine(Text(WeatherState.CloudSunset));
@@ -522,6 +617,20 @@ namespace WeatherSurfaces
             sb.Append("shape4Size=").AppendLine(Text(WeatherState.Shape4Size));
             sb.Append("shape4Strength=").AppendLine(Text(WeatherState.Shape4Strength));
             sb.Append("cloudCover=").AppendLine(Text(WeatherState.CloudCover));
+            sb.Append("topSize=").AppendLine(Text(WeatherState.TopSize));
+            sb.Append("topErosion=").AppendLine(Text(WeatherState.TopErosion));
+            sb.Append("cloudAmbientColour=").AppendLine(Text(WeatherState.CloudAmbientColour));
+            sb.Append("driveRising=").AppendLine(Text(WeatherState.DriveRising));
+            sb.Append("driveDry=").AppendLine(Text(WeatherState.DriveDry));
+            sb.Append("driveWind=").AppendLine(Text(WeatherState.DriveWind));
+            sb.Append("cellSpacing=").AppendLine(Text(WeatherState.CellSpacing));
+            sb.Append("cellWidth=").AppendLine(Text(WeatherState.CellWidth));
+            sb.Append("cellVariety=").AppendLine(Text(WeatherState.CellVariety));
+            sb.Append("cellTurrets=").AppendLine(Text(WeatherState.CellTurrets));
+            sb.Append("cellHighGround=").AppendLine(Text(WeatherState.CellHighGround));
+            sb.Append("cellDrift=").AppendLine(Text(WeatherState.CellDrift));
+            sb.Append("cellLean=").AppendLine(Text(WeatherState.CellLean));
+            sb.Append("topPuff=").AppendLine(Text(WeatherState.TopPuff));
             sb.Append("cloudShallow=").AppendLine(Text(WeatherState.CloudShallow));
             sb.Append("liftRise=").AppendLine(Text(WeatherState.CloudRise));
             sb.Append("shape1Reach=").AppendLine(Text(WeatherState.Shape1Reach));
@@ -549,6 +658,42 @@ namespace WeatherSurfaces
             sb.Append("rainStreaks=").AppendLine(Text(WeatherState.RainStreaks));
             sb.Append("rainStreakLamp=").AppendLine(Text(WeatherState.RainStreakLamp));
             sb.Append("rainStreakLight=").AppendLine(Text(WeatherState.RainStreakLight));
+            sb.Append("snowFlakes=").AppendLine(Text(WeatherState.SnowFlakes));
+            sb.Append("snowDrift=").AppendLine(Text(WeatherState.SnowDrift));
+            sb.Append("snowDriftHeight=").AppendLine(Text(WeatherState.SnowDriftHeight));
+            sb.Append("snowPaintFar=").AppendLine(Text(WeatherState.SnowPaintFar));
+            sb.Append("snowPaintFade=").AppendLine(Text(WeatherState.SnowPaintFade));
+            sb.Append("snowBright=").AppendLine(Text(WeatherState.SnowBright));
+            sb.Append("snowDriftBright=").AppendLine(Text(WeatherState.SnowDriftBright));
+            sb.Append("snowDriftWhite=").AppendLine(Text(WeatherState.SnowDriftWhite));
+            sb.Append("snowDriftLikely=").AppendLine(Text(WeatherState.SnowDriftLikely));
+            sb.Append("snowDriftFar=").AppendLine(Text(WeatherState.SnowDriftFar));
+            sb.Append("snowDriftWind=").AppendLine(Text(WeatherState.SnowDriftWind));
+            sb.Append("farRedden=").AppendLine(Text(WeatherState.FarRedden));
+            sb.Append("snowFlakeSize=").AppendLine(Text(WeatherState.SnowFlakeSize));
+            sb.Append("snowFlakeGrow=").AppendLine(Text(WeatherState.SnowFlakeGrow));
+            sb.Append("snowFlakeFar=").AppendLine(Text(WeatherState.SnowFlakeFar));
+            sb.Append("snowFlakeSpeed=").AppendLine(Text(WeatherState.SnowFlakeSpeed));
+            sb.Append("snowFlakeShow=").AppendLine(Text(WeatherState.SnowFlakeShow));
+            sb.Append("snowFlakeLamp=").AppendLine(Text(WeatherState.SnowFlakeLamp));
+            sb.Append("snowSharp=").AppendLine(Text(WeatherState.SnowSharp));
+            sb.Append("snowDetail=").AppendLine(Text(WeatherState.SnowDetail));
+            sb.Append("snowRipple=").AppendLine(Text(WeatherState.SnowRipple));
+            sb.Append("snowFallSpeed=").AppendLine(Text(WeatherState.SnowFallSpeed));
+            sb.Append("snowDensity=").AppendLine(Text(WeatherState.SnowDensity));
+            sb.Append("iceOpacity=").AppendLine(Text(WeatherState.IceOpacity));
+            sb.Append("iceDistortion=").AppendLine(Text(WeatherState.IceDistortion));
+            sb.Append("iceCrystal=").AppendLine(Text(WeatherState.IceCrystal));
+            sb.Append("icePatches=").AppendLine(Text(WeatherState.IcePatches));
+            sb.Append("iceKind=").AppendLine(WeatherState.IceKind.ToString(CultureInfo.InvariantCulture));
+            sb.Append("visorSnow=").AppendLine(Text(WeatherState.VisorSnow));
+            sb.Append("visorSnowDeep=").AppendLine(Text(WeatherState.VisorSnowDeep));
+            sb.Append("visorSnowSize=").AppendLine(Text(WeatherState.VisorSnowSize));
+            sb.Append("visorSnowSharp=").AppendLine(Text(WeatherState.VisorSnowSharp));
+            sb.Append("visorSnowMelt=").AppendLine(Text(WeatherState.VisorSnowMelt));
+            sb.Append("visorIce=").AppendLine(Text(WeatherState.VisorIce));
+            sb.Append("visorIceSeconds=").AppendLine(Text(WeatherState.VisorIceSeconds));
+            sb.Append("rainSoften=").AppendLine(Text(WeatherState.RainSoften));
             sb.Append("precipDetail=").AppendLine(Text(WeatherState.PrecipDetail));
             sb.Append("precipSlantAuto=").AppendLine(WeatherState.PrecipSlantAuto ? "1" : "0");
             sb.Append("precipSlant=").AppendLine(Text(WeatherState.PrecipSlant));
@@ -572,7 +717,9 @@ namespace WeatherSurfaces
             sb.Append("rainGlassOnly=").AppendLine(WeatherState.RainGlassOnly ? "1" : "0");
             sb.Append("vanillaIndoors=").AppendLine(WeatherState.VanillaIndoors ? "1" : "0");
             sb.Append("menuGroup=").AppendLine(WsMenu.SavedGroup.ToString(CultureInfo.InvariantCulture));
-            for (int i = 0; i < 5; i++)
+            sb.Append("menuSurfaceKind=").AppendLine(WsMenu.SavedSurfaceKind.ToString(CultureInfo.InvariantCulture));
+            sb.Append("menuPrecipKind=").AppendLine(WsMenu.SavedKind.ToString(CultureInfo.InvariantCulture));
+            for (int i = 0; i < 6; i++)
                 sb.Append("menuScroll").Append(i).Append('=').AppendLine(Text(WsMenu.GetSavedScroll(i)));
             sb.Append("shelter=").AppendLine(WeatherState.ShelterEnabled ? "1" : "0");
             sb.Append("terrain=").AppendLine(WeatherState.TerrainEnabled ? "1" : "0");

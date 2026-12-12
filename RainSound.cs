@@ -100,6 +100,10 @@ namespace WeatherSurfaces
                 float heavy = MathHelper.Clamp((rain - 0.25f) / 0.55f, 0f, 1f);
                 Light.Follow(light * setting);
                 Heavy.Follow(heavy * setting);
+                // (For the status page alone: put together only while the menu is open, not at every update as it was.)
+                if (!WsMenu.IsOpen)
+                    return;
+
                 Status = "Rain sound: light " + (Light.Volume * 100f).ToString("0", System.Globalization.CultureInfo.InvariantCulture)
                     + "%, heavy " + (Heavy.Volume * 100f).ToString("0", System.Globalization.CultureInfo.InvariantCulture) + "%"
                     + (WeatherState.IndoorsHere ? " (indoors)." : ".");
