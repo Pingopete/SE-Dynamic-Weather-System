@@ -2579,6 +2579,20 @@ Walked PSWalk(VOut i)
     // golden ratio, which goes round all the values without repeating.)
     float grain = frac(Blue.Load(int3(int2(i.pos.xy) & 63, 0)) + tuneD.y * 0.61803399);
     float grainToo = frac(Blue.Load(int3((int2(i.pos.xy) + int2(23, 41)) & 63, 0)) + tuneD.y * 0.75487767);
+    // (For trying the walk without its chance numbers, outside the game. cellFill.x, which is 0 in the game: from 1 up
+    // to 2, every pixel and every frame begins the same part of a step in, that much over 1; 3, each pixel keeps a
+    // number of its own but the same one every frame.)
+    if (cellFill.x > 2.5)
+    {
+        grain = Blue.Load(int3(int2(i.pos.xy) & 63, 0));
+        grainToo = Blue.Load(int3((int2(i.pos.xy) + int2(23, 41)) & 63, 0));
+    }
+    else if (cellFill.x > 0.5)
+    {
+        grain = cellFill.x - 1.0;
+        grainToo = 0.5;
+    }
+
     bool ownAir = tuneC.z > 0.5;
 
     // Anything solid that is nearer than the cloud hides all of it, and that is seen to at full
@@ -6234,6 +6248,9 @@ float4 PSVolumeCopy(VOut i) : SV_Target
         //   TestGain      over 0: the picture is kept as whole numbers' worth of light, not in 255 steps, and saved so many times brighter (for dusk and night).
         //   TestSteps     the most steps the walk takes, if set.  TestAway  metres from the middle of the made-up storm the camera stands, if set.  TestDusk  1: the sun low.
         public static float TestHardware = 0f, TestMove = 0f, TestSide = 0f, TestPan = 0f, TestDriftStep = 0f, TestKeep = 0f, TestWall = 0f, TestWallTilt = 0f, TestWallEdge = 0f, TestLens = 1f, TestGain = 0f, TestSteps = 0f, TestAway = 0f, TestDusk = 0f;
+        //   TestGrain     0 to 1: the walk begins that part of a step in, in every pixel and every frame alike (no chance in it); 2: each pixel its own part, the same every frame; under 0: as the game.
+        //   TestFine      the walk's steps made so many times shorter, and so many times more of them allowed; how much detail is found is kept as it was, so only the fineness of the walk differs.
+        public static float TestGrain = -1f, TestFine = 1f;
 
         // A direction turned about another by an angle.
         private static Vector3 TurnedAbout(Vector3 v, Vector3 about, float angle)
@@ -7057,7 +7074,7 @@ float4 PSVolumeCopy(VOut i) : SV_Target
                                 Right = new Vector4(right, 0f),
                                 Up = new Vector4(up, 0f),
                                 Back = new Vector4(-forward, 0f),
-                                More = new Vector4(depthOfCloud, TestSteps > 0f ? TestSteps : fine ? 96f : 48f, WeatherState.StepNear, WeatherState.CloudDrift * low / 35f),
+                                More = new Vector4(depthOfCloud, (TestSteps > 0f ? TestSteps : fine ? 96f : 48f) * Math.Max(TestFine, 1f), WeatherState.StepNear / Math.Max(TestFine, 1f), WeatherState.CloudDrift * low / 35f),
                                 TuneA = ShapeSizes(),
                                 Drive = new Vector4(MathHelper.Clamp(WeatherState.DriveRising, 0f, 1f), MathHelper.Clamp(WeatherState.DriveDry, 0f, 1f), MathHelper.Clamp(WeatherState.DriveWind, 0f, 1f), 0f),
                 Shape2 = new Vector4(MathHelper.Clamp(WeatherState.TopPuff, 0f, 3f), MathHelper.Clamp(WeatherState.TopSize, 100f, 20000f) * 5f, MathHelper.Clamp(WeatherState.TopErosion, 0f, 4f), MathHelper.Clamp(WeatherState.CloudAmbientColour, 0f, 4f)),
@@ -7071,7 +7088,7 @@ float4 PSVolumeCopy(VOut i) : SV_Target
                                 WasAt = new Vector4(wasGone - gone, 0f),
                                 TuneE = new Vector4(WeatherState.CloudGroundShadow, WeatherState.CloudRays, WeatherState.CloudHaze, WeatherState.CloudSunset),
                                 TuneF = new Vector4(WeatherState.AirDepth, low, stirredNow, 0f),
-                                TuneG = new Vector4(WeatherState.AirBright, WeatherState.AirMist, StepGrows(), WorldRatio(low)),
+                                TuneG = new Vector4(WeatherState.AirBright, WeatherState.AirMist, StepGrows() / Math.Max(TestFine, 1f), WorldRatio(low)),
                                 TuneH = ShapeStrengths(),
                             };
                             CellConstants(ref data);
@@ -8035,7 +8052,7 @@ private static readonly int[][] PixelOrder = MakeOrders(8);
             float round = 2f * (float)Math.PI * Math.Max(data.Planet.W, 1000f);
             int count = MathHelper.Clamp((int)Math.Round(round / MathHelper.Clamp(WeatherState.CellSpacing, 800f, 20000f) / 2.0) * 2, 16, 1024);
             data.Cells = new Vector4(count, round / count, MathHelper.Clamp(WeatherState.CellWidth, 0.1f, 1.5f), MathHelper.Clamp(WeatherState.CellTurrets, 0f, 1f));
-            data.CellFill = new Vector4(0f, MathHelper.Clamp(WeatherState.DetailBySteps, 0f, 3f), TestOldBlend, MathHelper.Clamp(WeatherState.PixelShare, 0f, 2f));
+            data.CellFill = new Vector4(TestGrain < 0f ? 0f : TestGrain >= 2f ? 3f : 1f + Math.Min(TestGrain, 0.999f), MathHelper.Clamp(WeatherState.DetailBySteps, 0f, 3f) * Math.Max(TestFine, 1f), TestOldBlend, MathHelper.Clamp(WeatherState.PixelShare, 0f, 2f));
             data.Cells2 = new Vector4(MathHelper.Clamp(WeatherState.CellVariety, 0f, 1f), MathHelper.Clamp(WeatherState.CellHighGround, 0f, 2f), MathHelper.Clamp(WeatherState.CellDrift, 0f, 3f), MathHelper.Clamp(WeatherState.CellLean, 0f, 2f));
         }
 
