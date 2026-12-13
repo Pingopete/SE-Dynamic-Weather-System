@@ -125,6 +125,7 @@ cbuffer Sky : register(b0)
     float4 cellFill;    // (only while the table of them is worked out) x = 1 for the large ones, 3 for the small
     float4 airGrid;     // the air grid (see AirGrid): x = which of its sheets is being worked out (only while it is being filled), y = 1 if there is one to read (0: the air is walked on every line, as before), z = how many sheets it has
     float4 testWalk;    // for trying the walk outside the game (all 0 in the game): x = the shortest a short step of the walk that finds the cloud's face may be, metres; y = if over 0, a short step is this share of how far off the face is; z = and no longer than this, metres; w = 1: the walk hands back, in place of its picture, how much work each line of sight took (see `tally`)
+    float4 span;        // the map of where cloud can be (see PSSpan): x = 1 the walk strides over clear air above the cloud by it (2: it does not, and counts where it would have been wrong to: for checking), y = how wide one place of it is, metres, z = how many smaller copies it has
 };
 
 Texture2D<float4> Map : register(t0);
@@ -166,6 +167,8 @@ Texture2D<float4> CellMain : register(t36);    // the cells that towers grow fro
 Texture2D<float4> CellSmall : register(t37);   // the same for the small ones that gather round them, three to each of those each way
 Texture2D<float4> SeatMain : register(t38);    // with CellMain (see PSCellSeats): rgb = where each cell's tower stands now, from the planet's middle, at the height of the cloud base (metres); a = how wide it is, from its middle to its side (metres)
 Texture2D<float4> SeatSmall : register(t39);   // the same for the small ones
+Texture2D<float4> Span : register(t40);        // where cloud can be, at each place on the map (see PSSpan): r = the lowest it can begin, g = the highest it can reach (both as shares of the weather's depth over the base's own radius; g under 0: no cloud there at all), b = the most cloud the map has there, a = the hardest the air rises there. Its smaller copies each hold the widest of what they cover, and a little round it.
+Texture2D<float4> SpanUp : register(t41);      // while its smaller copies are made: the copy one size larger than the one being made
 SamplerState Round : register(s0);      // repeats round the planet, stops at the poles
 SamplerState Exact : register(s1);
 SamplerState Tile : register(s2);
@@ -2818,6 +2821,7 @@ Walked PSWalk(VOut i)
         // (And the short steps are not each lit afresh: the light is worked out at the cloud's face and again each time
         // so much more of what is behind has been hidden, and kept in between. litThrough: how much still showed when it was last worked out.)
         float4 litShade = 0.0, litParts = 0.0;
+        float clearTo = -1.0;       // (checking the map of where cloud can be: how far along the line it has said is clear)
         float litSlope = 0.0, litCount = 0.0;
         float litTau = 0.0, tauRun = 0.0;       // (how much cloud the line has gone through, in all and when the light was last worked out)
         float litHazes = 0.0, litThrough = 2.0;
@@ -2885,6 +2889,52 @@ Walked PSWalk(VOut i)
             // Nothing on the map for a few kilometres round: on, in long strides.
             float3 rel = p - planet.xyz;
             float2 place = MapPlace(normalize(rel));
+
+            // Clear air above the cloud. Where cloud can be is known before any line is walked: the weather's map says how
+            // much cloud each place has, the lie of the land and the dryness of the air say how high its base stands there,
+            // the settings say how high the top of the layer can come, and towers stand only where the air is rising. All of
+            // that is put together once a frame into a small map of the planet (PSSpan): at each place, the highest cloud
+            // can reach. A line that is above that height here strides on, in one go, to where it comes down to that height
+            // again; or, if it does not within the stretch of country the map's answer holds for, to the end of that
+            // stretch, and asks again. (Every step used to ask the cloud itself, all the way up through the weather's
+            // depth: seven kilometres of it, of which ordinary cloud fills the lowest few hundred metres. That was nearly
+            // all of what the walk cost.) The map's smaller copies answer for wider stretches of country: the longer the
+            // steps here, the wider the copy asked.
+            [branch] if (span.x > 0.5 && seekMode == 0 && dot(rel, rel) > planet.w * planet.w)
+            {
+                float out1 = length(rel);
+                float level = clamp(ceil(log2(max(16.0 * stride / span.y, 1.0))), 0.0, span.z);
+                float4 here = Span.SampleLevel(Exact, place, level);
+                // (How far the answer holds: half a place of the copy asked, as the line goes over the ground; places are narrower
+                // from east to west towards the poles.)
+                float holds = 0.45 * span.y * exp2(level) * sqrt(saturate(1.0 - (rel.y / out1) * (rel.y / out1)));
+                if ((out1 - planet.w) / more.x > here.g + 0.002 && holds > stride)
+                {
+                    float2 top = Meets(dir, planet.w + (here.g + 0.002) * more.x);
+                    float down = top.y >= top.x && top.x > t ? top.x : 1e9;     // where the line next comes down to that height
+                    // Where the stride lands. The steps that follow must fall in a different place for every pixel and every
+                    // frame, by as much as a whole step of the length steps have THERE: that is what lets the picture built up
+                    // over frames come out smooth. Walked step by step from the camera they do, because the chance in the
+                    // first step grows with the steps. A stride does not carry it: so it is put in again where the stride
+                    // ends, a chance part of one step of the length steps have there. (Landed at the same place every frame,
+                    // or with only the chance of the short steps by the camera, far cloud came out in level stripes.)
+                    // Coming down to the cloud's top it lands that part of a step past the top, as the walk's first step is
+                    // past its beginning; within clear air, that part of a step short of as far as the map's answer holds.
+                    float ends = min(down, t + holds);
+                    float pace = Paced(dir, ends, stepNear, stepGrow);
+                    float lands = down < t + holds ? down + pace * grain : ends - pace * (1.0 - grain);
+                    if (span.x > 1.5)
+                        clearTo = max(clearTo, ends);           // (checking only: no stride; see below)
+                    else if (lands > t + stride)
+                    {
+                        seekWas = true;
+                        seekPrev = t;
+                        tally.w += 1.0;
+                        t = lands;
+                        continue;
+                    }
+                }
+            }
             float4 round4 = Map.SampleLevel(Round, place, 2.0);
             float lifts5 = Lift.SampleLevel(Round, place, 5.0).b * rise.w * tuneB.z;
             if (seekMode == 0 && round4.r * tuneB.x < 0.015 && lifts5 < 0.015)
@@ -2926,6 +2976,9 @@ Walked PSWalk(VOut i)
             tally += !anchored || seekMode == 2 || !seekWas ? float4(0.0, 1.0, 0.0, 1.0) : float4(1.0, 0.0, 0.0, 1.0);
             float d = Cloud(p, !anchored || seekMode == 2 || !seekWas, t, h, rainy, open);
             float flashes = 0.0;        // how much of a flash's light this step would send to the eye, cloud or rain (worked out once, below)
+            // (Checking the map of where cloud can be: cloud found where the map said the line was clear of it.)
+            if (span.x > 1.5 && d > 0.0 && t < clearTo)
+                tally.x += 1.0;
 
             if (anchored)
             {
@@ -5094,6 +5147,70 @@ float4 PSCellSeats(VOut i) : SV_Target
     return float4(seat * planet.w + east * kept.g + north * kept.b, radius);
 }
 
+// The map of where cloud can be: for one place on the planet, the lowest cloud can begin and the highest it can reach
+// (see Span, and where the walk uses it). Worked out from what the cloud itself goes by (see Cloud): how far its base is
+// raised here, over high ground and in dry air; how high the top of the layer can come by the settings; whether the map
+// has any cloud here; and whether the air is rising, without which there is no tower. Every reading the cloud could take
+// anywhere in this place or a little outside it is looked at (the cloud reads the maps eased from one of their cells to
+// the next, so what it reads lies between the cells round about), and the widest answer is kept: the map must never say
+// clear where there is cloud. Saying cloud where it is clear only costs the walk a few steps.
+float4 PSSpan(VOut i) : SV_Target
+{
+    int2 id = int2(i.pos.xy);
+    // The base's raising goes by the lift map at two widths (see Cloud): its third copy down (128 x 64) and its fifth (32 x 16).
+    float groundLow = 1e9, groundHigh = -1e9, dryLow = 1e9, dryHigh = -1e9, risingHigh = -1e9, broadLow = 1e9, broadHigh = -1e9, coverHigh = 0.0;
+    [loop] for (int n = 0; n < 9; n++)
+    {
+        int2 by = int2(n - (n / 3) * 3, n / 3) - 1;
+        float4 up = Lift.Load(int3((id.x / 2 + by.x + 128) % 128, clamp(id.y / 2 + by.y, 0, 63), 2));
+        groundLow = min(groundLow, up.r);
+        groundHigh = max(groundHigh, up.r);
+        dryLow = min(dryLow, up.g);
+        dryHigh = max(dryHigh, up.g);
+        risingHigh = max(risingHigh, up.b);
+        float wide = Lift.Load(int3((id.x / 8 + by.x + 32) % 32, clamp(id.y / 8 + by.y, 0, 15), 4)).r;
+        broadLow = min(broadLow, wide);
+        broadHigh = max(broadHigh, wide);
+    }
+
+    // And the cloud on the map (512 x 256): the two cells each way that this place covers, and two more all round.
+    [loop] for (int m = 0; m < 36; m++)
+        coverHigh = max(coverHigh, Map.Load(int3((id.x * 2 - 2 + (m - (m / 6) * 6) + 512) % 512, clamp(id.y * 2 - 2 + m / 6, 0, 255), 0)).r);
+
+    // How far the base is raised, at its least and at its most (see `raised` in Cloud: the same sum, each part taken at
+    // whichever end of its range makes the sum least, or most; `flat`, which goes by how far off the place is, anywhere from 0 to 0.8).
+    float nearLow = min(groundLow * rise.x, groundHigh * rise.x), nearHigh = max(groundLow * rise.x, groundHigh * rise.x);
+    float farLow = min(broadLow * rise.x * airy.z, broadHigh * rise.x * airy.z), farHigh = max(broadLow * rise.x * airy.z, broadHigh * rise.x * airy.z);
+    float dryMin = min(dryLow * rise.y, dryHigh * rise.y), dryMax = max(dryLow * rise.y, dryHigh * rise.y);
+    float raisedLow = (farLow + dryMin + min(0.0, 0.8 * (rise.z - nearHigh))) / more.x;
+    float raisedHigh = (max(farHigh, nearHigh) + dryMax + max(0.0, 0.8 * (rise.z - nearLow))) / more.x;
+
+    float rising = max(risingHigh * rise.w * tuneB.z, 0.0), cover = coverHigh * tuneB.x;
+    // (A tower is looked for only with the air rising more than 0.03, and there is no cloud at all with less than 0.02 of it on the
+    // map and no tower: a little under each, for the rounding of these numbers as they are kept.)
+    bool tower = rising > 0.027;
+    float top = tuneB.y * (1.0 + 0.35 * drive.x + shape2.x * lerp(1.0, 2.25, drive.x));
+    float highest = tower ? raisedHigh + 2.0 : cover >= 0.018 ? raisedHigh + top : -1.0;
+    return float4(raisedLow, highest, cover, rising);
+}
+
+// And its smaller copies: each place of one holds the widest of the four places it covers in the copy above, and of the
+// ring of places round those four; so its answer holds for its own place and half as far again all round.
+float4 PSSpanDown(VOut i) : SV_Target
+{
+    int2 id = int2(i.pos.xy);
+    uint wide, tall;
+    SpanUp.GetDimensions(wide, tall);
+    float4 widest = float4(1e9, -1e9, 0.0, 0.0);
+    [loop] for (int n = 0; n < 16; n++)
+    {
+        float4 one = SpanUp.Load(int3((id.x * 2 - 1 + (n - (n / 4) * 4) + (int)wide) % (int)wide, clamp(id.y * 2 - 1 + n / 4, 0, (int)tall - 1), 0));
+        widest = float4(min(widest.r, one.r), max(widest.g, one.g), max(widest.b, one.b), max(widest.a, one.a));
+    }
+
+    return widest;
+}
+
 // And a level, once worked out, copied into its place in the volume.
 float4 PSVolumeCopy(VOut i) : SV_Target
 {
@@ -5103,7 +5220,7 @@ float4 PSVolumeCopy(VOut i) : SV_Target
         [StructLayout(LayoutKind.Sequential)]
         private struct Constants
         {
-            public Vector4 Planet, Ground, Sun, Lens, Right, Up, Back, More, TuneA, TuneB, TuneC, TuneD, Shift, WasRight, WasUp, WasBack, WasAt, TuneE, TuneF, TuneG, TuneH, SunGives, Rise, Reach, Form, Stormy, Stormy2, Airy, SunHere, Eyes, Hazy, Tall, Lasts, Gusty, HerePos, Falls, Falls2, Falls3, FallsSide, FallsNorth, FallsUp, FallsAt, RainWay, Rooms, RoomA0, RoomA1, RoomA2, RoomB0, RoomB1, RoomB2, RoomC0, RoomC1, RoomC2, RoomD0, RoomD1, RoomD2, BoxA, BoxB, BoxC, BoxD, Falls4, LampAt0, LampAt1, LampAt2, LampAt3, LampAt4, LampAt5, LampAt6, LampAt7, LampHue0, LampHue1, LampHue2, LampHue3, LampHue4, LampHue5, LampHue6, LampHue7, LampAim0, LampAim1, LampAim2, LampAim3, LampAim4, LampAim5, LampAim6, LampAim7, FlashAt0, FlashAt1, FlashTo0, FlashTo1, FlashHue0, FlashHue1, Trust, Trust2, Drifty, DriftMore, NearAt, NearEast, NearNorth, SnowLook, Snowy, VolUp, VolEast, VolNorth, Real, VolFill, Shape2, Drive, Cells, Cells2, CellFill, AirCells, TestWalk;
+            public Vector4 Planet, Ground, Sun, Lens, Right, Up, Back, More, TuneA, TuneB, TuneC, TuneD, Shift, WasRight, WasUp, WasBack, WasAt, TuneE, TuneF, TuneG, TuneH, SunGives, Rise, Reach, Form, Stormy, Stormy2, Airy, SunHere, Eyes, Hazy, Tall, Lasts, Gusty, HerePos, Falls, Falls2, Falls3, FallsSide, FallsNorth, FallsUp, FallsAt, RainWay, Rooms, RoomA0, RoomA1, RoomA2, RoomB0, RoomB1, RoomB2, RoomC0, RoomC1, RoomC2, RoomD0, RoomD1, RoomD2, BoxA, BoxB, BoxC, BoxD, Falls4, LampAt0, LampAt1, LampAt2, LampAt3, LampAt4, LampAt5, LampAt6, LampAt7, LampHue0, LampHue1, LampHue2, LampHue3, LampHue4, LampHue5, LampHue6, LampHue7, LampAim0, LampAim1, LampAim2, LampAim3, LampAim4, LampAim5, LampAim6, LampAim7, FlashAt0, FlashAt1, FlashTo0, FlashTo1, FlashHue0, FlashHue1, Trust, Trust2, Drifty, DriftMore, NearAt, NearEast, NearNorth, SnowLook, Snowy, VolUp, VolEast, VolNorth, Real, VolFill, Shape2, Drive, Cells, Cells2, CellFill, AirCells, TestWalk, Span;
         }
 
         private const int PuffSide = 128;
@@ -5116,7 +5233,7 @@ float4 PSVolumeCopy(VOut i) : SV_Target
         /// <summary>Every shader this draws with: its text, its name in the text, and what kind it is.</summary>
         internal static void Shaders(System.Collections.Generic.List<string[]> into)
         {
-            foreach (string one in new[] { "VS:vs_5_0", "PSWalk:ps_5_0", "PSKeep:ps_5_0", "PSDraw:ps_5_0", "PSShade:ps_5_0", "PSLay:ps_5_0", "PSProbe:ps_5_0", "PSGather:ps_5_0", "PSHere:ps_5_0", "PSRainMap:ps_5_0", "PSRainMost:ps_5_0", "PSRain:ps_5_0", "PSSoft:ps_5_0", "PSVolume:ps_5_0", "PSVolumeCopy:ps_5_0", "PSAirFill:ps_5_0", "PSAirCopy:ps_5_0", "PSCells:ps_5_0", "PSCellSeats:ps_5_0" })
+            foreach (string one in new[] { "VS:vs_5_0", "PSWalk:ps_5_0", "PSKeep:ps_5_0", "PSDraw:ps_5_0", "PSShade:ps_5_0", "PSLay:ps_5_0", "PSProbe:ps_5_0", "PSGather:ps_5_0", "PSHere:ps_5_0", "PSRainMap:ps_5_0", "PSRainMost:ps_5_0", "PSRain:ps_5_0", "PSSoft:ps_5_0", "PSVolume:ps_5_0", "PSVolumeCopy:ps_5_0", "PSAirFill:ps_5_0", "PSAirCopy:ps_5_0", "PSCells:ps_5_0", "PSCellSeats:ps_5_0", "PSSpan:ps_5_0", "PSSpanDown:ps_5_0" })
                 into.Add(new[] { ShaderSource, one.Split(':')[0], one.Split(':')[1] });
         }
         private static PixelShader _walk, _keep, _draw, _shadeShader, _lay, _probeShader, _gatherShader, _rainShader;
@@ -5923,6 +6040,7 @@ float4 PSVolumeCopy(VOut i) : SV_Target
 
                 // The cells that towers grow from: what each is doing now.
                 CellsRun(device, _context, ref data);
+                SpanRun(device, _context, ref data);
                 GpuTime.Close(_context, "the cells that towers grow from");
                 // The light volume: some more of it worked out, and the one in use handed to everything below.
                 VolumeRun(device, _context, ref data, centre, camera, groundRadius, false);
@@ -6452,7 +6570,7 @@ float4 PSVolumeCopy(VOut i) : SV_Target
         //   TestGrain 3: the walk that finds the face of the cloud and walks it from there in short steps, TestSub of them to the length of an ordinary step.
         //   TestSeek: that walk looks for cloud no further apart than so many tens of metres (0: as far apart as the ordinary steps; never closer than StepNear / TestFine; further apart in proportion beyond 20 km).  TestGrain 4: as the game, but no chance in the lighting's looks.
         //   TestBig: the storm pictures so many times larger each way (2: 1920x1080).  TestTime 1: how long the card takes over the walk alone is measured, each frame, and said.
-        public static float TestGrain = -1f, TestFine = 1f, TestSub = 8f, TestSeek = 0f, TestLit = 0f, TestFloor = 0f, TestStepBy = 0f, TestCeil = 30f, TestCount = 0f, TestBig = 1f, TestTime = 0f;
+        public static float TestGrain = -1f, TestFine = 1f, TestSub = 8f, TestSeek = 0f, TestLit = 0f, TestFloor = 0f, TestStepBy = 0f, TestCeil = 30f, TestCount = 0f, TestSpan = -1f, TestBig = 1f, TestTime = 0f;
         private static double _walkMs;
         private static string _tallySaid = "";
 
@@ -7326,6 +7444,7 @@ float4 PSVolumeCopy(VOut i) : SV_Target
 
                             context.UpdateSubresource(ref data, _constants);
                             CellsRun(device, context, ref data);
+                            SpanRun(device, context, ref data);
                             // (The light volume, all of it at once on the first go: there are no frames here to spread it over.)
                             VolumeRun(device, context, ref data, new Vector3D(data.Planet.X, data.Planet.Y, data.Planet.Z), Vector3D.Zero, low - 300f, round == 0);
                             AirRun(device, context, ref data, null, null, wide, tall);
@@ -7841,7 +7960,11 @@ float4 PSVolumeCopy(VOut i) : SV_Target
             using (ShaderBin.Built airCopy = ShaderBin.Compile(ShaderSource, "PSAirCopy", "ps_5_0"))
             using (ShaderBin.Built cellsBuilt = ShaderBin.Compile(ShaderSource, "PSCells", "ps_5_0"))
             using (ShaderBin.Built seatsBuilt = ShaderBin.Compile(ShaderSource, "PSCellSeats", "ps_5_0"))
+            using (ShaderBin.Built spanBuilt = ShaderBin.Compile(ShaderSource, "PSSpan", "ps_5_0"))
+            using (ShaderBin.Built spanDownBuilt = ShaderBin.Compile(ShaderSource, "PSSpanDown", "ps_5_0"))
             {
+                _spanShader = new PixelShader(device, spanBuilt.Bytecode);
+                _spanDownShader = new PixelShader(device, spanDownBuilt.Bytecode);
                 _cellShader = new PixelShader(device, cellsBuilt.Bytecode);
                 _cellSeatShader = new PixelShader(device, seatsBuilt.Bytecode);
                 _airFillShader = new PixelShader(device, airFill.Bytecode);
@@ -8290,6 +8413,92 @@ private static readonly int[][] PixelOrder = MakeOrders(8);
             }
         }
 
+        // ---- The map of where cloud can be (see PSSpan in the shader) ----
+        //
+        // A small picture of the whole planet, made afresh every frame from the weather's maps and the settings, with smaller
+        // copies of itself; the walk reads it to stride over clear air above the cloud. (Sky.TestSpan, for trying it outside
+        // the game: under 0 as the setting says, 0 off, 1 on, 2 not used but checked against the cloud itself.)
+        private const int SpanWide = WeatherMap.FineW / 2, SpanTall = WeatherMap.FineH / 2, SpanLevels = 7;
+        private static Texture2D _span;
+        private static ShaderResourceView _spanView;
+        private static readonly RenderTargetView[] SpanTarget = new RenderTargetView[SpanLevels];
+        private static readonly ShaderResourceView[] SpanLevelView = new ShaderResourceView[SpanLevels];
+        private static PixelShader _spanShader, _spanDownShader;
+
+        private static void SpanRelease()
+        {
+            for (int n = 0; n < SpanLevels; n++)
+            {
+                Dispose(ref SpanTarget[n]);
+                Dispose(ref SpanLevelView[n]);
+            }
+
+            Dispose(ref _spanView);
+            Dispose(ref _span);
+        }
+
+        /// <summary>Works the map out for this frame and hands it to the walk. With the cloud's constants, samplers and vertex shader already set on `context`.</summary>
+        private static void SpanRun(Device device, DeviceContext context, ref Constants data)
+        {
+            context.PixelShader.SetShaderResource(40, null);
+            context.PixelShader.SetShaderResource(41, null);
+            if (_spanShader == null || _spanDownShader == null || data.Span.X < 0.5f)
+                return;
+            try
+            {
+                if (_span == null)
+                {
+                    _span = new Texture2D(device, new Texture2DDescription
+                    {
+                        Width = SpanWide, Height = SpanTall, ArraySize = 1, MipLevels = SpanLevels, Format = Format.R16G16B16A16_Float,
+                        SampleDescription = new SampleDescription(1, 0), Usage = ResourceUsage.Default, BindFlags = BindFlags.ShaderResource | BindFlags.RenderTarget,
+                    });
+                    _spanView = new ShaderResourceView(device, _span);
+                    for (int n = 0; n < SpanLevels; n++)
+                    {
+                        SpanTarget[n] = new RenderTargetView(device, _span, new RenderTargetViewDescription
+                        {
+                            Format = Format.R16G16B16A16_Float, Dimension = RenderTargetViewDimension.Texture2D, Texture2D = { MipSlice = n },
+                        });
+                        SpanLevelView[n] = new ShaderResourceView(device, _span, new ShaderResourceViewDescription
+                        {
+                            Format = Format.R16G16B16A16_Float, Dimension = SharpDX.Direct3D.ShaderResourceViewDimension.Texture2D, Texture2D = { MostDetailedMip = n, MipLevels = 1 },
+                        });
+                    }
+                }
+
+                context.OutputMerger.SetBlendState(null);
+                context.PixelShader.SetShaderResource(0, _mapView);
+                context.PixelShader.SetShaderResource(9, _liftView);
+                context.PixelShader.Set(_spanShader);
+                context.OutputMerger.SetRenderTargets(SpanTarget[0]);
+                context.Rasterizer.SetViewport(0, 0, SpanWide, SpanTall);
+                context.Draw(3, 0);
+                context.PixelShader.Set(_spanDownShader);
+                for (int n = 1; n < SpanLevels; n++)
+                {
+                    // (Each smaller copy from the one above it: one being read while the next is written, never the same one.)
+                    context.OutputMerger.SetRenderTargets((RenderTargetView)null);
+                    context.PixelShader.SetShaderResource(41, SpanLevelView[n - 1]);
+                    context.OutputMerger.SetRenderTargets(SpanTarget[n]);
+                    context.Rasterizer.SetViewport(0, 0, Math.Max(SpanWide >> n, 1), Math.Max(SpanTall >> n, 1));
+                    context.Draw(3, 0);
+                }
+
+                context.OutputMerger.SetRenderTargets((RenderTargetView)null);
+                context.PixelShader.SetShaderResource(41, null);
+                context.PixelShader.SetShaderResource(40, _spanView);
+            }
+            catch (Exception ex)
+            {
+                Plugin.Log("The map of where cloud can be could not be made (the walk goes without it): " + ex);
+                SpanRelease();
+                _spanShader = null;
+                data.Span = new Vector4(0f, data.Span.Y, data.Span.Z, 0f);
+                context.UpdateSubresource(ref data, _constants);
+            }
+        }
+
         // ---- The cells that towers grow from (see CellTry in the shader) ----
         private static readonly Texture2D[] CellTable = new Texture2D[2];
         private static readonly RenderTargetView[] CellTarget = new RenderTargetView[2];
@@ -8324,6 +8533,9 @@ private static readonly int[][] PixelOrder = MakeOrders(8);
             int count = MathHelper.Clamp((int)Math.Round(round / MathHelper.Clamp(WeatherState.CellSpacing, 800f, 20000f) / 2.0) * 2, 16, 1024);
             data.Cells = new Vector4(count, round / count, MathHelper.Clamp(WeatherState.CellWidth, 0.1f, 1.5f), MathHelper.Clamp(WeatherState.CellTurrets, 0f, 1f));
             data.CellFill = new Vector4(TestGrain < 0f ? 0f : TestGrain >= 3.5f ? 4f : TestGrain >= 3f ? 5f + MathHelper.Clamp((float)Math.Round(TestSub), 1f, 64f) / 100f + MathHelper.Clamp((float)Math.Round(TestSeek), 0f, 64f) / 10000f : TestGrain >= 2f ? 3f : 1f + Math.Min(TestGrain, 0.999f), MathHelper.Clamp(WeatherState.DetailBySteps, 0f, 3f) * Math.Max(TestFine, 1f), TestOldBlend + MathHelper.Clamp(TestLit, 0f, 0.4f), MathHelper.Clamp(WeatherState.PixelShare, 0f, 2f));
+            // (The map of where cloud can be: whether the walk goes by it, and how wide one of its places is on the ground.)
+            float spanMode = TestSpan >= 0f ? TestSpan : WeatherState.SkipClearAir ? 1f : 0f;
+            data.Span = new Vector4(spanMode, (float)Math.PI * Math.Max(data.Planet.W, 1000f) / SpanTall, Math.Min(SpanLevels - 1, 3), 0f);      // (no wider a copy than the fourth: towards the poles, where places narrow from east to west, the widest answers were taken to hold further than they do)
             data.Cells2 = new Vector4(MathHelper.Clamp(WeatherState.CellVariety, 0f, 1f), MathHelper.Clamp(WeatherState.CellHighGround, 0f, 2f), MathHelper.Clamp(WeatherState.CellDrift, 0f, 3f), MathHelper.Clamp(WeatherState.CellLean, 0f, 2f));
         }
 
@@ -8649,6 +8861,9 @@ private static readonly int[][] PixelOrder = MakeOrders(8);
             ReleasePictures();
             VolumeRelease();
             CellsRelease();
+            SpanRelease();
+            Dispose(ref _spanShader);
+            Dispose(ref _spanDownShader);
             Dispose(ref _cellShader);
             Dispose(ref _cellSeatShader);
             AirRelease();
