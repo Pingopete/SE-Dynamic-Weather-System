@@ -328,6 +328,7 @@ namespace WeatherSurfaces
                 case "cloudSunShadow": WeatherState.CloudSunShadow = value == "1"; break;
                 case "lightVolume": WeatherState.LightVolume = value == "1"; break;
                 case "groundShadowFromVolume": WeatherState.GroundShadowFromVolume = value == "1"; break;
+                case "smoothOutlines": WeatherState.SmoothOutlines = value == "1"; break;
                 case "pixelShare": WeatherState.PixelShare = Clamp(value, WeatherState.PixelShare, 0f, 2f); break;
                 case "skipClearAir": WeatherState.SkipClearAir = value == "1"; break;
                 case "detailBySteps": WeatherState.DetailBySteps = Clamp(value, WeatherState.DetailBySteps, 0f, 3f); break;
@@ -593,6 +594,7 @@ namespace WeatherSurfaces
             sb.Append("cloudSunShadow=").AppendLine(WeatherState.CloudSunShadow ? "1" : "0");
             sb.Append("lightVolume=").AppendLine(WeatherState.LightVolume ? "1" : "0");
             sb.Append("groundShadowFromVolume=").AppendLine(WeatherState.GroundShadowFromVolume ? "1" : "0");
+            sb.Append("smoothOutlines=").AppendLine(WeatherState.SmoothOutlines ? "1" : "0");
             sb.Append("pixelShare=").AppendLine(Text(WeatherState.PixelShare));
             sb.Append("skipClearAir=").AppendLine(WeatherState.SkipClearAir ? "1" : "0");
             sb.Append("detailBySteps=").AppendLine(Text(WeatherState.DetailBySteps));
