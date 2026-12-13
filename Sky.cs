@@ -2586,12 +2586,16 @@ Walked PSWalk(VOut i)
     // From 5 up: the walk that finds the face of the cloud (see `anchored` in the walk below), with so many hundredths
     // over 5 as the number of short steps it takes in the length of one ordinary step.
     bool anchored = cellFill.x > 4.5;
-    float seekSub = max(round((cellFill.x - 5.0) * 100.0), 1.0);
+    float seekSub = max(floor((cellFill.x - 5.0) * 100.0 + 0.001), 1.0);
+    // (And so many ten-thousandths over that as the number of times closer together it looks for cloud than an ordinary step.)
+    float seekDense = max(round(((cellFill.x - 5.0) * 100.0 - seekSub) * 100.0), 1.0);
     if (anchored)
     {
         grain = 0.5;
         grainToo = 0.5;
     }
+    else if (cellFill.x > 3.5)
+        grainToo = 0.5;         // (4: chance in where the steps fall, as the game, but none in the lighting's looks: for a picture to compare the walk above with, lit the same way)
     else if (cellFill.x > 2.5)
     {
         grain = Blue.Load(int3(int2(i.pos.xy) & 63, 0));
@@ -2841,6 +2845,8 @@ Walked PSWalk(VOut i)
             float stride = Paced(dir, t, stepNear, stepGrow) * (1.0 + 3.0 * saturate((0.1 - through) / 0.08));
             if (seekMode == 2)
                 stride = seekStep;
+            else if (anchored && seekWas)
+                stride /= seekDense;        // (looking for cloud: closer together, and only at the cloud's smooth shape, which costs less)
 
             // How much of this step is in front of whatever is solid on the line. A step stands for a stretch of the line a
             // stride long that begins a part of a stride before the place it is looked at (`grain`: which part, different
@@ -2884,12 +2890,14 @@ Walked PSWalk(VOut i)
             if (seekMode == 0 && dot(rel, rel) >= planet.w * planet.w)
             {
                 looks += 1.0;
-                if (looks > steps * 1.5)
+                if (looks > steps * 1.5 * (anchored ? seekDense : 1.0))
                     break;
             }
 
             float h, rainy, open;
-            float d = Cloud(p, true, t, h, rainy, open);
+            // (Looking for cloud, and halving in on its face, the cloud's smooth shape is asked for without its fine bites: they only ever
+            // take cloud away, so where the smooth shape has none there is none. The short steps ask for all of it.)
+            float d = Cloud(p, !anchored || seekMode == 2 || !seekWas, t, h, rainy, open);
             float flashes = 0.0;        // how much of a flash's light this step would send to the eye, cloud or rain (worked out once, below)
 
             if (anchored)
@@ -2952,7 +2960,7 @@ Walked PSWalk(VOut i)
             if (seekLeft)
             {
                 // (The ordinary step that follows stands for the stretch half a stride either side of where it looks: begun half a stride on, so it starts where the short steps left off.)
-                t += 0.5 * (Paced(dir, t, stepNear, stepGrow) - stride);
+                t += 0.5 * (Paced(dir, t, stepNear, stepGrow) / (seekWas ? seekDense : 1.0) - stride);
                 seekLeft = false;
             }
 
@@ -6344,7 +6352,8 @@ float4 PSVolumeCopy(VOut i) : SV_Target
         //   TestGrain     0 to 1: the walk begins that part of a step in, in every pixel and every frame alike (no chance in it); 2: each pixel its own part, the same every frame; under 0: as the game.
         //   TestFine      the walk's steps made so many times shorter, and so many times more of them allowed; how much detail is found is kept as it was, so only the fineness of the walk differs.
         //   TestGrain 3: the walk that finds the face of the cloud and walks it from there in short steps, TestSub of them to the length of an ordinary step.
-        public static float TestGrain = -1f, TestFine = 1f, TestSub = 8f;
+        //   TestSeek: that walk looks for cloud so many times closer together than an ordinary step.  TestGrain 4: as the game, but no chance in the lighting's looks.
+        public static float TestGrain = -1f, TestFine = 1f, TestSub = 8f, TestSeek = 1f;
 
         // A direction turned about another by an angle.
         private static Vector3 TurnedAbout(Vector3 v, Vector3 about, float angle)
@@ -8146,7 +8155,7 @@ private static readonly int[][] PixelOrder = MakeOrders(8);
             float round = 2f * (float)Math.PI * Math.Max(data.Planet.W, 1000f);
             int count = MathHelper.Clamp((int)Math.Round(round / MathHelper.Clamp(WeatherState.CellSpacing, 800f, 20000f) / 2.0) * 2, 16, 1024);
             data.Cells = new Vector4(count, round / count, MathHelper.Clamp(WeatherState.CellWidth, 0.1f, 1.5f), MathHelper.Clamp(WeatherState.CellTurrets, 0f, 1f));
-            data.CellFill = new Vector4(TestGrain < 0f ? 0f : TestGrain >= 3f ? 5f + MathHelper.Clamp((float)Math.Round(TestSub), 1f, 64f) / 100f : TestGrain >= 2f ? 3f : 1f + Math.Min(TestGrain, 0.999f), MathHelper.Clamp(WeatherState.DetailBySteps, 0f, 3f) * Math.Max(TestFine, 1f), TestOldBlend, MathHelper.Clamp(WeatherState.PixelShare, 0f, 2f));
+            data.CellFill = new Vector4(TestGrain < 0f ? 0f : TestGrain >= 3.5f ? 4f : TestGrain >= 3f ? 5f + MathHelper.Clamp((float)Math.Round(TestSub), 1f, 64f) / 100f + MathHelper.Clamp((float)Math.Round(TestSeek), 1f, 64f) / 10000f : TestGrain >= 2f ? 3f : 1f + Math.Min(TestGrain, 0.999f), MathHelper.Clamp(WeatherState.DetailBySteps, 0f, 3f) * Math.Max(TestFine, 1f), TestOldBlend, MathHelper.Clamp(WeatherState.PixelShare, 0f, 2f));
             data.Cells2 = new Vector4(MathHelper.Clamp(WeatherState.CellVariety, 0f, 1f), MathHelper.Clamp(WeatherState.CellHighGround, 0f, 2f), MathHelper.Clamp(WeatherState.CellDrift, 0f, 3f), MathHelper.Clamp(WeatherState.CellLean, 0f, 2f));
         }
 
