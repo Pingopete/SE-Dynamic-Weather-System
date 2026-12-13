@@ -6014,7 +6014,8 @@ float4 PSVolumeCopy(VOut i) : SV_Target
                 if (Perf.Enabled && (_frame & 63) == 0)
                     GpuTime.Note = width + "x" + height + ", cloud walked at " + smallWide + "x" + smallTall + " with up to " + ((int)data.More.Y) + " steps, camera "
                         + ((camera - centre).Length() - groundRadius).ToString("0", System.Globalization.CultureInfo.InvariantCulture) + " m over the planet's lowest ground, cloud at the camera "
-                        + CloudHere.ToString("0.00", System.Globalization.CultureInfo.InvariantCulture);
+                        + CloudHere.ToString("0.00", System.Globalization.CultureInfo.InvariantCulture)
+                        + (WeatherState.SkipClearAir ? ", clear air above the cloud skipped" : ", clear air above the cloud walked");
                 GpuTime.NewFrame(device);
                 GpuTime.Open(_context);
                 _context.UpdateSubresource(ref data, _constants);
