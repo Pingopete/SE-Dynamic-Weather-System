@@ -124,7 +124,7 @@ cbuffer Sky : register(b0)
     float4 cells2;      // x = how much they differ in size (0 all alike), y = how much high ground favours them, z = how far the wind carries one in its life (a scale), w = how far a tower leans with the wind
     float4 cellFill;    // (only while the table of them is worked out) x = 1 for the large ones, 3 for the small
     float4 airGrid;     // the air grid (see AirGrid): x = which of its sheets is being worked out (only while it is being filled), y = 1 if there is one to read (0: the air is walked on every line, as before), z = how many sheets it has
-    float4 testWalk;    // for trying the walk outside the game (all 0 in the game): x = the shortest a short step of the walk that finds the cloud's face may be, metres
+    float4 testWalk;    // for trying the walk outside the game (all 0 in the game): x = the shortest a short step of the walk that finds the cloud's face may be, metres; y = if over 0, a short step is this share of how far off the face is; z = and no longer than this, metres; w = 1: the walk hands back, in place of its picture, how much work each line of sight took (see `tally`)
 };
 
 Texture2D<float4> Map : register(t0);
@@ -938,6 +938,13 @@ float Cloud(float3 p, bool wisps, float away, out float h, out float rainy, out 
 
     float4 cell = Map.SampleLevel(Round, place, 0);
     rainy = cell.g;
+
+    // Above the highest the top of the layer can stand anywhere, there is cloud only in a tower or its anvil, and a tower
+    // only where the air is rising (see below: none is looked for with less rising than this). So above that height, in
+    // air that is not rising, there is none, and nothing more is worked out. (The height is the most the layer's top can
+    // come to by the settings: its own height, raised by rising air and by the top's own noise, each at its most.)
+    if (h > tuneB.y * (1.0 + 0.35 * drive.x + shape2.x * lerp(1.0, 2.25, drive.x)) && up.b * rise.w * tuneB.z <= 0.03)
+        return 0.0;
 
     // How tall the cloud stands here goes by how hard the air is rising, which the weather model
     // works out (the great risings of the air, wind climbing a slope, warm ground setting off
@@ -2587,6 +2594,9 @@ Walked PSWalk(VOut i)
     // From 5 up: the walk that finds the face of the cloud (see `anchored` in the walk below), with so many hundredths
     // over 5 as the number of short steps it takes in the length of one ordinary step.
     bool anchored = cellFill.x > 4.5;
+    // (For counting the walk's work outside the game: x = looks for cloud at its smooth shape only, y = places the cloud is worked out in full,
+    // z = times the light is worked out, each of which asks for the cloud two or three times more, w = turns of the loop.)
+    float4 tally = 0.0;
     float seekSub = max(floor((cellFill.x - 5.0) * 100.0 + 0.001), 1.0);
     // (And so many ten-thousandths over that, times ten, as the most metres apart it looks for cloud: 0, as far apart as the ordinary steps.
     // The cloud's smallest lumps set it: looked for further apart than about one of them, thin parts of the cloud's outline are stepped over.
@@ -2807,7 +2817,9 @@ Walked PSWalk(VOut i)
         float seekPrev = from, seekLo = from, seekHi = from, seekStep = 1.0, seekSpan = 1.0, seekEmpty = 0.0, seekCount = 0.0, seekFar = 1.0;
         // (And the short steps are not each lit afresh: the light is worked out at the cloud's face and again each time
         // so much more of what is behind has been hidden, and kept in between. litThrough: how much still showed when it was last worked out.)
-        float4 litShade = 0.0;
+        float4 litShade = 0.0, litParts = 0.0;
+        float litSlope = 0.0, litCount = 0.0;
+        float litTau = 0.0, tauRun = 0.0;       // (how much cloud the line has gone through, in all and when the light was last worked out)
         float litHazes = 0.0, litThrough = 2.0;
         float3 litWarms = 1.0, litAir = 0.0, litFlash = 0.0;
         // (For the rain: how light is thrown on by drops. Mist throws nearly all of it onwards, so it is bright only looked at
@@ -2877,6 +2889,7 @@ Walked PSWalk(VOut i)
             float lifts5 = Lift.SampleLevel(Round, place, 5.0).b * rise.w * tuneB.z;
             if (seekMode == 0 && round4.r * tuneB.x < 0.015 && lifts5 < 0.015)
             {
+                tally.w += 1.0;
                 seekWas = true;
                 seekPrev = t;
                 t += stride * 4.0;
@@ -2889,6 +2902,7 @@ Walked PSWalk(VOut i)
             // at closely all the way from the camera to the cloud, rain or no rain, which cost a great deal for nothing.
             if (seekMode == 0 && dot(rel, rel) < planet.w * planet.w && (tall.y <= 0.001 || (round4.g < 0.002 && lifts5 < 0.004)))
             {
+                tally.w += 1.0;
                 // (For the walk that finds the cloud's face: there is no cloud under the base, so the looking begins there.)
                 seekWas = true;
                 seekPrev = baseOut > t ? min(baseOut, t + stride * 4.0) : t;
@@ -2909,6 +2923,7 @@ Walked PSWalk(VOut i)
             float h, rainy, open;
             // (Looking for cloud, and halving in on its face, the cloud's smooth shape is asked for without its fine bites: they only ever
             // take cloud away, so where the smooth shape has none there is none. The short steps ask for all of it.)
+            tally += !anchored || seekMode == 2 || !seekWas ? float4(0.0, 1.0, 0.0, 1.0) : float4(1.0, 0.0, 0.0, 1.0);
             float d = Cloud(p, !anchored || seekMode == 2 || !seekWas, t, h, rainy, open);
             float flashes = 0.0;        // how much of a flash's light this step would send to the eye, cloud or rain (worked out once, below)
 
@@ -2942,6 +2957,10 @@ Walked PSWalk(VOut i)
                     seekSpan = Paced(dir, seekLo, stepNear, stepGrow);
                     seekFar = 32.0 * seekSpan;      // (the furthest one run of short steps goes: a length, whatever their fineness)
                     seekStep = max(seekSpan / seekSub, max(testWalk.x, 1.0));
+                    // (Or by how far off the face is, between a least and a most: how fine the steps must be goes by how large a
+                    // pixel is there, not by how long the ordinary steps happen to be.)
+                    if (testWalk.y > 0.0)
+                        seekStep = clamp(seekLo * testWalk.y, max(testWalk.x, 1.0), max(testWalk.z, 1.0));
                     if (seekCap > 0.0)
                         seekSpan = min(seekSpan, max(seekCap * max(1.0, seekLo / 20000.0), stepNear));
                     if (seekHi - seekLo > seekStep * 0.5)
@@ -2953,6 +2972,7 @@ Walked PSWalk(VOut i)
                     // Found, to within half a short step. The short steps begin there.
                     seekMode = 2;
                     litThrough = 2.0;       // (lit afresh at the face)
+                    litCount = 0.0;
                     seekEmpty = 0.0;
                     seekCount = 0.0;
                     t = seekLo + seekStep * 0.5;
@@ -2962,7 +2982,10 @@ Walked PSWalk(VOut i)
                 {
                     seekCount += 1.0;
                     if (some && seekEmpty > 0.0)
+                    {
                         litThrough = 2.0;       // (another face, after a gap: lit afresh)
+                        litCount = 0.0;
+                    }
                     seekEmpty = some ? 0.0 : seekEmpty + seekStep;
                     if (seekEmpty >= seekSpan || seekCount * seekStep > seekFar)
                     {
@@ -2981,8 +3004,9 @@ Walked PSWalk(VOut i)
                 float4 shade = litShade;
                 float hazes = litHazes;
                 float3 warms = litWarms, airLit = litAir, airFlash = litFlash;
-                [branch] if (!anchored || seekMode != 2 || litThrough - through > frac(cellFill.z))      // (cellFill.z's part over a whole number: how much more must be hidden before the light is worked out again; 0: at every step)
+                [branch] if (!anchored || seekMode != 2 || litThrough - through > (litCount < 1.5 ? min(frac(cellFill.z), 0.02) : frac(cellFill.z)))      // (cellFill.z's part over a whole number: how much more must be hidden before the light is worked out again; 0: at every step)
                 {
+                tally.z += 1.0;
                 // How much cloud is between here and the sun. Nine looks, each nearly twice as far as
                 // the last: the first only a hundred metres off, so one bulge shades the next, and
                 // the last tens of kilometres, far enough for one cloud to shade another a long way
@@ -3111,6 +3135,13 @@ Walked PSWalk(VOut i)
                 [branch] if (inVolume)
                     groundLit = lerp(0.33, 1.0, Passes(max(VolShade(planet.xyz + rel * (planet.w * 1.0002 / length(rel))), 0.0)));
                 shade = float4(sunlight, fromOver, fromOver * sunShows, lerp(1.0, 0.3, h) * evenly * groundLit);
+                // (How fast the cloud in the sun's way thickens as the line goes on into the cloud: from this working-out and the
+                // one before it, in this cloud. It goes by how the cloud's face lies to the sun and to the line of sight, which is
+                // not known beforehand; before there are two, by how the line of sight lies to the sun alone.)
+                litSlope = litCount > 0.5 && tauRun - litTau > 1e-3 ? clamp((between - litParts.x) / (tauRun - litTau), -3.0, 8.0) : -towards;
+                litCount += 1.0;
+                litParts = float4(between, skyOpen, sunShows, groundLit);
+                litTau = tauRun;
                 hazes = 0.0;
 
                 // Haze, when the air is not being walked as well: the air between the camera and this
@@ -3153,9 +3184,32 @@ Walked PSWalk(VOut i)
                 litThrough = through;
                 }
 
-                // (The air in front of the step is read at every step even while the light is held: held, it was joined on late and too dim.)
-                [branch] if (gridAir && anchored && frac(cellFill.z) > 0.0)
-                    AirTo(uv, airBegin, airSpan, t - stride, airLit, warms, airFlash);
+                // While the light is held between short steps, only what costs is held: how much cloud is between here and the
+                // sun, how much sky is open overhead, whether the ground and the sun's own shadow are in the way. What is cheap and
+                // changes from one step to the next is put in afresh at every step: whether this step is on a bulge or in a crease
+                // (which the cloud's own noise says, for nothing), how high in the cloud it is, the rain in it, and the air in front.
+                // (All of it held, the bulges and creases of the cloud's face went flat between one working-out and the next.)
+                [branch] if (anchored && frac(cellFill.z) > 0.0)
+                {
+                    // (And the cloud between here and the sun is not held as it was but carried on from it, at the rate it was found
+                    // to be thickening between the last two workings-out: see litSlope.)
+                    float betweenNow = max(litParts.x + (tauRun - litTau) * litSlope, 0.0);
+                    float softNow = 0.9 + 0.1 * phase + 0.12 * max(-towards, 0.0);
+                    float sunNow = (exp(-betweenNow) * (phase + rim) * 0.5 + (0.5 * exp(-0.35 * betweenNow) + 0.25 * exp(-0.12 * betweenNow) + 0.08 * exp(-0.04 * betweenNow)) * softNow * 1.4) / 1.66 * litParts.z;
+                    float evenlyNow = (1.0 - 0.3 * rainy) * (0.3 + 0.7 * open) * tuneC.y;
+                    float overNow = litParts.y * 1.3 * lerp(0.3, 1.0, h) * evenlyNow;
+                    shade = float4(sunNow * (0.45 + 0.55 * open), overNow, overNow * litParts.z, lerp(1.0, 0.3, h) * evenlyNow * litParts.w);
+                    hazes = 0.0;
+                    if (tuneE.z > 0.0 && !ownAir)
+                    {
+                        float keptNow = exp(-abs(airHere - AirOut(rel, dir)) * tuneF.x * 2.3e-5 * tuneE.z);
+                        shade = shade * keptNow + float4(0.0, 0.5, 0.0, 0.5) * (1.0 - keptNow);
+                        hazes = 1.0 - keptNow;
+                    }
+
+                    [branch] if (gridAir)
+                        AirTo(uv, airBegin, airSpan, t - stride, airLit, warms, airFlash);
+                }
 
                 float bright = dot(shade, float4(1.0, 0.6, 0.1, 0.4)) + 1e-4;
                 float stops = 1.0 - exp(-d * thickness * stride);
@@ -3194,6 +3248,7 @@ Walked PSWalk(VOut i)
                 began = began < 0.0 ? t - stride : began;
                 counted += through * stops;
                 through *= 1.0 - stops;
+                tauRun += d * thickness * stride;
             }
 
             // (The one place in the walk the flash's light is asked for, for cloud and rain alike: the compiler writes the
@@ -3322,6 +3377,9 @@ Walked PSWalk(VOut i)
             o.far.a = counted > 0.001 ? 2.5 : (parted ? 2.0 : 1.0);
         }
     }
+
+    if (testWalk.w > 0.5)
+        o.colour = tally;
 
     return o;
 }
@@ -6394,8 +6452,17 @@ float4 PSVolumeCopy(VOut i) : SV_Target
         //   TestGrain 3: the walk that finds the face of the cloud and walks it from there in short steps, TestSub of them to the length of an ordinary step.
         //   TestSeek: that walk looks for cloud no further apart than so many tens of metres (0: as far apart as the ordinary steps; never closer than StepNear / TestFine; further apart in proportion beyond 20 km).  TestGrain 4: as the game, but no chance in the lighting's looks.
         //   TestBig: the storm pictures so many times larger each way (2: 1920x1080).  TestTime 1: how long the card takes over the walk alone is measured, each frame, and said.
-        public static float TestGrain = -1f, TestFine = 1f, TestSub = 8f, TestSeek = 0f, TestLit = 0f, TestFloor = 0f, TestBig = 1f, TestTime = 0f;
+        public static float TestGrain = -1f, TestFine = 1f, TestSub = 8f, TestSeek = 0f, TestLit = 0f, TestFloor = 0f, TestStepBy = 0f, TestCeil = 30f, TestCount = 0f, TestBig = 1f, TestTime = 0f;
         private static double _walkMs;
+        private static string _tallySaid = "";
+
+        // A half-sized number as the card keeps it, as an ordinary one.
+        private static float FromHalf(ushort h)
+        {
+            int e = (h >> 10) & 31, m = h & 1023;
+            float v = e == 0 ? m / 1024f * (float)Math.Pow(2.0, -14.0) : e == 31 ? float.PositiveInfinity : (1f + m / 1024f) * (float)Math.Pow(2.0, e - 15);
+            return (h & 0x8000) != 0 ? -v : v;
+        }
         private static int _walkTimed;
 
         // A direction turned about another by an angle.
@@ -7153,6 +7220,7 @@ float4 PSVolumeCopy(VOut i) : SV_Target
 
                         int kept = 0, round = 0;
                         _walkMs = 0.0;
+                        _tallySaid = "";
                         _walkTimed = 0;
                         for (int shot = 0; shot < shots; shot++)
                         {
@@ -7218,7 +7286,7 @@ float4 PSVolumeCopy(VOut i) : SV_Target
                                 Airy = new Vector4(MathHelper.Clamp(WeatherState.AirHorizon, 1f, 20f), MathHelper.Clamp(WeatherState.AirMistHeight, 50f, 10000f), MathHelper.Clamp(WeatherState.BaseFollow, 0f, 1f), MathHelper.Clamp(WeatherState.Shape4Kind, 0, 3)),
                                 SunHere = SunHereNow(),
                                 Sun = new Vector4(sun, TestDrift + TestDriftStep * shot),
-                                TestWalk = new Vector4(TestFloor, 0f, 0f, 0f),
+                                TestWalk = new Vector4(TestFloor, TestStepBy, TestCeil, TestCount > 0.5f ? 1f : 0f),
                                 Falls4 = new Vector4(0f, 0f, 0f, shot > 0 ? TestDriftStep : 0f),      // (how far the drifting went on this frame: the keeping looks for the cloud where it was)
                                 Lens = new Vector4(lensX, lensY, 0f, 1f),
                                 Right = new Vector4(right, 0f),
@@ -7314,6 +7382,39 @@ float4 PSVolumeCopy(VOut i) : SV_Target
                             }
                             else
                                 context.Draw(3, 0);
+
+                            if (TestCount > 0.5f)
+                            {
+                                // What the walk handed back in place of its picture: its work, line of sight by line of sight. Added up.
+                                var tallyDesc = new Texture2DDescription
+                                {
+                                    Width = smallWide, Height = smallTall, ArraySize = 1, MipLevels = 1, Format = Format.R16G16B16A16_Float,
+                                    SampleDescription = new SampleDescription(1, 0), Usage = ResourceUsage.Staging, BindFlags = BindFlags.None, CpuAccessFlags = CpuAccessFlags.Read,
+                                };
+                                using (var tallyCopy = new Texture2D(device, tallyDesc))
+                                {
+                                    context.CopyResource(_now, tallyCopy);
+                                    DataBox tallyBox = context.MapSubresource(tallyCopy, 0, MapMode.Read, SharpDX.Direct3D11.MapFlags.None);
+                                    double looks = 0.0, full = 0.0, lit = 0.0, turns = 0.0, most = 0.0;
+                                    for (int y = 0; y < smallTall; y++)
+                                    {
+                                        ushort* row = (ushort*)((byte*)tallyBox.DataPointer + y * tallyBox.RowPitch);
+                                        for (int x = 0; x < smallWide; x++)
+                                        {
+                                            looks += FromHalf(row[x * 4]);
+                                            full += FromHalf(row[x * 4 + 1]);
+                                            lit += FromHalf(row[x * 4 + 2]);
+                                            float w = FromHalf(row[x * 4 + 3]);
+                                            turns += w;
+                                            most = Math.Max(most, w);
+                                        }
+                                    }
+
+                                    context.UnmapSubresource(tallyCopy, 0);
+                                    double lines = (double)smallWide * smallTall;
+                                    _tallySaid = string.Format(System.Globalization.CultureInfo.InvariantCulture, "\n  the walk's work, a line of sight on average: {0:0.0} looks for cloud, {1:0.0} places worked out in full, {2:0.00} lightings, {3:0.0} turns of the loop (most on one line {4:0})", looks / lines, full / lines, lit / lines, turns / lines, most);
+                                }
+                            }
 
                             // (All of the keeping, as the game has it: the cloud, the cloud in front of what is solid, the
                             // air and the rain. It used to keep the cloud alone here, and the rest was laid over the world
@@ -7568,7 +7669,7 @@ float4 PSVolumeCopy(VOut i) : SV_Target
                     Release();
                 }
 
-                return "ok: " + path + flickerSaid + (_walkTimed > 0 ? string.Format(System.Globalization.CultureInfo.InvariantCulture, "\n  the walk: {0:0.000} ms a frame for {1} x {2} lines of sight (mean of {3} frames{4})", _walkMs / _walkTimed, smallWide, smallTall, _walkTimed, TestHardware > 0.5f ? ", on the card" : ", on the processor standing in for the card: not the card's time") : "") + (TestProbe > 0.5f ? TestProbeSaid + "\n  (a white surface in the sun reads " + WeatherState.SunGives + ")" : "");
+                return "ok: " + path + flickerSaid + _tallySaid + (_walkTimed > 0 ? string.Format(System.Globalization.CultureInfo.InvariantCulture, "\n  the walk: {0:0.000} ms a frame for {1} x {2} lines of sight (mean of {3} frames{4})", _walkMs / _walkTimed, smallWide, smallTall, _walkTimed, TestHardware > 0.5f ? ", on the card" : ", on the processor standing in for the card: not the card's time") : "") + (TestProbe > 0.5f ? TestProbeSaid + "\n  (a white surface in the sun reads " + WeatherState.SunGives + ")" : "");
             }
             catch (Exception ex)
             {
