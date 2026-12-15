@@ -438,7 +438,14 @@ namespace WeatherSurfaces
                 return all[all.Count / 2].ToString("0.0", c) + " ms (at best " + all[0].ToString("0.0", c) + ")";
             }
 
-            return "  what it costs, with whatever else this PC is doing: a step of the model " + Took(model._air.Advance) + " on one thread, and what falls and lies " + Took(() => model.Lies(1f))
+            // (The object and its model, its ground and its fields of today's kind; the conditions that are given out and the survey are not in it.)
+            long held = GC.GetTotalMemory(true);
+            WeatherMap another = Unpack(model.Pack(), out _);
+            another._air.Threads = 1;
+            another.Advance(2);
+            held = GC.GetTotalMemory(true) - held;
+            GC.KeepAlive(another);
+            return "  a planet's new weather takes " + (held / 1048576.0).ToString("0", c) + " MB of memory while it runs\n  what it costs, with whatever else this PC is doing: a step of the model " + Took(model._air.Advance) + " on one thread, and what falls and lies " + Took(() => model.Lies(1f))
                 + "; then, once for all the steps since the last time, the conditions " + Took(() => model.FillNew(cells)) + " on " + QuickThreads + " threads, and the fields of today's kind "
                 + Took(() => model.OldFields(cells.Cells)) + " on as many as there are\n";
         }

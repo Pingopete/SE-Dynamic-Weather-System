@@ -59,7 +59,7 @@ namespace WeatherSurfaces
         // Seconds of the player's time over which a finer reading of the ground is taken up.
         private const float EasedOver = 20f;
 
-        private static int QuickThreads => MathHelper.Clamp(Environment.ProcessorCount / 2, 1, 4);
+        private static int QuickThreads => MathHelper.Clamp(Environment.ProcessorCount / 4, 1, 4);      // (never more than a quarter of what the processor has)
 
         // ---- which weather runs (game thread) ---------------------------------------------------------------------
 

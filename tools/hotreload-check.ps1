@@ -226,7 +226,7 @@ $asm4.GetType("WeatherSurfaces.Plugin").GetMethod("RequestHotReload").Invoke($nu
 $boot.Update()
 $asm5 = $bt.GetField("_coreAssembly", $all).GetValue($boot)
 Expect "a copy with the switch off does not take the new weather for today's" (([string](Get-WsType $asm5 "WeatherMap").GetMethod("TestTaken", $all).Invoke($null, @())) -eq "nothing")
-Expect "the fifth copy owns all 12 patches" ((Count-In @(Get-WsPatches) $asm5) -eq 12)
+Expect "the fifth copy owns all $($p1.Count) patches, as the first did" ((Count-In @(Get-WsPatches) $asm5) -eq $p1.Count)
 $boot.Dispose()
 Expect "no patches left after Dispose" (@(Get-WsPatches).Count -eq 0)
 
