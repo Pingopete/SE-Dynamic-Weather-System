@@ -11,7 +11,8 @@
 # The light volume and the air grid are drawn for real (the made-up storm, place 5): while stopped the picture must be
 # the one with that part switched off, and after the retry it must be the ordinary picture again, pixel for pixel.
 # The weather model's stepping thread is run for real too: it is made to die, is seen to be started again by the
-# game thread's watch, and is seen to step the weather afterwards.
+# game thread's watch, and is seen to step the weather afterwards. And the record of what lies on the ground: while it is
+# stopped what lies there must stay as it was.
 # The cloud drawing, cloud shadow in the game's sunlight, the weather model's update and the survey of the ground need the
 # game to do their real work, so for those the check goes as far as the fault and the retry and no further.
 #
@@ -197,6 +198,20 @@ public static class WsFaultCheck
         MethodInfo ground = Need(plugin.GetType("WeatherSurfaces.GroundSurvey", true).GetMethod("Update", All), "GroundSurvey.Update");
         Ladder("Ground survey", Part("Ground"), 11, "SkyModel", written, delegate { ground.Invoke(null, new object[] { null, false }); });
         Must(!Stopped(model), "and the weather model goes on without it");
+        RetryAll();
+
+        // ---- the record of what lies on the ground -----------------------------------------------------------------------
+        Say("the record of what lies on the ground:");
+        Type recordType = plugin.GetType("WeatherSurfaces.GroundRecord", true);
+        MethodInfo pass = Need(recordType.GetMethod("TestPass", All), "GroundRecord.TestPass"), lies = Need(recordType.GetMethod("TestTaken", All), "GroundRecord.TestTaken");
+        // (Two passes: the first only puts the planet's ground there, with no time gone yet.)
+        pass.Invoke(null, null);
+        pass.Invoke(null, null);
+        string lay = (string)lies.Invoke(null, null);
+        Ladder("Ground record", Part("GroundRecord"), 13, "SkyModel", written, delegate { pass.Invoke(null, null); });
+        Must(!Stopped(model) && lay != "nothing" && (string)lies.Invoke(null, null) == lay, "the weather model goes on without it, and what lies on the ground is as it was when it stopped (" + lay + ")");
+        pass.Invoke(null, null);
+        Must(!Stopped(Part("GroundRecord")) && (string)lies.Invoke(null, null) != lay, "after Retry it runs again, and the ground is moved on");
         RetryAll();
 
         // ---- the cloud drawing ---------------------------------------------------------------------------------------

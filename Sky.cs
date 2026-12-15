@@ -7162,7 +7162,7 @@ float4 PSVolumeCopy(VOut i) : SV_Target
         public static float TestScene = 0f, TestSceneClock = 100000f, TestShow = 0f;
         // For checking what happens when a part stops on an error (Faults.cs; tools\fault-check.ps1). All off as they stand.
         //   TestFault       which part throws from inside its own work: 1 the light volume, 2 the air grid, 3 the cloud drawing, 4 cloud shadow in the game's sunlight,
-        //                   5 the weather model's update, 6 the weather model's stepping thread.
+        //                   5 the weather model's update, 6 the weather model's stepping thread, 11 the survey of the ground, 13 the record of what lies on it.
         //   TestFaultTimes  how many times it throws; it counts down by one each time.
         //   TestFaultClock  above 0: the clock the waits before a retry are timed by reads this many seconds and stands still, so a check moves it on by hand.
         public static float TestFault = 0f, TestFaultTimes = 0f, TestFaultClock = 0f;

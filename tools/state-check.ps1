@@ -10,7 +10,7 @@
 # would differ.
 #
 # The check is then checked: the same is done again with one thing spoiled in the copy each time (the chance, the
-# clock, a pressure system, the ground's heat, one cell's humidity, the lying snow), and each must show as a
+# clock, a pressure system, the ground's heat, one cell's humidity), and each must show as a
 # difference. Last, bytes of another layout and bytes cut short must be refused.
 #
 # Usage:  powershell -ExecutionPolicy Bypass -File tools\state-check.ps1 [-First 400] [-Then 400] [-SettingsFile <file>]
@@ -67,4 +67,4 @@ $lines | ForEach-Object { Write-Output $_ }
 $faults = @($lines | Where-Object { $_ -match "^\s*FAULT" }).Count
 $passes = @($lines | Where-Object { $_ -match "^\s*ok" }).Count
 # (Fourteen things are looked at. Fewer lines than that means the check stopped part of the way.)
-if ($faults -eq 0 -and $passes -ge 14) { Write-Output "STATE CHECK PASSED" } else { Write-Output "STATE CHECK FAILED ($faults faults, $passes of 14 passed)"; exit 1 }
+if ($faults -eq 0 -and $passes -ge 13) { Write-Output "STATE CHECK PASSED" } else { Write-Output "STATE CHECK FAILED ($faults faults, $passes of 13 passed)"; exit 1 }

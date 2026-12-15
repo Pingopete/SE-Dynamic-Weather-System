@@ -209,7 +209,6 @@ namespace WeatherSurfaces
 
             try
             {
-                Faults.Trip(Faults.GroundRecord);
                 PlanetFrame frame = Planets.Now;
                 if (frame.Sky == null || MySector.MainCamera == null)
                     return;
@@ -339,6 +338,7 @@ namespace WeatherSurfaces
         {
             try
             {
+                Faults.Trip(Faults.GroundRecord);
                 long began = Stopwatch.GetTimestamp();
                 using (ConditionsView view = Conditions.Take())
                 {
