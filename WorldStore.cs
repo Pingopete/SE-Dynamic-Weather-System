@@ -52,7 +52,8 @@ namespace WeatherSurfaces
     ///            middle of a step, hand out the last whole state or wait for the step to end. Null means there is nothing to
     ///            keep yet: whatever was kept before then stays. WorldStore.Nothing means there is nothing to keep any more:
     ///            what was kept before is thrown away.
-    ///   write    Called on a worker (at a hot reload on the game's thread) with what `copy` gave. There is no need to make
+    ///   write    Called with what `copy` gave, at a save on a worker as a rule. (On the game's thread when the part is released, at a
+    ///            hot reload, and if the game itself writes its save there, as when its window is closed.) There is no need to make
     ///            the bytes small: that is done here, and runs of numbers pack best as plain floats or ints one after another.
     ///   read     Called on the game's thread, inside Register, if the world has something under that name. If it answers
     ///            false or throws, what it was given is set aside and the part is to begin afresh.
