@@ -72,6 +72,18 @@ namespace WeatherSurfaces
             Conditions.Publish(into);
         }
 
+        // What lies on the ground, as it was last copied out for the filling of one: half a megabyte, used again by the next.
+        [ThreadStatic] private static byte[] _lies;
+
+        /// <summary>And the same so many steps of the weather later. How many seconds of its time that is.</summary>
+        internal static double Later(int steps)
+        {
+            double was = _now._clock;
+            _now.Advance(steps);
+            ConditionsNow();
+            return _now._clock - was;
+        }
+
         /// <summary>
         /// For the check outside the game: is the weather itself left alone? The weather as it stands is copied out and taken up
         /// twice, as across a hot reload. Both are run on for so many steps, one as it is, and the other giving out the conditions
@@ -138,6 +150,10 @@ namespace WeatherSurfaces
             into.Radius = _radius;
             into.LowGround = _key == 0L ? Planets.Now.LowGround : _lowGround;       // (a made-up planet's is in its made-up record)
             into.Depth = depth;
+
+            // (What lies on the ground is the ground record's, as it was last given out. Only how much dust can rise goes by it.)
+            byte[] lies = _lies ?? (_lies = new byte[FN * 4]);
+            GroundRecord.GiveSky(lies, 0, _key);
 
             Condition[] cells = into.Cells;
             float[] clouds = _cloud;
@@ -242,7 +258,7 @@ namespace WeatherSurfaces
                     here.Press = -Low[at];
                     // Loose dust: dry ground with nothing lying on it, and a wind that can lift it.
                     here.Dust = MathHelper.Clamp((0.22f - wet) / 0.15f, 0f, 1f) * MathHelper.Clamp((wind - 9f) / 10f, 0f, 1f)
-                        * (1f - MathHelper.Clamp(LaidSnow[at] * 3f, 0f, 1f)) * (1f - MathHelper.Clamp(LaidWet[at] * 2f, 0f, 1f)) * (1f - MathHelper.Clamp(Rain[at] * 3f, 0f, 1f));
+                        * (1f - MathHelper.Clamp(lies[at * 4 + 1] * (3f / 255f), 0f, 1f)) * (1f - MathHelper.Clamp(lies[at * 4 + 2] * (2f / 255f), 0f, 1f)) * (1f - MathHelper.Clamp(Rain[at] * 3f, 0f, 1f));
 
                     cells[at] = here;
                 }

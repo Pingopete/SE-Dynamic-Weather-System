@@ -114,6 +114,31 @@ namespace WeatherSurfaces
             return _folder = folder;
         }
 
+        // Puts a finished file in its place. Another program may hold a file open for a moment just after it has been written (a virus scanner does), and then it cannot be moved: the largest shaders, half a minute's
+        // work each, were left lying beside their place like that, and were built again every time they were asked for. So it is tried again for a few seconds before it is given up.
+        private static void Keep(string spare, string path)
+        {
+            for (int tries = 0; ; tries++)
+            {
+                try
+                {
+                    File.Move(spare, path);
+                    return;
+                }
+                catch (Exception) when (tries < 40)
+                {
+                    if (File.Exists(path))
+                    {
+                        // (Another process has kept the same shader in the meantime.)
+                        File.Delete(spare);
+                        return;
+                    }
+
+                    System.Threading.Thread.Sleep(100);
+                }
+            }
+        }
+
         /// <summary>A shader built from this text: read back if it has been built before, built and kept if not. Throws as the compiler does if the text is wrong.</summary>
         public static Built Compile(string source, string entry, string profile)
         {
@@ -154,7 +179,7 @@ namespace WeatherSurfaces
                         if (File.Exists(path))
                             File.Delete(spare);
                         else
-                            File.Move(spare, path);
+                            Keep(spare, path);
                     }
                 }
                 catch

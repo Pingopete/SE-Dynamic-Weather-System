@@ -56,7 +56,8 @@ namespace WeatherSurfaces
 
             var said = new List<string> { WeatherWords.Line().Replace('\n', ' ') };
             PlanetFrame frame = Planets.Now;
-            if (frame.Sky == null || MySector.MainCamera == null || !WeatherMap.Running)
+            // (On a moon without air, or in open space, that line has said that there is no weather, and why. The planet near by has some, but its lows and its time of day are not this place's.)
+            if (MySector.MainCamera == null || WeatherWords.WhyNone(frame) != null || !WeatherMap.Running)
                 return Whole(said);
 
             WeatherMap.AtWork work = WeatherMap.Working(frame.Sky.Key);

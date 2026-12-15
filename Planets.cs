@@ -27,7 +27,7 @@ namespace WeatherSurfaces
         public float MinRadius;         // nothing of the planet is below this
         public float MaxRadius;         // nothing of the planet is above this
         public float HillMin, HillMax;  // the definition's range of ground height, as shares of the radius
-        public bool HasAir;
+        public bool HasAir;             // the definition says it has an atmosphere, and gives it some density. Without: no weather, ever
         public float AirLimit;          // metres over the average radius at which the game's air ends
         public float SurfaceDensity;    // the game's air density at and below the average radius
         public float MaxWind;           // the game's own greatest wind for the planet, m/s
@@ -47,6 +47,17 @@ namespace WeatherSurfaces
 
         /// <summary>Metres between the lowest and the highest ground the planet can have: its relief.</summary>
         public float Span;
+
+        /// <summary>
+        /// How much air stands over the planet's ground against the stock Earth-like planet, as one number for the weather:
+        /// how much water the air can hold, how much cloud there can be, how readily dust flies. Exactly 1 on the stock
+        /// planet, exactly 0 with no air, and otherwise from 0.01 to 4. How it is come by, and how far the definition is
+        /// believed: PlanetFactors.AirAmount. (It goes by the facts alone, so it can be read on any thread.)
+        /// </summary>
+        public float AirAmount => PlanetFactors.AirAmount(this);
+
+        /// <summary>The same number as it bears on dust: how dense the air counts as for the wind to lift it, 1 on the stock planet, more in denser air and more where there is little air, never less than 1 (PlanetFactors.DustAir).</summary>
+        public float DustAir => PlanetFactors.DustAir(this);
 
         /// <summary>
         /// The game's air density so far from the centre, by the game's own rule (MyPlanet.GetAirDensity): full at
@@ -87,8 +98,18 @@ namespace WeatherSurfaces
         /// <summary>The body the camera stands on: the one whose own gravity is strongest where the camera is. It may have no air. Null out of all gravity.</summary>
         public PlanetFacts Ground;
 
-        /// <summary>The camera stands on the sky planet and is inside its air.</summary>
+        /// <summary>
+        /// The camera is inside the sky planet's air, and at no body without air. The one answer to whether weather can be
+        /// where the camera is: see Planets.AirHere, which is this for everybody to ask.
+        /// </summary>
         public bool OnSkyPlanet;
+
+        /// <summary>
+        /// The moon or planet without air that the camera is at, on its ground or not far over it; null at any other place.
+        /// The sky planet is then only something in this body's sky: its cloud goes on being drawn, far off, and nothing of
+        /// its weather, its air's colour or its sky's light reaches the camera.
+        /// </summary>
+        public PlanetFacts Bare;
 
         /// <summary>How much of the sky planet's weather is to be seen from here: 1 out to five of its radii, falling to 0 at six. (Given out, and not yet used by the drawing.)</summary>
         public float Presence;
@@ -129,6 +150,11 @@ namespace WeatherSurfaces
     /// body: the one whose gravity holds the camera. Neither is given up lightly: the sky planet never while the camera
     /// is in its air, and otherwise only to one that has been clearly better for two seconds.
     ///
+    /// And from the two, and from what the planets' definitions say of air, one answer for all the weather: whether there
+    /// is air for it where the camera is (AirHere). On a moon or planet whose definition gives it none there is no weather
+    /// of any kind, wherever it stands, inside the reach of a planet with weather too, and whatever is set by hand. The
+    /// air pressure where the player stands is not asked: that is the game's own figure and is left to the game.
+    ///
     /// Static state with no threads, hooks or resources, and Reset lets go of the game's planets on the way out. A hot
     /// reload starts it clean but for two things handed across (Leave and Arrive): the measure of the low ground, and
     /// which planets were held, so that a planet held on to from far out is not given up by reloading.
@@ -152,6 +178,17 @@ namespace WeatherSurfaces
 
         /// <summary>The record of this update. Never null: with no world it names no planet. Take one copy and read that.</summary>
         public static PlanetFrame Now => _now;
+
+        /// <summary>
+        /// Whether there is air where the camera is for weather to be in. Whatever falls, lands, lies on things, blows, sounds
+        /// or flashes round the player asks this, and not the air pressure, or goes by something that has asked it:
+        /// WeatherState.StrengthHere and StormHere (how hard it is coming down) and WeatherMap.HereValid (what the model has
+        /// for this place).
+        ///
+        /// (Outside the game, where no planet has been made up either, there is nothing to say no by, and it is yes: the
+        /// checks of one part alone are run so.)
+        /// </summary>
+        public static bool AirHere => _now.OnSkyPlanet || _number == 0;
 
         // One of the two things decided: what is held, and who is contending for it and since when.
         private sealed class Role
@@ -184,7 +221,7 @@ namespace WeatherSurfaces
                 _number++;
                 if (MySession.Static == null || MySector.MainCamera == null)
                 {
-                    SkyRole.Held = SkyRole.Rival = GroundRole.Held = GroundRole.Rival = null;
+                    SkyRole.Held = SkyRole.Rival = GroundRole.Held = GroundRole.Rival = _bareHeld = null;
                     Known.Clear();
                     GroundSurvey.Reset();
                     SunPath.Reset();
@@ -222,7 +259,7 @@ namespace WeatherSurfaces
         /// <summary>On unload: lets go of the game's planets.</summary>
         public static void Reset()
         {
-            SkyRole.Held = SkyRole.Rival = GroundRole.Held = GroundRole.Rival = null;
+            SkyRole.Held = SkyRole.Rival = GroundRole.Held = GroundRole.Rival = _bareHeld = null;
             Known.Clear();
             Here.Clear();
             _survey = null;
@@ -340,7 +377,12 @@ namespace WeatherSurfaces
             facts.MinRadius = planet.MinimumRadius;
             facts.MaxRadius = planet.MaximumRadius;
             facts.Span = planet.MaximumRadius - planet.MinimumRadius;
+
+            // (Whether there is air is for the definition to say, and the game's own air goes by that: what is breathed, what
+            // thrusters and parachutes push on. The flag on the planet itself is a copy made the day the planet was, kept in the
+            // save; it only says whether the planet's sky is drawn, and is wrong if the definition has been changed since.)
             facts.HasAir = planet.HasAtmosphere;
+            Try(missing, "air", () => facts.HasAir = planet.Generator.HasAtmosphere);
             Try(missing, "name", () => facts.Name = planet.StorageName ?? "?");
             Try(missing, "seed", () => facts.Seed = planet.GetInitArguments.Seed);
             Try(missing, "kind", () => facts.Kind = planet.Generator.Id.SubtypeName);
@@ -356,18 +398,10 @@ namespace WeatherSurfaces
                 facts.HillMax = planet.Generator.HillParams.Max;
             });
 
-            // (The stand-in for where the air ends is the game's own rule with its usual figures: twice the height of
-            // the highest hills of a planet whose hills reach 0.12 of its radius.)
             Try(missing, "air limit", () => facts.AirLimit = planet.AtmosphereAltitude);
-            if (facts.HasAir && !(facts.AirLimit > 0f && facts.AirLimit < 1e9f))
-            {
-                facts.AirLimit = 0.24f * facts.Radius;
-                if (!missing.Contains("air limit"))
-                    missing.Add("air limit");
-            }
-
-            facts.SurfaceDensity = facts.HasAir ? 1f : 0f;
-            Try(missing, "air density", () => facts.SurfaceDensity = facts.HasAir ? planet.Generator.Atmosphere.Density : 0f);
+            facts.SurfaceDensity = 1f;
+            Try(missing, "air density", () => facts.SurfaceDensity = planet.Generator.Atmosphere.Density);
+            AirMadeWhole(facts, missing);
             Try(missing, "greatest wind", () => facts.MaxWind = planet.Generator.Atmosphere.MaxWindSpeed);
             Try(missing, "air shell", () => facts.ShellRadius = planet.AtmosphereRadius);
             Try(missing, "sky", () => facts.Air = new PlanetAir(planet.AtmosphereSettings, ShellOf(facts)));
@@ -385,6 +419,28 @@ namespace WeatherSurfaces
             facts.GravityEnds = GravityEnds(facts.MaxRadius, facts.SurfaceGravity, facts.Falloff);
             facts.Defaulted = string.Join(", ", missing);
             return facts;
+        }
+
+        // What the game gave of a planet's air, made whole (from the facts alone, so the check outside the game runs the same).
+        //
+        // A definition that says there is air and then gives it no density has none: the game's own figure for it is nothing at
+        // any height. A body with no air has no height at which it ends. And where there is air and the game gives no such height,
+        // or something that is none, the stand-in is the game's own rule with its usual figures: twice the height of the highest
+        // hills of a planet whose hills reach 0.12 of its radius.
+        internal static void AirMadeWhole(PlanetFacts facts, List<string> missing)
+        {
+            if (!facts.HasAir || !(facts.SurfaceDensity > 0f))
+            {
+                facts.HasAir = false;
+                facts.SurfaceDensity = facts.AirLimit = 0f;
+                return;
+            }
+
+            if (facts.AirLimit > 0f && facts.AirLimit < 1e9f)
+                return;
+            facts.AirLimit = 0.24f * facts.Radius;
+            if (!missing.Contains("air limit"))
+                missing.Add("air limit");
         }
 
         private static float ShellOf(PlanetFacts facts)
@@ -511,12 +567,17 @@ namespace WeatherSurfaces
             Settle(GroundRole, bestGround, groundPull > 0.0, false, bestGround != null && bestPull > groundPull * (1.0 + BetterBy), time);
 
             var frame = new PlanetFrame { Sky = SkyRole.Held, Ground = GroundRole.Held };
+            frame.Bare = _bareHeld = BareAt(planets, camera, frame.Sky);
             if (frame.Ground != null)
                 frame.GroundDistance = Vector3D.Distance(camera, frame.Ground.Centre);
             if (frame.Sky != null)
             {
                 frame.SkyDistance = Vector3D.Distance(camera, frame.Sky.Centre);
-                frame.OnSkyPlanet = ReferenceEquals(frame.Ground, frame.Sky) && frame.SkyDistance < frame.Sky.Radius + frame.Sky.AirLimit;
+                // (Bodies without air have had their say in Bare, by where the camera is; how hard they pull does not count. Nor
+                // does it matter to be out of all gravity: a light planet's air can reach further up than its gravity does. But on
+                // another planet that has air of its own the answer is no: the weather that is modelled is not that planet's.)
+                bool another = frame.Ground != null && frame.Ground.HasAir && !ReferenceEquals(frame.Ground, frame.Sky);
+                frame.OnSkyPlanet = frame.Bare == null && !another && frame.SkyDistance < frame.Sky.Radius + frame.Sky.AirLimit;
                 frame.Presence = (float)MathHelper.Clamp((HoldRadii - frame.SkyDistance / Math.Max(frame.Sky.MaxRadius, 1f)) / (HoldRadii - FadeRadii), 0.0, 1.0);
                 frame.LowGround = frame.Sky.MinRadius;
                 Survey survey = _survey;
@@ -535,6 +596,51 @@ namespace WeatherSurfaces
         private static double SkyHeight(PlanetFacts planet, double fromCentre)
         {
             return (fromCentre - planet.Radius) / Math.Max(planet.Radius, 1f);
+        }
+
+        // The same with the body's own hills counted at half, for as far up as they go: whoever stands on a summit stands on the
+        // body, and is not to be taken for somebody flying over it.
+        private static double OverGround(PlanetFacts body, double fromCentre)
+        {
+            double top = Math.Max(body.MaxRadius, body.Radius);
+            return (0.5 * (Math.Min(fromCentre, top) - body.Radius) + Math.Max(fromCentre - top, 0.0)) / Math.Max(body.Radius, 1f);
+        }
+
+        // Which body without air the camera is at, if any.
+        //
+        // It goes by where the camera is and not by what pulls it hardest. A small moon close to a large planet can be out-pulled
+        // on its own ground: 80 km from the middle of the stock planet, a little outside its air, the planet pulls harder than
+        // the game's Moon does. And a moon that stands in the planet's own air would have the planet's weather on it, by the
+        // planet's gravity and by its air pressure both.
+        //
+        // So the camera is at such a body when it is within half as far again of its middle as its highest ground (its gravity
+        // ends a little inside that), and is lower over it, for its size, than it is over the sky planet. Anyone standing on the
+        // body is next to nothing over it, so is always at it; anyone standing on the planet is as low over the planet, so never
+        // is, even straight under a moon that all but touches the ground. The body the camera was at a moment ago counts as a
+        // little nearer than it is (by a fiftieth of its radius: 190 m on the game's Moon), so that a camera resting on the line
+        // between two bodies does not go to and fro.
+        private const double AtBareRadii = 1.5, BareHolds = 0.02;
+        private static PlanetFacts _bareHeld;
+
+        private static PlanetFacts BareAt(List<PlanetFacts> planets, Vector3D camera, PlanetFacts sky)
+        {
+            PlanetFacts at = null;
+            double lowest = sky != null ? OverGround(sky, Vector3D.Distance(camera, sky.Centre)) : double.MaxValue;
+            foreach (PlanetFacts body in planets)
+            {
+                if (body.HasAir)
+                    continue;
+
+                double holds = ReferenceEquals(body, _bareHeld) ? BareHolds : 0.0, far = Vector3D.Distance(camera, body.Centre) - holds * body.Radius;
+                double over = OverGround(body, far);
+                if (far < AtBareRadii * body.MaxRadius && over < lowest)
+                {
+                    at = body;
+                    lowest = over;
+                }
+            }
+
+            return at;
         }
 
         // One role, settled for this update. What is held is kept while it still stands, unless the best to be had is
@@ -590,7 +696,7 @@ namespace WeatherSurfaces
             // (The record of this update is given out again with the measure in it, so the sky can be drawn by it this frame.)
             _now = new PlanetFrame
             {
-                Sky = now.Sky, Ground = now.Ground, OnSkyPlanet = now.OnSkyPlanet, Presence = now.Presence, SkyDistance = now.SkyDistance, GroundDistance = now.GroundDistance,
+                Sky = now.Sky, Ground = now.Ground, Bare = now.Bare, OnSkyPlanet = now.OnSkyPlanet, Presence = now.Presence, SkyDistance = now.SkyDistance, GroundDistance = now.GroundDistance,
                 GroundKnown = true, LowShare = lowShare, LowGround = lowGround, Sun = now.Sun, SunAxis = now.SunAxis, DaySeconds = now.DaySeconds, Path = now.Path, Number = now.Number
             };
         }
@@ -617,26 +723,55 @@ namespace WeatherSurfaces
             };
         }
 
+        /// <summary>The facts of a made-up body without air: the game's Moon (9.5 km, hills of 600 m, a quarter of a g), unless other figures are given.</summary>
+        internal static PlanetFacts MadeUpMoon(Vector3D centre, float radius = 9500f, float span = 600f, float gravity = 0.25f)
+        {
+            PlanetFacts moon = MadeUpFacts(radius, span, gravity);
+            moon.Key = MadeUpKey + 1;
+            moon.Name = "moon";
+            moon.HasAir = false;
+            moon.Centre = centre;
+            AirMadeWhole(moon, new List<string>());
+            return moon;
+        }
+
         /// <summary>
         /// Outside the game: makes up the planet the pictures are of (Sky.TestRadius, and Sky.TestMountains from its
         /// lowest ground to its highest; 60 km and 7 km unless a check sets them), and gives it out as the record, as
-        /// the game's update gives out a real one. The camera is taken to stand on it. The day is the two hours of the owner's worlds.
+        /// the game's update gives out a real one. The camera is taken to stand on it, or with Sky.TestMoon set on a moon
+        /// without air whose middle is that many km from the planet's. The day is the two hours of the owner's worlds.
         /// </summary>
         public static PlanetFrame MadeUp()
         {
-            return GivenOut(MadeUpFacts(Sky.TestRadius, Sky.TestMountains, 1f, Sky.TestAir), SunPath.MadeUp, 0f);
+            PlanetFacts moon = Sky.TestMoon > 0f ? MadeUpMoon(new Vector3D(0.0, Sky.TestMoon * 1000.0, 0.0)) : null;
+            return GivenOut(MadeUpFacts(Sky.TestRadius, Sky.TestMountains, 1f, Sky.TestAir), SunPath.MadeUp, 0f, moon);
         }
 
-        /// <summary>Outside the game: the same for any planet, under any sun (tools\climate-check.ps1). `lowGround`: the radius of its low ground in metres, or 0 where that is its lowest ground, as on the made-up planet. (Under a name of its own: the checks look MadeUp up by its name.)</summary>
-        public static PlanetFrame GivenOut(PlanetFacts facts, SunPath path, float lowGround)
+        /// <summary>Outside the game: the same for any planet, under any sun (tools\climate-check.ps1). `lowGround`: the radius of its low ground in metres, or 0 where that is its lowest ground, as on the made-up planet. `moon`: the body without air that the camera stands on, if it is not on the planet. (Under a name of its own: the checks look MadeUp up by its name.)</summary>
+        public static PlanetFrame GivenOut(PlanetFacts facts, SunPath path, float lowGround, PlanetFacts moon = null)
         {
             if (lowGround <= 0f)
                 lowGround = facts.MinRadius;
             var frame = new PlanetFrame
             {
-                Sky = facts, Ground = facts, OnSkyPlanet = true, Presence = 1f, SkyDistance = facts.Radius, GroundDistance = facts.Radius,
+                Sky = facts, Ground = moon ?? facts, Bare = moon, OnSkyPlanet = moon == null, Presence = 1f, SkyDistance = moon != null ? moon.Centre.Length() : facts.Radius, GroundDistance = (moon ?? facts).Radius,
                 GroundKnown = true, LowShare = (lowGround - facts.MinRadius) / Math.Max(facts.Span, 1f), LowGround = lowGround, DaySeconds = (float)path.DaySeconds, Path = path, Number = ++_number
             };
+            _now = frame;
+            return frame;
+        }
+
+        /// <summary>
+        /// Outside the game (NoAirCheck.cs): the record as the rule gives it for a camera at a place among made-up planets at a
+        /// time in seconds, given out as the game's update gives out a real one. `goesOn`: what was held a moment ago is still
+        /// held, as it is from one update to the next; without it the rule begins afresh, as on loading a world there.
+        /// </summary>
+        internal static PlanetFrame Pretend(List<PlanetFacts> planets, Vector3D camera, double time, bool goesOn)
+        {
+            if (!goesOn)
+                SkyRole.Held = SkyRole.Rival = GroundRole.Held = GroundRole.Rival = _bareHeld = null;
+            PlanetFrame frame = Decide(planets, camera, time);
+            frame.Number = ++_number;
             _now = frame;
             return frame;
         }
@@ -650,12 +785,7 @@ namespace WeatherSurfaces
         {
             PlanetFacts planet = MadeUpFacts(60000f, 7000f);
             planet.Name = "planet";
-            PlanetFacts moon = MadeUpFacts(9500f, 600f, 0.25f, 0f);
-            moon.Key = MadeUpKey + 1;
-            moon.Name = "moon";
-            moon.HasAir = false;
-            moon.AirLimit = 0f;
-            moon.Centre = new Vector3D(200000.0, 0.0, 0.0);
+            PlanetFacts moon = MadeUpMoon(new Vector3D(200000.0, 0.0, 0.0));
             var both = new List<PlanetFacts> { planet, moon };
 
             var places = new[]
@@ -671,7 +801,8 @@ namespace WeatherSurfaces
             };
 
             Role keptSky = new Role { Held = SkyRole.Held, Rival = SkyRole.Rival, Since = SkyRole.Since }, keptGround = new Role { Held = GroundRole.Held, Rival = GroundRole.Rival, Since = GroundRole.Since };
-            SkyRole.Held = SkyRole.Rival = GroundRole.Held = GroundRole.Rival = null;
+            PlanetFacts keptBare = _bareHeld;
+            SkyRole.Held = SkyRole.Rival = GroundRole.Held = GroundRole.Rival = _bareHeld = null;
             var sb = new StringBuilder();
             CultureInfo c = CultureInfo.InvariantCulture;
             double time = 0.0;
@@ -694,6 +825,7 @@ namespace WeatherSurfaces
 
             SkyRole.Held = keptSky.Held; SkyRole.Rival = keptSky.Rival; SkyRole.Since = keptSky.Since;
             GroundRole.Held = keptGround.Held; GroundRole.Rival = keptGround.Rival; GroundRole.Since = keptGround.Since;
+            _bareHeld = keptBare;
             return sb.ToString();
         }
 
@@ -702,19 +834,50 @@ namespace WeatherSurfaces
         /// <summary>
         /// Whose ground is painted with what lies on it (snow, wet): the sky planet's, at any distance at which there
         /// is one, and not only from inside its air. The radius is a little over its highest ground; 0 says no ground
-        /// is painted. Ground of any other body (a moon under the sky planet's weather, an airless planet) is left bare.
+        /// is painted. Ground of any other body (a moon under the sky planet's weather, an airless planet) is left bare:
+        /// also where that body all but touches the planet, and some of its ground is nearer the planet's middle than that
+        /// radius. Nothing is then painted while the camera is at it, for what is painted is told by that distance alone.
         /// </summary>
         public static void Terrain(PlanetFrame frame, out Vector3D centre, out float radius)
         {
-            PlanetFacts sky = frame.Sky;
+            PlanetFacts sky = frame.Sky, bare = frame.Bare;
             centre = sky != null ? sky.Centre : Vector3D.Zero;
             radius = sky != null ? sky.MaxRadius * 1.02f : 0f;
+            if (bare != null && sky != null && Vector3D.Distance(bare.Centre, centre) - bare.MaxRadius < radius)
+                radius = 0f;
         }
 
-        /// <summary>The body the camera's height over the ground is measured on: the one it stands on, or with none, the sky planet.</summary>
+        /// <summary>
+        /// The body the camera's height over the ground is measured on: the one without air it is at (a planet close by may pull
+        /// harder there), or the one whose gravity holds it, or with neither, the sky planet.
+        /// </summary>
         public static PlanetFacts Under(PlanetFrame frame)
         {
-            return frame.Ground ?? frame.Sky;
+            return frame.Bare ?? frame.Ground ?? frame.Sky;
+        }
+
+        /// <summary>
+        /// Where no weather can be because there is no air for it: that, in plain words, and whose air is missing. Nothing at
+        /// all ("") where there is air, and with no world loaded. For the status lines, and for the answer to whoever sets
+        /// weather by hand in such a place: the setting is kept, and does nothing until there is air again.
+        /// </summary>
+        public static string NoAirSays()
+        {
+            PlanetFrame frame = _now;
+            if (frame.OnSkyPlanet || frame.Number == 0)
+                return string.Empty;
+
+            CultureInfo c = CultureInfo.InvariantCulture;
+            if (frame.Bare != null)
+                return "No air here, so no weather: \"" + frame.Bare.Name + "\" has no atmosphere."
+                    + (frame.Sky == null ? "" : Sky.InPlanetsSky(frame) ? " It stands in the sky of \"" + frame.Sky.Name + "\", and none of that sky is drawn while you are here."
+                        : " The cloud of \"" + frame.Sky.Name + "\" is still seen from here, its middle " + (frame.SkyDistance / 1000.0).ToString("0", c) + " km off.");
+            if (frame.Sky == null)
+                return "No air here, so no weather: you are in open space.";
+            // (For the two seconds it takes to go over from one planet's weather to another's, or for as long as one stands in the other's air.)
+            if (frame.Ground != null && frame.Ground.HasAir && !ReferenceEquals(frame.Ground, frame.Sky))
+                return "No weather here: the weather is still that of \"" + frame.Sky.Name + "\", and you are on \"" + frame.Ground.Name + "\".";
+            return "No air here, so no weather: you are " + ((frame.SkyDistance - frame.Sky.Radius - frame.Sky.AirLimit) / 1000.0).ToString("0.0", c) + " km above the air of \"" + frame.Sky.Name + "\".";
         }
 
         // ---- the average radius and the low ground --------------------------------------------------------------
@@ -752,7 +915,8 @@ namespace WeatherSurfaces
                 .Append(" km, ground from ").Append((f.MinRadius / 1000f).ToString("0.0", c)).Append(" to ").Append((f.MaxRadius / 1000f).ToString("0.0", c))
                 .Append(" km (relief ").Append((f.Span / 1000f).ToString("0.0", c)).Append(" km)");
             if (f.HasAir)
-                sb.Append(", air to ").Append((f.AirLimit / 1000f).ToString("0.0", c)).Append(" km up at density ").Append(f.SurfaceDensity.ToString("0.00", c)).Append(", ").Append(f.Air.Says());
+                sb.Append(", air to ").Append((f.AirLimit / 1000f).ToString("0.0", c)).Append(" km up at density ").Append(f.SurfaceDensity.ToString("0.00", c))
+                    .Append(" (the weather goes by ").Append(f.AirAmount.ToString("0.00", c)).Append(" of the stock planet's air), ").Append(f.Air.Says());
             else
                 sb.Append(", no air");
             sb.Append(", gravity ").Append(f.SurfaceGravity.ToString("0.00", c)).Append(" g out to ").Append((f.GravityEnds / 1000f).ToString("0", c)).Append(" km");
@@ -780,8 +944,10 @@ namespace WeatherSurfaces
                     sb.Append(", weather seen ").Append((frame.Presence * 100f).ToString("0", c)).Append('%');
             }
 
-            if (frame.Ground != null && !ReferenceEquals(frame.Ground, frame.Sky))
-                sb.Append("; standing on ").Append(Describe(frame.Ground));
+            if (frame.Bare != null)
+                sb.Append("; you are at ").Append(Describe(frame.Bare)).Append(": no air here, so no weather");
+            if (frame.Ground != null && !ReferenceEquals(frame.Ground, frame.Sky) && !ReferenceEquals(frame.Ground, frame.Bare))
+                sb.Append("; held by the gravity of ").Append(Describe(frame.Ground));
             else if (frame.Ground == null && frame.Sky != null)
                 sb.Append(", out of all gravity");
             sb.Append("; ").Append(frame.Path.Says(frame.Sky != null ? frame.Sky.Radius : 0f));

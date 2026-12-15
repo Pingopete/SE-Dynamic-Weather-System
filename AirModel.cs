@@ -85,9 +85,9 @@ namespace WeatherSurfaces
     {
         // ---- what it is told --------------------------------------------------------------------------------------
         public AirGround Land; public AirSun Sun; public AirControls By = new AirControls();
-        public float Air = 1f;              // how much air there is against the stock planet (stage A2's number)
+        public float Air = 1f;              // how much air there is against the stock planet (PlanetFacts.AirAmount)
         public float Depth = 5700f;         // of the weather, metres
-        public float Gravity = 9.81f, Density = 1f;
+        public float Gravity = 9.81f, Density = 1f;      // (the density is only for how readily wind lifts dust: PlanetFacts.DustAir)
         public float Warmer;                // K the whole planet is warmer than its ground and sun alone would make it: its stated class of temperature
         public bool Quick;                  // longer steps: for the run-in, and for a clock that runs very fast
         public int Threads = 1;             // rows of the maps are done side by side by so many: the result is the same for any number

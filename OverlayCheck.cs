@@ -30,7 +30,9 @@ namespace WeatherSurfaces
     ///
     /// The scenes are in two kinds. In those where only rain is about, the overlay must come out the same as the text it
     /// is compared with: the owner has judged that look and it is not to move. In the others the comparison is only
-    /// reported, or allowed a little (see Must).
+    /// reported, or allowed a little (see Must). Two things are new on purpose, and for comparing they are put back as they
+    /// were, by macros nothing else sets: what the loose specks go by (WS_SPECKS_BY_RECORD), and that ground has its own up
+    /// and not the camera's (WS_GROUND_AS_BEFORE).
     /// </summary>
     internal static unsafe class OverlayCheck
     {
@@ -59,9 +61,10 @@ namespace WeatherSurfaces
             public float Falls;         // how hard it is coming down now
             public float Over;          // seconds since it stopped raining, whatever is falling now: the drops are let dry for so long first
             public float Wet, Snow, Dust;       // what lies on the side of everything that took the most of it
-            public float LandWet, LandSnow;     // and on the ground, as the squares of ground hold it
+            public float LandWet, LandSnow, LandDust;   // and on the ground, by the record of it
             public float Snowed, Rained;        // if either is set, what lies on everything is worked out instead, by the plugin's own sums: so many seconds of snow on bare surfaces, and then so many of rain
-            public bool NoSquares;      // the weather model is not driving: the ground goes by the build-up where the camera is
+            public bool NoSquares;      // for an overlay from before the record of the whole planet's ground: there are no squares of ground either, and it goes by the build-up where the camera is
+            public bool OwnGround;      // the ground has a rule of its own now in this scene, and is left out of the comparing
             public bool NoBuffer;       // the plugin's buffer is not reaching the shader
             public bool DebugView;
             public Must Must = Must.BeSame;
@@ -74,7 +77,7 @@ namespace WeatherSurfaces
             new Case { Name = "rain-approved-light", Approved = true, Falls = 0.3f, Wet = 0.35f, LandWet = 0.3f },
             new Case { Name = "rain-downpour", Falls = 1f, Wet = 1f, LandWet = 0.9f },
             new Case { Name = "rain-light", Falls = 0.35f, Wet = 0.4f, LandWet = 0.3f },
-            new Case { Name = "rain-no-squares", Falls = 0.8f, Wet = 0.8f, NoSquares = true },
+            new Case { Name = "rain-no-squares", Falls = 0.8f, Wet = 0.8f, LandWet = 0.8f, NoSquares = true },
             new Case { Name = "rain-no-buffer", Falls = 0.7f, Wet = 0.7f, NoBuffer = true },
             new Case { Name = "rain-under-snowy-hills", Falls = 0.8f, Wet = 0.8f, LandWet = 0.5f, LandSnow = 0.7f },
             new Case { Name = "rain-just-over", Over = 5f, Wet = 0.6f, LandWet = 0.6f },
@@ -84,19 +87,21 @@ namespace WeatherSurfaces
             new Case { Name = "snow-a-dusting", Falling = Materials.Snow, Falls = 0.5f, Snow = 0.2f, LandSnow = 0.2f, Must = Must.BeSameButSpecks },
             new Case { Name = "snow-half", Falling = Materials.Snow, Falls = 0.5f, Snow = 0.6f, LandSnow = 0.6f, Must = Must.BeSameButSpecks },
             new Case { Name = "snow-full", Falling = Materials.Snow, Falls = 1f, Snow = 1f, LandSnow = 1f, Must = Must.BeSameButSpecks },
-            new Case { Name = "snow-no-squares", Falling = Materials.Snow, Falls = 0.5f, Snow = 0.6f, NoSquares = true, Must = Must.BeSameButSpecks },
+            // (Where there were no squares of ground, snow and dust lay on it by which way each face of it looked, the wind's side more. Now
+            // they lie on it by how steep it is, always.)
+            new Case { Name = "snow-no-squares", Falling = Materials.Snow, Falls = 0.5f, Snow = 0.6f, LandSnow = 0.6f, NoSquares = true, OwnGround = true, Must = Must.BeSameButSpecks },
             new Case { Name = "snow-no-buffer", Falling = Materials.Snow, Falls = 0.6f, Snow = 0.6f, NoBuffer = true, Must = Must.BeSameButSpecks },
             // (Without the squares of ground: snow lying by them had its brightness put on this view's flat colours too, which it was never meant to have.)
-            new Case { Name = "snow-debug-view", Falling = Materials.Snow, Falls = 0.5f, Snow = 0.6f, NoSquares = true, DebugView = true, Must = Must.BeSameButSpecks },
-            new Case { Name = "dust-a-dusting", Falling = Materials.Dust, Falls = 0.5f, Dust = 0.2f, NoSquares = true, Must = Must.BeSameButSpecks },
-            new Case { Name = "dust-half", Falling = Materials.Dust, Falls = 0.5f, Dust = 0.6f, NoSquares = true, Must = Must.BeSameButSpecks },
-            new Case { Name = "dust-full", Falling = Materials.Dust, Falls = 1f, Dust = 1f, NoSquares = true, Must = Must.BeSameButSpecks },
+            new Case { Name = "snow-debug-view", Falling = Materials.Snow, Falls = 0.5f, Snow = 0.6f, LandSnow = 0.6f, NoSquares = true, OwnGround = true, DebugView = true, Must = Must.BeSameButSpecks },
+            new Case { Name = "dust-a-dusting", Falling = Materials.Dust, Falls = 0.5f, Dust = 0.2f, LandDust = 0.2f, NoSquares = true, OwnGround = true, Must = Must.BeSameButSpecks },
+            new Case { Name = "dust-half", Falling = Materials.Dust, Falls = 0.5f, Dust = 0.6f, LandDust = 0.6f, NoSquares = true, OwnGround = true, Must = Must.BeSameButSpecks },
+            new Case { Name = "dust-full", Falling = Materials.Dust, Falls = 1f, Dust = 1f, LandDust = 1f, NoSquares = true, OwnGround = true, Must = Must.BeSameButSpecks },
 
             // More than one of them about. There was only ever one amount before, of whatever was falling, so these have nothing to be the same as.
             new Case { Name = "mixed-rain-on-snow", Falls = 0.6f, Wet = 0.6f, Snow = 0.6f, LandWet = 0.5f, LandSnow = 0.5f, Must = Must.BeLookedAt },
-            new Case { Name = "mixed-rain-on-dust", Falls = 0.4f, Wet = 0.5f, Dust = 0.55f, NoSquares = true, Must = Must.BeLookedAt },
+            new Case { Name = "mixed-rain-on-dust", Falls = 0.4f, Wet = 0.5f, Dust = 0.55f, LandWet = 0.5f, LandDust = 0.55f, NoSquares = true, Must = Must.BeLookedAt },
             new Case { Name = "mixed-snow-after-rain", Falling = Materials.Snow, Falls = 0.5f, Over = 6f, Wet = 0.7f, Snow = 0.4f, LandWet = 0.6f, LandSnow = 0.3f, Must = Must.BeLookedAt },
-            new Case { Name = "mixed-snow-and-dust", Falling = Materials.Snow, Falls = 0.5f, Snow = 0.35f, Dust = 0.3f, NoSquares = true, Must = Must.BeLookedAt },
+            new Case { Name = "mixed-snow-and-dust", Falling = Materials.Snow, Falls = 0.5f, Snow = 0.35f, Dust = 0.3f, LandSnow = 0.35f, LandDust = 0.3f, NoSquares = true, Must = Must.BeLookedAt },
             new Case { Name = "mixed-thaw", Wet = 0.9f, Snow = 0.45f, LandWet = 0.6f, LandSnow = 0.5f, Must = Must.BeLookedAt },
             new Case { Name = "mixed-snow-over", Falling = Materials.Snow, Snow = 0.6f, LandSnow = 0.6f, Must = Must.BeLookedAt },
 
@@ -384,7 +389,7 @@ namespace WeatherSurfaces
         }
 
         // The plugin's constants for one view of one scene: filled by the plugin itself, then what it would have added from
-        // things that are not there without the game (the squares of ground, the light of the sky, a lamp).
+        // things that are not there without the game (the record of the ground, the light of the sky, a lamp).
         private static float[] MakeConstants(Case test, View view)
         {
             var made = new float[ShelterFeed.FloatCount];
@@ -398,12 +403,15 @@ namespace WeatherSurfaces
                 ShelterFeed.Fill(f, frame, view.Camera, true, 0.01f);
                 f[ShelterFeed.WetIndex + 3] = 1f;
 
+                // What lies on the ground: for this overlay it is in a picture of the whole planet (MakeRecord), and all the buffer says
+                // is that there is one. For one from before that, the same amounts are in the two squares round the camera it goes by.
+                f[ShelterFeed.LiesIndex + 3] = 1f;
+                Lying land = OnTheLand(test);
+                f[7] = Math.Max(f[7], Math.Max(land.Wet, Math.Max(land.Snow, land.Dust)));
                 if (!test.NoSquares)
                 {
-                    float far = (Resolved.Now.SnowPaintFar + Resolved.Now.SnowPaintFade) * 1000f, wide = MathHelper.Clamp(far * 2.1f / Land.Side, 300f, 10000f);
-                    Square(f + ShelterFeed.LandIndex, view, test, Land.Cell, Resolved.Now.SnowPaintFade * 1000f, 1);
-                    Square(f + ShelterFeed.Land2Index, view, test, wide, Resolved.Now.SnowPaintFar * 1000f, 2);
-                    f[7] = Math.Max(f[7], Math.Max(test.LandWet, test.LandSnow));
+                    Square(f + ShelterFeed.LandIndex, view, test, 24f, 12000f);
+                    Square(f + ShelterFeed.Land2Index, view, test, 2100f, 20000f);
                 }
 
                 // A lamp on the deck before the room's window, for the glints in the drops.
@@ -424,21 +432,73 @@ namespace WeatherSurfaces
             return test.Falling == Materials.Rain ? new Vector3(falls, 0f, 0f) : test.Falling == Materials.Snow ? new Vector3(0f, falls, 0f) : new Vector3(0f, 0f, falls);
         }
 
-        // One of the two squares of ground: what a few showers would have left, full in places and thinning away between.
-        private static void Square(float* at, View view, Case test, float cell, float w, int salt)
+        // What lies on the ground in a scene. Where what lies on everything is worked out from the weather, so is this, by the
+        // ground record's own rule for a place.
+        private static Lying OnTheLand(Case test)
+        {
+            if (test.Snowed <= 0f && test.Rained <= 0f)
+                return new Lying { Wet = test.LandWet, Snow = test.LandSnow, Dust = test.LandDust };
+
+            var ask = new GroundRecord.Ask();
+            GroundRecord.Settle(ask);
+            GroundRecord.Paces paces = ask.Paces;
+            paces.Player = paces.Planet = 0.1f;
+            float wet = 0f, snow = 0f, dust = 0f;
+            for (int n = 0; n < (int)((test.Snowed + test.Rained) * 10f); n++)
+            {
+                bool snows = n < (int)(test.Snowed * 10f);
+                var here = new GroundRecord.Weather { Snow = snows ? test.Falls : 0f, Rain = snows ? 0f : test.Falls, Warmth = snows ? -3f : 2f, Dries = 900f, Blows = 7200f };
+                GroundRecord.Step(ref wet, ref snow, ref dust, here, paces);
+            }
+
+            return new Lying { Wet = wet, Snow = snow, Dust = dust };
+        }
+
+        // Whether the ground has the same on it all over in a scene: where it is compared, since an overlay from before the
+        // record was made kept it in other cells. For looking at, it is what a few showers would have left, full in places and
+        // thinning away between.
+        private static bool Even(Case test) => test.Must != Must.BeLookedAt;
+
+        // The numbers one of the old squares can hold: snow in so many parts of 1,023, and wet as the fraction left over.
+        private static float Held(float wet, float snow)
+        {
+            return (float)Math.Floor(snow * 1023f) + Math.Min(wet, 0.999f);
+        }
+
+        // One of the two squares of ground an earlier overlay goes by.
+        private static void Square(float* at, View view, Case test, float cell, float w)
         {
             Vector3D middle = _planetMiddle + Vector3D.Normalize(view.Camera - _planetMiddle) * PlanetRadius;
             var off = (Vector3)(middle - view.Camera);
-            at[0] = off.X; at[1] = off.Y; at[2] = off.Z; at[3] = Land.Side * cell * 0.5f;
-            at[4] = East.X; at[5] = East.Y; at[6] = East.Z; at[7] = Land.Side;
+            const int Side = ShelterFeed.SquareSide;
+            at[0] = off.X; at[1] = off.Y; at[2] = off.Z; at[3] = Side * cell * 0.5f;
+            at[4] = East.X; at[5] = East.Y; at[6] = East.Z; at[7] = Side;
             at[8] = North.X; at[9] = North.Y; at[10] = North.Z; at[11] = w;
-            for (int j = 0; j < Land.Side; j++)
-            for (int i = 0; i < Land.Side; i++)
+            Lying land = OnTheLand(test);
+            for (int n = 0; n < Side * Side; n++)
+                at[12 + n] = Held(land.Wet, land.Snow);
+        }
+
+        // The record of the ground, as the overlay reads it: in whole numbers, so that it holds exactly what the squares did.
+        private static ShaderResourceView MakeRecord(Case test)
+        {
+            Lying land = OnTheLand(test);
+            float held = Held(land.Wet, land.Snow), wet = held - (float)Math.Floor(held), snow = (float)Math.Floor(held) / 1023f;
+            var cells = new float[GroundRecord.Cells * 4];
+            for (int y = 0; y < GroundRecord.Tall; y++)
+            for (int x = 0; x < GroundRecord.Wide; x++)
             {
-                float lumps = 0.5f + 0.25f * (float)(Math.Sin(i * 0.71 + salt) + Math.Sin(j * 0.53 + i * 0.22 + 2.0 * salt));
-                float wet = MathHelper.Clamp(test.LandWet * (0.55f + 0.6f * lumps), 0f, 1f), snow = MathHelper.Clamp(test.LandSnow * (0.45f + 0.75f * lumps), 0f, 1f);
-                at[12 + i + j * Land.Side] = (float)Math.Floor(snow * 1023f) + Math.Min(wet, 0.999f);
+                int at = (x + y * GroundRecord.Wide) * 4;
+                float lumps = 0.5f + 0.25f * (float)(Math.Sin(x * 2.31) + Math.Sin(y * 1.93 + x * 0.72));
+                cells[at] = Even(test) ? wet : MathHelper.Clamp(wet * (0.55f + 0.6f * lumps), 0f, 1f);
+                cells[at + 1] = Even(test) ? snow : MathHelper.Clamp(snow * (0.45f + 0.75f * lumps), 0f, 1f);
+                cells[at + 2] = Even(test) ? land.Dust : MathHelper.Clamp(land.Dust * (0.45f + 0.75f * lumps), 0f, 1f);
+                cells[at + 3] = 1f;
             }
+
+            fixed (float* f = cells)
+                _context.UpdateSubresource(new SharpDX.DataBox((IntPtr)f, GroundRecord.Wide * 16, 0), _recordPicture, 0);
+            return _record;
         }
 
         private static float[] MakeFrameConstants(Case test, View view)
@@ -485,7 +545,7 @@ namespace WeatherSurfaces
 
         // ---- the shaders ---------------------------------------------------------------------------------------------
 
-        private sealed class OverlayInclude : Include
+        internal sealed class OverlayInclude : Include
         {
             public string Text;
             public IDisposable Shadow { get; set; }
@@ -558,7 +618,7 @@ namespace WeatherSurfaces
         // One text of the overlay, built for each kind of surface: blocks, the skinned figure, the ground, glass.
         private static readonly string[] Parts = { "blocks", "figure", "ground", "glass" };
 
-        private static List<Built> Wanted(string name, string overlay, bool oldSpecks)
+        private static List<Built> Wanted(string name, string overlay, bool asBefore)
         {
             var list = new List<Built>();
             for (int n = 0; n < 4; n++)
@@ -572,8 +632,12 @@ namespace WeatherSurfaces
                     macros.Add(new ShaderMacro("USE_SKINNING", "1"));
                 if (n == 2)
                     macros.Add(new ShaderMacro("USE_VOXEL_DATA", "1"));
-                if (oldSpecks)
+                if (asBefore)
+                {
                     macros.Add(new ShaderMacro("WS_SPECKS_BY_RECORD", "1"));
+                    macros.Add(new ShaderMacro("WS_GROUND_AS_BEFORE", "1"));
+                }
+
                 list.Add(new Built { Name = name + " " + Parts[n], Entry = n == 3 ? "PSGlass" : "PSSolid", Profile = "ps_5_0", Overlay = overlay, Macros = macros.ToArray() });
             }
 
@@ -630,7 +694,8 @@ namespace WeatherSurfaces
         private static Target[] _made, _glass;
         private static Target _lit, _shown;
         private static Texture2D _readFloats, _readBytes;
-        private static ShaderResourceView _map;
+        private static ShaderResourceView _map, _record;
+        private static Texture2D _recordPicture;
 
         private static T Keep<T>(List<IDisposable> all, T one) where T : IDisposable
         {
@@ -682,9 +747,24 @@ namespace WeatherSurfaces
             _context.Draw(3, 0);
         }
 
+        // What the overlay reads besides the scene: the plugin's numbers, its map of the rooms, its record of the ground and its water map.
+        private static void Reads(Case test)
+        {
+            if (test.NoBuffer)
+                return;
+            _context.PixelShader.SetConstantBuffer(ShelterFeed.ConstantSlot, _extraBuffer);
+            _context.PixelShader.SetShaderResource(ShelterFeed.TextureSlot, _map);
+            _context.PixelShader.SetShaderResource(ShelterFeed.RecordSlot, _record);
+            ShaderResourceView water = DropSim.View;
+            if (water != null)
+            {
+                _context.PixelShader.SetShaderResource(DropSim.TextureSlot, water);
+                _context.PixelShader.SetSampler(DropSim.SamplerSlot, DropSim.Sampler);
+            }
+        }
+
         private static void Draw(Overlay overlay, Case test, View view)
         {
-            ShaderResourceView water = DropSim.View;
             // The overlay on the solid surfaces, a kind at a time. (Each leaves alone every pixel that is not of its kind, so
             // only the first may clear the pictures.)
             for (int kind = 0; kind < 4; kind++)
@@ -709,17 +789,7 @@ namespace WeatherSurfaces
                     _context.PixelShader.SetShaderResource(21, view.Depth.From);
                 }
 
-                if (!test.NoBuffer)
-                {
-                    _context.PixelShader.SetConstantBuffer(ShelterFeed.ConstantSlot, _extraBuffer);
-                    _context.PixelShader.SetShaderResource(ShelterFeed.TextureSlot, _map);
-                    if (water != null)
-                    {
-                        _context.PixelShader.SetShaderResource(DropSim.TextureSlot, water);
-                        _context.PixelShader.SetSampler(DropSim.SamplerSlot, DropSim.Sampler);
-                    }
-                }
-
+                Reads(test);
                 _context.Draw(3, 0);
             }
 
@@ -755,6 +825,73 @@ namespace WeatherSurfaces
             return read;
         }
 
+        // ---- how long it takes ---------------------------------------------------------------------------------------
+
+        // How long the card takes over the overlay on the ground of a view, in milliseconds to a million pixels of ground: the same
+        // ground drawn many times over, by the card's own clock. Least of a few goes, since anything else the card has to do only adds to it.
+        private static double Takes(Overlay overlay, Case test, View view, int pixels)
+        {
+            const int Over = 60, Goes = 7;
+            double least = double.MaxValue;
+            using (var whole = new Query(_device, new QueryDescription { Type = QueryType.TimestampDisjoint }))
+            using (var before = new Query(_device, new QueryDescription { Type = QueryType.Timestamp }))
+            using (var after = new Query(_device, new QueryDescription { Type = QueryType.Timestamp }))
+            {
+                for (int go = 0; go < Goes; go++)
+                {
+                    Pass(overlay.Parts[2], _made);
+                    for (int n = 0; n < 6; n++)
+                        _context.PixelShader.SetShaderResource(n, view.Surfaces[n].From);
+                    Reads(test);
+                    _context.Begin(whole);
+                    _context.End(before);
+                    for (int n = 0; n < Over; n++)
+                        _context.Draw(3, 0);
+                    _context.End(after);
+                    _context.End(whole);
+                    _context.Flush();
+                    QueryDataTimestampDisjoint clock;
+                    long from, to;
+                    while (!_context.GetData(whole, AsynchronousFlags.None, out clock) || !_context.GetData(before, AsynchronousFlags.None, out from) || !_context.GetData(after, AsynchronousFlags.None, out to))
+                        Thread.Sleep(1);
+                    if (!clock.Disjoint && clock.Frequency > 0)
+                        least = Math.Min(least, (to - from) * 1000.0 / clock.Frequency / Over / (pixels / 1e6));
+                }
+            }
+
+            _context.ClearState();
+            return least;
+        }
+
+        // The ground of two views, with nothing lying on it and with a good deal, by one text of the overlay and by the other.
+        private static void SayTimes(StringBuilder said, Overlay now, Overlay was, string settings)
+        {
+            said.AppendLine().AppendLine("the ground's shader on the card, milliseconds to a million pixels of ground (all of the stand-in's work on them in it):");
+            foreach (string name in new[] { "fair", "rain-under-snowy-hills", "snow-half", "mixed-thaw" })
+            {
+                Case test = Array.Find(Cases, one => one.Name == name);
+                Settings.Restore(settings);
+                SetWeather(test);
+                MakeRecord(test);
+                said.Append("  ").Append(name.PadRight(24));
+                foreach (View view in new[] { Views[6], Views[7] })
+                {
+                    int pixels = 0;
+                    float[] kinds = ReadFloats(view.Surfaces[1]);
+                    for (int n = 3; n < kinds.Length; n += 4)
+                        pixels += Math.Abs(kinds[n] - 3f) < 0.5f ? 1 : 0;
+                    Give(_frameBuffer, MakeFrameConstants(test, view));
+                    Give(_extraBuffer, MakeConstants(test, view));
+                    double takes = Takes(now, test, view, Math.Max(pixels, 1));
+                    said.Append("  ").Append(view.Name).Append(" ").Append(takes.ToString("0.000", CultureInfo.InvariantCulture));
+                    if (was != null)
+                        said.Append(" (").Append(Takes(was, test, view, Math.Max(pixels, 1)).ToString("0.000", CultureInfo.InvariantCulture)).Append(" with the one compared with)");
+                }
+
+                said.AppendLine();
+            }
+        }
+
         // ---- comparing -----------------------------------------------------------------------------------------------
 
         private static readonly string[] Channels =
@@ -769,12 +906,16 @@ namespace WeatherSurfaces
             public float Most;
             public string Where = "";
 
-            public void Add(float[][] one, float[][] other, string view)
+            // (Without the ground: nor the glass, since the ground is seen through it.)
+            public void Add(float[][] one, float[][] other, string view, bool ground)
             {
                 for (int p = 0; p < Wide * Tall; p++)
                 {
+                    if (!ground && other[2][p * 4 + 3] > 2.5f)
+                        continue;
+
                     bool any = false, over = false;
-                    for (int n = 0; n < one.Length; n++)
+                    for (int n = 0; n < (ground ? one.Length : Solids); n++)
                     {
                         for (int c = 0; c < 4; c++)
                         {
@@ -898,15 +1039,15 @@ namespace WeatherSurfaces
                     new Built { Name = "final", Entry = "PSFinal", Profile = "ps_5_0" },
                 };
                 // (The texts that are compared are built at the same time as one another, so that how long each takes can be set side by side.)
-                List<Built> now = Wanted("this", overlay, false), was = against != null ? Wanted("that", against, false) : new List<Built>(), specks = against != null ? Wanted("this, specks as they were,", overlay, true) : new List<Built>();
+                List<Built> now = Wanted("this", overlay, false), was = against != null ? Wanted("that", against, true) : new List<Built>(), asWas = against != null ? Wanted("this, specks and the ground's up as they were,", overlay, true) : new List<Built>();
                 Compile(stub, standing);
                 var timed = new List<Built>(now);
                 timed.AddRange(was);
                 Compile(stub, timed);
-                Compile(stub, specks);
+                Compile(stub, asWas);
                 var all = new List<Built>(standing);
                 all.AddRange(timed);
-                all.AddRange(specks);
+                all.AddRange(asWas);
                 foreach (Built one in all)
                 {
                     if (one.Error != null)
@@ -962,7 +1103,14 @@ namespace WeatherSurfaces
                     _map = Keep(held, new ShaderResourceView(_device, made));
                 }
 
-                Overlay one_ = Keep(held, Make(now)), other = against != null ? Keep(held, Make(was)) : null, quiet = against != null ? Keep(held, Make(specks)) : null;
+                _recordPicture = Keep(held, new Texture2D(_device, new Texture2DDescription
+                {
+                    Width = GroundRecord.Wide, Height = GroundRecord.Tall, MipLevels = 1, ArraySize = 1, Format = Format.R32G32B32A32_Float, SampleDescription = new SampleDescription(1, 0),
+                    Usage = ResourceUsage.Default, BindFlags = BindFlags.ShaderResource,
+                }));
+                _record = Keep(held, new ShaderResourceView(_device, _recordPicture));
+
+                Overlay one_ = Keep(held, Make(now)), other = against != null ? Keep(held, Make(was)) : null, quiet = against != null ? Keep(held, Make(asWas)) : null;
                 foreach (View view in Views)
                 {
                     view.Surfaces = new Target[6];
@@ -1004,7 +1152,8 @@ namespace WeatherSurfaces
                         WeatherState.RainDropAmountNow = WeatherState.RainDropAmountAuto ? WeatherState.AutoDropAmount(test.Falls) : WeatherState.RainDropAmount;
                     }
 
-                    var difference = new Difference();
+                    MakeRecord(test);
+                    Difference difference = new Difference(), asItIs = new Difference();
                     var sheet = new byte[Views.Length][];
                     var otherSheet = new byte[Views.Length][];
                     string mark;
@@ -1029,15 +1178,12 @@ namespace WeatherSurfaces
 
                             Draw(other, test, view);
                             otherSheet[n] = other.Shown;
-                            if (test.Must == Must.BeSameButSpecks)
-                            {
-                                Draw(quiet, test, view);
-                                difference.Add(quiet.Out, other.Out, view.Name);
-                            }
-                            else
-                            {
-                                difference.Add(one_.Out, other.Out, view.Name);
-                            }
+                            // (With only rain about, as it is, on everything but the ground. And in any case all of it, with the two things
+                            // put back that are new on purpose: what the specks go by, and which way is up on ground that is some way off.)
+                            if (test.Must == Must.BeSame)
+                                asItIs.Add(one_.Out, other.Out, view.Name, false);
+                            Draw(quiet, test, view);
+                            difference.Add(quiet.Out, other.Out, view.Name, !test.OwnGround);
                         }
 
                         sha.TransformFinalBlock(bytes, 0, 0);
@@ -1050,11 +1196,13 @@ namespace WeatherSurfaces
                         said.Append("  (").Append(OnTheBase(test)).Append(")");
                     if (other != null)
                     {
-                        bool ok = test.Must == Must.BeLookedAt || difference.Over == 0;
+                        bool ok = test.Must == Must.BeLookedAt || difference.Over == 0 && asItIs.Over == 0;
                         compared += test.Must == Must.BeLookedAt ? 0 : 1;
                         failed += ok ? 0 : 1;
                         said.Append("  ").Append(test.Must == Must.BeLookedAt ? "new     " : difference.Pixels == 0 ? "IDENTICAL" : ok ? "NEARLY  " : "DIFFERS ")
-                            .Append("  ").Append(test.Must == Must.BeSameButSpecks ? "(with the specks driven as they were) " : "").Append(difference.Said());
+                            .Append("  ").Append(test.OwnGround ? "(all but the ground) " : "").Append(difference.Said());
+                        if (asItIs.Over > 0)
+                            said.Append("; and AS IT IS, on all but the ground: ").Append(asItIs.Said());
                     }
 
                     said.AppendLine();
@@ -1066,6 +1214,8 @@ namespace WeatherSurfaces
                     }
                 }
 
+                if (string.IsNullOrEmpty(only))
+                    SayTimes(said, one_, other, settings);
                 Settings.Restore(builtIn);
                 said.AppendLine("  " + drawn + " scenes drawn" + (other != null ? " twice and compared" : "") + " in " + watch.Elapsed.TotalSeconds.ToString("0.0", CultureInfo.InvariantCulture) + " s, on " + Card());
                 if (other != null)

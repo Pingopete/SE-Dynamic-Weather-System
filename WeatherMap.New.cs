@@ -436,10 +436,6 @@ namespace WeatherSurfaces
             _ordinary = kept._ordinary;
             _clock = kept._clock;
             _fresh = true;
-            Array.Copy(kept.LaidSnow, LaidSnow, FN);
-            Array.Copy(kept.LaidWet, LaidWet, FN);
-            Array.Copy(kept.LaidE, LaidE, FN);
-            Array.Copy(kept.LaidN, LaidN, FN);
             Array.Copy(kept.Heat, Heat, FN);
         }
 
@@ -481,12 +477,14 @@ namespace WeatherSurfaces
             if (facts == null || _key != 0L && facts.Key != _key)
                 return turned;
 
-            float depth = NewDepth * use.Planet.AirDepth, air = Math.Max(facts.SurfaceDensity, 0f), gravity = 9.81f * Math.Max(facts.SurfaceGravity, 0.01f), warmer = Warmer(facts.Level);
-            if (_air.Depth == depth && _air.Air == air && _air.Density == air && _air.Gravity == gravity && _air.Warmer == warmer)
+            // (How much air there is, for the water it can hold and so for cloud, and how readily it lifts dust, are the planet record's
+            // to say: PlanetFacts.AirAmount and DustAir. The game's own density is the stock planet's on nearly every planet, also where the sky is black.)
+            float depth = NewDepth * use.Planet.AirDepth, air = facts.AirAmount, density = facts.DustAir, gravity = 9.81f * Math.Max(facts.SurfaceGravity, 0.01f), warmer = Warmer(facts.Level);
+            if (_air.Depth == depth && _air.Air == air && _air.Density == density && _air.Gravity == gravity && _air.Warmer == warmer)
                 return turned;
             _air.Depth = depth;
             _air.Air = air;
-            _air.Density = air;
+            _air.Density = density;
             _air.Gravity = gravity;
             _air.Warmer = warmer;
             return true;
@@ -581,12 +579,12 @@ namespace WeatherSurfaces
         private void StepNew()
         {
             long began = Stopwatch.GetTimestamp();
-            Resolved use = Resolved.Fresh();
             Ready();
             _air.Advance();
             _clock = _air.Clock;
             Sound();
-            Lies(use.PrecipDensity);
+            for (int at = 0; at < FN; at++)
+                Rain[at] = AirModel.Sat(Falls(at));     // (what it leaves on the ground is the ground record's to say: GroundRecord.cs)
             _stepMilliseconds = _stepMilliseconds * 0.9 + (Stopwatch.GetTimestamp() - began) * 100.0 / Stopwatch.Frequency;
         }
 
@@ -607,45 +605,6 @@ namespace WeatherSurfaces
         private float Falls(int at)
         {
             return Math.Max(Math.Max(_air.Steady[at], 0.35f * _air.Drizzle[at]), AirModel.Sat(6f * _air.Showers[at])) * _air.By.Rain;
-        }
-
-        // And it lands: by the same rule and at the same paces as under today's model (Step, in WeatherMap.cs), with the new rain
-        // and the new warmth of the ground.
-        private void Lies(float amount)
-        {
-            float dt = _air.Dt, laidSeconds = dt / Math.Max(WeatherState.SpeedNow, _runInNew > 0 ? 1f : 0.05f);
-            float laidBuild = Math.Max(WeatherState.BuildNow, 1f), laidFade = Math.Max(WeatherState.DryingNow, 1f);
-            Action<int> row = y =>
-            {
-                for (int at = y * FineW, end = at + FineW; at < end; at++)
-                {
-                    Rain[at] = AirModel.Sat(Falls(at));
-                    float falls = MathHelper.Clamp(Rain[at] * amount, 0f, 1f), lay = LaidSnow[at], wet = LaidWet[at];
-                    if (falls <= 0f && lay <= 0f && wet <= 0f)
-                        continue;       // (nothing falls and nothing lies: most of the planet)
-
-                    float warmNow = _air.Ts[at], snows = falls * Land.Cold(warmNow), rains = falls - snows;
-                    if (rains > 0f || wet > 0f)
-                        LaidWet[at] = Land.Lands(wet, rains, laidSeconds, laidBuild, laidFade);
-                    if (snows <= 0f && lay <= 0f)
-                        continue;
-                    float lies = Land.Lands(lay, snows, laidSeconds, laidBuild, Land.SnowLasts(warmNow) * laidSeconds / dt, true);       // (snow goes by the planet's clock: this step is dt of it)
-                    if (lies > lay)
-                    {
-                        float share = (lies - lay) / Math.Max(lies, 0.001f);
-                        LaidE[at] += (_air.CloudE[at] - LaidE[at]) * share;
-                        LaidN[at] += (_air.CloudN[at] - LaidN[at]) * share;
-                    }
-
-                    LaidSnow[at] = lies;
-                }
-            };
-
-            if (_air.Threads > 1)
-                Parallel.For(0, FineH, new ParallelOptions { MaxDegreeOfParallelism = _air.Threads }, row);
-            else
-                for (int y = 0; y < FineH; y++)
-                    row(y);
         }
 
         // ---- what it tells ------------------------------------------------------------------------------------------
@@ -818,19 +777,14 @@ namespace WeatherSurfaces
 
         // ---- the state copied out, and put back ---------------------------------------------------------------------
         //
-        // The same form as today's weather has (blocks with names, see Pack): its "planet", "clock" and "survey" are the same, and
-        // what lies on the ground is under the same names. A state with a block "new" in it is the new weather's. Today's has none,
-        // and is read as it always was.
+        // The same form as today's weather has (blocks with names, see Pack): its "planet", "clock" and "survey" are the same. A
+        // state with a block "new" in it is the new weather's. Today's has none, and is read as it always was.
 
         private const int NewLayout = 1;
 
         private KeyValuePair<string, float[]>[] KeptNew()
         {
-            var all = new List<KeyValuePair<string, float[]>>(_air.State())
-            {
-                new KeyValuePair<string, float[]>("laid.snow", LaidSnow), new KeyValuePair<string, float[]>("laid.wet", LaidWet),
-                new KeyValuePair<string, float[]>("laid.east", LaidE), new KeyValuePair<string, float[]>("laid.north", LaidN),
-            };
+            var all = new List<KeyValuePair<string, float[]>>(_air.State());
             float[][] fields = _land.Fields;
             for (int n = 0; n < fields.Length; n++)
                 all.Add(new KeyValuePair<string, float[]>("land." + AirGround.Names[n], fields[n]));
