@@ -20,8 +20,10 @@ float Cloud(float3 p, bool wisps, float away, out float h, out float rainy, out 
     [branch] if (r <= planet.w || r >= planet.w + more.x + sunGives.w)
         return 0.0;
 
-    Place a;
-    float free, crease, d = CloudAt(rel, wisps, away, a, free, crease);
+    Place a = (Place)0;
+    float free = 0.0, crease = 0.0, d = 0.0, ice = 0.0;
+    [branch] if (AskLow)
+        d = CloudAt(rel, wisps, away, a, free, crease);
     if (d > 0.0)
     {
         h = saturate(a.z / (0.45 * nestH.x));
@@ -31,7 +33,8 @@ float Cloud(float3 p, bool wisps, float away, out float h, out float rainy, out 
     }
 
     // The high sheet and the anvils: ice, thinner to look through.
-    float ice = HighAt(rel, away, wisps) * nestX.y;
+    [branch] if (AskHigh)
+        ice = HighAt(rel, away, wisps) * nestX.y;
     [branch] if (ice > d)
     {
         h = 1.0;

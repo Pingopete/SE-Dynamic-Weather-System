@@ -193,6 +193,16 @@ static bool LookSeeks = false;
 // surface: light that is looked for at a few places only would else be all there at one place and all gone at the next.
 static float LookWide = 0.0;
 
+// How many metres up or down that stretch goes. The high sheet is thin for its width, and what a stretch meets of it is worked out from its top to its bottom, not from one place in it:
+// so it does not matter where the looks fall, and a few long ones are enough.
+static float LookRise = 0.0;
+
+// What the asker wants to know of: the low cloud, the high sheet with the anvils; and which of them the last ClearAhead found can be where it was asked.
+static bool AskLow = true, AskHigh = true, MayLow = true, MayHigh = true;
+
+// Without the edges: for a look that stands for a stretch which edges do not change much.
+static bool LookPlain = false;
+
 // How long the first step into the cloud should be, from its surface: half of what hides a thing, with the surface as soft as it is there. (0.008 of ground.w is what cloud takes from light in a metre: see the walk.)
 #ifdef CLOUD_IN_SKY
 float CloudPace() { float takes = 0.008 * max(ground.w, 0.01) * CloudFull; return max(sqrt(CloudHard / takes), 0.5 / takes); }
@@ -228,7 +238,7 @@ float CloudAt(float3 p, bool fine, float away, out Place a, out float free, out 
     float hard = 30.0 * nestH.z;
     CloudHard = hard;
     CloudFull = 1.0;
-    [branch] if (nestH.w < 0.5)
+    [branch] if (nestH.w < 0.5 || LookPlain)
     {
         // Bare.
         CloudIn = min(a.inside, a.z);
@@ -313,9 +323,12 @@ float Gap(float height, float climb, float2 layer)
 // How far a line of sight can go from a place without meeting cloud, metres: 0 if that cannot be told here.
 // size: which of the smaller copies was read last; the walk keeps it from one step to the next, so that in the clear one look is enough.
 // within: how far the line has to go to cross the whole depth of the cloud that it is in or will come to in this block. No step may be longer than a share of it, or a step from far off goes over the cloud, or lands in its dark middle.
-float ClearAhead(float3 p, float3 dir, inout float size, out float within)
+// which: 0 low cloud alone, 1 the high sheet and the anvils alone, 2 either.
+float ClearAhead(float3 p, float3 dir, int which, inout float size, out float within)
 {
     within = 1e9;
+    MayLow = true;
+    MayHigh = true;
     Spot s = SpotOf(p);
     [branch] if (!s.on)
         return 0.0;
@@ -327,12 +340,14 @@ float ClearAhead(float3 p, float3 dir, inout float size, out float within)
         float4 span = CloudSpan.SampleLevel(Exact, float3(uv, s.level), size) + nestH.y;
         // (How far the line stays within the blocks that were taken together; straight up or down for ever.)
         float wide = block * exp2(size), reach = wide / max(flat, wide / 30000.0);
-        float low = Gap(s.height, climb, span.xy), high = Gap(s.height, climb, span.zw), gap = min(low, high);
+        float low = Gap(s.height, climb, span.xy), high = Gap(s.height, climb, span.zw), gap = which == 0 ? low : which == 1 ? high : min(low, high);
         got = min(gap, reach);
+        MayLow = low <= 0.0;
+        MayHigh = high <= 0.0;
         within = 1e9;
-        if (low < reach)
+        if (low < reach && which != 1)
             within = (span.x - span.y) / max(abs(climb), 0.05);
-        if (high < reach)
+        if (high < reach && which != 0)
             within = min(within, (span.z - span.w) / max(abs(climb), 0.05));
         if (gap >= reach)
         {
@@ -348,6 +363,9 @@ float ClearAhead(float3 p, float3 dir, inout float size, out float within)
     return got;
 }
 
+// How much of the high sheet there is from its base to a share of its depth.
+float HighUpTo(float y) { return y < 0.25 ? 2.0 * y * y : y < 0.5 ? y - 0.125 : 0.625 - (1.0 - y) * (1.0 - y); }
+
 // The high sheet and the anvils at a place: how thick, 0 to 1. Ice: drawn out along the wind, and thinner than cloud of drops (nestX.y).
 float HighAt(float3 p, float away, bool fine)
 {
@@ -360,8 +378,11 @@ float HighAt(float3 p, float away, bool fine)
         h = lerp(h, CloudHigh.SampleLevel(Smooth, float3(0.5 + 0.25 * OnMap(s.w, s.level + 1.0) / s.half, s.level + 1.0), 0), s.blend);
     [branch] if (h.x < 0.01)
         return 0.0;
-    float base = h.y / h.x * 1000.0, deep = max(h.z / h.x * 1000.0, 1.0), y = (s.height - base) / deep;
-    [branch] if (y <= 0.0 || y >= 1.0)
+    float base = h.y / h.x * 1000.0, deep = max(h.z / h.x * 1000.0, 1.0), y = (s.height - base) / deep, rises = 0.5 * LookRise / deep;
+    // (It is cloud too: no going over it because the nearest low cloud is far off.)
+    CloudFree = min(CloudFree, max(max(s.height - base - deep, base - s.height), 0.0));
+    float from = saturate(y - rises), to = saturate(y + rises);
+    [branch] if (to <= 0.0 || from >= 1.0)
         return 0.0;
     float share = 1.0 - exp(-h.x), n = 0.0;      // (share: of the sky filled)
     [branch] if (nestH.w > 0.5)
@@ -375,5 +396,6 @@ float HighAt(float3 p, float away, bool fine)
     }
 
     float body = saturate((share * 1.5 - 0.5 + n) * 1.2 + 0.2) * smoothstep(0.0, 0.2, share);
-    return body * saturate(y * 4.0) * saturate((1.0 - y) * 2.0);
+    // (Coming up over its lowest quarter, going over its upper half: at the place, or the mean over the stretch.)
+    return body * (rises > 0.01 ? (HighUpTo(to) - HighUpTo(from)) / (2.0 * rises) : saturate(y * 4.0) * saturate((1.0 - y) * 2.0));
 }

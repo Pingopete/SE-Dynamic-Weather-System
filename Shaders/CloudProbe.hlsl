@@ -4,10 +4,10 @@
         float t = from;
         [loop] for (int k = 0; k < 48 && t < to && through > 0.03; k++)
         {
-            float within, stride = 80.0 * scaled3.x + 0.04 * t, clear = ClearAhead(dir * t - planet.xyz, dir, cloudSize, within);
-            if (clear > stride)
+            float within, stride = 80.0 * scaled3.x + 0.04 * t, clear = ClearAhead(dir * t - planet.xyz, dir, 2, cloudSize, within);
+            if (clear > stride || !(MayLow || MayHigh))
             {
-                t += clear;
+                t += max(clear, 0.1 * stride);
                 continue;
             }
 
@@ -15,8 +15,10 @@
             float3 p = dir * (t + 0.5 * stride), rel = p - planet.xyz;
             float h, rainy, open;
             LookWide = stride;
+            LookRise = stride * abs(dot(dir, rel)) / length(rel);
             float d = Cloud(p, false, t, h, rainy, open);
             LookWide = 0.0;
+            LookRise = 0.0;
             if (d > 0.002)
             {
                 float between = ShadeAt(p, 2, false, 0.5);

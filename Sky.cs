@@ -306,6 +306,10 @@ void AllRound(float3 rel, out float3 fromSky, out float3 fromGround)
     float3 air = float3(0.045, 0.11, 0.26);
     float3 reaches = exp(-air * tuneE.w * max(through - above, 0.0));
     fromSky = reaches * (1.0 - exp(-air * here * min(through / max(above, 1e-5), 200.0))) * 0.5;
+#ifdef NEW_WEATHER
+    // (And from the air below, which high up is nearly all of it: the side of a tower looks out on the bright air along the horizon.)
+    fromSky += reaches * (1.0 - exp(-air * max(1.0 - here, 0.0) * min(through / max(above, 1e-5), 200.0))) * 0.3;
+#endif
     fromGround = Sunlight(up * tuneF.y) * max(dot(up, sun.xyz), 0.0) * 0.25;
 }
 
@@ -1497,12 +1501,14 @@ float ShadeAt(float3 p, int samples, bool whole, float shift)
         float open;
 #ifdef NEW_WEATHER
         LookWide = all * 2.0 * along / samples;      // (the stretch of the line that this look stands for)
+        LookRise = LookWide * abs(high);
 #endif
         sum += Cloud(q, whole, length(q), h, rainy, open) * (1.0 + 1.2 * rainy) * (2.0 * along / samples);
     }
 
 #ifdef NEW_WEATHER
     LookWide = 0.0;
+    LookRise = 0.0;
 #endif
     return sum * all * 0.008 * ground.w * saturate(high * 8.0);
 }
@@ -5418,6 +5424,7 @@ float4 PSVolume(VOut i) : SV_Target
         float h, rainy, open;
 #ifdef NEW_WEATHER
         LookWide = (next - r) / looksUp;
+        LookRise = LookWide;
 #endif
         up += Cloud(q, false, length(q), h, rainy, open) * (1.0 + 1.2 * rainy);
     }
@@ -5436,6 +5443,7 @@ float4 PSVolume(VOut i) : SV_Target
             float h, rainy, open;
 #ifdef NEW_WEATHER
             LookWide = far / looks;
+            LookRise = LookWide * abs(dot(sun.xyz, n));
 #endif
             toSun += Cloud(q, false, length(q), h, rainy, open) * (1.0 + 1.2 * rainy);
         }
@@ -10501,6 +10509,7 @@ private static readonly int[][] PixelOrder = MakeOrders(8);
             Faults.Clear(Faults.SunShadow);
             Faults.Clear(Faults.LightVolume);
             Faults.Clear(Faults.AirGrid);
+            Faults.Clear(Faults.NewClouds);
         }
 
         // Lets go of everything made on the graphics card, and of what is remembered of the weather map, so that the
