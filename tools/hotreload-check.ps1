@@ -9,14 +9,14 @@
 # used to be reported on by running whichever one had been. -Deployed runs that one, as before.)
 #
 # It also checks the hand-over from one copy to the next (ReloadRecord.cs). In the first copy a
-# made-up planet's weather is run and held, a part is marked as having stopped, and a survey, a
-# drift and a loaded shader set are put in place; after the reload the new copy must have all of
-# them, the weather bit for bit. A made-up world is also taken up by the first copy's store
-# (WorldStore.cs) with a made-up part in it, and the same part must be given its state back by the
-# new copy's. After the second reload, for which nothing was held, the third copy must have been
-# left no weather. Then the new weather (the switch "New weather system") is run and held in the
-# third copy, and the fourth must have it, bit for bit; and a copy in which the switch is the other
-# way must not take it up.
+# made-up planet's weather is run and held, something is laid on a planet's ground, a part is marked
+# as having stopped, and a survey, a drift and a loaded shader set are put in place; after the
+# reload the new copy must have all of them, the weather and the ground bit for bit. A made-up world
+# is also taken up by the first copy's store (WorldStore.cs) with a made-up part in it, and the same
+# part must be given its state back by the new copy's. After the second reload, for which nothing was
+# held, the third copy must have been left no weather and bare ground.
+# Then the new weather (the switch "New weather system") is run and held in the third copy, and the
+# fourth must have it, bit for bit; and a copy in which the switch is the other way must not take it up.
 #
 # Usage:  powershell -ExecutionPolicy Bypass -File tools\hotreload-check.ps1
 
@@ -155,6 +155,8 @@ function Get-WsPart($asm, [string]$name) { Get-WsStatic $asm "Faults" $name }
 function Get-WsOf($thing, [string]$field) { $thing.GetType().GetField($field, $all).GetValue($thing) }
 $weather1 = [string](Get-WsType $asm1 "WeatherMap").GetMethod("TestHold", $all).Invoke($null, @([int]40))
 Write-Host "  held for the next copy: the made-up planet's weather, $weather1"
+$ground1 = [string](Get-WsType $asm1 "GroundRecord").GetMethod("TestHold", $all).Invoke($null, @())
+Write-Host "  and what lies on the ground: $ground1"
 $stop = (Get-WsType $asm1 "Faults").GetMethods($all) | Where-Object { $_.Name -eq "Stop" -and $_.GetParameters()[1].ParameterType -eq [string] } | Select-Object -First 1
 $stop.Invoke($null, @((Get-WsPart $asm1 "LightVolume"), [string]"made for the check")) | Out-Null
 (Get-WsType $asm1 "Planets").GetMethod("Surveyed", $all).Invoke($null, @([long]4242, [float]0.25, [float]61750))
@@ -194,6 +196,8 @@ $weather2 = [string](Get-WsType $asm2 "WeatherMap").GetMethod("TestTaken", $all)
 Write-Host "  taken up by the new copy: $weather2"
 Expect "the weather came across bit for bit: same day, same pressure systems, same state number" (($weather2 -ne "nothing") -and ($weather2 -eq $weather1))
 Expect "it is given once: asked again, there is none" (([string](Get-WsType $asm2 "WeatherMap").GetMethod("TestTaken", $all).Invoke($null, @())) -eq "nothing")
+$ground2 = [string](Get-WsType $asm2 "GroundRecord").GetMethod("TestTaken", $all).Invoke($null, @())
+Expect "what lies on the ground came across bit for bit ($ground2)" (($ground2 -ne "nothing") -and ($ground2 -eq $ground1))
 $state2 = [WsTestWorld]::Register($asm2, $state1)
 Expect "the same part, registered in the new copy's store, is given back its state to the byte" (($null -ne $state2) -and (@(Compare-Object $state1 $state2 -SyncWindow 0).Count -eq 0))
 Expect "nothing is left behind in the application's table" ($null -eq [AppDomain]::CurrentDomain.GetData("WeatherSurfaces.Reload"))
@@ -205,6 +209,7 @@ $asm3 = $bt.GetField("_coreAssembly", $all).GetValue($boot)
 $p3 = @(Get-WsPatches)
 Expect "third copy owns all 17 patches" ((Count-In $p3 $asm3) -eq 17 -and $p3.Count -eq 17)
 Expect "no weather was held for this reload, and the third copy was left none" (([string](Get-WsType $asm3 "WeatherMap").GetMethod("TestTaken", $all).Invoke($null, @())) -eq "nothing")
+Expect "with no world the second copy let go of the ground, and the third has nothing on it" (([string](Get-WsType $asm3 "GroundRecord").GetMethod("TestTaken", $all).Invoke($null, @())) -eq "nothing")
 $part3 = Get-WsPart $asm3 "LightVolume"
 Expect "the part's count went across again" ((-not (Get-WsOf $part3 "Stopped")) -and (Get-WsOf $part3 "Times") -eq 1)
 

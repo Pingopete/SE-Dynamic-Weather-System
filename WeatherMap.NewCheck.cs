@@ -124,7 +124,6 @@ namespace WeatherSurfaces
                     new KeyValuePair<string, Action<WeatherMap>>("the steps since the last keeping miscounted", m => m._air.SinceKept++),
                     new KeyValuePair<string, Action<WeatherMap>>("the ground of one cell drier", m => m._land.Water[FN / 2 + FineW / 3] *= 0.5f),
                     new KeyValuePair<string, Action<WeatherMap>>("the sun's clock ten minutes off", m => m._sky.World += 600.0),
-                    new KeyValuePair<string, Action<WeatherMap>>("the lying snow forgotten", m => Array.Clear(m.LaidSnow, 0, FN)),
                 };
 
                 foreach (KeyValuePair<string, Action<WeatherMap>> spoil in spoils)
@@ -339,7 +338,7 @@ namespace WeatherSurfaces
                 took = (Stopwatch.GetTimestamp() - began) / (double)Stopwatch.Frequency;
                 bool equal = there && back._clock == here._clock && back._air.LowCount == here._air.LowCount;
                 for (int i = 0; i < FN && equal; i++)
-                    equal = back._air.Warm[i] == here._air.Warm[i] && back._air.Damp[i] == here._air.Damp[i] && back.LaidSnow[i] == here.LaidSnow[i] && back._land.Height[i] == here._land.Height[i];
+                    equal = back._air.Warm[i] == here._air.Warm[i] && back._air.Damp[i] == here._air.Damp[i] && back._land.Height[i] == here._land.Height[i];
                 Line(kept && equal, "a planet left and come back to has the weather it had, and it is told after " + took.ToString("0.00", c) + " s");
                 using (ConditionsView now = Conditions.Take())
                     Line(now.Weather, "(" + Conditions.Keeps() + ")");
@@ -479,8 +478,7 @@ namespace WeatherSurfaces
             another.Advance(2);
             held = GC.GetTotalMemory(true) - held;
             GC.KeepAlive(another);
-            return "  a planet's new weather takes " + (held / 1048576.0).ToString("0", c) + " MB of memory while it runs\n  what it costs, with whatever else this PC is doing: a step of the model " + Took(model._air.Advance) + " on one thread, and what falls and lies " + Took(() => model.Lies(1f))
-                + "; then, once for all the steps since the last time, the conditions " + Took(() => model.FillNew(cells)) + " on " + QuickThreads + " threads, and the fields of today's kind "
+            return "  a planet's new weather takes " + (held / 1048576.0).ToString("0", c) + " MB of memory while it runs\n  what it costs, with whatever else this PC is doing: a step of the model " + Took(model._air.Advance) + " on one thread; then, once for all the steps since the last time, the conditions " + Took(() => model.FillNew(cells)) + " on " + QuickThreads + " threads, and the fields of today's kind "
                 + Took(() => model.OldFields(cells.Cells)) + " on as many as there are\n";
         }
 

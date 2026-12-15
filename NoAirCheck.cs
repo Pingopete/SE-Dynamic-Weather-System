@@ -227,7 +227,7 @@ namespace WeatherSurfaces
             WeatherState.RainVolume = WeatherState.WindVolume = WeatherState.ThunderVolume = WeatherState.Lightning = 1f;
             WeatherState.Gustiness = WeatherState.VisorShake = WeatherState.VisorSnow = WeatherState.VisorIce = 1f;
             WeatherMap.HereValid = true;
-            WeatherMap.HereRain = WeatherMap.HereCloud = WeatherMap.HereDamp = WeatherMap.HereRising = WeatherMap.HereSnow = WeatherMap.HereWetGround = 1f;
+            WeatherMap.HereRain = WeatherMap.HereCloud = WeatherMap.HereDamp = WeatherMap.HereRising = GroundRecord.HereSnow = GroundRecord.HereWet = 1f;
             WeatherMap.HereDrawn = 10f;
             WeatherMap.HereWind = new Vector3(0f, 0f, 25f);
             WeatherState.WindDirection = Vector3.Backward;
@@ -257,6 +257,8 @@ namespace WeatherSurfaces
                 for (int n = 0; n < 6000; n++)
                     record.Step(meets, 0.1f);
                 ask("built up on a ship after ten minutes" + of, record.Max);
+                GroundRecord.ByHand hand = GroundRecord.HandNow(Planets.Now);
+                ask("laid on the ground round the camera" + of, hand.On ? hand.Strength : 0f);
 
                 if (falling == Materials.Rain)
                 {

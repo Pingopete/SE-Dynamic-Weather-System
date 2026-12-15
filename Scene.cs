@@ -438,7 +438,7 @@ namespace WeatherSurfaces
                     _lastDeposit = now;
 
                     // Which planet this is still has to be said while nothing is going on here. The ground is painted with
-                    // what lies on it (Land) only where it is this planet's ground, and that is judged from the centre and
+                    // what lies on it (GroundRecord) only where it is this planet's ground, and that is judged from the centre and
                     // radius given out below. They were found, and given out, only further down, past this way out: so from
                     // the loading of a world (or of this plugin) until something first fell on the camera, the radius was 0,
                     // no ground passed, and snow a storm had laid on the mountains was not drawn at all, and then all of it

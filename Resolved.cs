@@ -40,9 +40,9 @@ namespace WeatherSurfaces
         /// edges, and of the rises of its tops, going by the square root: on a 10 km planet they were then twice as wide as
         /// the fair-weather layer is thick, and the cloud came out grey; on a 1,000 km one it came out flat and white.)
         ///
-        /// The last three are 1 on every planet, so their settings are used as they are set. Horizon: how far out snow on
-        /// the ground is drawn is to be done another way, and today's map of it spread over more ground would only be
-        /// coarser. Relief: by it the wind of high country would begin 500 m up on a 10 km planet and 50 km up on a
+        /// The last three are 1 on every planet, so their settings are used as they are set. Horizon: no setting goes by it
+        /// any more (how far out snow on the ground was drawn did, until it was kept and drawn the whole planet over).
+        /// Relief: by it the wind of high country would begin 500 m up on a 10 km planet and 50 km up on a
         /// 1,000 km one, and neither is right. Fall: how fast things fall is for the materials to say (Materials.cs).
         /// </summary>
         public float AirDepth, AirDepthLess, PerMetre, Horizon, Relief, Fall;
@@ -543,15 +543,15 @@ namespace WeatherSurfaces
             Shape4Strength, CloudCover, TopSize, TopErosion, CloudAmbientColour, DriveRising, DriveDry, DriveWind, CellSpacing, CellWidth, CellVariety,
             CellTurrets, CellHighGround, CellDrift, CellLean, TopPuff, CloudShallow, CloudRise, Shape1Reach, Shape2Reach, Shape3Reach, Shape4Reach, Shape1Round,
             Shape2Round, StepNear, StepFar, StepFarAt, ConvectionSize, TowerEdgeRise, PrecipDensity, PrecipSharp, PrecipRipple, RainStreakBend, RainStreakLength,
-            RainStreakSpeed, RainStreakWidth, RainStreakShow, RainStreaks, RainStreakLamp, RainStreakLight, SnowFlakes, SnowDrift, SnowDriftHeight, SnowPaintFar,
-            SnowPaintFade, SnowBright, SnowDriftBright, SnowDriftWhite, SnowDriftLikely, SnowDriftFar, SnowDriftWind, FarRedden, SnowFlakeSize, SnowFlakeGrow,
+            RainStreakSpeed, RainStreakWidth, RainStreakShow, RainStreaks, RainStreakLamp, RainStreakLight, SnowFlakes, SnowDrift, SnowDriftHeight,
+            SnowBright, SnowDriftBright, SnowDriftWhite, SnowDriftLikely, SnowDriftFar, SnowDriftWind, FarRedden, SnowFlakeSize, SnowFlakeGrow,
             SnowFlakeFar, PlanetSky, SnowFlakeSpeed, SnowFlakeShow, SnowFlakeLamp, SnowSharp, SnowDetail, SnowRipple, SnowFallSpeed, SnowDensity, IceOpacity, IceDistortion,
             IceCrystal, IcePatches, VisorSnow, VisorSnowDeep, VisorSnowSize, VisorSnowSharp, VisorSnowMelt, VisorIce, VisorIceSeconds, RainSoften, PrecipDetail,
             PrecipSlant, TowerEdge2Far, AnvilStream, CeilingNeeds, CellLife, ConvectionAmount, TowerEdgeSize, TowerEdgeStrength, TowerEdgeReach, TowerEdge2Size,
             TowerEdge2Strength, TowerEdge2Reach, CloudSwirl, CloudDrift, CloudUnderlight;
 
         // What lies on surfaces and on the ground.
-        public float RainWashes;
+        public float RainWashes, GroundDust;
 
         // The switches.
         public bool FallSpeedAuto, WindDirectionAuto, WindSpeedAuto, RainDropAmountAuto, RainDetailedSurfaces, RainVisor, VisorBreathAuto, RoofShelter, SkyModel, KeepWithWorld,
