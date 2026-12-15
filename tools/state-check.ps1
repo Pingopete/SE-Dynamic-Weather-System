@@ -72,11 +72,11 @@ if ($SettingsFile) {
 
 $wanted = 13
 if ($New) {
-    # (The new weather puts aside what its air carries every second step, and on that step there is nothing left over that could be forgotten. An odd number of steps stops it in between.)
-    if (-not $PSBoundParameters.ContainsKey("First")) { $First = 401 }
     $sky = $plugin.GetType("WeatherSurfaces.Sky")
     $sky.GetField("TestNew", $all).SetValue($null, [single]1)
     if ($Ground) { $sky.GetField("TestGround", $all).SetValue($null, (Resolve-Path $Ground).Path) }
+    # (The new weather keeps its carried fields every second step. Copied out just after that it has nothing put in since, and the check could not see that forgotten: so one step more, if it is not told how many.)
+    if (-not $PSBoundParameters.ContainsKey("First")) { $First++ }
     $wanted = 47
     Write-Output "The NEW weather."
 }
