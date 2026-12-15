@@ -476,13 +476,14 @@ namespace WeatherSurfaces
         // The planet and the owner's settings. True if any of it is another than it was.
         private bool Inputs(Resolved use)
         {
+            bool turned = _air.By.Take(use);        // (the owner's controls)
             PlanetFacts facts = Planets.Now.Sky;
             if (facts == null || _key != 0L && facts.Key != _key)
-                return false;
+                return turned;
 
             float depth = NewDepth * use.Planet.AirDepth, air = Math.Max(facts.SurfaceDensity, 0f), gravity = 9.81f * Math.Max(facts.SurfaceGravity, 0.01f), warmer = Warmer(facts.Level);
             if (_air.Depth == depth && _air.Air == air && _air.Density == air && _air.Gravity == gravity && _air.Warmer == warmer)
-                return false;
+                return turned;
             _air.Depth = depth;
             _air.Air = air;
             _air.Density = air;
@@ -570,6 +571,7 @@ namespace WeatherSurfaces
             if (!_fresh)
                 return;
             _fresh = false;
+            _air.By.Take(Resolved.Now);     // (they are not in the state: what is told first would be told with every one of them at 1)
             _air.Measure();
             _air.FindOut();
         }
@@ -801,6 +803,7 @@ namespace WeatherSurfaces
                 whole += area * FineW;
             }
 
+            _atWork = Seen();
             float windE = Here(_air.GroundE), windN = Here(_air.GroundN);
             GroundSurvey survey = Surveyed;
             Status = "New weather model: \"" + _name + "\", day " + (_clock / 86400.0).ToString("0.00", c) + ", " + _air.LowCount + " lows, cloud over " + (100.0 * cover / whole).ToString("0", c)
