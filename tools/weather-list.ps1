@@ -15,7 +15,7 @@
 #         what is shown may not jump.
 #
 # Usage:  powershell -ExecutionPolicy Bypass -File tools\weather-list.ps1 -Ground <folder> [-Only EarthLike,Satreus] [-Days 8] [-Radius <m>] [-First] [-Coarse]
-#         -Days: of the sun's, two hours each. -Radius: every planet at this size instead of its own (10000, 60000, 250000, 1000000).
+#         -Days: of the sun's, two hours each. -Radius: every planet at this size instead of its own; several with commas (10000,60000,250000,1000000).
 # The last line is WEATHER LIST PASSED or WEATHER LIST FAILED.
 param(
     [string]$Ground = "",
@@ -24,7 +24,7 @@ param(
     [string]$ModsFolder = "C:\Program Files (x86)\Steam\steamapps\workshop\content\244850",
     [string[]]$Only = @(),
     [double]$Days = 8,
-    [float[]]$Radius = @(0),
+    [string]$Radius = "0",
     [switch]$First,
     [switch]$Coarse
 )
@@ -32,6 +32,7 @@ param(
 $ErrorActionPreference = "Stop"
 if (-not $Ground -or -not (Test-Path $Ground)) { throw "Give -Ground, the folder in which tools\survey-list.ps1 -Save has put the grounds." }
 if ($Only.Count -eq 1) { $Only = $Only[0] -split "," }
+$sizes = @($Radius -split "[, ]+" | Where-Object { $_ } | ForEach-Object { [double]::Parse($_, [Globalization.CultureInfo]::InvariantCulture) })
 $inv = [Globalization.CultureInfo]::InvariantCulture
 Add-Type -Namespace WsCheck -Name Quiet -MemberDefinition '[DllImport("kernel32.dll")] public static extern uint SetErrorMode(uint mode);'
 [WsCheck.Quiet]::SetErrorMode(0x8003) | Out-Null
@@ -93,9 +94,9 @@ if ($First) { $methods += "FirstSeconds" }
 if ($Coarse) { $methods += "GroundTaken" }
 if (-not $methods.Count) { $methods += "WeatherOf" }
 foreach ($one in $asked) {
-    foreach ($size in $Radius) {
+    foreach ($size in $sizes) {
         $text = $one.Text
-        if ($size -gt 0) { $text += ";radius=$(([double]$size).ToString('R', $inv))" }
+        if ($size -gt 0) { $text += ";radius=$($size.ToString('R', $inv))" }
         foreach ($method in $methods) {
             if ($method -eq "GroundTaken" -and -not (Test-Path ($one.File -replace "\.ground$", ".coarse.ground"))) { Write-Output "  ($($one.Name): no coarse ground in that folder; save the grounds with -Stages)"; continue }
             $said = @(([string]$map.GetMethod($method, $static).Invoke($null, @([string]$text))) -split "`n" | Where-Object { $_ })

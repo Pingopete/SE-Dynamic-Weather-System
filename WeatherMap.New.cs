@@ -49,9 +49,11 @@ namespace WeatherSurfaces
 
         // The quick start: how many times over the air has time to go one radius of the planet (the model's crossing), and the
         // most steps it may take. On a large planet four crossings are more steps than there is time for: it begins from a
-        // first state near what it will settle to, with lows of every age, and goes on settling as it runs.
+        // first state near what it will settle to, with lows of every age, and goes on settling as it runs. A hundred steps are
+        // four crossings on the stock planet and on a small one, and a third of one on a planet of 1,000 km; more of them bring the
+        // cover there no nearer to what it becomes, and only keep the player waiting (tools\weather-list.ps1 -First).
         private const float RunInCrossings = 4f;
-        private const int RunInMost = 160;
+        private const int RunInMost = 100;
 
         // Steps are made longer when the clock runs so fast that there would be more than this many of them a second.
         private const float PaceMost = 4.5f;
