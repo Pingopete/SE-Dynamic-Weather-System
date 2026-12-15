@@ -160,6 +160,23 @@ namespace WeatherSurfaces
 
                 Equal(quick.Pack(), quickBack.Pack(), "and goes through the rest of it, and on");
 
+                // Left for a while, as a planet is: a short while is gone through in quick steps, and of a long one only the last.
+                foreach (double away in new[] { 3000.0, 400000.0 })
+                {
+                    WeatherMap gone = Unpack(middle, out _);
+                    double stood = gone._clock, cover = 0.0;
+                    gone.GoneBy(away);
+                    int quickly = gone._runInNew;
+                    for (; gone._runInNew > 0; gone._runInNew--)
+                        gone.Step();
+                    double off = gone._clock - stood - away;
+                    for (int at = 0; at < FN; at++)
+                        cover += gone._air.Cover[at] * FineCos[at / FineW] / (FN * 0.6366);
+                    gone._air.Pace(false, 0f);
+                    Line(off >= -0.01 && off < 600.0 && quickly <= RunInMost && cover > 0.02 && cover < 0.95 && gone.Print().Length > 0, "come back to after " + away.ToString("#,0", CultureInfo.InvariantCulture) + " s of its time, it has gone on: "
+                        + quickly + " quick steps, the clock " + off.ToString("0", CultureInfo.InvariantCulture) + " s past the moment, cloud over " + (100.0 * cover).ToString("0", CultureInfo.InvariantCulture) + "% of it");
+                }
+
                 // The two weathers' states beside each other: each is read for what it is, and neither is taken for the other.
                 WeatherMap today = new WeatherMap();
                 today.MakeUp();
@@ -246,9 +263,26 @@ namespace WeatherSurfaces
                 double from = fresh._clock;
                 Give(today, 3 * StepSeconds);
                 Give(fresh, 3.0 * fresh._ordinary + 1.0);
-                Line(Until(() => fresh._clock >= from + 3.0 * fresh._ordinary, 20.0) && fresh._air.Threads == 1, "and steps by the clock, " + fresh._ordinary.ToString("0", c) + " s at a time, on one thread");
+                Line(Until(() => fresh._clock >= from + 3.0 * fresh._ordinary, 20.0) && Until(() => fresh._air.Threads == 1, 5.0), "and steps by the clock, " + fresh._ordinary.ToString("0", c) + " s at a time, on one thread");
                 using (ConditionsView now = Conditions.Take())
                     Line(Until(() => { using (ConditionsView next = Conditions.Take()) return next.New.Clock == fresh._clock; }, 5.0), "each step is told: the conditions are those of its clock");
+                // (The map for today's drawing is handed over twice a second, and is only another one after a step.)
+                int Maps()
+                {
+                    lock (Sync)
+                        return _sharedVersion;
+                }
+
+                Thread.Sleep(800);
+                int first = Maps();
+                Thread.Sleep(1400);
+                int between = Maps() - first;
+                from = fresh._clock;
+                Give(fresh, fresh._ordinary);
+                Until(() => fresh._clock > from, 20.0);
+                Thread.Sleep(1400);
+                int after = Maps() - first - between;
+                Line(between == 0 && after == 1, "the drawing is told of another map at each step and not in between (" + between + " in 1.4 s without a step, " + after + " with one)");
                 Line(Same(stood, Of(today)) || Unlike(stood, Of(today)) == "clock", "today's weather does not step meanwhile, though it is given time");
                 lock (Time)
                     today._owed = 0.0;

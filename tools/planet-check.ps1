@@ -105,12 +105,32 @@ $f = Factors (Planet 60000) 2
 Must ((Part $f "AirDepth") -eq [float]2 -and (Part $f "AirDepthLess") -eq [float]1 -and (Part $f "PerMetre") -eq [float]0.5 -and (Part $f "Own") -eq [float]1) "the owner's Weather depth at 2 makes the stock planet's weather twice as deep, and is not taken for the planet's own"
 Must ((Part (Factors (Planet 60000) 0) "AirDepth") -eq [float]0.05) "at 0 there is still a twentieth of it, and nothing is divided by nothing"
 
+# The tops of the tallest storms stay under where the game's air ends (PlanetFactors.Deepest). Each case: the radius, where the game ends the air, how far the low ground
+# is over the average radius (none: not measured yet), the owner's Weather depth, and whether the depth has to be held for it.
+$tallest = [double]$resolved.GetMethod("TallestAsSet", $all).Invoke($null, $null)
+Write-Output ("  (the tallest storm by the built-in settings stands {0} m high on the stock planet)" -f $tallest.ToString("#,0", $inv))
+foreach ($case in @(@(10000, 2400, $null, 1, $false), @(10000, 2400, 118, 1, $false), @(10000, 2400, 118, 2, $true), @(30000, 7200, 350, 1, $false), @(60000, 14400, 710, 1, $false), @(60000, 14400, 710, 2, $false),
+        @(1000000, 240000, 12000, 2, $false), @(30000, 1500, -300, 1, $false), @(30000, 1080, 0, 1, $true), @(30000, 1080, 0, 0.5, $false), @(60000, 2160, 0, 1, $true), @(250000, 8750, 0, 1, $true))) {
+    $frame = Planet $case[0] @{ AirLimit = $case[1] }
+    if ($case[2] -ne $null) { $frameType.GetField("LowGround", $all).SetValue($frame, [float]($case[0] + $case[2])); $frameType.GetField("GroundKnown", $all).SetValue($frame, $true) }
+    $f = Factors $frame $case[3]; $depth = [double](Part $f "AirDepth"); $asked = [double](Part $f "Own") * $case[3]
+    $tops = $depth * $tallest + $(if ($case[2] -ne $null) { $case[2] } else { 0 })
+    Must (($tops -lt $case[1]) -and ($case[4] -eq ($depth -lt $asked - 0.0005)) -and ($case[4] -or [Math]::Abs($depth - $asked) -lt 1e-6)) (
+        "{0} km, air to {1} m over the average radius, low ground {2}, Weather depth {3}: storms to {4} m over the average radius, weather x{5}{6}" -f ($case[0] / 1000), $case[1], $(if ($case[2] -ne $null) { "at $($case[2]) m" } else { "not measured yet" }), $case[3],
+            $tops.ToString("0", $inv), $depth.ToString("0.000", $inv), $(if ($case[4]) { " and not x" + $asked.ToString("0.000", $inv) } else { "" }))
+}
+$state.GetField("SkyHeight", $all).SetValue($null, [float]12000)
+Must (AllOne (Factors (Planet 60000))) "on the stock planet every factor is exactly 1 with the cloud base set 12 km up too, though the tops are then over the air's end: there the settings are used as they are set"
+Must ((Part (Factors (Planet 60000) 1.5) "AirDepth") -eq [float]1) "and a Weather depth over 1 changes nothing then"
+$state.GetField("SkyHeight", $all).SetValue($null, [float]2000)
+
 # (How far up the air goes: usually 0.24 of the radius. Believed from half of that to twice it.)
 foreach ($case in @(@(40000, 2256, 4800), @(30000, 237.6, 3600), @(250000, 12600, 30000), @(60000, 144000, 28800), @(60000, 0, 14400), @(60000, [single]::NaN, 14400))) {
     $told = [float](Part (Factors (Planet $case[0] @{ AirLimit = $case[1] })) "Own"); $held = [float](Part (Factors (Planet $case[0] @{ AirLimit = $case[2] })) "Own")
     Must ($told -eq $held -and $told -gt 0.05 -and $told -lt 6) ("a {0} km planet whose air the game ends {1} m up is taken to have {2} m of it: weather x{3}" -f ($case[0] / 1000), $case[1], $case[2], $told.ToString("0.000", $inv))
 }
 foreach ($case in @(@("the stock planet", @{}, 60000, "all x1"), @("a 10 km planet", @{}, 10000, "x0.206"), @("a planet whose air the game ends 200 m up", @{ AirLimit = 200 }, 30000, "it was held to 3.6 km"),
+        @("that planet also", @{ AirLimit = 200 }, 30000, "The depth is x0.05 and not x0.302, the least there is"), @("a planet whose air the game ends 1,080 m up", @{ AirLimit = 1080 }, 30000, ": any deeper, and the tallest storms would stand above where the game's air ends"),
         @("a planet whose air the game ends 100 km up", @{ AirLimit = 100000 }, 60000, "it was held to 28.8 km"), @("a planet the game gives no such figure for", @{ Defaulted = "air limit" }, 60000, "the usual for its size was taken, 14.4 km"))) {
     $line = Says (Planet $case[2] $case[1])
     Must ($line.Contains($case[3])) ("{0} says: {1}" -f $case[0], $line.Replace("`n", " "))
@@ -144,6 +164,13 @@ $follow = "SkyHeight", "SkyOpacity", "SkyDepth", "AirMist", "AirDepth", "AirMist
 Must ((($scaledNames | Sort-Object) -join " ") -eq (($follow | Sort-Object) -join " ")) "and the settings that follow the planet are these $($follow.Count) and no others"
 $drift = @(foreach ($radius in 10000, 60000, 250000, 1000000) { [float]$factorsOf.GetMethod("DriftBy", $all).Invoke((Factors (Planet $radius)), @([float]$radius)) })
 Must ($drift[1] -eq [float]60000 -and (@($drift | Where-Object { [Math]::Abs($_ - 60000) -gt 0.05 }).Count -eq 0)) "the wind carries cloud noise as many metres on a planet of any size"
+# How far off the weather is in sight: lightning is looked for that far, and the haze banks are that large. From 10 km to 1,000.
+$seen = @(foreach ($radius in 10000, 30000, 60000, 250000, 1000000) { $f = Factors (Planet $radius); $sight = [double]$factorsOf.GetProperty("WeatherSight", $all).GetValue($f)
+        [pscustomobject]@{ Radius = $radius; Reach = [double]$factorsOf.GetProperty("LightningReach", $all).GetValue($f); Bank = 1 / [double]$factorsOf.GetProperty("HazeBlocks", $all).GetValue($f)
+            Horizon = $radius * [Math]::Acos($radius / ($radius + $tallest * [double](Part $f "AirDepth"))) } })
+foreach ($s in $seen) { Write-Output ("         at {0} km lightning is looked for out to {1} km, haze banks are {2} km across; the tops of storms are seen from the ground out to {3} km" -f ($s.Radius / 1000), ($s.Reach / 1000).ToString("0.0", $inv), ($s.Bank / 1000).ToString("0.0", $inv), ($s.Horizon / 1000).ToString("0.0", $inv)) }
+Must ($seen[2].Reach -eq 30000 -and [Math]::Abs($seen[2].Bank - 60000) -lt 0.01) "on the stock planet lightning is looked for 30 km round and haze banks are 60 km across, as they always were"
+Must (@($seen | Where-Object { $_.Reach -gt 0.6 * $_.Radius -or $_.Reach -gt 1.3 * $_.Horizon }).Count -eq 0) "and nowhere is it looked for more than six tenths of a radius off, or well past where storms are in sight"
 
 Write-Output "The average radius and the low ground:"
 $averageUp = $plugin.GetType("WeatherSurfaces.WeatherMap").GetProperty("AverageUp", $all)

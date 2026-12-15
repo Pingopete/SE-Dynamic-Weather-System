@@ -75,7 +75,7 @@ if ($New) {
     $sky = $plugin.GetType("WeatherSurfaces.Sky")
     $sky.GetField("TestNew", $all).SetValue($null, [single]1)
     if ($Ground) { $sky.GetField("TestGround", $all).SetValue($null, (Resolve-Path $Ground).Path) }
-    $wanted = 40
+    $wanted = 46
     Write-Output "The NEW weather."
 }
 
@@ -86,5 +86,5 @@ $lines = @($said -split "`n" | Where-Object { $_ })
 $lines | ForEach-Object { Write-Output $_ }
 $faults = @($lines | Where-Object { $_ -match "^\s*FAULT" }).Count
 $passes = @($lines | Where-Object { $_ -match "^\s*ok" }).Count
-# (Thirteen things are looked at, and forty of the new weather. Fewer lines than that means the check stopped part of the way.)
+# (Thirteen things are looked at, and forty-six of the new weather. Fewer lines than that means the check stopped part of the way.)
 if ($faults -eq 0 -and $passes -ge $wanted) { Write-Output "STATE CHECK PASSED" } else { Write-Output "STATE CHECK FAILED ($faults faults, $passes of $wanted passed)"; exit 1 }
