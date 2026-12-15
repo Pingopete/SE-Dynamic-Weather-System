@@ -100,6 +100,14 @@ Weather needs air. Every effect is scaled by the air pressure at the camera, 0 i
 - **Build-up** (snow, dust, wet surfaces): nothing new arrives in vacuum, and what is there goes up to five times sooner, by patches shrinking as always.
 - **Drops:** the drop amount is multiplied by the pressure, so drops go one by one and shrink as they go. The real drops near the camera also boil off, in a couple of seconds in vacuum.
 
+### The planet's own sky
+
+The plugin's air takes its colour, its thickness, its depth and its brightness from the sky settings in the planet's own definition (`AtmosphereSettings`), so the alien planet is green, Mars tan, Europa and Titan nearly black, and a Workshop planet is whatever its author made it. All of it is a ratio to the stock Earth-like planet's settings: on that planet nothing is changed, to the pixel. `PlanetAir.cs` reads the settings and says what the game's sky makes of them; `docs-research/refactor/facts-planet-air.md` has where each number was found and why each is used as it is.
+
+- Cloud stays white water or ice. It is lit by the planet's sky and by its sun through its air, and takes the colour of the haze in front of it.
+- **Planet's own sky** (Atmosphere page, Colour of the air): how much of it is taken. 1 is all of it, 0 today's blue on every planet, over 1 makes more of it than its author did.
+- The log says what was read when a planet is come upon (`sky red 1.00 green 0.50 ...`). A mod that changes a planet's sky while the game runs is followed within half a second.
+
 ### Fall speed
 
 With `AUTO` on, the fall speed is the material's usual terminal speed on Earth (snow 1.5 m/s, dust 0.5, rain 7) times the square root of gravity over air density at the camera. Together with the wind direction and speed this gives the flow for a place without any hand-set numbers.
@@ -193,6 +201,8 @@ All of them run without the game. `overlay-check.ps1` draws what the weather lea
 `survey-list.ps1 -Check` tests what surfaces are taken for, the sun's path against the game's own sums, and the reading of the ground from start to finish on the stock planet's own maps, with a hot reload in the middle of it. Without `-Check` it lists every surface of every planet.
 
 `conditions-check.ps1` tests the one map of the weather that everything else is to read (`Conditions.cs`): that it reads the same between its cells, over the poles and from one step of the weather to the next, on the processor and on the graphics card, and that its numbers belong together. It writes a picture of every field, of the model's weather or of one of fourteen made-up scenes (`-Scene 1` to `14`, or `all`).
+
+`air-check.ps1` draws the sky of every planet with air, the game's own and every installed Workshop planet's, beside what the game's own sky shader would make of the same view (`AirStock.cs` is that shader worked out line for line). It first checks the figures and says `AIR CHECK PASSED`: the stock planet's exactly 1, every planet's exactly the stock one's with none of its own sky asked for, and 20,000 made-up skies of wild numbers all fit to draw with. `-Planets "Mars,Alien@"` (`@`: the game's own and no other of that name), `-Views day,low,dusk,orbit`, `-Size -1` for each planet's own size, `-Views ""` for the figures alone.
 
 ## Open issues
 

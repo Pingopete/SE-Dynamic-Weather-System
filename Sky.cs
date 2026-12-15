@@ -137,6 +137,17 @@ cbuffer Sky : register(b0)
     float4 scaled3;     // the lengths that were fixed in metres and go with how deep the planet's weather is (PlanetFactors; each is today's figure on a 60 km planet): x = how many times as long the lengths are that light is looked for over in cloud, y = how many times as long the heights by the cloud base are that rain goes by (never over 1), z = one over that; and w = 1: which sizes of noise the walk can find goes by how long its step really is, 0: by the step as it is set (see Found)
     float4 hereUp;      // where the camera is, as planet.xyz has it but the other way about: xyz = which way is up there (away from the planet's middle), w = how far the camera is from the middle, metres
     float4 farOff;      // x = how high the camera is over the cloud base's own radius (planet.w), metres, worked out in doubles: the one figure of where it is that is exact on a planet of any size; y = 1 on a large planet: crossings and heights go by it (see MeetsBy); z = how far the planet's average radius is UNDER its low ground, metres (0 where it is not): the game draws far ground too low by a share of that (see Stood); w = on a large planet, one over the logarithm of how many times wider the light volume's cells are at its rim than at its middle (0: the older layout, see VolPlace)
+    // What the planet's own sky is made of (PlanetAir.cs, Sky.AirConstants). On the stock Earth-like planet, where our air was set by eye, these are those very figures.
+    float4 airStops;    // rgb = what the clean air takes out of light, per metre at the ground in air 8 km deep, w = what the fine dust and damp all through it do
+    float4 airTakes;    // rgb = how much stands overhead between a place and the sun, which is what tints sunlight, w = what the mist near the ground takes, per metre
+    float4 airOver;     // rgb = how much of the clean air stands overhead, which is what the light of the whole sky goes by, w = how far this sky is from that planet's blue (0 on the stock planet: not at all): so much of the colour the air gives to what is seen through it is left out (see Evened), and so much of the rim of the haze's glow round the sun is rounded off (see HazeWay)
+    float4 airAlbedo;   // rgb = how much the clean air sends on of what it stops (1 on the stock planet)
+    float4 airGives;    // rgb = how bright the planet's author has his sky beside that (1), for everything besides the air itself that is lit by the sky
+    float4 airMore;     // rgb = how much more the clean air sends on than it stops, with both of those in it, per metre (0 on the stock planet; under 0: less)
+    float4 airDust;     // rgb = the same of the fine dust and damp
+    float4 airMist;     // rgb = the same of the mist near the ground
+    float4 airGlow;     // rgb = what the planet's own wide haze round the sun sends on, per metre (0: it has none), w = how tightly that is sent forward
+    float4 airFar;      // rgb = the colour far cloud fades into where our own air is off and the game's is seen
 };
 
 Texture2D<float4> Map : register(t0);
@@ -395,7 +406,7 @@ float3 Sunlight(float3 rel)
 {
     float here;
     float through = SunAir(rel, here);
-    return exp(-float3(0.045, 0.11, 0.26) * tuneE.w * max(through - here, 0.0));
+    return exp(-airTakes.rgb * tuneE.w * max(through - here, 0.0));
 }
 
 // The light that reaches a place from all round, not straight from the sun. There are two lots,
@@ -409,17 +420,70 @@ float3 Sunlight(float3 rel)
 //
 // From the ground: sunlit ground under the place sends about a quarter of what falls on it back
 // up. By day this is most of what lights the underside of cloud.
-void AllRound(float3 rel, out float3 fromSky, out float3 fromGround)
+//
+// (AirAllRound is for the air itself, whose own numbers already say how bright its author has made it. Everything else that
+// is lit by the sky asks AllRound.)
+void AirAllRound(float3 rel, out float3 fromSky, out float3 fromGround)
 {
     float r = length(rel);
     float3 up = rel / r;
     float here, above;
     SunAir(rel, here);
     float through = SunAir(rel + up * tuneF.x, above);
-    float3 air = float3(0.045, 0.11, 0.26);
-    float3 reaches = exp(-air * tuneE.w * max(through - above, 0.0));
-    fromSky = reaches * (1.0 - exp(-air * here * min(through / max(above, 1e-5), 200.0))) * 0.5;
+    float3 reaches = exp(-airTakes.rgb * tuneE.w * max(through - above, 0.0));
+    fromSky = reaches * (1.0 - exp(-airOver.rgb * here * min(through / max(above, 1e-5), 200.0))) * airAlbedo.rgb * 0.5;
     fromGround = Sunlight(up * tuneF.y) * max(dot(up, sun.xyz), 0.0) * 0.25;
+}
+
+void AllRound(float3 rel, out float3 fromSky, out float3 fromGround)
+{
+    AirAllRound(rel, fromSky, fromGround);
+    fromSky *= airGives.rgb;
+}
+
+// What the planet's own colours change in what a stretch of air sends to the eye, for one line of sight: so much more (or
+// less) for each metre at the thickness of the air there, and for each at the thickness of the mist. `airSent` and `mistSent`
+// of the light straight from the sun, sent the two ways given; `airEven` and `mistEven` of the light from all round.
+// The clean air and the dust of the stock Earth-like planet send on just what they stop, and all four are nothing there. They
+// are added to the sums as those always were, not multiplied into them, so that its picture stays the same to the last bit.
+//
+// The planet's own wide haze is in it as well, if its author gave it one: a glow round the sun that the stock Earth-like
+// planet has not (its haze is a needle of light, seen nowhere but in the sun's own disc). What that haze takes out of the
+// light is in airStops already.
+void AirColours(float towards, float blueWay, float greyWay, float thin, out float3 airSent, out float3 airEven, out float3 mistSent, out float3 mistEven)
+{
+    airEven = (airMore.rgb + airDust.rgb) * thin;
+    airSent = (airMore.rgb * blueWay + airDust.rgb * greyWay) * thin;
+    mistEven = airMist.rgb * tuneG.y;
+    mistSent = mistEven * greyWay;
+    [branch] if (airGlow.w > 0.0)
+    {
+        // (Brought in softly under sixteen times the even share: cut off there it was a disc with a hard rim about the sun.)
+        float g = airGlow.w, way = (1.0 - g * g) / pow(max(1.0 + g * g - 2.0 * g * towards, 0.002), 1.5);
+        airSent += airGlow.rgb * (way * 16.0 / (way + 16.0) * thin);
+    }
+}
+
+// How much of the light that dust and mist send on goes the way of a line of sight, against its even share (1): most of it
+// goes on nearly the way it came, which is the glow round the sun. It is cut off at twelve times, and that is a disc some
+// fifteen degrees out from the sun with a rim to it. In the Earth-like planet's sky the rim is lost in the blaze, and there
+// it stays as it has always been. In a dark sky, or one of another colour, it showed: so the less like that blue the planet's
+// sky is, the more the rim is rounded off.
+float HazeWay(float towards)
+{
+    float way = 0.4224 / pow(max(1.5776 - 1.52 * towards, 0.002), 1.5);
+    return lerp(min(way, 12.0), way / sqrt(1.0 + way * way / 144.0), airOver.w);
+}
+
+// What a stretch of air lets through of what is seen behind it, colour by colour, made more even. The stock Earth-like
+// planet's air takes the blue out first, and far cloud and ground go cream and then pink through it, as they do in life: there
+// it is left as it is. The same sum on Mars takes out the red: its ground was blue grey from orbit and its far cloud lilac,
+// under a tan sky. The game's own sky never colours what is behind it, it only lays its light over it, and that is how the
+// planet's author saw it. So the less a planet's sky is like that blue, the more evenly its air dims what is behind it. The
+// light of the air itself is not touched: that is worked out with each colour's own figure.
+float3 Evened(float3 shows)
+{
+    return shows + (dot(shows, float3(0.3, 0.5, 0.2)) - shows) * airOver.w;
 }
 
 // How far along a line there is something solid: the ground, or whatever the game drew.
@@ -1992,19 +2056,21 @@ void AirWalk(float3 dir, float end, float split, float start, bool rains, out fl
     if (end <= begin + 1.0)
         return;
 
-    float thin = 8000.0 / tuneF.x;                                  // a small planet's thin skin of air made up for
-    float3 blue = float3(5.8e-6, 13.5e-6, 33.1e-6) * thin * tuneE.z;  // what clean air scatters, per metre at the ground
-    float grey = 3.0e-6 * thin * tuneE.z;                           // what dust and damp scatter, all colours alike
-    float mist = 2.0e-5 * tuneG.y;                                  // and more of it close to the ground
+    float thin = 8000.0 / tuneF.x * tuneE.z;                        // a small planet's thin skin of air made up for
+    float3 blue = airStops.rgb * thin;                              // what clean air scatters, per metre at the ground (blue, that is, on an Earth-like planet)
+    float grey = airStops.w * thin;                                 // what dust and damp scatter, all colours alike
+    float mist = airTakes.w * tuneG.y;                              // and more of it close to the ground
 
     float towards = dot(dir, sun.xyz);
     float blueWay = 0.75 * (1.0 + towards * towards);
-    float greyWay = min(0.4224 / pow(max(1.5776 - 1.52 * towards, 0.002), 1.5), 12.0);
+    float greyWay = HazeWay(towards);
     // The same sun as lights the cloud and the ground. The quarter is not a setting: the two ways
     // of scattering above are written as four pi times the share of light sent each way, and a white
     // surface in sunlight that reads 1 is being given pi, so pi over four pi of it is what air sends on.
     float3 strength = tuneG.x * 0.25 * sunGives.rgb;
     float rays = saturate(tuneE.y), raysOver = max(tuneE.y, 1.0);
+    float3 airSent, airEven, mistSent, mistEven;
+    AirColours(towards, blueWay, greyWay * raysOver, thin, airSent, airEven, mistSent, mistEven);
 
     // (A kilometre and a half, whatever the game's shadow maps say of themselves. It was tried as far as the furthest of
     // them in use reaches: but the game does not redraw its far maps every frame, it takes them in turn, and says from
@@ -2148,14 +2214,14 @@ void AirWalk(float3 dir, float end, float split, float start, bool rains, out fl
         // further than life by having the sunlit mist and dust send on more of the sun's light
         // towards the eye: the beams are brighter. Nothing is taken from the air in shadow and
         // there is no more or less mist than before; only the lit part of it is brighter.
-        float3 scatter = blue * thick * blueWay + (grey * thick + mist * damp + rain) * greyWay * raysOver;
+        float3 scatter = blue * thick * blueWay + (grey * thick + mist * damp + rain) * greyWay * raysOver + airSent * thick + mistSent * damp;
         float3 stops = blue * thick + (grey * thick + mist * damp + rain) * 1.1;
         // Light the air sends on a second time: what comes at it from all round (the sky above, the lit
         // ground below), sent on evenly. (Twice their sum is their mean over all directions, in the measure `strength` is in.)
         float3 fromSky, fromGround;
-        AllRound(rel, fromSky, fromGround);
+        AirAllRound(rel, fromSky, fromGround);
         float under = UnderCloud(rel, Map.SampleLevel(Round, MapPlace(rel / r), mapFine.x).r);
-        float3 glow = (Sunlight(rel) * lit * scatter + (fromSky + fromGround) * (2.0 * under) * (blue * thick + grey * thick + mist * damp + rain)) * strength;
+        float3 glow = (Sunlight(rel) * lit * scatter + (fromSky + fromGround) * (2.0 * under) * (blue * thick + grey * thick + mist * damp + rain + airEven * thick + mistEven * damp)) * strength;
         // Lightning lights the air as well: the dust and damp in it and the mist near the ground glow round a flash and
         // along a bolt, as they do round any light. (Kept apart from the rest of the air's light, so it is gone when the flash is.)
         float3 struck = Flashes(p) * ((grey * thick + mist * damp + rain) * (tuneG.x * 0.75));
@@ -2232,15 +2298,17 @@ float AirTop()
 // it sends to the eye, lightning's light on it, and how much of what is behind it passes. As a step of AirWalk has it.
 void AirPiece(float3 dir, float t0, float t1, float at, out float3 given, out float3 givenFlash, out float3 passes)
 {
-    float thin = 8000.0 / tuneF.x;
-    float3 blue = float3(5.8e-6, 13.5e-6, 33.1e-6) * thin * tuneE.z;
-    float grey = 3.0e-6 * thin * tuneE.z;
-    float mist = 2.0e-5 * tuneG.y;
+    float thin = 8000.0 / tuneF.x * tuneE.z;
+    float3 blue = airStops.rgb * thin;
+    float grey = airStops.w * thin;
+    float mist = airTakes.w * tuneG.y;
     float towards = dot(dir, sun.xyz);
     float blueWay = 0.75 * (1.0 + towards * towards);
-    float greyWay = min(0.4224 / pow(max(1.5776 - 1.52 * towards, 0.002), 1.5), 12.0);
+    float greyWay = HazeWay(towards);
     float3 strength = tuneG.x * 0.25 * sunGives.rgb;
     float rays = saturate(tuneE.y), raysOver = max(tuneE.y, 1.0);
+    float3 airSent, airEven, mistSent, mistEven;
+    AirColours(towards, blueWay, greyWay * raysOver, thin, airSent, airEven, mistSent, mistEven);
 
     float t = lerp(t0, t1, at), pace = t1 - t0;
     float3 p = Stood(dir, t) * t, rel = p - planet.xyz;
@@ -2279,12 +2347,12 @@ void AirPiece(float3 dir, float t0, float t1, float at, out float3 given, out fl
         }
     }
 
-    float3 scatter = blue * thick * blueWay + (grey * thick + mist * damp) * greyWay * raysOver;
+    float3 scatter = blue * thick * blueWay + (grey * thick + mist * damp) * greyWay * raysOver + airSent * thick + mistSent * damp;
     float3 stops = blue * thick + (grey * thick + mist * damp) * 1.1;
     float3 fromSky, fromGround;
-    AllRound(rel, fromSky, fromGround);
+    AirAllRound(rel, fromSky, fromGround);
     float under = UnderCloud(rel, Map.SampleLevel(Round, MapPlace(rel / r), mapFine.x).r);
-    float3 glow = (Sunlight(rel) * lit * scatter + (fromSky + fromGround) * (2.0 * under) * (blue * thick + grey * thick + mist * damp)) * strength;
+    float3 glow = (Sunlight(rel) * lit * scatter + (fromSky + fromGround) * (2.0 * under) * (blue * thick + grey * thick + mist * damp + airEven * thick + mistEven * damp)) * strength;
     float3 struck = 0.0;
     if (flashAt[0].w + flashAt[1].w > 0.0)
         struck = Flashes(p) * ((grey * thick + mist * damp) * (tuneG.x * 0.75));
@@ -2300,7 +2368,7 @@ void AirRead(float2 uv, float u, out float3 light, out float3 shows, out float3 
     float f = u * airGrid.z, first = saturate(f);
     float3 at = float3(uv, (max(f, 1.0) - 0.5) / airGrid.z);
     light = AirLight.SampleLevel(Smooth, at, 0).rgb * first;
-    shows = lerp(1.0, AirShows.SampleLevel(Smooth, at, 0).rgb, first);
+    shows = Evened(lerp(1.0, AirShows.SampleLevel(Smooth, at, 0).rgb, first));
     flash = AirFlash.SampleLevel(Smooth, at, 0).rgb * first;
 }
 
@@ -2777,7 +2845,7 @@ float3 WalkTint(float4 sums, float hazed, float4 where4)
     fromSky = max(skyGrey + (fromSky - skyGrey) * shape2.w, 0.0);
     fromGround = max(groundGrey + (fromGround - groundGrey) * shape2.w, 0.0);
     float noon = dot(normalize(rel), sun.xyz);
-    return (sunColour * (sums.x + sums.z * 0.14 * saturate(noon * 4.0)) + sunColour * float3(0.33, 0.5, 0.9) * (0.55 * hazed)
+    return (sunColour * (sums.x + sums.z * 0.14 * saturate(noon * 4.0)) + sunColour * airFar.rgb * (0.55 * hazed)
         + fromSky * sums.y + fromGround * sums.w) * ground.y * sunGives.rgb;
 }
 
@@ -3499,8 +3567,8 @@ Walked PSWalk(VOut i)
                 else if (snowy.w > 0.001 && tuneC.z > 0.5)
                 {
                     float between = abs(airHere - AirOut(rel, dir)) * tuneF.x;
-                    float3 left = exp(-float3(5.8e-6, 13.5e-6, 33.1e-6) * (8000.0 / tuneF.x) * tuneE.z * min(between, 400000.0 * scaled.x));
-                    warms = lerp(1.0, clamp(left / max(dot(left, float3(0.3, 0.5, 0.2)), 1e-4), 0.25, 2.5), snowy.w);
+                    float3 left = exp(-airStops.rgb * (8000.0 / tuneF.x * tuneE.z) * min(between, 400000.0 * scaled.x));
+                    warms = lerp(1.0, Evened(clamp(left / max(dot(left, float3(0.3, 0.5, 0.2)), 1e-4), 0.25, 2.5)), snowy.w);
                 }
 
                 litShade = shade;
@@ -4573,8 +4641,8 @@ float3 Reddens(float3 dir, float solid)
     if (solid > 1e8 || tuneC.z < 0.5)
         return 1.0;
     float between = abs(AirOut(-planet.xyz, dir) - AirOut(dir * solid - planet.xyz, dir)) * tuneF.x;
-    float3 left = exp(-float3(5.8e-6, 13.5e-6, 33.1e-6) * (8000.0 / tuneF.x) * tuneE.z * min(between, 400000.0 * scaled.x));
-    return clamp(left / max(dot(left, float3(0.3, 0.5, 0.2)), 1e-4), 0.25, 2.5);
+    float3 left = exp(-airStops.rgb * (8000.0 / tuneF.x * tuneE.z) * min(between, 400000.0 * scaled.x));
+    return Evened(clamp(left / max(dot(left, float3(0.3, 0.5, 0.2)), 1e-4), 0.25, 2.5));
 }
 
 // The game lights everything in view with one sun of one colour, and that has been given the
@@ -5737,7 +5805,7 @@ float4 PSVolumeCopy(VOut i) : SV_Target
         [StructLayout(LayoutKind.Sequential)]
         private struct Constants
         {
-            public Vector4 Planet, Ground, Sun, Lens, Right, Up, Back, More, TuneA, TuneB, TuneC, TuneD, Shift, WasRight, WasUp, WasBack, WasAt, TuneE, TuneF, TuneG, TuneH, SunGives, Rise, Reach, Form, Stormy, Stormy2, Airy, SunHere, Eyes, Hazy, Tall, Lasts, Gusty, HerePos, Falls, Falls2, Falls3, FallsSide, FallsNorth, FallsUp, FallsAt, RainWay, Rooms, RoomA0, RoomA1, RoomA2, RoomB0, RoomB1, RoomB2, RoomC0, RoomC1, RoomC2, RoomD0, RoomD1, RoomD2, BoxA, BoxB, BoxC, BoxD, Falls4, LampAt0, LampAt1, LampAt2, LampAt3, LampAt4, LampAt5, LampAt6, LampAt7, LampHue0, LampHue1, LampHue2, LampHue3, LampHue4, LampHue5, LampHue6, LampHue7, LampAim0, LampAim1, LampAim2, LampAim3, LampAim4, LampAim5, LampAim6, LampAim7, FlashAt0, FlashAt1, FlashTo0, FlashTo1, FlashHue0, FlashHue1, Trust, Trust2, Drifty, DriftMore, NearAt, NearEast, NearNorth, SnowLook, Snowy, VolUp, VolEast, VolNorth, Real, VolFill, Shape2, Drive, Cells, Cells2, CellFill, AirCells, TestWalk, Span, Mend, ShapeMid, ShapeEast, ShapeNorth, ShapeFill, Scaled, MapFine, Scaled2, Scaled3, HereUp, FarOff;
+            public Vector4 Planet, Ground, Sun, Lens, Right, Up, Back, More, TuneA, TuneB, TuneC, TuneD, Shift, WasRight, WasUp, WasBack, WasAt, TuneE, TuneF, TuneG, TuneH, SunGives, Rise, Reach, Form, Stormy, Stormy2, Airy, SunHere, Eyes, Hazy, Tall, Lasts, Gusty, HerePos, Falls, Falls2, Falls3, FallsSide, FallsNorth, FallsUp, FallsAt, RainWay, Rooms, RoomA0, RoomA1, RoomA2, RoomB0, RoomB1, RoomB2, RoomC0, RoomC1, RoomC2, RoomD0, RoomD1, RoomD2, BoxA, BoxB, BoxC, BoxD, Falls4, LampAt0, LampAt1, LampAt2, LampAt3, LampAt4, LampAt5, LampAt6, LampAt7, LampHue0, LampHue1, LampHue2, LampHue3, LampHue4, LampHue5, LampHue6, LampHue7, LampAim0, LampAim1, LampAim2, LampAim3, LampAim4, LampAim5, LampAim6, LampAim7, FlashAt0, FlashAt1, FlashTo0, FlashTo1, FlashHue0, FlashHue1, Trust, Trust2, Drifty, DriftMore, NearAt, NearEast, NearNorth, SnowLook, Snowy, VolUp, VolEast, VolNorth, Real, VolFill, Shape2, Drive, Cells, Cells2, CellFill, AirCells, TestWalk, Span, Mend, ShapeMid, ShapeEast, ShapeNorth, ShapeFill, Scaled, MapFine, Scaled2, Scaled3, HereUp, FarOff, AirStops, AirTakes, AirOver, AirAlbedo, AirGives, AirMore, AirDust, AirMist, AirGlow, AirFar;
         }
 
         private const int PuffSide = 128;
@@ -6074,13 +6142,20 @@ float4 PSVolumeCopy(VOut i) : SV_Target
         // The same sum as SunAir and Sunlight in the shader, for the one place the camera is at.
         private static void NoteSunTint(Vector3D toCentre, float lowRadius, Vector3 sun)
         {
-            double r = toCentre.Length();
-            if (r < 1.0)
+            if (toCentre.Length() < 1.0)
                 return;
 
+            SunTint = SunTintAt(-toCentre, lowRadius, sun);
+            SunTintTicks = System.Diagnostics.Stopwatch.GetTimestamp();
+        }
+
+        // And for any place, from the planet's middle.
+        private static Vector3 SunTintAt(Vector3D place, float lowRadius, Vector3 sun)
+        {
+            double r = place.Length();
             Resolved use = Resolved.Now;
             double depth = use.AirDepth, ratio = WorldRatio(use, lowRadius);
-            double c = -Vector3D.Dot(toCentre, (Vector3D)sun) / r;
+            double c = Vector3D.Dot(place, (Vector3D)sun) / r;
             double up = Math.Max(r - lowRadius, 0.0) / depth, x = ratio + up, here = Math.Exp(-up), a = Math.Sqrt(1.5707963 * x);
             double through;
             if (c >= 0.0)
@@ -6092,8 +6167,8 @@ float4 PSVolumeCopy(VOut i) : SV_Target
             }
 
             double more = Math.Max(through - here, 0.0) * use.CloudSunset;
-            SunTint = new Vector3((float)Math.Exp(-0.045 * more), (float)Math.Exp(-0.11 * more), (float)Math.Exp(-0.26 * more));
-            SunTintTicks = System.Diagnostics.Stopwatch.GetTimestamp();
+            Vector3 takes = use.Air.Takes;
+            return new Vector3((float)Math.Exp(-0.045 * takes.X * more), (float)Math.Exp(-0.11 * takes.Y * more), (float)Math.Exp(-0.26 * takes.Z * more));
         }
 
         /// <summary>
@@ -6309,6 +6384,7 @@ float4 PSVolumeCopy(VOut i) : SV_Target
             };
             FromHere(ref data, frame.Out);
             CellConstants(use, ref data);
+            AirConstants(use.Air, Planets.Now.Sky?.DensityAt(frame.Middle.Length()) ?? 1f, ref data);
             if (frame.ShadowOnly)
                 return data;
 
@@ -7359,6 +7435,10 @@ float4 PSVolumeCopy(VOut i) : SV_Target
         //                 TestFarWide across (0: half a cell of the map, and not under 2.5 km) and TestFarCover thick at its middle; the sun 30 degrees up, square to
         //                 the view; the camera TestHeight over the ground under it (5 km if not set), looking at the ground from the nearest of them to the horizon. Its hills are also what the map
         //                 says of the ground, a cell of the map at a time, as the weather model would have read them.
+        //   TestSunUp     degrees the sun stands over the horizon where the camera is, if set; TestSunAside  degrees it stands to the right of straight ahead.
+        //   TestRaw       1 (with TestGain): the light of the picture is also written as it is, before it is brought down to 255 steps: <name>.raw, three floats a pixel, and the ground
+        //                 is lit by the sun as our air leaves it there, by the angle it comes in at, not evenly (tools\air-check.ps1 puts our sky beside the game's own from these).
+        public static float TestSunUp = -999f, TestSunAside = 90f, TestRaw = 0f;
         public static float TestTerrain = 0f, TestRelief = 2000f, TestHillWide = 20000f, TestFlatten = 0f, TestAverage = 0f, TestShadow = 0f, TestTruthLooks = 256f, TestFarFrom = 40000f, TestFarTo = 150000f, TestFarWide = 0f, TestFarCover = 0.9f;
         private static double _walkMs;
         private static string _tallySaid = "";
@@ -8254,6 +8334,12 @@ float4 PSVolumeCopy(VOut i) : SV_Target
                         sun = Vector3.Normalize(out_ * 0.05f - east * 0.9f - north * 0.3f);     // the sun nearly down
                     if (TestNight > 0.5f)
                         sun = Vector3.Normalize(out_ * -0.8f + east * 0.5f + north * 0.3f);     // the sun on the far side of the planet: night here
+                    if (TestSunUp > -900f)
+                    {
+                        float sunUp = MathHelper.ToRadians(TestSunUp), aside = MathHelper.ToRadians(TestSunAside);
+                        sun = Vector3.Normalize(out_ * (float)Math.Sin(sunUp) + (right * (float)Math.Sin(aside) + Vector3.Cross(out_, right) * (float)Math.Cos(aside)) * (float)Math.Cos(sunUp));
+                    }
+
                     bool floaty = TestGain > 0f, wall = TestWall > 0f, solid = wall || terrainOn;
                     // The block of sky the cloud's shape is kept in, if one is asked for: over the made-up storm, as tall as the weather.
                     bool shapeOn = stormView && TestShape > 0f;
@@ -8390,7 +8476,7 @@ float4 PSVolumeCopy(VOut i) : SV_Target
                                 Right = right,
                                 Up = up,
                                 Back = -forward,
-                                SunGives = new Vector3(0.8f, 0.8f, 0.8f),       // no game here to say: a picture with no exposure step, so white is kept under 1
+                                SunGives = new Vector3(0.8f, 0.8f, 0.8f) * Planets.Now.Sky.Air.SunAt(1f),       // no game here to say: a picture with no exposure step, so white is kept under 1
                                 LiftSpan = liftSpan,
                                 AverageUp = averageUp,
                                 Falls = TestRain > 0f ? new Vector4(MathHelper.Lerp(0.35f, 2.2f, MathHelper.Clamp(TestSnow, 0f, 1f)), 0f, 0f, TestRain) : Vector4.Zero,
@@ -8595,7 +8681,7 @@ float4 PSVolumeCopy(VOut i) : SV_Target
                             shadeLaid = StandInShadow(device, context, solidView, wide, tall, shot == shots - 1 ? path : null, farView ? farAt : null, wallDepths, groundNorth, groundEast, groundArea, groundRaise);
 
                         // Something to see the cloud against: black space from orbit, a blue sky otherwise.
-                        var behindAll = TestNight > 0.5f ? new SharpDX.Mathematics.Interop.RawColor4(0.5f, 0.1f, 0.5f, 1f) : (place == 0 || WeatherState.OwnAir) ? new SharpDX.Mathematics.Interop.RawColor4(0.02f, 0.03f, 0.05f, 1f) : new SharpDX.Mathematics.Interop.RawColor4(0.16f, 0.32f, 0.62f, 1f);
+                        var behindAll = TestRaw > 0.5f ? new SharpDX.Mathematics.Interop.RawColor4(0f, 0f, 0f, 1f) : TestNight > 0.5f ? new SharpDX.Mathematics.Interop.RawColor4(0.5f, 0.1f, 0.5f, 1f) : (place == 0 || WeatherState.OwnAir) ? new SharpDX.Mathematics.Interop.RawColor4(0.02f, 0.03f, 0.05f, 1f) : new SharpDX.Mathematics.Interop.RawColor4(0.16f, 0.32f, 0.62f, 1f);
                         context.OutputMerger.SetRenderTargets(target);
                         context.ClearRenderTargetView(target, behindAll);
                         if (terrainOn)
@@ -8610,9 +8696,16 @@ float4 PSVolumeCopy(VOut i) : SV_Target
                             {
                                 bool ground = wallDepths[n] > 0f && groundArea[n] > 0f;
                                 float lit = ground ? (0.8f + 0.25f * groundHigh[n]) * (0.3f + 0.7f * (shadeLaid != null ? shadeLaid[n] : 1f)) : 0f;
+                                Vector3 sunlit = Vector3.One;
+                                if (TestRaw > 0.5f && ground)
+                                {
+                                    Vector3 from = (right * (((n % wide + 0.5f) / wide * 2f - 1f) * lensX) + up * ((1f - (n / wide + 0.5f) / tall * 2f) * lensY) + forward) / wallDepths[n] - middle;
+                                    sunlit = (SunTintAt(from, low, sun) * Math.Max(Vector3.Dot(Vector3.Normalize(from), sun), 0f) + new Vector3(0.02f)) * Planets.Now.Sky.Air.SunAt(1f) * 0.8f / Math.Max(lit, 1e-4f);
+                                }
+
                                 for (int c = 0; c < 4; c++)
                                 {
-                                    float value = c == 3 ? 1f : ground ? plain[c] * lit : back[c];
+                                    float value = c == 3 ? 1f : ground ? plain[c] * lit * (c == 0 ? sunlit.X : c == 1 ? sunlit.Y : sunlit.Z) : back[c];
                                     if (floaty)
                                         asLight[n * 4 + c] = value;
                                     else
@@ -8748,6 +8841,8 @@ float4 PSVolumeCopy(VOut i) : SV_Target
                         DataBox box = context.MapSubresource(read, 0, MapMode.Read, SharpDX.Direct3D11.MapFlags.None);
                         fixed (byte* pixels = pix)
                         {
+                        if (floaty && TestRaw > 0.5f && shot == shots - 1)
+                            RawLight(path, (byte*)box.DataPointer, box.RowPitch, wide, tall, wallDepths);
                         if (floaty)
                         {
                             // (Light as whole numbers, made brighter and brought down to the 255 steps the rest of this works in.)
@@ -8849,6 +8944,28 @@ float4 PSVolumeCopy(VOut i) : SV_Target
                 Release();
                 return "FAILED: " + ex;
             }
+        }
+
+        // The light of a picture as it is (TestRaw): three floats a pixel, row by row, and after them a byte a pixel, 1 where something solid is seen.
+        private static void RawLight(string path, byte* from, int pitch, int wide, int tall, float[] solid)
+        {
+            var light = new float[wide * tall * 3];
+            var is_ = new byte[wide * tall];
+            for (int y = 0; y < tall; y++)
+            {
+                float* row = (float*)(from + y * pitch);
+                for (int x = 0; x < wide; x++)
+                {
+                    for (int c = 0; c < 3; c++)
+                        light[(x + y * wide) * 3 + c] = row[x * 4 + c];
+                    is_[x + y * wide] = (byte)(solid != null && solid[x + y * wide] > 0f ? 1 : 0);
+                }
+            }
+
+            var bytes = new byte[light.Length * 4 + is_.Length];
+            System.Buffer.BlockCopy(light, 0, bytes, 0, light.Length * 4);
+            System.Buffer.BlockCopy(is_, 0, bytes, light.Length * 4, is_.Length);
+            System.IO.File.WriteAllBytes(System.IO.Path.ChangeExtension(path, ".raw"), bytes);
         }
 
         // ---- the constants written out as bytes, for checking that they have not changed (Sky.TestDump, tools\pack-check.ps1) ----------------
@@ -10165,6 +10282,26 @@ private static readonly int[][] PixelOrder = MakeOrders(8);
             }
 
             _cellCount = 0;
+        }
+
+        /// <summary>
+        /// The planet's own sky, for the shaders (PlanetAir.cs): the figures our air was set by on the stock Earth-like planet,
+        /// each times what this planet's is of it. There that is exactly 1. `density`: how dense the air is at the camera.
+        /// </summary>
+        private static void AirConstants(AirTint air, float density, ref Constants data)
+        {
+            Vector3 white = air.White(density), clean = new Vector3(5.8e-6f, 13.5e-6f, 33.1e-6f), over = new Vector3(0.045f, 0.11f, 0.26f);
+            const float dust = 3.0e-6f, mist = 2.0e-5f;
+            data.AirStops = new Vector4(clean * air.Stops, dust * air.DustStops);
+            data.AirTakes = new Vector4(over * air.Takes, mist * air.MistStops);
+            data.AirOver = new Vector4(over * air.Stops, air.Evens);
+            data.AirAlbedo = new Vector4(air.Albedo, 0f);
+            data.AirGives = new Vector4(white * air.Gives, 0f);
+            data.AirMore = new Vector4(clean * air.Stops * (air.Albedo * air.Gives * white - Vector3.One), 0f);
+            data.AirDust = new Vector4((air.Dust * white - new Vector3(air.DustStops)) * dust, 0f);
+            data.AirMist = new Vector4((air.Mist - new Vector3(air.MistStops)) * mist, 0f);
+            data.AirGlow = new Vector4(air.Glow * white, air.GlowForward);
+            data.AirFar = new Vector4(air.Far, 0f);
         }
 
         /// <summary>How the cells are laid out, for the shaders: how many go round the planet at the spacing set, and the rest of their settings.</summary>
