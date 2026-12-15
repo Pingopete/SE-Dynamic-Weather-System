@@ -145,6 +145,7 @@ namespace WeatherSurfaces
 
         private void WindRow(int y)
         {
+            if (Wide && y > 0 && y < H - 1) { WindWide(y); return; }
             float chillPer = 1000f / R, wind = By.Wind;      // K a radian to K a kilometre
             int up = y > 0 ? (y - 1) * W : 0, down = y < H - 1 ? (y + 1) * W : y * W, tu = y > 0 ? 0 : W / 2, td = y < H - 1 ? 0 : W / 2, row = y * W;
             float pe = 1f / (2f * Step * Math.Max(Cos[y], 0.02f)), pn = 1f / (2f * Step), cosY = Cos[y], sinSpin = Sin[y] * _spin.Y;
@@ -186,6 +187,7 @@ namespace WeatherSurfaces
 
         private void MeetRow(int y)
         {
+            if (Wide && y > 0 && y < H - 1) { MeetWide(y); return; }
             int up = y > 0 ? y - 1 : 0, down = y < H - 1 ? y + 1 : H - 1, tu = y > 0 ? 0 : W / 2, td = y < H - 1 ? 0 : W / 2, row = y * W;
             float cos = Math.Max(Cos[y], 0.05f), pe = 1f / (2f * Step * cos), pn = 1f / (2f * Step), tan = Sin[y] / cos;
             float cu = y > 0 ? 1f : -1f, cd = y < H - 1 ? 1f : -1f;     // over a pole east and north point the other way

@@ -30,7 +30,10 @@ namespace WeatherSurfaces
             // Everything is read where its air was when the fields were last kept, and what has been put in since is added where it was put in.
             float back = Dt * SinceKept;
             Bands(cy => Carry.Paths(CarryE, CarryN, R, back, _fromX, _fromY, cy * 4, cy * 4 + 4)); Mark(4);
-            Bands(cy =>
+            bool sides = Wide && (_side == null || SinceKept == 1);
+            if (sides) { if (_side == null) _side = new float[N * 4]; Bands(cy => SideBySide(cy * 4, cy * 4 + 4)); }
+            if (Wide) Bands(cy => CarryWide(cy * 4, cy * 4 + 4));
+            else Bands(cy =>
             {
                 Carry.Cubic(WarmKept, Warm, _fromX, _fromY, cy * 4, cy * 4 + 4);
                 Carry.Cubic(DampKept, Damp, _fromX, _fromY, cy * 4, cy * 4 + 4);
@@ -102,6 +105,7 @@ namespace WeatherSurfaces
         /// <summary>What sun, ground and air do to each other at every place of four rows: the heating of the ground, how high the air is stirred, cloud, rising air, rain, and what that does back. With dt = 0 it only looks.</summary>
         private void GroundBand(int cy, Vector3 sun, bool keep, float dt)
         {
+            if (Wide) { GroundWide(cy, sun, keep, dt); return; }        // (the same sums, eight at a time: AirModel.Wide.cs. So are the other two of these.)
             bool moves = dt > 0f, dayLong = Sun.Day > 0;
             float D = Depth, tall = D / 5700f, scale = AirRules.Scale * tall, perScale = 1f / scale, perD = 1f / D, heatBy = By.Heat, day = DayShare * AirRules.HourWarms * heatBy, per = dt / Crossing;
             float grow = moves ? 1f - (float)Math.Exp(-dt / (dayLong ? 0.07 * Sun.Day : 1200.0)) : 0f, sinks = moves ? 1f - (float)Math.Exp(-dt / (dayLong ? 0.06 * Sun.Day : 1200.0)) : 0f;
