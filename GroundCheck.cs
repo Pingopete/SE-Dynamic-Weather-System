@@ -874,6 +874,12 @@ namespace WeatherSurfaces
                     for (int kind = 1; kind >= -1; kind--)
                     {
                         Vector3D[] from = Edge(kind < 0 ? 2 : kind);
+                        if (from == null)
+                        {
+                            sheet.Add(new KeyValuePair<string, Bitmap>(size + "no " + (kind == 1 ? "snow" : kind == 0 ? "wet ground" : "dust") + " where the sun is", new Bitmap(Shot, ShotTall, PixelFormat.Format32bppRgb)));
+                            continue;
+                        }
+
                         sheet.Add(new KeyValuePair<string, Bitmap>(size + (kind == 1 ? "the edge of the snow" : kind == 0 ? "wet ground" : "the edge of the dust") + ", from a fiftieth of a radius up", Whole(shoot(from[0] * radius, from[1] * radius, 65f, 0))));
                     }
                 }
@@ -888,7 +894,7 @@ namespace WeatherSurfaces
                 for (int kind = 1; kind >= 0; kind--)
                 {
                     Vector3D[] from = Edge(kind);
-                    for (int view = 0; view <= 5; view++)
+                    for (int view = 0; view <= 5 && from != null; view++)
                         sheet.Add(new KeyValuePair<string, Bitmap>(says[view], Whole(shoot(from[0] * 60000.0, from[1] * 60000.0, 65f, view))));
                 }
 
@@ -898,7 +904,7 @@ namespace WeatherSurfaces
         }
 
         // Where to look at something from: from low over the ground beside the place, in the light, where most changes over a
-        // few cells of what lies there (0 wet, 1 snow, 2 dust), towards more of it. The camera and the place, in radii of the planet.
+        // few cells of what lies there (0 wet, 1 snow, 2 dust), towards more of it. The camera and the place, in radii of the planet; null if there is next to none of it in the light.
         private static Vector3D[] Edge(int kind)
         {
             GroundRecord.Picture lies = GroundRecord.Take();
@@ -924,6 +930,8 @@ namespace WeatherSurfaces
                     towards = Conditions.Along(way, east, north);
                 }
 
+                if (most < 0.05f)
+                    return null;
                 towards = towards.LengthSquared() > 1e-8f ? Vector3.Normalize(towards) : Conditions.North(place);
                 return new[] { (Vector3D)Vector3.Normalize(place - towards * 0.09f) * 1.02, (Vector3D)place };
             }

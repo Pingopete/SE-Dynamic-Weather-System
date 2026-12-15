@@ -450,7 +450,7 @@ namespace WeatherSurfaces
             int parts = first ? 1 : Hurry(looks, store.Radius, gone), round = looks.Round, turn = first ? 0 : round / parts + 1;
             looks.Round++;
             Resolved use = ask.Use;
-            bool drawn = looks.Falls.Take(use);
+            bool drawn = Asks(looks, use);
             Ways((float)((0.5 + turn * 0.7548776662) % 1.0 - 0.5), (float)((0.5 + turn * 0.5698402910) % 1.0 - 0.5), SpotLonCos, SpotLonSin, SpotLatCos, SpotLatSin);
 
             GroundSurvey survey = GroundSurvey.Of(store.Key);
@@ -480,7 +480,7 @@ namespace WeatherSurfaces
                     float wind = (float)Math.Sqrt(east * east + north * north) * nearGround;
 
                     var way = new Vector3(SpotLatCos[y] * SpotLonCos[x], SpotLatSin[y], SpotLatCos[y] * SpotLonSin[x]);
-                    float falls = Comes(looks.Falls, drawn, way, a.Steady + (b.Steady - a.Steady) * share, a.Drizzle + (b.Drizzle - a.Drizzle) * share, amount);
+                    float falls = Comes(looks, drawn, way, at, a.Steady + (b.Steady - a.Steady) * share, a.Drizzle + (b.Drizzle - a.Drizzle) * share, amount);
                     float dust = MathHelper.Clamp((a.Dust + (b.Dust - a.Dust) * share) * looks.Settles[at] * dusty, 0f, 1f);
 
                     // (What falls is eased over two looks or so, so that the shape of a shower does not flicker as the spot moves.)
@@ -589,16 +589,29 @@ namespace WeatherSurfaces
             }
         }
 
-        // How hard it comes down at a spot, 0 to 1, whether as rain or as snow. The one place that says so.
+        // ---- how hard it comes down at a place ---------------------------------------------------------------------
         //
-        // As it is drawn falling, where that can be asked: the curtains of the old cloud and the showers under its towers. Until
-        // the sky has been drawn, the steady rain of the conditions. And a low grey sheet in damp air leaves the ground damp
-        // under it, a fifth as hard as its drizzle says.
+        // These two are the only place that says so: whoever has another rule for where rain falls changes it here and nowhere
+        // else. Asks, once for a pass, takes up whatever the rule goes by, so that the whole pass goes by one moment of it;
+        // Comes then says it for each spot.
+        //
+        // It is as it is drawn falling, where that can be asked: the curtains of the old cloud and the showers under its towers.
+        // Until the sky has been drawn, the steady rain of the conditions. And a low grey sheet in damp air leaves the ground
+        // damp under it, a fifth as hard as its drizzle says.
         // (Where the new weather's cloud is drawn, its cells are to be asked here in place of the old one's: the steady rain, the
         // showers of the cells and the drizzle, all three by the rule they are drawn by.)
-        private static float Comes(Sky.GroundFalls falls, bool drawn, Vector3 way, float steady, float drizzle, float amount)
+
+        // True: the drawn rain can be asked in this pass.
+        private static bool Asks(Looks looks, Resolved use)
         {
-            return MathHelper.Clamp(Math.Max(drawn ? falls.On(way) : steady * amount, 0.2f * drizzle * amount), 0f, 1f);
+            return looks.Falls.Take(use);
+        }
+
+        // 0 to 1, whether as rain or as snow, at a spot (`way`, from the planet's middle) in a cell (`at`). The steady rain and
+        // the drizzle are that cell's conditions, 0 to 1 each, and `amount` the one scale on all the rain there is.
+        private static float Comes(Looks looks, bool drawn, Vector3 way, int at, float steady, float drizzle, float amount)
+        {
+            return MathHelper.Clamp(Math.Max(drawn ? looks.Falls.On(way) : steady * amount, 0.2f * drizzle * amount), 0f, 1f);
         }
 
         // The player's seconds for a cover of dust to go when no more is coming down: two hours in still air, and by the cube of
