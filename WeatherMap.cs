@@ -182,7 +182,7 @@ namespace WeatherSurfaces
         private int _detail;                        // cells of the fine reading done
         private volatile bool _started;             // the first reading is done: the weather can run
         private volatile int _runIn = RunIn;
-        private double _owed;                       // planet time not yet stepped
+        private double _owed;                       // planet time not yet stepped (of the new weather: from its model's clock to the clock that is shown, which is less than nothing. See WeatherMap.Pace.cs)
         private static long _lastTicks;
         private double _clock;                      // planet time since the model started, seconds
         private volatile SunClock _sunClock;        // the world's clock beside this one, for the step in hand: _sunClock.At(_clock) is the sun as it stood at that step (SunPath.cs). For the model to come; today's goes by _sun.
@@ -416,8 +416,10 @@ namespace WeatherSurfaces
                 long now = Stopwatch.GetTimestamp();
                 double real = _lastTicks == 0 ? 0.0 : Math.Min((now - _lastTicks) / (double)Stopwatch.Frequency, 0.1);
                 _lastTicks = now;
-                lock (Time)
-                    model._owed = Math.Min(model._owed + real * MathHelper.Clamp(WeatherState.SpeedNow, 0f, 5000f), StepSeconds * 12);     // what it cannot keep up with is not saved up
+                // (Today's. The new one keeps its own time, by the clock that is shown: WeatherMap.Pace.cs.)
+                if (!model._new)
+                    lock (Time)
+                        model._owed = Math.Min(model._owed + real * MathHelper.Clamp(WeatherState.SpeedNow, 0f, 5000f), StepSeconds * 12);     // what it cannot keep up with is not saved up
             }
             catch (Exception ex)
             {
