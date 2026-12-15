@@ -5591,6 +5591,7 @@ float4 PSVolumeCopy(VOut i) : SV_Target
         {
             foreach (string one in new[] { "VS:vs_5_0", "PSWalk:ps_5_0", "PSKeep:ps_5_0", "PSDraw:ps_5_0", "PSShade:ps_5_0", "PSLay:ps_5_0", "PSProbe:ps_5_0", "PSGather:ps_5_0", "PSHere:ps_5_0", "PSRainMap:ps_5_0", "PSRainMost:ps_5_0", "PSRain:ps_5_0", "PSSoft:ps_5_0", "PSVolume:ps_5_0", "PSVolumeCopy:ps_5_0", "PSAirFill:ps_5_0", "PSAirCopy:ps_5_0", "PSCells:ps_5_0", "PSCellSeats:ps_5_0", "PSSpan:ps_5_0", "PSSpanDown:ps_5_0", "PSShapeFill:ps_5_0", "PSBlocks:ps_5_0" })
                 into.Add(new[] { ShaderSource, one.Split(':')[0], one.Split(':')[1] });
+            ConditionsCard.Shaders(into);
         }
         private static PixelShader _walk, _keep, _draw, _shadeShader, _lay, _probeShader, _gatherShader, _rainShader;
         // The rain's own small picture and what goes with it (PSRain), and the two full-size pictures that take turns keeping it.
@@ -7140,6 +7141,9 @@ float4 PSVolumeCopy(VOut i) : SV_Target
         //                 and after them a few answers of the sums that are kept alike on the processor (see DumpMore). For checking that a change to how the constants are
         //                 put together changes none of them (tools\pack-check.ps1; DumpGame writes the same for the game's own drawing).
         public static float TestRadius = 60000f, TestTrue = 0f, TestDump = 0f;
+        //   TestScene     what the weather is, for whatever is drawn from the conditions (Conditions.cs): 0 today's model as it stands, 1 to 14 the made-up scenes (ConditionScenes.Names).
+        //   TestSceneClock  the weather's clock of a scene, seconds: the same scene so much later.  TestShow  over 0: that view of the conditions in false colour in place of the cloud (ConditionViews).
+        public static float TestScene = 0f, TestSceneClock = 100000f, TestShow = 0f;
         // For checking what happens when a part stops on an error (Faults.cs; tools\fault-check.ps1). All off as they stand.
         //   TestFault       which part throws from inside its own work: 1 the light volume, 2 the air grid, 3 the cloud drawing, 4 cloud shadow in the game's sunlight,
         //                   5 the weather model's update, 6 the weather model's stepping thread.
@@ -8034,6 +8038,14 @@ float4 PSVolumeCopy(VOut i) : SV_Target
                     float upness = Vector3.Dot(forward, out_);
                     Vector3 right = Vector3.Normalize(Vector3.Cross(forward, place == 0 ? north : Math.Abs(upness) > 0.999999f ? north * -Math.Sign(upness) : out_));
                     Vector3 up = Vector3.Cross(right, forward);
+                    // The weather for whatever is drawn from the conditions: a made-up scene round what the picture looks at (TestScene), or today's model.
+                    ConditionScenes.ForPicture(stormView ? stormWay : out_, right, low, depthOfCloud);
+                    if (ConditionViews.Paint((int)TestShow, Cells))
+                    {
+                        context.UpdateSubresource(Cells, _map, 0, WeatherMap.FineW * 4);
+                        context.GenerateMips(_mapView);
+                    }
+
                     Vector3 sun = dusk ? Vector3.Normalize(out_ * -0.04f + east * 1f + north * 0.25f) : Vector3.Normalize(out_ * 0.75f + east * 0.5f + north * 0.45f);
                     if (stormView)
                         sun = Vector3.Normalize(out_ * 0.7f - east * 0.55f - north * 0.45f);
@@ -8157,7 +8169,7 @@ float4 PSVolumeCopy(VOut i) : SV_Target
                                 Steps = (TestSteps > 0f ? TestSteps : settingsTrue ? use.SkySteps : fine ? 96f : 48f) * finer,
                                 StepNear = use.StepNear / finer,
                                 StepGrows = StepGrows(use) / finer,
-                                Show = 0f, SkyLight = 0f, SkyLightKeeps = 0f, SkyMirror = 1f, SkyMirrorSharp = 1f, AirStepsFar = 0f, TrailShare = 0f, StreakBend = 0f,
+                                Show = TestShow, SkyLight = 0f, SkyLightKeeps = 0f, SkyMirror = 1f, SkyMirrorSharp = 1f, AirStepsFar = 0f, TrailShare = 0f, StreakBend = 0f,
                                 DriftWhite = 0f, DriftBright = 0f, SnowLit = 0f, RainSoften = 0f,
                             };
                             if (!settingsTrue)
@@ -10270,6 +10282,7 @@ private static readonly int[][] PixelOrder = MakeOrders(8);
         private static void Release()
         {
             ReleasePictures();
+            ConditionsCard.Release();
             VolumeRelease();
             CellsRelease();
             SpanRelease();

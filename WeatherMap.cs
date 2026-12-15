@@ -54,7 +54,7 @@ namespace WeatherSurfaces
     /// the plugin asks. They answer from the object in hand, and keep what belongs to no planet: the map as
     /// last given to the drawing, what the weather is doing where the camera is, and the line for the menu.
     /// </summary>
-    internal sealed class WeatherMap
+    internal sealed partial class WeatherMap
     {
         public const int W = 128, H = 64;
         private const int N = W * H;
@@ -485,6 +485,7 @@ namespace WeatherSurfaces
             HereValid = false;
             _planet = null;
             model._started = false;
+            Conditions.Clear();     // (after _started, never before: see HandConditions)
             _lastTicks = 0;
             lock (Sync)
                 _ready = false;
@@ -506,6 +507,7 @@ namespace WeatherSurfaces
                 kept._name = planet.StorageName;
                 Setup();
                 _now = kept;
+                Conditions.Clear();
                 Planets.Surveyed(planet.EntityId, kept._lowShare, kept._lowGround);
                 // (Said before its thread is started: the line has a number in it that is worked out from the whole state.)
                 Plugin.Log("Weather model: the weather of \"" + kept._name + "\" is taken up where the copy of the plugin before left it (" + kept.Print() + ").");
@@ -521,6 +523,7 @@ namespace WeatherSurfaces
             begun.Inherit(_now);
             Setup();
             _now = begun;
+            Conditions.Clear();
         }
 
         // What a model begun again has always found still standing from the one before, until its own reading of the
@@ -1534,6 +1537,7 @@ namespace WeatherSurfaces
         // The stepping thread: the map for the drawing, what the weather is where the camera is, and the line for the menu.
         private void HandOver()
         {
+            HandConditions();
             Fill(Work, WeatherState.SkyShow);
             Vector3 way;
             lock (Sync)
@@ -1623,7 +1627,8 @@ namespace WeatherSurfaces
             if (show != 0)
             {
                 looked = Looked;
-                for (int at = 0; at < FN; at++)
+                // (The views past these are of the conditions, and are read from them.)
+                for (int at = 0, end = ConditionViews.Look(show, looked) ? 0 : FN; at < end; at++)
                 {
                     switch (show)
                     {

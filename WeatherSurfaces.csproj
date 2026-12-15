@@ -20,6 +20,7 @@
   </PropertyGroup>
   <ItemGroup>
     <EmbeddedResource Include="Shaders\Overlay.hlsli" LogicalName="Overlay.hlsli" />
+    <EmbeddedResource Include="Shaders\Conditions.hlsl" LogicalName="Conditions.hlsl" />
   </ItemGroup>
   <ItemGroup>
     <Reference Include="System.Drawing" />
