@@ -305,6 +305,19 @@ namespace WeatherSurfaces
                     Say(PlanetFactors.Line().Replace("\n", " "));
                     break;
 
+                case "weather":
+                    // What the weather is like where the camera is, in plain words, and what is on its way (WeatherWords.cs). With
+                    // "numbers" after it, also the conditions those words were made from.
+                    if (option != null && option != "numbers")
+                    {
+                        Say("Usage: /ws weather | /ws weather numbers");
+                        break;
+                    }
+
+                    foreach (string line in WeatherWords.Report(option == "numbers"))
+                        Say(line);
+                    break;
+
                 case "farshadow":
                     // The two switches for finding why far cloud shadows drop below the ground on a very large planet
                     // (WeatherState.FarShadowNoVolume, FarShiftOff). With nothing after it, only how they stand.
