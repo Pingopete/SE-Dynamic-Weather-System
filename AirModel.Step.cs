@@ -140,7 +140,7 @@ namespace WeatherSurfaces
                         // A cold front: the cold air that comes on throws up the warm air before it. So what rises on the line is warmer than the air that lies there, and rises
                         // the harder; and behind the line the cold air sinks and spreads.
                         float cold = comes0[i] * perComes; cold = cold * cold / (1f + cold * cold);
-                        float ahead = AirRules.FrontAhead * cold * (front < 0.3333f ? 3f * front : 1f), pushes = ahead * AirRules.FrontLifts;
+                        float line = cold * (front < 0.3333f ? 3f * front : 1f), pushes = AirRules.FrontLifts * line;
                         float slope = (cloudE[i] * riseE[i] + cloudN[i] * riseN[i]) * (1f / 1.5f); slope = slope > 1f ? 1f : slope < -1f ? -1f : slope;
                         float climbs = slope > 0f ? slope : 0f;
                         float broad = 1f - (1f - 0.8f * lift) * (1f - 0.9f * front) * (1f - 0.25f * climbs);
@@ -176,7 +176,7 @@ namespace WeatherSurfaces
                         float fog = lies > 0.92f ? Sat((lies - 0.92f) * 12f) * (1f - act) * still * (1f - 0.5f * cover) : 0f;                                   // (with wind it lifts into low cloud)
 
                         // ---- what low air is worth, lifted, against the air above it
-                        float worth = (t + (ts - ground) + 2.5f * q * richer[i]) - (highWarm[i] + 2.125f * Full(highWarm[i])) - AirRules.AridLid * arid + ahead * (1f + 0.125f * q * richer[i]), feeds = AirRules.DryEats + AirRules.DampFeeds * high1, breaks = worth > 0f && feeds > 0f ? worth * feeds * By.Instability / AirRules.BreaksBy : 0f;     // (dry air up there eats what rises through it)
+                        float worth = (t + (ts - ground) + (2.5f + AirRules.FrontFeeds * line) * q * richer[i]) - (highWarm[i] + 2.125f * Full(highWarm[i])) - AirRules.AridLid * arid, feeds = AirRules.DryEats + AirRules.DampFeeds * high1, breaks = worth > 0f && feeds > 0f ? worth * feeds * By.Instability / AirRules.BreaksBy : 0f;     // (dry air up there eats what rises through it)
                         breaks = breaks / Root(1f + breaks * breaks * (1f / 2.25f));       // (never over 1.5, and the hottest side of a planet is not all the same)
 
                         // ---- rain
@@ -214,7 +214,7 @@ namespace WeatherSurfaces
                         // Heaps carry water up out of the low air; broad lift carries it up too, but what flows in below is as wet as what left.
                         float heaps = ra * 0.5f * rises * cover * (0.3f + breaks) * per, upward = heaps + ra * 4f * broad * broad * per;
                         CLift[ci] += upward * 0.0625f; CRain[ci] += (steady + 1.5f * showers) * 0.0625f; CShow[ci] += showers * 0.0625f;
-                        float lost = (q * (falls + (top > 1f ? 1.5f * (top - 1f) : 0f)) + q * (1f - 0.7f * high1) * AirRules.Dries * (0.25f + intoAir + 0.8f * sink)) * per + heaps * full * 0.5f;
+                        float lost = (q * (falls + (top > 1f ? 1.5f * (top - 1f) : 0f)) + q * (1f - 0.7f * high1) * AirRules.Dries * (0.25f + intoAir + 0.8f * sink + (colder[i] > AirRules.HighLandFrom ? AirRules.HighLandDries * (colder[i] - AirRules.HighLandFrom) : 0f))) * per + heaps * full * 0.5f;
                         float can = full * holds, give = water * (0.4f + 0.1f * blow) * (AirRules.GivesDark + AirRules.GivesSun * heat) * gives; if (give > 1f) give = 1f;
                         float dq = (can > q ? (can - q) * give : 0f) - (q > full ? (q - full) * dews : 0f) - lost; if (q + dq < 0.05f) dq = 0.05f - q;
                         float dt2 = (climate - t) * takes * (0.6f + 0.6f * heats);

@@ -47,6 +47,7 @@ namespace WeatherSurfaces
         public static float GivesOff = 0.36f;                        // crossings for open water to fill the air over it
         public static float GivesDark = 0.6f, GivesSun = 1.4f;       // how fast that goes without sun, and how much faster in full sun
         public static float Dries = 0.42f;                           // share a crossing of the low water lost by stirring in the air above, by full heating
+        public static float HighLandFrom = 8f, HighLandDries = 0f;  // K colder: land that is higher than that stands up into that drier air. How much more of it is lost there, for each K beyond
         public static float Scale = 2500f;                          // m: height of the cloud base over ground with quite dry air, on the stock depth
         public static float CloudFrom = 0.62f, CloudFull = 1.0f;    // fullness at the top of the stirred air where cloud begins, and where it closes
         public static float DryEats = -0.5f, DampFeeds = 2.4f;      // an instability under upper air of a fullness h counts so much: DryEats + DampFeeds x h, none under 0 (dry air up there eats what rises through it)
@@ -62,8 +63,8 @@ namespace WeatherSurfaces
         // fronts
         public static float ComesBy = 40f;                          // K a crossing that it gets colder by the wind alone: from about here cold air that comes on counts as a front's
         public static float ColdSinks = 0f;                         // how hard it sinks and spreads behind the line
-        public static float FrontAhead = 0f;                        // K by which the air that a strong cold front lifts, which is that of its warm side, is warmer than the air on its line
-        public static float FrontLifts = 0f;                        // rising air along a cold front for each K of that, on top of what any front gives
+        public static float FrontLifts = 0f;                        // rising air along a strong cold front, on top of what any front gives
+        public static float FrontFeeds = 0f;                        // K that low air is worth more there for each g/kg it holds: what is lifted is the air of the warm side, warmer and wetter than that on the line
     }
 
     /// <summary>The owner's hand on the mechanisms: each 1 as the planet gives it, 0 for none of it.</summary>
