@@ -95,7 +95,14 @@ public static class WsMenuCheck
         }
 
         public Type T(string name) { return _plugin.GetType("WeatherSurfaces." + name); }
-        public void Switch(bool on) { Sky.GetField("TestNew", All).SetValue(null, on ? 1f : 0f); }
+        // (The switch itself, as the owner throws it. The three others are on in a game that shows this plugin's weather.)
+        public void Switch(bool on)
+        {
+            Type state = Sky.Assembly.GetType("WeatherSurfaces.WeatherState");
+            state.GetField("NewWeather", All).SetValue(null, on);
+            foreach (string name in new[] { "SkyModel", "HideStock", "SkyDrive" })
+                state.GetField(name, All).SetValue(null, true);
+        }
 
         // A menu that was never opened, with the page's own code run on it.
         public Page Lay(string name, string function, int group, string kindField, int kind)
