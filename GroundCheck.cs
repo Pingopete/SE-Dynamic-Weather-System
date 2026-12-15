@@ -144,6 +144,8 @@ namespace WeatherSurfaces
             }
 
             Judge(worst < 0.02f, "how warm the ground is comes back from the conditions as it went in: " + N(worst, "0.0000") + " degrees out at most");
+            float frozen = GroundRecord.WarmthOn(-2000f, 0.9999999f, 500f, 12000f), thawed = GroundRecord.WarmthOn(6000f, 1e-7f, 500f, 12000f);
+            Judge(frozen < -10f && thawed > 10f, "and a share of snow that is all but all or all but none is taken for what it is: " + N(frozen, "0.0") + " and " + N(thawed, "0.0") + " degrees");
         }
 
         // ---- weather set by hand, with no weather model ------------------------------------------------------------
@@ -399,6 +401,43 @@ namespace WeatherSurfaces
             return "snow on " + N(100.0 * snowy / whole, "0.0") + "% of the planet (over half a cover on " + N(100.0 * deep / whole, "0.0") + "%), wet on " + N(100.0 * wet / whole, "0.0") + "%, dust on " + N(100.0 * dusty / whole, "0.0") + "%";
         }
 
+        // The row or the column that is least like the two on either side of it, on average along it. (Weather has edges, but not all the way round a planet.)
+        private static string Stripe(GroundRecord.Store store, out double most)
+        {
+            most = 0.0;
+            string where = "none";
+            const int Wide = GroundRecord.Wide, Tall = GroundRecord.Tall;
+            foreach (KeyValuePair<string, float[]> one in new[] { new KeyValuePair<string, float[]>("wet", store.Wet), new KeyValuePair<string, float[]>("snow", store.Snow), new KeyValuePair<string, float[]>("dust", store.Dust) })
+            {
+                float[] held = one.Value;
+                for (int y = 1; y < Tall - 1; y++)
+                {
+                    double off = 0.0;
+                    for (int x = 0, at = y * Wide; x < Wide; x++, at++)
+                        off += held[at] - (held[at - Wide] + held[at + Wide]) * 0.5;
+                    if (Math.Abs(off) / Wide > most)
+                    {
+                        most = Math.Abs(off) / Wide;
+                        where = one.Key + " in row " + y;
+                    }
+                }
+
+                for (int x = 0; x < Wide; x++)
+                {
+                    double off = 0.0;
+                    for (int y = 0; y < Tall; y++)
+                        off += held[x + y * Wide] - (held[(x + 1) % Wide + y * Wide] + held[(x + Wide - 1) % Wide + y * Wide]) * 0.5;
+                    if (Math.Abs(off) / Tall > most)
+                    {
+                        most = Math.Abs(off) / Tall;
+                        where = one.Key + " in column " + x;
+                    }
+                }
+            }
+
+            return where + " by " + N(most);
+        }
+
         private static byte[] Weather(string folder)
         {
             const int Steps = 360;
@@ -429,6 +468,8 @@ namespace WeatherSurfaces
             }
 
             Judge(broken == 0, "everything in it is between nothing and a full cover");
+            string stripe = Stripe(store, out double most);
+            Judge(most < 0.2, "no row and no column of it stands out from those on either side: " + stripe);
             Judge(hotSnow < GroundRecord.Cells / 200 && coldWet < GroundRecord.Cells / 200, "there is snow on " + hotSnow + " cells that are at twelve degrees or more, and " + coldWet + " soaked ones at eight degrees of frost, of " + N(GroundRecord.Cells, "#,0"));
             Judge(rainy > 0 && rainyWet > rainy * 0.9, "of " + N(rainy, "#,0") + " cells it is raining on, " + N(rainyWet, "#,0") + " are wet");
 

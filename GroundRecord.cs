@@ -146,10 +146,12 @@ namespace WeatherSurfaces
         /// </summary>
         internal static float WarmthOn(float freeze, float snow, float height, float depth)
         {
-            if (snow > 0f && snow < 1f)
+            // (What is as good as all snow is all snow: a share of 0.9999999, which is what an average of ones can come to, is
+            // not ground at half a degree of frost.)
+            if (snow > 0.001f && snow < 0.999f)
                 return 1.5f - 2f * snow;
             float air = (freeze - height) / Conditions.FreezeHeight(1f, Math.Max(depth, 1f));
-            return snow >= 1f ? Math.Min(air, -0.5f) : Math.Max(air, 1.5f);
+            return snow > 0.5f ? Math.Min(air, -0.5f) : Math.Max(air, 1.5f);
         }
 
         // ---- what a pass is asked to do ----------------------------------------------------------------------------
