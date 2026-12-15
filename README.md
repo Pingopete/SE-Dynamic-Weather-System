@@ -247,6 +247,7 @@ If it happens again: note whether a hot reload or the Shaders button was used sh
 
 - Build-up on grids and people is not saved: it is lost on a hot reload, a world reload or a restart. (What lies on the ground is kept through all three.)
 - The ground is kept coarsely: 740 m to a cell on a 60 km planet. Finer levels round the camera are planned.
+- With the new weather on, showers leave nothing on the ground yet. Steady rain, steady snow and drizzle do. (The showers' cells are known only near the camera so far, and what lies on the ground must not depend on where you are. `GroundRecord.Asks` and `GroundRecord.Comes` are the one place that says how hard it comes down.)
 - Terrain shows what lies on it only on the planet whose weather is being kept, the one you are near or were last near. Other planets, moons and asteroids are left alone.
 - A reload of the game's shaders happens only when the overlay shader itself has changed, about 40 seconds after the hot reload. It may still pause the game briefly; the stall logger records how long.
 - Six sides per object: a long ship's nose and tail share one "front" value, and a character's arms share the torso's.
