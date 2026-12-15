@@ -63,6 +63,7 @@ namespace WeatherSurfaces
                 // owner takes up its own. The weather model takes its own when it finds its planet (WeatherMap.Begin).
                 ReloadRecord.Arrive();
                 Faults.Arrive();
+                WorldStore.Arrive();
                 Planets.Arrive();
                 Sky.Arrive();
                 ShaderInstaller.Arrive();
@@ -75,6 +76,7 @@ namespace WeatherSurfaces
                 Visor.Apply(_harmony);
                 StockWeather.Apply(_harmony);
                 SunShadow.Apply(_harmony);
+                WorldStore.Apply(_harmony);
                 // VanillaWeather.Apply(_harmony) is left out on purpose: the game's own weather is to run
                 // exactly as the game has it for now. The code is still in VanillaWeather.cs.
 
@@ -97,6 +99,8 @@ namespace WeatherSurfaces
             Perf.UpdateMark();
             long updateStarted = Perf.Now();
 
+            // Which world this is, before any part steps in it: a part that starts is given what was kept of it (WorldStore.cs).
+            WorldStore.Update();
             // Which planet this is: said once for the whole update, before anything else asks (Planets.cs).
             Planets.Update();
             // And every setting's value as used on that planet, worked out once for the whole update (Resolved.cs).
@@ -254,6 +258,7 @@ namespace WeatherSurfaces
             {
                 // What the next copy is to go on from, if this is a hot reload: left first, before anything is let go
                 // (letting go clears some of it). The weather model leaves its own in Shutdown, below.
+                WorldStore.Leave(_unloadingForReload);
                 Faults.Leave();
                 Planets.Leave();
                 Sky.Leave();

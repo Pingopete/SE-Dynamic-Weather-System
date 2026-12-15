@@ -403,6 +403,10 @@ namespace WeatherSurfaces
         // and the lightning all stand still, and go on from where they were.
         public static bool RunWhilePaused;
 
+        // Whether the weather is kept with the world: what the plugin's parts hand over goes into a file of ours in the world's
+        // folder whenever the game saves, and is read back when the world is loaded (WorldStore.cs).
+        public static bool KeepWithWorld = true;
+
         /// <summary>The weather is being held still just now, because the game is paused.</summary>
         public static bool Held
         {

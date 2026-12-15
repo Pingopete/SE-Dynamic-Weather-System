@@ -969,6 +969,13 @@ namespace WeatherSurfaces
             AddSection(ref y, "Simulation");
             AddToggle(ref y, "Weather runs while the game is paused", () => WeatherState.RunWhilePaused, v => WeatherState.RunWhilePaused = v,
                 "Off: when the game is paused the weather is held as it is. The planet's weather stops, the cloud stops drifting and changing, the gusts stand still and no lightning strikes; it all goes on from where it was when the game does. So a sky you like is still there when you come back. On: the weather goes on running while the game is paused, as it used to.");
+            AddToggle(ref y, "Weather is kept with the world", () => WeatherState.KeepWithWorld, v => WeatherState.KeepWithWorld = v,
+                "On: the weather belongs to the world. Whenever the game saves the world (by itself, by hand, on quitting, or under another name) the weather is saved with it, in one file of the plugin's own in the world's folder (WeatherSurfaces.bin), and when the world is loaded again it goes on exactly from there. Leave a world without saving and its weather goes back to the last save with the rest of it; bring back one of the game's backups and the weather of that moment comes back too. In a world that somebody else saves (you joined a server or a friend) the file is kept in the plugin's own folder instead, written every few minutes and as you leave.\nOff: nothing is put into the world's folder, the game clears away what was there at its next save, and the weather begins afresh each time the world is loaded.", Faults.WorldKeeping);
+            MyGuiControlLabel kept = Label(string.Empty, new Vector2(Left, y), 0.48f, "White");
+            kept.OriginAlign = MyGuiDrawAlignEnum.HORISONTAL_LEFT_AND_VERTICAL_TOP;
+            Add(kept);
+            _readouts.Add(new ReadoutBinding(kept, () => "Kept with the world: " + (Faults.WorldKeeping.Stopped ? Faults.Brief(Faults.WorldKeeping) : WorldStore.Status)));
+            y += 0.022f;
 
             AddSection(ref y, "Cost");
             AddSlider(ref y, "Draw scale (1/x)", 1f, 8f, 0, () => WeatherState.CloudScale, v => WeatherState.CloudScale = v, 2f, null,
@@ -1380,6 +1387,7 @@ namespace WeatherSurfaces
                 sb.AppendLine("Render pass hooks NOT active; only the simple fallback look is drawn.");
             sb.AppendLine(Planets.Line());
             sb.AppendLine(PlanetFactors.Line());
+            sb.Append("Weather kept with the world: ").AppendLine(WorldStore.Status);
 
             sb.Append("Wind heading ").Append(WeatherState.WindAngleNow.ToString("0", CultureInfo.InvariantCulture))
                 .Append(" at ").Append(WeatherState.WindSpeedNow.ToString("0.0", CultureInfo.InvariantCulture)).Append(" m/s, falling at ")
