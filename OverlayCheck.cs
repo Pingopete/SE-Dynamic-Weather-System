@@ -100,12 +100,14 @@ namespace WeatherSurfaces
             new Case { Name = "mixed-thaw", Wet = 0.9f, Snow = 0.45f, LandWet = 0.6f, LandSnow = 0.5f, Must = Must.BeLookedAt },
             new Case { Name = "mixed-snow-over", Falling = Materials.Snow, Snow = 0.6f, LandSnow = 0.6f, Must = Must.BeLookedAt },
 
-            // A minute of snow, and then it turns to rain as hard: from nothing but the weather, by the plugin's own sums.
+            // A minute of snow in three degrees of frost, and then it turns to rain as hard at two degrees above: from nothing but the weather, by
+            // the plugin's own sums.
             new Case { Name = "turned-00s", Falling = Materials.Snow, Falls = 0.6f, Snowed = 60f, NoSquares = true, Must = Must.BeLookedAt },
             new Case { Name = "turned-04s", Falls = 0.6f, Snowed = 60f, Rained = 4f, NoSquares = true, Must = Must.BeLookedAt },
             new Case { Name = "turned-08s", Falls = 0.6f, Snowed = 60f, Rained = 8f, NoSquares = true, Must = Must.BeLookedAt },
             new Case { Name = "turned-12s", Falls = 0.6f, Snowed = 60f, Rained = 12f, NoSquares = true, Must = Must.BeLookedAt },
             new Case { Name = "turned-30s", Falls = 0.6f, Snowed = 60f, Rained = 30f, NoSquares = true, Must = Must.BeLookedAt },
+            new Case { Name = "turned-120s", Falls = 0.6f, Snowed = 60f, Rained = 120f, NoSquares = true, Must = Must.BeLookedAt },
         };
 
         // Whether there are drops: while it rains, and for a while after.
@@ -243,13 +245,17 @@ namespace WeatherSurfaces
         {
             if (test.Snowed > 0f || test.Rained > 0f)
             {
-                // (The weather is put to each in turn and the record is taken through it in tenths of a second, as the game side does it.)
+                // (The weather is put to each in turn and the record is taken through it in tenths of a second, as the game side does it.
+                // The weather model is not there to say how warm it is, and that decides how long snow lasts by itself, so it is said for it.)
                 var record = new DepositRecord();
                 MatrixD inverse = MatrixD.Invert(new MatrixD(x.X, x.Y, x.Z, 0, y.X, y.Y, y.Z, 0, z.X, z.Y, z.Z, 0, 0, 0, 0, 1));
-                float seconds = test.Snowed;
+                bool valid = WeatherMap.HereValid;
+                float warmth = WeatherMap.HereWarmth, seconds = test.Snowed;
                 foreach (Material falling in new[] { Materials.Snow, Materials.Rain })
                 {
                     WeatherState.Type = falling.Number;
+                    WeatherMap.HereWarmth = falling == Materials.Snow ? -3f : 2f;
+                    WeatherMap.HereValid = true;
                     Weathering meets = Scene.Meets(Scene.WeatherHere(), velocity, inverse, false);
                     for (int n = 0; n < (int)(seconds * 10f + 0.5f); n++)
                         record.Step(meets, 0.1f);
@@ -257,6 +263,8 @@ namespace WeatherSurfaces
                 }
 
                 WeatherState.Type = test.Falling.Number;
+                WeatherMap.HereWarmth = warmth;
+                WeatherMap.HereValid = valid;
                 return record.Handed();
             }
 
@@ -351,15 +359,18 @@ namespace WeatherSurfaces
             return frame;
         }
 
-        // How much there is on the base's top, and on the side of it that faces the wind, in words.
+        // How much there is on the base's top, and on the side of it that faces the wind, in words; and the most snow there is on any side of anything.
         private static string OnTheBase(Case test)
         {
-            BuiltUp built = MakeFrame(test, Views[0]).Entries[2].Built;
+            Scene.Frame frame = MakeFrame(test, Views[0]);
+            BuiltUp built = frame.Entries[2].Built;
+            float most = Math.Max(Deepest(frame.Entries[0].Built.Snow), Math.Max(Deepest(frame.Entries[1].Built.Snow), Deepest(built.Snow)));
             Vector3 x = (Vector3)_base.Right, z = (Vector3)_base.Backward;
             float alongX = Vector3.Dot(x, WindWay), alongZ = Vector3.Dot(z, WindWay);
             Func<SixSides, float> windward = sides => Math.Abs(alongX) > Math.Abs(alongZ) ? (alongX > 0f ? sides.NX : sides.PX) : alongZ > 0f ? sides.NZ : sides.PZ;
             Func<float, string> number = value => value.ToString("0.00", CultureInfo.InvariantCulture);
-            return "on the base's top wet " + number(built.Wet.PY) + ", snow " + number(built.Snow.PY) + "; on its windward side wet " + number(windward(built.Wet)) + ", snow " + number(windward(built.Snow));
+            return "on the base's top wet " + number(built.Wet.PY) + ", snow " + number(built.Snow.PY) + "; on its windward side wet " + number(windward(built.Wet)) + ", snow " + number(windward(built.Snow))
+                + "; the most snow on any side of anything " + number(most);
         }
 
         private static float Deepest(BuiltUp built)

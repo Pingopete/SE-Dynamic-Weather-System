@@ -518,7 +518,7 @@ namespace WeatherSurfaces
             if (!rain)
             {
                 AddSlider(ref y, "Washed off by rain", 0f, 5f, 2, () => WeatherState.RainWashes, v => WeatherState.RainWashes = v, 1f, null,
-                    "How fast rain takes snow and dust off ships, blocks and people it lands on. At 1 snow goes twice as fast as the same rain wets a bare surface (some ten seconds in the heaviest downpour, minutes in a drizzle) and dust as fast as it wets. It goes from the sides the rain lands on, in shrinking patches, and what is under it is wet. Higher is faster; at 0 rain takes nothing off, and snow goes only by melting.");
+                    "How fast rain takes snow and dust off ships, blocks and people it lands on. At 1 snow goes twice as fast as the same rain wets a bare surface (some ten seconds in the heaviest downpour, minutes in a drizzle) and dust as fast as it wets. It goes first from the sides the rain lands on, in shrinking patches, and then, some ten times slower, from the others, with the water that runs on over them; what is under it is wet. Higher is faster; at 0 rain takes nothing off, and snow goes only by melting.");
             }
 
             if (kind == KindSnow)

@@ -215,13 +215,17 @@ namespace WeatherSurfaces
                 return "and a quarter of one of dust (0.80 to 0.54, with a little thinned away), and there is " + record.Dust.Sides[1];
             if (Math.Abs(record.Wet.Sides[1] - 0.24f) > 0.01f)
                 return "the top should be 0.24 wet under it, and is " + record.Wet.Sides[1];
-            if (record.Snow.Sides[0] != 0.8f || record.Snow.Sides[4] != 0.8f || record.Wet.Sides[0] > 0f)
-                return "a side the rain does not reach lost its snow to it, or is wet";
+            if (Math.Abs(record.Snow.Sides[0] - 0.75f) > 0.005f || !(record.Wet.Sides[0] > 0.01f))
+                return "what runs on over a side should have taken a tenth as much off it (0.80 to 0.75) and left it damp, and there is " + record.Snow.Sides[0] + ", wet " + record.Wet.Sides[0];
 
             for (int i = 0; i < 100; i++)
                 record.Step(Raining(new Vector3(0, -7f, 0), 0.5f, 900f, 1e9f, 0f), 0.1f);
             if (record.Snow.Sides[1] != 0f)
                 return "the snow on top should be gone after twenty seconds, and there is " + record.Snow.Sides[1];
+            for (int i = 0; i < 1500; i++)
+                record.Step(Raining(new Vector3(0, -7f, 0), 0.5f, 900f, 1e9f, 0f), 0.1f);
+            if (record.Snow.Max > 0f)
+                return "and off every side in under three minutes, and there is " + record.Snow.Max;
 
             // And the other way about: what is wet dries at its own pace under the snow that comes after.
             record.Clear();

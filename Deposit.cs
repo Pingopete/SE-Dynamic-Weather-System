@@ -122,6 +122,12 @@ namespace WeatherSurfaces
         private const float Stretch = 20f;
         private const int MostStretches = 100;
 
+        // Rain does not stay where it lands: it runs on over the sides it does not land on. This is how much of it is at work there, as
+        // a share of what lands on the side that gets the most. (Without it a side out of the rain kept its snow for as long as snow lasts
+        // on the ground: for hours, in the rain, on a ship whose other sides had been clear in half a minute. The wind most often turns
+        // just as snow gives way to rain, so there nearly always was such a side.)
+        private const float RunsOn = 0.1f;
+
         public readonly DepositLayer Wet = new DepositLayer(), Snow = new DepositLayer(), Dust = new DepositLayer();
 
         /// <summary>Stopwatch timestamp of the last update, for catching up on fade after a gap.</summary>
@@ -147,8 +153,9 @@ namespace WeatherSurfaces
 
         /// <summary>
         /// Moves all three on by <paramref name="seconds"/>, with what they do to one another: rain landing on a side
-        /// takes snow and dust off it, and snow that melts there leaves it wet. Where there is neither snow nor dust,
-        /// the wet goes exactly as it did when it was the only one kept.
+        /// takes snow and dust off it, what runs on over the other sides takes it off them more slowly, and snow that
+        /// melts leaves things wet. Where there is neither snow nor dust, the wet goes exactly as it did when it was the
+        /// only one kept.
         /// </summary>
         /// <param name="weather">The flows in it as this object meets them, in the object's own frame.</param>
         public void Step(in Weathering weather, float seconds)
@@ -157,16 +164,25 @@ namespace WeatherSurfaces
                 return;
 
             float dries = DepositLayer.Loss(weather.Rain, seconds), melts = DepositLayer.Loss(weather.Snow, seconds), thins = DepositLayer.Loss(weather.Dust, seconds);
+            float runsOn = 0f;
+            for (int i = 0; i < 6; i++)
+                runsOn = Math.Max(runsOn, RunsOn * DepositLayer.Gain(i, weather.Rain, seconds));
+
             for (int i = 0; i < 6; i++)
             {
-                float rained = DepositLayer.Gain(i, weather.Rain, seconds);
+                float water = DepositLayer.Gain(i, weather.Rain, seconds);
                 float snow = Snow.Sides[i] + DepositLayer.Gain(i, weather.Snow, seconds);
+                float dust = Dust.Sides[i] + DepositLayer.Gain(i, weather.Dust, seconds);
                 float melted = Math.Min(snow, melts);
 
+                // (Only where there is something for it to take. A bare side that the rain does not land on stays dry, as it always has.)
+                if (snow > 0f || dust > 0f)
+                    water = Math.Max(water, runsOn);
+
                 // (Taken off by the rain after all that has landed in these seconds is there to be taken.)
-                Snow.Sides[i] = MathHelper.Clamp(snow - melted - rained * weather.WashesSnow, 0f, 1f);
-                Dust.Sides[i] = MathHelper.Clamp(Dust.Sides[i] + DepositLayer.Gain(i, weather.Dust, seconds) - thins - rained * weather.WashesDust, 0f, 1f);
-                Wet.Sides[i] = MathHelper.Clamp(Wet.Sides[i] + rained - dries + melted * weather.LeavesWet, 0f, 1f);
+                Snow.Sides[i] = MathHelper.Clamp(snow - melted - water * weather.WashesSnow, 0f, 1f);
+                Dust.Sides[i] = MathHelper.Clamp(dust - thins - water * weather.WashesDust, 0f, 1f);
+                Wet.Sides[i] = MathHelper.Clamp(Wet.Sides[i] + water - dries + melted * weather.LeavesWet, 0f, 1f);
             }
         }
 
