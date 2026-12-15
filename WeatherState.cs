@@ -10,7 +10,7 @@ namespace WeatherSurfaces
 {
     /// <summary>
     /// The inputs that drive the layer: how hard it is coming down, what it is, and the air it
-    /// travels in. Set from the Ctrl+W menu and chat commands; the "auto" switches hand a value
+    /// travels in. Set from the Alt+W menu and chat commands; the "auto" switches hand a value
     /// over to the game's weather (for now only loosely; a fuller weather model comes later).
     ///
     /// Everything that collects material works from one vector, the flow: the velocity of the
@@ -299,6 +299,11 @@ namespace WeatherSurfaces
         public static float AirGridSheets = 64f;        // and how many sheets going away from the camera
         public static bool ExactPixels = true;          // the walk goes through real pixels of the screen, one of each block a frame, and each pixel keeps its own (off: lines nudged anywhere in a cell and joined up, as before)
         public static bool GroundShadowFromVolume = true;   // cloud shadow on the ground is read from the light volume (off: worked out for itself, finer and far dearer)
+        public static bool TrustKeptStill = true;       // with the camera still, the kept cloud is not pulled in to what this frame's few lines of sight found (off: it always is; thin far cloud comes and goes at a large draw scale)
+        public static bool SteadyJoin = true;           // each cell of the small picture is joined into the kept one from where its line of sight really went this frame (off: from the middle of its block, as it was: the cloud bobs at a large draw scale)
+        public static float OutlineSoftness = 1f;       // how much of the smoothing of the cloud's outline is taken (0 none, 1 all of it, over 1 wider as well)
+        public static float OutlineSharpness = 1f;      // how much firmer the smoothed outline of the cloud is drawn (0: as soft as it comes, a block wide)
+        public static bool SmoothThinOutlines = true;   // and the outline of thin cloud, and of cloud in front of other cloud (off: only where a thick cloud meets sky or ground)
         public static bool SmoothOutlines = true;       // the outline of the cloud is smoothed as it is laid over the world, where the walk goes through one pixel in many (off: drawn in squares the size of a block)
         public static float PixelShare = 1f;            // how far, in pixels of the screen, a walked pixel's answer is shared with the pixels beside it as the picture is built up (0: not at all)
         public static bool SkipClearAir = true;         // the walk strides over the clear air above the cloud, by a map of where cloud can be (off: it asks the cloud at every step, as it used to)
@@ -424,6 +429,27 @@ namespace WeatherSurfaces
 
         /// <summary>Paint the sealed-room test result instead of the layer: red sealed, green open, blue outside any mapped grid.</summary>
         public static bool DebugView;
+
+        /// <summary>
+        /// The ground fault view: terrain painted in flat colours that say why snow lying on it is or is not drawn there
+        /// (0 = off; 1 to 5: see WS_GroundShow in Overlay.hlsli, and ShelterFeed.GroundViewSays). For finding a fault, and
+        /// not kept from one run to the next. It is not DebugView, and must never wake the tracking of the scene as that
+        /// does (Scene.Update): the fault it was made for was there only while the tracking was asleep.
+        /// </summary>
+        public static int GroundView;
+        public const int GroundViews = 5;
+
+        /// <summary>
+        /// Two switches for finding why, on a very large planet, the shadows of small far clouds drop below the ground
+        /// (1 = on; numbers and not yes or no so that the offline pictures can set them as they set everything else).
+        /// Neither is kept from one run to the next, and with both at 0 nothing is drawn differently.
+        /// FarShadowNoVolume: cloud shadow on the ground is worked out for itself, by looks at the cloud along the sun's
+        /// line, and not read from the light volume, whatever GroundShadowFromVolume says. The volume stays in use for
+        /// everything else.
+        /// FarShiftOff: the cloud base and the rain under it are not moved to follow the game's flattening of ground
+        /// more than 30 km off (`flat` in the sky's shader is 0).
+        /// </summary>
+        public static float FarShadowNoVolume = 0f, FarShiftOff = 0f;
 
         // ---- worked out each update ----------------------------------------------------------------------------
 

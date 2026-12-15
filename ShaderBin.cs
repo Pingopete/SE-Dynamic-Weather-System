@@ -47,6 +47,7 @@ namespace WeatherSurfaces
         public static string CompileEach(System.Collections.Generic.IEnumerable<string[]> wanted)
         {
             string failed = null;
+            Folder();       // (found here, on the caller's thread, before the others start: finding it can ask for one of the game's assemblies, and outside the game only the caller's thread can answer that)
             var threads = new System.Collections.Generic.List<System.Threading.Thread>();
             foreach (string[] each in wanted)
             {

@@ -6,17 +6,29 @@ param(
 )
 
 $ErrorActionPreference = "Stop"
-$resolver = [ResolveEventHandler] {
-    param($sender, $e)
-    $name = (New-Object Reflection.AssemblyName $e.Name).Name
-    $path = Join-Path $GameBin "$name.dll"
-    if (Test-Path $path) { return [Reflection.Assembly]::LoadFrom($path) }
-    return $null
+# No pop-up from Windows if this process dies (a stack overflow in it has put an error box on the screen before now, which
+# waits to be clicked).
+Add-Type -Namespace WsCheck -Name Quiet -MemberDefinition '[DllImport("kernel32.dll")] public static extern uint SetErrorMode(uint mode);'
+[WsCheck.Quiet]::SetErrorMode(0x8003) | Out-Null
+# The game's assemblies are found by compiled code (the same as tools\hotreload-check.ps1 uses), not by a script block.
+# A script block can only run on PowerShell's own thread, and even there it can ask for an assembly itself and so call
+# itself until the stack is gone; the shaders are compiled on other threads, where it cannot run at all.
+Add-Type -TypeDefinition @"
+using System; using System.IO; using System.Reflection; using System.Collections.Generic;
+public static class WsTestResolver {
+    public static string Bin; static readonly Dictionary<string, Assembly> Cache = new Dictionary<string, Assembly>();
+    public static void Install() { AppDomain.CurrentDomain.AssemblyResolve += (s, e) => {
+        string name = new AssemblyName(e.Name).Name; Assembly a;
+        if (Cache.TryGetValue(name, out a)) return a;
+        Cache[name] = null;
+        string p = Path.Combine(Bin, name + ".dll");
+        if (File.Exists(p)) { a = Assembly.LoadFrom(p); Cache[name] = a; }
+        return a; }; }
 }
-[AppDomain]::CurrentDomain.add_AssemblyResolve($resolver)
-# Everything the plugin may ask for is loaded here, first. The shaders are built on other threads, and the handler above
-# cannot run on those (it is a script, and a thread that is not PowerShell's own has nowhere to run one: the attempt
-# fails, which asks for an assembly, which runs the handler again, until the stack is gone and the whole process with it).
+"@
+[WsTestResolver]::Bin = $GameBin
+[WsTestResolver]::Install()
+# Everything the plugin may ask for is loaded here, first, so the shader threads seldom have to ask at all.
 foreach ($name in "SharpDX", "SharpDX.DXGI", "SharpDX.Direct3D11", "SharpDX.D3DCompiler", "VRage.Math", "VRage.Library", "VRage", "VRage.Game", "VRage.Render", "VRage.Input", "Sandbox.Common", "Sandbox.Graphics", "Sandbox.Game", "SpaceEngineers.Game", "0Harmony") {
     try { [Reflection.Assembly]::LoadFrom((Join-Path $GameBin "$name.dll")) | Out-Null } catch { }
 }

@@ -6,7 +6,7 @@ using VRageMath;
 
 namespace WeatherSurfaces
 {
-    /// <summary>Chat commands. Everything here is also in the Ctrl+W menu; these are for quick changes and for the things the menu leaves out.</summary>
+    /// <summary>Chat commands. Everything here is also in the Alt+W menu; these are for quick changes and for the things the menu leaves out.</summary>
     internal static class Commands
     {
         private const string Prefix = "/ws";
@@ -262,6 +262,50 @@ namespace WeatherSurfaces
                     Say(WeatherState.DebugView ? "Debug view on: red sealed, green open, blue outside any mapped grid." : "Debug view off.");
                     break;
 
+                case "ground":
+                    // The ground fault view: why snow lying on the ground is or is not drawn. By number or by name; with
+                    // nothing after it, only the words. (It is not the debug view above, which wakes the scene's tracking.)
+                    if (option != null)
+                    {
+                        int view = option == "off" ? 0 : option == "ran" ? 1 : option == "store" ? 2 : option == "stored" ? 3 : option == "factors" ? 4 : option == "record" ? 5
+                            : hasNumber ? (int)Math.Round(number) : -1;
+                        if (view < 0 || view > WeatherState.GroundViews)
+                        {
+                            Say("Usage: /ws ground off | 1 (ran) | 2 (store) | 3 (stored) | 4 (factors) | 5 (record); /ws ground alone tells how things stand.");
+                            break;
+                        }
+
+                        WeatherState.GroundView = view;
+                        Say("Ground fault view " + ShelterFeed.GroundViewSays(view));
+                    }
+
+                    Say(ShelterFeed.GroundStatus().Replace("\r", "").Replace("\n", " "));
+                    break;
+
+                case "farshadow":
+                    // The two switches for finding why far cloud shadows drop below the ground on a very large planet
+                    // (WeatherState.FarShadowNoVolume, FarShiftOff). With nothing after it, only how they stand.
+                    if (option != null)
+                    {
+                        string to = args.Length > 2 ? args[2].ToLowerInvariant() : null;
+                        if ((option != "volume" && option != "shift" && option != "off") || (option != "off" && to != "on" && to != "off"))
+                        {
+                            Say("Usage: /ws farshadow volume on|off | shift on|off | off (both off); /ws farshadow alone tells how they stand.");
+                            break;
+                        }
+
+                        if (option == "off")
+                            WeatherState.FarShadowNoVolume = WeatherState.FarShiftOff = 0f;
+                        else if (option == "volume")
+                            WeatherState.FarShadowNoVolume = to == "on" ? 1f : 0f;
+                        else
+                            WeatherState.FarShiftOff = to == "on" ? 1f : 0f;
+                    }
+
+                    Say("Far shadow tests (not saved). Ground shadow without the light volume: " + (WeatherState.FarShadowNoVolume > 0.5f ? "ON" : "off")
+                        + ". Far-ground shift left out: " + (WeatherState.FarShiftOff > 0.5f ? "ON" : "off") + ".");
+                    break;
+
                 case "reload":
                     Say(Plugin.ReloadShaders());
                     break;
@@ -283,7 +327,7 @@ namespace WeatherSurfaces
                     break;
 
                 default:
-                    Say("Commands: /ws <0-1> | off | fill | clear | snow | dust | rain | wind [deg|auto|calm] | speed <m/s>|auto | fall <m/s>|auto | build | fade | scatter | probe | drops size|amount|bend|push|mist|frost|film|peak <n> | shelter on|off | terrain on|off | debug | perf on|off | menu | reload | hotreload | status");
+                    Say("Commands: /ws <0-1> | off | fill | clear | snow | dust | rain | wind [deg|auto|calm] | speed <m/s>|auto | fall <m/s>|auto | build | fade | scatter | probe | drops size|amount|bend|push|mist|frost|film|peak <n> | shelter on|off | terrain on|off | debug | ground off|1-5 | farshadow volume|shift on|off | perf on|off | menu | reload | hotreload | status");
                     break;
             }
         }

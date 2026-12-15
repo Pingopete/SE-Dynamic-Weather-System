@@ -209,7 +209,11 @@ namespace WeatherSurfaces
             // What follows is all the shader needs besides that buffer (material, up, camera
             // offset), plus an amount and wind direction it only uses if the buffer is not
             // reaching it.
-            float amount = Scene.FallbackAmount;
+            // (While a ground fault view is on, the amount carries which one in its place, as a number below nothing. These
+            // constants reach a shader even when the plugin's own buffer does not, and that is one of the faults the view is
+            // there to show. A shader built before the view takes a number below nothing as no amount. See WS_GroundView
+            // in Overlay.hlsli.)
+            float amount = WeatherState.GroundView > 0 ? -WeatherState.GroundView : Scene.FallbackAmount;
             Vector3 up = WeatherState.Up;
             Vector3 wind = WeatherState.WindSpeedNow > 0.5f ? WeatherState.WindDirection : Vector3.Zero;
 

@@ -129,7 +129,7 @@ namespace WeatherSurfaces
             Perf.GameSpent(updateStarted);
         }
 
-        // Ctrl+W toggles the menu. Only while in a world, and only when the game itself has focus (or the menu is
+        // Alt+W toggles the menu. Only while in a world, and only when the game itself has focus (or the menu is
         // already open), so it never fires while typing in chat, the terminal and so on.
         private static void PollMenuHotkey()
         {
@@ -138,7 +138,8 @@ namespace WeatherSurfaces
                 IMyInput input = MyInput.Static;
                 if (input == null || !input.IsNewKeyPressed(MyKeys.W))
                     return;
-                if (!input.IsAnyCtrlKeyPressed() || input.IsAnyShiftKeyPressed() || input.IsAnyAltKeyPressed())
+                // (It was Ctrl and W, which the game uses for turning a block while building.)
+                if (!input.IsAnyAltKeyPressed() || input.IsAnyShiftKeyPressed() || input.IsAnyCtrlKeyPressed())
                     return;
                 if (MyAPIGateway.Session == null)
                     return;

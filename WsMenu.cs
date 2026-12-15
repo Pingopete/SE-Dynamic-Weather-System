@@ -13,7 +13,7 @@ using VRageMath;
 namespace WeatherSurfaces
 {
     /// <summary>
-    /// The Ctrl+W pop-up. Sits to one side with no background fade, so the effect of a slider is
+    /// The Alt+W pop-up. Sits to one side with no background fade, so the effect of a slider is
     /// visible in the world while it is dragged. Look and controls follow the Realistic Sound Plus
     /// settings menu (RspSettingsMenu.cs): flat dark panel, accent section bars, thin-track sliders,
     /// teal ON / dark OFF toggle buttons.
@@ -259,7 +259,7 @@ namespace WeatherSurfaces
             // (The test switches on the Settings page are kept from one run to the next like every other setting, and each of
             // them makes the picture worse on purpose: so while any is on, the heading says so, in red.)
             bool testing = false;
-            Add(Label("build " + (Plugin.BuildStamp ?? "?") + "  (load #" + Plugin.LoadGeneration + ")   " + (testing ? "A TEST SWITCH IS ON (Settings)" : "Ctrl+W closes"),
+            Add(Label("build " + (Plugin.BuildStamp ?? "?") + "  (load #" + Plugin.LoadGeneration + ")   " + (testing ? "A TEST SWITCH IS ON (Settings)" : "Alt+W closes"),
                 new Vector2(-0.075f, y + 0.003f), 0.46f, testing ? "Red" : "White"));
 
             // The two groups of pages. The lit one is the heading of everything below it.
@@ -437,7 +437,7 @@ namespace WeatherSurfaces
             Add(Button("Clear", new Vector2(-0.06f, bottom), buttonSize, "Remove everything that has built up.", b => Scene.SetAll(0f)));
             Add(Button("Shaders", new Vector2(0.06f, bottom), buttonSize, "Rebuild the overlay shader (uses Overlay.dev.hlsli if present) and reload the game's shaders. A changed overlay is checked in the background first, which takes a little while.", b =>
                 Notify(Plugin.ReloadShaders())));
-            Add(Button("Hot reload", new Vector2(0.18f, bottom), buttonSize, "Swap in the newest built DLL without restarting the game. The menu closes; press Ctrl+W to reopen it.", b =>
+            Add(Button("Hot reload", new Vector2(0.18f, bottom), buttonSize, "Swap in the newest built DLL without restarting the game. The menu closes; press Alt+W to reopen it.", b =>
             {
                 if (Plugin.HostedByBootstrap)
                     Plugin.RequestHotReload();
@@ -966,8 +966,18 @@ namespace WeatherSurfaces
                 "How long the picture of the cloud is built up over. One pixel of each block (the draw scale, squared) is worked out each frame, and every pixel keeps a running average of the answers that land on it and right beside it. At a draw scale of 1 or 2 the average reaches back about this many frames; at higher scales, this many times half the scale. More is steadier, above all on thin edges of cloud, and slower to follow cloud that is changing; fewer is quicker and grainier. While the camera is moving fast the average is cut back to about one round of the block, so the picture keeps up.");
             AddSlider(ref y, "Shared with neighbouring pixels (pixels)", 0f, 2f, 2, () => WeatherState.PixelShare, v => WeatherState.PixelShare = v, 1f, null,
                 "How far the answer worked out for one pixel is shared with the pixels beside it as the picture is built up. At 0 each pixel is built from its own turns alone: the sharpest picture possible, and at a draw scale of 4 a pixel has one turn in sixteen frames, so thin edges of cloud crawl with grain. At 1 a pixel also takes the answers that land one pixel away at about half weight, and those two away at about an eighth: five or six times as much goes into each pixel, grain falls to well under half, and edges are softened by about a pixel. At 2 it is steadier and softer again. Has no effect at a draw scale of 1.");
+            AddToggle(ref y, "Steady clouds at a large draw scale", () => WeatherState.SteadyJoin, v => WeatherState.SteadyJoin = v,
+                "On: stops the whole cloud bobbing a few pixels to and fro at a large draw scale. Each block of pixels has one line of sight walked each frame, through a different pixel of the block every time; its answer belongs to that pixel. Where this frame's answers are joined into the kept picture, each was being taken as if it were at the middle of its block: so the join stood a little to one side, a different way every frame, and the kept picture was carried about with it, once for each round of the block (about twice a second at a draw scale of 8). Here each answer is taken from where its line of sight really went. Off: as it was, for comparing.");
+            AddToggle(ref y, "Keep thin cloud while the camera is still", () => WeatherState.TrustKeptStill, v => WeatherState.TrustKeptStill = v,
+                "On: while the camera is not moving or turning, the kept cloud picture is left as it is between a pixel's own turns. Normally each frame it is pulled in to what that frame's lines of sight found round about, which is what clears away cloud that is no longer there when the view moves. But at a large draw scale there is one line of sight to a block of pixels, through a different pixel of the block each frame: a distant cloud thinner than a block is caught one frame and missed the next, and each time it was missed the kept picture of it was pulled in to nothing. So thin cloud on the horizon came and went and seemed to bob, about twice a second at a draw scale of 8. With the camera moving the pulling in is as it was. Off: as it was, for comparing.");
             AddToggle(ref y, "Smooth cloud outlines", () => WeatherState.SmoothOutlines, v => WeatherState.SmoothOutlines = v,
                 "On: the outline of the cloud is smoothed as the cloud is laid over the world. With a large draw scale the walk looks along one line of sight for a whole block of pixels each frame; in the body of a cloud that is enough, but at its outline one block catches the cloud and the next misses it, and the outline comes out in squares the size of a block, shifting as each block's turn comes round. Here, wherever the cloud round a pixel differs a good deal in how much it hides, the pixel takes the mean of the cloud about it, out to half a block each way: a soft edge in place of the squares. The body of the cloud is not touched, and cloud in front of a ship is not mixed with cloud in front of the hill behind it. Off: the outline as the walk leaves it.");
+            AddToggle(ref y, "Thin and overlapping outlines too", () => WeatherState.SmoothThinOutlines, v => WeatherState.SmoothThinOutlines = v,
+                "With 'Smooth cloud outlines' on: also smooths the outline of thin, see-through cloud, and of cloud that stands in front of other cloud. The smoothing finds an outline by how much the cloud round a pixel differs in how much it hides. A thin cloud hides little, so its edge was not found; and where one cloud is in front of another, everything behind is hidden already and only the brightness changes. On: a change counts by its share of the cloud that is there, and a sharp change in brightness between blocks counts as an outline as well. It may soften strong shading inside a cloud where one block is much brighter than the next. Off: only where a thick cloud meets sky or ground, as it was.");
+            AddSlider(ref y, "Outline softening", 0f, 3f, 2, () => WeatherState.OutlineSoftness, v => WeatherState.OutlineSoftness = v, 1f, null,
+                "With 'Smooth cloud outlines' on: how much of the smoothing is applied. 0: none, the outline as the walk leaves it, in squares the size of a block. Up to 1: that share of it, so at 0.5 each outline pixel is half its own and half the smoothed value. 1: all of it. Over 1: all of it, and smoothed over a wider stretch as well, for a softer, broader edge. 'Outline sharpness' below then narrows the edge again without bringing the squares back.");
+            AddSlider(ref y, "Outline sharpness", 0f, 4f, 1, () => WeatherState.OutlineSharpness, v => WeatherState.OutlineSharpness = v, 1f, null,
+                "With 'Smooth cloud outlines' on: how firm the smoothed outline is drawn. Smoothed, the outline of a cloud is a soft slope about one block of pixels wide. Here the slope is made steeper about its middle, which stays where it is: the outline keeps its smooth line and comes out narrower and crisper, the way lettering kept small can be drawn large with a clean edge. 0: as soft as it comes. 1: about half as wide. Higher: narrower still; very high, and the rounded shape of the blocks begins to show in the outline and thin wisps get a hard edge.");
             AddSlider(ref y, "Step at your position (m)", 20f, 300f, 0, () => WeatherState.StepNear, v => WeatherState.StepNear = v, 90f, null,
                 "Each line of sight is walked through the cloud in steps. This is the length of a step right where you are: shorter shows finer shapes and less grain in cloud close to you, and costs more. Steps get longer evenly from here out to the far distance below.");
             AddSlider(ref y, "Step at the far distance (m)", 50f, 3000f, 0, () => WeatherState.StepFar, v => WeatherState.StepFar = v, 400f, null,
@@ -1002,6 +1012,23 @@ namespace WeatherSurfaces
                 "On: the cloud, rain, air and lightning are drawn before the game's see-through things, where its own clouds would be. Glass and the drops on it then go over the sky as they should: a drop shows the cloud and the lightning behind it, and is not washed out against a cloudy sky; thruster flames and smoke are not dimmed by cloud that is behind them. Off: as it was, the sky laid over everything at the end. Turn it off if the sun's disc, or flames and lights far off, show through cloud that should hide them: those are drawn by the game after this point.");
             AddSlider(ref y, "Sky light fault test", 0f, 2f, 0, () => WeatherState.SkyLightTest, v => WeatherState.SkyLightTest = (float)Math.Round(v), 0f, null,
                 "Only for finding the cause of the black flashing shapes; it is not saved. 0: as normal. 1: the sky's light is worked out once and then left as it is (the passes that work it out stop running). 2: it goes on being worked out, but is not handed to the game's lighting.");
+            AddSlider(ref y, "Ground fault view", 0f, WeatherState.GroundViews, 0, () => WeatherState.GroundView, v => WeatherState.GroundView = (int)Math.Round(v), 0f, null,
+                "Only for finding why snow lying on the ground is not drawn; it is not saved. Paints planet terrain in flat colours (look by daylight). 0: off. "
+                + "1, did the layer run: green = yes and the ground passed the planet test, dark green = passed but nothing is held anywhere, red = failed the planet test, grey = no planet given out, yellow = terrain switched off, magenta = the plugin's buffer is not reaching the shader, the ground's own colours = a shader without the layer. "
+                + "2, which store: blue = near square, orange = far square, cell edges dark, black = neither. "
+                + "3, what the store holds before any fade: red = snow, green = wet, yellow = both, grey = nothing. "
+                + "4, what took stored snow away: red = planet test, orange = far square's rim, yellow = distance fade, blue = slope, cyan = too thin for the cover rule, white = drawn. "
+                + "5, the planet's record against the square: grey = agree, red = the record has more snow, blue = the square has more. "
+                + "Purple in 2 to 5: there are no squares of ground. It does not wake the scene tracking, so what it shows is how things really stand. Also /ws ground <0 to 5>.");
+            MyGuiControlLabel ground = Label(string.Empty, new Vector2(Left, y - 0.006f), 0.48f, "White");
+            ground.OriginAlign = MyGuiDrawAlignEnum.HORISONTAL_LEFT_AND_VERTICAL_TOP;
+            Add(ground);
+            _readouts.Add(new ReadoutBinding(ground, ShelterFeed.GroundStatus));
+            y += 0.066f;
+            AddToggle(ref y, "Far shadow test: no light volume", () => WeatherState.FarShadowNoVolume > 0.5f, v => WeatherState.FarShadowNoVolume = v ? 1f : 0f,
+                "Only for finding why far cloud shadows drop below the ground on a very large planet; it is not saved. On: cloud shadow on the ground is worked out for itself at every pixel, by ten looks at the cloud along the sun's line, and is not read from the light volume (whose cells are kilometres wide far out on a large planet). The volume still lights the cloud, the air and the rain. Dearer while on. If the far shadows now lie on the ground under their clouds, the light volume is the cause. With only ten looks a small cloud's shadow may flicker or go missing: that is this test's own limit, not the fault. Also /ws farshadow volume on|off.");
+            AddToggle(ref y, "Far shadow test: far-ground shift off", () => WeatherState.FarShiftOff > 0.5f, v => WeatherState.FarShiftOff = v ? 1f : 0f,
+                "Only for finding why far cloud shadows drop below the ground on a very large planet; it is not saved. The game draws ground more than 30 km off pulled towards the planet's average radius, and the cloud base and the rain under it are moved by the same rule to stay with it. On: they are not moved at all. Cloud beyond 30 km then sits higher or lower than before (watch it shift as you flip this), and its shadow moves with it. If the far shadows now lie on the ground under their clouds, the shift is the cause. Nothing changes within 30 km. Also /ws farshadow shift on|off.");
 
             AddSection(ref y, "Status");
             MyGuiControlLabel status = Label(string.Empty, new Vector2(Left, y - 0.008f), 0.50f, "White");

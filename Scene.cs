@@ -369,9 +369,13 @@ namespace WeatherSurfaces
         private static object _session;
         private static Vector3D _planetCentre;
         private static float _planetRadius;
+        private static int _idlePlanet;      // updates since the planet was last looked for while idle
 
         /// <summary>Deepest ground value, for the shader's fallback path when the table is not reaching it.</summary>
         public static float FallbackAmount;
+
+        /// <summary>Whether the tracking of the scene is asleep (nothing falling here and nothing built up). For the ground fault view's words.</summary>
+        public static bool Idle => _idle;
 
         /// <summary>Render thread: copies the current table.</summary>
         public static void CopyFrame(Frame destination)
@@ -431,6 +435,24 @@ namespace WeatherSurfaces
                     if (!_idle)
                         GoIdle();
                     _lastDeposit = now;
+
+                    // Which planet this is still has to be said while nothing is going on here. The ground is painted with
+                    // what lies on it (Land) only where it is this planet's ground, and that is judged from the centre and
+                    // radius given out below. They were found, and given out, only further down, past this way out: so from
+                    // the loading of a world (or of this plugin) until something first fell on the camera, the radius was 0,
+                    // no ground passed, and snow a storm had laid on the mountains was not drawn at all, and then all of it
+                    // appeared at once.
+                    if (++_idlePlanet >= 30 || _planetRadius <= 0f)
+                    {
+                        _idlePlanet = 0;
+                        FindPlanet(camera.Position);
+                        lock (Sync)
+                        {
+                            Shared.PlanetCentre = _planetCentre;
+                            Shared.PlanetRadius = _planetRadius;
+                        }
+                    }
+
                     return;
                 }
 
@@ -1011,16 +1033,27 @@ namespace WeatherSurfaces
             _planetRadius = 0f;
 
             MyPlanet planet = MyGamePruningStructure.GetClosestPlanet(cameraPosition);
-            if (planet == null)
-                return;
+            if (planet != null)
+            {
+                Vector3D centre = planet.PositionComp.GetPosition();
+                float reach = Math.Max(planet.MaximumRadius, planet.AtmosphereRadius);
+                if (Vector3D.Distance(cameraPosition, centre) <= reach * 1.3)
+                {
+                    _planetCentre = centre;
+                    _planetRadius = planet.MaximumRadius * 1.02f;
+                    return;
+                }
+            }
 
-            Vector3D centre = planet.PositionComp.GetPosition();
-            float reach = Math.Max(planet.MaximumRadius, planet.AtmosphereRadius);
-            if (Vector3D.Distance(cameraPosition, centre) > reach * 1.3)
-                return; // well out in space: not "on" it
-
-            _planetCentre = centre;
-            _planetRadius = planet.MaximumRadius * 1.02f;
+            // Well out in space, or past where the game answers with a planet at all: not "on" one. But the weather
+            // model holds on to its planet much further out than that, and what lies on that planet's ground is kept
+            // for as long. While it does, the ground is still that planet's: otherwise the snow and wet seen from high
+            // above would all go at once on the way up, and all come back at once on the way down.
+            if (WeatherMap.HeldPlanet(out Vector3D held, out float greatest))
+            {
+                _planetCentre = held;
+                _planetRadius = greatest * 1.02f;
+            }
         }
 
         // A record outlives tracking, so a grid that drops out of range and comes back keeps what it had,

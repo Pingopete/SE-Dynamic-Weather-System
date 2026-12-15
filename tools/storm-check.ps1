@@ -20,14 +20,24 @@ $ErrorActionPreference = "Stop"
 # own shutting down, after the pictures are written: a box on the screen for every picture asked for).
 Add-Type -Namespace WsCheck -Name Quiet -MemberDefinition '[DllImport("kernel32.dll")] public static extern uint SetErrorMode(uint mode);'
 [WsCheck.Quiet]::SetErrorMode(0x8003) | Out-Null
-$resolver = [ResolveEventHandler] {
-    param($sender, $e)
-    $name = (New-Object Reflection.AssemblyName $e.Name).Name
-    $path = Join-Path $GameBin "$name.dll"
-    if (Test-Path $path) { return [Reflection.Assembly]::LoadFrom($path) }
-    return $null
+# The game's assemblies are found by compiled code (the same as tools\hotreload-check.ps1 uses), not by a script block.
+# A script block can only run on PowerShell's own thread, and even there it can ask for an assembly itself and so call
+# itself until the stack is gone; the shaders are compiled on other threads, where it cannot run at all.
+Add-Type -TypeDefinition @"
+using System; using System.IO; using System.Reflection; using System.Collections.Generic;
+public static class WsTestResolver {
+    public static string Bin; static readonly Dictionary<string, Assembly> Cache = new Dictionary<string, Assembly>();
+    public static void Install() { AppDomain.CurrentDomain.AssemblyResolve += (s, e) => {
+        string name = new AssemblyName(e.Name).Name; Assembly a;
+        if (Cache.TryGetValue(name, out a)) return a;
+        Cache[name] = null;
+        string p = Path.Combine(Bin, name + ".dll");
+        if (File.Exists(p)) { a = Assembly.LoadFrom(p); Cache[name] = a; }
+        return a; }; }
 }
-[AppDomain]::CurrentDomain.add_AssemblyResolve($resolver)
+"@
+[WsTestResolver]::Bin = $GameBin
+[WsTestResolver]::Install()
 foreach ($name in "SharpDX", "SharpDX.DXGI", "SharpDX.Direct3D11", "SharpDX.D3DCompiler", "VRage.Math") {
     [Reflection.Assembly]::LoadFrom((Join-Path $GameBin "$name.dll")) | Out-Null
 }
@@ -55,10 +65,10 @@ $modelArgs = New-Object object[] 2
 $modelArgs[0] = [int]$Steps
 $modelArgs[1] = [string]""
 $cells = $plugin.GetType("WeatherSurfaces.WeatherMap").GetMethod("SelfCheck", $all).Invoke($null, $modelArgs)
-$names = @{ 5 = "storm"; 6 = "storm-model"; 7 = "storm-under" }
+# (Places 0 to 4 are the views of the model's own planet that sim-check.ps1 -Clouds draws: named here as well, so every place can be asked for.)
+$names = @{ 0 = "orbit"; 1 = "ground"; 2 = "above"; 3 = "under"; 4 = "dusk"; 5 = "storm"; 6 = "storm-model"; 7 = "storm-under" }
 foreach ($n in ($Places -split "," | ForEach-Object { [int]$_ })) {
     $a = New-Object object[] 3
     $a[0] = [byte[]]$cells; $a[1] = [string](Join-Path $Out ($names[$n] + $Tag + ".png")); $a[2] = [int]$n
     Write-Host ("{0}" -f $plugin.GetType("WeatherSurfaces.Sky").GetMethod("Picture", $all).Invoke($null, $a))
 }
-[AppDomain]::CurrentDomain.remove_AssemblyResolve($resolver)

@@ -29,10 +29,20 @@ namespace WeatherSurfaces
         /// <summary>Pixel-shader texture slot. The game uses up to 29. Must match Overlay.hlsli.</summary>
         public const int TextureSlot = 40;
 
+        /// <summary>Pixel-shader texture slot for the planet's record of what lies on its ground, which only the ground fault view reads. Must match Overlay.hlsli.</summary>
+        public const int RecordSlot = 42;
+        private const int RecordView = 5;       // the ground fault view that reads it
+        private const int RecordClears = 512;   // how many times a pass is begun with the slot emptied, after that view goes off
+
+        // How many more passes are to be begun with the record's slot emptied. It starts full: a copy of this plugin
+        // unloaded with the view on has left the record in the slot, and this copy lets it go. (Counted down from
+        // whichever thread begins a pass. A count lost between two of them only empties the slot once more.)
+        private static int _recordClears = RecordClears;
+
         // Layout, in float4s (must match cbuffer WS_Extra in Overlay.hlsli):
         //   0      tune    x scatter, y probe distance (cells), z entry count, w 1 = this buffer is fed
         //   1      misc    x debug view, y sealed-room test on, z terrain on, w deepest build-up anywhere
-        //   2..4   ground frame rows (world direction -> ground frame: east, up, north)
+        //   2..4   ground frame rows (world direction -> ground frame: east, up, north); the first row's w = which ground fault view is asked for (0 = none)
         //   5, 6   ground build-up: +X +Y +Z / -X -Y -Z
         //   7..54  8 entries of 6: three position rows, box (xyz size, w atlas offset or -1), build-up + / -
         //   55     planet the camera is on: xyz centre relative to the camera, w how far its terrain reaches (0 = none)
@@ -654,7 +664,9 @@ namespace WeatherSurfaces
                 stillFading = Math.Max(stillFading, 0.01f);
             f[7] = Math.Max(Math.Max(frame.MaxDepth, Math.Min(stillFading, 1f)), Land.Valid ? Land.Most : 0f);
 
-            Put(f + 8, frame.GroundRow0, 0f);
+            // (With the first row, in the place it leaves over: which ground fault view is asked for. Nothing else is done
+            // for that view on this side: the shader works its colours out from what it is sent anyway.)
+            Put(f + 8, frame.GroundRow0, WeatherState.GroundView);
             Put(f + 12, frame.GroundRow1, 0f);
             Put(f + 16, frame.GroundRow2, 0f);
             Put(f + 20, new Vector3(frame.GPX, frame.GPY, frame.GPZ), 0f);
@@ -974,6 +986,105 @@ namespace WeatherSurfaces
             context.PixelShader.SetShaderResource(TextureSlot, _view);
             context.PixelShader.SetShaderResource(DropSim.TextureSlot, DropSim.View);
             context.PixelShader.SetSampler(DropSim.SamplerSlot, DropSim.Sampler);
+
+            // The planet's own record of what lies on the ground, for the one ground fault view that sets it against the
+            // squares (WS_GroundRecord in Overlay.hlsli), and only while that view is on. For a while after it goes off
+            // the slot is emptied again, so that nothing of the sky's is left held by a pass; then nothing is done at all.
+            if (WeatherState.GroundView == RecordView)
+            {
+                context.PixelShader.SetShaderResource(RecordSlot, Sky.GroundRecordView);
+                _recordClears = RecordClears;
+            }
+            else if (_recordClears > 0)
+            {
+                _recordClears--;
+                context.PixelShader.SetShaderResource(RecordSlot, null);
+            }
+        }
+
+        // ---- the ground fault view -------------------------------------------------------------------------------
+
+        /// <summary>What a ground fault view shows and what each of its colours means, for the chat and the menu.</summary>
+        public static string GroundViewSays(int view)
+        {
+            switch (view)
+            {
+                case 1: return "1, did the layer run: green = ran and this ground passed the planet test (dark green: passed, but nothing is held anywhere, so the layer is not run); red = failed the planet test; grey = no planet given out; yellow = terrain switched off; blue = left out as a projection; magenta = the plugin's buffer is not reaching the shader; the ground's own colours = a shader built without the layer.";
+                case 2: return "2, which store: blue = the near square, orange = the far square, with cell edges drawn dark; black = neither reaches; purple = there are no squares; magenta = buffer not reaching the shader.";
+                case 3: return "3, what the store holds before any fade: red = snow, green = wet, yellow = both, brighter for more; grey = holds nothing; black = neither square reaches; purple = no squares.";
+                case 4: return "4, what took stored snow away: red = planet test, orange = far square's rim fade, yellow = distance fade, blue = slope, cyan = too thin for the cover rule; white = drawn (towards white: drawn in part); grey = no snow stored; black = neither square reaches; purple = no squares.";
+                case 5: return "5, the planet's record against the square: grey = they agree (brighter for more snow), red = the record has more snow, blue = the square has more; brown = the record is not there to be read; black = neither square reaches; purple = no squares.";
+                default: return "off.";
+            }
+        }
+
+        /// <summary>
+        /// Everything the shader's choice of what to paint on the ground goes by, in words, to set beside the colours of the
+        /// ground fault view: whether the scene's tracking is asleep, which planet has been given out, the two squares of
+        /// ground, the planet's own record here, and whether the feed and the game's shaders are as they should be.
+        /// (Game thread. It reads what the drawing thread last copied, which is good enough for words.)
+        /// </summary>
+        public static string GroundStatus()
+        {
+            try
+            {
+                var c = System.Globalization.CultureInfo.InvariantCulture;
+                var sb = new System.Text.StringBuilder();
+                Vector3D camera = CameraNow;
+                int view = WeatherState.GroundView;
+                sb.Append("Ground fault view ").Append(view == 0 ? "off" : view.ToString(c)).Append(". Scene tracking ").Append(Scene.Idle ? "asleep" : "awake").Append(". ");
+                float radius = Frame.PlanetRadius;
+                if (radius > 0f)
+                    sb.Append("Planet given out: its ground reaches ").Append((radius / 1000f).ToString("0.0", c)).Append(" km, camera ")
+                        .Append((Vector3D.Distance(Frame.PlanetCentre, camera) / 1000.0).ToString("0.0", c)).Append(" km from its middle.");
+                else
+                    sb.Append("NO planet given out (radius 0): no ground passes the planet test.");
+
+                if (!Land.Valid)
+                {
+                    sb.AppendLine().Append("Squares of ground: NONE.");
+                    if (!WeatherState.SkyModel) sb.Append(" The weather model is off.");
+                    if (!WeatherState.SkyDrive) sb.Append(" The model does not drive the weather here.");
+                    if (!WeatherState.TerrainEnabled) sb.Append(" Terrain is switched off.");
+                    if (WeatherState.Type == WeatherState.TypeDust) sb.Append(" The material is dust.");
+                    if (!WeatherMap.HereValid) sb.Append(" The model has nothing for this place yet.");
+                }
+                else
+                {
+                    GroundSquare(sb, "Near square", Land.Near, camera, c);
+                    GroundSquare(sb, "Far square", Land.Far, camera, c);
+                }
+
+                sb.AppendLine().Append("Planet's record here: snow ").Append(WeatherMap.HereSnow.ToString("0.00", c)).Append(", wet ").Append(WeatherMap.HereWetGround.ToString("0.00", c))
+                    .Append(WeatherMap.HereValid ? "" : " (model has nothing for this place)").Append(Sky.RainKnown ? "" : " (sky not drawn yet: squares begin empty)")
+                    .Append(Sky.GroundRecordView != null ? "" : " (no record picture for view 5)")
+                    .Append(". Feed errors ").Append(_errors.ToString(c)).Append(_stopped ? ", STOPPED" : "")
+                    .Append(ShaderInstaller.GameIsBehind ? "; the game's shaders are BEHIND this build." : "; the game's shaders are this build's.");
+                return sb.ToString();
+            }
+            catch (Exception ex)
+            {
+                return "Ground fault view: " + ex.Message;
+            }
+        }
+
+        // One square of ground in words: whether it is laid, its cells, the most it holds, how far its middle is from the
+        // camera, and how far its plane is tilted from level where the camera is (it is laid flat where the camera was, and
+        // a far square carried a long way round the planet is no longer flat on the ground: what it paints is then out of place).
+        private static void GroundSquare(System.Text.StringBuilder sb, string name, Land.Level square, Vector3D camera, System.Globalization.CultureInfo c)
+        {
+            sb.AppendLine().Append(name).Append(": ");
+            if (!square.Laid)
+            {
+                sb.Append("not laid.");
+                return;
+            }
+
+            Vector3 normal = Vector3.Cross(square.East, square.North);
+            float level = normal.LengthSquared() > 1e-6f ? Math.Abs(Vector3.Dot(Vector3.Normalize(normal), WeatherState.Up)) : 0f;
+            sb.Append(Land.Side.ToString(c)).Append(" cells of ").Append(square.Cell.ToString("0", c)).Append(" m, deepest ").Append(square.Most.ToString("0.00", c))
+                .Append(", middle ").Append(Vector3D.Distance(square.Middle, camera).ToString("0", c)).Append(" m from the camera, tilted ")
+                .Append((Math.Acos(Math.Min(level, 1f)) * 180.0 / Math.PI).ToString("0.0", c)).Append(" degrees from level here.");
         }
 
         /// <summary>Call after the patches are removed.</summary>

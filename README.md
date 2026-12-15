@@ -2,7 +2,7 @@
 
 Client plugin for Space Engineers that builds up a layer of snow or dust on grids, characters, held tools and terrain. It collects on the sides the falling material is driven into, stays after the storm, fades over time, and keeps the inside of sealed rooms clear.
 
-This is an early test build. The storm is driven by hand from a pop-up menu (Ctrl+W) or chat commands; wind can optionally follow the game's weather.
+This is an early test build. The storm is driven by hand from a pop-up menu (Alt+W) or chat commands; wind can optionally follow the game's weather.
 
 ## How it works
 
@@ -85,7 +85,7 @@ With `AUTO` on, the fall speed is the material's usual terminal speed on Earth (
 
 ## Menu
 
-Ctrl+W opens and closes the menu while you are in a world. It sits to the right with no background fade, so changes show in the world as you drag. Right-click a slider to restore its default. Values are remembered in `%AppData%\SpaceEngineers\WeatherSurfaces\settings.txt`.
+Alt+W opens and closes the menu while you are in a world. It sits to the right with no background fade, so changes show in the world as you drag. Right-click a slider to restore its default. Values are remembered in `%AppData%\SpaceEngineers\WeatherSurfaces\settings.txt`.
 
 - **Storm:** intensity, material, build time, fade time.
 - **Wind:** direction (0 to 360 degrees) and speed, each with an AUTO switch that locks the slider and takes the value from the game's weather; fall speed; FROM VIEW sets the direction from where you are looking.
@@ -118,6 +118,8 @@ AUTO is a stand-in for now: direction is the way the game's current storm is tra
 | `/ws shelter on`, `/ws shelter off` | Sealed-room test, and its status |
 | `/ws terrain on`, `/ws terrain off` | Terrain collects or not |
 | `/ws debug` | Toggle the debug view |
+| `/ws ground 1` to `5`, `/ws ground off`, `/ws ground` | Ground fault view: terrain in flat colours that say why lying snow is or is not drawn (1 ran, 2 which store, 3 what is stored, 4 what removed it, 5 planet record against the square). Alone: how things stand, in words. Not saved |
+| `/ws farshadow volume on` or `off`, `/ws farshadow shift on` or `off`, `/ws farshadow off`, `/ws farshadow` | Two tests for far cloud shadows dropping below the ground on a very large planet: ground shadow worked out without the light volume, and the cloud base's far-ground shift left out. Alone: how they stand. Not saved |
 | `/ws menu` | Open or close the menu |
 | `/ws reload` | Rebuild the shader override and reload the game's shaders |
 | `/ws hotreload` | Swap in the newest built DLL without restarting |

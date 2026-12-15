@@ -17,6 +17,12 @@ param(
 $ErrorActionPreference = "Stop"
 $failed = $false
 
+# No pop-up from Windows if this process dies (a stack overflow in it has put an error box on the screen before now, which
+# waits to be clicked). This also has to come before the handler below: a cmdlet must have run once before the handler is
+# in place, or the first one after it asks for an assembly, the handler's own cmdlets ask again, and so on until the stack
+# is gone.
+Add-Type -Namespace WsCheck -Name Quiet -MemberDefinition '[DllImport("kernel32.dll")] public static extern uint SetErrorMode(uint mode);'
+[WsCheck.Quiet]::SetErrorMode(0x8003) | Out-Null
 $resolver = [ResolveEventHandler] {
     param($sender, $e)
     $name = (New-Object Reflection.AssemblyName $e.Name).Name

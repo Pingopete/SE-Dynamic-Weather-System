@@ -121,7 +121,51 @@ namespace WeatherSurfaces
         }
 
         private static readonly List<Swirl> Swirls = new List<Swirl>();
-        private static readonly Random Rng = new Random();
+
+        // The model's own source of chance, and not the framework's: it is begun from a number that
+        // stands for the planet, so the same planet is given the same pressure systems each time its
+        // weather is begun afresh, and its whole state is this one number, which can be kept. (The
+        // framework's, begun from the time of day, gave different systems every session, and the
+        // pictures made outside the game came out different every run.)
+        private static ulong _chance = TestSeed;
+        private static ulong _seed = TestSeed;             // what the planet in hand begins it from
+        private const ulong TestSeed = 0x57530C10D5EEDUL;   // for the made-up planet of SelfCheck: any number, so long as it stays the same
+        private static int _checkSystems = -1;             // while SelfCheck runs: how many pressure systems it keeps going, whatever the setting says
+
+        // Begins the chance again from a number. (Stirred first, so that two numbers close together
+        // do not begin alike, and so it never stands at nought, which it could not leave.)
+        private static void Seed(ulong seed)
+        {
+            seed += 0x9E3779B97F4A7C15UL;
+            seed = (seed ^ (seed >> 30)) * 0xBF58476D1CE4E5B9UL;
+            seed = (seed ^ (seed >> 27)) * 0x94D049BB133111EBUL;
+            seed ^= seed >> 31;
+            _chance = seed == 0 ? TestSeed : seed;
+        }
+
+        // The next number, evenly spread from 0 up to but not reaching 1.
+        private static double Chance()
+        {
+            ulong x = _chance;
+            x ^= x >> 12;
+            x ^= x << 25;
+            x ^= x >> 27;
+            _chance = x;
+            return ((x * 2685821657736338717UL) >> 11) * (1.0 / 9007199254740992.0);
+        }
+
+        // The number that stands for a planet: made of its name in the world, the seed the game made
+        // it from and its size, by a fixed sum of our own. (Not the framework's hash of a string,
+        // which is not promised to come out the same from one run of the game to the next.)
+        private static ulong Identity(MyPlanet planet)
+        {
+            ulong hash = 14695981039346656037UL;
+            foreach (char c in planet.StorageName ?? "")
+                hash = (hash ^ c) * 1099511628211UL;
+            hash = (hash ^ (uint)planet.GetInitArguments.Seed) * 1099511628211UL;
+            hash = (hash ^ (uint)BitConverter.ToInt32(BitConverter.GetBytes(planet.AverageRadius), 0)) * 1099511628211UL;
+            return hash;
+        }
 
         private static MyPlanet _planet;
         private static float _radius = 60000f;
@@ -291,6 +335,27 @@ namespace WeatherSurfaces
             Stop("Weather model: off.");
         }
 
+        /// <summary>
+        /// The planet the weather is being kept for, if there is one: its middle and its greatest radius. This is held
+        /// further out than the game goes on answering with a planet (see Update), and what lies on the ground (Land)
+        /// goes on being kept for as long, so whoever says whose ground gets painted asks here when the game has stopped
+        /// answering. Game thread.
+        /// </summary>
+        public static bool HeldPlanet(out Vector3D centre, out float greatestRadius)
+        {
+            MyPlanet planet = _planet;
+            if (planet == null || planet.Closed)
+            {
+                centre = Vector3D.Zero;
+                greatestRadius = 0f;
+                return false;
+            }
+
+            centre = planet.PositionComp.GetPosition();
+            greatestRadius = planet.MaximumRadius;
+            return true;
+        }
+
         private static void Stop(string status)
         {
             if (_planet != null || _started)
@@ -310,6 +375,7 @@ namespace WeatherSurfaces
             _planet = planet;
             _radius = planet.AverageRadius;
             _name = planet.StorageName;
+            _seed = Identity(planet);
             Setup();
         }
 
@@ -370,10 +436,19 @@ namespace WeatherSurfaces
         {
             _generation++;
             _planet = null;
-            _radius = 60000f;
+            // (The made-up planet is the size the pictures of it are drawn at: 60 km unless a check sets Sky.TestRadius.
+            // The weather is stepped on a planet of that size, as the game steps it on a real one, so a picture of
+            // another size shows what the model makes there today and not the 60 km planet's weather stretched over it.)
+            _radius = Math.Max(Sky.TestRadius, 1000f);
             _span = 7000f;
             Setup();
-            WeatherState.SkySystems = 7f;
+
+            // Its own count of pressure systems and its own beginning for the chance, so that it comes
+            // out the same every run whatever the settings are. (The count used to be written into the
+            // setting itself, and stayed there: whatever read the setting afterwards got 7, not what
+            // the owner had chosen.)
+            _checkSystems = 7;
+            Seed(TestSeed);
             _sun = Vector3.Normalize(new Vector3(-0.5f, 0.3f, -0.8f));
             for (int y = 0; y < FineH; y++)
             {
@@ -402,19 +477,27 @@ namespace WeatherSurfaces
             float windJump = 0f, liftJump = 0f;
             var lastE = new float[N]; var lastN = new float[N]; var lastLift = new float[N];
             var watch = Stopwatch.StartNew();
-            for (int n = 0; n < steps; n++)
+            try
             {
-                Step();
-                if (n > 0)
+                for (int n = 0; n < steps; n++)
                 {
-                    for (int at = 0; at < N; at++)
+                    Step();
+                    if (n > 0)
                     {
-                        windJump = Math.Max(windJump, Math.Abs(WindE[at] - lastE[at]) + Math.Abs(WindN[at] - lastN[at]));
-                        liftJump = Math.Max(liftJump, Math.Abs(Lift[at] - lastLift[at]));
+                        for (int at = 0; at < N; at++)
+                        {
+                            windJump = Math.Max(windJump, Math.Abs(WindE[at] - lastE[at]) + Math.Abs(WindN[at] - lastN[at]));
+                            liftJump = Math.Max(liftJump, Math.Abs(Lift[at] - lastLift[at]));
+                        }
                     }
-                }
 
-                Array.Copy(WindE, lastE, N); Array.Copy(WindN, lastN, N); Array.Copy(Lift, lastLift, N);
+                    Array.Copy(WindE, lastE, N); Array.Copy(WindN, lastN, N); Array.Copy(Lift, lastLift, N);
+                }
+            }
+            finally
+            {
+                // (Whatever happens, the setting counts again afterwards.)
+                _checkSystems = -1;
             }
 
             watch.Stop();
@@ -622,7 +705,8 @@ namespace WeatherSurfaces
             // The weather can begin: its stepping goes on a thread of its own from here.
             _started = true;
             int generation = _generation;
-            Task.Factory.StartNew(() => Run(generation), TaskCreationOptions.LongRunning);
+            ulong seed = _seed;
+            Task.Factory.StartNew(() => Run(generation, seed), TaskCreationOptions.LongRunning);
         }
 
         // The ground in detail: one spot to each fine cell, as many each update as fit in about a
@@ -714,10 +798,16 @@ namespace WeatherSurfaces
 
         // ---- the stepping, on its own thread ----------------------------------------------------------------------
 
-        private static void Run(int generation)
+        private static void Run(int generation, ulong seed)
         {
             try
             {
+                // The chance is begun here, on the thread that uses it and not where the planet was
+                // taken up: the thread of the planet before may still have been in the middle of a
+                // step then, and would have drawn from it.
+                if (generation == _generation)
+                    Seed(seed);
+
                 long handed = 0;
                 while (generation == _generation)
                 {
@@ -977,8 +1067,8 @@ namespace WeatherSurfaces
                 swirl.At = Vector3.Normalize(swirl.At + (eastWay * east + northWay * north) * (dt / radius));
             }
 
-            int wanted = MathHelper.Clamp((int)(WeatherState.SkySystems + 0.5f), 0, 10);
-            if (Swirls.Count < wanted && Rng.NextDouble() < 0.25)
+            int wanted = _checkSystems >= 0 ? _checkSystems : MathHelper.Clamp((int)(WeatherState.SkySystems + 0.5f), 0, 10);
+            if (Swirls.Count < wanted && Chance() < 0.25)
             {
                 // What kind, where, how big and how strong. Not all alike, and not evenly spread between a least and a most
                 // either: most systems are middling, a good many are slight, and now and then one is big or fierce. Size
@@ -992,10 +1082,10 @@ namespace WeatherSurfaces
                 //     its rain. One in a long while is a real storm. From two degrees of the equator to twenty-four.
                 //
                 // A big system lasts longer than a small one.
-                bool tropical = Rng.NextDouble() < 0.3;
-                bool high = !tropical && Rng.NextDouble() < 0.3;
-                float lat = MathHelper.ToRadians(tropical ? 2f + 22f * (float)Rng.NextDouble() : 32f + 34f * (float)Rng.NextDouble()) * (Rng.NextDouble() < 0.5 ? 1f : -1f);
-                float lon = (float)(Rng.NextDouble() * MathHelper.TwoPi);
+                bool tropical = Chance() < 0.3;
+                bool high = !tropical && Chance() < 0.3;
+                float lat = MathHelper.ToRadians(tropical ? 2f + 22f * (float)Chance() : 32f + 34f * (float)Chance()) * (Chance() < 0.5 ? 1f : -1f);
+                float lon = (float)(Chance() * MathHelper.TwoPi);
                 float sized = MathHelper.Clamp(0.2f * (float)Math.Exp(0.42 * Bell()), 0.08f, 0.48f);
                 float strong = tropical
                     ? MathHelper.Clamp(11f * (float)Math.Exp(0.55 * Bell()), 5f, 40f)
@@ -1005,7 +1095,7 @@ namespace WeatherSurfaces
                     At = new Vector3((float)(Math.Cos(lat) * Math.Cos(lon)), (float)Math.Sin(lat), (float)(Math.Cos(lat) * Math.Sin(lon))),
                     Radius = radius * sized,
                     Strength = (high ? -1f : 1f) * strong,
-                    Life = 3600f * MathHelper.Clamp(20f * (float)Math.Pow(sized / 0.2f, 0.8) * (0.75f + 0.5f * (float)Rng.NextDouble()), 8f, 60f),
+                    Life = 3600f * MathHelper.Clamp(20f * (float)Math.Pow(sized / 0.2f, 0.8) * (0.75f + 0.5f * (float)Chance()), 8f, 60f),
                 });
             }
         }
@@ -1013,7 +1103,7 @@ namespace WeatherSurfaces
         // A number on a bell curve about nought, of spread one (four evenly spread numbers added up come very near it).
         private static double Bell()
         {
-            return (Rng.NextDouble() + Rng.NextDouble() + Rng.NextDouble() + Rng.NextDouble() - 2.0) * 1.7320508;
+            return (Chance() + Chance() + Chance() + Chance() - 2.0) * 1.7320508;
         }
 
         // The set wind by latitude, m/s towards the east: easterly near the equator, westerly in the

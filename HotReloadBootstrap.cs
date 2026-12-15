@@ -20,7 +20,7 @@ namespace WeatherSurfaces
     // .NET Framework cannot unload an assembly, so each reload loads one more copy and the previous one simply goes
     // idle (disposed, unpatched) until the game exits.
     //
-    // Reload trigger: "/ws hotreload" in chat, or the Hot reload button in the Ctrl+W menu. Reloads are never
+    // Reload trigger: "/ws hotreload" in chat, or the Hot reload button in the Alt+W menu. Reloads are never
     // automatic. Every reload writes step breadcrumbs to the game log and arms a hang recorder (see
     // ArmHangRecorder) so a freeze after a reload leaves the stuck stack in a file.
     // Changing THIS file needs a normal game restart; everything else hot-reloads.

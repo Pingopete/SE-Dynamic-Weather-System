@@ -328,6 +328,11 @@ namespace WeatherSurfaces
                 case "cloudSunShadow": WeatherState.CloudSunShadow = value == "1"; break;
                 case "lightVolume": WeatherState.LightVolume = value == "1"; break;
                 case "groundShadowFromVolume": WeatherState.GroundShadowFromVolume = value == "1"; break;
+                case "trustKeptStill": WeatherState.TrustKeptStill = value == "1"; break;
+                case "steadyJoin": WeatherState.SteadyJoin = value == "1"; break;
+                case "outlineSoftness": WeatherState.OutlineSoftness = Clamp(value, WeatherState.OutlineSoftness, 0f, 3f); break;
+                case "outlineSharpness": WeatherState.OutlineSharpness = Clamp(value, WeatherState.OutlineSharpness, 0f, 4f); break;
+                case "smoothThinOutlines": WeatherState.SmoothThinOutlines = value == "1"; break;
                 case "smoothOutlines": WeatherState.SmoothOutlines = value == "1"; break;
                 case "pixelShare": WeatherState.PixelShare = Clamp(value, WeatherState.PixelShare, 0f, 2f); break;
                 case "skipClearAir": WeatherState.SkipClearAir = value == "1"; break;
@@ -594,6 +599,11 @@ namespace WeatherSurfaces
             sb.Append("cloudSunShadow=").AppendLine(WeatherState.CloudSunShadow ? "1" : "0");
             sb.Append("lightVolume=").AppendLine(WeatherState.LightVolume ? "1" : "0");
             sb.Append("groundShadowFromVolume=").AppendLine(WeatherState.GroundShadowFromVolume ? "1" : "0");
+            sb.Append("trustKeptStill=").AppendLine(WeatherState.TrustKeptStill ? "1" : "0");
+            sb.Append("steadyJoin=").AppendLine(WeatherState.SteadyJoin ? "1" : "0");
+            sb.Append("outlineSoftness=").AppendLine(Text(WeatherState.OutlineSoftness));
+            sb.Append("outlineSharpness=").AppendLine(Text(WeatherState.OutlineSharpness));
+            sb.Append("smoothThinOutlines=").AppendLine(WeatherState.SmoothThinOutlines ? "1" : "0");
             sb.Append("smoothOutlines=").AppendLine(WeatherState.SmoothOutlines ? "1" : "0");
             sb.Append("pixelShare=").AppendLine(Text(WeatherState.PixelShare));
             sb.Append("skipClearAir=").AppendLine(WeatherState.SkipClearAir ? "1" : "0");
