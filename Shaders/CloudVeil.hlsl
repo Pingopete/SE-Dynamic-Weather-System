@@ -27,7 +27,7 @@ float VeilTails(float3 at, float3 along, float3 aside, float size, float tail, f
         float wide = till - was, counts = exp(-2.6 * far / tail) * wide;
         was = till;
         float3 q = at + along * far + aside * (bend * far * far / tail);
-        sum += counts * VeilNoise.SampleLevel(Tile, q / size + off, log2(max(max(0.55 * wide, spot) * 128.0 / size, 1.0))).x;
+        sum += counts * VeilNoise.SampleLevel(Tile, q / size + off, log2(max(max(0.55 * wide, 1.7 * spot) * 128.0 / size, 1.0))).x;
         weight += counts;
     }
 
@@ -49,8 +49,10 @@ float VeilAt(float3 rel, float3 along, float3 up, float share, float spot, float
     float a = (VeilTails(at, along, aside, one, tail, bend, 0.055 * one, spot, off) - VeilLong.x) / VeilLong.y;
     float2 fine = lerp(VeilFine, VeilHeads, flocks * flocks);
     float b = (VeilTails(at, along, aside, two, 0.4 * tail * longer, bend, 0.13 * two, spot, off.yzx + 0.21) - fine.x) / fine.y;
-    float f = strong * lerp(0.66 * a + 0.36 * b, 0.35 * a + 0.5 * b + 0.25, flocks) + 0.6 * patches;
-    // (How much of it has to be there for that share of the sky to be filled; a full sky is an even veil with faint fibres in it. It comes out of nothing softly: ice has no edge.)
-    float least = -0.62 * log(share / (1.0 - share)) - 0.5, over = max(f - least, 0.0);
-    return over * over / (over * over + 2.5) * lerp(0.7, 1.15, share);
+    // (The fuller the sky, the more even the sheet: a full one is a veil with faint fibres in it, and no net with holes.)
+    float even = 1.0 - 0.5 * share * share;
+    float f = (strong * lerp(0.62 * a + 0.34 * b, 0.35 * a + 0.5 * b + 0.25, flocks) + 0.55 * patches) * even;
+    // (How much of it has to be there for that share of the sky to be filled. It comes out of nothing softly, over a long way: ice has no edge.)
+    float least = -0.62 * log(share / (1.0 - share)) - 0.3, over = log(1.0 + exp(2.6 * min(f - least, 12.0))) / 2.6;
+    return over * over / (over * over + 3.2) * lerp(0.75, 1.15, share);
 }
