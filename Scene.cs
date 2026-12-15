@@ -430,7 +430,7 @@ namespace WeatherSurfaces
 
                 long now = Stopwatch.GetTimestamp();
                 float deepest = DeepestRecord();
-                bool wanted = WeatherState.Intensity > 0f || WeatherState.DebugView || deepest > 0f;
+                bool wanted = WeatherState.StrengthHere > 0f || WeatherState.DebugView || deepest > 0f;
                 if (!wanted)
                 {
                     if (!_idle)
@@ -610,7 +610,7 @@ namespace WeatherSurfaces
         /// </summary>
         public static void ProbeToLog()
         {
-            if (++_probeTick % 60 != 0 || !Materials.Now.Water || WeatherState.Intensity <= 0f)
+            if (++_probeTick % 60 != 0 || !Materials.Now.Water || WeatherState.StrengthHere <= 0f)
                 return;
 
             try
@@ -1100,7 +1100,7 @@ namespace WeatherSurfaces
             // (Snow that melts is water where it is warm enough for that: the same degree and a half either side of freezing
             // that what falls goes by. In the cold, and in thin air, it goes straight off into the air. How warm it is here is
             // the weather model's to say; with that off, what snow there is only thins away, as it did.)
-            float thaws = WeatherMap.HereValid ? (1f - Land.Cold(WeatherMap.HereWarmth)) * WeatherState.AirPressure : 0f;
+            float thaws = WeatherMap.HereValid ? (1f - Land.Cold(WeatherMap.HereWarmth)) * WeatherState.WeatherAir : 0f;
             float washes = Resolved.Now.RainWashes;
             return new Weathering
             {
@@ -1123,7 +1123,7 @@ namespace WeatherSurfaces
                 Strength = WeatherState.StormHere * WeatherState.ShareOf(material),
                 FallSpeed = WeatherState.FallOf(material),
                 Build = WeatherState.BuildOf(material),
-                Fade = WeatherState.FadeOf(material) / (1f + 4f * (1f - WeatherState.AirPressure)),
+                Fade = WeatherState.FadeOf(material) / (1f + 4f * (1f - WeatherState.WeatherAir)),
             };
         }
 
@@ -1959,7 +1959,7 @@ namespace WeatherSurfaces
 
                 // Drops come and go on a clock that runs faster the harder it rains. Added up like the
                 // travel, so a change of intensity changes its pace, never its reading.
-                Shared.SupplyRate = 0.3f + WeatherState.Intensity;
+                Shared.SupplyRate = 0.3f + WeatherState.StrengthHere;
                 _supply += Shared.SupplyRate * travelSeconds;
                 _supply -= SupplyWrap * Math.Floor(_supply / SupplyWrap);
                 Shared.Supply = (float)_supply;
@@ -2293,7 +2293,7 @@ entry.Id = entityId;
         // hitch every second; it is now spread out a millisecond an update, nearest level first.
         private static void UpdateSurfaceMap(Vector3D camera, long now)
         {
-            if (!WeatherState.RainDetailedSurfaces || !Materials.Now.Water || WeatherState.Intensity <= 0f)
+            if (!WeatherState.RainDetailedSurfaces || !Materials.Now.Water || WeatherState.StrengthHere <= 0f)
             {
                 if (_surfaces != null || !WeatherState.RainDetailedSurfaces)
                     SurfaceStatus = WeatherState.RainDetailedSurfaces ? "Detailed surfaces: waiting for rain." : "Detailed surfaces: off.";

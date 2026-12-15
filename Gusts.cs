@@ -54,7 +54,11 @@ namespace WeatherSurfaces
             //   more where air is being drawn towards rising air or blown out from under rain;
             //   most under rain itself, where the air the rain drags down strikes the ground.
             Natural = 0.1f;
-            if (WeatherState.SkyModel && WeatherMap.HereValid)
+            if (!Planets.AirHere)
+            {
+                Natural = 0f;           // no air, no gusts
+            }
+            else if (WeatherState.SkyModel && WeatherMap.HereValid)
             {
                 Natural = MathHelper.Clamp(0.1f
                     + 0.25f * MathHelper.Clamp(WeatherMap.HereRising, 0f, 1f)
