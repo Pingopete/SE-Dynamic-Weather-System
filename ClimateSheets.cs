@@ -41,7 +41,7 @@ namespace WeatherSurfaces
 
         private static void Draw(string named, Tally[] tallies, Place[] places, CountedPlanet planet, ICountedWeather model, double days)
         {
-            string title = model.Name + " on " + planet.Says + "; radius " + N(planet.Facts.Radius / 1000.0, "#,0.#") + " km, " + (planet.Sun.Moves ? "day " + N(planet.Sun.DaySeconds / 3600.0, "0.##") + " h" : "the sun stands still") + "; " + N(days) + " days";
+            string title = model.Name + " on " + planet.Called + "; radius " + N(planet.Facts.Radius / 1000.0, "#,0.#") + " km, " + (planet.Sun.Moves ? "day " + N(planet.Sun.DaySeconds / 3600.0, "0.##") + " h" : "the sun stands still") + "; " + N(days) + " days";
             Mix(named + "-mix.png", title, tallies);
             Maps(named + "-maps.png", title, places);
         }

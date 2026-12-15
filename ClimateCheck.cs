@@ -104,6 +104,7 @@ namespace WeatherSurfaces
                 planet.Surface = ground;
                 planet.Facts = Planets.MadeUpFacts(radius, mountains, (float)Asked("gravity", 1.0), (float)Asked("air", 1.0));
                 planet.LowGround = planet.Facts.MinRadius;
+                planet.Called = ground == "mixed" ? "a made-up planet" : ground == "ice" ? "a planet of ice" : "a planet of sand";
                 planet.Says = "a made-up planet" + (ground == "mixed" ? " with wet and dry country" : ground == "ice" ? " of ice all over" : " of sand all over") + ", mountains to " + N(mountains, "#,0") + " m";
                 if (ground != "mixed")
                     planet.Facts.Level = ground == "ice" ? "ExtremeFreeze" : "Hot";
@@ -155,6 +156,7 @@ namespace WeatherSurfaces
             planet.Facts.Span = most - least;
             planet.Facts.HillMin = least / size - 1f;
             planet.Facts.HillMax = most / size - 1f;
+            planet.Called = "the ground of " + survey.Name;
             planet.Says = "the ground of " + survey.Name + " (" + survey.Kind + ") as it was surveyed, from " + N(least - survey.LowGround, "#,0") + " to " + N(most - survey.LowGround, "#,0") + " m over its low ground" + (planet.Facts.Level == "Cozy" ? string.Empty : ", class of temperature " + planet.Facts.Level);
             return planet;
         }

@@ -45,7 +45,8 @@ namespace WeatherSurfaces
     /// <summary>The planet that the weather is counted on: what the model is told of it, whoever made it up.</summary>
     internal sealed class CountedPlanet
     {
-        public string Says = "?";           // what it is, in words
+        public string Says = "?";           // what it is, in words,
+        public string Called = "?";         // and in as few as will do, for the head of a picture
         public PlanetFacts Facts;
         public SunPath Sun;
         public float LowGround;             // metres from its middle to its low ground
