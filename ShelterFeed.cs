@@ -648,6 +648,8 @@ namespace WeatherSurfaces
             for (int i = 0; i < FloatCount; i++)
                 f[i] = 0f;
 
+            // (Every setting's value as used, already held to its range: one copy for the whole of the filling.)
+            Resolved use = Resolved.Now;
             f[0] = WeatherState.Scatter;
             f[1] = WeatherState.Probe;
             f[2] = frame.Count;
@@ -742,14 +744,14 @@ namespace WeatherSurfaces
             f[LastIndex + 2] = _mistBuilt;
             f[LastIndex + 3] = 1f;
 
-            f[WetIndex] = MathHelper.Clamp(WeatherState.WetShineFar, 0f, 20000f);
-            f[WetIndex + 1] = MathHelper.Clamp(WeatherState.Puddles, 0f, 3f);
-            f[WetIndex + 2] = MathHelper.Clamp(WeatherState.SkyLightIndoors, 0f, 1f);
+            f[WetIndex] = use.WetShineFar;
+            f[WetIndex + 1] = use.Puddles;
+            f[WetIndex + 2] = use.SkyLightIndoors;
             f[WetIndex + 3] = Sky.SkyLight != null ? 1f : 0f;
-            f[WetIndex + 4] = MathHelper.Clamp(WeatherState.PuddleSize, 0.1f, 20f);
-            f[WetIndex + 5] = MathHelper.Clamp(WeatherState.PuddleCover, 0f, 1f);
-            f[WetIndex + 6] = MathHelper.Clamp(WeatherState.WetSheen, 0f, 1f);
-            f[WetIndex + 7] = MathHelper.Clamp(WeatherState.SnowBright, 0.6f, 8f);     // (over a half: the shader takes that as these being set)
+            f[WetIndex + 4] = use.PuddleSize;
+            f[WetIndex + 5] = use.PuddleCover;
+            f[WetIndex + 6] = use.WetSheen;
+            f[WetIndex + 7] = use.SnowBright;     // (over a half: the shader takes that as these being set)
 
             // Where rain has landed on the ground round the camera.
             Land.Update(camera);
@@ -757,7 +759,7 @@ namespace WeatherSurfaces
             {
                 Put(f + LandIndex, (Vector3)(Land.Near.Middle - camera), Land.Side * Land.Cell * 0.5f);
                 Put(f + LandIndex + 4, Land.Near.East, Land.Side);
-                Put(f + LandIndex + 8, Land.Near.North, MathHelper.Clamp(WeatherState.SnowPaintFade, 0.5f, 50f) * 1000f);       // (w: the stretch what has landed fades out over, past how far it is drawn, metres)
+                Put(f + LandIndex + 8, Land.Near.North, use.SnowPaintFade * 1000f);       // (w: the stretch what has landed fades out over, past how far it is drawn, metres)
                 for (int n = 0; n < Land.Side * Land.Side; n++)
                     f[LandIndex + 12 + n] = Land.Near.Packed(n);
             }
@@ -767,7 +769,7 @@ namespace WeatherSurfaces
             {
                 Put(f + Land2Index, (Vector3)(Land.Far.Middle - camera), Land.Side * Land.Far.Cell * 0.5f);
                 Put(f + Land2Index + 4, Land.Far.East, Land.Side);
-                Put(f + Land2Index + 8, Land.Far.North, MathHelper.Clamp(WeatherState.SnowPaintFar, 1f, 100f) * 1000f);       // (w: how far off what has landed is drawn in full, metres)
+                Put(f + Land2Index + 8, Land.Far.North, use.SnowPaintFar * 1000f);       // (w: how far off what has landed is drawn in full, metres)
                 for (int n = 0; n < Land.Side * Land.Side; n++)
                     f[Land2Index + 12 + n] = Land.Far.Packed(n);
             }

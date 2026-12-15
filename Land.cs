@@ -320,7 +320,7 @@ namespace WeatherSurfaces
                 // The far square is made as wide as what is asked to be seen: out to where the snow and the wet are set to be
                 // drawn to, and the stretch they fade out over beyond that. (Laid out afresh, from what the planet has kept, if
                 // that is changed by much.)
-                float reach = (MathHelper.Clamp(WeatherState.SnowPaintFar, 1f, 100f) + MathHelper.Clamp(WeatherState.SnowPaintFade, 0.5f, 50f)) * 1000f;
+                float reach = (Resolved.Now.SnowPaintFar + Resolved.Now.SnowPaintFade) * 1000f;
                 float wide = MathHelper.Clamp(reach * 2.1f / Side, 300f, 10000f);
                 if (Math.Abs(wide - Far.Cell) > 0.08f * Far.Cell)
                 {

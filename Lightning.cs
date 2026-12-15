@@ -78,7 +78,7 @@ namespace WeatherSurfaces
                 double dt = _last == 0 ? 0.0 : Math.Min(Seconds(_last, now), 0.5);
                 _last = now;
 
-                float setting = MathHelper.Clamp(WeatherState.Lightning, 0f, 100f);
+                float setting = Resolved.Now.Lightning;
                 if (setting <= 0.001f || !WeatherState.SkyModel || dt <= 0.0)
                 {
                     if (setting <= 0.001f)
@@ -140,12 +140,12 @@ namespace WeatherSurfaces
                     // further out again: a bolt could come down out of clear air beside a cloud.)
                     double off = 150.0 * Rng.NextDouble(), way = Rng.NextDouble() * Math.PI * 2.0;
                     Vector3D aside = (Vector3D)east * (Math.Cos(way) * off) + (Vector3D)north * (Math.Sin(way) * off);
-                    bool bolt = Rng.NextDouble() < MathHelper.Clamp(WeatherState.LightningBolts, 0f, 1f);
+                    bool bolt = Rng.NextDouble() < Resolved.Now.LightningBolts;
 
                     // Of those that do not come to ground, some are seen all the same: a channel that runs out sideways under
                     // the cloud base, a kilometre or several long, forking as it goes, and ends in the air or in the cloud
                     // further along. It is drawn as a bolt is, growing along its length and then blazing.
-                    bool across = !bolt && Rng.NextDouble() < MathHelper.Clamp(WeatherState.LightningAcross, 0f, 1f);
+                    bool across = !bolt && Rng.NextDouble() < Resolved.Now.LightningAcross;
                     Vector3D acrossFrom = chosen.Cloud, acrossTo = chosen.Cloud;
                     if (across)
                     {
@@ -154,7 +154,7 @@ namespace WeatherSurfaces
                         if (tall > 1.0)
                         {
                             up /= tall;
-                            double depth = MathHelper.Clamp(WeatherState.SkyDepth, 300f, 12000f);
+                            double depth = Resolved.Now.SkyDepth;
                             double heading = Rng.NextDouble() * Math.PI * 2.0, length = 1200.0 + 4000.0 * Rng.NextDouble() * Rng.NextDouble();
                             Vector3D along = (Vector3D)east * Math.Cos(heading) + (Vector3D)north * Math.Sin(heading);
                             acrossFrom = chosen.Cloud + aside - up * (0.4 * depth + 40.0 + 80.0 * Rng.NextDouble());        // just under the base
@@ -167,7 +167,7 @@ namespace WeatherSurfaces
                     // six, and some are quick and some drawn out, each about its usual value as such things are (a bell curve,
                     // cut off at its ends). The setting scales the whole: the strokes further apart and longer in dying, and
                     // more of them.
-                    float asked = MathHelper.Clamp(WeatherState.LightningLength, 0.2f, 5f);
+                    float asked = Resolved.Now.LightningLength;
                     float stretch = asked * MathHelper.Clamp(1f + 0.3f * Bell(), 0.4f, 2f);
                     int strokes = (int)MathHelper.Clamp((float)Math.Round((2.6f + 1.1f * Bell()) * (float)Math.Sqrt(asked)), 1f, 8f);
                     // A bolt first finds its way down, faintly, and blazes when it touches: and it nearly always strikes
@@ -265,7 +265,7 @@ namespace WeatherSurfaces
         // which is what ends it: plain at five kilometres, faint at fifteen, gone by twenty-five or so.
         private static float Loudness(Flash flash, double far)
         {
-            float setting = MathHelper.Clamp(WeatherState.ThunderVolume, 0f, 2f);
+            float setting = Resolved.Now.ThunderVolume;
             if (setting <= 0.001f || WeatherState.AirPressure < 0.05f)
                 return 0f;
             return setting * flash.Power * Carries(far) * (WeatherState.IndoorsHere ? 0.6f : 1f);
@@ -328,7 +328,7 @@ namespace WeatherSurfaces
                 // the volume setting and whether they are indoors. So it is reckoned as out of doors, and left unmade
                 // only if under half of what can be heard: the volume would have to be more than doubled in those
                 // seconds for it to be missed, and then the game's own thunder is played in its place.
-                float most = MathHelper.Clamp(WeatherState.ThunderVolume, 0f, 2f) * flash.Power;
+                float most = Resolved.Now.ThunderVolume * flash.Power;
                 Func<double, bool> heard = nearest => most * Carries(nearest) > 0.003f;
                 return System.Threading.Tasks.Task.Run(() => ThunderSynth.Make(topL, endL, across, eye, strokes, seed, tune, heard));
             }
@@ -344,7 +344,7 @@ namespace WeatherSurfaces
         {
             try
             {
-                float setting = MathHelper.Clamp(WeatherState.ThunderVolume, 0f, 2f);
+                float setting = Resolved.Now.ThunderVolume;
                 if (setting <= 0.001f || WeatherState.AirPressure < 0.05f)
                     return;
 
@@ -454,10 +454,11 @@ namespace WeatherSurfaces
         public static void Fill(Vector3D camera, out Vector4 at0, out Vector4 to0, out Vector4 hue0, out Vector4 at1, out Vector4 to1, out Vector4 hue1)
         {
             hue0 = hue1 = Vector4.One;
-            float colour = MathHelper.Clamp(WeatherState.LightningColour, 0f, 2f);
+            Resolved use = Resolved.Now;
+            float colour = use.LightningColour;
             at0 = at1 = Vector4.Zero;
             to0 = to1 = new Vector4(0f, 0f, 0f, -1f);
-            float light = MathHelper.Clamp(WeatherState.LightningLight, 0f, 8f);
+            float light = use.LightningLight;
             long now = System.Diagnostics.Stopwatch.GetTimestamp();
             float best0 = 0f, best1 = 0f;
             lock (Sync)

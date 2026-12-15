@@ -454,6 +454,8 @@ namespace WeatherSurfaces
         {
             _generation++;
             _planet = null;
+            // (Whoever asked for this has just set the settings: their values as used are worked out now.)
+            Resolved.Fresh();
             // (The made-up planet is the size the pictures of it are drawn at: 60 km unless a check sets Sky.TestRadius.
             // The weather is stepped on a planet of that size, as the game steps it on a real one, so a picture of
             // another size shows what the model makes there today and not the 60 km planet's weather stretched over it.
@@ -530,11 +532,12 @@ namespace WeatherSurfaces
             float frozen = 0f, frozenFalls = 0f, frozenCloud = 0f, mild = 0f, mildFalls = 0f, mildCloud = 0f;
             float frozenDrawn = 0f, mildDrawn = 0f, frozenTowers = 0f, mildTowers = 0f;
             float frozenLands = 0f, frozenFell = 0f, mildLands = 0f, mildFell = 0f, frozenDry = 0f, mildDry = 0f;
-            float coverSet = MathHelper.Clamp(WeatherState.CloudCover, 0.1f, 10f);     // (the cover the drawing is given, as it is set)
+            float coverSet = Resolved.Now.CloudCover;     // (the cover the drawing is given, as it is set)
+            float dailySet = Resolved.Now.DailyHeating;
             for (int at = 0; at < FN; at++)
             {
                 // (How often it is falling, and how much cloud there is, on frozen ground against the rest.)
-                if (Warm[at] + 14f * Swing(Heat[at], MathHelper.Clamp(WeatherState.DailyHeating, 0f, 3f)) < 0f)
+                if (Warm[at] + 14f * Swing(Heat[at], dailySet) < 0f)
                 {
                     frozen += 1f;
                     frozenFalls += Rain[at] > 0.05f ? 1f : 0f;
@@ -958,13 +961,16 @@ namespace WeatherSurfaces
             Vector3 sun;
             lock (Sync)
                 sun = _sun;
-            float daily = MathHelper.Clamp(WeatherState.DailyHeating, 0f, 3f);
+            // (The settings' values as used, worked out afresh as each step begins: this is the model's own thread, and its
+            // step uses one set of them from beginning to end whatever the menu does meanwhile.)
+            Resolved use = Resolved.Fresh();
+            float daily = use.DailyHeating;
 
             // (For what lands on the ground: the time this step stands for as the player has it, since how fast
             // surfaces cover over and clear is set in the player's seconds. And the one scale on all the rain there is.)
             float laidSeconds = dt / Math.Max(WeatherState.SpeedNow, _runIn > 0 ? 1f : 0.05f);
             float laidBuild = Math.Max(WeatherState.BuildNow, 1f), laidFade = Math.Max(WeatherState.DryingNow, 1f);
-            float laidAmount = MathHelper.Clamp(WeatherState.PrecipDensity, 0f, 10f);
+            float laidAmount = use.PrecipDensity;
             Parallel.For(0, FineH, y =>
             {
                 float gy = (y + 0.5f) / FineH * H;
@@ -1104,7 +1110,7 @@ namespace WeatherSurfaces
                 swirl.At = Vector3.Normalize(swirl.At + (eastWay * east + northWay * north) * (dt / radius));
             }
 
-            int wanted = _checkSystems >= 0 ? _checkSystems : MathHelper.Clamp((int)(WeatherState.SkySystems + 0.5f), 0, 10);
+            int wanted = _checkSystems >= 0 ? _checkSystems : MathHelper.Clamp((int)(Resolved.Now.SkySystems + 0.5f), 0, 10);
             if (Swirls.Count < wanted && Chance() < 0.25)
             {
                 // What kind, where, how big and how strong. Not all alike, and not evenly spread between a least and a most
@@ -1328,7 +1334,7 @@ namespace WeatherSurfaces
             float lat = (float)Math.Asin(MathHelper.Clamp(way.Y, -1f, 1f)), lon = (float)Math.Atan2(way.Z, way.X);
             float fx = (lon + MathHelper.Pi) / MathHelper.TwoPi * FineW - 0.5f, fy = (0.5f - lat / MathHelper.Pi) * FineH - 0.5f;
             return Between(Warm, FineW, FineH, fx, fy)
-                + 14f * Swing(Between(Heat, FineW, FineH, fx, fy), MathHelper.Clamp(WeatherState.DailyHeating, 0f, 3f));
+                + 14f * Swing(Between(Heat, FineW, FineH, fx, fy), Resolved.Now.DailyHeating);
         }
 
         /// <summary>
@@ -1416,7 +1422,7 @@ namespace WeatherSurfaces
             HereWind = new Vector3(-sinLon, 0f, cosLon) * windEast + new Vector3(-sinLat * cosLon, cosLat, -sinLat * sinLon) * windNorth;
             HereRain = MathHelper.Clamp(Between(Rain, FineW, FineH, fx, fy), 0f, 1f);
             HereCloud = Math.Max(Between(_cloud, FineW, FineH, fx, fy), 0f);
-            HereWarmth = Between(Warm, FineW, FineH, fx, fy) + 14f * Swing(Between(Heat, FineW, FineH, fx, fy), MathHelper.Clamp(WeatherState.DailyHeating, 0f, 3f));
+            HereWarmth = Between(Warm, FineW, FineH, fx, fy) + 14f * Swing(Between(Heat, FineW, FineH, fx, fy), Resolved.Now.DailyHeating);
             // How damp the air is here: what it holds against what it could hold at this warmth (0 dry, 1 holding all it can).
             HereDamp = MathHelper.Clamp(Between(_humid, FineW, FineH, fx, fy) / Math.Max(Saturation(HereWarmth), 0.05f), 0f, 1.2f);
             HereSnow = Between(LaidSnow, FineW, FineH, fx, fy);
@@ -1460,6 +1466,7 @@ namespace WeatherSurfaces
         private static void Fill(byte[] into, int show)
         {
             float[] looked = null;
+            float dailyNow = Resolved.Now.DailyHeating;
             if (show != 0)
             {
                 looked = Looked;
@@ -1468,7 +1475,7 @@ namespace WeatherSurfaces
                     switch (show)
                     {
                         case 1: looked[at] = Wet[at]; break;
-                        case 2: looked[at] = (Warm[at] + 14f * Swing(Heat[at], MathHelper.Clamp(WeatherState.DailyHeating, 0f, 3f)) + 30f) / 70f; break;     // as the sun has left it just now
+                        case 2: looked[at] = (Warm[at] + 14f * Swing(Heat[at], dailyNow) + 30f) / 70f; break;     // as the sun has left it just now
                         case 3: looked[at] = _humid[at] / 1.2f; break;
                         case 4: looked[at] = (float)Math.Sqrt(AirE[at] * AirE[at] + AirN[at] * AirN[at]) / 35f; break;
                         case 5: looked[at] = 0.5f + Rise[at] * 0.5f; break;
@@ -1479,7 +1486,6 @@ namespace WeatherSurfaces
 
             float[] clouds = _cloud, humid = _humid;
             float span = _span, lowShare = _lowShare, liftSpan = Math.Max(GroundLift, 1f);
-            float dailyNow = MathHelper.Clamp(WeatherState.DailyHeating, 0f, 3f);
 
             Parallel.For(0, FineH, y =>
             {

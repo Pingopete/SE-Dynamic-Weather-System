@@ -91,6 +91,8 @@ namespace WeatherSurfaces
 
             // Which planet this is: said once for the whole update, before anything else asks (Planets.cs).
             Planets.Update();
+            // And every setting's value as used on that planet, worked out once for the whole update (Resolved.cs).
+            Resolved.Fresh();
             Perf.Took("game: planet", updateStarted);
 
             if (_reloadPending)
@@ -259,6 +261,7 @@ namespace WeatherSurfaces
                 ShelterFeed.Dispose();
                 Scene.Reset();
                 Planets.Reset();
+                Resolved.Reset();
 
                 // On a hot reload the next copy re-adds the same folder a moment later; taking it out in between
                 // would let a shader compiled in that gap miss the overlay.
