@@ -17,7 +17,7 @@
 #   ... -Only EarthLike,Satreus                                                           only these, by the name of their generator
 #   ... -Pictures <folder>                                                                a sheet of maps for each planet as well
 #   ... -Save <folder>                                                                    the survey of each planet in a file, for other tools to run the weather over (GroundSurvey.Open)
-#   ... -Save <folder> -Stages                                                            and the two readings before the last beside it, <name>.coarse.ground and <name>.refining.ground (tools\pace-check.ps1 -Coarse)
+#   ... -Save <folder> -Stages                                                            and the two readings before the last beside it, <name>.coarse.ground and <name>.refining.ground (tools\weather-list.ps1 -Coarse)
 #   ... -Overrides <file>                                                                 with this file of overrides on every planet listed (see ground-overrides-example.txt)
 #   ... -Check                                                                            the checks of the survey and of the sun's path instead; the last line is SURVEY CHECK PASSED or SURVEY CHECK FAILED
 # Nothing is written but the pictures and the files asked for.

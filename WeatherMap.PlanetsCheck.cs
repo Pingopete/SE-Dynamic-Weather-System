@@ -85,7 +85,7 @@ namespace WeatherSurfaces
 
         /// <summary>
         /// One planet's new weather, begun as the game begins it and run on for so many of the sun's days at time speed 1, step by step, and what share of the time
-        /// each kind of weather has. It is counted as in section 12 of docs-research\refactor\build-model.md, so that the two tables can be laid side by side: the first third is
+        /// each kind of weather has. (Dust blows besides: wherever the conditions have more than a tenth of it.) It is counted as in section 12 of docs-research\refactor\build-model.md, so that the two tables can be laid side by side: the first third is
         /// thrown away; at every seventh step each place has a share under showers and under thunder, and the rest of it is the first of these that fits: steady rain (over
         /// 0.1), fog (over 0.5), drizzle (over 0.2), overcast (cover over 0.85), broken (over 0.5), scattered (over 0.08), clear. `asked`: ground, radius, gravity, level,
         /// density, limit, hillmin, hillmax, sky, days. The first line it gives is the row of the table, and the rest what there is to say of it.
@@ -118,7 +118,7 @@ namespace WeatherSurfaces
                 Conditions told = Conditions.Blank();
                 broken += weather.Broken(told);
                 var share = new double[ShareNames.Length];
-                double cover = 0.0, warm = 0.0, wind = 0.0, snow = 0.0, falls = 0.0, lows = 0.0, high = 0.0, coldest = 1e9, warmest = -1e9, hardest = 0.0, tallest = 0.0, dusty = 0.0, over = 0.0, lids = 0.0;
+                double cover = 0.0, warm = 0.0, wind = 0.0, snow = 0.0, falls = 0.0, lows = 0.0, high = 0.0, coldest = 1e9, warmest = -1e9, hardest = 0.0, tallest = 0.0, dusty = 0.0, over = 0.0, lids = 0.0, blows = 0.0;
                 double ends = facts.Radius + facts.AirLimit - weather._lowGround;     // how far over the low ground the game's air ends
                 int tellings = 0;
                 var row = new double[FineH][];
@@ -185,6 +185,7 @@ namespace WeatherSurfaces
                         tellings++;
                         over += Mean(at => told.Cells[at].Top > ends ? 1f : 0f);
                         lids += Mean(at => told.Cells[at].Lid > ends ? 1f : 0f);
+                        blows += Mean(at => told.Cells[at].Dust > 0.1f ? 1f : 0f);
                     }
                 }
 
@@ -192,7 +193,7 @@ namespace WeatherSurfaces
                 double per = 1.0 / Math.Max(looks, 1), water = Mean(at => weather._land.Water[at]), dry = Mean(at => weather._land.Water[at] < 0.2f && weather._land.Dust[at] > 0.3f ? 1f : 0f), ice = Mean(at => weather._land.Frozen[at] > 0.5f ? 1f : 0f);
                 string P(double value) => (100.0 * value).ToString("0.0", c);
                 said.Append("| " + weather._name + ", " + (weather._radius / 1000f).ToString("0.#", c) + " km | " + air.Air.ToString("0.##", c) + " | " + string.Join(" | ", share.Select(one => P(one * per))) + " | " + (warm * per).ToString("0", c) + " | " + (cover * per).ToString("0.00", c)
-                    + " | " + (high * per).ToString("0.00", c) + " | " + (wind * per).ToString("0.0", c) + " | " + (100.0 * snow / Math.Max(falls, 1e-9)).ToString("0", c) + " | " + (lows * per).ToString("0", c) + " |\n");
+                    + " | " + (high * per).ToString("0.00", c) + " | " + P(blows / Math.Max(tellings, 1)) + " | " + (wind * per).ToString("0.0", c) + " | " + (100.0 * snow / Math.Max(falls, 1e-9)).ToString("0", c) + " | " + (lows * per).ToString("0", c) + " |\n");
                 said.Append("  " + facts.Level + ", " + facts.SurfaceGravity.ToString("0.##", c) + " g, weather " + (air.Depth / 1000f).ToString("0.0", c) + " km deep (x" + Resolved.Now.Planet.AirDepth.ToString("0.00", c) + "); desert on " + P(dry) + "% of it, ice and snow on " + P(ice) + "%, the ground gives "
                     + water.ToString("0.00", c) + " of water; " + weather._runInWhole + " quick steps in " + took.ToString("0.0", c) + " s on " + QuickThreads + " threads, cover then " + first.ToString("0.00", c) + "; " + steps + " steps of " + air.Dt.ToString("0", c) + " s, " + looks + " looks; "
                     + coldest.ToString("0", c) + " to " + warmest.ToString("0", c) + " C, the hardest wind on the ground " + hardest.ToString("0", c) + " m/s, the highest top " + (tallest / 1000.0).ToString("0.0", c) + " km over the low ground, where the game's air ends " + (ends / 1000.0).ToString("0.0", c) + " km up (a storm could stand above it over " + P(over / Math.Max(tellings, 1)) + "% of the ground, ordinary cloud over "
@@ -206,9 +207,9 @@ namespace WeatherSurfaces
 
                 double rains = (share[5] + share[6] + share[7] + share[8]) * per, thunder = share[8] * per, mean = cover * per, degrees = warm * per;
                 Line(broken == 0, broken + " numbers of the conditions are none");
-                Line(mean > 0.005 && mean < 0.85, "cover of " + mean.ToString("0.00", c) + " on the mean: " + (mean < 0.5 ? "no weather to speak of" : "never to be seen through"));
+                Line((mean > 0.005 || blows > 0.005 * tellings) && mean < 0.85, "cover of " + mean.ToString("0.00", c) + " on the mean: " + (mean < 0.5 ? "no weather to speak of, and no dust either" : "never to be seen through"));
                 Line(rains < 0.35, "it rains or snows for " + P(rains) + "% of the time");
-                Line(rains > 0.0005 || dry > 0.9, "nothing ever falls");     // (where all of the ground is desert nothing need fall)
+                Line(rains > 0.0005 || dry > 0.9 || water < 0.1, "nothing ever falls");     // (where all of the ground is desert, or there is no water in it, nothing need fall)
                 Line(degrees > -90.0 && degrees < 60.0, "it is " + degrees.ToString("0", c) + " degrees on the mean");
                 Line(wind * per < 15.0, "the wind on the ground is " + (wind * per).ToString("0", c) + " m/s on the mean");
                 for (int k = 2; k < share.Length; k++)
