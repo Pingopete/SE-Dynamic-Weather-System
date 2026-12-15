@@ -544,7 +544,7 @@ namespace WeatherSurfaces
             Conditions.Clear();
             if (left)
             {
-                Planets.Surveyed(planet.EntityId, begun._lowShare, begun._lowGround, false);
+                Planets.SurveyedBefore(planet.EntityId, begun._lowShare, begun._lowGround);
                 int generation = _generation;
                 Task.Factory.StartNew(() => begun.Run(generation, seed, false), TaskCreationOptions.LongRunning);
             }

@@ -525,13 +525,17 @@ namespace WeatherSurfaces
         /// <summary>
         /// The weather model's measure of a planet's low ground, when it has read the ground (game thread). It is kept
         /// by the planet's number, so it stays while the model is switched off or begun again on the same planet.
-        /// `atOnce`: the weather is waiting for the ground, and its first reading is finished here and now (a tenth of a second).
         /// </summary>
-        public static void Surveyed(long key, float lowShare, float lowGround, bool atOnce = true)
+        public static void Surveyed(long key, float lowShare, float lowGround)
+        {
+            GroundSurvey.LowGroundIs(key, lowGround);
+            SurveyedBefore(key, lowShare, lowGround);
+        }
+
+        /// <summary>The same for a planet come back to, whose weather has its ground with it and waits for no reading: the ground survey is left to come to it in its own time.</summary>
+        public static void SurveyedBefore(long key, float lowShare, float lowGround)
         {
             _survey = new Survey { Key = key, LowShare = lowShare, LowGround = lowGround };
-            if (atOnce)
-                GroundSurvey.LowGroundIs(key, lowGround);
             PlanetFrame now = _now;
             if (now.Sky == null || now.Sky.Key != key)
                 return;

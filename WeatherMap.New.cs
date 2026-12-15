@@ -329,16 +329,24 @@ namespace WeatherSurfaces
                     lock (Stepping)
                     {
                         Paced(speed);
+                        float step = _air.Dt;
                         double weatherNow;
                         lock (Time)
                         {
-                            if (_owed < _air.Dt)
+                            if (_owed < step)
                                 break;
                             weatherNow = _clock + _owed;
-                            _owed -= _air.Dt;
+                            _owed -= step;
                         }
 
-                        Told(weatherNow, (int)MathHelper.Clamp(EasedOver * speed / _air.Dt, 1f, 60f));
+                        Told(weatherNow, (int)MathHelper.Clamp(EasedOver * speed / step, 1f, 60f));
+                        if (_air.Dt != step)
+                        {
+                            // (The sun goes another way than it did, and a step with it: the clock gets what this one takes.)
+                            lock (Time)
+                                _owed += step - _air.Dt;
+                        }
+
                         Step();
                     }
                 }
@@ -636,6 +644,12 @@ namespace WeatherSurfaces
             into.LowGround = _key == 0L ? Planets.Now.LowGround : _lowGround;       // (a made-up planet's is in its made-up record)
             into.Depth = _air.Depth;
             _air.Tell(into.Cells);
+
+            // (Over a deep deck on high ground the high sheet would come out over the greatest height there is for cloud: there it is as deep as there is room for.)
+            Condition[] cells = into.Cells;
+            for (int at = 0; at < FN; at++)
+                if (cells[at].HighBase + cells[at].HighDeep > cells[at].Top)
+                    cells[at].HighDeep = Math.Max(cells[at].Top - cells[at].HighBase, 0f);
         }
 
         // On the stepping thread, each time the map goes to the drawing: the conditions are given out if there has been a step
