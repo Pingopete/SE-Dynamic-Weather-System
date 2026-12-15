@@ -79,12 +79,16 @@ namespace WeatherSurfaces
                 Volatile.Write(ref _now, null);
             }
 
+            // (Other rain is the same cells raining otherwise: the next interval has it, and the sky stays.)
+            if (_rule.Rains != use.ModelRain)
+                _rule = _rule.Raining(use.ModelRain);
+
             Finish(false, true);
             CloudInterval now = _now;
             double clock = view.Clock, length = now == null ? 0.0 : now.To - now.From;
             float moved = now == null ? float.MaxValue : (now.Foot - foot).Length() * _rule.Radius, reach = Reach(0);
             bool lost = now == null || moved > 0.25f * reach || clock < now.From - 1.0 || clock > now.To + length;
-            bool due = lost || clock > now.From + 0.6 * length || moved > 0.02f * reach || now.Above > 2f * above + 500f || above > 2f * now.Above + 500f;
+            bool due = lost || now.Rule.Rains != _rule.Rains || clock > now.From + 0.6 * length || moved > 0.02f * reach || now.Above > 2f * above + 500f || above > 2f * now.Above + 500f;
             if (lost)
             {
                 // First seen, or jumped to: a few hundredths of a second, once, rather than old cloud or none. (Whatever was being made was for somewhere else.)
@@ -157,6 +161,7 @@ namespace WeatherSurfaces
                             To.Make(last.Weather && last.Key == first.Key ? last : first, end);
                     }
 
+                    into.Rule = rule;
                     into.Make(rule, From, To, foot, reach, above);
                 }
 
@@ -214,7 +219,6 @@ namespace WeatherSurfaces
                 _baseHigh = _baseHighMaking;
             }
 
-            made.Rule = _rule;
             Volatile.Write(ref _now, made);
             Made++;
         }

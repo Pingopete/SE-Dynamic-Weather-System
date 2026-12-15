@@ -343,6 +343,70 @@ namespace WeatherSurfaces
             return null;
         }
 
+        /// <summary>
+        /// The single clouds, where the planet has the most showers: with another "Rain and snow" they are the same clouds at the
+        /// same places, and each rains so many times as hard.
+        /// </summary>
+        public static string ControlsCells(int steps)
+        {
+            var said = new StringBuilder();
+            CultureInfo c = CultureInfo.InvariantCulture;
+            WeatherMap was = _now;
+            try
+            {
+                TurnBack();
+                Resolved.Fresh();
+                WeatherMap map = MadeUpNew();
+                map.Followed(steps, 1);
+                Conditions told = Conditions.Blank();
+                map.FillNew(told);
+                told.Finish();
+                var view = new ConditionsView(told, told, 0f, map._clock, 120.0);      // (never given out, so nothing is given back)
+                var air = new CellField();
+                air.Make(view, view.Clock);
+                int wettest = 0;
+                for (int at = 1; at < FN; at++)
+                    if (map._air.Showers[at] > map._air.Showers[wettest])
+                        wettest = at;
+                Vector3 foot = Conditions.Way(wettest % FineW, wettest / FineW);
+                float[] reach = { 8000f, 20000f, 40000f };
+                var rule = new CellRule(view.LowGround, view.Depth, 20261215u);
+                var plain = new CellSet();
+                rule.Find(air, foot, reach, plain);
+                foreach (float rains in new[] { 1f, 0f, 0.5f, 2f })
+                {
+                    var set = new CellSet();
+                    rule.Raining(rains).Find(air, foot, reach, set);
+                    int cells = 0, raining = 0, other = 0, wrong = 0;
+                    double falls = 0.0;
+                    for (int kind = 0; kind < 3; kind++)
+                    {
+                        other += set.Count[kind] == plain.Count[kind] ? 0 : 1;
+                        for (int n = 0; n < Math.Min(set.Count[kind], plain.Count[kind]); n++)
+                        {
+                            Cell a = plain.Cells[kind][n], b = set.Cells[kind][n];
+                            cells++;
+                            raining += b.Rain > 0.01f ? 1 : 0;
+                            falls += b.Rain;
+                            other += a.Way == b.Way && a.Radius == b.Radius && a.Height == b.Height && a.Spread == b.Spread && a.Body == b.Body && a.Age == b.Age && a.Strength == b.Strength && a.Charge == b.Charge && a.Base == b.Base ? 0 : 1;
+                            wrong += b.Rain == Math.Min(a.Rain * rains, 1f) ? 0 : 1;
+                        }
+                    }
+
+                    bool holds = other == 0 && wrong == 0 && (rains > 0f ? raining > 0 : raining == 0);
+                    said.Append(holds ? "  ok     " : "  FAULT  ").Append("the single clouds with rain at " + rains.ToString("0.#", c) + ": " + cells + " of them, " + raining + " raining, " + falls.ToString("0.0", c) + " in all; " + other + " are other clouds, " + wrong + " rain otherwise than so many times as hard\n");
+                }
+            }
+            finally
+            {
+                TurnBack();
+                _checkSystems = -1;
+                _now = was;
+            }
+
+            return said.ToString();
+        }
+
         /// <summary>How soon a control shows: from a weather that has settled, one control moved, how much of the sky has cloud and how warm it is after each so many steps. For the menu's words.</summary>
         public static string ControlsSoon(string control, float to, int steps, int every)
         {
