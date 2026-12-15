@@ -74,3 +74,6 @@ foreach ($n in ($Places -split "," | ForEach-Object { [int]$_ })) {
     $a[0] = [byte[]]$cells; $a[1] = [string](Join-Path $Out ($names[$n] + $Tag + ".png")); $a[2] = [int]$n
     Write-Host ("{0}" -f $plugin.GetType("WeatherSurfaces.Sky").GetMethod("Picture", $all).Invoke($null, $a))
 }
+# (Every shader the game can ask for is to be in the list the build warms, in both positions of the switch "New weather system": after a build this must say that none was built.)
+$bin = $plugin.GetType("WeatherSurfaces.ShaderBin")
+Write-Host ("shaders: {0} built in this run, {1} read from those kept" -f $bin.GetField("_built", $all).GetValue($null), $bin.GetField("_read", $all).GetValue($null))

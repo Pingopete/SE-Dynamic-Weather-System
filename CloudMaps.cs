@@ -29,7 +29,7 @@ namespace WeatherSurfaces
     internal static unsafe class CloudMaps
     {
         public const int Levels = 5;
-        private const int Texels = 512, FloorTexels = 256, SpanTexels = 64, SpanCopies = 5, SliceLayers = 8, FloorLayers = 4, NestNumbers = 37, SetMost = 6;
+        private const int Texels = 512, FloorTexels = 256, SpanTexels = 64, SpanCopies = 5, SliceLayers = 8, FineLayers = 15, FineSquares = 2, FloorLayers = 4, NestNumbers = 38, SetMost = 6;
         private const float StockHalf = 3200f;          // half the innermost square's width where the weather is 5,700 m deep, metres
         private const double Round = 400.0;             // the edge noise rides with the wind for so many seconds of the weather's clock before it begins again
 
@@ -258,13 +258,16 @@ namespace WeatherSurfaces
 
                 // Which squares to draw: the smallest, and one more; or all.
                 // (All too when the height that the bases are kept less has changed: what was drawn with the old one would be read with the new.)
-                bool all = wait || other || !_good || _baseRef != held || view.Rate > 1000.0;
-                _turn = _turn % (Levels - 1) + 1;
+                bool all = wait || other || !_good || _baseRef != held;
+                // (One square a frame: the innermost every other time, the rest in turn between. What has drifted since a square was drawn is made good where it is read, and nothing grows by more than a hand's breadth in eight frames.)
+                _turn = (_turn + 1) % (2 * (Levels - 1));
+                int due = (_turn & 1) == 0 ? 0 : _turn / 2 + 1;
                 _outward = Resolved.Now.WxEdges ? CloudLooks.Put(Nest, 22, view.Depth) : Bare(view.Depth);
                 uint draw = 0u;
                 for (int level = 0; level < Levels; level++)
                 {
-                    if (!(all || level == 0 || level == _turn || !Squares[level].Good))
+                    // (And one whose turn has not come, when the weather has gone on so far since it was drawn that its clouds have grown: at a high time speed.)
+                    if (!(all || level == due || !Squares[level].Good || Math.Abs(_clock - Squares[level].Drawn) > 10.0))
                         continue;
                     draw |= 1u << level;
                     Place(ref Squares[level], foot, half * (1 << level), view, all && !_good || other);
@@ -365,6 +368,13 @@ namespace WeatherSurfaces
                 Nest[16 + k] = new Vector4(q.Middle, q.WindN * since);
             }
 
+            // Which is the first square where small cloud is laid out as an even share (PSFloor): where its spots are too coarse for the small cells, or where those end.
+            int even = Levels;
+            for (int k = Levels - 1; k >= 0; k--)
+                if (2f * _half * (1 << k) / Texels > 0.35f * 0.3f * 0.16f * view.Depth || _half * (1 << k) * 1.42f > 0.6f * _shown.Reach[0])
+                    even = k;
+            Nest[37] = new Vector4(even, FineSquares, 0f, 0f);
+
             fixed (Vector4* p = Nest)
                 context.UpdateSubresource(new DataBox((IntPtr)p), _nest);
         }
@@ -427,7 +437,11 @@ namespace WeatherSurfaces
 
         // ---- drawing ------------------------------------------------------------------------------------------------------
 
-        private static void PutPass(DeviceContext context, ConditionsView view, int level, float since, int texels, float groundLift, float trail)
+        // Where a square's slices begin in the array, and how many layers it has: the nearest squares have 43 heights, the others 22 (CloudShape.hlsl, SliceFirst). The last layer is what the cells there are like.
+        private static int SliceFirst(int level) => level < FineSquares ? level * FineLayers : FineSquares * (FineLayers - SliceLayers) + level * SliceLayers;
+        private static int SliceCount(int level) => level < FineSquares ? FineLayers : SliceLayers;
+
+        private static void PutPass(DeviceContext context, ConditionsView view, int level, float since, int texels, float groundLift, float trail, int from = 0)
         {
             float half = _half * (1 << level), texel = 2f * half / Texels, depth = view.Depth, margin = Math.Max(8f * half / Texels, 1.15f * _outward) + 10f;
             ref Square q = ref Squares[level];
@@ -437,7 +451,7 @@ namespace WeatherSurfaces
             lean = lean.LengthSquared() > 1e-4f ? Vector2.Normalize(lean) : new Vector2(1f, 0f);
             var data = new PassData
             {
-                X = new Vector4(since, half, margin, texels), Y = new Vector4(level, texel, 0f, 0f), S = new Vector4(lean.X, lean.Y, trail, groundLift),
+                X = new Vector4(since, half, margin, texels), Y = new Vector4(level, texel, from, 0f), S = new Vector4(lean.X, lean.Y, trail, groundLift),
                 E = new Vector4(_shown.Reach[0], _shown.Reach[1], 0.3f * 0.16f * depth, 0.3f * 0.45f * depth),
             };
             context.UpdateSubresource(ref data, _pass);
@@ -485,15 +499,21 @@ namespace WeatherSurfaces
             {
                 if ((draw >> level & 1u) == 0u)
                     continue;
-                // The domes: the greatest of them all, in eight pictures at once.
-                PutPass(context, view, level, since, Texels, groundLift, trail);
+                // The domes: the greatest of them all, in eight pictures at once; the nearest squares have twice as many heights and are gone over twice.
+                int first = SliceFirst(level), what = SliceCount(level) - 1;
                 var targets = new RenderTargetView[SliceLayers];
-                Array.Copy(_slices.Targets, level * SliceLayers, targets, 0, SliceLayers);
-                for (int n = 0; n < SliceLayers; n++)
-                    context.ClearRenderTargetView(targets[n], n < SliceLayers - 1 ? new RawColor4(nothing, nothing, nothing, nothing) : new RawColor4(0f, 0f, 0f, 0f));
-                Into(context, Texels, targets);
+                targets[SliceLayers - 1] = _slices.Targets[first + what];
+                context.ClearRenderTargetView(targets[SliceLayers - 1], new RawColor4(0f, 0f, 0f, 0f));
                 context.OutputMerger.SetBlendState(_most);
-                Squared(context, _vsDomes, _psDomes, 46, _shown.Domes, _shown.DomeCount);
+                for (int from = 0; from < what; from += SliceLayers - 1)
+                {
+                    PutPass(context, view, level, since, Texels, groundLift, trail, from);
+                    Array.Copy(_slices.Targets, first + from, targets, 0, SliceLayers - 1);
+                    for (int n = 0; n < SliceLayers - 1; n++)
+                        context.ClearRenderTargetView(targets[n], new RawColor4(nothing, nothing, nothing, nothing));
+                    Into(context, Texels, targets);
+                    Squared(context, _vsDomes, _psDomes, 46, _shown.Domes, _shown.DomeCount);
+                }
 
                 // The swells of the even sheet, and where the base hangs lower: added up.
                 PutPass(context, view, level, since, FloorTexels, groundLift, trail);
@@ -609,7 +629,7 @@ namespace WeatherSurfaces
                 _flat = new RasterizerState(device, new RasterizerStateDescription { CullMode = CullMode.None, FillMode = FillMode.Solid, IsDepthClipEnabled = false });
                 _nest = new Buffer(device, 16 * NestNumbers, ResourceUsage.Default, BindFlags.ConstantBuffer, CpuAccessFlags.None, ResourceOptionFlags.None, 0);
                 _pass = new Buffer(device, sizeof(PassData), ResourceUsage.Default, BindFlags.ConstantBuffer, CpuAccessFlags.None, ResourceOptionFlags.None, 0);
-                _slices = new Layers(device, Texels, SliceLayers * Levels, 1, Format.R16G16B16A16_Float);
+                _slices = new Layers(device, Texels, SliceFirst(Levels), 1, Format.R16G16B16A16_Float);
                 _floor = new Layers(device, FloorTexels, FloorLayers * Levels, 1, Format.R16G16B16A16_Float);
                 _high = new Layers(device, FloorTexels, Levels, 1, Format.R16G16B16A16_Float);
                 _swell = new Layers(device, FloorTexels, Levels, 1, Format.R16G16B16A16_Float);

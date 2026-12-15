@@ -260,7 +260,8 @@ namespace WeatherSurfaces
             string build = "build " + (Plugin.BuildStamp ?? "?") + "  (load #" + Plugin.LoadGeneration + ")   ";
             MyGuiControlLabel heading = Label(build + "Alt+W closes", new Vector2(-0.075f, y + 0.003f), 0.46f, "White");
             Add(heading);
-            _readouts.Add(new ReadoutBinding(heading, () => { string warning = Faults.Heading(); return build + (warning.Length > 0 ? warning : "Alt+W closes"); },
+            // (And after those, that there is no air where you are: whatever is set here, no weather can be.)
+            _readouts.Add(new ReadoutBinding(heading, () => { string warning = Faults.Heading(); return build + (warning.Length > 0 ? warning : Planets.AirHere ? "Alt+W closes" : "NO AIR HERE, SO NO WEATHER"); },
                 () => Faults.Heading().Length > 0 ? "Red" : "White"));
 
             // The two groups of pages. The lit one is the heading of everything below it.
@@ -460,7 +461,7 @@ namespace WeatherSurfaces
 
             AddSlider(ref y, "Intensity", 0f, 1f, 2, () => WeatherState.Intensity, v => WeatherState.Intensity = v, 0f,
                 new AutoSwitch(() => WeatherState.IntensityAuto, v => WeatherState.IntensityAuto = v),
-                "How hard it is coming down, for whichever material is chosen. Everything below follows it. Material builds up while this is above 0 and fades when it is 0. On auto it is the rain falling where you are, as the weather system has it and as it is drawn falling from the cloud (with \"Model drives the weather here\" on, under GLOBAL). Off auto it is what you set here, and the weather is not asked.");
+                "How hard it is coming down, for whichever material is chosen. Everything below follows it. Material builds up while this is above 0 and fades when it is 0. On auto it is the rain falling where you are, as the weather system has it and as it is drawn falling from the cloud (with \"Model drives the weather here\" on, under GLOBAL). Off auto it is what you set here, and the weather is not asked. Where there is no air (out in space, or on a moon or planet without an atmosphere) nothing comes down, whatever is set here: the top of this menu then says so.");
 
             AddToggle(ref y, "Use " + kindName + " now", () => Materials.Now == material, v =>
                 {
@@ -518,7 +519,7 @@ namespace WeatherSurfaces
             if (!rain)
             {
                 AddSlider(ref y, "Washed off by rain", 0f, 5f, 2, () => WeatherState.RainWashes, v => WeatherState.RainWashes = v, 1f, null,
-                    "How fast rain takes snow and dust off ships, blocks and people it lands on. At 1 snow goes twice as fast as the same rain wets a bare surface (some ten seconds in the heaviest downpour, minutes in a drizzle) and dust as fast as it wets. It goes first from the sides the rain lands on, in shrinking patches, and then, some ten times slower, from the others, with the water that runs on over them; what is under it is wet. Higher is faster; at 0 rain takes nothing off, and snow goes only by melting.");
+                    "How fast rain takes snow and dust off the ground and off the ships, blocks and people it lands on. At 1 snow goes twice as fast as the same rain wets a bare surface (some ten seconds in the heaviest downpour, minutes in a drizzle) and dust as fast as it wets. It goes first from the sides the rain lands on, in shrinking patches, and then, some ten times slower, from the others, with the water that runs on over them; what is under it is wet. Higher is faster; at 0 rain takes nothing off, and snow goes only by melting.");
             }
 
             if (kind == KindSnow)
@@ -527,12 +528,10 @@ namespace WeatherSurfaces
                     "How bright snow on terrain is: the planet's own snow and ice (the game's, which is a dull light grey) and the snow this lays over the ground, together. 1 is the game's own colour. Up to about 2.2 it goes into the colour of the snow, which by then is pure white. Past that the snow is lit brighter than white: at 4.4, twice as bright as a white surface in the same light, at 8 over three and a half times. Only pale, colourless ground counts as snow: rock, sand and grass are left alone. (Past 2.2 anything else that is pure white with no colour is brightened with it, white-painted blocks among them. And that part needs Sky light on the world above 0, on the Atmosphere page.) Needs the Shaders button (or a restart) once after it was changed.");
             }
 
-            if (kind == KindSnow)
+            if (kind == KindDust)
             {
-                AddSlider(ref y, "Ground snow distance (km)", 1f, 100f, 1, () => WeatherState.SnowPaintFar, v => WeatherState.SnowPaintFar = v, 20f, null,
-                    "How far from you snow (and wet ground) that has landed is drawn on the terrain in full. Beyond this it thins away over the fade distance below, and past that there is none. What is far off is kept more coarsely the further this reaches: the far ground is kept in a thousand cells however wide it is, about two kilometres each at the usual settings, ten at the most. Changing it by much lays the far ground out afresh, from what the planet has kept.");
-                AddSlider(ref y, "Ground snow fade (km)", 0.5f, 50f, 1, () => WeatherState.SnowPaintFade, v => WeatherState.SnowPaintFade = v, 12f, null,
-                    "The stretch beyond the distance above over which snow and wet on the ground thin away to nothing. Short, and they end at what looks like a line; long, and they fade out gradually into the far country.");
+                AddSlider(ref y, "Dust left on the ground", 0f, 4f, 2, () => WeatherState.GroundDust, v => WeatherState.GroundDust = v, 1f, null,
+                    "How much of the dust that the wind raises off loose, dry ground comes to lie on the ground round about, the planet over. At 1 it is as the weather gives it: none over wet, snowy or overgrown country, and a thin cover at the edges of deserts after a hard wind, which the wind takes off again and rain washes away. Higher leaves more, at 0 none. Dust that you make fall yourself is not scaled by this.");
             }
 
             // The snow page's own: what the cold and the snow put on the visor. Up here, near the top of the page, and not down
@@ -742,7 +741,7 @@ namespace WeatherSurfaces
             MyGuiControlLabel model = Label(string.Empty, new Vector2(Left, y), 0.48f, "White");
             model.OriginAlign = MyGuiDrawAlignEnum.HORISONTAL_LEFT_AND_VERTICAL_TOP;
             Add(model);
-            // (First the weather in plain words, where the camera is: WeatherWords.cs. Then what the colours on the planet stand for, if any are shown, and the model's own figures.)
+            // (First the weather in plain words, where the camera is, or that there is no air for any: WeatherWords.cs. Then what the colours on the planet stand for, if any are shown, and the model's own figures.)
             _readouts.Add(new ReadoutBinding(model, () => { string legend = ConditionViews.Legend(WeatherState.SkyShow); return WeatherWords.Line() + "\n" + (legend.Length > 0 ? legend + "\n" : legend) + WeatherMap.Status; }));
             y += 0.17f;
         }
@@ -997,7 +996,7 @@ namespace WeatherSurfaces
             AddToggle(ref y, "Weather runs while the game is paused", () => WeatherState.RunWhilePaused, v => WeatherState.RunWhilePaused = v,
                 "Off: when the game is paused the weather is held as it is. The planet's weather stops, the cloud stops drifting and changing, the gusts stand still and no lightning strikes; it all goes on from where it was when the game does. So a sky you like is still there when you come back. On: the weather goes on running while the game is paused, as it used to.");
             AddToggle(ref y, "Weather is kept with the world", () => WeatherState.KeepWithWorld, v => WeatherState.KeepWithWorld = v,
-                "On: the weather belongs to the world. Whenever the game saves the world (by itself, by hand, on quitting, or under another name) the weather is saved with it, in one file of the plugin's own in the world's folder (WeatherSurfaces.bin), and when the world is loaded again it goes on exactly from there. Leave a world without saving and its weather goes back to the last save with the rest of it; bring back one of the game's backups and the weather of that moment comes back too. In a world that somebody else saves (you joined a server or a friend) the file is kept in the plugin's own folder instead, written every few minutes and as you leave.\nOff: nothing is put into the world's folder, the game clears away what was there at its next save, and the weather begins afresh each time the world is loaded.", Faults.WorldKeeping);
+                "On: the weather belongs to the world. Whenever the game saves the world (by itself, by hand, on quitting, or under another name) the weather is saved with it, and what lies on the ground, in one file of the plugin's own in the world's folder (WeatherSurfaces.bin), and when the world is loaded again it goes on exactly from there. Leave a world without saving and its weather goes back to the last save with the rest of it; bring back one of the game's backups and the weather of that moment comes back too. In a world that somebody else saves (you joined a server or a friend) the file is kept in the plugin's own folder instead, written every few minutes and as you leave.\nOff: nothing is put into the world's folder, the game clears away what was there at its next save, and the weather begins afresh each time the world is loaded.", Faults.WorldKeeping);
             MyGuiControlLabel kept = Label(string.Empty, new Vector2(Left, y), 0.48f, "White");
             kept.OriginAlign = MyGuiDrawAlignEnum.HORISONTAL_LEFT_AND_VERTICAL_TOP;
             Add(kept);
@@ -1060,11 +1059,11 @@ namespace WeatherSurfaces
             AddSlider(ref y, "Ground fault view", 0f, WeatherState.GroundViews, 0, () => WeatherState.GroundView, v => WeatherState.GroundView = (int)Math.Round(v), 0f, null,
                 "Only for finding why snow lying on the ground is not drawn; it is not saved. Paints planet terrain in flat colours (look by daylight). 0: off. "
                 + "1, did the layer run: green = yes and the ground passed the planet test, dark green = passed but nothing is held anywhere, red = failed the planet test, grey = no planet given out, yellow = terrain switched off, magenta = the plugin's buffer is not reaching the shader, the ground's own colours = a shader without the layer. "
-                + "2, which store: blue = near square, orange = far square, cell edges dark, black = neither. "
-                + "3, what the store holds before any fade: red = snow, green = wet, yellow = both, grey = nothing. "
-                + "4, what took stored snow away: red = planet test, orange = far square's rim, yellow = distance fade, blue = slope, cyan = too thin for the cover rule, white = drawn. "
-                + "5, the planet's record against the square: grey = agree, red = the record has more snow, blue = the square has more. "
-                + "Purple in 2 to 5: there are no squares of ground. It does not wake the scene tracking, so what it shows is how things really stand. Also /ws ground <0 to 5>.");
+                + "2, which level of the ground record is read: orange = the planet level (the only one so far), the edges of its cells dark. "
+                + "3, what the record holds here, with nothing taken off it: red = snow, green = wet, blue = dust, grey = nothing. "
+                + "4, what took stored snow away: red = planet test, blue = slope, cyan = too thin for the cover rule, white = drawn. "
+                + "5, what is coming down on the ground now, as the record takes it: red = snow, green = rain, blue = dust, grey = nothing, brown = not known. "
+                + "Purple in 2 to 5: there is no record of this ground. It does not wake the scene tracking, so what it shows is how things really stand. Also /ws ground <0 to 5>.");
             MyGuiControlLabel ground = Label(string.Empty, new Vector2(Left, y - 0.006f), 0.48f, "White");
             ground.OriginAlign = MyGuiDrawAlignEnum.HORISONTAL_LEFT_AND_VERTICAL_TOP;
             Add(ground);
@@ -1375,9 +1374,17 @@ namespace WeatherSurfaces
         private static string PrecipStatus()
         {
             var c = CultureInfo.InvariantCulture;
-            string material = Materials.Now.Key;
+            string material = Materials.Now.Key, noAir = Planets.NoAirSays();
             bool driving = WeatherState.SkyDrive && WeatherState.SkyModel && WeatherMap.HereValid;
             var sb = new StringBuilder();
+            // (Where there is no air there is nothing to follow from the weather to the glass: that, and what is set all the same.)
+            if (noAir.Length > 0)
+            {
+                sb.Append("Precipitation: ").Append(noAir).Append(" Intensity is ").Append(WeatherState.Intensity.ToString("0.00", c)).Append(WeatherState.IntensityAuto ? " (auto)" : " (by hand)")
+                    .Append(" and does nothing here.");
+                return sb.ToString();
+            }
+
             sb.Append("Precipitation: material ").Append(material).Append(WeatherState.TypeAuto ? " (by temperature; ground here " : " (picked by hand; ground here ")
                 .Append(WeatherMap.HereWarmth.ToString("0.0", c)).Append(" degrees). ");
             sb.Append(driving ? "The weather drives it here. " : "The weather is NOT driving it here (model off, or \"Model drives the weather here\" off, or no planet). ");
@@ -1388,11 +1395,8 @@ namespace WeatherSurfaces
                 .Append(" -> drops: level ").Append(ShelterFeed.DropLevel.ToString("0.00", c))
                 .Append(", amount ").Append(WeatherState.RainDropAmountNow.ToString("0.0", c)).Append(WeatherState.RainDropAmountAuto ? " (auto)" : " (by hand)")
                 .Append("; frost built ").Append(ShelterFeed.FrostBuiltRaw.ToString("0.00", c))
-                .Append("; ground map deepest ").Append(Land.Most.ToString("0.00", c)).Append('.');
-            sb.AppendLine().Append("  Lying on the ground here, as the planet keeps it: snow ").Append(WeatherMap.HereSnow.ToString("0.00", c));
-            if (WeatherMap.HereSnow > 0.01f)
-                sb.Append(" (it came from ").Append(WeatherMap.HereSnowFrom.ToString("0", c)).Append(" degrees)");
-            sb.Append(", wet ").Append(WeatherMap.HereWetGround.ToString("0.00", c)).Append('.');
+                .Append("; deepest on any ground in sight ").Append(GroundRecord.InSight.ToString("0.00", c)).Append('.');
+            sb.AppendLine().Append("  ").Append(GroundRecord.SaysHere());
             return sb.ToString();
         }
 

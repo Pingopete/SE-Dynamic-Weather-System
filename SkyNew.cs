@@ -19,6 +19,12 @@ namespace WeatherSurfaces
         /// <summary>For moving pictures outside the game (TestFlicker): how many seconds the weather's clock goes on in one of the player's, sixty frames to the second (0: it stands). 120 is the game's usual pace.</summary>
         public static float TestClockRate = 0f;
 
+        /// <summary>For moving pictures outside the game: the camera, and the weather's clock with it, start as far on as they get in so many frames. A picture that stands still there (no TestFlicker) is what that frame of the moving one ought to be.</summary>
+        public static float TestStart = 0f;
+
+        /// <summary>For measuring outside the game: 1 has the card say how long it takes over each pass of a frame, by its own clock.</summary>
+        public static float TestParts = 0f;
+
         // Whether the shaders on the card now are the new weather's (set when they are made: Create).
         private static bool _newIn;
 
