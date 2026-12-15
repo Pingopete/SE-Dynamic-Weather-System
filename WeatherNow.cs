@@ -75,7 +75,7 @@ namespace WeatherSurfaces
         }
 
         // Each thing said begins on a line of its own, and there are never more lines than there is room for.
-        private static string Whole(List<string> said)
+        internal static string Whole(List<string> said)
         {
             var lines = new List<string>();
             foreach (string one in said)
@@ -96,28 +96,39 @@ namespace WeatherSurfaces
             yield return Sun(way, sun, world) + " " + Time(work, rate);
         }
 
+        // (A low is born as hardly anything, and what is left of one drifts on for a while. Near by is only told of one that can be felt.)
+        private const float Felt = 5f;
+
         private static string Lows(WeatherMap.AtWork work, Vector3 way, Vector3 facing, SunPath sun)
         {
             if (work.Lows.Length == 0)
-                return "Lows, the great storms: none on the planet now.";
-            int nearest = 0;
-            for (int n = 1; n < work.Lows.Length; n++)
-                if (Vector3.Dot(work.Lows[n].At, way) > Vector3.Dot(work.Lows[nearest].At, way))
+                return "Lows (great storms): none on the planet now.";
+            int nearest = -1, blowing = 0;
+            for (int n = 0; n < work.Lows.Length; n++)
+            {
+                if (work.Lows[n].Wind < Felt)
+                    continue;
+                blowing++;
+                if (nearest < 0 || Vector3.Dot(work.Lows[n].At, way) > Vector3.Dot(work.Lows[nearest].At, way))
                     nearest = n;
+            }
+
+            string text = "Lows (great storms): " + work.Lows.Length.ToString(Plain) + " on the planet now, " + (blowing > 0 ? blowing.ToString(Plain) : "none") + " of them blowing " + Felt.ToString("0", Plain) + " m/s or more. ";
+            if (blowing == 0)
+                return text.TrimEnd();
 
             WeatherMap.LowSeen low = work.Lows[nearest];
             var compass = new WeatherCompass(way, sun);
             float far = (float)Math.Acos(MathHelper.Clamp(Vector3.Dot(low.At, compass.Up), -1f, 1f)) * work.Radius;
-            string text = "Lows, the great storms: " + work.Lows.Length.ToString(Plain) + " on the planet now. ";
             if (far < 0.5f * low.Reach)
             {
-                text += "The middle of one is over you";
+                text += "The middle of one of those is over you";
             }
             else
             {
                 Vector3 along = Vector3.Normalize(low.At - compass.Up * Vector3.Dot(low.At, compass.Up));
                 string side = compass.Side(along, facing);
-                text += "The nearest is " + Kilometres(far) + " to the " + compass.Name(along) + (side.Length > 0 ? " (" + side + ")" : string.Empty);
+                text += "The nearest of those is " + Kilometres(far) + " to the " + compass.Name(along) + (side.Length > 0 ? " (" + side + ")" : string.Empty);
             }
 
             return text + "; it blows at up to " + low.Wind.ToString("0", Plain) + " m/s, " + Kilometres(low.Reach) + " from its middle, and is " + (low.Grows ? "still growing." : "past its worst.");

@@ -16,7 +16,8 @@
 #
 # Usage:  powershell -ExecutionPolicy Bypass -File tools\controls-check.ps1 -Ground <EarthLike.ground> [-Part 1,2,3] [-Only Moisture,Wind] [-Values 0,2]
 #         (tools\survey-list.ps1 -Save <folder> writes the ground files.)
-#         -Soon: how soon a control shows after it is moved; -Words: the lines under the switch at some places. Neither is a check.
+#         -Soon: how soon a control shows after it is moved; -Words: the lines under the switch at some places of a real run
+#         (one of them in a file is what menu-check.ps1 -Says wants). Neither is a check.
 # The last line is CONTROLS CHECK PASSED or CONTROLS CHECK FAILED.
 param(
     [string]$PluginDll = (Join-Path $PSScriptRoot "..\bin\Debug\net48\Weather Surfaces.dll"),

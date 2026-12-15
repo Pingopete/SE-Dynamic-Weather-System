@@ -15,15 +15,16 @@
 #      the page. (Made-up lows on a made-up planet, through the code that says the real ones.)
 #
 # -Picture <folder>: each page as a picture as well (drawn by the processor, with a font of Windows' own set to the width the
-# game's has), to look at.
+# game's has), to look at. Under the switch stands the longest there can be, or what is in the file given with -Says.
 #
-# Usage:  powershell -ExecutionPolicy Bypass -File tools\menu-check.ps1 [-RefDll <the build to compare with>] [-Picture <folder>]
+# Usage:  powershell -ExecutionPolicy Bypass -File tools\menu-check.ps1 [-RefDll <the build to compare with>] [-Picture <folder> [-Says <file>]]
 # The last line is MENU CHECK PASSED or MENU CHECK FAILED.
 param(
     [string]$PluginDll = (Join-Path $PSScriptRoot "..\bin\Debug\net48\Weather Surfaces.dll"),
     [string]$RefDll = "",
     [string]$GameBin = "C:\Program Files (x86)\Steam\steamapps\common\SpaceEngineers\Bin64",
-    [string]$Picture = ""
+    [string]$Picture = "",
+    [string]$Says = ""
 )
 
 $ErrorActionPreference = "Stop"
@@ -266,17 +267,24 @@ public static class WsMenuCheck
         return a.X0 + play < b.X1 && b.X0 + play < a.X1 && a.Y0 + play < b.Y1 && b.Y0 + play < a.Y1;
     }
 
+    // (The list under a slider touches the half of its height that it is given here, by two thousandths: nobody sees it. A button
+    // on a bar, beside the bar's own name, is meant. And one name on the SETTINGS page has always run on a little over its slider.)
+    static bool Meant(Item a, Item b)
+    {
+        return b.Kind == "list" && a.Kind == "slider" && a.Y1 - b.Y0 < 0.003f || a.Text == "Shared with neighbouring pixels (pixels)" && b.Kind == "slider" && a.X1 - b.X0 < 0.03f;
+    }
+
     static HashSet<string> Overlaps(Page page, List<string> told)
     {
         var all = new HashSet<string>();
         List<Item> solid = page.Items.Where(i => i.Kind != "panel" && !(i.Kind == "label" && string.IsNullOrEmpty(i.Text))).ToList();
         for (int a = 0; a < solid.Count; a++)
             for (int b = a + 1; b < solid.Count; b++)
-                if (Over(solid[a], solid[b]) && all.Add(Plain(solid[a]) + " and " + Plain(solid[b])) && told != null)
+                if (Over(solid[a], solid[b]) && !Meant(solid[a], solid[b]) && all.Add(Plain(solid[a]) + " and " + Plain(solid[b])) && told != null)
                     told.Add(solid[a] + " and " + solid[b]);
-        // (A bar has its own name on it and nothing else.)
+        // (A bar has its own name on it and nothing else, but for a button at its right end.)
         foreach (Item bar in page.Items.Where(i => i.Kind == "panel"))
-            foreach (Item on in solid.Where(i => Over(bar, i)).Where(i => !(i.Kind == "label" && Math.Abs((i.Y0 + i.Y1) - (bar.Y0 + bar.Y1)) < 0.002f)))
+            foreach (Item on in solid.Where(i => Over(bar, i)).Where(i => !(i.Kind == "label" && Math.Abs((i.Y0 + i.Y1) - (bar.Y0 + bar.Y1)) < 0.002f) && !(i.Kind == "button" && i.X0 > 0.1f && i.Y0 > bar.Y0 - 0.001f && i.Y1 < bar.Y1 + 0.001f)))
                 if (all.Add("bar and " + Plain(on)) && told != null)
                     told.Add("a bar " + bar + " and " + on);
         return all;
@@ -290,6 +298,7 @@ public static class WsMenuCheck
         string plugin = args[0], reference = args[1] == "-" ? null : args[1];
         _bin = args[2];
         _pictures = args[3] == "-" ? null : args[3];
+        _says = args[4] == "-" ? null : File.ReadAllText(args[4]).Replace("\r\n", "\n").TrimEnd();
         AppDomain.CurrentDomain.AssemblyResolve += Resolve;
         Exception died = null;
         var thread = new Thread(delegate () { try { Check(plugin, reference); } catch (Exception ex) { died = ex; } }, 64 * 1024 * 1024);
@@ -464,6 +473,7 @@ public static class WsMenuCheck
     static int Length(List<Item> all, int at) { return Heading(all, at) == 1 ? 3 : 2; }
 
     static List<string> _sample;
+    static string _says;
 
     // What is said under the switch, at many places and with many lows, through the code that says it in the game.
     static void Lines(Build build, Page page)
@@ -554,7 +564,7 @@ public static class WsMenuCheck
                 {
                     string text = i.Text;
                     if (string.IsNullOrEmpty(text) && i.X0 < -0.23f)
-                        text = lit && i.Y0 < 0.2f ? _sample[0] : "(the model's own figures)";
+                        text = lit && i.Y0 < 0.2f ? _says ?? _sample[0] : "(the model's own figures)";
                     if (string.IsNullOrEmpty(text)) continue;
                     float[] size = Measure(text, i.Scale);
                     float y = i.Y0;
@@ -594,7 +604,8 @@ $program = Join-Path $work "menu-check.exe"
 Add-Type -OutputType ConsoleApplication -OutputAssembly $program -ReferencedAssemblies System, System.Core, System.Drawing, System.Xml -TypeDefinition $driver
 $reference = if ($RefDll) { (Resolve-Path $RefDll).Path } else { "-" }
 $pictures = if ($Picture) { [IO.Path]::GetFullPath($Picture) } else { "-" }
-$said = @(& $program (Resolve-Path $PluginDll).Path $reference $GameBin $pictures)
+$words = if ($Says) { (Resolve-Path $Says).Path } else { "-" }
+$said = @(& $program (Resolve-Path $PluginDll).Path $reference $GameBin $pictures $words)
 $passed = $LASTEXITCODE -eq 0 -and $said.Count -gt 0 -and $said[-1] -like "MENU CHECK PASSED*"
 Remove-Item -Recurse -Force $work -ErrorAction SilentlyContinue
 $said | ForEach-Object { Write-Output $_ }

@@ -371,14 +371,17 @@ namespace WeatherSurfaces
                 WeatherMap map = MadeUpNew();
                 map.Followed(steps, 1);
                 AtWork work = map.Seen();
-                var into = Conditions.Blank();
-                map.FillNew(into);
+                Conditions told = Conditions.Blank();
+                map.FillNew(told);
+                told.Finish();
+                var view = new ConditionsView(told, told, 0f, map._clock, 120.0);      // (never given out, so nothing is given back)
                 var said = new StringBuilder();
-                foreach (Vector3 place in new[] { new Vector3(0f, 0.2f, 1f), new Vector3(0.7f, 0.6f, -0.3f), new Vector3(-1f, -0.5f, 0.2f) })
+                foreach (Vector3 place in new[] { new Vector3(0f, 0.2f, 1f), new Vector3(0.7f, 0.6f, -0.3f), new Vector3(-1f, -0.5f, 0.2f), new Vector3(0.2f, 0.9f, 0.5f), new Vector3(0.9f, 0.1f, 0.4f), new Vector3(-0.3f, 0.75f, -0.6f) })
                 {
                     Vector3 way = Vector3.Normalize(place), facing = Vector3.Normalize(Vector3.Cross(way, Vector3.Up) + 0.4f * way);
-                    foreach (string line in WeatherNow.Say(work, way, facing, map._sky.Day > 0.0 ? TestPath() : SunPath.MadeUp, map._sky.WorldAt(map._clock), 120.0))
-                        said.Append("    ").Append(WeatherWords.Wrapped(line, WeatherNow.Wide).Replace("\n", "\n    ")).Append('\n');
+                    var lines = new List<string> { "Here: " + WeatherWords.Say(view, way, GroundSurvey.Now == null ? 0f : GroundSurvey.Now.At(way).Height, GroundSurvey.Now, TestPath(), facing, 2) };
+                    lines.AddRange(WeatherNow.Say(work, way, facing, TestPath(), map._sky.WorldAt(map._clock), 120.0));
+                    said.Append(WeatherNow.Whole(lines)).Append("\n\n");
                 }
 
                 return said.ToString();
