@@ -1,9 +1,12 @@
 # Offline check of the hot-reload path. Run after building; the game must not be needed.
 # (Adapted from Realistic Sound Plus's tools\hotreload-selftest.ps1.)
 #
-# Emulates the plugin loader: loads the bootstrap from a file, lets it start the logic from the
-# deployed byte-loaded copy, then asks for two reloads and checks that the game patches always
-# belong to the newest copy and never to an idle one.
+# Emulates the plugin loader: loads the bootstrap from a file, lets it start the logic from a
+# byte-loaded copy of the same build, then asks for two reloads and checks that the game patches
+# always belong to the newest copy and never to an idle one.
+#
+# (The copy is of -PluginDll, not the one deployed for the game: a build that has not been deployed
+# used to be reported on by running whichever one had been. -Deployed runs that one, as before.)
 #
 # It also checks the hand-over from one copy to the next (ReloadRecord.cs). In the first copy a
 # made-up planet's weather is run and held, a part is marked as having stopped, and a survey, a
@@ -15,7 +18,8 @@
 
 param(
     [string]$GameBin = "C:\Program Files (x86)\Steam\steamapps\common\SpaceEngineers\Bin64",
-    [string]$PluginDll = (Join-Path $PSScriptRoot "..\bin\Debug\net48\Weather Surfaces.dll")
+    [string]$PluginDll = (Join-Path $PSScriptRoot "..\bin\Debug\net48\Weather Surfaces.dll"),
+    [switch]$Deployed       # run the logic deployed for the game, instead of this build's own
 )
 
 $ErrorActionPreference = "Stop"
@@ -28,6 +32,9 @@ New-Item -ItemType Directory -Force $work | Out-Null
 $pluginCopy = Join-Path $work "plugin.dll"
 Copy-Item (Resolve-Path $PluginDll).Path $pluginCopy -Force
 
+# (No error box from Windows if this process dies: it would wait on the screen to be clicked.)
+Add-Type -Namespace WsCheck -Name Quiet -MemberDefinition '[DllImport("kernel32.dll")] public static extern uint SetErrorMode(uint mode);'
+[WsCheck.Quiet]::SetErrorMode(0x8003) | Out-Null
 Add-Type -TypeDefinition @"
 using System; using System.IO; using System.Reflection; using System.Collections.Generic;
 public static class WsTestResolver {
@@ -88,9 +95,14 @@ if ($null -eq $defProp.GetValue($null)) {
 
 Write-Host "`n== 2. first start ==" -ForegroundColor Cyan
 $bt = $pluginAsm.GetType("WeatherSurfaces.BootstrapPlugin")
+if (-not $Deployed) {
+    $ownLogic = Join-Path $work "logic.dll"
+    Copy-Item $pluginCopy $ownLogic -Force
+    $bt.GetField("LogicPath").SetValue($null, [string]$ownLogic)
+}
 $logicPath = $bt.GetField("LogicPath").GetValue($null)
 Write-Host "  logic copy: $logicPath"
-Expect "deployed logic copy exists (build the project first)" (Test-Path $logicPath)
+Expect "logic copy exists (build the project first)" (Test-Path $logicPath)
 $boot = [Activator]::CreateInstance($bt)
 $boot.Init($null)
 $core1 = $bt.GetField("_core", $all).GetValue($boot)

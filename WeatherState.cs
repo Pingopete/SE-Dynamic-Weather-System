@@ -137,9 +137,10 @@ namespace WeatherSurfaces
         public static float Gustiness = 1f;         // how gusty the wind near the camera is (0 = steady)
         public static float GrassBend = 1f;         // how far the wind lays the grass over
         public static float DailyHeating = 1f;      // how much the sun heating the ground by day counts in setting off rising air (0 = the ground is as warm at night as by day)
-        public static float SkySpeed = 120f;        // planet time against the player's
+        public static float SkySpeed = 120f;        // planet time against the player's (1: the weather goes at its real pace, on a planet of any size)
+        public static float WeatherDepth = 1f;      // how many times as deep as suits the planet its weather is (1: the planet's own depth, PlanetFactors.OwnDepth)
         public static float SkySystems = 7f;        // pressure systems kept going at once
-        public static int SkyShow;                  // 0 cloud; 1 ground wetness, 2 warmth, 3 humidity, 4 wind, 5 lift, 6 height
+        public static int SkyShow;                  // 0 cloud; 1 ground wetness, 2 warmth, 3 humidity, 4 wind, 5 lift, 6 height; from 7 on the conditions (ConditionViews.All)
         public static float SkyHeight = 2000f;      // the lowest the base of any cloud can be, in metres over the planet's low ground: where it is in damp air over low country. Dry air and high ground only ever put it higher.
         public static bool SkyDrive = true;         // the model sets the storm strength and the wind where the camera is
         public static float IntensityHand;          // the strength set by hand, kept while the model has it
@@ -168,9 +169,13 @@ namespace WeatherSurfaces
         /// Seconds for a surface facing straight into a full-strength fall to become fully covered.
         /// How hard it is falling already counts in what arrives (lighter rain takes longer in
         /// proportion), so left to the weather this is one figure: a downpour soaks a bare
-        /// surface in about twenty seconds.
+        /// surface in about twenty seconds. This is the rain's and the snow's, which are what lands
+        /// on the ground; for any one of the materials, <see cref="BuildOf"/>.
         /// </summary>
-        public static float BuildNow => BuildAuto ? 20f : BuildSeconds;
+        public static float BuildNow => BuildOf(Materials.Rain);
+
+        /// <summary>The same for one material: its own figure, left to the weather.</summary>
+        public static float BuildOf(Material material) => BuildAuto ? material.BuildSeconds : BuildSeconds;
 
         /// <summary>
         /// Seconds for a fully covered surface to clear once nothing new arrives. Left to the
@@ -183,13 +188,32 @@ namespace WeatherSurfaces
             : FadeSeconds;
 
         /// <summary>
-        /// The same for whatever the layer is just now. Rain: the drying above. Snow, left to the weather: as long as snow
-        /// lasts on ground as warm as it is here (Land.SnowLasts), which is hours on warm ground and weeks on frozen,
-        /// counted on the planet's clock; so snow on a ship parked in the cold stays on it.
+        /// The same for what one material has left, whichever of them is falling now. Rain: the drying above. Snow, left to
+        /// the weather: as long as snow lasts on ground as warm as it is here (Land.SnowLasts), which is hours on warm
+        /// ground and weeks on frozen, counted on the planet's clock; so snow on a ship parked in the cold stays on it.
         /// </summary>
-        public static float FadeNow => FadeAuto && Materials.Now.Melts && WeatherMap.HereValid
+        public static float FadeOf(Material material) => FadeAuto && material.Melts && WeatherMap.HereValid
             ? Math.Max(Land.SnowLasts(WeatherMap.HereWarmth) / Math.Max(SpeedNow, 1e-4f), DryingNow)
             : DryingNow;
+
+        /// <summary>
+        /// How fast rain takes snow and dust off what it lands on, as a scale: 1 is as each material's entry in the table
+        /// has it (snow goes twice as fast as the same rain wets the surface), 0 leaves them to melt and thin away by
+        /// themselves.
+        /// </summary>
+        public static float RainWashes = 1f;
+
+        /// <summary>
+        /// How much of what is coming down where the camera is is this material, 0 to 1. One of them falls at a time for
+        /// now, so it is all of it or none; what goes by this takes any mixture.
+        /// </summary>
+        public static float ShareOf(Material material) => material == Materials.Now ? 1f : 0f;
+
+        /// <summary>How fast a material falls here in still air, m/s: as set by hand, or worked out for this planet's gravity and air.</summary>
+        public static float FallOf(Material material) => FallSpeedAuto ? AutoFallSpeed(material.Number, Gravity, AirDensity) : Math.Max(0f, FallSpeed);
+
+        /// <summary>How a material goes past anything standing still: wind plus its fall, world axes, m/s. (<see cref="GroundFlow"/> is this for the material in use.)</summary>
+        public static Vector3 FlowOf(Material material) => WindDirection * WindSpeedNow - Up * FallOf(material);
         public static float SkyBright = 1f;         // how bright cloud is, as a multiple of what the game's sun gives it (1 = as lit by that sun)
 
         /// <summary>What a white surface square on to the sun reads in the game's picture, from the game's own sun (FrameFeed). Cloud and air are both lit by it.</summary>
@@ -616,7 +640,7 @@ namespace WeatherSurfaces
             Gravity = gravity.Length() / 9.81f;
             AirDensity = ReadAirDensity(position);
             AirPressure = MathHelper.Clamp(AirDensity, 0f, 1f);
-            FallSpeedNow = FallSpeedAuto ? AutoFallSpeed(Type, Gravity, AirDensity) : Math.Max(0f, FallSpeed);
+            FallSpeedNow = FallOf(Materials.Now);
 
             UpdateFrame();
 

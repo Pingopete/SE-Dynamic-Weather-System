@@ -22,12 +22,25 @@ One vector drives where material lands, the flow: the velocity of the particles 
 flow = wind velocity + fall velocity - the object's own velocity
 ```
 
-- **Build-up is remembered per object, not per block.** Each tracked object has six amounts, one for each side of its own frame. A side gains while the flow drives into it and every side loses at the fade rate all the time. Turn an object around and the old windward side drains while the new one fills.
+- **Build-up is remembered per object, not per block.** Each tracked object has six amounts, one for each side of its own frame, for each of water, snow and dust. A side gains while the flow drives into it and every side loses at the fade rate all the time. Turn an object around and the old windward side drains while the new one fills.
+- **Wet, snow and dust are kept side by side.** Each builds up from its own fall, at its own fall speed, and goes in its own time, whichever of them is falling now. So snow on a ship is still snow when it turns to rain. Rain that lands on a side takes the snow off it twice as fast as it would wet it, and dust as fast (`Washed off by rain` scales both); what runs on over the other sides takes it off them a tenth as fast as off the wettest. Snow that melts above freezing leaves what is under it wet; in the cold, and in thin air, it goes without. What each of them does is one entry in the table in `Materials.cs`.
 - **Tracked objects** are the six grids nearest the camera and your own character. Each gets its own record and its own velocity, so a ship flying past a station collects on its nose while the station collects on its windward wall.
 - **The ground** has one record of its own. Terrain, grids beyond the tracked six, and loose objects use it.
 - **Sealed rooms.** For each tracked grid the plugin floods inwards from outside through every gap air could pass, using the game's own block airtightness rules. Cells the flood cannot reach are sealed. The shader follows the direction each surface faces and asks the map in two places, just off the surface and just inside the next cell along; the surface is open if either is. That separates the inside face of a wall from its outside face, and it also works for a slanted window pane that crosses the middle of its own (solid) cell. This needs no air vents and no oxygen setting. Maps are refreshed every few seconds, so an opened door is noticed after a moment.
 - **Rooms fill and clear gradually.** Each cell holds a share, 0 to 1, of its grid's build-up. An open cell's share rises at the build rate while the storm delivers; a sealed cell's falls at the fade rate. Open an airlock and it fills from where it was; close it and it clears. The share scales the amount before the patches are worked out, so the layer grows and shrinks rather than fading in or switching on.
-- **In the shader** a pixel finds the tracked object whose box contains it, blends that object's six amounts by the way the surface faces, scales by the cell's share, and grows patches from that amount. A character's record applies only to the character's own (skinned) mesh, not to the floor and walls inside its box.
+- **In the shader** a pixel finds the tracked object whose box contains it, blends that object's six amounts of each by the way the surface faces, scales by the cell's share, and draws the surface in two parts: first what water does to it (darker, shinier, with drops), then the snow and dust over that, in patches grown from their amount. Where nothing but rain is about, the second part is not run and the first is what it always was. A character's record applies only to the character's own (skinned) mesh, not to the floor and walls inside its box.
+
+### The ground of the planet
+
+`Survey.cs` reads what the whole planet's ground is like, as weather feels it, on a map of 512 by 256 cells: real height over the low ground, steepness and which way the slope faces, and for each surface how it heats, how much water it gives the air, how rough it is, how much loose dust lies on it, how bright it is, how much of it is frozen and how much stands under trees. These are numbers from 0 to 1, not classes, and a cell reads five spots, so it can be part rock and part meadow. The weather drawn today does not use it yet; it is there for the new weather model.
+
+What a surface is taken to be is decided in this order: a file of yours for that planet; the words in the surface's own name (whole words, so "old" is not found in Gold or Mold, and muddy ice is ice); what the planet's maker has growing on it; the game's own type label, only as a last resort; and failing all of that something middling. A planet never seen before has a coarse answer at once and the full one some half a minute later. The menu's status and `/ws planet` say how it stands, and when it is done the game log lists every surface, what it was taken for, why, and its numbers.
+
+If a surface is taken for the wrong thing, write a small text file `ground-<planet>.txt` in `%AppData%\SpaceEngineers\WeatherSurfaces`. `ground-overrides-example.txt` beside this file shows how.
+
+`tools\survey-list.ps1` prints the same list for every stock planet and the installed modded ones without the game, from their own files, and draws the maps.
+
+`SunPath.cs` holds the way the sun goes over the world, read from the game's own sun: the line it goes round (so where the poles and the equator are), the length of the day, where the sun stands at any time of the weather's own clock, and how hard the planet spins against its sun (not at all if the sun stands still).
 
 ### Rain
 
@@ -87,11 +100,11 @@ With `AUTO` on, the fall speed is the material's usual terminal speed on Earth (
 
 Alt+W opens and closes the menu while you are in a world. It sits to the right with no background fade, so changes show in the world as you drag. Right-click a slider to restore its default. Values are remembered in `%AppData%\SpaceEngineers\WeatherSurfaces\settings.txt`.
 
-- **Storm:** intensity, material, build time, fade time.
+- **Storm:** intensity, material, build time, fade time, and how fast rain washes snow and dust off.
 - **Wind:** direction (0 to 360 degrees) and speed, each with an AUTO switch that locks the slider and takes the value from the game's weather; fall speed; FROM VIEW sets the direction from where you are looking.
 - **Rain:** drop size, drop amount (0 to 4, with AUTO), distortion (master, 1 is normal), glass mist (0 to 1), glass frost (0 to 1), water warble (0 = off).
 - **Surfaces:** scatter, sealed rooms on/off, terrain on/off, debug view.
-- **Buttons:** Fill and Clear set everything to fully covered or bare at once; Shaders rebuilds the overlay; Hot reload swaps in the newest DLL.
+- **Buttons:** Fill covers everything in the material in use at once, over whatever else lies there, and Clear takes everything off; Shaders rebuilds the overlay; Hot reload swaps in the newest DLL.
 
 AUTO is a stand-in for now: direction is the way the game's current storm is travelling, and speed rises with its strength. Outside any weather the hand-set direction is kept with a light breeze.
 
@@ -103,7 +116,7 @@ AUTO is a stand-in for now: direction is the way the game's current storm is tra
 |---|---|
 | `/ws 0.6` or `/ws intensity 0.6` | Storm intensity, 0 to 1 |
 | `/ws off` | Stop the storm; what has built up fades |
-| `/ws fill`, `/ws clear` | Set everything fully covered, or bare |
+| `/ws fill`, `/ws clear` | Cover everything in the material in use, or take everything off |
 | `/ws snow`, `/ws dust`, `/ws rain` | Material |
 | `/ws fall auto` | Fall speed from the material, gravity and air density |
 | `/ws wind` | Wind blows the way you are looking |
@@ -121,7 +134,7 @@ AUTO is a stand-in for now: direction is the way the game's current storm is tra
 | `/ws retry`, `/ws retry status` | Try again every part that has stopped on an error (the light volume, the air grid, the cloud drawing, cloud shadow in the game's sunlight, the weather model and its stepping). A stopped part is tried again by itself after 5 seconds and once more after 30; its switch in the menu is never changed and reads ON: STOPPED meanwhile. With `status`, only says what is stopped and why |
 | `/ws ground 1` to `5`, `/ws ground off`, `/ws ground` | Ground fault view: terrain in flat colours that say why lying snow is or is not drawn (1 ran, 2 which store, 3 what is stored, 4 what removed it, 5 planet record against the square). Alone: how things stand, in words. Not saved |
 | `/ws farshadow volume on` or `off`, `/ws farshadow shift on` or `off`, `/ws farshadow off`, `/ws farshadow` | Two tests for far cloud shadows dropping below the ground on a very large planet: ground shadow worked out without the light volume, and the cloud base's far-ground shift left out. Alone: how they stand. Not saved |
-| `/ws planet`, `/ws planet check on` or `off` | Which planet the plugin has itself on and what it read of it: radii, relief, where the air ends, gravity, the day. With the check on, the four old separate planet lookups are run beside the one record and the updates on which they differ are counted (in the same line, and in the log every ten seconds). Not saved; nothing is drawn differently. |
+| `/ws planet`, `/ws planet check on` or `off` | Which planet the plugin has itself on and what it read of it: radii, relief, where the air ends, gravity, the day, whether the sun moves, how hard the planet spins against it, and how the survey of its ground stands. Then what that planet makes of the settings, which are all set as for the game's 60 km planets: how many times as deep its weather is and its cloud as large, and whether the game's figure for its air had to be held. With the check on, the four old separate planet lookups are run beside the one record and the updates on which they differ are counted (in the same line, and in the log every ten seconds). Not saved; nothing is drawn differently. |
 | `/ws menu` | Open or close the menu |
 | `/ws reload` | Rebuild the shader override and reload the game's shaders |
 | `/ws hotreload` | Swap in the newest built DLL without restarting |
@@ -163,7 +176,15 @@ powershell -ExecutionPolicy Bypass -File "D:\Projects\Space Engineers Stuff\Plug
 powershell -ExecutionPolicy Bypass -File "D:\Projects\Space Engineers Stuff\Plugins\Weather Surfaces\tools\hotreload-check.ps1"
 ```
 
-All three run without the game. `sim-check.ps1` runs the rain drop simulation on a real graphics device, checks that it draws, and can write a water map to a picture. `check.ps1` compiles the override against the installed game's block, character and terrain shaders, reads the plugin's buffer layout back out of the compiled shader and compares it with what the plugin writes, applies every game patch, and tests the sealed-room flood, the position maths and the build-up rules. `hotreload-check.ps1` starts the bootstrap, reloads twice and checks the game patches always belong to the newest copy. It also checks that what one copy hands to the next arrives (the weather bit for bit). `state-check.ps1` runs the weather model, copies its whole state out to bytes and back, runs it on, and requires the result to be the same as a run never interrupted. Run both after a game update.
+```powershell
+powershell -ExecutionPolicy Bypass -File "D:\Projects\Space Engineers Stuff\Plugins\Weather Surfaces\tools\overlay-check.ps1" -Out C:\Temp\overlay
+```
+
+All of them run without the game. `overlay-check.ps1` draws what the weather leaves on surfaces and glass over a made-up scene (`Shaders/OverlayStub.hlsl`: blocks, rooms with panes, a slanted pane, a tilted ship, a figure, ground and hills), with rain, snow and dust each on their own and together. It compares every number the overlay hands back to the game with an earlier version of the overlay, so a change meant to leave rain alone can be shown to leave it alone to the last bit. It also builds the game's own shaders with both versions in them and says how long each takes, how many instructions it has and how much stack the compiler needs. `-Out` keeps one sheet of pictures a scene. `sim-check.ps1` runs the rain drop simulation on a real graphics device, checks that it draws, and can write a water map to a picture. `check.ps1` compiles the override against the installed game's block, character and terrain shaders, reads the plugin's buffer layout back out of the compiled shader and compares it with what the plugin writes, applies every game patch, and tests the sealed-room flood, the position maths and the build-up rules. `hotreload-check.ps1` starts the bootstrap, reloads twice and checks the game patches always belong to the newest copy. It also checks that what one copy hands to the next arrives (the weather bit for bit). `state-check.ps1` runs the weather model, copies its whole state out to bytes and back, runs it on, and requires the result to be the same as a run never interrupted. Run both after a game update.
+
+`survey-list.ps1 -Check` tests what surfaces are taken for, the sun's path against the game's own sums, and the reading of the ground from start to finish on the stock planet's own maps, with a hot reload in the middle of it. Without `-Check` it lists every surface of every planet.
+
+`conditions-check.ps1` tests the one map of the weather that everything else is to read (`Conditions.cs`): that it reads the same between its cells, over the poles and from one step of the weather to the next, on the processor and on the graphics card, and that its numbers belong together. It writes a picture of every field, of the model's weather or of one of fourteen made-up scenes (`-Scene 1` to `14`, or `all`).
 
 ## Open issues
 

@@ -23,9 +23,9 @@ namespace WeatherSurfaces
     ///     map;
     ///   - the local character, with its own record.
     ///
-    /// Each record is six numbers (see <see cref="DepositRecord"/>). Nothing is tracked per
-    /// block. The render side gets a short table of boxes each frame; a pixel finds the box it
-    /// is in and uses that object's record and map.
+    /// Each record is six numbers for each of water, snow and dust (see <see cref="DepositRecord"/>).
+    /// Nothing is tracked per block. The render side gets a short table of boxes each frame; a pixel
+    /// finds the box it is in and uses that object's record and map.
     ///
     /// Sealed-room maps are worked out here with the same block-by-block airtightness rules the
     /// game uses for pressurisation, one grid at a time, a millisecond per frame, and packed
@@ -66,7 +66,7 @@ namespace WeatherSurfaces
             public Vector3D Offset;  // added after scaling
             public Vector3 Size;     // box size in those units
             public float AtlasX;     // where this grid's sealed-room map starts in the atlas, or -1
-            public float PX, PY, PZ, NX, NY, NZ;
+            public BuiltUp Built;    // how wet each of its sides is, and how much snow and dust lies on it
 
             /// <summary>Velocity of the falling material relative to this object, world axes, m/s (wind + fall - the object's own motion).</summary>
             public Vector3 Flow;
@@ -140,7 +140,9 @@ namespace WeatherSurfaces
 
             /// <summary>Stopwatch time the drop travel was last added up, so the render side can carry it on to the moment it draws.</summary>
             public long MotionTicks;
-            public float GPX, GPY, GPZ, GNX, GNY, GNZ;
+
+            /// <summary>What has built up on everything that is not a tracked object (the ground frame's sides: east, up and north first), and the deepest of any material on anything.</summary>
+            public BuiltUp GroundBuilt;
             public float MaxDepth;
             public Atlas Atlas;
 
@@ -371,7 +373,7 @@ namespace WeatherSurfaces
         private static float _planetRadius;
         private static int _idlePlanet;      // updates since the planet was last looked for while idle
 
-        /// <summary>Deepest ground value, for the shader's fallback path when the table is not reaching it.</summary>
+        /// <summary>Deepest ground value of the material in use, for the shader's fallback path when the table is not reaching it.</summary>
         public static float FallbackAmount;
 
         /// <summary>Whether the tracking of the scene is asleep (nothing falling here and nothing built up). For the ground fault view's words.</summary>
@@ -387,8 +389,7 @@ namespace WeatherSurfaces
                 destination.GroundRow0 = Shared.GroundRow0;
                 destination.GroundRow1 = Shared.GroundRow1;
                 destination.GroundRow2 = Shared.GroundRow2;
-                destination.GPX = Shared.GPX; destination.GPY = Shared.GPY; destination.GPZ = Shared.GPZ;
-                destination.GNX = Shared.GNX; destination.GNY = Shared.GNY; destination.GNZ = Shared.GNZ;
+                destination.GroundBuilt = Shared.GroundBuilt;
                 destination.MaxDepth = Shared.MaxDepth;
                 destination.Atlas = Shared.Atlas;
                 destination.PlanetCentre = Shared.PlanetCentre;
@@ -534,7 +535,7 @@ namespace WeatherSurfaces
             Records.Clear();
             Travels.Clear();
             _lastTravel = 0;
-            Ground.Set(0f);
+            Ground.Clear();
             _character = null;
             _characterId = 0;
             _atlas = null;
@@ -545,14 +546,30 @@ namespace WeatherSurfaces
             GoIdle();
         }
 
-        /// <summary>Sets every record to fully covered, or clears them all.</summary>
+        /// <summary>Covers everything tracked to this amount in the material in use, over whatever else lies there; with 0, clears all of them of everything.</summary>
         public static void SetAll(float value)
         {
-            Ground.Set(value);
-            _character?.Set(value);
+            Cover(Ground, value);
+            if (_character != null)
+                Cover(_character, value);
             foreach (DepositRecord record in Records.Values)
-                record.Set(value);
+                Cover(record, value);
             _idle = false;
+        }
+
+        private static void Cover(DepositRecord record, float value)
+        {
+            if (value > 0f)
+                record.Of(Materials.Now).Set(value);
+            else
+                record.Clear();
+        }
+
+        // How much there is of each on the side that has the most of it, in words for the status lines.
+        private static string Amounts(DepositRecord record)
+        {
+            CultureInfo c = CultureInfo.InvariantCulture;
+            return "wet " + record.Wet.Max.ToString("0.00", c) + ", snow " + record.Snow.Max.ToString("0.00", c) + ", dust " + record.Dust.Max.ToString("0.00", c);
         }
 
         public static string Status()
@@ -571,7 +588,9 @@ namespace WeatherSurfaces
             }
 
             string text = "Tracking " + Tracked.Count + " grid" + (Tracked.Count == 1 ? "" : "s")
-                + (_character != null ? " and you" : "") + ". Ground " + Ground.Max.ToString("0.00", CultureInfo.InvariantCulture) + ".";
+                + (_character != null ? " and you" : "") + ". Built up on the ground here: " + Amounts(Ground) + "."
+                + (Tracked.Count > 0 ? " On the nearest grid: " + Amounts(Tracked[0].Record) + "." : "")
+                + (_character != null ? " On you: " + Amounts(_character) + "." : "");
 
             if (!WeatherState.ShelterEnabled)
                 return text + "\nSealed-room test is off.";
@@ -861,7 +880,7 @@ namespace WeatherSurfaces
             {
                 Shared.Count = 0;
                 Shared.MaxDepth = 0f;
-                Shared.GPX = Shared.GPY = Shared.GPZ = Shared.GNX = Shared.GNY = Shared.GNZ = 0f;
+                Shared.GroundBuilt = new BuiltUp();
             }
         }
 
@@ -1044,7 +1063,7 @@ namespace WeatherSurfaces
             if (Records.TryGetValue(entityId, out DepositRecord record))
             {
                 if (record.LastTicks != 0)
-                    record.Fade((float)((now - record.LastTicks) / (double)Stopwatch.Frequency), WeatherState.FadeNow);
+                    record.Away(WeatherHere(), (float)((now - record.LastTicks) / (double)Stopwatch.Frequency));
             }
             else
             {
@@ -1071,31 +1090,86 @@ namespace WeatherSurfaces
 
         // ---- build-up ------------------------------------------------------------------------------------------
 
-        private static void Deposit(float seconds, long now)
+        /// <summary>
+        /// What the weather is doing to surfaces here just now, as anything standing still meets it, world axes. Each
+        /// material by its own fall speed, its own time to cover a surface and its own time to go from one again, whichever
+        /// of them is falling.
+        /// </summary>
+        internal static Weathering WeatherHere()
+        {
+            // (Snow that melts is water where it is warm enough for that: the same degree and a half either side of freezing
+            // that what falls goes by. In the cold, and in thin air, it goes straight off into the air. How warm it is here is
+            // the weather model's to say; with that off, what snow there is only thins away, as it did.)
+            float thaws = WeatherMap.HereValid ? (1f - Land.Cold(WeatherMap.HereWarmth)) * WeatherState.AirPressure : 0f;
+            float washes = Resolved.Now.RainWashes;
+            return new Weathering
+            {
+                Rain = ComingHere(Materials.Rain),
+                Snow = ComingHere(Materials.Snow),
+                Dust = ComingHere(Materials.Dust),
+                WashesSnow = Materials.Snow.WashedBy * washes,
+                WashesDust = Materials.Dust.WashedBy * washes,
+                LeavesWet = Materials.Snow.LeavesWet * thaws,
+            };
+        }
+
+        private static Coming ComingHere(Material material)
         {
             // Nothing arrives where there is no air to carry it, and what has built up goes up to
             // five times sooner in vacuum (still by patches shrinking, never by fading through).
-            float intensity = WeatherState.StormHere;
-            float fall = WeatherState.FallSpeedNow;
-            float build = WeatherState.BuildNow;
-            float fade = WeatherState.FadeNow / (1f + 4f * (1f - WeatherState.AirPressure));
-            Vector3 groundFlow = WeatherState.GroundFlow;
+            return new Coming
+            {
+                Flow = WeatherState.FlowOf(material),
+                Strength = WeatherState.StormHere * WeatherState.ShareOf(material),
+                FallSpeed = WeatherState.FallOf(material),
+                Build = WeatherState.BuildOf(material),
+                Fade = WeatherState.FadeOf(material) / (1f + 4f * (1f - WeatherState.AirPressure)),
+            };
+        }
 
+        /// <summary>
+        /// The same as one thing meets it: with the thing's own motion taken off each flow, and in the thing's own frame.
+        /// Out of the weather, nothing new reaches it; what it has on it goes as ever.
+        /// </summary>
+        internal static Weathering Meets(Weathering weather, Vector3 velocity, in MatrixD inverse, bool sheltered)
+        {
+            Meets(ref weather.Rain, velocity, inverse, sheltered);
+            Meets(ref weather.Snow, velocity, inverse, sheltered);
+            Meets(ref weather.Dust, velocity, inverse, sheltered);
+            return weather;
+        }
+
+        private static void Meets(ref Coming coming, Vector3 velocity, in MatrixD inverse, bool sheltered)
+        {
+            coming.Flow = (Vector3)Vector3D.TransformNormal((Vector3D)(coming.Flow - velocity), inverse);
+            if (sheltered)
+                coming.Strength = 0f;
+        }
+
+        private static Vector3 InGroundFrame(Vector3 way)
+        {
             // Ground frame: X east, Y up, Z north.
-            var groundLocal = new Vector3(
-                Vector3.Dot(groundFlow, WeatherState.East), Vector3.Dot(groundFlow, WeatherState.Up), Vector3.Dot(groundFlow, WeatherState.North));
-            Ground.Integrate(groundLocal, intensity, fall, seconds, build, fade);
+            return new Vector3(Vector3.Dot(way, WeatherState.East), Vector3.Dot(way, WeatherState.Up), Vector3.Dot(way, WeatherState.North));
+        }
+
+        private static void Deposit(float seconds, long now)
+        {
+            Weathering weather = WeatherHere();
+
+            Weathering onGround = weather;
+            onGround.Rain.Flow = InGroundFrame(weather.Rain.Flow);
+            onGround.Snow.Flow = InGroundFrame(weather.Snow.Flow);
+            onGround.Dust.Flow = InGroundFrame(weather.Dust.Flow);
+            Ground.Step(onGround, seconds);
             Ground.LastTicks = now;
-            FallbackAmount = Ground.Max;
+            FallbackAmount = Ground.Of(Materials.Now).Max;
 
             foreach (TrackedGrid tracked in Tracked)
             {
                 MyCubeGrid grid = tracked.Grid;
-                Vector3 flow = groundFlow - grid.Physics.LinearVelocity;
-                Vector3 local = (Vector3)Vector3D.TransformNormal((Vector3D)flow, grid.PositionComp.WorldMatrixNormalizedInv);
                 // A ship parked inside another grid's sealed hangar gets nothing new; what it carries in fades.
                 bool sheltered = IsSealedAt(grid.PositionComp.WorldAABB.Center, tracked);
-                tracked.Record.Integrate(local, sheltered ? 0f : intensity, fall, seconds, build, fade);
+                tracked.Record.Step(Meets(weather, grid.Physics.LinearVelocity, grid.PositionComp.WorldMatrixNormalizedInv, sheltered), seconds);
                 tracked.Record.LastTicks = now;
             }
 
@@ -1116,9 +1190,8 @@ namespace WeatherSurfaces
             // Seated in a cockpit the character rides with the ship, so take the velocity from whatever carries it.
             MyEntity carrier = character.GetTopMostParent();
             Vector3 velocity = carrier?.Physics != null ? carrier.Physics.LinearVelocity : Vector3.Zero;
-            Vector3 characterLocal = (Vector3)Vector3D.TransformNormal((Vector3D)(groundFlow - velocity), character.PositionComp.WorldMatrixNormalizedInv);
             bool indoors = IsSealedAt(character.PositionComp.WorldAABB.Center, null);
-            _character.Integrate(characterLocal, indoors ? 0f : intensity, fall, seconds, build, fade);
+            _character.Step(Meets(weather, velocity, character.PositionComp.WorldMatrixNormalizedInv, indoors), seconds);
             _character.LastTicks = now;
         }
 
@@ -1604,12 +1677,12 @@ namespace WeatherSurfaces
 
         // A few times a second: open cells gain their share at the build rate while the storm delivers,
         // sealed cells lose it at the fade rate. Open cells keep what they have when the storm stops;
-        // the grid's own record does the fading then.
+        // the grid's own record does the fading then. (The share is of everything on the grid alike, so a room that has
+        // been closed clears at the rate of whatever there is most of: snow in it outlasts the wet.)
         private static void UpdateShares(long now)
         {
             float intensity = WeatherState.StormHere;
-            float build = Math.Max(WeatherState.BuildNow, 0.1f);
-            float fade = Math.Max(WeatherState.FadeNow, 0.1f);
+            float build = Math.Max(WeatherState.BuildOf(Materials.Now), 0.1f);
 
             foreach (TrackedGrid tracked in Tracked)
             {
@@ -1624,7 +1697,7 @@ namespace WeatherSurfaces
                     continue;
 
                 float gain = intensity * seconds / build;
-                float loss = seconds / fade;
+                float loss = seconds / Math.Max(WeatherState.FadeOf(tracked.Record.Mostly()), 0.1f);
                 bool changed = false;
 
                 // The maps are packed again only when a cell would come out as a different byte: a share moves a
@@ -1833,7 +1906,7 @@ namespace WeatherSurfaces
                         entry.Offset = new Vector3D(-box.Min.X / size.X, -box.Min.Y / size.Y, -box.Min.Z / size.Z);
                         entry.Size = Vector3.One;
                         entry.AtlasX = CharacterEntry;
-                        SetDepths(ref entry, _character);
+                        entry.Built = _character.Handed();
 
                         MyEntity carrier = character.GetTopMostParent();
                         Vector3 carrierVelocity = carrier?.Physics != null ? carrier.Physics.LinearVelocity : Vector3.Zero;
@@ -1861,7 +1934,7 @@ namespace WeatherSurfaces
                     entry.Offset = new Vector3D(0.5 - min.X, 0.5 - min.Y, 0.5 - min.Z);
                     entry.Size = new Vector3(dims.X, dims.Y, dims.Z);
                     entry.AtlasX = tracked.Map != null && WeatherState.ShelterEnabled ? tracked.AtlasX : -1f;
-                    SetDepths(ref entry, tracked.Record);
+                    entry.Built = tracked.Record.Handed();
                     entry.Flow = WeatherState.GroundFlow - grid.Physics.LinearVelocity;
                     Carry(ref entry, grid.EntityId, grid.Physics.LinearVelocity, travelSeconds, travelNow);
                 }
@@ -1870,8 +1943,7 @@ namespace WeatherSurfaces
                 Shared.GroundRow0 = WeatherState.East;
                 Shared.GroundRow1 = WeatherState.Up;
                 Shared.GroundRow2 = WeatherState.North;
-                Shared.GPX = Ground.Sides[0]; Shared.GPY = Ground.Sides[1]; Shared.GPZ = Ground.Sides[2];
-                Shared.GNX = Ground.Sides[3]; Shared.GNY = Ground.Sides[4]; Shared.GNZ = Ground.Sides[5];
+                Shared.GroundBuilt = Ground.Handed();
                 Shared.MaxDepth = DeepestRecord();
                 Shared.Atlas = WeatherState.ShelterEnabled ? _atlas : null;
                 Shared.PlanetCentre = _planetCentre;
@@ -2497,12 +2569,6 @@ entry.Id = entityId;
             bool negative = d1 < 0f || d2 < 0f || d3 < 0f;
             bool positive = d1 > 0f || d2 > 0f || d3 > 0f;
             return !(negative && positive);
-        }
-
-        private static void SetDepths(ref Entry entry, DepositRecord record)
-        {
-            entry.PX = record.Sides[0]; entry.PY = record.Sides[1]; entry.PZ = record.Sides[2];
-            entry.NX = record.Sides[3]; entry.NY = record.Sides[4]; entry.NZ = record.Sides[5];
         }
     }
 }

@@ -91,12 +91,12 @@ namespace WeatherSurfaces
 
                 case "off":
                     WeatherState.Intensity = 0f;
-                    Say("Storm off. What has built up fades over " + Number(WeatherState.FadeSeconds, "0") + " s; /ws clear removes it now.");
+                    Say("Storm off. Left to itself a soaked surface is dry here in " + Number(WeatherState.FadeOf(Materials.Rain), "0") + " s, and a full cover of snow is gone in " + Number(WeatherState.FadeOf(Materials.Snow), "0") + " s; /ws clear takes everything off now.");
                     break;
 
                 case "fill":
                     Scene.SetAll(1f);
-                    Say("Everything tracked set to fully covered.");
+                    Say("Everything tracked set to fully covered in " + Materials.Now.Key + ".");
                     break;
 
                 case "clear":
@@ -290,8 +290,9 @@ namespace WeatherSurfaces
                     break;
 
                 case "planet":
-                    // Which planet the plugin has itself on, and the facts it read of it (Planets.cs). "check on" also runs
-                    // the old lookups beside the record and counts where they differ (WeatherState.PlanetCheck).
+                    // Which planet the plugin has itself on, the facts it read of it (Planets.cs) and what that planet makes
+                    // of the settings (PlanetFactors), as in the menu's status text. "check on" also runs the old lookups
+                    // beside the record and counts where they differ (WeatherState.PlanetCheck).
                     if (option == "check" && args.Length > 2)
                         WeatherState.PlanetCheck = args[2].ToLowerInvariant() == "on" ? 1f : 0f;
                     else if (option != null)
@@ -301,6 +302,7 @@ namespace WeatherSurfaces
                     }
 
                     Say(Planets.Line());
+                    Say(PlanetFactors.Line().Replace("\n", " "));
                     break;
 
                 case "farshadow":
