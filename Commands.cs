@@ -305,6 +305,19 @@ namespace WeatherSurfaces
                     Say(PlanetFactors.Line().Replace("\n", " "));
                     break;
 
+                case "weather":
+                    // What the weather is like where the camera is, in plain words, and what is on its way (WeatherWords.cs). With
+                    // "numbers" after it, also the conditions those words were made from.
+                    if (option != null && option != "numbers")
+                    {
+                        Say("Usage: /ws weather | /ws weather numbers");
+                        break;
+                    }
+
+                    foreach (string line in WeatherWords.Report(option == "numbers"))
+                        Say(line);
+                    break;
+
                 case "farshadow":
                     // The two switches for finding why far cloud shadows drop below the ground on a very large planet
                     // (WeatherState.FarShadowNoVolume, FarShiftOff). With nothing after it, only how they stand.
@@ -350,7 +363,7 @@ namespace WeatherSurfaces
                     break;
 
                 default:
-                    Say("Commands: /ws <0-1> | off | fill | clear | snow | dust | rain | wind [deg|auto|calm] | speed <m/s>|auto | fall <m/s>|auto | build | fade | scatter | probe | drops size|amount|bend|push|mist|frost|film|peak <n> | shelter on|off | terrain on|off | debug | ground off|1-5 | farshadow volume|shift on|off | planet [check on|off] | perf on|off | retry | menu | reload | hotreload | status");
+                    Say("Commands: /ws <0-1> | off | fill | clear | snow | dust | rain | wind [deg|auto|calm] | speed <m/s>|auto | fall <m/s>|auto | build | fade | scatter | probe | drops size|amount|bend|push|mist|frost|film|peak <n> | shelter on|off | terrain on|off | debug | ground off|1-5 | farshadow volume|shift on|off | planet [check on|off] | weather [numbers] | perf on|off | retry | menu | reload | hotreload | status");
                     break;
             }
         }
