@@ -545,7 +545,7 @@ namespace WeatherSurfaces
 
         // ---- the shaders ---------------------------------------------------------------------------------------------
 
-        private sealed class OverlayInclude : Include
+        internal sealed class OverlayInclude : Include
         {
             public string Text;
             public IDisposable Shadow { get; set; }

@@ -273,6 +273,7 @@ namespace WeatherSurfaces
         /// <summary>The record on the graphics card (red wet, green snow, blue dust), and what is coming down, for the fault view that shows it. Null until there is one.</summary>
         internal static ShaderResourceView View => _view;
         internal static ShaderResourceView ComingView => WeatherState.GroundView == 5 ? _comingView : null;
+        internal static ShaderResourceView ComingKept => _comingView;       // (for the check outside the game)
 
         /// <summary>Whether the record on the card is of the ground that is being drawn. (From so far out that the planet's weather is let go, it is still that of the last planet.)</summary>
         internal static bool Drawn

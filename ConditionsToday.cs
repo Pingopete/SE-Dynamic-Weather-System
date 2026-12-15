@@ -66,6 +66,13 @@ namespace WeatherSurfaces
             Conditions.Publish(into);
         }
 
+        /// <summary>And the same so many steps of the weather later.</summary>
+        internal static void Later(int steps)
+        {
+            _now.Advance(steps);
+            ConditionsNow();
+        }
+
         /// <summary>
         /// For the check outside the game: is the weather itself left alone? The weather as it stands is copied out and taken up
         /// twice, as across a hot reload. Both are run on for so many steps, one as it is, and the other giving out the conditions

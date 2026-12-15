@@ -355,6 +355,18 @@ namespace WeatherSurfaces
             }
         }
 
+        /// <summary>For looking at outside the game: one pass, here and now.</summary>
+        internal static void PassNow(Ask ask)
+        {
+            using (ConditionsView view = Conditions.Take())
+            {
+                Work(ask, view, _generation);
+                Show(ask, _generation);
+            }
+        }
+
+        internal static int Generation => _generation;
+
         /// <summary>The store moved on to the time asked for.</summary>
         internal static void Work(Ask ask, ConditionsView view, int generation)
         {
