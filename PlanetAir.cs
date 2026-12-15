@@ -288,7 +288,7 @@ namespace WeatherSurfaces
         private const double BrightKept = 0.4;      // a sky so many times as bright as the Earth-like planet's is drawn that to this power: Pertam's forty come to four
         private const double BrightMost = 30.0;     // and never more than so many times, whatever is asked for
         private const double ByThinning = 0.5;      // how much of that is done by there being less air to look through, and not by its light being dimmer (all of it: Pertam's blue goes grey; none: Mars is blue from space)
-        private const float SunsetColour = 0.65f;   // how strong the colour is that low sunlight takes on, where the sky is nothing like the Earth-like planet's
+        private const float SunsetColour = 0.65f;  // how strong the colour is that low sunlight takes on, where the sky is nothing like the Earth-like planet's
         private const float HazeColour = 0.5f;      // and that of the author's haze in our dust and mist
         private const float SkyInDust = 0.5f;       // and that of the sky in the dust
         private const float MistLess = 2f;          // the mist goes with the thickness of the air to this power: it is water, and the thin air of a frozen moon has next to none (at less, a pale dome stood about Europa's low sun)
