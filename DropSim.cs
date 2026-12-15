@@ -570,7 +570,7 @@ float4 PSRub(DropOut i) : SV_Target
                     }
 
                     Vector2 down2 = Across(down, axis), air2 = Across(air, axis);
-                    float density = MathHelper.Clamp(WeatherState.AirDensity, 0f, 2f);
+                    float density = MathHelper.Clamp(WeatherState.WeatherDensity, 0f, 2f);
                     float gravity = WeatherState.GravityPace * MathHelper.Clamp(WeatherState.Gravity, 0f, 1.5f) * slip;
                     float wind = input.Air.Length() * WeatherState.WindPace * density * WeatherState.RainWindPush * slip;
                     _downX = down2.X * gravity;
@@ -630,7 +630,7 @@ float4 PSRub(DropOut i) : SV_Target
                     // rising to a couple of seconds for a drop in none. (It was in proportion to any
                     // shortfall from a full atmosphere, which at altitude shrank every drop faster than
                     // rain could swell it, so none ever grew heavy enough to run.)
-                    float thin = Math.Max(0f, 1f - WeatherState.AirPressure / 0.25f);
+                    float thin = Math.Max(0f, 1f - WeatherState.WeatherAir / 0.25f);
                     _boil = 0.002f * thin * thin;
 
                     // Order matters for what is drawn: sitting drops first, then moving ones.

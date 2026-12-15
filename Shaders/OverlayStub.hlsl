@@ -268,6 +268,74 @@ StubKept PSSolid(float4 at : SV_Position)
     return kept;
 }
 
+#if STUB_KIND == 3 && defined(STUB_PLANET)
+
+// For tools\ground-check.ps1 (GroundCheck.cs), two that have nothing to do with the scene below. (Only when they are asked
+// for: an overlay from before there was a record of the ground has not got what they ask of it.)
+//
+// What the overlay finds in the record of the ground at a list of places, each given from the camera in StubPlace: how wet,
+// how much snow, how much dust; and how much of it the ground would hold if it lay level to the camera.
+float4 PSRecord(float4 at : SV_Position) : SV_Target
+{
+    StubBegin();
+    float3 place = StubPlace.Load(int3((int2)at.xy, 0)).xyz;
+    return float4(WS_Landed(place), WS_Holds(place, stub_up.xyz));
+}
+
+// And a whole planet seen from anywhere, with the overlay on its ground: a ball with hilly country drawn on it (only in
+// which way the ground faces), by the light of the sun. Its radius is stub_up.w and its middle is the overlay's own ws_planet.
+float4 PSBall(float4 at : SV_Position) : SV_Target
+{
+    StubBegin();
+    float3 d = StubRay(at.xy / stub_eye.zw), middle = ws_planet.xyz, o = -middle;
+    float radius = stub_up.w, far = length(o);
+    float a = dot(d, d), b = dot(o, d), c = (far - radius) * (far + radius), root = b * b - a * c;
+    if (root <= 0.0 || b >= 0.0)
+        return float4(0.02, 0.03, 0.05, 1.0);
+
+    // (This way about, and not the usual one, since close over the ground that is the difference of two numbers nearly alike.)
+    float t = c / (-b + sqrt(root));
+    float3 way = normalize(o + d * t);
+    float country = StubNoise(way * 5.0 + 30.0) * 0.6 + StubNoise(way * 13.0 + 70.0) * 0.4, hills = smoothstep(0.5, 0.62, StubNoise(way * 7.0 + 11.0) * 0.7 + StubNoise(way * 19.0 + 5.0) * 0.3);
+    float3 spare = abs(way.y) < 0.9 ? float3(0, 1, 0) : float3(1, 0, 0);
+    float3 e1 = normalize(cross(way, spare)), e2 = cross(way, e1);
+    // (Hills on hills, each lot a few times smaller than the one before, and none finer than a pixel of the picture.)
+    float pixelWide = t * 2.0 * stub_eye.x / (stub_eye.z * radius), many = 28.0, much = 0.62;
+    float2 tip = 0.0;
+    [unroll]
+    for (int lot = 0; lot < 4; lot++)
+    {
+        float3 p = way * many + 17.0 * lot;
+        tip += (float2(StubNoise(p + 40.0), StubNoise(p + 90.0)) - 0.5) * much * saturate(1.6 - pixelWide * many * 2.0);
+        many *= 3.7;
+        much *= 0.62;
+    }
+
+    float3 n = normalize(way + (e1 * tip.x + e2 * tip.y) * lerp(0.12, 2.2, hills));
+
+    PixelInterface pixel;
+    pixel.screen_position = float3(at.xy, 1.0 / t);
+    pixel.custom_alpha = 0.0;
+    pixel.custom.normal = n;
+    pixel.custom.positionw = d * t;
+
+    MaterialOutputInterface made;
+    made.base_color = lerp(lerp(float3(0.07, 0.11, 0.04), float3(0.24, 0.17, 0.10), smoothstep(0.42, 0.6, country)), float3(0.2, 0.19, 0.18), hills * 0.8);
+    made.metalness = 0.0;
+    made.normal = n;
+    made.gloss = 0.2;
+    made.ao = 1.0;
+    made.emissive = 0.0;
+    WS_ApplyTerrain(pixel, made, n);
+
+    float light = 0.12 + 0.95 * saturate(dot(normalize(made.normal), stub_sun.xyz)) * smoothstep(-0.05, 0.15, dot(way, stub_sun.xyz));
+    float3 toEye = normalize(-d);
+    float2 shine = StubShine(made.gloss, 0.04, normalize(made.normal), stub_sun.xyz, toEye);
+    return float4(pow(saturate(made.base_color * light + shine.y * 0.6), 1.0 / 2.2), 1.0);
+}
+
+#endif
+
 #else
 
 // (The game's transparent shader takes the overlay in twice: its first part with everything else, and the part for glass

@@ -432,7 +432,7 @@ namespace WeatherSurfaces
             }
 
             float grows = Mixed(GrowsTo(cell.Age), (float)Math.Sqrt(Ends(cell.Age)), filled), widens = Mixed(WidensTo(cell.Age), Ends(cell.Age), filled);
-            float there = 1f - Ease(0.9f, 1f, (cell.Way - foot).Length() * Radius / set.Reach[kind]);
+            float there = 1f - Ease(0.6f, 1f, (cell.Way - foot).Length() * Radius / set.Reach[kind]);
             cell.Height = height * grows * Mixed(0.4f, 1f, keep);
             cell.Body = body * grows;
             float shown = widens * (float)Math.Sqrt(keep) * there;
@@ -453,14 +453,14 @@ namespace WeatherSurfaces
 
         // ---- from cells to domes ------------------------------------------------------------------------------------
 
-        public const int DomesMost = 120;
+        public const int DomesMost = 640;
 
         // How a cell is put together: columns that stand on the base (the first is the middle one, then a ring against it, then a ring of small low ones outside), and on their upper halves
         // balls of cloud, where one bubble of rising air after another has come up and rolled out, and on those still smaller ones; and for a medium cell its part of a sheet.
-        private static readonly int[] Ring = { 3, 4, 5 }, Outer = { 0, 4, 6 }, Second = { 9, 30, 44 }, Third = { 0, 40, 60 }, Sheet = { 0, 10, 0 };
+        private static readonly int[] Ring = { 3, 4, 5 }, Outer = { 0, 4, 6 }, Second = { 9, 30, 44 }, Third = { 0, 40, 60 }, Sheet = { 0, 10, 0 }, Near = { 60, 282, 464 }, Sides = { 60, 162, 288 };     // (Sides: how many of the near ones lie on the columns; the rest lie on the second lot of balls.)
 
         /// <summary>How many domes a cell of a kind is made of at the most.</summary>
-        public static int DomesOf(int kind) => 1 + Ring[kind] + Outer[kind] + Second[kind] + Third[kind] + Sheet[kind];
+        public static int DomesOf(int kind) => 1 + Ring[kind] + Outer[kind] + Second[kind] + Third[kind] + Sheet[kind] + Near[kind];
 
         // One column, or one ball, about the cell's own middle: metres east and north, its half width, the height of its top, and for a ball the height of its middle.
         private struct Piece
@@ -471,18 +471,22 @@ namespace WeatherSurfaces
         /// <summary>The domes of a cell at one moment, always in the same order, so that two moments can be joined. `least`: no column narrower than this is made and `leastBall`: no ball (its Radius is left 0), since it could not be seen.</summary>
         public int Domes(ref Cell cell, float least, float leastBall, Dome[] into)
         {
-            int kind = cell.Kind, count = DomesOf(kind), columns = 1 + Ring[kind] + Outer[kind], seconds = columns + Second[kind], thirds = seconds + Third[kind];
+            int kind = cell.Kind, count = DomesOf(kind), columns = 1 + Ring[kind] + Outer[kind], seconds = columns + Second[kind], thirds = seconds + Third[kind], sheets = thirds + Sheet[kind];
             Vector3 east = Conditions.East(cell.Way), north = Vector3.Cross(east, cell.Way);
             float tall = Math.Max(cell.Height, 1f), radius = cell.Radius, per = 1f / Radius, first = Unit(cell.Draw, 19u) * 6.283f;
             float slim = Sat(tall / (1.5f * Math.Max(radius, 1f)) - 0.45f), grown = Ease(0.45f, 0.85f, tall / Depth);
             Piece* made = stackalloc Piece[seconds];
             // (Far off no ball would be wide enough to be drawn: then none is worked out.)
-            bool balls = 0.34f * radius > Math.Max(leastBall, 5f), lesser = 0.18f * radius > Math.Max(leastBall, 5f);
+            bool balls = 0.34f * radius > Math.Max(leastBall, 5f), lesser = 0.18f * radius > Math.Max(leastBall, 5f), close = 0.2f * radius > Math.Max(2.5f * leastBall, 5f);
+            // (How far the small bumps that are only seen from near have come out: none of them at the distance where they begin, so that they are never there all at once.)
+            float nearer = close ? Ease(1f, 1.7f, 0.2f * radius / Math.Max(2.5f * leastBall, 1e-3f)) : 0f;
+            if (!close)
+                count = sheets;
             for (int n = 0; n < count; n++)
             {
                 ref Dome dome = ref into[n];
                 dome = default(Dome);
-                if (n >= columns && n < seconds && !balls || n >= seconds && n < thirds && !lesser || n >= thirds && cell.Spread < 9f)
+                if (n >= columns && n < seconds && !balls || n >= seconds && n < thirds && !lesser || n >= thirds && n < sheets && cell.Spread < 9f || n >= sheets && !close)
                     continue;
                 uint own = (uint)n;
                 float a = Unit(cell.Draw, 30u + own), b = Unit(cell.Draw, 160u + own), c = Unit(cell.Draw, 290u + own), d = Unit(cell.Draw, 420u + own);
@@ -507,6 +511,9 @@ namespace WeatherSurfaces
                         if (kind == 2)      // (The turrets of a large cell come up and sink each in its own time.)
                             high *= 0.8f + 0.2f * (float)Math.Sin((cell.Age * (2.2f + 1.6f * a) + c) * 6.283f);
                     }
+
+                    if (n > 0 && kind > 0)
+                        waist = (0.07f + 0.11f * b) * Sat(high / Math.Max(wide, 1f) - 0.6f);
 
                     // (None is a flat brim: each is at least nearly as high as it is wide, as long as that is not the whole cell.)
                     high = Math.Max(high, Math.Min(0.95f * wide, 0.7f * tall));
@@ -551,6 +558,50 @@ namespace WeatherSurfaces
                     if (wide < Math.Max(leastBall, 5f))
                         continue;
                     wide *= Ease(leastBall, 1.5f * leastBall, wide);
+                    dome.Ball = 1f;
+                    reach = 0.9f * wide;
+                }
+                else if (n >= sheets)
+                {
+                    // Seen from near: the lumps on the lumps, and those down the sides, where what came up first is left. They are there only where the eye is close enough to want them, and come in by their size.
+                    int k = n - sheets;
+                    if (k >= Sides[kind])
+                    {
+                        // On a ball of the second kind: laid out evenly over the part of it that looks up and out of the cell. They grow, move and go with their ball.
+                        k -= Sides[kind];
+                        Piece ball = made[columns + k % Second[kind]];
+                        int step = k / Second[kind], steps = (Near[kind] - Sides[kind]) / Second[kind];
+                        float round1 = step * 0.618034f + Unit(cell.Draw, 660u + (uint)(k % Second[kind])), rise = -0.3f + 1.2f * (step + 0.5f) / steps, level = (float)Math.Sqrt(1f - rise * rise);
+                        round1 = (float)Math.Atan2(ball.Y, ball.X) + (round1 - (float)Math.Floor(round1) - 0.5f) * 4.2f;
+                        wide = (0.36f + 0.2f * a) * ball.Wide * nearer;
+                        if (wide < 5f)
+                            continue;
+                        float out1 = ball.Wide - 0.4f * wide;
+                        x = ball.X + out1 * level * (float)Math.Cos(round1); y = ball.Y + out1 * level * (float)Math.Sin(round1);
+                        high = ball.High - ball.Wide + out1 * rise + wide;
+                    }
+                    else
+                    {
+                    float turns = (kind == 0 ? 1.6f : kind == 1 ? 3f : 5f) * 1.4f, at = cell.Age * turns + c, went = (float)Math.Floor(at), p = at - went;
+                    uint draw = Mix(cell.Draw + own * 0x9E3779B9u + (uint)(int)went * 0x632BE59Bu);
+                    float e = Unit(draw, 1u), f = Unit(draw, 2u), g = Unit(draw, 3u), size = Ease(-0.05f, 0.3f, p) * (1f - Ease(0.65f, 1.02f, p));
+                    // Laid out evenly over the column, each a golden turn further round than the last and a little higher: so few of them cover it. On the side that looks out of the cell; on the middle column all round.
+                    int of = 1 + Ring[kind] + Outer[kind], on = k % of, nth = k / of, each = Sides[kind] / of;
+                    Piece under = made[on];
+                    float round = Math.Min(under.Wide, under.High), side = Math.Max(under.High - round, 0f), turnOwn = nth * 0.618034f + Unit(cell.Draw, 620u + (uint)on);
+                    turnOwn -= (float)Math.Floor(turnOwn);
+                    float along = Math.Max((nth + 0.5f + 0.7f * (e - 0.5f)) / each * (side + 1.45f * round), 0.12f * under.High), over = Math.Max(along - side, 0f) / Math.Max(round, 1f), up = side > 0f && along < side ? along : side + round * (float)Math.Sin(over);
+                    float share = up / Math.Max(under.High, 1f), below = 1f - Sat(up / Math.Min(0.4f * under.High, 0.9f * under.Wide));
+                    float wall = under.Wide * (float)Math.Sqrt(1f - 0.3f * below * below) * (1f - 0.3f * share * share) * (along > side ? (float)Math.Cos(over) : 1f);
+                    float turn = on == 0 ? turnOwn * 6.283f : (float)Math.Atan2(under.Y, under.X) + (turnOwn - 0.5f) * 4.4f + 0.3f * (f - 0.5f);
+                    wide = (0.3f + 0.24f * g) * round * size * nearer;
+                    if (wide < 5f)
+                        continue;
+                    float far = Math.Max(wall - 0.45f * wide * (float)Math.Cos(over), 0f);
+                    x = under.X + far * (float)Math.Cos(turn); y = under.Y + far * (float)Math.Sin(turn);
+                    high = up - 0.45f * wide * (float)Math.Sin(over) + wide;
+                    }
+
                     dome.Ball = 1f;
                     reach = 0.9f * wide;
                 }

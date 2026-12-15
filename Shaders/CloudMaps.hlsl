@@ -28,7 +28,7 @@ Texture2DArray<float4> SwellSum : register(t62);
 cbuffer CloudPass : register(b6)
 {
     float4 passX;       // x: seconds of the weather's clock since the interval began; y: half this square's width, metres; z: how far outside a dome the maps know of it, metres; w: texels a side of what is drawn into
-    float4 passY;       // x: which square; y: how wide a spot of the maps is, metres; zw free
+    float4 passY;       // x: which square; y: how wide a spot of the maps is, metres; z: the first of the seven layers of slices that are drawn now (0, or 7 in a square with 43 heights); w free
     float4 passS;       // xy: the shear at the middle, along the maps' axes, one long; z: how far what falls is left behind, metres for each metre it falls and each m/s of wind, as rain; w: the ground's height where the map of it reads 1, metres
     float4 passE;       // how far out the small and the medium cells are drawn one by one, metres (xy), and how wide they usually are (zw)
 };
@@ -108,10 +108,10 @@ Targets PSDomes(Drawn i)
     float off2 = dot(off, off), offLean = dot(off, i.b.xyz), lean2 = dot(i.b.xyz, i.b.xyz);
     Targets o;
     float4 k = float4(0, 1, 2, 3), got[7];
-    float most = -1e6, top = 0.0;
+    float most = -1e6, top = 0.0, count = 3.0 * SliceLayers(passY.x);
     [unroll] for (uint n = 0; n < 7; n++)
     {
-        float4 x = (k + n * 3.0) / SliceLast, z = last * x * (SliceA + (1.0 - SliceA) * x), inside;
+        float4 x = (k + (n + passY.z) * 3.0) / count, z = last * x * (SliceA + (1.0 - SliceA) * x), inside;
         if (ball)
         {
             // (Outside a ball the distance is made to grow twice as fast, so that what it stands on has taken over again before its own square ends: it needs no wide one.)
@@ -121,7 +121,7 @@ Targets PSDomes(Drawn i)
         else
             inside = InsideAt(z, off2, offLean, lean2, radius, height, rv, i.c.y, i.c.z);
         got[n] = max(inside, -4000.0 * nestH.z);       // (as far outside as it really is: the maps are cleared to this too)
-        float4 heights = inside > margin ? z + last * (SliceA + 1.6 * x) / SliceLast : 0.0;
+        float4 heights = inside > margin ? z + last * (SliceA + 1.6 * x) / count : 0.0;
         most = max(most, max(max(inside.x, inside.y), max(inside.z, inside.w)));
         top = max(top, max(max(heights.x, heights.y), max(heights.z, heights.w)));
     }
@@ -219,7 +219,7 @@ Floors PSFloor(float4 at : SV_Position)
     // What is too far off or too small to be drawn cell by cell: an even share of cloud that hides as much of the sky on the whole.
     float4 even = Curve(MapEven, place);
     float far = length(way - passC1.xyz) * nestG.x, texel = passX.y * 2.0 / nestG.w;
-    float2 left = smoothstep(passE.xy * 0.9, passE.xy, far);
+    float2 drawn = 1.0 - smoothstep(passE.xy * 0.6, passE.xy, far), left = 1.0 - drawn * drawn;     // (they get narrower toward the end of their reach: CellRule.Shape)
     left = max(left, smoothstep(0.35, 0.8, texel / max(passE.zw, 1.0)));
     float fill = dot(even.xz, left), high = dot(even.xz * even.yw, left) / max(fill, 1e-4);
     // (Looked through from above it hides 1 - exp(-fill): so it is fill thick over its whole height, whatever that is.)
@@ -244,7 +244,7 @@ float4 PSSpan(float4 at : SV_Position) : SV_Target
         [unroll] for (int i = 0; i < 4; i++)
         {
             float2 spot = uv + (float2(i, j) * 2.0 - 3.0) * step;
-            float4 tops = CloudSlices.GatherRed(Smooth, float3(spot, passY.x * 8.0 + 7.0));
+            float4 tops = CloudSlices.GatherRed(Smooth, float3(spot, SliceFirst(passY.x) + SliceLayers(passY.x)));
             float4 ground = CloudFloor.SampleLevel(Smooth, float3(spot, passY.x * 4.0), 0), even = CloudFloor.SampleLevel(Smooth, float3(spot, passY.x * 4.0 + 2.0), 0);
             float t = max(max(tops.x, tops.y), max(tops.z, tops.w));
             if (ground.z > 1.0)
@@ -273,7 +273,7 @@ float4 PSSpan(float4 at : SV_Position) : SV_Target
     {
         float2 spot = 0.5 + 0.5 * (from + behind * (k / 7.0)) / half1;
         float4 falls = CloudFloor.SampleLevel(Smooth, float3(spot, wider * 4.0 + 2.0), 0);
-        wet = max(wet, max(CloudSlices.SampleLevel(Smooth, float3(spot, wider * 8.0 + 7.0), 0).w, max(falls.z, falls.w)));
+        wet = max(wet, max(CloudSlices.SampleLevel(Smooth, float3(spot, SliceFirst(wider) + SliceLayers(wider)), 0).w, max(falls.z, falls.w)));
     }
 
     if (wet > 0.004)

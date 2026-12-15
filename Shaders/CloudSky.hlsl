@@ -60,7 +60,7 @@ float Rains(float3 at, float snow)
         return 0.0;
     float2 uv = 0.5 + 0.5 * s.m / s.half;
     float4 falls = CloudFloor.SampleLevel(Smooth, float3(uv, s.level * 4.0 + 2.0), 0);
-    float shower = CloudSlices.SampleLevel(Smooth, float3(uv, s.level * 8.0 + 7.0), 0).w;
+    float shower = CloudSlices.SampleLevel(Smooth, float3(uv, SliceFirst(s.level) + SliceLayers(s.level)), 0).w;
     float rate = max(max(falls.z, shower), 0.2 * falls.w);
     [branch] if (rate <= 0.002)
         return 0.0;

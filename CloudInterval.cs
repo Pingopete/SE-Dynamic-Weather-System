@@ -193,13 +193,13 @@ namespace WeatherSurfaces
                 if (made + 2 * per > into.Length)
                     Array.Resize(ref into, into.Length * 2);
                 // (A ball is drawn only where the maps' spots are no wider than its half: they are a two hundredth of the distance wide at the least.)
-                rule.Domes(ref one, least, 2.4f * least, a);
-                rule.Domes(ref two, least, 2.4f * least, b);
+                // (The small bumps that are only seen from near come last: where there are none of them, what the arrays hold there is another cell's.)
+                int manyA = rule.Domes(ref one, least, 2.4f * least, a), manyB = rule.Domes(ref two, least, 2.4f * least, b), many = Math.Max(manyA, manyB);
                 if (one.Round == two.Round)
                 {
-                    for (int n = 0; n < per; n++)
+                    for (int n = 0; n < many; n++)
                     {
-                        bool atA = a[n].Radius > 0f, atB = b[n].Radius > 0f;
+                        bool atA = n < manyA && a[n].Radius > 0f, atB = n < manyB && b[n].Radius > 0f;
                         if (!atA && !atB)
                             continue;
                         // (One that is too small at one of the two moments takes its place and height there from the other.)
@@ -208,8 +208,8 @@ namespace WeatherSurfaces
                         float high = atA ? a[n].Height : b[n].Height, highThen = atB ? b[n].Height : high;
                         d.At = at;
                         d.Moves = (then - at) / seconds;
-                        d.Radius = a[n].Radius;
-                        d.RadiusGrows = (b[n].Radius - a[n].Radius) / seconds;
+                        d.Radius = atA ? a[n].Radius : 0f;
+                        d.RadiusGrows = ((atB ? b[n].Radius : 0f) - d.Radius) / seconds;
                         d.Height = high;
                         d.HeightGrows = (highThen - high) / seconds;
                         into[made++] = d;
@@ -221,9 +221,9 @@ namespace WeatherSurfaces
                 // One cell's time is up within the interval and the patch's next begins: each is a straight line, which the clamp at nothing in the vertex shader cuts off at that moment.
                 Vector3 moves = air.Wind(one.Way) / rule.Radius;
                 float left = (float)Math.Max(one.Ends - From, 0.05), lived = (float)Math.Max(To - two.Born, 0.05);
-                for (int n = 0; n < per; n++)
+                for (int n = 0; n < many; n++)
                 {
-                    if (a[n].Radius > 0f)
+                    if (n < manyA && a[n].Radius > 0f)
                     {
                         Dome d = a[n];
                         d.Moves = moves;
@@ -231,7 +231,7 @@ namespace WeatherSurfaces
                         into[made++] = d;
                     }
 
-                    if (b[n].Radius > 0f)
+                    if (n < manyB && b[n].Radius > 0f)
                     {
                         Dome d = b[n];
                         d.At -= moves * seconds;
