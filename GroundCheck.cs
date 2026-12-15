@@ -476,6 +476,10 @@ namespace WeatherSurfaces
             byte[] other = HalfADay(Steps, out _, null, null, out _);
             Judge(one.SequenceEqual(other), "run again from the same beginning it is the same, bit for bit (" + N(one.Length / 1e6, "0.0") + " MB)");
 
+            var packing = Stopwatch.StartNew();
+            WorldFile.Section kept = WorldFile.Section.Of("ground", 1, one).Packed();
+            Say("  it takes " + N(kept.Bytes.Length / 1024.0, "0") + " KB of the file that is kept with the world, made that small in " + N(packing.Elapsed.TotalMilliseconds, "0") + " ms of a worker's time at each save");
+
             GroundRecord.Store back = GroundRecord.Unpack(one, out string why);
             Judge(back != null && back.Key == store.Key && back.Begun && GroundRecord.Pack(back).SequenceEqual(one), "made into bytes and back it is the same" + (why != null ? " (NO: " + why + ")" : string.Empty));
             var cut = new byte[one.Length / 2];
@@ -490,7 +494,7 @@ namespace WeatherSurfaces
             away.Player += 7200.0;
             away.Planet += 7200.0;
             GroundRecord.PassNow(away);
-            int stillWet = 0, dryNow = 0, kept = 0, frozen = 0;
+            int stillWet = 0, dryNow = 0, left = 0, frozen = 0;
             using (ConditionsView now = Conditions.Take())
             {
                 for (int at = 0; at < GroundRecord.Cells; at++)
@@ -506,12 +510,12 @@ namespace WeatherSurfaces
                     if (warmth < -5f && store.Snow[at] > 0.9f)
                     {
                         frozen++;
-                        kept += back.Snow[at] > 0.85f ? 1 : 0;
+                        left += back.Snow[at] > 0.85f ? 1 : 0;
                     }
                 }
             }
 
-            Judge(frozen > 0 && kept == frozen && stillWet <= dryNow / 20, "come back to after two hours away, the snow is still on all " + N(frozen, "#,0") + " cells where it is freezing, and of " + N(dryNow, "#,0") + " wet ones with no rain on them now " + N(stillWet, "#,0") + " are wet");
+            Judge(frozen > 0 && left == frozen && stillWet <= dryNow / 20, "come back to after two hours away, the snow is still on all " + N(frozen, "#,0") + " cells where it is freezing, and of " + N(dryNow, "#,0") + " wet ones with no rain on them now " + N(stillWet, "#,0") + " are wet");
 
             // And back on the planet as it was left, for the pictures.
             GroundRecord.Ask shown = AskOn(store, Vector3.Up, store.Radius * 2.0);
