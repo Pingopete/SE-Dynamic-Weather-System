@@ -3,7 +3,9 @@
 # them together (Sky.DumpGame) and as a picture drawn outside the game does (Sky.Picture with Sky.TestDump), the picture
 # both with its own fixed cloud and as the settings say (Sky.TestTrue), for the made-up storm and for the model's planet.
 # With -Against, every file written is then compared byte for byte with the file of the same name in that folder, and
-# the first constant that differs is named.
+# the first constant that differs is named. If this build has constants at the end that the other has not (a stage that
+# adds some), those are named with their values and are not a difference: all the other's constants, and the answers
+# after them, must still be the same.
 #
 # Usage:  first, with the build to compare against:
 #           powershell -ExecutionPolicy Bypass -File tools\pack-check.ps1 -PluginDll <old dll> -Out <folder A>
@@ -110,13 +112,31 @@ foreach ($file in $SettingsFiles) {
 if ($failed) { Write-Host "PACK CHECK FAILED: not every dump was written" -ForegroundColor Red; exit 1 }
 if (-not $Against) { Write-Host "PACK DUMPS WRITTEN" -ForegroundColor Green; exit 0 }
 
-$slots = Get-Content (Join-Path $Out "slots.txt")
+$slots = @(Get-Content (Join-Path $Out "slots.txt"))
 $parts = "x", "y", "z", "w"
+# (The constants this build has added at the end, if the other build's are the same list but for those.)
+$added = 0
+$otherSlots = Join-Path $Against "slots.txt"
+if (Test-Path $otherSlots) {
+    $theirs = @(Get-Content $otherSlots)
+    if ($theirs.Count -lt $slots.Count -and (($slots | Select-Object -First $theirs.Count) -join ",") -eq ($theirs -join ",")) { $added = $slots.Count - $theirs.Count }
+}
 foreach ($dump in Get-ChildItem $Out -Filter "*.constants" | Sort-Object Name) {
     $other = Join-Path $Against $dump.Name
     if (-not (Test-Path $other)) { $failed = $true; Write-Host ("{0}: nothing to compare with" -f $dump.Name) -ForegroundColor Red; continue }
     $a = [IO.File]::ReadAllBytes($dump.FullName)
     $b = [IO.File]::ReadAllBytes($other)
+    if ($added -gt 0 -and $a.Length -eq $b.Length + 16 * $added) {
+        # (The added constants are taken out of this build's bytes, said, and the rest compared as ever.)
+        $from = 16 * ($slots.Count - $added)
+        $new = New-Object Collections.Generic.List[string]
+        for ($n = $from; $n -lt $from + 16 * $added; $n += 4) { $new.Add(("{0}.{1}={2:R}" -f $slots[[int][Math]::Floor($n / 16)], $parts[($n % 16) / 4], [BitConverter]::ToSingle($a, $n))) }
+        Write-Host ("{0}: added {1}" -f $dump.Name, ($new -join " "))
+        $kept = New-Object byte[] $b.Length
+        [Array]::Copy($a, 0, $kept, 0, $from)
+        [Array]::Copy($a, $from + 16 * $added, $kept, $from, $a.Length - $from - 16 * $added)
+        $a = $kept
+    }
     if ($a.Length -eq $b.Length -and [Linq.Enumerable]::SequenceEqual([byte[]]$a, [byte[]]$b)) { Write-Host ("{0}: the same, {1} bytes" -f $dump.Name, $a.Length); continue }
     $failed = $true
     $differ = New-Object Collections.Generic.List[string]

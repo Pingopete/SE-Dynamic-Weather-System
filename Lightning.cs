@@ -89,11 +89,13 @@ namespace WeatherSurfaces
                     return;
                 }
 
-                // Where it could be: a few places a go, anywhere within thirty kilometres.
+                // Where it could be: a few places a go, anywhere within thirty kilometres. (Thirty on a 60 km planet, and
+                // on another as much further or nearer as its horizon is: PlanetFactors.LightningReach.)
                 Vector3 east = WeatherState.East, north = WeatherState.North;
+                double within = Resolved.Now.Planet.LightningReach;
                 for (int n = 0; n < 6; n++)
                 {
-                    double far = 30000.0 * Math.Sqrt(Rng.NextDouble()), turn = Rng.NextDouble() * Math.PI * 2.0;
+                    double far = within * Math.Sqrt(Rng.NextDouble()), turn = Rng.NextDouble() * Math.PI * 2.0;
                     Vector3D place = camera + (Vector3D)east * (Math.Cos(turn) * far) + (Vector3D)north * (Math.Sin(turn) * far);
                     float strength = Sky.ThunderAt(place, out Vector3D ground, out Vector3D cloud);
                     if (strength < 0.05f)

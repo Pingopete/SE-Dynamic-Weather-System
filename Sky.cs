@@ -131,6 +131,9 @@ cbuffer Sky : register(b0)
     float4 shapeEast;   // xyz = which way east is across it, w = how tall it is from the cloud base's own radius, metres
     float4 shapeNorth;  // xyz = which way north is across it, w = how the walk uses it: 1 to look for cloud, 2 for the light's looks towards the sun as well, 3 not at all but checked against the cloud itself
     float4 shapeFill;   // xyz = one cell of it as a share of its width, depth and height, w = (only while it is being filled) how far up the sheet being filled is
+    float4 scaled;      // lengths that were fixed in metres and now go with the size of the planet (PlanetFactors; each is today's figure on a 60 km planet): x = how many times further the caps on distance reach than on a 60 km planet (never under 1), y = how much longer a step through falling rain gets for each metre further off, z = how many metres one unit of the rain's kept distance stands for, w = how many times further the looks for a mountain's shadow go
+    float4 mapFine;     // which copies of the weather's maps are read (PlanetFactors.MapFiner: the maps' cells are a share of the planet, so on a large one a finer copy stands for the same few kilometres): x = the copy read where a 60 km planet reads the third (2 there), y = where it reads the fifth (4), z = how many times more cells each way those two have than on a 60 km planet (1), w = the copy read where it reads the second (1)
+    float4 scaled2;     // x = how many blocks of the haze banks' noise there are to a metre of ground, y = how many times greater the two allowances in height are that a mountain's shadow is given for the map's coarseness, z = the radius the light on the ground under a cloud is read at, as a multiple of the cloud base's, w = how many times further the air under the base is walked for shafts without our own air
 };
 
 Texture2D<float4> Map : register(t0);
@@ -540,12 +543,12 @@ float Feeds(float3 at, float3 carried, float one, float two, float turn, float e
     outside = 0.0;
     float3 way = normalize(at);
     float2 where = MapPlace(way);
-    float got = Lift.SampleLevel(Round, Eased(where, float2(128.0, 64.0)), 2.0).b * rise.w * tuneB.z * lerp(Vigour(way, 0.0), 1.0, evenly);
+    float got = Lift.SampleLevel(Round, Eased(where, float2(128.0, 64.0) * mapFine.z), mapFine.x).b * rise.w * tuneB.z * lerp(Vigour(way, 0.0), 1.0, evenly);
     float spare = saturate((got - 0.15 - tall.x) / tall.x);
     if (spare <= 0.0)
         return 0.0;
 
-    spare *= saturate(Map.SampleLevel(Round, where, 1.0).r * tuneB.x * 4.0);
+    spare *= saturate(Map.SampleLevel(Round, where, mapFine.w).r * tuneB.x * 4.0);
     float4 one4 = Puff.SampleLevel(Tile, normalize(at - carried * (one - 0.5)) * planet.w / form.z + float3(0.47, 0.21, 0.89), 0);
     float4 two4 = Puff.SampleLevel(Tile, normalize(at - carried * (two - 0.5)) * planet.w / form.z + float3(0.91, 0.63, 0.15), 0);
     float lean = Turns(lerp(one4.r, one4.g, 0.8), lerp(two4.r, two4.g, 0.8), turn, 0.55) - lerp(1.0, 0.0, form.w);
@@ -850,14 +853,14 @@ float Rains(float3 at, float snow)
     float3 way = normalize(at);
     float2 where = MapPlace(way);
     float4 cell = Map.SampleLevel(Round, where, 0);
-    float4 lifted = Lift.SampleLevel(Round, Eased(where, float2(128.0, 64.0)), 2.0);
+    float4 lifted = Lift.SampleLevel(Round, Eased(where, float2(128.0, 64.0) * mapFine.z), mapFine.x);
     float rising = lifted.b * rise.w * tuneB.z;
 
     // How far up a tower can stand here at all. Over high ground and in dry air the base of the
     // cloud is raised and there is less room under the top of the weather: the cloud is drawn
     // squeezed into what room there is (see `lid` in Cloud), and a tower that has no room to
     // stand is not there to rain, however hard the air is rising.
-    float broad = Lift.SampleLevel(Round, Eased(where, float2(32.0, 16.0)), 4.0).r * rise.x * airy.z;
+    float broad = Lift.SampleLevel(Round, Eased(where, float2(32.0, 16.0) * mapFine.z), mapFine.y).r * rise.x * airy.z;
     float raised = (broad + max(lifted.r * rise.x - broad, 0.0) * saturate(lifted.a * 1.8) + lifted.g * rise.y) / more.x;
     float room = saturate((1.0 - raised - (1.0 - CeilingAt) - tuneB.y) / max(CeilingAt - tuneB.y, 0.05));
 
@@ -938,8 +941,8 @@ float Cloud(float3 p, bool wisps, float away, out float h, out float rainy, out 
     // stands over a peak or streams off it. So there, by as much as the wind is climbing, the
     // base is lifted towards the height of the ground close by.
     float2 place = MapPlace(spot);
-    float4 up = Lift.SampleLevel(Round, Eased(place, float2(128.0, 64.0)), 2.0);
-    float broad = Lift.SampleLevel(Round, Eased(place, float2(32.0, 16.0)), 4.0).r * rise.x * airy.z;
+    float4 up = Lift.SampleLevel(Round, Eased(place, float2(128.0, 64.0) * mapFine.z), mapFine.x);
+    float broad = Lift.SampleLevel(Round, Eased(place, float2(32.0, 16.0) * mapFine.z), mapFine.y).r * rise.x * airy.z;
     float high = broad + max(up.r * rise.x - broad, 0.0) * saturate(up.a * 1.8);
     // (For finding the fault of far shadows lying under the ground, the move can be left out altogether: airGrid.w. A choice
     // between the two and no sum of its own, so with it off every number here is what it was.)
@@ -966,7 +969,7 @@ float Cloud(float3 p, bool wisps, float away, out float h, out float rainy, out 
     // rising air heaps it up. Taken over a few kilometres round, not from the one cell here:
     // rising air is that wide, and going by one cell the tops stood up in thin spikes.
     // Rain has no say in it. Rain comes of deep cloud, in the model; it does not make cloud deep.
-    float4 wider = Map.SampleLevel(Round, place, 2.0);
+    float4 wider = Map.SampleLevel(Round, place, mapFine.x);
     // Everything is carried by the wind, the same distance over the ground whatever its size: two
     // copies of each lot of noise, each pulled further downwind and then started again, taking
     // turns so the restart never shows.
@@ -1343,19 +1346,28 @@ float Ridge(float3 p, int looks)
     if (dot(rel, sun.xyz) > 0.7 * length(rel))
         return 0.0;
 
+    // (Forty kilometres and the two hundred metres of the first look are a 60 km planet's. They are the same share of any
+    // planet (scaled.w): the map's cells are, so the looks fall on the same cells of the map whatever the planet's size.
+    // `reach` and `gone` are kept in the 60 km planet's metres, as plain numbers the compiler works out once as it always
+    // has, and the size of the planet is put on where they are used: on the way to the sun, and on how much softer a far
+    // ridge's shadow is. Worked the other way, with the first look itself made longer, the 60 km planet's own shadows
+    // came out different in the last place. The two allowances in height, 120 m and 300 m, go with the planet less
+    // steeply (scaled2.y): made the same share of the planet, on a 1,000 km one they shaded all the cloud within four
+    // kilometres of flat ground.)
+    float3 sunward = sun.xyz * scaled.w;
     float further = pow(200.0, 1.0 / looks);        // so that the last look is forty kilometres off whatever their number
     // (The edge of the shadow is soft, and softer the further off the ridge that throws it: the
     // map is too coarse to say just where a far ridge's top is, and a hard edge from it, asked
     // for from a slightly different place in every pixel, came out as a scatter of dark specks.)
-    float blocked = 0.0, reach = 200.0, gone = 0.0;
+    float blocked = 0.0, reach = 200.0, gone = 0.0, allowed = 120.0 * scaled2.y, softest = 300.0 * scaled2.y;
     [loop] for (int j = 0; j < looks; j++)
     {
         gone += reach * (further - 1.0);
-        q += sun.xyz * reach * (further - 1.0);
+        q += sunward * reach * (further - 1.0);
         rel = q - planet.xyz;
         float r = length(rel);
-        float ground = Lift.SampleLevel(Round, MapPlace(rel / r), 0.0).r * rise.x + 120.0;
-        blocked = max(blocked, saturate((ground - (r - tuneF.y)) / (300.0 + gone * 0.08) + 0.5));
+        float ground = Lift.SampleLevel(Round, MapPlace(rel / r), 0.0).r * rise.x + allowed;
+        blocked = max(blocked, saturate((ground - (r - tuneF.y)) / (softest + gone * 0.08 * scaled.w) + 0.5));
         if (blocked > 0.99)
             break;
         reach *= further;
@@ -1676,12 +1688,12 @@ float RainSetsOut(float3 rel, float t, out float3 from, out float fallen, out fl
 
     float3 spot = rel / r;
     float2 at = MapPlace(spot);
-    float4 about = Map.SampleLevel(Round, at, 3.0);
+    float4 about = Map.SampleLevel(Round, at, mapFine.x + 1.0);
     if (about.r * tuneB.x <= 0.03)
         return 0.0;
 
-    float4 lifted = Lift.SampleLevel(Round, Eased(at, float2(128.0, 64.0)), 2.0);
-    float broad = Lift.SampleLevel(Round, Eased(at, float2(32.0, 16.0)), 4.0).r * rise.x * airy.z;
+    float4 lifted = Lift.SampleLevel(Round, Eased(at, float2(128.0, 64.0) * mapFine.z), mapFine.x);
+    float broad = Lift.SampleLevel(Round, Eased(at, float2(32.0, 16.0) * mapFine.z), mapFine.y).r * rise.x * airy.z;
     float high = broad + max(lifted.r * rise.x - broad, 0.0) * saturate(lifted.a * 1.8);
     float flat = airGrid.w > 0.5 ? 0.0 : clamp((t - 30000.0) / 50000.0, 0.0, 0.8);       // (left out for finding a fault, as in Cloud: keep the two alike)
     fallen = planet.w + high + lifted.g * rise.y + flat * (rise.z - lifted.r * rise.x) - r;
@@ -1818,8 +1830,8 @@ float UnderBase(float3 rel)
 {
     float r = length(rel);
     float2 at = MapPlace(rel / r);
-    float4 lifted = Lift.SampleLevel(Round, Eased(at, float2(128.0, 64.0)), 2.0);
-    float broad = Lift.SampleLevel(Round, Eased(at, float2(32.0, 16.0)), 4.0).r * rise.x * airy.z;
+    float4 lifted = Lift.SampleLevel(Round, Eased(at, float2(128.0, 64.0) * mapFine.z), mapFine.x);
+    float broad = Lift.SampleLevel(Round, Eased(at, float2(32.0, 16.0) * mapFine.z), mapFine.y).r * rise.x * airy.z;
     float high = broad + max(lifted.r * rise.x - broad, 0.0) * saturate(lifted.a * 1.8);
     return planet.w + high + lifted.g * rise.y - r;
 }
@@ -1962,7 +1974,7 @@ void AirWalk(float3 dir, float end, float split, float start, bool rains, out fl
             // not, damp air carried in on the wind. Read closely, that is what makes the haze
             // lie in one valley and not the next, and come and go as the weather moves.)
             float2 where = MapPlace(rel / r);
-            float humid = 1.0 - (0.25 * Lift.SampleLevel(Round, Eased(where, float2(32.0, 16.0)), 4.0).g + 0.75 * Lift.SampleLevel(Round, Eased(where, float2(128.0, 64.0)), 2.0).g);
+            float humid = 1.0 - (0.25 * Lift.SampleLevel(Round, Eased(where, float2(32.0, 16.0) * mapFine.z), mapFine.y).g + 0.75 * Lift.SampleLevel(Round, Eased(where, float2(128.0, 64.0) * mapFine.z), mapFine.x).g);
             // How much the humidity counts (eyes.w, kept as one more than the setting): at nothing
             // the haze is the same everywhere; higher and it gathers more and more into the most
             // humid places and clears from the rest.
@@ -1976,7 +1988,7 @@ void AirWalk(float3 dir, float end, float split, float start, bool rains, out fl
             if (hazy.x > 0.001)
             {
                 float turned = sun.w * (6.2831853 / 64.0);
-                float3 under = (rel / r) * (tuneF.y / 60000.0) + float3(0.13, 0.57, 0.31) + float3(cos(turned), sin(turned), cos(turned * 2.0)) * 0.3;
+                float3 under = (rel / r) * (tuneF.y * scaled2.x) + float3(0.13, 0.57, 0.31) + float3(cos(turned), sin(turned), cos(turned * 2.0)) * 0.3;
                 float4 slow = Puff.SampleLevel(Tile, under, 0);
                 float banks = saturate((slow.r * 0.6 + slow.a * 0.4 - 0.3) * 2.6);
                 damp *= lerp(1.0, banks * banks * 2.0, hazy.x);
@@ -2014,7 +2026,7 @@ void AirWalk(float3 dir, float end, float split, float start, bool rains, out fl
         // ground below), sent on evenly. (Twice their sum is their mean over all directions, in the measure `strength` is in.)
         float3 fromSky, fromGround;
         AllRound(rel, fromSky, fromGround);
-        float under = UnderCloud(rel, Map.SampleLevel(Round, MapPlace(rel / r), 2.0).r);
+        float under = UnderCloud(rel, Map.SampleLevel(Round, MapPlace(rel / r), mapFine.x).r);
         float3 glow = (Sunlight(rel) * lit * scatter + (fromSky + fromGround) * (2.0 * under) * (blue * thick + grey * thick + mist * damp + rain)) * strength;
         // Lightning lights the air as well: the dust and damp in it and the mist near the ground glow round a flash and
         // along a bolt, as they do round any light. (Kept apart from the rest of the air's light, so it is gone when the flash is.)
@@ -2126,13 +2138,13 @@ void AirPiece(float3 dir, float t0, float t1, float at, out float3 given, out fl
     if (tuneG.y > 0.01)
     {
         float2 where = MapPlace(rel / r);
-        float humid = 1.0 - (0.25 * Lift.SampleLevel(Round, Eased(where, float2(32.0, 16.0)), 4.0).g + 0.75 * Lift.SampleLevel(Round, Eased(where, float2(128.0, 64.0)), 2.0).g);
+        float humid = 1.0 - (0.25 * Lift.SampleLevel(Round, Eased(where, float2(32.0, 16.0) * mapFine.z), mapFine.y).g + 0.75 * Lift.SampleLevel(Round, Eased(where, float2(128.0, 64.0) * mapFine.z), mapFine.x).g);
         float wet = saturate((humid - 0.3) / 0.65);
         damp *= pow(max(wet, 1e-4), 2.0 * (eyes.w > 0.5 ? eyes.w - 1.0 : 1.0));
         if (hazy.x > 0.001)
         {
             float turned = sun.w * (6.2831853 / 64.0);
-            float3 under = (rel / r) * (tuneF.y / 60000.0) + float3(0.13, 0.57, 0.31) + float3(cos(turned), sin(turned), cos(turned * 2.0)) * 0.3;
+            float3 under = (rel / r) * (tuneF.y * scaled2.x) + float3(0.13, 0.57, 0.31) + float3(cos(turned), sin(turned), cos(turned * 2.0)) * 0.3;
             float4 slow = Puff.SampleLevel(Tile, under, 0);
             float banks = saturate((slow.r * 0.6 + slow.a * 0.4 - 0.3) * 2.6);
             damp *= lerp(1.0, banks * banks * 2.0, hazy.x);
@@ -2143,7 +2155,7 @@ void AirPiece(float3 dir, float t0, float t1, float at, out float3 given, out fl
     float3 stops = blue * thick + (grey * thick + mist * damp) * 1.1;
     float3 fromSky, fromGround;
     AllRound(rel, fromSky, fromGround);
-    float under = UnderCloud(rel, Map.SampleLevel(Round, MapPlace(rel / r), 2.0).r);
+    float under = UnderCloud(rel, Map.SampleLevel(Round, MapPlace(rel / r), mapFine.x).r);
     float3 glow = (Sunlight(rel) * lit * scatter + (fromSky + fromGround) * (2.0 * under) * (blue * thick + grey * thick + mist * damp)) * strength;
     float3 struck = 0.0;
     if (flashAt[0].w + flashAt[1].w > 0.0)
@@ -2253,7 +2265,7 @@ Rained RainOnly(VOut i)
     float2 ball = Meets(dir, ground.x);
     if (ball.y >= ball.x && ball.x > 0.0)
         to = min(to, ball.x);
-    to = min(to, from + 150000.0);
+    to = min(to, from + 150000.0 * scaled.x);
     if (to <= from + 0.5)
         return o;
 
@@ -2278,14 +2290,16 @@ Rained RainOnly(VOut i)
         // A step twelve metres long at the camera, and six hundredths longer for each metre further off: a sheet thirty
         // metres through is stepped through properly out to half a kilometre, and beyond that each step takes the mean of
         // the sheets in it (RainIn). The last step is only as long as is left before whatever is solid.
-        float stride = 12.0 + 0.06 * t, length1 = min(stride, to - t), at = t + length1 * grain;
+        // (Six hundredths on a planet of 60 km or less, where the ninety-six steps reach fifty-three kilometres. On a larger
+        // one the steps grow a little faster, scaled.y, so that they reach as much further as the horizon is further off.)
+        float stride = 12.0 + scaled.y * t, length1 = min(stride, to - t), at = t + length1 * grain;
         float3 p = dir * at, rel = p - planet.xyz;
 
         // Rain needs either rain on the weather's map or air rising hard enough for a shower, somewhere within a few
         // kilometres: with neither, on in long strides.
         float2 place = MapPlace(normalize(rel));
-        float4 round4 = Map.SampleLevel(Round, place, 2.0);
-        float lifts5 = Lift.SampleLevel(Round, place, 5.0).b * rise.w * tuneB.z;
+        float4 round4 = Map.SampleLevel(Round, place, mapFine.x);
+        float lifts5 = Lift.SampleLevel(Round, place, mapFine.y + 1.0).b * rise.w * tuneB.z;
         if (round4.g < 0.002 && lifts5 < 0.004)
         {
             t += stride * 4.0;
@@ -2383,7 +2397,10 @@ Rained RainOnly(VOut i)
     }
 
     o.rain = float4(light, 1.0 - saturate((through - 0.02) / 0.98));
-    o.more = float4(flashed, counted > 0.001 ? min(reached / counted, 60000.0) : 0.0);
+    // (How far off the rain is goes into a picture of half-size numbers, which end at 65,504. So it is kept in units of
+    // scaled.z metres, one metre on a planet of 60 km or less and more on a larger one, where rain is drawn further off;
+    // whoever reads RainFar multiplies by it again.)
+    o.more = float4(flashed, counted > 0.001 ? min(reached / counted / scaled.z, 60000.0) : 0.0);
     return o;
 }
 
@@ -2483,7 +2500,7 @@ Rained PSRain(VOut i)
     float3 aloft = rel / length(rel);
     float2 at = MapPlace(aloft);
     float lying = saturate(Kept.SampleLevel(Round, at, 0.0).g * 2.5);
-    float4 about = Map.SampleLevel(Round, at, 2.0);
+    float4 about = Map.SampleLevel(Round, at, mapFine.x);
     float blows = length((about.ba - 0.5) * 80.0) * 0.5;       // (near the ground: about half the wind up at the cloud)
     if (lying <= 0.05 || drifty2.y * drifty2.z * 1.45 * (1.0 + 0.8 * gusty.w) < drifty.z)
         return o;
@@ -2566,7 +2583,7 @@ Rained PSRain(VOut i)
     // Behind whatever rain or snow is falling on the line. (It is near the ground, and nearly always the last thing.)
     float seen = 1.0 - o.rain.a, both = o.rain.a + seen * gathered;
     o.rain.rgb += seen * gathered * lights;
-    o.more.a = (o.more.a * o.rain.a + where * seen * gathered) / max(both, 1e-4);
+    o.more.a = (o.more.a * o.rain.a + where / scaled.z * seen * gathered) / max(both, 1e-4);
     o.rain.a = both;
     return o;
 }
@@ -2731,7 +2748,7 @@ Walked PSWalk(VOut i)
             behind = 1.0;
         }
 
-        airTo = min(airTo, airFrom + 60000.0);
+        airTo = min(airTo, airFrom + 60000.0 * scaled2.w);
         if (airTo > airFrom + 1.0 && dot(-planet.xyz, sun.xyz) > 0.03 * height)
         {
             float pace = (airTo - airFrom) / 12.0, litAir = 0.0, allAir = 0.0;
@@ -2773,9 +2790,12 @@ Walked PSWalk(VOut i)
     solid = ball.y >= ball.x && ball.x > 0.0 ? ball.x : 1e9;
 
     // How long the two stretches are with nothing solid in the way, and then as they are.
-    float wholeNear = max(min(to, from + 150000.0) - from, 0.0), wholeBeyond = max(min(until, again + 150000.0) - again, 0.0);
-    to = min(min(to, solid), from + 150000.0);
-    until = min(min(until, solid), again + 150000.0);
+    // (No stretch is walked for more than a hundred and fifty kilometres on a planet of 60 km or less, and as much more
+    // on a larger one as it is larger, scaled.x: a line can lie that much longer in its deeper, wider layer of cloud.)
+    float longest = 150000.0 * scaled.x;
+    float wholeNear = max(min(to, from + longest) - from, 0.0), wholeBeyond = max(min(until, again + longest) - again, 0.0);
+    to = min(min(to, solid), from + longest);
+    until = min(min(until, solid), again + longest);
     float near = max(to - from, 0.0), beyond = max(until - again, 0.0);
     o.far.r = from + 0.5 * near;
 
@@ -3021,8 +3041,8 @@ Walked PSWalk(VOut i)
                     }
                 }
             }
-            float4 round4 = Map.SampleLevel(Round, place, 2.0);
-            float lifts5 = Lift.SampleLevel(Round, place, 5.0).b * rise.w * tuneB.z;
+            float4 round4 = Map.SampleLevel(Round, place, mapFine.x);
+            float lifts5 = Lift.SampleLevel(Round, place, mapFine.y + 1.0).b * rise.w * tuneB.z;
             if (seekMode == 0 && round4.r * tuneB.x < 0.015 && lifts5 < 0.015)
             {
                 tally.w += 1.0;
@@ -3305,7 +3325,7 @@ Walked PSWalk(VOut i)
                 // that still falls on shadowed ground.)
                 float groundLit = 1.0;
                 [branch] if (inVolume)
-                    groundLit = lerp(0.33, 1.0, Passes(max(VolShade(planet.xyz + rel * (planet.w * 1.0002 / length(rel))), 0.0)));
+                    groundLit = lerp(0.33, 1.0, Passes(max(VolShade(planet.xyz + rel * (planet.w * scaled2.z / length(rel))), 0.0)));
                 shade = float4(sunlight, fromOver, fromOver * sunShows, lerp(1.0, 0.3, h) * evenly * groundLit);
                 // (How fast the cloud in the sun's way thickens as the line goes on into the cloud: from this working-out and the
                 // one before it, in this cloud. It goes by how the cloud's face lies to the sun and to the line of sight, which is
@@ -3344,7 +3364,7 @@ Walked PSWalk(VOut i)
                 else if (snowy.w > 0.001 && tuneC.z > 0.5)
                 {
                     float between = abs(airHere - AirOut(rel, dir)) * tuneF.x;
-                    float3 left = exp(-float3(5.8e-6, 13.5e-6, 33.1e-6) * (8000.0 / tuneF.x) * tuneE.z * min(between, 400000.0));
+                    float3 left = exp(-float3(5.8e-6, 13.5e-6, 33.1e-6) * (8000.0 / tuneF.x) * tuneE.z * min(between, 400000.0 * scaled.x));
                     warms = lerp(1.0, clamp(left / max(dot(left, float3(0.3, 0.5, 0.2)), 1e-4), 0.25, 2.5), snowy.w);
                 }
 
@@ -3508,7 +3528,7 @@ Walked PSWalk(VOut i)
         // covered in a stipple.)
         bool kept = rooms.w > 0.5 && tuneD.z > 0.5;
         float4 rained = kept ? WasRain.SampleLevel(Smooth, i.uv, 0) : RainNow.Load(int3(i.pos.xy, 0));
-        float rainedAt = kept ? WasFar.SampleLevel(Exact, i.uv, 0).y : RainFar.Load(int3(i.pos.xy, 0)).a;
+        float rainedAt = kept ? WasFar.SampleLevel(Exact, i.uv, 0).y : RainFar.Load(int3(i.pos.xy, 0)).a * scaled.z;
         float clouds = kept ? Was.SampleLevel(Smooth, i.uv, 0).a : (counted > 0.001 ? o.colour.a : 0.0);
         float byRain = rainedAt > 0.0 ? rained.a : 0.0, byCloud = !hidden ? clouds * (1.0 - byRain) : 0.0;
         bool parted = byRain + byCloud > 0.001;
@@ -3578,7 +3598,7 @@ float4 PSSoft(VOut i) : SV_Target
     [loop] for (int n = 0; n < 25; n++)
     {
         int2 cell = clamp(here + int2(n - (n / 5) * 5, n / 5) - 2, int2(0, 0), edge);
-        float far = RainFar.Load(int3(cell, 0)).a;
+        float far = RainFar.Load(int3(cell, 0)).a * scaled.z;
         float counts = far > 0.0 ? RainNow.Load(int3(cell, 0)).a : 0.0;
         hides += counts;
         away += counts * far;
@@ -3588,7 +3608,7 @@ float4 PSSoft(VOut i) : SV_Target
         return mid;
 
     float wide = 0.35 + 2.2 * trust2.z * saturate((away / hides - 300.0) / 1700.0);
-    float solid = min(Far.Load(int3(here, 0)).b, 1e6);
+    float solid = min(Far.Load(int3(here, 0)).b, 1e6 * scaled.x);
     float4 sum = 0.0;
     float weights = 0.0;
     [loop] for (int m = 0; m < 25; m++)
@@ -3596,7 +3616,7 @@ float4 PSSoft(VOut i) : SV_Target
         int2 off = int2(m - (m / 5) * 5, m / 5) - 2;
         int2 cell = clamp(here + off, int2(0, 0), edge);
         float weight = exp(-dot((float2)off, (float2)off) / (2.0 * wide * wide));
-        weight *= 0.03 / (0.03 + abs(min(Far.Load(int3(cell, 0)).b, 1e6) - solid) / max(solid, 1.0));
+        weight *= 0.03 / (0.03 + abs(min(Far.Load(int3(cell, 0)).b, 1e6 * scaled.x) - solid) / max(solid, 1.0));
         sum += RainNow.Load(int3(cell, 0)) * weight;
         weights += weight;
     }
@@ -3671,7 +3691,7 @@ float3 Drifted(float3 nowAt)
     float4 cell = Map.SampleLevel(Round, where, 0);
     float3 east = normalize(float3(-spot.z, 0.0, spot.x) + float3(1e-5, 0.0, 0.0)), north = cross(east, spot);
     float2 wind = (cell.ba - 0.5) * 80.0;
-    float lifts = saturate(Lift.SampleLevel(Round, Eased(where, float2(128.0, 64.0)), 2.0).b * rise.w * tuneB.z) * 5.0;
+    float lifts = saturate(Lift.SampleLevel(Round, Eased(where, float2(128.0, 64.0) * mapFine.z), mapFine.x).b * rise.w * tuneB.z) * 5.0;
     return nowAt - (east * wind.x + north * wind.y + spot * lifts) * (more.w * falls4.w);
 }
 
@@ -3709,7 +3729,7 @@ KeptOut PSKeep(VOut i)
     float3 dir = Line(i.uv, stretch);
     float solid = Solid(dir, i.uv, stretch);
     bool firm = solid < 1e8, ownAir = tuneC.z > 0.5;
-    float near = min(solid, 1e6);
+    float near = min(solid, 1e6 * scaled.x);
     int2 cellAt;
     bool mine = Mine(i, cellAt);
     int2 last = int2(1.0 / shift.zw + 0.5) - 1;
@@ -3745,7 +3765,7 @@ KeptOut PSKeep(VOut i)
         float near2 = saturate(1.0 - dot(off, off) / 2.25);
         float w = near2 * near2 + 1e-4;
         all += w;
-        sawSolid += min(seen.b, 1e6) * w;
+        sawSolid += min(seen.b, 1e6 * scaled.x) * w;
 
         float2 away = (step + (real.yz + 0.5) / block - 0.5 - part) * block;
         float g = exp(-dot(away, away) / (2.0 * spreadSq));
@@ -3764,10 +3784,10 @@ KeptOut PSKeep(VOut i)
         float4 up = UpTo.Load(c), rain = RainNow.Load(c), airC = Air.Load(c), behindC = Behind.Load(c);
         airAny += airC * (w * behindC.a);
         behindAny += behindC * w;
-        float rainFar = RainFar.Load(c).a;
+        float rainFar = RainFar.Load(c).a * scaled.z;
         upAny += up * w;
         rainAny += rain * w;
-        if (abs(min(seen.b, 1e6) - near) <= 0.1 * near + 0.5)
+        if (abs(min(seen.b, 1e6 * scaled.x) - near) <= 0.1 * near + 0.5)
         {
             alike += w;
             upNow += up * w;
@@ -3836,7 +3856,7 @@ KeptOut PSKeep(VOut i)
         }
         airLeast = min(airLeast, airNow); airMost = max(airMost, airNow);
         behindLeast = min(behindLeast, behindNow); behindMost = max(behindMost, behindNow);
-        float mineFar = Far.Load(c).r, mineRain = RainFar.Load(c).a, mineUp = tuneF.w >= 0.5 ? Far.Load(c).g : 0.0;
+        float mineFar = Far.Load(c).r, mineRain = RainFar.Load(c).a * scaled.z, mineUp = tuneF.w >= 0.5 ? Far.Load(c).g : 0.0;
         upFar = mineUp > 0.0 ? mineUp : upFar;
         cloudFar = mineFar > 0.0 ? mineFar : cloudFar;
         rainFar = mineRain > 0.0 ? mineRain : rainFar;
@@ -3960,7 +3980,7 @@ KeptOut PSKeep(VOut i)
     // The rain: found where the middle of the rain on this line was, if nothing solid stood nearer than that then.
     o.rain = rainNow;
     o.where.y = rainFar;
-    float away = rainFar > 0.0 ? rainFar : min(solid, 1e5);
+    float away = rainFar > 0.0 ? rainFar : min(solid, 1e5 * scaled.x);
     if (had && WasPlace(dir * away, before))
     {
         float2 kept = WasFar.SampleLevel(Exact, before, 0).xy;
@@ -4050,11 +4070,11 @@ KeptOut PSKeep(VOut i)
         // pixel crossed from one block to the next: the edge of every cloud was stepped in blocks.)
         float near2 = saturate(1.0 - dot(off, off) / 2.25);
         float w = near2 * near2 + 1e-4;
-            w /= 0.03 + abs(min(seen.b, 1e6) - near) / max(near, 1.0);
+            w /= 0.03 + abs(min(seen.b, 1e6 * scaled.x) - near) / max(near, 1.0);
             w *= saturate(seen.a) * ((seen.a > 1.5) == clouded ? 1.0 : 0.03);
             air += Air.Load(c) * w;
             behind += Behind.Load(c) * w;
-            sawTo += min(seen.b, 1e6) * w;
+            sawTo += min(seen.b, 1e6 * scaled.x) * w;
             aired += w;
         }
 
@@ -4394,7 +4414,7 @@ float3 Reddens(float3 dir, float solid)
     if (solid > 1e8 || tuneC.z < 0.5)
         return 1.0;
     float between = abs(AirOut(-planet.xyz, dir) - AirOut(dir * solid - planet.xyz, dir)) * tuneF.x;
-    float3 left = exp(-float3(5.8e-6, 13.5e-6, 33.1e-6) * (8000.0 / tuneF.x) * tuneE.z * min(between, 400000.0));
+    float3 left = exp(-float3(5.8e-6, 13.5e-6, 33.1e-6) * (8000.0 / tuneF.x) * tuneE.z * min(between, 400000.0 * scaled.x));
     return clamp(left / max(dot(left, float3(0.3, 0.5, 0.2)), 1e-4), 0.25, 2.5);
 }
 
@@ -4925,7 +4945,7 @@ Drawn PSDraw(VOut i)
     // The rain, from its own picture: as kept and built up (PSKeep), or where nothing is kept, this frame's as it comes.
     bool keptRain = rooms.w > 0.5;
     float4 rain = keptRain ? WasRain.Load(int3(i.pos.xy, 0)) : RainNow.SampleLevel(Smooth, i.uv - shift.xy, 0);
-    float rainAt = keptRain ? WasFar.Load(int3(i.pos.xy, 0)).y : RainFar.SampleLevel(Exact, i.uv - shift.xy, 0).a;
+    float rainAt = keptRain ? WasFar.Load(int3(i.pos.xy, 0)).y : RainFar.SampleLevel(Exact, i.uv - shift.xy, 0).a * scaled.z;
     bool clouded = cloud.a > 0.02 || rain.a > 0.02;
 
     // The small picture's cells round here: the nearest and the eight about it, joined up into a
@@ -4949,7 +4969,7 @@ Drawn PSDraw(VOut i)
         // (Each cell by how near it is, falling to nothing where the nine stop: see PSKeep.)
         float near2 = saturate(1.0 - dot(off, off) / 2.25);
         float weight = near2 * near2 + 1e-4;
-        weight /= 0.03 + abs(min(seen.b, 1e6) - min(solid, 1e6)) / max(min(solid, 1e6), 1.0);
+        weight /= 0.03 + abs(min(seen.b, 1e6 * scaled.x) - min(solid, 1e6 * scaled.x)) / max(min(solid, 1e6 * scaled.x), 1.0);
         shadow += seen.g * weight;
         weights += weight;
 
@@ -4966,16 +4986,16 @@ Drawn PSDraw(VOut i)
         flash += struck.rgb * weight * has;
         rainFlash += RainFar.SampleLevel(Exact, cell, 0).rgb * weight * has;
         cut += struck.a * weight;
-        cloudAt += min(seen.r, 400000.0) * weight * has;
+        cloudAt += min(seen.r, 400000.0 * scaled.x) * weight * has;
         // (Where the cloud and rain on a line begin and where their middle is, for what a solid thing hides of them: joined
         // up between the cells by nearness alone, and only from cells that had any. The weights above lean hard towards the
         // cells that saw something as far off as what is here, which on a hillside is one cell or another by turns: taken
         // by those, a far slope in rain came out in square patches, rain on one and none on the next.)
         float plain = seen.a > 2.25 ? exp(-dot(off, off) * 0.45) : 0.0;
-        beganAt += min(seen.g, 400000.0) * plain;
-        middleAt += min(seen.r, 400000.0) * plain;
+        beganAt += min(seen.g, 400000.0 * scaled.x) * plain;
+        middleAt += min(seen.r, 400000.0 * scaled.x) * plain;
         plains += plain;
-        sawTo += min(seen.b, 1e6) * weight * has;
+        sawTo += min(seen.b, 1e6 * scaled.x) * weight * has;
         aired += weight * has;
     }
 
@@ -5053,7 +5073,7 @@ Drawn PSDraw(VOut i)
     // distance is of theirs: next to none, which is what a near thing has in front of it.
     if (tuneC.z > 0.5)
     {
-        float share = saturate(min(solid, 1e6) / max(sawTo, 1.0) * 1.5);
+        float share = saturate(min(solid, 1e6 * scaled.x) / max(sawTo, 1.0) * 1.5);
         if (share < 1.0)
         {
             if (!keptAir)       // (what is kept has had this done to it already)
@@ -5425,7 +5445,7 @@ float4 PSCells(VOut i) : SV_Target
     if (mult < 2.0)
     {
         // How hard the air is rising where it is, as the weather has it; more where the ground is high, if that is asked for.
-        float4 up = Lift.SampleLevel(Round, Eased(uv, float2(128.0, 64.0)), 2.0);
+        float4 up = Lift.SampleLevel(Round, Eased(uv, float2(128.0, 64.0) * mapFine.z), mapFine.x);
         grown = up.b * rise.w * tuneB.z * max(1.0 + cells2.y * (up.r - 0.3) * 1.5, 0.0) * life;
     }
     else
@@ -5482,17 +5502,29 @@ float4 PSSpan(VOut i) : SV_Target
 {
     int2 id = int2(i.pos.xy);
     // The base's raising goes by the lift map at two widths (see Cloud): its third copy down (128 x 64) and its fifth (32 x 16).
+    // (Those on a 60 km planet. On a large one the cloud reads copies one or two finer, mapFine, and so must this: `finer`
+    // is how many. Of the narrower copy, a place of this map is then a whole cell (one finer) or two cells each way (two
+    // finer), no longer half a cell; so it is that cell or those two and two more all round that are looked at, where
+    // one more all round does for the 60 km planet. Of the wider copy a place is still less than a cell.)
     float groundLow = 1e9, groundHigh = -1e9, dryLow = 1e9, dryHigh = -1e9, risingHigh = -1e9, broadLow = 1e9, broadHigh = -1e9, coverHigh = 0.0;
-    [loop] for (int n = 0; n < 9; n++)
+    int finer = int(mapFine.z * 0.5 + 0.25), across = finer == 0 ? 3 : 4 + finer;
+    int2 first = finer == 0 ? id / 2 - 1 : (finer == 1 ? id - 2 : id * 2 - 2), most = int2(128, 64) << finer;
+    [loop] for (int n = 0; n < across * across; n++)
     {
-        int2 by = int2(n - (n / 3) * 3, n / 3) - 1;
-        float4 up = Lift.Load(int3((id.x / 2 + by.x + 128) % 128, clamp(id.y / 2 + by.y, 0, 63), 2));
+        int2 by = first + int2(n - (n / across) * across, n / across);
+        float4 up = Lift.Load(int3((by.x + most.x) % most.x, clamp(by.y, 0, most.y - 1), 2 - finer));
         groundLow = min(groundLow, up.r);
         groundHigh = max(groundHigh, up.r);
         dryLow = min(dryLow, up.g);
         dryHigh = max(dryHigh, up.g);
         risingHigh = max(risingHigh, up.b);
-        float wide = Lift.Load(int3((id.x / 8 + by.x + 32) % 32, clamp(id.y / 8 + by.y, 0, 15), 4)).r;
+    }
+
+    int2 broadMost = int2(32, 16) << finer;
+    [loop] for (int b = 0; b < 9; b++)
+    {
+        int2 by = (id >> (3 - finer)) + int2(b - (b / 3) * 3, b / 3) - 1;
+        float wide = Lift.Load(int3((by.x + broadMost.x) % broadMost.x, clamp(by.y, 0, broadMost.y - 1), 4 - finer)).r;
         broadLow = min(broadLow, wide);
         broadHigh = max(broadHigh, wide);
     }
@@ -5544,7 +5576,7 @@ float4 PSVolumeCopy(VOut i) : SV_Target
         [StructLayout(LayoutKind.Sequential)]
         private struct Constants
         {
-            public Vector4 Planet, Ground, Sun, Lens, Right, Up, Back, More, TuneA, TuneB, TuneC, TuneD, Shift, WasRight, WasUp, WasBack, WasAt, TuneE, TuneF, TuneG, TuneH, SunGives, Rise, Reach, Form, Stormy, Stormy2, Airy, SunHere, Eyes, Hazy, Tall, Lasts, Gusty, HerePos, Falls, Falls2, Falls3, FallsSide, FallsNorth, FallsUp, FallsAt, RainWay, Rooms, RoomA0, RoomA1, RoomA2, RoomB0, RoomB1, RoomB2, RoomC0, RoomC1, RoomC2, RoomD0, RoomD1, RoomD2, BoxA, BoxB, BoxC, BoxD, Falls4, LampAt0, LampAt1, LampAt2, LampAt3, LampAt4, LampAt5, LampAt6, LampAt7, LampHue0, LampHue1, LampHue2, LampHue3, LampHue4, LampHue5, LampHue6, LampHue7, LampAim0, LampAim1, LampAim2, LampAim3, LampAim4, LampAim5, LampAim6, LampAim7, FlashAt0, FlashAt1, FlashTo0, FlashTo1, FlashHue0, FlashHue1, Trust, Trust2, Drifty, DriftMore, NearAt, NearEast, NearNorth, SnowLook, Snowy, VolUp, VolEast, VolNorth, Real, VolFill, Shape2, Drive, Cells, Cells2, CellFill, AirCells, TestWalk, Span, Mend, ShapeMid, ShapeEast, ShapeNorth, ShapeFill;
+            public Vector4 Planet, Ground, Sun, Lens, Right, Up, Back, More, TuneA, TuneB, TuneC, TuneD, Shift, WasRight, WasUp, WasBack, WasAt, TuneE, TuneF, TuneG, TuneH, SunGives, Rise, Reach, Form, Stormy, Stormy2, Airy, SunHere, Eyes, Hazy, Tall, Lasts, Gusty, HerePos, Falls, Falls2, Falls3, FallsSide, FallsNorth, FallsUp, FallsAt, RainWay, Rooms, RoomA0, RoomA1, RoomA2, RoomB0, RoomB1, RoomB2, RoomC0, RoomC1, RoomC2, RoomD0, RoomD1, RoomD2, BoxA, BoxB, BoxC, BoxD, Falls4, LampAt0, LampAt1, LampAt2, LampAt3, LampAt4, LampAt5, LampAt6, LampAt7, LampHue0, LampHue1, LampHue2, LampHue3, LampHue4, LampHue5, LampHue6, LampHue7, LampAim0, LampAim1, LampAim2, LampAim3, LampAim4, LampAim5, LampAim6, LampAim7, FlashAt0, FlashAt1, FlashTo0, FlashTo1, FlashHue0, FlashHue1, Trust, Trust2, Drifty, DriftMore, NearAt, NearEast, NearNorth, SnowLook, Snowy, VolUp, VolEast, VolNorth, Real, VolFill, Shape2, Drive, Cells, Cells2, CellFill, AirCells, TestWalk, Span, Mend, ShapeMid, ShapeEast, ShapeNorth, ShapeFill, Scaled, MapFine, Scaled2;
         }
 
         private const int PuffSide = 128;
@@ -6100,6 +6132,11 @@ float4 PSVolumeCopy(VOut i) : SV_Target
                 WasUp = new Vector4(frame.WasUp, 0f),
                 WasBack = new Vector4(frame.WasBack, 0f),
                 WasAt = new Vector4(frame.WasAt, 0f),
+                // (The lengths that go with the size of the planet: all worked out in PlanetFactors, and all as they always
+                // were on a 60 km planet.)
+                Scaled = new Vector4(use.Planet.CapsReach, use.Planet.RainGrows, use.Planet.RainUnit, use.Planet.RidgeReach),
+                Scaled2 = new Vector4(use.Planet.HazeBlocks, use.Planet.RidgeAllowance, use.Planet.GroundLightAt, use.Planet.ShaftReach),
+                MapFine = new Vector4(2 - use.Planet.MapFiner, 4 - use.Planet.MapFiner, 1 << use.Planet.MapFiner, Math.Max(1 - use.Planet.MapFiner, 0)),
             };
             CellConstants(use, ref data);
             if (frame.ShadowOnly)
@@ -7236,8 +7273,11 @@ float4 PSVolumeCopy(VOut i) : SV_Target
 
         // The second map (ground height, dry rise, rising, climbing) as the shader reads it for
         // the rising: taken over blocks of four cells by four, and eased from one block to the next.
+        // (Four by four on a 60 km planet. On a large one the shader reads a finer copy of the map, and so does this:
+        // blocks half or a quarter as wide, PlanetFactors.MapFiner.)
         private static Vector4 LiftEased(float u, float v, int block = 4)
         {
+            block = Math.Max(block >> Resolved.Now.Planet.MapFiner, 1);
             int wide = WeatherMap.FineW, tall = WeatherMap.FineH, start = wide * tall * 4;
             float x = u * (wide / block) - 0.5f, y = v * (tall / block) - 0.5f;
             int x0 = (int)Math.Floor(x), y0 = (int)Math.Floor(y);
@@ -9888,7 +9928,9 @@ private static readonly int[][] PixelOrder = MakeOrders(8);
         private static void CellConstants(Resolved use, ref Constants data)
         {
             float round = 2f * (float)Math.PI * Math.Max(data.Planet.W, 1000f);
-            int count = MathHelper.Clamp((int)Math.Round(round / use.CellSpacing / 2.0) * 2, 16, 1024);
+            // (No more of them than PlanetFactors.CellsMost: on a planet too large for the spacing set they stand further
+            // apart, data.Cells.Y below, and still go all the way round.)
+            int count = MathHelper.Clamp((int)Math.Round(round / use.CellSpacing / 2.0) * 2, 16, PlanetFactors.CellsMost);
             // (A fault-finding switch, in the one place of the air grid's four that the grid does not use: the far-ground shift left out.
             // Set here because this is called for every set of constants made, in the game and for a picture outside it.)
             data.AirCells.W = WeatherState.FarShiftOff > 0.5f ? 1f : 0f;

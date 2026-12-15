@@ -30,17 +30,157 @@ namespace WeatherSurfaces
     {
         public float AirDepth, AirDepthTwoThirds, AirDepthThird, Horizon, Relief, Fall;
 
-        /// <summary>The factors of the stock planet: nothing changed.</summary>
-        public static readonly PlanetFactors One = new PlanetFactors { AirDepth = 1f, AirDepthTwoThirds = 1f, AirDepthThird = 1f, Horizon = 1f, Relief = 1f, Fall = 1f };
+        /// <summary>
+        /// The two scales of the lengths that are not settings: the distances the drawing had fixed in metres, each
+        /// tuned on the stock planet. Size is the planet's radius over the stock planet's 60 km (the game's average
+        /// radius, which is exactly 60 km there). Sight is its square root: how far off the horizon is goes with that.
+        /// Every such length is today's figure times one of the two, by the rule given with it below, and nowhere else.
+        /// (They are kept apart from Horizon and Relief above, which are for settings and are still 1 everywhere.)
+        /// </summary>
+        public float Size, Sight;
+
+        /// <summary>How much longer a step through falling rain gets for each metre further off (see For).</summary>
+        public float RainGrows;
+
+        /// <summary>The radius of the stock planet, metres: the planet every fixed length was tuned on.</summary>
+        public const double StockRadius = 60000.0;
 
         /// <summary>
-        /// The factors of the planet the sky is of. For now every planet is given the stock planet's: nothing is
-        /// scaled yet. The scale stages of the refactor work them out here, from the planet's facts in `frame`, and
-        /// nothing else has to change for a setting to follow the planet.
+        /// The most cells that towers grow from there can be round a planet. Their four tables are rewritten every
+        /// frame and take 120 bytes for each cell of the count squared, so 288 is 10 MB. (It was 1,024: 126 MB a frame,
+        /// reached on any planet of 1,000 km. On the stock planet 288 is reached only with the spacing set under 1,310 m.)
+        /// </summary>
+        public const int CellsMost = 288;
+
+        /// <summary>The factors of the stock planet: nothing changed.</summary>
+        public static readonly PlanetFactors One = new PlanetFactors
+        {
+            AirDepth = 1f, AirDepthTwoThirds = 1f, AirDepthThird = 1f, Horizon = 1f, Relief = 1f, Fall = 1f, Size = 1f, Sight = 1f, RainGrows = RainGrowsStock
+        };
+
+        /// <summary>
+        /// The factors of the planet the sky is of. The settings' factors are still the stock planet's on every planet:
+        /// no setting is scaled yet. The two scales of the fixed lengths are worked out here from the planet's radius;
+        /// with no planet they are the stock planet's.
         /// </summary>
         public static PlanetFactors For(PlanetFrame frame)
         {
-            return One;
+            PlanetFactors factors = One;
+            PlanetFacts sky = frame?.Sky;
+            if (sky == null || !(sky.Radius > 0f))
+                return factors;
+
+            double size = sky.Radius / StockRadius;
+            factors.Size = (float)size;
+            factors.Sight = (float)Math.Sqrt(size);
+            factors.RainGrows = RainGrowsFor(factors.Sight);
+            return factors;
+        }
+
+        // ---- the lengths that were fixed in metres, each by one rule -------------------------------------------------
+        //
+        // In brackets: what each comes to on planets of 10, 60, 250 and 1,000 km. The 60 km figure is the one the code
+        // had as a literal, and is given back exactly.
+
+        /// <summary>
+        /// How many times further the caps on distance reach: the longest stretch of cloud walked on a line (150 km),
+        /// the furthest rain is looked for (150 km), the furthest cloud and air are taken to be where the pictures are
+        /// put together (400 km), and the furthest anything solid is (1,000 km). Rule: times Size, never under 1. A line
+        /// can lie in the cloud layer of a larger planet for longer in that proportion at the most, and from orbit
+        /// everything is further off in that proportion; a small planet needs no shorter caps, which never act there.
+        /// (The walk's cap: 150, 150, 625 and 2,500 km.)
+        /// </summary>
+        public float CapsReach => Math.Max(Size, 1f);
+
+        /// <summary>
+        /// How many metres one unit of the rain's kept distance stands for. The distance is kept in half-size numbers,
+        /// which end at 65,504, and rain is looked for out to 53.5 km times Sight on a planet larger than the stock one
+        /// (RainGrows). Rule: Sight, never under 1. (1, 1, 2.04 and 4.08 m: kept out to 60, 60, 122 and 245 km.)
+        /// </summary>
+        public float RainUnit => Math.Max(Sight, 1f);
+
+        /// <summary>
+        /// How many times further the looks for a mountain's shadow go (the first at 200 m and the last at 40 km on the
+        /// stock planet). Rule: times Size. The map's cells are a share of the planet and so are the mountains of a
+        /// planet made from the same definition, so the looks fall on the same cells of the map on any planet.
+        /// (Reach 6.7, 40, 167 and 667 km; first look 33, 200, 833 and 3,333 m.)
+        /// </summary>
+        public float RidgeReach => Size;
+
+        /// <summary>
+        /// How many times greater the two allowances in height are that a mountain's shadow is given for the map's
+        /// coarseness (120 m added to the ground, and an edge 300 m soft, on the stock planet). Rule: times Sight.
+        /// They must stay a small share of the cloud's depth, which does not grow as fast as the planet: at Size they
+        /// were 2 km and 5 km on a 1,000 km planet and shaded all the low cloud over flat ground.
+        /// (49, 120, 245 and 490 m; 122, 300, 612 and 1,225 m.)
+        /// </summary>
+        public float RidgeAllowance => Sight;
+
+        /// <summary>
+        /// How many blocks of the haze banks' noise there are to a metre of ground: one block to 60 km on the stock
+        /// planet. Rule: the block's width times Sight, as the distance seen is. (24, 60, 122 and 245 km. On a 10 km
+        /// planet the whole world had a third of one block.)
+        /// </summary>
+        public float HazeBlocks => (float)(1.0 / (StockRadius * Sight));
+
+        /// <summary>
+        /// The radius the light on the ground under a cloud is read at, as a multiple of the cloud base's: 1.0002 on
+        /// the stock planet, which stands for 12 m over the base. Rule: 12 m on every planet.
+        /// </summary>
+        public float GroundLightAt => (float)(1.0 + 0.0002 / Size);
+
+        /// <summary>
+        /// How many times further the air under the cloud base is walked for shafts of light when the air is the game's
+        /// own (60 km on the stock planet). Rule: times Sight, never under 1. (60, 60, 122 and 245 km.)
+        /// </summary>
+        public float ShaftReach => Math.Max(Sight, 1f);
+
+        /// <summary>
+        /// How far from the camera lightning is looked for, metres: 30 km on the stock planet. Rule: times Sight, as
+        /// far as a storm's top is in sight. (12, 30, 61 and 122 km. Thunder is sound and is heard to 30 km on every planet.)
+        /// </summary>
+        public double LightningReach => 30000.0 * Sight;
+
+        /// <summary>
+        /// How many copies finer the weather's maps are read where the drawing means "over a few kilometres" (the third
+        /// copy down on the stock planet, 2.9 km to a cell) or "over some tens of kilometres" (the fifth, 11.8 km). A
+        /// cell of the map is a share of the planet, so the same copy is 16.7 times wider on a 1,000 km planet: the
+        /// cloud base would ignore every mountain range. Rule: one copy finer for each doubling of Size over how much
+        /// deeper the weather is (AirDepth, which is 1 until the settings are scaled), to the nearest whole copy, from
+        /// none to two. (0, 0, 2 and 2: the narrower read is 0.5, 2.9, 3.1 and 12.3 km to a cell.)
+        /// </summary>
+        public int MapFiner => (int)MathHelper.Clamp(Math.Round(Math.Log(Size / Math.Max(AirDepth, 0.01f), 2.0)), 0.0, 2.0);
+
+        // The rain's walk is 96 steps, each 12 m and RainGrows longer for each metre it begins from the camera. At six
+        // hundredths that reaches 53.5 km, which is what the stock planet has always had.
+        private const float RainGrowsStock = 0.06f;
+        private const int RainSteps = 96;
+
+        private static double RainReach(double grows)
+        {
+            return 12.0 * (Math.Pow(1.0 + grows, RainSteps) - 1.0) / grows;
+        }
+
+        // Rule: on a planet larger than the stock one the same 96 steps reach Sight times as far, by growing a little
+        // faster; on the stock planet and smaller ones they are left as they are. (0.06, 0.06, 0.0695 and 0.0786: reaching
+        // 53.5, 53.5, 109 and 218 km. The price on a large planet is that the steps get longer sooner: a sheet of rain
+        // 30 m through is stepped through properly out to 300 m on the stock planet and 229 m on a 1,000 km one.)
+        private static float RainGrowsFor(float sight)
+        {
+            if (!(sight > 1f))
+                return RainGrowsStock;
+
+            double wanted = RainReach(RainGrowsStock) * sight, slow = RainGrowsStock, fast = 1.0;
+            for (int n = 0; n < 48; n++)
+            {
+                double tried = 0.5 * (slow + fast);
+                if (RainReach(tried) < wanted)
+                    slow = tried;
+                else
+                    fast = tried;
+            }
+
+            return (float)fast;
         }
 
         public float Of(PlanetRule rule)
@@ -60,7 +200,7 @@ namespace WeatherSurfaces
         public bool SameAs(PlanetFactors other)
         {
             return AirDepth.Equals(other.AirDepth) && AirDepthTwoThirds.Equals(other.AirDepthTwoThirds) && AirDepthThird.Equals(other.AirDepthThird)
-                && Horizon.Equals(other.Horizon) && Relief.Equals(other.Relief) && Fall.Equals(other.Fall);
+                && Horizon.Equals(other.Horizon) && Relief.Equals(other.Relief) && Fall.Equals(other.Fall) && Size.Equals(other.Size) && Sight.Equals(other.Sight);
         }
     }
 
