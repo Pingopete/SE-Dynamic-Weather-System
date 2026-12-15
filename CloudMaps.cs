@@ -29,9 +29,10 @@ namespace WeatherSurfaces
     internal static unsafe class CloudMaps
     {
         public const int Levels = 5;
-        private const int Texels = 512, FloorTexels = 256, SpanTexels = 64, SpanCopies = 5, SliceLayers = 8, FineLayers = 15, FineSquares = 2, FloorLayers = 4, NestNumbers = 38, SetMost = 6;
+        private const int Texels = 512, FloorTexels = 256, SpanTexels = 64, SpanCopies = 5, SliceLayers = 8, FineLayers = 15, FineSquares = 2, FloorLayers = 4, NestNumbers = 45, SetMost = 6, VeilSide = 128, VeilCopies = 6;
         private const float StockHalf = 3200f;          // half the innermost square's width where the weather is 5,700 m deep, metres
         private const double Round = 400.0;             // the edge noise rides with the wind for so many seconds of the weather's clock before it begins again
+        private const double VeilRound = 1600.0;        // the same for the fibres of the high sheet, which are larger and last longer
 
         [StructLayout(LayoutKind.Sequential)]
         private struct PassData
@@ -153,20 +154,23 @@ namespace WeatherSurfaces
             public Vector3 Middle, East, North;     // its middle (a way out from the planet's middle) and its own axes, carried along with it as it moves
             public double Drawn;                    // the weather's clock when it was drawn
             public float Top, WindE, WindN;         // its slices' top; the wind at its middle, along its axes, m/s
+            public float ShearE, ShearN;            // and how much more of it there is near the top of the weather
             public bool Good;
         }
 
         private static readonly Square[] Squares = new Square[Levels];
         private static readonly Vector4[] Nest = new Vector4[NestNumbers];
         private static Sent _shown, _next;
-        private static Layers _slices, _floor, _high, _swell, _span, _spanWork;
+        private static Layers _slices, _floor, _high, _highSum, _swell, _span, _spanWork;
         private static VertexShader _vsDomes, _vsSwells, _vsFull;
-        private static PixelShader _psDomes, _psSwells, _psAnvils, _psFloor, _psSpan, _psSpanHalf, _psSpanRound;
+        private static PixelShader _psDomes, _psSwells, _psAnvils, _psFloor, _psVeil, _psSpan, _psSpanHalf, _psSpanRound;
         private static BlendState _most, _add;
         private static RasterizerState _flat;
         private static Buffer _nest, _pass;
         private static Texture2D _even;
         private static ShaderResourceView _evenView;
+        private static Texture3D _veil;
+        private static ShaderResourceView _veilView;
         private static long _evenOf = -1;
         private static Device _device;
         private static bool _shifts;        // the driver does not do recorded drawing itself (see Sent.Send)
@@ -191,13 +195,15 @@ namespace WeatherSurfaces
         public static float BaseHere { get; private set; }
 
         /// <summary>Where the two copies of the edge noise are in their round at a moment of the weather's clock: the seconds that each has been carried since it was in its own place, and how much of the second there is. (The rain's cores go by the same, here and in NewRains.)</summary>
-        public static void Turns(double clock, out float one, out float two, out float inTwo)
+        public static void Turns(double clock, out float one, out float two, out float inTwo) => Turns(clock, Round, 0.1f, out one, out two, out inTwo);
+
+        private static void Turns(double clock, double round, float over, out float one, out float two, out float inTwo)
         {
-            // Each is let go when it is furthest from its own place; the other has the whole of the weight then. They change over in a tenth of a round.
-            double at = clock / Round, a = at - Math.Floor(at), b = at + 0.5 - Math.Floor(at + 0.5);
-            one = (float)((a - 0.5) * Round);
-            two = (float)((b - 0.5) * Round);
-            inTwo = Ramp((float)Math.Abs(b - 0.5), (float)Math.Abs(a - 0.5));
+            // Each is let go when it is furthest from its own place; the other has the whole of the weight then. They change over in a tenth of a round (`over`).
+            double at = clock / round, a = at - Math.Floor(at), b = at + 0.5 - Math.Floor(at + 0.5);
+            one = (float)((a - 0.5) * round);
+            two = (float)((b - 0.5) * round);
+            inTwo = Ramp((float)Math.Abs(b - 0.5), (float)Math.Abs(a - 0.5), over);
         }
 
         /// <summary>For the menu: what there is, and what it costs the cells' worker.</summary>
@@ -209,7 +215,7 @@ namespace WeatherSurfaces
 
         private static string Text => ShaderText.Get("CloudMaps.hlsl");
 
-        private static readonly string[] Entries = { "VSDomes:vs_5_0", "VSSwells:vs_5_0", "VSFull:vs_5_0", "PSDomes:ps_5_0", "PSSwells:ps_5_0", "PSAnvils:ps_5_0", "PSFloor:ps_5_0", "PSSpan:ps_5_0", "PSSpanHalf:ps_5_0", "PSSpanRound:ps_5_0" };
+        private static readonly string[] Entries = { "VSDomes:vs_5_0", "VSSwells:vs_5_0", "VSFull:vs_5_0", "PSDomes:ps_5_0", "PSSwells:ps_5_0", "PSAnvils:ps_5_0", "PSFloor:ps_5_0", "PSVeil:ps_5_0", "PSSpan:ps_5_0", "PSSpanHalf:ps_5_0", "PSSpanRound:ps_5_0" };
 
         /// <summary>The shaders this draws with, for building ahead of time (Sky.Shaders).</summary>
         internal static void Shaders(List<string[]> into)
@@ -223,17 +229,17 @@ namespace WeatherSurfaces
         /// <summary>
         /// Brings the maps up to this moment. `foot`: the way from the planet's middle to the camera; `far`: how far the camera is from the middle, metres;
         /// `ground`, `groundLift`: the map of the ground's height and what it reads 1 for, metres; `trail`: how far rain is left behind, metres for each metre it falls in 1 m/s of wind;
-        /// `seconds`: how far the weather's clock went on since the last frame is worked out here. False: there is nothing to read this frame.
+        /// `puff`: the sky's block of noise (Sky.MakePuff), which the high sheet's own is made from. False: there is nothing to read this frame.
         /// Leaves the targets, the view, the blending, the vertex shader and the kind of shapes changed: the caller sets its own again.
         /// </summary>
-        public static bool Run(Device device, DeviceContext context, Vector3 foot, double far, ShaderResourceView ground, float groundLift, float trail, bool wait)
+        public static bool Run(Device device, DeviceContext context, Vector3 foot, double far, ShaderResourceView ground, float groundLift, float trail, byte[] puff, bool wait)
         {
             using (ConditionsView view = Conditions.Take())
             {
                 if (!view.Weather)
                     return _good = false;
                 if (!ReferenceEquals(device, _device) || _slices == null)
-                    Make(device);
+                    Make(device, puff);
                 if (!ConditionsCard.Run(device, context, view))
                     return _good = false;
 
@@ -342,12 +348,15 @@ namespace WeatherSurfaces
             Vector3 wind = Conditions.Along(at.Middle, air.WindE, air.WindN);
             at.WindE = Vector3.Dot(wind, at.East);
             at.WindN = Vector3.Dot(wind, at.North);
+            Vector3 shear = Conditions.Along(at.Middle, air.ShearE, air.ShearN);
+            at.ShearE = Vector3.Dot(shear, at.East);
+            at.ShearN = Vector3.Dot(shear, at.North);
             at.Good = true;
         }
 
-        private static float Ramp(float two, float one)
+        private static float Ramp(float two, float one, float over)
         {
-            float t = MathHelper.Clamp((one - two) / 0.1f * 0.5f + 0.5f, 0f, 1f);
+            float t = MathHelper.Clamp((one - two) / over * 0.5f + 0.5f, 0f, 1f);
             return t * t * (3f - 2f * t);
         }
 
@@ -366,6 +375,7 @@ namespace WeatherSurfaces
                 Nest[4 + k] = new Vector4(q.East, q.Top);
                 Nest[10 + k] = new Vector4(q.North, q.WindE * since);
                 Nest[16 + k] = new Vector4(q.Middle, q.WindN * since);
+                Nest[38 + k] = new Vector4(q.ShearE * since, q.ShearN * since, 0f, 0f);
             }
 
             // Which is the first square where small cloud is laid out as an even share (PSFloor): where its spots are too coarse for the small cells, or where those end.
@@ -373,7 +383,10 @@ namespace WeatherSurfaces
             for (int k = Levels - 1; k >= 0; k--)
                 if (2f * _half * (1 << k) / Texels > 0.35f * 0.3f * 0.16f * view.Depth || _half * (1 << k) * 1.42f > 0.6f * _shown.Reach[0])
                     even = k;
-            Nest[37] = new Vector4(even, FineSquares, 0f, 0f);
+            // (The fibres of the high sheet are drawn out to some six kilometres where the weather is as deep as the stock planet's: the number is the Ice look's, how many times its streaks are as long as wide.)
+            Nest[37] = new Vector4(even, FineSquares, 1750f * Math.Max(CloudLooks.Now[3][10], 0.2f) * big, 0f);
+            Turns(_clock, VeilRound, 0.35f, out one, out two, out inTwo);
+            Nest[44] = new Vector4(one, two, inTwo, 0f);
 
             fixed (Vector4* p = Nest)
                 context.UpdateSubresource(new DataBox((IntPtr)p), _nest);
@@ -494,6 +507,7 @@ namespace WeatherSurfaces
             context.PixelShader.SetConstantBuffer(6, _pass);
             ConditionsCard.Bind(context.PixelShader);
             context.PixelShader.SetShaderResource(9, ground);
+            context.PixelShader.SetShaderResource(59, _veilView);
             float nothing = -4000f * view.Depth / CellRule.StockDepth;
             for (int level = 0; level < Levels; level++)
             {
@@ -523,16 +537,24 @@ namespace WeatherSurfaces
                 Squared(context, _vsSwells, _psSwells, 58, _shown.Swells, _shown.SwellCount);
 
                 // What comes from the conditions, with the high sheet's own share; and on top of that the anvils.
-                Into(context, FloorTexels, _floor.Targets[level * FloorLayers], _floor.Targets[level * FloorLayers + 1], _floor.Targets[level * FloorLayers + 2], _floor.Targets[level * FloorLayers + 3], _high.Targets[level]);
+                Into(context, FloorTexels, _floor.Targets[level * FloorLayers], _floor.Targets[level * FloorLayers + 1], _floor.Targets[level * FloorLayers + 2], _floor.Targets[level * FloorLayers + 3], _highSum.Targets[0]);
                 context.OutputMerger.SetBlendState(null);
                 context.PixelShader.SetShaderResource(62, _swell.View);
                 context.PixelShader.SetShaderResource(64, _evenView);
                 Full(context, _psFloor);
                 context.PixelShader.SetShaderResource(62, null);
-                Into(context, FloorTexels, _high.Targets[level]);
+                context.ClearRenderTargetView(_highSum.Targets[1], new RawColor4(0f, 0f, 0f, 0f));
+                Into(context, FloorTexels, _highSum.Targets[0], _highSum.Targets[1]);
                 context.OutputMerger.SetBlendState(_add);
                 Squared(context, _vsSwells, _psAnvils, 58, _shown.Anvils, _shown.AnvilCount);
                 context.OutputMerger.SetBlendState(null);
+
+                // And from those sums the high sheet as it is drawn, with its fibres: worked out here once, and read by the walk in one look.
+                PutPass(context, view, level, since, Texels, groundLift, trail);
+                Into(context, Texels, _high.Targets[level]);
+                context.PixelShader.SetShaderResource(60, _highSum.View);
+                Full(context, _psVeil);
+                context.PixelShader.SetShaderResource(60, null);
             }
 
             // What can be passed over: after all the squares, since a square's rain is looked for on wider ones.
@@ -592,7 +614,54 @@ namespace WeatherSurfaces
 
         // ---- making and letting go --------------------------------------------------------------------------------------------
 
-        private static void Make(Device device)
+        // The noise that the high sheet is made of (CloudVeil.hlsl), with smaller copies, so that a look can be as wide as the stretch of a fibre it stands for. Made from the sky's own block:
+        // in x the heads, worked out first and averaged then (the mean of the heads is not the head of the mean), in y its even noise as it is.
+        private static void MakeVeil(Device device, byte[] puff)
+        {
+            var boxes = new DataBox[VeilCopies];
+            var held = new GCHandle[VeilCopies];
+            byte[] now = null;
+            try
+            {
+                for (int copy = 0, side = VeilSide; copy < VeilCopies; copy++, side /= 2)
+                {
+                    var next = new byte[side * side * side * 2];
+                    if (copy == 0)
+                        for (int n = 0; n < side * side * side; n++)
+                        {
+                            float head = MathHelper.Clamp((puff[n * 4 + 2] / 255f - 0.36f) * 2.6f, 0f, 1f);
+                            next[n * 2] = (byte)(head * head * MathHelper.Clamp(puff[n * 4] / 255f * 3f - 0.6f, 0f, 1f) * 255f + 0.5f);
+                            next[n * 2 + 1] = puff[n * 4 + 3];
+                        }
+                    else
+                        for (int z = 0; z < side; z++)
+                            for (int y = 0; y < side; y++)
+                                for (int x = 0; x < side * 2; x++)
+                                {
+                                    int row = side * 4, sheet = side * side * 8, at = z * 2 * sheet + y * 2 * row + (x >> 1) * 4 + (x & 1);
+                                    next[(z * side + y) * side * 2 + x] = (byte)((now[at] + now[at + 2] + now[at + row] + now[at + row + 2] + now[at + sheet] + now[at + sheet + 2] + now[at + sheet + row] + now[at + sheet + row + 2] + 4) / 8);
+                                }
+
+                    now = next;
+                    held[copy] = GCHandle.Alloc(now, GCHandleType.Pinned);
+                    boxes[copy] = new DataBox(held[copy].AddrOfPinnedObject(), side * 2, side * side * 2);
+                }
+
+                _veil = new Texture3D(device, new Texture3DDescription
+                {
+                    Width = VeilSide, Height = VeilSide, Depth = VeilSide, MipLevels = VeilCopies, Format = Format.R8G8_UNorm, Usage = ResourceUsage.Immutable, BindFlags = BindFlags.ShaderResource,
+                }, boxes);
+                _veilView = new ShaderResourceView(device, _veil);
+            }
+            finally
+            {
+                foreach (GCHandle one in held)
+                    if (one.IsAllocated)
+                        one.Free();
+            }
+        }
+
+        private static void Make(Device device, byte[] puff)
         {
             Release();
             _device = device;
@@ -615,6 +684,7 @@ namespace WeatherSurfaces
                 _psSwells = new PixelShader(device, built["PSSwells"].Bytecode);
                 _psAnvils = new PixelShader(device, built["PSAnvils"].Bytecode);
                 _psFloor = new PixelShader(device, built["PSFloor"].Bytecode);
+                _psVeil = new PixelShader(device, built["PSVeil"].Bytecode);
                 _psSpan = new PixelShader(device, built["PSSpan"].Bytecode);
                 _psSpanHalf = new PixelShader(device, built["PSSpanHalf"].Bytecode);
                 _psSpanRound = new PixelShader(device, built["PSSpanRound"].Bytecode);
@@ -631,7 +701,8 @@ namespace WeatherSurfaces
                 _pass = new Buffer(device, sizeof(PassData), ResourceUsage.Default, BindFlags.ConstantBuffer, CpuAccessFlags.None, ResourceOptionFlags.None, 0);
                 _slices = new Layers(device, Texels, SliceFirst(Levels), 1, Format.R16G16B16A16_Float);
                 _floor = new Layers(device, FloorTexels, FloorLayers * Levels, 1, Format.R16G16B16A16_Float);
-                _high = new Layers(device, FloorTexels, Levels, 1, Format.R16G16B16A16_Float);
+                _high = new Layers(device, Texels, Levels, 1, Format.R16G16B16A16_Float);
+                _highSum = new Layers(device, FloorTexels, 2, 1, Format.R16G16B16A16_Float);
                 _swell = new Layers(device, FloorTexels, Levels, 1, Format.R16G16B16A16_Float);
                 _span = new Layers(device, SpanTexels, Levels, SpanCopies, Format.R32G32B32A32_Float);
                 _spanWork = new Layers(device, SpanTexels, 1, SpanCopies, Format.R32G32B32A32_Float, true);
@@ -641,6 +712,7 @@ namespace WeatherSurfaces
                     SampleDescription = new SampleDescription(1, 0), Usage = ResourceUsage.Default, BindFlags = BindFlags.ShaderResource,
                 });
                 _evenView = new ShaderResourceView(device, _even);
+                MakeVeil(device, puff);
             }
             catch
             {
@@ -664,10 +736,10 @@ namespace WeatherSurfaces
             Big = 1f;
             Array.Clear(Squares, 0, Squares.Length);
             Dispose(ref _shown); Dispose(ref _next);
-            Dispose(ref _slices); Dispose(ref _floor); Dispose(ref _high); Dispose(ref _swell); Dispose(ref _span); Dispose(ref _spanWork);
-            Dispose(ref _evenView); Dispose(ref _even);
+            Dispose(ref _slices); Dispose(ref _floor); Dispose(ref _high); Dispose(ref _highSum); Dispose(ref _swell); Dispose(ref _span); Dispose(ref _spanWork);
+            Dispose(ref _evenView); Dispose(ref _even); Dispose(ref _veilView); Dispose(ref _veil);
             Dispose(ref _vsDomes); Dispose(ref _vsSwells); Dispose(ref _vsFull);
-            Dispose(ref _psDomes); Dispose(ref _psSwells); Dispose(ref _psAnvils); Dispose(ref _psFloor); Dispose(ref _psSpan); Dispose(ref _psSpanHalf); Dispose(ref _psSpanRound);
+            Dispose(ref _psDomes); Dispose(ref _psSwells); Dispose(ref _psAnvils); Dispose(ref _psFloor); Dispose(ref _psVeil); Dispose(ref _psSpan); Dispose(ref _psSpanHalf); Dispose(ref _psSpanRound);
             Dispose(ref _most); Dispose(ref _add); Dispose(ref _flat); Dispose(ref _nest); Dispose(ref _pass);
             _device = null;
         }

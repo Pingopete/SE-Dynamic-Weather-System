@@ -1,6 +1,7 @@
 // How the maps of the cloud's shape are drawn, each frame, from the domes that the cells are made of (CloudMaps.cs).
 #include "Conditions.hlsl"
 #include "CloudShape.hlsl"
+#include "CloudVeil.hlsl"
 
 struct Dome
 {
@@ -11,11 +12,12 @@ struct Dome
     float vigour, ragged, rain, reach;
 };
 
-// One swell of the even sheet, or one place where the base hangs lower, or one anvil: 48 bytes.
+// One swell of the even sheet, or one place where the base hangs lower, or one anvil: 64 bytes.
 struct Swell
 {
     float3 at; float radius;
     float3 moves; float radiusGrows;
+    float3 along; float core;                   // an anvil: the way the wind up there blows it, one long; half the width of its tower, metres
     float more, moreGrows, top, stretch;        // a swell (stretch 1): how much thicker (1) or thinner (-1) the sheet is here and how fast that changes. stretch 0: the base hangs top metres lower. an anvil: how much there is of it; top: its top over the low ground, metres; stretch: so many times as long along the shear as across
 };
 
@@ -24,6 +26,7 @@ StructuredBuffer<Swell> Swells : register(t58);
 Texture2D<float4> Ground : register(t9);        // r: the height of the ground over the low ground, a share of passS.w
 Texture2D<float4> MapEven : register(t64);      // for the small and the medium cells: how much of the sky they fill (adds up to -ln(1 - Low)), and how high they stand, metres
 Texture2DArray<float4> SwellSum : register(t62);
+Texture2DArray<float4> HighSum : register(t60);     // what the high sheet's map is made of, added up: 0 amount, amount x base, amount x depth (kilometres), free; 1 of that the anvils': amount x the way their ice blows, along the maps' axes (xy), amount, amount x how near the tower
 
 cbuffer CloudPass : register(b6)
 {
@@ -142,6 +145,7 @@ struct DrawnSwell
     float4 at : SV_Position;
     nointerpolation float4 a : A;
     nointerpolation float4 b : B;
+    nointerpolation float4 c : C;
 };
 
 DrawnSwell VSSwells(uint corner : SV_VertexID, uint which : SV_InstanceID)
@@ -153,6 +157,7 @@ DrawnSwell VSSwells(uint corner : SV_VertexID, uint which : SV_InstanceID)
     float radius = max(one.radius + one.radiusGrows * since, 0.0), reach = radius * max(one.stretch, 1.0);
     o.a = float4(way, radius);
     o.b = float4(one.more + one.moreGrows * since, one.top, one.stretch, 0);
+    o.c = float4(one.along, one.core);
     float2 middle = float2(dot(way, passE1.xyz), dot(way, passN1.xyz)) * nestG.x;
     float2 spot = (middle + float2(corner & 1 ? reach : -reach, corner & 2 ? reach : -reach)) / passX.y;
     bool gone = radius < 3.0 || dot(way, passC1.xyz) < 0.02 || any(middle - reach > passX.y) || any(middle + reach < -passX.y);
@@ -169,17 +174,24 @@ float4 PSSwells(DrawnSwell i) : SV_Target
     return i.b.z > 0.5 ? float4(in1 * i.b.x, in1, 0.0, 0.0) : float4(0.0, 0.0, saturate(in1 * 1.8) * i.b.y, 0.0);
 }
 
-// An anvil: a lens, thickest over its tower and thinning to nothing at its rim, drawn out along the shear.
-float4 PSAnvils(DrawnSwell i) : SV_Target
+struct AnvilSums { float4 sum : SV_Target0; float4 flow : SV_Target1; };
+
+// An anvil: what a tower that has come up against the top of the weather spreads out into. Its top is level, where the tower's is. Its underside comes down round the tower like a funnel,
+// so that it grows out of it, and rises to the rim, where it is a thin veil. Against the wind up there it does not get far; down the wind it is drawn out several times as long.
+AnvilSums PSAnvils(DrawnSwell i)
 {
     float2 m;
     float3 off = (WayOf(i.at.xy, m) - i.a.xyz) * nestG.x;
-    float3 along = passE1.xyz * passS.x + passN1.xyz * passS.y;
-    float a = dot(off, along);
-    float2 d = float2(a / (a > 0.0 ? i.b.z : 1.0), sqrt(max(dot(off, off) - a * a, 0.0))) / i.a.w;
-    float in1 = saturate(1.0 - dot(d, d)), deep = 0.18 * nestH.x * sqrt(in1);
-    float amount = i.b.x * in1 * 3.0;
-    return float4(amount, amount * (i.b.y - deep) * 0.001, amount * deep * 0.001, amount * in1);
+    float along = dot(off, i.c.xyz), across = sqrt(max(dot(off, off) - along * along, 0.0)), far = length(off), core = max(i.c.w, 1.0);
+    // (It gets wider the further down the wind it has gone.)
+    float down = saturate(along / (i.a.w * i.b.z)), in1 = saturate(1.0 - length(float2(along / (along > 0.0 ? i.b.z : 0.7), across / (1.0 + 0.5 * down)) / i.a.w));
+    float round1 = far / (1.25 * core), stem = 1.0 / (1.0 + round1 * round1 * round1 * round1);
+    float deep = nestH.x * (0.025 + 0.13 * in1 * smoothstep(0.0, 0.5, in1) + 0.26 * stem), amount = i.b.x * (3.2 * in1 * sqrt(in1) + 1.5 * stem) * smoothstep(0.0, 0.12, in1);
+    float3 blows = normalize(off / (far + 0.5 * core) + 0.9 * i.c.xyz);
+    AnvilSums o;
+    o.sum = float4(amount, amount * (i.b.y - deep) * 0.001, amount * deep * 0.001, 0.0);
+    o.flow = float4(amount * dot(blows, passE1.xyz), amount * dot(blows, passN1.xyz), amount, amount * saturate(stem + 0.5 * in1));
+    return o;
 }
 
 // ---- the floor of a level: what comes from the conditions -----------------------------------------------------------------
@@ -208,11 +220,12 @@ Floors PSFloor(float4 at : SV_Position)
     // (How high the even sheet stands over the base: CellRule.SheetTop works out the same.)
     float lid = max(air.Lid - air.Base, 0.02 * nestH.x) * 0.86, sheet = lerp(lid, max(lid, air.Deck * 0.88), air.Layered);
     float4 sum = SwellSum.SampleLevel(Smooth, float3(at.xy / passX.w, passY.x), 0);
-    float swell = sum.x / max(sum.y, 0.35), closing = smoothstep(0.93, 0.995, air.Low);
+    // (The line where the sheet closes goes round the swells, out where it is thick and in where it is thin: by the filling of the sky alone it was a straight cliff.)
+    float swell = sum.x / max(sum.y, 0.35), closing = smoothstep(0.93, 0.995, air.Low + 0.035 * swell * saturate(8.0 * (1.0 - air.Low)));
     Floors o;
     // (Where the sheet is thicker it also hangs lower: a fifth of what it stands higher.)
     float rise1 = swell * min(0.16 * sheet, 260.0 * nestH.z) * lerp(1.0, 0.6, air.Layered);
-    o.a = float4(air.Base - nestH.y - 0.2 * rise1 * closing - min(sum.z, 0.04 * nestH.x), sheet + 1.2 * rise1, closing * (passX.z + nestT.w + 400.0 * nestH.z), max(smoothstep(0.86, 0.99, air.Low), air.Layered * smoothstep(0.5, 0.9, air.Low)));
+    o.a = float4(air.Base - nestH.y - 0.2 * rise1 * closing - min(sum.z, 0.04 * nestH.x), sheet + 1.2 * rise1, closing * (passX.z + nestT.w + 400.0 * nestH.z + 0.6 * sheet), max(smoothstep(0.86, 0.99, air.Low), air.Layered * smoothstep(0.5, 0.9, air.Low)));
     // The wind along the maps' own axes.
     float3 east = flat > 1e-6 ? float3(-way.z, 0.0, way.x) / flat : float3(0, 0, 1), north = cross(east, way), wind = east * air.Wind.x + north * air.Wind.y;
     o.b = float4(dot(wind, passE1.xyz), dot(wind, passN1.xyz), air.Freeze - air.Base, swell);
@@ -228,6 +241,47 @@ Floors PSFloor(float4 at : SV_Position)
     // The high sheet's own share. (Laid down as thickness, so that what is added to it adds up.)
     float amount = -log(1.0 - min(air.High, 0.95));
     o.high = float4(amount, amount * air.HighBase * 0.001, amount * air.HighDeep * 0.001, 0.0);
+    return o;
+}
+
+// The high sheet and the anvils as they are drawn: heads, fibres and veils (CloudVeil.hlsl). After the sums of a square are there.
+float4 PSVeil(float4 at : SV_Position) : SV_Target
+{
+    float2 m, uv = at.xy / passX.w;
+    float3 way = normalize(WayOf(at.xy, m));
+    float4 sum = HighSum.SampleLevel(Smooth, float3(uv, 0.0), 0), flow = HighSum.SampleLevel(Smooth, float3(uv, 1.0), 0);
+    float2 place = ConditionPlace(way);
+    // (Where there is none its height and depth are still the weather's, so that what is read between two spots is right.)
+    float4 high = ConditionHigh(place, 0.0);
+    float known = saturate(sum.x * 100.0), share = 1.0 - exp(-sum.x), least = max(sum.x, 1e-4);
+    float4 o = float4(0.0, lerp(high.y, sum.y / least * 1000.0, known), max(lerp(high.z, sum.z / least * 1000.0, known), 1.0), share);
+    [branch] if (share < 0.004)
+        return o;
+
+    // How much of the ice there is an anvil's, and how near its tower: thicker there by far.
+    float anvil = saturate(flow.z / least), near = flow.w / least;
+    float thick = smoothstep(0.0, 1.0, share);
+    [branch] if (nestH.w > 0.5)
+    {
+        float4 winds = ConditionWinds(place, 0.0);
+        float3 wind = ConditionAlong(way, winds.xy + winds.zw), blows = passE1.xyz * flow.x + passN1.xyz * flow.y;
+        float3 along = normalize(wind * (1.0 - anvil) / max(length(wind), 1.0) + blows / max(length(blows), 1e-4) * anvil + 1e-5);
+        along = normalize(along - way * dot(along, way));
+        float3 rel = way * (nestG.x + o.y);
+        // (Ice and nothing but ice is blown along by the wind up there; what an anvil is made of goes with its tower.)
+        float3 carried = lerp(wind, ConditionAlong(way, winds.xy), anvil);
+        float one = edgeOne[3].x, two = edgeTwo[3].x, strong = edgeOne[3].y / 1.2, spot = passX.y * 2.0 / passX.w, filled = min(share, 0.985);
+        float a = 0.0, b = 0.0;
+        [branch] if (nestV.z < 0.999)
+            a = VeilAt(rel - carried * nestV.x, along, way, filled, spot, one, two, nestF.z, strong, float3(0.13, 0.71, 0.47));
+        [branch] if (nestV.z > 0.001)
+            b = VeilAt(rel - carried * nestV.y, along, way, filled, spot, one, two, nestF.z, strong, float3(0.83, 0.29, 0.61));
+        thick = lerp(a, b, nestV.z);
+        // (By its tower an anvil is solid ice, with no gaps.)
+        thick = lerp(thick, 1.0, saturate(near * near * 1.3));
+    }
+
+    o.x = thick * (1.0 + 3.0 * near * near);
     return o;
 }
 
@@ -254,11 +308,8 @@ float4 PSSpan(float4 at : SV_Position) : SV_Target
             if (t > 0.0)
                 span.xy = float2(max(span.x, ground.x + t + nestT.w), min(span.y, ground.x - 0.25 * nestT.w));
             float4 high = CloudHigh.SampleLevel(Smooth, float3(spot, passY.x), 0);
-            if (high.x > 0.01)
-            {
-                float base = high.y / high.x * 1000.0 - nestH.y, deep = high.z / high.x * 1000.0;
-                span.zw = float2(max(span.z, base + deep), min(span.w, base));
-            }
+            if (high.w > 0.004)
+                span.zw = float2(max(span.z, high.y - nestH.y + high.z), min(span.w, high.y - nestH.y));
         }
 
     // Rain: where any of it that comes down over this block can have set out from, there is something to see all the way to the ground.
