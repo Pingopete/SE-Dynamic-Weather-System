@@ -10,7 +10,9 @@
 # still give figures that can be drawn with. Says AIR CHECK PASSED if so.
 #
 # Usage:  powershell -ExecutionPolicy Bypass -File tools\air-check.ps1 -Out <folder> [-Planets "Mars,Alien"] [-Views "day,low,dusk,orbit"]
-#             [-Tune "PlanetSky=0.5,Sky.TestRadius=250000"] [-SettingsFile <file>] [-Name air] [-NoStock]
+#             [-Tune "PlanetSky=0.5"] [-Size <km of radius>] [-SettingsFile <file>] [-Name air] [-NoStock]
+# -Size: every planet is drawn 60 km in radius, as the one our air was made on; another number for another size, or -1 for
+# each planet's own. The game's half of a pair is the same at any size; ours goes by the planet's depth of weather too.
 # Views: day, sunward, low (sun 4 degrees up), dusk (2 down), away (low, looking the other way), limb, orbit. And, of ours
 # alone, with cloud: storm (a storm from the side), under (from the ground near it), stormlow and underlow (the same with
 # the sun nearly down).
@@ -25,6 +27,7 @@ param(
     [string]$Tune = "",
     [string]$Name = "air",
     [int]$Rows = 6,
+    [double]$Size = 0,
     [switch]$NoStock
 )
 
@@ -61,7 +64,7 @@ $a.PluginDll = (Resolve-Path $PluginDll).Path
 if (-not $SettingsFile) { $SettingsFile = Join-Path $PSScriptRoot "..\presets\baseline-2026-12-05.txt" }
 $a.SettingsFile = (Resolve-Path $SettingsFile).Path
 $a.Out = (Resolve-Path $Out).Path
-$a.Planets = $Planets; $a.Views = $Views; $a.Tune = $Tune; $a.Name = $Name; $a.Rows = $Rows; $a.NoStock = [bool]$NoStock
+$a.Planets = $Planets; $a.Views = $Views; $a.Tune = $Tune; $a.Name = $Name; $a.Rows = $Rows; $a.Size = $Size; $a.NoStock = [bool]$NoStock
 $a.Roots = @((Join-Path $GameBin "..\Content\Data"), $Workshop)
 [WsAir.AirCheck]::Run($a)
 Write-Output ([WsAir.AirCheck]::Said)

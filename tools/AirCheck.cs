@@ -36,6 +36,7 @@ namespace WsAir
             public string PluginDll, SettingsFile, Out, Planets = "", Views = "day,low,dusk,orbit", Tune = "", Name = "air";
             public string[] Roots;
             public int Rows = 6;
+            public double Size;             // kilometres of radius every planet is drawn at (0: 60, the size our air was made on; -1: its own, as the game's worlds have it)
             public bool NoStock;
         }
 
@@ -53,6 +54,28 @@ namespace WsAir
             t.Start();
             t.Join();
             if (bad != null) Said = "FAILED: " + bad;
+        }
+
+        // The radius of each planet in the game's own worlds, kilometres; and of the Workshop's where the owner's worlds have them.
+        static double SizeOf(string planet)
+        {
+            switch (planet)
+            {
+                case "Europa": case "Titan": return 9.5;
+                case "Triton": return 40.1;
+                case "Pertam": return 30.0;
+                case "Satreus": return 120.0;
+                default: return 60.0;
+            }
+        }
+
+        // (The heights of the views go with the planet's size: the game's own sky does, so its half of a pair is the same at any size.)
+        static View Look(string name, int w, int h, double radius)
+        {
+            View v = Look(name, w, h);
+            v.Height *= radius / v.Radius;
+            v.Radius = radius;
+            return v;
         }
 
         static View Look(string name, int w, int h)
@@ -266,13 +289,15 @@ namespace WsAir
                 {
                     Air p = part[k];
                     int top = k * (H + 18);
-                    sheet.Say(p.Name + (p.From != "" ? " (" + p.From + ")" : ""), 4, top, 9);
-                    sb.AppendLine(p.Name + " " + p.From);
+                    double size = a.Size < 0 ? SizeOf(p.Name) : a.Size > 0 ? a.Size : 60.0;
+                    sheet.Say(p.Name + (p.From != "" ? " (" + p.From + ")" : "") + (a.Size != 0 ? " " + size + " km" : ""), 4, top, 9);
+                    sb.AppendLine(p.Name + " " + p.From + " " + size + " km");
                     Set("PlanetAir", "Test", Numbers(p));
+                    Set("Sky", "TestRadius", size * 1000.0);
                     sb.AppendLine(Figures());
                     for (int v = 0; v < views.Length; v++)
                     {
-                        View w = Look(views[v].Trim(), W, H);
+                        View w = Look(views[v].Trim(), W, H, size * 1000.0);
                         bool alone = a.NoStock || Cloudy(views[v].Trim()) > 0;
                         bool[] groundA = new bool[W * H], groundB = new bool[W * H];
                         float[] ours = Ours(a, views[v].Trim(), w, groundA, cells, picture, Path.Combine(a.Out, a.Name + "-one.png"));

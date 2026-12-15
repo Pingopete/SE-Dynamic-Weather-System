@@ -512,8 +512,9 @@ namespace WeatherSurfaces
             if (def.Place < 0 || def.Place >= _values.Length)
                 return string.Empty;
 
-            float value = _values[def.Place] * def.ShownTimes;
-            return "x" + Planet.Of(def.Rule).ToString("0.##", CultureInfo.InvariantCulture) + " = " + value.ToString(value < 10f ? "0.##" : value < 100f ? "0.#" : "#,0", CultureInfo.InvariantCulture)
+            // (The depth of the air has the planet's own sky in it as well: see Fresh.)
+            float own = def.Field == nameof(WeatherState.AirDepth) ? Air.Depth : 1f, value = _values[def.Place] * own * def.ShownTimes;
+            return "x" + (Planet.Of(def.Rule) * own).ToString("0.##", CultureInfo.InvariantCulture) + " = " + value.ToString(value < 10f ? "0.##" : value < 100f ? "0.#" : "#,0", CultureInfo.InvariantCulture)
                 + (def.Unit == null ? string.Empty : " " + def.Unit);
         }
 

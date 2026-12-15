@@ -138,7 +138,7 @@ cbuffer Sky : register(b0)
     // What the planet's own sky is made of (PlanetAir.cs, Sky.AirConstants). On the stock Earth-like planet, where our air was set by eye, these are those very figures.
     float4 airStops;    // rgb = what the clean air takes out of light, per metre at the ground in air 8 km deep, w = what the fine dust and damp all through it do
     float4 airTakes;    // rgb = how much stands overhead between a place and the sun, which is what tints sunlight, w = what the mist near the ground takes, per metre
-    float4 airOver;     // rgb = how much of the clean air stands overhead, which is what the light of the whole sky goes by
+    float4 airOver;     // rgb = how much of the clean air stands overhead, which is what the light of the whole sky goes by, w = how much of the colour the air gives to what is seen through it is left out (0 on the stock planet: none of it; see Evened)
     float4 airAlbedo;   // rgb = how much the clean air sends on of what it stops (1 on the stock planet)
     float4 airGives;    // rgb = how bright the planet's author has his sky beside that (1), for everything besides the air itself that is lit by the sky
     float4 airMore;     // rgb = how much more the clean air sends on than it stops, with both of those in it, per metre (0 on the stock planet; under 0: less)
@@ -349,6 +349,17 @@ void AirColours(float towards, float blueWay, float greyWay, float thin, out flo
         float g = airGlow.w, way = (1.0 - g * g) / pow(max(1.0 + g * g - 2.0 * g * towards, 0.002), 1.5);
         airSent += airGlow.rgb * (way * 16.0 / (way + 16.0) * thin);
     }
+}
+
+// What a stretch of air lets through of what is seen behind it, colour by colour, made more even. The stock Earth-like
+// planet's air takes the blue out first, and far cloud and ground go cream and then pink through it, as they do in life: there
+// it is left as it is. The same sum on Mars takes out the red: its ground was blue grey from orbit and its far cloud lilac,
+// under a tan sky. The game's own sky never colours what is behind it, it only lays its light over it, and that is how the
+// planet's author saw it. So the less a planet's sky is like that blue, the more evenly its air dims what is behind it. The
+// light of the air itself is not touched: that is worked out with each colour's own figure.
+float3 Evened(float3 shows)
+{
+    return shows + (dot(shows, float3(0.3, 0.5, 0.2)) - shows) * airOver.w;
 }
 
 // How far along a line there is something solid: the ground, or whatever the game drew.
@@ -2228,7 +2239,7 @@ void AirRead(float2 uv, float u, out float3 light, out float3 shows, out float3 
     float f = u * airGrid.z, first = saturate(f);
     float3 at = float3(uv, (max(f, 1.0) - 0.5) / airGrid.z);
     light = AirLight.SampleLevel(Smooth, at, 0).rgb * first;
-    shows = lerp(1.0, AirShows.SampleLevel(Smooth, at, 0).rgb, first);
+    shows = Evened(lerp(1.0, AirShows.SampleLevel(Smooth, at, 0).rgb, first));
     flash = AirFlash.SampleLevel(Smooth, at, 0).rgb * first;
 }
 
@@ -3423,7 +3434,7 @@ Walked PSWalk(VOut i)
                 {
                     float between = abs(airHere - AirOut(rel, dir)) * tuneF.x;
                     float3 left = exp(-airStops.rgb * (8000.0 / tuneF.x * tuneE.z) * min(between, 400000.0 * scaled.x));
-                    warms = lerp(1.0, clamp(left / max(dot(left, float3(0.3, 0.5, 0.2)), 1e-4), 0.25, 2.5), snowy.w);
+                    warms = lerp(1.0, Evened(clamp(left / max(dot(left, float3(0.3, 0.5, 0.2)), 1e-4), 0.25, 2.5)), snowy.w);
                 }
 
                 litShade = shade;
@@ -4473,7 +4484,7 @@ float3 Reddens(float3 dir, float solid)
         return 1.0;
     float between = abs(AirOut(-planet.xyz, dir) - AirOut(dir * solid - planet.xyz, dir)) * tuneF.x;
     float3 left = exp(-airStops.rgb * (8000.0 / tuneF.x * tuneE.z) * min(between, 400000.0 * scaled.x));
-    return clamp(left / max(dot(left, float3(0.3, 0.5, 0.2)), 1e-4), 0.25, 2.5);
+    return Evened(clamp(left / max(dot(left, float3(0.3, 0.5, 0.2)), 1e-4), 0.25, 2.5));
 }
 
 // The game lights everything in view with one sun of one colour, and that has been given the
@@ -10063,7 +10074,7 @@ private static readonly int[][] PixelOrder = MakeOrders(8);
             const float dust = 3.0e-6f, mist = 2.0e-5f;
             data.AirStops = new Vector4(clean * air.Stops, dust * air.DustStops);
             data.AirTakes = new Vector4(over * air.Takes, mist * air.MistStops);
-            data.AirOver = new Vector4(over * air.Stops, 0f);
+            data.AirOver = new Vector4(over * air.Stops, air.Evens);
             data.AirAlbedo = new Vector4(air.Albedo, 0f);
             data.AirGives = new Vector4(white * air.Gives, 0f);
             data.AirMore = new Vector4(clean * air.Stops * (air.Albedo * air.Gives * white - Vector3.One), 0f);
