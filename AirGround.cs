@@ -22,7 +22,8 @@ namespace WeatherSurfaces
         public readonly float[] Steep = new float[N];           // metres up for a metre along, at the fineness of the planet's own map
         public readonly float[] Heats = new float[N], Water = new float[N], Rough = new float[N], Dust = new float[N], Bright = new float[N], Frozen = new float[N], Trees = new float[N];
 
-        private GroundSurvey _toward;       // the reading it is, or is on its way to
+        private GroundSurvey _toward;       // the reading it is, or is on its way to (null: none yet, or it has been put back from a kept state)
+        private int _stage = -1;            // which reading that is (GroundSurvey.Reading): a lesser one is not taken up after it
         private int _left;                  // steps still to go there
 
         /// <summary>Every field there is, and the names they are kept under.</summary>
@@ -37,14 +38,45 @@ namespace WeatherSurfaces
         /// <summary>It is on its way to a finer reading.</summary>
         public bool Moving => _left > 0;
 
-        /// <summary>The reading, whole and at once: for a planet whose weather is only beginning.</summary>
-        public void Take(GroundSurvey survey)
+        /// <summary>The reading, whole and at once: for a planet whose weather is only beginning. (`radius` is the planet's. It is the survey's own but for a check that lays one planet's ground on another's size: heights go with it.)</summary>
+        public void Take(GroundSurvey survey, float radius)
         {
             float[][] from = Of(survey), to = Fields;
             for (int n = 0; n < to.Length; n++)
                 Array.Copy(from[n], to[n], N);
-            Radius = survey.Radius;
+            float by = radius / survey.Radius;
+            if (Math.Abs(by - 1f) > 0.01f)
+                for (int i = 0; i < N; i++)
+                    Height[i] *= by;
+            Radius = radius;
             _toward = survey;
+            _stage = (int)survey.Stage;
+            _left = 0;
+            Highest();
+        }
+
+        /// <summary>
+        /// With no survey (it has stopped on an error): what the weather model's own first reading of the ground has, which is how high
+        /// it lies and how wet it is, and the rest as it usually goes with that.
+        /// </summary>
+        public void Plain(float[] high, float[] wet, float lowShare, float span, float radius)
+        {
+            for (int i = 0; i < N; i++)
+            {
+                Height[i] = (high[i] - lowShare) * span;
+                Steep[i] = 0.1f;
+                Heats[i] = 1f - 0.6f * wet[i];
+                Water[i] = wet[i];
+                Rough[i] = 0.2f + 0.4f * wet[i];
+                Dust[i] = MathHelper.Clamp((0.2f - wet[i]) * 5f, 0f, 1f);
+                Bright[i] = 0.35f - 0.2f * wet[i];
+                Frozen[i] = 0f;
+                Trees[i] = 0f;
+            }
+
+            Radius = radius;
+            _toward = null;
+            _stage = -1;
             _left = 0;
             Highest();
         }
@@ -55,17 +87,21 @@ namespace WeatherSurfaces
         /// </summary>
         public bool Follow(GroundSurvey survey, int steps)
         {
-            if (survey != null && !ReferenceEquals(survey, _toward))
+            if (survey != null && !ReferenceEquals(survey, _toward) && (int)survey.Stage >= _stage)
             {
-                // (After a hot reload the survey is a new object with the same reading in it: nothing to do then.)
-                _left = Same(survey) ? 0 : Math.Max(steps, 1);
+                // (Put back from a kept state with part of the way still to go, it goes on from there, as it would have.)
+                bool goesOn = _toward == null && _left > 0;
                 _toward = survey;
+                _stage = (int)survey.Stage;
+                // (After a hot reload the survey is a new object with the same reading in it: nothing to do then.)
+                if (!goesOn)
+                    _left = Same(survey) ? 0 : Math.Max(steps, 1);
             }
 
-            if (_left <= 0)
+            if (_left <= 0 || _toward == null)
                 return false;
 
-            // So much of what is left that the steps are even ones, and that the last of them ends on the reading itself, to the bit.
+            // So much of what is left that the steps are even ones, and the last of them ends on the reading itself, to the bit.
             float[][] from = Of(_toward), to = Fields;
             float share = 1f / _left;
             for (int n = 0; n < to.Length; n++)
@@ -106,12 +142,26 @@ namespace WeatherSurfaces
             Relief = most;
         }
 
-        /// <summary>After its fields have been put back from a kept state.</summary>
-        public void PutBack(float radius)
+        // ---- kept with the weather (its fields are kept by name with the others: WeatherMap.KeptNew) --------------------
+
+        public void Write(BinaryWriter to)
         {
-            Radius = radius;
+            to.Write(Radius);
+            to.Write(_stage);
+            to.Write(_left);
+        }
+
+        public void Read(BinaryReader from)
+        {
+            Radius = from.ReadSingle();
+            _stage = from.ReadInt32();
+            _left = from.ReadInt32();
             _toward = null;
-            _left = 0;
+        }
+
+        /// <summary>When its fields have been put back.</summary>
+        public void PutBack()
+        {
             Highest();
         }
     }
@@ -123,7 +173,7 @@ namespace WeatherSurfaces
     /// laid beside each other once (Weather and World: what they stood at, at one and the same moment, and the Rate between
     /// them), and from then on the sun of any step follows from the step's own time and nothing else. That pairing is a part of
     /// the saved state: the weather put back and run on then has the very same sun at each step, to the last bit. It is laid
-    /// afresh only when the two have come apart by more than can be seen: see WeatherMap.SunBeside.
+    /// afresh only when the two have come apart by more than can be seen: see WeatherMap.Beside.
     /// </summary>
     internal sealed class AirSun
     {

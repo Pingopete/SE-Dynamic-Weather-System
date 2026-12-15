@@ -1,0 +1,249 @@
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.Globalization;
+using System.Text;
+using VRageMath;
+
+namespace WeatherSurfaces
+{
+    // The checks of the new weather that need to see inside it, run outside the game (tools\state-check.ps1 -New).
+    internal sealed partial class WeatherMap
+    {
+        private static WeatherMap MadeUpNew()
+        {
+            var made = new WeatherMap { _new = true };
+            made.MakeUp();
+            made._air.Threads = QuickThreads;       // (the result is the same for any number of them, which is checked below)
+            return made;
+        }
+
+        // Steps as the game takes them, with the survey followed before each.
+        private void Followed(int steps, int over)
+        {
+            for (int n = 0; n < steps; n++)
+            {
+                Told(double.NaN, over);
+                Step();
+            }
+        }
+
+        /// <summary>
+        /// The same as StateCheck, for the new weather: it is run `first` steps, copied out, made again as a new object and run `then` steps
+        /// more, and has to come out the same, bit for bit, as without the break; then with one thing spoiled each time, which has to show.
+        /// Besides: with another number of threads; part of the way to a finer reading of the ground; in the middle of a quick start; pressed as a
+        /// planet that has been left is kept. And a state of today's weather is still read, and is told from the new one's.
+        /// </summary>
+        private static string StateCheckNew(int first, int then)
+        {
+            var said = new StringBuilder();
+            void Line(bool holds, string what) => said.Append(holds ? "  ok     " : "  FAULT  ").Append(what).Append('\n');
+            void Equal(byte[] wanted, byte[] got, string what)
+            {
+                string unlike = Unlike(wanted, got);
+                Line(unlike.Length == 0, what + (unlike.Length == 0 ? ": the same, bit for bit" : ": NOT the same in: " + unlike));
+            }
+
+            WeatherMap was = _now;
+            Resolved.Fresh();
+            try
+            {
+                var watch = Stopwatch.StartNew();
+                WeatherMap straight = MadeUpNew();
+                straight.Advance(first + then);
+                byte[] wanted = straight.Pack();
+                said.Append("  the new weather, " + (first + then) + " steps without a break: " + straight.Print() + " (" + wanted.Length + " bytes; "
+                    + (watch.Elapsed.TotalMilliseconds / Math.Max(first + then, 1)).ToString("0.0", CultureInfo.InvariantCulture) + " ms a step, on " + QuickThreads + " threads)\n");
+
+                WeatherMap begun = MadeUpNew();
+                begun.Advance(first);
+                byte[] middle = begun.Pack();
+                said.Append("  " + first + " steps, then copied out: " + begun.Print() + ", " + begun._air.SinceKept + " steps after the carried fields were last kept (they are every " + begun._air.Hold + ")\n");
+
+                WeatherMap back = Unpack(middle, out string why);
+                Line(back != null && back._new, "the bytes are made into a new weather again" + (back == null ? " (" + why + ")" : string.Empty));
+                if (back == null)
+                    return said.ToString();
+                Line(!ReferenceEquals(back._air, begun._air) && !ReferenceEquals(back._air.Warm, begun._air.Warm) && !ReferenceEquals(back._land, begun._land) && !ReferenceEquals(back._sky, begun._sky),
+                    "it is a new object, sharing no field with the one it was copied from");
+                Equal(middle, back.Pack(), "copied out again at once");
+
+                // (What was found at the last step is not kept, and is found out again from the state, as it stands at the end of the step and not in the middle of it: how much that moves what is shown.)
+                var before = new byte[FN * 12];
+                var after = new byte[FN * 12];
+                begun.Fill(before, 0);
+                back.Fill(after, 0);
+                int most = 0;
+                double sum = 0.0;
+                for (int n = 0; n < FN * 12; n++)
+                {
+                    int apart = Math.Abs(before[n] - after[n]);
+                    most = Math.Max(most, apart);
+                    sum += apart;
+                }
+
+                Line(sum / (FN * 12) < 0.5, "the map given out before the next step is the old one to " + (sum / (FN * 12)).ToString("0.000", CultureInfo.InvariantCulture) + " of 255 on the mean (" + most + " at most)");
+                Equal(middle, back.Pack(), "and giving it out changed nothing of the state");
+
+                Array.Clear(begun._air.Warm, 0, FN);
+                Array.Clear(begun._air.WarmKept, 0, FN);
+                Array.Clear(begun._land.Water, 0, FN);
+                begun._air.LowCount = 0;
+                back._air.Threads = QuickThreads;
+                back.Advance(then);
+                Equal(wanted, back.Pack(), "put back and run " + then + " steps more (" + back.Print() + ")");
+                var wantedMap = new byte[FN * 12];
+                var gotMap = new byte[FN * 12];
+                straight.Fill(wantedMap, 0);
+                back.Fill(gotMap, 0);
+                Line(Same(wantedMap, gotMap), "the map as today's drawing would be given it is the same, byte for byte");
+
+                WeatherMap alone = Unpack(middle, out _);
+                alone._air.Threads = 1;
+                alone.Advance(Math.Min(then, 40));
+                WeatherMap many = Unpack(middle, out _);
+                many._air.Threads = 4;
+                many.Advance(Math.Min(then, 40));
+                Equal(alone.Pack(), many.Pack(), "one thread and four, " + Math.Min(then, 40) + " steps");
+
+                WeatherMap pressed = Unpack(Unpress(Press(middle)), out _);
+                Equal(middle, pressed.Pack(), "pressed and drawn out again, as the weather of a planet that was left is (" + (Press(middle).Length / 1048576.0).ToString("0.0", CultureInfo.InvariantCulture) + " MB)");
+
+                // The check itself, checked.
+                var spoils = new[]
+                {
+                    new KeyValuePair<string, Action<WeatherMap>>("the chance one draw further on", m => m._air.Chance = m._air.Chance * 6364136223846793005UL + 1UL),
+                    new KeyValuePair<string, Action<WeatherMap>>("the clock one step late", m => m._air.Clock -= m._ordinary),
+                    new KeyValuePair<string, Action<WeatherMap>>("one low left out", m => { if (m._air.LowCount > 0) m._air.LowCount--; }),
+                    new KeyValuePair<string, Action<WeatherMap>>("the ground's heat forgotten", m => Array.Clear(m._air.Heat, 0, FN)),
+                    new KeyValuePair<string, Action<WeatherMap>>("the water in the air over one cell changed", m => m._air.Damp[FN / 2 + FineW / 3] += 0.25f),
+                    new KeyValuePair<string, Action<WeatherMap>>("what has been put in since the last keeping forgotten", m => { Array.Clear(m._air.WarmSince, 0, FN); Array.Clear(m._air.DampSince, 0, FN); }),
+                    new KeyValuePair<string, Action<WeatherMap>>("the high air's water forgotten", m => Array.Clear(m._air.HighDamp, 0, m._air.HighDamp.Length)),
+                    new KeyValuePair<string, Action<WeatherMap>>("the steps since the last keeping miscounted", m => m._air.SinceKept++),
+                    new KeyValuePair<string, Action<WeatherMap>>("the ground of one cell drier", m => m._land.Water[FN / 2 + FineW / 3] *= 0.5f),
+                    new KeyValuePair<string, Action<WeatherMap>>("the sun's clock ten minutes off", m => m._sky.World += 600.0),
+                    new KeyValuePair<string, Action<WeatherMap>>("the lying snow forgotten", m => Array.Clear(m.LaidSnow, 0, FN)),
+                };
+
+                foreach (KeyValuePair<string, Action<WeatherMap>> spoil in spoils)
+                {
+                    WeatherMap spoiled = Unpack(middle, out _);
+                    spoiled._air.Threads = QuickThreads;
+                    spoil.Value(spoiled);
+                    spoiled.Advance(then);
+                    string apart = Unlike(wanted, spoiled.Pack());
+                    Line(apart.Length > 0, "put back with " + spoil.Key + ", it does not come out the same" + (apart.Length > 0 ? " (" + apart.Split(',').Length + " blocks differ)" : " (IT DOES: the check cannot see this)"));
+                }
+
+                // Part of the way to a finer reading of the ground.
+                string eased = EasedCheck(middle, Line, Equal);
+                if (eased.Length > 0)
+                    said.Append(eased);
+
+                // In the middle of a quick start, with its longer steps.
+                WeatherMap quick = MadeUpNew();
+                quick._air.Pace(true, 0f);
+                quick._runInNew = 60;
+                for (; quick._runInNew > 23; quick._runInNew--)
+                    quick.Step();
+                WeatherMap quickBack = Unpack(quick.Pack(), out _);
+                Line(quickBack._runInNew == 23 && quickBack._air.Quick, "copied out in the middle of a quick start, it knows how much of that is left");
+                quickBack._air.Threads = QuickThreads;
+                foreach (WeatherMap one in new[] { quick, quickBack })
+                {
+                    for (; one._runInNew > 0; one._runInNew--)
+                        one.Step();
+                    one._air.Pace(false, 0f);
+                    one.Advance(10);
+                }
+
+                Equal(quick.Pack(), quickBack.Pack(), "and goes through the rest of it, and on");
+
+                // The two weathers' states beside each other: each is read for what it is, and neither is taken for the other.
+                WeatherMap today = new WeatherMap();
+                today.MakeUp();
+                today.Advance(5);
+                byte[] old = today.Pack();
+                WeatherMap oldBack = Unpack(old, out _);
+                Line(oldBack != null && !oldBack._new && Unlike(old, oldBack.Pack()).Length == 0, "a state of today's weather is still read, as today's weather");
+                byte[] other = (byte[])middle.Clone();
+                other[4] ^= 0x40;
+                Line(Unpack(other, out why) == null, "bytes of another layout are refused (" + why + ")");
+                var cut = new byte[middle.Length / 2];
+                Array.Copy(middle, cut, cut.Length);
+                Line(Unpack(cut, out why) == null, "bytes cut short are refused (" + why + ")");
+            }
+            finally
+            {
+                _checkSystems = -1;
+                _now = was;
+            }
+
+            return said.ToString();
+        }
+
+        // A finer reading of the ground comes in while the weather runs: it is taken up over so many steps, a weather put back half way goes
+        // through the rest as the other does, it ends on the reading itself, and nothing jumps on the way.
+        private static string EasedCheck(byte[] middle, Action<bool, string> line, Action<byte[], byte[], string> equal)
+        {
+            const int Over = 40;
+            WeatherMap one = Unpack(middle, out _);
+            one._air.Threads = QuickThreads;
+            one.Step();
+            // (The survey in hand is the made-up planet's. A reading with other ground on a good part of it is laid in its place: everything that was dry is wetter, and the hills are higher.)
+            GroundSurvey first = GroundSurvey.Now;
+            float usual = one.Moved(2);
+            GroundSurvey finer = GroundSurvey.Altered(first, 0.15f, 1.3f);
+            try
+            {
+                one.Followed(15, Over);
+                byte[] half = one.Pack();
+                WeatherMap other = Unpack(half, out _);
+                other._air.Threads = QuickThreads;
+                float most = 0f;
+                for (int n = 0; n < 15; n++)
+                    most = Math.Max(most, one.Moved(1, Over));
+                other.Followed(15, Over);
+                equal(one.Pack(), other.Pack(), "copied out part of the way to a finer reading of the ground, and put back");
+                one.Followed(Over, Over);
+                bool there = !one._land.Moving;
+                for (int i = 0; i < FN && there; i++)
+                    there = one._land.Height[i] == finer.Height[i] && one._land.Water[i] == finer.Water[i];
+                line(there, "the finer reading is taken up whole at the end of it, to the bit");
+                line(most < 3f * usual + 0.01f, "and nothing jumps on the way: the most the cloud of a step moves, as a mean over the planet, is " + most.ToString("0.0000", CultureInfo.InvariantCulture)
+                    + " while it is taken up and " + usual.ToString("0.0000", CultureInfo.InvariantCulture) + " without (taken up in one step it would be " + Unpack(half, out _).Moved(1, 1).ToString("0.0000", CultureInfo.InvariantCulture) + ")");
+            }
+            finally
+            {
+                GroundSurvey.Altered(first, 0f, 1f);
+            }
+
+            return string.Empty;
+        }
+
+        // How far the cloud moves in a step: the greatest of the mean changes over the planet, in so many steps.
+        private float Moved(int steps, int over = 0)
+        {
+            float most = 0f;
+            for (int n = 0; n < steps; n++)
+            {
+                Ready();
+                var was = (float[])_air.Cover.Clone();
+                if (over > 0)
+                    Told(double.NaN, over);
+                Step();
+                double sum = 0.0, whole = 0.0;
+                for (int at = 0; at < FN; at++)
+                {
+                    float area = FineCos[at / FineW];
+                    sum += Math.Abs(_air.Cover[at] - was[at]) * area;
+                    whole += area;
+                }
+
+                most = Math.Max(most, (float)(sum / whole));
+            }
+
+            return most;
+        }
+    }
+}

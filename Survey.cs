@@ -781,6 +781,30 @@ namespace WeatherSurfaces
 
         private const string Mark = "WeatherSurfaces ground survey 1";
 
+        /// <summary>For the checks outside the game: another reading of the same ground, which is given out in place of this one: the dry ground so much wetter, and the hills so many times as high (0 and 1: the same again).</summary>
+        public static GroundSurvey Altered(GroundSurvey from, float wetter, float higher)
+        {
+            var survey = new GroundSurvey { Key = from.Key, Name = from.Name, Kind = from.Kind, Radius = from.Radius, LowGround = from.LowGround, Stage = from.Stage, Surfaces = from.Surfaces, Shares = from.Shares };
+            IEnumerator<float[]> into = survey.Fields().GetEnumerator();
+            foreach (float[] field in from.Fields())
+            {
+                into.MoveNext();
+                Array.Copy(field, into.Current, Cells);
+            }
+
+            Array.Copy(from.What, survey.What, Cells);
+            for (int at = 0; at < Cells; at++)
+            {
+                survey.Water[at] = Math.Max(from.Water[at], Math.Min(from.Water[at] + wetter, 0.5f));
+                survey.Height[at] = from.Height[at] * higher;
+            }
+
+            survey.Finish();
+            survey.Number = Interlocked.Increment(ref _number);
+            _now = survey;
+            return survey;
+        }
+
         private IEnumerable<float[]> Fields()
         {
             return new[] { Height, Relief, Steep, SlopeE, SlopeN, Heats, Water, Rough, Dust, Bright, Frozen, Trees };

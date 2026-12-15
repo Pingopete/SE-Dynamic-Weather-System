@@ -525,11 +525,13 @@ namespace WeatherSurfaces
         /// <summary>
         /// The weather model's measure of a planet's low ground, when it has read the ground (game thread). It is kept
         /// by the planet's number, so it stays while the model is switched off or begun again on the same planet.
+        /// `atOnce`: the weather is waiting for the ground, and its first reading is finished here and now (a tenth of a second).
         /// </summary>
-        public static void Surveyed(long key, float lowShare, float lowGround)
+        public static void Surveyed(long key, float lowShare, float lowGround, bool atOnce = true)
         {
             _survey = new Survey { Key = key, LowShare = lowShare, LowGround = lowGround };
-            GroundSurvey.LowGroundIs(key, lowGround);
+            if (atOnce)
+                GroundSurvey.LowGroundIs(key, lowGround);
             PlanetFrame now = _now;
             if (now.Sky == null || now.Sky.Key != key)
                 return;
@@ -571,7 +573,7 @@ namespace WeatherSurfaces
         /// </summary>
         public static PlanetFrame MadeUp()
         {
-            PlanetFacts facts = MadeUpFacts(Sky.TestRadius, Sky.TestMountains);
+            PlanetFacts facts = MadeUpFacts(Sky.TestRadius, Sky.TestMountains, 1f, Sky.TestAir);
             var frame = new PlanetFrame
             {
                 Sky = facts, Ground = facts, OnSkyPlanet = true, Presence = 1f, SkyDistance = facts.Radius, GroundDistance = facts.Radius,

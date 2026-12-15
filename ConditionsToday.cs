@@ -27,6 +27,12 @@ namespace WeatherSurfaces
         // weather, the settings or what is known of the ground has changed since they last were.
         private void HandConditions()
         {
+            if (_new)
+            {
+                HandConditionsNew();
+                return;
+            }
+
             Resolved use = Resolved.Now;
             if (_handedUse == null)
             {
@@ -112,6 +118,12 @@ namespace WeatherSurfaces
         /// </summary>
         private void FillToday(Conditions into, Resolved use)
         {
+            if (_new)
+            {
+                FillNew(into);      // (the new model tells them itself)
+                return;
+            }
+
             EvenGround();
             Even(Climb, _climbNear, NearWidth);
             Even(Rise, _riseNear, NearWidth);
