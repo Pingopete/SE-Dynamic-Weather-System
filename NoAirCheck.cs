@@ -344,6 +344,10 @@ namespace WeatherSurfaces
                         wrong.Add("it says: " + (says.Length > 0 ? says : "nothing"));
                     if (place.At.Length > 0 && place.Cloud.Length > 0 && place.InSky == says.Contains("is still seen from here"))
                         wrong.Add("it says of the planet's cloud: " + says);
+                    // (And the weather in words, in the menu and under /ws weather: that and nothing else at a body without air and in open space. On a planet, and from over one, it tells the weather.)
+                    string none = WeatherWords.WhyNone(frame);
+                    if (place.At.Length > 0 || place.Cloud.Length == 0 ? none != says : none != null)
+                        wrong.Add("the weather in words would say: " + (none ?? "what the weather is"));
 
                     if (frame.Bare != null)
                         Neighbour(place, frame, wrong);
