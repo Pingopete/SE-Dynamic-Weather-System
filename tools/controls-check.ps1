@@ -72,7 +72,9 @@ function Show-Lines([string]$text) {
 }
 
 # What the design's own runs gave (the same planet, seed and steps): clear % of the planet, cloud, high cloud, wind on the ground
-# m/s, gale %, showers %, thunder %, steady rain %, drizzle %, fog %, degrees, lows, the strongest wind m/s.
+# m/s, gale %, showers %, thunder %, steady rain %, drizzle %, fog %, degrees, lows, the strongest wind m/s. (Two of them, no wind
+# and lows twice as wide, came out otherwise than in the design's table. Its prototype, with the last rules in it, was run again for
+# these two and gives to the bit what the plugin gives; their numbers are from there.)
 $table = @{}
 foreach ($row in @'
 none 1 28.8 0.33 0.08 4.3 0.5 0.94 0.10 4.0 1.9 0.7 11.7 24.6 27
@@ -88,7 +90,7 @@ Lid 2 28.8 0.33 0.08 4.3 0.5 0.88 0.10 3.9 2.1 0.7 11.7 24.0 28
 Instability 0 27.4 0.36 0.05 4.3 0.4 0.00 0.00 4.4 3.1 0.7 11.8 24.1 28
 Instability 0.5 28.2 0.34 0.07 4.3 0.4 0.63 0.05 4.0 2.4 0.7 11.8 23.9 29
 Instability 2 29.7 0.32 0.09 4.3 0.5 1.20 0.16 4.1 1.7 0.7 11.7 24.0 28
-Wind 0 34.6 0.21 0.00 0.0 0.0 0.53 0.04 0.0 0.0 0.0 11.8 16.2 0
+Wind 0 16.1 0.26 0.00 0.0 0.0 0.62 0.05 0.0 0.0 0.0 11.7 15.7 0
 Wind 0.5 31.1 0.30 0.02 2.2 0.0 0.74 0.07 1.4 1.1 1.4 11.7 22.3 11
 Wind 2 28.2 0.38 0.20 8.4 4.4 1.07 0.13 14.3 3.0 0.5 11.8 20.3 63
 Spin 0 20.1 0.34 0.20 6.5 0.3 1.80 0.28 5.3 0.1 0.2 13.0 19.2 26
@@ -99,7 +101,7 @@ LowsLikely 0.5 29.7 0.33 0.07 4.2 0.4 0.88 0.10 3.2 2.0 0.5 11.7 12.4 15
 LowsLikely 2 28.7 0.34 0.10 4.5 1.2 1.03 0.12 5.8 2.1 0.8 11.7 38.3 28
 LowsSize 0 30.8 0.31 0.06 3.9 0.0 0.80 0.08 1.4 2.0 0.4 11.7 1.8 10
 LowsSize 0.5 30.4 0.32 0.06 4.0 0.0 0.82 0.09 1.9 2.0 0.5 11.7 14.9 27
-LowsSize 2 23.1 0.39 0.09 4.4 0.5 0.97 0.11 4.8 4.1 1.7 12.4 16.6 20
+LowsSize 2 18.8 0.43 0.12 5.0 2.5 1.02 0.12 6.8 5.3 3.2 13.2 16.3 23
 LowsStrength 0 30.3 0.32 0.05 3.8 0.0 0.81 0.09 1.3 1.9 0.6 11.7 20.7 10
 LowsStrength 0.5 29.4 0.33 0.07 4.1 0.0 0.89 0.10 2.6 2.0 0.7 11.7 23.8 14
 LowsStrength 2 28.9 0.35 0.10 4.8 2.3 1.03 0.12 6.2 2.5 0.7 11.9 19.0 50

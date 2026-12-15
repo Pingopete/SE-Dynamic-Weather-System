@@ -286,15 +286,25 @@ namespace WeatherSurfaces
                     byte[] middle = map.Pack();
                     Beside(middle, 12, Line, Equal);
                     WeatherMap on = Again(middle), back = Again(middle);
-                    var first = new Condition[FN];
+                    Condition[] first = new Condition[FN], plain = new Condition[FN], next = new Condition[FN];
                     map._air.Tell(told);
                     on.Ready();
                     on._air.Tell(first);
-                    int unlike = 0;
-                    for (int at = 0; at < FN; at++)
-                        unlike += Math.Abs(first[at].High - told[at].High) > 0.1f || Math.Abs(first[at].Steady - told[at].Steady) > 0.35f ? 1 : 0;
-                    Line(unlike < FN / 200, "put back, it tells at once by the controls as they stand (high cloud or rain is another than before in " + unlike + " cells of " + FN + ")");
-                    map.Followed(20, 1);
+                    // (What the last step found is not in the state and is found again, so it is not told to the bit: but nearer than the
+                    // next step moves it. And if it were told by controls at 1, it would be told otherwise: that is what is looked for.)
+                    TurnBack();
+                    WeatherMap ones = Again(middle);
+                    ones.Ready();
+                    ones._air.Tell(plain);
+                    for (int n = 0; n < ControlNames.Length; n++)
+                        Turn(ControlNames[n], set.Value[n]);
+                    map.Followed(1, 1);
+                    map._air.Tell(next);
+                    double off = Apart(told, first), moves = Apart(told, next), otherwise = Apart(told, plain);
+                    float high = set.Value[Array.IndexOf(ControlNames, "High")], rain = set.Value[Array.IndexOf(ControlNames, "Rain")];
+                    bool shows = moves > 0.0 && (Math.Abs(high - 1f) > 0.2f || Math.Abs(rain - 1f) > 0.2f);        // (the others do not go into the telling)
+                    Line(off <= moves && (!shows || off < 0.5 * otherwise), "put back, it tells at once by the controls as they stand: " + off.ToString("0.00000", c) + " from what it told before, where the next step moves it by " + moves.ToString("0.00000", c) + " and controls at 1 would by " + otherwise.ToString("0.00000", c));
+                    map.Followed(19, 1);
                     back.Followed(20, 1);
                     Equal(map.Pack(), back.Pack(), "copied out, put back and gone on with, 20 steps");
                 }
@@ -307,6 +317,15 @@ namespace WeatherSurfaces
             }
 
             return said.ToString();
+        }
+
+        // How far what is told of rain, high cloud and dust lies apart between two tellings, the mean over the cells: what the controls themselves multiply as it is told.
+        private static double Apart(Condition[] one, Condition[] other)
+        {
+            double sum = 0.0;
+            for (int at = 0; at < FN; at++)
+                sum += Math.Abs(one[at].Steady - other[at].Steady) + Math.Abs(one[at].Drizzle - other[at].Drizzle) + Math.Abs(one[at].High - other[at].High) + Math.Abs(one[at].Dust - other[at].Dust);
+            return sum / FN;
         }
 
         // What is out of its range in what a weather tells, in words; null if nothing is.
