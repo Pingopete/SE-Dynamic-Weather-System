@@ -224,6 +224,9 @@ namespace WeatherSurfaces
         /// <summary>The planet's factors these values were worked out with.</summary>
         public PlanetFactors Planet;
 
+        /// <summary>The planet's own sky against the stock planet's, as much of it as is asked for (PlanetAir.cs): what the drawing of our air is handed. AirDepth below already has its share in it.</summary>
+        public AirTint Air;
+
         // (The fields below are set by name through small compiled functions (Bind), which the compiler cannot see: it would
         // warn of every one that it is never given a value.)
 #pragma warning disable 0649
@@ -243,7 +246,7 @@ namespace WeatherSurfaces
             Shape2Round, StepNear, StepFar, StepFarAt, ConvectionSize, TowerEdgeRise, PrecipDensity, PrecipSharp, PrecipRipple, RainStreakBend, RainStreakLength,
             RainStreakSpeed, RainStreakWidth, RainStreakShow, RainStreaks, RainStreakLamp, RainStreakLight, SnowFlakes, SnowDrift, SnowDriftHeight, SnowPaintFar,
             SnowPaintFade, SnowBright, SnowDriftBright, SnowDriftWhite, SnowDriftLikely, SnowDriftFar, SnowDriftWind, FarRedden, SnowFlakeSize, SnowFlakeGrow,
-            SnowFlakeFar, SnowFlakeSpeed, SnowFlakeShow, SnowFlakeLamp, SnowSharp, SnowDetail, SnowRipple, SnowFallSpeed, SnowDensity, IceOpacity, IceDistortion,
+            SnowFlakeFar, PlanetSky, SnowFlakeSpeed, SnowFlakeShow, SnowFlakeLamp, SnowSharp, SnowDetail, SnowRipple, SnowFallSpeed, SnowDensity, IceOpacity, IceDistortion,
             IceCrystal, IcePatches, VisorSnow, VisorSnowDeep, VisorSnowSize, VisorSnowSharp, VisorSnowMelt, VisorIce, VisorIceSeconds, RainSoften, PrecipDetail,
             PrecipSlant, TowerEdge2Far, AnvilStream, CeilingNeeds, CellLife, ConvectionAmount, TowerEdgeSize, TowerEdgeStrength, TowerEdgeReach, TowerEdge2Size,
             TowerEdge2Strength, TowerEdge2Reach, CloudSwirl, CloudDrift, CloudUnderlight;
@@ -280,7 +283,8 @@ namespace WeatherSurfaces
 
                 Resolved now = _now, into = _spare ?? (_spare = new Resolved { _values = new float[_bound.Length] });
                 PlanetFactors factors = PlanetFactors.For(Planets.Now);
-                bool changed = now == null || !now.Planet.SameAs(factors);
+                PlanetAir air = Planets.Now.Sky?.Air ?? PlanetAir.Stock;
+                bool changed = now == null || !now.Planet.SameAs(factors) || !ReferenceEquals(now.Air.Of, air);
                 into.Planet = factors;
                 for (int n = 0; n < _bound.Length; n++)
                 {
@@ -316,6 +320,8 @@ namespace WeatherSurfaces
                 if (!changed)
                     return now;
 
+                into.Air = AirTint.For(air, into.PlanetSky);
+                into.AirDepth *= into.Air.Depth;
                 _spare = null;
                 _now = into;
                 return into;

@@ -230,6 +230,7 @@ namespace WeatherSurfaces
         public static float SnowDriftFar = 300f;    // how far from the camera it is drawn, metres
         public static float SnowDriftWind = 7f;     // the wind near the ground it begins at, m/s
         public static float FarRedden = 0.5f;       // how much far cloud and rain are reddened by the air they are seen through (1 = all that the air does)
+        public static float PlanetSky = 1f;         // how much of the planet's own sky our air takes: its colours, thickness and height as its author wrote them (1 = all, 0 = the Earth-like planet's everywhere)
         public static float SnowFlakes = 3f;        // how many flakes are seen falling close by, where it snows hardest (the rain's is RainStreaks)
         public static float SnowFlakeSize = 1f;     // how big a flake is drawn, as a scale
         public static float SnowFlakeGrow = 1f;     // how much bigger far flakes are drawn than they are
