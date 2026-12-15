@@ -1,0 +1,595 @@
+# Offline check of the menu's pages (WsMenu*.cs): every page is laid out outside the game by the plugin's own code, with the
+# game's own controls and the game's own font, and what came of it is looked at. Run after building; the game is not needed,
+# and nothing is drawn on the graphics card.
+#
+#   1. With the new weather off and with it on: no two controls of a page lie over each other, no text runs on over its
+#      slider or out of the page, and no heading stands over nothing.
+#   2. The rows of one weather only (OldOnly and NewOnly in SettingsTable.cs) are there under that weather and not under the
+#      other; every other row is there under both.
+#   3. With -RefDll: with the switch off, every page has the same controls as in that build, in the same order, with the same
+#      texts and sizes, and at the same places, but for the rows that only the new weather has and that build showed all the
+#      same. Those are named, and so are rows with another help text than there.
+#   4. The rows really are found by what they show: with one row marked that cannot be told from another on its page, the
+#      table's own check says so (Settings.TableFaults).
+#   5. The lines under the switch, for many places, times and lows: never more of them than there is room for, none wider than
+#      the page. (Made-up lows on a made-up planet, through the code that says the real ones.)
+#
+# -Picture <folder>: each page as a picture as well (drawn by the processor, with a font of Windows' own set to the width the
+# game's has), to look at.
+#
+# Usage:  powershell -ExecutionPolicy Bypass -File tools\menu-check.ps1 [-RefDll <the build to compare with>] [-Picture <folder>]
+# The last line is MENU CHECK PASSED or MENU CHECK FAILED.
+param(
+    [string]$PluginDll = (Join-Path $PSScriptRoot "..\bin\Debug\net48\Weather Surfaces.dll"),
+    [string]$RefDll = "",
+    [string]$GameBin = "C:\Program Files (x86)\Steam\steamapps\common\SpaceEngineers\Bin64",
+    [string]$Picture = ""
+)
+
+$ErrorActionPreference = "Stop"
+# No pop-up from Windows if this process dies, and the check in a small program of its own (both as in tools\settings-check.ps1, which says why).
+Add-Type -Namespace WsCheck -Name Quiet -MemberDefinition '[DllImport("kernel32.dll")] public static extern uint SetErrorMode(uint mode);'
+[WsCheck.Quiet]::SetErrorMode(0x8003) | Out-Null
+$driver = @'
+using System;
+using System.Collections;
+using System.Collections.Generic;
+using System.Drawing;
+using System.Drawing.Drawing2D;
+using System.Drawing.Text;
+using System.Globalization;
+using System.IO;
+using System.Linq;
+using System.Reflection;
+using System.Runtime.Serialization;
+using System.Text;
+using System.Threading;
+
+public static class WsMenuCheck
+{
+    [System.Runtime.InteropServices.DllImport("kernel32.dll")]
+    static extern uint SetErrorMode(uint mode);
+
+    const BindingFlags All = BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static | BindingFlags.Instance;
+    static string _bin, _pictures;
+    static int _faults;
+    static readonly Dictionary<string, Assembly> Found = new Dictionary<string, Assembly>();
+
+    static Assembly Resolve(object sender, ResolveEventArgs e)
+    {
+        string name = new AssemblyName(e.Name).Name;
+        Assembly a;
+        if (Found.TryGetValue(name, out a)) return a;
+        Found[name] = null;
+        string p = Path.Combine(_bin, name + ".dll");
+        if (File.Exists(p)) { a = Assembly.LoadFrom(p); Found[name] = a; }
+        return a;
+    }
+
+    static void Say(string line) { Console.Out.WriteLine(line); }
+    static void Fault(string line) { _faults++; if (_faults < 60) Say("  FAULT  " + line); }
+    static string N(float v) { return v.ToString("0.0000", CultureInfo.InvariantCulture); }
+
+    // One control of a page, as it was laid out: its box in the page's own measures, and what it says.
+    class Item
+    {
+        public string Kind, Text, Font, Help;
+        public float X0, Y0, X1, Y1, Scale;
+        public override string ToString() { return Kind + " '" + (Text ?? "").Replace("\n", " / ") + "' at " + N(X0) + " to " + N(X1) + ", " + N(Y0) + " to " + N(Y1); }
+    }
+
+    class Page { public string Name; public List<Item> Items = new List<Item>(); public float Tall; }
+
+    // One build of the plugin.
+    class Build
+    {
+        public string Name;
+        public Type Menu, Sky, Settings, Def, Words, NowWords;
+        readonly Assembly _plugin;
+
+        public Build(string name, string path)
+        {
+            Name = name;
+            _plugin = Assembly.Load(File.ReadAllBytes(path));
+            Menu = T("WsMenu"); Sky = T("Sky"); Settings = T("Settings"); Def = T("SettingDef"); Words = T("WeatherWords"); NowWords = T("WeatherNow");
+        }
+
+        public Type T(string name) { return _plugin.GetType("WeatherSurfaces." + name); }
+        public void Switch(bool on) { Sky.GetField("TestNew", All).SetValue(null, on ? 1f : 0f); }
+
+        // A menu that was never opened, with the page's own code run on it.
+        public Page Lay(string name, string function, int group, string kindField, int kind)
+        {
+            object menu = FormatterServices.GetUninitializedObject(Menu);
+            foreach (string list in new[] { "_sliders", "_toggles", "_readouts", "_dropdowns" })
+            {
+                FieldInfo f = Menu.GetField(list, All);
+                f.SetValue(menu, Activator.CreateInstance(f.FieldType));
+            }
+            FieldInfo target = Menu.GetField("_target", All);
+            object controls = Activator.CreateInstance(target.FieldType, All, null, new object[] { null }, null);
+            target.SetValue(menu, controls);
+            Menu.GetField("_group", All).SetValue(null, group);
+            if (kindField != null) Menu.GetField(kindField, All).SetValue(null, kind);
+            var at = new object[] { 0.022f };
+            Menu.GetMethod(function, All).Invoke(menu, at);
+            MethodInfo end = Menu.GetMethod("EndHeadings", All);
+            if (end != null) end.Invoke(menu, at);
+            var page = new Page { Name = name, Tall = (float)at[0] };
+            foreach (object control in (IEnumerable)controls) page.Items.Add(Read(control));
+            return page;
+        }
+
+        static object Get(object of, string name)
+        {
+            for (Type t = of.GetType(); t != null; t = t.BaseType)
+            {
+                PropertyInfo p = t.GetProperty(name, All | BindingFlags.DeclaredOnly);
+                if (p != null && p.GetGetMethod(true) != null) return p.GetValue(of, null);
+                FieldInfo f = t.GetField(name, All | BindingFlags.DeclaredOnly);
+                if (f != null) return f.GetValue(of);
+            }
+            return null;
+        }
+
+        static Item Read(object control)
+        {
+            object position = Get(control, "Position"), size = Get(control, "Size");
+            float x = F(position, "X"), y = F(position, "Y"), w = F(size, "X"), h = F(size, "Y");
+            string align = Convert.ToString(Get(control, "OriginAlign"));
+            // (A label sizes itself by the game's language, which is not there: so it is measured here, in English. And of a slider only so
+            // much counts as is drawn: a line, and a thumb half as high as the control, see WsSlider.)
+            if (control.GetType().Name.Contains("Label")) { float[] own = Measure(Get(control, "Text") as string ?? "", (float)Get(control, "TextScale")); w = own[0]; h = string.IsNullOrEmpty(Get(control, "Text") as string) ? 0f : own[1]; }
+            if (control.GetType().Name.Contains("Slider")) h *= 0.5f;
+            float left = align.Contains("HORISONTAL_LEFT") ? x : align.Contains("HORISONTAL_RIGHT") ? x - w : x - w * 0.5f;
+            float top = align.Contains("VERTICAL_TOP") ? y : align.Contains("VERTICAL_BOTTOM") ? y - h : y - h * 0.5f;
+            string type = control.GetType().Name;
+            string kind = type.Contains("Label") ? "label" : type.Contains("Slider") ? "slider" : type.Contains("Button") ? "button" : type.Contains("Combo") ? "list" : type.Contains("Parent") ? "panel" : type;
+            var item = new Item { Kind = kind, X0 = left, X1 = left + w, Y0 = top, Y1 = top + h };
+            if (kind == "label") { item.Text = Get(control, "Text") as string; item.Font = Get(control, "Font") as string; item.Scale = (float)Get(control, "TextScale"); }
+            if (kind == "button") item.Text = Get(control, "Caption") as string;
+            object tips = Get(control, "m_toolTip");
+            if (tips != null)
+            {
+                var all = new StringBuilder();
+                var lines = Get(tips, "ToolTips") as IEnumerable;
+                if (lines != null) foreach (object tip in lines) all.Append(Convert.ToString(Get(tip, "Text"))).Append('|');
+                item.Help = all.ToString();
+            }
+            return item;
+        }
+
+        static float F(object of, string name) { return (float)of.GetType().GetField(name).GetValue(of); }
+    }
+
+    static readonly string[,] Pages =
+    {
+        { "SURFACE rain", "SurfacePage", "0", "_surfaceKind", "0" }, { "SURFACE snow", "SurfacePage", "0", "_surfaceKind", "1" }, { "SURFACE dust", "SurfacePage", "0", "_surfaceKind", "2" },
+        { "GLOBAL", "WeatherPage", "1", null, "0" }, { "SETTINGS", "SettingsPage", "2", null, "0" }, { "CLOUDS", "CloudsPage", "3", null, "0" },
+        { "PRECIPITATION rain", "PrecipPage", "4", "_kind", "0" }, { "PRECIPITATION snow", "PrecipPage", "4", "_kind", "1" }, { "PRECIPITATION dust", "PrecipPage", "4", "_kind", "2" },
+        { "ATMOSPHERE", "AtmospherePage", "5", null, "0" }, { "LIGHTING", "LightingPage", "6", null, "0" },
+    };
+
+    static List<Page> AllOf(Build build, bool on)
+    {
+        build.Switch(on);
+        var pages = new List<Page>();
+        for (int n = 0; n < Pages.GetLength(0); n++)
+            pages.Add(build.Lay(Pages[n, 0], Pages[n, 1], int.Parse(Pages[n, 2]), Pages[n, 3], int.Parse(Pages[n, 4])));
+        return pages;
+    }
+
+    // Stands in for what the game asks the machine under it (VRage's platform), and answers nothing to everything: the game's
+    // controls ask it one or two things as their classes start, of which none matters to where they stand.
+    class Nobody : System.Runtime.Remoting.Proxies.RealProxy
+    {
+        public Nobody(Type face) : base(face) { }
+        public override System.Runtime.Remoting.Messaging.IMessage Invoke(System.Runtime.Remoting.Messaging.IMessage message)
+        {
+            var call = (System.Runtime.Remoting.Messaging.IMethodCallMessage)message;
+            Type gives = ((MethodInfo)call.MethodBase).ReturnType;
+            object answer = gives == typeof(void) ? null : gives.IsInterface ? new Nobody(gives).GetTransparentProxy() : gives.IsValueType ? Activator.CreateInstance(gives) : null;
+            return new System.Runtime.Remoting.Messaging.ReturnMessage(answer, null, 0, call.LogicalCallContext, call);
+        }
+    }
+
+    // The game's font, given the names the menu asks for it by, and a screen to measure on.
+    static void Fonts()
+    {
+        PropertyInfo platform = Assembly.LoadFrom(Path.Combine(_bin, "VRage.dll")).GetType("VRage.MyVRage", true).GetProperty("Platform", All);
+        platform.GetSetMethod(true).Invoke(null, new[] { new Nobody(platform.PropertyType).GetTransparentProxy() });
+        FieldInfo render = Assembly.LoadFrom(Path.Combine(_bin, "VRage.Render.dll")).GetType("VRageRender.MyRenderProxy", true).GetField("m_render", All);
+        render.SetValue(null, new Nobody(render.FieldType).GetTransparentProxy());
+        Assembly graphics = Assembly.LoadFrom(Path.Combine(_bin, "Sandbox.Graphics.dll"));
+        // (A log that was never opened, which takes what it is told and writes nothing; and this thread is the one that may touch the menu.)
+        Type log = null;
+        foreach (string dll in new[] { "VRage.Library.dll", "VRage.dll" })
+            log = log ?? Assembly.LoadFrom(Path.Combine(_bin, dll)).GetType("VRage.Utils.MyLog");
+        object quiet = FormatterServices.GetUninitializedObject(log);
+        FieldInfo kept = log.GetField("Default", All);
+        if (kept != null) kept.SetValue(null, quiet); else log.GetProperty("Default", All).GetSetMethod(true).Invoke(null, new[] { quiet });
+        Type screens = graphics.GetType("Sandbox.Graphics.GUI.MyScreenManager", true);
+        FieldInfo thread = screens.GetField("UpdateThread", All);
+        if (thread != null) thread.SetValue(null, Thread.CurrentThread); else screens.GetProperty("UpdateThread", All).GetSetMethod(true).Invoke(null, new object[] { Thread.CurrentThread });
+        Type manager = graphics.GetType("Sandbox.Graphics.MyGuiManager", true);
+        FieldInfo rectangle = manager.GetField("m_safeGuiRectangle", All);
+        rectangle.SetValue(null, Activator.CreateInstance(rectangle.FieldType, 240, 0, 1440, 1080));
+        manager.GetField("m_safeScreenScale", All).SetValue(null, 1f);
+        Type definition = null, hash = null, font = null;
+        foreach (string dll in new[] { "VRage.Game.dll", "VRage.Library.dll", "VRage.dll", "VRage.Render.dll", "Sandbox.Game.dll" })
+        {
+            Assembly a = Assembly.LoadFrom(Path.Combine(_bin, dll));
+            definition = definition ?? a.GetType("VRage.Game.Definitions.MyFontDefinition");
+            hash = hash ?? a.GetType("VRage.Utils.MyStringHash");
+            font = font ?? a.GetType("VRageRender.MyFont");
+        }
+        if (definition == null || hash == null || font == null) throw new Exception("the game's font classes are not where they were");
+        var fonts = (IDictionary)definition.GetField("m_fontsById", All).GetValue(null);
+        // (Read by its own code, but not through its constructor, which tells the log of the game's renderer of it, and there is none here.)
+        object one = Activator.CreateInstance(font, "", 1, true);
+        font.GetField("Spacing", All).SetValue(one, 1);
+        var xml = new System.Xml.XmlDocument();
+        xml.Load(Path.Combine(Path.GetDirectoryName(_bin), "Content\\Fonts\\white\\FontDataPA.xml"));
+        font.GetMethod("LoadFontXML", All, null, new[] { typeof(System.Xml.XmlNodeList) }, null).Invoke(one, new object[] { xml.ChildNodes });
+        var glyph = new object[] { 'a', null };
+        if ((bool)font.GetMethod("TryGetGlyphInfo", All).Invoke(one, glyph))
+        {
+            Func<string, int> of = field => Convert.ToInt32(glyph[1].GetType().GetField(field, All).GetValue(glyph[1]));
+            font.GetField("AverageLineHeight", All).SetValue(one, of("pxHeightOffset") + of("pxHeight"));
+            font.GetField("AverageFontLineOffset", All).SetValue(one, of("pxHeight") - of("pxHeightOffset"));
+        }
+        MethodInfo name = hash.GetMethod("GetOrCompute", new[] { typeof(string) });
+        foreach (string called in new[] { "White", "Blue", "Red", "Green" }) fonts[name.Invoke(null, new object[] { called })] = one;
+        _measure = manager.GetMethod("MeasureString", new[] { typeof(string), typeof(string), typeof(float) });
+    }
+
+    static MethodInfo _measure;
+    static float[] Measure(string text, float scale)
+    {
+        object size = _measure.Invoke(null, new object[] { "White", text, scale });
+        return new[] { (float)size.GetType().GetField("X").GetValue(size), (float)size.GetType().GetField("Y").GetValue(size) };
+    }
+
+    const float Edge = 0.2385f;      // the page's own edge on each side: what is further out is under the scrolling bar or outside
+
+    // Whether two controls lie over each other, by more than a line's thickness.
+    static bool Over(Item a, Item b)
+    {
+        const float play = 0.0015f;
+        return a.X0 + play < b.X1 && b.X0 + play < a.X1 && a.Y0 + play < b.Y1 && b.Y0 + play < a.Y1;
+    }
+
+    static HashSet<string> Overlaps(Page page, List<string> told)
+    {
+        var all = new HashSet<string>();
+        List<Item> solid = page.Items.Where(i => i.Kind != "panel" && !(i.Kind == "label" && string.IsNullOrEmpty(i.Text))).ToList();
+        for (int a = 0; a < solid.Count; a++)
+            for (int b = a + 1; b < solid.Count; b++)
+                if (Over(solid[a], solid[b]) && all.Add(Plain(solid[a]) + " and " + Plain(solid[b])) && told != null)
+                    told.Add(solid[a] + " and " + solid[b]);
+        // (A bar has its own name on it and nothing else.)
+        foreach (Item bar in page.Items.Where(i => i.Kind == "panel"))
+            foreach (Item on in solid.Where(i => Over(bar, i)).Where(i => !(i.Kind == "label" && Math.Abs((i.Y0 + i.Y1) - (bar.Y0 + bar.Y1)) < 0.002f)))
+                if (all.Add("bar and " + Plain(on)) && told != null)
+                    told.Add("a bar " + bar + " and " + on);
+        return all;
+    }
+
+    static string Plain(Item i) { return i.Kind + " '" + i.Text + "'"; }
+
+    public static int Main(string[] args)
+    {
+        SetErrorMode(0x8003);
+        string plugin = args[0], reference = args[1] == "-" ? null : args[1];
+        _bin = args[2];
+        _pictures = args[3] == "-" ? null : args[3];
+        AppDomain.CurrentDomain.AssemblyResolve += Resolve;
+        Exception died = null;
+        var thread = new Thread(delegate () { try { Check(plugin, reference); } catch (Exception ex) { died = ex; } }, 64 * 1024 * 1024);
+        thread.SetApartmentState(ApartmentState.STA);
+        thread.Start();
+        thread.Join();
+        if (died != null)
+        {
+            while (died is TargetInvocationException && died.InnerException != null) died = died.InnerException;
+            Fault("the check stopped: " + died);
+        }
+        Say(_faults == 0 ? "MENU CHECK PASSED" : "MENU CHECK FAILED (" + _faults + " faults)");
+        Console.Out.Flush();
+        return _faults == 0 ? 0 : 1;
+    }
+
+    static void Check(string plugin, string reference)
+    {
+        Fonts();
+        var now = new Build("this build", plugin);
+        var defs = ((IEnumerable)now.Settings.GetField("Table", All).GetValue(null)).Cast<object>().ToList();
+        Func<object, string, object> get = (of, name) => of.GetType().GetField(name, All).GetValue(of);
+
+        // ---- 4. a row that cannot be told from another (first, while every setting still has its built-in value: the table's check asks for that)
+        Func<object, string> shows = d => get(d, "Page") + "|" + get(d, "Row") + "|" + get(d, "Label") + "|" + get(d, "SliderMin") + "|" + get(d, "SliderMax");
+        List<object> alike = defs.Where(d => Convert.ToString(get(d, "Row")) != "None").GroupBy(shows).Where(g => g.Count() > 1).OrderByDescending(g => g.Count()).Select(g => g.ToList()).FirstOrDefault();
+        if (alike != null)
+        {
+            FieldInfo mark = now.Def.GetField("ForOld", All);
+            MethodInfo faults = now.Settings.GetMethod("TableFaults", All);
+            Func<List<string>> told = () => ((IEnumerable)faults.Invoke(null, null)).Cast<object>().Select(o => o.ToString()).ToList();
+            object[] were = alike.Select(d => mark.GetValue(d)).ToArray();
+            int clean = told().Count;
+            foreach (object d in alike) mark.SetValue(d, false);
+            mark.SetValue(alike[0], true);
+            List<string> one = told();
+            foreach (object d in alike) mark.SetValue(d, true);
+            int every = told().Count;
+            for (int k = 0; k < were.Length; k++) mark.SetValue(alike[k], were[k]);
+            string names = string.Join(", ", alike.Select(d => (string)get(d, "Key")).ToArray());
+            if (clean != 0 || one.Count != alike.Count - 1 || !one.All(s => s.Contains("cannot tell them apart")) || every != 0)
+                Fault("the table's check of rows that show the same (" + names + "): " + clean + " faults before, " + one.Count + " with one of them marked, " + every + " with all: " + string.Join("; ", one.ToArray()));
+            else
+                Say("rows that show the same ('" + get(alike[0], "Label") + "': " + names + "): with one of them marked the table's check says so ('" + one[0] + "'), with all of them it has nothing to say");
+        }
+
+        List<Page> off = AllOf(now, false), on = AllOf(now, true);
+        List<Page> was = null, wasOn = null;
+        Build old = null;
+        if (reference != null)
+        {
+            old = new Build("the reference", reference);
+            was = AllOf(old, false);
+            wasOn = AllOf(old, true);
+        }
+
+        // ---- 1. nothing lies over anything else, nothing runs out of the page
+        foreach (bool lit in new[] { false, true })
+        {
+            List<Page> pages = lit ? on : off;
+            int controls = 0, over = 0, wide = 0, empty = 0, known = 0;
+            for (int n = 0; n < pages.Count; n++)
+            {
+                Page page = pages[n];
+                controls += page.Items.Count;
+                var told = new List<string>();
+                HashSet<string> before = was == null ? new HashSet<string>() : Overlaps((lit ? wasOn : was)[n], null), here = Overlaps(page, told);
+                foreach (string one in here) if (before.Contains(one)) known++;
+                int k = 0;
+                foreach (string one in here) { if (!before.Contains(one)) { over++; Fault(page.Name + (lit ? ", new weather" : ", old weather") + ": over each other: " + told[k]); } k++; }
+                foreach (Item i in page.Items)
+                    if (i.Kind != "panel" && i.Kind != "label" && (i.X0 < -0.2455f || i.X1 > 0.2455f) || i.Kind == "label" && (i.X1 > 0.2455f || i.X0 < -0.2455f)) { wide++; Fault(page.Name + ": out of the page: " + i); }
+                // A heading with another heading (or the end of the page) right after it.
+                List<Item> heads = page.Items;
+                for (int i = 0; i < heads.Count; i++)
+                    if (Heading(heads, i) != 0)
+                    {
+                        int next = i + Length(heads, i);
+                        bool none = next >= heads.Count || Heading(heads, next) == 1 || Heading(heads, next) == 2 && Heading(heads, i) == 2;
+                        if (none) { empty++; Fault(page.Name + ": nothing under the heading " + heads[i + Length(heads, i) - 1]); }
+                    }
+            }
+            Say((lit ? "new weather on: " : "new weather off: ") + pages.Count + " pages, " + controls + " controls; over each other " + over + (known > 0 ? " (and " + known + " that were so in the reference)" : "") + ", out of the page " + wide + ", headings over nothing " + empty);
+        }
+
+        // ---- 2. the rows of one weather only
+        int oldRows = 0, newRows = 0, both = 0;
+        var gone = new List<string>();
+        var shown = new List<string>();
+        foreach (object def in defs)
+        {
+            if (Convert.ToString(get(def, "Row")) == "None") continue;
+            string label = (string)get(def, "Label");
+            int group = Convert.ToInt32(get(def, "Page"));
+            bool forOld = (bool)get(def, "ForOld"), forNew = (bool)get(def, "ForNew");
+            Func<List<Page>, bool> has = pages => pages.Where((p, n) => int.Parse(Pages[n, 2]) == group).Any(p => p.Items.Any(i => i.Kind == "label" && i.Text == label));
+            bool there = has(off), thereNew = has(on);
+            if (forOld) { oldRows++; gone.Add(label); } else if (forNew) { newRows++; shown.Add(label); } else both++;
+            if (!forNew && !there) Fault("the row '" + label + "' is not on its page with the new weather off");
+            if (!forOld && !thereNew) Fault("the row '" + label + "' is not on its page with the new weather on");
+            if (forNew && there) Fault("the row '" + label + "' is the new weather's alone, and is there with it off");
+            if (forOld && thereNew && defs.Count(d => Convert.ToString(get(d, "Row")) != "None" && Convert.ToInt32(get(d, "Page")) == group && (string)get(d, "Label") == label) == 1) Fault("the row '" + label + "' is the old weather's alone, and is there with the new one on");
+        }
+        Say("rows of the old weather alone: " + oldRows + " (" + string.Join(", ", gone.ToArray()) + "); of the new alone: " + newRows + " (" + string.Join(", ", shown.ToArray()) + "); of both: " + both);
+
+        // ---- 3. with the switch off, the reference's pages
+        if (was != null)
+        {
+            int same = 0, differ = 0;
+            var only = new SortedSet<string>();
+            var helps = new SortedSet<string>();
+            for (int n = 0; n < off.Count; n++)
+            {
+                // (What stands under a row that is gone has moved up by it; so each control is held against its like at the place that the rows above it leave it.)
+                List<Item> a = was[n].Items, b = off[n].Items;
+                int j = 0;
+                float down = 0f;
+                bool fine = true;
+                for (int i = 0; i < a.Count; i++)
+                {
+                    if (a[i].Kind == "label" && shown.Contains(a[i].Text) && int.Parse(Pages[n, 2]) == 1 && (j >= b.Count || b[j].Text != a[i].Text))
+                    {
+                        // A row that only the new weather has: its name, its value and its slider.
+                        only.Add(a[i].Text);
+                        down += 0.023f;
+                        i += 2;
+                        continue;
+                    }
+                    if (j >= b.Count) { fine = false; Fault(off[n].Name + ", new weather off: missing " + a[i]); break; }
+                    if (a[i].Help != b[j].Help) helps.Add(b.Take(j + 1).Last(x => x.Kind == "label" && x.X0 < -0.23f).Text);
+                    if (!Close(a[i], b[j], down))
+                    {
+                        fine = false;
+                        Fault(off[n].Name + ", new weather off, the reference has " + a[i] + " and this build " + b[j]);
+                        if (++differ > 12) break;
+                    }
+                    j++;
+                }
+                if (fine && j != b.Count) { fine = false; Fault(off[n].Name + ", new weather off: " + (b.Count - j) + " controls the reference does not have, the first " + b[j]); }
+                if (fine) same++;
+            }
+            Say("with the switch off: " + same + " of " + off.Count + " pages as in the reference, control by control" + (only.Count > 0 ? ", but for rows that only the new weather has and that were shown all the same: " + string.Join(", ", only.ToArray()) : "")
+                + (helps.Count > 0 ? "; another help text: " + string.Join(", ", helps.ToArray()) : ""));
+        }
+
+        // ---- 5. the lines under the switch
+        Lines(now, on.First(p => p.Name == "GLOBAL"));
+
+        if (_pictures != null)
+        {
+            Directory.CreateDirectory(_pictures);
+            foreach (bool lit in new[] { false, true })
+                foreach (Page page in lit ? on : off)
+                    if (page.Name == "GLOBAL" || page.Name == "CLOUDS")
+                        Draw(page, Path.Combine(_pictures, "menu-" + page.Name.ToLowerInvariant() + (lit ? "-new" : "-old") + ".png"), now, lit);
+        }
+    }
+
+    // (Places are sums of thousandths: they come out a hair apart when what is above them is another sum.)
+    static bool Close(Item a, Item b, float down)
+    {
+        return a.Kind == b.Kind && a.Text == b.Text && a.Font == b.Font && Math.Abs(a.X0 - b.X0) < 1e-4f && Math.Abs(a.X1 - b.X1) < 1e-4f && Math.Abs(a.Y0 - down - b.Y0) < 1.5e-4f && Math.Abs(a.Y1 - down - b.Y1) < 1.5e-4f;
+    }
+
+    // 1: a section (a bar, a stripe and a name on them); 2: a heading inside one (a thin line and a name under it); 0: neither.
+    static int Heading(List<Item> all, int at)
+    {
+        if (all[at].Kind != "panel") return 0;
+        if (at + 2 < all.Count && all[at + 1].Kind == "panel" && all[at + 2].Kind == "label") return 1;
+        return at + 1 < all.Count && all[at + 1].Kind == "label" && all[at].Y1 - all[at].Y0 < 0.004f && all[at + 1].Font == "Blue" ? 2 : 0;
+    }
+    static int Length(List<Item> all, int at) { return Heading(all, at) == 1 ? 3 : 2; }
+
+    static List<string> _sample;
+
+    // What is said under the switch, at many places and with many lows, through the code that says it in the game.
+    static void Lines(Build build, Page page)
+    {
+        Type map = build.T("WeatherMap"), work = map.GetNestedType("AtWork", All), low = map.GetNestedType("LowSeen", All), path = build.T("SunPath");
+        if (build.NowWords == null || work == null) { Fault("this build has no WeatherNow"); return; }
+        MethodInfo say = build.NowWords.GetMethod("Say", All), whole = build.NowWords.GetMethod("Whole", All);
+        int most = (int)build.NowWords.GetField("Lines", All).GetValue(null);
+        Type vector = work.Assembly.GetReferencedAssemblies().Where(a => a.Name == "VRage.Math").Select(a => Assembly.Load(a).GetType("VRageMath.Vector3")).First(), vectorD = vector.Assembly.GetType("VRageMath.Vector3D");
+        Func<double, double, double, object> v = (x, y, z) => Activator.CreateInstance(vector, (float)x, (float)y, (float)z);
+        Func<double, double, double, object> vd = (x, y, z) => Activator.CreateInstance(vectorD, x, y, z);
+        var chance = new Random(20261215);
+        Func<object> any = () => { double z = 2 * chance.NextDouble() - 1, a = 2 * Math.PI * chance.NextDouble(), r = Math.Sqrt(1 - z * z); return v(r * Math.Cos(a), z, r * Math.Sin(a)); };
+        // (As long a first line as the weather in words comes to: the longest of each of its parts.)
+        string here = "Here: Broken tall heaps under a closed high sheet, heavy sleet with a few sleet showers about, thunder again and again, dust in the air, moderate north-west wind; base 1,250 m; -14 degrees; "
+            + "thunderstorms over high ground 28 km to the north-west (behind on the right); a standing front 24 km to the south-west (ahead on the left), nearing, here in about 595 min";
+        int tall = 0;
+        float wide = 0f, high = 0f;
+        var seen = new HashSet<string>();
+        _sample = new List<string>();
+        for (int n = 0; n < 4000; n++)
+        {
+            int count = n % 40 == 0 ? 0 : chance.Next(1, 60);
+            Array lows = Array.CreateInstance(low, count);
+            for (int k = 0; k < count; k++)
+            {
+                object one = Activator.CreateInstance(low);
+                low.GetField("At").SetValue(one, any());
+                low.GetField("Reach").SetValue(one, (float)(chance.NextDouble() * 60000));
+                low.GetField("Wind").SetValue(one, (float)(chance.NextDouble() * 100));
+                low.GetField("Grows").SetValue(one, chance.Next(2) == 0);
+                lows.SetValue(one, k);
+            }
+            object at = Activator.CreateInstance(work, true);
+            work.GetField("Radius").SetValue(at, n % 7 == 0 ? 1000000f : 60000f);
+            work.GetField("Step").SetValue(at, n % 3 == 0 ? 480f : 60f);
+            work.GetField("Takes").SetValue(at, (float)(chance.NextDouble() * 400));
+            work.GetField("Lows").SetValue(at, lows);
+            object sun = Activator.CreateInstance(path, vd(0, 1, 0), n % 11 == 0 ? vd(0.3, 0.9, 0.2) : vd(0, 0, 1), n % 13 == 0 ? 0.0 : n % 5 == 0 ? 86400.0 : 7200.0);
+            var said = new List<string> { here };
+            foreach (object line in (IEnumerable)say.Invoke(null, new[] { at, any(), any(), sun, (object)(chance.NextDouble() * 1e6), (object)(n % 17 == 0 ? 0.0 : n % 2 == 0 ? 120.0 : 2000.0) })) said.Add((string)line);
+            string all = (string)whole.Invoke(null, new object[] { said });
+            int made = 0;
+            foreach (string one in said) made += ((string)build.Words.GetMethod("Wrapped", All).Invoke(null, new object[] { one, build.NowWords.GetField("Wide", All).GetValue(null) })).Split('\n').Length;
+            tall = Math.Max(tall, made);
+            float[] size = Measure(all, 0.48f);
+            wide = Math.Max(wide, size[0]);
+            high = Math.Max(high, size[1]);
+            if (made > most && seen.Add("tall")) Fault("the lines under the switch: " + made + " of them, and room for " + most + ":\n" + string.Join("\n", said.ToArray()));
+            if (size[0] > 0.4785f && seen.Add("wide")) Fault("the lines under the switch: " + N(size[0]) + " wide, and the page has 0.478:\n" + all);
+            if (n == 1 || n == 2 || n == 26 || n == 40 || n == 34) _sample.Add(all);
+        }
+        // (Their label is the first one on the page with nothing in it yet that begins at the left edge. What stands next under it is the line over the first group of controls.)
+        int block = page.Items.FindIndex(i => i.Kind == "label" && i.Text == "" && i.X0 < -0.23f);
+        float room = page.Items[block + 1].Y0 - page.Items[block].Y0, above = page.Items[block].Y0 - page.Items[block - 1].Y1;
+        if (room < high || above < 0f) Fault("the lines under the switch are " + N(high) + " high, and there is room for " + N(room) + " (and " + N(above) + " between them and the switch)");
+        Say("the lines under the switch, 4000 times: at the most " + tall + " of them (there is room for " + most + "), " + N(wide) + " wide (the page has 0.4780) and " + N(high) + " high (there is room for " + N(room) + ")");
+        foreach (string one in _sample) Say("    " + one.Replace("\n", "\n    "));
+    }
+
+    // A page as it would be seen, near enough: the boxes as they are, the letters of another font set to the same width.
+    static void Draw(Page page, string path, Build build, bool lit)
+    {
+        const float per = 1440f;
+        int w = (int)(0.50f * per), h = (int)((page.Tall + 0.02f) * 1080f);
+        using (var map = new Bitmap(w, h))
+        using (Graphics g = Graphics.FromImage(map))
+        {
+            g.Clear(Color.FromArgb(14, 18, 22));
+            g.TextRenderingHint = TextRenderingHint.AntiAliasGridFit;
+            g.SmoothingMode = SmoothingMode.AntiAlias;
+            foreach (Item i in page.Items)
+            {
+                var box = new RectangleF((i.X0 + 0.25f) * per, i.Y0 * 1080f, (i.X1 - i.X0) * per, (i.Y1 - i.Y0) * 1080f);
+                if (i.Kind == "panel") using (var brush = new SolidBrush(box.Height < 4 ? Color.FromArgb(90, 130, 148) : Color.FromArgb(34, 58, 68))) g.FillRectangle(brush, box);
+                else if (i.Kind == "slider")
+                {
+                    float mid = box.Y + box.Height / 2;
+                    using (var pen = new Pen(Color.FromArgb(90, 112, 124), 2f)) g.DrawLine(pen, box.Left, mid, box.Right, mid);
+                    using (var brush = new SolidBrush(Color.FromArgb(214, 234, 242))) g.FillRectangle(brush, box.Left + box.Width / 3f - 4f, mid - 5f, 8f, 10f);
+                }
+                else if (i.Kind == "button" || i.Kind == "list")
+                {
+                    using (var brush = new SolidBrush(Color.FromArgb(36, 50, 56))) g.FillRectangle(brush, box);
+                    if (!string.IsNullOrEmpty(i.Text)) Letters(g, i.Text, box.X + 8, box.Y + 3, box.Width - 16, box.Height - 6, Color.White);
+                }
+                else if (i.Kind == "label")
+                {
+                    string text = i.Text;
+                    if (string.IsNullOrEmpty(text) && i.X0 < -0.23f)
+                        text = lit && i.Y0 < 0.2f ? _sample[0] : "(the model's own figures)";
+                    if (string.IsNullOrEmpty(text)) continue;
+                    float[] size = Measure(text, i.Scale);
+                    float y = i.Y0;
+                    foreach (string line in text.Split('\n'))
+                    {
+                        float[] one = Measure(line, i.Scale);
+                        Letters(g, line, (i.X0 + 0.25f) * per, y * 1080f, one[0] * per, one[1] * 1080f, i.Font == "Blue" ? Color.FromArgb(150, 200, 225) : i.Font == "Red" ? Color.FromArgb(230, 90, 80) : Color.FromArgb(222, 230, 234));
+                        y += size[1] / text.Split('\n').Length;
+                    }
+                }
+            }
+            map.Save(path, System.Drawing.Imaging.ImageFormat.Png);
+        }
+        Say("picture: " + path);
+    }
+
+    static void Letters(Graphics g, string text, float x, float y, float w, float h, Color colour)
+    {
+        if (text.Length == 0 || w <= 0f) return;
+        using (var font = new Font("Segoe UI", Math.Max(h * 0.72f, 4f), GraphicsUnit.Pixel))
+        using (var brush = new SolidBrush(colour))
+        {
+            SizeF size = g.MeasureString(text, font, 10000, StringFormat.GenericTypographic);
+            GraphicsState state = g.Save();
+            g.TranslateTransform(x, y);
+            g.ScaleTransform(w / Math.Max(size.Width, 1f), 1f);
+            g.DrawString(text, font, brush, 0f, 0f, StringFormat.GenericTypographic);
+            g.Restore(state);
+        }
+    }
+}
+'@
+
+$work = Join-Path ([IO.Path]::GetTempPath()) ("ws-menu-check-" + [Guid]::NewGuid().ToString("N"))
+New-Item -ItemType Directory -Force $work | Out-Null
+$program = Join-Path $work "menu-check.exe"
+Add-Type -OutputType ConsoleApplication -OutputAssembly $program -ReferencedAssemblies System, System.Core, System.Drawing, System.Xml -TypeDefinition $driver
+$reference = if ($RefDll) { (Resolve-Path $RefDll).Path } else { "-" }
+$pictures = if ($Picture) { [IO.Path]::GetFullPath($Picture) } else { "-" }
+$said = @(& $program (Resolve-Path $PluginDll).Path $reference $GameBin $pictures)
+$passed = $LASTEXITCODE -eq 0 -and $said.Count -gt 0 -and $said[-1] -like "MENU CHECK PASSED*"
+Remove-Item -Recurse -Force $work -ErrorAction SilentlyContinue
+$said | ForEach-Object { Write-Output $_ }
+if (-not $passed -and ($said.Count -eq 0 -or $said[-1] -notlike "MENU CHECK FAILED*")) { Write-Output "MENU CHECK FAILED (the check did not finish)" }
+if (-not $passed) { exit 1 }

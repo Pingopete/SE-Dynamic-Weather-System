@@ -16,7 +16,7 @@ namespace WeatherSurfaces
     internal static class WeatherNow
     {
         /// <summary>How many lines there are at the most, and how many letters a line has at the most. (The menu leaves room for so many.)</summary>
-        public const int Lines = 8, Wide = 112;
+        public const int Lines = 8, Wide = 118;
 
         private static CultureInfo Plain => CultureInfo.InvariantCulture;
 
