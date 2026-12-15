@@ -315,6 +315,167 @@ namespace WeatherSurfaces
             }
         }
 
+        // ---- the lows' push on the air (Push, AirModel.Winds.cs) ---------------------------------------------------------
+
+        private void PushWide()
+        {
+            V two = new V(2f), one = V.One;
+            int* columns = stackalloc int[W];
+            for (int x = 0; x < W; x++) columns[x] = x;
+            Which round = new Which(W - 1);
+            fixed (float* forceE = ForceE, forceN = ForceN, turnA = Turn, cosLon = CosLon, sinLon = SinLon)
+            {
+                V spinX = new V(_spin.X), spinZ = new V(_spin.Z);
+                for (int y = 0; y < H; y++)
+                {
+                    V cosY = new V(Cos[y]), sinY = new V(Sin[y] * _spin.Y);
+                    for (int x = 0; x < W; x += 8)
+                    {
+                        int i = x + y * W;
+                        Into(forceE + i, V.Zero); Into(forceN + i, V.Zero);
+                        Into(turnA + i, cosY * (Of(cosLon + x) * spinX + Of(sinLon + x) * spinZ) + sinY);
+                    }
+                }
+
+                for (int n = 0; n < LowCount; n++)
+                {
+                    ref Low low = ref Lows[n];
+                    float turn = LowsTurn(ref low, out float push);
+                    float size = low.Size * Sizes, reach = AirRules.LowReach * size, per = 1f / (size * size), whole = 1f / (AirRules.LowReach * AirRules.LowReach);
+                    Vector3 c = low.At; float lat = (float)Math.Asin(VRageMath.MathHelper.Clamp(c.Y, -1f, 1f)), lon = (float)Math.Atan2(c.Z, c.X);
+                    int y0 = Math.Max((int)((0.5f - (lat + reach) / Math.PI) * H), 0), y1 = Math.Min((int)((0.5f - (lat - reach) / Math.PI) * H) + 1, H - 1);
+                    float span = Math.Abs(lat) + reach >= 1.5f ? (float)Math.PI : (float)Math.Asin(Math.Min(Math.Sin(reach) / Math.Cos(lat), 1.0));
+                    int mid = (int)((lon / (2f * Math.PI) + 0.5f) * W), half = Math.Min((int)(span / (2f * Math.PI) * W) + 2, W / 2);
+                    // (By eights that begin where the map's columns do. Only the columns that the plain form goes through are touched.)
+                    Which from = new Which((mid - half) & (W - 1)), many = new Which(2 * half);
+                    int first = (mid - half) & ~7, eights = Math.Min((mid + half - first + 7) >> 3, W / 8);
+                    V vX = new V(c.X), vZ = new V(c.Z), vPer = new V(per), vWhole = new V(whole), vPush = new V(push * 2.216f), vSize = new V(size), vTurn = new V(turn);
+                    for (int y = y0; y <= y1; y++)
+                    {
+                        V cosY = new V(Cos[y]), sinY = new V(Sin[y]), sinC = new V(Sin[y] * c.Y), cosC = new V(Cos[y] * c.Y);
+                        for (int e = 0; e < eights; e++)
+                        {
+                            int x = (first + e * 8) & (W - 1), i = x + y * W;
+                            V cosX = Of(cosLon + x), sinX = Of(sinLon + x), along = vX * cosX + vZ * sinX, dot = cosY * along + sinC;
+                            V x2 = (two - two * dot) * vPer, w = one - x2 * vWhole;
+                            Which inside = Vector.BitwiseAnd(Vector.GreaterThan(w, V.Zero), Vector.LessThan(Vector.BitwiseAnd(*(Which*)(columns + x) - from, round), many));
+                            if (inside == Which.Zero) continue;
+                            w *= w;
+                            V g = vPush / (one + x2) * w / vSize, was = Of(turnA + i);
+                            Into(forceE + i, Of(forceE + i) + If(inside, g * (vZ * cosX - vX * sinX), V.Zero));
+                            Into(forceN + i, Of(forceN + i) + If(inside, g * (cosC - sinY * along), V.Zero));
+                            Into(turnA + i, was + If(inside, (vTurn - was) * w, V.Zero));
+                        }
+                    }
+                }
+            }
+        }
+
+        // ---- smoothing (Globe.Smooth) -----------------------------------------------------------------------------------
+
+        // (It stands before the one of Globe for whoever calls Smooth in this class.)
+        private static void Smooth(float[] field, int wide, int tall, float[] cos, float reach, int passes)
+        {
+            if (Wide) SmoothWide(field, wide, tall, cos, reach, passes);
+            else Globe.Smooth(field, wide, tall, cos, reach, passes);
+        }
+
+        // Eight rings at a time: first eight rows, each with its own fading, and then eight pairs of opposite meridians.
+        private static void SmoothWide(float[] field, int wide, int tall, float[] cos, float reach, int passes)
+        {
+            float step = (float)(Math.PI / tall), l = reach / (float)Math.Sqrt(2.0 * passes), ky = (float)Math.Exp(-step / l);
+            int longest = Math.Max(wide, tall * 2);
+            float* ring = stackalloc float[longest * 8], ahead = stackalloc float[longest * 8], ks = stackalloc float[8];
+            fixed (float* f = field)
+            {
+                for (int n = 0; n < passes; n++)
+                {
+                    for (int y = 0; y < tall; y += 8)
+                    {
+                        for (int r = 0; r < 8; r++)
+                        {
+                            float* from = f + (y + r) * wide, to = ring + r;
+                            for (int x = 0; x < wide; x++) to[x * 8] = from[x];
+                            ks[r] = (float)Math.Exp(-step * Math.Max(cos[y + r], 1e-3f) / l);
+                        }
+
+                        Rings(ring, ahead, wide, ks);
+                        for (int r = 0; r < 8; r++)
+                        {
+                            float* to = f + (y + r) * wide, from = ring + r;
+                            for (int x = 0; x < wide; x++) to[x] = from[x * 8];
+                        }
+                    }
+
+                    for (int r = 0; r < 8; r++) ks[r] = ky;
+                    for (int x = 0; x < wide / 2; x += 8)
+                    {
+                        float* a = f + x, b = f + x + wide / 2;
+                        for (int y = 0; y < tall; y++) { Into(ring + y * 8, Of(a + y * wide)); Into(ring + (2 * tall - 1 - y) * 8, Of(b + y * wide)); }
+                        Rings(ring, ahead, tall * 2, ks);
+                        for (int y = 0; y < tall; y++) { Into(a + y * wide, Of(ring + y * 8)); Into(b + y * wide, Of(ring + (2 * tall - 1 - y) * 8)); }
+                    }
+                }
+            }
+        }
+
+        private static void Rings(float* v, float* ahead, int n, float* ks)
+        {
+            float* wholes = stackalloc float[8], norms = stackalloc float[8];
+            for (int r = 0; r < 8; r++) { wholes[r] = 1f / (1f - (float)Math.Pow(ks[r], n)); norms[r] = (1f - ks[r]) / (1f + ks[r]); }
+            V k = Of(ks), norm = Of(norms), plus = V.Zero, minus = V.Zero;
+            for (int i = 0; i < n; i++) plus = plus * k + Of(v + i * 8);
+            for (int i = n - 1; i >= 0; i--) minus = minus * k + Of(v + i * 8);
+            plus *= Of(wholes); minus *= Of(wholes);
+            for (int i = 0; i < n; i++) { plus = plus * k + Of(v + i * 8); Into(ahead + i * 8, plus); }
+            for (int i = n - 1; i >= 0; i--) { V one = Of(v + i * 8); minus = minus * k + one; Into(v + i * 8, (Of(ahead + i * 8) + minus - one) * norm); }
+        }
+
+        // ---- where the air came from (Carry.Paths, Carry.cs) -------------------------------------------------------------
+
+        // For a row far enough from the poles; those within twelve degrees of one go by the plain form.
+        private static void PathsWide(float[] windE, float[] windN, float radius, float dt, float[] fromX, float[] fromY, int y0, int y1)
+        {
+            float perRow = dt / radius / Step;
+            float* hand = stackalloc float[8 * 12];
+            int* ixs = (int*)hand, iys = (int*)(hand + 8);
+            float* e00 = hand + 16, e10 = hand + 24, e01 = hand + 32, e11 = hand + 40, n00 = hand + 48, n10 = hand + 56, n01 = hand + 64, n11 = hand + 72, ca = hand + 80, cb = hand + 88;
+            float* columns = stackalloc float[W];
+            for (int x = 0; x < W; x++) columns[x] = x;
+            V half = new V(0.5f), one = V.One, far = new V(4096f), vPerRow = new V(perRow);
+            Which far1 = new Which(4096), last = new Which(H - 2);
+            fixed (float* we = windE, wn = windN, px = fromX, py = fromY, cos = Cos)
+                for (int y = y0; y < y1; y++)
+                {
+                    float c = cos[y];
+                    if (c < 0.2f) { Carry.Paths(windE, windN, radius, dt, fromX, fromY, y, y + 1); continue; }
+                    V vY = new V(y), vPerColumn = new V(perRow / c);
+                    for (int x = 0; x < W; x += 8)
+                    {
+                        int at = x + y * W;
+                        V column = Of(columns + x), hx = column - Of(we + at) * vPerColumn * half, hy = vY + Of(wn + at) * vPerRow * half;
+                        Which ix = Vector.ConvertToInt32(hx + far) - far1, iy = Vector.Min(Vector.Max(Vector.ConvertToInt32(hy), Which.Zero), last);
+                        V fx = hx - Vector.ConvertToSingle(ix), fy = hy - Vector.ConvertToSingle(iy);
+                        *(Which*)ixs = ix; *(Which*)iys = iy;
+                        for (int n = 0; n < 8; n++)
+                        {
+                            int xa = ixs[n] & (W - 1), xb = (ixs[n] + 1) & (W - 1), row = iys[n];
+                            float* ea = we + row * W, eb = ea + W, na = wn + row * W, nb = na + W;
+                            e00[n] = ea[xa]; e10[n] = ea[xb]; e01[n] = eb[xa]; e11[n] = eb[xb];
+                            n00[n] = na[xa]; n10[n] = na[xb]; n01[n] = nb[xa]; n11[n] = nb[xb];
+                            ca[n] = cos[row]; cb[n] = cos[row + 1];
+                        }
+
+                        V w00 = (one - fx) * (one - fy), w10 = fx * (one - fy), w01 = (one - fx) * fy, w11 = fx * fy;
+                        V ve = Of(e00) * w00 + Of(e10) * w10 + Of(e01) * w01 + Of(e11) * w11;
+                        V vn = Of(n00) * w00 + Of(n10) * w10 + Of(n01) * w01 + Of(n11) * w11;
+                        V cm = Of(ca) + (Of(cb) - Of(ca)) * fy;
+                        Into(px + at, column - ve * vPerRow / cm);
+                        Into(py + at, vY + vn * vPerRow);
+                    }
+                }
+        }
+
         // ---- carrying three fields at once (Carry.Cubic, Carry.cs) -----------------------------------------------------
 
         // The three fields that are carried lie here side by side, cell by cell: warmth, water, chill and nothing. So the sixteen cells

@@ -103,6 +103,7 @@ namespace WeatherSurfaces
         // The push of every low on the air, and the turning of the air: the planet's own, and within a low's reach the low's.
         private void Push()
         {
+            if (Wide) { PushWide(); return; }
             for (int y = 0; y < H; y++)
                 for (int x = 0; x < W; x++)
                 {

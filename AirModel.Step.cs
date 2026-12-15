@@ -29,7 +29,8 @@ namespace WeatherSurfaces
 
             // Everything is read where its air was when the fields were last kept, and what has been put in since is added where it was put in.
             float back = Dt * SinceKept;
-            Bands(cy => Carry.Paths(CarryE, CarryN, R, back, _fromX, _fromY, cy * 4, cy * 4 + 4)); Mark(4);
+            if (Wide) Bands(cy => PathsWide(CarryE, CarryN, R, back, _fromX, _fromY, cy * 4, cy * 4 + 4));
+            else Bands(cy => Carry.Paths(CarryE, CarryN, R, back, _fromX, _fromY, cy * 4, cy * 4 + 4)); Mark(4);
             bool sides = Wide && (_side == null || SinceKept == 1);
             if (sides) { if (_side == null) _side = new float[N * 4]; Bands(cy => SideBySide(cy * 4, cy * 4 + 4)); }
             if (Wide) Bands(cy => CarryWide(cy * 4, cy * 4 + 4));
