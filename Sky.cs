@@ -8399,7 +8399,7 @@ float4 PSVolumeCopy(VOut i) : SV_Target
                             {
                                 // (The weather's clock goes on from one measured frame to the next if it is asked to: TestClockRate. While it does, and while the camera moves, the maps are drawn turn by turn, as in the game.)
                                 if (TestClockRate > 0f)
-                                    Conditions.Held(TestSceneClock + TestClockRate / 60.0 * shot, TestClockRate);
+                                    Conditions.HoldClock(TestSceneClock + TestClockRate / 60.0 * shot, TestClockRate);
                                 CloudsRun(device, context, ref data, shot == 0 || !flicker, true);
                             }
                             else
