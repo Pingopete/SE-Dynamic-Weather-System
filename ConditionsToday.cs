@@ -66,6 +66,9 @@ namespace WeatherSurfaces
             Conditions.Publish(into);
         }
 
+        // What lies on the ground, as it was last copied out for the filling of one: half a megabyte, used again by the next.
+        [ThreadStatic] private static byte[] _lies;
+
         /// <summary>And the same so many steps of the weather later.</summary>
         internal static void Later(int steps)
         {
@@ -135,7 +138,7 @@ namespace WeatherSurfaces
             into.Depth = depth;
 
             // (What lies on the ground is the ground record's, as it was last given out. Only how much dust can rise goes by it.)
-            var lies = new byte[FN * 4];
+            byte[] lies = _lies ?? (_lies = new byte[FN * 4]);
             GroundRecord.GiveSky(lies, 0, _key);
 
             Condition[] cells = into.Cells;
