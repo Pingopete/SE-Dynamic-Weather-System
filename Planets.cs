@@ -550,13 +550,13 @@ namespace WeatherSurfaces
         }
 
         /// <summary>
-        /// Outside the game: makes up the planet the pictures are of (Sky.TestRadius; 60 km unless a check sets it,
-        /// with 7 km from its lowest ground to its highest), and gives it out as the record, as the game's update
-        /// gives out a real one. The camera is taken to stand on it. The day is the two hours of the owner's worlds.
+        /// Outside the game: makes up the planet the pictures are of (Sky.TestRadius, and Sky.TestMountains from its
+        /// lowest ground to its highest; 60 km and 7 km unless a check sets them), and gives it out as the record, as
+        /// the game's update gives out a real one. The camera is taken to stand on it. The day is the two hours of the owner's worlds.
         /// </summary>
         public static PlanetFrame MadeUp()
         {
-            PlanetFacts facts = MadeUpFacts(Sky.TestRadius, 7000f);
+            PlanetFacts facts = MadeUpFacts(Sky.TestRadius, Sky.TestMountains);
             var frame = new PlanetFrame
             {
                 Sky = facts, Ground = facts, OnSkyPlanet = true, Presence = 1f, SkyDistance = facts.Radius, GroundDistance = facts.Radius,

@@ -10,9 +10,11 @@
 #      WeatherState, what the menu keeps, and the text and the files written must be the same, byte for byte.
 #      Each file is taken four ways in turn: read as the settings file from the built-in values; put in place as a
 #      preset; read on top of whatever the file before left; read on top of fields set to anything at all.
-#      Names this build has retired (Settings.Retired: settings nothing ever read) are the one thing allowed to
-#      differ: the reference's lines for them are left out of the comparison, this build must write none of them,
-#      and the known files, which still have them, must read without complaint.
+#      Two things are allowed to differ. Names this build has retired (Settings.Retired: settings nothing ever
+#      read): the reference's lines for them are left out of the comparison, this build must write none of them, and
+#      the known files, which still have them, must read without complaint. And names this build has added, which the
+#      reference does not write: they are listed, this build's lines for them are left out of the comparison, and
+#      each is set by a file of its own and must come back the same from what is then written.
 #
 # The owner's own settings file and presets are only ever read, by this script, and copied to a scratch folder. The two
 # builds are pointed at that scratch folder (their data folder is moved there, and that is confirmed before anything
@@ -317,6 +319,12 @@ public static class WsSettingsCheck
         }
 
         Dictionary<string, object> freshOld = old.Capture();
+        // (Names this build has added: this build writes them and the reference does not, and that is the other difference
+        // allowed. Whether each does what a setting should is asked at the end.)
+        var written = new HashSet<string>(StringComparer.Ordinal);
+        foreach (string line in old.Text().Split('\n')) if (line.IndexOf('=') > 0) written.Add(line.Substring(0, line.IndexOf('=')));
+        foreach (string line in now.Text().Split('\n')) if (line.IndexOf('=') > 0 && !written.Contains(line.Substring(0, line.IndexOf('=')))) _added.Add(line.Substring(0, line.IndexOf('=')));
+        if (_added.Count > 0) Say("added names (this build's lines for them are not compared): " + string.Join(", ", new List<string>(_added).ToArray()));
         var common = new List<string>();
         var onlyNow = new List<string>();
         var onlyOld = new List<string>();
@@ -392,6 +400,29 @@ public static class WsSettingsCheck
         int oldPage = (int)old.Capture()["(menu) page"], nowPage = (int)now.Capture()["(menu) page"];
         Say("menuGroup=6 (the LIGHTING page): the reference opens on page " + oldPage + ", this build on page " + nowPage + (oldPage == nowPage ? "" : "  (the one difference that is meant; made-up files never ask for a page past 5)"));
         if (nowPage != 6 || now.Text().IndexOf("menuGroup=6\r\n", StringComparison.Ordinal) < 0) Fault("this build does not remember the LIGHTING page");
+
+        // Each added name by itself: a file that sets it changes what is written for it, and what is written reads back.
+        foreach (string key in _added)
+        {
+            now.Put(fresh);
+            string builtIn = LineOf(now.Text(), key);
+            File.WriteAllText(file, key + "=" + (builtIn == key + "=1" ? "0" : "1") + "\r\n");
+            now.Load.Invoke(null, null);
+            string set = LineOf(now.Text(), key);
+            now.Put(fresh);
+            File.WriteAllText(file, set + "\r\n");
+            now.Load.Invoke(null, null);
+            string again = LineOf(now.Text(), key);
+            Say("added name, by itself: built in " + builtIn + "; set by a file and written " + set + "; read back and written " + again);
+            if (set == builtIn) Fault("setting " + key + " by a file changes nothing");
+            if (again != set) Fault(key + ": what is written does not read back to the same");
+        }
+    }
+
+    static string LineOf(string text, string key)
+    {
+        foreach (string line in text.Split('\n')) if (line.StartsWith(key + "=", StringComparison.Ordinal)) return line.TrimEnd('\r');
+        return "(no line)";
     }
 
     static string Try(Side side, string[] pair)
@@ -430,7 +461,7 @@ public static class WsSettingsCheck
         // The file each writes, as it lands on the disk.
         if (mode != 1)
         {
-            byte[] a = WithoutRetired(Written(old, file)), b = Written(now, file);
+            byte[] a = Without(_retired, Written(old, file)), b = Without(_added, Written(now, file));
             if (a == null || b == null || !Equal(a, b)) { Fault(name + ", " + way + ": the settings file written is not the same"); Keep(name, text); }
         }
 
@@ -461,19 +492,20 @@ public static class WsSettingsCheck
         bool bad = false;
         foreach (string key in common)
             if (!Same(a[key], b[key])) { Fault(where + ": " + key + " is " + Show(a[key]) + " in the reference and " + Show(b[key]) + " in this build"); bad = true; }
-        string wroteOld = WithoutRetired(old.Text()), wroteNow = now.Text();
+        string wroteOld = Without(_retired, old.Text()), wroteNow = Without(_added, now.Text());
         if (wroteOld != wroteNow) { Fault(where + ": the text of the settings file differs" + FirstDifference(wroteOld, wroteNow)); bad = true; }
-        string snapOld = WithoutRetired(old.Snap()), snapNow = now.Snap();
+        string snapOld = Without(_retired, old.Snap()), snapNow = Without(_added, now.Snap());
         if (snapOld != snapNow) { Fault(where + ": the text kept for presets and undo differs" + FirstDifference(snapOld, snapNow)); bad = true; }
         if (bad && text != null) Keep(where, text);
     }
 
-    static readonly HashSet<string> _retired = new HashSet<string>(StringComparer.Ordinal);
+    static readonly HashSet<string> _retired = new HashSet<string>(StringComparer.Ordinal), _added = new HashSet<string>(StringComparer.Ordinal);
 
-    // The text without the lines of retired names. (Only ever applied to what the reference wrote.)
-    static string WithoutRetired(string text)
+    // The text without the lines of some names: of what the reference wrote the retired ones are left out, and of what
+    // this build wrote the added ones.
+    static string Without(HashSet<string> names, string text)
     {
-        if (_retired.Count == 0 || text == null) return text;
+        if (names.Count == 0 || text == null) return text;
         var sb = new StringBuilder(text.Length);
         int from = 0;
         while (from < text.Length)
@@ -481,15 +513,15 @@ public static class WsSettingsCheck
             int end = text.IndexOf('\n', from);
             int next = end < 0 ? text.Length : end + 1;
             int at = text.IndexOf('=', from, next - from);
-            if (at <= from || !_retired.Contains(text.Substring(from, at - from))) sb.Append(text, from, next - from);
+            if (at <= from || !names.Contains(text.Substring(from, at - from))) sb.Append(text, from, next - from);
             from = next;
         }
         return sb.ToString();
     }
 
-    static byte[] WithoutRetired(byte[] file)
+    static byte[] Without(HashSet<string> names, byte[] file)
     {
-        return file == null || _retired.Count == 0 ? file : Encoding.UTF8.GetBytes(WithoutRetired(Encoding.UTF8.GetString(file)));
+        return file == null || names.Count == 0 ? file : Encoding.UTF8.GetBytes(Without(names, Encoding.UTF8.GetString(file)));
     }
 
     static string FirstDifference(string a, string b)
@@ -528,7 +560,8 @@ public static class WsSettingsCheck
             said[i] = (string)sides[i].SavePreset.Invoke(null, new object[] { "check" });
             saved[i] = File.Exists(path) ? File.ReadAllBytes(path) : null;
         }
-        saved[0] = WithoutRetired(saved[0]);
+        saved[0] = Without(_retired, saved[0]);
+        saved[1] = Without(_added, saved[1]);
         if (saved[0] == null || saved[1] == null || !Equal(saved[0], saved[1]) || said[0] != said[1]) Fault(name + ": the preset saved is not the same file (" + said[0] + " / " + said[1] + ")");
         old.Put(freshOld); now.Put(fresh);
         string a = (string)old.LoadPreset.Invoke(null, new object[] { "check" }), b = (string)now.LoadPreset.Invoke(null, new object[] { "check" });

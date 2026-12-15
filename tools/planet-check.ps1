@@ -1,9 +1,13 @@
 # Offline check of the one record of which planet the plugin is on (Planets.cs). Run after building; the game is not
 # needed, nothing is drawn and no shader is compiled.
 #
-# It prints and checks two things:
+# It prints and checks three things:
 #   - the made-up planet's record at four sizes (the record the offline pictures are drawn from: tools\storm-check.ps1),
 #     whose figures at 60 km must be the ones the pictures have always used;
+#   - what a planet makes of the settings (PlanetFactors in Resolved.cs): how deep its weather is at sizes from 10 km to
+#     the Earth's; exactly 1 on the stock planet, and on one hardly different from it; a figure for the planet's air that
+#     is wild or missing held, and said to be; the owner's Weather depth; and every setting as used being the setting as
+#     it is set times the one factor its mark names, no more and no less, at four sizes;
 #   - the two roles (the planet whose sky is drawn, the body the camera stands on) as the rule gives them for a camera
 #     taken through a list of places about a made-up planet with air and an airless moon beside it: on the ground,
 #     20 km and 100 km up, on the moon, 5, 5.5 and 7 radii out, and back on the ground.
@@ -63,6 +67,82 @@ foreach ($radius in 10000, 60000, 250000, 1000000) {
     if ($radius -eq 60000) { Must ([Math]::Abs($limit - 14400) -lt 0.01) "at 60 km the air ends 14,400 m up, as the game ends it on its 60 km Earth-like planet" }
 }
 $sky.GetField("TestRadius", $all).SetValue($null, [float]60000)
+
+Write-Output "What a planet makes of the settings:"
+$factorsOf = $plugin.GetType("WeatherSurfaces.PlanetFactors"); $frameType = $plugin.GetType("WeatherSurfaces.PlanetFrame")
+$resolved = $plugin.GetType("WeatherSurfaces.Resolved"); $settings = $plugin.GetType("WeatherSurfaces.Settings"); $state = $plugin.GetType("WeatherSurfaces.WeatherState")
+$nowField = $planets.GetField("_now", $all)
+# A planet of the radius asked for, made as the stock one is, with whatever is said of it changed.
+function Planet([double]$radius, [hashtable]$but = @{}) {
+    $facts = $planets.GetMethod("MadeUpFacts", $all).Invoke($null, @([float]$radius, [float]7000, [float]1, [float]1))
+    foreach ($name in $but.Keys) { $f = $facts.GetType().GetField($name, $all); $f.SetValue($facts, [Convert]::ChangeType($but[$name], $f.FieldType, $inv)) }
+    $frame = [Activator]::CreateInstance($frameType, $true)
+    $frameType.GetField("Sky", $all).SetValue($frame, $facts)
+    return $frame
+}
+function Factors($frame, [double]$wished = 1) { return $factorsOf.GetMethod("For", $all).Invoke($null, @($frame, [float]$wished)) }
+function Part($factors, [string]$name) { return $factorsOf.GetField($name, $all).GetValue($factors) }
+# What the menu says of it, with the planet put in place as the one the plugin is on.
+function Says($frame) { $nowField.SetValue($null, $frame); $resolved.GetMethod("Fresh", $all).Invoke($null, $null) | Out-Null; return [string]$factorsOf.GetMethod("Line", $all).Invoke($null, $null) }
+
+$kept = $nowField.GetValue($null)
+foreach ($pair in @(@(10000, 0.206349), @(30000, 0.565217), @(60000, 1.0), @(120000, 1.625), @(250000, 2.407407), @(500000, 3.095238), @(1000000, 3.611111), @(6371000, 4.201))) {
+    $radius = $pair[0]; $wanted = $pair[1]
+    $f = Factors (Planet $radius)
+    $own = Part $f "Own"; $depth = Part $f "AirDepth"; $less = Part $f "AirDepthLess"; $per = Part $f "PerMetre"
+    Must ([Math]::Abs($own - $wanted) -lt 0.0005 -and $depth -eq $own -and $less -eq [Math]::Min($depth, [float]1) -and [Math]::Abs($per * $depth - 1) -lt 1e-6) (
+        "at {0} km the weather is {1} times as deep as on the stock planet (finest sizes x{2}, cloud and haze for each metre x{3})" -f ($radius / 1000), $own.ToString("0.000", $inv), $less.ToString("0.000", $inv), $per.ToString("0.000", $inv))
+}
+$same = "AirDepth", "AirDepthLess", "PerMetre", "Own", "Horizon", "Relief", "Fall"
+function AllOne($f) { foreach ($name in $same) { if ((Part $f $name) -ne [float]1) { return $false } }; return $true }
+Must (AllOne (Factors (Planet 60000))) "on the stock planet every factor of a setting is exactly 1"
+Must (AllOne (Factors (Planet 60000 @{ SurfaceGravity = 0.9; Level = "Freeze" }))) "and on one like the game's Mars (as large, 0.9 g, freezing)"
+Must (AllOne (Factors (Planet 60000 @{ SurfaceGravity = 1.1 }))) "and on one like the game's Alien planet (as large, 1.1 g)"
+Must (AllOne (Factors ([Activator]::CreateInstance($frameType, $true)))) "and with no planet with air near"
+$f = Factors (Planet 60000) 2
+Must ((Part $f "AirDepth") -eq [float]2 -and (Part $f "AirDepthLess") -eq [float]1 -and (Part $f "PerMetre") -eq [float]0.5 -and (Part $f "Own") -eq [float]1) "the owner's Weather depth at 2 makes the stock planet's weather twice as deep, and is not taken for the planet's own"
+Must ((Part (Factors (Planet 60000) 0) "AirDepth") -eq [float]0.05) "at 0 there is still a twentieth of it, and nothing is divided by nothing"
+
+# (How far up the air goes: usually 0.24 of the radius. Believed from half of that to twice it.)
+foreach ($case in @(@(40000, 2256, 4800), @(30000, 237.6, 3600), @(250000, 12600, 30000), @(60000, 144000, 28800), @(60000, 0, 14400), @(60000, [single]::NaN, 14400))) {
+    $told = [float](Part (Factors (Planet $case[0] @{ AirLimit = $case[1] })) "Own"); $held = [float](Part (Factors (Planet $case[0] @{ AirLimit = $case[2] })) "Own")
+    Must ($told -eq $held -and $told -gt 0.05 -and $told -lt 6) ("a {0} km planet whose air the game ends {1} m up is taken to have {2} m of it: weather x{3}" -f ($case[0] / 1000), $case[1], $case[2], $told.ToString("0.000", $inv))
+}
+foreach ($case in @(@("the stock planet", @{}, 60000, "all x1"), @("a 10 km planet", @{}, 10000, "x0.206"), @("a planet whose air the game ends 200 m up", @{ AirLimit = 200 }, 30000, "it was held to 3.6 km"),
+        @("a planet whose air the game ends 100 km up", @{ AirLimit = 100000 }, 60000, "it was held to 28.8 km"), @("a planet the game gives no such figure for", @{ Defaulted = "air limit" }, 60000, "the usual for its size was taken, 14.4 km"))) {
+    $line = Says (Planet $case[2] $case[1])
+    Must ($line.Contains($case[3])) ("{0} says: {1}" -f $case[0], $line.Replace("`n", " "))
+}
+Must (-not (Says (Planet 10000)).Contains("held")) "and nothing is said of holding where the figure was simply taken"
+
+# Every setting as used, against the setting as it is set and the factor of its mark.
+$table = @($settings.GetField("Table", $all).GetValue($null))
+$scaledNames = @()
+foreach ($radius in 10000, 60000, 250000, 1000000) {
+    $nowField.SetValue($null, (Planet $radius))
+    $use = $resolved.GetMethod("Fresh", $all).Invoke($null, $null)
+    $f = $resolved.GetField("Planet", $all).GetValue($use)
+    $looked = 0; $wrong = @(); $shown = @()
+    foreach ($def in $table) {
+        $name = $def.GetType().GetField("Field", $all).GetValue($def); $read = $def.GetType().GetField("GetNumber", $all)
+        $field = if ($name) { $resolved.GetField($name, $all) } else { $null }
+        if ($field -eq $null -or $field.FieldType -ne [float] -or $read.GetValue($def) -eq $null) { continue }
+        $rule = $def.GetType().GetField("Rule", $all).GetValue($def)
+        $set = [Math]::Min([Math]::Max([float]$read.GetValue($def).Invoke(), $def.GetType().GetField("Min", $all).GetValue($def)), $def.GetType().GetField("Max", $all).GetValue($def))
+        $factor = [float]$factorsOf.GetMethod("Of", $all).Invoke($f, @($rule))
+        $looked++
+        if ([float]$field.GetValue($use) -ne [float]([float]$set * $factor)) { $wrong += $name }
+        if ($radius -eq 60000 -and [float]$field.GetValue($use) -ne [float]$set) { $wrong += "$name (not as set)" }
+        if ([bool]$factorsOf.GetMethod("Scales", $all).Invoke($null, @($rule))) { $shown += ("{0} {1}" -f $name, ([float]$field.GetValue($use)).ToString("#,0.##", $inv)); if ($radius -eq 10000) { $scaledNames += $name } }
+    }
+    Must ($looked -gt 150 -and $wrong.Count -eq 0) ("at {0} km all {1} settings are used as set times their factor{2}" -f ($radius / 1000), $looked, $(if ($wrong.Count) { ", but not: " + ($wrong -join ", ") } else { "" }))
+    Write-Output ("         the ones that follow the planet (built-in settings): " + ($shown -join "; "))
+}
+$follow = "SkyHeight", "SkyOpacity", "SkyDepth", "AirMist", "AirDepth", "AirMistHeight", "Shape1Size", "Shape2Size", "Shape3Size", "Shape4Size", "TopSize", "CellSpacing", "StepNear", "ConvectionSize", "TowerEdgeSize", "TowerEdge2Size"
+Must ((($scaledNames | Sort-Object) -join " ") -eq (($follow | Sort-Object) -join " ")) "and the settings that follow the planet are these $($follow.Count) and no others"
+$drift = @(foreach ($radius in 10000, 60000, 250000, 1000000) { [float]$factorsOf.GetMethod("DriftBy", $all).Invoke((Factors (Planet $radius)), @([float]$radius)) })
+Must ($drift[1] -eq [float]60000 -and (@($drift | Where-Object { [Math]::Abs($_ - 60000) -gt 0.05 }).Count -eq 0)) "the wind carries cloud noise as many metres on a planet of any size"
+$nowField.SetValue($null, $kept)
 
 Write-Output "The two roles, for a camera taken through these places in turn:"
 $roles = [string]$planets.GetMethod("Roles", $all).Invoke($null, $null)

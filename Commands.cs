@@ -290,8 +290,9 @@ namespace WeatherSurfaces
                     break;
 
                 case "planet":
-                    // Which planet the plugin has itself on, and the facts it read of it (Planets.cs). "check on" also runs
-                    // the old lookups beside the record and counts where they differ (WeatherState.PlanetCheck).
+                    // Which planet the plugin has itself on, the facts it read of it (Planets.cs) and what that planet makes
+                    // of the settings (PlanetFactors), as in the menu's status text. "check on" also runs the old lookups
+                    // beside the record and counts where they differ (WeatherState.PlanetCheck).
                     if (option == "check" && args.Length > 2)
                         WeatherState.PlanetCheck = args[2].ToLowerInvariant() == "on" ? 1f : 0f;
                     else if (option != null)
@@ -301,6 +302,7 @@ namespace WeatherSurfaces
                     }
 
                     Say(Planets.Line());
+                    Say(PlanetFactors.Line().Replace("\n", " "));
                     break;
 
                 case "farshadow":
