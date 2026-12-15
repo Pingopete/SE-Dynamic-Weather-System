@@ -42,6 +42,18 @@ If a surface is taken for the wrong thing, write a small text file `ground-<plan
 
 `SunPath.cs` holds the way the sun goes over the world, read from the game's own sun: the line it goes round (so where the poles and the equator are), the length of the day, where the sun stands at any time of the weather's own clock, and how hard the planet spins against its sun (not at all if the sun stands still).
 
+### The new weather (switched off as it comes)
+
+The switch "New weather system" at the top of the weather page changes the planet's weather model for a new one, while the game runs and without a reload. Off, everything is as it was, and nothing of the new one is worked out or held in memory. On, the old model stands still and the new one runs in its place.
+
+The new model (`AirModel.cs` and the other files of that name, `Globe.cs`, `Carry.cs`) works out the wind from pressure: belts round the planet that follow from how fast it spins and how large it is, the heat of the day, and lows that are born, travel, deepen and die. The wind carries warm and cold air and water. Where air runs together, meets a front or climbs a slope it makes a deep deck and steady rain, where the sun heats damp ground it makes heaps and showers, and over deserts next to nothing. The ground it knows is the one that `Survey.cs` reads, and the sun is the game's own.
+
+`WeatherMap.New.cs` hosts it. A planet met for the first time gets a hundred quick steps on a few threads first, a second or two of work, and then the weather runs step by step on one thread. Once a step it fills every number of the weather's one map (`Conditions.cs`), and the older maps as well, so that today's cloud, rain, sound and ground go by the new weather until each has a new part of its own. If it stops on an error the old weather takes over, and the new one is tried again after a few seconds.
+
+The last three planets left are kept in memory with their weather. It comes through a hot reload to the last bit. It is not kept with the world yet: loading a world begins it afresh.
+
+`AirModel.Wide.cs` holds the slow sums a second time, eight at once. They must give the same numbers as the plain ones; `tools\state-check.ps1 -New` says whether they do. So a rule changed in `AirModel.Step.cs` or `AirModel.Winds.cs` is to be changed there too.
+
 ### Kept with the world
 
 The weather belongs to the world it is in. Whenever the game saves the world (by itself, by hand, on quitting, under another name) everything the weather has to keep goes into one file of the plugin's own in the world's folder, `WeatherSurfaces.bin`, and when the world is loaded it goes on from there, before its first step. So a world left without saving has the weather of its last save, one of the game's backups brings its own weather back, and a copy of a world has a copy of its weather. `SETTINGS > Weather is kept with the world` turns it off; the line under it says when the file was last written and how large it is.
@@ -202,6 +214,8 @@ All of them run without the game. `overlay-check.ps1` draws what the weather lea
 `survey-list.ps1 -Check` tests what surfaces are taken for, the sun's path against the game's own sums, and the reading of the ground from start to finish on the stock planet's own maps, with a hot reload in the middle of it. Without `-Check` it lists every surface of every planet.
 
 `conditions-check.ps1` tests the one map of the weather that everything else is to read (`Conditions.cs`): that it reads the same between its cells, over the poles and from one step of the weather to the next, on the processor and on the graphics card, and that its numbers belong together. It writes a picture of every field, of the model's weather or of one of fourteen made-up scenes (`-Scene 1` to `14`, or `all`).
+
+Both that check and `state-check.ps1` (which shows that a planet's whole weather is in what is copied out of it, and goes on from there to the last bit) test the new weather as well: `conditions-check.ps1 -Set "Sky.TestNew=1"`, with `Sky.TestGround=<file>` for a real planet's ground (`survey-list.ps1 -Save`), `Sky.TestDay` for another length of day (0: the sun stands still) and `Sky.TestAir` for thinner air; `state-check.ps1 -New`, which also throws the switch back and forth while the weather runs.
 
 `climate-check.ps1` counts what kinds of hours and days the weather gives. It runs the weather model by itself for `-Days` of the planet's days, with nothing drawn, looks at some 5,200 places spread over the planet, and says for each kind of climate how often it was clear, cloudy, foggy, wet, thundery, snowing or dusty there, how long such spells last, how often rain begins, how the wind, the cloud and the warmth are spread, and how many lows there are, how wide and how long they live. It sets the shares beside what is wanted of such a climate (`ClimateKinds.cs`), and writes a chart and a sheet of flat maps. The planet can be the made-up one, one that is all desert or all ice, or a real one whose ground was written down with `survey-list.ps1 -Save`, at any size, under any day or a sun that stands still, and with any air. `-Against` tells what has moved since an earlier count, and `-Words` only tries the words that `/ws weather` speaks in. What counts as what is in one table (`KindLimit` in `WeatherKinds.cs`).
 

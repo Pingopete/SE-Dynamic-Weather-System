@@ -575,8 +575,14 @@ namespace WeatherSurfaces
         /// </summary>
         public static void Surveyed(long key, float lowShare, float lowGround)
         {
-            _survey = new Survey { Key = key, LowShare = lowShare, LowGround = lowGround };
             GroundSurvey.LowGroundIs(key, lowGround);
+            SurveyedBefore(key, lowShare, lowGround);
+        }
+
+        /// <summary>The same for a planet come back to, whose weather has its ground with it and waits for no reading: the ground survey is left to come to it in its own time.</summary>
+        public static void SurveyedBefore(long key, float lowShare, float lowGround)
+        {
+            _survey = new Survey { Key = key, LowShare = lowShare, LowGround = lowGround };
             PlanetFrame now = _now;
             if (now.Sky == null || now.Sky.Key != key)
                 return;
@@ -618,7 +624,7 @@ namespace WeatherSurfaces
         /// </summary>
         public static PlanetFrame MadeUp()
         {
-            return GivenOut(MadeUpFacts(Sky.TestRadius, Sky.TestMountains), SunPath.MadeUp, 0f);
+            return GivenOut(MadeUpFacts(Sky.TestRadius, Sky.TestMountains, 1f, Sky.TestAir), SunPath.MadeUp, 0f);
         }
 
         /// <summary>Outside the game: the same for any planet, under any sun (tools\climate-check.ps1). `lowGround`: the radius of its low ground in metres, or 0 where that is its lowest ground, as on the made-up planet. (Under a name of its own: the checks look MadeUp up by its name.)</summary>

@@ -56,7 +56,8 @@ if ($Live) {
 }
 foreach ($pair in (($Set -join ",") -split "," | Where-Object { $_ })) {
     $name, $value = $pair.Split("=")
-    if ($name.StartsWith("Sky.")) { $plugin.GetType("WeatherSurfaces.Sky").GetField($name.Substring(4), $all).SetValue($null, [float]$value) }
+    if ($name -eq "Sky.TestGround") { $plugin.GetType("WeatherSurfaces.Sky").GetField("TestGround", $all).SetValue($null, [string]$value) }
+    elseif ($name.StartsWith("Sky.")) { $plugin.GetType("WeatherSurfaces.Sky").GetField($name.Substring(4), $all).SetValue($null, [float]$value) }
     else { $state.GetField($name, $all).SetValue($null, [float]$value) }
 }
 

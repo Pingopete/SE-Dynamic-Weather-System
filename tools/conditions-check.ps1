@@ -12,7 +12,9 @@
 # views (GLOBAL, Show); for a scene also conditions<Tag>-near.png, the country round its middle as the offline camera sees
 # it. With -Each, every field as a labelled picture of its own beside them.
 #
-#   -Scene 0        today's model after -Steps steps (the standard)
+#   -Scene 0        today's model after -Steps steps (the standard); with -Set "Sky.TestNew=1" the new model, over as much time,
+#                   and with Sky.TestGround=<file> in it on a real planet's ground (tools\survey-list.ps1 -Save), Sky.TestDay=<seconds>
+#                   (0: the sun stands still), Sky.TestAir=<1 is the stock planet's> and Sky.TestRadius=<metres>
 #   -Scene 1 to 14  a made-up scene (ConditionScenes.cs): 1 clear, 2 fair heaps, 3 tall heaps, 4 overcast sheet, 5 closed cells, 6 open cells, 7 rows,
 #                   8 deep rain deck, 9 front with towers in it, 10 scattered thunderstorms, 11 one great storm, 12 high sheet over heaps, 13 fog, 14 mixed
 #   -Scene all      all of them, one after another, each in a process of its own
@@ -93,7 +95,8 @@ if ($SettingsFile) {
 }
 foreach ($pair in ($Set -split "," | Where-Object { $_ })) {
     $name, $value = $pair.Split("=")
-    if ($name.StartsWith("Sky.")) { $plugin.GetType("WeatherSurfaces.Sky").GetField($name.Substring(4), $all).SetValue($null, [float]$value) }
+    if ($name -eq "Sky.TestGround") { $plugin.GetType("WeatherSurfaces.Sky").GetField("TestGround", $all).SetValue($null, [string]$value) }
+    elseif ($name.StartsWith("Sky.")) { $plugin.GetType("WeatherSurfaces.Sky").GetField($name.Substring(4), $all).SetValue($null, [float]$value) }
     else { $plugin.GetType("WeatherSurfaces.WeatherState").GetField($name, $all).SetValue($null, [float]$value) }
 }
 if ($Hardware) { $plugin.GetType("WeatherSurfaces.Sky").GetField("TestHardware", $all).SetValue($null, [float]1) }
