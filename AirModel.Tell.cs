@@ -30,10 +30,35 @@ namespace WeatherSurfaces
             }
         }
 
+        /// <summary>How far over the land round here the air that rises gets damp enough for cloud, metres (next to nothing in fog): for whoever wants to know how dry the air is, whatever height the cloud itself then keeps to.</summary>
+        public readonly float[] Over = new float[N];
+        private readonly float[] _level = new float[N], _levelC = new float[CN], _inner = new float[N];
+
+        // How far round the base of cloud is evened out, radians: one and a half times the weather's depth.
+        private float LevelReach { get { return MathHelper.Clamp(1.5f * Depth / R, 0.06f, 0.3f); } }
+
+        /// <summary>
+        /// What a place has to know of the country round it before its heights can be told.
+        ///
+        /// The base of low cloud is a level of its own. It is where rising air gets damp enough, and the air under a sheet of cloud has been stirred together over a wide country: so it does not climb
+        /// with the land. Mountains stand in the cloud, or look out of it. (It was told from the land 3.6 km round: over the foot of a range it rose by 2,700 m in 8 km, the sheet lay on the mountains like
+        /// a carpet, and from the side that was a smooth mound of cloud several kilometres high.)
+        ///
+        /// And a sheet has an edge to it: it is neither as deep there nor as even as inside. `_inner`: how much of the sky is full round a place.
+        /// </summary>
+        private void Level()
+        {
+            for (int i = 0; i < N; i++) _level[i] = OverLand(i);
+            Mean(_level, _levelC); Smooth(_levelC, CW, CH, CCos, LevelReach, 2); Spread(_levelC, _level);
+            for (int i = 0; i < N; i++) _level[i] += Country[i];
+            Array.Copy(Cover, _inner, N); Smooth(_inner, W, H, Cos, 0.4f * Depth / R, 2);
+        }
+        private float OverLand(int i) { return Math.Max(BaseOver[i] * (1f - 0.45f * Layer[i]), 0.03f * Depth); }      // rain fills the air under a deep deck
+
         /// <summary>The weather as everything else is told of it: every number of every cell, from what the last step found.</summary>
         public void Tell(Condition[] cells)
         {
-            Spread(CSteerE, _upE); Spread(CSteerN, _upN); Dips();
+            Spread(CSteerE, _upE); Spread(CSteerN, _upN); Dips(); Level();
             float D = Depth, tall = D / 5700f, perLid = 1f / Math.Max(By.Lid, 0.1f), lifts = 7f * (float)Math.Sqrt(Gravity / 9.81f / Math.Max(Density, 0.05f));
             Bands(cy =>
             {
@@ -49,17 +74,19 @@ namespace WeatherSurfaces
                     c.Freeze = land + (c.Air - Colder[i]) * D / 65f;                // (Conditions.FreezeHeight, from the land round here up)
                     float warm = Sat((c.Air - Colder[i] + 10f) / 40f);
 
-                    // Heights, from the land round here up: cloud does not follow single hills, their tops stand in it.
-                    float over = Math.Max(BaseOver[i] * (1f - 0.45f * layered), 0.03f * D);                     // rain fills the air under a deep deck
+                    // Heights: how far over the land the cloud would begin, and how deep it is; then the level its base keeps to (see Level). Only fog lies on the land itself.
+                    float over = OverLand(i), country = Country[i];
                     float lid = over + Math.Max(Mixed[i] * AirRules.LidOver - over, 0.04f * D * (1f + cover)) * perLid;
-                    float baseOver = over + (0.0026f * D - over) * fogs; lid += (0.04f * D - lid) * fogs;
-                    c.Base = land + baseOver;
-                    c.Top = Math.Max(0.5f * land + D * (0.80f + 0.30f * warm), c.Base + 0.35f * D);
-                    c.Lid = Math.Min(land + lid, c.Top - 0.05f * D);
+                    Over[i] = over + (0.0026f * D - over) * fogs; lid += (0.04f * D - lid) * fogs;
+                    c.Base = _level[i] + (land + 0.0026f * D - _level[i]) * fogs;
+                    c.Top = Math.Max(0.5f * country + D * (0.80f + 0.30f * warm), c.Base + 0.35f * D);
+                    c.Lid = Math.Min(c.Base + lid - Over[i], c.Top - 0.05f * D);
 
-                    c.Low = Math.Max(cover, fog);
+                    // (Quite full only where the sky round about is full too, so that a sheet ends in lumps and gaps over a few kilometres and not in an upright wall.)
+                    c.Low = Math.Max(Math.Min(cover, 0.92f + 0.08f * Ease(0.6f, 0.97f, _inner[i])), fog);
                     c.Layered = Math.Max(cover > 0.02f ? layered / cover * Ease(0.05f, 0.4f, layered) : 0f, 0.2f * Sat((TopFull[i] - 0.9f) * 5f) * (1f - Sat(rises)));
-                    c.Deck = Math.Min(D * (0.06f + 0.65f * layered * Sat((HighDampF[i] - 0.3f) * 2f)), 0.8f * (c.Top - c.Base)); c.Deck += (c.Lid - c.Base - c.Deck) * fogs;
+                    float deep = D * (0.06f + 0.65f * layered * Sat((HighDampF[i] - 0.3f) * 2f)), shallow = Math.Min(Math.Max(c.Lid - c.Base, 0.2f * D), deep);
+                    c.Deck = Math.Min(shallow + (deep - shallow) * Ease(0.3f, 0.85f, _inner[i]), 0.8f * (c.Top - c.Base)); c.Deck += (c.Lid - c.Base - c.Deck) * fogs;
 
                     // Cold air over warm wet ground boils in open rings; a wide sheet under sinking air that nothing heats lies in closed ones.
                     float open = Sat(under * 1.5f) * Sat(AirWater[i] * 1.5f) * Sat((wind - 4f) / 6f), closed = Sat((cover - 0.5f) * 2.5f) * Sat(0.3f + Sinks[i] - under) * (1f - Sat(rises * 1.2f));
@@ -72,7 +99,7 @@ namespace WeatherSurfaces
 
                     c.High = high;
                     c.HighDeep = D * (0.04f + 0.16f * high);
-                    c.HighBase = Math.Max(Math.Min(0.5f * land + D * (0.72f + 0.08f * warm), c.Top - c.HighDeep), c.Base + c.Deck + 0.02f * D);
+                    c.HighBase = Math.Max(Math.Min(0.5f * country + D * (0.72f + 0.08f * warm), c.Top - c.HighDeep), c.Base + c.Deck + 0.02f * D);
 
                     float r = blow * (1f + 0.35f * Math.Min(rises, 1.5f)) / (lifts * (1f + Land.Rough[i])),     // (rising air brings the wind from higher up down in gusts)
                           loose = Land.Dust[i] * (1f - Sat(3f * Soil[i])) * (1f - Land.Frozen[i]);
@@ -101,7 +128,7 @@ namespace WeatherSurfaces
                 map[i * 4] = Byte(0.42f * c.Low + 0.58f * Math.Max(c.Steady, 0.5f * c.Drizzle)); map[i * 4 + 1] = Byte(rains * By.Rain);
                 map[i * 4 + 2] = Byte(0.5f + c.WindE / 80f); map[i * 4 + 3] = Byte(0.5f + c.WindN / 80f);
                 lift[i * 4] = Byte(Math.Max(Land.Height[i], 0f) / liftSpan);
-                lift[i * 4 + 1] = Byte((c.Base - Math.Max(Region[i], 0f)) / dryLift);
+                lift[i * 4 + 1] = Byte(Over[i] / dryLift);
                 lift[i * 4 + 2] = Byte((0.10f * Math.Min(c.Rising, 1.5f) + 0.30f * Math.Min(c.Rising * c.Unstable, 2.5f) * Sat(Showers[i] * 40f)) / 2f);
                 float climb = (CloudE[i] * RiseE[i] + CloudN[i] * RiseN[i]) / 1.5f; lift[i * 4 + 3] = Byte(Sat(climb) * 0.8f / 1.2f);
             }

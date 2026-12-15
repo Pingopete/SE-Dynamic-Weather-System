@@ -163,6 +163,15 @@ namespace WeatherSurfaces
             return text.ToString();
         }
 
+        /// <summary>For choosing how far the base of cloud is evened out: for several reaches, how steep it would be and how much of the land would stand over it.</summary>
+        public static string Reaches(int steps)
+        {
+            WeatherMap.SelfCheck(steps, out string _);
+            var text = new StringBuilder();
+            WeatherMap.TourReaches(text);
+            return text.ToString();
+        }
+
         // How steep the heights are and how sharp the edges of closed sky: over all places with cloud, half a cell apart.
         private static void Steepness(ConditionsView view, StringBuilder text)
         {
@@ -411,6 +420,55 @@ namespace WeatherSurfaces
 
     internal sealed unsafe partial class WeatherMap
     {
+        internal static void TourReaches(System.Text.StringBuilder text)
+        {
+            AirModel air = _now._air;
+            float D = air.Depth, R = air.Land.Radius;
+            var over = new float[Globe.N];
+            var land = new float[Globe.N];
+            var a = new float[Globe.CN];
+            var b = new float[Globe.N];
+            for (int i = 0; i < Globe.N; i++)
+            {
+                land[i] = Math.Max(air.Region[i], 0f);
+                over[i] = Math.Max(air.BaseOver[i] * (1f - 0.45f * air.Layer[i]), 0.03f * D);
+            }
+
+            text.AppendLine(string.Format(System.Globalization.CultureInfo.InvariantCulture, "depth {0:0}, radius {1:0}", D, R));
+            foreach (float reach in new[] { 0f, 0.5f, 1f, 1.5f, 2f, 3f })
+            {
+                for (int i = 0; i < Globe.N; i++) b[i] = land[i] + over[i];
+                if (reach > 0f)
+                {
+                    Globe.Mean(b, a);
+                    Globe.Smooth(a, Globe.CW, Globe.CH, Globe.CCos, reach * D / R, 2);
+                    Globe.Spread(a, b);
+                }
+
+                var slopes = new System.Collections.Generic.List<float>();
+                double all = 0, over0 = 0, over500 = 0, over1000 = 0, flat = 0, flatOver = 0, under100 = 0;
+                float cell = Globe.Step * R;
+                for (int y = 2; y < Globe.H - 2; y++)
+                    for (int x = 0; x < Globe.W; x++)
+                    {
+                        int i = x + y * Globe.W, e = (x + 1) % Globe.W + y * Globe.W;
+                        float be = (b[e] - b[i]) / (cell * Globe.Cos[y]), bn = (b[i + Globe.W] - b[i]) / cell, area = Globe.Cos[y], ground = air.Land.Height[i];
+                        slopes.Add((float)Math.Sqrt(be * be + bn * bn));
+                        if (ground <= 1f) continue;
+                        all += area;
+                        if (ground > b[i]) over0 += area;
+                        if (ground > b[i] + 500f) over500 += area;
+                        if (ground > b[i] + 1000f) over1000 += area;
+                        if (ground > b[i] - 100f) under100 += area;
+                        if (air.Land.Steep[i] < 0.25f && ground > 1500f) { flat += area; if (ground > b[i]) flatOver += area; }
+                    }
+
+                slopes.Sort();
+                text.AppendLine(string.Format(System.Globalization.CultureInfo.InvariantCulture, "evened over {0:0.0} depths: slope 90% under {1:0.000}, 99% under {2:0.000}, most {3:0.00}; of the land {4:0.0}% stands over the base, {5:0.0}% by 500 m, {6:0.0}% by 1000 m, {10:0.0}% within 100 m under it or over it; of the high level land (over 1500 m, {7:0.0}% of the land) {8:0.0}% stands over it ({9:0} m a cell)",
+                    reach, slopes[(int)(slopes.Count * 0.9)], slopes[(int)(slopes.Count * 0.99)], slopes[slopes.Count - 1], 100 * over0 / all, 100 * over500 / all, 100 * over1000 / all, 100 * flat / all, 100 * flatOver / Math.Max(flat, 1e-6), cell, 100 * under100 / all));
+            }
+        }
+
         /// <summary>For the tour: how high the ground is at a place and the land round it as the model's cloud goes by it, metres over the low ground.</summary>
         internal static void TourGround(Vector3 way, out float ground, out float region)
         {

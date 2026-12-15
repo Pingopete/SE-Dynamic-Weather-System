@@ -28,8 +28,8 @@ Line PSLine(float4 at : SV_Position)
     Place a = PlaceAt(s, true);
     float2 uv = 0.5 + 0.5 * s.m / s.half;
     // (The cells alone, without the even sheet.)
-    float k = SliceOf(a.z, nestE[(uint)s.level].w), layer = min(floor(k / 3.0), 6.0), f = k - layer * 3.0;
-    float4 four = CloudSlices.SampleLevel(Smooth, float3(uv, s.level * 8.0 + layer), 0);
+    float k = SliceOf(a.z, nestE[(uint)s.level].w, s.level), layer = min(floor(k / 3.0), SliceLayers(s.level) - 1.0), f = k - layer * 3.0;
+    float4 four = CloudSlices.SampleLevel(Smooth, float3(uv, SliceFirst(s.level) + layer), 0);
     float3 g = f - float3(1, 2, 3);
     float cells = dot(four, float4(-g.x * g.y * g.z / 6.0, f * g.y * g.z * 0.5, -f * g.x * g.z * 0.5, f * g.x * g.y / 6.0));
     o.a = float4(t, s.height, a.z, a.inside);

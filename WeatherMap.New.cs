@@ -716,7 +716,7 @@ namespace WeatherSurfaces
                     Updraft[at] = 0.10f * Math.Min(rises, 1.5f) + 0.30f * Math.Min(rises * air.Breaks[at], 2.5f) * AirModel.Sat(40f * air.Showers[at]);
                     Climb[at] = 0.8f * AirModel.Sat((air.CloudE[at] * air.RiseE[at] + air.CloudN[at] * air.RiseN[at]) / 1.5f);
                     Warm[at] = ts;
-                    float dry = AirModel.Sat((cells[at].Base - Math.Max(air.Region[at], 0f)) * perDry);
+                    float dry = AirModel.Sat(air.Over[at] * perDry);
                     _humid[at] = (1f - dry) * MathHelper.Clamp(Saturation(ts), 0.05f, 1f);
                     High[at] = _lowShare + Math.Max(_land.Height[at], 0f) * perSpan;
                     Wet[at] = air.AirWater[at] + (1f - air.AirWater[at]) * 0.6f * air.Soil[at];
