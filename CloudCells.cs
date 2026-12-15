@@ -110,6 +110,13 @@ namespace WeatherSurfaces
             return (float)Math.Min(Math.Sqrt(PatchesMost / Math.PI) * _rule.Spacing[kind], 1.5 * _rule.Radius);
         }
 
+        // (From high up more of the small ones are in view, and they are still a few points of the screen wide: up to three times as many of them. In steps, so that the reach does not move all the time.)
+        private static float SmallReach(float above)
+        {
+            float more = above > 3f * _rule.Depth ? 3f : above > 1.5f * _rule.Depth ? 2f : 1f;
+            return (float)Math.Min(Math.Sqrt(more) * Reach(0), 1.5 * _rule.Radius);
+        }
+
         private static void Begin(ConditionsView view, Vector3 foot, float above)
         {
             CloudInterval into = null;
@@ -117,6 +124,7 @@ namespace WeatherSurfaces
                 if (one != _now && (into == null || one.Number < into.Number))
                     into = one;
             CellRule rule = _rule;
+            float[] reach = { SmallReach(above), Reach(1), Reach(2) };
             double rate = view.Rate, clock = view.Clock;
             // How long it is good for: half a second of the player's time, and never under ten seconds of the weather's (over a longer one the straight lines that join its
             // two ends show), nor so short that the next is not ready in time.
@@ -149,7 +157,7 @@ namespace WeatherSurfaces
                             To.Make(last.Weather && last.Key == first.Key ? last : first, end);
                     }
 
-                    into.Make(rule, From, To, foot, new[] { Reach(0), Reach(1), Reach(2) }, above);
+                    into.Make(rule, From, To, foot, reach, above);
                 }
 
                 _took = 0.7 * _took + 0.3 * (Stopwatch.GetTimestamp() - began) / Stopwatch.Frequency;
