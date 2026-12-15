@@ -39,11 +39,11 @@ namespace WeatherSurfaces
         public float Filled;            // 0 a heap of its own, 1 part of a closed sheet
         public float Even;              // -1 to 1: how much thicker or thinner than the rest the sheet is here
         public float Vigour, Ragged;
-        public float Rain, Charge;      // 0 to 1: how hard it rains out of its middle; how much lightning it makes
+        public float Rain, Charge;      // 0 to 1: how hard a shower comes out of its middle; how much lightning it makes
         public float Anvil;             // 0 to 1: how much of it has spread out under the top of the weather
         public float Rim;               // metres to the nearest rim between two large patches
         public float Power;             // organisers: square metres added to its distance squared while it comes and goes
-        public float Pool, PoolRadius;  // large ones: cold air that the patch's last storm left lying on the ground: how much, 0 to 1, and how far it has spread, metres
+        public float Pool, PoolRadius;  // large ones: the cold air that comes down with its rain and runs out over the ground round it: how much, 0 to 1, and how far it has got, metres
         public Vector3 Lean;            // metres sideways for each metre up
         public float Base, Freeze;      // metres over the low ground: the cloud base here, and freezing
     }
