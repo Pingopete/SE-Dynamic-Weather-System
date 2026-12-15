@@ -102,6 +102,9 @@ namespace WeatherSurfaces
         public Vector3 Sun = Vector3.Up, SunAxis;
         public float DaySeconds;
 
+        /// <summary>The way the sun goes over this world, and what follows from it: the poles, the equator, the spin (SunPath.cs). Never null.</summary>
+        public SunPath Path = SunPath.MadeUp;
+
         /// <summary>The count of updates.</summary>
         public long Number;
     }
@@ -177,6 +180,8 @@ namespace WeatherSurfaces
                 {
                     SkyRole.Held = SkyRole.Rival = GroundRole.Held = GroundRole.Rival = null;
                     Known.Clear();
+                    GroundSurvey.Reset();
+                    SunPath.Reset();
                     _heldBefore = null;     // (planets held before a hot reload were another world's, if there is no world now)
                     _now = Empty;
                     return;
@@ -205,7 +210,7 @@ namespace WeatherSurfaces
             }
         }
 
-        private static bool _failed;
+        private static bool _failed, _sunFailed;
 
         /// <summary>On unload: lets go of the game's planets.</summary>
         public static void Reset()
@@ -217,6 +222,9 @@ namespace WeatherSurfaces
             _heldBefore = null;
             _oldHeld = null;
             _now = Empty;
+            GroundSurvey.Reset();
+            GroundWords.Reset();
+            SunPath.Reset();
         }
 
         // ---- across a hot reload ------------------------------------------------------------------------------------
@@ -231,6 +239,7 @@ namespace WeatherSurfaces
         /// </summary>
         public static void Leave()
         {
+            GroundSurvey.Leave();
             Survey survey = _survey;
             ReloadRecord.Leave("planets", new object[]
             {
@@ -389,14 +398,19 @@ namespace WeatherSurfaces
             try
             {
                 frame.Sun = MySector.DirectionToSunNormalized;
-                frame.SunAxis = MySector.SunProperties.SunRotationAxis;
-                var settings = MySession.Static.Settings;
-                frame.DaySeconds = settings != null && settings.EnableSunRotation ? Math.Max(settings.SunRotationIntervalMinutes, 0f) * 60f : 0f;
+                frame.Path = SunPath.Update();
             }
-            catch
+            catch (Exception ex)
             {
-                frame.DaySeconds = 0f;
+                // (The path as it was last known goes on being used. Said once: this runs sixty times a second.)
+                frame.Path = SunPath.Now;
+                if (!_sunFailed)
+                    Plugin.Log("Planet context: how the sun goes could not be read: " + ex);
+                _sunFailed = true;
             }
+
+            frame.SunAxis = (Vector3)frame.Path.Axis;
+            frame.DaySeconds = (float)frame.Path.DaySeconds;
         }
 
         // ---- the rule ------------------------------------------------------------------------------------------
@@ -515,6 +529,7 @@ namespace WeatherSurfaces
         public static void Surveyed(long key, float lowShare, float lowGround)
         {
             _survey = new Survey { Key = key, LowShare = lowShare, LowGround = lowGround };
+            GroundSurvey.LowGroundIs(key, lowGround);
             PlanetFrame now = _now;
             if (now.Sky == null || now.Sky.Key != key)
                 return;
@@ -523,7 +538,7 @@ namespace WeatherSurfaces
             _now = new PlanetFrame
             {
                 Sky = now.Sky, Ground = now.Ground, OnSkyPlanet = now.OnSkyPlanet, Presence = now.Presence, SkyDistance = now.SkyDistance, GroundDistance = now.GroundDistance,
-                GroundKnown = true, LowShare = lowShare, LowGround = lowGround, Sun = now.Sun, SunAxis = now.SunAxis, DaySeconds = now.DaySeconds, Number = now.Number
+                GroundKnown = true, LowShare = lowShare, LowGround = lowGround, Sun = now.Sun, SunAxis = now.SunAxis, DaySeconds = now.DaySeconds, Path = now.Path, Number = now.Number
             };
         }
 
@@ -682,7 +697,10 @@ namespace WeatherSurfaces
                 sb.Append("; standing on ").Append(Describe(frame.Ground));
             else if (frame.Ground == null && frame.Sky != null)
                 sb.Append(", out of all gravity");
-            sb.Append("; day ").Append(frame.DaySeconds > 0f ? (frame.DaySeconds / 60f).ToString("0", c) + " min" : "not turning").Append('.');
+            sb.Append("; ").Append(frame.Path.Says(frame.Sky != null ? frame.Sky.Radius : 0f));
+            if (frame.Sky != null)
+                sb.Append("; ").Append(GroundSurvey.Says(frame.Sky.Key));
+            sb.Append('.');
             if (WeatherState.PlanetCheck > 0.5f)
                 sb.Append(' ').Append(CheckSays());
             return sb.ToString();

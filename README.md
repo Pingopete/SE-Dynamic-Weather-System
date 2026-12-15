@@ -29,6 +29,18 @@ flow = wind velocity + fall velocity - the object's own velocity
 - **Rooms fill and clear gradually.** Each cell holds a share, 0 to 1, of its grid's build-up. An open cell's share rises at the build rate while the storm delivers; a sealed cell's falls at the fade rate. Open an airlock and it fills from where it was; close it and it clears. The share scales the amount before the patches are worked out, so the layer grows and shrinks rather than fading in or switching on.
 - **In the shader** a pixel finds the tracked object whose box contains it, blends that object's six amounts by the way the surface faces, scales by the cell's share, and grows patches from that amount. A character's record applies only to the character's own (skinned) mesh, not to the floor and walls inside its box.
 
+### The ground of the planet
+
+`Survey.cs` reads what the whole planet's ground is like, as weather feels it, on a map of 512 by 256 cells: real height over the low ground, steepness and which way the slope faces, and for each surface how it heats, how much water it gives the air, how rough it is, how much loose dust lies on it, how bright it is, how much of it is frozen and how much stands under trees. These are numbers from 0 to 1, not classes, and a cell reads five spots, so it can be part rock and part meadow. The weather drawn today does not use it yet; it is there for the new weather model.
+
+What a surface is taken to be is decided in this order: a file of yours for that planet; the words in the surface's own name (whole words, so "old" is not found in Gold or Mold, and muddy ice is ice); what the planet's maker has growing on it; the game's own type label, only as a last resort; and failing all of that something middling. A planet never seen before has a coarse answer at once and the full one some half a minute later. The menu's status and `/ws planet` say how it stands, and when it is done the game log lists every surface, what it was taken for, why, and its numbers.
+
+If a surface is taken for the wrong thing, write a small text file `ground-<planet>.txt` in `%AppData%\SpaceEngineers\WeatherSurfaces`. `ground-overrides-example.txt` beside this file shows how.
+
+`tools\survey-list.ps1` prints the same list for every stock planet and the installed modded ones without the game, from their own files, and draws the maps.
+
+`SunPath.cs` holds the way the sun goes over the world, read from the game's own sun: the line it goes round (so where the poles and the equator are), the length of the day, where the sun stands at any time of the weather's own clock, and how hard the planet spins against its sun (not at all if the sun stands still).
+
 ### Rain
 
 Rain is the third material. Like every material it has two layers. The slow one is the surface getting wet: darker where the material soaks it up and shinier everywhere, built up and faded by the same per-object records as snow. The quick one is the rain arriving: drops, which follow how hard it is raining now (eased over a few seconds), not how wet the surface has become.
@@ -121,7 +133,7 @@ AUTO is a stand-in for now: direction is the way the game's current storm is tra
 | `/ws retry`, `/ws retry status` | Try again every part that has stopped on an error (the light volume, the air grid, the cloud drawing, cloud shadow in the game's sunlight, the weather model and its stepping). A stopped part is tried again by itself after 5 seconds and once more after 30; its switch in the menu is never changed and reads ON: STOPPED meanwhile. With `status`, only says what is stopped and why |
 | `/ws ground 1` to `5`, `/ws ground off`, `/ws ground` | Ground fault view: terrain in flat colours that say why lying snow is or is not drawn (1 ran, 2 which store, 3 what is stored, 4 what removed it, 5 planet record against the square). Alone: how things stand, in words. Not saved |
 | `/ws farshadow volume on` or `off`, `/ws farshadow shift on` or `off`, `/ws farshadow off`, `/ws farshadow` | Two tests for far cloud shadows dropping below the ground on a very large planet: ground shadow worked out without the light volume, and the cloud base's far-ground shift left out. Alone: how they stand. Not saved |
-| `/ws planet`, `/ws planet check on` or `off` | Which planet the plugin has itself on and what it read of it: radii, relief, where the air ends, gravity, the day. With the check on, the four old separate planet lookups are run beside the one record and the updates on which they differ are counted (in the same line, and in the log every ten seconds). Not saved; nothing is drawn differently. |
+| `/ws planet`, `/ws planet check on` or `off` | Which planet the plugin has itself on and what it read of it: radii, relief, where the air ends, gravity, the day, whether the sun moves, how hard the planet spins against it, and how the survey of its ground stands. With the check on, the four old separate planet lookups are run beside the one record and the updates on which they differ are counted (in the same line, and in the log every ten seconds). Not saved; nothing is drawn differently. |
 | `/ws menu` | Open or close the menu |
 | `/ws reload` | Rebuild the shader override and reload the game's shaders |
 | `/ws hotreload` | Swap in the newest built DLL without restarting |
@@ -164,6 +176,8 @@ powershell -ExecutionPolicy Bypass -File "D:\Projects\Space Engineers Stuff\Plug
 ```
 
 All three run without the game. `sim-check.ps1` runs the rain drop simulation on a real graphics device, checks that it draws, and can write a water map to a picture. `check.ps1` compiles the override against the installed game's block, character and terrain shaders, reads the plugin's buffer layout back out of the compiled shader and compares it with what the plugin writes, applies every game patch, and tests the sealed-room flood, the position maths and the build-up rules. `hotreload-check.ps1` starts the bootstrap, reloads twice and checks the game patches always belong to the newest copy. It also checks that what one copy hands to the next arrives (the weather bit for bit). `state-check.ps1` runs the weather model, copies its whole state out to bytes and back, runs it on, and requires the result to be the same as a run never interrupted. Run both after a game update.
+
+`survey-list.ps1 -Check` tests what surfaces are taken for, the sun's path against the game's own sums, and the reading of the ground from start to finish on the stock planet's own maps, with a hot reload in the middle of it. Without `-Check` it lists every surface of every planet.
 
 ## Open issues
 
