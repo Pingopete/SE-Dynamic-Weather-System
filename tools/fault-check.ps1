@@ -78,10 +78,15 @@ public static class WsFaultCheck
 
     static void Must(bool holds, string what)
     {
+        string apart = _apart;
+        _apart = "";
         if (holds) { Say("  ok     " + what); return; }
         _faults++;
-        Say("  FAULT  " + what);
+        Say("  FAULT  " + what + apart);
     }
+
+    // How far apart the last two pictures compared were, for the line that fails by it.
+    static string _apart = "";
 
     static Type _sky, _state, _faultsType, _settings, _map;
     static float _clock = 1000f;
@@ -434,9 +439,20 @@ public static class WsFaultCheck
                 var q = new byte[y.Stride * b.Height];
                 System.Runtime.InteropServices.Marshal.Copy(x.Scan0, p, 0, p.Length);
                 System.Runtime.InteropServices.Marshal.Copy(y.Scan0, q, 0, q.Length);
-                int differ = 0;
+                int differ = 0, most = 0, left = a.Width, top = a.Height, right = 0, bottom = 0;
                 for (int n = 0; n < p.Length; n += 4)
-                    if (p[n] != q[n] || p[n + 1] != q[n + 1] || p[n + 2] != q[n + 2] || p[n + 3] != q[n + 3]) differ++;
+                {
+                    int by = 0;
+                    for (int c = 0; c < 4; c++) by = Math.Max(by, Math.Abs(p[n + c] - q[n + c]));
+                    if (by == 0) continue;
+                    int column = n % x.Stride / 4, row = n / x.Stride;
+                    differ++;
+                    most = Math.Max(most, by);
+                    left = Math.Min(left, column); right = Math.Max(right, column);
+                    top = Math.Min(top, row); bottom = Math.Max(bottom, row);
+                }
+
+                if (differ > 0) _apart = " (" + differ + " of " + p.Length / 4 + " pixels differ, by " + most + " of 255 at most, between " + left + ", " + top + " and " + right + ", " + bottom + ")";
                 return differ;
             }
             finally { a.UnlockBits(x); b.UnlockBits(y); }
