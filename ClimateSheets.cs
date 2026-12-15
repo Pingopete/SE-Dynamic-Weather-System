@@ -284,7 +284,7 @@ namespace WeatherSurfaces
         // What must be said, and what must not be, of the middle of each made-up scene (ConditionScenes.Names), and what most hours there must be counted as.
         private static readonly string[] Must =
         {
-            "", "Clear", "Scattered|heaps", "tall heaps|towers", "Overcast", "closed cells", "Open rings", "rows along the wind", "deep layer|rain", "front", "thunder", "thunder", "high", "Fog", ""
+            "", "Clear", "Scattered|heaps", "tall heaps|towers", "Overcast", "closed cells", "Open rings", "rows along the wind", "heavy rain", "front", "thunder", "thunder", "high", "Fog", ""
         };
 
         private static readonly WeatherKind?[] MustCount =
@@ -303,13 +303,20 @@ namespace WeatherSurfaces
             Vector3 right = Vector3.Cross(Conditions.North(middle), middle);
             Say("The made-up scenes in words (weather " + N(depth, "#,0") + " m deep, on ground at the low level), and what hours there are counted as:");
             double saying = 0.0;
+            for (int scene = 1; scene < ConditionScenes.Names.Length; scene++)     // (said once before it is timed: the first time, the saying itself is still being made ready)
+            {
+                Conditions.Publish(ConditionScenes.Make(scene, middle, right, low, depth));
+                using (ConditionsView now = Conditions.Take())
+                    WeatherWords.Say(now, middle, 0f, null, frame.Path, Vector3.Zero, 3);
+            }
+
             for (int scene = 1; scene < ConditionScenes.Names.Length; scene++)
             {
                 Conditions.Publish(ConditionScenes.Make(scene, middle, right, low, depth));
                 using (ConditionsView now = Conditions.Take())
                 {
                     long began = Stopwatch.GetTimestamp();
-                    string said = WeatherWords.Say(now, middle, 0f, frame.Path, Conditions.North(middle), 3);
+                    string said = WeatherWords.Say(now, middle, 0f, null, frame.Path, Conditions.North(middle), 3);
                     saying += (Stopwatch.GetTimestamp() - began) * 1000.0 / Stopwatch.Frequency;
                     Condition c = now.At(middle);
                     double[] hours = HoursOf(ref c, depth);
@@ -336,7 +343,7 @@ namespace WeatherSurfaces
                     for (int n = 0; n < 400; n++)
                     {
                         Vector3 way = Conditions.Way((n * 127 + 13) % Conditions.Wide, (n * 61 + 7) % Conditions.Tall);
-                        string text = WeatherWords.Say(now, way, n * 7 % 4000, frame.Path, n % 2 == 0 ? way : Conditions.East(way), n % 4);
+                        string text = WeatherWords.Say(now, way, n * 7 % 4000, null, frame.Path, n % 2 == 0 ? way : Conditions.East(way), n % 4);
                         said1++;
                         if (text.Length >= 20 && text.IndexOf("NaN", StringComparison.Ordinal) < 0 && text.IndexOf("Infinity", StringComparison.Ordinal) < 0)
                             continue;
@@ -360,7 +367,7 @@ namespace WeatherSurfaces
             // With no weather, words for that and nothing else.
             Conditions.Clear();
             using (ConditionsView now = Conditions.Take())
-                Judge(WeatherWords.Say(now, middle, 0f, frame.Path, Vector3.Zero, 2) == "No weather", "a planet without weather is told as that");
+                Judge(WeatherWords.Say(now, middle, 0f, null, frame.Path, Vector3.Zero, 2) == "No weather", "a planet without weather is told as that");
         }
 
         // What the hours of a place come to whose conditions never change: a thousand of them, on a planet with a day of two hours (looked at two or three times each).
@@ -432,7 +439,7 @@ namespace WeatherSurfaces
             Judge(Hour(rain, new WeatherMoment { Shower = true }, new WeatherMoment { Shower = true }) == WeatherKind.Showers && Hour(new WeatherMoment { Drizzle = true }) == WeatherKind.Drizzle, "an hour of rain goes by what fell longest");
             Judge(Hour(new WeatherMoment { Steady = true, Snowy = true }, dry) == WeatherKind.Snow, "what falls as snow is snow");
             Judge(Hour(new WeatherMoment { Cover = 1f, InCloud = true }) == WeatherKind.Fog && Hour(new WeatherMoment { Cover = 0.2f, Dusty = true }) == WeatherKind.Dust, "fog and dust fill an hour in which nothing falls");
-            Judge(Hour(new WeatherMoment { Cover = 1f, Steady = true, Flashes = 0.3f }) == WeatherKind.Thunder && Hour(new WeatherMoment { Cover = 1f, Flashes = 3f }) == WeatherKind.ManyThunder && Hour(new WeatherMoment { Cover = 1f, Flashes = 0.1f }) == WeatherKind.Overcast, "thunder comes before everything else, once it is heard");
+            Judge(Hour(new WeatherMoment { Cover = 1f, Steady = true, Flashes = 0.3f }) == WeatherKind.Thunder && Hour(new WeatherMoment { Cover = 1f, Flashes = 4f }) == WeatherKind.ManyThunder && Hour(new WeatherMoment { Cover = 1f, Flashes = 0.1f }) == WeatherKind.Overcast, "thunder comes before everything else, once it is heard");
 
             // (A shower that passes over in an hour of a day of 24 hours: a look in four, each of a quarter of an hour.)
             var long1 = new HourTally();

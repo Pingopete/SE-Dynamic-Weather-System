@@ -59,6 +59,7 @@ namespace WeatherSurfaces
         public static readonly float Snow = Put("Snow", 0.5f, "of what falls: from here it counts as snow");
         public static readonly float Dust = Put("Dust", 0.15f, "of the most there can be: from here dust in the air counts");
         public static readonly float Hearing = Put("Hearing", 2f, "weather depths: how far off a storm is still heard (11 km on the stock planet)");
+        public static readonly float FullStorm = Put("FullStorm", 6f, "flashes a minute from a storm at its strongest, and less in step with its charge: what the lightning is to give at a setting of 1");
 
         // ---- an hour ------------------------------------------------------------------------------------------------
 
@@ -66,7 +67,7 @@ namespace WeatherSurfaces
         public static readonly float Passes = Put("Passes", 300f, "seconds: and if something falls for so long that is enough, however long the hour is: as long as a shower takes to pass over");
         public static readonly float HourFills = Put("HourFills", 0.5f, "of an hour: if there is fog, or dust, for so long, and nothing falls, the hour is one of that");
         public static readonly float Heard = Put("Heard", 1f, "flashes within hearing in an hour: from here the hour is one of thunder, whatever else there is");
-        public static readonly float Frequent = Put("Frequent", 1f, "flashes a minute within hearing: from here the thunder is frequent, under it sparse");
+        public static readonly float Frequent = Put("Frequent", 3f, "flashes a minute within hearing: from here the thunder is frequent, under it sparse");
 
         // ---- a day --------------------------------------------------------------------------------------------------
 
@@ -99,6 +100,9 @@ namespace WeatherSurfaces
         // The least height a cell rains from (a share of the depth), and the steps the sums are taken in: over how strong a cell
         // is next to the middling one (a bell curve, as the cells draw it), over how surely its patch has one, and over its life.
         private const float RainsFrom = 0.26f, Strongest = 2.2f;
+
+        // The least charge a cell counts as a storm with (CloudAsk.Storms).
+        private const float LeastCharge = 0.03f;
         private const int Bells = 11, Ages = 8, Keeps = 5;
         private static readonly float[] Bell = new float[Bells], BellShare = new float[Bells];
         private static readonly float[] Grown = new float[Ages], Widened = new float[Ages], Raining = new float[Ages], Lasting = new float[Ages];
@@ -152,7 +156,7 @@ namespace WeatherSurfaces
             float share = (1f - 0.3f * Sat(c.Open)) * (1f - 0.5f * Sat(c.Rows));
             float wanted = -(float)Math.Log(1f - Math.Min(low / share, 0.985f)), asked = wanted / Math.Max(natural, 0.01f);
             float active = 1f - (float)Math.Exp(-1.6f * asked), swollen = Math.Min((float)Math.Sqrt(Math.Max(asked / Math.Max(active, 0.05f), 1f)), 1.35f);
-            float edge = active * 1.24f - 0.12f, foot = c.Base / depth, ice = (c.Base - c.Freeze) / depth;
+            float edge = active * 1.24f - 0.12f, ice = (c.Base - c.Freeze) / depth;
 
             double rain = 0.0, storms = 0.0, flashes = 0.0;
             for (int k = 1; k < 3; k++)     // (the small ones never get high enough to rain)
@@ -183,10 +187,11 @@ namespace WeatherSurfaces
                             rain += counts * Sat((falls - KindLimit.Shower) / (0.5f * KindLimit.Shower) + 0.5f) * Math.PI * 0.5625 * across * across;
 
                             float charge = Sat((ice + stands) / 0.35f - 0.2f) * Sat(strength * Lasting[a] - 1f);
-                            if (charge * charge < 0.03f)
+                            charge *= charge;
+                            if (charge < LeastCharge)
                                 continue;
                             storms += counts;
-                            flashes += counts * FlashesOf(foot + stands);
+                            flashes += counts * charge * KindLimit.FullStorm;
                         }
                     }
                 }
@@ -196,17 +201,6 @@ namespace WeatherSurfaces
             odds.Storms = (float)storms;
             odds.Flashes = storms > 0.0 ? (float)(flashes / storms) : 0f;
             return odds;
-        }
-
-        /// <summary>
-        /// How many times a minute a storm flashes whose top stands so high (in weather depths over the low ground). By what is
-        /// measured on the Earth: the rate goes with nearly the fifth power of the height, 0.2 a minute for a top at 6 km, 2.7
-        /// at 10 km and 10 at 13 km. A weather depth stands for 10 km of that, as it does in the height of freezing
-        /// (Conditions.FreezeHeight): a storm that fills a planet's weather flashes as often on a small planet as on a large one.
-        /// </summary>
-        public static float FlashesOf(float top)
-        {
-            return 3.44e-5f * (float)Math.Pow(Math.Max(10f * top, 0f), 4.9);
         }
 
         /// <summary>How high the ordinary heap stands over its base here, as a share of the weather depth: a medium cell of middling strength.</summary>
@@ -317,7 +311,7 @@ namespace WeatherSurfaces
         /// THE PLACE FOR THE CELLS THEMSELVES. `odds` and `lots` stand in for them. Once the cells are there (the cloud's own
         /// track), a shower at a place is no longer chance: CloudAsk.Over(way, out here) says how hard it rains out of the cells
         /// over it (here.Shower, against KindLimit.Shower), and CloudAsk.Storms(way, KindLimit.Hearing x depth, into) gives the
-        /// storms within hearing, each with its height for CellOdds.FlashesOf. Whoever has them sets Shower and Flashes from
+        /// storms within hearing, each with its charge: KindLimit.FullStorm flashes a minute times that. Whoever has them sets Shower and Flashes from
         /// those after this has been asked with lots of 1 (no shower, no storm).
         /// </summary>
         public static WeatherMoment At(ref Condition c, ref CellOdds odds, float ground, float depth, ref WeatherLots lots)

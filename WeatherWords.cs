@@ -87,7 +87,7 @@ namespace WeatherSurfaces
             float flashes = odds.Storms * MathHelper.Pi * KindLimit.Hearing * KindLimit.Hearing * odds.Flashes;
             if (flashes >= KindLimit.Frequent)
                 text.Append(", thunder again and again");
-            else if (flashes >= 0.05f)
+            else if (flashes >= 0.1f)
                 text.Append(", thunder now and then");
             if (c.Dust >= KindLimit.Dust)
                 text.Append(c.Dust >= 0.5f ? ", a dust storm" : ", dust in the air");
@@ -107,7 +107,7 @@ namespace WeatherSurfaces
             inCloud = false;
             string high = hides < 0.3f ? string.Empty : hides < KindLimit.Overcast ? " under high cloud" : " under a closed high sheet";
             if (!below && low >= KindLimit.Scattered)
-                return "Over the top of " + (low < KindLimit.Broken ? "scattered" : low < KindLimit.Overcast ? "broken" : "closed") + " low cloud" + high;
+                return "Above " + (low < KindLimit.Broken ? "scattered" : low < KindLimit.Overcast ? "broken" : "closed") + " low cloud" + high;
 
             if (low >= KindLimit.Scattered && c.Base - ground < KindLimit.FogBase * depth)
             {
@@ -154,7 +154,7 @@ namespace WeatherSurfaces
             bool snow = c.Snow >= KindLimit.Snow, sleet = !snow && c.Snow >= 0.15f;
             string kind = snow ? "snow" : sleet ? "sleet" : "rain", even = string.Empty;
             if (below && c.Steady >= KindLimit.Steady)
-                even = (c.Steady < 0.2f ? "light " : c.Steady < 0.55f ? string.Empty : "heavy ") + (snow ? "snow" : "steady " + kind);
+                even = (c.Steady < 0.2f ? "light " : c.Steady >= 0.55f ? "heavy " : snow ? string.Empty : "steady ") + kind;
             else if (below && c.Drizzle >= KindLimit.Drizzle)
                 even = snow ? "fine snow" : "drizzle";
 
@@ -199,6 +199,7 @@ namespace WeatherSurfaces
         private struct Spot
         {
             public Condition Air;
+            public Vector3 Way;                 // out from the planet's middle
             public Vector3 Blows, Outward;      // the wind, and the way on from the one who looks, both as ways in the world
             public float Far;                   // metres from him
             public bool In;
@@ -212,8 +213,8 @@ namespace WeatherSurfaces
             public bool Stands;                 // it is told without saying whether it comes
         }
 
-        /// <summary>The things worth telling that are near a place and not yet there, the most telling first. `most`: no more than this many.</summary>
-        private static List<Near> Around(ConditionsView now, ref WeatherCompass compass, int most)
+        /// <summary>The things worth telling that are near a place and not yet there, the most telling first. `most`: no more than this many. `ground`, `survey`: as in Say.</summary>
+        private static List<Near> Around(ConditionsView now, ref WeatherCompass compass, float ground, GroundSurvey survey, int most)
         {
             var found = new List<Near>();
             float depth = now.Depth, radius = now.LowGround, reach = Math.Min(6f * depth, 0.5f * radius), apart = reach / Half;
@@ -228,7 +229,7 @@ namespace WeatherSurfaces
                     ref Spot spot = ref spots[i + j * Side];
                     Vector3 along = far > 0f ? (compass.East * east + compass.North * north) / far : compass.North;
                     float angle = far / radius, cos = (float)Math.Cos(angle), sin = (float)Math.Sin(angle);
-                    Vector3 way = compass.Up * cos + along * sin;
+                    Vector3 way = spot.Way = compass.Up * cos + along * sin;
                     spot.Far = far;
                     spot.In = far <= reach * 1.001f;
                     spot.Outward = along * cos - compass.Up * sin;
@@ -236,14 +237,16 @@ namespace WeatherSurfaces
                     spot.Blows = Conditions.Along(way, spot.Air.WindE, spot.Air.WindN);
                 }
 
+            // What stands over ground so high over the place is most often there because of it, and does not go with the wind.
+            float hills = survey != null ? ground + 0.12f * depth : float.MaxValue;
             Condition here = spots[Half + Half * Side].Air;
             if (!Towering(ref here, depth))
-                Put(found, spots, Nearest(spots, c => Towering(ref c, depth)), c => "thunderstorms", ref compass);
+                Put(found, spots, Nearest(spots, c => Towering(ref c, depth)), c => "thunderstorms", ref compass, survey, hills);
             Front(found, spots, ref compass, apart);
             if (here.Steady < KindLimit.Steady)
-                Put(found, spots, Nearest(spots, c => c.Steady >= KindLimit.Steady), c => c.Snow >= KindLimit.Snow ? "snow" : "steady rain", ref compass);
+                Put(found, spots, Nearest(spots, c => c.Steady >= KindLimit.Steady), c => c.Snow >= KindLimit.Snow ? "snow" : "steady rain", ref compass, survey, hills);
             if (here.Dust < KindLimit.Dust)
-                Put(found, spots, Nearest(spots, c => c.Dust >= 0.35f), c => "a dust storm", ref compass);
+                Put(found, spots, Nearest(spots, c => c.Dust >= 0.35f), c => "a dust storm", ref compass, null, hills);
             LowMiddle(found, spots, ref compass, apart);
             if (found.Count > most)
                 found.RemoveRange(most, found.Count - most);
@@ -260,11 +263,17 @@ namespace WeatherSurfaces
             return best;
         }
 
-        // What is at that place, as something that goes with the wind there.
-        private static void Put(List<Near> into, Spot[] spots, int at, Func<Condition, string> what, ref WeatherCompass compass)
+        // What is at that place, as something that goes with the wind there, unless the ground it is over is higher than `hills`.
+        private static void Put(List<Near> into, Spot[] spots, int at, Func<Condition, string> what, ref WeatherCompass compass, GroundSurvey survey, float hills)
         {
-            if (at >= 0)
-                into.Add(new Near { What = what(spots[at].Air), Far = spots[at].Far, Along = Bearing(ref spots[at], ref compass), Coming = -Vector3.Dot(spots[at].Blows, spots[at].Outward) });
+            if (at < 0)
+                return;
+            bool stays = survey != null && survey.At(spots[at].Way).Height > hills;
+            into.Add(new Near
+            {
+                What = what(spots[at].Air) + (stays ? " over high ground" : string.Empty), Far = spots[at].Far, Along = Bearing(ref spots[at], ref compass),
+                Coming = -Vector3.Dot(spots[at].Blows, spots[at].Outward), Stands = stays
+            });
         }
 
         private static Vector3 Bearing(ref Spot spot, ref WeatherCompass compass)
@@ -362,10 +371,11 @@ namespace WeatherSurfaces
 
         /// <summary>
         /// The weather at a place, with the nearest things on their way. `way`: out from the planet's middle; `ground`: how high the
-        /// place stands over the low ground, metres; `facing`: which way somebody there is looking (Zero: nobody is); `most`: how
-        /// many of the things near by to name at the most. Any thread. (With things near by it looks at some six hundred places, which takes the best part of a millisecond.)
+        /// place stands over the low ground, metres; `survey`: what the planet's ground is like (null: not known); `facing`: which way
+        /// somebody there is looking (Zero: nobody is); `most`: how many of the things near by to name at the most. Any thread.
+        /// (With things near by it looks at some six hundred places, which takes the best part of a millisecond.)
         /// </summary>
-        public static string Say(ConditionsView now, Vector3 way, float ground, SunPath sun, Vector3 facing, int most)
+        public static string Say(ConditionsView now, Vector3 way, float ground, GroundSurvey survey, SunPath sun, Vector3 facing, int most)
         {
             if (!now.Weather)
                 return "No weather";
@@ -374,7 +384,7 @@ namespace WeatherSurfaces
             string text = Place(ref here, ground, now.Depth, ref compass);
             if (most <= 0)
                 return text;
-            foreach (Near near in Around(now, ref compass, most))
+            foreach (Near near in Around(now, ref compass, ground, survey, most))
                 text += "; " + Tell(near, ref compass, facing, now.Rate);
             return text;
         }
@@ -387,7 +397,7 @@ namespace WeatherSurfaces
             if (!Find(out ConditionsView now, out Vector3 way, out float ground, out float over, out string why))
                 return why;
             using (now)
-                return (over > now.Ceiling ? "Under you: " : string.Empty) + Say(now, way, ground, Planets.Now.Path, MySector.MainCamera.ForwardVector, most);
+                return (over > now.Ceiling ? "Under you: " : string.Empty) + Say(now, way, ground, GroundSurvey.Of(now.Key), Planets.Now.Path, MySector.MainCamera.ForwardVector, most);
         }
 
         // The conditions and the place of the camera on the planet. False: there is no weather there, and `why`.
@@ -483,7 +493,7 @@ namespace WeatherSurfaces
                 return new[] { why };
             using (now)
             {
-                var said = new List<string> { (over > now.Ceiling ? "Under you: " : string.Empty) + Say(now, way, ground, Planets.Now.Path, MySector.MainCamera.ForwardVector, 4) + "." };
+                var said = new List<string> { (over > now.Ceiling ? "Under you: " : string.Empty) + Say(now, way, ground, GroundSurvey.Of(now.Key), Planets.Now.Path, MySector.MainCamera.ForwardVector, 4) + "." };
                 Condition c = now.At(way);
                 CellOdds odds = CellOdds.Of(ref c, now.Depth);
                 // (By the middling lot: what it is like here as a rule, with a storm or a shower counted only where there are more with one than without.)

@@ -734,7 +734,8 @@ namespace WeatherSurfaces
             MyGuiControlLabel model = Label(string.Empty, new Vector2(Left, y), 0.48f, "White");
             model.OriginAlign = MyGuiDrawAlignEnum.HORISONTAL_LEFT_AND_VERTICAL_TOP;
             Add(model);
-            _readouts.Add(new ReadoutBinding(model, () => { string legend = ConditionViews.Legend(WeatherState.SkyShow); return (legend.Length > 0 ? legend + "\n" : legend) + WeatherMap.Status; }));
+            // (First the weather in plain words, where the camera is: WeatherWords.cs. Then what the colours on the planet stand for, if any are shown, and the model's own figures.)
+            _readouts.Add(new ReadoutBinding(model, () => { string legend = ConditionViews.Legend(WeatherState.SkyShow); return WeatherWords.Line() + "\n" + (legend.Length > 0 ? legend + "\n" : legend) + WeatherMap.Status; }));
             y += 0.17f;
         }
 

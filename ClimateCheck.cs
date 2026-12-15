@@ -381,6 +381,17 @@ namespace WeatherSurfaces
             Say(string.Empty);
             Limits();
             Tell(tallies, places, planet, depth, day, hour, lives, many, began, model.Clock);
+            Conditions.Publish(told);
+            using (ConditionsView now = Conditions.Take())
+            {
+                Say("What is said of some places at the end of it (WeatherWords.cs):");
+                foreach (IGrouping<int, Place> climate in places.GroupBy(place => place.Climate).OrderBy(group => group.Key))
+                    foreach (Place place in climate.Where((place, n) => n % Math.Max(climate.Count() / 3, 1) == climate.Count() / 6).Take(3))
+                        Say("  " + ClimateKind.All[climate.Key].Letter + "  " + WeatherWords.Say(now, place.Way, place.Ground, planet.Ground, planet.Sun, Vector3.Zero, 2) + ".");
+            }
+
+            Conditions.Clear();
+            Say(string.Empty);
             if (folder.Length == 0)
                 return;
             string named = Path.Combine(folder, "climate" + tag);
