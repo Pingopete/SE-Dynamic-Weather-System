@@ -75,7 +75,7 @@ public static class WsMenuCheck
     class Item
     {
         public string Kind, Text, Font, Help;
-        public float X0, Y0, X1, Y1, Scale;
+        public float X0, Y0, X1, Y1, Scale, Along;       // (Along: how far along its line a slider's knob stands, 0 to 1)
         public override string ToString() { return Kind + " '" + (Text ?? "").Replace("\n", " / ") + "' at " + N(X0) + " to " + N(X1) + ", " + N(Y0) + " to " + N(Y1); }
     }
 
@@ -87,6 +87,7 @@ public static class WsMenuCheck
         public string Name;
         public Type Menu, Sky, Settings, Def, Words, NowWords;
         readonly Assembly _plugin;
+        public int Blank;
 
         public Build(string name, string path)
         {
@@ -123,6 +124,10 @@ public static class WsMenuCheck
             Menu.GetMethod(function, All).Invoke(menu, at);
             MethodInfo end = Menu.GetMethod("EndHeadings", All);
             if (end != null) end.Invoke(menu, at);
+            // (Each slider and switch takes its value, as when the page is opened. A few ask the game for theirs, which is not there: they stay blank.)
+            foreach (string list in new[] { "_sliders", "_toggles" })
+                foreach (object one in (IEnumerable)Menu.GetField(list, All).GetValue(menu))
+                    try { one.GetType().GetMethod("Sync", All).Invoke(one, null); } catch (TargetInvocationException) { Blank++; }
             var page = new Page { Name = name, Tall = (float)at[0] };
             foreach (object control in (IEnumerable)controls) page.Items.Add(Read(control));
             return page;
@@ -156,6 +161,11 @@ public static class WsMenuCheck
             var item = new Item { Kind = kind, X0 = left, X1 = left + w, Y0 = top, Y1 = top + h };
             if (kind == "label") { item.Text = Get(control, "Text") as string; item.Font = Get(control, "Font") as string; item.Scale = (float)Get(control, "TextScale"); }
             if (kind == "button") item.Text = Get(control, "Caption") as string;
+            if (kind == "slider")
+            {
+                float least = (float)Get(control, "MinValue"), most = (float)Get(control, "MaxValue");
+                item.Along = Math.Max(0f, Math.Min(1f, ((float)Get(control, "Value") - least) / Math.Max(most - least, 1e-6f)));
+            }
             object tips = Get(control, "m_toolTip");
             if (tips != null)
             {
@@ -553,7 +563,7 @@ public static class WsMenuCheck
                 {
                     float mid = box.Y + box.Height / 2;
                     using (var pen = new Pen(Color.FromArgb(90, 112, 124), 2f)) g.DrawLine(pen, box.Left, mid, box.Right, mid);
-                    using (var brush = new SolidBrush(Color.FromArgb(214, 234, 242))) g.FillRectangle(brush, box.Left + box.Width / 3f - 4f, mid - 5f, 8f, 10f);
+                    using (var brush = new SolidBrush(Color.FromArgb(214, 234, 242))) g.FillRectangle(brush, box.Left + box.Width * i.Along - 4f, mid - 5f, 8f, 10f);
                 }
                 else if (i.Kind == "button" || i.Kind == "list")
                 {
