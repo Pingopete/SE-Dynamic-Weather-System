@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Linq.Expressions;
 using System.Reflection;
 using System.Runtime.InteropServices;
@@ -66,9 +67,9 @@ namespace WeatherSurfaces
         //     the middle of the square from the camera (xyz) and half its side in metres (w, 0 = there is none);
         //     which way east runs along it (xyz) and how many cells it is across (w); which way north runs (xyz);
         //     then the cells, four to a vector, row by row.
-        private const int Land2Index = WetIndex + 8;        // the far square, after the two vectors of wet settings: its place, east, north, then its cells
+        internal const int Land2Index = WetIndex + 8;        // the far square, after the two vectors of wet settings: its place, east, north, then its cells
         private const int LandVectors = 3 + Land.Side * Land.Side / 4 + 2 + 3 + Land.Side * Land.Side / 4;     // (and one more after the cells: how far off wet ground shines, and how much of it stands in puddles)
-        private const int WetIndex = LandIndex + 12 + Land.Side * Land.Side;
+        internal const int WetIndex = LandIndex + 12 + Land.Side * Land.Side;
         private const int TailVectors = 1 + 1 + Scene.MaxEntries + 1 + 1 + MotionVectors * 3 + 1 + 3 + 1 + Lights.Max * 3 + 1 + LandVectors;
         private const int AirIndex = RainIndex + 4;
         private const int MotionIndex = AirIndex + 4;
@@ -76,15 +77,34 @@ namespace WeatherSurfaces
         private const int MotionSIndex = MotionMIndex + MotionVectors * 4;
         private const int StormIndex = MotionSIndex + MotionVectors * 4;
         private const int SimIndex = StormIndex + 4;
-        private const int MoreIndex = SimIndex + 12;
-        private const int LightsIndex = MoreIndex + 4;
+        internal const int MoreIndex = SimIndex + 12;
+        internal const int LightsIndex = MoreIndex + 4;
         private const int LastIndex = LightsIndex + Lights.Max * 12;
-        private const int LandIndex = LastIndex + 4;
+        internal const int LandIndex = LastIndex + 4;
         private static readonly Lights.Lamp[] Lamps = new Lights.Lamp[Lights.Max];
         private const int FlowIndex = PlanetIndex + 4;
         private const int RainIndex = FlowIndex + 4 + Scene.MaxEntries * 4;
         private const int PlanetIndex = (HeaderVectors + Scene.MaxEntries * EntryVectors) * 4;
         internal const int FloatCount = (HeaderVectors + Scene.MaxEntries * EntryVectors + TailVectors) * 4;
+
+        /// <summary>
+        /// Where each thing in the buffer begins, in numbers, by the name the shader has for it. Nothing in the game reads
+        /// this: tools\overlay-check.ps1 sets it against the built shader, so that the two sides cannot drift apart unseen.
+        /// </summary>
+        internal static readonly KeyValuePair<string, int>[] Places =
+        {
+            At("ws_tune", 0), At("ws_misc", 4), At("ws_groundRow0", 8), At("ws_groundRow1", 12), At("ws_groundRow2", 16), At("ws_groundPos", 20), At("ws_groundNeg", 24),
+            At("ws_entries", HeaderVectors * 4), At("ws_planet", PlanetIndex), At("ws_flowGround", FlowIndex), At("ws_entryFlow", FlowIndex + 4), At("ws_rain", RainIndex), At("ws_air", AirIndex),
+            At("ws_motionGround", MotionIndex), At("ws_motion", MotionIndex + 8), At("ws_motionMGround", MotionMIndex), At("ws_motionM", MotionMIndex + 8), At("ws_motionSGround", MotionSIndex), At("ws_motionS", MotionSIndex + 8),
+            At("ws_storm", StormIndex), At("ws_sim", SimIndex), At("ws_simOrigin", SimIndex + 4), At("ws_simInfo", SimIndex + 8), At("ws_more", MoreIndex), At("ws_lights", LightsIndex), At("ws_last", LastIndex),
+            At("ws_landAt", LandIndex), At("ws_landEast", LandIndex + 4), At("ws_landNorth", LandIndex + 8), At("ws_land", LandIndex + 12), At("ws_wet", WetIndex), At("ws_wet2", WetIndex + 4),
+            At("ws_landAt2", Land2Index), At("ws_landEast2", Land2Index + 4), At("ws_landNorth2", Land2Index + 8), At("ws_land2", Land2Index + 12),
+        };
+
+        private static KeyValuePair<string, int> At(string name, int index)
+        {
+            return new KeyValuePair<string, int>(name, index);
+        }
 
         [StructLayout(LayoutKind.Sequential)]
         private struct Constants
@@ -392,6 +412,21 @@ namespace WeatherSurfaces
         }
         private static long _easedFor;
         private static Vector3 _easedAir, _easedPane;
+
+        /// <summary>
+        /// For drawing the overlay outside the game (OverlayCheck.cs): says which entry of the table the drops belong to
+        /// and where the camera is in it (as RunDrops works out from the game), how hard it is raining as the drops have
+        /// it, and how far frost and mist have gathered. Nothing in the game calls this.
+        /// </summary>
+        internal static void Pretend(int simEntry, Vector3 simCentre, Vector3 simOrigin, float dropLevel, float frost, float mist)
+        {
+            _simEntry = simEntry;
+            _simCentre = simCentre;
+            _simOrigin = simOrigin;
+            _dropLevel = dropLevel;
+            _frostBuilt = frost;
+            _mistBuilt = mist;
+        }
 
         private static long _simGrid;
 

@@ -18,19 +18,35 @@ $ErrorActionPreference = "Stop"
 $failed = $false
 
 # No pop-up from Windows if this process dies (a stack overflow in it has put an error box on the screen before now, which
-# waits to be clicked). This also has to come before the handler below: a cmdlet must have run once before the handler is
-# in place, or the first one after it asks for an assembly, the handler's own cmdlets ask again, and so on until the stack
-# is gone.
-Add-Type -Namespace WsCheck -Name Quiet -MemberDefinition '[DllImport("kernel32.dll")] public static extern uint SetErrorMode(uint mode);'
-[WsCheck.Quiet]::SetErrorMode(0x8003) | Out-Null
-$resolver = [ResolveEventHandler] {
-    param($sender, $e)
-    $name = (New-Object Reflection.AssemblyName $e.Name).Name
-    $path = Join-Path $GameBin "$name.dll"
-    if (Test-Path $path) { return [Reflection.Assembly]::LoadFrom($path) }
-    return $null
+# waits to be clicked); the game's assemblies found by compiled code; and whatever builds shaders run on a thread with a
+# deep stack. (They used to be found by a script block, which can only run on PowerShell's own thread and can ask for an
+# assembly itself, and so call itself until the stack is gone; and the shaders used to be built on PowerShell's own thread.)
+Add-Type -TypeDefinition @"
+using System; using System.IO; using System.Reflection; using System.Collections.Generic; using System.Threading; using System.Runtime.InteropServices;
+public static class WsCheckHost {
+    [DllImport("kernel32.dll")] public static extern uint SetErrorMode(uint mode);
+    public static string Bin; static readonly Dictionary<string, Assembly> Cache = new Dictionary<string, Assembly>();
+    public static void Install() { AppDomain.CurrentDomain.AssemblyResolve += (s, e) => {
+        string name = new AssemblyName(e.Name).Name; Assembly a;
+        lock (Cache) {
+            if (Cache.TryGetValue(name, out a)) return a;
+            Cache[name] = null;
+            string p = Path.Combine(Bin, name + ".dll");
+            if (File.Exists(p)) { a = Assembly.LoadFrom(p); Cache[name] = a; }
+            return a; } }; }
+    // Calls it on a thread with a 64 MB stack. What it hands back through its arguments is left in them.
+    public static object Deep(MethodInfo method, object[] args) {
+        object result = null; Exception wrong = null;
+        var t = new Thread(() => { try { result = method.Invoke(null, args); } catch (Exception e) { wrong = e; } }, 64 * 1024 * 1024);
+        t.Start(); t.Join();
+        if (wrong != null) throw new Exception(wrong.ToString());
+        return result;
+    }
 }
-[AppDomain]::CurrentDomain.add_AssemblyResolve($resolver)
+"@
+[WsCheckHost]::SetErrorMode(0x8003) | Out-Null
+[WsCheckHost]::Bin = $GameBin
+[WsCheckHost]::Install()
 
 foreach ($name in "SharpDX", "SharpDX.D3DCompiler", "0Harmony", "VRage.Math", "VRage.Render", "VRage.Render11") {
     [Reflection.Assembly]::LoadFrom((Join-Path $GameBin "$name.dll")) | Out-Null
@@ -50,7 +66,7 @@ $buildArgs[0] = [string]$vanilla
 $buildArgs[1] = [string]$live
 $buildArgs[2] = $overlayText
 $timer = [Diagnostics.Stopwatch]::StartNew()
-$ok = $override.GetMethod("Build", $all).Invoke($null, $buildArgs)
+$ok = [WsCheckHost]::Deep($override.GetMethod("Build", $all), $buildArgs)
 Write-Host ("result: {0}  ({1:n1}s)" -f $ok, $timer.Elapsed.TotalSeconds)
 Write-Host $buildArgs[3]
 if (-not $ok) { $failed = $true }
@@ -60,33 +76,13 @@ else {
         Select-String -Path (Join-Path $live $file) -Pattern "WS_|WeatherSurfaces" | ForEach-Object { "  {0}:{1}: {2}" -f (Split-Path $file -Leaf), $_.LineNumber, $_.Line.Trim() }
     }
 
-    # Where the compiled shader expects the plugin's buffer and texture, read back from the shader itself.
-    # These must match ShelterFeed.cs (ConstantSlot, TextureSlot, and the layout comment above Fill).
+    # Where the built shader, a block's and a pane's, expects each thing in the plugin's buffer, against where the plugin
+    # puts it (ShelterFeed.Places). The pane is hooked through a different file and must end up reading the same buffer.
     Write-Host "shader's view of the plugin's inputs:"
-    $describeArgs = New-Object object[] 3
-    $describeArgs[0] = [string]$vanilla; $describeArgs[1] = [string]$live; $describeArgs[2] = "WS_Extra"
-    $layout = @{}
-    foreach ($line in ($override.GetMethod("DescribeConstants", $all).Invoke($null, $describeArgs) -split "`r?`n")) {
-        $parts = $line.Trim() -split " "
-        if ($parts.Count -eq 3) { $layout[$parts[0]] = @([int]$parts[1], [int]$parts[2]) }
-    }
-    # The glass material is hooked through a different file; it must end up reading the same buffer and texture.
-    $glassText = $override.GetMethod("DescribeGlass", $all).Invoke($null, $describeArgs)
-    $glassOk = ($glassText -match "total 0 10736") -and ($glassText -match "slot:WS_Extra 12 0") -and ($glassText -match "slot:WS_SealedMap 40 0")
-    if (-not $glassOk) { $failed = $true }
-    Write-Host ("  glass pane shader reads the same buffer and maps: {0}" -f $(if ($glassOk) { "ok" } else { "NO - the glass hook is not reaching the shader" }))
-    $expected = [ordered]@{
-        "total" = @(0, 10736); "ws_tune" = @(0, 16); "ws_misc" = @(16, 16); "ws_groundRow0" = @(32, 16); "ws_groundRow1" = @(48, 16)
-        "ws_groundRow2" = @(64, 16); "ws_groundPos" = @(80, 16); "ws_groundNeg" = @(96, 16); "ws_entries" = @(112, 768); "ws_planet" = @(880, 16); "ws_flowGround" = @(896, 16); "ws_entryFlow" = @(912, 128); "ws_rain" = @(1040, 16); "ws_air" = @(1056, 16); "ws_motionGround" = @(1072, 32); "ws_motion" = @(1104, 256); "ws_motionMGround" = @(1360, 32); "ws_motionM" = @(1392, 256); "ws_motionSGround" = @(1648, 32); "ws_motionS" = @(1680, 256); "ws_storm" = @(1936, 16); "ws_sim" = @(1952, 16); "ws_simOrigin" = @(1968, 16); "ws_simInfo" = @(1984, 16); "ws_more" = @(2000, 16); "ws_lights" = @(2016, 384); "ws_last" = @(2400, 16)
-        "ws_landAt" = @(2416, 16); "ws_landEast" = @(2432, 16); "ws_landNorth" = @(2448, 16); "ws_land" = @(2464, 4096); "ws_wet" = @(6560, 16); "ws_wet2" = @(6576, 16); "ws_landAt2" = @(6592, 16); "ws_landEast2" = @(6608, 16); "ws_landNorth2" = @(6624, 16); "ws_land2" = @(6640, 4096)
-        "slot:WS_Extra" = @(12, 0); "slot:WS_SealedMap" = @(40, 0)
-    }
-    foreach ($key in $expected.Keys) {
-        $got = $layout[$key]
-        $pass = $got -and $got[0] -eq $expected[$key][0] -and $got[1] -eq $expected[$key][1]
-        if (-not $pass) { $failed = $true }
-        Write-Host ("  {0,-20} {1,5} {2,5}  {3}" -f $key, $(if ($got) { $got[0] } else { "-" }), $(if ($got) { $got[1] } else { "-" }), $(if ($pass) { "ok" } else { "WRONG, expected $($expected[$key] -join ' ')" }))
-    }
+    $layoutArgs = New-Object object[] 3
+    $layoutArgs[0] = [string]$vanilla; $layoutArgs[1] = [string]$live
+    if (-not [WsCheckHost]::Deep($plugin.GetType("WeatherSurfaces.OverlayCheck").GetMethod("Layout", $all), $layoutArgs)) { $failed = $true }
+    Write-Host $layoutArgs[2]
 }
 Remove-Item $live -Recurse -Force -ErrorAction SilentlyContinue
 

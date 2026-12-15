@@ -456,10 +456,10 @@ float4 WsGrassWaves(float3 local, float4 row0, float4 row1, float4 row2, float3 
                 foreach (Variant variant in Variants)
                 {
                     var timer = System.Diagnostics.Stopwatch.StartNew();
-                    if (!TryCompile(vanillaShadersDir, stagingDir, variant, out string error))
+                    if (!TryCompile(vanillaShadersDir, stagingDir, variant, out string error, out int instructions))
                     {
                         // A macro combination the unmodified game cannot build either is not a real variant.
-                        if (!TryCompile(vanillaShadersDir, null, variant, out _))
+                        if (!TryCompile(vanillaShadersDir, null, variant, out _, out _))
                         {
                             sb.AppendLine("skipped (not a valid vanilla combination): " + variant);
                             continue;
@@ -471,7 +471,7 @@ float4 WsGrassWaves(float3 local, float4 row0, float4 row1, float4 row2, float3 
                         return false;
                     }
 
-                    timings.AppendLine("  " + timer.ElapsedMilliseconds + " ms: " + variant);
+                    timings.AppendLine("  " + timer.ElapsedMilliseconds + " ms, " + instructions + " instructions: " + variant);
                     checkedCount++;
                 }
 
@@ -695,8 +695,10 @@ float4 WsGrassWaves(float3 local, float4 row0, float4 row1, float4 row2, float3 
             }
         }
 
-        private static bool TryCompile(string vanillaDir, string overrideDir, Variant variant, out string error)
+        // `instructions`: how many the built shader has, which says what it costs to draw with better than how long it took to build.
+        private static bool TryCompile(string vanillaDir, string overrideDir, Variant variant, out string error, out int instructions)
         {
+            instructions = 0;
             string path = Path.Combine(vanillaDir, variant.File);
             if (!File.Exists(path))
             {
@@ -722,6 +724,8 @@ float4 WsGrassWaves(float3 local, float4 row0, float4 row1, float4 row2, float3 
                         return false;
                     }
 
+                    using (var reflection = new ShaderReflection(result.Bytecode))
+                        instructions = reflection.Description.InstructionCount;
                     error = null;
                     return true;
                 }
