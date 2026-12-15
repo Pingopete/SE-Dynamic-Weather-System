@@ -355,10 +355,13 @@ namespace WeatherSurfaces
             }
         }
 
-        /// <summary>For looking at outside the game: one pass, here and now.</summary>
+        /// <summary>
+        /// For looking at outside the game: one pass, here and now. (By the weather's newest step as it stands, and not as it is
+        /// eased into view by the computer's clock: so it comes out the same however fast the computer is.)
+        /// </summary>
         internal static void PassNow(Ask ask)
         {
-            using (ConditionsView view = Conditions.Take())
+            using (ConditionsView view = Conditions.Take(Stopwatch.GetTimestamp() + 86400L * Stopwatch.Frequency))
             {
                 Work(ask, view, _generation);
                 Show(ask, _generation);
@@ -599,9 +602,14 @@ namespace WeatherSurfaces
                         }
                     }
 
-                    // (With no weather model nothing is known of the rest of the planet, and it is left as it is.)
+                    // (With no weather model nothing is known of the rest of the planet. Its snow and dust are left as they are,
+                    // and what was wet when the camera was there dries as it does here.)
                     if (!model && by <= 0f)
+                    {
+                        if (wet[at] > 0f)
+                            wet[at] = Math.Max(wet[at] - paces.Player / ask.HandDries, 0f);
                         continue;
+                    }
 
                     Weather here;
                     here.Rain = here.Snow = here.Dust = 0f;

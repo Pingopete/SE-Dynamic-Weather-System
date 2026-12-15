@@ -297,8 +297,20 @@ float4 PSBall(float4 at : SV_Position) : SV_Target
     float3 way = normalize(o + d * t);
     float country = StubNoise(way * 5.0 + 30.0) * 0.6 + StubNoise(way * 13.0 + 70.0) * 0.4, hills = smoothstep(0.5, 0.62, StubNoise(way * 7.0 + 11.0) * 0.7 + StubNoise(way * 19.0 + 5.0) * 0.3);
     float3 spare = abs(way.y) < 0.9 ? float3(0, 1, 0) : float3(1, 0, 0);
-    float3 e1 = normalize(cross(way, spare)), e2 = cross(way, e1), p = way * 120.0;
-    float3 n = normalize(way + (e1 * (StubNoise(p + 40.0) - 0.5) + e2 * (StubNoise(p + 90.0) - 0.5)) * lerp(0.15, 3.0, hills));
+    float3 e1 = normalize(cross(way, spare)), e2 = cross(way, e1);
+    // (Hills on hills, each lot a few times smaller than the one before, and none finer than a pixel of the picture.)
+    float pixelWide = t * 2.0 * stub_eye.x / (stub_eye.z * radius), many = 28.0, much = 0.62;
+    float2 tip = 0.0;
+    [unroll]
+    for (int lot = 0; lot < 4; lot++)
+    {
+        float3 p = way * many + 17.0 * lot;
+        tip += (float2(StubNoise(p + 40.0), StubNoise(p + 90.0)) - 0.5) * much * saturate(1.6 - pixelWide * many * 2.0);
+        many *= 3.7;
+        much *= 0.62;
+    }
+
+    float3 n = normalize(way + (e1 * tip.x + e2 * tip.y) * lerp(0.12, 2.2, hills));
 
     PixelInterface pixel;
     pixel.screen_position = float3(at.xy, 1.0 / t);

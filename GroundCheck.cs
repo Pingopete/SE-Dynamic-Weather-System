@@ -190,7 +190,9 @@ namespace WeatherSurfaces
             Vector3 camera = Vector3.Normalize(new Vector3(0.42f, 0.35f, -0.71f));
             double far = frame.Sky.Radius + 2.0;
 
-            Passes(store, camera, far, default, 5f, 1f, 120f);
+            // (With nothing falling it is still weather set by hand: none of it.)
+            var still = new GroundRecord.ByHand { On = true, Falls = Materials.Rain, Strength = 0f };
+            Passes(store, camera, far, still, 5f, 1f, 120f);
             Judge(GroundRecord.At(camera).Wet <= 0f && GroundRecord.InSight <= 0f, "with nothing falling the ground stays bare, and there is nothing to draw");
             Passes(store, camera, far, new GroundRecord.ByHand { On = true, Falls = Materials.Rain, Strength = 0.8f }, 60f, 1f, 120f);
             float reach = Land.Reach(0.8f);
@@ -200,16 +202,26 @@ namespace WeatherSurfaces
             Judge(Math.Abs(GroundRecord.InSight - reach) < 0.01f && Math.Abs(GroundRecord.HereWet - here.Wet) < 1e-4f, "the deepest in sight is said to be " + N(GroundRecord.InSight, "0.00"));
 
             // From the far side of the planet none of that can be seen; from far out over this side it can.
-            Passes(store, -camera, far, default, 0.5f, 0f, 120f);
+            Passes(store, -camera, far, still, 0.5f, 1f, 1e6f);
             float behind = GroundRecord.InSight;
-            Passes(store, Away(camera, 1.2f, 0.5f), frame.Sky.Radius * 5.0, default, 0.5f, 0f, 120f);
+            Passes(store, Away(camera, 1.2f, 0.5f), frame.Sky.Radius * 5.0, still, 0.5f, 1f, 1e6f);
             Judge(behind <= 0f && GroundRecord.InSight > 0.5f, "from the other side of the planet nothing of it is in sight (" + N(behind, "0.00") + "), from five radii out it is (" + N(GroundRecord.InSight, "0.00") + ")");
 
-            Passes(store, camera, far, default, 60f, 1f, 120f);
+            Passes(store, camera, far, still, 60f, 1f, 120f);
             Lying going = GroundRecord.At(camera);
-            Passes(store, camera, far, default, 60f, 1f, 120f);
+            Passes(store, camera, far, still, 60f, 1f, 120f);
             Lying gone = GroundRecord.At(camera);
             Judge(going.Wet > 0.2f && going.Wet < reach - 0.4f && gone.Wet <= 0f, "when it stops the ground dries in the two minutes that are set: " + N(going.Wet, "0.00") + " after one, " + N(gone.Wet, "0.00") + " after two");
+
+            // And the same where the camera was and is not any more: nothing wet is left behind it for good, and its snow is.
+            Passes(store, camera, far, new GroundRecord.ByHand { On = true, Falls = Materials.Rain, Strength = 0.8f }, 30f, 1f, 120f);
+            Passes(store, Away(camera, 2f, 1f), far, still, 121f, 1f, 120f);
+            Lying left = GroundRecord.At(camera);
+            Passes(store, camera, far, new GroundRecord.ByHand { On = true, Falls = Materials.Snow, Strength = 1f }, 30f, 1f, 120f);
+            Passes(store, Away(camera, 2f, 1f), far, still, 600f, 1f, 120f);
+            Lying white = GroundRecord.At(camera);
+            Passes(store, camera, far, still, 130f, 1f, 120f);
+            Judge(left.Wet <= 0f && white.Snow > 0.99f && GroundRecord.At(camera).Snow <= 0f, "flown away from, the wet dries there too (" + Tell(left) + ") and the snow stays (" + Tell(white) + "), until somebody comes back to it and none is falling");
 
             Passes(store, camera, far, new GroundRecord.ByHand { On = true, Falls = Materials.Snow, Strength = 0.5f }, 60f, 1f, 120f);
             Lying snowed = GroundRecord.At(camera);
@@ -340,7 +352,7 @@ namespace WeatherSurfaces
 
         // ---- under the weather -------------------------------------------------------------------------------------
 
-        private static byte[] Run(int steps, out GroundRecord.Store store, List<double> looks, List<double> passes, out string began)
+        private static byte[] HalfADay(int steps, out GroundRecord.Store store, List<double> looks, List<double> passes, out string began)
         {
             GroundRecord.Reset();
             WeatherMap.SelfCheck(400, out _);
@@ -392,7 +404,7 @@ namespace WeatherSurfaces
             const int Steps = 360;
             Say("Under today's weather model, on its made-up planet, for half a day of the planet's:");
             List<double> looks = new List<double>(), passes = new List<double>();
-            byte[] one = Run(Steps, out GroundRecord.Store store, looks, passes, out string began);
+            byte[] one = HalfADay(Steps, out GroundRecord.Store store, looks, passes, out string began);
             Say("  as the planet is first met: " + began);
             Say("  half a day later: " + Extents(store));
             passes.Sort();
@@ -420,7 +432,7 @@ namespace WeatherSurfaces
             Judge(hotSnow < GroundRecord.Cells / 200 && coldWet < GroundRecord.Cells / 200, "there is snow on " + hotSnow + " cells that are at twelve degrees or more, and " + coldWet + " soaked ones at eight degrees of frost, of " + N(GroundRecord.Cells, "#,0"));
             Judge(rainy > 0 && rainyWet > rainy * 0.9, "of " + N(rainy, "#,0") + " cells it is raining on, " + N(rainyWet, "#,0") + " are wet");
 
-            byte[] other = Run(Steps, out _, null, null, out _);
+            byte[] other = HalfADay(Steps, out _, null, null, out _);
             Judge(one.SequenceEqual(other), "run again from the same beginning it is the same, bit for bit (" + N(one.Length / 1e6, "0.0") + " MB)");
 
             GroundRecord.Store back = GroundRecord.Unpack(one, out string why);
@@ -516,7 +528,7 @@ namespace WeatherSurfaces
             string said = Sky.TryGroundFalls(4000, out bool good);
             Judge(good, said);
 
-            // And a pass with it in.
+            // What that costs, by itself and in whole passes.
             Sky.GroundFalls falls = new Sky.GroundFalls();
             long began = Stopwatch.GetTimestamp();
             bool there = falls.Take(Resolved.Now);
@@ -528,6 +540,22 @@ namespace WeatherSurfaces
                 sum += falls.On(Conditions.Way(x, y));
             Say("  taking up the maps " + N(takes, "0.0") + " ms, asking for an eighth of the planet's cells " + N(Ms(began), "0.0") + " ms (mean " + N(sum / (GroundRecord.Cells / 8), "0.000") + ")");
             Judge(there, "the sky's maps are there to be asked");
+            var store = new GroundRecord.Store { Key = Planets.Now.Sky.Key, Radius = Planets.Now.Sky.Radius };
+            var passes = new List<double>();
+            for (int n = 0; n < 25; n++)
+            {
+                GroundRecord.Ask ask = AskOn(store, Vector3.Up, store.Radius * 2.0);
+                ask.Player += n > 0 ? 0.5 : 0.0;
+                ask.Planet += n > 0 ? 6.0 : 0.0;
+                began = Stopwatch.GetTimestamp();
+                GroundRecord.PassNow(ask);
+                passes.Add(Ms(began));
+            }
+
+            double first = passes[0];
+            passes.RemoveAt(0);
+            passes.Sort();
+            Say("  a whole pass with that in it, one each half second: " + N(passes[passes.Count / 2], "0.0") + " ms of one thread (the longest " + N(passes[passes.Count - 1], "0.0") + "); the first on a planet " + N(first, "0.0") + " ms");
         }
 
         // ---- on the graphics card ----------------------------------------------------------------------------------
@@ -698,7 +726,8 @@ namespace WeatherSurfaces
             context.PixelShader.SetShaderResource(ShelterFeed.ComingSlot, GroundRecord.ComingKept);
         }
 
-        // Planets of three sizes with what the weather above left on their ground, from far out, from over a pole and from low down; then the ground fault views.
+        // Planets of three sizes with what the weather above left on their ground, from far out, from over a pole and from low
+        // down at the edge of its snow, its dust and its wet ground; then the ground fault views; and whether each kind shows from orbit.
         private static void Planets_(Device device, DeviceContext context, VertexShader vs, byte[] ball, Buffer frameBuffer, Buffer extraBuffer, string folder, byte[] lies)
         {
             using (var ps = new PixelShader(device, ball))
@@ -706,7 +735,7 @@ namespace WeatherSurfaces
             using (var target = new RenderTargetView(device, shown))
             using (var copy = new Texture2D(device, Flat(Shot, ShotTall, Format.B8G8R8A8_UNorm, ResourceUsage.Staging, BindFlags.None)))
             {
-                Func<Vector3D, Vector3D, float, int, Bitmap> shoot = (camera, looksAt, lens, view) =>
+                Func<Vector3D, Vector3D, float, int, byte[]> shoot = (camera, looksAt, lens, view) =>
                 {
                     Constants(context, frameBuffer, extraBuffer, camera, looksAt, lens, Shot, ShotTall, view);
                     context.ClearState();
@@ -719,49 +748,123 @@ namespace WeatherSurfaces
                     context.Draw(3, 0);
                     context.ClearState();
                     context.CopyResource(shown, copy);
-                    var picture = new Bitmap(Shot, ShotTall, PixelFormat.Format32bppRgb);
+                    var picture = new byte[Shot * ShotTall * 4];
                     SharpDX.DataBox box = context.MapSubresource(copy, 0, MapMode.Read, SharpDX.Direct3D11.MapFlags.None);
-                    BitmapData into = picture.LockBits(new System.Drawing.Rectangle(0, 0, Shot, ShotTall), ImageLockMode.WriteOnly, picture.PixelFormat);
-                    var row = new byte[Shot * 4];
                     for (int y = 0; y < ShotTall; y++)
-                    {
-                        Marshal.Copy(box.DataPointer + y * box.RowPitch, row, 0, row.Length);
-                        Marshal.Copy(row, 0, into.Scan0 + y * into.Stride, row.Length);
-                    }
-
-                    picture.UnlockBits(into);
+                        Marshal.Copy(box.DataPointer + y * box.RowPitch, picture, y * Shot * 4, Shot * 4);
                     context.UnmapSubresource(copy, 0);
                     return picture;
                 };
+
+                // Each kind by itself over all of a planet, seen from orbit, against the planet bare: how bright, and how far from it in colour.
+                Vector3D orbit = Vector3D.Normalize(new Vector3D(0.75, 0.42, 0.55));
+                foreach (float radius in new[] { 10000f, 60000f, 1000000f })
+                {
+                    var looks = new List<byte[]>();
+                    foreach (Vector3 held in new[] { Vector3.Zero, new Vector3(1f, 0f, 0f), new Vector3(0f, 1f, 0f), new Vector3(0f, 0f, 1f) })
+                    {
+                        GroundRecord.Reset();
+                        GroundRecord.Release();
+                        Sky.TestRadius = radius;
+                        Sky.TestMountains = radius * 0.12f;
+                        Planets.MadeUp();
+                        Filled((x, y, way) => held);
+                        GroundRecord.Send(device);
+                        looks.Add(shoot(orbit * (radius * 3.4), Vector3D.Zero, 60f, 0));
+                    }
+
+                    double[] bright = new double[4], apart = new double[4];
+                    for (int n = 0; n < 4; n++)
+                    for (int at = 0; at < looks[0].Length; at += 4)
+                    {
+                        for (int c = 0; c < 3; c++)
+                        {
+                            bright[n] += looks[n][at + c];
+                            apart[n] += Math.Abs(looks[n][at + c] - looks[0][at + c]);
+                        }
+                    }
+
+                    Judge(bright[2] > bright[0] * 1.5 && bright[1] < bright[0] * 0.95 && apart[3] > bright[0] * 0.08, "all of a " + N(radius / 1000f, "#,0") + " km planet seen from orbit under each: snow " + N(bright[2] / bright[0], "0.00")
+                        + " times as bright as bare ground, wet " + N(bright[1] / bright[0], "0.00") + ", dust " + N(bright[3] / bright[0], "0.00") + " and " + N(100.0 * apart[3] / bright[0], "0") + "% from it in colour");
+                }
 
                 var sheet = new List<KeyValuePair<string, Bitmap>>();
                 foreach (float radius in new[] { 10000f, 60000f, 1000000f })
                 {
                     Lay(device, radius, lies);
                     string size = N(radius / 1000f, "#,0") + " km, ";
-                    Vector3D side = Vector3D.Normalize(new Vector3D(0.75, 0.42, 0.55)), pole = Vector3D.Normalize(new Vector3D(0.35, 0.9, 0.3));
-                    Vector3D low = Vector3D.Normalize(new Vector3D(0.5, 0.75, 0.6)), north = (Vector3D)Conditions.North((Vector3)low);
-                    sheet.Add(new KeyValuePair<string, Bitmap>(size + "from three radii out", shoot(side * (radius * 3.0), Vector3D.Zero, 46f, 0)));
-                    sheet.Add(new KeyValuePair<string, Bitmap>(size + "over a pole", shoot(pole * (radius * 1.8), Vector3D.Zero, 60f, 0)));
-                    sheet.Add(new KeyValuePair<string, Bitmap>(size + "from a fiftieth of a radius up, to the north", shoot(low * (radius * 1.02), low * (radius * 1.02) + north * (radius * 0.2) - low * (radius * 0.035), 65f, 0)));
+                    sheet.Add(new KeyValuePair<string, Bitmap>(size + "from 3.4 radii out", Whole(shoot(orbit * (radius * 3.4), Vector3D.Zero, 60f, 0))));
+                    sheet.Add(new KeyValuePair<string, Bitmap>(size + "over a pole", Whole(shoot(Vector3D.Normalize(new Vector3D(0.35, 0.9, 0.3)) * (radius * 2.2), Vector3D.Zero, 60f, 0))));
+                    for (int kind = 1; kind >= -1; kind--)
+                    {
+                        Vector3D[] from = Edge(kind < 0 ? 2 : kind);
+                        sheet.Add(new KeyValuePair<string, Bitmap>(size + (kind == 1 ? "the edge of the snow" : kind == 0 ? "wet ground" : "the edge of the dust") + ", from a fiftieth of a radius up", Whole(shoot(from[0] * radius, from[1] * radius, 65f, 0))));
+                    }
                 }
 
-                Sheet(sheet, 3, Path.Combine(folder, "ground-planets.png"));
+                Sheet(sheet, 5, Path.Combine(folder, "ground-planets.png"));
 
                 sheet = new List<KeyValuePair<string, Bitmap>>();
                 Lay(device, 60000f, lies);
                 string[] says = { "as it is drawn", "1: the layer ran here", "2: the planet level, and its cells", "3: what is stored", "4: what took snow away", "5: what is coming down" };
                 for (int view = 0; view <= 5; view++)
-                    sheet.Add(new KeyValuePair<string, Bitmap>(says[view], shoot(Vector3D.Normalize(new Vector3D(0.75, 0.42, 0.55)) * 180000.0, Vector3D.Zero, 46f, view)));
-                for (int view = 0; view <= 5; view++)
+                    sheet.Add(new KeyValuePair<string, Bitmap>(says[view], Whole(shoot(orbit * 204000.0, Vector3D.Zero, 60f, view))));
+                for (int kind = 1; kind >= 0; kind--)
                 {
-                    Vector3D low = Vector3D.Normalize(new Vector3D(0.5, 0.75, 0.6)), north = (Vector3D)Conditions.North((Vector3)low);
-                    sheet.Add(new KeyValuePair<string, Bitmap>(says[view], shoot(low * 61200.0, low * 61200.0 + north * 12000.0 - low * 2100.0, 65f, view)));
+                    Vector3D[] from = Edge(kind);
+                    for (int view = 0; view <= 5; view++)
+                        sheet.Add(new KeyValuePair<string, Bitmap>(says[view], Whole(shoot(from[0] * 60000.0, from[1] * 60000.0, 65f, view))));
                 }
 
-                Sheet(sheet, 3, Path.Combine(folder, "ground-views.png"));
-                Say("  pictures: ground-planets.png, three sizes of planet with the same on their ground; ground-views.png, the fault views, from far out and from low down");
+                Sheet(sheet, 6, Path.Combine(folder, "ground-views.png"));
+                Say("  pictures: ground-planets.png, three sizes of planet with the same on their ground; ground-views.png, the fault views, from far out and from low down at the edge of the snow and over wet ground");
             }
+        }
+
+        // Where to look at something from: from low over the ground beside the place, in the light, where most changes over a
+        // few cells of what lies there (0 wet, 1 snow, 2 dust), towards more of it. The camera and the place, in radii of the planet.
+        private static Vector3D[] Edge(int kind)
+        {
+            GroundRecord.Picture lies = GroundRecord.Take();
+            try
+            {
+                var sun = Vector3.Normalize(new Vector3(0.55f, 0.35f, 0.62f));
+                float most = -1f;
+                Vector3 place = Vector3.Up, towards = Vector3.Right;
+                const int Off = 5;
+                for (int y = GroundRecord.Tall / 8; y < GroundRecord.Tall * 7 / 8; y++)
+                for (int x = 0; x < GroundRecord.Wide; x++)
+                {
+                    Vector3 way = Conditions.Way(x, y);
+                    float lit = Vector3.Dot(way, sun);
+                    if (lit < 0.6f)
+                        continue;
+                    Func<int, int, float> held = (i, j) => lies.Bytes[((i + GroundRecord.Wide) % GroundRecord.Wide + j * GroundRecord.Wide) * 4 + kind] / 255f;
+                    float east = held(x + Off, y) - held(x - Off, y), north = held(x, y - Off) - held(x, y + Off), much = Math.Abs(east) + Math.Abs(north) + held(x, y) * 0.5f;
+                    if (much <= most)
+                        continue;
+                    most = much;
+                    place = way;
+                    towards = Conditions.Along(way, east, north);
+                }
+
+                towards = towards.LengthSquared() > 1e-8f ? Vector3.Normalize(towards) : Conditions.North(place);
+                return new[] { (Vector3D)Vector3.Normalize(place - towards * 0.09f) * 1.02, (Vector3D)place };
+            }
+            finally
+            {
+                GroundRecord.Give(lies);
+            }
+        }
+
+        private static Bitmap Whole(byte[] picture)
+        {
+            var made = new Bitmap(Shot, ShotTall, PixelFormat.Format32bppRgb);
+            BitmapData into = made.LockBits(new System.Drawing.Rectangle(0, 0, Shot, ShotTall), ImageLockMode.WriteOnly, made.PixelFormat);
+            for (int y = 0; y < ShotTall; y++)
+                Marshal.Copy(picture, y * Shot * 4, into.Scan0 + y * into.Stride, Shot * 4);
+            made.UnlockBits(into);
+            return made;
         }
 
         // The planet made up at a size, with what the weather left on its ground, sent to the card.
