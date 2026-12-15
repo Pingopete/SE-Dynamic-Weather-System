@@ -79,7 +79,7 @@ namespace WeatherSurfaces
             }
             else
             {
-                model.Surveyed(planet);
+                model.CountedGround(planet);
             }
 
             // (MakeUp keeps seven systems whatever the setting says, for pictures that are always the same. Here it is the setting that is to be counted.)
@@ -112,7 +112,7 @@ namespace WeatherSurfaces
         }
 
         // A real planet's ground from a survey that was saved (GroundSurvey.Open): what the model would have read of it in the game, spot by spot (Spot and ReadDetail).
-        private void Surveyed(CountedPlanet planet)
+        private void CountedGround(CountedPlanet planet)
         {
             GroundSurvey ground = planet.Ground;
             _key = planet.Facts.Key;
