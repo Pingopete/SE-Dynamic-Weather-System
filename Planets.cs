@@ -743,12 +743,19 @@ namespace WeatherSurfaces
         /// </summary>
         public static PlanetFrame MadeUp()
         {
-            PlanetFacts facts = MadeUpFacts(Sky.TestRadius, Sky.TestMountains, 1f, Sky.TestAir);
             PlanetFacts moon = Sky.TestMoon > 0f ? MadeUpMoon(new Vector3D(0.0, Sky.TestMoon * 1000.0, 0.0)) : null;
+            return GivenOut(MadeUpFacts(Sky.TestRadius, Sky.TestMountains, 1f, Sky.TestAir), SunPath.MadeUp, 0f, moon);
+        }
+
+        /// <summary>Outside the game: the same for any planet, under any sun (tools\climate-check.ps1). `lowGround`: the radius of its low ground in metres, or 0 where that is its lowest ground, as on the made-up planet. `moon`: the body without air that the camera stands on, if it is not on the planet. (Under a name of its own: the checks look MadeUp up by its name.)</summary>
+        public static PlanetFrame GivenOut(PlanetFacts facts, SunPath path, float lowGround, PlanetFacts moon = null)
+        {
+            if (lowGround <= 0f)
+                lowGround = facts.MinRadius;
             var frame = new PlanetFrame
             {
                 Sky = facts, Ground = moon ?? facts, Bare = moon, OnSkyPlanet = moon == null, Presence = 1f, SkyDistance = moon != null ? moon.Centre.Length() : facts.Radius, GroundDistance = (moon ?? facts).Radius,
-                GroundKnown = true, LowShare = 0f, LowGround = facts.MinRadius, DaySeconds = 7200f, Number = ++_number
+                GroundKnown = true, LowShare = (lowGround - facts.MinRadius) / Math.Max(facts.Span, 1f), LowGround = lowGround, DaySeconds = (float)path.DaySeconds, Path = path, Number = ++_number
             };
             _now = frame;
             return frame;

@@ -853,7 +853,12 @@ namespace WeatherSurfaces
             {
             }
 
-            // How much water the ground gives the air, and how it shifts the warmth.
+            Named(name, out wet, out shift);
+        }
+
+        // How much water ground of this name gives the air, and how it shifts the warmth. (Apart from the reading of a spot, so that the count of the weather can ask it for a planet read from a file: ClimateToday.cs.)
+        private static void Named(string name, out float wet, out float shift)
+        {
             string kind = name.ToLowerInvariant();
             wet = 0.3f;
             shift = 0f;

@@ -18,7 +18,7 @@ namespace WeatherSurfaces
     /// settings menu (RspSettingsMenu.cs): flat dark panel, accent section bars, thin-track sliders,
     /// teal ON / dark OFF toggle buttons.
     /// </summary>
-    internal sealed class WsMenu : MyGuiScreenBase
+    internal sealed partial class WsMenu : MyGuiScreenBase
     {
         private const float Width = 0.52f;
         private const float Height = 0.98f;
@@ -714,6 +714,10 @@ namespace WeatherSurfaces
             AddSection(ref y, "New weather system");
             AddToggle(ref y, "New weather system", () => WeatherState.NewWeather, v => WeatherState.NewWeather = v,
                 "The whole of the new weather, or the whole of the old. On: cloud is made of cells of rising air that are born, grow, rain and die by what the air is like where they are, and everything that comes of them goes by the same cells. Off: everything is as it was before, and nothing of the new is worked out or kept. It can be switched at any time; the picture takes a moment to be made again. Its settings are its own: none of the old cloud's count for it.", Faults.NewModel, Faults.NewClouds);
+            AddSlider(ref y, "Cell size (x)", 0.25f, 3f, 2, () => WeatherState.WxCellSize, v => WeatherState.WxCellSize = v, 1f, null,
+                "New weather only. How far apart the cells of rising air stand, and so how wide clouds can get, as a multiple of what is real for the depth of the planet's weather: at 1 small heaps are about 900 m apart, middling ones 2.5 km and great ones 6 km on a 60 km planet. Moving it puts other cells in the sky at once.");
+            AddSlider(ref y, "Cell life (x)", 0.1f, 4f, 2, () => WeatherState.WxCellLife, v => WeatherState.WxCellLife = v, 1f, null,
+                "New weather only. How long a cell lives, as a multiple of what is real: at 1 a small heap is there for a quarter of an hour, a middling one for half an hour and a great one for an hour of the planet's own time, which the Time speed below makes shorter for you. Moving it puts other cells in the sky at once.");
 
             AddSection(ref y, "Planet weather model");
             AddToggle(ref y, "Weather model", () => WeatherState.SkyModel, v => WeatherState.SkyModel = v,
@@ -725,7 +729,7 @@ namespace WeatherSurfaces
             AddRatioSlider(ref y, "Time speed (x)", 2000f, () => WeatherState.SkySpeed, v => WeatherState.SkySpeed = v, 120f,
                 "How many times as fast as your own time the planet's weather runs. 1 is its normal rate, the pace of real weather; at 120 a minute of yours is two hours of weather. 0 stops it. It is the same on a planet of any size: the winds blow at real speeds everywhere, so on a larger planet a system only takes longer to go round it. Above a few hundred the model cannot keep up on every update and runs as fast as it can.");
             AddSlider(ref y, "Weather depth (x)", 0f, 2f, 2, () => WeatherState.WeatherDepth, v => WeatherState.WeatherDepth = v, 1f, null,
-                "How deep the whole of the weather is, as a multiple of what suits the planet. Each planet has a depth of its own, worked out from how far up its air goes, how warm it is and how hard it is pulled: the game's 60 km planets count as 1, a 10 km planet has about a fifth of that, a 1,000 km one three and a half times it. This multiplies that. Higher, and the cloud base, the cloud's depth, the air, the haze, how far apart the towers stand and the sizes of the cloud's shapes all grow together (the finest bumps do not, past their size on a 60 km planet), and cloud and haze get thinner for each metre, so that a whole cloud still hides as much; lower, and they all shrink together. At the right: what it comes to with the planet's own. The settings it works on have what they come to written beside them in the same way.");
+                "How deep the whole of the weather is, as a multiple of what suits the planet. Each planet has a depth of its own, worked out from how far up its air goes, how warm it is and how hard it is pulled: the game's 60 km planets count as 1, a 10 km planet has about a fifth of that, a 1,000 km one three and a half times it. This multiplies that. Higher, and the cloud base, the cloud's depth, the air, the haze, how far apart the towers stand and the sizes of the cloud's shapes all grow together (the finest bumps do not, past their size on a 60 km planet), and cloud and haze get thinner for each metre, so that a whole cloud still hides as much; lower, and they all shrink together. It is never made so deep that the tallest storms would stand above where the game's air ends; on a small planet, and on one with hardly any hills, that can hold it back. At the right: what it comes to with the planet's own. The settings it works on have what they come to written beside them in the same way.");
             AddUsed(y - SliderRow, () => "in all x" + Resolved.Now.Planet.AirDepth.ToString("0.##", CultureInfo.InvariantCulture));
             AddSlider(ref y, "Daily heating", 0f, 3f, 2, () => WeatherState.DailyHeating, v => WeatherState.DailyHeating = v, 1f, null,
                 "How much the sun heating the ground counts. The ground warms where the sun stands over it, more on dry ground and much less under cloud, and cools after dark; it follows the sun by a couple of hours of the planet's time. Heated ground sets off rising air over far more of its area, so towers build through the day over sunlit land and die down at night. At 0 the ground is as warm at night as by day, as it was before. 1 is the heating as worked out; higher multiplies the day's part of it, for more and stronger rising over sunlit land. The night is left as it is at 1. Show: Warmth shows the ground as the sun has left it.");
@@ -739,13 +743,30 @@ namespace WeatherSurfaces
             MyGuiControlLabel model = Label(string.Empty, new Vector2(Left, y), 0.48f, "White");
             model.OriginAlign = MyGuiDrawAlignEnum.HORISONTAL_LEFT_AND_VERTICAL_TOP;
             Add(model);
-            _readouts.Add(new ReadoutBinding(model, () => { string legend = ConditionViews.Legend(WeatherState.SkyShow), noAir = Planets.NoAirSays(); return (legend.Length > 0 ? legend + "\n" : legend) + (noAir.Length > 0 ? noAir + "\n" : noAir) + WeatherMap.Status; }));
+            // (First the weather in plain words, where the camera is, or that there is no air for any: WeatherWords.cs. Then what the colours on the planet stand for, if any are shown, and the model's own figures.)
+            _readouts.Add(new ReadoutBinding(model, () => { string legend = ConditionViews.Legend(WeatherState.SkyShow); return WeatherWords.Line() + "\n" + (legend.Length > 0 ? legend + "\n" : legend) + WeatherMap.Status; }));
             y += 0.17f;
         }
 
         // Everything under CLOUDS: how the weather model's map is drawn as cloud (Sky.cs).
         private void CloudsPage(ref float y)
         {
+            AddSection(ref y, "New weather system: its cloud");
+            AddSlider(ref y, "Cloud thickness to light (x)", 0.1f, 4f, 2, () => WeatherState.WxCloudSolid, v => WeatherState.WxCloudSolid = v, 1f, null,
+                "New weather only. How soon light is lost in cloud, as a multiple of what is real: higher is harder and darker underneath, lower is thin and glowing.");
+            AddSlider(ref y, "Brightness (x)", 0f, 4f, 2, () => WeatherState.WxCloudBright, v => WeatherState.WxCloudBright = v, 1f, null,
+                "New weather only. How bright the cloud is, as a multiple of what is real: at 1 its sunlit side is as bright as a white wall that faces the same sun.");
+            AddSlider(ref y, "Light from sky and ground (x)", 0f, 2f, 2, () => WeatherState.WxUnderlight, v => WeatherState.WxUnderlight = v, 1f, null,
+                "New weather only. How much light the cloud gets from the sky all round and from the sunlit ground below, as a multiple of what is real. It is what its shaded sides and its underside are lit by.");
+            AddToggle(ref y, "Cloud edges", () => WeatherState.WxEdges, v => WeatherState.WxEdges = v,
+                "New weather only. The fine noise that makes the edges of the cloud. Off: the bare shape is seen, as the cells make it, with no noise on it at all.");
+            AddToggle(ref y, "Colour cloud by its look", () => WeatherState.WxShowLooks, v => WeatherState.WxShowLooks = v,
+                "New weather only. Colours each part of the cloud by which of the five looks its edges have: grey an even sheet, green a heap, orange the side of a tower, blue ice, red scraps of a cloud that is dying. Where two meet the colours run into each other, as the looks do.");
+            AddDropdown(ref y, "Look to set", CloudLooks.Names,
+                () => WeatherState.WxLook, choice => { WeatherState.WxLook = choice; _rebuild = true; },
+                "New weather only. Which of the five looks the sliders below set. Each place in the sky has the look that the weather there gives it: the edges of a look are the same wherever it is found.");
+            LookRows(ref y);
+
             AddSection(ref y, "Where the cloud is");
             AddSlider(ref y, "Lowest cloud base (m)", 50f, 15000f, 0, () => WeatherState.SkyHeight, v => WeatherState.SkyHeight = v, 2000f, null,
                 "The lowest the base of any cloud can be, in metres over the planet's low ground. That is where cloud forms in damp air over low country. Everything else only ever puts the base higher than this, and is worked out, not set: drier air has to rise further before it turns to cloud, by 25 m for each per cent short of full its humidity is where it stands (on a 60 km planet; as much less or more as the weather of the planet you are at is shallower or deeper); broad high country lifts the base with it (see Base follows high ground); and where wind is forced up a slope the base lifts to the crest.");

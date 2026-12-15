@@ -1,0 +1,247 @@
+using System;
+using System.Threading.Tasks;
+using VRageMath;
+
+namespace WeatherSurfaces
+{
+    /// <summary>
+    /// The cloud from one moment of the weather's clock to another a little later, as the graphics card draws it: for each
+    /// dome where it is and how big at the first moment, and how fast both change. So the picture moves on smoothly from
+    /// frame to frame while the cells are worked out only now and then, and a new one of these can take the place of the
+    /// last at any moment without a step: both follow the same rule.
+    /// </summary>
+    internal sealed class CloudInterval
+    {
+        public readonly object Gate = new object();     // held while this is being made, and by whoever reads it
+        public long Number;                     // the greater, the later it was made
+        public CellRule Rule;
+        public double From, To;                 // the weather's clock
+        public Vector3 Foot;
+        public float Above, Half;               // how high the camera was over the cloud base when this was made; half the innermost square of the maps that Tops is for, metres
+        public int Levels;
+        public Dome[] Domes = new Dome[65536];
+        public Swell[] Swells = new Swell[8192], Anvils = new Swell[256];
+        public int DomeCount, SwellCount, AnvilCount;
+        public readonly float[] Tops = new float[8], TopsGrow = new float[8];      // for each square of the maps: the greatest height over the base that anything in it gets to, metres, and how fast that changes
+        public readonly CellSet A = new CellSet(), B = new CellSet();       // the cells themselves at both moments, in the same order
+
+        private readonly Dome[][] _parts = new Dome[CellRule.Threads][];
+        private readonly int[] _made = new int[CellRule.Threads];
+
+        /// <summary>`above`: how high the camera is over the cloud base, metres (a dome is left out by how small it looks from there). `from` and `to` are of one planet.</summary>
+        public void Make(CellRule rule, CellField from, CellField to, Vector3 foot, float[] reach, float above)
+        {
+            rule.Find(from, foot, reach, A);
+            rule.Find(to, foot, reach, B);
+            From = from.Clock;
+            To = to.Clock;
+            Foot = foot;
+            Above = above;
+            Half = 0f;
+            DomeCount = SwellCount = AnvilCount = 0;
+            for (int kind = 2; kind >= 0; kind--)
+            {
+                int count = Math.Min(A.Count[kind], B.Count[kind]), k = kind, parts = CellRule.Threads;
+                Parallel.For(0, parts, part =>
+                {
+                    _made[part] = 0;
+                    Join(rule, from, k, (int)((long)count * part / parts), (int)((long)count * (part + 1) / parts), above, ref _parts[part], ref _made[part]);
+                });
+                for (int part = 0; part < parts; part++)
+                {
+                    if (DomeCount + _made[part] > Domes.Length)
+                        Array.Resize(ref Domes, Math.Max(Domes.Length * 2, DomeCount + _made[part]));
+                    if (_made[part] > 0)
+                        Array.Copy(_parts[part], 0, Domes, DomeCount, _made[part]);
+                    DomeCount += _made[part];
+                }
+
+                if (kind > 0)
+                    for (int n = 0; n < count; n++)
+                        Lay(rule, from, ref A.Cells[kind][n], ref B.Cells[kind][n]);
+            }
+        }
+
+        /// <summary>Works out Tops: how high the slices of each square have to reach. `half`: half the width of the innermost square, metres.</summary>
+        public void Reaches(CellRule rule, float half, int levels)
+        {
+            float seconds = (float)Math.Max(To - From, 1e-3);
+            Half = half;
+            Levels = levels;
+            for (int level = 0; level < levels; level++)
+            {
+                float at = Highest(rule, A, half * (1 << level)), then = Highest(rule, B, half * (1 << level));
+                Tops[level] = at;
+                TopsGrow[level] = (then - at) / seconds;
+            }
+        }
+
+        /// <summary>Lets go of what it holds, for when the new weather is turned off.</summary>
+        public void Empty()
+        {
+            Domes = new Dome[0];
+            DomeCount = SwellCount = AnvilCount = 0;
+            for (int n = 0; n < _parts.Length; n++)
+                _parts[n] = null;
+            for (int kind = 0; kind < 3; kind++)
+            {
+                A.Cells[kind] = new Cell[16];
+                B.Cells[kind] = new Cell[16];
+                A.Count[kind] = B.Count[kind] = 0;
+            }
+        }
+
+        /// <summary>A cell as it is at a moment within the interval: between what it is at the two ends of it, or the one of the two whose time it is.</summary>
+        public Cell At(int kind, int n, double clock)
+        {
+            Cell a = A.Cells[kind][n], b = B.Cells[kind][n];
+            float share = (float)MathHelper.Clamp((clock - From) / Math.Max(To - From, 1e-3), 0.0, 1.25);
+            if (a.Round != b.Round)
+            {
+                float left = (float)Math.Max(a.Ends - From, 0.05), gone = (float)(clock - From);
+                Cell one = gone < left ? a : b;
+                float there = gone < left ? 1f - gone / left : MathHelper.Clamp((float)((clock - b.Born) / Math.Max(To - b.Born, 0.05)), 0f, 1f);
+                one.Radius *= there;
+                one.Rain *= there;
+                one.Charge *= there;
+                one.Even *= there;
+                return one;
+            }
+
+            a.Way = Vector3.Normalize(a.Way + (b.Way - a.Way) * share);
+            a.Age += (b.Age - a.Age) * share;
+            a.Strength += (b.Strength - a.Strength) * share;
+            a.Radius = Math.Max(a.Radius + (b.Radius - a.Radius) * share, 0f);
+            a.Height = Math.Max(a.Height + (b.Height - a.Height) * share, 0f);
+            a.Spread += (b.Spread - a.Spread) * share;
+            a.Body += (b.Body - a.Body) * share;
+            a.Even += (b.Even - a.Even) * share;
+            a.Vigour += (b.Vigour - a.Vigour) * share;
+            a.Rain = MathHelper.Clamp(a.Rain + (b.Rain - a.Rain) * share, 0f, 1f);
+            a.Charge = MathHelper.Clamp(a.Charge + (b.Charge - a.Charge) * share, 0f, 1f);
+            a.Pool += (b.Pool - a.Pool) * share;
+            a.PoolRadius += (b.PoolRadius - a.PoolRadius) * share;
+            return a;
+        }
+
+        // (A cell begins to count well before it comes into the square, little by little, so that the slices move smoothly.)
+        private float Highest(CellRule rule, CellSet set, float half)
+        {
+            float most = 0f, per = rule.Radius / half;
+            for (int kind = 0; kind < 3; kind++)
+            {
+                Cell[] cells = set.Cells[kind];
+                for (int n = 0; n < set.Count[kind]; n++)
+                {
+                    float high = Math.Max(cells[n].Height, cells[n].Body * 1.05f);
+                    if (high <= most || cells[n].Radius < 9f && cells[n].Spread < 9f)
+                        continue;
+                    float off = ((cells[n].Way - Foot).Length() * rule.Radius - cells[n].Radius) / half;
+                    most = Math.Max(most, high * (1f - CellRule.Ease(1.6f, 2.2f, off)));
+                }
+            }
+
+            return most;
+        }
+
+        // A swell for each medium and large cell, whether or not there is cloud of its own in it; and the anvils.
+        private void Lay(CellRule rule, CellField air, ref Cell a, ref Cell b)
+        {
+            float seconds = (float)Math.Max(To - From, 1e-3), wide = 1.25f * rule.Spacing[a.Kind];
+            bool same = a.Round == b.Round;
+            if (SwellCount + 3 > Swells.Length)
+                Array.Resize(ref Swells, Swells.Length * 2);
+            Vector3 moves = same ? (b.Way - a.Way) / seconds : air.Wind(a.Way) / rule.Radius;
+            Swells[SwellCount++] = new Swell { At = a.Way, Moves = moves, Radius = wide, More = a.Even, MoreGrows = ((same ? b.Even : 0f) - a.Even) / seconds, Stretch = 1f };
+            if (!same)
+                Swells[SwellCount++] = new Swell { At = b.Way - moves * seconds, Moves = moves, Radius = wide, More = 0f, MoreGrows = b.Even / seconds, Stretch = 1f };
+
+            // Where it rains the base hangs lower: the air under it is cold and damp.
+            if (a.Rain > 0.02f)
+                Swells[SwellCount++] = new Swell { At = a.Way, Moves = moves, Radius = 1.3f * a.Radius, RadiusGrows = same ? 1.3f * (b.Radius - a.Radius) / seconds : -1.3f * a.Radius / seconds, Top = 0.035f * rule.Depth * a.Rain, Stretch = 0f };
+
+            if (a.Anvil > 0.01f || same && b.Anvil > 0.01f)
+            {
+                if (AnvilCount == Anvils.Length)
+                    Array.Resize(ref Anvils, Anvils.Length * 2);
+                // (It spreads the longer it has stood: from a little over the tower's own width to three times that.)
+                float ra = a.Radius * (1.1f + 2.2f * Math.Max(a.Age - 0.35f, 0f) / 0.65f), rb = same ? b.Radius * (1.1f + 2.2f * Math.Max(b.Age - 0.35f, 0f) / 0.65f) : 0f;
+                Anvils[AnvilCount++] = new Swell
+                {
+                    At = Vector3.Normalize(a.Way + a.Lean * (a.Height / rule.Radius)), Moves = moves, Radius = ra, RadiusGrows = (rb - ra) / seconds,
+                    More = a.Anvil, MoreGrows = ((same ? b.Anvil : 0f) - a.Anvil) / seconds, Top = a.Base + a.Height, Stretch = 1f + 12f * Math.Min(a.Lean.Length(), 0.25f),
+                };
+            }
+        }
+
+        private void Join(CellRule rule, CellField air, int kind, int first, int end, float above, ref Dome[] into, ref int made)
+        {
+            var a = new Dome[CellRule.DomesMost];
+            var b = new Dome[CellRule.DomesMost];
+            float seconds = (float)Math.Max(To - From, 1e-3);
+            int per = CellRule.DomesOf(kind);
+            if (into == null)
+                into = new Dome[16384];
+            for (int i = first; i < end; i++)
+            {
+                ref Cell one = ref A.Cells[kind][i];
+                ref Cell two = ref B.Cells[kind][i];
+                if (one.Radius < 9f && two.Radius < 9f && one.Spread < 9f && two.Spread < 9f)
+                    continue;
+                // (A dome under about three points of the screen across is left out, fading as it gets there.)
+                float least = 0.0018f * (float)Math.Sqrt((one.Way - Foot).LengthSquared() * rule.Radius * rule.Radius + above * above);
+                if (made + 2 * per > into.Length)
+                    Array.Resize(ref into, into.Length * 2);
+                // (A ball is drawn only where the maps' spots are no wider than its half: they are a two hundredth of the distance wide at the least.)
+                rule.Domes(ref one, least, 2.4f * least, a);
+                rule.Domes(ref two, least, 2.4f * least, b);
+                if (one.Round == two.Round)
+                {
+                    for (int n = 0; n < per; n++)
+                    {
+                        bool atA = a[n].Radius > 0f, atB = b[n].Radius > 0f;
+                        if (!atA && !atB)
+                            continue;
+                        // (One that is too small at one of the two moments takes its place and height there from the other.)
+                        Dome d = atA ? a[n] : b[n];
+                        Vector3 at = atA ? a[n].At : b[n].At - (two.Way - one.Way), then = atB ? b[n].At : a[n].At + (two.Way - one.Way);
+                        float high = atA ? a[n].Height : b[n].Height, highThen = atB ? b[n].Height : high;
+                        d.At = at;
+                        d.Moves = (then - at) / seconds;
+                        d.Radius = a[n].Radius;
+                        d.RadiusGrows = (b[n].Radius - a[n].Radius) / seconds;
+                        d.Height = high;
+                        d.HeightGrows = (highThen - high) / seconds;
+                        into[made++] = d;
+                    }
+
+                    continue;
+                }
+
+                // One cell's time is up within the interval and the patch's next begins: each is a straight line, which the clamp at nothing in the vertex shader cuts off at that moment.
+                Vector3 moves = air.Wind(one.Way) / rule.Radius;
+                float left = (float)Math.Max(one.Ends - From, 0.05), lived = (float)Math.Max(To - two.Born, 0.05);
+                for (int n = 0; n < per; n++)
+                {
+                    if (a[n].Radius > 0f)
+                    {
+                        Dome d = a[n];
+                        d.Moves = moves;
+                        d.RadiusGrows = -d.Radius / left;
+                        into[made++] = d;
+                    }
+
+                    if (b[n].Radius > 0f)
+                    {
+                        Dome d = b[n];
+                        d.At -= moves * seconds;
+                        d.Moves = moves;
+                        d.RadiusGrows = d.Radius / lived;
+                        d.Radius -= d.RadiusGrows * seconds;
+                        into[made++] = d;
+                    }
+                }
+            }
+        }
+    }
+}
