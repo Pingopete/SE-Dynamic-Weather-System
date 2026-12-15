@@ -1,0 +1,214 @@
+using System;
+using System.Runtime.InteropServices;
+using System.Threading.Tasks;
+using VRageMath;
+
+namespace WeatherSurfaces
+{
+    /// <summary>One dome of cloud as the graphics card gets it: where it is and how big at the beginning of an interval, and how fast both change. 80 bytes.</summary>
+    [StructLayout(LayoutKind.Sequential)]
+    internal struct Dome
+    {
+        public Vector3 At; public float Radius;             // direction from the planet's middle; metres
+        public Vector3 Moves; public float RadiusGrows;     // change of At a second (planet's time); metres a second
+        public Vector3 Leans; public float Height;          // metres sideways for each metre up; metres over the cloud base
+        public float HeightGrows, Ball, Waist, Turn;        // metres a second; 1 a ball of cloud that stands on others (its Height is that of its top), 0 a column with a round top that stands on the cloud base; how much a column is pinched in and out up its side; a number of its own
+        public float Vigour, Ragged, Rain, Reach;           // 0 to 1 each; Reach: how far outside it a ball still counts, metres (0: as far as the map keeps)
+    }
+
+    /// <summary>One swell of the even sheet, or one anvil, as the graphics card gets it. 48 bytes.</summary>
+    [StructLayout(LayoutKind.Sequential)]
+    internal struct Swell
+    {
+        public Vector3 At; public float Radius;
+        public Vector3 Moves; public float RadiusGrows;
+        public float More, MoreGrows, Top, Stretch;         // a swell (Stretch 1): how much thicker (1) or thinner (-1) the sheet is; an anvil: how much there is of it. Top: an anvil's, metres over the low ground; under a cell that rains (Stretch 0): how much lower the cloud base hangs there, metres. Stretch: an anvil: so many times as long along the shear as across
+    }
+
+    /// <summary>One cell of rising air at one moment: what rain, lightning, sound, gusts and the ground go by.</summary>
+    internal struct Cell
+    {
+        public int Patch; public int Kind; public long Round;
+        public uint Draw;
+        public Vector3 Way;             // where it is: a direction from the planet's middle
+        public double Born, Ends;       // the weather's clock when it began and when its time is up
+        public float Age;               // 0 born, 1 gone
+        public float Strength;          // 1 = just reaches the lid (with its age in it)
+        public float Radius, Height;    // metres; the height is over the cloud base
+        public float Spread, Body;      // metres: how wide and how high its part of the sheet is, where cloud has run together into one (only medium cells carry it)
+        public float Filled;            // 0 a heap of its own, 1 part of a closed sheet
+        public float Even;              // -1 to 1: how much thicker or thinner than the rest the sheet is here
+        public float Vigour, Ragged;
+        public float Rain, Charge;      // 0 to 1: how hard it rains out of its middle; how much lightning it makes
+        public float Anvil;             // 0 to 1: how much of it has spread out under the top of the weather
+        public float Rim;               // metres to the nearest rim between two large patches
+        public float Power;             // organisers: square metres added to its distance squared while it comes and goes
+        public float Pool, PoolRadius;  // large ones: cold air that the patch's last storm left lying on the ground: how much, 0 to 1, and how far it has spread, metres
+        public Vector3 Lean;            // metres sideways for each metre up
+        public float Base, Freeze;      // metres over the low ground: the cloud base here, and freezing
+    }
+
+    /// <summary>
+    /// The conditions of one moment as the cells read them: the two steps that the moment lies between, mixed once for the
+    /// whole planet, and what only the cells need worked out from them (which way rising air gets stronger; the wind as a
+    /// way in the world). Made by the cells' worker for each moment it works out, and read by it alone.
+    /// </summary>
+    internal sealed unsafe class CellField
+    {
+        private const int W = Conditions.Wide, H = Conditions.Tall, Extra = 5, Each = Condition.Numbers + Extra;
+        private const int RisingAt = 8;         // (Condition.Rising is its ninth number)
+        private readonly float[] _all = new float[W * H * Each];
+        public double Clock;
+        public float LowGround, Depth;      // metres
+
+        /// <summary>Takes the conditions of a view, for a moment of the weather's clock (the view's own as a rule; a little later where the weather stands still).</summary>
+        public void Make(ConditionsView view, double clock)
+        {
+            Clock = clock;
+            LowGround = view.LowGround;
+            Depth = view.Depth;
+            Condition[] old = view.Old.Cells, next = view.New.Cells;
+            float share = ReferenceEquals(view.Old, view.New) ? 0f : view.Share, keep = 1f - share, radius = view.LowGround;
+            Parallel.For(0, H, y =>
+            {
+                fixed (Condition* a = &old[y * W], b = &next[y * W])
+                fixed (float* into = &_all[y * W * Each])
+                {
+                    for (int x = 0; x < W; x++)
+                    {
+                        float* p = (float*)(a + x), q = (float*)(b + x), r = into + x * Each;
+                        for (int n = 0; n < Condition.Numbers; n++)
+                            r[n] = p[n] * keep + q[n] * share;
+                    }
+                }
+            });
+
+            float north = (float)(Math.PI * radius / H);
+            Parallel.For(0, H, y =>
+            {
+                double lat = (0.5 - (y + 0.5) / H) * Math.PI;
+                float east = (float)(2.0 * Math.PI * radius / W * Math.Max(Math.Cos(lat), 0.02));
+                int up = Math.Max(y - 1, 0), down = Math.Min(y + 1, H - 1);
+                fixed (float* v = _all)
+                {
+                    for (int x = 0; x < W; x++)
+                    {
+                        float* r = v + (x + y * W) * Each;
+                        float here = r[RisingAt] + 0.3f;
+                        Vector3 way = Conditions.Way(x, y), wind = Conditions.Along(way, r[Condition.FirstWind], r[Condition.FirstWind + 1]);
+                        int left = (x + W - 1) & (W - 1), right = (x + 1) & (W - 1);
+                        r[Condition.Numbers] = (v[(right + y * W) * Each + RisingAt] - v[(left + y * W) * Each + RisingAt]) / (2f * east) / here;
+                        r[Condition.Numbers + 1] = (v[(x + up * W) * Each + RisingAt] - v[(x + down * W) * Each + RisingAt]) / (Math.Max(down - up, 1) * north) / here;
+                        r[Condition.Numbers + 2] = wind.X;
+                        r[Condition.Numbers + 3] = wind.Y;
+                        r[Condition.Numbers + 4] = wind.Z;
+                    }
+                }
+            });
+        }
+
+        /// <summary>The conditions at a place, by the same curve as Conditions.At. `pullEast`, `pullNorth`: how fast rising air gets stronger that way, a metre, against how strong it is.</summary>
+        public void At(Vector3 way, out Condition here, out float pullEast, out float pullNorth)
+        {
+            Conditions.Spot at = Conditions.Find(way);
+            float* sum = stackalloc float[Each];
+            for (int n = 0; n < Each; n++)
+                sum[n] = 0f;
+            fixed (float* v = _all)
+            {
+                for (int j = 0; j < 3; j++)
+                {
+                    int row = j == 0 ? at.Y0 : j == 1 ? at.Y1 : at.Y2;
+                    float down = j == 0 ? at.B0 : j == 1 ? at.B1 : at.B2, a = down * at.A0, b = down * at.A1, c = down * at.A2;
+                    float* p = v + (row + at.X0) * Each, q = v + (row + at.X1) * Each, r = v + (row + at.X2) * Each;
+                    for (int n = 0; n < Condition.Numbers + 2; n++)
+                        sum[n] += p[n] * a + q[n] * b + r[n] * c;
+                }
+            }
+
+            here = *(Condition*)sum;
+            pullEast = sum[Condition.Numbers];
+            pullNorth = sum[Condition.Numbers + 1];
+        }
+
+        /// <summary>The wind at cloud height at a place, as a way in the world, m/s.</summary>
+        public Vector3 Wind(Vector3 way)
+        {
+            Conditions.Spot at = Conditions.Find(way);
+            float x = 0f, y = 0f, z = 0f;
+            fixed (float* v = _all)
+            {
+                for (int j = 0; j < 3; j++)
+                {
+                    int row = j == 0 ? at.Y0 : j == 1 ? at.Y1 : at.Y2;
+                    float down = j == 0 ? at.B0 : j == 1 ? at.B1 : at.B2, a = down * at.A0, b = down * at.A1, c = down * at.A2;
+                    float* p = v + (row + at.X0) * Each + Condition.Numbers + 2, q = v + (row + at.X1) * Each + Condition.Numbers + 2, r = v + (row + at.X2) * Each + Condition.Numbers + 2;
+                    x += p[0] * a + q[0] * b + r[0] * c;
+                    y += p[1] * a + q[1] * b + r[1] * c;
+                    z += p[2] * a + q[2] * b + r[2] * c;
+                }
+            }
+
+            return new Vector3(x, y, z);
+        }
+    }
+
+    /// <summary>Finds what is near a place among many, quickly: places put into the boxes of a coarse grid.</summary>
+    internal sealed class Boxes
+    {
+        private int[] _head = new int[4096], _next = new int[4096];
+        private int _mask = 4095;
+        private float _per;
+
+        public void Fill(Cell[] cells, int count, float radius, float box)
+        {
+            int size = 1024;
+            while (size < count * 2)
+                size *= 2;
+            if (_head.Length != size)
+                _head = new int[size];
+            _mask = size - 1;
+            for (int n = 0; n < size; n++)
+                _head[n] = -1;
+            if (_next.Length < count)
+                _next = new int[count + count / 2 + 64];
+            _per = radius / box;
+            for (int n = 0; n < count; n++)
+            {
+                Vector3 p = cells[n].Way * _per;
+                int at = Hash((int)Math.Floor(p.X), (int)Math.Floor(p.Y), (int)Math.Floor(p.Z));
+                _next[n] = _head[at];
+                _head[at] = n;
+            }
+        }
+
+        private int Hash(int x, int y, int z)
+        {
+            return (int)(((uint)x * 73856093u) ^ ((uint)y * 19349663u) ^ ((uint)z * 83492791u)) & _mask;
+        }
+
+        /// <summary>The numbers of everything in the boxes round a place, out to one box's width from it at the least. Gives how many. (Two boxes can share a slot, so a number can come twice and things from further off can come too: the caller measures.)</summary>
+        public int Near(Vector3 way, int[] into)
+        {
+            Vector3 p = way * _per;
+            int x = (int)Math.Floor(p.X), y = (int)Math.Floor(p.Y), z = (int)Math.Floor(p.Z), got = 0;
+            for (int k = -1; k <= 1; k++)
+                for (int j = -1; j <= 1; j++)
+                    for (int i = -1; i <= 1; i++)
+                        for (int n = _head[Hash(x + i, y + j, z + k)]; n >= 0 && got < into.Length; n = _next[n])
+                            into[got++] = n;
+            return got;
+        }
+    }
+
+    /// <summary>All the cells there are within reach of a place at one moment. Two of them made about the same place have the same patches in the same order.</summary>
+    internal sealed class CellSet
+    {
+        public double Clock;
+        public Vector3 Foot;
+        public readonly Cell[][] Cells = { new Cell[16384], new Cell[8192], new Cell[2048] };
+        public readonly int[] Count = new int[3];
+        public readonly float[] Reach = new float[3];
+        public readonly Boxes Large = new Boxes(), Medium = new Boxes();        // to find the large ones near a place by (boxes a spacing and a quarter wide), and the medium ones
+    }
+}

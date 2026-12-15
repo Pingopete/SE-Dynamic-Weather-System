@@ -152,15 +152,15 @@ namespace WeatherSurfaces
         }
 
         /// <summary>
-        /// The deepest a planet's weather may be, so that no cloud stands above where the game's air ends: over that the game has
-        /// nothing for a wing or a parachute to hold on to, and no sound. What has to fit is the tallest storm the settings
-        /// allow, from the planet's low ground up through the lowest cloud base and the whole depth of cloud; it is made to
-        /// stand a little under the end (TopsUnder).
+        /// The deepest a planet's weather may be, so that no cloud stands above where the game's air ends: over that there is
+        /// nothing in the game for an atmospheric thruster or a parachute to work on, and our own rain and thunder are silent.
+        /// What has to fit is the tallest storm the settings allow, from the planet's low ground up through the lowest cloud
+        /// base and the whole depth of cloud; it is made to stand a little under the end (TopsUnder).
         ///
         /// On most planets this never acts: the tops stand less than half of the way up. It acts where the owner's Weather
-        /// depth is turned well up on a small planet, and on planets whose hills are hardly any, for the game makes the
-        /// height of the air out of the height of the hills. On the game's Pertam, and on half of the planets players
-        /// download, the air ends at a fifth of what is usual for the size, and OwnDepth does not believe that little: so their
+        /// depth is turned well up on a small planet, and on planets whose hills are low for their size, for the game makes the
+        /// height of the air out of the height of the hills. On the game's Pertam, and on most of the downloaded planets looked
+        /// at, the air ends at a fifth or so of what is usual for the size, and OwnDepth does not believe that little: so their
         /// weather is deeper than that suggests, as far as this lets it.
         ///
         /// On a planet that counts as the stock one it is never less than 1: there, with the Weather depth at 1, every setting
@@ -465,7 +465,7 @@ namespace WeatherSurfaces
             SkyMirror, SkyMirrorSharp, SkyLightIndoors, SkyLightKeeps, RainStreakGrow, RainStreakFar, VisorBreath, VisorFrame, RainVisorBob, RainVisorScale,
             RainVisorBend, RainVisorAmount, RainGlint, RainLee, Lightning, LightningColour, LightningGround, LightningReach, LightningLength, LightningAcross,
             LightningBolts, LightningLight, WindHighGround, ThunderCrack, ThunderPeals, ThunderWidth, ThunderVolume, AirStepsFar, RainVolume, WindVolume,
-            Gustiness, GrassBend, DailyHeating, SkySpeed, WeatherDepth, SkySystems, SkyHeight, SkyBright, SkyOpacity, SkyDepth, SkySteps, CloudGroundShadow, CloudRays,
+            Gustiness, GrassBend, DailyHeating, SkySpeed, WeatherDepth, SkySystems, SkyHeight, SkyBright, SkyOpacity, SkyDepth, WxCellSize, WxCellLife, WxCloudSolid, WxCloudBright, WxUnderlight, SkySteps, CloudGroundShadow, CloudRays,
             AirBright, AirMist, AirDepth, AirHorizon, BaseFollow, AirMistHeight, AirMistSharp, AirMistContrast, AirMistPatchy, OutlineSoftness, OutlineSharpness,
             PixelShare, DetailBySteps, AirGridWide, AirGridSheets, LightVolSide, LightVolLevels, LightVolFrames, CloudOvercast, CloudHaze, CloudSunset,
             SunsetWorld, CloudSharp, CloudScale, CloudFrames, Shape1Size, Shape1Strength, Shape2Size, Shape2Strength, Shape3Size, Shape3Strength, Shape4Size,
@@ -485,11 +485,11 @@ namespace WeatherSurfaces
         // The switches.
         public bool FallSpeedAuto, WindDirectionAuto, WindSpeedAuto, RainDropAmountAuto, RainDetailedSurfaces, RainVisor, VisorBreathAuto, RoofShelter, SkyModel, KeepWithWorld,
             HideStock, TypeAuto, IntensityAuto, BuildAuto, FadeAuto, SkyBeforeGlass, RunWhilePaused, ThunderMade, ThunderHeadphones, SkyDrive, OwnAir,
-            TintGameSun, CloudSunShadow, NewWeather, LightVolume, GroundShadowFromVolume, TrustKeptStill, SteadyJoin, SmoothThinOutlines, SmoothOutlines, SkipClearAir,
+            TintGameSun, CloudSunShadow, NewWeather, WxEdges, WxShowLooks, LightVolume, GroundShadowFromVolume, TrustKeptStill, SteadyJoin, SmoothThinOutlines, SmoothOutlines, SkipClearAir,
             AirGrid, PrecipSlantAuto, StarFade, RainGlassOnly, VanillaIndoors, ShelterEnabled, TerrainEnabled, DebugView;
 
         // The choices: which of a list, counted from 0. (Type is what is falling: WeatherState.TypeSnow and the rest.)
-        public int SkyShow, Shape3Kind, Shape4Kind, IceKind, TowerEdgeKind, TowerEdge2Kind, Type;
+        public int SkyShow, Shape3Kind, Shape4Kind, IceKind, TowerEdgeKind, TowerEdge2Kind, WxLook, Type;
 #pragma warning restore 0649
 
         // Every value above again as a number, in the table's order: for telling whether anything has changed.

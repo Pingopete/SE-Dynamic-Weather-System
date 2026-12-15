@@ -361,8 +361,24 @@ namespace WeatherSurfaces
             Number("airMistContrast", nameof(WeatherState.AirMistContrast), () => WeatherState.AirMistContrast, v => WeatherState.AirMistContrast = v, 1f, 0f, 6f).Slider(MenuPage.Atmosphere, "Haze humidity contrast", 0f, 5f, 2);
             Number("airMistPatchy", nameof(WeatherState.AirMistPatchy), () => WeatherState.AirMistPatchy, v => WeatherState.AirMistPatchy = v, 0f, 0f, 1f).Slider(MenuPage.Atmosphere, "Haze extra patchiness", 0f, 1f, 2);
             Switch("cloudSunShadow", nameof(WeatherState.CloudSunShadow), () => WeatherState.CloudSunShadow, v => WeatherState.CloudSunShadow = v, true).Toggle(MenuPage.Lighting, "Shadows in the game's sunlight");
-            // The new weather system.
+            // The new weather system. (The looks' numbers are in CloudLooks and not in WeatherState, so they have no field here; nor do they go by the planet: CloudLooks scales them itself.)
             Switch("newWeather", nameof(WeatherState.NewWeather), () => WeatherState.NewWeather, v => WeatherState.NewWeather = v, false).Toggle(MenuPage.Global, "New weather system");
+            Number("wxCellSize", nameof(WeatherState.WxCellSize), () => WeatherState.WxCellSize, v => WeatherState.WxCellSize = v, 1f, 0.25f, 4f).Slider(MenuPage.Global, "Cell size (x)", 0.25f, 3f, 2);
+            Number("wxCellLife", nameof(WeatherState.WxCellLife), () => WeatherState.WxCellLife, v => WeatherState.WxCellLife = v, 1f, 0.1f, 10f).Slider(MenuPage.Global, "Cell life (x)", 0.1f, 4f, 2);
+            Number("wxCloudSolid", nameof(WeatherState.WxCloudSolid), () => WeatherState.WxCloudSolid, v => WeatherState.WxCloudSolid = v, 1f, 0.05f, 10f).Slider(MenuPage.Clouds, "Cloud thickness to light (x)", 0.1f, 4f, 2);
+            Number("wxCloudBright", nameof(WeatherState.WxCloudBright), () => WeatherState.WxCloudBright, v => WeatherState.WxCloudBright = v, 1f, 0f, 8f).Slider(MenuPage.Clouds, "Brightness (x)", 0f, 4f, 2);
+            Number("wxUnderlight", nameof(WeatherState.WxUnderlight), () => WeatherState.WxUnderlight, v => WeatherState.WxUnderlight = v, 1f, 0f, 4f).Slider(MenuPage.Clouds, "Light from sky and ground (x)", 0f, 2f, 2);
+            Switch("wxEdges", nameof(WeatherState.WxEdges), () => WeatherState.WxEdges, v => WeatherState.WxEdges = v, true).Toggle(MenuPage.Clouds, "Cloud edges");
+            Switch("wxShowLooks", nameof(WeatherState.WxShowLooks), () => WeatherState.WxShowLooks, v => WeatherState.WxShowLooks = v, false).Toggle(MenuPage.Clouds, "Colour cloud by its look");
+            Whole("wxLook", nameof(WeatherState.WxLook), () => WeatherState.WxLook, v => WeatherState.WxLook = v, 1, CloudLooks.Looks - 1).Choice(MenuPage.Clouds, "Look to set", CloudLooks.Names);
+            for (int k = 0; k < CloudLooks.Looks; k++)
+                for (int n = 0; n < CloudLooks.Numbers; n++)
+                {
+                    float[] of = CloudLooks.Now[k];
+                    int at = n;
+                    Number("wxLook" + CloudLooks.Keys[k] + CloudLooks.NumberKeys[n], null, () => of[at], v => of[at] = v, CloudLooks.Built[k][n], CloudLooks.Least[n], CloudLooks.Most[n]);
+                }
+
             Switch("lightVolume", nameof(WeatherState.LightVolume), () => WeatherState.LightVolume, v => WeatherState.LightVolume = v, true).Toggle(MenuPage.Lighting, "Shared light volume");
             Switch("groundShadowFromVolume", nameof(WeatherState.GroundShadowFromVolume), () => WeatherState.GroundShadowFromVolume, v => WeatherState.GroundShadowFromVolume = v, true).Toggle(MenuPage.Lighting, "Ground shadow from the light volume");
             Switch("trustKeptStill", nameof(WeatherState.TrustKeptStill), () => WeatherState.TrustKeptStill, v => WeatherState.TrustKeptStill = v, true).Toggle(MenuPage.Settings, "Keep thin cloud while the camera is still");

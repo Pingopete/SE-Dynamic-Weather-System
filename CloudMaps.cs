@@ -1,0 +1,655 @@
+using System;
+using System.Collections.Generic;
+using System.Runtime.InteropServices;
+using SharpDX;
+using SharpDX.Direct3D;
+using SharpDX.Direct3D11;
+using SharpDX.DXGI;
+using SharpDX.Mathematics.Interop;
+using Buffer = SharpDX.Direct3D11.Buffer;
+using Device = SharpDX.Direct3D11.Device;
+using MathHelper = VRageMath.MathHelper;
+using Vector2 = VRageMath.Vector2;
+using Vector3 = VRageMath.Vector3;
+using Vector4 = VRageMath.Vector4;
+
+namespace WeatherSurfaces
+{
+    /// <summary>
+    /// The shape of the cloud on the graphics card: a nest of five square maps about the point under the camera, each twice
+    /// as wide as the one inside it, that say how far inside the nearest cloud a place is (Shaders\CloudMaps.hlsl draws them,
+    /// Shaders\CloudShape.hlsl reads them). They are drawn from the domes of the cells (CloudCells.cs), which are carried on and
+    /// grown from frame to frame by the card itself.
+    ///
+    /// The smallest square is drawn every frame and one of the others in its turn; what was drawn a few frames ago is read
+    /// where the wind has carried it since. All of them are drawn at once where the weather runs fast, when a new square is needed and for the checks.
+    ///
+    /// Render thread only. An error is the caller's to catch (Faults.cs); Release lets go of everything.
+    /// </summary>
+    internal static unsafe class CloudMaps
+    {
+        public const int Levels = 5;
+        private const int Texels = 512, FloorTexels = 256, SpanTexels = 64, SpanCopies = 5, SliceLayers = 8, FloorLayers = 4, NestNumbers = 37, SetMost = 6;
+        private const float StockHalf = 3200f;          // half the innermost square's width where the weather is 5,700 m deep, metres
+        private const double Round = 400.0;             // the edge noise rides with the wind for so many seconds of the weather's clock before it begins again
+
+        [StructLayout(LayoutKind.Sequential)]
+        private struct PassData
+        {
+            public Vector4 X, Y, S, E;
+        }
+
+        // A picture of many layers, each a target of its own, and all of them to be read together.
+        private sealed class Layers : IDisposable
+        {
+            private readonly Texture2D _texture;
+            public readonly ShaderResourceView View;
+            public readonly RenderTargetView[] Targets;     // layer by layer, and within a layer copy by copy
+            public readonly ShaderResourceView[] Each;      // (only of one that its own copies are made from) copy by copy of the first layer
+
+            public Layers(Device device, int side, int layers, int copies, Format format, bool each = false)
+            {
+                _texture = new Texture2D(device, new Texture2DDescription
+                {
+                    Width = side, Height = side, ArraySize = layers, MipLevels = copies, Format = format, SampleDescription = new SampleDescription(1, 0),
+                    Usage = ResourceUsage.Default, BindFlags = BindFlags.ShaderResource | BindFlags.RenderTarget,
+                });
+                View = new ShaderResourceView(device, _texture, new ShaderResourceViewDescription
+                {
+                    Format = format, Dimension = ShaderResourceViewDimension.Texture2DArray,
+                    Texture2DArray = { ArraySize = layers, FirstArraySlice = 0, MipLevels = copies, MostDetailedMip = 0 },
+                });
+                Targets = new RenderTargetView[layers * copies];
+                for (int n = 0; n < layers; n++)
+                    for (int m = 0; m < copies; m++)
+                        Targets[n * copies + m] = new RenderTargetView(device, _texture, new RenderTargetViewDescription
+                        {
+                            Format = format, Dimension = RenderTargetViewDimension.Texture2DArray,
+                            Texture2DArray = { ArraySize = 1, FirstArraySlice = n, MipSlice = m },
+                        });
+                if (!each)
+                    return;
+                Each = new ShaderResourceView[copies];
+                for (int m = 0; m < copies; m++)
+                    Each[m] = new ShaderResourceView(device, _texture, new ShaderResourceViewDescription
+                    {
+                        Format = format, Dimension = ShaderResourceViewDimension.Texture2DArray,
+                        Texture2DArray = { ArraySize = 1, FirstArraySlice = 0, MipLevels = 1, MostDetailedMip = m },
+                    });
+            }
+
+            public void Dispose()
+            {
+                View?.Dispose();
+                foreach (RenderTargetView one in Targets)
+                    one?.Dispose();
+                if (Each != null)
+                    foreach (ShaderResourceView one in Each)
+                        one?.Dispose();
+                _texture?.Dispose();
+            }
+        }
+
+        // What an interval's domes are sent into: two of these, one being read while the next is sent.
+        private sealed class Sent : IDisposable
+        {
+            public CloudInterval Of;
+            public long Number = -1;
+            public double From, To;
+            public int DomeCount, SwellCount, AnvilCount, Done;
+            public bool All;
+            public readonly float[] Tops = new float[8], TopsGrow = new float[8], Reach = new float[3];
+            private Buffer _domes, _swells, _anvils;
+            public ShaderResourceView Domes, Swells, Anvils;
+            private int _roomDomes, _roomSwells, _roomAnvils;
+
+            public void Room(Device device, int domes, int swells, int anvils)
+            {
+                Fit(device, ref _domes, ref Domes, ref _roomDomes, domes, sizeof(Dome), 65536);
+                Fit(device, ref _swells, ref Swells, ref _roomSwells, swells, sizeof(Swell), 8192);
+                Fit(device, ref _anvils, ref Anvils, ref _roomAnvils, anvils, sizeof(Swell), 256);
+            }
+
+            private static void Fit(Device device, ref Buffer buffer, ref ShaderResourceView view, ref int room, int wanted, int size, int least)
+            {
+                if (buffer != null && room >= wanted)
+                    return;
+                view?.Dispose();
+                buffer?.Dispose();
+                room = Math.Max(least, wanted + wanted / 4);
+                buffer = new Buffer(device, room * size, ResourceUsage.Default, BindFlags.ShaderResource, CpuAccessFlags.None, ResourceOptionFlags.BufferStructured, size);
+                view = new ShaderResourceView(device, buffer);
+            }
+
+            public void Send(DeviceContext context, CloudInterval from, int most)
+            {
+                int count = Math.Min(DomeCount - Done, most);
+                // (Where the driver leaves recorded drawing to Direct3D, a part that does not go to the beginning of a buffer is taken from as much further on in what it is given: a known fault of Direct3D, which this makes up for.)
+                if (count > 0)
+                    fixed (Dome* p = &from.Domes[0])
+                        context.UpdateSubresource(_domes, 0, new ResourceRegion(Done * sizeof(Dome), 0, 0, (Done + count) * sizeof(Dome), 1, 1), (IntPtr)(_shifts && context.TypeInfo == DeviceContextType.Deferred ? p : p + Done), 0, 0);
+                Done += Math.Max(count, 0);
+                if (Done < DomeCount)
+                    return;
+                if (SwellCount > 0)
+                    fixed (Swell* p = from.Swells)
+                        context.UpdateSubresource(_swells, 0, new ResourceRegion(0, 0, 0, SwellCount * sizeof(Swell), 1, 1), (IntPtr)p, 0, 0);
+                if (AnvilCount > 0)
+                    fixed (Swell* p = from.Anvils)
+                        context.UpdateSubresource(_anvils, 0, new ResourceRegion(0, 0, 0, AnvilCount * sizeof(Swell), 1, 1), (IntPtr)p, 0, 0);
+                All = true;
+            }
+
+            public void Dispose()
+            {
+                Domes?.Dispose(); Swells?.Dispose(); Anvils?.Dispose();
+                _domes?.Dispose(); _swells?.Dispose(); _anvils?.Dispose();
+            }
+        }
+
+        // One square as it was last drawn.
+        private struct Square
+        {
+            public Vector3 Middle, East, North;     // its middle (a way out from the planet's middle) and its own axes, carried along with it as it moves
+            public double Drawn;                    // the weather's clock when it was drawn
+            public float Top, WindE, WindN;         // its slices' top; the wind at its middle, along its axes, m/s
+            public bool Good;
+        }
+
+        private static readonly Square[] Squares = new Square[Levels];
+        private static readonly Vector4[] Nest = new Vector4[NestNumbers];
+        private static Sent _shown, _next;
+        private static Layers _slices, _floor, _high, _swell, _span, _spanWork;
+        private static VertexShader _vsDomes, _vsSwells, _vsFull;
+        private static PixelShader _psDomes, _psSwells, _psAnvils, _psFloor, _psSpan, _psSpanHalf, _psSpanRound;
+        private static BlendState _most, _add;
+        private static RasterizerState _flat;
+        private static Buffer _nest, _pass;
+        private static Texture2D _even;
+        private static ShaderResourceView _evenView;
+        private static long _evenOf = -1;
+        private static Device _device;
+        private static bool _shifts;        // the driver does not do recorded drawing itself (see Sent.Send)
+        private static float _half, _outward, _baseRef;
+        private static double _clock;
+        private static int _turn;
+        private static bool _good;
+
+        /// <summary>True when there are maps to be read: all five squares have been drawn since the last Release.</summary>
+        public static bool Ready => _good;
+
+        /// <summary>The heights the cloud's slab goes between, metres over the low ground: the lowest base there is on the planet and the highest top, with their edges, held still for as long as they will do (the light volume is laid out between them).</summary>
+        public static float SlabLow, SlabHigh;
+
+        /// <summary>The weather's depth over the stock planet's.</summary>
+        public static float Big { get; private set; } = 1f;
+
+        /// <summary>The highest cloud base there is on the planet, metres over the low ground: rain is looked for up to there. Held still like the slab.</summary>
+        public static float BaseHigh { get; private set; }
+
+        /// <summary>The cloud base over the camera, metres over the low ground.</summary>
+        public static float BaseHere { get; private set; }
+
+        /// <summary>Where the two copies of the edge noise are in their round at a moment of the weather's clock: the seconds that each has been carried since it was in its own place, and how much of the second there is. (The rain's cores go by the same, here and in NewRains.)</summary>
+        public static void Turns(double clock, out float one, out float two, out float inTwo)
+        {
+            // Each is let go when it is furthest from its own place; the other has the whole of the weight then. They change over in a tenth of a round.
+            double at = clock / Round, a = at - Math.Floor(at), b = at + 0.5 - Math.Floor(at + 0.5);
+            one = (float)((a - 0.5) * Round);
+            two = (float)((b - 0.5) * Round);
+            inTwo = Ramp((float)Math.Abs(b - 0.5), (float)Math.Abs(a - 0.5));
+        }
+
+        /// <summary>For the menu: what there is, and what it costs the cells' worker.</summary>
+        public static string Says()
+        {
+            return !_good ? "The new cloud's maps are not made." : string.Format(System.Globalization.CultureInfo.InvariantCulture, "{0} domes, worked out in {1:0} ms off to the side; maps out to {2:0} km, the finest with a spot of {3:0} m.",
+                _shown == null ? 0 : _shown.DomeCount, CloudCells.TookMs, _half * (1 << (Levels - 1)) / 1000f, 2f * _half / Texels);
+        }
+
+        private static string Text => ShaderText.Get("CloudMaps.hlsl");
+
+        private static readonly string[] Entries = { "VSDomes:vs_5_0", "VSSwells:vs_5_0", "VSFull:vs_5_0", "PSDomes:ps_5_0", "PSSwells:ps_5_0", "PSAnvils:ps_5_0", "PSFloor:ps_5_0", "PSSpan:ps_5_0", "PSSpanHalf:ps_5_0", "PSSpanRound:ps_5_0" };
+
+        /// <summary>The shaders this draws with, for building ahead of time (Sky.Shaders).</summary>
+        internal static void Shaders(List<string[]> into)
+        {
+            foreach (string one in Entries)
+                into.Add(new[] { Text, one.Split(':')[0], one.Split(':')[1] });
+        }
+
+        // ---- each frame -----------------------------------------------------------------------------------------------
+
+        /// <summary>
+        /// Brings the maps up to this moment. `foot`: the way from the planet's middle to the camera; `far`: how far the camera is from the middle, metres;
+        /// `ground`, `groundLift`: the map of the ground's height and what it reads 1 for, metres; `trail`: how far rain is left behind, metres for each metre it falls in 1 m/s of wind;
+        /// `seconds`: how far the weather's clock went on since the last frame is worked out here. False: there is nothing to read this frame.
+        /// Leaves the targets, the view, the blending, the vertex shader and the kind of shapes changed: the caller sets its own again.
+        /// </summary>
+        public static bool Run(Device device, DeviceContext context, Vector3 foot, double far, ShaderResourceView ground, float groundLift, float trail, bool wait)
+        {
+            using (ConditionsView view = Conditions.Take())
+            {
+                if (!view.Weather)
+                    return _good = false;
+                if (!ReferenceEquals(device, _device) || _slices == null)
+                    Make(device);
+                if (!ConditionsCard.Run(device, context, view))
+                    return _good = false;
+
+                float big = view.Depth / CellRule.StockDepth, height = (float)(far - view.LowGround), half = HalfFor(view, far, big);
+                bool other = half != _half;
+                _half = half;
+                CloudInterval now = CloudCells.Step(view, foot, Math.Max(height - view.Floor, 0f), half, Levels, wait);
+                if (now == null)
+                    return _good = false;
+                SendOn(device, context, now, wait || !_good);
+                if (_shown == null || !_shown.All)
+                    return _good = false;
+                SendEven(context);
+
+                double before = _clock;
+                _clock = view.Clock;
+                Big = big;
+                BaseHere = view.At(foot).Base;
+                float held = _baseRef;
+                Slab(view, big);
+                float since = (float)MathHelper.Clamp(_clock - _shown.From, 0.0, 1.25 * (_shown.To - _shown.From));
+
+                // Which squares to draw: the smallest, and one more; or all.
+                // (All too when the height that the bases are kept less has changed: what was drawn with the old one would be read with the new.)
+                bool all = wait || other || !_good || _baseRef != held || view.Rate > 1000.0;
+                _turn = _turn % (Levels - 1) + 1;
+                _outward = Resolved.Now.WxEdges ? CloudLooks.Put(Nest, 22, view.Depth) : Bare(view.Depth);
+                uint draw = 0u;
+                for (int level = 0; level < Levels; level++)
+                {
+                    if (!(all || level == 0 || level == _turn || !Squares[level].Good))
+                        continue;
+                    draw |= 1u << level;
+                    Place(ref Squares[level], foot, half * (1 << level), view, all && !_good || other);
+                    Squares[level].Drawn = _clock;
+                    Squares[level].Top = Math.Max((_shown.Tops[level] + _shown.TopsGrow[level] * since) * 1.04f + _outward + 40f * big, 0.12f * view.Depth);
+                }
+
+                PutNest(context, view, big, before);
+                Draw(context, view, since, draw, ground, groundLift, trail);
+                return _good = true;
+            }
+        }
+
+        private static float Bare(float depth)
+        {
+            CloudLooks.Put(Nest, 22, depth);
+            return 0f;
+        }
+
+        // Half the width of the innermost square: as small as it can be with the outermost still reaching as far as cloud can be seen. (In steps of a quarter of an octave, and not back until there is something to spare: each change draws everything afresh.)
+        private static float HalfFor(ConditionsView view, double far, float big)
+        {
+            double r = view.LowGround, top = r + Math.Max(view.Ceiling, 0.1f * view.Depth), eye = Math.Max(far, r + 1.0);
+            double away = Math.Acos(Math.Min(r / eye, 1.0)) + Math.Acos(Math.Min(r / top, 1.0)), seen = r * Math.Sin(Math.Min(away, Math.PI / 2)) * 1.02;
+            double least = StockHalf * big, n = Math.Log(Math.Max(seen / (least * (1 << (Levels - 1))), 1e-6), 2.0) * 4.0;
+            float wanted = (float)(least * Math.Pow(2.0, Math.Max(Math.Ceiling(n), 0.0) / 4.0));
+            if (_half > 0f && wanted < _half && _good && Math.Abs(_half / least - Math.Pow(2.0, Math.Round(Math.Log(_half / least, 2.0) * 4.0) / 4.0)) < 1e-3 * _half / least && n > Math.Log(_half / least, 2.0) * 4.0 - 1.3)
+                return _half;
+            return wanted;
+        }
+
+        // The slab is held still while it will do, in steps of a twentieth of the depth: whatever is laid out between its heights has to begin again when it changes.
+        private static void Slab(ConditionsView view, float big)
+        {
+            float spare = 300f * big, low = view.Floor - spare, high = view.Ceiling + spare, step = 0.05f * view.Depth;
+            float bases = CloudCells.BaseHigh;
+            if (!_good || bases > BaseHigh || bases < BaseHigh - 4f * step)
+                BaseHigh = (float)Math.Ceiling(Math.Max(bases, view.Floor) / step) * step;
+            if (SlabHigh > SlabLow && low >= SlabLow && high <= SlabHigh && low < SlabLow + 4f * step && high > SlabHigh - 4f * step)
+                return;
+            SlabLow = (float)Math.Floor(low / step) * step - step;
+            SlabHigh = (float)Math.Ceiling(high / step) * step + step;
+            _baseRef = SlabLow;
+        }
+
+        // Where a square is: it stays until the camera has gone a thirty-second of its half width, and then moves by whole spots along its own axes, which are carried along with it: so its spots stay where they were and what is drawn does not shimmer as the camera goes.
+        private static void Place(ref Square at, Vector3 foot, float half, ConditionsView view, bool afresh)
+        {
+            float radius = view.LowGround, texel = 2f * half / Texels;
+            if (!at.Good || afresh || (at.Middle - foot).Length() * radius > 0.5f * half)
+            {
+                at.Middle = foot;
+                at.East = Conditions.East(foot);
+                at.North = Vector3.Cross(at.East, foot);
+            }
+            else
+            {
+                Vector3 off = foot - at.Middle;
+                float e = Vector3.Dot(off, at.East) * radius, n = Vector3.Dot(off, at.North) * radius;
+                if (Math.Max(Math.Abs(e), Math.Abs(n)) > half / 32f)
+                {
+                    e = (float)Math.Round(e / texel) * texel / radius;
+                    n = (float)Math.Round(n / texel) * texel / radius;
+                    Vector3 middle = Vector3.Normalize(at.Middle * (float)Math.Sqrt(Math.Max(1f - e * e - n * n, 0f)) + at.East * e + at.North * n);
+                    at.East = Vector3.Normalize(at.East - middle * Vector3.Dot(at.East, middle));
+                    at.North = Vector3.Cross(at.East, middle);
+                    at.Middle = middle;
+                }
+            }
+
+            Condition air = view.At(at.Middle);
+            Vector3 wind = Conditions.Along(at.Middle, air.WindE, air.WindN);
+            at.WindE = Vector3.Dot(wind, at.East);
+            at.WindN = Vector3.Dot(wind, at.North);
+            at.Good = true;
+        }
+
+        private static float Ramp(float two, float one)
+        {
+            float t = MathHelper.Clamp((one - two) / 0.1f * 0.5f + 0.5f, 0f, 1f);
+            return t * t * (3f - 2f * t);
+        }
+
+        private static void PutNest(DeviceContext context, ConditionsView view, float big, double before)
+        {
+            Turns(_clock, out float one, out float two, out float inTwo);
+            Resolved use = Resolved.Now;
+            Nest[0] = new Vector4(view.LowGround, _half, Levels - 1, Texels);
+            Nest[1] = new Vector4(view.Depth, _baseRef, big, use.WxEdges ? 1f : 0f);
+            Nest[2] = new Vector4(one, two, inTwo, _outward);
+            Nest[3] = new Vector4(0.025f / big, 0.12f, use.WxShowLooks ? 1f : 0f, (float)MathHelper.Clamp(_clock - before, 0.0, 600.0));
+            for (int k = 0; k < SetMost; k++)
+            {
+                ref Square q = ref Squares[Math.Min(k, Levels - 1)];
+                float since = (float)MathHelper.Clamp(_clock - q.Drawn, 0.0, 600.0);
+                Nest[4 + k] = new Vector4(q.East, q.Top);
+                Nest[10 + k] = new Vector4(q.North, q.WindE * since);
+                Nest[16 + k] = new Vector4(q.Middle, q.WindN * since);
+            }
+
+            fixed (Vector4* p = Nest)
+                context.UpdateSubresource(new DataBox((IntPtr)p), _nest);
+        }
+
+        // ---- sending ----------------------------------------------------------------------------------------------------
+
+        // The domes of a new interval go to the card a part at a time over four frames, so that no frame has ten megabytes to send; until they are all there the last interval goes on a little past its end.
+        private static void SendOn(Device device, DeviceContext context, CloudInterval now, bool atOnce)
+        {
+            if (_shown != null && _shown.Number == now.Number && _shown.All)
+            {
+                Copy(_shown, now);
+                return;
+            }
+
+            if (_next == null)
+                _next = new Sent();
+            if (_next.Number != now.Number)
+            {
+                _next.Number = now.Number;
+                _next.Of = now;
+                _next.From = now.From;
+                _next.To = now.To;
+                _next.DomeCount = now.DomeCount;
+                _next.SwellCount = now.SwellCount;
+                _next.AnvilCount = now.AnvilCount;
+                _next.Done = 0;
+                _next.All = false;
+                Copy(_next, now);
+                _next.Room(device, now.DomeCount, now.SwellCount, now.AnvilCount);
+            }
+
+            do
+                _next.Send(context, now, atOnce ? int.MaxValue : Math.Max(now.DomeCount / 4 + 1, 8192));
+            while (atOnce && !_next.All);
+            if (!_next.All)
+                return;
+            Sent was = _shown;
+            _shown = _next;
+            _next = was;
+        }
+
+        private static void Copy(Sent into, CloudInterval now)
+        {
+            Array.Copy(now.Tops, into.Tops, 8);
+            Array.Copy(now.TopsGrow, into.TopsGrow, 8);
+            Array.Copy(now.A.Reach, into.Reach, 3);
+        }
+
+        // The share of the sky that the small and the medium cells fill, for where they are not drawn one by one. Worked out by the cells' worker once for each step of the weather (CloudCells.Even), and sent on when it is new.
+        private static void SendEven(DeviceContext context)
+        {
+            Vector4[] data = CloudCells.Even;
+            if (data == null || _evenOf == CloudCells.EvenOf)
+                return;
+            _evenOf = CloudCells.EvenOf;
+            fixed (Vector4* p = data)
+                context.UpdateSubresource(new DataBox((IntPtr)p, Conditions.Wide * 16, 0), _even, 0);
+        }
+
+        // ---- drawing ------------------------------------------------------------------------------------------------------
+
+        private static void PutPass(DeviceContext context, ConditionsView view, int level, float since, int texels, float groundLift, float trail)
+        {
+            float half = _half * (1 << level), texel = 2f * half / Texels, depth = view.Depth, margin = Math.Max(8f * half / Texels, 1.15f * _outward) + 10f;
+            ref Square q = ref Squares[level];
+            Condition air = view.At(q.Middle);
+            Vector3 shear = Conditions.Along(q.Middle, air.ShearE, air.ShearN);
+            var lean = new Vector2(Vector3.Dot(shear, q.East), Vector3.Dot(shear, q.North));
+            lean = lean.LengthSquared() > 1e-4f ? Vector2.Normalize(lean) : new Vector2(1f, 0f);
+            var data = new PassData
+            {
+                X = new Vector4(since, half, margin, texels), Y = new Vector4(level, texel, 0f, 0f), S = new Vector4(lean.X, lean.Y, trail, groundLift),
+                E = new Vector4(_shown.Reach[0], _shown.Reach[1], 0.3f * 0.16f * depth, 0.3f * 0.45f * depth),
+            };
+            context.UpdateSubresource(ref data, _pass);
+        }
+
+        private static void Into(DeviceContext context, int texels, params RenderTargetView[] targets)
+        {
+            context.OutputMerger.SetTargets((DepthStencilView)null, targets);
+            context.Rasterizer.SetViewport(0, 0, texels, texels);
+        }
+
+        private static void Full(DeviceContext context, PixelShader shader)
+        {
+            context.InputAssembler.PrimitiveTopology = PrimitiveTopology.TriangleList;
+            context.VertexShader.Set(_vsFull);
+            context.PixelShader.Set(shader);
+            context.Draw(3, 0);
+        }
+
+        private static void Squared(DeviceContext context, VertexShader corners, PixelShader shader, int slot, ShaderResourceView from, int count)
+        {
+            if (count == 0)
+                return;
+            context.InputAssembler.PrimitiveTopology = PrimitiveTopology.TriangleStrip;
+            context.VertexShader.Set(corners);
+            context.VertexShader.SetShaderResource(slot, from);
+            context.PixelShader.Set(shader);
+            context.DrawInstanced(4, count, 0, 0);
+            context.VertexShader.SetShaderResource(slot, null);
+        }
+
+        private static void Draw(DeviceContext context, ConditionsView view, float since, uint draw, ShaderResourceView ground, float groundLift, float trail)
+        {
+            Unbind(context.PixelShader);
+            context.InputAssembler.InputLayout = null;
+            context.Rasterizer.State = _flat;
+            context.VertexShader.SetConstantBuffer(5, _nest);
+            context.PixelShader.SetConstantBuffer(5, _nest);
+            context.VertexShader.SetConstantBuffer(6, _pass);
+            context.PixelShader.SetConstantBuffer(6, _pass);
+            ConditionsCard.Bind(context.PixelShader);
+            context.PixelShader.SetShaderResource(9, ground);
+            float nothing = -4000f * view.Depth / CellRule.StockDepth;
+            for (int level = 0; level < Levels; level++)
+            {
+                if ((draw >> level & 1u) == 0u)
+                    continue;
+                // The domes: the greatest of them all, in eight pictures at once.
+                PutPass(context, view, level, since, Texels, groundLift, trail);
+                var targets = new RenderTargetView[SliceLayers];
+                Array.Copy(_slices.Targets, level * SliceLayers, targets, 0, SliceLayers);
+                for (int n = 0; n < SliceLayers; n++)
+                    context.ClearRenderTargetView(targets[n], n < SliceLayers - 1 ? new RawColor4(nothing, nothing, nothing, nothing) : new RawColor4(0f, 0f, 0f, 0f));
+                Into(context, Texels, targets);
+                context.OutputMerger.SetBlendState(_most);
+                Squared(context, _vsDomes, _psDomes, 46, _shown.Domes, _shown.DomeCount);
+
+                // The swells of the even sheet, and where the base hangs lower: added up.
+                PutPass(context, view, level, since, FloorTexels, groundLift, trail);
+                context.ClearRenderTargetView(_swell.Targets[level], new RawColor4(0f, 0f, 0f, 0f));
+                Into(context, FloorTexels, _swell.Targets[level]);
+                context.OutputMerger.SetBlendState(_add);
+                Squared(context, _vsSwells, _psSwells, 58, _shown.Swells, _shown.SwellCount);
+
+                // What comes from the conditions, with the high sheet's own share; and on top of that the anvils.
+                Into(context, FloorTexels, _floor.Targets[level * FloorLayers], _floor.Targets[level * FloorLayers + 1], _floor.Targets[level * FloorLayers + 2], _floor.Targets[level * FloorLayers + 3], _high.Targets[level]);
+                context.OutputMerger.SetBlendState(null);
+                context.PixelShader.SetShaderResource(62, _swell.View);
+                context.PixelShader.SetShaderResource(64, _evenView);
+                Full(context, _psFloor);
+                context.PixelShader.SetShaderResource(62, null);
+                Into(context, FloorTexels, _high.Targets[level]);
+                context.OutputMerger.SetBlendState(_add);
+                Squared(context, _vsSwells, _psAnvils, 58, _shown.Anvils, _shown.AnvilCount);
+                context.OutputMerger.SetBlendState(null);
+            }
+
+            // What can be passed over: after all the squares, since a square's rain is looked for on wider ones.
+            context.OutputMerger.SetRenderTargets((RenderTargetView)null);
+            context.PixelShader.SetShaderResource(47, _slices.View);
+            context.PixelShader.SetShaderResource(48, _floor.View);
+            context.PixelShader.SetShaderResource(49, _high.View);
+            for (int level = 0; level < Levels; level++)
+            {
+                if ((draw >> level & 1u) == 0u)
+                    continue;
+                PutPass(context, view, level, since, SpanTexels, groundLift, trail);
+                Into(context, SpanTexels, _spanWork.Targets[0]);
+                Full(context, _psSpan);
+                for (int m = 1; m < SpanCopies; m++)
+                {
+                    context.PixelShader.SetShaderResource(63, null);
+                    Into(context, SpanTexels >> m, _spanWork.Targets[m]);
+                    context.PixelShader.SetShaderResource(63, _spanWork.Each[m - 1]);
+                    Full(context, _psSpanHalf);
+                }
+
+                for (int m = 0; m < SpanCopies; m++)
+                {
+                    PutPass(context, view, level, since, SpanTexels >> m, groundLift, trail);
+                    Into(context, SpanTexels >> m, _span.Targets[level * SpanCopies + m]);
+                    context.PixelShader.SetShaderResource(63, _spanWork.Each[m]);
+                    Full(context, _psSpanRound);
+                }
+
+                context.OutputMerger.SetRenderTargets((RenderTargetView)null);
+                context.PixelShader.SetShaderResource(63, null);
+            }
+        }
+
+        /// <summary>Puts the maps where CloudShape.hlsl reads them, with the conditions' own. For the walk, the light volume, the shadow on the ground, the rain, the sky's light: everything that asks Cloud.</summary>
+        public static void Bind(PixelShaderStage stage)
+        {
+            if (!_good)
+                return;
+            stage.SetConstantBuffer(5, _nest);
+            stage.SetShaderResource(47, _slices.View);
+            stage.SetShaderResource(48, _floor.View);
+            stage.SetShaderResource(49, _high.View);
+            stage.SetShaderResource(56, _span.View);
+            ConditionsCard.Bind(stage);
+        }
+
+        public static void Unbind(PixelShaderStage stage)
+        {
+            stage.SetShaderResource(47, null);
+            stage.SetShaderResource(48, null);
+            stage.SetShaderResource(49, null);
+            stage.SetShaderResource(56, null);
+            ConditionsCard.Unbind(stage);
+        }
+
+        // ---- making and letting go --------------------------------------------------------------------------------------------
+
+        private static void Make(Device device)
+        {
+            Release();
+            _device = device;
+            device.CheckThreadingSupport(out bool _, out bool lists);
+            _shifts = !lists;
+            try
+            {
+                var wanted = new List<string[]>();
+                Shaders(wanted);
+                string failed = ShaderBin.CompileEach(wanted);
+                if (failed != null)
+                    throw new InvalidOperationException("the cloud's maps: " + failed);
+                var built = new Dictionary<string, ShaderBin.Built>();
+                foreach (string one in Entries)
+                    built[one.Split(':')[0]] = ShaderBin.Compile(Text, one.Split(':')[0], one.Split(':')[1]);
+                _vsDomes = new VertexShader(device, built["VSDomes"].Bytecode);
+                _vsSwells = new VertexShader(device, built["VSSwells"].Bytecode);
+                _vsFull = new VertexShader(device, built["VSFull"].Bytecode);
+                _psDomes = new PixelShader(device, built["PSDomes"].Bytecode);
+                _psSwells = new PixelShader(device, built["PSSwells"].Bytecode);
+                _psAnvils = new PixelShader(device, built["PSAnvils"].Bytecode);
+                _psFloor = new PixelShader(device, built["PSFloor"].Bytecode);
+                _psSpan = new PixelShader(device, built["PSSpan"].Bytecode);
+                _psSpanHalf = new PixelShader(device, built["PSSpanHalf"].Bytecode);
+                _psSpanRound = new PixelShader(device, built["PSSpanRound"].Bytecode);
+                foreach (ShaderBin.Built one in built.Values)
+                    one.Dispose();
+
+                var blend = new BlendStateDescription { IndependentBlendEnable = false };
+                blend.RenderTarget[0] = new RenderTargetBlendDescription(true, BlendOption.One, BlendOption.One, BlendOperation.Maximum, BlendOption.One, BlendOption.One, BlendOperation.Maximum, ColorWriteMaskFlags.All);
+                _most = new BlendState(device, blend);
+                blend.RenderTarget[0] = new RenderTargetBlendDescription(true, BlendOption.One, BlendOption.One, BlendOperation.Add, BlendOption.One, BlendOption.One, BlendOperation.Add, ColorWriteMaskFlags.All);
+                _add = new BlendState(device, blend);
+                _flat = new RasterizerState(device, new RasterizerStateDescription { CullMode = CullMode.None, FillMode = FillMode.Solid, IsDepthClipEnabled = false });
+                _nest = new Buffer(device, 16 * NestNumbers, ResourceUsage.Default, BindFlags.ConstantBuffer, CpuAccessFlags.None, ResourceOptionFlags.None, 0);
+                _pass = new Buffer(device, sizeof(PassData), ResourceUsage.Default, BindFlags.ConstantBuffer, CpuAccessFlags.None, ResourceOptionFlags.None, 0);
+                _slices = new Layers(device, Texels, SliceLayers * Levels, 1, Format.R16G16B16A16_Float);
+                _floor = new Layers(device, FloorTexels, FloorLayers * Levels, 1, Format.R16G16B16A16_Float);
+                _high = new Layers(device, FloorTexels, Levels, 1, Format.R16G16B16A16_Float);
+                _swell = new Layers(device, FloorTexels, Levels, 1, Format.R16G16B16A16_Float);
+                _span = new Layers(device, SpanTexels, Levels, SpanCopies, Format.R32G32B32A32_Float);
+                _spanWork = new Layers(device, SpanTexels, 1, SpanCopies, Format.R32G32B32A32_Float, true);
+                _even = new Texture2D(device, new Texture2DDescription
+                {
+                    Width = Conditions.Wide, Height = Conditions.Tall, ArraySize = 1, MipLevels = 1, Format = Format.R32G32B32A32_Float,
+                    SampleDescription = new SampleDescription(1, 0), Usage = ResourceUsage.Default, BindFlags = BindFlags.ShaderResource,
+                });
+                _evenView = new ShaderResourceView(device, _even);
+            }
+            catch
+            {
+                Release();
+                throw;
+            }
+        }
+
+        private static void Dispose<T>(ref T what) where T : class, IDisposable
+        {
+            what?.Dispose();
+            what = null;
+        }
+
+        public static void Release()
+        {
+            _good = false;
+            _evenOf = -1;
+            _half = 0f;
+            SlabLow = SlabHigh = BaseHigh = BaseHere = 0f;
+            Big = 1f;
+            Array.Clear(Squares, 0, Squares.Length);
+            Dispose(ref _shown); Dispose(ref _next);
+            Dispose(ref _slices); Dispose(ref _floor); Dispose(ref _high); Dispose(ref _swell); Dispose(ref _span); Dispose(ref _spanWork);
+            Dispose(ref _evenView); Dispose(ref _even);
+            Dispose(ref _vsDomes); Dispose(ref _vsSwells); Dispose(ref _vsFull);
+            Dispose(ref _psDomes); Dispose(ref _psSwells); Dispose(ref _psAnvils); Dispose(ref _psFloor); Dispose(ref _psSpan); Dispose(ref _psSpanHalf); Dispose(ref _psSpanRound);
+            Dispose(ref _most); Dispose(ref _add); Dispose(ref _flat); Dispose(ref _nest); Dispose(ref _pass);
+            _device = null;
+        }
+    }
+}
