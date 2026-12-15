@@ -19,6 +19,9 @@
 # else is run), so what they read and write is there and nowhere else. The script also confirms at the end that the
 # owner's settings file is as it was.
 #
+# A setting made since the reference was built is allowed too: the names only this build writes are listed, its lines for
+# them are left out of the comparison, and everything else must still be the same.
+#
 # Usage:  powershell -ExecutionPolicy Bypass -File tools\settings-check.ps1 -RefDll <the build to compare with>
 # The last line is SETTINGS CHECK PASSED or SETTINGS CHECK FAILED.
 param(
@@ -316,6 +319,11 @@ public static class WsSettingsCheck
             }
         }
 
+        // (And names the reference does not know, being settings made since: what this build writes of them is left out.)
+        var known = new HashSet<string>(NamesIn(old.Text()), StringComparer.Ordinal);
+        foreach (string key in NamesIn(now.Text())) if (!known.Contains(key)) _made.Add(key);
+        if (_made.Count > 0) Say("new names (the reference does not know them; this build's lines for them are not compared): " + string.Join(", ", new List<string>(_made).ToArray()));
+
         Dictionary<string, object> freshOld = old.Capture();
         var common = new List<string>();
         var onlyNow = new List<string>();
@@ -430,7 +438,7 @@ public static class WsSettingsCheck
         // The file each writes, as it lands on the disk.
         if (mode != 1)
         {
-            byte[] a = WithoutRetired(Written(old, file)), b = Written(now, file);
+            byte[] a = Without(_retired, Written(old, file)), b = Without(_made, Written(now, file));
             if (a == null || b == null || !Equal(a, b)) { Fault(name + ", " + way + ": the settings file written is not the same"); Keep(name, text); }
         }
 
@@ -461,19 +469,30 @@ public static class WsSettingsCheck
         bool bad = false;
         foreach (string key in common)
             if (!Same(a[key], b[key])) { Fault(where + ": " + key + " is " + Show(a[key]) + " in the reference and " + Show(b[key]) + " in this build"); bad = true; }
-        string wroteOld = WithoutRetired(old.Text()), wroteNow = now.Text();
+        string wroteOld = Without(_retired, old.Text()), wroteNow = Without(_made, now.Text());
         if (wroteOld != wroteNow) { Fault(where + ": the text of the settings file differs" + FirstDifference(wroteOld, wroteNow)); bad = true; }
-        string snapOld = WithoutRetired(old.Snap()), snapNow = now.Snap();
+        string snapOld = Without(_retired, old.Snap()), snapNow = Without(_made, now.Snap());
         if (snapOld != snapNow) { Fault(where + ": the text kept for presets and undo differs" + FirstDifference(snapOld, snapNow)); bad = true; }
         if (bad && text != null) Keep(where, text);
     }
 
-    static readonly HashSet<string> _retired = new HashSet<string>(StringComparer.Ordinal);
+    // Names this build has retired, and names it has that the reference had not.
+    static readonly HashSet<string> _retired = new HashSet<string>(StringComparer.Ordinal), _made = new HashSet<string>(StringComparer.Ordinal);
 
-    // The text without the lines of retired names. (Only ever applied to what the reference wrote.)
-    static string WithoutRetired(string text)
+    static IEnumerable<string> NamesIn(string text)
     {
-        if (_retired.Count == 0 || text == null) return text;
+        foreach (string line in text.Split('\n'))
+        {
+            int at = line.IndexOf('=');
+            if (at > 0) yield return line.Substring(0, at);
+        }
+    }
+
+    // The text without the lines of these names. (What the reference wrote is taken without the retired ones, and what this
+    // build wrote without those made since.)
+    static string Without(HashSet<string> names, string text)
+    {
+        if (names.Count == 0 || text == null) return text;
         var sb = new StringBuilder(text.Length);
         int from = 0;
         while (from < text.Length)
@@ -481,15 +500,15 @@ public static class WsSettingsCheck
             int end = text.IndexOf('\n', from);
             int next = end < 0 ? text.Length : end + 1;
             int at = text.IndexOf('=', from, next - from);
-            if (at <= from || !_retired.Contains(text.Substring(from, at - from))) sb.Append(text, from, next - from);
+            if (at <= from || !names.Contains(text.Substring(from, at - from))) sb.Append(text, from, next - from);
             from = next;
         }
         return sb.ToString();
     }
 
-    static byte[] WithoutRetired(byte[] file)
+    static byte[] Without(HashSet<string> names, byte[] file)
     {
-        return file == null || _retired.Count == 0 ? file : Encoding.UTF8.GetBytes(WithoutRetired(Encoding.UTF8.GetString(file)));
+        return file == null || names.Count == 0 ? file : Encoding.UTF8.GetBytes(Without(names, Encoding.UTF8.GetString(file)));
     }
 
     static string FirstDifference(string a, string b)
@@ -528,7 +547,8 @@ public static class WsSettingsCheck
             said[i] = (string)sides[i].SavePreset.Invoke(null, new object[] { "check" });
             saved[i] = File.Exists(path) ? File.ReadAllBytes(path) : null;
         }
-        saved[0] = WithoutRetired(saved[0]);
+        saved[0] = Without(_retired, saved[0]);
+        saved[1] = Without(_made, saved[1]);
         if (saved[0] == null || saved[1] == null || !Equal(saved[0], saved[1]) || said[0] != said[1]) Fault(name + ": the preset saved is not the same file (" + said[0] + " / " + said[1] + ")");
         old.Put(freshOld); now.Put(fresh);
         string a = (string)old.LoadPreset.Invoke(null, new object[] { "check" }), b = (string)now.LoadPreset.Invoke(null, new object[] { "check" });

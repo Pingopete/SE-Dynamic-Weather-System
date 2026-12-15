@@ -9,8 +9,9 @@ namespace WeatherSurfaces
     /// outside this file compares the weather's type with a number.
     ///
     /// Nothing in here is worked out afresh: each figure and each yes or no is what the code that used to test the
-    /// type did for that material. What a material does that is the same for all three (how long a surface takes to
-    /// cover, for one) is not here yet, and neither is what is written into the shaders for one material only.
+    /// type did for that material, or what the shader had written into it. What water does to a surface (darkens it,
+    /// makes it shine, runs on it) is not here: that is the shader's own business (WS_Apply and WS_ApplyGlass in
+    /// Overlay.hlsli), since no other material does any of it.
     /// </summary>
     internal sealed class Material
     {
@@ -87,6 +88,26 @@ namespace WeatherSurfaces
         /// <summary>Whether what has built up goes by melting, as slowly as the ground's warmth says, where rain dries.</summary>
         public bool Melts;
 
+        /// <summary>
+        /// Left to the weather, the seconds (the player's own) for a surface facing straight into a full-strength fall of it
+        /// to become fully covered. How hard it is falling already counts in what arrives, so one figure does.
+        /// </summary>
+        public float BuildSeconds;
+
+        /// <summary>How fast rain takes it off a surface it lands on, against how fast the same rain wets that surface: 2 is gone in half the time. (The setting RainWashes is a scale on this.)</summary>
+        public float WashedBy;
+
+        /// <summary>How wet a full cover of it leaves the surface under it as it melts, 1 being soaked through: far more than 1, since ten centimetres of fresh snow are ten millimetres of water and a surface holds about one.</summary>
+        public float LeavesWet;
+
+        // How it looks lying on a surface, for what lies on one and hides it (snow and dust). The shader is given these
+        // (ws_look in Overlay.hlsli, which holds the same figures for the one case where the plugin's numbers do not reach it).
+        public Vector3 Colour;
+        public float Gloss;             // how glossy its face is
+        public float Opacity;           // how much of what is under it a full cover hides
+        public float Crevice;           // how much sooner creases and recesses fill than open faces
+        public float WetDarkens;        // how much darker it is when the surface under it is soaked: mud is darker than dust
+
         /// <summary>Whether the squares of ground round the camera (wet ground and lying snow) are kept while this is the material.</summary>
         public bool LiesOnGround;
 
@@ -147,6 +168,7 @@ namespace WeatherSurfaces
 
             Water = true,
             Melts = false,
+            BuildSeconds = 20f,         // (a downpour soaks a bare surface in about that)
             LiesOnGround = true,
             SnowBlows = true,
             BlownLands = 0f,
@@ -191,6 +213,14 @@ namespace WeatherSurfaces
 
             Water = false,
             Melts = true,
+            BuildSeconds = 20f,
+            WashedBy = 2f,
+            LeavesWet = 10f,
+            Colour = new Vector3(0.80f, 0.84f, 0.90f),
+            Gloss = 0.35f,
+            Opacity = 1f,
+            Crevice = 0.3f,
+            WetDarkens = 0f,
             LiesOnGround = true,
             SnowBlows = true,
             BlownLands = 0.6f,
@@ -217,6 +247,14 @@ namespace WeatherSurfaces
 
             Water = false,
             Melts = false,
+            BuildSeconds = 60f,         // (there is far less in the air of a dust storm than falls in a snowstorm)
+            WashedBy = 1f,
+            LeavesWet = 0f,
+            Colour = new Vector3(0.42f, 0.30f, 0.19f),
+            Gloss = 0.08f,
+            Opacity = 0.85f,
+            Crevice = 0.3f,
+            WetDarkens = 0.4f,
             LiesOnGround = false,
             SnowBlows = false,
             BlownLands = 0f,

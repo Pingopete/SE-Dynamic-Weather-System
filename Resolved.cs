@@ -248,6 +248,9 @@ namespace WeatherSurfaces
             PrecipSlant, TowerEdge2Far, AnvilStream, CeilingNeeds, CellLife, ConvectionAmount, TowerEdgeSize, TowerEdgeStrength, TowerEdgeReach, TowerEdge2Size,
             TowerEdge2Strength, TowerEdge2Reach, CloudSwirl, CloudDrift, CloudUnderlight;
 
+        // What lies on surfaces and on the ground.
+        public float RainWashes;
+
         // The switches.
         public bool FallSpeedAuto, WindDirectionAuto, WindSpeedAuto, RainDropAmountAuto, RainDetailedSurfaces, RainVisor, VisorBreathAuto, RoofShelter, SkyModel,
             HideStock, TypeAuto, IntensityAuto, BuildAuto, FadeAuto, SkyBeforeGlass, RunWhilePaused, ThunderMade, ThunderHeadphones, SkyDrive, OwnAir,

@@ -22,12 +22,13 @@ One vector drives where material lands, the flow: the velocity of the particles 
 flow = wind velocity + fall velocity - the object's own velocity
 ```
 
-- **Build-up is remembered per object, not per block.** Each tracked object has six amounts, one for each side of its own frame. A side gains while the flow drives into it and every side loses at the fade rate all the time. Turn an object around and the old windward side drains while the new one fills.
+- **Build-up is remembered per object, not per block.** Each tracked object has six amounts, one for each side of its own frame, for each of water, snow and dust. A side gains while the flow drives into it and every side loses at the fade rate all the time. Turn an object around and the old windward side drains while the new one fills.
+- **Wet, snow and dust are kept side by side.** Each builds up from its own fall, at its own fall speed, and goes in its own time, whichever of them is falling now. So snow on a ship is still snow when it turns to rain. Rain that lands on a side takes the snow off it twice as fast as it would wet it, and dust as fast (`Washed off by rain` scales both), from the sides it lands on only. Snow that melts above freezing leaves what is under it wet; in the cold, and in thin air, it goes without. What each of them does is one entry in the table in `Materials.cs`.
 - **Tracked objects** are the six grids nearest the camera and your own character. Each gets its own record and its own velocity, so a ship flying past a station collects on its nose while the station collects on its windward wall.
 - **The ground** has one record of its own. Terrain, grids beyond the tracked six, and loose objects use it.
 - **Sealed rooms.** For each tracked grid the plugin floods inwards from outside through every gap air could pass, using the game's own block airtightness rules. Cells the flood cannot reach are sealed. The shader follows the direction each surface faces and asks the map in two places, just off the surface and just inside the next cell along; the surface is open if either is. That separates the inside face of a wall from its outside face, and it also works for a slanted window pane that crosses the middle of its own (solid) cell. This needs no air vents and no oxygen setting. Maps are refreshed every few seconds, so an opened door is noticed after a moment.
 - **Rooms fill and clear gradually.** Each cell holds a share, 0 to 1, of its grid's build-up. An open cell's share rises at the build rate while the storm delivers; a sealed cell's falls at the fade rate. Open an airlock and it fills from where it was; close it and it clears. The share scales the amount before the patches are worked out, so the layer grows and shrinks rather than fading in or switching on.
-- **In the shader** a pixel finds the tracked object whose box contains it, blends that object's six amounts by the way the surface faces, scales by the cell's share, and grows patches from that amount. A character's record applies only to the character's own (skinned) mesh, not to the floor and walls inside its box.
+- **In the shader** a pixel finds the tracked object whose box contains it, blends that object's six amounts of each by the way the surface faces, scales by the cell's share, and draws the surface in two parts: first what water does to it (darker, shinier, with drops), then the snow and dust over that, in patches grown from their amount. Where nothing but rain is about, the second part is not run and the first is what it always was. A character's record applies only to the character's own (skinned) mesh, not to the floor and walls inside its box.
 
 ### Rain
 
@@ -87,11 +88,11 @@ With `AUTO` on, the fall speed is the material's usual terminal speed on Earth (
 
 Alt+W opens and closes the menu while you are in a world. It sits to the right with no background fade, so changes show in the world as you drag. Right-click a slider to restore its default. Values are remembered in `%AppData%\SpaceEngineers\WeatherSurfaces\settings.txt`.
 
-- **Storm:** intensity, material, build time, fade time.
+- **Storm:** intensity, material, build time, fade time, and how fast rain washes snow and dust off.
 - **Wind:** direction (0 to 360 degrees) and speed, each with an AUTO switch that locks the slider and takes the value from the game's weather; fall speed; FROM VIEW sets the direction from where you are looking.
 - **Rain:** drop size, drop amount (0 to 4, with AUTO), distortion (master, 1 is normal), glass mist (0 to 1), glass frost (0 to 1), water warble (0 = off).
 - **Surfaces:** scatter, sealed rooms on/off, terrain on/off, debug view.
-- **Buttons:** Fill and Clear set everything to fully covered or bare at once; Shaders rebuilds the overlay; Hot reload swaps in the newest DLL.
+- **Buttons:** Fill covers everything in the material in use at once, over whatever else lies there, and Clear takes everything off; Shaders rebuilds the overlay; Hot reload swaps in the newest DLL.
 
 AUTO is a stand-in for now: direction is the way the game's current storm is travelling, and speed rises with its strength. Outside any weather the hand-set direction is kept with a light breeze.
 
@@ -103,7 +104,7 @@ AUTO is a stand-in for now: direction is the way the game's current storm is tra
 |---|---|
 | `/ws 0.6` or `/ws intensity 0.6` | Storm intensity, 0 to 1 |
 | `/ws off` | Stop the storm; what has built up fades |
-| `/ws fill`, `/ws clear` | Set everything fully covered, or bare |
+| `/ws fill`, `/ws clear` | Cover everything in the material in use, or take everything off |
 | `/ws snow`, `/ws dust`, `/ws rain` | Material |
 | `/ws fall auto` | Fall speed from the material, gravity and air density |
 | `/ws wind` | Wind blows the way you are looking |

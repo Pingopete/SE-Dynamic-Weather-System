@@ -434,8 +434,8 @@ namespace WeatherSurfaces
 
             float bottom = Height * 0.5f - 0.042f;
             var buttonSize = new Vector2(0.115f, 0.042f);
-            Add(Button("Fill", new Vector2(-0.18f, bottom), buttonSize, "Set everything tracked to fully covered at once.", b => Scene.SetAll(1f)));
-            Add(Button("Clear", new Vector2(-0.06f, bottom), buttonSize, "Remove everything that has built up.", b => Scene.SetAll(0f)));
+            Add(Button("Fill", new Vector2(-0.18f, bottom), buttonSize, "Cover everything tracked at once, in whichever of rain, snow and dust is in use. What else lies there stays under it.", b => Scene.SetAll(1f)));
+            Add(Button("Clear", new Vector2(-0.06f, bottom), buttonSize, "Take off everything that has built up: the wet, the snow and the dust.", b => Scene.SetAll(0f)));
             Add(Button("Shaders", new Vector2(0.06f, bottom), buttonSize, "Rebuild the overlay shader (uses Overlay.dev.hlsli if present) and reload the game's shaders. A changed overlay is checked in the background first, which takes a little while.", b =>
                 Notify(Plugin.ReloadShaders())));
             Add(Button("Hot reload", new Vector2(0.18f, bottom), buttonSize, "Swap in the newest built DLL without restarting the game. The menu closes; press Alt+W to reopen it.", b =>
@@ -485,9 +485,9 @@ namespace WeatherSurfaces
                 "What falls goes by how cold the ground is where you are, as the weather model has it (latitude, height, the kind of ground, and the sun's heating by day): snow at freezing or under, rain where it is warmer, changing over a little either side of freezing so it does not flick back and forth. Needs \"Model drives the weather here\" on. Dust is left alone when picked. Off, the material is the one switched on by hand above, on its own page.");
 
             AddSection(ref y, material.BuildUpHeading);
-            AddSlider(ref y, "Build time (s)", 2f, 300f, 0, () => WeatherState.BuildAuto ? WeatherState.BuildNow : WeatherState.BuildSeconds, v => WeatherState.BuildSeconds = v, 30f,
+            AddSlider(ref y, "Build time (s)", 2f, 300f, 0, () => WeatherState.BuildOf(material), v => WeatherState.BuildSeconds = v, 30f,
                 new AutoSwitch(() => WeatherState.BuildAuto, v => WeatherState.BuildAuto = v),
-                "Seconds for a surface facing straight into a full-strength fall to become fully covered. Lighter falls take longer in proportion, so how fast anything is covered already follows how hard it is coming down. On auto this is 20 seconds: a downpour soaks a bare surface in about that. Off auto it is what you set.");
+                "Seconds for a surface facing straight into a full-strength fall to become fully covered. Lighter falls take longer in proportion, so how fast anything is covered already follows how hard it is coming down. On auto this is 20 seconds for rain and snow (a downpour soaks a bare surface in about that) and a minute for dust. Off auto it is what you set, for all three.");
             if (rain)
             {
                 AddSubtitle(ref y, "Wet surfaces");
@@ -511,9 +511,15 @@ namespace WeatherSurfaces
                     "How sharp the sky is in standing water. Where what is mirrored is on the screen it is taken from the finished picture itself, as sharp as the sky is drawn; where it is off the screen (looking steeply down, the sky mirrored is overhead), from a coarse picture of the whole sky, where a cloud's shape shows and its fine edges do not. Lower blurs it.");
             }
 
-            AddSlider(ref y, "Fade time (s)", 2f, 900f, 0, () => WeatherState.FadeAuto ? (material.Melts && WeatherMap.HereValid ? Math.Max(Land.SnowLasts(WeatherMap.HereWarmth) / Math.Max(WeatherState.SpeedNow, 1e-4f), WeatherState.DryingNow) : WeatherState.DryingNow) : WeatherState.FadeSeconds, v => WeatherState.FadeSeconds = v, 120f,
+            AddSlider(ref y, "Fade time (s)", 2f, 900f, 0, () => WeatherState.FadeOf(material), v => WeatherState.FadeSeconds = v, 120f,
                 new AutoSwitch(() => WeatherState.FadeAuto, v => WeatherState.FadeAuto = v),
-                "Seconds for a fully covered surface to clear once nothing new arrives on it. On auto it goes by the weather: about a quarter of an hour in still air under an overcast sky, sooner the more wind there is and the more sun gets through, down to about five minutes in a stiff breeze under a clear sky. Off auto it is what you set.");
+                "Seconds for a fully covered surface to clear once nothing new arrives on it. On auto it goes by the weather: about a quarter of an hour in still air under an overcast sky, sooner the more wind there is and the more sun gets through, down to about five minutes in a stiff breeze under a clear sky. Snow goes by how warm it is where you are: never sooner than that, and not for hours in the frost. Wet, snow and dust each go in their own time, whichever of them is falling, so snow on a ship is still snow when it turns to rain. Off auto it is what you set, for all three.");
+
+            if (!rain)
+            {
+                AddSlider(ref y, "Washed off by rain", 0f, 5f, 2, () => WeatherState.RainWashes, v => WeatherState.RainWashes = v, 1f, null,
+                    "How fast rain takes snow and dust off ships, blocks and people it lands on. At 1 snow goes twice as fast as the same rain wets a bare surface (some ten seconds in the heaviest downpour, minutes in a drizzle) and dust as fast as it wets. It goes from the sides the rain lands on, in shrinking patches, and what is under it is wet. Higher is faster; at 0 rain takes nothing off, and snow goes only by melting.");
+            }
 
             if (kind == KindSnow)
             {

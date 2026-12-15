@@ -91,12 +91,12 @@ namespace WeatherSurfaces
 
                 case "off":
                     WeatherState.Intensity = 0f;
-                    Say("Storm off. What has built up fades over " + Number(WeatherState.FadeSeconds, "0") + " s; /ws clear removes it now.");
+                    Say("Storm off. Left to itself a soaked surface is dry here in " + Number(WeatherState.FadeOf(Materials.Rain), "0") + " s, and a full cover of snow is gone in " + Number(WeatherState.FadeOf(Materials.Snow), "0") + " s; /ws clear takes everything off now.");
                     break;
 
                 case "fill":
                     Scene.SetAll(1f);
-                    Say("Everything tracked set to fully covered.");
+                    Say("Everything tracked set to fully covered in " + Materials.Now.Key + ".");
                     break;
 
                 case "clear":

@@ -471,6 +471,9 @@ namespace WeatherSurfaces
             Switch("rainGlassOnly", nameof(WeatherState.RainGlassOnly), () => WeatherState.RainGlassOnly, v => WeatherState.RainGlassOnly = v, false).Toggle(MenuPage.Surface, "Drops on glass only");
             Switch("vanillaIndoors", nameof(WeatherState.VanillaIndoors), () => WeatherState.VanillaIndoors, v => WeatherState.VanillaIndoors = v, true);
 
+            // What lies on surfaces and on the ground.
+            Number("rainWashes", nameof(WeatherState.RainWashes), () => WeatherState.RainWashes, v => WeatherState.RainWashes = v, 1f, 0f, 5f).Slider(MenuPage.Surface, "Washed off by rain", 0f, 5f, 2);
+
             // Where the menu was left. These are kept in the file and left out of presets and undo.
             // The page is held to the list of pages, so the last page (LIGHTING) is remembered like the rest. It used to be held to 0..5 and came back as ATMOSPHERE.
             Whole("menuGroup", null, () => WsMenu.SavedGroup, v => WsMenu.SavedGroup = v, 0, (float)MenuPage.Lighting).OfTheMenu();

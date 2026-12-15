@@ -5,8 +5,11 @@
 //   Geometry/TriplanarSampling.hlsli               (terrain)
 //   Transparent/OIT/Globals.hlsli                  (glass panes; second part of this file)
 // It runs after a surface's vanilla textures, skin and paint colour have been resolved, and
-// blends a snow or dust layer on top. Nothing about the surface itself is changed: with
-// nothing built up the output is exactly the vanilla result.
+// lays what the weather has left there on top, in two parts: first what water does to the
+// surface (darker, shinier, with drops on it), then the snow and dust that lie over it and
+// hide it. Each is kept by itself, so snow is still snow on a ship it has begun to rain on.
+// Nothing about the surface itself is changed: with nothing built up the output is exactly
+// the vanilla result.
 
 #ifndef WS_OVERLAY_HLSLI
 #define WS_OVERLAY_HLSLI
@@ -38,8 +41,8 @@ struct WS_Entry
     float4 row1;
     float4 row2;
     float4 box;         // xyz = box size (for a grid: cells), w = where its sealed-room map starts in the atlas, -1 = no map, -2 = a character
-    float4 depthPos;    // build-up on the +X, +Y, +Z sides of the object's own frame
-    float4 depthNeg;    // build-up on the -X, -Y, -Z sides
+    float4 depthPos;    // build-up of the material in use on the +X, +Y, +Z sides of the object's own frame (not read here: see ws_wetOn and the two after it)
+    float4 depthNeg;    // and on the -X, -Y, -Z sides
 };
 
 // How rain drops on one object are carried along its surfaces. The plugin adds the distance up
@@ -68,8 +71,8 @@ cbuffer WS_Extra : register(b12)
     float4 ws_groundRow0;   // world direction -> ground frame (east, up, north); w of this first row = which ground fault view is asked for (0 = none: see WS_GroundShow)
     float4 ws_groundRow1;
     float4 ws_groundRow2;
-    float4 ws_groundPos;    // ground build-up, + sides
-    float4 ws_groundNeg;    // ground build-up, - sides
+    float4 ws_groundPos;    // ground build-up of the material in use, + sides (not read here either)
+    float4 ws_groundNeg;    // and - sides
     WS_Entry ws_entries[8];
     float4 ws_planet;       // planet the camera is on: xyz = centre relative to the camera, w = how far its terrain reaches (0 = none)
     float4 ws_flowGround;   // velocity of the falling material for anything standing still: wind + fall, world axes, m/s
@@ -99,6 +102,11 @@ cbuffer WS_Extra : register(b12)
     float4 ws_landEast2;        // xyz = which way east runs along it, w = how many cells it is across
     float4 ws_landNorth2;       // xyz = which way north runs along it, w = how far off what has landed is drawn in full, metres (and ws_landNorth.w: the stretch it fades out over beyond that)
     float4 ws_land2[256];       // its cells, as ws_land
+    float4 ws_wetOn[18];        // how wet each thing is: a pair of vectors (its +X +Y +Z sides, then its -X -Y -Z ones) for the ground where the camera is, and then for each entry in turn
+    float4 ws_snowOn[18];       // how much snow lies on it, the same way
+    float4 ws_dustOn[18];       // and how much dust
+    float4 ws_loose;            // how much there is about of each that is loose, as it falls now: x = rain, y = snow, z = dust (0 to 1); w = 1 when set
+    float4 ws_look[4];          // how snow looks lying on a surface, and then how dust does, two vectors each: colour and how glossy; x = how much of a surface a full cover hides, y = how much sooner creases fill, z = how much darker it is when wet
 };
 
 // Every sealed-room map side by side along X. One value per grid cell: how much of the
@@ -151,6 +159,19 @@ float WS_SideBlend(float3 nLocal, float3 depthPos, float3 depthNeg)
     return dot(weights, side) / max(dot(weights, float3(1, 1, 1)), 1e-5);
 }
 
+// The same for each of the three things that can have built up, every one by itself: x = how wet, y = how much snow,
+// z = how much dust. `which` is 0 for the ground where the camera is, and for an entry its number and one.
+//   most = the deepest side of each
+float3 WS_BuiltUp(int which, float3 nLocal, out float3 most)
+{
+    float3 wetPos = ws_wetOn[which * 2].xyz, wetNeg = ws_wetOn[which * 2 + 1].xyz;
+    float3 snowPos = ws_snowOn[which * 2].xyz, snowNeg = ws_snowOn[which * 2 + 1].xyz;
+    float3 dustPos = ws_dustOn[which * 2].xyz, dustNeg = ws_dustOn[which * 2 + 1].xyz;
+    float3 wetMost = max(wetPos, wetNeg), snowMost = max(snowPos, snowNeg), dustMost = max(dustPos, dustNeg);
+    most = float3(max(wetMost.x, max(wetMost.y, wetMost.z)), max(snowMost.x, max(snowMost.y, snowMost.z)), max(dustMost.x, max(dustMost.y, dustMost.z)));
+    return float3(WS_SideBlend(nLocal, wetPos, wetNeg), WS_SideBlend(nLocal, snowPos, snowNeg), WS_SideBlend(nLocal, dustPos, dustNeg));
+}
+
 // A grid's map at a position given in that grid's cells. One byte per cell (see Scene.cs):
 //   0..253 of 255  air, and how much of the build-up is kept out of it (253 = a sealed room)
 //   254            a window pane's cell        255   solid block
@@ -183,13 +204,15 @@ static const bool WS_SKINNED = false;
 #endif
 
 // Finds the tracked object this pixel belongs to and returns its build-up for the direction
-// the surface faces. Terrain always uses the ground's build-up, but still asks a grid's map
-// whether it is inside a sealed room.
+// the surface faces (x = wet, y = snow, z = dust). Terrain always uses the ground's build-up,
+// but still asks a grid's map whether it is inside a sealed room.
 //   shelter.x = how much of the build-up is kept out here: 1 inside a sealed room, 0 in the
 //               open (or with no map), in between while a room is filling or clearing
 //   shelter.y = 1 when inside a mapped grid
 //   shelter.z = 1 when the surface is part of a window pane (its far side shows through)
-//   around    = the deepest side of the same record, for the loose scatter
+//   most      = the deepest side of the same record, for each of the three
+float3 WS_Lookup(float3 camRel, float3 n, float3 geomN, float probe, bool terrain, bool shelterOn, out float3 shelter, out float3 most);
+
 // What has landed on the ground at a place, from the two squares of ground the plugin keeps (Land.cs): x = how wet it is,
 // y = how much snow lies on it (each 0 to 1), z = 1 (or -1 if there are no squares). Between the four nearest cells,
 // eased from one to the next so the cells do not show. The near square where it reaches; towards its rim it gives way to
@@ -273,14 +296,13 @@ float3 WS_Landed(float3 camRel)
     return float3(held, 1.0);
 }
 
-float WS_Lookup(float3 camRel, float3 n, float3 geomN, float probe, bool terrain, bool shelterOn, out float3 shelter, out float around)
+float3 WS_Lookup(float3 camRel, float3 n, float3 geomN, float probe, bool terrain, bool shelterOn, out float3 shelter, out float3 most)
 {
     shelter = float3(0, 0, 0);
 
-    float3 groundN = float3(dot(ws_groundRow0.xyz, n), dot(ws_groundRow1.xyz, n), dot(ws_groundRow2.xyz, n));
-    float depth = WS_SideBlend(groundN, ws_groundPos.xyz, ws_groundNeg.xyz);
-    float3 groundMax = max(ws_groundPos.xyz, ws_groundNeg.xyz);
-    around = max(groundMax.x, max(groundMax.y, groundMax.z));
+    // Whose build-up it is (0 = the ground's), and which way the surface faces in that thing's own frame.
+    int whose = 0;
+    float3 facing = float3(dot(ws_groundRow0.xyz, n), dot(ws_groundRow1.xyz, n), dot(ws_groundRow2.xyz, n));
 
     int count = (int)(ws_tune.z + 0.5);
 
@@ -322,9 +344,8 @@ float WS_Lookup(float3 camRel, float3 n, float3 geomN, float probe, bool terrain
 
             if (!terrain && !owned)
             {
-                depth = WS_SideBlend(nLocal, e.depthPos.xyz, e.depthNeg.xyz);
-                float3 entryMax = max(e.depthPos.xyz, e.depthNeg.xyz);
-                around = max(entryMax.x, max(entryMax.y, entryMax.z));
+                whose = i + 1;
+                facing = nLocal;
             }
 
             owned = true;
@@ -388,7 +409,7 @@ float WS_Lookup(float3 camRel, float3 n, float3 geomN, float probe, bool terrain
         }
     }
 
-    return depth;
+    return WS_BuiltUp(whose, facing, most);
 }
 
 // Is there anything to draw at all? Cheap test used before any of the real work.
@@ -408,13 +429,15 @@ bool WS_Active(bool terrain)
 //   camRel  = camera-relative world position of the pixel
 //   n       = the direction the surface faces, detail included
 //   geomN   = the flat face direction
-//   depth   = the amount, 0 to 1      around = the deepest side of the same object (for scatter)
+//   laid    = the amounts, 0 to 1 each: x = wet, y = snow, z = dust
+//   most    = the same on the deepest side of the same object
+//   loose   = how much loose snow (x) and dust (y) there is about, for the specks on sides that are not collecting
 //   shelter = see WS_Lookup
 // (What WS_Amount found had landed on the ground at the pixel it was last asked about: x wet, y snow, z = 1 if the squares of
 // ground are there to go by, -1 if not. Kept for WS_Apply, which draws the two of them apart.)
 static float3 WS_landNow = float3(0.0, 0.0, -1.0);
 
-void WS_Amount(float3 camRel, float3 n, float3 geomN, bool terrain, out float depth, out float around, out float3 shelter)
+void WS_Amount(float3 camRel, float3 n, float3 geomN, bool terrain, out float3 laid, out float3 most, out float2 loose, out float3 shelter)
 {
     bool fed = ws_tune.w > 0.5;
     float tProbe = fed ? ws_tune.y : 0.6;
@@ -431,7 +454,8 @@ void WS_Amount(float3 camRel, float3 n, float3 geomN, bool terrain, out float de
     [branch]
     if (fed)
     {
-        depth = WS_Lookup(camRel, n, geomN, tProbe, terrain, shelterOn, shelter, around);
+        laid = WS_Lookup(camRel, n, geomN, tProbe, terrain, shelterOn, shelter, most);
+        loose = ws_loose.yz;
 
         // The ground is wet where rain has landed on it, not all alike for as far as can be
         // seen: where a shower has passed and not beside it. How much has landed at this spot
@@ -440,25 +464,27 @@ void WS_Amount(float3 camRel, float3 n, float3 geomN, bool terrain, out float de
         // where there is any, and otherwise the ground is taken to be wetted evenly.
         if (terrain)
         {
-            // (Here it is the wet that is handed on as the amount; the snow is drawn by itself, over it: see WS_Apply.)
+            // (The snow is the squares' too, and not the camera's: how much of it lies on a face goes by how steep that
+            // is, which WS_Apply works out. Dust the squares do not hold yet, and it stays the camera's.)
             float3 landed = WS_Landed(camRel);
             landed.xy *= here;
             WS_landNow = landed;
             if (landed.z >= 0.0)
             {
-                float share = around > 0.02 ? saturate(depth / around) : 1.0;
-                depth = landed.x * share;
-                around = landed.x;
+                float share = most.x > 0.02 ? saturate(laid.x / most.x) : 1.0;
+                laid.xy = float2(landed.x * share, 0.0);
+                most.xy = float2(landed.x, 0.0);
             }
         }
     }
     else
     {
-        // The plugin's buffer is not reaching this shader: one amount for everything, on
-        // the sides facing the sky or the wind.
+        // The plugin's buffer is not reaching this shader: one amount for everything, of the
+        // material in use, on the sides facing the sky or the wind.
         float facing = max(dot(n, WS_UP), dot(n, -WS_WIND));
-        around = saturate(WS_FALLBACK_AMOUNT);
-        depth = around * smoothstep(-0.1, 0.9, facing);
+        most = saturate(WS_FALLBACK_AMOUNT) * (WS_TYPE > 1.5 ? float3(1, 0, 0) : WS_TYPE > 0.5 ? float3(0, 0, 1) : float3(0, 1, 0));
+        laid = most * smoothstep(-0.1, 0.9, facing);
+        loose = most.yz;
     }
 
     // A sealed room, and terrain of another body, take their cut out of the AMOUNT, before the
@@ -466,16 +492,35 @@ void WS_Amount(float3 camRel, float3 n, float3 geomN, bool terrain, out float de
     // is closing clears by patches shrinking, the same way everything else builds and fades.
     // Nothing is ever simply faded in or switched on.
     float reach = (1.0 - shelter.x) * here;
-    depth *= reach;
-    around *= reach;
+    laid *= reach;
+    most *= reach;
+    loose *= reach;
+
+    // (For comparing only: the specks driven by how much has built up, as they were until it was kept by material. With
+    // this set, a surface with one of the three on it must come out as it did then: tools/overlay-check.ps1.)
+#ifdef WS_SPECKS_BY_RECORD
+    loose = most.yz;
+#endif
 }
 
-// Step 2 of 2: turn an amount into how covered this spot is (0 to 1), and what the layer
-// looks like there.
-//   crevice = 0 to 1, how recessed the spot is (fills first)
-//   asSnow  = over 0.5: the layer is snow whatever the material in use is (snow lying on far ground while it rains here)
-float WS_Layer(float3 camRel, float3 n, float depth, float around, float3 shelter, float crevice, float asSnow, out float3 layerColor, out float layerGloss)
+// How much of a mixture of snow (x) and dust (y) is dust, 0 to 1.
+float WS_DustShare(float2 both)
 {
+    return both.y <= 0.0 ? 0.0 : both.x <= 0.0 ? 1.0 : both.y / (both.x + both.y);
+}
+
+// Step 2 of 2, for what lies on a surface and hides it: turn the amounts of snow and dust into how covered this spot is
+// (0 to 1), and what the cover looks like there. The two lie mixed, by how much there is of each: one layer, one pattern.
+//   lies     = how much snow (x) and dust (y) lies here
+//   loose    = how much of each there is about that is loose, for the specks
+//   wet      = how wet the surface under it is (dust goes to mud)
+//   crevice  = 0 to 1, how recessed the spot is (fills first)
+//   snowFace = x = how many times as bright the snow is as its own colour, y = how light its face is here, z = how glossy;
+//              x = 0: as the table has it (for snow lying on the ground, which is given the face of the ground's own snow)
+float WS_Layer(float3 camRel, float3 n, float2 lies, float2 loose, float wet, float3 shelter, float crevice, float3 snowFace, out float3 layerColor, out float layerGloss)
+{
+    float depth = saturate(lies.x + lies.y);
+    float around = saturate(loose.x + loose.y);
     bool fed = ws_tune.w > 0.5;
     bool debugView = fed && ws_misc.x > 0.5;
     float tScatter = fed ? saturate(ws_tune.x) : 0.3;
@@ -513,8 +558,16 @@ float WS_Layer(float3 camRel, float3 n, float depth, float around, float3 shelte
 
     float detail = (nMicro - 0.5) * 0.14 + (nNano - 0.5) * 0.07;
 
+    // How the two of them look, as the plugin's table of materials has it. (Where its buffer does not reach this shader,
+    // the same figures, which must be kept alike: Materials.cs.)
+    bool told = ws_loose.w > 0.5;
+    float4 snowLook = told ? ws_look[0] : float4(0.80, 0.84, 0.90, 0.35), dustLook = told ? ws_look[2] : float4(0.42, 0.30, 0.19, 0.08);
+    float3 snowHow = told ? ws_look[1].xyz : float3(1.0, 0.3, 0.0), dustHow = told ? ws_look[3].xyz : float3(0.85, 0.3, 0.4);
+    float isDust = WS_DustShare(lies);
+    float sooner = lerp(snowHow.y, dustHow.y, isDust);
+
     // Patches appear where the pattern is strongest and spread until the surface is covered.
-    float value = saturate(0.8 + crevice * 0.3) * lerp(0.45, 1.0, saturate(noise + detail));
+    float value = saturate(0.8 + crevice * sooner) * lerp(0.45, 1.0, saturate(noise + detail));
     float threshold = lerp(1.0, 0.03, saturate(depth));
     float cover = smoothstep(threshold, threshold + 0.12, value) * step(0.002, depth);
 
@@ -525,23 +578,31 @@ float WS_Layer(float3 camRel, float3 n, float depth, float around, float3 shelte
     // about six tenths, and evenly more between. So the edge of a fall of snow seen on a far mountain is as soft as the edge
     // of the curtain that laid it.
     float lumps = saturate(1.0 - (dist - 400.0) / 1200.0);
-    cover = lerp(smoothstep(0.2, 0.62, depth) * saturate(0.8 + crevice * 0.3) / 0.8, cover, lumps);
+    cover = lerp(smoothstep(0.2, 0.62, depth) * saturate(0.8 + crevice * sooner) / 0.8, cover, lumps);
     cover = saturate(cover);
 
-    // Loose scatter on the sides that are not collecting: sparse specks that thicken as the storm builds.
+    // Loose scatter on the sides that are not collecting: sparse specks that thicken as the storm does, and are gone soon
+    // after it, whatever still lies on the sides that did collect. (Each speck is of what is falling, not of what lies.)
     float nSpeck = WS_Noise(p * 3.0, 768.0) * 0.65 + nGrain * 0.35 + detail * 0.6;
     float speckFrom = lerp(0.95, 0.55, tScatter * saturate(around));
     float speck = smoothstep(speckFrom, speckFrom + 0.06, nSpeck);
     speck *= saturate(0.75 + 0.25 * dot(n, up)) * saturate(1.0 - dist / 120.0) * step(0.001, tScatter) * step(0.002, around);
+    isDust = speck * 0.8 > cover ? WS_DustShare(loose) : isDust;
     cover = max(cover, speck * 0.8);
 
-    // 0 = snow, 1 = dust.
-    float isDust = asSnow > 0.5 ? 0.0 : step(0.5, WS_TYPE);
-    layerColor = lerp(float3(0.80, 0.84, 0.90), float3(0.42, 0.30, 0.19), isDust);
     // The layer's own surface texture gets the finer grain too.
-    layerColor *= lerp(0.88, 1.0, saturate(nGrain * 0.55 + nMicro * 0.30 + nNano * 0.15));
-    layerGloss = lerp(0.35, 0.08, isDust);
-    float opacity = cover * lerp(1.0, 0.85, isDust);
+    float grain = lerp(0.88, 1.0, saturate(nGrain * 0.55 + nMicro * 0.30 + nNano * 0.15));
+    float3 snowColor = snowLook.rgb * grain;
+    float snowGloss = snowLook.a;
+    if (snowFace.x > 0.0)
+    {
+        snowColor = saturate(snowColor * snowFace.x * snowFace.y);
+        snowGloss = snowFace.z;
+    }
+
+    layerColor = lerp(snowColor, dustLook.rgb * grain, isDust) * (1.0 - wet * lerp(snowHow.z, dustHow.z, isDust));
+    layerGloss = lerp(snowGloss, dustLook.a, isDust);
+    float opacity = cover * lerp(snowHow.x, dustHow.x, isDust);
 
     if (debugView)
     {
@@ -554,20 +615,10 @@ float WS_Layer(float3 camRel, float3 n, float depth, float around, float3 shelte
     return opacity;
 }
 
-// Both steps in one go, for a surface with a single side.
-float WS_Cover(float3 camRel, float3 n, float3 geomN, float crevice, bool terrain, out float3 layerColor, out float layerGloss)
-{
-    float depth;
-    float around;
-    float3 shelter;
-    WS_Amount(camRel, n, geomN, terrain, depth, around, shelter);
-    return WS_Layer(camRel, n, depth, around, shelter, crevice, 0.0, layerColor, layerGloss);
-}
-
 // ---------------------------------------------------------------------------------------------
 // Rain. Nothing piles up; a surface gets wet, and water beads and runs on it.
 //
-// The amount comes from the same per-object records as snow (how wet each side is). What is new
+// The amount comes from per-object records like those of snow (how wet each side is). What is new
 // is motion, and it is driven by one vector per surface, the slide:
 //     slide = gravity's pull along the surface + the drag of the air moving across it
 // A level surface in still air has no slide, so its drops sit still. A wall has gravity pulling
@@ -576,10 +627,18 @@ float WS_Cover(float3 camRel, float3 n, float3 geomN, float crevice, bool terrai
 // is stored per surface.
 // ---------------------------------------------------------------------------------------------
 
-// Rain is material 2. The debug view always uses the snow path, so its colours stay readable.
-bool WS_IsRain()
+// The view that shows what is sealed and what is open, in flat colours laid over everything (/ws debug).
+bool WS_DebugView()
 {
-    return WS_TYPE > 1.5 && !(ws_tune.w > 0.5 && ws_misc.x > 0.5);
+    return ws_tune.w > 0.5 && ws_misc.x > 0.5;
+}
+
+// Whether what water does to a surface is to be worked out for it: while it rains, since the drops are the rain arriving
+// and come before anything is wet, and for as long after as the surface has not dried, whatever is falling by then.
+// (Rain is material 2. Not in the debug view, so its colours stay readable.)
+bool WS_Watered(float wet)
+{
+    return (WS_TYPE > 1.5 || wet > 0.002) && !WS_DebugView();
 }
 
 float WS_Hash2(float2 id, float seed)
@@ -1286,10 +1345,10 @@ void WS_Apply(PixelInterface pixel, inout MaterialOutputInterface output, float3
 
         float3 camRel = ReconstructWorldPosition(pixel.screen_position.z, screen_to_uv(pixel.screen_position.xy));
 
-        float depth;
-        float around;
-        float3 shelter;
-        WS_Amount(camRel, n, geomN, terrain, depth, around, shelter);
+        float3 laid, most, shelter;
+        float2 loose;
+        WS_Amount(camRel, n, geomN, terrain, laid, most, loose, shelter);
+        float wet = saturate(laid.x * 1.25);
 
         // The sky's light does not come indoors. The game's lighting, which is given that light (and the sky to mirror in
         // glossy surfaces), knows nothing of rooms: every floor and wall inside a building mirrored the sky as if it stood
@@ -1302,12 +1361,12 @@ void WS_Apply(PixelInterface pixel, inout MaterialOutputInterface output, float3
         // snow has, whichever of the two is falling where the camera is.
         bool mapped = terrain && WS_landNow.z >= 0.0;
 
+        // The first part: what water does.
         [branch]
-        if (WS_IsRain() || mapped)
+        if (mapped || WS_Watered(most.x))
         {
             // Rain does not cover a surface, it changes it: darker where the material soaks it
             // up, shinier everywhere, with drops on top that catch the light.
-            float wet = saturate(depth * 1.25);
             float3 lean;
             float4 extra;
             float open = (1.0 - shelter.x) * (terrain ? saturate(wet * 4.0) : 1.0);
@@ -1386,14 +1445,32 @@ void WS_Apply(PixelInterface pixel, inout MaterialOutputInterface output, float3
                 }
             }
         }
-        else
+
+        // The second part: the snow and dust lying over that, hiding it. Snow on the ground lies where it has fallen, where
+        // the ground is not too steep for it: all of it up to about forty degrees, less and less from there, none on a
+        // face steeper than seventy. So a mountain is white on its shoulders and bare on its cliffs. (Its specks go by how
+        // much lies there, being the ragged edge of a cover and not flakes blown against a wall.)
+        float2 lies = laid.yz;
+        if (mapped)
+        {
+            lies.x = WS_landNow.y * saturate((dot(geomN, WS_UP) - 0.3) / 0.45);
+            loose.x = lies.x;
+        }
+
+        [branch]
+        if (max(lies.x + lies.y, loose.x + loose.y) > 0.002 || (WS_DebugView() && !mapped))
         {
             // Creases and recesses fill first.
             float crevice = 1.0 - saturate(output.ao);
 
+            // (Snow on the ground is as bright as the ground's own snow is set to be, and has its face: the two are the same stuff.)
+            float3 snowFace = float3(0, 0, 0);
+            if (mapped && ws_wet2.w > 0.5)
+                snowFace = float3(min(ws_wet2.w, 2.2), WS_SnowFace(camRel));
+
             float3 layerColor;
             float layerGloss;
-            float opacity = WS_Layer(camRel, n, depth, around, shelter, crevice, 0.0, layerColor, layerGloss);
+            float opacity = WS_Layer(camRel, n, lies, loose, wet, shelter, crevice, snowFace, layerColor, layerGloss);
 
             output.base_color = lerp(output.base_color, layerColor, opacity);
             output.metalness = lerp(output.metalness, 0.0, opacity);
@@ -1401,39 +1478,7 @@ void WS_Apply(PixelInterface pixel, inout MaterialOutputInterface output, float3
             output.emissive = lerp(output.emissive, 0.0, opacity * 0.85);
             output.ao = lerp(output.ao, 1.0, opacity * 0.5);
             // A settled layer hides the surface detail underneath it.
-            output.normal = normalize(lerp(detailN, geomN, opacity * 0.7));
-        }
-
-        // Snow lying on the ground, where it has fallen: over whatever the ground is, wet or dry. It lies where the ground
-        // is not too steep for it: all of it up to about forty degrees, less and less from there, none on a face steeper
-        // than seventy. So a mountain is white on its shoulders and bare on its cliffs.
-        [branch]
-        if (mapped)
-        {
-            float lying = WS_landNow.y * saturate((dot(geomN, WS_UP) - 0.3) / 0.45);
-
-            [branch]
-            if (lying > 0.002)
-            {
-                float creviceToo = 1.0 - saturate(output.ao);
-                float3 snowColor;
-                float snowGloss;
-                float snowed = WS_Layer(camRel, n, lying, lying, shelter, creviceToo, 1.0, snowColor, snowGloss);
-                // (As bright as the ground's own snow is set to be: the two are the same stuff.)
-                if (ws_wet2.w > 0.5)
-                {
-                    float2 face = WS_SnowFace(camRel);
-                    snowColor = saturate(snowColor * min(ws_wet2.w, 2.2) * face.x);
-                    snowGloss = face.y;
-                }
-
-                output.base_color = lerp(output.base_color, snowColor, snowed);
-                output.metalness = lerp(output.metalness, 0.0, snowed);
-                output.gloss = lerp(output.gloss, snowGloss, snowed);
-                output.emissive = lerp(output.emissive, 0.0, snowed * 0.85);
-                output.ao = lerp(output.ao, 1.0, snowed * 0.5);
-                output.normal = normalize(lerp(normalize(output.normal), geomN, snowed * 0.7));
-            }
+            output.normal = normalize(lerp(normalize(output.normal), geomN, opacity * 0.7));
         }
     }
 }
@@ -1669,8 +1714,8 @@ void WS_GroundShow(PixelInterface pixel, inout MaterialOutputInterface output, f
                 float layerGloss;
                 float drawn = 0.0;
                 if (lying > 0.002)
-                    drawn = WS_Layer(camRel, n, lying, lying, none, crevice, 1.0, layerColor, layerGloss);
-                float alone = WS_Layer(camRel, n, read.held.y, read.held.y, none, crevice, 1.0, layerColor, layerGloss);
+                    drawn = WS_Layer(camRel, n, float2(lying, 0.0), float2(lying, 0.0), 0.0, none, crevice, none, layerColor, layerGloss);
+                float alone = WS_Layer(camRel, n, float2(read.held.y, 0.0), float2(read.held.y, 0.0), 0.0, none, crevice, none, layerColor, layerGloss);
 
                 float least = min(rim, min(byDistance, slope));
                 float3 blame = float3(0.0, 0.9, 0.9);
@@ -1807,47 +1852,33 @@ void WS_ApplyGlass(PixelInterface pixel, inout float4 color, out float weight)
         // canopies). Plenty of other blocks have glass on their room side: a ceiling light's
         // diffuser, the inner window of an inset terrarium. Behind that glass is the block's own
         // insides, not the weather, so its far side must not count.
-        float depthNear, aroundNear;
-        float3 shelterNear;
-        WS_Amount(camRel, n, n, false, depthNear, aroundNear, shelterNear);
+        float3 laidNear, mostNear, shelterNear;
+        float2 looseNear;
+        WS_Amount(camRel, n, n, false, laidNear, mostNear, looseNear, shelterNear);
 
-        float depthFar = 0.0;
-        float aroundFar = 0.0;
+        float3 laidFar = float3(0, 0, 0);
+        float3 mostFar = float3(0, 0, 0);
+        float2 looseFar = float2(0, 0);
         float3 shelterFar = float3(0, 0, 0);
 
         [branch]
         if (shelterNear.z > 0.5)
-            WS_Amount(camRel, -n, -n, false, depthFar, aroundFar, shelterFar);
+            WS_Amount(camRel, -n, -n, false, laidFar, mostFar, looseFar, shelterFar);
 
-        bool farSide = depthFar > depthNear;
-
-        // For rain, which side counts must not hang on which has the deeper build-up: the two are
-        // often all but equal, the answer then changed from frame to frame, and with it whether
-        // the pane was in the rain at all, so its drops flickered on and off. Rain is on the side
-        // the weather can reach: the less sheltered one, and between two alike, the one facing
-        // the fall.
+        // The first part: water on the pane.
         [branch]
-        if (WS_IsRain() && shelterNear.z > 0.5)
+        if (WS_Watered(max(mostNear.x, mostFar.x)))
         {
+            // For rain, which side counts must not hang on which has the deeper build-up: the two are
+            // often all but equal, the answer then changed from frame to frame, and with it whether
+            // the pane was in the rain at all, so its drops flickered on and off. Rain is on the side
+            // the weather can reach: the less sheltered one, and between two alike, the one facing
+            // the fall.
             float openNear = 1.0 - shelterNear.x, openFar = 1.0 - shelterFar.x;
-            farSide = abs(openFar - openNear) > 0.1 ? openFar > openNear : dot(n, ws_flowGround.xyz) > 0.0;
-        }
-        float3 side = farSide ? -n : n;
-        float depth = farSide ? depthFar : depthNear;
-        float around = farSide ? aroundFar : aroundNear;
-        float3 shelter = farSide ? shelterFar : shelterNear;
+            bool farSide = shelterNear.z > 0.5 && (abs(openFar - openNear) > 0.1 ? openFar > openNear : dot(n, ws_flowGround.xyz) > 0.0);
+            float3 side = farSide ? -n : n;
+            float3 shelter = farSide ? shelterFar : shelterNear;
 
-        // What lies on the pane, how much of the pane it hides, and which way it faces the light.
-        float3 layerColor;
-        float layerGloss;
-        float opacity;
-        float through = 1.0;    // how much of the pane still shows where the layer is
-        float boost = 48.0;
-        float3 lightN = side;
-
-        [branch]
-        if (WS_IsRain())
-        {
             // Rain on glass. Water has no colour of its own; what shows is the scene behind the
             // pane, changed by the water on it in three ways:
             //   drops  each is a small lens: the scene taken from a little to one side, further
@@ -1860,13 +1891,8 @@ void WS_ApplyGlass(PixelInterface pixel, inout float4 color, out float weight)
             //          is dimmed and blurred there, and a drop, its streak and the path it has
             //          just swept are clear windows through it.
             // On top come the sky mirrored in the water and the sun's glint.
-            layerColor = float3(0, 0, 0);
-            layerGloss = 0.0;
-            opacity = 0.0;      // the shared lighting below is for snow and dust
-
             float3 lean;
             float4 extra;
-            float wetNow = saturate(depth * 1.25);
             float water = WS_Rain(camRel, side, false, 1.0 - shelter.x, ws_simInfo.w, lean, extra);
 
             // The game hands the glass shader the finished picture of everything solid, and its
@@ -2043,10 +2069,19 @@ void WS_ApplyGlass(PixelInterface pixel, inout float4 color, out float weight)
                 weight = lerp(1.0, 8.0, water);
             }
         }
-        else
-        {
-            opacity = WS_Layer(camRel, side, depth, around, shelter, 0.0, 0.0, layerColor, layerGloss);
-        }
+
+        // The second part: snow and dust lying on it, over the water, on whichever side has more of them.
+        bool farCover = laidFar.y + laidFar.z > laidNear.y + laidNear.z;
+        float2 lies = farCover ? laidFar.yz : laidNear.yz;
+        float2 loose = farCover ? looseFar : looseNear;
+        float3 coverSide = farCover ? -n : n;
+        float3 layerColor = float3(0, 0, 0);
+        float layerGloss = 0.0;
+        float opacity = 0.0;    // how much of the pane it hides
+
+        [branch]
+        if (max(lies.x + lies.y, loose.x + loose.y) > 0.002 || WS_DebugView())
+            opacity = WS_Layer(camRel, coverSide, lies, loose, saturate((farCover ? laidFar.x : laidNear.x) * 1.25), farCover ? shelterFar : shelterNear, 0.0, float3(0, 0, 0), layerColor, layerGloss);
 
         [branch]
         if (opacity > 0.001)
@@ -2059,16 +2094,16 @@ void WS_ApplyGlass(PixelInterface pixel, inout float4 color, out float weight)
             float shadow = CalculateShadow(pixel.custom.positionw, 1);
 
             float4 albedo = float4(layerColor, 1);
-            float3 lit = AmbientDiffuseT(albedo, lightN, ambientFar).rgb * frame_.Light.ambientDiffuseFactor;
-            lit += MainDirectionalLightT(albedo, float4(0, 0, 0, 0), layerGloss, lightN, view).rgb * shadow;
+            float3 lit = AmbientDiffuseT(albedo, coverSide, ambientFar).rgb * frame_.Light.ambientDiffuseFactor;
+            lit += MainDirectionalLightT(albedo, float4(0, 0, 0, 0), layerGloss, coverSide, view).rgb * shadow;
 
             // Seen from behind, through the layer and the glass: the same light, a good deal dimmer.
-            if (dot(side, view) < 0.0)
+            if (dot(coverSide, view) < 0.0)
                 lit *= 0.55;
 
             color.rgb = lerp(color.rgb, lit, opacity);
-            color.a = lerp(color.a, 1.0, opacity * through);
-            weight = lerp(1.0, boost, opacity);
+            color.a = lerp(color.a, 1.0, opacity);
+            weight = lerp(weight, 48.0, opacity);
         }
     }
 }

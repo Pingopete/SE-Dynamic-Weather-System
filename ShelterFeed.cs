@@ -44,8 +44,8 @@ namespace WeatherSurfaces
         //   0      tune    x scatter, y probe distance (cells), z entry count, w 1 = this buffer is fed
         //   1      misc    x debug view, y sealed-room test on, z terrain on, w deepest build-up anywhere
         //   2..4   ground frame rows (world direction -> ground frame: east, up, north); the first row's w = which ground fault view is asked for (0 = none)
-        //   5, 6   ground build-up: +X +Y +Z / -X -Y -Z
-        //   7..54  8 entries of 6: three position rows, box (xyz size, w atlas offset or -1), build-up + / -
+        //   5, 6   ground build-up in the material in use: +X +Y +Z / -X -Y -Z
+        //   7..54  8 entries of 6: three position rows, box (xyz size, w atlas offset or -1), build-up in the material in use + / -
         //   55     planet the camera is on: xyz centre relative to the camera, w how far its terrain reaches (0 = none)
         //   56     flow for anything standing still: wind + fall, world axes, m/s
         //   57..64 the same for each entry, less the entry's own velocity
@@ -63,6 +63,15 @@ namespace WeatherSurfaces
         private const int HeaderVectors = 7;
         private const int EntryVectors = 6;
         private const int MotionVectors = 2 + Scene.MaxEntries * 2;   // one pair for the ground, one per entry
+        //   last of all, after the squares of ground below: what has built up of every material, where the pairs above (5, 6
+        //     and each entry's last two) hold only the one in use, for a shader built from a text before these were here.
+        //     A pair of vectors (+X +Y +Z, then -X -Y -Z) for the ground and then for each entry: how wet; the same again
+        //     for snow; and again for dust;
+        //     how much there is about of each that is loose, rain, snow, dust (xyz), w 1 = set;
+        //     how snow looks lying on a surface, then how dust does, two vectors each: colour and gloss; how much it hides,
+        //     how much sooner creases fill, how much darker it is when wet.
+        private const int BuiltVectors = (1 + Scene.MaxEntries) * 2;
+        private const int MaterialVectors = BuiltVectors * 3 + 1 + 4;
         //   after the last of the above: where rain has landed on the ground round the camera (Land.cs):
         //     the middle of the square from the camera (xyz) and half its side in metres (w, 0 = there is none);
         //     which way east runs along it (xyz) and how many cells it is across (w); which way north runs (xyz);
@@ -70,7 +79,7 @@ namespace WeatherSurfaces
         internal const int Land2Index = WetIndex + 8;        // the far square, after the two vectors of wet settings: its place, east, north, then its cells
         private const int LandVectors = 3 + Land.Side * Land.Side / 4 + 2 + 3 + Land.Side * Land.Side / 4;     // (and one more after the cells: how far off wet ground shines, and how much of it stands in puddles)
         internal const int WetIndex = LandIndex + 12 + Land.Side * Land.Side;
-        private const int TailVectors = 1 + 1 + Scene.MaxEntries + 1 + 1 + MotionVectors * 3 + 1 + 3 + 1 + Lights.Max * 3 + 1 + LandVectors;
+        private const int TailVectors = 1 + 1 + Scene.MaxEntries + 1 + 1 + MotionVectors * 3 + 1 + 3 + 1 + Lights.Max * 3 + 1 + LandVectors + MaterialVectors;
         private const int AirIndex = RainIndex + 4;
         private const int MotionIndex = AirIndex + 4;
         private const int MotionMIndex = MotionIndex + MotionVectors * 4;
@@ -81,6 +90,11 @@ namespace WeatherSurfaces
         internal const int LightsIndex = MoreIndex + 4;
         private const int LastIndex = LightsIndex + Lights.Max * 12;
         internal const int LandIndex = LastIndex + 4;
+        private const int WetOnIndex = Land2Index + 12 + Land.Side * Land.Side;
+        private const int SnowOnIndex = WetOnIndex + BuiltVectors * 4;
+        private const int DustOnIndex = SnowOnIndex + BuiltVectors * 4;
+        private const int LooseIndex = DustOnIndex + BuiltVectors * 4;
+        private const int LookIndex = LooseIndex + 4;
         private static readonly Lights.Lamp[] Lamps = new Lights.Lamp[Lights.Max];
         private const int FlowIndex = PlanetIndex + 4;
         private const int RainIndex = FlowIndex + 4 + Scene.MaxEntries * 4;
@@ -99,6 +113,7 @@ namespace WeatherSurfaces
             At("ws_storm", StormIndex), At("ws_sim", SimIndex), At("ws_simOrigin", SimIndex + 4), At("ws_simInfo", SimIndex + 8), At("ws_more", MoreIndex), At("ws_lights", LightsIndex), At("ws_last", LastIndex),
             At("ws_landAt", LandIndex), At("ws_landEast", LandIndex + 4), At("ws_landNorth", LandIndex + 8), At("ws_land", LandIndex + 12), At("ws_wet", WetIndex), At("ws_wet2", WetIndex + 4),
             At("ws_landAt2", Land2Index), At("ws_landEast2", Land2Index + 4), At("ws_landNorth2", Land2Index + 8), At("ws_land2", Land2Index + 12),
+            At("ws_wetOn", WetOnIndex), At("ws_snowOn", SnowOnIndex), At("ws_dustOn", DustOnIndex), At("ws_loose", LooseIndex), At("ws_look", LookIndex),
         };
 
         private static KeyValuePair<string, int> At(string name, int index)
@@ -416,9 +431,10 @@ namespace WeatherSurfaces
         /// <summary>
         /// For drawing the overlay outside the game (OverlayCheck.cs): says which entry of the table the drops belong to
         /// and where the camera is in it (as RunDrops works out from the game), how hard it is raining as the drops have
-        /// it, and how far frost and mist have gathered. Nothing in the game calls this.
+        /// it, how far frost and mist have gathered, and how much loose rain, snow and dust there is about. Nothing in the
+        /// game calls this.
         /// </summary>
-        internal static void Pretend(int simEntry, Vector3 simCentre, Vector3 simOrigin, float dropLevel, float frost, float mist)
+        internal static void Pretend(int simEntry, Vector3 simCentre, Vector3 simOrigin, float dropLevel, float frost, float mist, Vector3 loose)
         {
             _simEntry = simEntry;
             _simCentre = simCentre;
@@ -426,6 +442,27 @@ namespace WeatherSurfaces
             _dropLevel = dropLevel;
             _frostBuilt = frost;
             _mistBuilt = mist;
+            _loose = loose;
+        }
+
+        // How much loose rain, snow and dust there is about, 0 to 1 each, for the specks on surfaces that are not
+        // collecting (drawing thread only). They go by what is falling now: flakes blow off a wall within the minute once
+        // it has stopped snowing, however long the snow lies on top of it. (They went by what had built up, and stayed as
+        // long as that did: a ship with snow on its back was speckled all over for hours after the last flake.) A quarter
+        // of the hardest fall brings all of them, as lasting light snow always came to.
+        private static Vector3 _loose;
+        private static bool _looseKnown;
+
+        private static float Loose(float had, Material material, float seconds)
+        {
+            float want = MathHelper.Clamp(4f * LooseNow(material), 0f, 1f);
+            return _looseKnown ? had + MathHelper.Clamp(want - had, -seconds / 30f, seconds / 10f) : want;
+        }
+
+        /// <summary>How hard a material is coming down where the camera is, 0 to 1, as the loose specks of it are counted from.</summary>
+        internal static float LooseNow(Material material)
+        {
+            return WeatherState.StormHere * WeatherState.ShareOf(material);
         }
 
         private static long _simGrid;
@@ -517,6 +554,10 @@ namespace WeatherSurfaces
             if (sinceGameUpdate > 0.25)
                 seconds = 0f;
             _dropSeconds = seconds;
+
+            // (What is falling already when the plugin is loaded, or a world, has been falling: it starts with all of it.)
+            _loose = new Vector3(Loose(_loose.X, Materials.Rain, seconds), Loose(_loose.Y, Materials.Snow, seconds), Loose(_loose.Z, Materials.Dust, seconds));
+            _looseKnown = true;
 
             // Drops follow how hard it is raining now, eased over a few seconds.
             bool raining = Materials.Now.Water;
@@ -706,8 +747,12 @@ namespace WeatherSurfaces
             Put(f + 8, frame.GroundRow0, WeatherState.GroundView);
             Put(f + 12, frame.GroundRow1, 0f);
             Put(f + 16, frame.GroundRow2, 0f);
-            Put(f + 20, new Vector3(frame.GPX, frame.GPY, frame.GPZ), 0f);
-            Put(f + 24, new Vector3(frame.GNX, frame.GNY, frame.GNZ), 0f);
+            Material inUse = Materials.Now;
+            Put(f + 20, frame.GroundBuilt.Of(inUse));
+            PutBuilt(f, 0, ref frame.GroundBuilt);
+            Put(f + LooseIndex, _loose, 1f);
+            PutLook(f + LookIndex, Materials.Snow);
+            PutLook(f + LookIndex + 8, Materials.Dust);
             Put(f + PlanetIndex, (Vector3)(frame.PlanetCentre - camera), frame.PlanetRadius);
             Put(f + FlowIndex, frame.GroundFlow, 0f);
             for (int i = 0; i < frame.Count; i++)
@@ -827,9 +872,32 @@ namespace WeatherSurfaces
                 Put(e + 8, r2);
                 // Negative values are markers (no map, or a character's entry) and pass through untouched.
                 Put(e + 12, entry.Size, entry.AtlasX < 0f || mapsBound ? entry.AtlasX : -1f);
-                Put(e + 16, new Vector3(entry.PX, entry.PY, entry.PZ), 0f);
-                Put(e + 20, new Vector3(entry.NX, entry.NY, entry.NZ), 0f);
+                Put(e + 16, entry.Built.Of(inUse));
+                PutBuilt(f, 1 + i, ref entry.Built);
             }
+        }
+
+        // What has built up of each material on the ground (which 0) or on an entry (its number and one).
+        private static void PutBuilt(float* f, int which, ref BuiltUp built)
+        {
+            Put(f + WetOnIndex + which * 8, built.Wet);
+            Put(f + SnowOnIndex + which * 8, built.Snow);
+            Put(f + DustOnIndex + which * 8, built.Dust);
+        }
+
+        private static void PutLook(float* target, Material material)
+        {
+            Put(target, material.Colour, material.Gloss);
+            target[4] = material.Opacity;
+            target[5] = material.Crevice;
+            target[6] = material.WetDarkens;
+        }
+
+        // Six sides, as a pair of vectors: +X +Y +Z, then -X -Y -Z.
+        private static void Put(float* target, in SixSides sides)
+        {
+            Put(target, new Vector3(sides.PX, sides.PY, sides.PZ), 0f);
+            Put(target + 4, new Vector3(sides.NX, sides.NY, sides.NZ), 0f);
         }
 
         // How far drops have been carried, carried on to the moment being drawn, and how fast they are going.

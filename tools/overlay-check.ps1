@@ -66,10 +66,13 @@ public static class WsOverlayHost {
     }
     static Thread Deep(Action work) { var t = new Thread(() => work(), 64 * 1024 * 1024); t.Start(); return t; }
 
+    // (PowerShell hands over an empty text where it is given null: the pictures would be left in whatever folder it was run from.)
+    static string Given(string text) { return string.IsNullOrEmpty(text) ? null : text; }
+
     public static bool Passed;
     public static string Draw(Assembly plugin, string stub, string overlay, string against, string approved, string settings, string folder, string only, bool both) {
         string said = null; Passed = false;
-        Deep(() => { try { object[] a = { stub, overlay, against, approved, settings, folder, only, both, null }; said = (string)Call(plugin, "OverlayCheck", "Run", a); Passed = (bool)a[8]; }
+        Deep(() => { try { object[] a = { stub, overlay, Given(against), approved, Given(settings), Given(folder), Given(only), both, null }; said = (string)Call(plugin, "OverlayCheck", "Run", a); Passed = (bool)a[8]; }
             catch (Exception e) { said = "EXCEPTION " + e; } }).Join();
         return said;
     }

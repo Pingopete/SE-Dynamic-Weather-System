@@ -57,9 +57,10 @@ namespace WeatherSurfaces
             public bool Approved;       // with the rain the owner judged excellent on 2026-12-02 (presets\heavy-rain.txt); if not, with the settings given
             public Material Falling = Materials.Rain;
             public float Falls;         // how hard it is coming down now
-            public float Over;          // seconds since it stopped raining: the drops are let dry for so long first
+            public float Over;          // seconds since it stopped raining, whatever is falling now: the drops are let dry for so long first
             public float Wet, Snow, Dust;       // what lies on the side of everything that took the most of it
             public float LandWet, LandSnow;     // and on the ground, as the squares of ground hold it
+            public float Snowed, Rained;        // if either is set, what lies on everything is worked out instead, by the plugin's own sums: so many seconds of snow on bare surfaces, and then so many of rain
             public bool NoSquares;      // the weather model is not driving: the ground goes by the build-up where the camera is
             public bool NoBuffer;       // the plugin's buffer is not reaching the shader
             public bool DebugView;
@@ -85,11 +86,33 @@ namespace WeatherSurfaces
             new Case { Name = "snow-full", Falling = Materials.Snow, Falls = 1f, Snow = 1f, LandSnow = 1f, Must = Must.BeSameButSpecks },
             new Case { Name = "snow-no-squares", Falling = Materials.Snow, Falls = 0.5f, Snow = 0.6f, NoSquares = true, Must = Must.BeSameButSpecks },
             new Case { Name = "snow-no-buffer", Falling = Materials.Snow, Falls = 0.6f, Snow = 0.6f, NoBuffer = true, Must = Must.BeSameButSpecks },
-            new Case { Name = "snow-debug-view", Falling = Materials.Snow, Falls = 0.5f, Snow = 0.6f, LandSnow = 0.6f, DebugView = true, Must = Must.BeSameButSpecks },
+            // (Without the squares of ground: snow lying by them had its brightness put on this view's flat colours too, which it was never meant to have.)
+            new Case { Name = "snow-debug-view", Falling = Materials.Snow, Falls = 0.5f, Snow = 0.6f, NoSquares = true, DebugView = true, Must = Must.BeSameButSpecks },
             new Case { Name = "dust-a-dusting", Falling = Materials.Dust, Falls = 0.5f, Dust = 0.2f, NoSquares = true, Must = Must.BeSameButSpecks },
             new Case { Name = "dust-half", Falling = Materials.Dust, Falls = 0.5f, Dust = 0.6f, NoSquares = true, Must = Must.BeSameButSpecks },
             new Case { Name = "dust-full", Falling = Materials.Dust, Falls = 1f, Dust = 1f, NoSquares = true, Must = Must.BeSameButSpecks },
+
+            // More than one of them about. There was only ever one amount before, of whatever was falling, so these have nothing to be the same as.
+            new Case { Name = "mixed-rain-on-snow", Falls = 0.6f, Wet = 0.6f, Snow = 0.6f, LandWet = 0.5f, LandSnow = 0.5f, Must = Must.BeLookedAt },
+            new Case { Name = "mixed-rain-on-dust", Falls = 0.4f, Wet = 0.5f, Dust = 0.55f, NoSquares = true, Must = Must.BeLookedAt },
+            new Case { Name = "mixed-snow-after-rain", Falling = Materials.Snow, Falls = 0.5f, Over = 6f, Wet = 0.7f, Snow = 0.4f, LandWet = 0.6f, LandSnow = 0.3f, Must = Must.BeLookedAt },
+            new Case { Name = "mixed-snow-and-dust", Falling = Materials.Snow, Falls = 0.5f, Snow = 0.35f, Dust = 0.3f, NoSquares = true, Must = Must.BeLookedAt },
+            new Case { Name = "mixed-thaw", Wet = 0.9f, Snow = 0.45f, LandWet = 0.6f, LandSnow = 0.5f, Must = Must.BeLookedAt },
+            new Case { Name = "mixed-snow-over", Falling = Materials.Snow, Snow = 0.6f, LandSnow = 0.6f, Must = Must.BeLookedAt },
+
+            // A minute of snow, and then it turns to rain as hard: from nothing but the weather, by the plugin's own sums.
+            new Case { Name = "turned-00s", Falling = Materials.Snow, Falls = 0.6f, Snowed = 60f, NoSquares = true, Must = Must.BeLookedAt },
+            new Case { Name = "turned-04s", Falls = 0.6f, Snowed = 60f, Rained = 4f, NoSquares = true, Must = Must.BeLookedAt },
+            new Case { Name = "turned-08s", Falls = 0.6f, Snowed = 60f, Rained = 8f, NoSquares = true, Must = Must.BeLookedAt },
+            new Case { Name = "turned-12s", Falls = 0.6f, Snowed = 60f, Rained = 12f, NoSquares = true, Must = Must.BeLookedAt },
+            new Case { Name = "turned-30s", Falls = 0.6f, Snowed = 60f, Rained = 30f, NoSquares = true, Must = Must.BeLookedAt },
         };
+
+        // Whether there are drops: while it rains, and for a while after.
+        private static bool Drops(Case test)
+        {
+            return test.Over > 0f || (test.Falling == Materials.Rain && test.Falls > 0f);
+        }
 
         private sealed class View
         {
@@ -215,14 +238,38 @@ namespace WeatherSurfaces
             return shares;
         }
 
-        private static void Lay(ref Scene.Entry entry, Vector3 x, Vector3 y, Vector3 z, Case test)
+        // What lies on one thing, whose sides face these ways and which is moving so fast.
+        private static BuiltUp Lay(Vector3 x, Vector3 y, Vector3 z, Vector3 velocity, Case test)
         {
+            if (test.Snowed > 0f || test.Rained > 0f)
+            {
+                // (The weather is put to each in turn and the record is taken through it in tenths of a second, as the game side does it.)
+                var record = new DepositRecord();
+                MatrixD inverse = MatrixD.Invert(new MatrixD(x.X, x.Y, x.Z, 0, y.X, y.Y, y.Z, 0, z.X, z.Y, z.Z, 0, 0, 0, 0, 1));
+                float seconds = test.Snowed;
+                foreach (Material falling in new[] { Materials.Snow, Materials.Rain })
+                {
+                    WeatherState.Type = falling.Number;
+                    Weathering meets = Scene.Meets(Scene.WeatherHere(), velocity, inverse, false);
+                    for (int n = 0; n < (int)(seconds * 10f + 0.5f); n++)
+                        record.Step(meets, 0.1f);
+                    seconds = test.Rained;
+                }
+
+                WeatherState.Type = test.Falling.Number;
+                return record.Handed();
+            }
+
             float[] shares = Shares(x, y, z);
-            float held = Held(test);
-            entry.PX = shares[0] * held; entry.PY = shares[1] * held; entry.PZ = shares[2] * held;
-            entry.NX = shares[3] * held; entry.NY = shares[4] * held; entry.NZ = shares[5] * held;
+            return new BuiltUp { Wet = Lay(shares, test.Wet), Snow = Lay(shares, test.Snow), Dust = Lay(shares, test.Dust) };
         }
 
+        private static SixSides Lay(float[] shares, float held)
+        {
+            return new SixSides { PX = shares[0] * held, PY = shares[1] * held, PZ = shares[2] * held, NX = shares[3] * held, NY = shares[4] * held, NZ = shares[5] * held };
+        }
+
+        // Of the material that is falling, as the fallback for when the plugin's buffer is missing has it.
         private static float Held(Case test)
         {
             return test.Falling == Materials.Rain ? test.Wet : test.Falling == Materials.Snow ? test.Snow : test.Dust;
@@ -251,10 +298,8 @@ namespace WeatherSurfaces
                 PlanetRadius = PlanetRadius + HillsReach,
             };
 
-            float[] ground = Shares(East, Up, North);
-            float held = Held(test);
-            frame.GPX = ground[0] * held; frame.GPY = ground[1] * held; frame.GPZ = ground[2] * held;
-            frame.GNX = ground[3] * held; frame.GNY = ground[4] * held; frame.GNZ = ground[5] * held;
+            frame.GroundBuilt = Lay(East, Up, North, Vector3.Zero, test);
+            frame.MaxDepth = Deepest(frame.GroundBuilt);
 
             // The figure, the ship and the base: the smaller first, as the game side lists them, since a surface belongs to the first whose box it is in.
             for (int n = 0; n < 3; n++)
@@ -273,9 +318,11 @@ namespace WeatherSurfaces
                 }
                 else if (n == 1)
                 {
+                    // (With a cell of room all round, as the game side gives every grid: without it the hull's outermost faces lie
+                    // on the very edge of the box, and half their pixels, at random, are taken for the base's.)
                     entry.Scale = new Vector3D(2.0);
-                    entry.Offset = new Vector3D(0.5);
-                    entry.Size = new Vector3(10f, 4f, 6f);
+                    entry.Offset = new Vector3D(1.5);
+                    entry.Size = new Vector3(12f, 6f, 8f);
                     entry.AtlasX = -1f;
                 }
                 else
@@ -297,11 +344,32 @@ namespace WeatherSurfaces
                 entry.MovedS = new Vector3(0.2f, 0.5f, 0.1f);
                 entry.PathS = 0.6f;
                 entry.RateS = WeatherState.DropRate(upLocal, airLocal, WeatherState.DropSmall);
-                Lay(ref entry, x, y, z, test);
+                entry.Built = Lay(x, y, z, own, test);
+                frame.MaxDepth = Math.Max(frame.MaxDepth, Deepest(entry.Built));
             }
 
-            frame.MaxDepth = held;
             return frame;
+        }
+
+        // How much there is on the base's top, and on the side of it that faces the wind, in words.
+        private static string OnTheBase(Case test)
+        {
+            BuiltUp built = MakeFrame(test, Views[0]).Entries[2].Built;
+            Vector3 x = (Vector3)_base.Right, z = (Vector3)_base.Backward;
+            float alongX = Vector3.Dot(x, WindWay), alongZ = Vector3.Dot(z, WindWay);
+            Func<SixSides, float> windward = sides => Math.Abs(alongX) > Math.Abs(alongZ) ? (alongX > 0f ? sides.NX : sides.PX) : alongZ > 0f ? sides.NZ : sides.PZ;
+            Func<float, string> number = value => value.ToString("0.00", CultureInfo.InvariantCulture);
+            return "on the base's top wet " + number(built.Wet.PY) + ", snow " + number(built.Snow.PY) + "; on its windward side wet " + number(windward(built.Wet)) + ", snow " + number(windward(built.Snow));
+        }
+
+        private static float Deepest(BuiltUp built)
+        {
+            return Math.Max(Deepest(built.Wet), Math.Max(Deepest(built.Snow), Deepest(built.Dust)));
+        }
+
+        private static float Deepest(SixSides sides)
+        {
+            return Math.Max(Math.Max(sides.PX, Math.Max(sides.PY, sides.PZ)), Math.Max(sides.NX, Math.Max(sides.NY, sides.NZ)));
         }
 
         // The plugin's constants for one view of one scene: filled by the plugin itself, then what it would have added from
@@ -311,9 +379,9 @@ namespace WeatherSurfaces
             var made = new float[ShelterFeed.FloatCount];
             Scene.Frame frame = MakeFrame(test, view);
             float level = test.Falling == Materials.Rain ? test.Falls : 0f, ago = (float)Math.Exp(-test.Over / 30.0);
-            bool drops = test.Falling == Materials.Rain && (test.Falls > 0f || test.Over > 0f);
+            bool drops = Drops(test);
             Vector3D eye = Vector3D.Transform(view.Camera, frame.Entries[2].WorldInv);
-            ShelterFeed.Pretend(drops ? 2 : -1, (Vector3)eye, (Vector3)(frame.Entries[2].Offset / frame.Entries[2].Scale), level, drops ? 0.85f * ago : 0f, drops ? 0.8f * ago : 0f);
+            ShelterFeed.Pretend(drops ? 2 : -1, (Vector3)eye, (Vector3)(frame.Entries[2].Offset / frame.Entries[2].Scale), level, drops ? 0.85f * ago : 0f, drops ? 0.8f * ago : 0f, Loose(test));
             fixed (float* f = made)
             {
                 ShelterFeed.Fill(f, frame, view.Camera, true, 0.01f);
@@ -336,6 +404,13 @@ namespace WeatherSurfaces
             }
 
             return made;
+        }
+
+        // What is loose about: as the plugin has it once the weather has been the same for a while.
+        private static Vector3 Loose(Case test)
+        {
+            float falls = Math.Min(4f * test.Falls, 1f);
+            return test.Falling == Materials.Rain ? new Vector3(falls, 0f, 0f) : test.Falling == Materials.Snow ? new Vector3(0f, falls, 0f) : new Vector3(0f, 0f, falls);
         }
 
         // One of the two squares of ground: what a few showers would have left, full in places and thinning away between.
@@ -769,7 +844,7 @@ namespace WeatherSurfaces
                     SmallGrip = WeatherState.RainSmallGrip,
                     Jag = WeatherState.RainJag,
                     WipeSeconds = WeatherState.RainFrostSeconds,
-                    Fall = (Vector3)Vector3D.TransformNormal((Vector3D)WeatherState.GroundFlow, inverse),
+                    Fall = (Vector3)Vector3D.TransformNormal((Vector3D)WeatherState.FlowOf(Materials.Rain), inverse),
                     Lee = WeatherState.RainLee,
                     Pane = new Vector3(-1f, 0f, 0f),
                     Slip = 1f / Math.Max(WeatherState.RainFriction, 0.1f),
@@ -900,7 +975,7 @@ namespace WeatherSurfaces
                     Settings.Restore(builtIn);
                     Settings.Restore(test.Approved ? approved : settings);
                     SetWeather(test);
-                    if (test.Falling == Materials.Rain && (test.Falls > 0f || test.Over > 0f))
+                    if (Drops(test))
                     {
                         string wants = test.Approved + " " + test.Falls + " " + test.Over;
                         if (rained != wants)
@@ -960,6 +1035,8 @@ namespace WeatherSurfaces
 
                     drawn++;
                     said.Append("  ").Append(test.Name.PadRight(24)).Append(mark);
+                    if (test.Snowed > 0f || test.Rained > 0f)
+                        said.Append("  (").Append(OnTheBase(test)).Append(")");
                     if (other != null)
                     {
                         bool ok = test.Must == Must.BeLookedAt || difference.Over == 0;
@@ -992,6 +1069,8 @@ namespace WeatherSurfaces
             finally
             {
                 DropSim.Release();
+                // (What the last scene had put in the feed is taken out again: the plugin's own tests, run after this, go by what is in it.)
+                ShelterFeed.Pretend(-1, Vector3.Zero, Vector3.Zero, 0f, 0f, 0f, Vector3.Zero);
                 _context?.ClearState();
                 _context?.Flush();
                 held.Reverse();
