@@ -232,7 +232,9 @@ namespace WeatherSurfaces
                 Stores[planet.Key] = store;
             }
 
-            Planets.Terrain(frame, out _lastCentre, out _lastReach);
+            Planets.Terrain(frame, out Vector3D centre, out float reach);
+            _lastCentre = centre;
+            _lastReach = reach;
             Vector3D off = camera - planet.Centre;
             double far = Math.Max(off.Length(), 1.0);
             var ask = new Ask

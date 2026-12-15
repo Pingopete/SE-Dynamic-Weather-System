@@ -747,6 +747,21 @@ namespace WeatherSurfaces
                             + (worst >= 1f / 255f ? " (at " + ways[at] + ")" : string.Empty) + ", and the ground's own up " + N(worstHolds, "0.0000"));
                     }
 
+                    // How long it takes the thread that draws to hand a new copy to the card, as it does after every pass.
+                    var sends = new List<double>();
+                    GroundRecord.Store store = Filled((x, y, way) => Chance(x, y));
+                    for (int n = 0; n < 30; n++)
+                    {
+                        GroundRecord.Show(AskOn(store, Vector3.Up, store.Radius * 2.0), GroundRecord.Generation);
+                        long began = Stopwatch.GetTimestamp();
+                        GroundRecord.Send(device);
+                        sends.Add(Ms(began));
+                        context.Flush();
+                    }
+
+                    sends.Sort();
+                    Say("  sending it to the card takes " + N(sends[sends.Count / 2], "0.00") + " ms of the thread that draws, after each pass (the longest " + N(sends[sends.Count - 1], "0.00") + ")");
+
                     if (ball != null)
                         Planets_(device, context, vs, ball, frameBuffer, extraBuffer, folder, lies);
                 }

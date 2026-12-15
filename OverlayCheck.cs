@@ -747,9 +747,24 @@ namespace WeatherSurfaces
             _context.Draw(3, 0);
         }
 
+        // What the overlay reads besides the scene: the plugin's numbers, its map of the rooms, its record of the ground and its water map.
+        private static void Reads(Case test)
+        {
+            if (test.NoBuffer)
+                return;
+            _context.PixelShader.SetConstantBuffer(ShelterFeed.ConstantSlot, _extraBuffer);
+            _context.PixelShader.SetShaderResource(ShelterFeed.TextureSlot, _map);
+            _context.PixelShader.SetShaderResource(ShelterFeed.RecordSlot, _record);
+            ShaderResourceView water = DropSim.View;
+            if (water != null)
+            {
+                _context.PixelShader.SetShaderResource(DropSim.TextureSlot, water);
+                _context.PixelShader.SetSampler(DropSim.SamplerSlot, DropSim.Sampler);
+            }
+        }
+
         private static void Draw(Overlay overlay, Case test, View view)
         {
-            ShaderResourceView water = DropSim.View;
             // The overlay on the solid surfaces, a kind at a time. (Each leaves alone every pixel that is not of its kind, so
             // only the first may clear the pictures.)
             for (int kind = 0; kind < 4; kind++)
@@ -774,18 +789,7 @@ namespace WeatherSurfaces
                     _context.PixelShader.SetShaderResource(21, view.Depth.From);
                 }
 
-                if (!test.NoBuffer)
-                {
-                    _context.PixelShader.SetConstantBuffer(ShelterFeed.ConstantSlot, _extraBuffer);
-                    _context.PixelShader.SetShaderResource(ShelterFeed.TextureSlot, _map);
-                    _context.PixelShader.SetShaderResource(ShelterFeed.RecordSlot, _record);
-                    if (water != null)
-                    {
-                        _context.PixelShader.SetShaderResource(DropSim.TextureSlot, water);
-                        _context.PixelShader.SetSampler(DropSim.SamplerSlot, DropSim.Sampler);
-                    }
-                }
-
+                Reads(test);
                 _context.Draw(3, 0);
             }
 
@@ -819,6 +823,73 @@ namespace WeatherSurfaces
                 System.Runtime.InteropServices.Marshal.Copy(box.DataPointer + y * box.RowPitch, read, y * Wide * 4, Wide * 4);
             _context.UnmapSubresource(_readBytes, 0);
             return read;
+        }
+
+        // ---- how long it takes ---------------------------------------------------------------------------------------
+
+        // How long the card takes over the overlay on the ground of a view, in milliseconds to a million pixels of ground: the same
+        // ground drawn many times over, by the card's own clock. Least of a few goes, since anything else the card has to do only adds to it.
+        private static double Takes(Overlay overlay, Case test, View view, int pixels)
+        {
+            const int Over = 60, Goes = 7;
+            double least = double.MaxValue;
+            using (var whole = new Query(_device, new QueryDescription { Type = QueryType.TimestampDisjoint }))
+            using (var before = new Query(_device, new QueryDescription { Type = QueryType.Timestamp }))
+            using (var after = new Query(_device, new QueryDescription { Type = QueryType.Timestamp }))
+            {
+                for (int go = 0; go < Goes; go++)
+                {
+                    Pass(overlay.Parts[2], _made);
+                    for (int n = 0; n < 6; n++)
+                        _context.PixelShader.SetShaderResource(n, view.Surfaces[n].From);
+                    Reads(test);
+                    _context.Begin(whole);
+                    _context.End(before);
+                    for (int n = 0; n < Over; n++)
+                        _context.Draw(3, 0);
+                    _context.End(after);
+                    _context.End(whole);
+                    _context.Flush();
+                    QueryDataTimestampDisjoint clock;
+                    long from, to;
+                    while (!_context.GetData(whole, AsynchronousFlags.None, out clock) || !_context.GetData(before, AsynchronousFlags.None, out from) || !_context.GetData(after, AsynchronousFlags.None, out to))
+                        Thread.Sleep(1);
+                    if (!clock.Disjoint && clock.Frequency > 0)
+                        least = Math.Min(least, (to - from) * 1000.0 / clock.Frequency / Over / (pixels / 1e6));
+                }
+            }
+
+            _context.ClearState();
+            return least;
+        }
+
+        // The ground of two views, with nothing lying on it and with a good deal, by one text of the overlay and by the other.
+        private static void SayTimes(StringBuilder said, Overlay now, Overlay was, string settings)
+        {
+            said.AppendLine().AppendLine("the ground's shader on the card, milliseconds to a million pixels of ground (all of the stand-in's work on them in it):");
+            foreach (string name in new[] { "fair", "rain-under-snowy-hills", "snow-half", "mixed-thaw" })
+            {
+                Case test = Array.Find(Cases, one => one.Name == name);
+                Settings.Restore(settings);
+                SetWeather(test);
+                MakeRecord(test);
+                said.Append("  ").Append(name.PadRight(24));
+                foreach (View view in new[] { Views[6], Views[7] })
+                {
+                    int pixels = 0;
+                    float[] kinds = ReadFloats(view.Surfaces[1]);
+                    for (int n = 3; n < kinds.Length; n += 4)
+                        pixels += Math.Abs(kinds[n] - 3f) < 0.5f ? 1 : 0;
+                    Give(_frameBuffer, MakeFrameConstants(test, view));
+                    Give(_extraBuffer, MakeConstants(test, view));
+                    double takes = Takes(now, test, view, Math.Max(pixels, 1));
+                    said.Append("  ").Append(view.Name).Append(" ").Append(takes.ToString("0.000", CultureInfo.InvariantCulture));
+                    if (was != null)
+                        said.Append(" (").Append(Takes(was, test, view, Math.Max(pixels, 1)).ToString("0.000", CultureInfo.InvariantCulture)).Append(" with the one compared with)");
+                }
+
+                said.AppendLine();
+            }
         }
 
         // ---- comparing -----------------------------------------------------------------------------------------------
@@ -1143,6 +1214,8 @@ namespace WeatherSurfaces
                     }
                 }
 
+                if (string.IsNullOrEmpty(only))
+                    SayTimes(said, one_, other, settings);
                 Settings.Restore(builtIn);
                 said.AppendLine("  " + drawn + " scenes drawn" + (other != null ? " twice and compared" : "") + " in " + watch.Elapsed.TotalSeconds.ToString("0.0", CultureInfo.InvariantCulture) + " s, on " + Card());
                 if (other != null)
