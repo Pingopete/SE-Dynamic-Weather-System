@@ -68,7 +68,7 @@ namespace WeatherSurfaces
                     c.Rising = rises;
                     c.Unstable = Breaks[i];
                     c.Rows = Ease(5f, 10f, wind) * (1f - Ease(24f, 36f, wind)) * Sat(rises * 1.5f) * (1f - Sat((rises - 1.6f) / 0.8f)) * (1f - c.Layered);
-                    c.Dry = Math.Max(Math.Min(1f - Sat(0.55f * rh + 0.45f * HighDampF[i]), 1f - 0.55f * c.Low), 0.8f * Arid[i]);
+                    c.Dry = Math.Max(Math.Min(1f - Sat(0.55f * rh + 0.45f * HighDampF[i]), 1f - 0.55f * c.Low), 0.8f * Arid[i] * (1f - fogs));      // (a desert's air is dry, but not under fog: on a small planet its nights are long enough for some)
 
                     c.High = high;
                     c.HighDeep = D * (0.04f + 0.16f * high);
