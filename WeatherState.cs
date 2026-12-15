@@ -463,7 +463,8 @@ namespace WeatherSurfaces
         /// line, and not read from the light volume, whatever GroundShadowFromVolume says. The volume stays in use for
         /// everything else.
         /// FarShiftOff: the cloud base and the rain under it are not moved to follow the game's flattening of ground
-        /// more than 30 km off (`flat` in the sky's shader is 0).
+        /// more than 30 km off (`flat` in the sky's shader is 0), nor is anything let down with it where the planet's
+        /// average radius is under its low ground (farOff.z is 0).
         /// </summary>
         public static float FarShadowNoVolume = 0f, FarShiftOff = 0f;
 

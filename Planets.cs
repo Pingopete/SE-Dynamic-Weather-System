@@ -195,6 +195,7 @@ namespace WeatherSurfaces
                 frame.Number = _number;
                 World(frame);
                 _now = frame;
+                SayAverage(frame);
 
                 if (WeatherState.PlanetCheck > 0.5f)
                     Check(frame, camera);
@@ -225,6 +226,7 @@ namespace WeatherSurfaces
             GroundSurvey.Reset();
             GroundWords.Reset();
             SunPath.Reset();
+            AverageSaid.Clear();
         }
 
         // ---- across a hot reload ------------------------------------------------------------------------------------
@@ -657,6 +659,33 @@ namespace WeatherSurfaces
             return frame.Ground ?? frame.Sky;
         }
 
+        // ---- the average radius and the low ground --------------------------------------------------------------
+        //
+        // The game draws ground more than 30 km from the camera pulled towards the planet's average radius, by up to four
+        // fifths of the way from 70 km on, and the cloud and its shadow are moved to match (Sky.cs). How far, and whether up or
+        // down, goes by the one figure said here, which no one could see before: on most planets the average is under the
+        // low ground.
+
+        private static readonly HashSet<long> AverageSaid = new HashSet<long>();     // the planets it has been written to the log for
+
+        /// <summary>How far a planet's average radius is from its low ground, in metres and words: "710 m under it". Only once the low ground has been measured.</summary>
+        public static string AverageSays(PlanetFrame frame)
+        {
+            double over = Math.Round((double)frame.Sky.Radius - frame.LowGround);
+            return over == 0.0 ? "level with it" : Math.Abs(over).ToString("0", CultureInfo.InvariantCulture) + (over < 0.0 ? " m under it" : " m over it");
+        }
+
+        // To the log, once for each planet, as soon as its low ground is known.
+        private static void SayAverage(PlanetFrame frame)
+        {
+            if (frame.Sky == null || !frame.GroundKnown || !AverageSaid.Add(frame.Sky.Key))
+                return;
+            double over = (double)frame.Sky.Radius - frame.LowGround;
+            Plugin.Log("Planet context: the low ground of \"" + frame.Sky.Name + "\" is at " + (frame.LowGround / 1000f).ToString("0.00", CultureInfo.InvariantCulture)
+                + " km and its average radius " + AverageSays(frame) + ". The game draws far ground pulled towards the average: from 70 km off, low ground is drawn "
+                + Math.Abs(0.8 * over).ToString("0", CultureInfo.InvariantCulture) + " m " + (over < 0.0 ? "lower" : "higher") + " than it stands, and the cloud and its shadow go with it.");
+        }
+
         private static string Describe(PlanetFacts f)
         {
             CultureInfo c = CultureInfo.InvariantCulture;
@@ -686,7 +715,7 @@ namespace WeatherSurfaces
             {
                 sb.Append(Describe(frame.Sky));
                 if (frame.GroundKnown)
-                    sb.Append(", low ground at ").Append((frame.LowGround / 1000f).ToString("0.00", c)).Append(" km");
+                    sb.Append(", low ground at ").Append((frame.LowGround / 1000f).ToString("0.00", c)).Append(" km, average radius ").Append(AverageSays(frame));
                 sb.Append("; camera ").Append((frame.SkyDistance / Math.Max(frame.Sky.MaxRadius, 1f)).ToString("0.00", c)).Append(" radii out, ")
                     .Append(frame.OnSkyPlanet ? "in its air" : "out of its air");
                 if (frame.Presence < 1f)
