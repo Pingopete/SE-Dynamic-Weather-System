@@ -548,6 +548,8 @@ namespace WeatherSurfaces
                 float Wide(int i)
                 {
                     int x = i % Globe.W, y = i / Globe.W;
+                    if (_air.Land.Height[i] > _air.Floor[i] + 0.015f * _depth)
+                        return 0f;      // (a hill that looks out of it)
                     float sum = 0f;
                     for (int k = -2; k <= 2; k++)
                         sum += _air.Fog[((x + k) & (Globe.W - 1)) + y * Globe.W] + _air.Fog[x + MathHelper.Clamp(y + k, 0, Globe.H - 1) * Globe.W];

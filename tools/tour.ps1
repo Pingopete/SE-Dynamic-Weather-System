@@ -12,7 +12,7 @@
 #   tour.ps1 -List                                     says which places there are and draws nothing
 #   tour.ps1 -Ask Line -With "600,0"                   one of the questions in Tour.cs in place of the tour: what the model says along a line, what the maps hold, where the walk would go through cloud
 #
-# Drawn as the settings say (cloudScale 8, one frame: how the owner plays) unless -Scale says otherwise, 640 x 360 each, on the processor unless Sky.TestHardware=1 is among -Set. One picture takes the processor half a minute.
+# Drawn as the settings say (cloudScale 8, one frame: how the owner plays) unless -Scale says otherwise, 640 x 360 each, on the processor: half a minute or so each.
 param(
     [string]$PluginDll = (Join-Path $PSScriptRoot "..\bin\Debug\net48\Weather Surfaces.dll"),
     [string]$GameBin = "C:\Program Files (x86)\Steam\steamapps\common\SpaceEngineers\Bin64",
@@ -93,6 +93,12 @@ $Out = (Resolve-Path $Out).Path
 $lines = @{}
 foreach ($line in ($found -split "`r?`n" | Where-Object { $_ })) { $at = $line.IndexOf(":"); $lines[$line.Substring(0, $at)] = $line.Substring($at + 2) }
 $tour.GetField("Rounds", $all).SetValue($null, [int][Math]::Min($Scale * $Scale + 3, 80))
+# (Only two such jobs at a time on one PC, whoever runs them.)
+[Threading.WaitHandle[]]$turns = @('WeatherSurfacesCard2', 'WeatherSurfacesCard' | ForEach-Object { New-Object Threading.Mutex($false, $_) })
+$mine = -1
+try { $mine = [Threading.WaitHandle]::WaitAny($turns, [TimeSpan]::FromMinutes(40)) }
+catch [Threading.AbandonedMutexException] { $e = $_.Exception; while ($e -and $e -isnot [Threading.AbandonedMutexException]) { $e = $e.InnerException }; $mine = [Math]::Max($e.MutexIndex, 0) }
+if ($mine -eq 258) { Write-Output "NOT RUN: no turn for 40 minutes"; exit 9 }
 $paths = @(); $says = @()
 foreach ($name in ($Places -split "," | Where-Object { $_ })) {
     if (-not $lines.ContainsKey($name)) { Write-Output "${name}: there is none in this weather"; continue }
@@ -110,6 +116,7 @@ foreach ($name in ($Places -split "," | Where-Object { $_ })) {
         $paths += $told; $says += "The same as the model tells it: the ground, low cloud white by how much of the sky it fills, blue where steady rain or snow falls, the high sheet a grey veil."
     }
 }
+if ($mine -ge 0) { $turns[$mine].ReleaseMutex() }
 if ($paths.Count -gt 0) {
     $into = Join-Path $Out ($Sheet + $Tag + ".png")
     $planet = if ($Ground) { [IO.Path]::GetFileNameWithoutExtension($Ground) } else { "the made-up planet" }
