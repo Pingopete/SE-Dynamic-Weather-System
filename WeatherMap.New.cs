@@ -678,7 +678,7 @@ namespace WeatherSurfaces
         /// model's designer's: AirModel.TellOld, which writes them as the bytes of the map. Here they go into the fields that the
         /// map's bytes and all the other answers are made from.) What each is now:
         ///   cloud     how much low cloud there is, and more where it rains: the drawing multiplies it by its own setting, closes at 1, and rains from its layer only over 0.88
-        ///   Rain      Falls, above (it is filled as each step is taken)
+        ///   Rain      Falls, above (each step fills it as well, for what lands)
         ///   AirE, AirN   the wind at the height of the cloud
         ///   Updraft   how hard air rises under heaps of cloud, and far harder where they can grow into storms and some do
         ///   Climb     the part of it that is wind climbing the land
@@ -696,6 +696,7 @@ namespace WeatherSurfaces
                 for (int at = y * FineW, end = at + FineW; at < end; at++)
                 {
                     float ts = air.Ts[at], rises = air.Rises[at];
+                    Rain[at] = AirModel.Sat(Falls(at));
                     _cloud[at] = 0.42f * cells[at].Low + 0.58f * Math.Max(cells[at].Steady, 0.5f * cells[at].Drizzle);
                     AirE[at] = cells[at].WindE;
                     AirN[at] = cells[at].WindN;

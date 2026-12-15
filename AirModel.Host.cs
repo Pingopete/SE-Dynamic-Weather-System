@@ -79,7 +79,7 @@ namespace WeatherSurfaces
             int count = from.ReadInt32();
             if (count < 0 || count > Lows.Length)
                 throw new InvalidDataException("it has " + count + " lows");
-            BornSoFar = from.ReadInt32();
+            BornSoFar = from.ReadInt64();
             LowCount = count;
             for (int n = 0; n < count; n++)
             {

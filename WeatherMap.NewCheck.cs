@@ -68,21 +68,18 @@ namespace WeatherSurfaces
                     "it is a new object, sharing no field with the one it was copied from");
                 Equal(middle, back.Pack(), "copied out again at once");
 
-                // (What was found at the last step is not kept, and is found out again from the state, as it stands at the end of the step and not in the middle of it: how much that moves what is shown.)
-                var before = new byte[FN * 12];
-                var after = new byte[FN * 12];
+                // (What was found at the last step is not kept, and is found out again from the state, as it stands at the end of the step and not
+                // in the middle of it. So the map given out before the next step is not quite the last one: how far off it is, against what a step moves it.)
+                byte[] before = new byte[FN * 12], after = new byte[FN * 12], next = new byte[FN * 12];
                 begun.Fill(before, 0);
                 back.Fill(after, 0);
-                int most = 0;
-                double sum = 0.0;
-                for (int n = 0; n < FN * 12; n++)
-                {
-                    int apart = Math.Abs(before[n] - after[n]);
-                    most = Math.Max(most, apart);
-                    sum += apart;
-                }
-
-                Line(sum / (FN * 12) < 0.5, "the map given out before the next step is the old one to " + (sum / (FN * 12)).ToString("0.000", CultureInfo.InvariantCulture) + " of 255 on the mean (" + most + " at most)");
+                WeatherMap on = Unpack(middle, out _);
+                on._air.Threads = QuickThreads;
+                on.Step();
+                on.Fill(next, 0);
+                double found = Off(before, after, out string byPart), moved = Off(before, next, out string byPartMoved);
+                Line(found < 1.2 * moved, "the map given out before the next step is the last one to " + found.ToString("0.000", CultureInfo.InvariantCulture) + " of 255 on the mean, and the next step moves it by "
+                    + moved.ToString("0.000", CultureInfo.InvariantCulture) + " (cloud, rain, wind e, n, ground, dry, rising, climb, snowing, snow, wet: " + byPart + "; the step: " + byPartMoved + ")");
                 Equal(middle, back.Pack(), "and giving it out changed nothing of the state");
 
                 Array.Clear(begun._air.Warm, 0, FN);
@@ -116,7 +113,7 @@ namespace WeatherSurfaces
                     new KeyValuePair<string, Action<WeatherMap>>("the clock one step late", m => m._air.Clock -= m._ordinary),
                     new KeyValuePair<string, Action<WeatherMap>>("one low left out", m => { if (m._air.LowCount > 0) m._air.LowCount--; }),
                     new KeyValuePair<string, Action<WeatherMap>>("the ground's heat forgotten", m => Array.Clear(m._air.Heat, 0, FN)),
-                    new KeyValuePair<string, Action<WeatherMap>>("the water in the air over one cell changed", m => m._air.Damp[FN / 2 + FineW / 3] += 0.25f),
+                    new KeyValuePair<string, Action<WeatherMap>>("the water in the air over one cell changed", m => m._air.DampKept[FN / 2 + FineW / 3] += 0.25f),
                     new KeyValuePair<string, Action<WeatherMap>>("what has been put in since the last keeping forgotten", m => { Array.Clear(m._air.WarmSince, 0, FN); Array.Clear(m._air.DampSince, 0, FN); }),
                     new KeyValuePair<string, Action<WeatherMap>>("the high air's water forgotten", m => Array.Clear(m._air.HighDamp, 0, m._air.HighDamp.Length)),
                     new KeyValuePair<string, Action<WeatherMap>>("the steps since the last keeping miscounted", m => m._air.SinceKept++),
@@ -180,6 +177,24 @@ namespace WeatherSurfaces
             }
 
             return said.ToString();
+        }
+
+        // How far two maps are from each other, on the mean of all their bytes and for each of the twelve to a cell.
+        private static double Off(byte[] one, byte[] other, out string each)
+        {
+            double all = 0.0;
+            var parts = new double[12];
+            for (int n = 0; n < FN * 12; n++)
+                parts[n / (FN * 4) * 4 + n % 4] += Math.Abs(one[n] - other[n]);
+            var said = new StringBuilder();
+            for (int k = 0; k < 11; k++)
+            {
+                all += parts[k];
+                said.Append(k > 0 ? " " : string.Empty).Append((parts[k] / FN).ToString("0.00", CultureInfo.InvariantCulture));
+            }
+
+            each = said.ToString();
+            return all / (FN * 11.0);
         }
 
         // A finer reading of the ground comes in while the weather runs: it is taken up over so many steps, a weather put back half way goes

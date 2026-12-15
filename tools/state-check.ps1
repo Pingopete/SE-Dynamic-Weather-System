@@ -13,13 +13,21 @@
 # clock, a pressure system, the ground's heat, one cell's humidity, the lying snow), and each must show as a
 # difference. Last, bytes of another layout and bytes cut short must be refused.
 #
-# Usage:  powershell -ExecutionPolicy Bypass -File tools\state-check.ps1 [-First 400] [-Then 400] [-SettingsFile <file>]
+# -New: the same for the new weather (WeatherMap.New.cs; AirModel*.cs), by WeatherMap.StateCheckNew, and some things only it
+# has: that it comes out the same on one thread and on four, when it is copied out part of the way to a finer reading of
+# the ground or in the middle of its quick start, and pressed as the weather of a planet that has been left is; that a
+# state of today's weather is still read; and that a finer reading of the ground makes nothing jump as it is taken up.
+#
+# Usage:  powershell -ExecutionPolicy Bypass -File tools\state-check.ps1 [-New] [-First 400] [-Then 400] [-SettingsFile <file>]
+#         -Ground <file.ground>: with -New, on a real planet's ground (tools\survey-list.ps1 -Save) in place of the made-up planet's.
 # The last line is STATE CHECK PASSED or STATE CHECK FAILED.
 param(
     [string]$PluginDll = (Join-Path $PSScriptRoot "..\bin\Debug\net48\Weather Surfaces.dll"),
     [string]$GameBin = "C:\Program Files (x86)\Steam\steamapps\common\SpaceEngineers\Bin64",
     [int]$First = 400,
     [int]$Then = 400,
+    [switch]$New,
+    [string]$Ground = "",
     [string]$SettingsFile = ""     # the settings to run with (a copy of settings.txt); the built-in ones if not given. It is only read.
 )
 
@@ -60,11 +68,20 @@ if ($SettingsFile) {
     Write-Output "Settings: the built-in ones"
 }
 
+$wanted = 14
+if ($New) {
+    $sky = $plugin.GetType("WeatherSurfaces.Sky")
+    $sky.GetField("TestNew", $all).SetValue($null, [single]1)
+    if ($Ground) { $sky.GetField("TestGround", $all).SetValue($null, (Resolve-Path $Ground).Path) }
+    $wanted = 28
+    Write-Output "The NEW weather."
+}
+
 Write-Output "The made-up planet's weather, $First steps, copied out and put back, then $Then steps more:"
 $said = [string]$check.Invoke($null, @([int]$First, [int]$Then))
 $lines = @($said -split "`n" | Where-Object { $_ })
 $lines | ForEach-Object { Write-Output $_ }
 $faults = @($lines | Where-Object { $_ -match "^\s*FAULT" }).Count
 $passes = @($lines | Where-Object { $_ -match "^\s*ok" }).Count
-# (Fourteen things are looked at. Fewer lines than that means the check stopped part of the way.)
-if ($faults -eq 0 -and $passes -ge 14) { Write-Output "STATE CHECK PASSED" } else { Write-Output "STATE CHECK FAILED ($faults faults, $passes of 14 passed)"; exit 1 }
+# (Fourteen things are looked at, and twenty-eight of the new weather. Fewer lines than that means the check stopped part of the way.)
+if ($faults -eq 0 -and $passes -ge $wanted) { Write-Output "STATE CHECK PASSED" } else { Write-Output "STATE CHECK FAILED ($faults faults, $passes of $wanted passed)"; exit 1 }
