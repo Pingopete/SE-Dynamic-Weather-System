@@ -419,8 +419,8 @@ namespace WeatherSurfaces
         public float RainWashes;
 
         // The switches.
-        public bool FallSpeedAuto, WindDirectionAuto, WindSpeedAuto, RainDropAmountAuto, RainDetailedSurfaces, RainVisor, VisorBreathAuto, RoofShelter, SkyModel,
-            HideStock, TypeAuto, IntensityAuto, BuildAuto, FadeAuto, SkyBeforeGlass, RunWhilePaused, KeepWithWorld, ThunderMade, ThunderHeadphones, SkyDrive, OwnAir,
+        public bool FallSpeedAuto, WindDirectionAuto, WindSpeedAuto, RainDropAmountAuto, RainDetailedSurfaces, RainVisor, VisorBreathAuto, RoofShelter, SkyModel, KeepWithWorld,
+            HideStock, TypeAuto, IntensityAuto, BuildAuto, FadeAuto, SkyBeforeGlass, RunWhilePaused, ThunderMade, ThunderHeadphones, SkyDrive, OwnAir,
             TintGameSun, CloudSunShadow, LightVolume, GroundShadowFromVolume, TrustKeptStill, SteadyJoin, SmoothThinOutlines, SmoothOutlines, SkipClearAir,
             AirGrid, PrecipSlantAuto, StarFade, RainGlassOnly, VanillaIndoors, ShelterEnabled, TerrainEnabled, DebugView;
 

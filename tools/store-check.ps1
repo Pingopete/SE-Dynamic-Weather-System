@@ -1103,16 +1103,23 @@ static class StoreCheck
         WeatherMap.SelfCheck(20, out ignored);
         session = Load(folder, "Weather", 1.0);
         WorldStore.Update();
+        var clock = Stopwatch.StartNew();
         string back = WeatherMap.TestKeep(1, out goesOn);
+        double took = clock.Elapsed.TotalMilliseconds;
         Expect("in the next visit it stands where it stood at the save, to the bit (" + back + ")", goesOn && back == saved);
         string again = WeatherMap.TestStep(150);
         Expect("and goes on as it did the first time, to the bit (" + again + ")", again == later);
 
         // Another planet is gone to and come back from: it stands as it was left, with no save between.
+        clock.Restart();
         WeatherMap.TestLeave();
+        double left = clock.Elapsed.TotalMilliseconds;
         WeatherMap.SelfCheck(20, out ignored);
+        clock.Restart();
         back = WeatherMap.TestKeep(1, out goesOn);
         Expect("left for another planet and come back to, it stands as it was left", goesOn && back == later);
+        Say("         on the game's thread: taken up out of the file in " + took.ToString("0", CultureInfo.InvariantCulture) + " ms, let go in " + left.ToString("0", CultureInfo.InvariantCulture)
+            + " ms, taken up again in " + clock.Elapsed.TotalMilliseconds.ToString("0", CultureInfo.InvariantCulture) + " ms (with the number in the log that stands for it)");
 
         WeatherMap.TestSpoil();
         Save(session, "2");
