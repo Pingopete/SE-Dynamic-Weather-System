@@ -2,6 +2,7 @@
 #   storm.png        a made-up storm on its own: a round patch of deep cloud with rain at its middle, wind from the west
 #   storm-model.png  the rainiest place of the weather model after -Steps steps, from the side
 #   storm-under.png  the made-up storm from the ground near by
+#   far-shadow.png   (place 8) four small clouds in a row away from the camera over made-up ground, with their shadows: see Sky.TestTerrain and Sky.TestShadow
 # Settings can be given as name=value pairs of WeatherState fields: -Set "ConvectionAmount=0.8,CloudRise=3"
 param(
     [string]$PluginDll = (Join-Path $PSScriptRoot "..\bin\Debug\net48\Weather Surfaces.dll"),
@@ -66,7 +67,7 @@ $modelArgs[0] = [int]$Steps
 $modelArgs[1] = [string]""
 $cells = $plugin.GetType("WeatherSurfaces.WeatherMap").GetMethod("SelfCheck", $all).Invoke($null, $modelArgs)
 # (Places 0 to 4 are the views of the model's own planet that sim-check.ps1 -Clouds draws: named here as well, so every place can be asked for.)
-$names = @{ 0 = "orbit"; 1 = "ground"; 2 = "above"; 3 = "under"; 4 = "dusk"; 5 = "storm"; 6 = "storm-model"; 7 = "storm-under" }
+$names = @{ 0 = "orbit"; 1 = "ground"; 2 = "above"; 3 = "under"; 4 = "dusk"; 5 = "storm"; 6 = "storm-model"; 7 = "storm-under"; 8 = "far-shadow" }
 foreach ($n in ($Places -split "," | ForEach-Object { [int]$_ })) {
     $a = New-Object object[] 3
     $a[0] = [byte[]]$cells; $a[1] = [string](Join-Path $Out ($names[$n] + $Tag + ".png")); $a[2] = [int]$n

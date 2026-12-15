@@ -4344,6 +4344,29 @@ float4 PSLay(VOut i) : SV_Target
     return 1.0 - shade * tuneE.x;
 }
 
+// Only for the pictures made outside the game (Sky.TestShadow; the game never builds this): the shadow on the ground
+// worked out the long way, to measure PSShade against. The cloud between each place on the ground and the sun is added
+// up from many looks along the sun's line (shift.x: how many), at the same places in every pixel, and the light volume
+// is not read whatever is set (the constants handed over say there is none). The line of sight goes by the pixel's own
+// place (i.pos) and not by i.uv, so that the picture can be drawn a strip at a time: all of it at once keeps a graphics
+// card busy for longer than Windows lets one drawing take.
+// The place can also be moved straight up or down first, by so many metres (read from Lit, which nothing else here
+// uses: a full-size picture, a number for each pixel). That is for asking what the shadow would be on the ground as it
+// really stands, where the picture has it drawn pulled towards the average radius as the game draws far ground.
+float PSTruth(VOut i) : SV_Target
+{
+    float stretch;
+    float2 uv = i.pos.xy * shift.zw;
+    float3 dir = Line(uv, stretch);
+    float drawn = Depth.Load(int3(i.pos.xy, 0));
+    if (drawn <= 0.0)
+        return 0.0;
+
+    float3 p = dir * (abs(lens.w / (drawn + lens.z)) * stretch);
+    p += normalize(p - planet.xyz) * Lit.Load(int3(i.pos.xy, 0));
+    return 1.0 - Passes(ShadeAt(p, clamp(int(shift.x + 0.5), 8, 1024), true, 0.5));
+}
+
 // 3. The kept picture put over the world.
 // What is put over the game's picture: light to add to it, and how much of what is there still
 // shows, colour by colour (the game's picture is multiplied by the second).
@@ -6915,6 +6938,22 @@ float4 PSVolumeCopy(VOut i) : SV_Target
         //   TestTrue      1: the cloud's base, depth and most steps, the size of block, the frames built up over and the sharing between pixels are the loaded settings', as the game would draw them,
         //                 not the fixed ones a picture has always had. (TestSteps and TestBlock still win if set.)
         public static float TestRadius = 60000f, TestTrue = 0f;
+        // Ground to draw the cloud against and to lay its shadow on, made up (there is no terrain outside the game). All off as they stand.
+        //   TestTerrain   0: no ground (the pictures as they always were).  1: a smooth ball at the low ground.  2: the ball with broad rounded hills on it, from a fixed rule.
+        //   TestRelief    metres from the foot of those hills to their tops.  TestHillWide  metres from one hill to the next.
+        //   TestFlatten   1: the ground is drawn as the game draws far ground: from 30 km off it is pulled towards the planet's average radius, by more the further off, up to four fifths of
+        //                 the way at 80 km (the game's Geometry/VertexTemplateBase.hlsli; the cloud's own copy of the rule is `flat` in Cloud, which WeatherState.FarShiftOff leaves out).
+        //   TestAverage   metres the average radius is above the low ground (under it: less than 0). The ground is drawn by this figure; the cloud is told it held to 0 and the most
+        //                 high ground raises a base, as the game holds it (WeatherMap.AverageUp).
+        //   TestShadow    1 (with ground): the pass that lays cloud shadow on the ground in the game (PSShade and PSLay) is run on that ground and shown on it, plain and lit. Saved
+        //                 beside the picture: <name>-shade.png, the shadow as laid; <name>-truth.png, the shadow worked out the long way for the same picture (TestTruthLooks looks
+        //                 along the sun's line from every pixel of ground, no light volume); <name>-real.png, the same for the ground as it really stands and the cloud not moved to
+        //                 follow far ground. And said in figures: how far the laid shadow is from each, by distance. (For the graphics card: Sky.TestHardware=1. In software it takes very long.)
+        //   Place 8, the far-shadow view: a clear sky with four small separate clouds in a row away from the camera, TestFarFrom to TestFarTo metres off over the ground, each
+        //                 TestFarWide across (0: half a cell of the map, and not under 2.5 km) and TestFarCover thick at its middle; the sun 30 degrees up, square to
+        //                 the view; the camera TestHeight over the ground under it (5 km if not set), looking at the ground from the nearest of them to the horizon. Its hills are also what the map
+        //                 says of the ground, a cell of the map at a time, as the weather model would have read them.
+        public static float TestTerrain = 0f, TestRelief = 2000f, TestHillWide = 20000f, TestFlatten = 0f, TestAverage = 0f, TestShadow = 0f, TestTruthLooks = 256f, TestFarFrom = 40000f, TestFarTo = 150000f, TestFarWide = 0f, TestFarCover = 0.9f;
         private static double _walkMs;
         private static string _tallySaid = "";
 
@@ -7567,6 +7606,9 @@ float4 PSVolumeCopy(VOut i) : SV_Target
                 // (That only showed when the shaders were not already kept on disc, as with a build nobody had warmed.)
                 var wanted = new System.Collections.Generic.List<string[]>();
                 Shaders(wanted);
+                // (The long way of working out ground shadow is built only for a picture that asks for it.)
+                if (TestShadow > 0.5f && TestTerrain > 0.5f)
+                    wanted.Add(new[] { ShaderSource, "PSTruth", "ps_5_0" });
                 string unbuilt = ShaderBin.CompileEach(wanted);
                 if (unbuilt != null)
                     return "failed: the shaders did not build: " + unbuilt;
@@ -7604,6 +7646,74 @@ float4 PSVolumeCopy(VOut i) : SV_Target
 
                     float stormLat = (0.5f - (stormAt / fineW + 0.5f) / fineH) * MathHelper.Pi, stormLon = ((stormAt % fineW + 0.5f) / fineW) * MathHelper.TwoPi - MathHelper.Pi;
                     var stormWay = new Vector3((float)(Math.Cos(stormLat) * Math.Cos(stormLon)), (float)Math.Sin(stormLat), (float)(Math.Cos(stormLat) * Math.Sin(stormLon)));
+                    // The made-up ground, if any is asked for (TestTerrain): how high it stands over the low ground, by direction from the planet's middle.
+                    bool farView = place == 8, terrainOn = TestTerrain > 0.5f;
+                    double hillSpan = TestTerrain > 1.5f ? Math.Max(TestRelief, 0f) : 0.0, hillTurns = 2.0 * Math.PI * low / Math.Max(TestHillWide, 100f);
+                    Func<Vector3D, double> hill = toward => hillSpan <= 0.0 ? 0.0 : hillSpan * (0.5 + (Math.Sin(hillTurns * Vector3D.Dot(toward, HillA) + 0.7) + Math.Sin(hillTurns * 1.31 * Vector3D.Dot(toward, HillB) + 2.1) + Math.Sin(hillTurns * 0.73 * Vector3D.Dot(toward, HillC) + 4.4)) / 6.0);
+                    // What the cloud is told of the ground. In the far-shadow view the map's ground is these hills, so a full byte of it stands for their height; and the average
+                    // radius is the one set, held as the game holds it. In every other view both are the weather model's, as they always were.
+                    float liftSpan = farView && hillSpan > 0.0 ? (float)hillSpan : WeatherMap.GroundLift;
+                    float averageUp = farView ? MathHelper.Clamp(TestAverage, 0f, liftSpan) : WeatherMap.AverageUp;
+                    var farAt = new float[4];
+                    for (int k = 0; k < farAt.Length; k++)
+                        farAt[k] = Math.Max(TestFarFrom, 1000f) * (float)Math.Pow(Math.Max(TestFarTo, TestFarFrom + 1000f) / Math.Max(TestFarFrom, 1000f), k / (farAt.Length - 1.0));
+                    if (farView)
+                    {
+                        // A clear sky with a few small clouds in a row going north from the camera, no rain and no rising air, a 15 m/s wind from the west.
+                        // The ground the map tells of is the made-up hills, each cell of the map their mean height over that cell (a reading as coarse as the
+                        // map, as the model's is of real ground: on a large planet one cell is wider than a hill).
+                        Vector3 farEast = Vector3.Normalize(new Vector3(-stormWay.Z, 0f, stormWay.X)), farNorth = Vector3.Cross(farEast, stormWay);
+                        float farWide = TestFarWide > 0f ? TestFarWide : Math.Max(2500f, 0.5f * MathHelper.TwoPi * low / fineW);
+                        var farMid = new Vector3[farAt.Length];
+                        for (int k = 0; k < farAt.Length; k++)
+                        {
+                            // (Each is put at the middle of the cell of the map it falls in, so that a cloud no wider than a cell is as thick as asked for
+                            // wherever the row happens to lie on the map; how far off it then is, is what is said of it from here on.)
+                            Vector3 mid = stormWay * (float)Math.Cos(farAt[k] / low) + farNorth * (float)Math.Sin(farAt[k] / low);
+                            int row = MathHelper.Clamp((int)((0.5 - Math.Asin(MathHelper.Clamp(mid.Y, -1f, 1f)) / Math.PI) * fineH), 0, fineH - 1), col = MathHelper.Clamp((int)((Math.Atan2(mid.Z, mid.X) + Math.PI) / (2.0 * Math.PI) * fineW), 0, fineW - 1);
+                            double la = (0.5 - (row + 0.5) / fineH) * Math.PI, lo = (col + 0.5) / fineW * 2.0 * Math.PI - Math.PI;
+                            farMid[k] = new Vector3((float)(Math.Cos(la) * Math.Cos(lo)), (float)Math.Sin(la), (float)(Math.Cos(la) * Math.Sin(lo)));
+                            farAt[k] = (float)Math.Atan2(Vector3.Dot(farMid[k], farNorth), Vector3.Dot(farMid[k], stormWay)) * low;
+                        }
+
+                        Parallel.For(0, fineH, row =>
+                        {
+                            for (int col = 0; col < fineW; col++)
+                            {
+                                int n = col + row * fineW;
+                                float la = (0.5f - (row + 0.5f) / fineH) * MathHelper.Pi, lo = ((col + 0.5f) / fineW) * MathHelper.TwoPi - MathHelper.Pi;
+                                var way = new Vector3((float)(Math.Cos(la) * Math.Cos(lo)), (float)Math.Sin(la), (float)(Math.Cos(la) * Math.Sin(lo)));
+                                float cloud = 0f;
+                                foreach (Vector3 mid in farMid)
+                                {
+                                    float off = (float)Math.Acos(MathHelper.Clamp(Vector3.Dot(way, mid), -1f, 1f)) * low;
+                                    cloud = Math.Max(cloud, MathHelper.Clamp(TestFarCover, 0f, 1f) * (float)Math.Exp(-off * off / (farWide * farWide)));
+                                }
+
+                                double high = 0.0;
+                                if (hillSpan > 0.0)
+                                {
+                                    for (int part = 0; part < 16; part++)
+                                    {
+                                        double la2 = (0.5 - (row + (part / 4 + 0.5) / 4.0) / fineH) * Math.PI, lo2 = ((col + (part % 4 + 0.5) / 4.0) / fineW) * 2.0 * Math.PI - Math.PI;
+                                        high += hill(new Vector3D(Math.Cos(la2) * Math.Cos(lo2), Math.Sin(la2), Math.Cos(la2) * Math.Sin(lo2))) / 16.0;
+                                    }
+                                }
+
+                                Cells[n * 4] = (byte)(cloud * 255f);
+                                Cells[n * 4 + 1] = 0;
+                                Cells[n * 4 + 2] = (byte)((0.5f + 15f / 80f) * 255f);
+                                Cells[n * 4 + 3] = 128;
+                                Cells[fineN * 4 + n * 4] = (byte)(MathHelper.Clamp((float)high / liftSpan, 0f, 1f) * 255f + 0.5f);
+                                Cells[fineN * 4 + n * 4 + 1] = 0;
+                                Cells[fineN * 4 + n * 4 + 2] = 0;
+                                Cells[fineN * 4 + n * 4 + 3] = 0;
+                                Cells[fineN * 8 + n * 4] = (byte)(MathHelper.Clamp(TestSnow, 0f, 1f) * 255f);
+                                Cells[fineN * 8 + n * 4 + 1] = (byte)(MathHelper.Clamp(TestLying, 0f, 1f) * 255f);
+                            }
+                        });
+                    }
+
                     if (place == 5 || place == 7)
                     {
                         // A round patch of deep cloud 5 km across its middle with rain at the heart of it, a
@@ -7650,6 +7760,8 @@ float4 PSVolumeCopy(VOut i) : SV_Target
                     float height = place == 0 ? 1.5f * low : place == 2 ? baseHeight + depthOfCloud + 1200f : 150f;
                     float pitch = MathHelper.ToRadians(place == 0 ? -90f : place == 2 ? -12f : place == 3 ? 35f : 18f);
                     Vector3 forward = Vector3.Normalize(east * (float)Math.Cos(pitch) + out_ * (float)Math.Sin(pitch));
+                    // (How many times narrower than its usual angle the view is.)
+                    float lensBy = Math.Max(TestLens, 0.01f);
                     if (stormView)
                     {
                         // South of the storm, looking north at it: the wind (from the west) goes across the picture, left to right.
@@ -7660,7 +7772,25 @@ float4 PSVolumeCopy(VOut i) : SV_Target
                         north = Vector3.Cross(east, out_);
                         height = place == 7 ? 150f : baseHeight + 2500f;
                         pitch = MathHelper.ToRadians(place == 7 ? 26f : 7f);
-                        if (TestHeight != 0f)
+                        if (farView)
+                        {
+                            // Over the south end of the row of clouds, looking north along it, at the middle of the ground the shadows fall on: from a little
+                            // short of the nearest cloud to the horizon. The view is as narrow as still takes all of that in, but never so narrow that less
+                            // than half as much ground to either side of the nearest cloud as it is far off is seen (unless TestLens is set).
+                            out_ = stormWay;
+                            east = Vector3.Normalize(new Vector3(-out_.Z, 0f, out_.X));
+                            north = Vector3.Cross(east, out_);
+                            // (Its height is over the made-up ground it stands above, hills and all: over the low ground it could be inside a hill.)
+                            height = (TestHeight != 0f ? TestHeight : 5000f) + (float)hill(new Vector3D(out_.X, out_.Y, out_.Z));
+                            double dip = Math.Acos(low / ((double)low + height)), near = 0.6 * farAt[0] / (double)low;
+                            double nearDown = near < dip * 0.9 ? Math.Atan2(low + height - low * Math.Cos(near), low * Math.Sin(near)) : dip + MathHelper.ToRadians(2f);
+                            double top = dip - 0.5 * (nearDown - dip), bottom = nearDown + 0.1 * (nearDown - dip);
+                            pitch = (float)(-(top + bottom) * 0.5);
+                            if (TestLens == 1f)
+                                lensBy = (float)(0.675 / Math.Max(Math.Tan(Math.Min((bottom - top) * 0.5, 1.2)), 0.5 * tall / wide));
+                        }
+
+                        if (TestHeight != 0f && !farView)
                             height = TestHeight;
                         if (TestPitch > -900f)
                             pitch = MathHelper.ToRadians(TestPitch);
@@ -7674,17 +7804,19 @@ float4 PSVolumeCopy(VOut i) : SV_Target
                     Vector3 sun = dusk ? Vector3.Normalize(out_ * -0.04f + east * 1f + north * 0.25f) : Vector3.Normalize(out_ * 0.75f + east * 0.5f + north * 0.45f);
                     if (stormView)
                         sun = Vector3.Normalize(out_ * 0.7f - east * 0.55f - north * 0.45f);
+                    if (farView)
+                        sun = Vector3.Normalize(out_ * 0.5f - east * 0.8660254f);       // 30 degrees up and square to the view: in the picture each shadow lies to the left of its cloud
                     if (stormView && TestDusk > 0.5f)
                         sun = Vector3.Normalize(out_ * 0.05f - east * 0.9f - north * 0.3f);     // the sun nearly down
                     if (TestNight > 0.5f)
                         sun = Vector3.Normalize(out_ * -0.8f + east * 0.5f + north * 0.3f);     // the sun on the far side of the planet: night here
-                    bool floaty = TestGain > 0f, wall = TestWall > 0f;
+                    bool floaty = TestGain > 0f, wall = TestWall > 0f, solid = wall || terrainOn;
                     // The block of sky the cloud's shape is kept in, if one is asked for: over the made-up storm, as tall as the weather.
                     bool shapeOn = stormView && TestShape > 0f;
                     float shapeHalf = Math.Max(TestShapeWide, 500f), shapeHigh = depthOfCloud + WeatherMap.GroundLift + WeatherMap.DryLift;
                     int shapeCells = shapeOn ? MathHelper.Clamp((int)Math.Round(2f * shapeHalf / TestShape), 16, 640) : 16, shapeSheets = shapeOn ? MathHelper.Clamp((int)Math.Round(shapeHigh / TestShape), 16, 256) : 16;
                     Vector3 shapeEast = Vector3.Normalize(new Vector3(-stormWay.Z, 0f, stormWay.X)), shapeNorth = Vector3.Cross(shapeEast, stormWay);
-                    float lensX = 0.9f * wide / tall * 0.75f / Math.Max(TestLens, 0.01f), lensY = 0.675f / Math.Max(TestLens, 0.01f);
+                    float lensX = 0.9f * wide / tall * 0.75f / lensBy, lensY = 0.675f / lensBy;
                     Vector3 startRight = right, startUp = up, startForward = forward;
 
                     var colour = new Texture2DDescription
@@ -7709,14 +7841,17 @@ float4 PSVolumeCopy(VOut i) : SV_Target
                     using (var read = new Texture2D(device, copy))
                     using (var wallPicture = new Texture2D(device, new Texture2DDescription
                     {
-                        Width = wall ? wide : 1, Height = wall ? tall : 1, ArraySize = 1, MipLevels = 1, Format = Format.R32_Float,
+                        Width = solid ? wide : 1, Height = solid ? tall : 1, ArraySize = 1, MipLevels = 1, Format = Format.R32_Float,
                         SampleDescription = new SampleDescription(1, 0), Usage = ResourceUsage.Default, BindFlags = BindFlags.ShaderResource,
                     }))
                     using (var wallView = new ShaderResourceView(device, wallPicture))
                     {
-                        // (What is solid in view: nothing, or the made-up wall.)
-                        ShaderResourceView solidView = wall ? wallView : emptyView;
-                        var wallDepths = wall ? new float[wide * tall] : null;
+                        // (What is solid in view: nothing, or the made-up wall, or the made-up ground.)
+                        ShaderResourceView solidView = solid ? wallView : emptyView;
+                        var wallDepths = solid ? new float[wide * tall] : null;
+                        // (Of the made-up ground, pixel by pixel: where it is, north and east of the camera over the ground, metres; how much ground the pixel
+                        // covers; how far up its hill it is, 0 to 1; and how far the ground as it really stands is over the ground as drawn there, metres.)
+                        float[] groundNorth = terrainOn ? new float[wide * tall] : null, groundEast = terrainOn ? new float[wide * tall] : null, groundArea = terrainOn ? new float[wide * tall] : null, groundHigh = terrainOn ? new float[wide * tall] : null, groundRaise = terrainOn ? new float[wide * tall] : null;
                         byte[] pix = floaty ? new byte[wide * tall * 4] : new byte[4];
                         Vector3 wasGone = Vector3.Zero, wasRightNow = right, wasUpNow = up, wasForwardNow = forward;
                         context.UpdateSubresource(new[] { 0f }, empty);
@@ -7732,6 +7867,7 @@ float4 PSVolumeCopy(VOut i) : SV_Target
 
                         int kept = 0, round = 0;
                         _walkMs = 0.0;
+                        _shadowSaid = "";
                         _tallySaid = "";
                         _shapeSaid = "";
                         _walkTimed = 0;
@@ -7768,14 +7904,24 @@ float4 PSVolumeCopy(VOut i) : SV_Target
                         // the two parts taken away from each other as floats would each have lost that much already.
                         var middleExact = new Vector3D(out_.X, out_.Y, out_.Z) * -((double)low + (double)height) - new Vector3D(gone.X, gone.Y, gone.Z);
                         var middle = new Vector3((float)middleExact.X, (float)middleExact.Y, (float)middleExact.Z);
+                        if (terrainOn)
+                        {
+                            // The made-up ground, as the game would hand it over: for each pixel, one over how far in front of the camera it is (0: sky).
+                            if (!wall)
+                                Array.Clear(wallDepths, 0, wallDepths.Length);
+                            StandInGround(wide, tall, -middleExact, right, up, forward, lensX, lensY, low, hill, hillSpan, Math.PI * hillSpan / Math.Max(TestHillWide, 100f), TestFlatten > 0.5f, TestAverage,
+                                new Vector3D(out_.X, out_.Y, out_.Z), new Vector3D(north.X, north.Y, north.Z), new Vector3D(east.X, east.Y, east.Z), wallDepths, groundNorth, groundEast, groundArea, groundHigh, groundRaise);
+                            context.UpdateSubresource(wallDepths, wallPicture, 0, wide * 4);
+                        }
+
                         for (int upTo = shot == 0 ? rounds : round + 1; round < upTo; round++)
                         {
                             var data = new Constants
                             {
                                 Planet = new Vector4(middle, low + baseHeight),
                                 Ground = new Vector4(low - 300f, WeatherState.SkyBright, 0f, WeatherState.SkyOpacity),
-                                SunGives = new Vector4(0.8f, 0.8f, 0.8f, WeatherMap.GroundLift + WeatherMap.DryLift),
-                                Rise = new Vector4(WeatherMap.GroundLift, WeatherMap.DryLift, WeatherMap.AverageUp, WeatherMap.UpdraftSpan),     // no game here to say: a picture with no exposure step, so white is kept under 1
+                                SunGives = new Vector4(0.8f, 0.8f, 0.8f, liftSpan + WeatherMap.DryLift),
+                                Rise = new Vector4(liftSpan, WeatherMap.DryLift, averageUp, WeatherMap.UpdraftSpan),     // no game here to say: a picture with no exposure step, so white is kept under 1
                                 Reach = ShapeReach(),
                                 Form = ShapeForm(),
                                 Stormy = new Vector4(MathHelper.Clamp(WeatherState.TowerEdgeSize, 50f, 5000f) * 5f, MathHelper.Clamp(WeatherState.TowerEdgeStrength, 0f, 3f), MathHelper.Clamp(WeatherState.TowerEdgeReach, 0.05f, 3f), MathHelper.Clamp(WeatherState.TowerEdgeKind, 0, 3)),
@@ -7979,9 +8125,43 @@ float4 PSVolumeCopy(VOut i) : SV_Target
                             BlocksRun(context, KeptView[kept], KeptFarView[kept], KeptUpView[kept], smallWide, smallTall);
                             context.Rasterizer.SetViewport(0, 0, wide, tall);
                         }
+                        // The shadow of the cloud on the made-up ground, as the game lays it on its own (Shadow), with the long way of working it out to measure it by.
+                        float[] shadeLaid = null;
+                        if (terrainOn && TestShadow > 0.5f)
+                            shadeLaid = StandInShadow(device, context, solidView, wide, tall, shot == shots - 1 ? path : null, farView ? farAt : null, wallDepths, groundNorth, groundEast, groundArea, groundRaise);
+
                         // Something to see the cloud against: black space from orbit, a blue sky otherwise.
+                        var behindAll = TestNight > 0.5f ? new SharpDX.Mathematics.Interop.RawColor4(0.5f, 0.1f, 0.5f, 1f) : (place == 0 || WeatherState.OwnAir) ? new SharpDX.Mathematics.Interop.RawColor4(0.02f, 0.03f, 0.05f, 1f) : new SharpDX.Mathematics.Interop.RawColor4(0.16f, 0.32f, 0.62f, 1f);
                         context.OutputMerger.SetRenderTargets(target);
-                        context.ClearRenderTargetView(target, TestNight > 0.5f ? new SharpDX.Mathematics.Interop.RawColor4(0.5f, 0.1f, 0.5f, 1f) : (place == 0 || WeatherState.OwnAir) ? new SharpDX.Mathematics.Interop.RawColor4(0.02f, 0.03f, 0.05f, 1f) : new SharpDX.Mathematics.Interop.RawColor4(0.16f, 0.32f, 0.62f, 1f));
+                        context.ClearRenderTargetView(target, behindAll);
+                        if (terrainOn)
+                        {
+                            // And the made-up ground: plain, a little lighter up its hills, lit by the sun where the laid shadow lets it be. (Written
+                            // straight into the picture, sky and all: there is no pass that draws ground.)
+                            var back = new[] { behindAll.R, behindAll.G, behindAll.B };
+                            var plain = new[] { 0.50f, 0.46f, 0.38f };
+                            float[] asLight = floaty ? new float[wide * tall * 4] : null;
+                            byte[] asBytes = floaty ? null : new byte[wide * tall * 4];
+                            for (int n = 0; n < wide * tall; n++)
+                            {
+                                bool ground = wallDepths[n] > 0f && groundArea[n] > 0f;
+                                float lit = ground ? (0.8f + 0.25f * groundHigh[n]) * (0.3f + 0.7f * (shadeLaid != null ? shadeLaid[n] : 1f)) : 0f;
+                                for (int c = 0; c < 4; c++)
+                                {
+                                    float value = c == 3 ? 1f : ground ? plain[c] * lit : back[c];
+                                    if (floaty)
+                                        asLight[n * 4 + c] = value;
+                                    else
+                                        asBytes[n * 4 + c] = (byte)(MathHelper.Clamp(value, 0f, 1f) * 255f + 0.5f);
+                                }
+                            }
+
+                            if (floaty)
+                                context.UpdateSubresource(asLight, picture, 0, wide * 16);
+                            else
+                                context.UpdateSubresource(asBytes, picture, 0, wide * 4);
+                        }
+
                         context.OutputMerger.SetBlendState(_blend);
                         context.PixelShader.Set(_draw);
                         context.PixelShader.SetShaderResource(5, KeptView[kept]);
@@ -8197,13 +8377,403 @@ float4 PSVolumeCopy(VOut i) : SV_Target
                     Release();
                 }
 
-                return "ok: " + path + flickerSaid + _tallySaid + _shapeSaid + (_walkTimed > 0 ? string.Format(System.Globalization.CultureInfo.InvariantCulture, "\n  the walk: {0:0.000} ms a frame for {1} x {2} lines of sight (mean of {3} frames{4})", _walkMs / _walkTimed, smallWide, smallTall, _walkTimed, TestHardware > 0.5f ? ", on the card" : ", on the processor standing in for the card: not the card's time") : "") + (TestProbe > 0.5f ? TestProbeSaid + "\n  (a white surface in the sun reads " + WeatherState.SunGives + ")" : "");
+                return "ok: " + path + flickerSaid + _shadowSaid + _tallySaid + _shapeSaid + (_walkTimed > 0 ? string.Format(System.Globalization.CultureInfo.InvariantCulture, "\n  the walk: {0:0.000} ms a frame for {1} x {2} lines of sight (mean of {3} frames{4})", _walkMs / _walkTimed, smallWide, smallTall, _walkTimed, TestHardware > 0.5f ? ", on the card" : ", on the processor standing in for the card: not the card's time") : "") + (TestProbe > 0.5f ? TestProbeSaid + "\n  (a white surface in the sun reads " + WeatherState.SunGives + ")" : "");
             }
             catch (Exception ex)
             {
                 Release();
                 return "FAILED: " + ex;
             }
+        }
+
+        // ---- made-up ground for the pictures, and the cloud's shadow on it (Sky.TestTerrain, Sky.TestShadow) ----------------
+
+        // (Three fixed directions the made-up hills run across: see the rule in Picture.)
+        private static readonly Vector3D HillA = new Vector3D(0.36, 0.48, 0.80), HillB = new Vector3D(-0.60, 0.64, 0.48), HillC = new Vector3D(0.80, -0.36, 0.48);
+        private static string _shadowSaid = "";
+
+        /// <summary>
+        /// Draws the made-up ground as the game would hand its own over: for every pixel, one over how far in front of the
+        /// camera the ground is, 0 where the line of sight meets none. Worked out in doubles, a line of sight at a time: the
+        /// line is walked from where it comes under the highest the ground can stand, in steps no longer than its height
+        /// over the ground allows, and where it goes under the ground the place is narrowed down by halving.
+        /// `camera` is from the planet's middle. `hill` gives the ground's height over the low ground by direction; `slope`
+        /// is the steepest it gets. With `flatten` the ground is drawn where the game draws far ground: moved towards the
+        /// average radius (`average` metres over the low ground) by a share that grows from nothing at 30 km from the
+        /// camera to four fifths at 80 km, measured to the ground where it really stands (the game moves the corners of
+        /// its triangles so; here it is done for each pixel). Where the wall has already been drawn into `depths`, the
+        /// nearer of the two is kept. The other lists are filled for every pixel of ground (see where they are made).
+        /// </summary>
+        private static void StandInGround(int wide, int tall, Vector3D camera, Vector3 right, Vector3 up, Vector3 forward, float lensX, float lensY, double low, Func<Vector3D, double> hill, double hillSpan, double slope, bool flatten, double average,
+            Vector3D foot, Vector3D north, Vector3D east, float[] depths, float[] northOf, float[] eastOf, float[] area, float[] highOf, float[] raise)
+        {
+            Vector3D r = new Vector3D(right.X, right.Y, right.Z), u = new Vector3D(up.X, up.Y, up.Z), f = new Vector3D(forward.X, forward.Y, forward.Z);
+            bool ball = hillSpan <= 0.0 && (!flatten || average == 0.0);
+            // (No ground is drawn above the first of these radii or below the second.)
+            double outer = low + Math.Max(hillSpan, flatten ? Math.Max(average, 0.0) : 0.0) + 1.0, inner = low + (flatten ? Math.Min(average, 0.0) : 0.0) - 1.0;
+            Parallel.For(0, tall, y =>
+            {
+                for (int x = 0; x < wide; x++)
+                {
+                    int at = x + y * wide;
+                    northOf[at] = eastOf[at] = area[at] = highOf[at] = raise[at] = 0f;
+                    Vector3D line = r * (((x + 0.5) / wide * 2.0 - 1.0) * lensX) + u * ((1.0 - (y + 0.5) / tall * 2.0) * lensY) + f;
+                    double stretch = line.Length();
+                    Vector3D dir = line / stretch;
+                    double along = Vector3D.Dot(camera, dir), fromMiddle = camera.LengthSquared();
+
+                    // How far over the ground as drawn a place on the line is; and the ground's own height there, and by how much it was moved.
+                    double high = 0.0, moved = 0.0;
+                    Func<double, double> over = t =>
+                    {
+                        Vector3D p = camera + dir * t;
+                        double radius = p.Length();
+                        Vector3D way = p / radius;
+                        high = hill(way);
+                        moved = 0.0;
+                        if (flatten)
+                            moved = MathHelper.Clamp(((way * (low + high) - camera).Length() - 30000.0) / 50000.0, 0.0, 0.8) * (average - high);
+                        return radius - low - high - moved;
+                    };
+
+                    double met = -1.0;
+                    if (ball)
+                    {
+                        double inside = along * along - fromMiddle + low * low;
+                        if (inside >= 0.0 && -along - Math.Sqrt(inside) > 0.05)
+                            met = -along - Math.Sqrt(inside);
+                    }
+                    else
+                    {
+                        double insideOuter = along * along - fromMiddle + outer * outer, insideInner = along * along - fromMiddle + inner * inner;
+                        if (insideOuter >= 0.0)
+                        {
+                            double t = Math.Max(-along - Math.Sqrt(insideOuter), 0.05), end = -along + Math.Sqrt(insideOuter);
+                            // (A line that goes on down to the lowest the ground can be has met the ground by then.)
+                            bool stops = insideInner >= 0.0 && -along - Math.Sqrt(insideInner) > t;
+                            if (stops)
+                                end = -along - Math.Sqrt(insideInner);
+                            double height = end > t ? over(t) : 1.0;
+                            if (end > t && height <= 0.0)
+                                met = t;
+                            for (int step = 0; step < 40000 && end > t && met < 0.0; step++)
+                            {
+                                double next = Math.Min(t + Math.Max(height / (1.0 + slope), 2.0 + 0.002 * t), end), heightNext = over(next);
+                                if (heightNext <= 0.0)
+                                {
+                                    double above = t, under = next;
+                                    for (int halving = 0; halving < 48; halving++)
+                                    {
+                                        double mid = 0.5 * (above + under);
+                                        if (over(mid) <= 0.0)
+                                            under = mid;
+                                        else
+                                            above = mid;
+                                    }
+
+                                    met = under;
+                                }
+                                else if (next >= end)
+                                {
+                                    if (stops)
+                                        met = end;
+                                    break;
+                                }
+
+                                t = next;
+                                height = heightNext;
+                            }
+                        }
+                    }
+
+                    if (met <= 0.0)
+                        continue;
+                    over(met);
+                    Vector3D place = camera + dir * met;
+                    Vector3D out3 = place / place.Length();
+                    float value = (float)(stretch / met);
+                    if (value <= depths[at])
+                        continue;       // (the wall is in front of it)
+                    depths[at] = value;
+                    northOf[at] = (float)(Math.Atan2(Vector3D.Dot(out3, north), Vector3D.Dot(out3, foot)) * low);
+                    eastOf[at] = (float)(Math.Asin(MathHelper.Clamp(Vector3D.Dot(out3, east), -1.0, 1.0)) * low);
+                    area[at] = (float)(met * met / Math.Max(Math.Abs(Vector3D.Dot(dir, out3)), 0.02));
+                    highOf[at] = hillSpan > 0.0 ? (float)(high / hillSpan) : 0f;
+                    raise[at] = (float)-moved;
+                }
+            });
+        }
+
+        /// <summary>The numbers of a picture that holds one number a pixel, row by row.</summary>
+        private static float[] ReadNumbers(Device device, DeviceContext context, Texture2D from, int wide, int tall)
+        {
+            Texture2DDescription d = from.Description;
+            d.Usage = ResourceUsage.Staging;
+            d.BindFlags = BindFlags.None;
+            d.CpuAccessFlags = CpuAccessFlags.Read;
+            var numbers = new float[wide * tall];
+            using (var staged = new Texture2D(device, d))
+            {
+                context.CopyResource(from, staged);
+                DataBox got = context.MapSubresource(staged, 0, MapMode.Read, SharpDX.Direct3D11.MapFlags.None);
+                for (int y = 0; y < tall; y++)
+                    Marshal.Copy(got.DataPointer + y * got.RowPitch, numbers, y * wide, wide);
+                context.UnmapSubresource(staged, 0);
+            }
+
+            return numbers;
+        }
+
+        /// <summary>Saves how much sunlight reaches the ground as a grey picture (white: all of it), with the sky a flat blue.</summary>
+        private static void SaveLight(string path, float[] light, float[] depths, int wide, int tall)
+        {
+            using (var bitmap = new System.Drawing.Bitmap(wide, tall, System.Drawing.Imaging.PixelFormat.Format32bppArgb))
+            {
+                System.Drawing.Imaging.BitmapData bits = bitmap.LockBits(new System.Drawing.Rectangle(0, 0, wide, tall), System.Drawing.Imaging.ImageLockMode.WriteOnly, bitmap.PixelFormat);
+                for (int y = 0; y < tall; y++)
+                {
+                    byte* to = (byte*)bits.Scan0 + y * bits.Stride;
+                    for (int x = 0; x < wide; x++)
+                    {
+                        bool ground = depths[x + y * wide] > 0f;
+                        byte grey = (byte)(MathHelper.Clamp(light[x + y * wide], 0f, 1f) * 255f + 0.5f);
+                        to[x * 4] = ground ? grey : (byte)110;
+                        to[x * 4 + 1] = ground ? grey : (byte)60;
+                        to[x * 4 + 2] = ground ? grey : (byte)40;
+                        to[x * 4 + 3] = 255;
+                    }
+                }
+
+                bitmap.UnlockBits(bits);
+                bitmap.Save(path, System.Drawing.Imaging.ImageFormat.Png);
+            }
+        }
+
+        /// <summary>
+        /// Lays the cloud's shadow on the made-up ground the way Shadow lays it on the game's: PSShade into a picture of
+        /// half the size, from the light volume if the settings and the test switches have ground shadow read from it, and
+        /// PSLay multiplying that into a full-size picture of where the sun reaches. Hands that picture back (1: full sun).
+        /// The constants are those of the last frame of the picture (_testData), as Shadow's are the frame's own.
+        ///
+        /// With `path` (the last frame of a picture) the same is also worked out the long way, twice, saved as pictures
+        /// beside the laid shadow, and the laid shadow measured against each (_shadowSaid):
+        ///   the truth for the picture: the cloud exactly as it is drawn, on the ground as it is drawn;
+        ///   the truth for the world: the ground where it really stands and the cloud not moved to follow far ground.
+        /// The two are the same thing unless the ground is drawn flattened (TestFlatten) or the cloud is moved for it.
+        /// `farAt`: how far off the clouds of the far-shadow view are, for finding each one's shadow; null in other views.
+        /// </summary>
+        private static float[] StandInShadow(Device device, DeviceContext context, ShaderResourceView solidView, int wide, int tall, string path, float[] farAt, float[] depths, float[] northOf, float[] eastOf, float[] area, float[] raise)
+        {
+            int smallWide = (wide + 1) / 2, smallTall = (tall + 1) / 2;
+            Texture2D small = null, mask = null, truth = null, lift = null;
+            RenderTargetView smallTarget = null, maskTarget = null, truthTarget = null;
+            ShaderResourceView smallView = null, maskView = null, truthView = null, liftView = null;
+            PixelShader truthShader = null;
+            try
+            {
+                Target(device, smallWide, smallTall, Format.R16_Float, out small, out smallTarget, out smallView);
+                Target(device, wide, tall, Format.R32_Float, out mask, out maskTarget, out maskView);
+                Constants data = _testData;
+                bool fromVolume = WeatherState.LightVolume && WeatherState.GroundShadowFromVolume && _volGood && VolView[_volNow] != null && TestNoVolume < 0.5f && WeatherState.FarShadowNoVolume < 0.5f;
+                if (!fromVolume)
+                    data.VolUp = data.VolEast = data.VolNorth = data.VolFill = Vector4.Zero;
+                data.Shift = new Vector4(0f, 0f, 1f / smallWide, 1f / smallTall);
+                context.UpdateSubresource(ref data, _constants);
+
+                // The shadow, small.
+                context.OutputMerger.SetBlendState(null);
+                context.OutputMerger.SetRenderTargets(smallTarget);
+                context.Rasterizer.SetViewport(0, 0, smallWide, smallTall);
+                context.PixelShader.Set(_shadeShader);
+                context.PixelShader.SetShaderResource(0, _mapView);
+                context.PixelShader.SetShaderResource(9, _liftView);
+                context.PixelShader.SetShaderResource(26, _keptView);
+                context.PixelShader.SetShaderResource(27, _nearView);
+                context.PixelShader.SetShaderResource(1, solidView);
+                context.PixelShader.SetShaderResource(2, _puffView);
+                context.PixelShader.SetShaderResource(10, _blueView);
+                context.PixelShader.SetShaderResource(28, fromVolume ? VolView[_volNow] : null);
+                context.Draw(3, 0);
+
+                // Multiplied into a picture of where the sun reaches: all of it, before this.
+                context.ClearRenderTargetView(maskTarget, new SharpDX.Mathematics.Interop.RawColor4(1f, 1f, 1f, 1f));
+                context.OutputMerger.SetRenderTargets(maskTarget);
+                context.OutputMerger.SetBlendState(_multiply);
+                context.Rasterizer.SetViewport(0, 0, wide, tall);
+                context.PixelShader.Set(_lay);
+                context.PixelShader.SetShaderResource(7, smallView);
+                context.Draw(3, 0);
+                context.PixelShader.SetShaderResource(7, null);
+                context.OutputMerger.SetRenderTargets((RenderTargetView)null);
+                context.OutputMerger.SetBlendState(null);
+                float[] laid = ReadNumbers(device, context, mask, wide, tall);
+
+                if (path != null)
+                {
+                    using (ShaderBin.Built built = ShaderBin.Compile(ShaderSource, "PSTruth", "ps_5_0"))
+                        truthShader = new PixelShader(device, built.Bytecode);
+                    Target(device, wide, tall, Format.R32_Float, out truth, out truthTarget, out truthView);
+                    lift = new Texture2D(device, new Texture2DDescription
+                    {
+                        Width = wide, Height = tall, ArraySize = 1, MipLevels = 1, Format = Format.R32_Float,
+                        SampleDescription = new SampleDescription(1, 0), Usage = ResourceUsage.Default, BindFlags = BindFlags.ShaderResource,
+                    });
+                    liftView = new ShaderResourceView(device, lift);
+                    float looks = MathHelper.Clamp(TestTruthLooks, 8f, 1024f), strength = data.TuneE.X;
+                    var truths = new float[2][];
+                    for (int which = 0; which < 2; which++)
+                    {
+                        Constants long_ = data;
+                        long_.VolUp = long_.VolEast = long_.VolNorth = long_.VolFill = Vector4.Zero;
+                        long_.Shift = new Vector4(looks, 0f, 1f / wide, 1f / tall);
+                        if (which == 1)
+                            long_.AirCells.W = 1f;      // (the cloud not moved to follow far ground: see CellConstants)
+                        context.UpdateSubresource(ref long_, _constants);
+                        context.UpdateSubresource(which == 1 ? raise : new float[wide * tall], lift, 0, wide * 4);
+                        context.OutputMerger.SetRenderTargets(truthTarget);
+                        context.PixelShader.Set(truthShader);
+                        context.PixelShader.SetShaderResource(28, null);
+                        context.PixelShader.SetShaderResource(7, liftView);
+                        // (A strip of the picture at a time, and the card left to finish each: see PSTruth.)
+                        for (int y = 0; y < tall; y += 16)
+                        {
+                            context.Rasterizer.SetViewport(0, y, wide, Math.Min(16, tall - y));
+                            context.Draw(3, 0);
+                            context.Flush();
+                        }
+
+                        context.PixelShader.SetShaderResource(7, null);
+                        context.OutputMerger.SetRenderTargets((RenderTargetView)null);
+                        truths[which] = ReadNumbers(device, context, truth, wide, tall);
+                        for (int n = 0; n < truths[which].Length; n++)
+                            truths[which][n] = 1f - truths[which][n] * strength;
+                    }
+
+                    string stem = System.IO.Path.ChangeExtension(path, null);
+                    SaveLight(stem + "-shade.png", laid, depths, wide, tall);
+                    SaveLight(stem + "-truth.png", truths[0], depths, wide, tall);
+                    SaveLight(stem + "-real.png", truths[1], depths, wide, tall);
+                    _shadowSaid = ShadowFigures(laid, truths[0], truths[1], depths, northOf, eastOf, area, farAt, wide * tall, fromVolume, (int)looks);
+                }
+
+                // (Left as the drawing that follows expects them.)
+                context.UpdateSubresource(ref _testData, _constants);
+                context.PixelShader.SetShaderResource(28, _volGood ? VolView[_volNow] : null);
+                context.Rasterizer.SetViewport(0, 0, wide, tall);
+                return laid;
+            }
+            finally
+            {
+                truthShader?.Dispose();
+                liftView?.Dispose(); lift?.Dispose();
+                truthView?.Dispose(); truthTarget?.Dispose(); truth?.Dispose();
+                maskView?.Dispose(); maskTarget?.Dispose(); mask?.Dispose();
+                smallView?.Dispose(); smallTarget?.Dispose(); small?.Dispose();
+            }
+        }
+
+        /// <summary>
+        /// The laid shadow against the two worked out the long way, in figures. All three are sunlight reaching the ground,
+        /// 1 for all of it. By distance over the ground from under the camera: how much the laid shadow darkens, and how far
+        /// it is from each truth, on average and at the worst pixel. And for each cloud of the far-shadow view, taking as its
+        /// shadow all the shadow that lies nearer to it than to the next cloud along the row: where the middle of the shadow
+        /// is (each pixel counted by how dark it is and how much ground it covers), how much shadow there is in all, and how
+        /// dark it is at its darkest.
+        /// </summary>
+        private static string ShadowFigures(float[] laid, float[] truth, float[] real, float[] depths, float[] northOf, float[] eastOf, float[] area, float[] farAt, int count, bool fromVolume, int looks)
+        {
+            var culture = System.Globalization.CultureInfo.InvariantCulture;
+            var said = new System.Text.StringBuilder();
+            said.Append("\n  ground shadow, as sunlight reaching the ground (1: all of it). Laid: as the game lays it, ").Append(fromVolume ? "read from the light volume" : "by its own ten looks, no light volume")
+                .Append(". Truth for the picture: ").Append(looks).Append(" looks from every pixel at the cloud as drawn. Truth for the world: the same from the ground where it really stands, the cloud not moved for far ground.");
+            double[] edges = { 0.0, 30000.0, 70000.0, 110000.0, 150000.0, double.MaxValue };
+            int bands = edges.Length - 1;
+            var pixels = new int[bands];
+            double[] dark = new double[bands], darkTruth = new double[bands], darkReal = new double[bands], offTruth = new double[bands], mostTruth = new double[bands], offReal = new double[bands], mostReal = new double[bands];
+            for (int n = 0; n < count; n++)
+            {
+                if (depths[n] <= 0f || area[n] <= 0f)
+                    continue;
+                double far = Math.Sqrt((double)northOf[n] * northOf[n] + (double)eastOf[n] * eastOf[n]);
+                int band = 0;
+                while (band < bands - 1 && far >= edges[band + 1])
+                    band++;
+                pixels[band]++;
+                dark[band] += 1.0 - laid[n];
+                darkTruth[band] += 1.0 - truth[n];
+                darkReal[band] += 1.0 - real[n];
+                double a = Math.Abs(laid[n] - truth[n]), b = Math.Abs(laid[n] - real[n]);
+                offTruth[band] += a;
+                offReal[band] += b;
+                mostTruth[band] = Math.Max(mostTruth[band], a);
+                mostReal[band] = Math.Max(mostReal[band], b);
+            }
+
+            for (int band = 0; band < bands; band++)
+            {
+                string name = band == bands - 1 ? "beyond " + (edges[band] / 1000.0).ToString("0", culture) + " km" : (edges[band] / 1000.0).ToString("0", culture) + " to " + (edges[band + 1] / 1000.0).ToString("0", culture) + " km";
+                if (pixels[band] == 0)
+                {
+                    said.Append("\n    ").Append(name).Append(": no ground in view");
+                    continue;
+                }
+
+                double p = pixels[band];
+                said.Append(string.Format(culture, "\n    {0}: {1} pixels of ground; mean darkening laid {2:0.0000}, truth for the picture {3:0.0000}, truth for the world {4:0.0000}; laid differs from the picture's truth by {5:0.0000} on average and {6:0.000} at most, from the world's by {7:0.0000} on average and {8:0.000} at most",
+                    name, pixels[band], dark[band] / p, darkTruth[band] / p, darkReal[band] / p, offTruth[band] / p, mostTruth[band], offReal[band] / p, mostReal[band]));
+            }
+
+            if (farAt == null)
+                return said.ToString();
+            float[][] all = { laid, truth, real };
+            for (int k = 0; k < farAt.Length; k++)
+            {
+                double from = k == 0 ? farAt[0] / Math.Sqrt(farAt[1] / farAt[0]) : Math.Sqrt((double)farAt[k - 1] * farAt[k]);
+                double to = k == farAt.Length - 1 ? farAt[k] * Math.Sqrt(farAt[k] / farAt[k - 1]) : Math.Sqrt((double)farAt[k] * farAt[k + 1]);
+                double[] weight = new double[3], north = new double[3], east = new double[3], deepest = new double[3];
+                int ground = 0;
+                for (int n = 0; n < count; n++)
+                {
+                    if (depths[n] <= 0f || area[n] <= 0f || northOf[n] < from || northOf[n] >= to)
+                        continue;
+                    ground++;
+                    for (int which = 0; which < 3; which++)
+                    {
+                        double darkHere = 1.0 - all[which][n], w = Math.Max(darkHere - 0.02, 0.0) * area[n];
+                        weight[which] += w;
+                        north[which] += w * northOf[n];
+                        east[which] += w * eastOf[n];
+                        deepest[which] = Math.Max(deepest[which], darkHere);
+                    }
+                }
+
+                said.Append(string.Format(culture, "\n    cloud {0:0} km off ({1} pixels of ground between {2:0} and {3:0} km north): ", farAt[k] / 1000.0, ground, from / 1000.0, to / 1000.0));
+                if (ground == 0)
+                {
+                    said.Append("none of that ground is in view");
+                    continue;
+                }
+
+                for (int which = 0; which < 3; which++)
+                {
+                    string name = which == 0 ? "laid" : which == 1 ? "; picture's truth" : "; world's truth";
+                    if (weight[which] <= 0.0)
+                        said.Append(name).Append(" no shadow");
+                    else
+                        said.Append(string.Format(culture, "{0} middle {1:0.00} km north {2:0.00} km east, darkest {3:0.000}", name, north[which] / weight[which] / 1000.0, east[which] / weight[which] / 1000.0, deepest[which]));
+                }
+
+                for (int which = 1; which < 3; which++)
+                {
+                    if (weight[0] > 0.0 && weight[which] > 0.0)
+                    {
+                        double dn = north[0] / weight[0] - north[which] / weight[which], de = east[0] / weight[0] - east[which] / weight[which];
+                        said.Append(string.Format(culture, "; laid is {0:0} m from the {1} truth's middle ({2:0} m north, {3:0} m east) and has {4:0.00} times its shadow in all", Math.Sqrt(dn * dn + de * de), which == 1 ? "picture's" : "world's", dn, de, weight[0] / weight[which]));
+                    }
+                }
+            }
+
+            return said.ToString();
         }
 
         // ---- the block of noise -------------------------------------------------------------------------------------
