@@ -146,7 +146,7 @@ if ($parts -contains "1") {
     Write-Host ("each control by itself: " + $Steps + " steps, the first " + $Skip + " not counted")
     Write-Host ("control         at   " + (($counted | ForEach-Object { "{0,9}" -f $_ }) -join " "))
     $one = [single[]]$run.Invoke($null, @([string]"", [single]1, $Steps, $Skip))
-    $write = { param($name, $at, $numbers) Write-Host (("{0,-13} {1,4} " -f $name, $at) + (($numbers | ForEach-Object { "{0,9}" -f $_.ToString("0.00", $plain) }) -join " ")) }
+    $write = { param($name, $at, $numbers) Write-Host (("{0,-13} {1,4} " -f $name, $at) + ((0..($numbers.Count - 1) | ForEach-Object { "{0,9}" -f $numbers[$_].ToString($(if ($_ -lt 13) { "0.00" } else { "0.0000" }), $plain) }) -join " ")) }
     & $write "none" "" $one
     $asked = $table["none 1"]
     Write-Host ("the design's       " + (($asked | ForEach-Object { "{0,9}" -f $_.ToString("0.00", $plain) }) -join " "))
@@ -167,7 +167,7 @@ if ($parts -contains "1") {
             Show-Line ($falls["0"] -eq 0 -and $falls["2"] -gt 1.3 * $one[13]) ("Rain: what falls is " + $falls["0"].ToString("0.0000", $plain) + " at 0, " + $one[13].ToString("0.0000", $plain) + " at 1 and " + $falls["2"].ToString("0.0000", $plain) + " at 2 (a mean over the planet, 1 = as hard as it can)")
         }
         if ($name -eq "Dust" -and $dust.ContainsKey("0") -and $dust.ContainsKey("2")) {
-            Show-Line ($dust["0"] -eq 0 -and $dust["2"] -gt 1.3 * $one[14] -and $one[14] -gt 0) ("Dust: lifted is " + $dust["0"].ToString("0.000", $plain) + " at 0, " + $one[14].ToString("0.000", $plain) + " at 1 and " + $dust["2"].ToString("0.000", $plain) + " at 2 (a mean over the planet, in hundredths of the thickest)")
+            Show-Line ($dust["0"] -eq 0 -and $dust["2"] -gt 1.3 * $one[14] -and $one[14] -gt 0) ("Dust: lifted is " + $dust["0"].ToString("0.0000", $plain) + " at 0, " + $one[14].ToString("0.0000", $plain) + " at 1 and " + $dust["2"].ToString("0.0000", $plain) + " at 2 (a mean over the planet, in hundredths of the thickest)")
         }
     }
 }
