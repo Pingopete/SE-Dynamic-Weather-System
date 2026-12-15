@@ -7349,7 +7349,8 @@ float4 PSVolumeCopy(VOut i) : SV_Target
         //   TestFine      the walk's steps made so many times shorter, and so many times more of them allowed; how much detail is found is kept as it was, so only the fineness of the walk differs.
         //   TestGrain 3: the walk that finds the face of the cloud and walks it from there in short steps, TestSub of them to the length of an ordinary step.
         //   TestSeek: that walk looks for cloud no further apart than so many tens of metres (0: as far apart as the ordinary steps; never closer than StepNear / TestFine; further apart in proportion beyond 20 km).  TestGrain 4: as the game, but no chance in the lighting's looks.
-        //   TestBig: the storm pictures so many times larger each way (2: 1920x1080).  TestTime 1: how long the card takes over the walk alone is measured, each frame, and said.
+        //   TestBig: the picture so many times larger each way (at 1 the storm views are 960x540 and the others 640x360). With the block of pixels the game is
+        //            played with, only a picture as large as the screen has as many lines of sight in it as the game's own.  TestTime 1: how long the card takes over the walk alone is measured, each frame, and said.
         public static float TestGrain = -1f, TestFine = 1f, TestSub = 8f, TestSeek = 0f, TestLit = 0f, TestFloor = 0f, TestStepBy = 0f, TestCeil = 30f, TestCount = 0f, TestSpan = -1f, TestEdge = -1f, TestMend = -1f, TestCalm = -1f, TestSharp = -1f, TestSoft = -1f, TestShape = 0f, TestShapeWide = 8000f, TestShapeUse = 2f, TestBig = 1f, TestTime = 0f;
         //   TestRadius    metres from the planet's middle to its low ground. 60 km is the planet every picture was of before this could be set, and with it left there the pictures are unchanged.
         //                 The orbit view stands one and a half radii up, and the other plain views as high as suits the depth of the planet's weather; the made-up storm keeps its size and its
@@ -8007,7 +8008,7 @@ float4 PSVolumeCopy(VOut i) : SV_Target
             Resolved use = Resolved.Fresh();
             // The storm views are drawn larger and over more frames, to show the surface of the cloud.
             bool fine = place >= 5;
-            int big = fine ? Math.Max((int)TestBig, 1) : 1;
+            int big = Math.Max((int)TestBig, 1);
             int wide = (fine ? 960 : 640) * big, tall = (fine ? 540 : 360) * big, smallWide = wide / 2, smallTall = tall / 2, rounds = fine ? 28 : 12;
             // For measuring how much the picture flickers from frame to frame (TestFlicker: over how many frames, 0: not
             // measured). Then it is built up the way the game builds it, not the way that makes the best still: the size of
