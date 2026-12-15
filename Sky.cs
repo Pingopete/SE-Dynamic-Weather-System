@@ -4149,8 +4149,17 @@ KeptOut PSKeep(VOut i)
     else
     {
         float share = saturate(near / max(sawSolid / all, 1.0) * 1.5);
+#ifdef NEW_WEATHER
+        // (What is solid here may be the ground at the very horizon, which none of the nine cells saw, with cloud and rain close by in front of it. All of them are in front of it then. Given the share
+        // above, which is next to none, the planet's edge showed through every cloud in front of it as a dotted line that danced as the camera moved. So it goes by how far off they are too.)
+        float upShare = max(share, cloudAts > 1e-6 ? saturate(2.0 * near / max(cloudAt / cloudAts, 1.0) - 1.0) : 0.0);
+        float rainShare = max(share, rainAts > 1e-6 ? saturate(2.0 * near / max(rainAt / rainAts, 1.0) - 1.0) : 0.0);
+        upNow = upAny / all * upShare;
+        rainNow = rainAny / all * rainShare;
+#else
         upNow = upAny / all * share;
         rainNow = rainAny / all * share;
+#endif
         upLeast = upNow; upMost = upNow;
         rainLeast = rainNow; rainMost = rainNow;
         airNow = airAny / all;

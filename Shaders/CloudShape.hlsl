@@ -34,12 +34,16 @@ cbuffer CloudNest : register(b5)
     float4 edgeOne[EdgeLooks];      // sheet, heap, tower, ice, ragged: size (metres to a block of noise), strength, reach (in lumps: a fifth of the size), kind
     float4 edgeTwo[EdgeLooks];
     float4 edgeAll[EdgeLooks];      // x: how hard (metres from nothing to solid); y: how fast its noise goes up, m/s; z: stretched along the shear so many times; w: opacity
+    float4 nestF;                   // x: the first square on which cloud that is too small or too far to be drawn one by one is laid out as an even share; y: how many of the squares have 43 heights; zw free
 };
 
 // The heights of a square's slices: close together near the base and further apart higher up.
 static const float SliceA = 0.22;
-#define SliceLast 21.0
-float SliceOf(float z, float last) { float y = saturate(z / last); return SliceLast * (sqrt(SliceA * SliceA + 4.0 * (1.0 - SliceA) * y) - SliceA) / (2.0 * (1.0 - SliceA)); }
+// The nearest squares (nestF.y of them) have 43 heights in fourteen layers, the others 22 in seven, so that what stands out of a tall cloud's side near by is not smoothed away from slice to slice.
+// After them comes the layer with the top, the vigour, the firmness and the rain.
+float SliceLayers(float level) { return level < nestF.y ? 14.0 : 7.0; }
+float SliceFirst(float level) { return level < nestF.y ? level * 15.0 : nestF.y * 7.0 + level * 8.0; }
+float SliceOf(float z, float last, float level) { float y = saturate(z / last); return 3.0 * SliceLayers(level) * (sqrt(SliceA * SliceA + 4.0 * (1.0 - SliceA) * y) - SliceA) / (2.0 * (1.0 - SliceA)); }
 
 struct Spot
 {
@@ -77,6 +81,7 @@ struct Place
     float inside;       // metres inside the bare shape (less than nothing: so far outside at the least)
     float z;            // height over the base
     float4 floor0, floor1;
+    float2 even;        // what is too small or too far to be drawn one by one: how thick, 0 to 1, and how high, metres
     float4 what;        // top, vigour, firmness (1: whole, 0: falling to scraps), rain
 };
 
@@ -90,18 +95,21 @@ Place PlaceIn(float2 m, float height, float level, float half1, bool all)
     float2 uv = 0.5 + 0.5 * m / half1;
     a.floor0 = CloudFloor.SampleLevel(Smooth, float3(uv, level * 4.0), 0);
     a.z = height - a.floor0.x - nestH.y;
-    float k = SliceOf(a.z, nestE[(uint)level].w), layer = min(floor(k / 3.0), 6.0), f = k - layer * 3.0;
-    float4 s = CloudSlices.SampleLevel(Smooth, float3(uv, level * 8.0 + layer), 0);
+    float k = SliceOf(a.z, nestE[(uint)level].w, level), layer = min(floor(k / 3.0), SliceLayers(level) - 1.0), f = k - layer * 3.0;
+    float4 s = CloudSlices.SampleLevel(Smooth, float3(uv, SliceFirst(level) + layer), 0);
     // (A curve through all four of them, so that a round side comes out round and not as a row of flat pieces from slice to slice.)
     float3 g = f - float3(1, 2, 3);
     a.inside = dot(s, float4(-g.x * g.y * g.z / 6.0, f * g.y * g.z * 0.5, -f * g.x * g.z * 0.5, f * g.x * g.y / 6.0));
     // (Where the sky is quite full the sides of the cloud are pushed outwards until no hole is left, below the height of the even sheet.)
     a.inside = max(a.inside, min(max(a.inside, -MarginOf(half1)) + a.floor0.z, a.floor0.y - a.z));
     a.floor1 = a.what = 0.0;
+    a.even = 0.0;
+    [branch] if (level >= nestF.x)
+        a.even = CloudFloor.SampleLevel(Smooth, float3(uv, level * 4.0 + 2.0), 0).xy;
     if (all)
     {
         a.floor1 = CloudFloor.SampleLevel(Smooth, float3(uv, level * 4.0 + 1.0), 0);
-        a.what = CloudSlices.SampleLevel(Smooth, float3(uv, level * 8.0 + 7.0), 0);
+        a.what = CloudSlices.SampleLevel(Smooth, float3(uv, SliceFirst(level) + SliceLayers(level)), 0);
     }
 
     return a;
@@ -118,6 +126,7 @@ Place PlaceAt(Spot s, bool all)
         a.floor0 = lerp(a.floor0, b.floor0, s.blend);
         a.floor1 = lerp(a.floor1, b.floor1, s.blend);
         a.what = lerp(a.what, b.what, s.blend);
+        a.even = lerp(a.even, b.even, s.blend);
     }
 
     return a;
@@ -128,12 +137,12 @@ void MoreOf(Spot s, inout Place a)
 {
     float2 uv = 0.5 + 0.5 * s.m / s.half;
     a.floor1 = CloudFloor.SampleLevel(Smooth, float3(uv, s.level * 4.0 + 1.0), 0);
-    a.what = CloudSlices.SampleLevel(Smooth, float3(uv, s.level * 8.0 + 7.0), 0);
+    a.what = CloudSlices.SampleLevel(Smooth, float3(uv, SliceFirst(s.level) + SliceLayers(s.level)), 0);
     [branch] if (s.blend > 0.0)
     {
         uv = 0.5 + 0.25 * OnMap(s.w, s.level + 1.0) / s.half;
         a.floor1 = lerp(a.floor1, CloudFloor.SampleLevel(Smooth, float3(uv, s.level * 4.0 + 5.0), 0), s.blend);
-        a.what = lerp(a.what, CloudSlices.SampleLevel(Smooth, float3(uv, s.level * 8.0 + 15.0), 0), s.blend);
+        a.what = lerp(a.what, CloudSlices.SampleLevel(Smooth, float3(uv, SliceFirst(s.level + 1.0) + SliceLayers(s.level + 1.0)), 0), s.blend);
     }
 }
 
@@ -209,6 +218,29 @@ static bool LookPlain = false;
 float CloudPace() { float takes = 0.008 * max(ground.w, 0.01) * CloudFull; return max(sqrt(CloudHard / takes), 0.5 / takes); }
 #endif
 
+// Cloud too small or too far to be drawn one by one: an even share of it from the base to as high as it stands as a rule, less at both ends.
+// Straight through, it hides as much of what is behind it as the cells would.
+float EvenAt(Place a)
+{
+    float y = a.z / max(a.even.y, 1.0);
+    return saturate(1.25 * a.even.x * saturate(y * 10.0) * saturate((1.0 - y) / 0.3));
+}
+
+// The cloud at a place together with that share. Where the share is the thicker of the two the walk is told that there is no surface to look for; and nobody may go over it because the nearest whole cloud is far off.
+float WithThin(float cloud, float thin, Place a)
+{
+    if (a.even.x > 0.0005)
+        CloudFree = min(CloudFree, max(max(a.z - a.even.y, -a.z), 0.0));
+    [branch] if (thin > 0.002 && thin > cloud)
+    {
+        CloudIn = 0.0;
+        CloudHard = max(0.3 * a.even.y, 1.0);
+        CloudFull = max(thin, 0.05);
+    }
+
+    return max(cloud, thin);
+}
+
 // How thick the cloud is at a place, 0 to 1. `fine`: with the finer of the two edges. `wide`: how wide a look the asker has at this distance, metres (nothing narrower is drawn hard).
 // free: how far it is to the nearest cloud at the least, when there is none here.
 float CloudAt(float3 p, bool fine, float away, out Place a, out float free, out float crease)
@@ -221,6 +253,7 @@ float CloudAt(float3 p, bool fine, float away, out Place a, out float free, out 
         return 0.0;
 
     a = PlaceAt(s, false);
+    float thin = EvenAt(a);
     float most = nestH.w > 0.5 ? nestT.w : 0.0;
     free = min(-a.inside, MarginOf(s.half)) - most;
     // (No wider than the maps can tell: they know how far a surface is only so far outside it.)
@@ -231,7 +264,7 @@ float CloudAt(float3 p, bool fine, float away, out Place a, out float free, out 
         free = max(free, -a.z - most * 0.25);
         CloudIn = -a.inside > 0.98 * margin ? -1e4 : min(a.inside, a.z) + 0.3 * most;
         CloudFree = max(free, 0.0);
-        return 0.0;
+        return WithThin(0.0, thin, a);
     }
 
     free = 0.0;
@@ -242,8 +275,10 @@ float CloudAt(float3 p, bool fine, float away, out Place a, out float free, out 
     [branch] if (nestH.w < 0.5 || LookPlain)
     {
         // Bare.
+        hard *= 0.5;
+        CloudHard = hard;
         CloudIn = min(a.inside, a.z);
-        return saturate((CloudIn + 0.5 * wide) / (hard + wide));
+        return WithThin(saturate((CloudIn + 0.5 * wide) / (hard + wide)), thin, a);
     }
 
     // (Deep inside nothing at the edge is felt.)
@@ -308,7 +343,7 @@ float CloudAt(float3 p, bool fine, float away, out Place a, out float free, out 
     CloudIn = inside;
     CloudHard = hard;
     CloudFull = opacity;
-    return saturate((inside + 0.5 * wide) / (hard + wide)) * opacity;
+    return WithThin(saturate((inside + 0.5 * wide) / (hard + wide)) * opacity, thin, a);
 }
 
 // How far until a line that climbs so much a metre comes to a layer between two heights (x top, y base): 0 inside it. (The planet falls away under a line, so it comes down to a top later than it would over flat ground, and up to a base sooner.)
