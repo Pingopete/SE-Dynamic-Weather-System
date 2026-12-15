@@ -26,6 +26,9 @@ namespace WeatherSurfaces
         double Clock { get; }
         double StepSeconds { get; }
 
+        /// <summary>How deep its weather is, metres: what it tells as Conditions.Depth.</summary>
+        float Depth { get; }
+
         /// <summary>How many steps it is run on before its weather is taken for settled.</summary>
         int RunIn { get; }
 
@@ -161,6 +164,7 @@ namespace WeatherSurfaces
             public string Name => "today's model";
             public double Clock => _model._clock;
             public double StepSeconds => WeatherMap.StepSeconds;
+            public float Depth => Resolved.Now.SkyDepth;
             public int RunIn => WeatherMap.RunIn;
 
             public void Step()

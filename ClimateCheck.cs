@@ -309,8 +309,8 @@ namespace WeatherSurfaces
         {
             CountedPlanet planet = Planet();
             Planets.GivenOut(planet.Facts, planet.Sun, planet.LowGround);
-            float depth = Resolved.Fresh().SkyDepth;
             ICountedWeather model = Begin(AskedWord("model", "today"), planet);
+            float depth = model.Depth;
 
             // (Under a sun that stands still there is no day to take an hour from: there an hour is what it is on a planet with a day of two hours.)
             double day = (planet.Sun.Moves ? planet.Sun.DaySeconds : 7200.0) * planet.Speed, hour = day / 24.0;
