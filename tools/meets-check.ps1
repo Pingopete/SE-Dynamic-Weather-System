@@ -4,7 +4,9 @@
 # is from its middle, and far worse in any sum that takes the square of one such length from another. This asks the
 # shaders' own functions, as they are in the build, and works out the same in doubles:
 #   - where a line of sight meets a sphere round the planet (Meets, MeetsFrom): how far over or under the sphere the place is
-#     that they give. Both ways of doing it, the plain one and the one for large planets, on planets from 60 to 1,000 km;
+#     that they give. Both ways of doing it, the plain one and the one for large planets, on planets from 10 to 1,000 km
+#     (on the 10 km one the cloud taken here is a third of the radius deep, three times what it has: nothing may go by the
+#     cloud being thin beside its planet);
 #   - how high a place is over the cloud base (OverBase against the plain sum): how far out, for places near the camera;
 #   - the far world as the game lets it down, where the planet's average radius is under its low ground (Stood): a place is let
 #     down here the way the game does it, and the shader has to find where it stood before;
@@ -281,8 +283,8 @@ float4 PSAsk(VOut i) : SV_Target
 
     static void Crossings()
     {
-        double plainSmall = 0.0, exactLarge = 0.0, plainLarge = 0.0;
-        foreach (double low in new[] { 60000.0, 250000.0, 1000000.0 })
+        double plainTiny = 0.0, plainSmall = 0.0, exactLarge = 0.0, plainLarge = 0.0;
+        foreach (double low in new[] { 10000.0, 60000.0, 250000.0, 1000000.0 })
         {
             double planetBase = low + 1500.0 * Math.Sqrt(low / 60000.0), top = planetBase + 9000.0 * Math.Sqrt(low / 60000.0), ball = low - 300.0;
             foreach (bool large in new[] { false, true })
@@ -341,7 +343,8 @@ float4 PSAsk(VOut i) : SV_Target
                 double mean = 0.0;
                 foreach (double one in along) mean += one / along.Count;
                 double most = along[along.Count - 1];
-                if (!large && low < 70000.0) plainSmall = mean;
+                if (!large && low < 20000.0) plainTiny = mean;
+                else if (!large && low < 70000.0) plainSmall = mean;
                 if (!large && low > 900000.0) plainLarge = mean;
                 if (large && low > 900000.0) exactLarge = mean;
                 WsMeetsCheck.Say("  crossings, " + F(low / 1000.0, "0") + " km, " + (large ? "from the camera's own height" : "the plain way") + ": along the line " + F(mean, "0.000") + ", " + F(most, "0.0") + " (one in a hundred over " + F(along[along.Count * 99 / 100], "0.00")
@@ -349,13 +352,14 @@ float4 PSAsk(VOut i) : SV_Target
             }
         }
 
+        WsMeetsCheck.Must(plainTiny <= plainSmall, "on 10 km, with cloud a third of the radius deep, the crossings are as near as on 60 km (" + F(plainTiny, "0.000") + " against " + F(plainSmall, "0.000") + " along the line, on average)");
         WsMeetsCheck.Must(exactLarge <= Math.Max(0.25 * plainLarge, plainSmall), "on 1,000 km the crossings for large planets are at least four times nearer than the plain way has them (" + F(exactLarge, "0.000") + " against " + F(plainLarge, "0.000") + " along the line; the plain way on 60 km: " + F(plainSmall, "0.000") + ")");
     }
 
     static void Heights()
     {
         double exactLarge = 0.0;
-        foreach (double low in new[] { 60000.0, 1000000.0 })
+        foreach (double low in new[] { 10000.0, 60000.0, 1000000.0 })
         {
             double planetBase = low + 1500.0 * Math.Sqrt(low / 60000.0);
             foreach (bool large in new[] { false, true })
@@ -391,22 +395,24 @@ float4 PSAsk(VOut i) : SV_Target
 
     static void LetDown()
     {
-        foreach (double[] planet in new[] { new[] { 60000.0, 710.0 }, new[] { 250000.0, 3000.0 }, new[] { 1000000.0, 12000.0 } })
+        foreach (double[] planet in new[] { new[] { 10000.0, 118.0 }, new[] { 60000.0, 710.0 }, new[] { 250000.0, 3000.0 }, new[] { 1000000.0, 12000.0 } })
         {
+            // (A planet so small has no ground far enough from a camera on it for the game to let it down: there it is looked at from space.)
+            bool tiny = planet[0] < 20000.0;
             double low = planet[0], down = planet[1], planetBase = low + 1500.0 * Math.Sqrt(low / 60000.0), top = planetBase + 9000.0 * Math.Sqrt(low / 60000.0);
             double sum = 0.0, worst = 0.0, crossSum = 0.0, crossWorst = 0.0;
             int count = 0, crossCount = 0, lost = 0, crossings = 0;
-            foreach (double up in new[] { 2.0, 1200.0, 5000.0, 20000.0 })
+            foreach (double up in tiny ? new[] { 15000.0, 25000.0, 40000.0, 60000.0 } : new[] { 2.0, 1200.0, 5000.0, 20000.0 })
             {
                 V3 middle = Middle(low, up, Way);
                 Place(middle, planetBase, low > 100000.0, down);
                 var a = new List<Vector4>(); var b = new List<Vector4>(); var stand = new List<V3>();
-                foreach (double over in new[] { 0.0, 1500.0, 9000.0 })
+                foreach (double over in tiny ? new[] { 0.0, 300.0, 1800.0 } : new[] { 0.0, 1500.0, 9000.0 })
                 {
                     for (int n = 0; n < 200; n++)
                     {
                         // A place so far off, so high over the low ground, let down as the game does it.
-                        double turn = (25000.0 + 1300.0 * n) / low;
+                        double turn = tiny ? 1.2 * n / 200.0 : (25000.0 + 1300.0 * n) / low;
                         V3 spot = middle + (Way * Math.Cos(turn) + Ahead * Math.Sin(turn)) * (low + over);
                         V3 seen = spot - (spot - middle).Unit() * (Share(spot.Length()) * down);
                         a.Add(new Vector4(0f, 0f, 1f, 0f)); b.Add(new Vector4(seen.Short(), 3f)); stand.Add(spot);
@@ -426,7 +432,7 @@ float4 PSAsk(VOut i) : SV_Target
                 {
                     for (int n = 0; n < 400; n++)
                     {
-                        a.Add(new Vector4(Line(-0.35 + 0.5 * (n + 0.5) / 400).Unit().Short(), (float)radius));
+                        a.Add(new Vector4(Line(tiny ? -1.0 + 0.4 * (n + 0.5) / 400 : -0.35 + 0.5 * (n + 0.5) / 400).Unit().Short(), (float)radius));
                         b.Add(new Vector4(0f, 0f, 0f, 4f));
                     }
                 }
