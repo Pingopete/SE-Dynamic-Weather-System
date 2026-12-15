@@ -58,7 +58,6 @@ namespace WeatherSurfaces
         public static float AridDries = 0.24f;                      // how much less full the air over a desert is at the top of the stirred layer, besides what its sinking takes
         public static float AridLid = 20f;                          // K: how much warmer the air over a desert lies than its neighbours' (it sinks there): taken from what low air is worth
         public static float FogNight = 0.55f;                       // how much fuller the air gets that lies on wet ground through a still, clear night
-        public static float AridFog = 0f;
         public static float LidOver = 1.35f;                        // ordinary heaps reach this many times as high as the air is stirred
         // rain
         public static float SteadyFrom = 0.21f, SteadyBy = 2.2f;    // broad lift where steady rain begins, and how fast it comes to full
