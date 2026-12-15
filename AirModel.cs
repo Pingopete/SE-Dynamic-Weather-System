@@ -130,7 +130,7 @@ namespace WeatherSurfaces
 
         // ---- worked out once for a planet -------------------------------------------------------------------------
         public readonly float[] Region = new float[N], RiseE = new float[N], RiseN = new float[N], Colder = new float[N], Richer = new float[N];     // the land round here: metres, slopes, K colder, how much richer water is worth up there
-        public readonly float[] Country = new float[N];     // the land further round, metres: what the base of cloud keeps its height over (Level, AirModel.Tell.cs)
+        public readonly float[] Country = new float[N], Floor = new float[N];     // the land further round, metres: what the base of cloud keeps its height over; and the floor of the valleys, which fog lies on (AirModel.Tell.cs)
         public readonly float[] Clime = new float[N], Mass = new float[N];                                                                         // the day's mean sun, and the air mass this ground asks for
         public readonly float[] Drag = new float[N], Answers = new float[N], AirHeats = new float[N], AirWater = new float[N], Crags = new float[N], Arid = new float[N];
         private readonly float[] _latC = new float[CN], _climeC = new float[CN], _beltC = new float[CN], _fC = new float[CN], _cRiseE = new float[CN], _cRiseN = new float[CN], _scratchC = new float[CN];
@@ -185,6 +185,7 @@ namespace WeatherSurfaces
             Spread(_scratchC, Region);
             Smooth(_scratchC, CW, CH, CCos, LevelReach, 2);
             Spread(_scratchC, Country);
+            Floors(_scratch);
             // The slope the air feels: of ground evened over a cell and a half.
             Smooth(_scratch, W, H, Cos, 1.5f * Step, 2);
             for (int y = 0; y < H; y++)

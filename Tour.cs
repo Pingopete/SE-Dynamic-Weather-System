@@ -172,6 +172,30 @@ namespace WeatherSurfaces
             return text.ToString();
         }
 
+        /// <summary>The conditions and the model's own fields in the cells round one: along its row and along its column.</summary>
+        public static string Round(int steps, int column, int row)
+        {
+            WeatherMap.SelfCheck(steps, out string _);
+            Conditions.Clear();
+            WeatherMap.ConditionsNow();
+            var text = new StringBuilder();
+            using (ConditionsView view = Conditions.Take())
+                for (int line = 0; line < 2; line++)
+                {
+                    text.AppendLine(line == 0 ? "along the row:" : "along the column:");
+                    for (int k = -6; k <= 6; k++)
+                    {
+                        int x = (column + (line == 0 ? k : 0) + Conditions.Wide) % Conditions.Wide, y = row + (line == 1 ? k : 0);
+                        if (y < 0 || y >= Conditions.Tall)
+                            continue;
+                        Condition c = view.At(Conditions.Way(x, y));
+                        text.AppendLine(F("{0,3} {1,3} | base {2,5:0} lid {3,5:0} sheet {4,5:0} deck {5,5:0} low {6:0.000} layered {7:0.00} steady {8:0.00} drizzle {9:0.00} rising {10:0.00} open {11:0.00} | ", x, y, c.Base, c.Lid, SheetOf(c), c.Deck, c.Low, c.Layered, c.Steady, c.Drizzle, c.Rising, c.Open) + WeatherMap.TourFields(x + y * Conditions.Wide));
+                    }
+                }
+
+            return text.ToString();
+        }
+
         // How steep the heights are and how sharp the edges of closed sky: over all places with cloud, half a cell apart.
         private static void Steepness(ConditionsView view, StringBuilder text)
         {
@@ -420,6 +444,12 @@ namespace WeatherSurfaces
 
     internal sealed unsafe partial class WeatherMap
     {
+        internal static string TourFields(int i)
+        {
+            AirModel air = _now._air;
+            return string.Format(System.Globalization.CultureInfo.InvariantCulture, "cover {0:0.00} fog {1:0.00} layer {2:0.00} over {3:0} mixed {4:0} | ground {5:0} region {6:0} country {7:0} | ts {8:0.0} front {9:0.00} lift {10:0.00}", air.Cover[i], air.Fog[i], air.Layer[i], air.BaseOver[i], air.Mixed[i], air.Land.Height[i], air.Region[i], air.Country[i], air.Ts[i], air.Front[i], air.Lift[i]);
+        }
+
         internal static void TourReaches(System.Text.StringBuilder text)
         {
             AirModel air = _now._air;
