@@ -696,6 +696,25 @@ namespace WeatherSurfaces
             Conditions.Publish(into);
         }
 
+        // Whether the map in hand (Work) is another than the last one given out. The drawing slides from each map it is told of to the
+        // next, over as long as there was between them (Sky.SlideMap). Told of the same one over and over it would hurry there in
+        // half a second and stand still until the next step, which at a slow clock is a minute away. (While a field is being looked
+        // at in place of the cloud it is told each time, so that another one shows at once.)
+        private unsafe bool AnotherMap()
+        {
+            if (!_ready || WeatherState.SkyShow != 0)
+                return true;
+            fixed (byte* a = Work, b = Shared)
+            {
+                ulong* x = (ulong*)a, y = (ulong*)b;
+                for (int n = 0, end = Work.Length / 8; n < end; n++)
+                    if (x[n] != y[n])
+                        return true;
+            }
+
+            return false;
+        }
+
         // For whoever reads the fields of today's kind outside the game, where nothing is handed over.
         private void Filled()
         {
