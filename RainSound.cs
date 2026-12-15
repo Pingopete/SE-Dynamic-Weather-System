@@ -91,7 +91,7 @@ namespace WeatherSurfaces
             {
                 float setting = MathHelper.Clamp(WeatherState.RainVolume, 0f, 2f);
                 float rain = 0f;
-                if (setting > 0.001f && WeatherState.Type == WeatherState.TypeRain)
+                if (setting > 0.001f && Materials.Now.RainLoops)
                     rain = MathHelper.Clamp(WeatherState.StormHere, 0f, 1f) * (WeatherState.IndoorsHere ? 0.45f : 1f);
 
                 // The light rain's sound is all there by a quarter strength and eases back a

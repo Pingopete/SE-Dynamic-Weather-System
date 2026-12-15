@@ -484,13 +484,13 @@ namespace WeatherSurfaces
             _dropSeconds = seconds;
 
             // Drops follow how hard it is raining now, eased over a few seconds.
-            bool raining = WeatherState.Type == WeatherState.TypeRain;
+            bool raining = Materials.Now.Water;
             float want = raining ? WeatherState.Intensity : 0f;
 
             // Inside cloud there is water in the air whether or not rain is falling: a windscreen flown through cloud gathers
             // drops. A little, a fifth of what the heaviest rain gives in the thickest cloud, and only where the air is not
             // freezing the rain into snow (the same test as rain itself).
-            _inCloud = WeatherState.Type == WeatherState.TypeRain || WeatherState.Intensity <= 0f ? 0.2f * Sky.CloudHere : 0f;
+            _inCloud = Materials.Now.Water || WeatherState.Intensity <= 0f ? 0.2f * Sky.CloudHere : 0f;
             want = Math.Max(want, _inCloud);
             _dropLevel += MathHelper.Clamp(want - _dropLevel, -seconds / 3f, seconds / 3f);
 
@@ -1048,7 +1048,7 @@ namespace WeatherSurfaces
                     if (!WeatherState.SkyModel) sb.Append(" The weather model is off.");
                     if (!WeatherState.SkyDrive) sb.Append(" The model does not drive the weather here.");
                     if (!WeatherState.TerrainEnabled) sb.Append(" Terrain is switched off.");
-                    if (WeatherState.Type == WeatherState.TypeDust) sb.Append(" The material is dust.");
+                    if (!Materials.Now.LiesOnGround) sb.Append(" The material is ").Append(Materials.Now.Key).Append(".");
                     if (!WeatherMap.HereValid) sb.Append(" The model has nothing for this place yet.");
                 }
                 else

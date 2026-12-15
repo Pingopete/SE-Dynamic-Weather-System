@@ -187,7 +187,7 @@ namespace WeatherSurfaces
         /// lasts on ground as warm as it is here (Land.SnowLasts), which is hours on warm ground and weeks on frozen,
         /// counted on the planet's clock; so snow on a ship parked in the cold stays on it.
         /// </summary>
-        public static float FadeNow => FadeAuto && Type == TypeSnow && WeatherMap.HereValid
+        public static float FadeNow => FadeAuto && Materials.Now.Melts && WeatherMap.HereValid
             ? Math.Max(Land.SnowLasts(WeatherMap.HereWarmth) / Math.Max(SpeedNow, 1e-4f), DryingNow)
             : DryingNow;
         public static float SkyBright = 1f;         // how bright cloud is, as a multiple of what the game's sun gives it (1 = as lit by that sun)
@@ -630,13 +630,9 @@ namespace WeatherSurfaces
             // not at one figure, so it does not flick back and forth on a slope right at the
             // line: to snow under half a degree of frost, back to rain over a degree and a
             // half above.) Dust is a thing of its own, and is left as it is when picked.
-            if (driving && TypeAuto && Type != TypeDust)
-            {
-                if (Type == TypeRain && WeatherMap.HereWarmth < -0.5f)
-                    Type = TypeSnow;
-                else if (Type == TypeSnow && WeatherMap.HereWarmth > 1.5f)
-                    Type = TypeRain;
-            }
+            // (Which turns to which, and at what warmth, is each material's own entry in the table: Materials.cs.)
+            if (driving && TypeAuto && Materials.Now.ByTemperature)
+                Type = Materials.Now.At(WeatherMap.HereWarmth).Number;
 
             bool raining = driving && IntensityAuto;
             if (!raining && driving)
@@ -653,8 +649,9 @@ namespace WeatherSurfaces
                 RainHere = falling;
                 // (And snow the wind is throwing about at ground level, where you are standing in it: it lands on you and on
                 // what is round you as falling snow does, in bursts as each gust comes through. On top of what is falling.)
-                if (Type == TypeSnow)
-                    falling = MathHelper.Clamp(falling + 0.6f * Sky.DriftHere, 0f, 1f);
+                float lands = Materials.Now.BlownLands;
+                if (lands > 0f)
+                    falling = MathHelper.Clamp(falling + lands * Sky.DriftHere, 0f, 1f);
                 Intensity += (falling - Intensity) * 0.12f;     // ten times a second: eases over a second or so
                 if (Intensity < 0.002f && falling <= 0f)
                     Intensity = 0f;
@@ -728,8 +725,8 @@ namespace WeatherSurfaces
             if (gravity <= 0.01f)
                 return 0f; // nothing falls without gravity
 
-            // (Snow: as set for it on the Precipitation page, which is also what the curtains of snow falling from the cloud go by.)
-            float earth = type == TypeRain ? 7f : type == TypeDust ? 0.5f : MathHelper.Clamp(SnowFallSpeed, 0.3f, 8f);
+            // (Each material's Earth figure is its entry in the table. Snow's is as set for it on the Precipitation page.)
+            float earth = Materials.Of(type).FallOnEarth();
             float density = MathHelper.Clamp(airDensity, 0.25f, 2f);
             return earth * (float)Math.Sqrt(gravity / density);
         }

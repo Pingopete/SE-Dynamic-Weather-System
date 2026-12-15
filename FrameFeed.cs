@@ -271,7 +271,7 @@ namespace WeatherSurfaces
                 }
 
                 *(float*)(b + _fogPad) = amount;
-                *(float*)(b + _postRes0) = WeatherState.Type;
+                *(float*)(b + _postRes0) = Materials.Now.Number;
 
                 *(float*)(b + _envPad0) = up.X;
                 *(float*)(b + _envPad1) = up.Y;

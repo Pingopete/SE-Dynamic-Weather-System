@@ -65,17 +65,12 @@ namespace WeatherSurfaces
             set { _surfaceKind = value < KindRain || value > KindDust ? KindRain : value; }
         }
 
-        private static int TypeOf(int kind)
-        {
-            return kind == KindSnow ? WeatherState.TypeSnow : kind == KindDust ? WeatherState.TypeDust : WeatherState.TypeRain;
-        }
-
         // Whether a material is the one in use now: 0 no, 1 picked by hand, 2 chosen by the temperature.
         private static int InUse(int kind)
         {
-            if (WeatherState.Type != TypeOf(kind))
+            if (Materials.Now != Materials.OnPage(kind))
                 return 0;
-            return WeatherState.TypeAuto && kind != KindDust ? 2 : 1;
+            return WeatherState.TypeAuto && Materials.OnPage(kind).ByTemperature ? 2 : 1;
         }
 
         // How far down each group's page is scrolled. Both are kept in the settings file, so the menu
@@ -311,11 +306,11 @@ namespace WeatherSurfaces
 
                 const float inset = 0.012f;
                 float subWide = tabWide - inset * 2f / 3f, subStep = tabStep - inset * 2f / 3f, subFirst = tabFirst + inset * 2f / 3f;
-                AddSub(new Vector2(subFirst, y), subWide, "RAIN", KindRain, surface,
+                AddSub(new Vector2(subFirst, y), subWide, Materials.OnPage(KindRain).Tab, KindRain, surface,
                     surface ? "Surface, rain: wetting, puddles, drops on surfaces and glass, and rain on the visor." : "Precipitation, rain: the curtains falling from the cloud, the raindrop field round you, and (for now) the lightning and the local wind.");
-                AddSub(new Vector2(subFirst + subStep, y), subWide, "SNOW", KindSnow, surface,
+                AddSub(new Vector2(subFirst + subStep, y), subWide, Materials.OnPage(KindSnow).Tab, KindSnow, surface,
                     surface ? "Surface, snow: the layer of snow that builds up on surfaces." : "Precipitation, snow: the curtains of it falling from the cloud, and the flakes round you. Where the ground is freezing, what falls is snow.");
-                AddSub(new Vector2(subFirst + 2f * subStep, y), subWide, "DUST", KindDust, surface,
+                AddSub(new Vector2(subFirst + 2f * subStep, y), subWide, Materials.OnPage(KindDust).Tab, KindDust, surface,
                     surface ? "Surface, dust: the layer of dust that builds up on surfaces." : "Precipitation, dust: dust storms. Not built yet.");
                 y += 0.031f;
             }
@@ -458,29 +453,30 @@ namespace WeatherSurfaces
         // depends on the material.
         private void SurfacePage(ref float y)
         {
-            int kind = _surfaceKind, kindType = TypeOf(kind);
+            int kind = _surfaceKind;
             bool rain = kind == KindRain;
-            string kindName = rain ? "rain" : kind == KindSnow ? "snow" : "dust";
+            Material material = Materials.OnPage(kind);
+            string kindName = material.Key;
 
             AddSlider(ref y, "Intensity", 0f, 1f, 2, () => WeatherState.Intensity, v => WeatherState.Intensity = v, 0f,
                 new AutoSwitch(() => WeatherState.IntensityAuto, v => WeatherState.IntensityAuto = v),
                 "How hard it is coming down, for whichever material is chosen. Everything below follows it. Material builds up while this is above 0 and fades when it is 0. On auto it is the rain falling where you are, as the weather system has it and as it is drawn falling from the cloud (with \"Model drives the weather here\" on, under GLOBAL). Off auto it is what you set here, and the weather is not asked.");
 
-            AddToggle(ref y, "Use " + kindName + " now", () => WeatherState.Type == kindType, v =>
+            AddToggle(ref y, "Use " + kindName + " now", () => Materials.Now == material, v =>
                 {
                     if (v)
                     {
                         // Picked by hand: it stays, whatever the temperature says.
-                        WeatherState.Type = kindType;
+                        WeatherState.Type = material.Number;
                         WeatherState.TypeAuto = false;
                     }
-                    else if (WeatherState.Type == kindType && kind != KindDust)
+                    else if (Materials.Now == material && material.ByTemperature)
                     {
                         WeatherState.TypeAuto = true;       // handed back to the temperature
                     }
-                    else if (WeatherState.Type == kindType)
+                    else if (Materials.Now == material)
                     {
-                        WeatherState.Type = WeatherState.TypeRain;
+                        WeatherState.Type = Materials.Usual.Number;
                         WeatherState.TypeAuto = true;
                     }
                 },
@@ -488,7 +484,7 @@ namespace WeatherSurfaces
             AddToggle(ref y, "Rain or snow by temperature", () => WeatherState.TypeAuto, v => WeatherState.TypeAuto = v,
                 "What falls goes by how cold the ground is where you are, as the weather model has it (latitude, height, the kind of ground, and the sun's heating by day): snow at freezing or under, rain where it is warmer, changing over a little either side of freezing so it does not flick back and forth. Needs \"Model drives the weather here\" on. Dust is left alone when picked. Off, the material is the one switched on by hand above, on its own page.");
 
-            AddSection(ref y, rain ? "Rain: wetting" : kind == KindDust ? "Dust: build-up" : "Snow: build-up");
+            AddSection(ref y, material.BuildUpHeading);
             AddSlider(ref y, "Build time (s)", 2f, 300f, 0, () => WeatherState.BuildAuto ? WeatherState.BuildNow : WeatherState.BuildSeconds, v => WeatherState.BuildSeconds = v, 30f,
                 new AutoSwitch(() => WeatherState.BuildAuto, v => WeatherState.BuildAuto = v),
                 "Seconds for a surface facing straight into a full-strength fall to become fully covered. Lighter falls take longer in proportion, so how fast anything is covered already follows how hard it is coming down. On auto this is 20 seconds: a downpour soaks a bare surface in about that. Off auto it is what you set.");
@@ -515,7 +511,7 @@ namespace WeatherSurfaces
                     "How sharp the sky is in standing water. Where what is mirrored is on the screen it is taken from the finished picture itself, as sharp as the sky is drawn; where it is off the screen (looking steeply down, the sky mirrored is overhead), from a coarse picture of the whole sky, where a cloud's shape shows and its fine edges do not. Lower blurs it.");
             }
 
-            AddSlider(ref y, "Fade time (s)", 2f, 900f, 0, () => WeatherState.FadeAuto ? (kind == KindSnow && WeatherMap.HereValid ? Math.Max(Land.SnowLasts(WeatherMap.HereWarmth) / Math.Max(WeatherState.SpeedNow, 1e-4f), WeatherState.DryingNow) : WeatherState.DryingNow) : WeatherState.FadeSeconds, v => WeatherState.FadeSeconds = v, 120f,
+            AddSlider(ref y, "Fade time (s)", 2f, 900f, 0, () => WeatherState.FadeAuto ? (material.Melts && WeatherMap.HereValid ? Math.Max(Land.SnowLasts(WeatherMap.HereWarmth) / Math.Max(WeatherState.SpeedNow, 1e-4f), WeatherState.DryingNow) : WeatherState.DryingNow) : WeatherState.FadeSeconds, v => WeatherState.FadeSeconds = v, 120f,
                 new AutoSwitch(() => WeatherState.FadeAuto, v => WeatherState.FadeAuto = v),
                 "Seconds for a fully covered surface to clear once nothing new arrives on it. On auto it goes by the weather: about a quarter of an hour in still air under an overcast sky, sooner the more wind there is and the more sun gets through, down to about five minutes in a stiff breeze under a clear sky. Off auto it is what you set.");
 
@@ -591,7 +587,7 @@ namespace WeatherSurfaces
                 new AutoSwitch(() => WeatherState.WindSpeedAuto, v => WeatherState.WindSpeedAuto = v),
                 "Wind speed. Faster wind tilts the fall further and plasters the windward side sooner. With AUTO on it follows the game's weather and the slider is locked.");
             AddSlider(ref y, "Fall speed (m/s)", 0f, 12f, 1,
-                () => WeatherState.FallSpeedAuto ? WeatherState.AutoFallSpeed(kindType, WeatherState.Gravity, WeatherState.AirDensity) : WeatherState.FallSpeed,
+                () => WeatherState.FallSpeedAuto ? WeatherState.AutoFallSpeed(material.Number, WeatherState.Gravity, WeatherState.AirDensity) : WeatherState.FallSpeed,
                 v => WeatherState.FallSpeed = v, 1.5f,
                 new AutoSwitch(() => WeatherState.FallSpeedAuto, v => WeatherState.FallSpeedAuto = v),
                 "How fast the material falls in still air. Against the wind speed this sets how steeply it comes in. With AUTO on it is worked out from the material (snow about 1.5 m/s on Earth, dust 0.5, rain 7), this planet's gravity and its air density, and the slider is locked.");
@@ -1253,11 +1249,11 @@ namespace WeatherSurfaces
             }, () => caption, () => (surface ? _surfaceKind : _kind) == kind));
         }
 
-        private void AddMaterial(Vector2 position, string caption, int type)
+        private void AddMaterial(Vector2 position, string caption, Material material)
         {
             WsButton button = SmallButton(position, "Show and use the " + caption.ToLowerInvariant() + " surface effect. Intensity is shared by all three.", 0.08f);
             Add(button);
-            _toggles.Add(new ToggleBinding("Material " + caption, button, () => { WeatherState.Type = type; _rebuild = true; }, () => caption, () => WeatherState.Type == type));
+            _toggles.Add(new ToggleBinding("Material " + caption, button, () => { WeatherState.Type = material.Number; _rebuild = true; }, () => caption, () => Materials.Now == material));
         }
 
         public override bool Update(bool hasFocus)
@@ -1336,7 +1332,7 @@ namespace WeatherSurfaces
         private static string PrecipStatus()
         {
             var c = CultureInfo.InvariantCulture;
-            string material = WeatherState.Type == WeatherState.TypeRain ? "rain" : WeatherState.Type == WeatherState.TypeDust ? "dust" : "snow";
+            string material = Materials.Now.Key;
             bool driving = WeatherState.SkyDrive && WeatherState.SkyModel && WeatherMap.HereValid;
             var sb = new StringBuilder();
             sb.Append("Precipitation: material ").Append(material).Append(WeatherState.TypeAuto ? " (by temperature; ground here " : " (picked by hand; ground here ")

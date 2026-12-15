@@ -233,7 +233,7 @@ namespace WeatherSurfaces
                     def.SetWords(value);
                     break;
                 case SettingKind.Material:
-                    def.SetWhole(value == "dust" ? WeatherState.TypeDust : value == "rain" ? WeatherState.TypeRain : WeatherState.TypeSnow);
+                    def.SetWhole(Materials.Named(value).Number);
                     break;
             }
 
@@ -263,8 +263,7 @@ namespace WeatherSurfaces
                 case SettingKind.Whole:
                     return def.GetWhole().ToString(CultureInfo.InvariantCulture);
                 case SettingKind.Material:
-                    int type = def.GetWhole();
-                    return type == WeatherState.TypeDust ? "dust" : type == WeatherState.TypeRain ? "rain" : "snow";
+                    return Materials.Of(def.GetWhole()).Key;
                 default:
                     return def.GetWords() ?? "";
             }

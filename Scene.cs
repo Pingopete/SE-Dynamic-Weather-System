@@ -591,7 +591,7 @@ namespace WeatherSurfaces
         /// </summary>
         public static void ProbeToLog()
         {
-            if (++_probeTick % 60 != 0 || WeatherState.Type != WeatherState.TypeRain || WeatherState.Intensity <= 0f)
+            if (++_probeTick % 60 != 0 || !Materials.Now.Water || WeatherState.Intensity <= 0f)
                 return;
 
             try
@@ -2221,7 +2221,7 @@ entry.Id = entityId;
         // hitch every second; it is now spread out a millisecond an update, nearest level first.
         private static void UpdateSurfaceMap(Vector3D camera, long now)
         {
-            if (!WeatherState.RainDetailedSurfaces || WeatherState.Type != WeatherState.TypeRain || WeatherState.Intensity <= 0f)
+            if (!WeatherState.RainDetailedSurfaces || !Materials.Now.Water || WeatherState.Intensity <= 0f)
             {
                 if (_surfaces != null || !WeatherState.RainDetailedSurfaces)
                     SurfaceStatus = WeatherState.RainDetailedSurfaces ? "Detailed surfaces: waiting for rain." : "Detailed surfaces: off.";

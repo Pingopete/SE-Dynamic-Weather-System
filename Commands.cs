@@ -111,7 +111,7 @@ namespace WeatherSurfaces
                     break;
 
                 case "type":
-                    if (option == "snow" || option == "dust" || option == "rain") SetType(option);
+                    if (Materials.Known(option)) SetType(option);
                     else Say("Usage: /ws type snow|dust|rain");
                     break;
 
@@ -361,13 +361,13 @@ namespace WeatherSurfaces
 
         private static void SetType(string name)
         {
-            WeatherState.Type = name == "dust" ? WeatherState.TypeDust : name == "rain" ? WeatherState.TypeRain : WeatherState.TypeSnow;
+            WeatherState.Type = Materials.Named(name).Number;
             Say("Material: " + name + ".");
         }
 
         private static string Status()
         {
-            string type = WeatherState.Type == WeatherState.TypeDust ? "dust" : WeatherState.Type == WeatherState.TypeRain ? "rain" : "snow";
+            string type = Materials.Now.Key;
             return "intensity " + Number(WeatherState.Intensity, "0.00") + ", " + type
                 + ", wind heading " + Number(WeatherState.WindAngleNow, "0") + (WeatherState.WindDirectionAuto ? " (auto)" : "")
                 + " at " + Number(WeatherState.WindSpeedNow, "0.#") + " m/s" + (WeatherState.WindSpeedAuto ? " (auto)" : "")

@@ -6000,7 +6000,7 @@ float4 PSVolumeCopy(VOut i) : SV_Target
             public bool Shaded;                 // cloud shadow has gone into the game's own sunlight this frame
             public bool CloudShown;             // the cloud is what is shown (not one of the model's fields)
             public bool Mapped;                 // the game's shadow maps are to hand
-            public bool Dust;                   // the layer on surfaces is dust: no blown snow
+            public bool SnowBlows;              // the material in use lets lying snow blow about (dust does not: Materials.cs)
             public Vector4 NearAt, NearEast;    // the ground round the camera (NearGround), where it is known
             public Vector3 NearNorth;
             // For cloud shadow in the game's own sunlight (Shadow). That pass has never been handed the snow's settings, the
@@ -6071,12 +6071,12 @@ float4 PSVolumeCopy(VOut i) : SV_Target
                 Eyes = _eyes,
                 Hazy = new Vector4(use.AirMistPatchy, CellLives(use, out float cellStep), cellStep, use.TowerEdgeRise),
                 Tall = new Vector4(use.CeilingNeeds, use.PrecipDensity, SlantNow(use), use.AnvilStream),
-                Lasts = new Vector4(use.TowerEdge2Far, use.PrecipSharp, use.PrecipRipple, use.PrecipDetail),
+                Lasts = new Vector4(use.TowerEdge2Far, Materials.Rain.CurtainSharp(use), Materials.Rain.CurtainRipple(use), Materials.Rain.CurtainDetail(use)),
                 Gusty = frame.Gusty,
                 HerePos = frame.HerePos,
                 Falls = frame.Falls,
                 Falls2 = frame.Falls2,
-                Falls3 = new Vector4(MathHelper.Lerp(use.RainStreakWidth, use.SnowFlakeSize, frame.Flakes), MathHelper.Lerp(use.RainStreakShow, use.SnowFlakeShow, frame.Flakes),
+                Falls3 = new Vector4(Materials.Seen(use, frame.Flakes, m => m.Size), Materials.Seen(use, frame.Flakes, m => m.Shown),
                     instead?.SkyLight ?? use.SkyLight, instead?.SkyLightKeeps ?? use.SkyLightKeeps),
                 FallsSide = new Vector4(frame.FallsSide.X, frame.FallsSide.Y, frame.FallsSide.Z, instead?.SkyMirror ?? use.SkyMirror),
                 FallsNorth = new Vector4(frame.FallsNorth.X, frame.FallsNorth.Y, frame.FallsNorth.Z, instead?.SkyMirrorSharp ?? use.SkyMirrorSharp),
@@ -6110,7 +6110,7 @@ float4 PSVolumeCopy(VOut i) : SV_Target
             // rain was walked with the cloud; with the rain in a pass of its own there is nothing left for the other way to be right about,
             // and switched off it drew the same cloud two ways, blurred over the ground and sharp against the sky.)
             // (Blown snow: none when the layer on surfaces is dust, which has its own storms to come.)
-            data.Drifty = new Vector4(frame.Dust ? 0f : use.SnowDrift, use.SnowDriftHeight, use.SnowDriftWind, use.SnowDriftFar);
+            data.Drifty = new Vector4(frame.SnowBlows ? use.SnowDrift : 0f, use.SnowDriftHeight, use.SnowDriftWind, use.SnowDriftFar);
             data.DriftMore = new Vector4(Math.Max(frame.OverGround, 0f), Math.Max(frame.WindSteady, 0f), use.SnowDriftLikely, instead?.DriftWhite ?? use.SnowDriftWhite);
             // (The ground round the camera, as the game has it: for the blown snow to lie on.)
             data.NearAt = frame.NearAt;
@@ -6118,8 +6118,8 @@ float4 PSVolumeCopy(VOut i) : SV_Target
             data.NearNorth = new Vector4(frame.NearNorth, instead?.DriftBright ?? use.SnowDriftBright);
             // (How bright snow on the ground is: up to 2.2 times goes into its colour, in the ground's own shader; the rest is lit brighter.)
             data.SnowLook = new Vector4(instead?.SnowLit ?? Math.Max(use.SnowBright / 2.2f, 1f), 0f, 0f, 0f);
-            data.Snowy = new Vector4(use.SnowSharp, use.SnowDetail, use.SnowRipple, use.FarRedden);
-            data.Trust2 = new Vector4(use.SnowDensity, use.CloudOvercast, instead?.RainSoften ?? use.RainSoften, use.SnowFallSpeed);         // the air is built up over frames in the keeping, and taken from there
+            data.Snowy = new Vector4(Materials.Snow.CurtainSharp(use), Materials.Snow.CurtainDetail(use), Materials.Snow.CurtainRipple(use), use.FarRedden);
+            data.Trust2 = new Vector4(use.SnowDensity, use.CloudOvercast, instead?.RainSoften ?? use.RainSoften, Materials.Snow.CurtainFall(use));         // the air is built up over frames in the keeping, and taken from there
             return data;
         }
 
@@ -6213,7 +6213,7 @@ float4 PSVolumeCopy(VOut i) : SV_Target
             frame.CloudShown = cloud;
             frame.Mapped = mapped;
             frame.TrustSnow = _flakes;
-            frame.Dust = WeatherState.Type == WeatherState.TypeDust;
+            frame.SnowBlows = Materials.Now.SnowBlows;
             if (nearKnown)
             {
                 frame.NearAt = new Vector4((Vector3)(nearMiddle - ShelterFeed.CameraNow), NearGround.Side * NearGround.Cell * 0.5f);
@@ -7211,7 +7211,8 @@ float4 PSVolumeCopy(VOut i) : SV_Target
         /// <summary>How many times as far behind its cloud what falls is left for being that much snow (snow falls so much slower than rain's 8 m/s).</summary>
         private static float Slower(float snow)
         {
-            return 8f / MathHelper.Lerp(8f, Resolved.Now.SnowFallSpeed, MathHelper.Clamp(snow, 0f, 1f));
+            Resolved use = Resolved.Now;
+            return Materials.Rain.CurtainFall(use) / Materials.Seen(use, MathHelper.Clamp(snow, 0f, 1f), m => m.CurtainFall);
         }
 
         // The weather map (cloud, rain, wind east, wind north) at a place on it, between its four nearest cells.
@@ -7329,7 +7330,7 @@ float4 PSVolumeCopy(VOut i) : SV_Target
             float raised = (broad + Math.Max(lifted.X * WeatherMap.GroundLift - broad, 0f) * Sat(lifted.W * 1.8f) + lifted.Y * WeatherMap.DryLift) / depth;
             float room = Sat((1f - raised - 0.07f - shallow) / Math.Max(0.93f - shallow, 0.05f));
             float formZ = use.ConvectionSize * 4f, formW = use.ConvectionAmount;
-            float tallX = use.CeilingNeeds, sharp = MathHelper.Lerp(use.PrecipSharp, use.SnowSharp, snow);
+            float tallX = use.CeilingNeeds, sharp = Materials.Seen(use, snow, m => m.CurtainSharp);
 
             Vector3 east = Vector3.Normalize(new Vector3(-way.Z, 0f, way.X) + new Vector3(1e-5f, 0f, 0f)), north = Vector3.Cross(east, way);
             Vector3 carried = (east * ((cell.Z - 0.5f) * 80f) + north * ((cell.W - 0.5f) * 80f)) * (use.CloudDrift * Planets.Now.LowGround / 35f);
@@ -7369,7 +7370,7 @@ float4 PSVolumeCopy(VOut i) : SV_Target
             if (rate <= 0f)
                 return 0f;
 
-            float detail = MathHelper.Lerp(use.PrecipDetail, use.SnowDetail, snow);
+            float detail = Materials.Seen(use, snow, m => m.CurtainDetail);
             if (detail > 0.001f)
             {
                 float cores = TurnsOf(PuffAt(puff, seatOne / 3200f + new Vector3(0.15f, 0.55f, 0.35f)).Y, PuffAt(puff, seatTwo / 3200f + new Vector3(0.75f, 0.05f, 0.65f)).Y, turn, 0.5f);
@@ -7444,7 +7445,7 @@ float4 PSVolumeCopy(VOut i) : SV_Target
                 rate = RainsHere(making.Result, rel + blown, planetW, (float)_drift, snowShare) * ramp * (float)Math.Exp(-fallen * dries / 400f);
 
                 // The gusts' sheets, as drawn (the rain part of AirWalk).
-                float ripples = WeatherSurfaces.Gusts.Strength * MathHelper.Lerp(use.PrecipRipple, use.SnowRipple, snowShare);
+                float ripples = WeatherSurfaces.Gusts.Strength * Materials.Seen(use, snowShare, m => m.CurtainRipple);
                 if (ripples > 0.001f && rate > 0f)
                 {
                     Vector3 set = WeatherSurfaces.Gusts.Wrapped(place + (Vector3D)blown, 4096.0) - WeatherSurfaces.Gusts.DriftWrapped(4096.0);
@@ -7559,7 +7560,7 @@ float4 PSVolumeCopy(VOut i) : SV_Target
             float now = 0f;
             try
             {
-                bool can = WeatherState.Type != WeatherState.TypeDust && !WeatherState.IndoorsHere && WeatherState.AirPressure > 0.05f && WeatherMap.HereValid;
+                bool can = Materials.Now.SnowBlows && !WeatherState.IndoorsHere && WeatherState.AirPressure > 0.05f && WeatherMap.HereValid;
                 float amount = use.SnowDrift;
                 float lying = Sat(WeatherMap.HereSnow * 2.5f);
                 if (can && amount > 0.001f && lying > 0.05f)
@@ -7611,8 +7612,9 @@ float4 PSVolumeCopy(VOut i) : SV_Target
                 // (RainStopped), so from inside, the rain is still seen falling outside. Only where
                 // there is no map of the grid to go by is it turned off indoors.
                 bool blind = WeatherState.IndoorsHere && (ShelterFeed.RoomView == null || ShelterFeed.RoomCount == 0);
+                Material falling = Materials.Now;
                 float want = blind ? 0f
-                    : WeatherState.Type != WeatherState.TypeDust ? MathHelper.Clamp(WeatherState.StormHere, 0f, 1f) * MathHelper.Lerp(use.RainStreaks, use.SnowFlakes, _flakes) : 0f;
+                    : falling.SeenFalling ? MathHelper.Clamp(WeatherState.StormHere, 0f, 1f) * Materials.Seen(use, _flakes, m => m.Many) : 0f;
                 WeatherState.RainStreaksNow = want;
 
                 // Rain or snow: whichever is falling here (by how cold the ground is, or as picked). One figure drives both,
@@ -7621,11 +7623,11 @@ float4 PSVolumeCopy(VOut i) : SV_Target
                 // carries a flake several times as far sideways as a drop). And each has its own settings for how many there
                 // are, how big, how far off they are drawn and the rest: what is used is the one's or the other's, or between
                 // the two for the few seconds one is turning to the other.
-                bool snowing = WeatherState.Type == WeatherState.TypeSnow;
-                _flakes += ((snowing ? 1f : 0f) - _flakes) * Math.Min(1f, seconds * 0.7f);
+                bool snowing = falling.Flakes > 0f;
+                _flakes += (falling.Flakes - _flakes) * Math.Min(1f, seconds * 0.7f);
                 if (_flakes < 0.003f && !snowing)
                     _flakes = 0f;
-                float asMany = MathHelper.Lerp(use.RainStreaks, use.SnowFlakes, _flakes);
+                float asMany = Materials.Seen(use, _flakes, m => m.Many);
 
                 // On auto, how many drops there are goes by the rain where each drop is, not where the camera is (the card's
                 // map of the rain round the camera, PSRainMap): two to a place in the heaviest rain, as before. So what is
@@ -7641,7 +7643,7 @@ float4 PSVolumeCopy(VOut i) : SV_Target
                     // the camera whenever the answer was late or could not be read, which on some machines is always, and then they
                     // were all round the camera as before, curtain or no curtain.)
                     bool any = asked ? _hereAround > 0.002f : true;
-                    scale = WeatherState.Type != WeatherState.TypeDust && any ? Math.Min(asMany, 12f) : 0f;      // (the setting is the scale: so many drops to a place where the rain is at its heaviest)
+                    scale = falling.SeenFalling && any ? Math.Min(asMany, 12f) : 0f;      // (the setting is the scale: so many drops to a place where the rain is at its heaviest)
                 }
 
                 WeatherState.RainStreaksAround = scale;
@@ -7683,28 +7685,28 @@ float4 PSVolumeCopy(VOut i) : SV_Target
                 if (lean.LengthSquared() > 9f)
                     lean *= 3f / lean.Length();
                 {
-                    float pace = MathHelper.Lerp(use.RainStreakSpeed, use.SnowFlakeSpeed, _flakes);
+                    float pace = Materials.Seen(use, _flakes, m => m.Pace);
                     Vector2 carried = (leanWhole - lean) * (down * pace * seconds);
                     _blownEast = (_blownEast + carried.X) % 960.0;
                     _blownNorth = (_blownNorth + carried.Y) % 960.0;
                 }
                 _lean += (lean - _lean) * Math.Min(1f, seconds * 1.5f);     // (a gust leans it over a second, not at once)
-                _fallen = (_fallen + down * MathHelper.Lerp(use.RainStreakSpeed, use.SnowFlakeSpeed, _flakes) * seconds) % 1024.0;
+                _fallen = (_fallen + down * Materials.Seen(use, _flakes, m => m.Pace) * seconds) % 1024.0;
                 _rainWay = new Vector4(through.LengthSquared() > 0.01f ? Vector3.Normalize(through) : -up,
-                    MathHelper.Lerp(use.RainStreakLamp, use.SnowFlakeLamp, _flakes));
+                    Materials.Seen(use, _flakes, m => m.LampLit));
 
                 // A drop is seen as a streak as long as it falls while the eye takes one look: about a thirtieth of a second.
                 // (A flake, falling a metre or two a second, goes five centimetres or so in that time: a soft dot a little drawn out
                 // down its path, not a streak. The setting for how long a streak is is the rain's.)
-                float length = MathHelper.Lerp(MathHelper.Clamp(down * 0.033f, 0.15f, 3f) * use.RainStreakLength, MathHelper.Clamp(down * 0.033f, 0.04f, 0.5f), _flakes);
+                float length = MathHelper.Lerp(Materials.Rain.Length(use, down), Materials.Snow.Length(use, down), _flakes);
                 _falls = new Vector4(_lean.X, _lean.Y, _fallsFollow ? 1f : 0f, _fallsShown);
                 _falls2 = new Vector4((float)_fallen, use.SkyMirrorDull, length, use.RainStreakLight);
                 _fallsSide = new Vector4(east, 0f);
                 _fallsNorth = new Vector4(north, 0f);
-                _fallsUp = new Vector4(up, MathHelper.Lerp(use.RainStreakGrow, use.SnowFlakeGrow, _flakes));
+                _fallsUp = new Vector4(up, Materials.Seen(use, _flakes, m => m.Grows));
                 var fieldAt = new Vector3D(_walked.X - _blownEast, _walked.Y - _blownNorth, _walked.Z);
                 fieldAt = new Vector3D(fieldAt.X - Math.Floor(fieldAt.X / 960.0) * 960.0, fieldAt.Y - Math.Floor(fieldAt.Y / 960.0) * 960.0, fieldAt.Z);
-                _fallsAt = new Vector4((Vector3)fieldAt, MathHelper.Lerp(use.RainStreakFar, use.SnowFlakeFar, _flakes));
+                _fallsAt = new Vector4((Vector3)fieldAt, Materials.Seen(use, _flakes, m => m.Far));
             }
             catch
             {
@@ -8147,6 +8149,7 @@ float4 PSVolumeCopy(VOut i) : SV_Target
                                 FallsAt = new Vector4(13.3f, 7.1f, 4.9f, use.RainStreakFar),
                                 RainWay = new Vector4(Vector3.Normalize(-out_ + east * 0.35f), 1f),
                                 TrustSnow = MathHelper.Clamp(TestSnow, 0f, 1f),
+                                SnowBlows = true,       // (the made-up frame has never been dust, whatever the material in use is: its pictures do not go by that)
                                 Rooms = TestRoof > 0.5f ? 1f : 0f,
                                 OverGround = 2f,
                                 WindSteady = 12f,

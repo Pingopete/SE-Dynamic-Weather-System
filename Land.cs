@@ -309,7 +309,7 @@ namespace WeatherSurfaces
         {
             try
             {
-                bool wanted = WeatherState.SkyModel && WeatherState.SkyDrive && WeatherState.TerrainEnabled && WeatherState.Type != WeatherState.TypeDust && WeatherMap.HereValid;
+                bool wanted = WeatherState.SkyModel && WeatherState.SkyDrive && WeatherState.TerrainEnabled && Materials.Now.LiesOnGround && WeatherMap.HereValid;
                 if (!wanted)
                 {
                     if (Near.Laid || Far.Laid)

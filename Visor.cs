@@ -244,7 +244,7 @@ namespace WeatherSurfaces
                 // back from third person, it starts dry and wets as the rain lands on it. (It used to be
                 // kept going all the time it rained, seen or not.)
                 // The visor itself (its frame, grime, glare, breath) shows whenever it is down, rain or not.
-                _wanted = WeatherState.Type == WeatherState.TypeRain;
+                _wanted = Materials.Now.Water;
                 _shown = helmet && firstPerson;
 
                 MyEntity carried = (session.ControlledEntity?.Entity as MyEntity)?.GetTopMostParent() ?? character;
@@ -313,12 +313,12 @@ namespace WeatherSurfaces
         private static void GrowSnow(float seconds)
         {
             _snowOpen += MathHelper.Clamp(_open - _snowOpen, -seconds / 0.4f, seconds / 0.4f);
-            bool snowing = WeatherState.Type == WeatherState.TypeSnow && WeatherState.AirPressure > 0.05f && !WeatherState.IndoorsHere;
+            bool snowing = Materials.Now.FlakesOnVisor && WeatherState.AirPressure > 0.05f && !WeatherState.IndoorsHere;
             float falls = snowing ? MathHelper.Clamp(WeatherState.StormHere, 0f, 1f) : 0f;
             float driven = MathHelper.Clamp(_easedAir.Length() / 10f, 0f, 1f);
             // (And the snow the wind is throwing about along the ground, when you are standing in a gust of it: with no snow
             // falling at all, a ground blizzard still plasters the side of the visor it comes at.)
-            float blown = WeatherState.Type != WeatherState.TypeDust ? Sky.DriftHere : 0f;
+            float blown = Materials.Now.SnowBlows ? Sky.DriftHere : 0f;
             float lands = MathHelper.Clamp((falls * (0.45f + 0.55f * driven) + blown * 0.9f) * _snowOpen, 0f, 1f) * MathHelper.Clamp(WeatherState.VisorSnow, 0f, 3f);
             _snowOn += (MathHelper.Clamp(lands, 0f, 1f) - _snowOn) * Math.Min(1f, seconds * 2f);
 
@@ -500,7 +500,7 @@ namespace WeatherSurfaces
             {
                 float cold = MathHelper.Clamp(-WeatherMap.HereWarmth / 12f, 0f, 1f);
                 float damp = MathHelper.Clamp(WeatherMap.HereDamp, 0f, 1f);
-                float snowing = WeatherState.Type == WeatherState.TypeSnow ? MathHelper.Clamp(WeatherState.StormHere, 0f, 1f) : 0f;
+                float snowing = Materials.Now.FrostsVisor ? MathHelper.Clamp(WeatherState.StormHere, 0f, 1f) : 0f;
                 // (And the wind: driven air brings more water to the glass and takes more heat from it.)
                 float driven = MathHelper.Clamp(_easedAir.Length() / 12f, 0f, 1f);
                 towards = cold * MathHelper.Clamp(0.2f + 0.6f * damp + 0.4f * snowing + 0.35f * driven + 0.35f * Sky.DriftHere, 0f, 1f);

@@ -227,7 +227,7 @@ namespace WeatherSurfaces
         {
             // The strength set by hand. What is saved is the hand value whoever has the strength just now, which is why it is written through its own reading.
             Number("intensity", nameof(WeatherState.Intensity), () => WeatherState.Intensity, v => WeatherState.Intensity = v, 0f, 0f, 1f).Old("amount").Writes(() => WeatherState.IntensityToSave).Slider(MenuPage.Surface, "Intensity", 0f, 1f, 2).AutoBy(nameof(WeatherState.IntensityAuto));
-            Material("type", nameof(WeatherState.Type), () => WeatherState.Type, v => WeatherState.Type = v, WeatherState.TypeSnow);
+            Material("type", nameof(WeatherState.Type), () => WeatherState.Type, v => WeatherState.Type = v, Materials.Snow.Number);
             Switch("fallSpeedAuto", nameof(WeatherState.FallSpeedAuto), () => WeatherState.FallSpeedAuto, v => WeatherState.FallSpeedAuto = v, false);
             Switch("windDirectionAuto", nameof(WeatherState.WindDirectionAuto), () => WeatherState.WindDirectionAuto, v => WeatherState.WindDirectionAuto = v, false);
             Number("windAngle", nameof(WeatherState.WindAngle), () => WeatherState.WindAngle, v => WeatherState.WindAngle = v, 0f, 0f, 360f).Slider(MenuPage.Surface, "Direction (deg)", 0f, 360f, 0).In("deg").AutoBy(nameof(WeatherState.WindDirectionAuto));
