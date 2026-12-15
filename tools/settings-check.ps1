@@ -83,6 +83,7 @@ public static class WsSettingsCheck
         public Type Settings, State, Menu;
         public MethodInfo Load, Apply, Serialize, Snapshot, Restore, SaveNow, SavePreset, LoadPreset;
         public FieldInfo Snow, LastWritten, Group, Kind, SurfaceKind, ScrollAt;
+        public float[][] Looks;     // what the edges of the new cloud look like (CloudLooks.Now): numbers that are kept beside WeatherState's fields and not among them. None in a build without them.
         public Dictionary<string, FieldInfo> Fields = new Dictionary<string, FieldInfo>();
 
         public Side(string name, Assembly plugin)
@@ -105,6 +106,8 @@ public static class WsSettingsCheck
             Kind = Need(Menu.GetField("_kind", All), "WsMenu._kind");
             SurfaceKind = Need(Menu.GetField("_surfaceKind", All), "WsMenu._surfaceKind");
             ScrollAt = Need(Menu.GetField("ScrollAt", All), "WsMenu.ScrollAt");
+            Type looks = plugin.GetType("WeatherSurfaces.CloudLooks", false);
+            Looks = looks == null ? new float[0][] : (float[][])Need(looks.GetField("Now", All), "CloudLooks.Now").GetValue(null);
             foreach (FieldInfo f in State.GetFields(BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static))
             {
                 if (f.IsLiteral || f.IsInitOnly) continue;
@@ -135,6 +138,8 @@ public static class WsSettingsCheck
             all["(menu) surface page"] = SurfaceKind.GetValue(null);
             float[] scroll = (float[])ScrollAt.GetValue(null);
             for (int i = 0; i < scroll.Length; i++) all["(menu) scroll " + i] = scroll[i];
+            for (int k = 0; k < Looks.Length; k++)
+                for (int n = 0; n < Looks[k].Length; n++) all["(looks) " + k + " " + n] = Looks[k][n];
             return all;
         }
 
@@ -151,6 +156,8 @@ public static class WsSettingsCheck
             SurfaceKind.SetValue(null, all["(menu) surface page"]);
             float[] scroll = (float[])ScrollAt.GetValue(null);
             for (int i = 0; i < scroll.Length; i++) scroll[i] = (float)all["(menu) scroll " + i];
+            for (int k = 0; k < Looks.Length; k++)
+                for (int n = 0; n < Looks[k].Length; n++) Looks[k][n] = (float)all["(looks) " + k + " " + n];
             LastWritten.SetValue(null, null);
         }
     }
@@ -420,6 +427,15 @@ public static class WsSettingsCheck
             File.WriteAllText(file, key + "=" + (builtIn == key + "=1" ? "0" : "1") + "\r\n");
             now.Load.Invoke(null, null);
             string set = LineOf(now.Text(), key);
+            if (set == builtIn)
+            {
+                // (Built in at the lowest it can be, and held there: higher, then.)
+                now.Put(fresh);
+                File.WriteAllText(file, key + "=2\r\n");
+                now.Load.Invoke(null, null);
+                set = LineOf(now.Text(), key);
+            }
+
             now.Put(fresh);
             File.WriteAllText(file, set + "\r\n");
             now.Load.Invoke(null, null);

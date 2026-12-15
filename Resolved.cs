@@ -489,7 +489,7 @@ namespace WeatherSurfaces
             AirGrid, PrecipSlantAuto, StarFade, RainGlassOnly, VanillaIndoors, ShelterEnabled, TerrainEnabled, DebugView;
 
         // The choices: which of a list, counted from 0. (Type is what is falling: WeatherState.TypeSnow and the rest.)
-        public int SkyShow, Shape3Kind, Shape4Kind, IceKind, TowerEdgeKind, TowerEdge2Kind, Type;
+        public int SkyShow, Shape3Kind, Shape4Kind, IceKind, TowerEdgeKind, TowerEdge2Kind, WxLook, Type;
 #pragma warning restore 0649
 
         // Every value above again as a number, in the table's order: for telling whether anything has changed.
