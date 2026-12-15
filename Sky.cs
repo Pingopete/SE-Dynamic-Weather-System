@@ -5846,8 +5846,8 @@ float4 PSVolumeCopy(VOut i) : SV_Target
         private static ShaderResourceView _rainMapView;
         private static volatile float _hereAround, _hereCloud;
 
-        /// <summary>How thick the cloud is where the camera is, 0 (clear air) to 1, as drawn; 0 if it is not known just now.</summary>
-        public static float CloudHere => _hereTicks != 0 && System.Diagnostics.Stopwatch.GetTimestamp() - _hereTicks < System.Diagnostics.Stopwatch.Frequency ? _hereCloud : 0f;
+        /// <summary>How thick the cloud is where the camera is, 0 (clear air) to 1, as drawn; 0 if it is not known just now, and where there is no air for cloud.</summary>
+        public static float CloudHere => Planets.AirHere && _hereTicks != 0 && System.Diagnostics.Stopwatch.GetTimestamp() - _hereTicks < System.Diagnostics.Stopwatch.Frequency ? _hereCloud : 0f;
         private static Texture2D _here, _hereCopy;
         private static RenderTargetView _hereTarget;
         private static ShaderResourceView _hereView;
@@ -7878,7 +7878,7 @@ float4 PSVolumeCopy(VOut i) : SV_Target
             float now = 0f;
             try
             {
-                bool can = Materials.Now.SnowBlows && !WeatherState.IndoorsHere && WeatherState.AirPressure > 0.05f && WeatherMap.HereValid;
+                bool can = Materials.Now.SnowBlows && !WeatherState.IndoorsHere && WeatherState.WeatherAir > 0.05f && WeatherMap.HereValid;
                 float amount = use.SnowDrift;
                 float lying = Sat(WeatherMap.HereSnow * 2.5f);
                 if (can && amount > 0.001f && lying > 0.05f)
@@ -7929,7 +7929,9 @@ float4 PSVolumeCopy(VOut i) : SV_Target
                 // it off: each drop is left out by itself if a grid's blocks stand in the rain's way
                 // (RainStopped), so from inside, the rain is still seen falling outside. Only where
                 // there is no map of the grid to go by is it turned off indoors.
-                bool blind = WeatherState.IndoorsHere && (ShelterFeed.RoomView == null || ShelterFeed.RoomCount == 0);
+                // (And where there is no air there is nothing falling round the camera to be drawn at all, whatever the map has for
+                // the planet's ground far below.)
+                bool bare = !Planets.AirHere, blind = bare || WeatherState.IndoorsHere && (ShelterFeed.RoomView == null || ShelterFeed.RoomCount == 0);
                 Material falling = Materials.Now;
                 float want = blind ? 0f
                     : falling.SeenFalling ? MathHelper.Clamp(WeatherState.StormHere, 0f, 1f) * Materials.Seen(use, _flakes, m => m.Many) : 0f;
@@ -7970,7 +7972,8 @@ float4 PSVolumeCopy(VOut i) : SV_Target
                 if (_fallsShown < 0.003f && scale <= 0f)
                     _fallsShown = 0f;
                 _fallsFollow = follows;
-                FallsStatus = blind ? "Falling drops: off (indoors, with no map of the grid to go by)."
+                FallsStatus = bare ? "Falling drops: none, there is no air here."
+                    : blind ? "Falling drops: off (indoors, with no map of the grid to go by)."
                     : follows ? "Falling drops: each goes by the rain where it is. Rain at the camera " + _hereRain.ToString("0.00", System.Globalization.CultureInfo.InvariantCulture)
                         + ", the most within reach " + _hereAround.ToString("0.00", System.Globalization.CultureInfo.InvariantCulture) + " (each is the rain times Amount)."
                     : "Falling drops: by the rain at the camera only (the graphics card has not answered with its map of the rain).";

@@ -509,13 +509,31 @@ namespace WeatherSurfaces
         /// <summary>
         /// Air pressure at the camera, 0 in vacuum to 1 at a full atmosphere. This is the game's own air
         /// density there (the value that drives atmospheric thrusters and parachutes), the same reading
-        /// Realistic Sound Plus muffles sound by at its default settings. Weather needs air: every
-        /// effect thins out with this.
+        /// Realistic Sound Plus muffles sound by at its default settings. It is the game's and stays so; what
+        /// the weather goes by is <see cref="WeatherAir"/>.
         /// </summary>
         public static float AirPressure = 1f;
 
-        /// <summary>How hard the storm is acting here: its intensity, less where the air is thin, nothing in vacuum.</summary>
-        public static float StormHere => Intensity * AirPressure;
+        // Weather needs air, and whether there is any is not for the pressure to say: that is the sky planet's where the camera
+        // is, and a moon without an atmosphere can stand in it. The planet's record says it, from the planets' definitions
+        // (Planets.AirHere). These four are what every effect goes by; nothing else asks Intensity, AirPressure or AirDensity
+        // what the weather is doing. (tools\planet-check.ps1 reads the sources for that.)
+
+        /// <summary>How much air there is here for weather to be in: the game's own pressure, and none where the record says there is no air.</summary>
+        public static float WeatherAir => Planets.AirHere ? AirPressure : 0f;
+
+        /// <summary>The same of the density (which goes over 1 on some planets): how hard air going by pushes on drops and snow.</summary>
+        public static float WeatherDensity => Planets.AirHere ? AirDensity : 0f;
+
+        /// <summary>
+        /// The storm strength in use where the camera is: Intensity, and nothing where there is no air for weather, also when
+        /// it has been set by hand. (Intensity itself is the setting, or what the model has put in its place: it is only shown
+        /// and set.)
+        /// </summary>
+        public static float StrengthHere => Planets.AirHere ? Intensity : 0f;
+
+        /// <summary>How hard the storm is acting here: its strength, less where the air is thin, nothing in vacuum.</summary>
+        public static float StormHere => StrengthHere * AirPressure;
 
         /// <summary>Flow seen by anything standing still: wind plus fall, m/s.</summary>
         public static Vector3 GroundFlow = Vector3.Down;
@@ -583,7 +601,7 @@ namespace WeatherSurfaces
             Vector3 pull = -up * (SizeGravity[size] * MathHelper.Clamp(Gravity, 0f, 1.5f));
 
             float airSpeed = airPastObject.Length();
-            float push = airSpeed * SizeWind[size] * MathHelper.Clamp(AirDensity, 0f, 2f) * RainWindPush;
+            float push = airSpeed * SizeWind[size] * MathHelper.Clamp(WeatherDensity, 0f, 2f) * RainWindPush;
             Vector3 blown = airPastObject * push;
             float blownSpeed = airSpeed * push;
             if (blownSpeed > SizeMaxWind[size])
@@ -598,20 +616,22 @@ namespace WeatherSurfaces
             return rate * (t * t * (3f - 2f * t));
         }
 
+        // The drop amount the weather here calls for. Thin air holds fewer drops; vacuum none. The amount is what falls, so
+        // drops go one by one and shrink as they go, instead of all fading together.
+        internal static float DropAmountWanted => (RainDropAmountAuto ? AutoDropAmount(StrengthHere) : RainDropAmount) * WeatherAir;
+
         // Called ten times a second. The automatic amount follows the intensity over a few
         // seconds instead of jumping with it.
         private static void UpdateDropAmount()
         {
             if (!RainDropAmountAuto)
             {
-                RainDropAmountNow = RainDropAmount * AirPressure;
+                RainDropAmountNow = DropAmountWanted;
                 _dropAmountStarted = false;
                 return;
             }
 
-            // Thin air holds fewer drops; vacuum none. The amount is what falls, so drops go one by
-            // one and shrink as they go, instead of all fading together.
-            float target = AutoDropAmount(Intensity) * AirPressure;
+            float target = DropAmountWanted;
             if (!_dropAmountStarted)
             {
                 RainDropAmountNow = target;
@@ -664,7 +684,9 @@ namespace WeatherSurfaces
                 Type = Materials.Now.At(WeatherMap.HereWarmth).Number;
 
             bool raining = driving && IntensityAuto;
-            if (!raining && driving)
+            if (!driving)
+                RainHere = 0f;
+            else if (!raining)
                 RainHere = Sky.RainAt(position, out float seen) ? seen : WeatherMap.HereRain;
             if (raining)
             {
@@ -701,7 +723,7 @@ namespace WeatherSurfaces
             float overhead = MathHelper.Clamp((cover - 0.3f) / 0.5f, 0f, 1f);
             if (SkyModel && WeatherMap.HereValid)
                 overhead = Math.Max(overhead, MathHelper.Clamp(WeatherMap.HereRain * 3f, 0f, 1f));
-            overhead *= MathHelper.Clamp(AirPressure * 4f, 0f, 1f);
+            overhead *= MathHelper.Clamp(WeatherAir * 4f, 0f, 1f);
             Overcast += (overhead - Overcast) * 0.05f;
             AmbientDim = 1f - 0.85f * MathHelper.Clamp(CloudOvercast, 0f, 1f) * Overcast;
             OvercastStatus = "Overhead: the model has " + (WeatherMap.HereValid ? WeatherMap.HereCloud : 0f).ToString("0.00", System.Globalization.CultureInfo.InvariantCulture)
@@ -733,6 +755,11 @@ namespace WeatherSurfaces
             {
                 ReadGameWeather(position, ref angle, ref speed);
             }
+
+            // (Wind is air going by. Where there is none nothing blows, whatever the model has for the planet below and whatever
+            // is set by hand.)
+            if (!Planets.AirHere)
+                speed = 0f;
 
             // The wind just here is the steady wind made gusty: faster as a gust passes, slacker
             // in the lull after it (see Gusts). Everything near the camera goes by the gusty one.

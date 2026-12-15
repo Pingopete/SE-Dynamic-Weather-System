@@ -309,7 +309,9 @@ namespace WeatherSurfaces
         {
             try
             {
-                bool wanted = WeatherState.SkyModel && WeatherState.SkyDrive && WeatherState.TerrainEnabled && Materials.Now.LiesOnGround && WeatherMap.HereValid;
+                // (The planet's own ground, so whatever body it is looked at from: its snow is seen from its moon too. The ground
+                // of the moon is never painted: Planets.Terrain.)
+                bool wanted = WeatherState.SkyModel && WeatherState.SkyDrive && WeatherState.TerrainEnabled && Materials.Now.LiesOnGround && WeatherMap.UnderKnown;
                 if (!wanted)
                 {
                     if (Near.Laid || Far.Laid)

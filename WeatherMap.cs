@@ -254,8 +254,19 @@ namespace WeatherSurfaces
         /// <summary>
         /// What the model has where the camera is, for the surface effects: whether there is anything
         /// to go by, rain from 0 to 1, how much cloud, and the wind in the world, m/s.
+        ///
+        /// On a moon or planet without air there is nothing to go by (Planets.Now.Bare): the model goes on with the weather of
+        /// the planet close by, whose cloud is seen from there, but what it has for the ground of that planet straight under
+        /// the camera is not the weather of the moon.
         /// </summary>
-        public static volatile bool HereValid;
+        public static bool HereValid { get => _underKnown && Planets.Now.Bare == null; set => _underKnown = value; }
+
+        /// <summary>
+        /// Whether the model has anything for the planet's own ground under the camera, from however far off and from whatever
+        /// body it is looked at: for what is drawn on that ground (Land), and for nothing that happens where the camera is.
+        /// </summary>
+        public static bool UnderKnown => _underKnown;
+        private static volatile bool _underKnown;
         public static float HereRain;
         public static float HereCloud;
         public static Vector3 HereWind;
@@ -382,8 +393,10 @@ namespace WeatherSurfaces
                     _cameraWay = (Vector3)Vector3D.Normalize(camera - middle);
                 }
 
-                // (And the ground close round the camera, in detail: for what lies on it.)
-                NearGround.Update(planet, middle, camera);
+                // (And the ground close round the camera, in detail: for what lies on it. It is this planet's ground, so not from a
+                // moon or a planet without air, where the ground close by is another's and nothing blows over it.)
+                if (Planets.Now.Bare == null)
+                    NearGround.Update(planet, middle, camera);
 
                 // (And what the ground of the whole planet is like, for the model to come: Survey.cs. Its turn at the detail is after this model's own.)
                 GroundSurvey.Update(planet, model._started && model._detail >= FN);

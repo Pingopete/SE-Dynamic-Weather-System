@@ -301,7 +301,7 @@ namespace WeatherSurfaces
                 // menu is open, and once a second while anything is falling, for the note in the log (Plugin.NoteShelter,
                 // every ten seconds). (They were put together every frame, a dozen strings and more, read or not.)
                 long saidNow = System.Diagnostics.Stopwatch.GetTimestamp();
-                bool saying = MenuOpen() || (WeatherState.Intensity > 0f && saidNow - _roomSaid > System.Diagnostics.Stopwatch.Frequency);
+                bool saying = MenuOpen() || (WeatherState.StrengthHere > 0f && saidNow - _roomSaid > System.Diagnostics.Stopwatch.Frequency);
                 System.Text.StringBuilder said = saying ? new System.Text.StringBuilder() : null;
                 if (_view != null)
                 {
@@ -421,7 +421,7 @@ namespace WeatherSurfaces
         {
             get
             {
-                float t = MathHelper.Clamp((WeatherState.AirPressure - 0.02f) / 0.28f, 0f, 1f);
+                float t = MathHelper.Clamp((WeatherState.WeatherAir - 0.02f) / 0.28f, 0f, 1f);
                 return t * t * (3f - 2f * t);
             }
         }
@@ -464,6 +464,14 @@ namespace WeatherSurfaces
         {
             return WeatherState.StormHere * WeatherState.ShareOf(material);
         }
+
+        // Inside cloud there is water in the air whether or not rain is falling: a windscreen flown through cloud gathers
+        // drops. A little, a fifth of what the heaviest rain gives in the thickest cloud, and only where the air is not
+        // freezing the rain into snow (the same test as rain itself).
+        private static float CloudWets => Materials.Now.Water || WeatherState.StrengthHere <= 0f ? 0.2f * Sky.CloudHere : 0f;
+
+        /// <summary>How hard it is raining here as the drops on glass and other surfaces are to have it, 0 to 1 (they get there over a few seconds).</summary>
+        internal static float DropsWanted => Math.Max(Materials.Now.Water ? WeatherState.StrengthHere : 0f, CloudWets);
 
         private static long _simGrid;
 
@@ -560,15 +568,8 @@ namespace WeatherSurfaces
             _looseKnown = true;
 
             // Drops follow how hard it is raining now, eased over a few seconds.
-            bool raining = Materials.Now.Water;
-            float want = raining ? WeatherState.Intensity : 0f;
-
-            // Inside cloud there is water in the air whether or not rain is falling: a windscreen flown through cloud gathers
-            // drops. A little, a fifth of what the heaviest rain gives in the thickest cloud, and only where the air is not
-            // freezing the rain into snow (the same test as rain itself).
-            _inCloud = Materials.Now.Water || WeatherState.Intensity <= 0f ? 0.2f * Sky.CloudHere : 0f;
-            want = Math.Max(want, _inCloud);
-            _dropLevel += MathHelper.Clamp(want - _dropLevel, -seconds / 3f, seconds / 3f);
+            _inCloud = CloudWets;
+            _dropLevel += MathHelper.Clamp(DropsWanted - _dropLevel, -seconds / 3f, seconds / 3f);
 
             // Frost is built up, not switched on. It gathers as rain lands (at a rain rate of 1 in the
             // heaviest rain, about 45 seconds from bare to full), is stripped off by fast air in a
@@ -576,7 +577,7 @@ namespace WeatherSurfaces
             // the rain stops it goes over half a minute.
             Vector3 frostAir = _simEntry >= 0 ? _easedAir : WeatherState.Air * WeatherState.AirScale;
             float frostHold = Math.Max(WeatherState.RainFrostHold, 0.1f);
-            float frostWind = frostAir.LengthSquared() * MathHelper.Clamp(WeatherState.AirDensity, 0f, 2f) / 1600f * 4f / (frostHold * frostHold);
+            float frostWind = frostAir.LengthSquared() * MathHelper.Clamp(WeatherState.WeatherDensity, 0f, 2f) / 1600f * 4f / (frostHold * frostHold);
             // Gathering closes 95% of the gap to full in the build time, in the heaviest rain. (It used
             // to go with the rain rate as well, up to four times over, so at today's rates the
             // setting was a quarter of what it said.)
@@ -641,7 +642,7 @@ namespace WeatherSurfaces
                     Air = _easedAir,
                     Seconds = seconds,
                     Level = _dropLevel,
-                    Amount = Math.Max(WeatherState.RainDropAmountNow, 14f * _inCloud * MathHelper.Clamp(WeatherState.AirPressure, 0f, 1f)),      // (in cloud with no rain there is no amount worked out from the rain: as much as that little rain would give)
+                    Amount = Math.Max(WeatherState.RainDropAmountNow, 14f * _inCloud * MathHelper.Clamp(WeatherState.WeatherAir, 0f, 1f)),      // (in cloud with no rain there is no amount worked out from the rain: as much as that little rain would give)
                     Size = WeatherState.RainDropSize,
                     Wander = WeatherState.RainWander,
                     Vary = WeatherState.RainVary,
@@ -758,7 +759,7 @@ namespace WeatherSurfaces
             for (int i = 0; i < frame.Count; i++)
                 Put(f + FlowIndex + 4 + i * 4, frame.Entries[i].Flow, 0f);
             Put(f + RainIndex, new Vector3(WeatherState.RainDropSize, WeatherState.RainDropAmountNow, WeatherState.RainBend), WeatherState.RainGlassOnly ? 2f : 1f);
-            Put(f + AirIndex, new Vector3(WeatherState.FallSpeedNow, MathHelper.Clamp(WeatherState.AirDensity, 0f, 2f), WeatherState.AirScale), 1f);
+            Put(f + AirIndex, new Vector3(WeatherState.FallSpeedNow, MathHelper.Clamp(WeatherState.WeatherDensity, 0f, 2f), WeatherState.AirScale), 1f);
 
             // Drop travel is added up on the game thread; carry it on to the moment being drawn.
             PutMotion(f + MotionIndex, frame.GroundMoved, frame.GroundPath, frame.GroundRate, ahead);
@@ -1152,7 +1153,7 @@ namespace WeatherSurfaces
                     if (!WeatherState.SkyDrive) sb.Append(" The model does not drive the weather here.");
                     if (!WeatherState.TerrainEnabled) sb.Append(" Terrain is switched off.");
                     if (!Materials.Now.LiesOnGround) sb.Append(" The material is ").Append(Materials.Now.Key).Append(".");
-                    if (!WeatherMap.HereValid) sb.Append(" The model has nothing for this place yet.");
+                    if (!WeatherMap.UnderKnown) sb.Append(" The model has nothing for this place yet.");
                 }
                 else
                 {
@@ -1161,7 +1162,7 @@ namespace WeatherSurfaces
                 }
 
                 sb.AppendLine().Append("Planet's record here: snow ").Append(WeatherMap.HereSnow.ToString("0.00", c)).Append(", wet ").Append(WeatherMap.HereWetGround.ToString("0.00", c))
-                    .Append(WeatherMap.HereValid ? "" : " (model has nothing for this place)").Append(Sky.RainKnown ? "" : " (sky not drawn yet: squares begin empty)")
+                    .Append(WeatherMap.UnderKnown ? "" : " (model has nothing for this place)").Append(Sky.RainKnown ? "" : " (sky not drawn yet: squares begin empty)")
                     .Append(Sky.GroundRecordView != null ? "" : " (no record picture for view 5)")
                     .Append(". Feed errors ").Append(_errors.ToString(c)).Append(_stopped ? ", STOPPED" : "")
                     .Append(ShaderInstaller.GameIsBehind ? "; the game's shaders are BEHIND this build." : "; the game's shaders are this build's.");

@@ -158,6 +158,34 @@ namespace WeatherSurfaces
             }
         }
 
+        // ---- how much air a planet has ---------------------------------------------------------------------------------
+
+        private const double AirLeast = 0.01, AirMost = 4.0;        // the least and the most that a planet with air can have: no definition written so far comes near either
+
+        /// <summary>
+        /// How much air stands over a planet's ground against the stock planet, for the weather to go by: the density the game
+        /// gives its air at the ground, times how far up that air goes. 1 on the stock planet, 0 where there is no air, and
+        /// otherwise from AirLeast to AirMost. (Asked through PlanetFacts.AirAmount.)
+        ///
+        /// How far up is the figure that the depth of the weather is made from (`taken`, in OwnDepth), with all that is said
+        /// there of how far the game is to be believed: held to between half and twice what is usual for the size, and the usual
+        /// one where the game gives none. It is set against what is usual for the planet's size, and not against the stock
+        /// planet's 14.4 km: how deep the weather of a small planet is has its size in it already (Own), and with the size
+        /// counted here as well, a 10 km planet made exactly as the stock one would have a fifth of its air, and no cloud.
+        ///
+        /// So the game's Triton, whose air ends a quarter as far up as is usual, has 0.5; its Alien 1.2; and its Mars 1, for in
+        /// the game's numbers the air of Mars is the stock planet's: what makes its weather dry is its ground.
+        /// </summary>
+        public static float AirAmount(PlanetFacts facts)
+        {
+            if (facts == null || !facts.HasAir || !(facts.SurfaceDensity > 0f))
+                return 0f;
+
+            OwnDepth(facts, out double usual, out double taken);
+            double amount = facts.SurfaceDensity * (usual > 0.0 ? taken / usual : 1.0);
+            return Math.Abs(amount - 1.0) < AsStock ? 1f : (float)Math.Min(Math.Max(amount, AirLeast), AirMost);
+        }
+
         /// <summary>
         /// For the menu's status text, /ws planet and the report of a picture: what the planet makes of the settings. One
         /// line, and another for each thing that is not as it usually is: the owner's Weather depth moved off 1, the
@@ -177,6 +205,9 @@ namespace WeatherSurfaces
 
             if (used.WeatherDepth != 1f)
                 sb.Append("\nThe depth is the planet's own, x").Append(Times(now.Own)).Append(", times your Weather depth, ").Append(Times(used.WeatherDepth)).Append('.');
+            if (sky != null && sky.AirAmount != 1f)
+                sb.Append("\nThere is ").Append(Times(sky.AirAmount)).Append(" times as much air over its ground as the stock planet has, for its size (density ")
+                    .Append(Times(sky.SurfaceDensity)).Append(").");
             if (sky != null && sky.Radius > 0f)
             {
                 OwnDepth(sky, out double usual, out double taken);

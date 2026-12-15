@@ -260,7 +260,8 @@ namespace WeatherSurfaces
             string build = "build " + (Plugin.BuildStamp ?? "?") + "  (load #" + Plugin.LoadGeneration + ")   ";
             MyGuiControlLabel heading = Label(build + "Alt+W closes", new Vector2(-0.075f, y + 0.003f), 0.46f, "White");
             Add(heading);
-            _readouts.Add(new ReadoutBinding(heading, () => { string warning = Faults.Heading(); return build + (warning.Length > 0 ? warning : "Alt+W closes"); },
+            // (And after those, that there is no air where you are: whatever is set here, no weather can be.)
+            _readouts.Add(new ReadoutBinding(heading, () => { string warning = Faults.Heading(); return build + (warning.Length > 0 ? warning : Planets.AirHere ? "Alt+W closes" : "NO AIR HERE, SO NO WEATHER"); },
                 () => Faults.Heading().Length > 0 ? "Red" : "White"));
 
             // The two groups of pages. The lit one is the heading of everything below it.
@@ -460,7 +461,7 @@ namespace WeatherSurfaces
 
             AddSlider(ref y, "Intensity", 0f, 1f, 2, () => WeatherState.Intensity, v => WeatherState.Intensity = v, 0f,
                 new AutoSwitch(() => WeatherState.IntensityAuto, v => WeatherState.IntensityAuto = v),
-                "How hard it is coming down, for whichever material is chosen. Everything below follows it. Material builds up while this is above 0 and fades when it is 0. On auto it is the rain falling where you are, as the weather system has it and as it is drawn falling from the cloud (with \"Model drives the weather here\" on, under GLOBAL). Off auto it is what you set here, and the weather is not asked.");
+                "How hard it is coming down, for whichever material is chosen. Everything below follows it. Material builds up while this is above 0 and fades when it is 0. On auto it is the rain falling where you are, as the weather system has it and as it is drawn falling from the cloud (with \"Model drives the weather here\" on, under GLOBAL). Off auto it is what you set here, and the weather is not asked. Where there is no air (out in space, or on a moon or planet without an atmosphere) nothing comes down, whatever is set here: the top of this menu then says so.");
 
             AddToggle(ref y, "Use " + kindName + " now", () => Materials.Now == material, v =>
                 {
@@ -734,7 +735,7 @@ namespace WeatherSurfaces
             MyGuiControlLabel model = Label(string.Empty, new Vector2(Left, y), 0.48f, "White");
             model.OriginAlign = MyGuiDrawAlignEnum.HORISONTAL_LEFT_AND_VERTICAL_TOP;
             Add(model);
-            _readouts.Add(new ReadoutBinding(model, () => { string legend = ConditionViews.Legend(WeatherState.SkyShow); return (legend.Length > 0 ? legend + "\n" : legend) + WeatherMap.Status; }));
+            _readouts.Add(new ReadoutBinding(model, () => { string legend = ConditionViews.Legend(WeatherState.SkyShow), noAir = Planets.NoAirSays(); return (legend.Length > 0 ? legend + "\n" : legend) + (noAir.Length > 0 ? noAir + "\n" : noAir) + WeatherMap.Status; }));
             y += 0.17f;
         }
 
@@ -1350,9 +1351,17 @@ namespace WeatherSurfaces
         private static string PrecipStatus()
         {
             var c = CultureInfo.InvariantCulture;
-            string material = Materials.Now.Key;
+            string material = Materials.Now.Key, noAir = Planets.NoAirSays();
             bool driving = WeatherState.SkyDrive && WeatherState.SkyModel && WeatherMap.HereValid;
             var sb = new StringBuilder();
+            // (Where there is no air there is nothing to follow from the weather to the glass: that, and what is set all the same.)
+            if (noAir.Length > 0)
+            {
+                sb.Append("Precipitation: ").Append(noAir).Append(" Intensity is ").Append(WeatherState.Intensity.ToString("0.00", c)).Append(WeatherState.IntensityAuto ? " (auto)" : " (by hand)")
+                    .Append(" and does nothing here.");
+                return sb.ToString();
+            }
+
             sb.Append("Precipitation: material ").Append(material).Append(WeatherState.TypeAuto ? " (by temperature; ground here " : " (picked by hand; ground here ")
                 .Append(WeatherMap.HereWarmth.ToString("0.0", c)).Append(" degrees). ");
             sb.Append(driving ? "The weather drives it here. " : "The weather is NOT driving it here (model off, or \"Model drives the weather here\" off, or no planet). ");

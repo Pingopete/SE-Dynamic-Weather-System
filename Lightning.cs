@@ -69,6 +69,8 @@ namespace WeatherSurfaces
             return (to - from) / (double)System.Diagnostics.Stopwatch.Frequency;
         }
 
+        private static bool _atBare;        // at the last update the camera was at a body without air
+
         /// <summary>Game thread, as often as it likes: finds where lightning can be, starts flashes, and sounds the thunder.</summary>
         public static void Update(Vector3D camera)
         {
@@ -79,6 +81,19 @@ namespace WeatherSurfaces
                 _last = now;
 
                 float setting = Resolved.Now.Lightning;
+                // None at a moon or planet without air. (Flashes are looked for round the camera, thirty kilometres or so each
+                // way: from there that would be a patch of another planet, straight below and far off.) What was lit or still
+                // rolling when the camera came to it is let go with everything else.
+                bool bare = Planets.Now.Bare != null;
+                if (bare && !_atBare)
+                    Stop();
+                _atBare = bare;
+                if (bare)
+                {
+                    Status = "Lightning: none. " + Planets.NoAirSays();
+                    return;
+                }
+
                 // (Only while the model runs and has a map of its own: the drawing keeps its last copy of the map when
                 // the model stops on an error or begins again, and thunder is not to be made from that under a sky
                 // with no cloud in it.)
@@ -271,7 +286,7 @@ namespace WeatherSurfaces
         private static float Loudness(Flash flash, double far)
         {
             float setting = Resolved.Now.ThunderVolume;
-            if (setting <= 0.001f || WeatherState.AirPressure < 0.05f)
+            if (setting <= 0.001f || WeatherState.WeatherAir < 0.05f)
                 return 0f;
             return setting * flash.Power * Carries(far) * (WeatherState.IndoorsHere ? 0.6f : 1f);
         }
@@ -291,7 +306,7 @@ namespace WeatherSurfaces
         {
             try
             {
-                if (!WeatherState.ThunderMade || WeatherState.ThunderVolume <= 0.001f || WeatherState.AirPressure < 0.05f)
+                if (!WeatherState.ThunderMade || WeatherState.ThunderVolume <= 0.001f || WeatherState.WeatherAir < 0.05f)
                     return null;
                 if (Vector3D.Distance(flash.At, camera) > 30000.0)
                     return null;
@@ -350,7 +365,7 @@ namespace WeatherSurfaces
             try
             {
                 float setting = Resolved.Now.ThunderVolume;
-                if (setting <= 0.001f || WeatherState.AirPressure < 0.05f)
+                if (setting <= 0.001f || WeatherState.WeatherAir < 0.05f)
                     return;
 
                 // How loud, by how far. Sound spreads out, so it falls to half for each doubling of the distance (taken from
