@@ -42,6 +42,14 @@ If a surface is taken for the wrong thing, write a small text file `ground-<plan
 
 `SunPath.cs` holds the way the sun goes over the world, read from the game's own sun: the line it goes round (so where the poles and the equator are), the length of the day, where the sun stands at any time of the weather's own clock, and how hard the planet spins against its sun (not at all if the sun stands still).
 
+### Kept with the world
+
+The weather belongs to the world it is in. Whenever the game saves the world (by itself, by hand, on quitting, under another name) everything the weather has to keep goes into one file of the plugin's own in the world's folder, `WeatherSurfaces.bin`, and when the world is loaded it goes on from there, before its first step. So a world left without saving has the weather of its last save, one of the game's backups brings its own weather back, and a copy of a world has a copy of its weather. `SETTINGS > Weather is kept with the world` turns it off; the line under it says when the file was last written and how large it is.
+
+The file is put among the game's own files while the game is writing its save, and is swapped in, backed up and cleared away by the game with the rest. The plugin never touches the world's folder at any other time, and without the plugin the game clears the file away at its next save. In a world that somebody else saves (you joined a server or a friend) it is kept in `%AppData%\SpaceEngineers\WeatherSurfaces\worlds` instead. A file that is damaged or of another version is never used: it is put into `worlds\set aside`, the log says so, and the weather begins afresh.
+
+`WorldStore.cs` is the one place for this. Its first lines say how a part of the plugin hands its state over, with an example; `WeatherMap.Keep.cs` is how today's weather does it. `WorldFile.cs` is the file's form.
+
 ### Rain
 
 Rain is the third material. Like every material it has two layers. The slow one is the surface getting wet: darker where the material soaks it up and shinier everywhere, built up and faded by the same per-object records as snow. The quick one is the rain arriving: drops, which follow how hard it is raining now (eased over a few seconds), not how wet the surface has become.
@@ -91,6 +99,14 @@ Weather needs air. Every effect is scaled by the air pressure at the camera, 0 i
 
 - **Build-up** (snow, dust, wet surfaces): nothing new arrives in vacuum, and what is there goes up to five times sooner, by patches shrinking as always.
 - **Drops:** the drop amount is multiplied by the pressure, so drops go one by one and shrink as they go. The real drops near the camera also boil off, in a couple of seconds in vacuum.
+
+### The planet's own sky
+
+The plugin's air takes its colour, its thickness, its depth and its brightness from the sky settings in the planet's own definition (`AtmosphereSettings`), so the alien planet is green, Mars tan, Europa and Titan nearly black, and a Workshop planet is whatever its author made it. All of it is a ratio to the stock Earth-like planet's settings: on that planet nothing is changed, to the pixel. `PlanetAir.cs` reads the settings and says what the game's sky makes of them; `docs-research/refactor/facts-planet-air.md` has where each number was found and why each is used as it is.
+
+- Cloud stays white water or ice. It is lit by the planet's sky and by its sun through its air, and takes the colour of the haze in front of it.
+- **Planet's own sky** (Atmosphere page, Colour of the air): how much of it is taken. 1 is all of it, 0 today's blue on every planet, over 1 makes more of it than its author did.
+- The log says what was read when a planet is come upon (`sky red 1.00 green 0.50 ...`). A mod that changes a planet's sky while the game runs is followed within half a second.
 
 ### Fall speed
 
@@ -181,7 +197,7 @@ powershell -ExecutionPolicy Bypass -File "D:\Projects\Space Engineers Stuff\Plug
 powershell -ExecutionPolicy Bypass -File "D:\Projects\Space Engineers Stuff\Plugins\Weather Surfaces\tools\overlay-check.ps1" -Out C:\Temp\overlay
 ```
 
-All of them run without the game. `overlay-check.ps1` draws what the weather leaves on surfaces and glass over a made-up scene (`Shaders/OverlayStub.hlsl`: blocks, rooms with panes, a slanted pane, a tilted ship, a figure, ground and hills), with rain, snow and dust each on their own and together. It compares every number the overlay hands back to the game with an earlier version of the overlay, so a change meant to leave rain alone can be shown to leave it alone to the last bit. It also builds the game's own shaders with both versions in them and says how long each takes, how many instructions it has and how much stack the compiler needs. `-Out` keeps one sheet of pictures a scene. `sim-check.ps1` runs the rain drop simulation on a real graphics device, checks that it draws, and can write a water map to a picture. `check.ps1` compiles the override against the installed game's block, character and terrain shaders, reads the plugin's buffer layout back out of the compiled shader and compares it with what the plugin writes, applies every game patch, and tests the sealed-room flood, the position maths and the build-up rules. `hotreload-check.ps1` starts the bootstrap, reloads twice and checks the game patches always belong to the newest copy. It also checks that what one copy hands to the next arrives (the weather bit for bit). `state-check.ps1` runs the weather model, copies its whole state out to bytes and back, runs it on, and requires the result to be the same as a run never interrupted. Run both after a game update.
+All of them run without the game. `overlay-check.ps1` draws what the weather leaves on surfaces and glass over a made-up scene (`Shaders/OverlayStub.hlsl`: blocks, rooms with panes, a slanted pane, a tilted ship, a figure, ground and hills), with rain, snow and dust each on their own and together. It compares every number the overlay hands back to the game with an earlier version of the overlay, so a change meant to leave rain alone can be shown to leave it alone to the last bit. It also builds the game's own shaders with both versions in them and says how long each takes, how many instructions it has and how much stack the compiler needs. `-Out` keeps one sheet of pictures a scene. `sim-check.ps1` runs the rain drop simulation on a real graphics device, checks that it draws, and can write a water map to a picture. `check.ps1` compiles the override against the installed game's block, character and terrain shaders, reads the plugin's buffer layout back out of the compiled shader and compares it with what the plugin writes, applies every game patch, and tests the sealed-room flood, the position maths and the build-up rules. `hotreload-check.ps1` starts the bootstrap, reloads twice and checks the game patches always belong to the newest copy. It also checks that what one copy hands to the next arrives (the weather bit for bit). `state-check.ps1` runs the weather model, copies its whole state out to bytes and back, runs it on, and requires the result to be the same as a run never interrupted. `store-check.ps1` tests what is kept with a world, by running the game's own saving on made-up worlds in a scratch folder: states come back to the byte, damaged, cut short, newer and missing files, two worlds, two saves at once, backups, save as, someone else's world, a hot reload, and that nothing of the plugin's can make the game's save fail. Run all three after a game update.
 
 `survey-list.ps1 -Check` tests what surfaces are taken for, the sun's path against the game's own sums, and the reading of the ground from start to finish on the stock planet's own maps, with a hot reload in the middle of it. Without `-Check` it lists every surface of every planet.
 
@@ -192,6 +208,8 @@ All of them run without the game. `overlay-check.ps1` draws what the weather lea
 ```powershell
 powershell -ExecutionPolicy Bypass -File "D:\Projects\Space Engineers Stuff\Plugins\Weather Surfaces\tools\climate-check.ps1" -Ground C:\Temp\EarthLike.ground -Days 100 -Out C:\Temp\climate
 ```
+
+`air-check.ps1` draws the sky of every planet with air, the game's own and every installed Workshop planet's, beside what the game's own sky shader would make of the same view (`AirStock.cs` is that shader worked out line for line). It first checks the figures and says `AIR CHECK PASSED`: the stock planet's exactly 1, every planet's exactly the stock one's with none of its own sky asked for, and 20,000 made-up skies of wild numbers all fit to draw with. `-Planets "Mars,Alien@"` (`@`: the game's own and no other of that name), `-Views day,low,dusk,orbit`, `-Size -1` for each planet's own size, `-Views ""` for the figures alone.
 
 ## Open issues
 
