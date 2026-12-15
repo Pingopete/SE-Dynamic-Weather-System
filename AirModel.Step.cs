@@ -163,16 +163,18 @@ namespace WeatherSurfaces
                         float holdsUp = 0.25f + 0.75f * act; if (sheet > holdsUp) holdsUp = sheet; cover *= holdsUp;
                         // Fog: the ground has cooled the air on it until it is full, and there is no wind to stir it.
                         float blow = Root(groundE[i] * groundE[i] + groundN[i] * groundN[i]);
-                        float fog = rs > 0.95f ? Sat((rs - 0.95f) * 14f) * (1f - act) * Sat((6f - blow) * 0.3f) * (1f - 0.9f * cover) : 0f;     // (under cloud the ground does not cool)
+                        float still = Sat((4.5f - blow) * 0.5f), lies = rs + AirRules.FogNight * still * water * (1f - cover) * (1f - Sat(heat * 4f));      // (on a still, clear night the air that lies on wet ground cools further than the rest of it)
+                        float fog = lies > 0.92f ? Sat((lies - 0.92f) * 12f) * (1f - act) * still * (1f - 0.5f * cover) : 0f;                                   // (with wind it lifts into low cloud)
 
                         // ---- what low air is worth, lifted, against the air above it
-                        float worth = (t + (ts - ground) + 2.5f * q * richer[i]) - (highWarm[i] + 2.125f * Full(highWarm[i])) - AirRules.AridLid * arid, breaks = worth * (AirRules.DryEats + AirRules.DampFeeds * high1) * By.Instability / AirRules.BreaksBy; breaks = breaks < 0f ? 0f : breaks > 1.5f ? 1.5f : breaks;     // (dry air up there eats what rises through it)
+                        float worth = (t + (ts - ground) + 2.5f * q * richer[i]) - (highWarm[i] + 2.125f * Full(highWarm[i])) - AirRules.AridLid * arid, feeds = AirRules.DryEats + AirRules.DampFeeds * high1, breaks = worth > 0f && feeds > 0f ? worth * feeds * By.Instability / AirRules.BreaksBy : 0f;     // (dry air up there eats what rises through it)
+                        breaks = breaks / Root(1f + breaks * breaks * (1f / 2.25f));       // (never over 1.5, and the hottest side of a planet is not all the same)
 
                         // ---- rain
                         float showery = 1f - 0.7f * Sat(breaks * stirs * 1.2f);      // (where the ground heats air that will rise by itself, lift breaks up into showers)
                         float moist = Sat((top - 0.72f) * 4f) * Sat((high - 0.35f) * 2.5f);
                         float layered = Sat(2.2f * (broad - 0.12f)) * Sat((top - 0.7f) * 4f) * showery; if (layered > cover) cover = layered;
-                        float virga = (1f - 0.75f * Sat((baseOver / tall - 800f) * (1f / 1200f))) * (1f - 0.7f * arid);      // (what falls through deep or desert air dries up on the way)
+                        float virga = (1f - 0.75f * Sat((baseOver / tall - 800f) * (1f / 1200f))) * (1f - 0.8f * arid);      // (what falls through deep or desert air dries up on the way)
                         float steady = Sat(AirRules.SteadyBy * (broad - AirRules.SteadyFrom)) * moist * virga * showery;
                         // The share of the ground that has a shower on it, as the cells' own rule gives it: see CellShare.
                         float lidOver = mixed * AirRules.LidOver; lidOver = baseOver + (lidOver > baseOver + 0.04f * D ? lidOver - baseOver : 0.04f * D) * perLid;

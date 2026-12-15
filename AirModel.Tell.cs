@@ -74,7 +74,8 @@ namespace WeatherSurfaces
                     c.HighDeep = D * (0.04f + 0.16f * high);
                     c.HighBase = Math.Max(Math.Min(0.5f * land + D * (0.72f + 0.08f * warm), c.Top - c.HighDeep), c.Base + c.Deck + 0.02f * D);
 
-                    float r = blow / (lifts * (1f + Land.Rough[i])), loose = Land.Dust[i] * (1f - Sat(3f * Soil[i])) * (1f - Land.Frozen[i]);
+                    float r = blow * (1f + 0.35f * Math.Min(rises, 1.5f)) / (lifts * (1f + Land.Rough[i])),     // (rising air brings the wind from higher up down in gusts)
+                          loose = Land.Dust[i] * (1f - Sat(3f * Soil[i])) * (1f - Land.Frozen[i]);
                     c.Dust = r > 1f ? Sat(loose * (r * r * r - r) / 12f * By.Dust) : 0f;
 
                     c.Steady = Sat(Steady[i] * By.Rain);

@@ -48,11 +48,12 @@ namespace WeatherSurfaces
         public static float Dries = 0.42f;                           // share a crossing of the low water lost by stirring in the air above, by full heating
         public static float Scale = 2500f;                          // m: height of the cloud base over ground with quite dry air, on the stock depth
         public static float CloudFrom = 0.62f, CloudFull = 1.0f;    // fullness at the top of the stirred air where cloud begins, and where it closes
-        public static float DryEats = 0.1f, DampFeeds = 1.5f;       // what is left of an instability under quite dry upper air, and how much more there is of it for each unit of that air's fullness
+        public static float DryEats = -0.5f, DampFeeds = 2.4f;      // an instability under upper air of a fullness h counts so much: DryEats + DampFeeds x h, none under 0 (dry air up there eats what rises through it)
         public static float BreaksBy = 8f;                          // K that low air is worth over the air above for an instability of 1
         public static float SheetFrom = 0.77f, SheetBy = 7f;        // fullness from which cloud holds with nothing rising into it, and how fast it comes to hold all of it
-        public static float AridDries = 0.16f;                      // how much less full the air over a desert is at the top of the stirred layer, besides what its sinking takes
+        public static float AridDries = 0.24f;                      // how much less full the air over a desert is at the top of the stirred layer, besides what its sinking takes
         public static float AridLid = 7f;                           // K: how much warmer the air over a desert lies than its neighbours' (it sinks there): taken from what low air is worth
+        public static float FogNight = 0.28f;                       // how much fuller the air gets that lies on wet ground through a still, clear night
         public static float LidOver = 1.35f;                        // ordinary heaps reach this many times as high as the air is stirred
         // rain
         public static float SteadyFrom = 0.18f, SteadyBy = 2.2f;    // broad lift where steady rain begins, and how fast it comes to full
@@ -214,7 +215,7 @@ namespace WeatherSurfaces
             for (int i = 0; i < N; i++) Arid[i] = Sat((Arid[i] - even) * 1.3f);
             // And a planet that has little water anywhere cannot fill its air.
             sum = 0; for (int i = 0; i < N; i++) sum += Land.Water[i] * Cos[i / W];
-            Supply = Math.Min(0.7f + (float)(sum / area), 1f);
+            Supply = Math.Min(0.85f + 0.4f * (float)(sum / area), 1f);
 
             // What the sun gives on the mean of a day, 1 = a place it passes overhead on an even day. (SunPath.MeanSun x pi.)
             Vector3 a = Sun.Axis; float cone = Vector3.Dot(a, Sun.Start), wide = (float)Math.Sqrt(Math.Max(1f - cone * cone, 0f));
@@ -292,16 +293,19 @@ namespace WeatherSurfaces
         {
             Chance = seed == 0 ? 0x9E3779B97F4A7C15UL : seed; for (int i = 0; i < 8; i++) Draw();
             Clock = clock; Steps = 0; SinceKept = 0; LowCount = 0;
-            float holds = Holds;
+            // The low air is as full as the ground of the land round about keeps it in the long run (what it gives against what is lost): the wind mixes it that far.
+            float holds = Holds, rains = Sat((Supply - 0.88f) * 10f);       // (rains: 0 on a planet with hardly any water, 1 on one like the stock planet)
+            Mean(Land.Water, _scratchC); Smooth(_scratchC, CW, CH, CCos, 0.25f, 2); Spread(_scratchC, _scratch);
             for (int i = 0; i < CN; i++) { SunLag[i] = _climeC[i]; Tide[i] = 0; HighDamp[i] = 0.5f; CShow[i] = 0f; }
             Vector3 sun = Sun.At(clock);
             for (int y = 0; y < H; y++)
                 for (int x = 0; x < W; x++)
                 {
                     int i = x + y * W;
-                    Heat[i] = Sun.Day > 0 ? Math.Max(Vector3.Dot(Way(x, y), sun), 0f) * 0.8f : Clime[i] / (float)Math.PI; Shade[i] = 0.8f; Mixed[i] = (0.06f + 0.25f * Heat[i]) * Depth; Soil[i] = 0f;
+                    Heat[i] = Sun.Day > 0 ? Math.Max(Vector3.Dot(Way(x, y), sun), 0f) * 0.8f : Clime[i] / (float)Math.PI; Shade[i] = 0.8f; Mixed[i] = (0.06f + 0.25f * Heat[i]) * Depth; Soil[i] = 0.35f * rains * (1f - Arid[i]);
+                    float wet = 2.2f * (_scratch[i] + 0.21f * rains * (1f - _scratch[i]));
                     WarmKept[i] = Warm[i] = Mass[i]; WarmSince[i] = DampSince[i] = ChillSince[i] = 0f;
-                    DampKept[i] = Damp[i] = Full(Warm[i] - Colder[i]) * (0.4f + 0.5f * Land.Water[i]) * holds;
+                    DampKept[i] = Damp[i] = Full(Warm[i] - Colder[i]) * holds * wet / (wet + 0.25f);
                     ChillKept[i] = Chill[i] = 0f;
                 }
             Mean(Warm, CWarm); Mean(Damp, CDamp); Mean(Heat, CHeat); for (int i = 0; i < CN; i++) CHeat[i] *= 0.45f;
@@ -309,7 +313,7 @@ namespace WeatherSurfaces
             for (int i = 0; i < CN; i++) HighWarm[i] -= AirRules.HighCools + AirRules.HighCoolsWarm * Sat((HighWarm[i] + 5f) / 35f);
             // Lows of every age, where they would be born: so there is weather at once.
             Pressure(); float dt = Dt; Dt = Crossing;
-            for (int k = 0; k < 14; k++) { int had = LowCount; Bear(); if (LowCount == had) continue; ref Low low = ref Lows[had]; low.Grown = 0.3f + 0.6f * (float)Draw(); low.Turns = 2f * (float)Draw(); low.Age = 0.3f * low.Turns * Crossing; }
+            for (int k = 0; k < 22; k++) { int had = LowCount; Bear(); if (LowCount == had) continue; ref Low low = ref Lows[had]; low.Grown = 0.3f + 0.6f * (float)Draw(); low.Turns = 2f * (float)Draw(); low.Age = 0.3f * low.Turns * Crossing; }
             Dt = dt;
         }
 
