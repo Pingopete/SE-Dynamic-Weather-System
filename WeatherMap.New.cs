@@ -854,9 +854,16 @@ namespace WeatherSurfaces
 
         // ---- outside the game -----------------------------------------------------------------------------------------
 
-        // The made-up planet's sun for the checks: the owner's worlds' own, or another day (Sky.TestDay).
+        // The made-up planet's sun for the checks: the owner's worlds' own, or another day (Sky.TestDay), or a path that goes round another line than the planet's poles (Sky.TestTilted).
         private static SunPath TestPath()
         {
+            if (Sky.TestTilted)
+            {
+                // (The game's stock direction, which a world made from an empty one keeps, and the line the game makes of it. It leans 45 degrees: see SunPath.)
+                Vector3D from = Vector3D.Normalize(new Vector3D(0.339467, 0.709795, -0.617213));
+                return new SunPath(Vector3D.Cross(Vector3D.Cross(from, Vector3D.Up), from), from, Sky.TestDay);
+            }
+
             return Sky.TestDay == 7200f ? SunPath.MadeUp : new SunPath(Vector3D.Up, Vector3D.Backward, Sky.TestDay);
         }
 
@@ -911,6 +918,9 @@ namespace WeatherSurfaces
     {
         /// <summary>For the checks: the length of the made-up planet's day, seconds (0: its sun stands still), and how much air it has against the stock planet. For the new model only.</summary>
         public static float TestDay = 7200f, TestAir = 1f;
+
+        /// <summary>For the checks: the made-up planet's sun goes round a line well away from the poles of its map.</summary>
+        public static bool TestTilted;
 
         /// <summary>For the checks: a file with a real planet's ground in it (tools\survey-list.ps1 -Save), for the new model to run on in place of the made-up planet's. Its heights go with the radius.</summary>
         public static string TestGround = "";

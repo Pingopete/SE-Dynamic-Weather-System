@@ -44,7 +44,7 @@ namespace WeatherSurfaces
 
             public override SunClock Beside(WeatherMap weather, double present)
             {
-                return new SunClock(Sky.TestDay == 7200f ? SunPath.MadeUp : TestPath(), present, World, Paused ? 0.0 : WeatherState.SkySpeed);
+                return new SunClock(TestPath(), present, World, Paused ? 0.0 : WeatherState.SkySpeed);
             }
 
             public override void Rest(int milliseconds)
