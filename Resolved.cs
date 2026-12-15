@@ -97,7 +97,7 @@ namespace WeatherSurfaces
 
             // (On the stock planet with the owner's at 1 this is 1 times 1, and all three are exactly 1: not a bit of any
             // setting is changed. A wish that is not a number counts as 1.)
-            double depth = Math.Min(Math.Max(factors.Own * (wished >= 0f ? wished : 1.0), DepthLeast), DepthMost);
+            double depth = Math.Max(Math.Min(Wanted(factors.Own, wished), Deepest(frame, factors.Own)), DepthLeast);
             factors.AirDepth = (float)depth;
             factors.AirDepthLess = Math.Min(factors.AirDepth, 1f);
             factors.PerMetre = (float)(1.0 / depth);
@@ -122,6 +122,7 @@ namespace WeatherSurfaces
         private const double StockDepth = 14400.0 * ThinsAway / (14400.0 + ThinsAway);      // what the two come to on the stock planet: 11,077 m
         private const double AsStock = 0.03;        // a planet that comes out this close to the stock planet counts as it (the game's Mars and Alien: the same size, pulled a little less and a little more)
         private const double OwnMost = 6.0, DepthLeast = 0.05, DepthMost = 12.0;        // the most a planet's own depth can be, and the least and the most with the owner's Weather depth in it
+        private const double TopsUnder = 0.95;      // how much of the way up to where the game's air ends the tallest storms may reach (see Deepest)
 
         /// <summary>
         /// How many times as deep as the stock planet's a planet's own weather is. `usual`: how far up the air of a planet
@@ -142,6 +143,40 @@ namespace WeatherSurfaces
             double thins = ThinsAway * Warmth(sky.Level) / StockWarmth / pull;
             double depth = taken * thins / (taken + thins) / StockDepth;
             return Math.Abs(depth - 1.0) < AsStock ? 1.0 : Math.Min(Math.Max(depth, DepthLeast), OwnMost);
+        }
+
+        // The depth a planet's weather would have by what suits the planet and the owner's Weather depth, whatever there is room for.
+        private static double Wanted(float own, float wished)
+        {
+            return Math.Min(Math.Max(own * (wished >= 0f ? wished : 1.0), DepthLeast), DepthMost);
+        }
+
+        /// <summary>
+        /// The deepest a planet's weather may be, so that no cloud stands above where the game's air ends: over that the game has
+        /// nothing for a wing or a parachute to hold on to, and no sound. What has to fit is the tallest storm the settings
+        /// allow, from the planet's low ground up through the lowest cloud base and the whole depth of cloud; it is made to
+        /// stand a little under the end (TopsUnder).
+        ///
+        /// On most planets this never acts: the tops stand less than half of the way up. It acts where the owner's Weather
+        /// depth is turned well up on a small planet, and on planets whose hills are hardly any, for the game makes the
+        /// height of the air out of the height of the hills. On the game's Pertam, and on half of the planets players
+        /// download, the air ends at a fifth of what is usual for the size, and OwnDepth does not believe that little: so their
+        /// weather is deeper than that suggests, as far as this lets it.
+        ///
+        /// On a planet that counts as the stock one it is never less than 1: there, with the Weather depth at 1, every setting
+        /// is used as it is set, also a cloud base put higher than the air goes.
+        /// </summary>
+        private static double Deepest(PlanetFrame frame, float own)
+        {
+            PlanetFacts sky = frame?.Sky;
+            if (sky == null || !(sky.Radius > 0f))
+                return DepthMost;
+
+            // (The game counts from the average radius, and the weather stands on the low ground.)
+            double ends = sky.AirLimit > 0f ? sky.AirLimit : UsualAir * sky.Radius;
+            double room = ends - (frame.GroundKnown ? (double)frame.LowGround - sky.Radius : 0.0);
+            double most = TopsUnder * room / Resolved.TallestAsSet();
+            return own == 1f ? Math.Max(most, 1.0) : most;
         }
 
         // How warm a planet's air is, in kelvin, for each of the game's words for it. (The game has only the words: the
@@ -185,6 +220,11 @@ namespace WeatherSurfaces
                 else if (Math.Abs(taken - sky.AirLimit) > 1.0)
                     sb.Append("\nThe game ends this planet's air ").Append(Kilometres(sky.AirLimit)).Append(" up, out of line for its size (").Append(Kilometres(usual))
                         .Append(" is usual): it was held to ").Append(Kilometres(taken)).Append('.');
+                double wanted = Wanted(now.Own, used.WeatherDepth);
+                if (wanted - now.AirDepth > 0.0005)
+                    sb.Append("\nThe depth is x").Append(Times(now.AirDepth)).Append(" and not x").Append(Times((float)wanted)).Append(now.AirDepth > (float)DepthLeast
+                        ? ": any deeper, and the tallest storms would stand above where the game's air ends."
+                        : ", the least there is: the game's air ends so low that the tallest storms stand above it all the same.");
             }
 
             return sb.ToString();
@@ -204,6 +244,15 @@ namespace WeatherSurfaces
         //
         // In brackets: what each comes to on planets of 10, 60, 250 and 1,000 km. The 60 km figure is the one the code
         // had as a literal, and is given back exactly.
+
+        /// <summary>
+        /// How far off the weather is in sight, against the stock planet. Cloud is seen over the edge of the ground as far as its
+        /// height lets it, which goes as the square root of the radius times that height. On a planet smaller than the stock
+        /// one the two shrink together, and the weather goes out of sight at 5 km on a 10 km planet, not at 11 as Sight alone
+        /// has it; on a larger one it is Sight. It goes by the planet's own depth of weather and not by the owner's
+        /// Weather depth, so that nothing laid out by it slides about while that slider is moved. (0.19, 1, 2.04 and 4.08.)
+        /// </summary>
+        public float WeatherSight => Size < 1f ? (float)Math.Sqrt(Size * Math.Min(Own, 1f)) : Sight;
 
         /// <summary>
         /// How many times further the caps on distance reach: the longest stretch of cloud walked on a line (150 km),
@@ -241,10 +290,10 @@ namespace WeatherSurfaces
 
         /// <summary>
         /// How many blocks of the haze banks' noise there are to a metre of ground: one block to 60 km on the stock
-        /// planet. Rule: the block's width times Sight, as the distance seen is. (24, 60, 122 and 245 km. On a 10 km
-        /// planet the whole world had a third of one block.)
+        /// planet. Rule: the block's width times WeatherSight, as the distance seen is. (11, 60, 122 and 245 km. On a
+        /// 10 km planet the whole world had a third of one block.)
         /// </summary>
-        public float HazeBlocks => (float)(1.0 / (StockRadius * Sight));
+        public float HazeBlocks => (float)(1.0 / (StockRadius * WeatherSight));
 
         /// <summary>
         /// The radius the light on the ground under a cloud is read at, as a multiple of the cloud base's: 1.0002 on
@@ -259,10 +308,13 @@ namespace WeatherSurfaces
         public float ShaftReach => Math.Max(Sight, 1f);
 
         /// <summary>
-        /// How far from the camera lightning is looked for, metres: 30 km on the stock planet. Rule: times Sight, as
-        /// far as a storm's top is in sight. (12, 30, 61 and 122 km. Thunder is sound and is heard to 30 km on every planet.)
+        /// How far from the camera lightning is looked for, metres: 30 km on the stock planet. Rule: times WeatherSight, as
+        /// far as a storm's top is in sight. (5.6, 30, 61 and 122 km. Thunder is sound and is heard to 30 km on every planet.)
+        /// The places are laid out on the flat plane the camera stands on, and not round the ball. That is right as long as the
+        /// reach is the same share of the radius, a half, which by this rule it is on a small planet too: with the reach at
+        /// 12 km on a 10 km planet, most of the places asked after were out of sight behind it.
         /// </summary>
-        public double LightningReach => 30000.0 * Sight;
+        public double LightningReach => 30000.0 * WeatherSight;
 
         /// <summary>
         /// How many copies finer the weather's maps are read where the drawing means "over a few kilometres" (the third
@@ -448,6 +500,7 @@ namespace WeatherSurfaces
         private static Resolved _spare;             // worked out into, and kept for the next time if nothing had changed
         private static SettingDef[] _bound;         // the settings that have a field here
         private static SettingDef _wished;          // the one of them the planet's factors are worked out with: the owner's Weather depth
+        private static SettingDef _foot, _deep;     // and the two that say how high the tallest storm stands: the lowest cloud base and the depth of cloud
         private static List<string> _unbound;       // and what could not be matched, for the table's check
 
         /// <summary>The values as last worked out. (Worked out on the spot if they never have been.)</summary>
@@ -514,6 +567,22 @@ namespace WeatherSurfaces
         /// dry air would lift the base clean out through the top of the weather.)
         /// </summary>
         public float DryLift => WeatherMap.DryLift * Planet.AirDepth;
+
+        /// <summary>How high over the planet's low ground the tallest storm there can be stands, by the settings as they are set: metres on the stock planet. (For the planet's factors, which are worked out before any setting is multiplied by them.)</summary>
+        internal static double TallestAsSet()
+        {
+            lock (Gate)
+            {
+                if (_bound == null)
+                    Bind();
+                return AsSet(_foot, WeatherState.SkyHeight) + AsSet(_deep, WeatherState.SkyDepth);
+            }
+        }
+
+        private static double AsSet(SettingDef def, float plain)
+        {
+            return Math.Max(def == null ? plain : MathHelper.Clamp(def.GetNumber(), def.Min, def.Max), 1f);
+        }
 
         /// <summary>What the menu writes beside the slider of a setting that follows the planet: the factor, and the value used here in the units the row shows.</summary>
         public string Here(SettingDef def)
@@ -587,6 +656,10 @@ namespace WeatherSurfaces
                     def.Place = bound.Count;
                     if (def.Field == nameof(WeatherState.WeatherDepth))
                         _wished = def;
+                    else if (def.Field == nameof(WeatherState.SkyHeight))
+                        _foot = def;
+                    else if (def.Field == nameof(WeatherState.SkyDepth))
+                        _deep = def;
                     bound.Add(def);
                 }
                 catch (Exception ex)

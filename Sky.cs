@@ -7544,7 +7544,9 @@ float4 PSVolumeCopy(VOut i) : SV_Target
         //   TestBig: the storm pictures so many times larger each way (2: 1920x1080).  TestTime 1: how long the card takes over the walk alone is measured, each frame, and said.
         public static float TestGrain = -1f, TestFine = 1f, TestSub = 8f, TestSeek = 0f, TestLit = 0f, TestFloor = 0f, TestStepBy = 0f, TestCeil = 30f, TestCount = 0f, TestSpan = -1f, TestEdge = -1f, TestMend = -1f, TestCalm = -1f, TestSharp = -1f, TestSoft = -1f, TestShape = 0f, TestShapeWide = 8000f, TestShapeUse = 2f, TestBig = 1f, TestTime = 0f;
         //   TestRadius    metres from the planet's middle to its low ground. 60 km is the planet every picture was of before this could be set, and with it left there the pictures are unchanged.
-        //                 The orbit view stands one and a half radii up; the made-up storm keeps its size and its distance in metres, so on a large planet it is a few cells of the map.
+        //                 The orbit view stands one and a half radii up, and the other plain views as high as suits the depth of the planet's weather; the made-up storm keeps its size and its
+        //                 distance in metres, so on a large planet it is a few cells of the map. (For the same view at each planet's own scale, set TestStormWide, TestAway and TestHeight to
+        //                 what they are on the stock planet times the weather's depth, which is the factor in the planet's line that comes with the picture.)
         //   TestMountains metres from the made-up planet's low ground to the top of its highest. 7 km is what it has always had, at every size; a planet the game makes has hills in proportion to
         //                 its size, and on one of 10 km (1.2 km of them) 7 km lifts the cloud clean out of the weather.
         //   TestTrue      1: the cloud's base, depth and most steps, the size of block, the frames built up over and the sharing between pixels are the loaded settings', as the game would draw them,
@@ -8313,7 +8315,7 @@ float4 PSVolumeCopy(VOut i) : SV_Target
                     float liftSpan = farView && hillSpan > 0.0 ? (float)hillSpan : WeatherMap.GroundLift;
                     float averageUp = farView ? Math.Min(TestAverage, liftSpan) : WeatherMap.AverageUp;
                     // (The ball that is taken for ground where the picture has none: a little under the low ground, and under the far ground as it is drawn if that is let down further.)
-                    float ballRadius = low - 300f + Math.Min(averageUp, 0f);
+                    float ballRadius = low - 300f * Math.Min(use.Planet.Size, 1f) + Math.Min(averageUp, 0f);
                     _planetSaid = string.Format(System.Globalization.CultureInfo.InvariantCulture, "\n  {0} The picture was drawn with: low ground {1:R} m from the middle, most a base is raised by high ground {2:R} m, average radius {3:R} m over the low ground.\n  {4}",
                         Planets.Line(), low, liftSpan, averageUp, PlanetFactors.Line());
                     var farAt = new float[4];
@@ -8419,8 +8421,10 @@ float4 PSVolumeCopy(VOut i) : SV_Target
                         depthOfCloud = use.SkyDepth;
                     }
 
-                    // (From orbit: one and a half radii up, which is the 90 km it always was over the 60 km planet.)
-                    float height = place == 0 ? 1.5f * low : place == 2 ? baseHeight + depthOfCloud + 1200f : 150f;
+                    // (From orbit: one and a half radii up, which is the 90 km it always was over the 60 km planet. From near the ground and from
+                    // just above the tops: as much higher or lower than there as the planet's weather is deeper or shallower, or the view from the
+                    // ground of a 10 km planet, whose cloud begins 10 m up, would be from well inside the cloud.)
+                    float height = place == 0 ? 1.5f * low : place == 2 ? baseHeight + depthOfCloud + 1200f * use.Planet.AirDepth : 150f * use.Planet.AirDepth;
                     float pitch = MathHelper.ToRadians(place == 0 ? -90f : place == 2 ? -12f : place == 3 ? 35f : 18f);
                     Vector3 forward = Vector3.Normalize(east * (float)Math.Cos(pitch) + out_ * (float)Math.Sin(pitch));
                     // (How many times narrower than its usual angle the view is.)
@@ -10158,8 +10162,14 @@ private static readonly int[][] PixelOrder = MakeOrders(8);
                         double high = Math.Max(out3.Length(), 1.0), low = Math.Min(groundRadius, high);
                         var up = (Vector3)(out3 / high);
                         double sweep = Math.Acos(MathHelper.Clamp(low / high, 0.0, 1.0)) + Math.Acos(MathHelper.Clamp(low / Math.Max(topRadius, low), 0.0, 1.0));
-                        float range = (float)MathHelper.Clamp(baseRadius * sweep * 1.15, 15000.0, baseRadius * Math.PI * 0.45);
-                        float bend = MathHelper.Clamp(range / 8f, 3000f, 12000f), spread = 0f;
+                        // (The least reach, and the least and the most of the bend, are the stock planet's, where none of them is ever
+                        // come to: the reach there is never under 45 km. On a smaller planet they go with its size. Left as they are in
+                        // metres they were all that counted on a 10 km planet: the volume always reached 15 km there, a quarter of the
+                        // way round, where from the ground cloud can be seen to 9 at the most, and its cells near the camera were twice
+                        // as large beside the clouds as on the stock planet.)
+                        double small = Math.Min(Resolved.Now.Planet.Size, 1f);
+                        float range = (float)MathHelper.Clamp(baseRadius * sweep * 1.15, 15000.0 * small, baseRadius * Math.PI * 0.45);
+                        float bend = MathHelper.Clamp(range / 8f, (float)(3000.0 * small), (float)(12000.0 * small)), spread = 0f;
                         bool near = _volGood && Vector3.Dot(up, _volUp) > Math.Cos(0.15 * _volBend / baseRadius);
                         if (Resolved.Now.Planet.Large)
                         {
