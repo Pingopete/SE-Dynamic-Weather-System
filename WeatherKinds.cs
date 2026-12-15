@@ -105,7 +105,7 @@ namespace WeatherSurfaces
         private const float LeastCharge = 0.03f;
         private const int Bells = 11, Ages = 8, Keeps = 5;
         private static readonly float[] Bell = new float[Bells], BellShare = new float[Bells];
-        private static readonly float[] Grown = new float[Ages], Widened = new float[Ages], Raining = new float[Ages], Lasting = new float[Ages];
+        private static readonly float[] Grown = new float[Ages], Widened = new float[Ages], Raining = new float[Ages];
         private static readonly float[] Keep = { 1f, 0.957f, 0.684f, 0.316f, 0.043f };
         private const float AgeFrom = 0.3f, AgeTo = 0.97f;
 
@@ -127,7 +127,6 @@ namespace WeatherSurfaces
                 Grown[n] = Ease(-0.05f, 0.42f, age) * (1f - 0.8f * Ease(0.62f, 1f, age));
                 Widened[n] = (float)Math.Sqrt(Ease(0f, 0.3f, age)) * (1f - Ease(0.78f, 1f, age));
                 Raining[n] = Ease(0.3f, 0.42f, age) * (1f - Ease(0.8f, 0.97f, age));
-                Lasting[n] = 1f - Ease(0.86f, 1f, age);
             }
         }
 
@@ -186,7 +185,9 @@ namespace WeatherSurfaces
                             // (Counted in part about the limit, so that a little more cloud gives a little more rain and not a step.)
                             rain += counts * Sat((falls - KindLimit.Shower) / (0.5f * KindLimit.Shower) + 0.5f) * Math.PI * 0.5625 * across * across;
 
-                            float charge = Sat((ice + stands) / 0.35f - 0.2f) * Sat(strength * Lasting[a] - 1f);
+                            // (It must stand well over its base and over the freezing height, tower clear of the lid with the height it has climbed itself,
+                            // and have a good part of it in the cold. A freezing height under the base helps it no further than one at the base.)
+                            float charge = Sat((stands + Math.Min(ice, 0f)) / 0.35f - 0.2f) * Sat((stands - 1.1f * lid) / 0.25f) * Sat(1f - ice / 0.3f);
                             charge *= charge;
                             if (charge < LeastCharge)
                                 continue;
@@ -217,7 +218,7 @@ namespace WeatherSurfaces
             if (strength <= 1f)
                 return 0f;
             float lid = Math.Max((c.Lid - c.Base) / depth, 0.02f), room = Math.Max((c.Top - c.Base) / depth, lid), stands = High(2, strength, lid, room, Math.Max(c.Unstable, 0f));
-            float charge = Sat(((c.Base - c.Freeze) / depth + stands) / 0.35f - 0.2f) * Sat(strength - 1f);
+            float ice = (c.Base - c.Freeze) / depth, charge = Sat((stands + Math.Min(ice, 0f)) / 0.35f - 0.2f) * Sat((stands - 1.1f * lid) / 0.25f) * Sat(1f - ice / 0.3f);
             return stands < RainsFrom ? 0f : charge * charge;
         }
 
