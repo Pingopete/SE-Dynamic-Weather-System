@@ -19,6 +19,8 @@ namespace WeatherSurfaces
     // taken. When the world is loaded those steps are taken again, on the thread that steps. The last of them have the conditions
     // they had the first time, and the clock that is shown is put between them where it stood. From there the weather goes on,
     // as it would have if it had never been away.
+    // (Nearly so, and not to the last bit, if in those few steps a finer reading of the ground was just being taken up, as happens twice
+    // in the first minutes at a planet, or one of the weather's settings was moved: the steps are taken again with what holds now.)
     //
     // The copies of the state are made by the thread that steps, as it goes: one or two milliseconds of its time, whenever the model
     // has just kept its carried fields afresh (every second step on the stock planet). A save, on the game's own thread, only
@@ -106,7 +108,8 @@ namespace WeatherSurfaces
         // them, a save takes hold of one: each holds the list of copies for the few microseconds that takes.
         private readonly List<AirState> _shelf = new List<AirState>();
         private readonly List<StepTaken> _taken = new List<StepTaken>();
-        private AirState _unused;                    // a copy that is needed no more, to be written over
+        private AirState _unused;                   // a copy that is needed no more, to be written over
+        private double _showsFirst = double.PositiveInfinity;       // while nothing is shown yet: the clock of the first step that will be, where that is known
 
         // ---- as it goes (the thread that steps, holding Stepping) ---------------------------------------------------
 
@@ -127,7 +130,7 @@ namespace WeatherSurfaces
         private void Shelve()
         {
             // (Whatever is shown later is later than what is shown now.)
-            double old = double.PositiveInfinity;
+            double old = _showsFirst;
             using (ConditionsView view = Conditions.Take(_time.Now))
                 if (view.Weather && view.Key == _key && view.Seed == _seed)
                     old = view.Old.Clock;
@@ -169,6 +172,7 @@ namespace WeatherSurfaces
         // The conditions have been given out as they are after the newest step.
         private void GivenOut()
         {
+            _showsFirst = double.PositiveInfinity;
             lock (_shelf)
             {
                 int last = _taken.Count - 1;
@@ -273,6 +277,9 @@ namespace WeatherSurfaces
                     Heat[i] = HeatMiddle;       // (see OldFields)
                 _fresh = true;
                 _seen = null;
+                foreach (StepTaken step in seen.Steps)
+                    if (step.Told)
+                        _showsFirst = Math.Min(_showsFirst, step.Clock);
                 lock (_shelf)
                 {
                     _shelf.Add(seen.From);

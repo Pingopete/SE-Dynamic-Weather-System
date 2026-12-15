@@ -100,33 +100,32 @@ namespace WeatherSurfaces
             to.Write(Whole);
             to.Write(Numbers.Length);
             to.Write(Numbers);
-            foreach (float[][] many in new[] { Fields, Ground })
-            {
-                to.Write(many.Length);
-                foreach (float[] field in many)
-                    Put(to, field);
-            }
+            to.Write(Fields.Length);
+            foreach (float[] field in Fields)
+                Put(to, field);
+            for (int n = 0; n < Own; n++)
+                Put(to, Ground[n]);
+            PutKinds(to, Ground, Own);
         }
 
         public static AirState Read(BinaryReader from)
         {
             var state = new AirState { Clock = from.ReadDouble(), Whole = from.ReadBoolean() };
             state.Numbers = Bytes(from, from.ReadInt32());
-            state.Fields = Many(from);
-            state.Ground = Many(from);
-            return state;
-        }
-
-        private static float[][] Many(BinaryReader from)
-        {
             int count = from.ReadInt32();
             if (count < 0 || count > 64)
                 throw new InvalidDataException("it has " + count + " fields");
-            var many = new float[count][];
+            state.Fields = new float[count][];
             for (int n = 0; n < count; n++)
-                many[n] = Get(from);
-            return many;
+                state.Fields[n] = Get(from);
+            state.Ground = new float[AirGround.Names.Length][];
+            for (int n = 0; n < Own; n++)
+                state.Ground[n] = Get(from);
+            GetKinds(from, state.Ground, Own);
+            return state;
         }
+
+        private const int Own = 2;              // of the ground's fields, the first two (its height, its slope) are each place's own; the others go by what it is made of
 
         /// <summary>Whether it has all the fields of this build's model, in this build's sizes. (As AirModel.Carries has them: seven of the fine map, seven of the coarse, and six more of the fine one if it is whole.)</summary>
         public bool Fits()
@@ -204,6 +203,75 @@ namespace WeatherSurfaces
             }
 
             return field;
+        }
+
+        // What the ground is like at a place, but for its height and its slope, comes of what it is made of, and a planet has some hundreds to
+        // some thousands of kinds of that. So each kind is written once, and for every place which one it has: that is half the size again.
+        private static void PutKinds(BinaryWriter to, float[][] fields, int first)
+        {
+            int count = fields[first].Length, many = fields.Length - first, kinds = 0;
+            int[] heads = new int[1 << 16], next = new int[count + 1], place = new int[count];      // (kinds are counted from one here: nought is none)
+            var of = new byte[count * 3];
+            for (int i = 0; i < count; i++)
+            {
+                uint sum = 2166136261u;
+                for (int n = first; n < fields.Length; n++)
+                    fixed (float* number = &fields[n][i])
+                        sum = unchecked((sum ^ *(uint*)number) * 16777619u);
+                int head = (int)((sum ^ sum >> 16) & 0xFFFF), kind = heads[head];
+                while (kind != 0 && !Alike(fields, first, place[kind - 1], i))
+                    kind = next[kind];
+                if (kind == 0)
+                {
+                    place[kinds++] = i;
+                    kind = kinds;
+                    next[kind] = heads[head];
+                    heads[head] = kind;
+                }
+
+                of[i] = (byte)(kind - 1);
+                of[i + count] = (byte)((kind - 1) >> 8);
+                of[i + 2 * count] = (byte)((kind - 1) >> 16);
+            }
+
+            to.Write(many);
+            to.Write(count);
+            to.Write(of);
+            var each = new float[kinds];
+            for (int n = first; n < fields.Length; n++)
+            {
+                for (int kind = 0; kind < kinds; kind++)
+                    each[kind] = fields[n][place[kind]];
+                Put(to, each);
+            }
+        }
+
+        private static bool Alike(float[][] fields, int first, int one, int other)
+        {
+            for (int n = first; n < fields.Length; n++)
+                fixed (float* numbers = fields[n])
+                    if (((int*)numbers)[one] != ((int*)numbers)[other])
+                        return false;
+            return true;
+        }
+
+        private static void GetKinds(BinaryReader from, float[][] fields, int first)
+        {
+            int many = from.ReadInt32(), count = from.ReadInt32();
+            if (many != fields.Length - first || count < 0 || count > 1 << 24)
+                throw new InvalidDataException("its ground is told in another way");
+            byte[] of = Bytes(from, count * 3);
+            for (int n = first; n < fields.Length; n++)
+            {
+                float[] each = Get(from), field = fields[n] = new float[count];
+                for (int i = 0; i < count; i++)
+                {
+                    int kind = of[i] | of[i + count] << 8 | of[i + 2 * count] << 16;
+                    if (kind >= each.Length)
+                        throw new InvalidDataException("its ground has a kind of place in it that is not there");
+                    field[i] = each[kind];
+                }
+            }
         }
 
         internal static byte[] Bytes(BinaryReader from, int count)

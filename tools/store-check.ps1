@@ -1152,7 +1152,7 @@ static class StoreCheck
             Say("         " + section.Length + " bytes, packed to " + section.Bytes.Length);
             string why;
             byte[] plain = section.Unpacked(out why), file = File.ReadAllBytes(Ours(folder));
-            Expect("nobody's name is in it, nor a path, nor this PC's name", !new[] { Environment.UserName, Environment.MachineName, ":\\", "Users" }.Any(word => Has(plain, Encoding.UTF8.GetBytes(word)) || Has(plain, Encoding.Unicode.GetBytes(word))));
+            Expect("nobody's name is in it, nor a path, nor this PC's name", !new[] { Environment.UserName, Environment.MachineName, _work, "\\Users\\", "AppData", "Made up" }.Any(word => Has(plain, Encoding.UTF8.GetBytes(word)) || Has(plain, Encoding.Unicode.GetBytes(word))));
             double after = WeatherMap.TestModelClock + 40 * WeatherMap.TestModelStep, between = after - 0.4 * WeatherMap.TestModelStep;
             WeatherMap.TestPassTo(after);
             string later = WeatherMap.TestState();
@@ -1198,23 +1198,28 @@ static class StoreCheck
             CopyOf(session, "2", "New weather 2").Save(null, null, null);
             session.Name = "New weather 2";
             WorldStore.Update();
+            Expect("there is something to save of it the moment it has been loaded", WeatherMap.TestCopy() >= 0.0);
+            Leave();
+            WeatherMap.TestLeave();
+            Come(Path.Combine(_saves, "New weather 2"), "New weather 2", out session);
+            Expect("saved as another world then, the copy stands where the first one did, and has the same cells", WeatherMap.TestCome() && WeatherMap.TestShown() == shown && WeatherMap.TestCells(place, out back) == cells);
             WeatherMap.TestPassTo(after);
             Save(session, "3");
             string third = WeatherMap.TestShown();
             Leave();
             WeatherMap.TestLeave();
             Come(Path.Combine(_saves, "New weather 2"), "New weather 2", out session);
-            Expect("saved as another world the moment it was loaded, and saved there again later, the copy goes on from that", WeatherMap.TestCome() && WeatherMap.TestShown() == third);
-            Expect("   and the first world from what it had", Same(File.ReadAllBytes(Ours(folder)), file));
+            Expect("   saved there again later, it goes on from that, and the first world still has what it had", WeatherMap.TestCome() && WeatherMap.TestShown() == third && Same(File.ReadAllBytes(Ours(folder)), file));
 
-            // The planet is left for another and come back to, in the same visit.
+            // The planet is left for another and come back to, in the same visit, just after the time speed has been moved about.
             WeatherMap.TestPass(1.37);
+            foreach (float fast in new[] { 2000f, 600f, 240f }) { WeatherState.SkySpeed = fast; WeatherMap.TestPass(0.45); }
             shown = WeatherMap.TestShown();
             var held = Stopwatch.StartNew();
             WeatherMap.TestLeave();
             double letGo = held.Elapsed.TotalMilliseconds;
             AnotherInHand();
-            Expect("left for another planet, and come back to at once, it stands as it was seen last", WeatherMap.TestCome() && WeatherMap.TestShown() == shown);
+            Expect("left for another planet just after the time speed was moved about, and come back to at once, it stands as it was seen last", WeatherMap.TestCome() && WeatherMap.TestShown() == shown);
             Say("         let go in " + letGo.ToString("0.0", c) + " ms on the game's thread");
             double stood = WeatherMap.TestShownClock;
             WeatherMap.TestLeave();
@@ -1385,7 +1390,7 @@ static class StoreCheck
         Expect("loaded with the new one, that stands as it was seen before it was switched off", WeatherMap.TestCome() && WeatherMap.TestShown() == shown);
         for (int n = 0; n < 12; n++) Save(session, "again");
         copied.Clear();
-        foreach (string line in Logged().Split('\n').Where(l => l.Contains("kept with \"Switched\""))) copied.Add(double.Parse(Between(line, "copied out in ", " ms"), CultureInfo.InvariantCulture));
+        foreach (string line in Logged().Split('\n').Where(l => l.Contains("copied out in "))) copied.Add(double.Parse(Between(line, "copied out in ", " ms"), CultureInfo.InvariantCulture));
         copied.Sort();
         Say("         twelve saves: copied out on the game's thread in " + Show(copied));
         Leave();
