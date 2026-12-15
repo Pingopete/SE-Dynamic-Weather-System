@@ -176,7 +176,7 @@ namespace WeatherSurfaces
                         cover *= Vector.Max(new V(0.25f) + new V(0.75f) * act, sheet);
                         V ge = Of(groundE + i), gn = Of(groundN + i), blow = Vector.SquareRoot(ge * ge + gn * gn);
                         V still = Sat8((new V(4.5f) - blow) * half), lies = rs + new V(AirRules.FogNight) * still * water * (one - cover) * (one - Sat8(heat * new V(4f)));
-                        V fog = If(Vector.GreaterThan(lies, new V(0.92f)), Sat8((lies - new V(0.92f)) * new V(12f)) * (one - act) * still * (one - half * cover), none);
+                        V fog = If(Vector.GreaterThan(lies, new V(0.92f)), Sat8((lies - new V(0.92f)) * new V(12f)) * (one - act) * still * (one - half * cover) * (one - new V(AirRules.AridFog) * arid), none);
 
                         // ---- what low air is worth, lifted, against the air above it
                         V above = Of(highWarm + i);

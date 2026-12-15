@@ -38,33 +38,36 @@ namespace WeatherSurfaces
         public static float LowMixes = 2.6f;                        // turns after which its own air is wound up and mixed
         public static float LowDrift = 0.4f;                        // m/s toward the pole when grown
         // the air above
-        public static float HighCools = 1.5f, HighCoolsWarm = 6f;   // K: how much colder than the air mass under it it would be by itself, over cold ground, and how much more over the hottest
+        // K: how much colder than the air mass under it the air above would be by itself, over cold ground, and how much more over the hottest. Under 0 it lies warmer: that is the lid which most days
+        // have in a temperate or cold country, so that low air wants more than its own warmth, a front or a wet hot day, to break through. (At 1.5 and 6 it thundered on 62 of 100 days there.)
+        public static float HighCools = -7f, HighCoolsWarm = 10.5f;
         public static float HighSinks = 7f, HighLifts = 3f;         // K: how much warmer air that sinks broadly gets it, and how much colder air that is lifted
         public static float HighWarms = 90f;                        // K a crossing that showers over the whole of a place would warm it
         public static float HighDries = 1f;                      // share a crossing in which it dries of itself
         // water
         public static float WetAt15 = 9f, WetSteep = 0.05f;         // g/kg that fills air of 15 C, and how much steeper for each K
         public static float GivesOff = 0.36f;                        // crossings for open water to fill the air over it
-        public static float GivesDark = 0.6f, GivesSun = 1.4f;       // how fast that goes without sun, and how much faster in full sun
+        public static float GivesDark = 1.05f, GivesSun = 0.1f;      // how fast that goes without sun, and how much faster in full sun (warm air takes up more by itself: it goes by what would fill air as warm as the ground)
         public static float Dries = 0.42f;                           // share a crossing of the low water lost by stirring in the air above, by full heating
-        public static float HighLandFrom = 8f, HighLandDries = 0f;  // K colder: land that is higher than that stands up into that drier air. How much more of it is lost there, for each K beyond
+        public static float HighLandFrom = 10f, HighLandDries = 0.25f;  // K colder: land that is higher than that stands up into that drier air. How much more of it is lost there, for each K beyond: without it such land lies in cloud for good
         public static float Scale = 2500f;                          // m: height of the cloud base over ground with quite dry air, on the stock depth
-        public static float CloudFrom = 0.62f, CloudFull = 1.0f;    // fullness at the top of the stirred air where cloud begins, and where it closes
+        public static float CloudFrom = 0.62f, CloudFull = 0.9f;     // fullness at the top of the stirred air where cloud begins, and where it closes
         public static float DryEats = -0.5f, DampFeeds = 2.4f;      // an instability under upper air of a fullness h counts so much: DryEats + DampFeeds x h, none under 0 (dry air up there eats what rises through it)
-        public static float BreaksBy = 8f;                          // K that low air is worth over the air above for an instability of 1
-        public static float SheetFrom = 0.77f, SheetBy = 7f;        // fullness from which cloud holds with nothing rising into it, and how fast it comes to hold all of it
+        public static float BreaksBy = 14f;                         // K that low air is worth over the air above for an instability of 1
+        public static float SheetFrom = 0.69f, SheetBy = 7f;        // fullness from which cloud holds with nothing rising into it, and how fast it comes to hold all of it
         public static float AridDries = 0.24f;                      // how much less full the air over a desert is at the top of the stirred layer, besides what its sinking takes
-        public static float AridLid = 7f;                           // K: how much warmer the air over a desert lies than its neighbours' (it sinks there): taken from what low air is worth
-        public static float FogNight = 0.28f;                       // how much fuller the air gets that lies on wet ground through a still, clear night
+        public static float AridLid = 20f;                          // K: how much warmer the air over a desert lies than its neighbours' (it sinks there): taken from what low air is worth
+        public static float FogNight = 0.55f;                       // how much fuller the air gets that lies on wet ground through a still, clear night
+        public static float AridFog = 0f;
         public static float LidOver = 1.35f;                        // ordinary heaps reach this many times as high as the air is stirred
         // rain
-        public static float SteadyFrom = 0.18f, SteadyBy = 2.2f;    // broad lift where steady rain begins, and how fast it comes to full
-        public static float DrizzleFrom = 0.96f;                    // fullness at the top of the stirred air where a sheet begins to drizzle
+        public static float SteadyFrom = 0.21f, SteadyBy = 2.2f;    // broad lift where steady rain begins, and how fast it comes to full
+        public static float DrizzleFrom = 0.9f;                     // fullness at the top of the stirred air where a sheet begins to drizzle
         // fronts
         public static float ComesBy = 40f;                          // K a crossing that it gets colder by the wind alone: from about here cold air that comes on counts as a front's
-        public static float ColdSinks = 0f;                         // how hard it sinks and spreads behind the line
-        public static float FrontLifts = 0f;                        // rising air along a strong cold front, on top of what any front gives
-        public static float FrontFeeds = 0f;                        // K that low air is worth more there for each g/kg it holds: what is lifted is the air of the warm side, warmer and wetter than that on the line
+        public static float ColdSinks = 1f;                         // how hard it sinks and spreads behind the line
+        public static float FrontLifts = 1.8f;                      // rising air along a strong cold front, on top of what any front gives
+        public static float FrontFeeds = 3.5f;                      // K that low air is worth more there for each g/kg it holds: what is lifted is the air of the warm side, warmer and wetter than that on the line
     }
 
     /// <summary>The owner's hand on the mechanisms: each 1 as the planet gives it, 0 for none of it.</summary>
