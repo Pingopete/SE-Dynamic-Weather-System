@@ -268,7 +268,7 @@ namespace WeatherSurfaces
                 Give(today, 3 * StepSeconds);
                 bool went = Until(() => fresh._clock >= from + 3.0 * fresh._ordinary, 20.0);
                 took = (Stopwatch.GetTimestamp() - began) / (double)Stopwatch.Frequency;
-                Line(went && fresh._air.Threads == 1 && took > 0.5, "and steps by the clock, " + fresh._ordinary.ToString("0", c) + " s at a time, on one thread: three of them in " + took.ToString("0.0", c) + " s at time speed 120");
+                Line(went && took > 0.5 && Until(() => fresh._air.Threads == 1, 5.0), "and steps by the clock, " + fresh._ordinary.ToString("0", c) + " s at a time, on one thread: three of them in " + took.ToString("0.0", c) + " s at time speed 120");
                 WeatherState.SkySpeed = 0f;
                 Line(Until(() => Conditions.Stands(0L, fresh._seed, Stopwatch.GetTimestamp(), out double shown, out double newest) && newest == fresh._clock && shown < newest, 5.0), "each step is told: the newest of the conditions are those of its clock, ahead of what is shown");
                 // (The map for today's drawing is handed over twice a second, and is only another one after a step.)

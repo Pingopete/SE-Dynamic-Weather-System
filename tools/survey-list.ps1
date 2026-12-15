@@ -17,6 +17,7 @@
 #   ... -Only EarthLike,Satreus                                                           only these, by the name of their generator
 #   ... -Pictures <folder>                                                                a sheet of maps for each planet as well
 #   ... -Save <folder>                                                                    the survey of each planet in a file, for other tools to run the weather over (GroundSurvey.Open)
+#   ... -Save <folder> -Stages                                                            and the two readings before the last beside it, <name>.coarse.ground and <name>.refining.ground (tools\pace-check.ps1 -Coarse)
 #   ... -Overrides <file>                                                                 with this file of overrides on every planet listed (see ground-overrides-example.txt)
 #   ... -Check                                                                            the checks of the survey and of the sun's path instead; the last line is SURVEY CHECK PASSED or SURVEY CHECK FAILED
 # Nothing is written but the pictures and the files asked for.
@@ -29,6 +30,7 @@ param(
     [string[]]$Only = @(),
     [string]$Pictures = "",
     [string]$Save = "",
+    [switch]$Stages,
     [string]$Overrides = "",
     [switch]$Check
 )
@@ -439,13 +441,18 @@ public sealed class WsSurveyWork
             if (!ground.Load()) Say("  it has no map files of its own" + (ground.Missing != null ? " (" + ground.Missing + ")" : "") + ": its surfaces are listed from its definition alone");
             else
             {
-                object survey = ground.Survey(1000.0);
+                string path0 = given["save"].Length > 0 ? Path.Combine(given["save"], (p.ModRoot == null ? "" : p.Mod + "-") + p.Name) : null;
+                MethodInfo save = Need(_survey.GetMethod("Save", All), "GroundSurvey.Save");
+                object survey = ground.Survey(1000.0, delegate(object early, string stage)
+                {
+                    if (path0 != null && given["stages"] == "1") save.Invoke(early, new object[] { path0 + "." + stage.ToLowerInvariant() + ".ground" });
+                });
                 Say((string)_survey.GetMethod("Report", All).Invoke(survey, null));
                 Numbers(survey);
-                if (given["save"].Length > 0)
+                if (path0 != null)
                 {
-                    string path = Path.Combine(given["save"], (p.ModRoot == null ? "" : p.Mod + "-") + p.Name + ".ground");
-                    Need(_survey.GetMethod("Save", All), "GroundSurvey.Save").Invoke(survey, new object[] { path });
+                    string path = path0 + ".ground";
+                    save.Invoke(survey, new object[] { path });
                     Say("  file: " + path);
                 }
                 if (given["pictures"].Length > 0)
@@ -773,17 +780,20 @@ public sealed class WsSurveyWork
         public void Step(object source, double milliseconds) { _updateFrom.Invoke(null, new object[] { source, true, milliseconds }); }
         public void Low() { _lowGroundIs.Invoke(null, new object[] { Key, LowGround }); }
 
-        // The whole reading, from nothing to done, as the game would do it.
-        public object Survey(double milliseconds)
+        // The whole reading, from nothing to done, as the game would do it. `early` is told each reading that is given out before the last, and what it is called.
+        public object Survey(double milliseconds, Action<object, string> early = null)
         {
             _reset.Invoke(null, null);
             object source = Source();
             Step(source, milliseconds);
             Low();
             var clock = Stopwatch.StartNew();
+            object told = null;
             while (Now == null || Stage(Now) != "Done")
             {
                 Step(source, milliseconds);
+                object now = Now;
+                if (early != null && now != null && !ReferenceEquals(now, told) && Stage(now) != "Done") { early(now, Stage(now)); told = now; }
                 Thread.Sleep(0);
                 if (clock.Elapsed.TotalSeconds > 120.0) throw new Exception("the survey was not done after two minutes");
             }
@@ -1247,6 +1257,7 @@ $list = @(
     "only=" + ($Only -join ",")
     "pictures=$Pictures"
     "save=$Save"
+    "stages=" + $(if ($Stages) { "1" } else { "0" })
     "overrides=" + $(if ($Overrides) { (Resolve-Path $Overrides).Path } else { "" })
     "check=" + $(if ($Check) { "1" } else { "0" })
 )
