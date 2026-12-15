@@ -40,7 +40,9 @@ namespace WeatherSurfaces
 
         // Which group of pages is showing: the surface effects (rain, snow, dust), or the weather
         // systems that will come to drive them. Kept while the game runs.
-        private const int GroupSurface = 0, GroupWeather = 1, GroupStatus = 2, GroupClouds = 3, GroupPrecip = 4, GroupAtmosphere = 5, GroupLighting = 6;
+        // (The numbers are the settings table's list of pages, which is also what the settings file keeps the page by.)
+        private const int GroupSurface = (int)MenuPage.Surface, GroupWeather = (int)MenuPage.Global, GroupStatus = (int)MenuPage.Settings, GroupClouds = (int)MenuPage.Clouds,
+            GroupPrecip = (int)MenuPage.Precipitation, GroupAtmosphere = (int)MenuPage.Atmosphere, GroupLighting = (int)MenuPage.Lighting;
         private static int _group = GroupSurface;
 
         // PRECIPITATION has a page for each thing that falls.

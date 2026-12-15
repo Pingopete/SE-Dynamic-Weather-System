@@ -1,0 +1,750 @@
+# Offline check of the settings: the table they are read and written by (SettingsTable.cs), and that a build reads and
+# writes settings files exactly as another build does. Run after building; the game is not needed.
+#
+#   1. The table itself (Settings.TableFaults): no name twice, every field there and of the right kind, every reading
+#      and setting going to the field it names, every built-in value the field's own.
+#   2. The table's copy of the menu's rows against the text of WsMenu.cs: label, page, slider range, decimal places,
+#      the value a right-click puts back, and the AUTO switch.
+#   3. With -RefDll: every known settings file, and -Random made-up ones (random sets of names, values out of range or
+#      unreadable, names nobody knows, odd spacing), is read by both builds and written by both. Every field of
+#      WeatherState, what the menu keeps, and the text and the files written must be the same, byte for byte.
+#      Each file is taken four ways in turn: read as the settings file from the built-in values; put in place as a
+#      preset; read on top of whatever the file before left; read on top of fields set to anything at all.
+#
+# The owner's own settings file and presets are only ever read, by this script, and copied to a scratch folder. The two
+# builds are pointed at that scratch folder (their data folder is moved there, and that is confirmed before anything
+# else is run), so what they read and write is there and nowhere else. The script also confirms at the end that the
+# owner's settings file is as it was.
+#
+# Usage:  powershell -ExecutionPolicy Bypass -File tools\settings-check.ps1 -RefDll <the build to compare with>
+# The last line is SETTINGS CHECK PASSED or SETTINGS CHECK FAILED.
+param(
+    [string]$PluginDll = (Join-Path $PSScriptRoot "..\bin\Debug\net48\Weather Surfaces.dll"),
+    [string]$RefDll = "",          # the build whose reading and writing is the standard (a copy of the deployed build, taken before the change)
+    [string]$GameBin = "C:\Program Files (x86)\Steam\steamapps\common\SpaceEngineers\Bin64",
+    [int]$Random = 2000,
+    [int]$Seed = 20261214,
+    [string[]]$Files = @(),        # more settings files to try
+    [switch]$Keep                  # leave the scratch folder (with the text of any file that failed) afterwards
+)
+
+$ErrorActionPreference = "Stop"
+# No pop-up from Windows if this process dies (the same as tools\storm-check.ps1).
+Add-Type -Namespace WsCheck -Name Quiet -MemberDefinition '[DllImport("kernel32.dll")] public static extern uint SetErrorMode(uint mode);'
+[WsCheck.Quiet]::SetErrorMode(0x8003) | Out-Null
+# The check itself is compiled here into a small program of its own and run as a separate process, on a thread with a
+# large stack: nothing of the plugin's or the game's is loaded into PowerShell. (It has to be a program: the game's
+# file-system class, through which the plugin finds its data folder, will not start without one. And the game's
+# assemblies are found by compiled code, never by a script block: see tools\storm-check.ps1 for why.)
+$driver = @'
+using System;
+using System.Collections;
+using System.Collections.Generic;
+using System.Globalization;
+using System.IO;
+using System.Reflection;
+using System.Text;
+using System.Text.RegularExpressions;
+using System.Threading;
+
+public static class WsSettingsCheck
+{
+    [System.Runtime.InteropServices.DllImport("kernel32.dll")]
+    static extern uint SetErrorMode(uint mode);
+
+    static string _bin;
+    static readonly Dictionary<string, Assembly> Found = new Dictionary<string, Assembly>();
+
+    // The game's assemblies, from the game's folder.
+    static Assembly Resolve(object sender, ResolveEventArgs e)
+    {
+        string name = new AssemblyName(e.Name).Name;
+        Assembly a;
+        if (Found.TryGetValue(name, out a)) return a;
+        Found[name] = null;
+        string p = Path.Combine(_bin, name + ".dll");
+        if (File.Exists(p)) { a = Assembly.LoadFrom(p); Found[name] = a; }
+        return a;
+    }
+
+    const BindingFlags All = BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static | BindingFlags.Instance;
+
+    // One build of the plugin, reached by name.
+    sealed class Side
+    {
+        public string Name;
+        public Type Settings, State, Menu;
+        public MethodInfo Load, Apply, Serialize, Snapshot, Restore, SaveNow, SavePreset, LoadPreset;
+        public FieldInfo Snow, LastWritten, Group, Kind, SurfaceKind, ScrollAt;
+        public Dictionary<string, FieldInfo> Fields = new Dictionary<string, FieldInfo>();
+
+        public Side(string name, Assembly plugin)
+        {
+            Name = name;
+            Settings = plugin.GetType("WeatherSurfaces.Settings", true);
+            State = plugin.GetType("WeatherSurfaces.WeatherState", true);
+            Menu = plugin.GetType("WeatherSurfaces.WsMenu", true);
+            Load = Need(Settings.GetMethod("Load", All), "Settings.Load");
+            Apply = Need(Settings.GetMethod("Apply", All), "Settings.Apply");
+            Serialize = Need(Settings.GetMethod("Serialize", All), "Settings.Serialize");
+            Snapshot = Need(Settings.GetMethod("Snapshot", All), "Settings.Snapshot");
+            Restore = Need(Settings.GetMethod("Restore", All), "Settings.Restore");
+            SaveNow = Need(Settings.GetMethod("SaveNow", All), "Settings.SaveNow");
+            SavePreset = Need(Settings.GetMethod("SavePreset", All), "Settings.SavePreset");
+            LoadPreset = Need(Settings.GetMethod("LoadPreset", All), "Settings.LoadPreset");
+            Snow = Need(Settings.GetField("_snowHasItsOwn", All), "Settings._snowHasItsOwn");
+            LastWritten = Need(Settings.GetField("_lastWritten", All), "Settings._lastWritten");
+            Group = Need(Menu.GetField("_group", All), "WsMenu._group");
+            Kind = Need(Menu.GetField("_kind", All), "WsMenu._kind");
+            SurfaceKind = Need(Menu.GetField("_surfaceKind", All), "WsMenu._surfaceKind");
+            ScrollAt = Need(Menu.GetField("ScrollAt", All), "WsMenu.ScrollAt");
+            foreach (FieldInfo f in State.GetFields(BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static))
+            {
+                if (f.IsLiteral || f.IsInitOnly) continue;
+                Type t = f.FieldType;
+                if (t == typeof(float) || t == typeof(int) || t == typeof(bool) || t == typeof(string))
+                    Fields[f.Name] = f;
+            }
+        }
+
+        static T Need<T>(T found, string what) where T : class
+        {
+            if (found == null) throw new Exception("not found in the plugin: " + what);
+            return found;
+        }
+
+        public string FilePath() { return (string)Settings.GetProperty("FilePath", All).GetValue(null, null); }
+        public string Text() { return (string)Serialize.Invoke(null, null); }
+        public string Snap() { return (string)Snapshot.Invoke(null, null); }
+
+        // Every value that reading a settings file can change, by name.
+        public Dictionary<string, object> Capture()
+        {
+            var all = new Dictionary<string, object>();
+            foreach (KeyValuePair<string, FieldInfo> f in Fields) all[f.Key] = f.Value.GetValue(null);
+            all["(settings) snow has its own"] = Snow.GetValue(null);
+            all["(menu) page"] = Group.GetValue(null);
+            all["(menu) precipitation page"] = Kind.GetValue(null);
+            all["(menu) surface page"] = SurfaceKind.GetValue(null);
+            float[] scroll = (float[])ScrollAt.GetValue(null);
+            for (int i = 0; i < scroll.Length; i++) all["(menu) scroll " + i] = scroll[i];
+            return all;
+        }
+
+        public void Put(Dictionary<string, object> all)
+        {
+            foreach (KeyValuePair<string, FieldInfo> f in Fields)
+            {
+                object v;
+                if (all.TryGetValue(f.Key, out v)) f.Value.SetValue(null, v);
+            }
+            Snow.SetValue(null, all["(settings) snow has its own"]);
+            Group.SetValue(null, all["(menu) page"]);
+            Kind.SetValue(null, all["(menu) precipitation page"]);
+            SurfaceKind.SetValue(null, all["(menu) surface page"]);
+            float[] scroll = (float[])ScrollAt.GetValue(null);
+            for (int i = 0; i < scroll.Length; i++) scroll[i] = (float)all["(menu) scroll " + i];
+            LastWritten.SetValue(null, null);
+        }
+    }
+
+    static StringBuilder _said;
+    static int _faults;
+    static string _work;
+
+    static void Say(string line) { _said.AppendLine(line); }
+
+    static void Fault(string line)
+    {
+        _faults++;
+        if (_faults <= 40) Say("  FAULT  " + line);
+        else if (_faults == 41) Say("  (more faults, not listed)");
+    }
+
+    static bool Same(object a, object b)
+    {
+        if (a is float && b is float)
+            return BitConverter.ToInt32(BitConverter.GetBytes((float)a), 0) == BitConverter.ToInt32(BitConverter.GetBytes((float)b), 0);
+        return object.Equals(a, b);
+    }
+
+    static string Show(object v)
+    {
+        if (v == null) return "(null)";
+        if (v is float) return ((float)v).ToString("R", CultureInfo.InvariantCulture);
+        return Convert.ToString(v, CultureInfo.InvariantCulture);
+    }
+
+    /// <summary>
+    /// Runs the whole check on a thread with a large stack and prints what it has to say; the last line says whether it
+    /// passed. The one argument is a list, a line each: the two builds, the game's folder, the scratch folder, how many
+    /// made-up files, the seed, the menu's text, and then the settings files to try (each a copy in the scratch folder,
+    /// with the name it is to be called by).
+    /// </summary>
+    public static int Main(string[] args)
+    {
+        SetErrorMode(0x8003);
+        _said = new StringBuilder();
+        _faults = 0;
+        string pluginPath = null, referencePath = null, menuPath = null;
+        int random = 2000, seed = 1;
+        var names = new List<string>();
+        var texts = new List<string>();
+        foreach (string line in File.ReadAllLines(args[0]))
+        {
+            int at = line.IndexOf('=');
+            if (at <= 0) continue;
+            string what = line.Substring(0, at), value = line.Substring(at + 1);
+            if (what == "plugin") pluginPath = value;
+            else if (what == "reference") referencePath = value;
+            else if (what == "gameBin") _bin = value;
+            else if (what == "work") _work = value;
+            else if (what == "random") random = int.Parse(value, CultureInfo.InvariantCulture);
+            else if (what == "seed") seed = int.Parse(value, CultureInfo.InvariantCulture);
+            else if (what == "menu") menuPath = value;
+            else if (what == "file") { int bar = value.IndexOf('|'); texts.Add(File.ReadAllText(value.Substring(0, bar))); names.Add(value.Substring(bar + 1)); }
+        }
+
+        AppDomain.CurrentDomain.AssemblyResolve += Resolve;
+        Exception died = null;
+        var thread = new Thread(delegate ()
+        {
+            try
+            {
+                // (Loaded from their bytes, as the game's loader does: so two builds of the same name can be side by side.)
+                Assembly plugin = Assembly.Load(File.ReadAllBytes(pluginPath));
+                Assembly reference = string.IsNullOrEmpty(referencePath) ? null : Assembly.Load(File.ReadAllBytes(referencePath));
+                Check(plugin, reference, names.ToArray(), texts.ToArray(), random, seed, string.IsNullOrEmpty(menuPath) ? null : File.ReadAllText(menuPath), _bin);
+            }
+            catch (Exception ex) { died = ex; }
+        }, 64 * 1024 * 1024);
+        thread.Start();
+        thread.Join();
+        if (died != null)
+        {
+            Exception inner = died;
+            while (inner is TargetInvocationException && inner.InnerException != null) inner = inner.InnerException;
+            Say("  FAULT  the check stopped: " + inner);
+            _faults++;
+        }
+        Say(_faults == 0 ? "SETTINGS CHECK PASSED" : "SETTINGS CHECK FAILED (" + _faults + " faults)");
+        Console.Out.Write(_said.ToString());
+        Console.Out.Flush();
+        return _faults == 0 ? 0 : 1;
+    }
+
+    static void Check(Assembly plugin, Assembly reference, string[] names, string[] texts, int random, int seed, string menuSource, string gameBin)
+    {
+        // The plugin finds its data folder through the game. Here that is a scratch folder, and nothing goes on until
+        // both builds say that is where their settings file is.
+        // (The plugin is built against this one assembly of the game's, so both builds meet the same class.)
+        Assembly library = Assembly.LoadFrom(Path.Combine(gameBin, "VRage.Library.dll"));
+        Type fileSystem = library.GetType("VRage.FileSystem.MyFileSystem", true);
+        FieldInfo userData = fileSystem.GetField("m_userDataPath", All);
+        if (userData == null) throw new Exception("the game's data folder could not be moved: nothing was run");
+        // (Every folder the game would have named is named, since it will not give one out until all are: each a
+        // folder inside the scratch folder, none of them made.)
+        foreach (FieldInfo path in fileSystem.GetFields(BindingFlags.Static | BindingFlags.NonPublic))
+            if (path.FieldType == typeof(string) && path.Name.StartsWith("m_", StringComparison.Ordinal) && path.Name.EndsWith("Path", StringComparison.Ordinal))
+                path.SetValue(null, Path.Combine(_work, "game-" + path.Name.Substring(2)));
+        userData.SetValue(null, _work);
+        string file = Path.Combine(Path.Combine(_work, "WeatherSurfaces"), "settings.txt");
+
+        var now = new Side("this build", plugin);
+        if (!string.Equals(now.FilePath(), file, StringComparison.OrdinalIgnoreCase))
+            throw new Exception("this build's settings file is not in the scratch folder (" + now.FilePath() + "): nothing was run");
+        Side old = null;
+        if (reference != null)
+        {
+            old = new Side("the reference", reference);
+            if (!string.Equals(old.FilePath(), file, StringComparison.OrdinalIgnoreCase))
+                throw new Exception("the reference build's settings file is not in the scratch folder (" + old.FilePath() + "): nothing was run");
+        }
+        Directory.CreateDirectory(Path.GetDirectoryName(file));
+
+        // ---- 1. the table itself, while every field still holds its built-in value
+        MethodInfo tableFaults = now.Settings.GetMethod("TableFaults", All);
+        FieldInfo tableField = now.Settings.GetField("Table", All);
+        if (tableFaults == null || tableField == null) { Fault("this build has no settings table (Settings.Table, Settings.TableFaults)"); return; }
+        var found = (IEnumerable)tableFaults.Invoke(null, null);
+        int before = _faults;
+        foreach (object line in found) Fault("table: " + line);
+        var defs = new List<object>();
+        foreach (object def in (IEnumerable)tableField.GetValue(null)) defs.Add(def);
+        Say("table: " + defs.Count + " settings; " + (_faults == before ? "no faults" : (_faults - before) + " faults"));
+
+        // ---- 2. the table's copy of the menu's rows
+        if (menuSource != null) Rows(defs, menuSource);
+
+        Dictionary<string, object> fresh = now.Capture();
+        if (old == null)
+        {
+            // With nothing to compare with, each known file is at least read and written twice over: what is written
+            // after reading the file must read back to the same.
+            for (int i = 0; i < names.Length; i++)
+            {
+                now.Put(fresh);
+                File.WriteAllText(file, texts[i]);
+                now.Load.Invoke(null, null);
+                string first = now.Text();
+                now.Put(fresh);
+                File.WriteAllText(file, first);
+                now.Load.Invoke(null, null);
+                if (now.Text() != first) Fault(names[i] + ": what is written does not read back to the same");
+            }
+            Say("no reference build was given (-RefDll): reading and writing were not compared with an earlier build");
+            return;
+        }
+
+        // ---- 3. the two builds side by side
+        Dictionary<string, object> freshOld = old.Capture();
+        var common = new List<string>();
+        var onlyNow = new List<string>();
+        var onlyOld = new List<string>();
+        foreach (string name in fresh.Keys) { if (freshOld.ContainsKey(name)) common.Add(name); else onlyNow.Add(name); }
+        foreach (string name in freshOld.Keys) if (!fresh.ContainsKey(name)) onlyOld.Add(name);
+        common.Sort(StringComparer.Ordinal);
+        if (onlyNow.Count > 0) Say("fields only this build has (not compared): " + string.Join(", ", onlyNow.ToArray()));
+        if (onlyOld.Count > 0) Say("fields only the reference has (not compared): " + string.Join(", ", onlyOld.ToArray()));
+        foreach (string name in common)
+            if (!Same(fresh[name], freshOld[name])) Fault("built-in value of " + name + ": reference " + Show(freshOld[name]) + ", this build " + Show(fresh[name]));
+        Say("compared: " + common.Count + " values (every plain field of WeatherState, and what the menu keeps)");
+
+        // The check must be able to fail: a file that sets something is seen to set it, in both builds.
+        File.WriteAllText(file, "windSpeed=33\r\nskyShow=4\r\nmenuScroll3=12.5\r\n");
+        old.Load.Invoke(null, null);
+        now.Load.Invoke(null, null);
+        foreach (Side side in new[] { old, now })
+        {
+            Dictionary<string, object> got = side.Capture();
+            if (!Same(got["WindSpeed"], 33f) || !Same(got["SkyShow"], 4) || !Same(got["(menu) scroll 3"], 12.5f))
+                throw new Exception(side.Name + " did not read the scratch settings file: nothing can be concluded");
+        }
+
+        // Unreadable arguments, given straight to the reading of one line.
+        old.Put(freshOld); now.Put(fresh);
+        foreach (string[] pair in new[] { new string[] { null, "1" }, new[] { "intensity", null }, new[] { "type", null }, new[] { "visorDirt", null }, new[] { "skyModel", null }, new[] { "skyShow", null }, new[] { "", "1" } })
+        {
+            string a = Try(old, pair), b = Try(now, pair);
+            if (a != b) Fault("a line with name " + Show(pair[0]) + " and value " + Show(pair[1]) + ": reference " + a + ", this build " + b);
+        }
+        Compare(old, now, common, "unreadable arguments", null);
+
+        // The known files, each every way.
+        var keys = new List<string>();
+        var seen = new HashSet<string>();
+        for (int i = 0; i < names.Length; i++)
+        {
+            for (int mode = 0; mode < 4; mode++) One(old, now, freshOld, fresh, common, file, names[i], texts[i], mode, new Random(seed + i));
+            Presets(old, now, freshOld, fresh, common, names[i], texts[i]);
+            foreach (string line in texts[i].Split('\n'))
+            {
+                int at = line.IndexOf('=');
+                if (at > 0 && seen.Add(line.Substring(0, at).Trim())) keys.Add(line.Substring(0, at).Trim());
+            }
+        }
+        Say("known files: " + names.Length + ", each read four ways and saved and loaded as a preset");
+
+        // Made-up files. Their names are every name either build writes, every name in a known file, and the old names.
+        old.Put(freshOld); now.Put(fresh);
+        foreach (string text in new[] { old.Text(), now.Text() })
+            foreach (string line in text.Split('\n'))
+            {
+                int at = line.IndexOf('=');
+                if (at > 0 && seen.Add(line.Substring(0, at))) keys.Add(line.Substring(0, at));
+            }
+        foreach (string more in new[] { "amount", "cloudErodeDepth", "cloudBillow", "menuScroll6", "menuScroll7", "stepGrow", "rainSmallTrails", "skyBright", "airBright", "cloudSunset" })
+            if (seen.Add(more)) keys.Add(more);
+        var dice = new Random(seed);
+        int changed = 0, lines = 0;
+        for (int i = 0; i < random; i++)
+        {
+            string text = MadeUp(dice, keys);
+            lines += text.Split('\n').Length;
+            if (One(old, now, freshOld, fresh, common, file, "made-up file " + i + " (seed " + seed + ")", text, i % 4, dice)) changed++;
+        }
+        Say("made-up files: " + random + " (" + lines + " lines, " + keys.Count + " names to draw from); " + changed + " of them changed at least one value");
+
+        // The one difference that is meant: the last page of the menu is remembered.
+        old.Put(freshOld); now.Put(fresh);
+        File.WriteAllText(file, "menuGroup=6\r\n");
+        old.Load.Invoke(null, null);
+        now.Load.Invoke(null, null);
+        int oldPage = (int)old.Capture()["(menu) page"], nowPage = (int)now.Capture()["(menu) page"];
+        Say("menuGroup=6 (the LIGHTING page): the reference opens on page " + oldPage + ", this build on page " + nowPage + (oldPage == nowPage ? "" : "  (the one difference that is meant; made-up files never ask for a page past 5)"));
+        if (nowPage != 6 || now.Text().IndexOf("menuGroup=6\r\n", StringComparison.Ordinal) < 0) Fault("this build does not remember the LIGHTING page");
+    }
+
+    static string Try(Side side, string[] pair)
+    {
+        try { side.Apply.Invoke(null, new object[] { pair[0], pair[1] }); return "taken"; }
+        catch (TargetInvocationException ex) { return "threw " + ex.InnerException.GetType().Name; }
+    }
+
+    // One file, one way. True if it changed anything. Mode 0: read as the settings file, from the built-in values.
+    // 1: put in place as a preset is (Restore). 2: read on top of whatever was there. 3: read on top of fields set to anything.
+    static bool One(Side old, Side now, Dictionary<string, object> freshOld, Dictionary<string, object> fresh, List<string> common, string file, string name, string text, int mode, Random dice)
+    {
+        string way = mode == 0 ? "read from the built-in values" : mode == 1 ? "put in place as a preset" : mode == 2 ? "read on top of what was there" : "read on top of fields set to anything";
+        if (mode < 2) { old.Put(freshOld); now.Put(fresh); }
+        if (mode == 3)
+        {
+            Anything(old, now, common, dice);
+            Compare(old, now, common, name + ", fields set to anything, before reading", text);
+        }
+
+        Dictionary<string, object> was = now.Capture();
+        if (mode == 1)
+        {
+            old.Restore.Invoke(null, new object[] { text });
+            now.Restore.Invoke(null, new object[] { text });
+        }
+        else
+        {
+            File.WriteAllText(file, text);
+            old.Load.Invoke(null, null);
+            now.Load.Invoke(null, null);
+        }
+
+        Compare(old, now, common, name + ", " + way, text);
+
+        // The file each writes, as it lands on the disk.
+        if (mode != 1)
+        {
+            byte[] a = Written(old, file), b = Written(now, file);
+            if (a == null || b == null || !Equal(a, b)) { Fault(name + ", " + way + ": the settings file written is not the same"); Keep(name, text); }
+        }
+
+        Dictionary<string, object> after = now.Capture();
+        foreach (string key in common) if (!Same(was[key], after[key])) return true;
+        return false;
+    }
+
+    static byte[] Written(Side side, string file)
+    {
+        if (File.Exists(file)) File.Delete(file);
+        side.LastWritten.SetValue(null, null);
+        side.SaveNow.Invoke(null, null);
+        return File.Exists(file) ? File.ReadAllBytes(file) : null;
+    }
+
+    static bool Equal(byte[] a, byte[] b)
+    {
+        if (a.Length != b.Length) return false;
+        for (int i = 0; i < a.Length; i++) if (a[i] != b[i]) return false;
+        return true;
+    }
+
+    // Every value, the text of the file and the text kept for presets and undo: the same in both builds.
+    static void Compare(Side old, Side now, List<string> common, string where, string text)
+    {
+        Dictionary<string, object> a = old.Capture(), b = now.Capture();
+        bool bad = false;
+        foreach (string key in common)
+            if (!Same(a[key], b[key])) { Fault(where + ": " + key + " is " + Show(a[key]) + " in the reference and " + Show(b[key]) + " in this build"); bad = true; }
+        string wroteOld = old.Text(), wroteNow = now.Text();
+        if (wroteOld != wroteNow) { Fault(where + ": the text of the settings file differs" + FirstDifference(wroteOld, wroteNow)); bad = true; }
+        string snapOld = old.Snap(), snapNow = now.Snap();
+        if (snapOld != snapNow) { Fault(where + ": the text kept for presets and undo differs" + FirstDifference(snapOld, snapNow)); bad = true; }
+        if (bad && text != null) Keep(where, text);
+    }
+
+    static string FirstDifference(string a, string b)
+    {
+        string[] x = a.Split('\n'), y = b.Split('\n');
+        for (int i = 0; i < Math.Max(x.Length, y.Length); i++)
+        {
+            string p = i < x.Length ? x[i].TrimEnd('\r') : "(no line)", q = i < y.Length ? y[i].TrimEnd('\r') : "(no line)";
+            if (p != q) return " at line " + (i + 1) + ": reference '" + p + "', this build '" + q + "'";
+        }
+        return " in its line endings";
+    }
+
+    static int _kept;
+    static void Keep(string name, string text)
+    {
+        if (_kept >= 10) return;
+        string path = Path.Combine(_work, "failed-" + (_kept++) + ".txt");
+        File.WriteAllText(path, text);
+        Say("         (the file is kept as " + path + ")");
+    }
+
+    // A preset saved by each build from the same settings is the same file, and loading it says and does the same.
+    static void Presets(Side old, Side now, Dictionary<string, object> freshOld, Dictionary<string, object> fresh, List<string> common, string name, string text)
+    {
+        old.Put(freshOld); now.Put(fresh);
+        old.Restore.Invoke(null, new object[] { text });
+        now.Restore.Invoke(null, new object[] { text });
+        string path = Path.Combine(Path.Combine(Path.Combine(_work, "WeatherSurfaces"), "presets"), "check.txt");
+        byte[][] saved = new byte[2][];
+        string[] said = new string[2];
+        Side[] sides = { old, now };
+        for (int i = 0; i < 2; i++)
+        {
+            if (File.Exists(path)) File.Delete(path);
+            said[i] = (string)sides[i].SavePreset.Invoke(null, new object[] { "check" });
+            saved[i] = File.Exists(path) ? File.ReadAllBytes(path) : null;
+        }
+        if (saved[0] == null || saved[1] == null || !Equal(saved[0], saved[1]) || said[0] != said[1]) Fault(name + ": the preset saved is not the same file (" + said[0] + " / " + said[1] + ")");
+        old.Put(freshOld); now.Put(fresh);
+        string a = (string)old.LoadPreset.Invoke(null, new object[] { "check" }), b = (string)now.LoadPreset.Invoke(null, new object[] { "check" });
+        if (a != b || a.IndexOf("Preset loaded", StringComparison.Ordinal) < 0) Fault(name + ": loading the preset said '" + a + "' in the reference and '" + b + "' in this build");
+        Compare(old, now, common, name + ", saved as a preset and loaded", text);
+        if (File.Exists(path)) File.Delete(path);
+    }
+
+    // Sets about half the fields of both builds to the same arbitrary values: far out of range, not numbers, anything.
+    static void Anything(Side old, Side now, List<string> common, Random dice)
+    {
+        foreach (string key in common)
+        {
+            FieldInfo a, b;
+            if (!old.Fields.TryGetValue(key, out a) || !now.Fields.TryGetValue(key, out b) || dice.Next(2) == 0) continue;
+            object v;
+            if (a.FieldType == typeof(float)) v = AnyFloat(dice);
+            else if (a.FieldType == typeof(int)) v = dice.Next(-3, 10);
+            else if (a.FieldType == typeof(bool)) v = dice.Next(2) == 0;
+            else v = dice.Next(4) == 0 ? null : dice.Next(3) == 0 ? "" : "dirt " + dice.Next(100) + ".png";
+            a.SetValue(null, v);
+            b.SetValue(null, v);
+        }
+        float[] x = (float[])old.ScrollAt.GetValue(null), y = (float[])now.ScrollAt.GetValue(null);
+        for (int i = 0; i < Math.Min(x.Length, y.Length); i++) x[i] = y[i] = (float)(dice.NextDouble() * 120.0);
+    }
+
+    static float AnyFloat(Random dice)
+    {
+        switch (dice.Next(12))
+        {
+            case 0: return float.NaN;
+            case 1: return float.PositiveInfinity;
+            case 2: return float.NegativeInfinity;
+            case 3: return -0f;
+            case 4: return 1e30f;
+            case 5: return -1e30f;
+            case 6: return 1e-30f;
+            case 7: return (float)(dice.NextDouble() * 2.0 - 1.0) * 100000f;
+            case 8: return (float)dice.NextDouble();
+            case 9: return (float)Math.Round(dice.NextDouble() * 20.0 - 5.0);
+            default: return (float)(dice.NextDouble() * 60.0 - 10.0);
+        }
+    }
+
+    // ---- made-up settings files
+
+    static readonly string[] Odd = { "NaN", "Infinity", "-Infinity", "1e40", "-1e40", "1e-50", "3.4028235E+38", "-0", "0.00004", "0.00005", "0.00006", "123456789.123456789", "1E+3", "1e3", "2E-2" };
+    static readonly string[] Bad = { "", "abc", "1,5", "1.2.3", "0x10", "1.5f", "--1", "+2", "1e", ".5", "5.", "1 000", "(3)", "$4", "one", "1;2", "\u0661\u0662", "\u00bd", "1\u00a0", "null" };
+    static readonly string[] Said = { "dust", "rain", "snow", "Dust", "RAIN", " snow ", "sand", "on", "true", "True", "yes", "01", "1.0", "some dirt.png", "a=b", "dirt (2).jpg", "\u00e9t\u00e9.png" };
+
+    static string Value(Random dice)
+    {
+        int kind = dice.Next(100);
+        if (kind < 30)
+        {
+            double[] tops = { 1, 1, 3, 10, 20, 100, 600, 5000, 40000, 300000 };
+            double v = dice.NextDouble() * tops[dice.Next(tops.Length)] * (dice.Next(6) == 0 ? -1.0 : 1.0);
+            string[] formats = { "0", "0.#", "0.##", "0.####", "0.######", "R", "E3", "0.0000", "F2" };
+            return v.ToString(formats[dice.Next(formats.Length)], CultureInfo.InvariantCulture);
+        }
+        if (kind < 45) return dice.Next(2) == 0 ? "0" : "1";
+        if (kind < 60) return dice.Next(-2, 9).ToString(CultureInfo.InvariantCulture) + (dice.Next(4) == 0 ? "." + dice.Next(10) : "");
+        if (kind < 70) return Odd[dice.Next(Odd.Length)];
+        if (kind < 82) return Bad[dice.Next(Bad.Length)];
+        if (kind < 90) return Said[dice.Next(Said.Length)];
+        return ((float)(dice.NextDouble() * 4.0 - 1.0)).ToString("R", CultureInfo.InvariantCulture);
+    }
+
+    static string MadeUp(Random dice, List<string> keys)
+    {
+        var sb = new StringBuilder();
+        double share = dice.Next(5) == 0 ? 1.0 : dice.NextDouble();
+        bool inOrder = dice.Next(3) == 0;
+        var chosen = new List<string>();
+        foreach (string key in keys) if (dice.NextDouble() < share) chosen.Add(key);
+        if (!inOrder)
+            for (int i = chosen.Count - 1; i > 0; i--) { int j = dice.Next(i + 1); string t = chosen[i]; chosen[i] = chosen[j]; chosen[j] = t; }
+        int again = dice.Next(4) == 0 ? dice.Next(1, 12) : 0;     // some names twice
+        for (int i = 0; i < again && keys.Count > 0; i++) chosen.Insert(dice.Next(chosen.Count + 1), keys[dice.Next(keys.Count)]);
+        string end = dice.Next(5) == 0 ? "\n" : "\r\n";
+        for (int n = 0; n < chosen.Count; n++)
+        {
+            string key = chosen[n], value = Value(dice);
+            // (The one difference that is meant is kept out of the made-up files: a page past 5.)
+            float parsed;
+            if (key == "menuGroup" && float.TryParse(value, NumberStyles.Float, CultureInfo.InvariantCulture, out parsed) && parsed >= 6f) value = "5";
+            int shape = dice.Next(100);
+            string line;
+            if (shape < 80) line = key + "=" + value;
+            else if (shape < 85) line = " " + key + " = " + value + " ";
+            else if (shape < 87) line = key + "\t=\t" + value;
+            else if (shape < 89) line = key;
+            else if (shape < 91) line = "=" + value;
+            else if (shape < 93) line = (dice.Next(2) == 0 ? key.ToUpperInvariant() : char.ToUpperInvariant(key[0]) + key.Substring(1)) + "=" + value;
+            else if (shape < 95) line = key + (key == "menuGroup" ? "=" : "==") + value;
+            else if (shape < 96) line = "# " + key + "=" + value;
+            else if (shape < 97) line = "";
+            else if (shape < 98) line = "unknown" + dice.Next(1000) + "=" + value;
+            else if (shape < 99) line = key + "x=" + value;
+            else line = (key == "menuGroup" ? "" : "\t") + key + "=" + value;
+            sb.Append(line);
+            if (n < chosen.Count - 1 || dice.Next(8) != 0) sb.Append(dice.Next(40) == 0 ? "\n" : end);
+        }
+        return sb.ToString();
+    }
+
+    // ---- the table's copy of the menu's rows, against the menu's own text
+
+    static object Get(object def, string name) { return def.GetType().GetField(name).GetValue(def); }
+
+    static float Num(string text) { return float.Parse(text.TrimEnd('f'), CultureInfo.InvariantCulture); }
+
+    static bool Near(float a, float b) { return Math.Abs(a - b) <= 1e-4f * Math.Max(1f, Math.Abs(b)); }
+
+    static void Rows(List<object> defs, string source)
+    {
+        // Which page a place in the menu's text belongs to: the page function it is in.
+        string[,] pages = { { "SurfacePage", "Surface" }, { "WeatherPage", "Global" }, { "CloudsPage", "Clouds" }, { "AtmospherePage", "Atmosphere" }, { "LightingPage", "Lighting" }, { "SettingsPage", "Settings" }, { "PrecipPage", "Precipitation" }, { "SnowPage", "Precipitation" } };
+        var starts = new List<KeyValuePair<int, string>>();
+        for (int i = 0; i < pages.GetLength(0); i++)
+        {
+            int at = source.IndexOf("private void " + pages[i, 0] + "(ref float y)", StringComparison.Ordinal);
+            if (at < 0) { Fault("menu: no page function " + pages[i, 0]); return; }
+            starts.Add(new KeyValuePair<int, string>(at, pages[i, 1]));
+        }
+        Func<int, string> pageAt = delegate (int at)
+        {
+            string page = null; int best = -1;
+            foreach (KeyValuePair<int, string> s in starts) if (s.Key <= at && s.Key > best) { best = s.Key; page = s.Value; }
+            return page;
+        };
+
+        var byField = new Dictionary<string, object>();
+        foreach (object def in defs) { string field = (string)Get(def, "Field"); if (field != null) byField[field] = def; }
+        var matched = new HashSet<object>();
+        var unsaved = new List<string>();
+        const string num = @"(-?[0-9.]+)f?";
+        const string within = @"(?:(?!Add\w+\(ref y).)*?";       // (anything, but not on into the next row)
+        int rows = 0, before = _faults;
+
+        foreach (Match m in Regex.Matches(source, @"AddSlider\(ref y, ""([^""]*)"", " + num + ", " + num + @", (\d),\s*\(\) => " + within + @",\s*v => WeatherState\.(\w+) = (" + within + "), " + num + @",\s*(null|new AutoSwitch\(\(\) => WeatherState\.(\w+))", RegexOptions.Singleline))
+        {
+            string field = m.Groups[5].Value, label = m.Groups[1].Value, page = pageAt(m.Index);
+            object def;
+            if (page == null) continue;
+            if (!byField.TryGetValue(field, out def)) { unsaved.Add(label + " (" + field + ")"); continue; }
+            if (!matched.Add(def)) { Say("menu: " + field + " has a second row, '" + label + "' (only its first is in the table)"); continue; }
+            rows++;
+            string what = "menu row '" + label + "' (" + field + "): ";
+            if (Convert.ToString(Get(def, "Row")) != "Slider") { Fault(what + "the table has it as " + Get(def, "Row")); continue; }
+            if ((string)Get(def, "Label") != label) Fault(what + "the table's label is '" + Get(def, "Label") + "'");
+            if (Convert.ToString(Get(def, "Page")) != page) Fault(what + "the menu has it on " + page + ", the table on " + Get(def, "Page"));
+            if (!Same(Get(def, "SliderMin"), Num(m.Groups[2].Value)) || !Same(Get(def, "SliderMax"), Num(m.Groups[3].Value))) Fault(what + "the menu's range is " + m.Groups[2].Value + " to " + m.Groups[3].Value + ", the table's " + Show(Get(def, "SliderMin")) + " to " + Show(Get(def, "SliderMax")));
+            if ((int)Get(def, "Decimals") != int.Parse(m.Groups[4].Value)) Fault(what + "decimal places " + m.Groups[4].Value + " in the menu, " + Get(def, "Decimals") + " in the table");
+            string setter = m.Groups[6].Value.Trim();
+            float times = setter == "v * 1000f" ? 0.001f : 1f;
+            if (setter != "v" && setter != "v * 1000f" && setter != "(float)Math.Round(v)") Fault(what + "the menu sets it by '" + setter + "', which this check does not know");
+            if (!Same(Get(def, "ShownTimes"), times)) Fault(what + "the table shows it times " + Show(Get(def, "ShownTimes")) + ", the menu times " + Show(times));
+            if ((bool)Get(def, "Rounded") != (setter == "(float)Math.Round(v)")) Fault(what + "the table and the menu disagree on whether it is set in whole numbers");
+            float resets = (bool)Get(def, "HasResetValue") ? (float)Get(def, "ResetValue") : (float)Get(def, "Default") * times;
+            if (!Near(resets, Num(m.Groups[7].Value))) Fault(what + "a right-click puts back " + m.Groups[7].Value + " in the menu, " + Show(resets) + " by the table");
+            string auto = m.Groups[9].Success ? m.Groups[9].Value : null;
+            if ((string)Get(def, "AutoField") != auto) Fault(what + "AUTO switch " + Show(auto) + " in the menu, " + Show(Get(def, "AutoField")) + " in the table");
+            string unit = (string)Get(def, "Unit");
+            if (unit != null && !label.EndsWith("(" + unit + ")", StringComparison.Ordinal)) Fault(what + "the table's unit '" + unit + "' is not the one in the label");
+        }
+
+        foreach (Match m in Regex.Matches(source, @"AddRatioSlider\(ref y, ""([^""]*)"", " + num + @", \(\) => WeatherState\.(\w+), v => WeatherState\.(\w+) = v, " + num))
+        {
+            string field = m.Groups[4].Value, label = m.Groups[1].Value, page = pageAt(m.Index);
+            object def;
+            if (page == null) continue;
+            if (!byField.TryGetValue(field, out def)) { unsaved.Add(label + " (" + field + ")"); continue; }
+            if (!matched.Add(def)) continue;
+            rows++;
+            string what = "menu row '" + label + "' (" + field + "): ";
+            if (Convert.ToString(Get(def, "Row")) != "RatioSlider" || (string)Get(def, "Label") != label || Convert.ToString(Get(def, "Page")) != page || !Same(Get(def, "SliderMax"), Num(m.Groups[2].Value)))
+                Fault(what + "the table has " + Get(def, "Row") + " '" + Get(def, "Label") + "' on " + Get(def, "Page") + " to " + Show(Get(def, "SliderMax")));
+            float resets = (bool)Get(def, "HasResetValue") ? (float)Get(def, "ResetValue") : (float)Get(def, "Default");
+            if (!Near(resets, Num(m.Groups[5].Value))) Fault(what + "a right-click puts back " + m.Groups[5].Value + " in the menu, " + Show(resets) + " by the table");
+        }
+
+        foreach (Match m in Regex.Matches(source, @"AddToggle\(ref y, ""([^""]*)"", \(\) => WeatherState\.(\w+), v => WeatherState\.(\w+) = v,"))
+        {
+            string field = m.Groups[3].Value, label = m.Groups[1].Value, page = pageAt(m.Index);
+            object def;
+            if (page == null) continue;
+            if (!byField.TryGetValue(field, out def)) { unsaved.Add(label + " (" + field + ")"); continue; }
+            if (!matched.Add(def)) continue;
+            rows++;
+            if (Convert.ToString(Get(def, "Row")) != "Toggle" || (string)Get(def, "Label") != label || Convert.ToString(Get(def, "Page")) != page)
+                Fault("menu row '" + label + "' (" + field + "): the table has " + Get(def, "Row") + " '" + Get(def, "Label") + "' on " + Get(def, "Page"));
+        }
+
+        // Drop-down lists are written in more than one way in the menu, so only the label and the page are looked for.
+        foreach (object def in defs)
+        {
+            string row = Convert.ToString(Get(def, "Row"));
+            if (row == "None" || matched.Contains(def)) continue;
+            string label = (string)Get(def, "Label"), key = (string)Get(def, "Key");
+            int at = row == "Choice" ? source.IndexOf("AddDropdown(ref y, \"" + label + "\"", StringComparison.Ordinal) : -1;
+            if (at < 0) { Fault("table: " + key + " has a row '" + label + "' that the menu does not"); continue; }
+            rows++;
+            if (pageAt(at) != Convert.ToString(Get(def, "Page"))) Fault("menu row '" + label + "' (" + key + "): the menu has it on " + pageAt(at) + ", the table on " + Get(def, "Page"));
+        }
+
+        Say("menu rows: " + rows + " of the table's rows checked against WsMenu.cs; " + (_faults == before ? "no faults" : (_faults - before) + " faults"));
+        if (unsaved.Count > 0) Say("menu rows for values that are not saved (not in the table): " + string.Join(", ", unsaved.ToArray()));
+    }
+}
+'@
+
+# The files to try. Each is read here and copied into the scratch folder; the check only ever sees the copies.
+$root = (Resolve-Path (Join-Path $PSScriptRoot "..")).Path
+$data = Join-Path $env:APPDATA "SpaceEngineers\WeatherSurfaces"
+$live = Join-Path $data "settings.txt"
+$work = Join-Path ([IO.Path]::GetTempPath()) ("ws-settings-check-" + [Guid]::NewGuid().ToString("N"))
+if ($work.StartsWith($env:APPDATA, [StringComparison]::OrdinalIgnoreCase)) { throw "the scratch folder is inside the game's data: $work" }
+New-Item -ItemType Directory -Force (Join-Path $work "in") | Out-Null
+
+$paths = @($live)
+$paths += Get-ChildItem (Join-Path $root "docs-research\settings-pinned-*.txt") -ErrorAction SilentlyContinue | ForEach-Object { $_.FullName }
+$paths += Get-ChildItem (Join-Path $root "presets\*.txt") -ErrorAction SilentlyContinue | ForEach-Object { $_.FullName }
+$paths += Get-ChildItem (Join-Path $data "presets\*.txt") -ErrorAction SilentlyContinue | ForEach-Object { $_.FullName }
+$paths += $Files
+$list = @(
+    "plugin=" + (Resolve-Path $PluginDll).Path
+    "reference=" + $(if ($RefDll) { (Resolve-Path $RefDll).Path } else { "" })
+    "gameBin=$GameBin"
+    "work=$work"
+    "random=$Random"
+    "seed=$Seed"
+    "menu=" + $(if (Test-Path (Join-Path $root "WsMenu.cs")) { Join-Path $root "WsMenu.cs" } else { "" })
+)
+$n = 0
+foreach ($path in $paths) {
+    if (-not (Test-Path $path)) { Write-Host "not found, left out: $path"; continue }
+    $copy = Join-Path $work ("in\{0}.txt" -f $n++)
+    [IO.File]::WriteAllBytes($copy, [IO.File]::ReadAllBytes($path))
+    $list += "file=$copy|$path"
+    Write-Host "file: $path"
+}
+[IO.File]::WriteAllLines((Join-Path $work "list.txt"), [string[]]$list)
+
+$stamp = { if (Test-Path $live) { (Get-FileHash $live).Hash + " " + (Get-Item $live).LastWriteTimeUtc.Ticks } else { "" } }
+$liveBefore = & $stamp
+$program = Join-Path $work "settings-check.exe"
+Add-Type -OutputType ConsoleApplication -OutputAssembly $program -ReferencedAssemblies System, System.Core -TypeDefinition $driver
+$said = @(& $program (Join-Path $work "list.txt"))
+$passed = $LASTEXITCODE -eq 0 -and $said.Count -gt 0 -and $said[-1] -like "SETTINGS CHECK PASSED*"
+$liveAfter = & $stamp
+
+$said | Select-Object -First ([Math]::Max($said.Count - 1, 0)) | ForEach-Object { Write-Host $_ }
+if ($Keep) { Write-Host "scratch folder kept: $work" } else { Remove-Item -Recurse -Force $work -ErrorAction SilentlyContinue }
+if ($liveBefore -ne $liveAfter) {
+    Write-Host "  FAULT  the owner's settings file changed while the check ran (the game may be running; if not, this check wrote to it)"
+    Write-Host "SETTINGS CHECK FAILED"
+    exit 1
+}
+Write-Host "the owner's settings file: untouched (same contents and time as before the check)"
+if ($passed) { Write-Host $said[-1] } elseif ($said.Count -gt 0 -and $said[-1] -like "SETTINGS CHECK FAILED*") { Write-Host $said[-1] } else { Write-Host "SETTINGS CHECK FAILED (the check did not finish)" }
+if (-not $passed) { exit 1 }
