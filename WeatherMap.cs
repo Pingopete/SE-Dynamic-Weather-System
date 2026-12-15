@@ -332,7 +332,6 @@ namespace WeatherSurfaces
                     Faults.Clear(Faults.Model);
                     Faults.Clear(Faults.ModelSteps);
                     Faults.Clear(Faults.NewModel);
-                    ForgetLeft();
                     Sky.ClearFaults();
                 }
                 _inWorld = inWorld;
@@ -353,7 +352,6 @@ namespace WeatherSurfaces
 
                 if (!WeatherState.SkyModel || MySession.Static == null || MySector.MainCamera == null)
                 {
-                    ForgetLeft();
                     Stop("Weather model: off.");
                     return;
                 }
@@ -368,7 +366,6 @@ namespace WeatherSurfaces
                 MyPlanet planet = sky?.Planet;
                 if (planet == null || planet.Closed)
                 {
-                    PutBy();
                     Stop("Weather model: no planet with air near by.");
                     return;
                 }
@@ -516,7 +513,6 @@ namespace WeatherSurfaces
 
         private static void Begin(MyPlanet planet)
         {
-            PutBy();        // (the new weather of a planet left for this one: WeatherMap.New.cs)
             _generation++;
             _died = -1;
             _planet = planet;
@@ -551,15 +547,8 @@ namespace WeatherSurfaces
             var begun = new WeatherMap { _key = planet.EntityId, _radius = planet.AverageRadius, _name = planet.StorageName, _seed = seed, _new = on };
             begun.Inherit(_now);
             Setup();
-            bool left = on && begun.TakeLeft();
             _now = begun;
             Conditions.Clear();
-            if (left)
-            {
-                Planets.SurveyedBefore(planet.EntityId, begun._lowShare, begun._lowGround);
-                int generation = _generation;
-                Task.Factory.StartNew(() => begun.Run(generation, seed, false), TaskCreationOptions.LongRunning);
-            }
         }
 
         // What a model begun again has always found still standing from the one before, until its own reading of the

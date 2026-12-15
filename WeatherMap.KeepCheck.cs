@@ -11,14 +11,29 @@ namespace WeatherSurfaces
 {
     // For tools\store-check.ps1, which has no planet: the new weather of the made-up planet, in a made-up world. It is begun, run and
     // taken up again by the functions that do it in the game (Keep, GoThrough, Prepared, Round), but on the thread of whoever
-    // asks, and by a clock that goes on only as the model works and rests. So the same thing happens every time, and at once.
+    // asks, and by a clock that goes on only as the model works and rests. So the same thing happens every time, and at once. The
+    // world's clock goes with that one, and the sun by the world's, as in the game.
     internal sealed partial class WeatherMap
     {
         private sealed class CheckClock : Timepiece
         {
-            private long _at = Stopwatch.GetTimestamp();
+            private readonly double _world = SunPath.Beside(0.0).World;     // (the check sets that as a world is loaded)
+            private readonly long _began = Stopwatch.GetTimestamp();
+            private long _at;
+
+            public CheckClock()
+            {
+                _at = _began;
+            }
 
             public override long Now => _at;
+
+            public double World => _world + (_at - _began) / (double)Stopwatch.Frequency;
+
+            public override SunClock Beside(WeatherMap weather, double present)
+            {
+                return new SunClock(SunPath.MadeUp, present, World, WeatherState.SkySpeed);
+            }
 
             public override void Rest(int milliseconds)
             {
@@ -80,6 +95,9 @@ namespace WeatherSurfaces
                 if (!model.Round(_generation))
                     model._time.Rest(8);
         }
+
+        /// <summary>What the world's clock stands at with the weather in hand, seconds.</summary>
+        internal static double TestWorld => ((CheckClock)_now._time).World;
 
         internal static double TestModelClock => _now._clock;
         internal static double TestShownClock

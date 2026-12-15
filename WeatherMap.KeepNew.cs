@@ -204,6 +204,9 @@ namespace WeatherSurfaces
             return model._new && model._key == key && model._seed == seed ? model.AsSeen() : null;
         }
 
+        // The world's clock, seconds. (The made-up planet's weather has none beside it, and stands still with whoever asks.)
+        private double WorldNow => _time.Beside(this, 0.0)?.World ?? 0.0;
+
         private Seen AsSeen()
         {
             lock (_shelf)
@@ -223,7 +226,7 @@ namespace WeatherSurfaces
                 return new Seen
                 {
                     Key = _key, Seed = _seed, Radius = _radius, Span = _span, LowShare = _lowShare, LowGround = _lowGround, Ordinary = _ordinary,
-                    Shown = view.Clock, World = SunPath.Beside(0.0).World, From = from, Steps = steps
+                    Shown = view.Clock, World = WorldNow, From = from, Steps = steps
                 };
             }
         }
@@ -265,7 +268,7 @@ namespace WeatherSurfaces
             }
 
             long began = Stopwatch.GetTimestamp();
-            double away = Math.Max(SunPath.Beside(0.0).World - seen.World, 0.0) * Speed;
+            double away = Math.Max(WorldNow - seen.World, 0.0) * Speed;
             bool goneOn = away > AwayLeast * Speed;
             lock (Stepping)
             {
@@ -283,7 +286,7 @@ namespace WeatherSurfaces
                 _fresh = true;
                 _seen = null;
                 foreach (StepTaken step in seen.Steps)
-                    if (step.Told)
+                    if (step.Told && !goneOn)
                         _showsFirst = Math.Min(_showsFirst, step.Clock);
                 lock (_shelf)
                 {

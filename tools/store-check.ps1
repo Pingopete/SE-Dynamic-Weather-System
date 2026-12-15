@@ -1113,12 +1113,12 @@ static class StoreCheck
     static void AnotherInHand() { string ignored; Sky.TestNew = -1f; WeatherMap.SelfCheck(20, out ignored); Sky.TestNew = 1f; }
     static void Two(string what, string[] one, string[] other, int lines) { Say("         " + what); for (int n = 0; n < Math.Min(lines, Math.Min(one.Length, other.Length)); n++) { Say("           before: " + one[n]); Say("           after:  " + other[n]); } }
 
-    // (The world's clock goes on by so many seconds, with no weather of the planet's in hand.)
-    static void WorldGoesOn(double seconds)
+    // (What the world's clock stands at as a planet's weather is come to: what it stood at in the save, where one is loaded.)
+    static void WorldAt(double seconds)
     {
         FieldInfo moment = typeof(SunPath).GetField("_moment", All);
         object now = moment.GetValue(null), then = Activator.CreateInstance(now.GetType(), true);
-        foreach (FieldInfo field in now.GetType().GetFields(All | BindingFlags.Instance)) if (!field.IsStatic) field.SetValue(then, field.Name == "World" ? (object)((double)field.GetValue(now) + seconds) : field.GetValue(now));
+        foreach (FieldInfo field in now.GetType().GetFields(All | BindingFlags.Instance)) if (!field.IsStatic) field.SetValue(then, field.Name == "World" ? (object)seconds : field.GetValue(now));
         moment.SetValue(null, then);
     }
 
@@ -1135,6 +1135,7 @@ static class StoreCheck
             string folder = World("New weather");
             MySession session;
             Come(folder, "New weather", out session);
+            WorldAt(5000.0);
             bool begins = !WeatherMap.TestCome();
             string first = WeatherMap.TestState(), lows = WeatherMap.TestLows();
             Expect("in a new world it begins, and is run in (" + first + ")", begins);
@@ -1142,6 +1143,7 @@ static class StoreCheck
             VRageMath.Vector3 place = WeatherMap.TestStormiest();
             string[] lines, back;
             string shown = WeatherMap.TestShown(), cells = WeatherMap.TestCells(place, out lines);
+            double world = WeatherMap.TestWorld;
             Say("         at the save it is shown at " + shown);
             Say("         round the stormiest place there are " + cells);
             Save(session, "1");
@@ -1167,6 +1169,7 @@ static class StoreCheck
                 WeatherMap.TestLeave();
                 AnotherInHand();
                 Come(folder, "New weather", out session);
+                WorldAt(world);
                 var clock = Stopwatch.StartNew();
                 bool goesOn = WeatherMap.TestCome();
                 double took = clock.Elapsed.TotalMilliseconds;
@@ -1202,12 +1205,14 @@ static class StoreCheck
             Leave();
             WeatherMap.TestLeave();
             Come(Path.Combine(_saves, "New weather 2"), "New weather 2", out session);
+            WorldAt(world);
             Expect("saved as another world then, the copy stands where the first one did, and has the same cells", WeatherMap.TestCome() && WeatherMap.TestShown() == shown && WeatherMap.TestCells(place, out back) == cells);
             WeatherMap.TestPassTo(after);
             Save(session, "3");
             string third = WeatherMap.TestShown();
             Leave();
             WeatherMap.TestLeave();
+            WorldAt(WeatherMap.TestWorld);
             Come(Path.Combine(_saves, "New weather 2"), "New weather 2", out session);
             Expect("   saved there again later, it goes on from that, and the first world still has what it had", WeatherMap.TestCome() && WeatherMap.TestShown() == third && Same(File.ReadAllBytes(Ours(folder)), file));
 
@@ -1218,24 +1223,25 @@ static class StoreCheck
             var held = Stopwatch.StartNew();
             WeatherMap.TestLeave();
             double letGo = held.Elapsed.TotalMilliseconds;
+            WorldAt(WeatherMap.TestWorld + 4.0);
             AnotherInHand();
             Expect("left for another planet just after the time speed was moved about, and come back to at once, it stands as it was seen last", WeatherMap.TestCome() && WeatherMap.TestShown() == shown);
             Say("         let go in " + letGo.ToString("0.0", c) + " ms on the game's thread");
             double stood = WeatherMap.TestShownClock;
             WeatherMap.TestLeave();
-            WorldGoesOn(1800.0);
+            WorldAt(WeatherMap.TestWorld + 1800.0);
             bool wentOn = WeatherMap.TestCome();
             double on = WeatherMap.TestShownClock - stood;
-            Expect("come back to after half an hour of the world's, it has gone on by that at the time speed of 240 (" + (on / 3600.0).ToString("0.00", c) + " hours of 120)", wentOn && Math.Abs(on - 1800.0 * 240.0) < 600.0);
+            Expect("come back to after half an hour of the world's, it has gone on by that at the time speed of 240 (" + (on / 3600.0).ToString("0.00", c) + " hours of 120), and there is something to save of it", wentOn && Math.Abs(on - 1800.0 * 240.0) < 600.0 && WeatherMap.TestCopy() >= 0.0);
             string gone = Logged().Split('\n').FirstOrDefault(l => l.Contains("have gone by"));
             if (gone != null) Say("         log: " + gone.Substring(gone.IndexOf("Weather model", StringComparison.Ordinal)).Trim());
-            WorldGoesOn(-1800.0);
             Leave();
             WeatherMap.TestLeave();
 
             // Each world has its own.
             string other = World("Another world");
             Come(other, "Another world", out session);
+            WorldAt(5000.0);
             WeatherMap.TestCome();
             string otherFirst = WeatherMap.TestState();
             Expect("another world, with the same planet in it, has its own weather from the start", otherFirst != first && WeatherMap.TestLows() != lows);
