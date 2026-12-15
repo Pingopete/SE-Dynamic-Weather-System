@@ -364,6 +364,8 @@ namespace WeatherSurfaces
             Number("wxCellSize", nameof(WeatherState.WxCellSize), () => WeatherState.WxCellSize, v => WeatherState.WxCellSize = v, 1f, 0.25f, 4f).Slider(MenuPage.Global, "Cell size (x)", 0.25f, 3f, 2);
             Number("wxCellLife", nameof(WeatherState.WxCellLife), () => WeatherState.WxCellLife, v => WeatherState.WxCellLife = v, 1f, 0.1f, 10f).Slider(MenuPage.Global, "Cell life (x)", 0.1f, 4f, 2);
             Number("wxCloudSolid", nameof(WeatherState.WxCloudSolid), () => WeatherState.WxCloudSolid, v => WeatherState.WxCloudSolid = v, 1f, 0.05f, 10f).Slider(MenuPage.Clouds, "Cloud thickness to light (x)", 0.1f, 4f, 2);
+            Number("wxCloudBright", nameof(WeatherState.WxCloudBright), () => WeatherState.WxCloudBright, v => WeatherState.WxCloudBright = v, 1f, 0f, 8f).Slider(MenuPage.Clouds, "Brightness (x)", 0f, 4f, 2);
+            Number("wxUnderlight", nameof(WeatherState.WxUnderlight), () => WeatherState.WxUnderlight, v => WeatherState.WxUnderlight = v, 1f, 0f, 4f).Slider(MenuPage.Clouds, "Light from sky and ground (x)", 0f, 2f, 2);
             Switch("wxEdges", nameof(WeatherState.WxEdges), () => WeatherState.WxEdges, v => WeatherState.WxEdges = v, true).Toggle(MenuPage.Clouds, "Cloud edges");
             Switch("wxShowLooks", nameof(WeatherState.WxShowLooks), () => WeatherState.WxShowLooks, v => WeatherState.WxShowLooks = v, false).Toggle(MenuPage.Clouds, "Colour cloud by its look");
             Whole("wxLook", nameof(WeatherState.WxLook), () => WeatherState.WxLook, v => WeatherState.WxLook = v, 1, CloudLooks.Looks - 1).Choice(MenuPage.Clouds, "Look to set", CloudLooks.Names);

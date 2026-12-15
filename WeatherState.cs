@@ -332,6 +332,8 @@ namespace WeatherSurfaces
         public static float WxCellSize = 1f;           // how large the cells of rising air are, against what is real for the depth of the weather
         public static float WxCloudSolid = 1f;         // how thick the cloud is: how soon light is lost in it
         public static float WxCellLife = 1f;           // how long they live, the same
+        public static float WxCloudBright = 1f;        // how bright the cloud is, against a white thing lit by the same sun (the old cloud's brightness was set for the old cloud, and is not used)
+        public static float WxUnderlight = 1f;         // how much of the light from the sky and from the ground reaches it, against what is real
         public static bool WxEdges = true;             // the noise that makes the edges of the cloud: off, the bare shape is seen
         public static bool WxShowLooks;                // the cloud coloured by which look it has
         public static int WxLook = 1;                  // which look's sliders the menu shows

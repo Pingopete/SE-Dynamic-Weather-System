@@ -2895,6 +2895,7 @@ Walked PSWalk(VOut i)
     float reached = 0.0, counted = 0.0, began = -1.0;      // (began: how far off the first cloud or rain on this line is)
     if (near + beyond >= 1.0)
     {
+#ifndef NEW_WEATHER
         // Walk the two stretches, one after the other. A step is as long as it needs to be for how
         // far off it is: short close by, where the shapes of the cloud are large in the picture,
         // and longer in proportion further off, where they are small. (more.z is the length of a
@@ -3031,23 +3032,6 @@ Walked PSWalk(VOut i)
             // (A step used to count whole or not at all. In front of a ship three metres off, in cloud, with a first step
             // of twenty metres, one pixel got twenty metres of cloud over the ship and the next none: the ship was all
             // speckle, dancing from frame to frame.)
-#ifdef NEW_WEATHER
-            [branch] if (span.x > 0.5 && seekMode == 0)
-            {
-                float lands;
-                bool clear = OverTheClear(dir * t - planet.xyz, dir, t, stepNear, grain, stride, lands);
-                if (clear && span.x > 1.5)
-                    clearTo = max(clearTo, lands - stride);     // (checking only: no stride)
-                else if (clear)
-                {
-                    tally.w += 1.0;
-                    seekWas = true;
-                    seekPrev = t;
-                    t = lands;
-                    continue;
-                }
-            }
-#endif
             float before = passed ? 1.0 : saturate((really - (t - stride * grain)) / stride);
             float3 p = dir * t;
 
@@ -3076,7 +3060,6 @@ Walked PSWalk(VOut i)
             // depth: seven kilometres of it, of which ordinary cloud fills the lowest few hundred metres. That was nearly
             // all of what the walk cost.) The map's smaller copies answer for wider stretches of country: the longer the
             // steps here, the wider the copy asked.
-#ifndef NEW_WEATHER
             [branch] if (span.x > 0.5 && seekMode == 0 && dot(rel, rel) > planet.w * planet.w)
             {
                 float out1 = length(rel);
@@ -3139,7 +3122,6 @@ Walked PSWalk(VOut i)
                 continue;
             }
 
-#endif
             // (Only looks inside the slab count against how many a line may have: the rain under it does not take from the cloud's fineness.)
             if (seekMode == 0 && dot(rel, rel) >= planet.w * planet.w)
             {
@@ -3157,9 +3139,6 @@ Walked PSWalk(VOut i)
             // wider than the cloud's, and walked as if it were cloud that margin cost more than the looking it saved.)
             float d = 0.0;
             bool ask = true;
-#ifdef NEW_WEATHER
-            float3 looked = 1.0;
-#endif
             h = 0.5;
             rainy = 0.0;
             open = 1.0;
@@ -3175,9 +3154,6 @@ Walked PSWalk(VOut i)
             {
                 tally += !anchored || seekMode == 2 || !seekWas ? float4(0.0, 1.0, 0.0, 1.0) : float4(1.0, 0.0, 0.0, 1.0);
                 d = Cloud(p, !anchored || seekMode == 2 || !seekWas, t, h, rainy, open);
-#ifdef NEW_WEATHER
-                looked = LookTint;
-#endif
                 // (Checking the kept shape: cloud where the block says there can be none.)
                 if (shaped && shapeNorth.w > 2.5 && d > 0.002 && (nearShape ? Shape.SampleLevel(Smooth, shapeAt, 0).a : Shape.SampleLevel(Smooth, shapeAt, 0).g) <= 0.0)
                     shapeWrong += 1.0;
@@ -3378,15 +3354,9 @@ Walked PSWalk(VOut i)
                 else
                 {
                     float h3, r3, o3;
-#ifndef NEW_WEATHER
                     over = Cloud(p + skyWay * (more.x * 0.05), false, t - stride, h3, r3, o3) * 0.1;
                     over += Cloud(p + skyWay * (more.x * 0.22), false, t - stride, h3, r3, o3) * 0.26;
                     over *= more.x * 0.008 * ground.w;
-#else
-                    over = Cloud(p + skyWay * (nestH.x * 0.05), false, t - stride, h3, r3, o3) * 0.1;
-                    over += Cloud(p + skyWay * (nestH.x * 0.22), false, t - stride, h3, r3, o3) * 0.26;
-                    over *= nestH.x * 0.008 * ground.w;
-#endif
                 }
 
                 float skyOpen = 0.6 * exp(-over) + 0.4 * exp(-0.2 * over);
@@ -3496,11 +3466,7 @@ Walked PSWalk(VOut i)
                     sumsTo = sums + through * part * shade;
                     whereTo = where4 + through * part * float4(rel, 1.0);
                     hazedTo = hazed + through * part * hazes;
-#ifndef NEW_WEATHER
                     warmTo = warm4 + through * part * bright * float4(warms, 1.0);
-#else
-                    warmTo = warm4 + through * part * bright * float4(warms * looked, 1.0);
-#endif
                     airFrontTo = airFront; flashFrontTo = flashFront; prevATo = prevA; prevFTo = prevF;
                     flashedTo = flashed;
                     throughTo = through * (1.0 - part);
@@ -3512,11 +3478,7 @@ Walked PSWalk(VOut i)
                 sums += through * stops * shade;
                 where4 += through * stops * float4(rel, 1.0);
                 hazed += through * stops * hazes;
-#ifndef NEW_WEATHER
                 warm4 += through * stops * bright * float4(warms, 1.0);
-#else
-                warm4 += through * stops * bright * float4(warms * looked, 1.0);
-#endif
                 if (gridAir)
                 {
                     airFront += max(airLit - prevA, 0.0) * through;
@@ -3552,6 +3514,9 @@ Walked PSWalk(VOut i)
             }
         }
 
+#else
+//@CloudWalk.hlsl
+#endif
         if (counted > 0.001)
             o.far.r = reached / counted;
 
@@ -7309,6 +7274,7 @@ float4 PSVolumeCopy(VOut i) : SV_Target
             return (h & 0x8000) != 0 ? -v : v;
         }
         private static int _walkTimed;
+        private static double _walkLeast;       // (the quickest of them: the card slows its clock down when it has little to do. TestTime over 1: the walk is drawn so many times over for each reading, which keeps it awake)
 
         // A direction turned about another by an angle.
         private static Vector3 TurnedAbout(Vector3 v, Vector3 about, float angle)
@@ -8451,10 +8417,13 @@ float4 PSVolumeCopy(VOut i) : SV_Target
                                     context.End(done);
                                     while (!context.GetData(done, out int before) || before == 0) { device.DeviceRemovedReason.CheckError(); }
                                     long began = System.Diagnostics.Stopwatch.GetTimestamp();
-                                    context.Draw(3, 0);
+                                    int times = Math.Max((int)TestTime, 1);
+                                    for (int again = 0; again < times; again++)
+                                        context.Draw(3, 0);
                                     context.End(done);
                                     while (!context.GetData(done, out int after) || after == 0) { device.DeviceRemovedReason.CheckError(); }
-                                    double ms = (System.Diagnostics.Stopwatch.GetTimestamp() - began) * 1000.0 / System.Diagnostics.Stopwatch.Frequency;
+                                    double ms = (System.Diagnostics.Stopwatch.GetTimestamp() - began) * 1000.0 / System.Diagnostics.Stopwatch.Frequency / times;
+                                    _walkLeast = round <= 2 ? ms : Math.Min(_walkLeast, ms);
                                     if (round >= 2)
                                     {
                                         _walkMs += ms;
@@ -8790,7 +8759,7 @@ float4 PSVolumeCopy(VOut i) : SV_Target
                     Release();
                 }
 
-                return "ok: " + path + _planetSaid + flickerSaid + _shadowSaid + _tallySaid + _shapeSaid + (_walkTimed > 0 ? string.Format(System.Globalization.CultureInfo.InvariantCulture, "\n  the walk: {0:0.000} ms a frame for {1} x {2} lines of sight (mean of {3} frames{4})", _walkMs / _walkTimed, smallWide, smallTall, _walkTimed, TestHardware > 0.5f ? ", on the card" : ", on the processor standing in for the card: not the card's time") : "") + (TestProbe > 0.5f ? TestProbeSaid + "\n  (a white surface in the sun reads " + WeatherState.SunGives + ")" : "");
+                return "ok: " + path + _planetSaid + flickerSaid + _shadowSaid + _tallySaid + _shapeSaid + (_walkTimed > 0 ? string.Format(System.Globalization.CultureInfo.InvariantCulture, "\n  the walk: {0:0.000} ms a frame for {1} x {2} lines of sight (mean of {3} frames{4}), the quickest {5:0.000}", _walkMs / _walkTimed, smallWide, smallTall, _walkTimed, TestHardware > 0.5f ? ", on the card" : ", on the processor standing in for the card: not the card's time", _walkLeast) : "") + (TestProbe > 0.5f ? TestProbeSaid + "\n  (a white surface in the sun reads " + WeatherState.SunGives + ")" : "");
             }
             catch (Exception ex)
             {

@@ -1,5 +1,5 @@
 // The new weather's answers to what the sky's shaders ask about cloud and rain: how thick the cloud is at a place (Cloud),
-// how hard it rains out of it (Rains), and how far a line of sight can go without meeting anything (OverTheClear).
+// and how hard it rains out of it (Rains).
 // Sky.cs puts this into its shaders' text in place of the old ones where the new weather is on (NEW_WEATHER).
 #include "CloudShape.hlsl"
 #include "Conditions.hlsl"
@@ -13,6 +13,9 @@ float Cloud(float3 p, bool wisps, float away, out float h, out float rainy, out 
     h = 0.0;
     rainy = 0.0;
     open = 1.0;
+    LookTint = 1.0;
+    CloudIn = -1e4;
+    CloudFree = 0.0;
     float r = length(rel);
     [branch] if (r <= planet.w || r >= planet.w + more.x + sunGives.w)
         return 0.0;
@@ -33,6 +36,10 @@ float Cloud(float3 p, bool wisps, float away, out float h, out float rainy, out 
     {
         h = 1.0;
         open = 1.0;
+        // (Ice has no surface to look for: it thins out to nothing over hundreds of metres.)
+        CloudIn = 0.0;
+        CloudHard = max(edgeAll[3].x, 1.0);
+        CloudFull = max(ice, 0.05);
         if (nestX.z > 0.5)
             LookTint = float3(0.8, 0.4, 1.0);
     }
@@ -92,15 +99,5 @@ float4 FloorAt(float3 rel, float which)
 float SkyFilled(float3 way) { return CondLow.SampleLevel(CondRound, ConditionPlace(way), 1.0).x; }
 float AirDamp(float3 way) { return 1.0 - CondRising.SampleLevel(CondRound, ConditionPlace(way), 1.0).w; }
 
-// One turn of the walk through clear air. True: `lands` is where to go on looking, and there is nothing before that.
-// stride: how long the next step of the walk may be; shortened here where the cloud is thin, so that no step goes over it. near: the shortest it may get.
-static float cloudSize = 2.0;       // (which of the smaller copies was read last: see ClearAhead)
-bool OverTheClear(float3 rel, float3 dir, float t, float near, float grain, inout float stride, out float lands)
-{
-    float within, clear = ClearAhead(rel, dir, cloudSize, within);
-    stride = min(stride, max(within / 7.0, near));
-    // To the end of the clear; where cloud begins there, short of it by the pixel's own share of the very step that goes on from there.
-    // (So every pixel's first look inside falls anywhere within one step, however it came there. Otherwise rings show from high up.)
-    lands = t + max(clear - (within < 1e8 ? stride * grain : 0.0), stride);
-    return clear > stride;
-}
+// (Which of the smaller copies of the map of what can be passed over was read last: see ClearAhead, and the walk, CloudWalk.hlsl.)
+static float cloudSize = 2.0;

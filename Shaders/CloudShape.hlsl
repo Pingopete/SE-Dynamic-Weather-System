@@ -123,6 +123,20 @@ Place PlaceAt(Spot s, bool all)
     return a;
 }
 
+// The rest of what is known about a place, when the first is there already: two looks.
+void MoreOf(Spot s, inout Place a)
+{
+    float2 uv = 0.5 + 0.5 * s.m / s.half;
+    a.floor1 = CloudFloor.SampleLevel(Smooth, float3(uv, s.level * 4.0 + 1.0), 0);
+    a.what = CloudSlices.SampleLevel(Smooth, float3(uv, s.level * 8.0 + 7.0), 0);
+    [branch] if (s.blend > 0.0)
+    {
+        uv = 0.5 + 0.25 * OnMap(s.w, s.level + 1.0) / s.half;
+        a.floor1 = lerp(a.floor1, CloudFloor.SampleLevel(Smooth, float3(uv, s.level * 4.0 + 5.0), 0), s.blend);
+        a.what = lerp(a.what, CloudSlices.SampleLevel(Smooth, float3(uv, s.level * 8.0 + 15.0), 0), s.blend);
+    }
+}
+
 // ---- edges ----------------------------------------------------------------------------------------------------------
 
 // What bites: 0 to 1, about 0.38 in the middle. 0 rounded heads packed together, 1 broad rounded lobes, 2 soft swells, 3 streaks.
@@ -168,6 +182,22 @@ void LooksAt(Place a, out float looks[EdgeLooks])
 
 static float3 LookTint = 1.0;       // (for the view that colours the cloud by its look: what the last place asked about was)
 
+// What else the last place asked about was, for the walk (CloudWalk.hlsl): how far inside the surface it is, edges and all, metres (less than nothing: so far outside, or nearly);
+// how far it certainly is to any cloud; how many metres it is from nothing to solid there, and how thick its solid cloud is.
+static float CloudIn = -1e4, CloudFree = 0.0, CloudHard = 30.0, CloudFull = 1.0;
+
+// The asker is looking for cloud and not at it: edges that stand out of the bare shape further than they hardly ever do are passed over.
+static bool LookSeeks = false;
+
+// How long a stretch of a line the asker's look stands for, metres. 0: the place alone. Else the answer is how much of such a stretch is in cloud, if it goes straight through the
+// surface: light that is looked for at a few places only would else be all there at one place and all gone at the next.
+static float LookWide = 0.0;
+
+// How long the first step into the cloud should be, from its surface: half of what hides a thing, with the surface as soft as it is there. (0.008 of ground.w is what cloud takes from light in a metre: see the walk.)
+#ifdef CLOUD_IN_SKY
+float CloudPace() { float takes = 0.008 * max(ground.w, 0.01) * CloudFull; return max(sqrt(CloudHard / takes), 0.5 / takes); }
+#endif
+
 // How thick the cloud is at a place, 0 to 1. `fine`: with the finer of the two edges. `wide`: how wide a look the asker has at this distance, metres (nothing narrower is drawn hard).
 // free: how far it is to the nearest cloud at the least, when there is none here.
 float CloudAt(float3 p, bool fine, float away, out Place a, out float free, out float crease)
@@ -182,25 +212,35 @@ float CloudAt(float3 p, bool fine, float away, out Place a, out float free, out 
     a = PlaceAt(s, false);
     float most = nestH.w > 0.5 ? nestT.w : 0.0;
     free = min(-a.inside, MarginOf(s.half)) - most;
-    [branch] if (free > 0.0 || a.z < -most * 0.25)
+    // (No wider than the maps can tell: they know how far a surface is only so far outside it.)
+    float margin = MarginOf(s.half), wide = min(LookWide, 2.0 * (margin - most));
+    [branch] if (free > 0.5 * wide || a.z < -most * 0.25 - 0.5 * wide || LookSeeks && -a.inside > 0.6 * most)
     {
+        // (Further outside than the margin the maps know of no cloud, and not how far it is.)
         free = max(free, -a.z - most * 0.25);
+        CloudIn = -a.inside > 0.98 * margin ? -1e4 : min(a.inside, a.z) + 0.3 * most;
+        CloudFree = max(free, 0.0);
         return 0.0;
     }
 
     free = 0.0;
+    CloudFree = 0.0;
     float hard = 30.0 * nestH.z;
+    CloudHard = hard;
+    CloudFull = 1.0;
     [branch] if (nestH.w < 0.5)
     {
         // Bare.
-        return saturate(min(a.inside, a.z) / hard);
+        CloudIn = min(a.inside, a.z);
+        return saturate((CloudIn + 0.5 * wide) / (hard + wide));
     }
 
     // (Deep inside nothing at the edge is felt.)
-    [branch] if (a.inside > most + 4.0 * hard && a.z > most + 4.0 * hard)
+    CloudIn = min(a.inside, a.z) - most;
+    [branch] if (CloudIn > 4.0 * hard + 0.5 * wide)
         return 1.0;
 
-    a = PlaceAt(s, true);
+    MoreOf(s, a);
     float looks[EdgeLooks];
     LooksAt(a, looks);
     int first = 0, second = 1;
@@ -254,7 +294,10 @@ float CloudAt(float3 p, bool fine, float away, out Place a, out float free, out 
     // (The underside is level: edges move it by a quarter of what they move the rest.)
     moves = min(moves, most);
     float inside = min(a.inside + moves, a.z + 0.25 * moves);
-    return saturate(inside / hard) * opacity;
+    CloudIn = inside;
+    CloudHard = hard;
+    CloudFull = opacity;
+    return saturate((inside + 0.5 * wide) / (hard + wide)) * opacity;
 }
 
 // How far until a line that climbs so much a metre comes to a layer between two heights (x top, y base): 0 inside it. (The planet falls away under a line, so it comes down to a top later than it would over flat ground, and up to a base sooner.)

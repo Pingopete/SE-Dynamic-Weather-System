@@ -1,0 +1,255 @@
+        // The walk through the new cloud: it stands in PSWalk (Sky.cs) in the place of the old weather's walk, and uses what is
+        // declared there. (Sky.cs puts this file into its shaders' text where the new weather is on.)
+        //
+        // The new cloud's shape says at every place how far it is to its surface (CloudIn). The walk goes by that. Outside, a step is
+        // as long as it is to the nearest cloud: never less than a share of the ordinary step, never more than the ordinary step.
+        // Where a look finds cloud and the last did not, the surface is between the two, as much nearer to the one as that is nearer
+        // to it; the walk goes back there, and from there on in steps that fit the cloud: short where light is lost fast, and each
+        // longer than the last. So the same part of the cloud, the few tens of metres under its surface that light comes from, is lit
+        // in every pixel and every frame, and the picture has next to no grain. (Steps that are set by distance alone land anywhere
+        // under the surface, and the new cloud is hard: one pixel was lit at the surface and the next a hundred metres in, in the dark.)
+        float stepNear = more.z, stepGrow = tuneG.z;
+
+        // The air between the camera and the cloud: how much there is out to space along this line, from the camera.
+        float airHere = AirOut(-planet.xyz, dir);
+
+        // (How cloud throws light on: the same as for the old cloud.)
+        float towards = dot(dir, sun.xyz);
+        float onward = 0.64 / pow(max(1.36 - 1.2 * towards, 0.05), 1.5);
+        float phase = 0.7 + 0.3 * min(onward / 0.4, 6.0);
+        float rim = min(0.0975 / pow(max(1.9025 - 1.9 * towards, 0.0005), 1.5) * 0.02, 9.0);
+        bool byVolume = volNorth.w > 0.5;
+
+        float edge = from, last = to;               // how far along the line the walk has come, and where this stretch of it ends
+        bool second = false, inside = false;        // inside: in cloud
+        float outAt = from, outBy = 0.0;            // the last place that was clear, and how far it was from there to the cloud
+        float pace = stepNear, looks = 0.0;         // in cloud: how long the next step is
+        bool lit = false;
+        float4 shade = 0.0;                         // the light of the last step that was lit: see below
+        float hazes = 0.0;
+        float3 warms = 1.0, airLit = 0.0, airFlash = 0.0;
+        [loop] for (int k = 0; k < 4096; k++)
+        {
+            if (!passed && edge >= really)
+            {
+                passed = true;
+                sumsTo = sums;
+                whereTo = where4;
+                hazedTo = hazed;
+                warmTo = warm4;
+                airFrontTo = airFront; flashFrontTo = flashFront; prevATo = prevA; prevFTo = prevF;
+                flashedTo = flashed;
+                throughTo = through;
+                reachedTo = reached;
+                countedTo = counted;
+            }
+
+            if (through < 0.02 || looks > more.y * 3.0)
+                break;
+
+            if (edge >= last)
+            {
+                if (second || beyond <= 0.0)
+                    break;
+                second = true;
+                inside = false;
+                last = until;
+                edge = again;
+                outAt = again;
+                outBy = 0.0;
+            }
+
+            float ordinary = stepNear + stepGrow * edge;
+            [branch] if (!inside && span.x > 0.5)
+            {
+                // Clear air above, below and between clouds: to its end in one go (ClearAhead). No step near the cloud goes further than a seventh of the way the line has to go through it.
+                float within, clear = ClearAhead(dir * edge - planet.xyz, dir, cloudSize, within);
+                ordinary = min(ordinary, max(within / 7.0, stepNear));
+                if (clear > ordinary)
+                {
+                    tally.w += 1.0;
+                    edge += clear;
+                    outAt = edge;
+                    outBy = 0.0;
+                    continue;
+                }
+            }
+
+            float least = max(ordinary * 0.2, 6.0 * scaled3.x), stride = min(pace, max(last - edge, 1.0));
+            float t = inside ? edge + stride * lerp(0.45, 0.55, grain) : edge;
+            float3 p = dir * t, rel = p - planet.xyz;
+            float h, rainy, open;
+            looks += 1.0;
+            tally += inside ? float4(0.0, 1.0, 0.0, 1.0) : float4(1.0, 0.0, 0.0, 1.0);
+            // (The one place in the walk where the cloud itself is asked for: the compiler writes the whole of it out afresh wherever it is.)
+            LookSeeks = !inside;
+            float d = Cloud(p, through > 0.25, t, h, rainy, open), deep = CloudIn;
+            LookSeeks = false;
+            float3 looked = LookTint;
+            if (d <= 0.002)
+            {
+                // Clear here: on, by as far as it is to the nearest cloud. (Not quite the same in every pixel and frame: what a step goes over is then missed here and there, and not in rows.)
+                inside = false;
+                outAt = t;
+                outBy = clamp(-deep, 1.0, ordinary);
+                edge = t + max(clamp(-deep * lerp(0.75, 1.1, grain), least, ordinary), CloudFree);
+                continue;
+            }
+
+            if (!inside)
+            {
+                inside = true;
+                lit = false;
+                pace = max(CloudPace(), 0.12 * ordinary);
+                if (deep > 0.0 || edge - outAt < 1.0)
+                {
+                    edge = outAt + (edge - outAt) * outBy / (outBy + max(deep, 0.0) + 0.01);
+                    continue;
+                }
+
+                // (Ice has no surface: from the last clear place to here it is taken to have come up evenly from nothing.)
+                stride = edge - outAt;
+                edge = outAt;
+                d *= 0.5;
+            }
+
+            edge += stride;
+            pace = min(pace * 1.6, max(ordinary, pace));
+            float before = passed ? 1.0 : saturate((really - (edge - stride)) / stride);
+            float thickness = 0.008 * ground.w * (1.0 + 1.2 * rainy);
+
+            // The light here: worked out until seven eighths of what is behind are hidden; what is further in has the light of the last place, dimmed or not it can hardly be seen.
+            [branch] if (!lit || through > 0.12)
+            {
+                lit = true;
+                tally.z += 1.0;
+
+                // How much cloud is between here and the sun: three looks, each standing for a stretch more than twice as long as the last and asking how much of
+                // it is in cloud, not whether one point is; and everything beyond the last of them from the light volume. (Without the volume, eight looks.)
+                float between = 0.0, reach = 60.0 * scaled3.x, gone = 0.0;
+                int sunLooks = byVolume ? 3 : 8;
+                [loop] for (int j = 0; j < sunLooks; j++)
+                {
+                    float h2, r2, o2;
+                    LookWide = reach;
+                    between += Cloud(p + sun.xyz * (gone + reach * lerp(0.4, 0.6, grainToo)), false, t, h2, r2, o2) * reach * (1.0 + 1.2 * r2);
+                    gone += reach;
+                    reach *= 2.2;
+                }
+
+                LookWide = 0.0;
+                between *= 0.008 * ground.w;
+                if (byVolume)
+                    between += max(VolShade(p + sun.xyz * gone), 0.0);
+
+                // Whether the sun gets here at all, past what is solid: the game's own shadow near by, the map of the ground further off (as for the old cloud).
+                float gameShadow = tuneC.w > 0.5 && t < 4000.0 ? lerp(1.0, SunReaches(p), saturate(2.0 - t / 2000.0)) : 1.0;
+                float3 stored = 0.0;
+                bool inVolume = false;
+                if (byVolume)
+                {
+                    float known;
+                    stored = VolRead(rel, known).rgb;
+                    inVolume = known > 0.5;
+                }
+
+                float ridged;
+                [branch] if (inVolume)
+                    ridged = stored.b;
+                else
+                    ridged = Ridge(p, 12);
+                float sunShows = (1.0 - ridged) * gameShadow;
+
+                // (Light straight from the sun, and light that has been thrown about once, twice, many times, each further in and fainter: the same sum as for the old cloud.)
+                float soft = 0.9 + 0.1 * phase + 0.12 * max(-towards, 0.0);
+                float sunlight = (exp(-between) * (phase + rim) * 0.5 + (0.5 * exp(-0.35 * between) + 0.25 * exp(-0.12 * between) + 0.08 * exp(-0.04 * between)) * soft * 1.4) / 1.66;
+                sunlight *= sunShows * (0.45 + 0.55 * open);
+
+                // How much open sky there is over this place: from the volume, or two looks up and outwards.
+                float over;
+                [branch] if (inVolume)
+                    over = stored.g * ground.w * 0.5;
+                else
+                {
+                    float3 upWay = normalize(rel);
+                    float lean = 6.2831853 * grainToo;
+                    float3 across = normalize(cross(upWay, sun.xyz) + float3(1e-4, 0.0, 0.0)), along = cross(upWay, across);
+                    float3 skyWay = normalize(upWay + (across * cos(lean) + along * sin(lean)) * 0.8);
+                    float share = 0.0;
+                    [loop] for (int s = 0; s < 2; s++)
+                    {
+                        float h3, r3, o3;
+                        share += Cloud(p + skyWay * (nestH.x * (s == 0 ? 0.05 : 0.22)), false, t, h3, r3, o3) * (s == 0 ? 0.1 : 0.26);
+                    }
+
+                    over = share * nestH.x * 0.008 * ground.w;
+                }
+
+                float skyOpen = 0.6 * exp(-over) + 0.4 * exp(-0.2 * over);
+                float evenly = (1.0 - 0.3 * rainy) * (0.3 + 0.7 * open) * tuneC.y;
+                float fromOver = skyOpen * 1.3 * lerp(0.3, 1.0, h) * evenly;
+                float groundLit = 1.0;
+                [branch] if (inVolume)
+                    groundLit = lerp(0.33, 1.0, Passes(max(VolShade(planet.xyz + rel * (planet.w * scaled2.z / length(rel))), 0.0)));
+                shade = float4(sunlight, fromOver, fromOver * sunShows, lerp(1.0, 0.3, h) * evenly * groundLit);
+
+                // (Haze where the air is not walked, and what the air in front takes out of the light: as for the old cloud.)
+                hazes = 0.0;
+                if (tuneE.z > 0.0 && !ownAir)
+                {
+                    float kept = exp(-abs(airHere - AirOut(rel, dir)) * tuneF.x * 2.3e-5 * tuneE.z);
+                    shade = shade * kept + float4(0.0, 0.5, 0.0, 0.5) * (1.0 - kept);
+                    hazes = 1.0 - kept;
+                }
+
+                warms = 1.0;
+                airLit = 0.0;
+                airFlash = 0.0;
+                [branch] if (gridAir)
+                    AirTo(uv, airBegin, airSpan, t, airLit, warms, airFlash);
+                else if (snowy.w > 0.001 && tuneC.z > 0.5)
+                {
+                    float passes = abs(airHere - AirOut(rel, dir)) * tuneF.x;
+                    float3 left = exp(-float3(5.8e-6, 13.5e-6, 33.1e-6) * (8000.0 / tuneF.x) * tuneE.z * min(passes, 400000.0 * scaled.x));
+                    warms = lerp(1.0, clamp(left / max(dot(left, float3(0.3, 0.5, 0.2)), 1e-4), 0.25, 2.5), snowy.w);
+                }
+            }
+
+            float bright = dot(shade, float4(1.0, 0.6, 0.1, 0.4)) + 1e-4;
+            float stops = 1.0 - exp(-d * thickness * stride);
+            if (!passed && before < 1.0)
+            {
+                float part = 1.0 - exp(-d * thickness * stride * before);
+                sumsTo = sums + through * part * shade;
+                whereTo = where4 + through * part * float4(rel, 1.0);
+                hazedTo = hazed + through * part * hazes;
+                warmTo = warm4 + through * part * bright * float4(warms * looked, 1.0);
+                airFrontTo = airFront; flashFrontTo = flashFront; prevATo = prevA; prevFTo = prevF;
+                flashedTo = flashed;
+                throughTo = through * (1.0 - part);
+                reachedTo = reached + through * part * t;
+                countedTo = counted + through * part;
+                passed = true;
+            }
+
+            sums += through * stops * shade;
+            where4 += through * stops * float4(rel, 1.0);
+            hazed += through * stops * hazes;
+            warm4 += through * stops * bright * float4(warms * looked, 1.0);
+            if (gridAir)
+            {
+                airFront += max(airLit - prevA, 0.0) * through;
+                flashFront += max(airFlash - prevF, 0.0) * through;
+                prevA = max(prevA, airLit);
+                prevF = max(prevF, airFlash);
+            }
+
+            // (Lightning in the cloud: kept apart, since it is over in a few frames.)
+            float flashes = through * stops * ((0.4 + 0.6 * open) * 3.0 * ground.y);
+            reached += through * stops * t;
+            began = began < 0.0 ? t : began;
+            counted += through * stops;
+            through *= 1.0 - stops;
+            if (flashes > 0.0 && flashAt[0].w + flashAt[1].w > 0.0)
+                flashed += flashes * FlashLit(p);
+        }

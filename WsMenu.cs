@@ -752,6 +752,10 @@ namespace WeatherSurfaces
             AddSection(ref y, "New weather system: its cloud");
             AddSlider(ref y, "Cloud thickness to light (x)", 0.1f, 4f, 2, () => WeatherState.WxCloudSolid, v => WeatherState.WxCloudSolid = v, 1f, null,
                 "New weather only. How soon light is lost in cloud, as a multiple of what is real: higher is harder and darker underneath, lower is thin and glowing.");
+            AddSlider(ref y, "Brightness (x)", 0f, 4f, 2, () => WeatherState.WxCloudBright, v => WeatherState.WxCloudBright = v, 1f, null,
+                "New weather only. How bright the cloud is, as a multiple of what is real: at 1 its sunlit side is as bright as a white wall that faces the same sun.");
+            AddSlider(ref y, "Light from sky and ground (x)", 0f, 2f, 2, () => WeatherState.WxUnderlight, v => WeatherState.WxUnderlight = v, 1f, null,
+                "New weather only. How much light the cloud gets from the sky all round and from the sunlit ground below, as a multiple of what is real. It is what its shaded sides and its underside are lit by.");
             AddToggle(ref y, "Cloud edges", () => WeatherState.WxEdges, v => WeatherState.WxEdges = v,
                 "New weather only. The fine noise that makes the edges of the cloud. Off: the bare shape is seen, as the cells make it, with no noise on it at all.");
             AddToggle(ref y, "Colour cloud by its look", () => WeatherState.WxShowLooks, v => WeatherState.WxShowLooks = v,
