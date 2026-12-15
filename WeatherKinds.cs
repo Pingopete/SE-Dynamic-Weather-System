@@ -63,6 +63,7 @@ namespace WeatherSurfaces
         // ---- an hour ------------------------------------------------------------------------------------------------
 
         public static readonly float HourFalls = Put("HourFalls", 0.25f, "of an hour: if something falls for so long, the hour is one of rain or snow, of the kind that fell longest");
+        public static readonly float Passes = Put("Passes", 300f, "seconds: and if something falls for so long that is enough, however long the hour is: as long as a shower takes to pass over");
         public static readonly float HourFills = Put("HourFills", 0.5f, "of an hour: if there is fog, or dust, for so long, and nothing falls, the hour is one of that");
         public static readonly float Heard = Put("Heard", 1f, "flashes within hearing in an hour: from here the hour is one of thunder, whatever else there is");
         public static readonly float Frequent = Put("Frequent", 1f, "flashes a minute within hearing: from here the thunder is frequent, under it sparse");
@@ -396,7 +397,7 @@ namespace WeatherSurfaces
                 return _flashes * 60f >= KindLimit.Frequent * Seconds ? WeatherKind.ManyThunder : WeatherKind.Thunder;
 
             float falls = _steady + _drizzle + _shower;
-            if (falls >= KindLimit.HourFalls * Seconds && falls > 0f)
+            if (falls >= Math.Min(KindLimit.HourFalls * Seconds, KindLimit.Passes) && falls > 0f)
             {
                 if (_snow >= 0.5f * falls)
                     return WeatherKind.Snow;

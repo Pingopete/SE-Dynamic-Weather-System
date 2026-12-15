@@ -26,6 +26,9 @@ namespace WeatherSurfaces
         double Clock { get; }
         double StepSeconds { get; }
 
+        /// <summary>How many steps it is run on before its weather is taken for settled.</summary>
+        int RunIn { get; }
+
         /// <summary>One step on, with the sun where it stands at that step.</summary>
         void Step();
 
@@ -85,8 +88,6 @@ namespace WeatherSurfaces
             _now = model;
             return new CountedToday(model, planet);
         }
-
-        internal const int CountedRunIn = RunIn;
 
         // The made-up planet with one kind of ground all over: sand, or ice. The wetness and the shift of the warmth are those the model gives such ground (Named).
         private void Resurface(CountedPlanet planet)
@@ -160,6 +161,7 @@ namespace WeatherSurfaces
             public string Name => "today's model";
             public double Clock => _model._clock;
             public double StepSeconds => WeatherMap.StepSeconds;
+            public int RunIn => WeatherMap.RunIn;
 
             public void Step()
             {
