@@ -85,14 +85,16 @@ namespace WeatherSurfaces
         /// <summary>What it is doing, for the status page.</summary>
         public static string Status = "Rain sound: not started.";
 
+        /// <summary>How hard it is raining for the ear, 0 to 1: nothing where the storm does not act (StormHere), which is wherever there is no air.</summary>
+        internal static float Heard => WeatherState.RainVolume > 0.001f && Materials.Now.RainLoops
+            ? MathHelper.Clamp(WeatherState.StormHere, 0f, 1f) * (WeatherState.IndoorsHere ? 0.45f : 1f) : 0f;
+
         public static void Update()
         {
             try
             {
                 float setting = MathHelper.Clamp(WeatherState.RainVolume, 0f, 2f);
-                float rain = 0f;
-                if (setting > 0.001f && Materials.Now.RainLoops)
-                    rain = MathHelper.Clamp(WeatherState.StormHere, 0f, 1f) * (WeatherState.IndoorsHere ? 0.45f : 1f);
+                float rain = Heard;
 
                 // The light rain's sound is all there by a quarter strength and eases back a
                 // little as the heavy one takes over, which comes in from a quarter strength up.

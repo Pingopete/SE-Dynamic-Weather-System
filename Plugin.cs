@@ -190,7 +190,7 @@ namespace WeatherSurfaces
             try
             {
                 long now = System.Diagnostics.Stopwatch.GetTimestamp();
-                if (now - _shelterNoted < 10 * System.Diagnostics.Stopwatch.Frequency || MyAPIGateway.Session == null || WeatherState.Intensity <= 0f)
+                if (now - _shelterNoted < 10 * System.Diagnostics.Stopwatch.Frequency || MyAPIGateway.Session == null || WeatherState.StrengthHere <= 0f)
                     return;
                 _shelterNoted = now;
                 string said = (Scene.Status() + " | " + ShelterFeed.RoomStatus + " | " + Sky.FallsStatus).Replace('\n', '|');

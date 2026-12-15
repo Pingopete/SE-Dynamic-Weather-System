@@ -10,7 +10,9 @@
 #   3. Checks that the shader expects each thing in the plugin's constants where the plugin puts it, and runs the plugin's
 #      own tests of its arithmetic (SelfTest.cs).
 #
-# Usage:  powershell -ExecutionPolicy Bypass -File tools\overlay-check.ps1 [-Out folder] [-Only rain] [-NoGame]
+# Usage:  powershell -ExecutionPolicy Bypass -File tools\overlay-check.ps1 [-Out folder] [-Only rain] [-NoGame] [-Hardware]
+#
+# On the processor all the scenes together take about four minutes, and one alone (-Only) a few seconds.
 #
 # Everything that builds shaders or draws runs on threads with deep stacks made by compiled code, and the game's assemblies
 # are found by compiled code: on PowerShell's own thread, or with a script block to find them, the stack runs out and
@@ -25,7 +27,8 @@ param(
     [string]$Out = "",          # a folder for the pictures; none are kept if it is left out
     [string]$Only = "",         # only the scenes with this in their name
     [switch]$Both,              # keep sheets of the overlay compared with as well ("-was")
-    [switch]$NoGame             # leave out part 2 (it takes a minute or two) and the layout in part 3, which needs it
+    [switch]$NoGame,            # leave out part 2 (it takes a minute or two) and the layout in part 3, which needs it
+    [switch]$Hardware           # the graphics card itself, and the ground's shader timed on it; without it the processor stands in for one
 )
 
 $ErrorActionPreference = "Stop"
@@ -70,9 +73,9 @@ public static class WsOverlayHost {
     static string Given(string text) { return string.IsNullOrEmpty(text) ? null : text; }
 
     public static bool Passed;
-    public static string Draw(Assembly plugin, string stub, string overlay, string against, string approved, string settings, string folder, string only, bool both) {
+    public static string Draw(Assembly plugin, string stub, string overlay, string against, string approved, string settings, string folder, string only, bool both, bool hardware) {
         string said = null; Passed = false;
-        Deep(() => { try { object[] a = { stub, overlay, Given(against), approved, Given(settings), Given(folder), Given(only), both, null }; said = (string)Call(plugin, "OverlayCheck", "Run", a); Passed = (bool)a[8]; }
+        Deep(() => { try { object[] a = { stub, overlay, Given(against), approved, Given(settings), Given(folder), Given(only), both, hardware, null }; said = (string)Call(plugin, "OverlayCheck", "Run", a); Passed = (bool)a[9]; }
             catch (Exception e) { said = "EXCEPTION " + e; } }).Join();
         return said;
     }
@@ -132,7 +135,7 @@ if ($Out) {
 }
 
 Write-Host "== 1. the overlay, drawn ==" -ForegroundColor Cyan
-Write-Host ([WsOverlayHost]::Draw($plugin, [IO.File]::ReadAllText((Join-Path $root "Shaders\OverlayStub.hlsl")), $text, $old, $approvedText, $settingsText, $folder, $Only, [bool]$Both))
+Write-Host ([WsOverlayHost]::Draw($plugin, [IO.File]::ReadAllText((Join-Path $root "Shaders\OverlayStub.hlsl")), $text, $old, $approvedText, $settingsText, $folder, $Only, [bool]$Both, [bool]$Hardware))
 if (-not [WsOverlayHost]::Passed) { $failed = $true }
 
 if (-not $NoGame) {

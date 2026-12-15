@@ -193,6 +193,73 @@ namespace WeatherSurfaces
             }
         }
 
+        // ---- how much air a planet has ---------------------------------------------------------------------------------
+
+        private const double AirLeast = 0.01, AirMost = 4.0;        // the least and the most that a planet with air can have: no definition written so far comes near either
+        private const double UsualLimit = 2.0;      // how many times the height of its highest hills a planet's air usually goes up: LimitAltitude on the stock planet, and what the game takes where a definition leaves it out
+        private const double SkyTells = 0.2;        // a sky with less clean air in it than this share of the stock planet's says that there is little air (of those looked at, the game's three cold moons have 0.0004 to 0.12 and every other planet 0.25 and over)
+        private const double DustMost = 0.25;       // less air than this makes dust fly no more readily
+
+        /// <summary>
+        /// How much air stands over a planet's ground against the stock planet, for the weather to go by: the density the game
+        /// gives its air at the ground, times how far up that air goes. 1 on the stock planet, 0 where there is no air, and
+        /// otherwise from AirLeast to AirMost. (Asked through PlanetFacts.AirAmount.)
+        ///
+        /// How far up is the figure that the depth of the weather is made from (`taken`, in OwnDepth), with all that is said
+        /// there of how far the game is to be believed: held to between half and twice what is usual for the size, and the usual
+        /// one where the game gives none. It is set against what is usual for the planet's size, and not against the stock
+        /// planet's 14.4 km: how deep the weather of a small planet is has its size in it already (Own), and with the size
+        /// counted here as well, a 10 km planet made exactly as the stock one would have a fifth of its air, and no cloud.
+        ///
+        /// But low hills are not little air. The game makes the height of the air out of the height of the highest hill, times a
+        /// number in the definition, and nearly every planet that players make has lower hills than the stock one. By that
+        /// height alone nearly all of those installed here had about half the stock planet's air, and the new weather gives a
+        /// planet with half the air next to no cloud: Komorebi was clear for nine tenths of the time, Miasma, a swamp, for two
+        /// thirds. So air that ends low counts as little air only as far as the author's own number says so too: the usual is 2,
+        /// and Triton has 0.47.
+        ///
+        /// And the sky has its say. The definitions of the game's Europa and Titan give no density and no height, and the game
+        /// takes the stock planet's for both. But their skies are black by day, with a thirtieth of the stock planet's air in
+        /// them. A sky of less than a fifth says that there is little air, and is believed as far as the height is, down to a
+        /// half. Of the two the one that says least is taken, not both: both together would leave Triton no weather at all.
+        ///
+        /// So the game's Triton, Europa and Titan have 0.5, its Alien 1.2, and its Mars and Pertam 1, for in the game's numbers
+        /// their air is the stock planet's: what makes their weather dry is their ground. (tools\planet-check.ps1 lists them.)
+        /// </summary>
+        public static float AirAmount(PlanetFacts facts) { return AirAmount(facts, out _, out _); }
+
+        private static float AirAmount(PlanetFacts facts, out double height, out double sky)
+        {
+            height = sky = 1.0;
+            if (facts == null || !facts.HasAir || !(facts.SurfaceDensity > 0f))
+                return 0f;
+
+            OwnDepth(facts, out double usual, out double taken);
+            height = usual > 0.0 ? taken / usual : 1.0;
+            double hills = (double)facts.MaxRadius - facts.Radius;
+            if (height < 1.0 && hills > 0.0)
+                height = Math.Max(height, Math.Min(facts.AirLimit / (UsualLimit * hills), 1.0));
+            sky = Math.Min(Math.Max(facts.Air.Thickness / SkyTells, 1.0 / Believed), 1.0);
+            double amount = facts.SurfaceDensity * Math.Min(height, sky) * Math.Max(height, 1.0);      // (the sky's share is never over 1: the last of these is for air that goes further up than is usual)
+            return Math.Abs(amount - 1.0) < AsStock ? 1f : (float)Math.Min(Math.Max(amount, AirLeast), AirMost);
+        }
+
+        /// <summary>
+        /// How dense a planet's air counts as for the lifting of dust, against the stock planet's: as dense as it is where it is
+        /// denser, and otherwise the more the less air there is, up to twice. (Asked through PlanetFacts.DustAir.)
+        ///
+        /// Thin air has less to push with, and by that alone a planet with three tenths of the air had a sixth of the dust. But
+        /// where there is little air nothing wets what lies loose, nothing washes it down again, and it has long been ground as
+        /// fine as flour: Mars is the dustiest world there is. And it is the owner's wish that thin air goes with little cloud
+        /// and much dust. So the less air there is, the less wind it takes: at half the air five sixths of what it takes on the
+        /// stock planet, and at a quarter and under, seven tenths.
+        /// </summary>
+        public static float DustAir(PlanetFacts facts)
+        {
+            double amount = AirAmount(facts);
+            return amount > 0.0 ? (float)(Math.Max(facts.SurfaceDensity, 1f) / Math.Sqrt(Math.Min(Math.Max(amount, DustMost), 1.0))) : 1f;
+        }
+
         /// <summary>
         /// For the menu's status text, /ws planet and the report of a picture: what the planet makes of the settings. One
         /// line, and another for each thing that is not as it usually is: the owner's Weather depth moved off 1, the
@@ -212,6 +279,10 @@ namespace WeatherSurfaces
 
             if (used.WeatherDepth != 1f)
                 sb.Append("\nThe depth is the planet's own, x").Append(Times(now.Own)).Append(", times your Weather depth, ").Append(Times(used.WeatherDepth)).Append('.');
+            float air = AirAmount(sky, out double height, out double seen);
+            if (sky != null && air != 1f)
+                sb.Append("\nThe weather goes by x").Append(Times(air)).Append(" of the stock planet's air: its density is ").Append(Times(sky.SurfaceDensity))
+                    .Append(seen < height ? ", and there is hardly any air in its sky." : height < 1.0 ? ", and it does not go as far up as is usual." : height > 1.0 ? ", and it goes further up than is usual." : ".");
             if (sky != null && sky.Radius > 0f)
             {
                 OwnDepth(sky, out double usual, out double taken);

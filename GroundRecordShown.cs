@@ -337,10 +337,12 @@ namespace WeatherSurfaces
         /// <summary>
         /// Which planet's ground is painted, where none is given out: a planet left so far behind that its weather has been let
         /// go (Planets.HoldRadii) is still to be seen, and goes on being drawn with what lies on it, as it was when last known.
+        /// (While a planet's weather is held, a reach of nothing is the answer: the camera is at a moon without air that stands
+        /// in that planet's reach, and would be painted with its snow. Planets.Terrain.)
         /// </summary>
         internal static void Place(ref Vector3D centre, ref float reach)
         {
-            if (reach > 0f || _lastReach <= 0f || !Drawn)
+            if (reach > 0f || Planets.Now.Sky != null || _lastReach <= 0f || !Drawn)
                 return;
             centre = _lastCentre;
             reach = _lastReach;
@@ -367,9 +369,11 @@ namespace WeatherSurfaces
         private static string Number(float v) => v.ToString("0.00", CultureInfo.InvariantCulture);
         private static string Percent(float v) => (100f * v).ToString("0", CultureInfo.InvariantCulture) + "%";
 
-        /// <summary>For the menu: what lies on the ground where the camera is.</summary>
+        /// <summary>For the menu: what lies on the ground where the camera is. (At a body without air nothing: what is kept is the planet's, far below it.)</summary>
         public static string SaysHere()
         {
+            if (Planets.Now.Bare != null)
+                return "Lying on the ground here: nothing. " + Planets.NoAirSays();
             if (_shown == null)
                 return "Lying on the ground here: nothing is known yet.";
             return "Lying on the ground here: snow " + Number(HereSnow) + (HereSnow > 0.01f ? " (it came from " + HereSnowFrom.ToString("0", CultureInfo.InvariantCulture) + " degrees)" : string.Empty)
@@ -386,11 +390,14 @@ namespace WeatherSurfaces
                 return "Ground record: none yet" + (Planets.Now.Sky == null ? " (no planet with air is near)." : ".");
 
             Weather comes = _hereComes;
-            float cell = _lastReach / 1.02f * MathHelper.Pi / Tall;
+            PlanetFrame frame = Planets.Now;
+            float cell = (frame.Sky != null ? frame.Sky.MaxRadius : _lastReach / 1.02f) * MathHelper.Pi / Tall;
             return "Ground record: " + Wide + " by " + Tall + " cells, " + cell.ToString("0", c) + " m from north to south each. Snow lies on " + Percent(Snowy) + " of the planet, "
                 + Percent(Wetted) + " of it is wet, " + Percent(Dusty) + " dusty; the deepest in sight from here " + Number(InSight) + ". " + SaysHere()
-                + " Coming down on it: rain " + Number(comes.Rain) + ", snow " + Number(comes.Snow) + ", dust " + Number(comes.Dust) + "; the ground at " + comes.Warmth.ToString("0.0", c)
-                + " degrees, soaked ground dries in " + (comes.Dries / 60f).ToString("0", c) + " min. A pass takes " + Milliseconds.ToString("0.0", c) + " ms, twice a second, on a thread of its own.";
+                + (frame.Bare != null ? string.Empty
+                    : " Coming down on it: rain " + Number(comes.Rain) + ", snow " + Number(comes.Snow) + ", dust " + Number(comes.Dust) + "; the ground at " + comes.Warmth.ToString("0.0", c)
+                        + " degrees, soaked ground dries in " + (comes.Dries / 60f).ToString("0", c) + " min.")
+                + " A pass takes " + Milliseconds.ToString("0.0", c) + " ms, twice a second, on a thread of its own.";
         }
     }
 }

@@ -339,7 +339,7 @@ namespace WeatherSurfaces
             double seconds = every * model.StepSeconds;
 
             Say("What is counted: " + model.Name + " on " + planet.Says + "; radius " + N(planet.Facts.Radius / 1000.0, "#,0.#") + " km, "
-                + (planet.Sun.Moves ? "a day of " + N(planet.Sun.DaySeconds / 3600.0, "0.##") + " h" : "a sun that stands still") + ", gravity " + N(planet.Facts.SurfaceGravity, "0.##") + " g, air " + N(planet.Facts.SurfaceDensity, "0.##") + " of the stock planet's, weather "
+                + (planet.Sun.Moves ? "a day of " + N(planet.Sun.DaySeconds / 3600.0, "0.##") + " h" : "a sun that stands still") + ", gravity " + N(planet.Facts.SurfaceGravity, "0.##") + " g, air " + N(planet.Facts.AirAmount, "0.##") + " of the stock planet's, weather "
                 + N(depth, "#,0") + " m deep, its clock " + N(planet.Speed, "0.##") + " times the world's, seed " + planet.Seed + ".");
             Say("How: " + N(days) + " days = " + steps.ToString("#,0", Plain) + " steps of " + N(model.StepSeconds) + " s after " + model.RunIn.ToString("#,0", Plain) + " to run in; an hour is " + N(hour / 60.0, "0.#") + " min of the weather's clock; looked at every " + N(seconds) + " s.");
 
