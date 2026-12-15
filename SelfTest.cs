@@ -331,8 +331,9 @@ namespace WeatherSurfaces
             frame.Entries[1].Flow = new Vector3(-40, -1.5f, 2);
             frame.PlanetCentre = new Vector3D(10, 60000, 0);
             frame.PlanetRadius = 61000f;
-            float keepSize = WeatherState.RainDropSize, keepBend = WeatherState.RainBend;
+            float keepSize = WeatherState.RainDropSize, keepBend = WeatherState.RainBend, keepKind = WeatherState.DropKind;
             WeatherState.RainDropSize = 1.5f;
+            WeatherState.DropKind = 1f;
             WeatherState.RainBend = 0.25f;
             frame.GroundMoved = new Vector3(1, 2, 3);
             frame.GroundPath = 5f;
@@ -347,6 +348,7 @@ namespace WeatherSurfaces
             frame.SupplyRate = 1.3f;
             ShelterFeed.Fill(f, frame, new Vector3D(10, 0, 0), true, 0.5f);
             WeatherState.RainDropSize = keepSize;
+            WeatherState.DropKind = keepKind;
             WeatherState.RainBend = keepBend;
 
             if (f[260] != 1.5f || f[262] != 0.25f || f[263] < 1f) return "rain drop settings (ws_rain, byte 1040)";

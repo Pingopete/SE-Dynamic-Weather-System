@@ -1590,10 +1590,15 @@ namespace WeatherSurfaces
                 drawn = 12f;
             }
 
-            HereDrawn = drawn;
+            // (The old weather's alone. The new one's model has the air that is drawn in to where it rises in its own wind already, and the cold air out from under a storm comes from the storm itself: Sky.NewHere.)
+            HereDrawn = _new ? 0f : drawn;
             HereRising = Math.Max(Between(Updraft, FineW, FineH, fx, fy), 0f);
-            windEast += drawnEast;
-            windNorth += drawnNorth;
+            if (!_new)
+            {
+                windEast += drawnEast;
+                windNorth += drawnNorth;
+            }
+
             float cosLat = (float)Math.Cos(lat), sinLat = (float)Math.Sin(lat), cosLon = (float)Math.Cos(lon), sinLon = (float)Math.Sin(lon);
             HereWind = new Vector3(-sinLon, 0f, cosLon) * windEast + new Vector3(-sinLat * cosLon, cosLat, -sinLat * sinLon) * windNorth;
             HereRain = MathHelper.Clamp(Between(Rain, FineW, FineH, fx, fy), 0f, 1f);

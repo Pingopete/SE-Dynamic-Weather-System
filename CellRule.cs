@@ -169,8 +169,7 @@ namespace WeatherSurfaces
                     for (int n = (int)((long)count * part / Threads); n < (int)((long)count * (part + 1) / Threads); n++)
                         Put(air, clock, ref cells[n]);
                 });
-                if (kind > 0)
-                    (kind == 2 ? into.Large : into.Medium).Fill(cells, count, Radius, Spacing[kind] * 1.25f);
+                into.Of(kind).Fill(cells, count, Radius, Spacing[kind] * (kind == 1 ? 1.5f : 1.25f));
                 // (The large ones are done first: the rest ask how strong the large ones near them are.)
                 Parallel.For(0, Threads, part =>
                 {

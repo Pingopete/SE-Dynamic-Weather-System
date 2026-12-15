@@ -98,8 +98,10 @@ namespace WeatherSurfaces
 
                 // The light rain's sound is all there by a quarter strength and eases back a
                 // little as the heavy one takes over, which comes in from a quarter strength up.
-                float light = MathHelper.Clamp(rain / 0.25f, 0f, 1f) * (1f - 0.5f * MathHelper.Clamp((rain - 0.4f) / 0.6f, 0f, 1f));
-                float heavy = MathHelper.Clamp((rain - 0.25f) / 0.55f, 0f, 1f);
+                // (The fine drops of a drizzle hardly make a sound; the large ones of a shower drum sooner. With the old weather all drops are as set, and nothing changes here: WeatherState.DropKind.)
+                float drops = WeatherState.DropKind, fine = MathHelper.Clamp((0.85f - drops) / 0.4f, 0f, 1f);
+                float light = MathHelper.Clamp(rain / 0.25f, 0f, 1f) * (1f - 0.5f * MathHelper.Clamp((rain - 0.4f) / 0.6f, 0f, 1f)) * (1f - 0.6f * fine);
+                float heavy = MathHelper.Clamp((rain * Math.Max(drops, 1f) - 0.25f) / 0.55f, 0f, 1f);
                 Light.Follow(light * setting);
                 Heavy.Follow(heavy * setting);
                 // (For the status page alone: put together only while the menu is open, not at every update as it was.)

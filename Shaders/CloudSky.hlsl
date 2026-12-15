@@ -50,9 +50,21 @@ float Cloud(float3 p, bool wisps, float away, out float h, out float rainy, out 
     return d + ice * (1.0 - d);
 }
 
+// How much cloud there is over a place for steady rain or drizzle to come out of, 0 under open sky to 1, with a soft edge (CloudFalls.Under is the same on the processor). Three things say so:
+// how far inside the foot of the nearest cloud it is; whether the even sheet closes the sky there (PSFloor: floor0.z); and the share of the sky that is hidden by cloud too small or too far off
+// to be drawn one by one. `even`: that share, how thick and how high. Nothing further outside a cloud than the maps know of can count: MarginOf.
+float CloudOver(float2 uv, float level, float half1, float2 even)
+{
+    float foot = CloudSlices.SampleLevel(Smooth, float3(uv, SliceFirst(level)), 0).x, closes = CloudFloor.SampleLevel(Smooth, float3(uv, level * 4.0), 0).z;
+    float over = max(saturate(0.6 + foot / (150.0 * nestH.z)), saturate(2.5 * closes / (MarginOf(half1) + nestT.w + 400.0 * nestH.z)));
+    [branch] if (level >= nestF.x)
+        over = 1.0 - (1.0 - over) * exp(-even.x * even.y * nestX.x);
+    return over;
+}
+
 // How hard it rains out of the cloud over a place (from the planet's middle), 0 to 1, by one rule for the three kinds:
-// steady rain out of a deep sheet, drizzle out of a low one, and a shower out of the middle of a strong cell.
-// The same is worked out on the processor by CloudAsk.OutOf: the two must be kept alike.
+// steady rain out of a deep sheet, drizzle out of a low one, neither of them out of open sky, and a shower out of one strong cell, which comes down the hardest.
+// The same is worked out on the processor by CloudAsk.Over with CloudFalls, and Sky.NewRains: the two must be kept alike.
 float Rains(float3 at, float snow)
 {
     Spot s = SpotOf(at);
@@ -61,6 +73,9 @@ float Rains(float3 at, float snow)
     float2 uv = 0.5 + 0.5 * s.m / s.half;
     float4 falls = CloudFloor.SampleLevel(Smooth, float3(uv, s.level * 4.0 + 2.0), 0);
     float shower = CloudSlices.SampleLevel(Smooth, float3(uv, SliceFirst(s.level) + SliceLayers(s.level)), 0).w;
+    falls.z *= 0.6;     // (CloudFalls.SteadyMost)
+    [branch] if (max(falls.z, 0.2 * falls.w) > max(shower, 0.002))
+        falls.zw *= CloudOver(uv, s.level, s.half, falls.xy);
     float rate = max(max(falls.z, shower), 0.2 * falls.w);
     [branch] if (rate <= 0.002)
         return 0.0;

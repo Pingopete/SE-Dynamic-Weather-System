@@ -625,7 +625,7 @@ namespace WeatherSurfaces
                     Seconds = seconds,
                     Level = rain,
                     Amount = WeatherState.RainDropAmountNow * RateShare * strength,
-                    Size = WeatherState.RainDropSize,
+                    Size = WeatherState.DropSizeNow,
                     Wander = WeatherState.RainWander,
                     Vary = WeatherState.RainVary,
                     Spread = WeatherState.RainSpread,

@@ -1390,6 +1390,10 @@ namespace WeatherSurfaces
             sb.Append(driving ? "The weather drives it here. " : "The weather is NOT driving it here (model off, or \"Model drives the weather here\" off, or no planet). ");
             sb.Append("Rain falling here ").Append(WeatherState.RainHere.ToString("0.00", c))
                 .Append(" (the model's cell has ").Append(WeatherMap.HereRain.ToString("0.00", c)).Append(")");
+            Sky.HereNew here = Sky.NewHere;
+            if (here != null)
+                sb.Append(": steady ").Append(here.Steady.ToString("0.00", c)).Append(", shower ").Append(here.Shower.ToString("0.00", c)).Append(", drizzle ").Append(here.Drizzle.ToString("0.00", c))
+                    .Append("; drops ").Append(WeatherState.DropKind.ToString("0.00", c)).Append(" of the size you set");
             sb.AppendLine().Append("  -> intensity ").Append(WeatherState.Intensity.ToString("0.00", c)).Append(WeatherState.IntensityAuto ? " (auto)" : " (by hand)")
                 .Append(", in air ").Append(WeatherState.StormHere.ToString("0.00", c))
                 .Append(" -> drops: level ").Append(ShelterFeed.DropLevel.ToString("0.00", c))
@@ -1428,8 +1432,8 @@ namespace WeatherSurfaces
             sb.AppendLine(PrecipStatus());
             sb.Append("Wind here: steady ").Append(WeatherState.WindSpeedSteady.ToString("0.0", CultureInfo.InvariantCulture)).Append(" m/s, now ")
                 .Append(WeatherState.WindSpeedNow.ToString("0.0", CultureInfo.InvariantCulture)).Append(" m/s with its gusts; gustiness from the weather ")
-                .Append((Gusts.Natural * 100f).ToString("0", CultureInfo.InvariantCulture)).Append("% (rising ").Append(WeatherMap.HereRising.ToString("0.00", CultureInfo.InvariantCulture))
-                .Append(", drawn in or blown out ").Append(WeatherMap.HereDrawn.ToString("0.0", CultureInfo.InvariantCulture)).Append(" m/s), times your setting = ")
+                .Append((Gusts.Natural * 100f).ToString("0", CultureInfo.InvariantCulture)).Append("% (rising ").Append((Sky.NewHere?.Rising ?? WeatherMap.HereRising).ToString("0.00", CultureInfo.InvariantCulture))
+                .Append(Sky.NewHere != null ? ", the edge of a storm's cold air " : ", drawn in or blown out ").Append((Sky.NewHere?.Outflow ?? WeatherMap.HereDrawn).ToString("0.0", CultureInfo.InvariantCulture)).Append(Sky.NewHere != null ? "), times your setting = " : " m/s), times your setting = ")
                 .Append((Gusts.Strength * 100f).ToString("0", CultureInfo.InvariantCulture)).AppendLine("%.");
             sb.AppendLine(WindSound.Status);
             sb.AppendLine(RainSound.Status);

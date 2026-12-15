@@ -989,7 +989,7 @@ namespace WeatherSurfaces
                     Seconds = 1f / 60f,
                     Level = level,
                     Amount = WeatherState.RainDropAmountNow,
-                    Size = WeatherState.RainDropSize,
+                    Size = WeatherState.DropSizeNow,
                     Wander = WeatherState.RainWander,
                     Vary = WeatherState.RainVary,
                     Spread = WeatherState.RainSpread,

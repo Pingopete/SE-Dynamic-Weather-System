@@ -209,6 +209,8 @@ namespace WeatherSurfaces
         public readonly Cell[][] Cells = { new Cell[16384], new Cell[8192], new Cell[2048] };
         public readonly int[] Count = new int[3];
         public readonly float[] Reach = new float[3];
-        public readonly Boxes Large = new Boxes(), Medium = new Boxes();        // to find the large ones near a place by (boxes a spacing and a quarter wide), and the medium ones
+        public readonly Boxes Large = new Boxes(), Medium = new Boxes(), Small = new Boxes();       // to find the ones of each size near a place by: boxes a spacing and a quarter wide, the medium ones' a spacing and a half (the body of a sheet reaches so far)
+
+        public Boxes Of(int kind) => kind == 2 ? Large : kind == 1 ? Medium : Small;
     }
 }

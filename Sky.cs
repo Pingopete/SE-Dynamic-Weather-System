@@ -6418,6 +6418,7 @@ float4 PSVolumeCopy(VOut i) : SV_Target
             public Vector4 Falls, Falls2, FallsUp, FallsAt, RainWay;    // what is seen falling close to the camera (NoteFalls)
             public Vector3 FallsSide, FallsNorth;   // east and north where the camera is
             public float Flakes;                // how much of what is seen falling close by is drawn as snow, 0 to 1
+            public float DropKind;              // how large the drops of it are against the setting (WeatherState.DropKind; 0: as set)
             public float TrustSnow;             // the share of snow in what falls, as the keeping is told it
             public Vector4 FlashAt0, FlashAt1, FlashTo0, FlashTo1, FlashHue0, FlashHue1;    // lightning (Lightning.Fill)
             public float Rooms;                 // how many grids near by have a map of what is solid in them
@@ -6509,7 +6510,7 @@ float4 PSVolumeCopy(VOut i) : SV_Target
                 HerePos = frame.HerePos,
                 Falls = frame.Falls,
                 Falls2 = frame.Falls2,
-                Falls3 = new Vector4(Materials.Seen(use, frame.Flakes, m => m.Size), Materials.Seen(use, frame.Flakes, m => m.Shown),
+                Falls3 = new Vector4(Materials.Seen(use, frame.Flakes, m => m.Size) * MathHelper.Lerp(frame.DropKind > 0f ? frame.DropKind : 1f, 1f, frame.Flakes), Materials.Seen(use, frame.Flakes, m => m.Shown),
                     instead?.SkyLight ?? use.SkyLight, instead?.SkyLightKeeps ?? use.SkyLightKeeps),
                 FallsSide = new Vector4(frame.FallsSide.X, frame.FallsSide.Y, frame.FallsSide.Z, instead?.SkyMirror ?? use.SkyMirror),
                 FallsNorth = new Vector4(frame.FallsNorth.X, frame.FallsNorth.Y, frame.FallsNorth.Z, instead?.SkyMirrorSharp ?? use.SkyMirrorSharp),
@@ -6634,6 +6635,7 @@ float4 PSVolumeCopy(VOut i) : SV_Target
                 FallsAt = _fallsAt,
                 RainWay = _rainWay,
                 Flakes = _flakes,
+                DropKind = WeatherState.DropKind,
                 Rooms = ShelterFeed.RoomView != null ? ShelterFeed.RoomCount : 0,
                 OverGround = WeatherState.OverGround,
                 WindSteady = WeatherState.WindSpeedSteady,

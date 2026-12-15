@@ -134,6 +134,7 @@ namespace WeatherSurfaces
             t = Perf.Now();
             WeatherMap.Update();
             StockWeather.Update();
+            CloudShowers.Update();
             Perf.Took("game: weather model", t);
             t = Perf.Now();
             GroundRecord.Update();
@@ -286,6 +287,7 @@ namespace WeatherSurfaces
                 ShelterFeed.Dispose();
                 Scene.Reset();
                 GroundRecord.Reset();
+                CloudShowers.Clear();
                 Planets.Reset();
                 Resolved.Reset();
                 ReloadRecord.Reset();

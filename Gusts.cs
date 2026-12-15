@@ -53,10 +53,20 @@ namespace WeatherSurfaces
             //   more where the air is rising (warm ground sending up bubbles of air stirs the wind near it);
             //   more where air is being drawn towards rising air or blown out from under rain;
             //   most under rain itself, where the air the rain drags down strikes the ground.
+            // With the new weather the last two are told apart: it is the rain here, and the edge of a storm's cold air where that is
+            // going over, which comes before the rain and is the hardest gust of all.
             Natural = 0.1f;
+            Sky.HereNew here = Sky.NewHere;
             if (!Planets.AirHere)
             {
                 Natural = 0f;           // no air, no gusts
+            }
+            else if (here != null)
+            {
+                Natural = MathHelper.Clamp(0.1f
+                    + 0.25f * MathHelper.Clamp(here.Rising, 0f, 1f)
+                    + 0.5f * MathHelper.Clamp(WeatherState.RainHere * 3f, 0f, 1f)
+                    + 0.6f * here.Outflow, 0f, 1f);
             }
             else if (WeatherState.SkyModel && WeatherMap.HereValid)
             {

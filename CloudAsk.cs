@@ -10,6 +10,7 @@ namespace WeatherSurfaces
         public Vector3 Moves;           // m/s, in the world
         public float Charge;            // 0 to 1
         public float Base, Height, Radius;      // metres: the cloud base over the low ground, how high it stands over that, how wide it is from its middle
+        public Vector3 Lean;            // metres sideways for each metre up
     }
 
     /// <summary>What the cells give at a place, for whatever on the processor goes by the weather there.</summary>
@@ -17,19 +18,26 @@ namespace WeatherSurfaces
     {
         public Condition Air;           // the conditions at the place
         public float Shower, Steady, Drizzle;   // how hard each of the three kinds of rain comes out of the cloud over the place, 0 to 1 (before cores, gusts and drying up)
+        public float Under;             // 0 to 1: how much cloud there is over the place for steady rain and drizzle to come out of (worked out only where the air has one of them to give)
         public float Swell;             // -1 to 1: how much thicker or thinner than elsewhere the even sheet is
         public float Outflow;           // 0 to 1: the edge of a storm's cold air is going over
         public Vector3 OutflowWay;      // which way it blows
+        public float Cover;             // 0 to 1: how much of the sky over somebody standing there is low cloud
 
-        public float Rain => Math.Max(Math.Max(Steady, Shower), 0.2f * Drizzle);
+        public float Rain => CloudFalls.Rate(Steady, Shower, Drizzle);
+
+        /// <summary>How large the drops of it are, against the owner's setting.</summary>
+        public float Drops => CloudFalls.Drops(Steady, Shower, Drizzle);
     }
 
     /// <summary>
     /// Asks the cells that are drawn (CloudCells.Now) how hard it rains out of the cloud over a place, where the storms are and
-    /// where their cold air blows. The rain is by the same rule as the shaders' (Rains in CloudSky.hlsl, what the maps hold of it
-    /// in CloudMaps.hlsl): rain, its sound, what it leaves on the ground, lightning and the picture all come from the same cells.
+    /// where their cold air blows. The rain is by the same rule as the shaders' (CloudFalls.cs; Rains in CloudSky.hlsl, what the
+    /// maps hold of it in CloudMaps.hlsl): rain, its sound, what it leaves on the ground, lightning and the picture all come from
+    /// the same cells.
     ///
-    /// Any thread. A place further off than the cells reach has the steady rain and the drizzle of its conditions, and no showers.
+    /// Any thread. Where a place is further off than the drawn cells reach, its showers come from the map of the whole planet's
+    /// (CloudShowers), and how much cloud there is over it from the conditions.
     /// </summary>
     internal static class CloudAsk
     {
@@ -41,88 +49,128 @@ namespace WeatherSurfaces
         /// <summary>False: there is no weather to ask.</summary>
         public static bool Over(Vector3 way, out CloudHere here)
         {
-            here = new CloudHere();
-            double clock;
             using (ConditionsView view = Conditions.Take())
             {
                 if (!view.Weather)
+                {
+                    here = new CloudHere();
                     return false;
-                clock = view.Clock;
-                here.Air = view.At(way);
+                }
+
+                CloudInterval now = CloudCells.Now;
+                if (now == null)
+                    return Over(view, null, way, out here);
+                lock (now.Gate)
+                    return Over(view, now, way, out here);
+            }
+        }
+
+        /// <summary>The same for many places at once: they are all of one moment, and the cells are held only once for all of them.</summary>
+        public static bool Over(Vector3[] ways, CloudHere[] into, int count)
+        {
+            using (ConditionsView view = Conditions.Take())
+            {
+                CloudInterval now = CloudCells.Now;
+                if (now == null || !view.Weather)
+                {
+                    for (int n = 0; n < count; n++)
+                        if (view.Weather)
+                            Over(view, null, ways[n], out into[n]);
+                        else
+                            into[n] = new CloudHere();
+                    return view.Weather;
+                }
+
+                lock (now.Gate)
+                    for (int n = 0; n < count; n++)
+                        Over(view, now, ways[n], out into[n]);
+                return true;
+            }
+        }
+
+        // (`now` is held by whoever calls this.)
+        private static bool Over(ConditionsView view, CloudInterval now, Vector3 way, out CloudHere here)
+        {
+            here = new CloudHere { Air = view.At(way) };
+            CellRule rule = now?.Rule;
+            if (now != null && (now.Foot == Vector3.Zero || rule == null))
+                now = null;
+            float air = Math.Max(here.Air.Steady, here.Air.Drizzle), off = 0f, beyond = 1f, fill = 0f;
+            bool steady = air > 0.002f;
+            CloudFalls.Sum sum = CloudFalls.None;
+            if (now != null)
+            {
+                // (From six tenths of their reach on the cells get narrower, to nothing at its end: CellRule.Shape. What they no longer tell there comes from what is known of the whole planet.)
+                off = (now.Foot - way).Length() * rule.Radius;
+                beyond = CellRule.Ease(0.6f, 1f, off / Math.Max(Math.Min(now.A.Reach[1], now.A.Reach[2]), 1f));
+                if (beyond < 1f)
+                    Cells(now, view.Clock, way, steady, ref sum);
+                if (steady)
+                    fill = Left(off, now.A.Reach[0]) * Even(rule, ref here.Air, 0) + Left(off, now.A.Reach[1]) * Even(rule, ref here.Air, 1);
             }
 
-            CloudInterval now = CloudCells.Now;
-            if (now != null)
-                lock (now.Gate)
-                    Cells(now, clock, way, ref here);
-
+            here.Shower = sum.Shower;
+            here.Cover = Math.Max(Sat(here.Air.Low), sum.Heap);
+            if (beyond > 0f)
+                here.Shower = Math.Max(here.Shower, beyond * CloudShowers.At(view, way));
+            here.Outflow = sum.Outflow;
+            here.OutflowWay = sum.OutflowWay;
+            here.Swell = sum.Swells / Math.Max(sum.Weight, 0.35f);
+            if (!steady)
+                return true;
+            here.Under = now == null ? CloudFalls.UnderAll(here.Air.Low) : CloudFalls.Under(sum.Foot, here.Air.Low, fill, rule.Depth);
             // (As the maps have them: PSFloor.)
-            here.Steady = here.Air.Steady * Sat(1f + 0.9f * here.Swell);
-            here.Drizzle = here.Air.Drizzle * Sat(1f + 0.5f * here.Swell);
+            here.Steady = CloudFalls.SteadyMost * here.Under * here.Air.Steady * Sat(1f + 0.9f * here.Swell);
+            here.Drizzle = here.Under * here.Air.Drizzle * Sat(1f + 0.5f * here.Swell);
             return true;
         }
 
-        private static void Cells(CloudInterval now, double clock, Vector3 way, ref CloudHere here)
+        // What part of the small (or the medium) cloud is laid out as an even share where the cells of that size end: PSFloor has the same.
+        private static float Left(float off, float reach)
+        {
+            float drawn = 1f - CellRule.Ease(0.6f, 1f, off / Math.Max(reach, 1f));
+            return 1f - drawn * drawn;
+        }
+
+        private static float Even(CellRule rule, ref Condition air, int kind)
+        {
+            rule.Even(ref air, kind, out float thick, out _);
+            return thick;
+        }
+
+        private static void Cells(CloudInterval now, double clock, Vector3 way, bool steady, ref CloudFalls.Sum sum)
         {
             CellRule rule = now.Rule;
-            if (rule == null || now.Foot == Vector3.Zero)
-                return;
             int[] near = _near ?? (_near = new int[512]);
             Dome[] domes = _domes ?? (_domes = new Dome[CellRule.DomesMost]);
-            float sum = 0f, weight = 0f;
-            for (int kind = 1; kind < 3; kind++)
+            // (The small ones never rain; there is only cloud of theirs for steady rain to come out of.)
+            for (int kind = 2; kind >= (steady ? 0 : 1); kind--)
             {
                 // (By where the cells were as the interval began: they have not gone a box's width since.)
-                int got = (kind == 2 ? now.A.Large : now.A.Medium).Near(way, near), count = Math.Min(now.A.Count[kind], now.B.Count[kind]);
-                float wide = 1.25f * rule.Spacing[kind];
+                int got = now.A.Of(kind).Near(way, near), count = Math.Min(now.A.Count[kind], now.B.Count[kind]);
                 for (int i = 0; i < got; i++)
                 {
                     if (near[i] >= count || Array.IndexOf(near, near[i], 0, i) >= 0)
                         continue;       // (a place can be in two boxes' list at once)
                     Cell one = now.At(kind, near[i], clock);
-                    float off = (one.Way - way).Length() * rule.Radius, part = 1f - off * off / (wide * wide);
-                    if (part > 0f)
-                    {
-                        part *= part;
-                        sum += part * one.Even;
-                        weight += part;
-                    }
-
-                    if (kind == 2 && one.Pool > 0.01f && one.PoolRadius > 1f)
-                    {
-                        float rim = off / one.PoolRadius, blows = one.Pool * CellRule.Ease(0.5f, 1f, rim) * (1f - CellRule.Ease(1.05f, 1.35f, rim));
-                        if (blows > here.Outflow)
-                        {
-                            here.Outflow = blows;
-                            here.OutflowWay = Vector3.Normalize(way - one.Way + new Vector3(1e-6f, 0f, 0f));
-                        }
-                    }
-
-                    if (one.Rain < 0.01f || off > 1.4f * one.Radius)
-                        continue;
-                    int made = rule.Domes(ref one, 0f, 1e9f, domes);
-                    for (int n = 0; n < made; n++)
-                        if (domes[n].Radius > 0f && domes[n].Rain > 0f)
-                        {
-                            // (PSDomes: as far outside a column as a quarter of it there is still rain, less and less.)
-                            float inside = domes[n].Radius - (domes[n].At - way).Length() * rule.Radius;
-                            here.Shower = Math.Max(here.Shower, one.Rain * Sat(1f + inside / (0.25f * domes[n].Radius + 1f)));
-                        }
+                    CloudFalls.Add(rule, ref one, way, steady, domes, ref sum);
                 }
             }
-
-            here.Swell = sum / Math.Max(weight, 0.35f);
         }
 
-        /// <summary>The storms within so many metres of a place, the strongest first. Gives how many.</summary>
-        public static int Storms(Vector3 way, float within, Storm[] into)
+        /// <summary>The storms within so many metres of a place, the strongest first. Gives how many. `rate`: how fast the weather's clock is running: so many seconds of it to one of the player's, 0 while it stands still.</summary>
+        public static int Storms(Vector3 way, float within, Storm[] into, out double rate)
         {
             CloudInterval now = CloudCells.Now;
-            if (now == null)
-                return 0;
             double clock;
             using (ConditionsView view = Conditions.Take())
+            {
                 clock = view.Clock;
+                rate = view.Rate;
+                if (now == null || !view.Weather)
+                    return 0;
+            }
+
             int found = 0;
             lock (now.Gate)
             {
@@ -139,12 +187,14 @@ namespace WeatherSurfaces
                             continue;
                         var storm = new Storm
                         {
-                            Way = one.Way, Charge = one.Charge, Base = one.Base, Height = one.Height, Radius = one.Radius,
+                            Way = one.Way, Charge = one.Charge, Base = one.Base, Height = one.Height, Radius = one.Radius, Lean = one.Lean,
                             Moves = now.A.Cells[kind][n].Round == now.B.Cells[kind][n].Round ? (now.B.Cells[kind][n].Way - now.A.Cells[kind][n].Way) * (rule.Radius / (float)Math.Max(now.To - now.From, 1e-3)) : Vector3.Zero,
                         };
-                        int at = found < into.Length ? found++ : into.Length - 1;
-                        if (at == into.Length - 1 && found == into.Length && into[at].Charge > storm.Charge)
+                        // (With no room left the weakest makes way for it, or it is passed over. What was in the caller's array before is never looked at: it used to be taken for a storm of now.)
+                        bool full = found == into.Length;
+                        if (full && into[found - 1].Charge >= storm.Charge)
                             continue;
+                        int at = full ? found - 1 : found++;
                         while (at > 0 && into[at - 1].Charge < storm.Charge)
                         {
                             into[at] = into[at - 1];
@@ -158,5 +208,7 @@ namespace WeatherSurfaces
 
             return found;
         }
+
+        public static int Storms(Vector3 way, float within, Storm[] into) => Storms(way, within, into, out _);
     }
 }

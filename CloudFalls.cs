@@ -1,0 +1,137 @@
+using System;
+using VRageMath;
+
+namespace WeatherSurfaces
+{
+    /// <summary>
+    /// What falls out of the new clouds over a place: one rule for the three kinds of rain. The shaders have the same (Rains in
+    /// CloudSky.hlsl, with what the maps hold of it: PSFloor and PSDomes in CloudMaps.hlsl), and the two must be kept alike.
+    ///
+    /// Steady rain and drizzle come out of cloud and never out of open sky: the conditions say how hard they are in the country
+    /// round about, the cells whether there is cloud over this very place. A shower comes out of one strong cell and stands under
+    /// it. A shower is the hardest of the three and has the largest drops; drizzle has the finest.
+    ///
+    /// Nothing here remembers anything: any thread may ask, for any place.
+    /// </summary>
+    internal static class CloudFalls
+    {
+        // How soft the edge of the steady rain under the edge of its cloud is, metres where the weather is 5,700 m deep. (Not more than the maps know of outside a cloud: MarginOf in CloudShape.hlsl.)
+        private const float Soft = 150f;
+
+        // The hardest steady rain against the hardest shower. (The model gives off a good third as much water under steady rain as under a shower. Half is kept here: rain by the
+        // hour out of a front is the rain most often stood in, and it has to look like more than a drizzle.)
+        public const float SteadyMost = 0.6f;
+
+        /// <summary>What the cells over a place come to, added up one after another (Add).</summary>
+        internal struct Sum
+        {
+            public float Swells, Weight;    // the even sheet's swells
+            public float Foot;              // how far inside the foot of the nearest cloud the place is, metres; less than nothing: so far outside
+            public float Shower;            // 0 to 1
+            public float Outflow;           // 0 to 1: the rim of a storm's cold air is going over
+            public Vector3 OutflowWay;      // which way it blows
+            public float Heap;              // 0 to 1: how far the place is under a tall cell: what hides the sun over somebody standing there
+        }
+
+        public static Sum None => new Sum { Foot = -1e6f };
+
+        private static float Sat(float v) => v < 0f ? 0f : v > 1f ? 1f : v;
+
+        /// <summary>One cell's part in what there is over a place. `steady`: whether it matters that there is cloud over it, for steady rain or drizzle. `domes`: room to work in, CellRule.DomesMost of them.</summary>
+        public static void Add(CellRule rule, ref Cell one, Vector3 way, bool steady, Dome[] domes, ref Sum sum)
+        {
+            float off = (one.Way - way).Length() * rule.Radius;
+            if (one.Kind > 0)
+            {
+                float wide = 1.25f * rule.Spacing[one.Kind], part = 1f - off * off / (wide * wide);
+                if (part > 0f)
+                {
+                    part *= part;
+                    sum.Swells += part * one.Even;
+                    sum.Weight += part;
+                }
+
+                if (one.Radius > 1f)
+                    sum.Heap = Math.Max(sum.Heap, Sat(1.5f - off / one.Radius) * Sat(one.Height / (0.25f * rule.Depth)));
+            }
+
+            if (one.Kind == 2 && one.Pool > 0.01f && one.PoolRadius > 1f)
+            {
+                float rim = off / one.PoolRadius, blows = one.Pool * CellRule.Ease(0.5f, 1f, rim) * (1f - CellRule.Ease(1.05f, 1.35f, rim));
+                if (blows > sum.Outflow)
+                {
+                    sum.Outflow = blows;
+                    sum.OutflowWay = Vector3.Normalize(way - one.Way + new Vector3(1e-6f, 0f, 0f));
+                }
+            }
+
+            // (The highest part of a cell that leans stands well to one side of its foot, and it rains under all of it.)
+            bool rains = one.Rain >= 0.01f && off < 1.5f * one.Radius + one.Lean.Length() * one.Height, covers = steady && sum.Foot < 0f && off < 1.2f * Math.Max(one.Radius, one.Spread) + Soft * rule.Depth / CellRule.StockDepth;
+            if (!rains && !covers)
+                return;
+            int made = rule.Domes(ref one, 0f, 1e9f, domes);
+            for (int n = 0; n < made; n++)
+            {
+                ref Dome dome = ref domes[n];
+                if (dome.Radius <= 0f)
+                    continue;
+                Vector3 from = (way - dome.At) * rule.Radius;
+                // (InsideAt in CloudMaps.hlsl at the height of the base: a column is tucked in a little at its foot.)
+                if (covers)
+                    sum.Foot = Math.Max(sum.Foot, 0.83666f * dome.Radius - from.Length());
+                if (rains && dome.Rain > 0f)
+                    sum.Shower = Math.Max(sum.Shower, dome.Rain * Sat(1f + Inside(ref dome, from) / (0.25f * dome.Radius + 1f)));
+            }
+        }
+
+        // How far inside a column a place is at the height where it is furthest inside, metres (less than nothing: outside at any height): the greatest of what InsideAt in CloudMaps.hlsl gives up the column.
+        private static float Inside(ref Dome dome, Vector3 off)
+        {
+            float off2 = off.LengthSquared(), offLean = Vector3.Dot(off, dome.Leans), lean2 = dome.Leans.LengthSquared(), radius = dome.Radius, height = Math.Max(dome.Height, 1f), best = -1e6f;
+            float far = (float)Math.Sqrt(off2) - (float)Math.Sqrt(lean2) * height;
+            if (far > 1.5f * radius + 1f)
+                return best;
+            float round = Math.Max(Math.Min(height, radius), 1f), foot = Math.Min(0.4f * height, 0.9f * radius);
+            const int heights = 14;
+            for (int n = 0; n <= heights; n++)
+            {
+                float z = height * n / heights, up = z / height, below = 1f - Sat(z / foot);
+                float d = (float)Math.Sqrt(Math.Max(off2 - 2f * z * offLean + z * z * lean2, 0f));
+                float wide = radius * (float)Math.Sqrt(1f - 0.3f * below * below) * (1f - 0.3f * up * up) * (1f + dome.Waist * (float)Math.Sin(6.2831853f * z / (1.9f * radius) + dome.Turn) * Sat(z / (0.6f * radius)));
+                float dn = d / wide, zc = Math.Max(z - (height - round), 0f) / round;
+                float k0 = (float)Math.Sqrt(dn * dn + zc * zc) + 1e-5f, k1 = (float)Math.Sqrt(dn * dn / (wide * wide) + zc * zc / (round * round)) + 1e-7f;
+                best = Math.Max(best, k0 * (1f - k0) / k1);
+            }
+
+            return best;
+        }
+
+        /// <summary>
+        /// How much of the steady rain and the drizzle round about there is at a place, 0 under open sky to 1 under cloud, with a soft edge. `foot`: see Sum. `low`: how much of the sky the
+        /// low cloud is to cover there: where that is nearly all of it one even sheet closes what the cells leave open. `fill`: how thick the cloud is laid there that is too small or too far off
+        /// to be known cell by cell (it hides 1 - exp(-fill) of the sky: PSFloor).
+        /// </summary>
+        public static float Under(float foot, float low, float fill, float depth)
+        {
+            float over = Math.Max(Sat(0.6f + foot * CellRule.StockDepth / (Soft * depth)), Sat(2.5f * CellRule.Ease(0.93f, 0.995f, low)));
+            return fill > 0f ? 1f - (1f - over) * (float)Math.Exp(-fill) : over;
+        }
+
+        /// <summary>The same for a piece of country many clouds wide: the share of it that has cloud over it. (Measured over the cells where the model has steady rain. It is a little over what is asked for where the sky is half full, and a little under it toward a full one, where lanes are left open.)</summary>
+        public static float UnderAll(float low)
+        {
+            low = Sat(low);
+            return Math.Max(low * (1.35f - 0.4f * low), CellRule.Ease(0.93f, 0.995f, low));
+        }
+
+        /// <summary>The three kinds as one: how hard it rains, 0 to 1, before cores, gusts and drying up.</summary>
+        public static float Rate(float steady, float shower, float drizzle) => Math.Max(Math.Max(steady, shower), 0.2f * drizzle);
+
+        /// <summary>How large the drops are against the owner's setting, by which kind of rain brings how much of the water: drizzle fine, steady rain middling, a shower's large, the larger the harder it comes down. 1 where nothing falls.</summary>
+        public static float Drops(float steady, float shower, float drizzle)
+        {
+            float fine = 0.2f * drizzle, all = steady + shower + fine;
+            return all < 1e-3f ? 1f : (0.85f * steady + (0.95f + 0.3f * shower) * shower + 0.45f * fine) / all;
+        }
+    }
+}
