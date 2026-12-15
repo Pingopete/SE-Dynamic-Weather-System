@@ -1,13 +1,15 @@
 # Offline check of the one record of which planet the plugin is on (Planets.cs). Run after building; the game is not
 # needed, nothing is drawn and no shader is compiled.
 #
-# It prints and checks three things:
+# It prints and checks four things:
 #   - the made-up planet's record at four sizes (the record the offline pictures are drawn from: tools\storm-check.ps1),
 #     whose figures at 60 km must be the ones the pictures have always used;
 #   - what a planet makes of the settings (PlanetFactors in Resolved.cs): how deep its weather is at sizes from 10 km to
 #     the Earth's; exactly 1 on the stock planet, and on one hardly different from it; a figure for the planet's air that
 #     is wild or missing held, and said to be; the owner's Weather depth; and every setting as used being the setting as
 #     it is set times the one factor its mark names, no more and no less, at four sizes;
+#   - how far the planet's average radius is from its low ground, over it or UNDER it (which says how far the game draws
+#     far ground from where it stands, and which way): in the status line, and as the weather model hands it to the sky;
 #   - the two roles (the planet whose sky is drawn, the body the camera stands on) as the rule gives them for a camera
 #     taken through a list of places about a made-up planet with air and an airless moon beside it: on the ground,
 #     20 km and 100 km up, on the moon, 5, 5.5 and 7 radii out, and back on the ground.
@@ -142,6 +144,21 @@ $follow = "SkyHeight", "SkyOpacity", "SkyDepth", "AirMist", "AirDepth", "AirMist
 Must ((($scaledNames | Sort-Object) -join " ") -eq (($follow | Sort-Object) -join " ")) "and the settings that follow the planet are these $($follow.Count) and no others"
 $drift = @(foreach ($radius in 10000, 60000, 250000, 1000000) { [float]$factorsOf.GetMethod("DriftBy", $all).Invoke((Factors (Planet $radius)), @([float]$radius)) })
 Must ($drift[1] -eq [float]60000 -and (@($drift | Where-Object { [Math]::Abs($_ - 60000) -gt 0.05 }).Count -eq 0)) "the wind carries cloud noise as many metres on a planet of any size"
+
+Write-Output "The average radius and the low ground:"
+$averageUp = $plugin.GetType("WeatherSurfaces.WeatherMap").GetProperty("AverageUp", $all)
+foreach ($case in @(@(60000, 60710, -710, "710 m under it"), @(1000000, 1012000, -12000, "12000 m under it"), @(60000, 58000, 2000, "2000 m over it"), @(60000, 60000, 0, "level with it"))) {
+    $frame = Planet $case[0]
+    $frameType.GetField("LowGround", $all).SetValue($frame, [float]$case[1])
+    $frameType.GetField("GroundKnown", $all).SetValue($frame, $false)
+    $nowField.SetValue($null, $frame)
+    $before = [string]$planets.GetMethod("Line", $all).Invoke($null, $null); $upBefore = [float]$averageUp.GetValue($null)
+    $frameType.GetField("GroundKnown", $all).SetValue($frame, $true)
+    $line = [string]$planets.GetMethod("Line", $all).Invoke($null, $null); $up = [float]$averageUp.GetValue($null)
+    Must ($line.Contains("low ground at " + ($case[1] / 1000).ToString("0.00", $inv) + " km, average radius " + $case[3]) -and $up -eq [float]$case[2]) (
+        "average radius {0} m, low ground {1} m: the status line says {2}, and the sky is handed {3} m" -f $case[0], $case[1], $case[3], $up.ToString("0", $inv))
+    Must (-not $before.Contains("average radius") -and $upBefore -eq 0) "  and until the low ground is measured nothing is said of it, and nothing is moved"
+}
 $nowField.SetValue($null, $kept)
 
 Write-Output "The two roles, for a camera taken through these places in turn:"
