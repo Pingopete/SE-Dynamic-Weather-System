@@ -268,9 +268,10 @@ StubKept PSSolid(float4 at : SV_Position)
     return kept;
 }
 
-#if STUB_KIND == 3
+#if STUB_KIND == 3 && defined(STUB_PLANET)
 
-// For tools\ground-check.ps1 (GroundCheck.cs), two that have nothing to do with the scene below.
+// For tools\ground-check.ps1 (GroundCheck.cs), two that have nothing to do with the scene below. (Only when they are asked
+// for: an overlay from before there was a record of the ground has not got what they ask of it.)
 //
 // What the overlay finds in the record of the ground at a list of places, each given from the camera in StubPlace: how wet,
 // how much snow, how much dust; and how much of it the ground would hold if it lay level to the camera.

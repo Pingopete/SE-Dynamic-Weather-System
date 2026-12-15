@@ -610,6 +610,7 @@ namespace WeatherSurfaces
             {
                 macros.Add(new ShaderMacro("STUB_WITH_OVERLAY", "1"));
                 macros.Add(new ShaderMacro("STUB_KIND", "3"));
+                macros.Add(new ShaderMacro("STUB_PLANET", "1"));
                 macros.Add(new ShaderMacro("USE_VOXEL_DATA", "1"));
             }
 

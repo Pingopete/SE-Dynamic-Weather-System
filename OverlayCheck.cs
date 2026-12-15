@@ -968,7 +968,7 @@ namespace WeatherSurfaces
                     new Built { Name = "final", Entry = "PSFinal", Profile = "ps_5_0" },
                 };
                 // (The texts that are compared are built at the same time as one another, so that how long each takes can be set side by side.)
-                List<Built> now = Wanted("this", overlay, false), was = against != null ? Wanted("that", against, false) : new List<Built>(), asWas = against != null ? Wanted("this, specks and the ground's up as they were,", overlay, true) : new List<Built>();
+                List<Built> now = Wanted("this", overlay, false), was = against != null ? Wanted("that", against, true) : new List<Built>(), asWas = against != null ? Wanted("this, specks and the ground's up as they were,", overlay, true) : new List<Built>();
                 Compile(stub, standing);
                 var timed = new List<Built>(now);
                 timed.AddRange(was);
