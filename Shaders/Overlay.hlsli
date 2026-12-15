@@ -224,11 +224,11 @@ float3 WS_Lookup(float3 camRel, float3 n, float3 geomN, float probe, bool terrai
 // lean, and from orbit the ground at the planet's edge stands upright to it.
 float3 WS_UpAt(float3 camRel)
 {
-#ifndef WS_GROUND_UP_BY_FRAME
+    // (With this set, for comparing only: up as it was, the same everywhere. tools/overlay-check.ps1.)
+#ifndef WS_GROUND_AS_BEFORE
     if (ws_planet.w > 0.0)
         return normalize(camRel - ws_planet.xyz);
 #endif
-    // (With that set, for comparing only: up as it was, the same everywhere. tools/overlay-check.ps1.)
     return WS_UP;
 }
 
@@ -468,7 +468,9 @@ void WS_Amount(float3 camRel, float3 n, float3 geomN, bool terrain, out float3 l
             // faces that were turned to the wind took more of it: that share is from what has built up where the camera is.
             // It says nothing about ground far off, where the wind was another.
             float share = most.x > 0.02 ? saturate(laid.x / most.x) : 1.0;
+#ifndef WS_GROUND_AS_BEFORE
             share = lerp(share, 1.0, saturate((length(camRel) - 500.0) / 1500.0));
+#endif
             laid = float3(WS_landNow.x * share, 0.0, 0.0);
             most = float3(WS_landNow.x, 0.0, 0.0);
         }
