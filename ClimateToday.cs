@@ -83,7 +83,7 @@ namespace WeatherSurfaces
             _checkSystems = -1;
             model.Seed(planet.Seed);
             planet.Ground = GroundSurvey.Now;
-            Planets.MadeUp(planet.Facts, planet.Sun, planet.LowGround);
+            Planets.GivenOut(planet.Facts, planet.Sun, planet.LowGround);
             Resolved.Fresh();
             _now = model;
             return new CountedToday(model, planet);

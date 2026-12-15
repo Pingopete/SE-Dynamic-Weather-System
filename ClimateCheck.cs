@@ -308,7 +308,7 @@ namespace WeatherSurfaces
         private static void Count(string folder, string tag)
         {
             CountedPlanet planet = Planet();
-            Planets.MadeUp(planet.Facts, planet.Sun, planet.LowGround);
+            Planets.GivenOut(planet.Facts, planet.Sun, planet.LowGround);
             float depth = Resolved.Fresh().SkyDepth;
             ICountedWeather model = Begin(AskedWord("model", "today"), planet);
 

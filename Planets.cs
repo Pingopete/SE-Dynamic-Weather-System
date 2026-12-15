@@ -571,11 +571,11 @@ namespace WeatherSurfaces
         /// </summary>
         public static PlanetFrame MadeUp()
         {
-            return MadeUp(MadeUpFacts(Sky.TestRadius, Sky.TestMountains), SunPath.MadeUp, 0f);
+            return GivenOut(MadeUpFacts(Sky.TestRadius, Sky.TestMountains), SunPath.MadeUp, 0f);
         }
 
-        /// <summary>Outside the game: the same for any planet, under any sun (tools\climate-check.ps1). `lowGround`: the radius of its low ground in metres, or 0 where that is its lowest ground, as on the made-up planet.</summary>
-        public static PlanetFrame MadeUp(PlanetFacts facts, SunPath path, float lowGround)
+        /// <summary>Outside the game: the same for any planet, under any sun (tools\climate-check.ps1). `lowGround`: the radius of its low ground in metres, or 0 where that is its lowest ground, as on the made-up planet. (Under a name of its own: the checks look MadeUp up by its name.)</summary>
+        public static PlanetFrame GivenOut(PlanetFacts facts, SunPath path, float lowGround)
         {
             if (lowGround <= 0f)
                 lowGround = facts.MinRadius;
