@@ -219,17 +219,20 @@ namespace WeatherSurfaces
 
         private float LiftSpan => _span * (1f - _lowShare);
 
-        /// <summary>How far the planet's average radius is above the low ground, in metres. (Far terrain is drawn pulled towards the average radius: see Sky.cs.)</summary>
+        /// <summary>
+        /// How far the planet's average radius is above the low ground, in metres: less than nothing where it is under it, as
+        /// it is on most planets. (Far terrain is drawn pulled towards the average radius: see Sky.cs.) It used to be held at
+        /// nothing there, and the cloud was not let down with the ground. Nothing until the low ground has been measured, and
+        /// for a planet made up outside the game, whose average is its low ground.
+        /// </summary>
         public static float AverageUp
         {
             get
             {
-                WeatherMap model = _now;
-                return MathHelper.Clamp(_average - model._lowGround, 0f, model.LiftSpan);
+                PlanetFrame frame = Planets.Now;
+                return frame.Sky != null && frame.GroundKnown ? frame.Sky.Radius - frame.LowGround : 0f;
             }
         }
-
-        private static float _average;      // the planet's average radius, as the game has it
 
         // How much dry air raises the base at the most: in air with no water in it at all. Rising air
         // cools about a degree in 125 m more than its dew point does, and bone dry air is some twenty
@@ -373,7 +376,6 @@ namespace WeatherSurfaces
                 {
                     _centre = middle;
                     _groundRadius = sky.MinRadius;      // nothing of the planet is below this
-                    _average = sky.Radius;
                     _topRadius = model._lowGround;
                     _sun = MySector.DirectionToSunNormalized;
                     _cameraWay = (Vector3)Vector3D.Normalize(camera - middle);
