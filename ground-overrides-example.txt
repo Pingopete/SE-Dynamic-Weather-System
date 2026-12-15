@@ -1,0 +1,41 @@
+# What the ground of a planet is like, where Weather Surfaces has it wrong. This is an example. Nothing reads it here.
+#
+# To use it, make a plain text file in
+#     %AppData%\SpaceEngineers\WeatherSurfaces
+# named after the planet's kind or after the planet itself:
+#     ground-EarthLike.txt                       every planet of that kind, in any world
+#     ground-EarthLike-12345d120000.txt          only the planet with that name in its world, over the one above
+# /ws planet says the name and the kind of the planet you are on. If there is no such file, the plugin works it all out for itself.
+# The file is read as the planet's ground is first read: when a world is loaded, or after /ws hotreload.
+#
+# When the plugin has read a planet it writes every surface of it to the game log, with what it took it for, why, and
+# the numbers. Start from that list: only the surfaces it got wrong need a line here.
+#
+# Each line is    name of the surface = what it is
+#
+# The name is the one in the log. A * stands for anything, and capitals do not matter. If several lines fit a surface,
+# the last of them counts. Anything after a # is a remark.
+#
+# What it is can be words, numbers, or both.
+#
+# Words are the plain names of kinds of ground, one or several; several make a mixture. Some that are known:
+#     water lake ice snow permafrost    sand desert beach dust ash salt sulphur    soil clay mud swamp peat
+#     rock sandstone basalt gravel crystal lava volcanic    grass plains savanna tundra scrub forest jungle moss fungus
+# and what they can be:
+#     sandy rocky grassy muddy snowy icy dusty salty wooded    dry wet bare cracked burnt black pale old
+#
+# Numbers go from 0 to 1, and each takes the place of what the plugin would have worked out:
+#     heats     how far it heats in the sun and cools at night     0 open water, 0.3 forest, 0.5 grass, 1 dry sand
+#     water     how much water it gives the air                    0.05 sand, 0.25 dry grass, 0.55 grass, 0.75 forest, 1 open water
+#     rough     how much it holds the wind back                    0 smooth ice, 0.2 sand, 0.5 grass, 0.7 rock, 1 forest
+#     dust      how much loose dust lies on it                     0 none, 0.1 dry grass, 0.5 salt flats, 1 dunes
+#     bright    how much sunlight it throws back                   0.07 water, 0.2 grass, 0.4 sand, 0.8 snow
+#     frozen    how much of it is ice or snow
+#     trees     how much of it stands under trees
+#
+# The lines below are the kind of thing to write.
+
+Green_05 = forest                          # its name says nothing, and this is what stands on it
+Salt_Flats_* = salt, dust 0.2              # salt, but a hard crust with little loose on it
+Ground_red_* = dry soil
+AcidLake_* = water 0.6, heats 0.1          # only these two numbers: the rest as the plugin has it

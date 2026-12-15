@@ -12,8 +12,8 @@
 # the one with that part switched off, and after the retry it must be the ordinary picture again, pixel for pixel.
 # The weather model's stepping thread is run for real too: it is made to die, is seen to be started again by the
 # game thread's watch, and is seen to step the weather afterwards.
-# The cloud drawing, cloud shadow in the game's sunlight and the weather model's update need the game to do their
-# real work, so for those the check goes as far as the fault and the retry and no further.
+# The cloud drawing, cloud shadow in the game's sunlight, the weather model's update and the survey of the ground need the
+# game to do their real work, so for those the check goes as far as the fault and the retry and no further.
 #
 # The registry's clock is held by the check (Sky.TestFaultClock), so nothing here waits out the thirty seconds.
 # No settings file is read except the copy named, and none is written.
@@ -191,6 +191,13 @@ public static class WsFaultCheck
         RetryAll();
         Must(Setting("SkyModel") && Written() == written, "skyModel is still on, and the settings file would be written the same");
         string status;
+
+        // ---- the survey of the ground ----------------------------------------------------------------------------------
+        Say("the survey of the ground:");
+        MethodInfo ground = Need(plugin.GetType("WeatherSurfaces.GroundSurvey", true).GetMethod("Update", All), "GroundSurvey.Update");
+        Ladder("Ground survey", Part("Ground"), 11, "SkyModel", written, delegate { ground.Invoke(null, new object[] { null, false }); });
+        Must(!Stopped(model), "and the weather model goes on without it");
+        RetryAll();
 
         // ---- the cloud drawing ---------------------------------------------------------------------------------------
         Say("the cloud drawing:");

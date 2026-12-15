@@ -12,7 +12,9 @@
 #      preset; read on top of whatever the file before left; read on top of fields set to anything at all.
 #      Names this build has retired (Settings.Retired: settings nothing ever read) are the one thing allowed to
 #      differ: the reference's lines for them are left out of the comparison, this build must write none of them,
-#      and the known files, which still have them, must read without complaint.
+#      and the known files, which still have them, must read without complaint. Two values mean more here than in an
+#      older build, and are checked by themselves: the menu's last page (menuGroup past 5) and the views of the
+#      conditions (skyShow past 6).
 #
 # The owner's own settings file and presets are only ever read, by this script, and copied to a scratch folder. The two
 # builds are pointed at that scratch folder (their data folder is moved there, and that is confirmed before anything
@@ -392,14 +394,23 @@ public static class WsSettingsCheck
         }
         Say("made-up files: " + random + " (" + lines + " lines, " + keys.Count + " names to draw from); " + changed + " of them changed at least one value");
 
-        // The one difference that is meant: the last page of the menu is remembered.
+        // The first difference that is meant: the last page of the menu is remembered.
         old.Put(freshOld); now.Put(fresh);
         File.WriteAllText(file, "menuGroup=6\r\n");
         old.Load.Invoke(null, null);
         now.Load.Invoke(null, null);
         int oldPage = (int)old.Capture()["(menu) page"], nowPage = (int)now.Capture()["(menu) page"];
-        Say("menuGroup=6 (the LIGHTING page): the reference opens on page " + oldPage + ", this build on page " + nowPage + (oldPage == nowPage ? "" : "  (the one difference that is meant; made-up files never ask for a page past 5)"));
+        Say("menuGroup=6 (the LIGHTING page): the reference opens on page " + oldPage + ", this build on page " + nowPage + (oldPage == nowPage ? "" : "  (a difference that is meant; made-up files never ask for a page past 5)"));
         if (nowPage != 6 || now.Text().IndexOf("menuGroup=6\r\n", StringComparison.Ordinal) < 0) Fault("this build does not remember the LIGHTING page");
+
+        // And the second: what the planet shows in false colour goes on past the seven views there were, into the conditions (ConditionViews.cs).
+        old.Put(freshOld); now.Put(fresh);
+        File.WriteAllText(file, "skyShow=12\r\n");
+        old.Load.Invoke(null, null);
+        now.Load.Invoke(null, null);
+        int oldShow = (int)old.Capture()["SkyShow"], nowShow = (int)now.Capture()["SkyShow"];
+        Say("skyShow=12 (a view of the conditions): the reference shows view " + oldShow + ", this build view " + nowShow + (oldShow == nowShow ? "" : "  (a difference that is meant; made-up files never ask for a view past 6)"));
+        if (nowShow != 12 || now.Text().IndexOf("skyShow=12\r\n", StringComparison.Ordinal) < 0) Fault("this build does not remember the views of the conditions");
     }
 
     static string Try(Side side, string[] pair)
@@ -633,9 +644,10 @@ public static class WsSettingsCheck
         for (int n = 0; n < chosen.Count; n++)
         {
             string key = chosen[n], value = Value(dice);
-            // (The one difference that is meant is kept out of the made-up files: a page past 5.)
+            // (The two differences that are meant are kept out of the made-up files: a page past 5, and a view past 6.)
             float parsed;
             if (key == "menuGroup" && float.TryParse(value, NumberStyles.Float, CultureInfo.InvariantCulture, out parsed) && parsed >= 6f) value = "5";
+            if (key == "skyShow" && float.TryParse(value, NumberStyles.Float, CultureInfo.InvariantCulture, out parsed) && parsed > 6f) value = "6";
             int shape = dice.Next(100);
             string line;
             if (shape < 80) line = key + "=" + value;

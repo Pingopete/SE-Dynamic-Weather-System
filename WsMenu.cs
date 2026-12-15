@@ -723,15 +723,15 @@ namespace WeatherSurfaces
                 "How much the sun heating the ground counts. The ground warms where the sun stands over it, more on dry ground and much less under cloud, and cools after dark; it follows the sun by a couple of hours of the planet's time. Heated ground sets off rising air over far more of its area, so towers build through the day over sunlit land and die down at night. At 0 the ground is as warm at night as by day, as it was before. 1 is the heating as worked out; higher multiplies the day's part of it, for more and stronger rising over sunlit land. The night is left as it is at 1. Show: Warmth shows the ground as the sun has left it.");
             AddSlider(ref y, "Pressure systems", 0f, 10f, 0, () => WeatherState.SkySystems, v => WeatherState.SkySystems = v, 7f, null,
                 "How many slow-moving lows and highs are kept going at once. A low draws air in from all round: it turns the wind round its middle, the air rises slowly over the whole breadth of it and hard in its two arms, and the damp air it gathers turns to cloud: a wide sheet of cloud for a day or two as it passes, with bands of rain in it, even over dry country that makes little cloud of its own. A high is the other way about: sinking air and clear skies. They are not all alike: most are middling, some slight, now and then one is big or fierce; near the equator most are slight patches of gathered cloud that drift west and hardly turn. 0 leaves only the bands of wind, the mountains and the warm wet ground to make weather. With only one or two, a long time can pass before one comes over you.");
-            AddDropdown(ref y, "Show", new[] { "Cloud", "Ground wetness", "Warmth", "Humidity", "Wind speed", "Lift", "Height of the ground" },
+            AddDropdown(ref y, "Show", ConditionViews.Names,
                 () => WeatherState.SkyShow, choice => WeatherState.SkyShow = choice,
-                "What to show on the planet. Cloud is the model's result. The others are its workings, in false colour from blue (low) through green to red (high): what the ground gives it, and the fields it carries.");
+                "What to show on the planet. Cloud is the model's result. The others are its workings, in false colour from blue (low) through green to red (high): what the ground gives it, and the fields it carries; and then, in groups, everything the new clouds, rain and lightning go by. The line below says what the colours stand for.");
 
             y += 0.004f;
             MyGuiControlLabel model = Label(string.Empty, new Vector2(Left, y), 0.48f, "White");
             model.OriginAlign = MyGuiDrawAlignEnum.HORISONTAL_LEFT_AND_VERTICAL_TOP;
             Add(model);
-            _readouts.Add(new ReadoutBinding(model, () => WeatherMap.Status));
+            _readouts.Add(new ReadoutBinding(model, () => { string legend = ConditionViews.Legend(WeatherState.SkyShow); return (legend.Length > 0 ? legend + "\n" : legend) + WeatherMap.Status; }));
             y += 0.17f;
         }
 
