@@ -187,6 +187,12 @@ All of them run without the game. `overlay-check.ps1` draws what the weather lea
 
 `conditions-check.ps1` tests the one map of the weather that everything else is to read (`Conditions.cs`): that it reads the same between its cells, over the poles and from one step of the weather to the next, on the processor and on the graphics card, and that its numbers belong together. It writes a picture of every field, of the model's weather or of one of fourteen made-up scenes (`-Scene 1` to `14`, or `all`).
 
+`climate-check.ps1` counts what kinds of hours and days the weather gives. It runs the weather model by itself for `-Days` of the planet's days, with nothing drawn, looks at some 5,200 places spread over the planet, and says for each kind of climate how often it was clear, cloudy, foggy, wet, thundery, snowing or dusty there, how long such spells last, how often rain begins, how the wind, the cloud and the warmth are spread, and how many lows there are, how wide and how long they live. It sets the shares beside what is wanted of such a climate (`ClimateKinds.cs`), and writes a chart and a sheet of flat maps. The planet can be the made-up one, one that is all desert or all ice, or a real one whose ground was written down with `survey-list.ps1 -Save`, at any size, under any day or a sun that stands still, and with any air. `-Against` tells what has moved since an earlier count, and `-Words` only tries the words that `/ws weather` speaks in. What counts as what is in one table (`KindLimit` in `WeatherKinds.cs`).
+
+```powershell
+powershell -ExecutionPolicy Bypass -File "D:\Projects\Space Engineers Stuff\Plugins\Weather Surfaces\tools\climate-check.ps1" -Ground C:\Temp\EarthLike.ground -Days 100 -Out C:\Temp\climate
+```
+
 ## Open issues
 
 ### Graphics device lost, 2 December 2026, 20:25 (not diagnosed)
