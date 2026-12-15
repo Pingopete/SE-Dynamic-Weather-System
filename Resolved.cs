@@ -299,6 +299,15 @@ namespace WeatherSurfaces
         public bool StepAsTaken => Own != 1f || Size != 1f;
 
         /// <summary>
+        /// Whether the planet is large: over 100 km from the middle to the average radius. Two things are done another way there.
+        /// Where a line of sight meets the cloud base, and how high a place is, are worked out from the camera's own height and
+        /// not from how far both are from the planet's middle, which the numbers of a shader are too short for (MeetsBy in the
+        /// shader). And the cells of the light volume are laid out to reach as far as such a planet is seen (Sky.VolumeRun).
+        /// The stock planet, and all up to this size, keep both as they were. It goes by the planet alone and by no setting.
+        /// </summary>
+        public bool Large => Size > 5f / 3f;
+
+        /// <summary>
         /// What the metres of wind drift are measured by: the planet's low ground as it would be on the stock planet's
         /// size, metres from the middle (60,000 for a picture drawn outside the game, 60,850 as the game's own Earth-like
         /// planet has been measured). How far cloud noise is carried in a round of its drift is the wind's speed times a
