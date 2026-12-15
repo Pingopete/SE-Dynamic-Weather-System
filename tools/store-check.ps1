@@ -15,7 +15,10 @@
 #      part has started; a damaged, cut short, newer, foreign or missing file; a game that went down while it was copying
 #      a save over; a part that fails, refuses or is gone; nothing to keep; the switch off; the plugin gone; two worlds;
 #      someone else's world, whose name is also that of a world of the player's own; a hot reload.
-#   3. How long it takes with a state of eight million bytes, as large as the weather model's.
+#   3. The weather itself (WeatherMap.Keep.cs), on the made-up planet: after a save and a visit later it stands where it
+#      stood at the save, to the bit, and goes on from there exactly as it did the first time; with a number in it that is
+#      none, or after its stepping has stopped twice, the next visit begins afresh.
+#   4. How long it takes with a state of eight million bytes, as large as the weather model's.
 #
 # Nothing is read from or written to the player's own saves or the plugin's own folder: the game's folders are moved to the
 # scratch folder first, and that is confirmed before anything else is run.
@@ -172,7 +175,7 @@ sealed class Thing
     public byte[] State;                // as it is now
     public byte[] Got;                  // what it was given back
     public int GotVersion, Copies;
-    public bool Nothing, CopyFails, WriteFails, ReadFails, Refuses;
+    public bool Nothing, Gone, CopyFails, WriteFails, ReadFails, Refuses;
     public bool GoesOn;
 
     public Thing(string name, byte[] state) { Name = name; State = state; }
@@ -188,7 +191,7 @@ sealed class Thing
     {
         Copies++;
         if (CopyFails) throw new InvalidOperationException("a copy that fails, made for the check");
-        return Nothing ? null : State.Clone();
+        return Gone ? WorldStore.Nothing : Nothing ? null : State.Clone();
     }
 
     void Write(object state, BinaryWriter to)
@@ -399,6 +402,8 @@ static class StoreCheck
         TwoWorlds();
         SomeoneElses();
         Reloading();
+        ManyPlanets();
+        TheWeather();
         Costs();
 
         Say(_faults == 0 ? "STORE CHECK PASSED (" + _passed + " things)" : "STORE CHECK FAILED (" + _faults + " faults, " + _passed + " passed)");
@@ -1039,6 +1044,109 @@ static class StoreCheck
         WorldStore.Update();
         Expect("in another world it is not taken up", !new Thing("weather", Text("x")).Start().GoesOn);
         Leave();
+        Logged();
+    }
+
+    // A part with a state for each of many planets: only the last few that were left stay.
+    static void ManyPlanets()
+    {
+        Say("A part with a state for each planet:");
+        string folder = World("Planets");
+        MySession session = Load(folder, "Planets", 1.0);
+        WorldStore.Update();
+        new Thing("another/1", Text("another part's")).Start();
+        for (int planet = 1; planet <= 4; planet++)
+        {
+            new Thing("weather/" + planet, Text("planet " + planet)).Start();
+            WorldStore.KeepLast("weather/", 2);
+            if (planet < 4) WorldStore.Release("weather/" + planet);
+        }
+        Save(session, "1");
+        Func<string> held = delegate () { return string.Join(", ", FileOf(Ours(folder)).Sections.Select(one => one.Name).ToArray()); };
+        Expect("at the fourth, the two before it are kept and the first is not, in the order they were left (" + held() + ")", held() == "weather/2, weather/3, another/1, weather/4");
+        Leave();
+        Load(folder, "Planets", 1.0);
+        WorldStore.Update();
+        new Thing("weather/5", Text("planet 5")).Start();
+        WorldStore.KeepLast("weather/", 2);
+        Save(session = MySession.Static, "2");
+        Expect("which holds from one visit to the next (" + held() + ")", held() == "weather/3, another/1, weather/4, weather/5" || held() == "weather/3, weather/4, another/1, weather/5" || held() == "another/1, weather/3, weather/4, weather/5");
+        new Thing("another/1", null) { Gone = true }.Start();
+        Save(session, "3");
+        Expect("a part that says there is nothing to keep any more has nothing kept (" + held() + ")", !held().Contains("another/1"));
+        Leave();
+        Logged();
+    }
+
+    // Today's weather model, on the made-up planet of the checks, in a made-up world.
+    static void TheWeather()
+    {
+        Say("The weather itself, kept with a world:");
+        string folder = World("Weather");
+        MySession session = Load(folder, "Weather", 1.0);
+        WorldStore.Update();
+        bool goesOn;
+        WeatherMap.TestKeep(300, out goesOn);
+        Expect("in a new world it begins", !goesOn);
+        string saved = WeatherMap.TestStep(0);
+        Say("         at the save: " + saved);
+        Save(session, "1");
+        string kept = Logged().Split('\n').Last(l => l.Contains("kept with \"Weather\""));
+        Say("         log: " + kept.Substring(kept.IndexOf("World store", StringComparison.Ordinal)).Trim());
+        string later = WeatherMap.TestStep(150);
+        Say("         150 steps on, not saved: " + later);
+        Leave();
+        WeatherMap.TestLeave();
+
+        // (Another weather is in hand meanwhile, so that nothing can be left standing from the first.)
+        string ignored;
+        WeatherMap.SelfCheck(20, out ignored);
+        session = Load(folder, "Weather", 1.0);
+        WorldStore.Update();
+        string back = WeatherMap.TestKeep(1, out goesOn);
+        Expect("in the next visit it stands where it stood at the save, to the bit (" + back + ")", goesOn && back == saved);
+        string again = WeatherMap.TestStep(150);
+        Expect("and goes on as it did the first time, to the bit (" + again + ")", again == later);
+
+        // Another planet is gone to and come back from: it stands as it was left, with no save between.
+        WeatherMap.TestLeave();
+        WeatherMap.SelfCheck(20, out ignored);
+        back = WeatherMap.TestKeep(1, out goesOn);
+        Expect("left for another planet and come back to, it stands as it was left", goesOn && back == later);
+
+        WeatherMap.TestSpoil();
+        Save(session, "2");
+        Leave();
+        WeatherMap.TestLeave();
+        Logged();
+        session = Load(folder, "Weather", 1.0);
+        WorldStore.Update();
+        WeatherMap.TestKeep(30, out goesOn);
+        string log = Logged();
+        Expect("with a number in it that is none, it begins afresh", !goesOn && log.Contains("there are numbers in it that are none"));
+
+        // (What a save costs the game's own thread: the weather is copied between two of its steps.)
+        for (int i = 0; i < 12; i++) Save(session, "again");
+        var copied = new List<double>();
+        foreach (string line in Logged().Split('\n').Where(l => l.Contains("kept with \"Weather\""))) copied.Add(double.Parse(Between(line, "copied out in ", " ms"), CultureInfo.InvariantCulture));
+        copied.Sort();
+        Say("         twelve saves: copied out on the game's thread in " + Show(copied));
+
+        // Its stepping has stopped twice on an error. (The clock of the waits is held by the check.)
+        Sky.TestFaultClock = 1000f;
+        Faults.Stop(Faults.ModelSteps, new InvalidOperationException("made for the check"));
+        Save(session, "4");
+        Expect("stopped once on an error, its stepping may go on: it is kept", FileOf(Ours(folder)) != null && FileOf(Ours(folder)).Sections.Count == 1);
+        Sky.TestFaultClock = 1010f;
+        bool waits = Faults.Holds(Faults.ModelSteps);
+        Faults.Stop(Faults.ModelSteps, new InvalidOperationException("made for the check"));
+        Save(session, "5");
+        Sky.TestFaultClock = 0f;
+        Expect("stopped twice, it is not: the next visit begins afresh", !waits && !File.Exists(Ours(folder)));
+        Leave();
+        WeatherMap.TestLeave();
+        Faults.Clear(Faults.ModelSteps);
+        ClearAside();
         Logged();
     }
 

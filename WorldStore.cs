@@ -50,7 +50,8 @@ namespace WeatherSurfaces
     ///            else's world every few minutes and on leaving it. It must ask nothing of the game (the world may be gone
     ///            by then) and should take a few thousandths of a second at the most. If a thread of the part's own is in the
     ///            middle of a step, hand out the last whole state or wait for the step to end. Null means there is nothing to
-    ///            keep yet: whatever was kept before then stays.
+    ///            keep yet: whatever was kept before then stays. WorldStore.Nothing means there is nothing to keep any more:
+    ///            what was kept before is thrown away.
     ///   write    Called on a worker (at a hot reload on the game's thread) with what `copy` gave. There is no need to make
     ///            the bytes small: that is done here, and runs of numbers pack best as plain floats or ints one after another.
     ///   read     Called on the game's thread, inside Register, if the world has something under that name. If it answers
@@ -58,7 +59,10 @@ namespace WeatherSurfaces
     ///
     /// Registering ends with the visit: the part registers again in the next world. Registering a name again gives back
     /// what was last kept under it, which is the state at the last save if it was not released: that is the way to go on
-    /// after an error. Forget(name) throws away what is kept, for a part that is to begin afresh on purpose.
+    /// after an error. Forget(name) throws away what is kept, for a part that is to begin afresh on purpose, and for a name
+    /// that is no longer used. KeepLast("weather/", 2) throws away all but the two last let go of those names that
+    /// nobody has registered: a part with a state for each planet calls it when it registers, or a world with many planets
+    /// carries them all along in every save and every backup.
     ///
     /// Seed is a number that stands for the world. It is worked out from the world itself the first time and kept in the
     /// file from then on, and is there to be mixed into a part's own chance: the weather of two worlds then differs even
@@ -98,7 +102,8 @@ namespace WeatherSurfaces
             public bool Told;           // that it could not be copied or written has been said in the log
         }
 
-        // What is kept under a name, and from which copying out it came: an earlier one never takes the place of a later one.
+        // What is kept under a name, and from which copying out it came: an earlier one never takes the place of a later one, and
+        // the file has them in this order, the oldest first.
         private sealed class Kept
         {
             public WorldFile.Section Section;
@@ -147,11 +152,16 @@ namespace WeatherSurfaces
         private struct Copied
         {
             public Part Part;                       // null: nobody has registered this name in this visit, it is handed on as it is
-            public object State;
+            public object State;                    // null: what there was before is handed on
             public WorldFile.Section Before;
+            public WorldFile.Section Packed;        // what went into the file
         }
 
+        /// <summary>What `copy` answers if there is nothing to keep any more: what was kept before is thrown away.</summary>
+        public static readonly object Nothing = new object();
+
         private static volatile World _world;
+        private static MySession _refused;          // a world that could not be taken up
         private static object[] _left;              // what the copy before a hot reload handed over, until its world is taken up
         private static long _turn;
         private static bool _hooked;                // the three places in the game's save are ours to be called from
@@ -246,14 +256,7 @@ namespace WeatherSurfaces
                 world.Parts.Remove(name);
             }
 
-            WorldFile.Section section = PutDown(part);
-            if (section == null)
-                return;
-            lock (world.Gate)
-            {
-                world.Stored[name] = new Kept { Section = section, Turn = Interlocked.Increment(ref _turn) };
-                world.Changed = true;
-            }
+            PutDown(world, part);
         }
 
         /// <summary>Throws away what is kept under a name: for a part that is to begin afresh on purpose, or a name that is no longer used.</summary>
@@ -271,6 +274,23 @@ namespace WeatherSurfaces
             }
         }
 
+        /// <summary>Of the names that begin like this and that no part has registered, only the last few let go stay kept.</summary>
+        public static void KeepLast(string beginning, int count)
+        {
+            World world = TakeUp(Session);
+            if (world == null)
+                return;
+
+            Look(world);
+            lock (world.Gate)
+            {
+                List<string> older = world.Stored.Where(kept => kept.Key.StartsWith(beginning, StringComparison.Ordinal) && !world.Parts.ContainsKey(kept.Key))
+                    .OrderByDescending(kept => kept.Value.Turn).Skip(count).Select(kept => kept.Key).ToList();
+                foreach (string name in older)
+                    world.Changed |= world.Stored.Remove(name);
+            }
+        }
+
         /// <summary>The number that stands for the world the game is in (see above); nought with no world.</summary>
         public static ulong Seed
         {
@@ -284,18 +304,28 @@ namespace WeatherSurfaces
             }
         }
 
-        // A part's state as it is now, as bytes, on this thread. Null: there is nothing to keep, or it could not be had.
-        private static WorldFile.Section PutDown(Part part)
+        // A part's state as it is now is put with what is kept, as bytes, on this thread. (If there is none or it cannot be had, what
+        // was kept before stays.)
+        private static void PutDown(World world, Part part)
         {
             try
             {
                 object state = part.Copy();
-                return state == null ? null : WrittenBy(part, state);
+                if (state == null)
+                    return;
+                WorldFile.Section section = ReferenceEquals(state, Nothing) ? null : WrittenBy(part, state);
+                lock (world.Gate)
+                {
+                    if (section == null)
+                        world.Stored.Remove(part.Name);
+                    else
+                        world.Stored[part.Name] = new Kept { Section = section, Turn = Interlocked.Increment(ref _turn) };
+                    world.Changed = true;
+                }
             }
             catch (Exception ex)
             {
                 Tell(part, ex);
-                return null;
             }
         }
 
@@ -326,18 +356,35 @@ namespace WeatherSurfaces
         private static World TakeUp(MySession session)
         {
             World world = _world;
-            if (session == null || world != null && ReferenceEquals(world.Session, session))
-                return session == null ? null : world;
-            if (world != null)
-                Let(world);
+            if (session == null || ReferenceEquals(session, _refused))
+                return null;
+            if (world != null && ReferenceEquals(world.Session, session))
+                return world;
 
+            try
+            {
+                if (world != null)
+                    Let(world);
+                return Begin(session);
+            }
+            catch (Exception ex)
+            {
+                // (Not tried again in this visit: the parts begin afresh, as they would with nothing kept.)
+                _refused = session;
+                Plugin.Log("World store: nothing can be kept with this world: " + ex);
+                return null;
+            }
+        }
+
+        private static World Begin(MySession session)
+        {
             // Whether the world is ours to save is what the game says it is, never a matter of the path: in someone else's world
             // the path names a folder among this player's own saves, which may be a world of his with the same name. (And there the
             // session is there for a while before anything of the world is: without its name there is no world yet.)
             bool ours = Sync.IsServer;
             if (!ours && string.IsNullOrEmpty(session.Name))
                 return null;
-            world = new World { Session = session };
+            var world = new World { Session = session };
             string folder = session.CurrentPath;
             ulong stands = StandsFor(session, ours);
             world.Seed = stands;
@@ -354,7 +401,7 @@ namespace WeatherSurfaces
 
         // A number for what a world is known by. Ours: the folder it is in, of which there is only one by that name. Someone
         // else's: what stays the same from visit to visit (the game's own number for it is the template's, and a server's number may
-        // be a new one each time it starts). The world's name and the host's go into the number and nowhere else.
+        // be a new one each time it starts). The host's name goes into the number and is written nowhere.
         private static ulong StandsFor(MySession session, bool ours)
         {
             var facts = new StringBuilder();
@@ -423,12 +470,11 @@ namespace WeatherSurfaces
 
         private static void TakeFrom(World world, WorldFile file, int size)
         {
-            long turn = Interlocked.Increment(ref _turn);
             lock (world.Gate)
             {
                 foreach (WorldFile.Section section in file.Sections)
                     if (!world.Stored.ContainsKey(section.Name) && !world.Parts.ContainsKey(section.Name))
-                        world.Stored[section.Name] = new Kept { Section = section, Turn = turn };
+                        world.Stored[section.Name] = new Kept { Section = section, Turn = Interlocked.Increment(ref _turn) };
                 if (file.Seed != 0UL)
                     world.Seed = file.Seed;
                 if (!world.Now)
@@ -468,7 +514,10 @@ namespace WeatherSurfaces
                 }
 
                 if (session == null)
+                {
+                    _refused = null;
                     return;
+                }
 
                 // (Someone else's world is taken up by the first part that starts in it: the session is there well before the world is.)
                 if (world == null)
@@ -520,7 +569,7 @@ namespace WeatherSurfaces
             lock (world.Gate)
             {
                 parts = world.Parts.Values.ToList();
-                foreach (KeyValuePair<string, Kept> kept in world.Stored)
+                foreach (KeyValuePair<string, Kept> kept in world.Stored.OrderBy(kept => kept.Value.Turn))
                     if (!world.Parts.ContainsKey(kept.Key))
                         job.Copies.Add(new Copied { Before = kept.Value.Section });
                 world.Changed = false;
@@ -534,6 +583,12 @@ namespace WeatherSurfaces
                 try
                 {
                     copied.State = part.Copy();
+                    if (ReferenceEquals(copied.State, Nothing))
+                    {
+                        copied.State = copied.Before = null;
+                        lock (world.Gate)
+                            world.Stored.Remove(part.Name);
+                    }
                 }
                 catch (Exception ex)
                 {
@@ -565,9 +620,10 @@ namespace WeatherSurfaces
                     try
                     {
                         Faults.Trip(Faults.WorldKeeping);
-                        foreach (Copied copied in job.Copies)
+                        for (int n = 0; n < job.Copies.Count; n++)
                         {
-                            WorldFile.Section section = copied.Before;
+                            Copied copied = job.Copies[n];
+                            WorldFile.Section section = null;
                             if (copied.State != null)
                             {
                                 try
@@ -580,22 +636,29 @@ namespace WeatherSurfaces
                                 }
                             }
 
-                            if (section != null)
-                                job.File.Sections.Add(section.Packed());
+                            copied.State = section == null ? null : copied.State;
+                            copied.Packed = (section ?? copied.Before)?.Packed();
+                            if (copied.Packed != null)
+                                job.File.Sections.Add(copied.Packed);
+                            job.Copies[n] = copied;
                         }
 
                         job.Count = job.File.Sections.Count;
                         if (job.Count > 0)
                             job.Bytes = job.File.ToBytes();
 
-                        // What is kept now is the last there is of each, should a part fail at the next save or begin again.
+                        // What is kept now is the last there is of each, should a part fail at the next save or begin again. (What was only
+                        // handed on is as old as it was, and is now at least packed.)
                         lock (job.Of.Gate)
                         {
-                            foreach (WorldFile.Section section in job.File.Sections)
+                            foreach (Copied copied in job.Copies)
                             {
-                                bool any = job.Of.Stored.TryGetValue(section.Name, out Kept kept);
-                                if (any ? kept.Turn <= job.Turn : job.Of.Parts.ContainsKey(section.Name))
-                                    job.Of.Stored[section.Name] = new Kept { Section = section, Turn = job.Turn };
+                                if (copied.Packed == null)
+                                    continue;
+                                string name = copied.Packed.Name;
+                                bool any = job.Of.Stored.TryGetValue(name, out Kept kept);
+                                if (copied.State != null ? any ? kept.Turn <= job.Turn : job.Of.Parts.ContainsKey(name) : any && ReferenceEquals(kept.Section, copied.Before))
+                                    job.Of.Stored[name] = new Kept { Section = copied.Packed, Turn = copied.State != null ? job.Turn : kept.Turn };
                             }
                         }
                     }
@@ -982,21 +1045,17 @@ namespace WeatherSurfaces
                     return;
                 }
 
-                var rows = new List<object[]>();
                 List<Part> parts;
                 lock (world.Gate)
                     parts = world.Parts.Values.ToList();
                 foreach (Part part in parts)
-                {
-                    WorldFile.Section section = PutDown(part);
-                    if (section != null)
-                        world.Stored[part.Name] = new Kept { Section = section };
-                }
+                    PutDown(world, part);
 
-                foreach (Kept kept in world.Stored.Values)
+                var rows = new List<object[]>();
+                lock (world.Gate)
                 {
-                    WorldFile.Section section = kept.Section;
-                    rows.Add(new object[] { section.Name, section.Version, section.Form, section.Length, section.Mark, section.Bytes, section.Loose });
+                    foreach (WorldFile.Section section in world.Stored.Values.OrderBy(kept => kept.Turn).Select(kept => kept.Section))
+                        rows.Add(new object[] { section.Name, section.Version, section.Form, section.Length, section.Mark, section.Bytes, section.Loose });
                 }
 
                 ReloadRecord.Leave("world store", new object[] { world.Folder ?? world.Spare, world.Seed, world.Looked, world.Written, world.Size, world.Count, world.Now, rows.ToArray() });
@@ -1025,9 +1084,10 @@ namespace WeatherSurfaces
             {
                 if (row != null && row.Length == 7 && row[0] is string name && row[1] is int version && row[2] is byte form && row[3] is int length && row[4] is ulong mark
                     && row[5] is byte[] bytes && row[6] is bool loose)
-                    world.Stored[name] = new Kept { Section = new WorldFile.Section(name, version, form, length, mark, bytes, loose) };
+                    world.Stored[name] = new Kept { Section = new WorldFile.Section(name, version, form, length, mark, bytes, loose), Turn = Interlocked.Increment(ref _turn) };
             }
 
+            world.Changed = world.Stored.Count > 0;
             world.Seed = seed;
             world.Looked = looked;      // (what was found in the file is among the rows)
             world.Written = written;
