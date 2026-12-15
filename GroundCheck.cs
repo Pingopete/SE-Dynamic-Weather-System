@@ -945,6 +945,54 @@ namespace WeatherSurfaces
         }
     }
 
+    // What the checks need of the record itself.
+    internal static partial class GroundRecord
+    {
+        /// <summary>
+        /// One pass, here and now. (By the weather's newest step as it stands, and not as it is eased into view by the
+        /// computer's clock: so it comes out the same however fast the computer is.)
+        /// </summary>
+        internal static void PassNow(Ask ask)
+        {
+            using (ConditionsView view = Conditions.Take(Stopwatch.GetTimestamp() + 86400L * Stopwatch.Frequency))
+            {
+                Work(ask, view, _generation);
+                Show(ask, _generation);
+            }
+        }
+
+        internal static int Generation => _generation;
+
+        // (The check of the hot reload has no world, and without one what lies on the ground is let go of at the next update:
+        // what it put there itself is kept until the next copy has it.)
+        private static bool _testHeld;
+
+        /// <summary>For tools\hotreload-check.ps1: puts something on the ground of a made-up planet, for the next copy to take up, and says what it is.</summary>
+        public static string TestHold()
+        {
+            var store = new Store { Key = 4242L, Radius = 61750f, Begun = true };
+            var dice = new Random(7);
+            foreach (KeyValuePair<string, float[]> field in Kept(store))
+                for (int at = 0; at < Cells; at++)
+                    field.Value[at] = (float)dice.NextDouble();
+            Stores[store.Key] = store;
+            _testHeld = true;
+            return TestTaken();
+        }
+
+        /// <summary>What there is on the ground of all the planets: how many, and a number that is different if anything of it is.</summary>
+        public static string TestTaken()
+        {
+            if (Stores.Count == 0)
+                return "nothing";
+            ulong sum = 14695981039346656037UL;
+            foreach (Store store in Stores.Values)
+                foreach (byte one in Pack(store))
+                    sum = (sum ^ one) * 1099511628211UL;
+            return Stores.Count + " planet, state " + sum.ToString("X16");
+        }
+    }
+
     internal static unsafe partial class Sky
     {
         /// <summary>

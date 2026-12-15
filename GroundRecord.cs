@@ -192,7 +192,7 @@ namespace WeatherSurfaces
         {
             if (MySession.Static == null)
             {
-                if (Stores.Count > 0 || _shown != null)
+                if ((Stores.Count > 0 || _shown != null) && !_testHeld)
                     Forget();
                 return;
             }
@@ -356,21 +356,6 @@ namespace WeatherSurfaces
                     Plugin.Log("Ground record stopped. " + Faults.Stop(Faults.GroundRecord, ex) + " " + ex);
             }
         }
-
-        /// <summary>
-        /// For looking at outside the game: one pass, here and now. (By the weather's newest step as it stands, and not as it is
-        /// eased into view by the computer's clock: so it comes out the same however fast the computer is.)
-        /// </summary>
-        internal static void PassNow(Ask ask)
-        {
-            using (ConditionsView view = Conditions.Take(Stopwatch.GetTimestamp() + 86400L * Stopwatch.Frequency))
-            {
-                Work(ask, view, _generation);
-                Show(ask, _generation);
-            }
-        }
-
-        internal static int Generation => _generation;
 
         /// <summary>The store moved on to the time asked for.</summary>
         internal static void Work(Ask ask, ConditionsView view, int generation)
