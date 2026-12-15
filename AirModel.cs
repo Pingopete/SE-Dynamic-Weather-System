@@ -57,6 +57,10 @@ namespace WeatherSurfaces
         public static float LidOver = 1.35f;                        // ordinary heaps reach this many times as high as the air is stirred
         // rain
         public static float SteadyFrom = 0.18f, SteadyBy = 2.2f;    // broad lift where steady rain begins, and how fast it comes to full
+        public static float DrizzleFrom = 0.96f;                    // fullness at the top of the stirred air where a sheet begins to drizzle
+        // fronts
+        public static float FrontReach = 0f;                        // of the weather's depth: how far into the warm air before it a cold front takes hold of what it lifts
+        public static float FrontLifts = 0f;                        // the rising air along a cold front whose warm side is warmer by some degrees, on top of what any front gives
     }
 
     /// <summary>The owner's hand on the mechanisms: each 1 as the planet gives it, 0 for none of it.</summary>
@@ -122,7 +126,7 @@ namespace WeatherSurfaces
         // ---- worked out each step ---------------------------------------------------------------------------------
         public readonly float[] PressLow = new float[N], PressUp = new float[N];
         public readonly float[] GroundE = new float[N], GroundN = new float[N], CloudE = new float[N], CloudN = new float[N], CarryE = new float[N], CarryN = new float[N];
-        public readonly float[] Conv = new float[N], Front = new float[N];
+        public readonly float[] Conv = new float[N], Front = new float[N], Ahead = new float[N];       // air that runs together; fronts; and at a front that cold air comes on with, K by which the air before it is warmer than here
         public readonly float[] ForceE = new float[N], ForceN = new float[N], Turn = new float[N];
         public readonly float[] HighDampF = new float[N], HighWarmF = new float[N], SunLagF = new float[N];
         public readonly float[] CWarm = new float[CN], CSmooth = new float[CN], CPress = new float[CN], CPressUp = new float[CN], CSteerE = new float[CN], CSteerN = new float[CN], CAlongE = new float[CN], CAlongN = new float[CN], CRate = new float[CN], CLift = new float[CN], CRain = new float[CN];

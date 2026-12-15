@@ -115,7 +115,7 @@ namespace WeatherSurfaces
             const float room = 0.86f;
             fixed (float* warmA = Warm, dampA = Damp, chillA = Chill, warmKept = WarmKept, dampKept = DampKept, chillKept = ChillKept, warmSince = WarmSince, dampSince = DampSince, chillSince = ChillSince, heatA = Heat, mixedA = Mixed, shadeA = Shade, soilA = Soil)
             fixed (float* water0 = Land.Water, airWater = AirWater, airHeats = AirHeats, answers = Answers, colder = Colder, richer = Richer, clime = Clime, mass = Mass, crags = Crags, aridA = Arid, riseE = RiseE, riseN = RiseN)
-            fixed (float* conv0 = Conv, front0 = Front, cloudE = CloudE, cloudN = CloudN, groundE = GroundE, groundN = GroundN, highF = HighDampF, highWarm = HighWarmF, sunLag = SunLagF, sinLon = SinLon, cosLon = CosLon)
+            fixed (float* conv0 = Conv, front0 = Front, ahead0 = Ahead, cloudE = CloudE, cloudN = CloudN, groundE = GroundE, groundN = GroundN, highF = HighDampF, highWarm = HighWarmF, sunLag = SunLagF, sinLon = SinLon, cosLon = CosLon)
             fixed (float* outTs = Ts, outCover = Cover, outFog = Fog, outLift = Lift, outRises = Rises, outBreaks = Breaks, outSteady = Steady, outDrizzle = Drizzle, outShowers = Showers, outThunder = Thunder, outFull = TopFull, outBase = BaseOver, outHigh = HighCover, outUnder = Under, outLayer = Layer, outSinks = Sinks)
                 for (int y = cy * 4; y < cy * 4 + 4; y++)
                 {
@@ -137,6 +137,7 @@ namespace WeatherSurfaces
                         // ---- lift: air that runs together, fronts, slopes
                         float conv = conv0[i], lift = conv > 0f ? conv / (conv + 5f) : 0f, sink = conv < 0f ? -conv / (2f - conv) : 0f;
                         float front = front0[i]; front = front / (front + 3f);
+                        float ahead = ahead0[i] * (front < 0.3333f ? 3f * front : 1f), pushes = ahead * AirRules.FrontLifts;      // (a cold front: what is lifted there is the warm air before it)
                         float slope = (cloudE[i] * riseE[i] + cloudN[i] * riseN[i]) * (1f / 1.5f); slope = slope > 1f ? 1f : slope < -1f ? -1f : slope;
                         float climbs = slope > 0f ? slope : 0f;
                         float broad = 1f - (1f - 0.8f * lift) * (1f - 0.9f * front) * (1f - 0.25f * climbs);
@@ -152,7 +153,7 @@ namespace WeatherSurfaces
                         float mixed = mixedA[i]; if (moves) mixedA[i] = mixed += (reach - mixed) * (reach > mixed ? grow : sinks);
 
                         // ---- rising air
-                        float stirs = 2.05f * sunny / Root(sunny + 0.1f) + (under > 0f ? 0.45f * under : 0f), rises = stirs + 1.3f * front + 0.5f * lift + 0.5f * climbs;
+                        float stirs = 2.05f * sunny / Root(sunny + 0.1f) + (under > 0f ? 0.45f * under : 0f), rises = stirs + 1.3f * front + pushes + 0.5f * lift + 0.5f * climbs;
                         if (ch > 0.3f) rises /= 1f + 0.35f * ch;
                         rises *= By.Rising; if (rises > 3f) rises = 3f;
 
@@ -172,11 +173,11 @@ namespace WeatherSurfaces
                         float fog = lies > 0.92f ? Sat((lies - 0.92f) * 12f) * (1f - act) * still * (1f - 0.5f * cover) : 0f;                                   // (with wind it lifts into low cloud)
 
                         // ---- what low air is worth, lifted, against the air above it
-                        float worth = (t + (ts - ground) + 2.5f * q * richer[i]) - (highWarm[i] + 2.125f * Full(highWarm[i])) - AirRules.AridLid * arid, feeds = AirRules.DryEats + AirRules.DampFeeds * high1, breaks = worth > 0f && feeds > 0f ? worth * feeds * By.Instability / AirRules.BreaksBy : 0f;     // (dry air up there eats what rises through it)
+                        float worth = (t + (ts - ground) + 2.5f * q * richer[i]) - (highWarm[i] + 2.125f * Full(highWarm[i])) - AirRules.AridLid * arid + ahead * (1f + 0.125f * q * richer[i]), feeds = AirRules.DryEats + AirRules.DampFeeds * high1, breaks = worth > 0f && feeds > 0f ? worth * feeds * By.Instability / AirRules.BreaksBy : 0f;     // (dry air up there eats what rises through it)
                         breaks = breaks / Root(1f + breaks * breaks * (1f / 2.25f));       // (never over 1.5, and the hottest side of a planet is not all the same)
 
                         // ---- rain
-                        float showery = 1f - 0.7f * Sat(breaks * stirs * 1.2f);      // (where the ground heats air that will rise by itself, lift breaks up into showers)
+                        float showery = 1f - 0.7f * Sat(breaks * (stirs + pushes) * 1.2f);      // (where the ground heats air that will rise by itself, lift breaks up into showers)
                         float moist = Sat((top - 0.72f) * 4f) * Sat((high - 0.35f) * 2.5f);
                         float layered = Sat(2.2f * (broad - 0.12f)) * Sat((top - 0.7f) * 4f) * showery; if (layered > cover) cover = layered;
                         float virga = (1f - 0.75f * Sat((baseOver / tall - 800f) * (1f / 1200f))) * (1f - 0.8f * arid);      // (what falls through deep or desert air dries up on the way)
@@ -192,7 +193,7 @@ namespace WeatherSurfaces
                             need = thick >= 0.62f ? 0.62f / thick : 1f - Log((room - 0.62f) / (room - thick)) / (1.6f * u); k = need * strong;
                             if (k < 4f) thunder = 0.11f * cover * virga / (1f + k * k * k * (1f + 0.2f * (k - 1f)));
                         }
-                        float drizzle = cover * Sat((top - 0.96f) * 6f) * (1f - steady) * Sat((mixed - 0.6f * baseOver) * perD * 16f) * (1f - Sat(showers * 6f));
+                        float drizzle = cover * Sat((top - AirRules.DrizzleFrom) * 6f) * (1f - steady) * Sat((mixed - 0.6f * baseOver) * perD * 16f) * (1f - Sat(showers * 6f));
 
                         // ---- the sun through the cloud, for the next step
                         float highCover = (high - 0.45f) * (1f / 0.55f); highCover = highCover <= 0f ? 0f : highCover >= 1f ? 1f : highCover * highCover * (3f - 2f * highCover);

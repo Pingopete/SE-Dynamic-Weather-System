@@ -192,8 +192,8 @@ namespace WeatherSurfaces
             int up = y > 0 ? y - 1 : 0, down = y < H - 1 ? y + 1 : H - 1, tu = y > 0 ? 0 : W / 2, td = y < H - 1 ? 0 : W / 2, row = y * W;
             float cos = Math.Max(Cos[y], 0.05f), pe = 1f / (2f * Step * cos), pn = 1f / (2f * Step), tan = Sin[y] / cos;
             float cu = y > 0 ? 1f : -1f, cd = y < H - 1 ? 1f : -1f;     // over a pole east and north point the other way
-            float to = Crossing / R;
-            fixed (float* groundE = GroundE, groundN = GroundN, warm = Warm, conv = Conv, front = Front)
+            float to = Crossing / R, reach = AirRules.FrontReach * Depth / R;
+            fixed (float* groundE = GroundE, groundN = GroundN, warm = Warm, conv = Conv, front = Front, ahead = Ahead)
                 for (int x = 0; x < W; x++)
                 {
                     int i = x + row, l = ((x - 1) & (W - 1)) + row, r = ((x + 1) & (W - 1)) + row, u = ((x + tu) & (W - 1)) + up * W, d = ((x + td) & (W - 1)) + down * W;
@@ -203,6 +203,9 @@ namespace WeatherSurfaces
                     float f = -(tx * tx * ux + ty * ty * vy + tx * ty * (vx + uy)) * to / (s2 + 1f);
                     // Sharp: against a hundred and fifty degrees a radian, four times what the climate has by itself.
                     front[i] = f > 0f ? f * s2 / (s2 + 150f * 150f) : 0f;
+                    // Cold air comes on where the wind at the ground blows toward the warm side: what it lifts is the air of that side, warmer than here by the same slope.
+                    float comes = (groundE[i] * tx + groundN[i] * ty) / Root(s2 + 1f) * (1f / 3f);
+                    ahead[i] = Sat(comes) * Root(s2) * reach;
                 }
         }
 
