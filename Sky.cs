@@ -46,7 +46,7 @@ namespace WeatherSurfaces
     /// Drawn over the finished picture of the world, before the game works out exposure, like the
     /// visor (and before it).
     /// </summary>
-    internal static unsafe class Sky
+    internal static unsafe partial class Sky
     {
         private const string ShaderSource = @"
 cbuffer Sky : register(b0)
@@ -5689,9 +5689,6 @@ float4 PSVolumeCopy(VOut i) : SV_Target
         private static int _nearVersion = -1, _nearSent = -2;
         private static Texture2D _kept;                 // how much of what falls is snow at each place on the map, and what lies on the ground there
         private static ShaderResourceView _keptView;
-
-        /// <summary>The planet's record of what lies on its ground, as the sky's shaders are given it (null until the sky has been set up). For the ground fault view, which sets it against the squares of ground.</summary>
-        internal static ShaderResourceView GroundRecordView => _keptView;
         private static Texture2D _blue;                 // blue noise, for where each pixel's walk starts
         private static ShaderResourceView _blueView;
         private static Texture3D _puff;
@@ -7232,7 +7229,7 @@ float4 PSVolumeCopy(VOut i) : SV_Target
             return _rainKnown && frame.GroundKnown;
         }
 
-        /// <summary>Whether the sky has been drawn yet, so that RainOnGround and LaidOnGround can answer. For the ground fault view's words.</summary>
+        /// <summary>Whether the sky has been drawn yet, so that RainOnGround can answer. For the ground fault view's words.</summary>
         internal static bool RainKnown => _rainKnown;
 
         private static float Sat(float v) { return v < 0f ? 0f : v > 1f ? 1f : v; }
@@ -7260,12 +7257,6 @@ float4 PSVolumeCopy(VOut i) : SV_Target
             }
 
             return sum;
-        }
-
-        /// <summary>How much of what falls at a place on the map is snow, 0 to 1, as the shader reads it (the third lot of the map's bytes).</summary>
-        private static float SnowShare(float u, float v)
-        {
-            return MapAt(u, v, 2).X;
         }
 
         /// <summary>How many times as far behind its cloud what falls is left for being that much snow (snow falls so much slower than rain's 8 m/s).</summary>
@@ -7327,8 +7318,23 @@ float4 PSVolumeCopy(VOut i) : SV_Target
             return sum;
         }
 
-        // (What RainsHere found where it was last asked: how hard the air is rising there, and how far up a tower stands, 0 to 1 of the way to the top of the weather.)
-        private static float _askedRising, _askedLevel;
+        // Where the sums below read the weather's maps from: the maps as they are being drawn, or a copy of them gone through
+        // beforehand, for the ground record, which asks about the whole planet (GroundFalls.cs). So there is one text of the
+        // rule for where rain falls, and the ground is wet where the rain is drawn falling, near the camera and far from it.
+        private interface IMaps
+        {
+            Vector4 Map(float u, float v, int plane);
+            Vector4 Lift(float u, float v, int block);
+        }
+
+        private struct MapsDrawn : IMaps
+        {
+            public Vector4 Map(float u, float v, int plane) => MapAt(u, v, plane);
+            public Vector4 Lift(float u, float v, int block) => LiftEased(u, v, block);
+        }
+
+        // (What RainsHere found where it was last asked, by the thread that asked: how hard the air is rising there, and how far up a tower stands, 0 to 1 of the way to the top of the weather.)
+        [ThreadStatic] private static float _askedRising, _askedLevel;
 
         /// <summary>
         /// How much lightning a place can make, 0 to 1, with where the ground is under it and a place in the cloud over it.
@@ -7357,7 +7363,7 @@ float4 PSVolumeCopy(VOut i) : SV_Target
                 ground = rainCentre + (Vector3D)way * (rainLow + LiftEased(u, v, 4).X * WeatherMap.GroundLift);
                 cloud = rainCentre + (Vector3D)way * (planetW + depth * 0.4f);
 
-                float rate = RainsHere(making.Result, way * planetW, planetW, (float)_drift);
+                float rate = RainsHere(default(MapsDrawn), making.Result, way * planetW, planetW, (float)_drift);
                 // (How readily: WeatherState.LightningReach. At 1 a tower has to stand seven tenths of the way to the top of the
                 // weather before it makes any, and the air be rising a quarter as hard as it ever does. Higher, and both of those
                 // come down in proportion, so lower and gentler convection counts and what already counted counts for more: at 2
@@ -7373,14 +7379,14 @@ float4 PSVolumeCopy(VOut i) : SV_Target
             }
         }
 
-        private static float RainsHere(byte[] puff, Vector3 at, float planetW, float drift, float snow = 0f)
+        private static float RainsHere<T>(T maps, byte[] puff, Vector3 at, float planetW, float drift, float snow = 0f) where T : struct, IMaps
         {
             Resolved use = Resolved.Now;
             Vector3 way = Vector3.Normalize(at);
             float u = (float)(Math.Atan2(way.Z, way.X) / (Math.PI * 2.0) + 0.5), v = (float)(0.5 - Math.Asin(MathHelper.Clamp(way.Y, -1f, 1f)) / Math.PI);
-            Vector4 cell = MapAt(u, v, 0);
+            Vector4 cell = maps.Map(u, v, 0);
             float cover = use.CloudCover;
-            Vector4 lifted = LiftEased(u, v, 4);
+            Vector4 lifted = maps.Lift(u, v, 4);
             float rising = lifted.Z * WeatherMap.UpdraftSpan * use.CloudRise;
             _askedRising = rising;
             _askedLevel = 0f;
@@ -7389,7 +7395,7 @@ float4 PSVolumeCopy(VOut i) : SV_Target
             if (!(rising > 0.1f && cell.X * cover > 0.02f) && (cell.Y <= 0f || cell.X * cover <= 0.88f))
                 return 0f;
             float depth = use.SkyDepth, shallow = use.CloudShallow;
-            float broad = LiftEased(u, v, 16).X * WeatherMap.GroundLift * use.BaseFollow;
+            float broad = maps.Lift(u, v, 16).X * WeatherMap.GroundLift * use.BaseFollow;
             float raised = (broad + Math.Max(lifted.X * WeatherMap.GroundLift - broad, 0f) * Sat(lifted.W * 1.8f) + lifted.Y * use.DryLift) / depth;
             float room = Sat((1f - raised - 0.07f - shallow) / Math.Max(0.93f - shallow, 0.05f));
             float formZ = use.ConvectionSize * 4f, formW = use.ConvectionAmount;
@@ -7471,41 +7477,10 @@ float4 PSVolumeCopy(VOut i) : SV_Target
                     return false;
 
                 Vector3 rel = (Vector3)(place - rainCentre);
-                float r = rel.Length(), planetW = rainLow + use.SkyHeight;
-                if (r < 1f)
+                if (rel.Length() < 1f)
                     return false;
 
-                // How far below the cloud base: the base as the drawing has it there (see RainSetsOut in the shader), raised over
-                // high ground as well as by dry air.
-                //
-                // (The rise over high ground was left out. The base was taken as its height over the planet's low ground,
-                // everywhere: so any ground higher than that, which is most mountain country, counted as being above the
-                // cloud, and nothing was ever falling on it by this sum, though the curtain was drawn coming down on it. No
-                // mountain was ever wetted or whitened by what fell on it; and the high ground is where the cold is.)
-                Vector3 spot = rel / r;
-                float u = (float)(Math.Atan2(spot.Z, spot.X) / (Math.PI * 2.0) + 0.5), v = (float)(0.5 - Math.Asin(MathHelper.Clamp(spot.Y, -1f, 1f)) / Math.PI);
-                Vector4 lifted = LiftEased(u, v);
-                float broad = LiftEased(u, v, 16).X * WeatherMap.GroundLift * use.BaseFollow;
-                float high = broad + Math.Max(lifted.X * WeatherMap.GroundLift - broad, 0f) * Sat(lifted.W * 1.8f);
-                float baseAt = planetW + high + lifted.Y * use.DryLift;
-                float fallen = baseAt - r;
-                // (And inside the cloud, through the lower third of its depth: see rainNearToo in the shader. This is asked about
-                // the camera's place and about the ground, and a mountain top in the cloud is snowed on as much as one under it.)
-                float ramp = 1f;
-                if (fallen <= 0f)
-                {
-                    ramp = Sat(1f + fallen / Math.Max(use.SkyDepth * 0.35f, 200f * use.Planet.RainHeights));
-                    if (ramp <= 0f)
-                        return true;
-                    fallen = 0f;
-                }
-
-                Vector4 about = MapAt(u, v, 0);
-                float snowShare = SnowShare(u, v);
-                Vector3 east = Vector3.Normalize(new Vector3(-spot.Z, 0f, spot.X) + new Vector3(1e-5f, 0f, 0f)), north = Vector3.Cross(east, spot);
-                Vector3 blown = (east * ((about.Z - 0.5f) * 80f) + north * ((about.W - 0.5f) * 80f)) * (Trails(use, fallen, baseAt - rainLow - lifted.X * WeatherMap.GroundLift) * Slower(snowShare));
-                float dries = Sat((lifted.Y - 0.35f) / 0.65f);
-                rate = RainsHere(making.Result, rel + blown, planetW, (float)_drift, snowShare) * ramp * (float)Math.Exp(-fallen * dries / (400f * use.Planet.RainHeights));
+                rate = FallsAt(default(MapsDrawn), use, making.Result, rel, rainLow, (float)_drift, out Vector3 blown, out float snowShare);
 
                 // The gusts' sheets, as drawn (the rain part of AirWalk).
                 float ripples = WeatherSurfaces.Gusts.Strength * Materials.Seen(use, snowShare, m => m.CurtainRipple);
@@ -7525,6 +7500,48 @@ float4 PSVolumeCopy(VOut i) : SV_Target
             {
                 return false;
             }
+        }
+
+        // How hard it comes down at a place so far from the planet's middle (`rel`), by the weather's maps: what falls from the
+        // cloud it set out from, less what has dried up on the way. Without the gusts' sheets in it, and without the one scale
+        // on all the rain there is. Gives back too how far up the wind that cloud is, and how much of it is snow.
+        private static float FallsAt<T>(T maps, Resolved use, byte[] puff, Vector3 rel, float rainLow, float drift, out Vector3 blown, out float snowShare) where T : struct, IMaps
+        {
+            blown = Vector3.Zero;
+            snowShare = 0f;
+            float r = rel.Length(), planetW = rainLow + use.SkyHeight;
+
+            // How far below the cloud base: the base as the drawing has it there (see RainSetsOut in the shader), raised over
+            // high ground as well as by dry air.
+            //
+            // (The rise over high ground was left out. The base was taken as its height over the planet's low ground,
+            // everywhere: so any ground higher than that, which is most mountain country, counted as being above the
+            // cloud, and nothing was ever falling on it by this sum, though the curtain was drawn coming down on it. No
+            // mountain was ever wetted or whitened by what fell on it; and the high ground is where the cold is.)
+            Vector3 spot = rel / r;
+            float u = (float)(Math.Atan2(spot.Z, spot.X) / (Math.PI * 2.0) + 0.5), v = (float)(0.5 - Math.Asin(MathHelper.Clamp(spot.Y, -1f, 1f)) / Math.PI);
+            Vector4 lifted = maps.Lift(u, v, 4);
+            float broad = maps.Lift(u, v, 16).X * WeatherMap.GroundLift * use.BaseFollow;
+            float high = broad + Math.Max(lifted.X * WeatherMap.GroundLift - broad, 0f) * Sat(lifted.W * 1.8f);
+            float baseAt = planetW + high + lifted.Y * use.DryLift;
+            float fallen = baseAt - r;
+            // (And inside the cloud, through the lower third of its depth: see rainNearToo in the shader. This is asked about
+            // the camera's place and about the ground, and a mountain top in the cloud is snowed on as much as one under it.)
+            float ramp = 1f;
+            if (fallen <= 0f)
+            {
+                ramp = Sat(1f + fallen / Math.Max(use.SkyDepth * 0.35f, 200f * use.Planet.RainHeights));
+                if (ramp <= 0f)
+                    return 0f;
+                fallen = 0f;
+            }
+
+            Vector4 about = maps.Map(u, v, 0);
+            snowShare = maps.Map(u, v, 2).X;       // (how much of what falls here is snow, 0 to 1, as the shader reads it: the third lot of the map's bytes)
+            Vector3 east = Vector3.Normalize(new Vector3(-spot.Z, 0f, spot.X) + new Vector3(1e-5f, 0f, 0f)), north = Vector3.Cross(east, spot);
+            blown = (east * ((about.Z - 0.5f) * 80f) + north * ((about.W - 0.5f) * 80f)) * (Trails(use, fallen, baseAt - rainLow - lifted.X * WeatherMap.GroundLift) * Slower(snowShare));
+            float dries = Sat((lifted.Y - 0.35f) / 0.65f);
+            return RainsHere(maps, puff, rel + blown, planetW, drift, snowShare) * ramp * (float)Math.Exp(-fallen * dries / (400f * use.Planet.RainHeights));
         }
 
         /// <summary>
@@ -7549,21 +7566,6 @@ float4 PSVolumeCopy(VOut i) : SV_Target
             float ground = rainLow + LiftEased(u, v, 4).X * WeatherMap.GroundLift;
             warmth = WeatherMap.WarmthAt(way);
             return RainAt(rainCentre + (Vector3D)way * ground, out rate);
-        }
-
-        /// <summary>
-        /// What already lies on the ground under a place in the world, as the weather model has kept it the whole planet
-        /// over (WeatherMap.LaidAt): how wet, and how much snow. False if it cannot be said yet.
-        /// </summary>
-        public static bool LaidOnGround(Vector3D place, out float wet, out float snow)
-        {
-            wet = snow = 0f;
-            if (!RainPlanet(out Vector3D rainCentre, out float rainLow))
-                return false;
-
-            Vector3D rel = place - rainCentre;
-            double r = rel.Length();
-            return r >= 1.0 && WeatherMap.LaidAt((Vector3)(rel / r), out wet, out snow, out _, out _);
         }
 
         // ---- rain seen falling close to the camera ---------------------------------------------------------------
@@ -7625,7 +7627,7 @@ float4 PSVolumeCopy(VOut i) : SV_Target
             {
                 bool can = Materials.Now.SnowBlows && !WeatherState.IndoorsHere && WeatherState.AirPressure > 0.05f && WeatherMap.HereValid;
                 float amount = use.SnowDrift;
-                float lying = Sat(WeatherMap.HereSnow * 2.5f);
+                float lying = Sat(GroundRecord.HereSnow * 2.5f);
                 if (can && amount > 0.001f && lying > 0.05f)
                 {
                     float likely = use.SnowDriftLikely;
@@ -8269,7 +8271,7 @@ float4 PSVolumeCopy(VOut i) : SV_Target
                                 for (int k = 0; k < rains.Length; k++)
                                 {
                                     Vector3 at = Vector3.Normalize(stormWay * (float)Math.Cos(k / 2 * 1500f / low) + shapeEast * (float)Math.Sin(k / 2 * 1500f / low)) * data.Planet.W;
-                                    rains[k] = RainsHere(puff, at, data.Planet.W, data.Sun.W, k % 2 == 0 ? 0f : 0.5f);
+                                    rains[k] = RainsHere(default(MapsDrawn), puff, at, data.Planet.W, data.Sun.W, k % 2 == 0 ? 0f : 0.5f);
                                 }
 
                                 Dump(path + ".constants", ref data, DumpMore(low), rains);

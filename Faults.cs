@@ -52,7 +52,10 @@ namespace WeatherSurfaces
         public static readonly Part ModelSteps = new Part(6, "Weather model's stepping", "the weather stands still");
         public static readonly Part Ground = new Part(11, "Ground survey", "what the ground of the planet is like is not known");
 
-        public static readonly Part[] All = { LightVolume, AirGrid, Clouds, SunShadow, Model, ModelSteps, Ground };
+        // (12 is the new weather's cloud's.)
+        public static readonly Part GroundRecord = new Part(13, "Ground record", "what lies on the ground stays as it was");
+
+        public static readonly Part[] All = { LightVolume, AirGrid, Clouds, SunShadow, Model, ModelSteps, Ground, GroundRecord };
 
         // The waits before a part is tried again by itself: after its first stop and after its second.
         private const double FirstWait = 5.0, SecondWait = 30.0;
