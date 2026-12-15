@@ -396,8 +396,14 @@ namespace WeatherSurfaces
                 return;
             string named = Path.Combine(folder, "climate" + tag);
             Table(named + ".tsv", tallies);
-            Draw(named, tallies, places, planet, model, days);
-            Say("pictures: " + Path.GetFileName(named) + "-mix.png, " + Path.GetFileName(named) + "-maps.png; figures: " + Path.GetFileName(named) + ".tsv");
+            string pictures = string.Empty;
+            if (AskedWord("pictures", "yes") != "no")
+            {
+                Draw(named, tallies, places, planet, model, days);
+                pictures = "pictures: " + Path.GetFileName(named) + "-mix.png, " + Path.GetFileName(named) + "-maps.png; ";
+            }
+
+            Say(pictures + "figures: " + Path.GetFileName(named) + ".tsv");
         }
 
         // What each place has just now. (This is the dear part, and no place knows of another: so on many threads.)

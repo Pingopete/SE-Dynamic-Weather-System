@@ -13,19 +13,21 @@
 #
 # What is wanted is a yardstick and no setting: no rule of the weather may read it. A figure outside it shows which rule to look at.
 #
+#   -Model    which weather model is counted: today (ClimateCheck.Begin has the list)
 #   -Ground   mixed (a made-up planet with wet and dry country, the standard), desert (sand all over), ice (ice all over), or a
-#             file with the ground of a real planet as it was surveyed (GroundSurvey.Save; tools\survey-check.ps1 writes them)
+#             file with the ground of a real planet as it was surveyed (tools\survey-list.ps1 -Save <folder> writes one for each)
 #   -Days     how many of the planet's days; -Seed: what chance begins from
 #   -Radius   metres (made-up planets); -Mountains: how high they rise, metres (0.117 of the radius if not given, 15 km at the most)
 #   -DayHours how long the planet's day is; 0: the sun stands still (then an hour is 5 minutes, as on a planet with a day of two hours)
 #   -Air      how thick the air is at the ground, next to the stock planet's; -Gravity: in g
 #   -Speed    how fast the weather's clock runs next to the world's (the setting's value if not given)
 #   -Against  the .tsv of an earlier count: what has moved since is told at the end (by half a point or more, or in or out of what is wanted)
+#   -NoPictures  only the figures (the .tsv) are written, and no pictures
 #   -Words    only says the made-up scenes in words and tries the sorting. The last line is then WEATHER WORDS PASSED or FAILED.
 #
 # It runs on several threads but on no graphics card. 100 days of two hours on a planet of 60 km take some two minutes.
 #
-# Usage:  powershell -ExecutionPolicy Bypass -File tools\climate-check.ps1 [-Days 100] [-Seed 1] [-Radius 60000] [-DayHours 2] [-Ground mixed] [-SettingsFile <file>] [-Set "SkySystems=7"] [-Out docs-storm] [-Tag -b] [-Against docs-storm\climate.tsv] [-NoPictures]
+# Usage:  powershell -ExecutionPolicy Bypass -File tools\climate-check.ps1 [-Days 100] [-Seed 1] [-Radius 60000] [-DayHours 2] [-Ground mixed] [-SettingsFile <file>] [-Set "SkySystems=7"] [-Out docs-storm] [-Tag _b] [-Against docs-storm\climate.tsv] [-NoPictures]
 # The last line is CLIMATE COUNTED (with how many of the figures are inside what is wanted) or CLIMATE CHECK FAILED.
 param(
     [string]$PluginDll = (Join-Path $PSScriptRoot "..\bin\Debug\net48\Weather Surfaces.dll"),
@@ -110,9 +112,10 @@ if ($Ground -notin "mixed", "desert", "ice") {
     $asked += "hills=" + ($hills -join "|")
 }
 $asked += "ground=$Ground"
+if ($NoPictures) { $asked += "pictures=no" }
 
 $folder = ""
-if (-not $NoPictures -and -not $Words) {
+if (-not $Words) {
     New-Item -ItemType Directory -Force $Out | Out-Null
     $folder = (Resolve-Path $Out).Path
 }
