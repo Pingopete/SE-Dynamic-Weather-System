@@ -718,7 +718,10 @@ namespace WeatherSurfaces
             AddToggle(ref y, "Model drives the weather here", () => WeatherState.SkyDrive, v => WeatherState.SkyDrive = v,
                 "The model sets the storm strength where you are from the rain on its map: under a raining part of the map the surface effects come on, at the strength the map has, and ease off as it passes. Wind set to auto takes its direction and speed from the model too. The Intensity slider does nothing while this is on; your own setting comes back when it is turned off.");
             AddRatioSlider(ref y, "Time speed (x)", 2000f, () => WeatherState.SkySpeed, v => WeatherState.SkySpeed = v, 120f,
-                "How fast the planet's weather runs against your own time. At 120 a minute of yours is two hours of weather. 0 stops it. Above a few hundred the model cannot keep up on every update and runs as fast as it can.");
+                "How many times as fast as your own time the planet's weather runs. 1 is its normal rate, the pace of real weather; at 120 a minute of yours is two hours of weather. 0 stops it. It is the same on a planet of any size: the winds blow at real speeds everywhere, so on a larger planet a system only takes longer to go round it. Above a few hundred the model cannot keep up on every update and runs as fast as it can.");
+            AddSlider(ref y, "Weather depth (x)", 0f, 2f, 2, () => WeatherState.WeatherDepth, v => WeatherState.WeatherDepth = v, 1f, null,
+                "How deep the whole of the weather is, as a multiple of what suits the planet. Each planet has a depth of its own, worked out from how far up its air goes, how warm it is and how hard it is pulled: the game's 60 km planets count as 1, a 10 km planet has about a fifth of that, a 1,000 km one three and a half times it. This multiplies that. Higher, and the cloud base, the cloud's depth, the air, the haze, how far apart the towers stand and the sizes of the cloud's shapes all grow together (the finest bumps do not, past their size on a 60 km planet), and cloud and haze get thinner for each metre, so that a whole cloud still hides as much; lower, and they all shrink together. At the right: what it comes to with the planet's own. The settings it works on have what they come to written beside them in the same way.");
+            AddUsed(y - SliderRow, () => "in all x" + Resolved.Now.Planet.AirDepth.ToString("0.##", CultureInfo.InvariantCulture));
             AddSlider(ref y, "Daily heating", 0f, 3f, 2, () => WeatherState.DailyHeating, v => WeatherState.DailyHeating = v, 1f, null,
                 "How much the sun heating the ground counts. The ground warms where the sun stands over it, more on dry ground and much less under cloud, and cools after dark; it follows the sun by a couple of hours of the planet's time. Heated ground sets off rising air over far more of its area, so towers build through the day over sunlit land and die down at night. At 0 the ground is as warm at night as by day, as it was before. 1 is the heating as worked out; higher multiplies the day's part of it, for more and stronger rising over sunlit land. The night is left as it is at 1. Show: Warmth shows the ground as the sun has left it.");
             AddSlider(ref y, "Pressure systems", 0f, 10f, 0, () => WeatherState.SkySystems, v => WeatherState.SkySystems = v, 7f, null,
@@ -740,7 +743,7 @@ namespace WeatherSurfaces
         {
             AddSection(ref y, "Where the cloud is");
             AddSlider(ref y, "Lowest cloud base (m)", 50f, 15000f, 0, () => WeatherState.SkyHeight, v => WeatherState.SkyHeight = v, 2000f, null,
-                "The lowest the base of any cloud can be, in metres over the planet's low ground. That is where cloud forms in damp air over low country. Everything else only ever puts the base higher than this, and is worked out, not set: drier air has to rise further before it turns to cloud, by 25 m for each per cent short of full its humidity is where it stands; broad high country lifts the base with it (see Base follows high ground); and where wind is forced up a slope the base lifts to the crest.");
+                "The lowest the base of any cloud can be, in metres over the planet's low ground. That is where cloud forms in damp air over low country. Everything else only ever puts the base higher than this, and is worked out, not set: drier air has to rise further before it turns to cloud, by 25 m for each per cent short of full its humidity is where it stands (on a 60 km planet; as much less or more as the weather of the planet you are at is shallower or deeper); broad high country lifts the base with it (see Base follows high ground); and where wind is forced up a slope the base lifts to the crest.");
             AddSlider(ref y, "Cloud depth (m)", 300f, 12000f, 0, () => WeatherState.SkyDepth, v => WeatherState.SkyDepth = v, 3500f, null,
                 "How far the very tallest cloud can stand above the cloud base: the top of a rain cloud. How much of this other cloud uses is set by the next two.");
             AddSlider(ref y, "Base follows high ground", 0f, 1f, 2, () => WeatherState.BaseFollow, v => WeatherState.BaseFollow = v, 0.6f, null,
@@ -1376,6 +1379,7 @@ namespace WeatherSurfaces
             if (!ShelterFeed.Ready)
                 sb.AppendLine("Render pass hooks NOT active; only the simple fallback look is drawn.");
             sb.AppendLine(Planets.Line());
+            sb.AppendLine(PlanetFactors.Line());
 
             sb.Append("Wind heading ").Append(WeatherState.WindAngleNow.ToString("0", CultureInfo.InvariantCulture))
                 .Append(" at ").Append(WeatherState.WindSpeedNow.ToString("0.0", CultureInfo.InvariantCulture)).Append(" m/s, falling at ")
@@ -1480,6 +1484,15 @@ namespace WeatherSurfaces
 
         private void AddSlider(ref float y, string label, float min, float max, int decimals, Func<float> get, Action<float> set, float defaultValue, AutoSwitch auto, string tooltip)
         {
+            // A setting that follows the planet (the settings table says which do) is set for the stock planet, and what it
+            // comes to on this one is written at the right end of its row, where other rows have their AUTO button.
+            SettingDef scaled = auto == null ? Settings.ScaledRow(label, min, max) : null;
+            if (scaled != null)
+            {
+                tooltip += "\n\nThe setting is for the game's 60 km planets. At the right is what it comes to on the planet you are at: the setting times what suits that planet (the planet's factors are in the text under Status, on the SETTINGS page).";
+                AddUsed(y, () => Resolved.Now.Here(scaled));
+            }
+
             // One aligned row: [name] .... [slider] [value] [AUTO]. Right-click the slider to restore its default.
             MyGuiControlLabel nameLabel = Label(label, new Vector2(Left, y), 0.56f, "White");
             MyGuiControlLabel valueLabel = Label(string.Empty, new Vector2(ValueX, y), 0.52f, "White");
@@ -1511,6 +1524,14 @@ namespace WeatherSurfaces
 
             _sliders.Add(new SliderBinding(slider, valueLabel, decimals, get, set, defaultValue, locked));
             y += SliderRow;
+        }
+
+        // What a setting comes to on this planet, at the right end of the slider's row at `y`.
+        private void AddUsed(float y, Func<string> text)
+        {
+            MyGuiControlLabel used = Label(string.Empty, new Vector2(ValueX + 0.010f, y), 0.50f, "Blue");
+            Add(used);
+            _readouts.Add(new ReadoutBinding(used, text));
         }
 
         // A slider from 0 to `max` whose travel is by ratio and not by amount: each step along it

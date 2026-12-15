@@ -10,19 +10,18 @@
 #      WeatherState, what the menu keeps, and the text and the files written must be the same, byte for byte.
 #      Each file is taken four ways in turn: read as the settings file from the built-in values; put in place as a
 #      preset; read on top of whatever the file before left; read on top of fields set to anything at all.
-#      Names this build has retired (Settings.Retired: settings nothing ever read) are the one thing allowed to
-#      differ: the reference's lines for them are left out of the comparison, this build must write none of them,
-#      and the known files, which still have them, must read without complaint. Two values mean more here than in an
-#      older build, and are checked by themselves: the menu's last page (menuGroup past 5) and the views of the
-#      conditions (skyShow past 6).
+#      Two things are allowed to differ. Names this build has retired (Settings.Retired: settings nothing ever
+#      read): the reference's lines for them are left out of the comparison, this build must write none of them, and
+#      the known files, which still have them, must read without complaint. And names this build has added, which the
+#      reference does not write: they are listed, this build's lines for them are left out of the comparison, and
+#      each is set by a file of its own and must come back the same from what is then written.
+#      Two values mean more here than in an older build, and are checked by themselves: the menu's last page
+#      (menuGroup past 5) and the views of the conditions (skyShow past 6).
 #
 # The owner's own settings file and presets are only ever read, by this script, and copied to a scratch folder. The two
 # builds are pointed at that scratch folder (their data folder is moved there, and that is confirmed before anything
 # else is run), so what they read and write is there and nowhere else. The script also confirms at the end that the
 # owner's settings file is as it was.
-#
-# A setting made since the reference was built is allowed too: the names only this build writes are listed, its lines for
-# them are left out of the comparison, and everything else must still be the same.
 #
 # Usage:  powershell -ExecutionPolicy Bypass -File tools\settings-check.ps1 -RefDll <the build to compare with>
 # The last line is SETTINGS CHECK PASSED or SETTINGS CHECK FAILED.
@@ -321,12 +320,13 @@ public static class WsSettingsCheck
             }
         }
 
-        // (And names the reference does not know, being settings made since: what this build writes of them is left out.)
-        var known = new HashSet<string>(NamesIn(old.Text()), StringComparer.Ordinal);
-        foreach (string key in NamesIn(now.Text())) if (!known.Contains(key)) _made.Add(key);
-        if (_made.Count > 0) Say("new names (the reference does not know them; this build's lines for them are not compared): " + string.Join(", ", new List<string>(_made).ToArray()));
-
         Dictionary<string, object> freshOld = old.Capture();
+        // (Names this build has added: this build writes them and the reference does not, and that is the other difference
+        // allowed. Whether each does what a setting should is asked at the end.)
+        var written = new HashSet<string>(StringComparer.Ordinal);
+        foreach (string line in old.Text().Split('\n')) if (line.IndexOf('=') > 0) written.Add(line.Substring(0, line.IndexOf('=')));
+        foreach (string line in now.Text().Split('\n')) if (line.IndexOf('=') > 0 && !written.Contains(line.Substring(0, line.IndexOf('=')))) _added.Add(line.Substring(0, line.IndexOf('=')));
+        if (_added.Count > 0) Say("added names (this build's lines for them are not compared): " + string.Join(", ", new List<string>(_added).ToArray()));
         var common = new List<string>();
         var onlyNow = new List<string>();
         var onlyOld = new List<string>();
@@ -411,6 +411,29 @@ public static class WsSettingsCheck
         int oldShow = (int)old.Capture()["SkyShow"], nowShow = (int)now.Capture()["SkyShow"];
         Say("skyShow=12 (a view of the conditions): the reference shows view " + oldShow + ", this build view " + nowShow + (oldShow == nowShow ? "" : "  (a difference that is meant; made-up files never ask for a view past 6)"));
         if (nowShow != 12 || now.Text().IndexOf("skyShow=12\r\n", StringComparison.Ordinal) < 0) Fault("this build does not remember the views of the conditions");
+
+        // Each added name by itself: a file that sets it changes what is written for it, and what is written reads back.
+        foreach (string key in _added)
+        {
+            now.Put(fresh);
+            string builtIn = LineOf(now.Text(), key);
+            File.WriteAllText(file, key + "=" + (builtIn == key + "=1" ? "0" : "1") + "\r\n");
+            now.Load.Invoke(null, null);
+            string set = LineOf(now.Text(), key);
+            now.Put(fresh);
+            File.WriteAllText(file, set + "\r\n");
+            now.Load.Invoke(null, null);
+            string again = LineOf(now.Text(), key);
+            Say("added name, by itself: built in " + builtIn + "; set by a file and written " + set + "; read back and written " + again);
+            if (set == builtIn) Fault("setting " + key + " by a file changes nothing");
+            if (again != set) Fault(key + ": what is written does not read back to the same");
+        }
+    }
+
+    static string LineOf(string text, string key)
+    {
+        foreach (string line in text.Split('\n')) if (line.StartsWith(key + "=", StringComparison.Ordinal)) return line.TrimEnd('\r');
+        return "(no line)";
     }
 
     static string Try(Side side, string[] pair)
@@ -449,7 +472,7 @@ public static class WsSettingsCheck
         // The file each writes, as it lands on the disk.
         if (mode != 1)
         {
-            byte[] a = Without(_retired, Written(old, file)), b = Without(_made, Written(now, file));
+            byte[] a = Without(_retired, Written(old, file)), b = Without(_added, Written(now, file));
             if (a == null || b == null || !Equal(a, b)) { Fault(name + ", " + way + ": the settings file written is not the same"); Keep(name, text); }
         }
 
@@ -480,27 +503,17 @@ public static class WsSettingsCheck
         bool bad = false;
         foreach (string key in common)
             if (!Same(a[key], b[key])) { Fault(where + ": " + key + " is " + Show(a[key]) + " in the reference and " + Show(b[key]) + " in this build"); bad = true; }
-        string wroteOld = Without(_retired, old.Text()), wroteNow = Without(_made, now.Text());
+        string wroteOld = Without(_retired, old.Text()), wroteNow = Without(_added, now.Text());
         if (wroteOld != wroteNow) { Fault(where + ": the text of the settings file differs" + FirstDifference(wroteOld, wroteNow)); bad = true; }
-        string snapOld = Without(_retired, old.Snap()), snapNow = Without(_made, now.Snap());
+        string snapOld = Without(_retired, old.Snap()), snapNow = Without(_added, now.Snap());
         if (snapOld != snapNow) { Fault(where + ": the text kept for presets and undo differs" + FirstDifference(snapOld, snapNow)); bad = true; }
         if (bad && text != null) Keep(where, text);
     }
 
-    // Names this build has retired, and names it has that the reference had not.
-    static readonly HashSet<string> _retired = new HashSet<string>(StringComparer.Ordinal), _made = new HashSet<string>(StringComparer.Ordinal);
+    static readonly HashSet<string> _retired = new HashSet<string>(StringComparer.Ordinal), _added = new HashSet<string>(StringComparer.Ordinal);
 
-    static IEnumerable<string> NamesIn(string text)
-    {
-        foreach (string line in text.Split('\n'))
-        {
-            int at = line.IndexOf('=');
-            if (at > 0) yield return line.Substring(0, at);
-        }
-    }
-
-    // The text without the lines of these names. (What the reference wrote is taken without the retired ones, and what this
-    // build wrote without those made since.)
+    // The text without the lines of some names: of what the reference wrote the retired ones are left out, and of what
+    // this build wrote the added ones.
     static string Without(HashSet<string> names, string text)
     {
         if (names.Count == 0 || text == null) return text;
@@ -559,7 +572,7 @@ public static class WsSettingsCheck
             saved[i] = File.Exists(path) ? File.ReadAllBytes(path) : null;
         }
         saved[0] = Without(_retired, saved[0]);
-        saved[1] = Without(_made, saved[1]);
+        saved[1] = Without(_added, saved[1]);
         if (saved[0] == null || saved[1] == null || !Equal(saved[0], saved[1]) || said[0] != said[1]) Fault(name + ": the preset saved is not the same file (" + said[0] + " / " + said[1] + ")");
         old.Put(freshOld); now.Put(fresh);
         string a = (string)old.LoadPreset.Invoke(null, new object[] { "check" }), b = (string)now.LoadPreset.Invoke(null, new object[] { "check" });
