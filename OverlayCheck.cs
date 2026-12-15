@@ -1022,7 +1022,8 @@ namespace WeatherSurfaces
         /// <param name="folder">Where the pictures go, one sheet a scene; null for none.</param>
         /// <param name="only">Only scenes with this in their name; null for all.</param>
         /// <param name="both">Also draw sheets of the overlay compared with.</param>
-        internal static string Run(string stub, string overlay, string against, string approved, string settings, string folder, string only, bool both, out bool passed)
+        /// <param name="hardware">Draw on the graphics card itself, and time the ground's shader on it. Otherwise the processor stands in for one, and nothing is timed.</param>
+        internal static string Run(string stub, string overlay, string against, string approved, string settings, string folder, string only, bool both, bool hardware, out bool passed)
         {
             var said = new StringBuilder();
             passed = false;
@@ -1065,7 +1066,7 @@ namespace WeatherSurfaces
                 }
 
                 MakeWorld();
-                _device = Keep(held, new Device(DriverType.Hardware, DeviceCreationFlags.None));
+                _device = Keep(held, new Device(hardware ? DriverType.Hardware : DriverType.Warp, DeviceCreationFlags.None));
                 _context = _device.ImmediateContext;
                 _vs = Keep(held, new VertexShader(_device, standing[0].Code));
                 _psScene = Keep(held, new PixelShader(_device, standing[1].Code));
@@ -1214,7 +1215,7 @@ namespace WeatherSurfaces
                     }
                 }
 
-                if (string.IsNullOrEmpty(only))
+                if (hardware && string.IsNullOrEmpty(only))
                     SayTimes(said, one_, other, settings);
                 Settings.Restore(builtIn);
                 said.AppendLine("  " + drawn + " scenes drawn" + (other != null ? " twice and compared" : "") + " in " + watch.Elapsed.TotalSeconds.ToString("0.0", CultureInfo.InvariantCulture) + " s, on " + Card());
