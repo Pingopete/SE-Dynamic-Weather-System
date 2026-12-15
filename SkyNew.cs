@@ -159,7 +159,9 @@ namespace WeatherSurfaces
             // known from the maps. sunGives.w is how far over its floor the highest cloud base is: rain is looked for up to there.)
             bool there = CloudMaps.Ready;
             float low = data.TuneF.Y, bases = there ? CloudMaps.BaseHigh - CloudMaps.SlabLow : 0f;
+            float was = data.Planet.W;
             data.Planet.W = low + (there ? CloudMaps.SlabLow : 0f);
+            data.FarOff.X += was - data.Planet.W;       // (how high the camera is over it: see FromHere)
             data.SunGives.W = bases;
             data.More.X = there ? Math.Max(CloudMaps.SlabHigh - CloudMaps.SlabLow - bases, 1f) : 0f;
             // (The density of the old: light is lost at 0.008 of this a metre. 3.125 gives the twenty-fifth part a metre that cumulus has, seen at the steps of a walk; less where the weather is deeper, so that a cloud is as hard to see through on any planet.)

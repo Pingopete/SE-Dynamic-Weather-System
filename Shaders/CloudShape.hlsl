@@ -364,6 +364,34 @@ float ClearAhead(float3 p, float3 dir, int which, inout float size, out float wi
     return got;
 }
 
+#ifdef CLOUD_IN_SKY
+// The same for a line of sight, so far along it. It is seen where the game has let the far world down to, and the cloud is asked for where it stands (see Stood in Sky.cs): over the stretch
+// in which the world comes down, between 30 and some 70 km off, the line goes through the standing world at another slope. No further at a time than to either end of that stretch.
+float ClearOn(float3 dir, float at, int which, inout float size, out float within)
+{
+    float3 p = Stood(dir, at) * at, way = dir;
+    float until = 1e9, longer = 1.0;
+    [branch] if (farOff.z > 0.0)
+    {
+        float3 upward = normalize(p - planet.xyz);
+        float room = 50000.0 - farOff.z * dot(dir, upward), ends = 30000.0 + 0.8 * room;
+        if (at < 30000.0)
+            until = 30000.0 - at;
+        else if (at < ends)
+        {
+            until = ends - at;
+            way += upward * (farOff.z / room);
+            longer = length(way);
+            way /= longer;
+        }
+    }
+
+    float clear = ClearAhead(p - planet.xyz, way, which, size, within);
+    within /= longer;
+    return min(clear / longer, until);
+}
+#endif
+
 // How much of the high sheet there is from its base to a share of its depth.
 float HighUpTo(float y) { return y < 0.25 ? 2.0 * y * y : y < 0.5 ? y - 0.125 : 0.625 - (1.0 - y) * (1.0 - y); }
 

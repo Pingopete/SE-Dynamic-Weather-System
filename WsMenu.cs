@@ -712,7 +712,7 @@ namespace WeatherSurfaces
         {
             AddSection(ref y, "New weather system");
             AddToggle(ref y, "New weather system", () => WeatherState.NewWeather, v => WeatherState.NewWeather = v,
-                "The whole of the new weather, or the whole of the old. On: cloud is made of cells of rising air that are born, grow, rain and die by what the air is like where they are, and everything that comes of them goes by the same cells. Off: everything is as it was before, and nothing of the new is worked out or kept. It can be switched at any time; the picture takes a moment to be made again. Its settings are its own: none of the old cloud's count for it.", Faults.NewClouds);
+                "The whole of the new weather, or the whole of the old. On: cloud is made of cells of rising air that are born, grow, rain and die by what the air is like where they are, and everything that comes of them goes by the same cells. Off: everything is as it was before, and nothing of the new is worked out or kept. It can be switched at any time; the picture takes a moment to be made again. Its settings are its own: none of the old cloud's count for it.", Faults.NewModel, Faults.NewClouds);
             AddSlider(ref y, "Cell size (x)", 0.25f, 3f, 2, () => WeatherState.WxCellSize, v => WeatherState.WxCellSize = v, 1f, null,
                 "New weather only. How far apart the cells of rising air stand, and so how wide clouds can get, as a multiple of what is real for the depth of the planet's weather: at 1 small heaps are about 900 m apart, middling ones 2.5 km and great ones 6 km on a 60 km planet. Moving it puts other cells in the sky at once.");
             AddSlider(ref y, "Cell life (x)", 0.1f, 4f, 2, () => WeatherState.WxCellLife, v => WeatherState.WxCellLife = v, 1f, null,
@@ -921,6 +921,8 @@ namespace WeatherSurfaces
 
 
             AddSection(ref y, "Colour of the air");
+            AddSlider(ref y, "Planet's own sky", 0f, 2f, 2, () => WeatherState.PlanetSky, v => WeatherState.PlanetSky = v, 1f, null,
+                "How much our air takes after the planet you are on. Every planet's author has set the colour, the depth and the brightness of its sky for the game's own air, and ours is made from those same numbers: the alien planet's is green, Mars's the tan of dust, Europa's all but black, and a planet from the Workshop has whatever its author gave it. They colour the sky, the haze over far ground, the sunset and the light that falls on cloud; the cloud itself is white water and ice everywhere. 1: all of it. 0: none, and every planet has the blue air of the Earth-like planet. Between: part of the way. Over 1: more than the author asked for. On the Earth-like planet itself it changes nothing, because that is the planet our air was made for.");
             AddSlider(ref y, "Far cloud reddening", 0f, 1f, 2, () => WeatherState.FarRedden, v => WeatherState.FarRedden = v, 0.5f, null,
                 "How much cloud and rain a long way off are reddened by the air they are seen through. Air takes the blue out of what is seen through it first, then the green: far white cloud goes cream, then pink, then orange, the more air and the more haze there is in front of it. At 1 this is all that the air does, which with a lot of haze set turns every cloud near the horizon a strong orange-pink, in daylight as at sunset. Lower keeps far cloud paler. 0: far cloud keeps its own colour. The ground and ships are not changed by this.");
             AddSlider(ref y, "Sunset colour", 0f, 4f, 2, () => WeatherState.CloudSunset, v => WeatherState.CloudSunset = v, 1f, null,
@@ -993,6 +995,13 @@ namespace WeatherSurfaces
             AddSection(ref y, "Simulation");
             AddToggle(ref y, "Weather runs while the game is paused", () => WeatherState.RunWhilePaused, v => WeatherState.RunWhilePaused = v,
                 "Off: when the game is paused the weather is held as it is. The planet's weather stops, the cloud stops drifting and changing, the gusts stand still and no lightning strikes; it all goes on from where it was when the game does. So a sky you like is still there when you come back. On: the weather goes on running while the game is paused, as it used to.");
+            AddToggle(ref y, "Weather is kept with the world", () => WeatherState.KeepWithWorld, v => WeatherState.KeepWithWorld = v,
+                "On: the weather belongs to the world. Whenever the game saves the world (by itself, by hand, on quitting, or under another name) the weather is saved with it, in one file of the plugin's own in the world's folder (WeatherSurfaces.bin), and when the world is loaded again it goes on exactly from there. Leave a world without saving and its weather goes back to the last save with the rest of it; bring back one of the game's backups and the weather of that moment comes back too. In a world that somebody else saves (you joined a server or a friend) the file is kept in the plugin's own folder instead, written every few minutes and as you leave.\nOff: nothing is put into the world's folder, the game clears away what was there at its next save, and the weather begins afresh each time the world is loaded.", Faults.WorldKeeping);
+            MyGuiControlLabel kept = Label(string.Empty, new Vector2(Left, y), 0.48f, "White");
+            kept.OriginAlign = MyGuiDrawAlignEnum.HORISONTAL_LEFT_AND_VERTICAL_TOP;
+            Add(kept);
+            _readouts.Add(new ReadoutBinding(kept, () => "Kept with the world: " + (Faults.WorldKeeping.Stopped ? Faults.Brief(Faults.WorldKeeping) : WorldStore.Status)));
+            y += 0.022f;
 
             AddSection(ref y, "Cost");
             AddSlider(ref y, "Draw scale (1/x)", 1f, 8f, 0, () => WeatherState.CloudScale, v => WeatherState.CloudScale = v, 2f, null,
@@ -1404,6 +1413,7 @@ namespace WeatherSurfaces
                 sb.AppendLine("Render pass hooks NOT active; only the simple fallback look is drawn.");
             sb.AppendLine(Planets.Line());
             sb.AppendLine(PlanetFactors.Line());
+            sb.Append("Weather kept with the world: ").AppendLine(WorldStore.Status);
 
             sb.Append("Wind heading ").Append(WeatherState.WindAngleNow.ToString("0", CultureInfo.InvariantCulture))
                 .Append(" at ").Append(WeatherState.WindSpeedNow.ToString("0.0", CultureInfo.InvariantCulture)).Append(" m/s, falling at ")

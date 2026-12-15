@@ -254,6 +254,7 @@ namespace WeatherSurfaces
         public static float SnowDriftFar = 300f;    // how far from the camera it is drawn, metres
         public static float SnowDriftWind = 7f;     // the wind near the ground it begins at, m/s
         public static float FarRedden = 0.5f;       // how much far cloud and rain are reddened by the air they are seen through (1 = all that the air does)
+        public static float PlanetSky = 1f;         // how much of the planet's own sky our air takes: its colours, thickness and height as its author wrote them (1 = all, 0 = the Earth-like planet's everywhere)
         public static float SnowFlakes = 3f;        // how many flakes are seen falling close by, where it snows hardest (the rain's is RainStreaks)
         public static float SnowFlakeSize = 1f;     // how big a flake is drawn, as a scale
         public static float SnowFlakeGrow = 1f;     // how much bigger far flakes are drawn than they are
@@ -414,6 +415,10 @@ namespace WeatherSurfaces
         // and the lightning all stand still, and go on from where they were.
         public static bool RunWhilePaused;
 
+        // Whether the weather is kept with the world: what the plugin's parts hand over goes into a file of ours in the world's
+        // folder whenever the game saves, and is read back when the world is loaded (WorldStore.cs).
+        public static bool KeepWithWorld = true;
+
         /// <summary>The weather is being held still just now, because the game is paused.</summary>
         public static bool Held
         {
@@ -473,7 +478,8 @@ namespace WeatherSurfaces
         /// line, and not read from the light volume, whatever GroundShadowFromVolume says. The volume stays in use for
         /// everything else.
         /// FarShiftOff: the cloud base and the rain under it are not moved to follow the game's flattening of ground
-        /// more than 30 km off (`flat` in the sky's shader is 0).
+        /// more than 30 km off (`flat` in the sky's shader is 0), nor is anything let down with it where the planet's
+        /// average radius is under its low ground (farOff.z is 0).
         /// </summary>
         public static float FarShadowNoVolume = 0f, FarShiftOff = 0f;
 

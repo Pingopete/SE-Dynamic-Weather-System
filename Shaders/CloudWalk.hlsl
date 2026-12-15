@@ -31,6 +31,7 @@
         float outAt = from, outBy = 0.0;            // the last place that was clear, and how far it was from there to the cloud
         float hitAt = -1.0, hitBy = 0.0;            // beyond it, a place that is in cloud, and how far inside (less than nothing: none has been found)
         float pace = stepNear, looks = 0.0;         // in cloud: how long the next step is
+        float hides = stepNear;                     // and how long a step there is that hides about half of what is behind it (CloudPace, at the last place in cloud)
         float iceTo = from, iceSize = 2.0;          // how far along the line the high sheet has been seen to; which of the smaller copies of the map was read for it last (see cloudSize)
         float longer = log2(1.0 + 2.0 * stepGrow);  // (the stretches of the ice: each two ordinary steps long)
         bool lit = false;
@@ -81,8 +82,8 @@
             float at = icy ? iceTo : edge, ordinary = stepNear + stepGrow * at;
             [branch] if (icy || (!inside && hitAt < 0.0))
             {
-                // Clear air above, below and between clouds: to its end in one go (ClearAhead). No step near the cloud goes further than a seventh of the way the line has to go through it.
-                float within, size = icy ? iceSize : cloudSize, clear = ClearAhead(dir * at - planet.xyz, dir, icy ? 1 : 0, size, within);
+                // Clear air above, below and between clouds: to its end in one go (ClearOn). No step near the cloud goes further than a seventh of the way the line has to go through it.
+                float within, size = icy ? iceSize : cloudSize, clear = ClearOn(dir, at, icy ? 1 : 0, size, within);
                 bool may = icy ? MayHigh : MayLow;
                 if (icy)
                     iceSize = size;
@@ -109,8 +110,10 @@
             }
 
             float least = max(ordinary * 0.3, 6.0 * scaled3.x), stride = min(pace, max(last - edge, 1.0));
-            float t = inside ? edge + stride * 0.5 : edge;
-            float3 p = dir * t, rel = p - planet.xyz;
+            // (In cloud a step is looked at where the light that is seen of it comes from: its middle, if it is short; not deeper in than half of what hides a thing, if it is long. A long step
+            // from far off was looked at in its dark middle, a short one at its bright surface, and a level sheet seen from orbit had bright rings where the steps were short.)
+            float t = inside ? edge + min(stride, hides) * 0.5 : edge;
+            float3 p = Stood(dir, t) * t, rel = p - planet.xyz;       // (where the place stands, put back up where the game lets the far world down; `t` is still how far off it is seen)
             [branch] if (icy)
             {
                 // A stretch of the ice: what is left of it.
@@ -118,14 +121,15 @@
                 until2 = max(until2, iceTo + 1.0);
                 if (!passed)
                     until2 = min(until2, max(really, iceTo + 1.0));
-                float climbs = length(dir * until2 - planet.xyz) - length(dir * iceTo - planet.xyz);
+                float3 first = Stood(dir, iceTo) * iceTo, other = Stood(dir, until2) * until2;
+                float climbs = length(other - planet.xyz) - length(first - planet.xyz);
                 t = 0.5 * (iceTo + until2);
                 stride = until2 - iceTo;
                 iceTo = until2;
-                p = dir * t;
+                p = 0.5 * (first + other);
                 rel = p - planet.xyz;
                 LookRise = abs(climbs);
-                LookWay = dir * (climbs < 0.0 ? -stride : stride);
+                LookWay = climbs < 0.0 ? first - other : other - first;
             }
 
             float h, rainy, open;
@@ -161,9 +165,10 @@
                     continue;
                 }
 
+                hides = CloudPace();
                 if (!inside)
                 {
-                    pace = max(CloudPace(), 0.12 * ordinary);
+                    pace = max(hides, 0.12 * ordinary);
                     bool veil = deep <= 0.0;
                     if (!veil && deep > 0.15 * pace && edge - outAt > 0.15 * pace)
                     {
@@ -300,8 +305,8 @@
                 else if (snowy.w > 0.001 && tuneC.z > 0.5)
                 {
                     float passes = abs(airHere - AirOut(rel, dir)) * tuneF.x;
-                    float3 left = exp(-float3(5.8e-6, 13.5e-6, 33.1e-6) * (8000.0 / tuneF.x) * tuneE.z * min(passes, 400000.0 * scaled.x));
-                    warms = lerp(1.0, clamp(left / max(dot(left, float3(0.3, 0.5, 0.2)), 1e-4), 0.25, 2.5), snowy.w);
+                    float3 left = exp(-airStops.rgb * (8000.0 / tuneF.x * tuneE.z) * min(passes, 400000.0 * scaled.x));
+                    warms = lerp(1.0, Evened(clamp(left / max(dot(left, float3(0.3, 0.5, 0.2)), 1e-4), 0.25, 2.5)), snowy.w);
                 }
             }
 

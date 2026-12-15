@@ -70,6 +70,11 @@
       <HintPath>$(GameBin)\VRage.Render.dll</HintPath>
       <Private>false</Private>
     </Reference>
+    <!-- (The game ships it and uses it itself. Eight sums at a time, for the new weather model: AirModel.Wide.cs.) -->
+    <Reference Include="System.Numerics.Vectors">
+      <HintPath>$(GameBin)\System.Numerics.Vectors.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
     <Reference Include="SharpDX">
       <HintPath>$(GameBin)\SharpDX.dll</HintPath>
       <Private>false</Private>

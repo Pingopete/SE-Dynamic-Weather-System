@@ -12,7 +12,8 @@ namespace WeatherSurfaces
     /// from where it stood is left here by its owner as the old copy unloads (Leave), sent across when the unload
     /// is done (Send), and taken up by the same owner in the new copy (Arrive, then Take). Owners so far: the
     /// weather model's whole state, the planet record's survey and which planets it held, the registry of stopped
-    /// parts, the drift of the cloud's lumps, and which set of shader files the game last loaded.
+    /// parts, the drift of the cloud's lumps, which set of shader files the game last loaded, and everything that is
+    /// kept with the world (WorldStore.cs).
     ///
     /// The two copies share no types of the plugin's, so everything left here is made only of the framework's own
     /// types (numbers, strings, arrays of them). Each owner checks what it takes: a thing left by a build that
