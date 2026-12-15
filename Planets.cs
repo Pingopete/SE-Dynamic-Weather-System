@@ -854,7 +854,8 @@ namespace WeatherSurfaces
             CultureInfo c = CultureInfo.InvariantCulture;
             if (frame.Bare != null)
                 return "No air here, so no weather: \"" + frame.Bare.Name + "\" has no atmosphere."
-                    + (frame.Sky == null ? "" : " The cloud of \"" + frame.Sky.Name + "\" is seen from here, " + (frame.SkyDistance / 1000.0).ToString("0", c) + " km off.");
+                    + (frame.Sky == null ? "" : Sky.InPlanetsSky(frame) ? " It stands in the sky of \"" + frame.Sky.Name + "\", and none of that sky is drawn while you are here."
+                        : " The cloud of \"" + frame.Sky.Name + "\" is still seen from here, its middle " + (frame.SkyDistance / 1000.0).ToString("0", c) + " km off.");
             if (frame.Sky == null)
                 return "No air here, so no weather: you are in open space.";
             // (For the two seconds it takes to go over from one planet's weather to another's, or for as long as one stands in the other's air.)

@@ -10,7 +10,13 @@
 #     it is set times the one factor its mark names, no more and no less, at four sizes;
 #   - the two roles (the planet whose sky is drawn, the body the camera stands on) as the rule gives them for a camera
 #     taken through a list of places about a made-up planet with air and an airless moon beside it: on the ground,
-#     20 km and 100 km up, on the moon, 5, 5.5 and 7 radii out, and back on the ground.
+#     20 km and 100 km up, on the moon, 5, 5.5 and 7 radii out, and back on the ground;
+#   - no air, no weather (NoAirCheck.cs): a table of made-up places with the answer expected at each - the stock planet, its
+#     airless moon at several distances, a moon with air of its own, Triton, planets whose definitions leave fields out, deep
+#     space - and at every one of them what each part that lets something fall, land, lie, blow, flash or sound makes of the
+#     hardest weather set by hand; and how much air there is over a planet's ground against the stock planet;
+#   - that nothing in the sources has gone back to asking the game's own air, or the strength as it is set, where it should
+#     be asking whether there is air here for weather.
 #
 # Usage:  powershell -ExecutionPolicy Bypass -File tools\planet-check.ps1
 # The last line is PLANET CHECK PASSED or PLANET CHECK FAILED.
@@ -161,6 +167,34 @@ $want = @(
 Must ($got.Count -eq $want.Count) "there are $($want.Count) places"
 for ($n = 0; $n -lt [Math]::Min($got.Count, $want.Count); $n++) {
     Must ($got[$n] -eq $want[$n]) ("as expected: " + $want[$n].Split(":")[0])
+}
+
+Write-Output "No air, no weather:"
+$noAir = $plugin.GetType("WeatherSurfaces.NoAirCheck")
+if ($noAir -eq $null) { Must $false "this build has no NoAirCheck" }
+else {
+    $lines = @(([string]$noAir.GetMethod("Run", $all).Invoke($null, $null)) -split "`n")
+    $lines | ForEach-Object { Write-Output $_ }
+    $faults += @($lines | Where-Object { $_ -match "^  FAULT" }).Count
+    Must (@($lines | Where-Object { $_ -match "^  ok" }).Count -ge 80) "the table was gone through to its end"
+}
+
+# The one answer is Planets.AirHere, and what falls, lands, blows or sounds goes by StrengthHere, StormHere, WeatherAir and
+# WeatherDensity, which have it in them. The raw three (the strength as it is set, and the air as the game has it) are for
+# the places that set them, work them out or say them, which are these.
+Write-Output "Who reads the strength as it is set and the air as the game has it:"
+$may = @{
+    "WeatherState.cs" = "works them out"; "Commands.cs" = "sets the strength, and says it"; "WsMenu.cs" = "its sliders, and what it says"
+    "SettingsTable.cs" = "keeps the strength set by hand"; "Sky.cs" = "a made-up day to take the constants of (DumpGame)"
+    "OverlayCheck.cs" = "a check"; "NoAirCheck.cs" = "a check"; "ConditionsCheck.cs" = "a check"
+}
+$root = Join-Path $PSScriptRoot ".."
+foreach ($file in (Get-ChildItem $root -Filter *.cs | Sort-Object Name)) {
+    $found = @(Select-String -LiteralPath $file.FullName -Pattern "\bWeatherState\.(Intensity|AirPressure|AirDensity)\b" | Where-Object { $_.Line.TrimStart() -notmatch "^//" })
+    if ($found.Count -eq 0) { continue }
+    $why = $may[$file.Name]
+    $where = ($found | ForEach-Object { $_.LineNumber }) -join ", "
+    Must ($why -ne $null) $(if ($why) { "$($file.Name): $($found.Count) ($why)" } else { "$($file.Name) reads them, at line $where : it should go by StrengthHere, StormHere, WeatherAir or WeatherDensity" })
 }
 
 if ($faults -eq 0) { Write-Output "PLANET CHECK PASSED" } else { Write-Output "PLANET CHECK FAILED ($faults faults)"; exit 1 }

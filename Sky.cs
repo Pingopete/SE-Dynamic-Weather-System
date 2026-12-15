@@ -418,7 +418,7 @@ float3 SunlightOut(float3 rel)
     [branch] if (up <= 3.0)
         return Sunlight(rel);
 
-    float ratio = lerp(tuneG.w, tuneF.y / tuneF.x, smoothstep(3.0, 6.0, up));
+    float ratio = lerp(tuneG.w, tuneF.y / tuneF.x, smoothstep(3.0, 4.6, up));
     float c = dot(rel, sun.xyz) / r, X = ratio + up, here = exp(-up), a = sqrt(1.5707963 * X);
     float through = here * a / ((a - 1.0) * abs(c) + 1.0);
     if (c < 0.0)

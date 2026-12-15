@@ -36,14 +36,17 @@ namespace WeatherSurfaces
         //
         // Near the ground the world is taken to be as wide as the Earth whatever size it is (WorldRatio): that gives the edge of
         // night its colours. But it also puts whatever is far out in space into the planet's shadow a few degrees past the edge
-        // of night, as if the planet were as large as that: on a moon, or on a ship well out, the sun went out for a good third
-        // of each turn round the planet. So from three depths of air up to six it goes over to the planet's own size. A place
-        // further out loses the sun only where the planet really stands in front of it.
+        // of night, as if the planet were as large as that: on the game's Moon the sun was out for four tenths of each turn
+        // round the planet, where the planet really hides it for one tenth. So from three depths of air up to where the air is
+        // gone it goes over to the planet's own size. A place further out loses the sun only where the planet stands in front
+        // of it, and has it reddened only where it comes through the planet's air.
         private static double RatioOut(double ratio, double own, double up)
         {
-            double t = Math.Min(Math.Max((up - 3.0) / 3.0, 0.0), 1.0);
+            double t = Math.Min(Math.Max((up - 3.0) / (AirGone - 3.0), 0.0), 1.0);
             return ratio + (own - ratio) * (t * t * (3.0 - 2.0 * t));
         }
+
+        private const double AirGone = 4.6;     // so many depths up the air has thinned to a hundredth, and is counted as gone
 
         // ---- a body in the planet's own cloud --------------------------------------------------------------------------
 
@@ -53,7 +56,7 @@ namespace WeatherSurfaces
         {
             PlanetFacts sky = frame.Sky;
             double cloud = use.SkyHeight + use.SkyDepth + Math.Max(sky.MaxRadius - frame.LowGround, 0f);
-            double air = 4.6 * Math.Max(use.AirDepth, use.AirMist > 0.01f ? use.AirMistHeight : 0f);
+            double air = AirGone * Math.Max(use.AirDepth, use.AirMist > 0.01f ? use.AirMistHeight : 0f);
             return Math.Max(frame.LowGround + Math.Max(cloud, air), sky.Radius + sky.AirLimit);
         }
 

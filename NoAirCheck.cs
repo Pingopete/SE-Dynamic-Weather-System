@@ -321,6 +321,8 @@ namespace WeatherSurfaces
                     string says = Planets.NoAirSays();
                     if (place.Weather ? says.Length > 0 : !says.StartsWith(place.Says, StringComparison.Ordinal) || frame.Bare != null && says.IndexOf("\"" + frame.Bare.Name + "\" has no atmosphere", StringComparison.Ordinal) < 0)
                         wrong.Add("it says: " + (says.Length > 0 ? says : "nothing"));
+                    if (place.At.Length > 0 && place.Cloud.Length > 0 && place.InSky == says.Contains("is still seen from here"))
+                        wrong.Add("it says of the planet's cloud: " + says);
 
                     if (frame.Bare != null)
                         Neighbour(place, frame, wrong);
@@ -385,24 +387,37 @@ namespace WeatherSurfaces
             if (frame.Sky == null || place.InSky)
                 return;
 
-            // Sunlight on it, through a whole turn of the sun: white wherever the planet is not in front of it. (A margin of eight
-            // degrees round the planet's rim is left out: there the light does come through its air, as in an eclipse.)
-            Vector3D from = place.Camera - frame.Sky.Centre;
-            double hides = Math.Asin(Math.Min(frame.LowGround / from.Length(), 1.0)) * 180.0 / Math.PI;
-            for (double turn = 0.0; turn < 172.0 - hides; turn += 2.0)
+            // Sunlight on it, through half a turn of the sun (the other half is the same): as it is where the planet does not
+            // stand in front of it, less what it loses on its way through the planet's air, which is added up here along the
+            // line itself; and none from behind the planet.
+            Vector3D from = place.Camera - frame.Sky.Centre, over = Vector3D.Normalize(from), aside = Vector3D.Normalize(Vector3D.CalculatePerpendicularVector(from));
+            double hides = 180.0 - Math.Asin(Math.Min(frame.LowGround / from.Length(), 1.0)) * 180.0 / Math.PI;
+            for (double turn = 0.0; turn <= 180.0; turn += 1.0)
             {
-                Vector3D aside = Vector3D.Normalize(Vector3D.CalculatePerpendicularVector(from));
-                var sun = (Vector3)(Vector3D.Normalize(from) * Math.Cos(turn * Math.PI / 180.0) + aside * Math.Sin(turn * Math.PI / 180.0));
-                Vector3 tint = Sky.SunTintAt(from, frame.LowGround, sun);
-                if (Math.Min(tint.X, Math.Min(tint.Y, tint.Z)) < 0.98f)
-                {
-                    wrong.Add("with the sun " + N(turn) + " degrees from overhead the planet's air takes " + N(100f * (1f - tint.Z), "0") + "% of its blue");
-                    return;
-                }
-            }
+                if (Math.Abs(turn - hides) < 1.0)
+                    continue;
+                double along = Math.Cos(turn * Math.PI / 180.0);
+                float got = Sky.SunTintAt(from, frame.LowGround, (Vector3)(over * along + aside * Math.Sin(turn * Math.PI / 180.0))).Z;
+                double wanted = turn > hides ? 0.0 : BlueLeft(from.Length(), along, frame.LowGround);
+                if (Math.Abs(got - wanted) < 0.02)
+                    continue;
 
-            if (Sky.SunTintAt(from, frame.LowGround, (Vector3)(-Vector3D.Normalize(from))).X > 0.001f)
-                wrong.Add("the sun shines through the planet");
+                wrong.Add("with the sun " + N(turn) + " degrees from overhead " + N(100.0 * got, "0") + "% of its blue is left, and it should be " + N(100.0 * wanted, "0") + "% (the planet hides it from " + N(hides, "0") + ")");
+                return;
+            }
+        }
+
+        // How much of the blue of sunlight is left after the planet's air, at a place so far from the planet's middle with the
+        // sun so far from overhead (the cosine of it): the air along the line to the sun, a short piece at a time.
+        private static double BlueLeft(double far, double along, double lowGround)
+        {
+            Resolved use = Resolved.Now;
+            const double piece = 200.0;
+            double air = 0.0;
+            for (double gone = 0.5 * piece; gone < 2.0 * (far + lowGround); gone += piece)
+                air += Math.Exp(-(Math.Sqrt(far * far + gone * gone + 2.0 * far * gone * along) - lowGround) / use.AirDepth);
+            double more = Math.Max(air * piece / use.AirDepth - Math.Exp(-(far - lowGround) / use.AirDepth), 0.0);
+            return Math.Exp(-0.26 * use.Air.Takes.Z * use.CloudSunset * more);
         }
 
         // ---- how much air ----------------------------------------------------------------------------------------------
