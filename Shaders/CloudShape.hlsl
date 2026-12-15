@@ -196,6 +196,7 @@ static float LookWide = 0.0;
 // How many metres up or down that stretch goes. The high sheet is thin for its width, and what a stretch meets of it is worked out from its top to its bottom, not from one place in it:
 // so it does not matter where the looks fall, and a few long ones are enough.
 static float LookRise = 0.0;
+static float3 LookWay = 0.0;            // and the whole of the stretch, from its lower end to its upper
 
 // What the asker wants to know of: the low cloud, the high sheet with the anvils; and which of them the last ClearAhead found can be where it was asked.
 static bool AskLow = true, AskHigh = true, MayLow = true, MayHigh = true;
@@ -389,7 +390,8 @@ float HighAt(float3 p, float away, bool fine)
     {
         float4 f1 = CloudFloor.SampleLevel(Smooth, float3(uv, s.level * 4.0 + 1.0), 0), one = edgeOne[3], two = edgeTwo[3], all = edgeAll[3];
         float3 wind = nestE[(uint)s.level].xyz * f1.x + nestN[(uint)s.level].xyz * f1.y, along = normalize(wind + 1e-3);
-        float3 at = p - along * dot(p, along) * (1.0 - 1.0 / max(all.z, 1.0));
+        // (At the middle of that part of the stretch which is in the sheet, wherever the stretch began and ended.)
+        float3 in_ = p + LookWay * (rises > 0.01 ? (0.5 * (from + to) - y) / (2.0 * rises) : 0.0), at = in_ - along * dot(in_, along) * (1.0 - 1.0 / max(all.z, 1.0));
         n = EdgeMoves(at, wind, s.w, one, 0.0, EdgeSeen(away, one.x * 2.0), float3(0.13, 0.71, 0.47)) / (0.2 * one.x) * 1.2;
         if (fine)
             n += EdgeMoves(at, wind, s.w, two, 0.0, EdgeSeen(away, two.x * 2.0), float3(0.83, 0.29, 0.61)) / (0.2 * two.x) * 0.5;

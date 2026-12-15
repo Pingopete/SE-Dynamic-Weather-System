@@ -60,8 +60,8 @@
             }
 
             bool beyondIt = !passed && edge >= really;
-            float settled = ends ? last : inside ? edge : outAt, number = floor(log2(1.0 + iceTo * stepGrow / stepNear) / longer + 1e-3);
-            float iceFrom = (exp2(number * longer) - 1.0) * stepNear / stepGrow, iceEnds = (exp2((number + 1.0) * longer) - 1.0) * stepNear / stepGrow;
+            float settled = ends ? last : inside ? edge : outAt;
+            float iceEnds = (exp2((floor(log2(1.0 + iceTo * stepGrow / stepNear) / longer + 1e-3) + 1.0) * longer) - 1.0) * stepNear / stepGrow;
             bool icy = iceTo < settled - 1.0 && (ends || inside || settled >= iceEnds) || beyondIt;
             if (ends && !icy)
             {
@@ -90,8 +90,9 @@
                     cloudSize = size;
                 [branch] if (!may)
                 {
+                    // (Never by more than it is clear for: a step that was made a little longer ended inside the cloud, and that place was taken for its surface.)
                     tally.w += 1.0;
-                    clear = max(clear, 0.05 * ordinary);
+                    clear = max(clear, 1.0);
                     if (icy)
                         iceTo += clear;
                     else
@@ -112,18 +113,19 @@
             float3 p = dir * t, rel = p - planet.xyz;
             [branch] if (icy)
             {
-                // A stretch of the ice: what is left of it, at the place on the sheet that the whole of it stands for.
+                // A stretch of the ice: what is left of it.
                 float until2 = min(iceEnds, beyondIt ? min(really, last) : settled);
                 until2 = max(until2, iceTo + 1.0);
                 if (!passed)
                     until2 = min(until2, max(really, iceTo + 1.0));
-                float one = length(dir * iceTo - planet.xyz), two = length(dir * until2 - planet.xyz);
+                float climbs = length(dir * until2 - planet.xyz) - length(dir * iceTo - planet.xyz);
                 t = 0.5 * (iceTo + until2);
                 stride = until2 - iceTo;
                 iceTo = until2;
-                rel = normalize(dir * (0.5 * (iceFrom + iceEnds)) - planet.xyz) * (0.5 * (one + two));
-                p = rel + planet.xyz;
-                LookRise = abs(one - two);
+                p = dir * t;
+                rel = p - planet.xyz;
+                LookRise = abs(climbs);
+                LookWay = dir * (climbs < 0.0 ? -stride : stride);
             }
 
             float h, rainy, open;
@@ -209,6 +211,7 @@
                     float h2, r2, o2;
                     LookWide = reach;
                     LookRise = reach * climbs;
+                    LookWay = sun.xyz * reach;
                     LookPlain = j > 1;
                     between += Cloud(p + sun.xyz * (gone + reach * 0.5), false, t, h2, r2, o2) * reach * (1.0 + 1.2 * r2);
                     gone += reach;
@@ -270,10 +273,15 @@
                 skyOpen += (1.0 - skyOpen) * side;
                 float evenly = (1.0 - 0.3 * rainy) * (0.3 + 0.7 * open) * tuneC.y;
                 float fromOver = skyOpen * 2.2 * lerp(0.4, 1.0, h) * evenly;
+                // (And the sunlight that has found its way down through all the cloud overhead, thrown about so often that it comes from everywhere: it fails with how much cloud that is, not with its square.
+                // It is what there is to see by under a closed sky, and the reason that a fair heap has a light grey foot, a deck a darker one, and a storm the darkest. `over` is half of what light loses.)
+                sunlight += sunShows * saturate(dot(normalize(rel), sun.xyz) * 2.0) * 0.3 * (1.0 - exp(-0.3 * over)) / (1.0 + 0.22 * over);
+                if (icy)
+                    sunlight *= 0.8;
                 float groundLit = 1.0;
                 [branch] if (inVolume)
                     groundLit = lerp(0.33, 1.0, Passes(max(VolShade(planet.xyz + rel * (planet.w * scaled2.z / length(rel))), 0.0)));
-                shade = float4(sunlight, fromOver, fromOver * sunShows, lerp(1.0, 0.3, h) * evenly * groundLit);
+                shade = float4(sunlight, fromOver, fromOver * 0.6 * sunShows, lerp(1.0, 0.3, h) * evenly * groundLit);
 
                 // (Haze where the air is not walked, and what the air in front takes out of the light: as for the old cloud.)
                 hazes = 0.0;

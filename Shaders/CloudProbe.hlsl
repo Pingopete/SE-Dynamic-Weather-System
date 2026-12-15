@@ -7,7 +7,7 @@
             float within, stride = 80.0 * scaled3.x + 0.04 * t, clear = ClearAhead(dir * t - planet.xyz, dir, 2, cloudSize, within);
             if (clear > stride || !(MayLow || MayHigh))
             {
-                t += max(clear, 0.1 * stride);
+                t += max(clear, 1.0);
                 continue;
             }
 
