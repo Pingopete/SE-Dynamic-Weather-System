@@ -93,7 +93,8 @@ namespace WeatherSurfaces
                 text.Append(c.Dust >= 0.5f ? ", a dust storm" : ", dust in the air");
             text.Append(", ").Append(Wind(ref c, ref compass));
 
-            if (c.Low >= 0.02f && !inCloud)
+            // (Where there is hardly a cloud, how high its base is tells nobody anything.)
+            if (c.Low >= KindLimit.Scattered && !inCloud)
                 text.Append(below ? "; base " + Metres(c.Base - ground) : "; its top " + Metres(ground - WeatherKinds.SheetTop(ref c)) + " below you");
             text.Append("; ").Append(Math.Round(c.Air - 65f * ground / Math.Max(depth, 1f)).ToString("0", Plain)).Append(" degrees");
             return text.ToString();

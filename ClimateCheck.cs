@@ -613,7 +613,11 @@ namespace WeatherSurfaces
             for (int k = 0; k < WeatherKinds.Count; k++)
                 Row("  by kind: " + WeatherKinds.Names[k], kinds.Select(n => N(tallies[n].Percent(tallies[n].Days, (WeatherKind)k), "0.0") + "  "));
             Say(string.Empty);
-            Say("INSIDE WHAT IS WANTED: " + inside + " of " + all + " figures.");
+            Say("Hours misplaced (of a kind that there are more of than is wanted, in a hundred):");
+            Row(string.Empty, kinds.Select(n => ClimateKind.All[n].Name + "  "));
+            Row("misplaced", kinds.Select(n => N(Misplaced(tallies[n], ClimateKind.All[n]), "0.0") + "  "));
+            Say(string.Empty);
+            Say("INSIDE WHAT IS WANTED: " + inside + " of " + all + " figures; over the whole planet " + N(kinds.Sum(n => tallies[n].Share * Misplaced(tallies[n], ClimateKind.All[n])), "0.0") + " of 100 hours are misplaced.");
             // (How far the count can be trusted: the same for the first half of it and for the second.)
             double worst = 0.0;
             string where = string.Empty;
@@ -636,7 +640,7 @@ namespace WeatherSurfaces
             Say("How it comes and goes (an hour is " + N(minutes, "0.##") + " min of the player's time):");
             Row(string.Empty, kinds.Select(n => ClimateKind.All[n].Name + "  "));
             Row("of the time it falls, %", kinds.Select(n => N(100.0 * tallies[n].Falling / Math.Max(tallies[n].Looks, 1e-9), "0.0") + "  "));
-            Row("it begins to fall, a day", kinds.Select(n => N(tallies[n].Starts / Math.Max(tallies[n].DaysLooked, 1e-9), "0.0") + "  "));
+            Row("it begins to fall, a day", kinds.Select(n => N(tallies[n].Starts / Math.Max(tallies[n].DaysLooked, 1e-9), "0.00") + "  "));
             Row("places nothing fell on, %", kinds.Select(n => N(100.0 * tallies[n].Never / Math.Max(tallies[n].Share, 1e-9), "0.0") + "  "));
             for (int k = 0; k < Spells; k++)
             {
@@ -685,6 +689,12 @@ namespace WeatherSurfaces
         private static readonly string[] DayNames = { "fair days", "grey, dry days", "wet, no thunder", "days with thunder", "with frequent thunder" };
 
         private static double Fair(Tally of, double[] all) => of.Percent(all, WeatherKind.Clear, WeatherKind.Scattered);
+
+        // How many hours in a hundred are of a kind that the climate has more of than is wanted: one figure for how far off a climate is, and 0 where all twelve are inside.
+        private static double Misplaced(Tally of, ClimateKind kind)
+        {
+            return Enumerable.Range(0, WeatherKinds.Count).Sum(k => Math.Max(of.Percent(of.Hours, (WeatherKind)k) - kind.Hours[k].Most, 0.0));
+        }
 
         private static double Falls(Tally of, double[] all) => of.Percent(all, WeatherKind.Drizzle, WeatherKind.Steady, WeatherKind.Showers, WeatherKind.Thunder, WeatherKind.ManyThunder, WeatherKind.Snow);
 

@@ -20,11 +20,12 @@
 #   -DayHours how long the planet's day is; 0: the sun stands still (then an hour is 5 minutes, as on a planet with a day of two hours)
 #   -Air      how thick the air is at the ground, next to the stock planet's; -Gravity: in g
 #   -Speed    how fast the weather's clock runs next to the world's (the setting's value if not given)
+#   -Against  the .tsv of an earlier count: what has moved since is told at the end (by half a point or more, or in or out of what is wanted)
 #   -Words    only says the made-up scenes in words and tries the sorting. The last line is then WEATHER WORDS PASSED or FAILED.
 #
 # It runs on several threads but on no graphics card. 100 days of two hours on a planet of 60 km take some two minutes.
 #
-# Usage:  powershell -ExecutionPolicy Bypass -File tools\climate-check.ps1 [-Days 100] [-Seed 1] [-Radius 60000] [-DayHours 2] [-Ground mixed] [-SettingsFile <file>] [-Set "SkySystems=7"] [-Out docs-storm] [-Tag -b] [-NoPictures]
+# Usage:  powershell -ExecutionPolicy Bypass -File tools\climate-check.ps1 [-Days 100] [-Seed 1] [-Radius 60000] [-DayHours 2] [-Ground mixed] [-SettingsFile <file>] [-Set "SkySystems=7"] [-Out docs-storm] [-Tag -b] [-Against docs-storm\climate.tsv] [-NoPictures]
 # The last line is CLIMATE COUNTED (with how many of the figures are inside what is wanted) or CLIMATE CHECK FAILED.
 param(
     [string]$PluginDll = (Join-Path $PSScriptRoot "..\bin\Debug\net48\Weather Surfaces.dll"),
@@ -43,6 +44,7 @@ param(
     [string]$Tag = "",
     [string]$Set = "",
     [string]$SettingsFile = "",    # the settings to run with (a copy of settings.txt); the built-in ones if not given. It is only read.
+    [string]$Against = "",
     [switch]$NoPictures,
     [switch]$Words
 )
@@ -123,6 +125,21 @@ if ($Words) {
     # (Some thirty things are looked at. Fewer lines than that means the check stopped part of the way.)
     if ($faults -eq 0 -and $passes -ge 30) { Write-Output "WEATHER WORDS PASSED ($passes things looked at)" } else { Write-Output "WEATHER WORDS FAILED ($faults faults, $passes passed)"; exit 1 }
     exit 0
+}
+if ($Against -and $folder) {
+    $was = @{}
+    Import-Csv -Delimiter "`t" $Against | ForEach-Object { $was["$($_.climate), $($_.of), $($_.what)"] = $_ }
+    $number = { param($text) [double]::Parse($text, [Globalization.CultureInfo]::InvariantCulture) }
+    Write-Output "What has moved since $(Split-Path $Against -Leaf):"
+    foreach ($now in Import-Csv -Delimiter "`t" (Join-Path $folder "climate$Tag.tsv") | Where-Object { $_.holds }) {
+        $name = "$($now.climate), $($now.of), $($now.what)"; $then = $was[$name]
+        if ($then -eq $null) { Write-Output "  $name`: new, $($now.counted)"; continue }
+        $a = & $number $then.counted; $b = & $number $now.counted
+        if ([Math]::Abs($b - $a) -ge 0.5 -or $then.holds -ne $now.holds) {
+            $says = if ($now.holds -eq "yes") { if ($then.holds -eq "yes") { "" } else { "now inside" } } else { "$($now.holds) than the $($now.least) to $($now.most) wanted" }
+            Write-Output ("  {0,-48} {1,7:0.00} -> {2,7:0.00}  {3}" -f $name, $a, $b, $says)
+        }
+    }
 }
 $inside = @($lines | Where-Object { $_ -match "^INSIDE WHAT IS WANTED" })
 if ($faults -eq 0 -and $inside.Count -eq 1) { Write-Output ("CLIMATE COUNTED: " + $inside[0].Substring(23)) } else { Write-Output "CLIMATE CHECK FAILED ($faults faults)"; exit 1 }
