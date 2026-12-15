@@ -120,7 +120,7 @@ namespace WeatherSurfaces
                     for (int k = 0; k < WeatherKinds.Count; k++)
                         line(WeatherKinds.Names[k], of.Percent(of.Hours, (WeatherKind)k), kind.Hours[k]);
                     line("fair hours", Fair(of, of.Hours), kind.Fair);
-                    line("something falls", Falls(of, of.Hours), kind.Falls);
+                    line("rain, snow or thunder", Falls(of, of.Hours), kind.Falls);
                     line("cloud hides of the sky", 100.0 * of.Hidden / Math.Max(of.Looks, 1e-9), kind.Hidden);
                     part("of all hours above, of all days below");
                     for (int k = 0; k < DayNames.Length; k++)
@@ -157,13 +157,13 @@ namespace WeatherSurfaces
                 Tuple.Create("The kinds of climate", (Func<Place, double>)null, 0.0, 0.0, string.Empty),
                 Map("How much of the sky cloud hides", place => 100.0 * place.Cover / Math.Max(place.Looks, 1), 0, 100, "%"),
                 Map("Fair hours", place => share(place, WeatherKind.Clear) + share(place, WeatherKind.Scattered), 0, 100, "%"),
-                Map("Hours in which something falls", place => Enumerable.Range((int)WeatherKind.Drizzle, 6).Sum(k => share(place, (WeatherKind)k)), 0, 50, "%"),
+                Map("Hours of rain, snow or thunder", place => Enumerable.Range((int)WeatherKind.Drizzle, 6).Sum(k => share(place, (WeatherKind)k)), 0, 50, "%"),
                 Map("Hours with thunder", place => share(place, WeatherKind.Thunder) + share(place, WeatherKind.ManyThunder), 0, 15, "%"),
                 Map("Hours of snow", place => share(place, WeatherKind.Snow), 0, 50, "%"),
                 Map("Hours of fog, or in the cloud", place => share(place, WeatherKind.Fog), 0, 30, "%"),
                 Map("Hours of dust", place => share(place, WeatherKind.Dust), 0, 20, "%"),
                 Map("The wind at the cloud, on the average", place => place.Wind / Math.Max(place.Looks, 1), 0, 25, " m/s"),
-                Map("The warmth at the ground, on the average", place => place.Air / Math.Max(place.Looks, 1), -45, 45, " degrees C"),
+                Map("The warmth at the ground, on the average", place => place.Air / Math.Max(place.Looks, 1), -45, 45, " C"),
             };
 
             int down = (maps.Count + Across - 1) / Across;
@@ -186,7 +186,8 @@ namespace WeatherSurfaces
                     Func<Place, double> value = maps[m].Item2;
                     draw.DrawString(maps[m].Item1, head, ink, left - 3f, top);
                     Color[] ramp = maps[m].Item3 < 0.0 ? Degrees : Ramp;
-                    using (Bitmap map = Flat(place => value == null ? Hues[place.Climate] : On(ramp, (value(place) - maps[m].Item3) / (maps[m].Item4 - maps[m].Item3)), rows))
+                    double least = maps[m].Item3, most = maps[m].Item4;
+                    using (Bitmap map = value == null ? Flat((x, y) => Hues[PlaceAt(rows, x, y).Climate]) : Flat((x, y) => On(ramp, (Eased(rows, value, x, y) - least) / (most - least))))
                         draw.DrawImageUnscaled(map, left, top + Above);
                     draw.DrawRectangle(edge, left, top + Above, MapWide - 1, MapTall - 1);
 
@@ -194,17 +195,17 @@ namespace WeatherSurfaces
                     if (value == null)
                     {
                         // Its letter over every patch of a climate, and the letters told once over the map.
-                        foreach (int kind in places.Select(place => place.Climate).Distinct().OrderBy(n => n))
-                        {
-                            string says = ClimateKind.All[kind].Letter + " " + ClimateKind.All[kind].Name;
-                            using (var fill = new SolidBrush(Hues[kind]))
-                                draw.FillRectangle(fill, key, top + 24f, 11f, 11f);
-                            draw.DrawString(says, small, faint, key + 12f, top + 20f);
-                            key += 20f + draw.MeasureString(says, small).Width;
-                        }
-
                         using (var letter = new Font("Segoe UI", 11f, FontStyle.Bold, GraphicsUnit.Pixel))
                         {
+                            foreach (int kind in places.Select(place => place.Climate).Distinct().OrderBy(n => n))
+                            {
+                                using (var fill = new SolidBrush(Hues[kind]))
+                                    draw.FillRectangle(fill, key, top + 21f, 14f, 15f);
+                                draw.DrawString(ClimateKind.All[kind].Letter.ToString(), letter, ink, key + 1f, top + 21f);
+                                draw.DrawString(ClimateKind.All[kind].Name, small, faint, key + 14f, top + 20f);
+                                key += 16f + draw.MeasureString(ClimateKind.All[kind].Name, small).Width;
+                            }
+
                             for (int y = 12; y < MapTall; y += 24)
                                 for (int x = 16; x < MapWide; x += 32)
                                     draw.DrawString(ClimateKind.All[PlaceAt(rows, x, y).Climate].Letter.ToString(), letter, ink, left + x - 5f, top + Above + y - 7f);
@@ -224,7 +225,7 @@ namespace WeatherSurfaces
 
                     draw.DrawString(to, small, faint, key + 143f, top + 20f);
                     double mean = places.Sum(place => value(place) * place.Share);
-                    draw.DrawString("the whole planet: " + N(mean, "0.0") + maps[m].Item5, small, faint, key + 250f, top + 20f);
+                    draw.DrawString("the whole planet: " + N(mean, "0.0") + maps[m].Item5, small, faint, key + 270f, top + 20f);
                 }
 
                 sheet.Save(path, ImageFormat.Png);
@@ -242,7 +243,23 @@ namespace WeatherSurfaces
             return row[x * row.Length / MapWide];
         }
 
-        private static unsafe Bitmap Flat(Func<Place, Color> colour, Place[][] rows)
+        // A value at a spot of the map, eased between the places round it. (As blocks the few places of a row near the pole are so wide that their edges look like something that is there.)
+        private static double Eased(Place[][] rows, Func<Place, double> value, int x, int y)
+        {
+            double down = Math.Min(Math.Max((y + 0.5) * RowsOfPlaces / MapTall - 0.5, 0.0), RowsOfPlaces - 1.0), sum = 0.0;
+            int above = Math.Min((int)down, RowsOfPlaces - 2);
+            for (int n = 0; n < 2; n++)
+            {
+                Place[] row = rows[above + n];
+                double along = (x + 0.5) * row.Length / MapWide - 0.5 + row.Length, part = along - Math.Floor(along);
+                int at = (int)along;
+                sum += (value(row[at % row.Length]) * (1.0 - part) + value(row[(at + 1) % row.Length]) * part) * (n == 0 ? 1.0 - (down - above) : down - above);
+            }
+
+            return sum;
+        }
+
+        private static unsafe Bitmap Flat(Func<int, int, Color> colour)
         {
             var map = new Bitmap(MapWide, MapTall, PixelFormat.Format24bppRgb);
             BitmapData data = map.LockBits(new System.Drawing.Rectangle(0, 0, MapWide, MapTall), ImageLockMode.WriteOnly, PixelFormat.Format24bppRgb);
@@ -251,7 +268,7 @@ namespace WeatherSurfaces
                 byte* at = (byte*)data.Scan0 + y * data.Stride;
                 for (int x = 0; x < MapWide; x++, at += 3)
                 {
-                    Color is_ = colour(PlaceAt(rows, x, y));
+                    Color is_ = colour(x, y);
                     at[0] = is_.B;
                     at[1] = is_.G;
                     at[2] = is_.R;
@@ -272,7 +289,7 @@ namespace WeatherSurfaces
 
         private static readonly WeatherKind?[] MustCount =
         {
-            null, WeatherKind.Clear, WeatherKind.Scattered, null, WeatherKind.Overcast, WeatherKind.Overcast, null, null, WeatherKind.Steady, null, null, WeatherKind.ManyThunder, null, WeatherKind.Fog, null
+            null, WeatherKind.Clear, WeatherKind.Scattered, null, WeatherKind.Drizzle, WeatherKind.Overcast, null, null, WeatherKind.Steady, null, null, WeatherKind.ManyThunder, null, WeatherKind.Fog, null
         };
 
         private static void Words()

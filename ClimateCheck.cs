@@ -151,7 +151,7 @@ namespace WeatherSurfaces
         private const int RowsOfPlaces = 64, InLongestRow = 128;
 
         // The spells that are timed: how long each lasts from its beginning to its end.
-        private static readonly string[] SpellNames = { "fair (clear or scattered cloud)", "nothing falls", "something falls", "thunder" };
+        private static readonly string[] SpellNames = { "fair weather (clear or scattered cloud)", "dry weather", "rain, snow or thunder", "thunder" };
         private const int Spells = 4;
 
         private sealed class Place
@@ -201,7 +201,7 @@ namespace WeatherSurfaces
             public double Looks, Falling, Hidden, Starts, DaysLooked;
             public double Never;                                                        // share of its places on which nothing fell at all
             public readonly Spread Cover = new Spread(0.0, 1.0, 200), Wind = new Spread(0.0, 80.0, 320), Air = new Spread(-150.0, 150.0, 600), Base = new Spread(0.0, 4.0, 400);
-            public readonly Spread[] Spell = Enumerable.Range(0, ClimateCheck.Spells).Select(n => new Spread(0.0, 4000.0, 4000)).ToArray();
+            public readonly Spread[] Spell = Enumerable.Range(0, ClimateCheck.Spells).Select(n => new Spread(-0.5, 3999.5, 4000)).ToArray();
             public readonly double[] Longest = new double[ClimateCheck.Spells];
             public double Flashes;
 
@@ -581,7 +581,7 @@ namespace WeatherSurfaces
             for (int k = 0; k < WeatherKinds.Count; k++)
                 Row(WeatherKinds.Names[k], kinds.Select(n => Against(tallies[n].Percent(tallies[n].Hours, (WeatherKind)k), ClimateKind.All[n].Hours[k], ref inside, ref all)));
             Row("fair (the first two)", kinds.Select(n => Against(Fair(tallies[n], tallies[n].Hours), ClimateKind.All[n].Fair, ref inside, ref all)));
-            Row("something falls", kinds.Select(n => Against(Falls(tallies[n], tallies[n].Hours), ClimateKind.All[n].Falls, ref inside, ref all)));
+            Row("rain, snow or thunder", kinds.Select(n => Against(Falls(tallies[n], tallies[n].Hours), ClimateKind.All[n].Falls, ref inside, ref all)));
             Row("cloud hides, % of the sky", kinds.Select(n => Against(100.0 * tallies[n].Hidden / Math.Max(tallies[n].Looks, 1e-9), ClimateKind.All[n].Hidden, ref inside, ref all)));
             Say(string.Empty);
             Say("What is wanted (ClimateKinds.cs):");
@@ -589,7 +589,7 @@ namespace WeatherSurfaces
             for (int k = 0; k < WeatherKinds.Count; k++)
                 Row(WeatherKinds.Names[k], kinds.Select(n => Range(ClimateKind.All[n].Hours[k])));
             Row("fair (the first two)", kinds.Select(n => Range(ClimateKind.All[n].Fair)));
-            Row("something falls", kinds.Select(n => Range(ClimateKind.All[n].Falls)));
+            Row("rain, snow or thunder", kinds.Select(n => Range(ClimateKind.All[n].Falls)));
             Row("cloud hides, % of the sky", kinds.Select(n => Range(ClimateKind.All[n].Hidden)));
             Say(string.Empty);
 
@@ -630,7 +630,7 @@ namespace WeatherSurfaces
             for (int k = 0; k < Spells; k++)
             {
                 int which = k;
-                Say("  A spell in which " + SpellNames[k].Replace("fair (", "it is fair (").Replace("thunder", "there is thunder") + ", hours: the middling one; nine in ten are shorter than; the longest");
+                Say("  Spells of " + SpellNames[k] + ", hours: the middling one; nine in ten are no longer than; the longest");
                 Row(string.Empty, kinds.Select(n => tallies[n].Spell[which].All > 0.0 || tallies[n].Longest[which] > 0.0
                     ? (tallies[n].Spell[which].All > 0.0 ? N(tallies[n].Spell[which].Under(0.5), "0") + "; " + N(tallies[n].Spell[which].Under(0.9), "0") : "-; -") + "; " + N(tallies[n].Longest[which], "0") + "  " : "none  "));
             }
@@ -703,7 +703,7 @@ namespace WeatherSurfaces
                 for (int k = 0; k < WeatherKinds.Count; k++)
                     Put(lines, kind, "hours", WeatherKinds.Names[k], of.Percent(of.Hours, (WeatherKind)k), kind.Hours[k]);
                 Put(lines, kind, "hours", "fair", Fair(of, of.Hours), kind.Fair);
-                Put(lines, kind, "hours", "something falls", Falls(of, of.Hours), kind.Falls);
+                Put(lines, kind, "hours", "rain, snow or thunder", Falls(of, of.Hours), kind.Falls);
                 Put(lines, kind, "sky", "cloud hides", 100.0 * of.Hidden / Math.Max(of.Looks, 1e-9), kind.Hidden);
                 for (int k = 0; k < DayNames.Length; k++)
                     Put(lines, kind, "days", DayNames[k], OfDays(of, k), kind.Days[k]);

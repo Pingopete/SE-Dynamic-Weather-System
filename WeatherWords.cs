@@ -280,29 +280,30 @@ namespace WeatherSurfaces
             return c.Low > 0.05f && CellOdds.Charged(ref c, depth) > 0.1f;
         }
 
-        // A front: where the air changes by so many degrees over a few kilometres, along a line that the wind is pushing together. (The
-        // change alone will not do: the edge of a desert has one as well.) It goes with the wind across it, and is named by the air that it brings.
+        // A front: where the air changes by so many degrees over two weather depths, and is lifted along that line: the wind runs together there, or a
+        // deep sheet of cloud lies over it. (The change alone will not do: the edge of a desert has one as well.) It goes with the wind across it, and is named by the air that it brings.
         private const float FrontDegrees = 4f, FrontMeets = 1.5f;
+        private const int FrontWide = 2;        // spots to each side that the change is taken over: half a depth apart, as far as they are on a planet that is not tiny
 
         private static void Front(List<Near> into, Spot[] spots, ref WeatherCompass compass, float apart)
         {
             int best = -1;
             Vector3 over = Vector3.Zero;
-            for (int j = 1; j < Side - 1; j++)
-                for (int i = 1; i < Side - 1; i++)
+            for (int j = FrontWide; j < Side - FrontWide; j++)
+                for (int i = FrontWide; i < Side - FrontWide; i++)
                 {
-                    int at = i + j * Side;
+                    int at = i + j * Side, east = at + FrontWide, west = at - FrontWide, north = at + FrontWide * Side, south = at - FrontWide * Side;
                     if (!spots[at].In || best >= 0 && spots[at].Far >= spots[best].Far)
                         continue;
-                    float acrossE = spots[at + 1].Air.Air - spots[at - 1].Air.Air, acrossN = spots[at + Side].Air.Air - spots[at - Side].Air.Air;
+                    float acrossE = spots[east].Air.Air - spots[west].Air.Air, acrossN = spots[north].Air.Air - spots[south].Air.Air;
                     float change = (float)Math.Sqrt(acrossE * acrossE + acrossN * acrossN);
                     if (change < FrontDegrees)
                         continue;
                     Vector3 warmer = (compass.East * acrossE + compass.North * acrossN) / change;
                     // How hard the wind runs together across that line, m/s over the same stretch.
-                    float eastward = Vector3.Dot(spots[at + 1].Blows - spots[at - 1].Blows, warmer), northward = Vector3.Dot(spots[at + Side].Blows - spots[at - Side].Blows, warmer);
+                    float eastward = Vector3.Dot(spots[east].Blows - spots[west].Blows, warmer), northward = Vector3.Dot(spots[north].Blows - spots[south].Blows, warmer);
                     float meets = -(eastward * acrossE + northward * acrossN) / change;
-                    if (meets < FrontMeets)
+                    if (meets < FrontMeets && (spots[at].Air.Low < 0.7f || spots[at].Air.Layered < 0.4f))
                         continue;
                     best = at;
                     over = warmer;

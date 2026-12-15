@@ -34,7 +34,7 @@ namespace WeatherSurfaces
         /// <summary>Per cent of all hours that should be of each kind of weather, in the order of WeatherKind.</summary>
         public readonly Wanted[] Hours;
 
-        /// <summary>Per cent of all hours that should be fair (clear or scattered cloud), and in which something should fall.</summary>
+        /// <summary>Per cent of all hours that should be fair (clear or scattered cloud), and that should have rain, snow or thunder.</summary>
         public readonly Wanted Fair, Falls;
 
         /// <summary>Per cent of the sky that cloud should hide, taken over all hours.</summary>
