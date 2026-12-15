@@ -1,0 +1,218 @@
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.Globalization;
+using System.IO;
+using System.Linq;
+using System.Threading;
+using VRageMath;
+
+namespace WeatherSurfaces
+{
+    // For tools\store-check.ps1, which has no planet: the new weather of the made-up planet, in a made-up world. It is begun, run and
+    // taken up again by the functions that do it in the game (Keep, GoThrough, Prepared, Round), but on the thread of whoever
+    // asks, and by a clock that goes on only as the model works and rests. So the same thing happens every time, and at once.
+    internal sealed partial class WeatherMap
+    {
+        private sealed class CheckClock : Timepiece
+        {
+            private long _at = Stopwatch.GetTimestamp();
+
+            public override long Now => _at;
+
+            public override void Rest(int milliseconds)
+            {
+                _at += milliseconds * Stopwatch.Frequency / 1000;
+            }
+
+            public override void Stepped()
+            {
+                _at += Stopwatch.Frequency / 50;
+            }
+        }
+
+        /// <summary>The planet is come to, as Begin comes to a real one: what the world has of its weather is taken up, or it begins. True if it was taken up.</summary>
+        internal static bool TestCome()
+        {
+            Resolved.Fresh();
+            ulong seed = SeedNew(TestSeed);
+            WeatherMap come = Keep(true, 0L, seed, Planets.MadeUp().Sky.Radius, null);
+            bool goesOn = come != null;
+            if (come == null)
+            {
+                come = new WeatherMap { _new = true };
+                come.MakeUp();
+                come._air = null;       // (its own thread makes the model in the game)
+                come._seed = seed;
+            }
+
+            Setup();
+            come._name = "Made up";
+            come._time = new CheckClock();
+            _now = come;
+            Conditions.Clear();
+            int generation = ++_generation;
+            come.GoThrough(generation);
+            come.Prepared(generation);
+            return goesOn;
+        }
+
+        /// <summary>The weather in hand goes on, until its model has come to this moment of its clock.</summary>
+        internal static void TestPassTo(double clock)
+        {
+            WeatherMap model = _now;
+            while (model._clock < clock - 0.5)
+                if (!model.Round(_generation))
+                    model._time.Rest(8);
+        }
+
+        /// <summary>It goes on for so many seconds of the player's time.</summary>
+        internal static void TestPass(double seconds)
+        {
+            WeatherMap model = _now;
+            long end = model._time.Now + (long)(seconds * Stopwatch.Frequency);
+            while (model._time.Now < end)
+                if (!model.Round(_generation))
+                    model._time.Rest(8);
+        }
+
+        internal static double TestModelClock => _now._clock;
+        internal static float TestModelStep => _now._ordinary;
+        internal static ulong TestModelSeed => _now._seed;
+
+        /// <summary>The whole of the model's state between two steps, in a few words and a number that stands for every bit of it.</summary>
+        internal static string TestState()
+        {
+            WeatherMap model = _now;
+            lock (model.Stepping)
+            {
+                var state = new AirState();
+                state.Take(model._air);
+                using (var bytes = new MemoryStream())
+                using (var to = new BinaryWriter(bytes))
+                {
+                    state.Write(to);
+                    to.Flush();
+                    return "day " + (model._clock / 86400.0).ToString("0.000", CultureInfo.InvariantCulture) + ", step " + model._air.Steps + ", " + model._air.LowCount + " lows, state " + Mark(bytes.ToArray());
+                }
+            }
+        }
+
+        /// <summary>Where the lows are, for telling one weather from another: the degrees north and east of each.</summary>
+        internal static string TestLows()
+        {
+            return string.Join("  ", _now._air.Lows.Take(_now._air.LowCount).OrderByDescending(low => low.Want * low.Grown).Take(5).Select(low =>
+                (MathHelper.ToDegrees((float)Math.Asin(low.At.Y))).ToString("0", CultureInfo.InvariantCulture) + "," + (MathHelper.ToDegrees((float)Math.Atan2(low.At.Z, low.At.X))).ToString("0", CultureInfo.InvariantCulture)));
+        }
+
+        private static ConditionsView TestView()
+        {
+            return Conditions.Take(_now._time.Now);
+        }
+
+        /// <summary>What is shown at this moment: the clock, the two steps it stands between, and a number that stands for every bit of both.</summary>
+        internal static unsafe string TestShown()
+        {
+            string Of(Conditions step)
+            {
+                var bytes = new byte[step.Cells.Length * sizeof(Condition)];
+                fixed (Condition* from = step.Cells)
+                fixed (byte* to = bytes)
+                    Buffer.MemoryCopy(from, to, bytes.Length, bytes.Length);
+                return step.Clock.ToString("R", CultureInfo.InvariantCulture) + " " + Mark(bytes);
+            }
+
+            using (ConditionsView view = TestView())
+                return !view.Weather ? "nothing" : "clock " + view.Clock.ToString("R", CultureInfo.InvariantCulture) + " between " + Of(view.Old) + " and " + Of(view.New);
+        }
+
+        /// <summary>The place where air rises hardest and gets highest, as it is shown now: there are storms round it.</summary>
+        internal static Vector3 TestStormiest()
+        {
+            using (ConditionsView view = TestView())
+            {
+                int best = 0;
+                float most = -1f;
+                for (int at = 0; at < FN; at++)
+                {
+                    Condition here = view.New.Cells[at];
+                    float storms = here.Rising * here.Unstable * here.Low;
+                    if (storms > most && Math.Abs(at / FineW - FineH / 2) < FineH / 3)
+                    {
+                        most = storms;
+                        best = at;
+                    }
+                }
+
+                return Conditions.Way(best % FineW, best / FineW);
+            }
+        }
+
+        /// <summary>
+        /// The cells there are round a place at this moment, worked out as the drawing does it (CloudCells): how many, and a number that stands for every bit
+        /// of them all; and in `lines` those that it rains out of hardest.
+        /// </summary>
+        internal static unsafe string TestCells(Vector3 way, out string[] lines)
+        {
+            using (ConditionsView view = TestView())
+            {
+                var field = new CellField();
+                field.Make(view, view.Clock);
+                var rule = new CellRule(view.LowGround, view.Depth, (uint)(view.Seed ^ (view.Seed >> 32)));
+                var set = new CellSet();
+                rule.Find(field, way, new[] { 15000f, 40000f, 60000f }, set);
+                var all = new List<Cell>();
+                for (int kind = 0; kind < 3; kind++)
+                    all.AddRange(set.Cells[kind].Take(set.Count[kind]));
+                Cell[] cells = all.ToArray();
+                var bytes = new byte[cells.Length * sizeof(Cell)];
+                fixed (Cell* from = cells)
+                fixed (byte* to = bytes)
+                    Buffer.MemoryCopy(from, to, bytes.Length, bytes.Length);
+                CultureInfo c = CultureInfo.InvariantCulture;
+                lines = cells.OrderByDescending(cell => cell.Rain).ThenByDescending(cell => cell.Strength).Take(6).Select(cell =>
+                    new[] { "small", "medium", "large" }[cell.Kind] + " one no. " + cell.Patch + ", " + ((cell.Way - way).Length() * view.LowGround / 1000f).ToString("0.000", c) + " km off, " + (100f * cell.Age).ToString("0.00", c)
+                    + "% of its life, " + cell.Radius.ToString("0.0", c) + " m to its edge, " + cell.Height.ToString("0.0", c) + " m high, rain " + cell.Rain.ToString("0.0000", c) + ", lightning " + cell.Charge.ToString("0.0000", c)).ToArray();
+                return set.Count[0] + " small, " + set.Count[1] + " medium and " + set.Count[2] + " large cells, " + Mark(bytes);
+            }
+        }
+
+        /// <summary>For the same check, on the game's thread while the model steps: how long a save holds that thread for the copy, ms. Under nought: there was nothing to copy yet.</summary>
+        internal static double TestCopy()
+        {
+            long began = Stopwatch.GetTimestamp();
+            object state = CopySeen(_now._key, _now._seed);
+            double took = (Stopwatch.GetTimestamp() - began) * 1000.0 / Stopwatch.Frequency;
+            return state is Seen ? took : -1.0;
+        }
+
+        /// <summary>One number of the state that the next save would take is none.</summary>
+        internal static void TestSpoilNew()
+        {
+            lock (_now._shelf)
+                foreach (AirState state in _now._shelf)
+                    state.Fields[0][FN / 3] = float.NaN;
+        }
+
+        /// <summary>The switch is thrown, on the game's thread, as Update has it.</summary>
+        internal static void TestSwitch(bool on)
+        {
+            Sky.TestNew = on ? 1f : -1f;
+            Resolved.Fresh();
+            Change(null);
+        }
+
+        /// <summary>It is run in, and can be seen.</summary>
+        internal static bool TestIsSeen
+        {
+            get
+            {
+                using (ConditionsView view = Conditions.Take())
+                    return view.Weather && view.Key == _now._key && view.Seed == _now._seed;
+            }
+        }
+
+        internal static bool TestIsNew => _now._new;
+        internal static int TestStepsToGo => _now._runInNew;
+    }
+}

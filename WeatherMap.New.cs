@@ -22,8 +22,9 @@ namespace WeatherSurfaces
     //
     // Which of the two runs is NewWeather.On, asked once an update on the game's thread (Update, in WeatherMap.cs). Switched
     // on: today's weather stops where it stands and is put aside, and the new begins. Switched off: today's goes on from where
-    // it stood, and nothing of the new is kept. If the new model stops on an error, On says no as well, and today's weather
-    // takes its place until the new one is tried again (Faults.NewModel).
+    // it stood, and how the new one was last seen stays with the world (WeatherMap.KeepNew.cs), to go on from when it is switched
+    // on again. If the new model stops on an error, On says no as well, and today's weather takes its place until the new one is
+    // tried again (Faults.NewModel).
     internal sealed partial class WeatherMap
     {
         private bool _new;                          // this is a planet's new weather
@@ -37,9 +38,9 @@ namespace WeatherSurfaces
         private double _toldClock = double.NaN;     // the step that the conditions and the fields of today's kind were last filled from
         private WeatherMap _aside;                  // today's weather, as it stood when the new was switched on
 
-        // The new weather has a chance of its own: the planet's number with this laid over it. So the two weathers of one
-        // planet are told apart by whoever draws lots for them, and one shown after the other is taken for what it is: another
-        // weather, and not a later step of the same.
+        // The new weather has a chance of its own: the planet's number with this laid over it, and the world's (SeedNew). So the two
+        // weathers of one planet are told apart by whoever draws lots for them, and one shown after the other is taken for what it
+        // is: another weather, and not a later step of the same.
         private const ulong NewMark = 0x4E45575745415448UL;
 
         // The depth of the weather on the stock planet, metres, from the low ground to the top of the greatest storm. Other planets
@@ -70,7 +71,8 @@ namespace WeatherSurfaces
             WeatherMap was = _now;
             if (was._new)
             {
-                ForgetLeft();       // (nothing of the new weather is kept while it is off)
+                LetGo();            // (what the world keeps of the new weather is how it is seen now: from there it goes on when it is switched on again)
+                ForgetLeft();
                 WeatherMap aside = was._aside;
                 was._aside = null;
                 if (aside == null)
@@ -84,7 +86,7 @@ namespace WeatherSurfaces
                 Faults.Clear(Faults.ModelSteps);
                 aside._handedUse = null;        // (its conditions are to be given out again, though its clock has not moved)
                 _now = aside;
-                Keep(aside._key, aside._seed, aside._radius, aside);        // (saved with the world again from here on)
+                Keep(false, aside._key, aside._seed, aside._radius, aside);     // (saved with the world again from here on)
                 int old = _generation;
                 Task.Factory.StartNew(() => aside.Run(old, aside._seed, true), TaskCreationOptions.LongRunning);
                 Plugin.Log("Weather model: the old weather goes on from where it stood.");
@@ -102,12 +104,24 @@ namespace WeatherSurfaces
             _generation++;
             _died = -1;
             Faults.Clear(Faults.ModelSteps);
-            var begun = new WeatherMap { _new = true, _key = was._key, _radius = was._radius, _name = was._name, _seed = was._seed ^ NewMark, _aside = was };
+            // (What the world has of it, from before it was last switched off or from an earlier visit; or else it begins.)
+            ulong seed = SeedNew(was._seed);
+            WeatherMap begun = Keep(true, was._key, seed, was._radius, null) ?? new WeatherMap { _new = true, _key = was._key, _radius = was._radius, _seed = seed };
+            begun._name = was._name;
+            begun._aside = was;
             begun.Inherit(was);
             begun.GroundKnown();
             _now = begun;
             int generation = _generation;
             Task.Factory.StartNew(() => begun.Run(generation, begun._seed, false), TaskCreationOptions.LongRunning);
+        }
+
+        // What the new weather's chance is begun from: the planet's own number, with the mark over it that tells it from today's, and
+        // the number that stands for the world. (Worlds made from one template have the same planets in them, with the same
+        // numbers. Without the world's own, every one of them would have the same weather, low for low.)
+        private static ulong SeedNew(ulong planets)
+        {
+            return planets ^ NewMark ^ WorldStore.Seed;
         }
 
         // The first reading of the ground is there, and the rest is the survey's to read.
@@ -206,6 +220,7 @@ namespace WeatherSurfaces
         {
             try
             {
+                GoThrough(generation);
                 if (Prepared(generation))
                     GoOnNew(generation);
                 PutByNow();
@@ -526,6 +541,7 @@ namespace WeatherSurfaces
             Sound();
             for (int at = 0; at < FN; at++)
                 Rain[at] = AirModel.Sat(Falls(at));     // (what it leaves on the ground is the ground record's to say: GroundRecord.cs)
+            Remember();     // (for the world's file: WeatherMap.KeepNew.cs)
             _stepMilliseconds = _stepMilliseconds * 0.9 + (Stopwatch.GetTimestamp() - began) * 100.0 / Stopwatch.Frequency;
         }
 
@@ -599,7 +615,8 @@ namespace WeatherSurfaces
             long now = _time.Now;
             if (!double.IsNaN(_shownFrom))
             {
-                Conditions.Begin(into, _shownFrom, _paceTold, now);
+                Conditions.Begin(into, _shownFrom, _paceTold, now, _before);
+                _before = null;
                 _shownFrom = double.NaN;
             }
             else
@@ -610,6 +627,7 @@ namespace WeatherSurfaces
             }
 
             _set = false;
+            GivenOut();
         }
 
         // Whether the map in hand (Work) is another than the last one given out. The drawing slides from each map it is told of to the

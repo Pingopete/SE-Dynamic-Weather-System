@@ -521,25 +521,23 @@ namespace WeatherSurfaces
             _died = -1;
             _planet = planet;
             bool on = NewWeather.On;
-            ulong seed = on ? Identity(planet) ^ NewMark : Identity(planet);
+            ulong seed = on ? SeedNew(Identity(planet)) : Identity(planet);
 
             // After a hot reload: the weather this planet had in the copy of the plugin before, if that left it (see
             // Shutdown). It is taken up as it stood, on a stepping thread that goes on with the chance where it had
             // got to, and whatever of the ground was still to be read in detail is read from where that had got to.
             // Or else what the world has of it, from an earlier visit or from before another planet was gone to (WeatherMap.Keep.cs).
-            // (The new weather comes through a hot reload and is kept for the planets left last, but not with the world yet.)
-            WeatherMap kept = TakeBack(planet.EntityId, seed, planet.AverageRadius);
-            if (on)
-                LetGo();
-            else
-                kept = Keep(planet.EntityId, seed, planet.AverageRadius, kept);
+            WeatherMap kept = Keep(on, planet.EntityId, seed, planet.AverageRadius, TakeBack(planet.EntityId, seed, planet.AverageRadius));
             if (kept != null)
             {
                 kept._name = planet.StorageName;
                 Setup();
                 _now = kept;
                 Conditions.Clear();
-                Planets.Surveyed(planet.EntityId, kept._lowShare, kept._lowGround);
+                if (kept._seen != null)
+                    Planets.SurveyedBefore(planet.EntityId, kept._lowShare, kept._lowGround);
+                else
+                    Planets.Surveyed(planet.EntityId, kept._lowShare, kept._lowGround);
                 // (Said before its thread is started: the line has a number in it that is worked out from the whole state.)
                 Plugin.Log("Weather model: the weather of \"" + kept._name + "\" is taken up where it was left (" + kept.Print() + ").");
                 int generation = _generation;
@@ -1969,6 +1967,8 @@ namespace WeatherSurfaces
         // This weather in a few words, with a number that stands for the whole of its state.
         private string Print()
         {
+            if (_seen != null)
+                return _seen.Print();       // (still to be put together, on its own thread)
             return "day " + (_clock / 86400.0).ToString("0.000", CultureInfo.InvariantCulture) + ", " + (_new ? _air.LowCount + " lows" : Swirls.Count + " pressure systems") + ", state " + Mark(Pack());
         }
 

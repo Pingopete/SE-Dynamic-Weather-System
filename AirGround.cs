@@ -133,8 +133,10 @@ namespace WeatherSurfaces
             return true;
         }
 
+        // After anything has been written to the fields.
         private void Highest()
         {
+            _still = null;
             float most = 0f;
             for (int i = 0; i < N; i++)
                 if (Height[i] > most)
@@ -163,6 +165,26 @@ namespace WeatherSurfaces
         public void PutBack()
         {
             Highest();
+        }
+
+        private float[][] _still;
+
+        /// <summary>The fields as they stand, in a copy that nobody writes to. It is the same one until the ground moves again, which it hardly ever does: so the copies of the model's state have one ground between them.</summary>
+        public float[][] Still()
+        {
+            if (_still == null)
+                _still = Array.ConvertAll(Fields, field => (float[])field.Clone());
+            return _still;
+        }
+
+        /// <summary>The fields as they were in such a copy.</summary>
+        public void Put(float[][] still)
+        {
+            float[][] to = Fields;
+            for (int n = 0; n < to.Length; n++)
+                Array.Copy(still[n], to[n], N);
+            Highest();
+            _still = still;
         }
     }
 
