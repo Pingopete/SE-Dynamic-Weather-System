@@ -47,6 +47,9 @@ namespace WeatherSurfaces
         // "Cloud depth" is not asked: that one counts from the cloud base, and an old setting is not to mean something new.)
         private const float NewDepth = 5700f;
 
+        // How much of the way from the low ground up to where the game's air ends the tallest storms may reach. (The same as for today's: PlanetFactors.TopsUnder.)
+        private const float TopsUnder = 0.95f;
+
         // The quick start: how many times over the air has time to go one radius of the planet (the model's crossing), and the
         // most steps it may take. On a large planet four crossings are more steps than there is time for: it begins from a
         // first state near what it will settle to, with lows of every age, and goes on settling as it runs. A hundred steps are
@@ -562,6 +565,9 @@ namespace WeatherSurfaces
             into.Radius = _radius;
             into.LowGround = _key == 0L ? Planets.Now.LowGround : _lowGround;       // (a made-up planet's is in its made-up record)
             into.Depth = _air.Depth;
+            PlanetFacts facts = Planets.Now.Sky;
+            if (facts != null && (_key == 0L || facts.Key == _key))
+                _air.Ends = TopsUnder * (facts.Radius + facts.AirLimit - into.LowGround);
 
             // (By a few threads at once, as today's are filled: this is wanted soon, and is the same for any number of them.)
             int threads = _air.Threads;
