@@ -304,7 +304,9 @@ namespace WeatherSurfaces
             lock (Stepping)
             {
                 _air.Threads = 1;
-                if (ran > 0)
+                // (A weather put by in the middle of its run-in, and taken up before any time has gone by, has no quick steps to go and
+                // no ordinary step yet. One of no length would be doubled for ever: see Paced, which is at it with the lock in its hand.)
+                if (ran > 0 || !(_ordinary > 0f))
                 {
                     _air.Pace(false, 0f);
                     _ordinary = _air.Dt;
