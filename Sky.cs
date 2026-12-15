@@ -10285,6 +10285,19 @@ private static readonly int[][] PixelOrder = MakeOrders(8);
             }
         }
 
+        /// <summary>On unload: leaves for the next copy of the plugin how far the cloud's lumps have drifted, so they do not jump back at a hot reload (ReloadRecord.cs).</summary>
+        internal static void Leave()
+        {
+            ReloadRecord.Leave("sky drift", _drift);
+        }
+
+        /// <summary>On load: takes up what the copy before left.</summary>
+        internal static void Arrive()
+        {
+            if (ReloadRecord.Take("sky drift", true) is double drift && drift >= 0.0 && drift < 64.0)
+                _drift = drift;
+        }
+
         /// <summary>Forgets that any of the drawing's parts ever stopped: on unload, and when the world is left (WeatherMap.Update).</summary>
         internal static void ClearFaults()
         {

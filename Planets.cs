@@ -120,8 +120,9 @@ namespace WeatherSurfaces
     /// body: the one whose gravity holds the camera. Neither is given up lightly: the sky planet never while the camera
     /// is in its air, and otherwise only to one that has been clearly better for two seconds.
     ///
-    /// Static state with no threads, hooks or resources: a hot reload starts it clean, and Reset lets go of the game's
-    /// planets on the way out.
+    /// Static state with no threads, hooks or resources, and Reset lets go of the game's planets on the way out. A hot
+    /// reload starts it clean but for two things handed across (Leave and Arrive): the measure of the low ground, and
+    /// which planets were held, so that a planet held on to from far out is not given up by reloading.
     /// </summary>
     internal static class Planets
     {
@@ -176,12 +177,15 @@ namespace WeatherSurfaces
                 {
                     SkyRole.Held = SkyRole.Rival = GroundRole.Held = GroundRole.Rival = null;
                     Known.Clear();
+                    _heldBefore = null;     // (planets held before a hot reload were another world's, if there is no world now)
                     _now = Empty;
                     return;
                 }
 
                 Vector3D camera = MySector.MainCamera.Position;
                 Gather();
+                if (_heldBefore != null)
+                    HoldAgain();
                 PlanetFrame frame = Decide(Here, camera, Stopwatch.GetTimestamp() / (double)Stopwatch.Frequency);
                 frame.Number = _number;
                 World(frame);
@@ -210,8 +214,57 @@ namespace WeatherSurfaces
             Known.Clear();
             Here.Clear();
             _survey = null;
+            _heldBefore = null;
             _oldHeld = null;
             _now = Empty;
+        }
+
+        // ---- across a hot reload ------------------------------------------------------------------------------------
+
+        // The numbers of the planets the copy of the plugin before this one held, sky and ground (0 for none), until
+        // the first update in a world has looked for them.
+        private static long[] _heldBefore;
+
+        /// <summary>
+        /// On unload, before Reset: leaves for the next copy of the plugin the measure of the low ground and the
+        /// numbers of the planets held. (The facts of the planets are not left: the next copy reads them again.)
+        /// </summary>
+        public static void Leave()
+        {
+            Survey survey = _survey;
+            ReloadRecord.Leave("planets", new object[]
+            {
+                survey != null, survey != null ? survey.Key : 0L, survey != null ? survey.LowShare : 0f, survey != null ? survey.LowGround : 0f,
+                SkyRole.Held != null ? SkyRole.Held.Key : 0L, GroundRole.Held != null ? GroundRole.Held.Key : 0L
+            });
+        }
+
+        /// <summary>On load: takes up what the copy before left.</summary>
+        public static void Arrive()
+        {
+            if (!(ReloadRecord.Take("planets", true) is object[] left) || left.Length != 6 || !(left[0] is bool surveyed) || !(left[1] is long key)
+                || !(left[2] is float lowShare) || !(left[3] is float lowGround) || !(left[4] is long sky) || !(left[5] is long ground))
+                return;
+
+            if (surveyed)
+                _survey = new Survey { Key = key, LowShare = lowShare, LowGround = lowGround };
+            if (sky != 0L || ground != 0L)
+                _heldBefore = new[] { sky, ground };
+        }
+
+        // The first update in a world after a hot reload: the planets that were held are held again, if they are still
+        // there. From then on the rule decides as ever, and gives up one that no longer stands.
+        private static void HoldAgain()
+        {
+            foreach (PlanetFacts planet in Here)
+            {
+                if (planet.Key == _heldBefore[0] && SkyRole.Held == null)
+                    SkyRole.Held = planet;
+                if (planet.Key == _heldBefore[1] && GroundRole.Held == null)
+                    GroundRole.Held = planet;
+            }
+
+            _heldBefore = null;
         }
 
         // The planets of the world, as facts. A planet's facts are read once and kept by its number; they are read

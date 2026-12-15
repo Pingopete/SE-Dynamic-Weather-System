@@ -1,0 +1,70 @@
+# Offline check that the whole of a planet's weather is in its one state object (WeatherMap.cs), and that the state
+# comes through being copied out to plain bytes and put back. Run after building; the game is not needed, nothing is
+# drawn and no shader is compiled.
+#
+# The model is run on its made-up planet for -First steps, its state is copied out to bytes (WeatherMap.Pack: the form
+# it crosses a hot reload in, and what the world's save is to be made of later), a new object is made from the bytes
+# (WeatherMap.Unpack), and that is run -Then steps more. What comes of it must be the same, bit for bit, as the same
+# weather run First + Then steps without a break: every kept field, the pressure systems, the clock, the chance, and
+# the map as the drawing would be given it. If anything the weather depends on were kept outside the state, the two
+# would differ.
+#
+# The check is then checked: the same is done again with one thing spoiled in the copy each time (the chance, the
+# clock, a pressure system, the ground's heat, one cell's humidity, the lying snow), and each must show as a
+# difference. Last, bytes of another layout and bytes cut short must be refused.
+#
+# Usage:  powershell -ExecutionPolicy Bypass -File tools\state-check.ps1 [-First 400] [-Then 400] [-SettingsFile <file>]
+# The last line is STATE CHECK PASSED or STATE CHECK FAILED.
+param(
+    [string]$PluginDll = (Join-Path $PSScriptRoot "..\bin\Debug\net48\Weather Surfaces.dll"),
+    [string]$GameBin = "C:\Program Files (x86)\Steam\steamapps\common\SpaceEngineers\Bin64",
+    [int]$First = 400,
+    [int]$Then = 400,
+    [string]$SettingsFile = ""     # the settings to run with (a copy of settings.txt); the built-in ones if not given. It is only read.
+)
+
+$ErrorActionPreference = "Stop"
+Add-Type -Namespace WsCheck -Name Quiet -MemberDefinition '[DllImport("kernel32.dll")] public static extern uint SetErrorMode(uint mode);'
+[WsCheck.Quiet]::SetErrorMode(0x8003) | Out-Null
+# The game's assemblies are found by compiled code, not by a script block (see tools\storm-check.ps1 for why).
+Add-Type -TypeDefinition @"
+using System; using System.IO; using System.Reflection; using System.Collections.Generic;
+public static class WsTestResolver {
+    public static string Bin; static readonly Dictionary<string, Assembly> Cache = new Dictionary<string, Assembly>();
+    public static void Install() { AppDomain.CurrentDomain.AssemblyResolve += (s, e) => {
+        string name = new AssemblyName(e.Name).Name; Assembly a;
+        if (Cache.TryGetValue(name, out a)) return a;
+        Cache[name] = null;
+        string p = Path.Combine(Bin, name + ".dll");
+        if (File.Exists(p)) { a = Assembly.LoadFrom(p); Cache[name] = a; }
+        return a; }; }
+}
+"@
+[WsTestResolver]::Bin = $GameBin
+[WsTestResolver]::Install()
+[Reflection.Assembly]::LoadFrom((Join-Path $GameBin "VRage.Math.dll")) | Out-Null
+$plugin = [Reflection.Assembly]::Load([IO.File]::ReadAllBytes((Resolve-Path $PluginDll).Path))
+$all = [Reflection.BindingFlags]"Public,NonPublic,Static,Instance"
+$map = $plugin.GetType("WeatherSurfaces.WeatherMap")
+$check = if ($map -ne $null) { $map.GetMethod("StateCheck", $all) } else { $null }
+if ($check -eq $null) { Write-Output "STATE CHECK FAILED: this build has no WeatherMap.StateCheck."; exit 1 }
+
+if ($SettingsFile) {
+    $apply = $plugin.GetType("WeatherSurfaces.Settings").GetMethod("Apply", $all)
+    foreach ($line in Get-Content $SettingsFile) {
+        $at = $line.IndexOf("=")
+        if ($at -gt 0) { $apply.Invoke($null, @($line.Substring(0, $at).Trim(), $line.Substring($at + 1).Trim())) | Out-Null }
+    }
+    Write-Output "Settings: $SettingsFile"
+} else {
+    Write-Output "Settings: the built-in ones"
+}
+
+Write-Output "The made-up planet's weather, $First steps, copied out and put back, then $Then steps more:"
+$said = [string]$check.Invoke($null, @([int]$First, [int]$Then))
+$lines = @($said -split "`n" | Where-Object { $_ })
+$lines | ForEach-Object { Write-Output $_ }
+$faults = @($lines | Where-Object { $_ -match "^\s*FAULT" }).Count
+$passes = @($lines | Where-Object { $_ -match "^\s*ok" }).Count
+# (Fourteen things are looked at. Fewer lines than that means the check stopped part of the way.)
+if ($faults -eq 0 -and $passes -ge 14) { Write-Output "STATE CHECK PASSED" } else { Write-Output "STATE CHECK FAILED ($faults faults, $passes of 14 passed)"; exit 1 }

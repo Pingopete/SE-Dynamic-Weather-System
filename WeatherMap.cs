@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Globalization;
+using System.IO;
 using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
@@ -43,8 +44,17 @@ namespace WeatherSurfaces
     /// weather that differs by place, moves, and never repeats, cheaply enough to run for a whole
     /// planet all the time. The stepping is done on a thread of its own; the game's thread only reads
     /// the ground (a little each update) and says how much time has passed.
+    ///
+    /// One object of this class is the whole of one planet's weather: its fields, its pressure systems, its
+    /// clock, where its chance has got to, and how far its run-in and its reading of the ground have gone.
+    /// Nothing the weather to come depends on is kept anywhere else. So the object can be copied out into
+    /// plain bytes and put back (Pack and Unpack: across a hot reload now, with the world's save later), and
+    /// the weather then goes on exactly as it would have. A planet begun again gets a new object, and a
+    /// stepping thread that has been let go holds only its own. The static members are the front the rest of
+    /// the plugin asks. They answer from the object in hand, and keep what belongs to no planet: the map as
+    /// last given to the drawing, what the weather is doing where the camera is, and the line for the menu.
     /// </summary>
-    internal static class WeatherMap
+    internal sealed class WeatherMap
     {
         public const int W = 128, H = 64;
         private const int N = W * H;
@@ -58,34 +68,34 @@ namespace WeatherSurfaces
 
         // ---- the coarse map: the wind and the great risings and sinkings of the air -------------------------------
 
-        private static readonly float[] WindE = new float[N], WindN = new float[N], Lift = new float[N];
+        private readonly float[] WindE = new float[N], WindN = new float[N], Lift = new float[N];
         // How far inside a low each place is (above nought, to about one and a half at the middle of a deep one), or a high
         // (below nought): on the coarse map, and brought to each fine cell. See FindWind and Step.
-        private static readonly float[] Deep = new float[N], Low = new float[FN];
-        private static readonly float[] FirstWet = new float[N], FirstHigh = new float[N], FirstWarm = new float[N];
+        private readonly float[] Deep = new float[N], Low = new float[FN];
+        private readonly float[] FirstWet = new float[N], FirstHigh = new float[N], FirstWarm = new float[N];
         private static readonly Vector3[] Dir = new Vector3[N], East = new Vector3[N], North = new Vector3[N];
         private static readonly float[] CosLat = new float[H], Lat = new float[H];
-        private static readonly float[] Clump = new float[W];
-        private static readonly float[] WanderNorth = new float[W], WanderSouth = new float[W];
-        private static readonly float[] SpareCoarse = new float[N];
+        private readonly float[] Clump = new float[W];
+        private readonly float[] WanderNorth = new float[W], WanderSouth = new float[W];
+        private readonly float[] SpareCoarse = new float[N];
 
         // ---- the fine map: the ground, and the water in the air -----------------------------------------------------
 
-        private static readonly float[] Wet = new float[FN], High = new float[FN], Warm = new float[FN];
+        private readonly float[] Wet = new float[FN], High = new float[FN], Warm = new float[FN];
         private static readonly float[] FineCos = new float[FineH];
-        private static float[] _humid = new float[FN], _cloud = new float[FN];
-        private static float[] _spare = new float[FN];
-        private static readonly float[] Rain = new float[FN], AirE = new float[FN], AirN = new float[FN], Rise = new float[FN];
-        private static readonly float[] Climb = new float[FN];      // the part of the rising that is wind climbing a slope, 0 to 1.2 (sinking down a lee slope is 0)
-        private static readonly float[] Updraft = new float[FN];    // all the rising there is at each place: the great risings, the wind climbing slopes, and warm ground setting off its own
-        private static readonly float[] Looked = new float[FN];
+        private float[] _humid = new float[FN], _cloud = new float[FN];
+        private float[] _spare = new float[FN];
+        private readonly float[] Rain = new float[FN], AirE = new float[FN], AirN = new float[FN], Rise = new float[FN];
+        private readonly float[] Climb = new float[FN];      // the part of the rising that is wind climbing a slope, 0 to 1.2 (sinking down a lee slope is 0)
+        private readonly float[] Updraft = new float[FN];    // all the rising there is at each place: the great risings, the wind climbing slopes, and warm ground setting off its own
+        private readonly float[] Looked = new float[FN];
 
         // How much the sun has heated the ground at each place: 0 after a long night, about 1 under
         // a clear noon sun that has been there a while, a little more on dry ground. It follows the
         // sun slowly (a couple of hours of the planet's time), so ground goes on being warm after
         // the sun has passed over and takes a while to warm in the morning; cloud overhead keeps
         // most of the sun off it.
-        private static readonly float[] Heat = new float[FN];
+        private readonly float[] Heat = new float[FN];
 
         // What lies on the ground, the whole planet over, whether anyone is there to see it or not: how
         // wet it is and how much snow is on it (each 0 to 1), and the wind the snow came down in (m/s
@@ -95,7 +105,7 @@ namespace WeatherSurfaces
         // anything having been kept for the thing itself. Four numbers to each cell of the fine map,
         // kept up in the model's own step: so a storm on the far side of the planet leaves its track of
         // snow, the track melts in its own time, and whoever comes there later finds what is left of it.
-        private static readonly float[] LaidSnow = new float[FN], LaidWet = new float[FN], LaidE = new float[FN], LaidN = new float[FN];
+        private readonly float[] LaidSnow = new float[FN], LaidWet = new float[FN], LaidE = new float[FN], LaidN = new float[FN];
         public static float HereSnow, HereWetGround, HereSnowFrom;     // where the camera is: snow lying, wet ground (0 to 1), and the bearing the snow came from, degrees from north
         private static readonly float[] FineSin = new float[FineH], FineCosLon = new float[FineW], FineSinLon = new float[FineW];
         private const float HeatMiddle = 0.3f;
@@ -120,21 +130,21 @@ namespace WeatherSurfaces
             public float Age, Life;         // seconds of the planet's time
         }
 
-        private static readonly List<Swirl> Swirls = new List<Swirl>();
+        private readonly List<Swirl> Swirls = new List<Swirl>();
 
         // The model's own source of chance, and not the framework's: it is begun from a number that
         // stands for the planet, so the same planet is given the same pressure systems each time its
         // weather is begun afresh, and its whole state is this one number, which can be kept. (The
         // framework's, begun from the time of day, gave different systems every session, and the
         // pictures made outside the game came out different every run.)
-        private static ulong _chance = TestSeed;
-        private static ulong _seed = TestSeed;             // what the planet in hand begins it from
+        private ulong _chance = TestSeed;
+        private ulong _seed = TestSeed;                    // what this planet begins it from
         private const ulong TestSeed = 0x57530C10D5EEDUL;   // for the made-up planet of SelfCheck: any number, so long as it stays the same
         private static int _checkSystems = -1;             // while SelfCheck runs: how many pressure systems it keeps going, whatever the setting says
 
         // Begins the chance again from a number. (Stirred first, so that two numbers close together
         // do not begin alike, and so it never stands at nought, which it could not leave.)
-        private static void Seed(ulong seed)
+        private void Seed(ulong seed)
         {
             seed += 0x9E3779B97F4A7C15UL;
             seed = (seed ^ (seed >> 30)) * 0xBF58476D1CE4E5B9UL;
@@ -144,7 +154,7 @@ namespace WeatherSurfaces
         }
 
         // The next number, evenly spread from 0 up to but not reaching 1.
-        private static double Chance()
+        private double Chance()
         {
             ulong x = _chance;
             x ^= x >> 12;
@@ -168,18 +178,28 @@ namespace WeatherSurfaces
         }
 
         private static MyPlanet _planet;
-        private static float _radius = 60000f;
-        private static float _span = 7000f;         // metres between the lowest and the highest ground
-        private static float _lowShare;             // how far up from the lowest ground to the highest the low ground is, 0 to 1
-        private static float _lowGround = 60000f;   // the radius of the low ground: what cloud height is measured from
-        private static int _first;                  // cells of the coarse first reading of the ground done
-        private static int _detail;                 // cells of the fine reading done
-        private static volatile bool _started;      // the first reading is done: the weather can run
-        private static volatile int _runIn;
-        private static double _owed;                // planet time not yet stepped
+
+        // The object in hand: the weather of the planet the camera is at, or of the last there was one for (it is
+        // kept until another is begun, as its fields always were). Never null.
+        private static volatile WeatherMap _now = new WeatherMap();
+
+        private long _key;                          // the game's number for the planet this is the weather of (0 for a made-up one)
+        private float _radius = 60000f;
+        private float _span = 7000f;                // metres between the lowest and the highest ground
+        private float _lowShare;                    // how far up from the lowest ground to the highest the low ground is, 0 to 1
+        private float _lowGround = 60000f;          // the radius of the low ground: what cloud height is measured from
+        private int _first;                         // cells of the coarse first reading of the ground done
+        private int _detail;                        // cells of the fine reading done
+        private volatile bool _started;             // the first reading is done: the weather can run
+        private volatile int _runIn = RunIn;
+        private double _owed;                       // planet time not yet stepped
         private static long _lastTicks;
-        private static double _clock;               // planet time since the model started, seconds
-        private static readonly Dictionary<string, int> Ground = new Dictionary<string, int>();
+        private double _clock;                      // planet time since the model started, seconds
+        private readonly Dictionary<string, int> Ground = new Dictionary<string, int>();
+
+        // Held round every step, so that whoever copies the state out (Pack) gets it as it stands between two steps
+        // and never part of the way through one.
+        private readonly object Stepping = new object();
         private static volatile int _generation;    // goes up whenever the model is begun again or stopped: the stepping thread of an older one then ends
         private static volatile int _died = -1;     // the generation whose stepping thread ended on an error, until it is started again (see Watch)
         private static readonly object Time = new object();
@@ -189,16 +209,25 @@ namespace WeatherSurfaces
 
         private static readonly object Sync = new object();
         private static readonly byte[] Shared = new byte[FN * 12];
-        private static readonly byte[] Work = new byte[FN * 12];
+        private readonly byte[] Work = new byte[FN * 12];
 
         /// <summary>What a full byte of rising stands for (see Read).</summary>
         public const float UpdraftSpan = 2f;
 
         /// <summary>The most high ground raises a cloud base, in metres: what a full byte of the fifth lot of bytes stands for.</summary>
-        public static float GroundLift => _span * (1f - _lowShare);
+        public static float GroundLift => _now.LiftSpan;
+
+        private float LiftSpan => _span * (1f - _lowShare);
 
         /// <summary>How far the planet's average radius is above the low ground, in metres. (Far terrain is drawn pulled towards the average radius: see Sky.cs.)</summary>
-        public static float AverageUp => MathHelper.Clamp(_average - _lowGround, 0f, GroundLift);
+        public static float AverageUp
+        {
+            get
+            {
+                WeatherMap model = _now;
+                return MathHelper.Clamp(_average - model._lowGround, 0f, model.LiftSpan);
+            }
+        }
 
         private static float _average;      // the planet's average radius, as the game has it
 
@@ -212,7 +241,7 @@ namespace WeatherSurfaces
         private static float _groundRadius, _topRadius;
         private static Vector3 _sun = Vector3.Up;
         private static Vector3 _cameraWay = Vector3.Up;
-        private static string _name = "?";
+        private string _name = "?";
         private static bool _ready;
 
         /// <summary>For the menu.</summary>
@@ -338,13 +367,14 @@ namespace WeatherSurfaces
                 if (!ReferenceEquals(planet, _planet))
                     Begin(planet);
 
+                WeatherMap model = _now;
                 Vector3D middle = sky.Centre;
                 lock (Sync)
                 {
                     _centre = middle;
                     _groundRadius = sky.MinRadius;      // nothing of the planet is below this
                     _average = sky.Radius;
-                    _topRadius = _lowGround;
+                    _topRadius = model._lowGround;
                     _sun = MySector.DirectionToSunNormalized;
                     _cameraWay = (Vector3)Vector3D.Normalize(camera - middle);
                 }
@@ -352,10 +382,10 @@ namespace WeatherSurfaces
                 // (And the ground close round the camera, in detail: for what lies on it.)
                 NearGround.Update(planet, middle, camera);
 
-                if (!_started)
+                if (!model._started)
                 {
-                    ReadFirst(planet);
-                    Status = "Weather model: reading the ground of \"" + _name + "\", " + (100 * _first / N) + "%.";
+                    model.ReadFirst(planet);
+                    Status = "Weather model: reading the ground of \"" + model._name + "\", " + (100 * model._first / N) + "%.";
                     return;
                 }
 
@@ -363,15 +393,15 @@ namespace WeatherSurfaces
                 Watch();
 
                 // The ground in detail: a millisecond's worth each update, until it is all read.
-                if (_detail < FN)
-                    ReadDetail(planet);
+                if (model._detail < FN)
+                    model.ReadDetail(planet);
 
                 // Planet time runs faster than the player's, by the speed set in the menu. The stepping thread takes it from here.
                 long now = Stopwatch.GetTimestamp();
                 double real = _lastTicks == 0 ? 0.0 : Math.Min((now - _lastTicks) / (double)Stopwatch.Frequency, 0.1);
                 _lastTicks = now;
                 lock (Time)
-                    _owed = Math.Min(_owed + real * MathHelper.Clamp(WeatherState.SpeedNow, 0f, 5000f), StepSeconds * 12);     // what it cannot keep up with is not saved up
+                    model._owed = Math.Min(model._owed + real * MathHelper.Clamp(WeatherState.SpeedNow, 0f, 5000f), StepSeconds * 12);     // what it cannot keep up with is not saved up
             }
             catch (Exception ex)
             {
@@ -399,26 +429,62 @@ namespace WeatherSurfaces
             }
 
             _died = -1;
-            ulong seed = _seed;
-            Task.Factory.StartNew(() => Run(generation, seed, true), TaskCreationOptions.LongRunning);
+            WeatherMap model = _now;
+            ulong seed = model._seed;
+            Task.Factory.StartNew(() => model.Run(generation, seed, true), TaskCreationOptions.LongRunning);
         }
 
-        /// <summary>On unload: ends the stepping thread.</summary>
+        // (For tools\hotreload-check.ps1, which has no world: the made-up planet's weather it asked to have handed on. See TestHold.)
+        private static WeatherMap _testHeld;
+
+        /// <summary>
+        /// On unload: ends the stepping thread, and leaves the weather as it stands for the next copy of the plugin
+        /// (ReloadRecord), which takes it up again in Begin if it is on the same planet. So a hot reload no longer
+        /// begins the weather again from a clear sky and a day's run-in.
+        /// </summary>
         public static void Shutdown()
         {
+            WeatherMap model = _testHeld ?? _now;
+            bool running = model._started || _testHeld != null;
+            _testHeld = null;
             Stop("Weather model: off.");
+            if (!running)
+                return;
+
+            // The stepping thread has been told to end, and ends when the step it has in hand is done. The state is
+            // copied out between two steps (a step takes a few milliseconds). If the thread cannot be got out of its
+            // step in half a second, nothing is left, and the next copy begins the weather afresh as it used to.
+            bool held = false;
+            try
+            {
+                Monitor.TryEnter(model.Stepping, 500, ref held);
+                if (held)
+                    ReloadRecord.Leave("model", model.Pack());
+                else
+                    Plugin.Log("Weather model: its step did not end in half a second; the weather is not handed on.");
+            }
+            catch (Exception ex)
+            {
+                Plugin.Log("Weather model: the weather could not be handed on: " + ex);
+            }
+            finally
+            {
+                if (held)
+                    Monitor.Exit(model.Stepping);
+            }
         }
 
         private static void Stop(string status)
         {
-            if (_planet != null || _started)
+            WeatherMap model = _now;
+            if (_planet != null || model._started)
                 _generation++;
             // (A stepping thread that had stopped belonged to the model now let go: there is nothing left of it to retry.)
             Faults.Clear(Faults.ModelSteps);
             Status = status;
             HereValid = false;
             _planet = null;
-            _started = false;
+            model._started = false;
             _lastTicks = 0;
             lock (Sync)
                 _ready = false;
@@ -427,30 +493,53 @@ namespace WeatherSurfaces
         private static void Begin(MyPlanet planet)
         {
             _generation++;
+            _died = -1;
+            _planet = planet;
+            ulong seed = Identity(planet);
+
+            // After a hot reload: the weather this planet had in the copy of the plugin before, if that left it (see
+            // Shutdown). It is taken up as it stood, on a stepping thread that goes on with the chance where it had
+            // got to, and whatever of the ground was still to be read in detail is read from where that had got to.
+            WeatherMap kept = TakeBack(planet.EntityId, seed, planet.AverageRadius);
+            if (kept != null)
+            {
+                kept._name = planet.StorageName;
+                Setup();
+                _now = kept;
+                Planets.Surveyed(planet.EntityId, kept._lowShare, kept._lowGround);
+                // (Said before its thread is started: the line has a number in it that is worked out from the whole state.)
+                Plugin.Log("Weather model: the weather of \"" + kept._name + "\" is taken up where the copy of the plugin before left it (" + kept.Print() + ").");
+                int generation = _generation;
+                Task.Factory.StartNew(() => kept.Run(generation, seed, true), TaskCreationOptions.LongRunning);
+                return;
+            }
+
             // (Coming straight from another planet's model, without passing through Stop: a stepping thread that had
             // stopped belonged to that model, and the thread started for this one is not to be shown as stopped.)
             Faults.Clear(Faults.ModelSteps);
-            _died = -1;
-            _planet = planet;
-            _radius = planet.AverageRadius;
-            _name = planet.StorageName;
-            _seed = Identity(planet);
+            var begun = new WeatherMap { _key = planet.EntityId, _radius = planet.AverageRadius, _name = planet.StorageName, _seed = seed };
+            begun.Inherit(_now);
             Setup();
+            _now = begun;
         }
 
+        // What a model begun again has always found still standing from the one before, until its own reading of the
+        // ground writes over it: the measure of the low ground (which the drawing goes on asking for meanwhile) and
+        // the ground itself as last read (which is what the warmth of a place is answered from meanwhile).
+        private void Inherit(WeatherMap before)
+        {
+            _span = before._span;
+            _lowShare = before._lowShare;
+            _lowGround = before._lowGround;
+            Array.Copy(before.Wet, Wet, FN);
+            Array.Copy(before.High, High, FN);
+            Array.Copy(before.Warm, Warm, FN);
+        }
+
+        // What belongs to no planet is begun again, and the tables of the map's own shape are filled in. (The fields,
+        // the pressure systems, the clock and the readings of the ground begin with the new object, at nothing.)
         private static void Setup()
         {
-            _first = 0;
-            _detail = 0;
-            _started = false;
-            _runIn = RunIn;
-            _owed = 0;
-            _clock = 0;
-            Array.Clear(Heat, 0, FN);
-            Array.Clear(LaidSnow, 0, FN);
-            Array.Clear(LaidWet, 0, FN);
-            Array.Clear(LaidE, 0, FN);
-            Array.Clear(LaidN, 0, FN);
             for (int y = 0; y < FineH; y++)
                 FineSin[y] = (float)Math.Sin((0.5 - (y + 0.5) / FineH) * Math.PI);
             for (int x = 0; x < FineW; x++)
@@ -460,8 +549,6 @@ namespace WeatherSurfaces
                 FineSinLon[x] = (float)Math.Sin(lon);
             }
             _lastTicks = 0;
-            Ground.Clear();
-            Swirls.Clear();
             HereValid = false;
             lock (Sync)
                 _ready = false;
@@ -497,6 +584,17 @@ namespace WeatherSurfaces
             _planet = null;
             // (Whoever asked for this has just set the settings: their values as used are worked out now.)
             Resolved.Fresh();
+            // (An object of its own, which becomes the one in hand: the pictures drawn afterwards ask the front for its map.)
+            var made = new WeatherMap();
+            made.MakeUp();
+            _now = made;
+            return made.Check(steps, out summary);
+        }
+
+        // The made-up planet of the checks outside the game, with its weather at its beginning: a clear sky, no
+        // pressure systems yet, and the chance begun from the test's own number.
+        private void MakeUp()
+        {
             // (The made-up planet is the size the pictures of it are drawn at: 60 km unless a check sets Sky.TestRadius.
             // The weather is stepped on a planet of that size, as the game steps it on a real one, so a picture of
             // another size shows what the model makes there today and not the 60 km planet's weather stretched over it.
@@ -536,7 +634,15 @@ namespace WeatherSurfaces
 
             _started = true;
             _runIn = 0;
+            // (Its ground is all there from the start: nothing of it is still to be read.)
+            _first = N;
+            _detail = FN;
+        }
 
+        // The made-up planet's weather run on for a number of steps, and what came of it: the map at the coarse size
+        // for a picture, and a line of figures.
+        private byte[] Check(int steps, out string summary)
+        {
             // How far the wind and the lift move from one step to the next, at worst: a jump here is a fault.
             float windJump = 0f, liftJump = 0f;
             var lastE = new float[N]; var lastN = new float[N]; var lastLift = new float[N];
@@ -704,7 +810,7 @@ namespace WeatherSurfaces
         }
 
         // The first reading: one spot to each coarse cell, a slice each update. It takes a second or two, and the weather starts from it.
-        private static void ReadFirst(MyPlanet planet)
+        private void ReadFirst(MyPlanet planet)
         {
             float low = planet.MinimumRadius, span = Math.Max(planet.MaximumRadius - planet.MinimumRadius, 1f);
             Vector3 middle = planet.SizeInMetresHalf;
@@ -779,7 +885,7 @@ namespace WeatherSurfaces
         // The ground in detail: one spot to each fine cell, as many each update as fit in about a
         // millisecond. They are taken scattered over the whole planet, not row by row, so everywhere
         // sharpens together. The weather goes on running all the while, on what has been read so far.
-        private static void ReadDetail(MyPlanet planet)
+        private void ReadDetail(MyPlanet planet)
         {
             float low = planet.MinimumRadius, span = Math.Max(planet.MaximumRadius - planet.MinimumRadius, 1f);
             Vector3 middle = planet.SizeInMetresHalf;
@@ -866,7 +972,7 @@ namespace WeatherSurfaces
         // ---- the stepping, on its own thread ----------------------------------------------------------------------
 
         // `again`: this thread takes over from one that ended on an error, and goes on with the chance where that had got to.
-        private static void Run(int generation, ulong seed, bool again)
+        private void Run(int generation, ulong seed, bool again)
         {
             try
             {
@@ -887,7 +993,10 @@ namespace WeatherSurfaces
                         // long while to make any weather. So it is run on as fast as it will go, for about a
                         // day of its own time, before it settles to the speed set.
                         for (; done < 8 && _runIn > 0 && generation == _generation; done++, _runIn--)
-                            Step();
+                        {
+                            lock (Stepping)
+                                Step();
+                        }
                     }
                     else
                     {
@@ -900,7 +1009,8 @@ namespace WeatherSurfaces
                                 _owed -= StepSeconds;
                             }
 
-                            Step();
+                            lock (Stepping)
+                                Step();
                         }
                     }
 
@@ -938,7 +1048,7 @@ namespace WeatherSurfaces
 
         // ---- one step of the model --------------------------------------------------------------------------------
 
-        private static void Step()
+        private void Step()
         {
             long began = Stopwatch.GetTimestamp();
             float dt = StepSeconds;
@@ -1126,7 +1236,7 @@ namespace WeatherSurfaces
 
         // The pressure systems: born now and then where they belong, carried by the band of wind they
         // sit in, drifting towards the pole, growing and fading over their lives.
-        private static void MoveSwirls(float dt, float radius)
+        private void MoveSwirls(float dt, float radius)
         {
             for (int n = Swirls.Count - 1; n >= 0; n--)
             {
@@ -1185,7 +1295,7 @@ namespace WeatherSurfaces
         }
 
         // A number on a bell curve about nought, of spread one (four evenly spread numbers added up come very near it).
-        private static double Bell()
+        private double Bell()
         {
             return (Chance() + Chance() + Chance() + Chance() - 2.0) * 1.7320508;
         }
@@ -1198,7 +1308,7 @@ namespace WeatherSurfaces
         }
 
         // The wind and the great risings and sinkings of the air, on the coarse map.
-        private static void FindWind(float radius)
+        private void FindWind(float radius)
         {
             // How strong the rising at the equator is at each place round it: four or five clumps, drifting
             // west with the easterlies and changing as they go. (Read off a ring, so it joins up all the way round.)
@@ -1324,7 +1434,7 @@ namespace WeatherSurfaces
         // than a straight blend of the nearest four (which blurs a little at every step, and after a
         // few hundred steps has blurred everything fine away). The curve is held between the least and
         // the most of the nearest four, so it cannot make water that was not there.
-        private static void Carry(ref float[] field, float dt, float radius)
+        private void Carry(ref float[] field, float dt, float radius)
         {
             float[] from = field, into = _spare;
             float cellNorth = MathHelper.Pi * radius / FineH;
@@ -1374,8 +1484,9 @@ namespace WeatherSurfaces
         {
             float lat = (float)Math.Asin(MathHelper.Clamp(way.Y, -1f, 1f)), lon = (float)Math.Atan2(way.Z, way.X);
             float fx = (lon + MathHelper.Pi) / MathHelper.TwoPi * FineW - 0.5f, fy = (0.5f - lat / MathHelper.Pi) * FineH - 0.5f;
-            return Between(Warm, FineW, FineH, fx, fy)
-                + 14f * Swing(Between(Heat, FineW, FineH, fx, fy), Resolved.Now.DailyHeating);
+            WeatherMap model = _now;
+            return Between(model.Warm, FineW, FineH, fx, fy)
+                + 14f * Swing(Between(model.Heat, FineW, FineH, fx, fy), Resolved.Now.DailyHeating);
         }
 
         /// <summary>
@@ -1385,15 +1496,16 @@ namespace WeatherSurfaces
         public static bool LaidAt(Vector3 way, out float wet, out float snow, out float windEast, out float windNorth)
         {
             wet = snow = windEast = windNorth = 0f;
-            if (!_started)
+            WeatherMap model = _now;
+            if (!model._started)
                 return false;
 
             float lat = (float)Math.Asin(MathHelper.Clamp(way.Y, -1f, 1f)), lon = (float)Math.Atan2(way.Z, way.X);
             float fx = (lon + MathHelper.Pi) / MathHelper.TwoPi * FineW - 0.5f, fy = (0.5f - lat / MathHelper.Pi) * FineH - 0.5f;
-            wet = Between(LaidWet, FineW, FineH, fx, fy);
-            snow = Between(LaidSnow, FineW, FineH, fx, fy);
-            windEast = Between(LaidE, FineW, FineH, fx, fy);
-            windNorth = Between(LaidN, FineW, FineH, fx, fy);
+            wet = Between(model.LaidWet, FineW, FineH, fx, fy);
+            snow = Between(model.LaidSnow, FineW, FineH, fx, fy);
+            windEast = Between(model.LaidE, FineW, FineH, fx, fy);
+            windNorth = Between(model.LaidN, FineW, FineH, fx, fy);
             return true;
         }
 
@@ -1406,7 +1518,7 @@ namespace WeatherSurfaces
         // tenths of every fall of snow was gone before it reached the ground: curtains hanging in the air and fading out,
         // and hardly ever a snowstorm, though the weather had as much falling over the cold country as over the mild.
         // (Air warm enough to hold the full measure, fifteen degrees and over, is counted as it always was.)
-        private static float DryShare(int at)
+        private float DryShare(int at)
         {
             return 1f - MathHelper.Clamp(_humid[at] / MathHelper.Clamp(Saturation(Warm[at]), 0.05f, 1f), 0f, 1f);
         }
@@ -1416,11 +1528,11 @@ namespace WeatherSurfaces
         /// <summary>For looking at outside the game: the map of the model as it stands, as the drawing would get it.</summary>
         public static void BuildNow(byte[] into)
         {
-            Fill(into, 0);
+            _now.Fill(into, 0);
         }
 
         // The stepping thread: the map for the drawing, what the weather is where the camera is, and the line for the menu.
-        private static void HandOver()
+        private void HandOver()
         {
             Fill(Work, WeatherState.SkyShow);
             Vector3 way;
@@ -1504,7 +1616,7 @@ namespace WeatherSurfaces
         // The map as bytes. For the cloud view: cloud, rain, and the wind (east, north; 40 m/s either
         // way), which the drawing uses to pull the fine structure of the cloud along with the air. For
         // one of the model's own fields: cloud, rain, the field, and the wetness of the ground.
-        private static void Fill(byte[] into, int show)
+        private void Fill(byte[] into, int show)
         {
             float[] looked = null;
             float dailyNow = Resolved.Now.DailyHeating;
@@ -1526,7 +1638,7 @@ namespace WeatherSurfaces
             }
 
             float[] clouds = _cloud, humid = _humid;
-            float span = _span, lowShare = _lowShare, liftSpan = Math.Max(GroundLift, 1f);
+            float span = _span, lowShare = _lowShare, liftSpan = Math.Max(LiftSpan, 1f);
 
             Parallel.For(0, FineH, y =>
             {
@@ -1577,6 +1689,427 @@ namespace WeatherSurfaces
             });
         }
 
+        // ---- the state copied out, and put back -------------------------------------------------------------------
+        //
+        // The whole of one planet's weather as plain bytes: a number that says what this is, the number of this
+        // layout, and then blocks, each with a name, a length and its contents. Whoever reads it finds its blocks by
+        // name, so a block it does not know is passed over, and one it needs and does not find means the state is not
+        // taken up (the weather then begins afresh). Numbers are kept whole, bit for bit: put back and run on, the
+        // weather comes out exactly as if it had never been copied (tools\state-check.ps1 holds it to that).
+        //
+        // It crosses a hot reload in this form, since the next copy of the plugin shares no types with this one. It is
+        // also what the world's save is to be made of later. Kept in memory only for now: nothing here guards against
+        // a damaged file.
 
+        private const int PackMagic = 0x4D575357;       // the letters WSWM
+        private const int PackLayout = 1;               // goes up when a block changes its meaning or its form
+
+        // The fine fields that are kept, by the names they go under. The first ten are what the weather to come is
+        // worked out from. The ones named "now" are worked out afresh by every step and nothing to come depends on
+        // them; they are kept too so that the map given out before the first step afterwards is the one given out
+        // last, and not one with no rain and no wind in it. (The coarse map is not kept: every step makes all of it
+        // before anything reads it.)
+        private KeyValuePair<string, float[]>[] Kept()
+        {
+            return new[]
+            {
+                new KeyValuePair<string, float[]>("ground.wet", Wet), new KeyValuePair<string, float[]>("ground.high", High),
+                new KeyValuePair<string, float[]>("ground.warm", Warm), new KeyValuePair<string, float[]>("ground.heat", Heat),
+                new KeyValuePair<string, float[]>("air.humid", _humid), new KeyValuePair<string, float[]>("air.cloud", _cloud),
+                new KeyValuePair<string, float[]>("laid.snow", LaidSnow), new KeyValuePair<string, float[]>("laid.wet", LaidWet),
+                new KeyValuePair<string, float[]>("laid.east", LaidE), new KeyValuePair<string, float[]>("laid.north", LaidN),
+                new KeyValuePair<string, float[]>("now.rain", Rain), new KeyValuePair<string, float[]>("now.east", AirE),
+                new KeyValuePair<string, float[]>("now.north", AirN), new KeyValuePair<string, float[]>("now.rise", Rise),
+                new KeyValuePair<string, float[]>("now.climb", Climb), new KeyValuePair<string, float[]>("now.updraft", Updraft),
+            };
+        }
+
+        /// <summary>
+        /// This planet's weather as it stands, as plain bytes. To be called between two steps (holding Stepping, or on
+        /// the thread that steps it), and only once the first reading of the ground is done.
+        /// </summary>
+        internal byte[] Pack()
+        {
+            double owed;
+            lock (Time)
+                owed = _owed;
+
+            using (var stream = new MemoryStream(FN * 4 * 17))
+            using (var w = new BinaryWriter(stream, Encoding.UTF8))
+            {
+                w.Write(PackMagic);
+                w.Write(PackLayout);
+                Block(w, "planet", b => { b.Write(_key); b.Write(_seed); b.Write(_radius); b.Write(_name ?? "?"); });
+                Block(w, "clock", b => { b.Write(_clock); b.Write(owed); b.Write(_runIn); b.Write(_chance); });
+                Block(w, "survey", b => { b.Write(_span); b.Write(_lowShare); b.Write(_lowGround); b.Write(_first); b.Write(_detail); });
+                Block(w, "systems", b =>
+                {
+                    b.Write(Swirls.Count);
+                    foreach (Swirl swirl in Swirls)
+                    {
+                        b.Write(swirl.At.X); b.Write(swirl.At.Y); b.Write(swirl.At.Z);
+                        b.Write(swirl.Radius); b.Write(swirl.Strength); b.Write(swirl.Age); b.Write(swirl.Life);
+                    }
+                });
+
+                foreach (KeyValuePair<string, float[]> field in Kept())
+                {
+                    var bytes = new byte[field.Value.Length * 4];
+                    System.Buffer.BlockCopy(field.Value, 0, bytes, 0, bytes.Length);
+                    w.Write(field.Key);
+                    w.Write(bytes.Length);
+                    w.Write(bytes);
+                }
+
+                w.Flush();
+                return stream.ToArray();
+            }
+        }
+
+        private static void Block(BinaryWriter into, string name, Action<BinaryWriter> write)
+        {
+            using (var part = new MemoryStream())
+            using (var w = new BinaryWriter(part, Encoding.UTF8))
+            {
+                write(w);
+                w.Flush();
+                into.Write(name);
+                into.Write((int)part.Length);
+                into.Write(part.GetBuffer(), 0, (int)part.Length);
+            }
+        }
+
+        // The blocks of a packed state, by name; null (and why) if it is not one, or is of another layout.
+        private static Dictionary<string, byte[]> Blocks(byte[] packed, out string why)
+        {
+            why = null;
+            var blocks = new Dictionary<string, byte[]>();
+            using (var r = new BinaryReader(new MemoryStream(packed, false), Encoding.UTF8))
+            {
+                if (packed.Length < 8 || r.ReadInt32() != PackMagic)
+                {
+                    why = "it is not a weather state";
+                    return null;
+                }
+
+                int layout = r.ReadInt32();
+                if (layout != PackLayout)
+                {
+                    why = "its layout is number " + layout + " and this build's is number " + PackLayout;
+                    return null;
+                }
+
+                while (r.BaseStream.Position < r.BaseStream.Length)
+                {
+                    string name = r.ReadString();
+                    int length = r.ReadInt32();
+                    if (length < 0 || length > r.BaseStream.Length - r.BaseStream.Position)
+                    {
+                        why = "it is cut short in \"" + name + "\"";
+                        return null;
+                    }
+
+                    blocks[name] = r.ReadBytes(length);
+                }
+            }
+
+            return blocks;
+        }
+
+        private static BinaryReader Open(Dictionary<string, byte[]> blocks, string name)
+        {
+            if (!blocks.TryGetValue(name, out byte[] bytes))
+                throw new InvalidDataException("it has no \"" + name + "\"");
+            return new BinaryReader(new MemoryStream(bytes, false), Encoding.UTF8);
+        }
+
+        /// <summary>
+        /// A planet's weather made again from its plain bytes, as a new object that shares nothing with the one the
+        /// bytes were taken from. Null, with the reason, if the bytes are not a state this build can take up.
+        /// </summary>
+        internal static WeatherMap Unpack(byte[] packed, out string why)
+        {
+            try
+            {
+                Dictionary<string, byte[]> blocks = Blocks(packed, out why);
+                if (blocks == null)
+                    return null;
+
+                var model = new WeatherMap();
+                using (BinaryReader b = Open(blocks, "planet"))
+                {
+                    model._key = b.ReadInt64();
+                    model._seed = b.ReadUInt64();
+                    model._radius = b.ReadSingle();
+                    model._name = b.ReadString();
+                }
+
+                using (BinaryReader b = Open(blocks, "clock"))
+                {
+                    model._clock = b.ReadDouble();
+                    model._owed = b.ReadDouble();
+                    model._runIn = b.ReadInt32();
+                    model._chance = b.ReadUInt64();
+                }
+
+                using (BinaryReader b = Open(blocks, "survey"))
+                {
+                    model._span = b.ReadSingle();
+                    model._lowShare = b.ReadSingle();
+                    model._lowGround = b.ReadSingle();
+                    model._first = b.ReadInt32();
+                    model._detail = b.ReadInt32();
+                }
+
+                using (BinaryReader b = Open(blocks, "systems"))
+                {
+                    int count = b.ReadInt32();
+                    if (count < 0 || count > 64)
+                        throw new InvalidDataException("it has " + count + " pressure systems");
+                    for (int n = 0; n < count; n++)
+                    {
+                        var swirl = new Swirl { At = new Vector3(b.ReadSingle(), b.ReadSingle(), b.ReadSingle()) };
+                        swirl.Radius = b.ReadSingle();
+                        swirl.Strength = b.ReadSingle();
+                        swirl.Age = b.ReadSingle();
+                        swirl.Life = b.ReadSingle();
+                        model.Swirls.Add(swirl);
+                    }
+                }
+
+                foreach (KeyValuePair<string, float[]> field in model.Kept())
+                {
+                    if (!blocks.TryGetValue(field.Key, out byte[] bytes) || bytes.Length != field.Value.Length * 4)
+                        throw new InvalidDataException("it has no \"" + field.Key + "\" of this build's size");
+                    System.Buffer.BlockCopy(bytes, 0, field.Value, 0, bytes.Length);
+                }
+
+                if (model._first < N || model._chance == 0)
+                    throw new InvalidDataException("it was taken before the weather had begun");
+
+                model._started = true;
+                return model;
+            }
+            catch (Exception ex)
+            {
+                why = ex is InvalidDataException ? ex.Message : "it could not be read: " + ex.Message;
+                return null;
+            }
+        }
+
+        // The weather the copy of the plugin before this one left for this planet, if it left any that can be taken up.
+        private static WeatherMap TakeBack(long key, ulong seed, float radius)
+        {
+            try
+            {
+                if (!(ReloadRecord.Take("model", true) is byte[] packed))
+                    return null;
+
+                WeatherMap kept = Unpack(packed, out string why);
+                if (kept != null && (kept._key != key || kept._seed != seed || kept._radius != radius))
+                {
+                    why = "it is the weather of another planet, \"" + kept._name + "\"";
+                    kept = null;
+                }
+
+                if (kept == null)
+                    Plugin.Log("Weather model: the weather left by the copy of the plugin before is not taken up (" + why + "). It begins afresh.");
+                return kept;
+            }
+            catch (Exception ex)
+            {
+                Plugin.Log("Weather model: the weather left by the copy of the plugin before could not be taken up: " + ex);
+                return null;
+            }
+        }
+
+        // A short number that stands for some bytes: the same bytes give the same number, in any copy of the plugin.
+        private static string Mark(byte[] bytes)
+        {
+            ulong hash = 14695981039346656037UL;
+            for (int n = 0; n < bytes.Length; n++)
+                hash = (hash ^ bytes[n]) * 1099511628211UL;
+            return hash.ToString("X16", CultureInfo.InvariantCulture);
+        }
+
+        // This weather in a few words, with a number that stands for the whole of its state.
+        private string Print()
+        {
+            return "day " + (_clock / 86400.0).ToString("0.000", CultureInfo.InvariantCulture) + ", " + Swirls.Count + " pressure systems, state " + Mark(Pack());
+        }
+
+        private void Advance(int steps)
+        {
+            for (int n = 0; n < steps; n++)
+                Step();
+        }
+
+        // The names of the blocks in which two packed states are not the same bytes (or are in one and not the other).
+        private static string Unlike(byte[] one, byte[] other)
+        {
+            Dictionary<string, byte[]> a = Blocks(one, out _), b = Blocks(other, out _);
+            if (a == null || b == null)
+                return "not a state";
+
+            var names = new List<string>();
+            foreach (KeyValuePair<string, byte[]> pair in a)
+            {
+                if (!b.TryGetValue(pair.Key, out byte[] theirs) || !Same(pair.Value, theirs))
+                    names.Add(pair.Key);
+            }
+
+            foreach (string name in b.Keys)
+            {
+                if (!a.ContainsKey(name))
+                    names.Add(name);
+            }
+
+            return string.Join(", ", names);
+        }
+
+        private static bool Same(byte[] one, byte[] other)
+        {
+            if (one.Length != other.Length)
+                return false;
+            for (int n = 0; n < one.Length; n++)
+            {
+                if (one[n] != other[n])
+                    return false;
+            }
+
+            return true;
+        }
+
+        private static bool Same(float[] one, float[] other)
+        {
+            for (int n = 0; n < one.Length; n++)
+            {
+                // (Compared as the numbers they are: these are not kept as bytes anywhere.)
+                if (one[n] != other[n] && !(float.IsNaN(one[n]) && float.IsNaN(other[n])))
+                    return false;
+            }
+
+            return true;
+        }
+
+        /// <summary>
+        /// For the check outside the game (tools\state-check.ps1). The made-up planet's weather is run `first` steps,
+        /// copied out to plain bytes, made again from them as a new object, and that is run `then` steps more. What
+        /// comes of it must be the same, bit for bit, as the same weather run first + then steps without a break:
+        /// if it is not, something the weather depends on is not in the state. Then the same again with one thing
+        /// spoiled in the copy each time, each of which must show, so that the check is known to be able to fail.
+        /// A line for each thing looked at, beginning ok or FAULT.
+        /// </summary>
+        public static string StateCheck(int first, int then)
+        {
+            var said = new StringBuilder();
+            void Line(bool holds, string what) => said.Append(holds ? "  ok     " : "  FAULT  ").Append(what).Append('\n');
+
+            // (The settings' values as used are worked out now, as SelfCheck does.)
+            Resolved.Fresh();
+            try
+            {
+                var watch = Stopwatch.StartNew();
+                var straight = new WeatherMap();
+                straight.MakeUp();
+                straight.Advance(first + then);
+                byte[] wanted = straight.Pack();
+                var wantedMap = new byte[FN * 12];
+                straight.Fill(wantedMap, 0);
+                said.Append("  " + (first + then) + " steps without a break: " + straight.Print() + " (" + wanted.Length + " bytes; "
+                    + (watch.Elapsed.TotalMilliseconds / Math.Max(first + then, 1)).ToString("0.0", CultureInfo.InvariantCulture) + " ms a step)\n");
+
+                var begun = new WeatherMap();
+                begun.MakeUp();
+                begun.Advance(first);
+                byte[] middle = begun.Pack();
+                said.Append("  " + first + " steps, then copied out: " + begun.Print() + "\n");
+
+                WeatherMap back = Unpack(middle, out string why);
+                Line(back != null, "the bytes are made into a weather again" + (back == null ? " (" + why + ")" : string.Empty));
+                if (back == null)
+                    return said.ToString();
+
+                Line(!ReferenceEquals(back._humid, begun._humid) && !ReferenceEquals(back.Swirls, begun.Swirls) && !ReferenceEquals(back.Heat, begun.Heat),
+                    "it is a new object, sharing no field with the one it was copied from");
+                string apart = Unlike(middle, back.Pack());
+                Line(apart.Length == 0, "copied out again at once it is the same bytes" + (apart.Length == 0 ? string.Empty : " (not the same: " + apart + ")"));
+
+                // (The object the copy was taken from is spoiled, to show the copy does not lean on it.)
+                Array.Clear(begun._humid, 0, FN);
+                Array.Clear(begun._cloud, 0, FN);
+                begun.Swirls.Clear();
+
+                back.Advance(then);
+                byte[] got = back.Pack();
+                apart = Unlike(wanted, got);
+                Line(apart.Length == 0, "put back and run " + then + " steps more: " + back.Print()
+                    + (apart.Length == 0 ? ", every kept block the same as without a break" : ". NOT the same as without a break in: " + apart));
+                var gotMap = new byte[FN * 12];
+                back.Fill(gotMap, 0);
+                Line(Same(wantedMap, gotMap), "the map as the drawing would be given it is the same, byte for byte");
+                Line(Same(straight.WindE, back.WindE) && Same(straight.WindN, back.WindN) && Same(straight.Lift, back.Lift) && Same(straight.Deep, back.Deep) && Same(straight.Low, back.Low),
+                    "the coarse map (wind, lift, lows), which is not kept, has been made the same again");
+
+                // The check itself, checked: with any one of these spoiled in the copy, what comes of it must differ.
+                var spoils = new[]
+                {
+                    new KeyValuePair<string, Action<WeatherMap>>("the chance one draw further on", m => m.Chance()),
+                    new KeyValuePair<string, Action<WeatherMap>>("the clock one step late", m => m._clock -= StepSeconds),
+                    new KeyValuePair<string, Action<WeatherMap>>("one pressure system left out", m => { if (m.Swirls.Count > 0) m.Swirls.RemoveAt(0); }),
+                    new KeyValuePair<string, Action<WeatherMap>>("the ground's heat forgotten", m => Array.Clear(m.Heat, 0, FN)),
+                    new KeyValuePair<string, Action<WeatherMap>>("the humidity of one cell changed", m => m._humid[FN / 2 + FineW / 3] += 0.25f),
+                    new KeyValuePair<string, Action<WeatherMap>>("the lying snow forgotten", m => Array.Clear(m.LaidSnow, 0, FN)),
+                };
+
+                foreach (KeyValuePair<string, Action<WeatherMap>> spoil in spoils)
+                {
+                    WeatherMap spoiled = Unpack(middle, out _);
+                    spoil.Value(spoiled);
+                    spoiled.Advance(then);
+                    apart = Unlike(wanted, spoiled.Pack());
+                    Line(apart.Length > 0, "put back with " + spoil.Key + ", it does not come out the same" + (apart.Length > 0 ? " (differs in: " + apart + ")" : " (IT DOES: the check cannot see this)"));
+                }
+
+                // And a state this build cannot take up is refused, with the reason, and not half read.
+                byte[] other = (byte[])middle.Clone();
+                other[4] ^= 0x40;
+                Line(Unpack(other, out why) == null, "bytes of another layout are refused (" + why + ")");
+                var cut = new byte[middle.Length / 2];
+                Array.Copy(middle, cut, cut.Length);
+                Line(Unpack(cut, out why) == null, "bytes cut short are refused (" + why + ")");
+            }
+            finally
+            {
+                // (MakeUp fixes the count of pressure systems for the made-up planet. Whatever happens, the setting counts again afterwards.)
+                _checkSystems = -1;
+            }
+
+            return said.ToString();
+        }
+
+        /// <summary>
+        /// For tools\hotreload-check.ps1, in the copy of the plugin that is about to be unloaded: the made-up planet's
+        /// weather is run some steps and held to be handed on at unload, as a real planet's is. Says what it is.
+        /// </summary>
+        public static string TestHold(int steps)
+        {
+            SelfCheck(steps, out _);
+            _testHeld = _now;
+            return _testHeld.Print();
+        }
+
+        /// <summary>
+        /// For tools\hotreload-check.ps1, in the copy loaded next: takes up the weather the copy before left, as Begin
+        /// does for a real planet, and says what it is. "nothing" if none was left or it could not be taken up.
+        /// </summary>
+        public static string TestTaken()
+        {
+            WeatherMap kept = TakeBack(0L, TestSeed, Planets.MadeUpFacts(Sky.TestRadius, 7000f).Radius);
+            if (kept == null)
+                return "nothing";
+            _now = kept;
+            return kept.Print();
+        }
     }
 }

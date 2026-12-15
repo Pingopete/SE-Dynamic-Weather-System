@@ -250,11 +250,14 @@ public static class WsFaultCheck
         object timeLock = Need(_map.GetField("Time", All), "WeatherMap.Time").GetValue(null);
         MethodInfo run = Need(_map.GetMethod("Run", All), "WeatherMap.Run");
         MethodInfo watch = Need(_map.GetMethod("Watch", All), "WeatherMap.Watch");
+        // (The clock, the time owed and the stepping belong to one planet's weather, which is an object: the one in hand,
+        // the made-up planet's from the start of this check.)
+        object weather = Need(Need(_map.GetField("_now", All), "WeatherMap._now").GetValue(null), "the weather in hand");
         int generation = (int)generationField.GetValue(null);
-        double planetTime = (double)clockField.GetValue(null);
+        double planetTime = (double)clockField.GetValue(weather);
 
         Fault(6, 1);
-        var first = new Thread(delegate () { run.Invoke(null, new object[] { generation, (ulong)12345, false }); }, 64 * 1024 * 1024);
+        var first = new Thread(delegate () { run.Invoke(weather, new object[] { generation, (ulong)12345, false }); }, 64 * 1024 * 1024);
         first.IsBackground = true;
         first.Start();
         Must(first.Join(20000), "the stepping thread ends when its work throws (it does not take the game down)");
@@ -267,16 +270,16 @@ public static class WsFaultCheck
         watch.Invoke(null, null);
         Must(Stopped(steps) && (int)diedField.GetValue(null) == generation, "4 s on, the game thread's watch leaves it stopped");
         Wait(2f);
-        lock (timeLock) owedField.SetValue(null, 120.0 * 3 + 1);       // three steps of the planet's time are owed
+        lock (timeLock) owedField.SetValue(weather, 120.0 * 3 + 1);       // three steps of the planet's time are owed
         watch.Invoke(null, null);
         Must(!Stopped(steps) && (int)diedField.GetValue(null) == -1, "6 s on, the watch starts another thread");
         bool stepped = false;
         for (int n = 0; n < 600 && !stepped; n++)
         {
             Thread.Sleep(100);
-            stepped = (double)clockField.GetValue(null) >= planetTime + 359.0;
+            stepped = (double)clockField.GetValue(weather) >= planetTime + 359.0;
         }
-        Must(stepped, "the new thread steps the weather (planet time went from " + planetTime.ToString("0") + " s to " + ((double)clockField.GetValue(null)).ToString("0") + " s)");
+        Must(stepped, "the new thread steps the weather (planet time went from " + planetTime.ToString("0") + " s to " + ((double)clockField.GetValue(weather)).ToString("0") + " s)");
         Must(!Stopped(steps) && Times(steps) == 1, "and it is running, not stopped");
         // (The model is let go, which ends the thread: the generation it belongs to is over.)
         generationField.SetValue(null, generation + 1);

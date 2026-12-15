@@ -59,6 +59,14 @@ namespace WeatherSurfaces
                 Diag.Start();
                 Diag.Mark("plugin: loaded (load #" + LoadGeneration + ")");
 
+                // After a hot reload: what the copy before this one left to be gone on from (ReloadRecord.cs). Each
+                // owner takes up its own. The weather model takes its own when it finds its planet (WeatherMap.Begin).
+                ReloadRecord.Arrive();
+                Faults.Arrive();
+                Planets.Arrive();
+                Sky.Arrive();
+                ShaderInstaller.Arrive();
+
                 _harmony = new Harmony(HarmonyId);
                 FrameFeed.Apply(_harmony);
                 ShelterFeed.Apply(_harmony);
@@ -244,6 +252,13 @@ namespace WeatherSurfaces
 
             try
             {
+                // What the next copy is to go on from, if this is a hot reload: left first, before anything is let go
+                // (letting go clears some of it). The weather model leaves its own in Shutdown, below.
+                Faults.Leave();
+                Planets.Leave();
+                Sky.Leave();
+                ShaderInstaller.Leave();
+
                 // Each step is logged as it completes: if an unload ever hangs, the last line names the step.
                 Diag.Stop();
                 ShaderMemo.Stop();
@@ -262,6 +277,7 @@ namespace WeatherSurfaces
                 Scene.Reset();
                 Planets.Reset();
                 Resolved.Reset();
+                ReloadRecord.Reset();
 
                 // On a hot reload the next copy re-adds the same folder a moment later; taking it out in between
                 // would let a shader compiled in that gap miss the overlay.
@@ -273,6 +289,11 @@ namespace WeatherSurfaces
             catch (Exception ex)
             {
                 Log("Error during unload: " + ex);
+            }
+            finally
+            {
+                // (Whatever went wrong above, what was left is still sent: each thing in it stands by itself.)
+                ReloadRecord.Send();
             }
         }
 

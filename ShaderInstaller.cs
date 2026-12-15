@@ -52,13 +52,27 @@ namespace WeatherSurfaces
         /// <summary>Which set of shader files is in the folder the game compiles from (what the last check found or published).</summary>
         public static string Fingerprint { get; private set; }
 
-        // Which set the game itself last reloaded its shaders with, kept for as long as the game runs (a hot reload of the plugin does not lose it).
-        private const string LoadedKey = "WeatherSurfaces.ShadersLoaded";
+        // Which set the game itself last reloaded its shaders with. It is kept for as long as the game runs: a hot reload of
+        // the plugin does not lose it, since it goes across with the rest of the hand-over (Leave and Arrive, below).
+        private static string _loaded;
 
         /// <summary>To be called whenever the game is asked to reload its shaders: it now has the set that is in the folder.</summary>
         public static void NoteLoaded()
         {
-            AppDomain.CurrentDomain.SetData(LoadedKey, Fingerprint);
+            _loaded = Fingerprint;
+        }
+
+        /// <summary>On unload: leaves for the next copy of the plugin which set the game last loaded.</summary>
+        public static void Leave()
+        {
+            if (_loaded != null)
+                ReloadRecord.Leave("shaders loaded", _loaded);
+        }
+
+        /// <summary>On load, before the folder is looked at: takes up what the copy before left. (It belongs to the game as it runs, not to a world.)</summary>
+        public static void Arrive()
+        {
+            _loaded = ReloadRecord.Take("shaders loaded", false) as string;
         }
 
         /// <summary>
@@ -67,7 +81,7 @@ namespace WeatherSurfaces
         /// lost with the old copy of the plugin, and the next copy finds the folder current and does nothing. The game then goes
         /// on drawing with the shaders of the build before, for as long as it runs.
         /// </summary>
-        public static bool GameIsBehind => Fingerprint != null && !string.Equals(AppDomain.CurrentDomain.GetData(LoadedKey) as string, Fingerprint, StringComparison.Ordinal);
+        public static bool GameIsBehind => Fingerprint != null && !string.Equals(_loaded, Fingerprint, StringComparison.Ordinal);
 
         /// <summary>
         /// Starts installing the current overlay. Returns true when the override on disk was already

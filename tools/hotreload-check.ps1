@@ -5,6 +5,12 @@
 # deployed byte-loaded copy, then asks for two reloads and checks that the game patches always
 # belong to the newest copy and never to an idle one.
 #
+# It also checks the hand-over from one copy to the next (ReloadRecord.cs). In the first copy a
+# made-up planet's weather is run and held, a part is marked as having stopped, and a survey, a
+# drift and a loaded shader set are put in place; after the reload the new copy must have all of
+# them, the weather bit for bit. After the second reload, for which nothing was held, the third
+# copy must have been left no weather.
+#
 # Usage:  powershell -ExecutionPolicy Bypass -File tools\hotreload-check.ps1
 
 param(
@@ -100,6 +106,19 @@ Expect "all of them belong to the running copy, none to plugin.dll" ((Count-In $
 $boot.Update()
 Expect "an Update outside the game does not throw" $true
 
+# What the next copy is to go on from. (There is no world here, so each is put in place by hand, as the game would have left it.)
+function Get-WsType($asm, [string]$name) { $asm.GetType("WeatherSurfaces.$name") }
+function Get-WsStatic($asm, [string]$type, [string]$field) { (Get-WsType $asm $type).GetField($field, $all).GetValue($null) }
+function Get-WsPart($asm, [string]$name) { Get-WsStatic $asm "Faults" $name }
+function Get-WsOf($thing, [string]$field) { $thing.GetType().GetField($field, $all).GetValue($thing) }
+$weather1 = [string](Get-WsType $asm1 "WeatherMap").GetMethod("TestHold", $all).Invoke($null, @([int]40))
+Write-Host "  held for the next copy: the made-up planet's weather, $weather1"
+$stop = (Get-WsType $asm1 "Faults").GetMethods($all) | Where-Object { $_.Name -eq "Stop" -and $_.GetParameters()[1].ParameterType -eq [string] } | Select-Object -First 1
+$stop.Invoke($null, @((Get-WsPart $asm1 "LightVolume"), [string]"made for the check")) | Out-Null
+(Get-WsType $asm1 "Planets").GetMethod("Surveyed", $all).Invoke($null, @([long]4242, [float]0.25, [float]61750))
+(Get-WsType $asm1 "Sky").GetField("_drift", $all).SetValue($null, [double]7.5)
+(Get-WsType $asm1 "ShaderInstaller").GetField("_loaded", $all).SetValue($null, [string]"made for the check")
+
 Write-Host "`n== 3. hot reload ==" -ForegroundColor Cyan
 $pt1.GetMethod("RequestHotReload").Invoke($null, @())
 $boot.Update()
@@ -113,12 +132,31 @@ Expect "still 12 game patches" ($p2.Count -eq 12)
 Expect "all of them moved to the new copy; the old copy holds none" ((Count-In $p2 $asm2) -eq 12 -and (Count-In $p2 $asm1) -eq 0 -and (Count-In $p2 $pluginAsm) -eq 0)
 Expect "the three copies have different module ids" (@($pluginAsm.ManifestModule.ModuleVersionId, $asm1.ManifestModule.ModuleVersionId, $asm2.ManifestModule.ModuleVersionId | Select-Object -Unique).Count -eq 3)
 
+Write-Host "`n== 3b. what the old copy handed to the new ==" -ForegroundColor Cyan
+$part2 = Get-WsPart $asm2 "LightVolume"
+Expect ("a part that had stopped once is running again, with its count and message kept (stopped=" + (Get-WsOf $part2 "Stopped") + ", times=" + (Get-WsOf $part2 "Times") + ", message=" + (Get-WsOf $part2 "Message") + ")") `
+    ((-not (Get-WsOf $part2 "Stopped")) -and (Get-WsOf $part2 "Times") -eq 1 -and (Get-WsOf $part2 "Message") -eq "made for the check")
+$other2 = Get-WsPart $asm2 "AirGrid"
+Expect "a part that had never stopped has no count" ((-not (Get-WsOf $other2 "Stopped")) -and (Get-WsOf $other2 "Times") -eq 0)
+$survey2 = Get-WsStatic $asm2 "Planets" "_survey"
+Expect "the planet survey came across (planet 4242, low ground 61750 m)" (($null -ne $survey2) -and (Get-WsOf $survey2 "Key") -eq 4242 -and (Get-WsOf $survey2 "LowGround") -eq 61750 -and (Get-WsOf $survey2 "LowShare") -eq 0.25)
+Expect ("the drift of the cloud's lumps came across (" + (Get-WsStatic $asm2 "Sky" "_drift") + ")") ((Get-WsStatic $asm2 "Sky" "_drift") -eq 7.5)
+Expect "which shader set the game last loaded came across" ((Get-WsStatic $asm2 "ShaderInstaller" "_loaded") -eq "made for the check")
+$weather2 = [string](Get-WsType $asm2 "WeatherMap").GetMethod("TestTaken", $all).Invoke($null, @())
+Write-Host "  taken up by the new copy: $weather2"
+Expect "the weather came across bit for bit: same day, same pressure systems, same state number" (($weather2 -ne "nothing") -and ($weather2 -eq $weather1))
+Expect "it is given once: asked again, there is none" (([string](Get-WsType $asm2 "WeatherMap").GetMethod("TestTaken", $all).Invoke($null, @())) -eq "nothing")
+Expect "nothing is left behind in the application's table" ($null -eq [AppDomain]::CurrentDomain.GetData("WeatherSurfaces.Reload"))
+
 Write-Host "`n== 4. second reload, then shut down ==" -ForegroundColor Cyan
 $pt2.GetMethod("RequestHotReload").Invoke($null, @())
 $boot.Update()
 $asm3 = $bt.GetField("_coreAssembly", $all).GetValue($boot)
 $p3 = @(Get-WsPatches)
 Expect "third copy owns all 12 patches" ((Count-In $p3 $asm3) -eq 12 -and $p3.Count -eq 12)
+Expect "no weather was held for this reload, and the third copy was left none" (([string](Get-WsType $asm3 "WeatherMap").GetMethod("TestTaken", $all).Invoke($null, @())) -eq "nothing")
+$part3 = Get-WsPart $asm3 "LightVolume"
+Expect "the part's count went across again" ((-not (Get-WsOf $part3 "Stopped")) -and (Get-WsOf $part3 "Times") -eq 1)
 $boot.Dispose()
 Expect "no patches left after Dispose" (@(Get-WsPatches).Count -eq 0)
 

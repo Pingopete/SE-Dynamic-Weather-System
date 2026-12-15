@@ -16,8 +16,10 @@ namespace WeatherSurfaces
     /// after a third stop it stays stopped until it is told to try again (the Retry button on the SETTINGS page,
     /// /ws retry, switching its setting, or a hot reload).
     ///
-    /// Nothing here is saved. It is plain static state with no threads, hooks or resources of its own, so a hot reload
-    /// starts it clean.
+    /// Nothing here is saved. It is plain static state with no threads, hooks or resources of its own. A hot reload
+    /// tries every stopped part again at once, with the new build; what each had stopped on, and how many times,
+    /// goes across with the rest of the hand-over (Leave and Arrive, below), so a part that stops again straight
+    /// away is counted as stopping once more and not as stopping for the first time.
     /// </summary>
     internal static class Faults
     {
@@ -148,6 +150,63 @@ namespace WeatherSurfaces
             }
 
             return stopped == 0 ? "Nothing is stopped." : stopped == 1 ? "Trying the stopped part again." : "Trying the " + stopped + " stopped parts again.";
+        }
+
+        // ---- across a hot reload ------------------------------------------------------------------------------------
+
+        /// <summary>
+        /// On unload, before anything is let go (letting go clears these): leaves for the next copy of the plugin which
+        /// parts have stopped, how many times, and on what. A row to a part: its number, whether it is stopped now,
+        /// its count of stops, and the message.
+        /// </summary>
+        public static void Leave()
+        {
+            var rows = new List<object[]>();
+            lock (Gate)
+            {
+                foreach (Part part in All)
+                {
+                    if (part.Times > 0)
+                        rows.Add(new object[] { part.Number, part.Stopped, part.Times, part.Message ?? string.Empty });
+                }
+            }
+
+            if (rows.Count > 0)
+                ReloadRecord.Leave("faults", rows.ToArray());
+        }
+
+        /// <summary>
+        /// On load: takes up what the copy before left. Every part runs again from now (the new build is what a hot
+        /// reload is for), but its count of stops and its message are as they were, so the waits go on from where
+        /// they had got to if it stops again, and begin again once it has run well for a while (see Stop).
+        /// </summary>
+        public static void Arrive()
+        {
+            if (!(ReloadRecord.Take("faults", true) is object[][] rows))
+                return;
+
+            foreach (object[] row in rows)
+            {
+                if (row == null || row.Length != 4 || !(row[0] is int number) || !(row[1] is bool stopped) || !(row[2] is int times) || !(row[3] is string message))
+                    continue;
+
+                foreach (Part part in All)
+                {
+                    if (part.Number != number || times <= 0)
+                        continue;
+
+                    lock (Gate)
+                    {
+                        part.Stopped = false;
+                        part.Times = times;
+                        part.Message = message;
+                        part.RetryAt = Now;     // (kept as the time it was started again: see Holds)
+                    }
+
+                    Plugin.Log(part.Name + ": before the hot reload it had stopped " + times + (times == 1 ? " time" : " times") + " (" + message + ")"
+                        + (stopped ? " and was stopped. It is tried again now." : "."));
+                }
+            }
         }
 
         /// <summary>Forgets that a part ever stopped (its owner has let everything go and starts afresh).</summary>

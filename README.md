@@ -134,7 +134,7 @@ Same arrangement as Realistic Sound Plus. Pulsar loads `plugin.dll`, which holds
 1. Build while the game is running. The build overwrites the logic copy; the game shows "new build ready".
 2. Type `/ws hotreload`, or press `Hot reload` in the menu.
 
-The menu's title line shows the build time and load number of the copy that is running. If the overlay shader changed, the new one is checked in the background and the game's shaders are reloaded when it passes; a chat line says when it is live. Build-up records are not kept across a hot reload. Only a change to `HotReloadBootstrap.cs` needs a game restart.
+The menu's title line shows the build time and load number of the copy that is running. If the overlay shader changed, the new one is checked in the background and the game's shaders are reloaded when it passes; a chat line says when it is live. Build-up records are not kept across a hot reload. The planet's weather is: the weather model's whole state is handed to the new copy, which goes on from the same moment with no run-in (the log says `taken up where the copy of the plugin before left it`). Only a change to `HotReloadBootstrap.cs` needs a game restart.
 
 To tune the shader alone, copy `Shaders\Overlay.hlsli` to `%AppData%\SpaceEngineers\WeatherSurfaces\Overlay.dev.hlsli`, edit it, and run `/ws reload`. While that file exists it is used instead of the built-in one, so delete it when done.
 
@@ -163,7 +163,7 @@ powershell -ExecutionPolicy Bypass -File "D:\Projects\Space Engineers Stuff\Plug
 powershell -ExecutionPolicy Bypass -File "D:\Projects\Space Engineers Stuff\Plugins\Weather Surfaces\tools\hotreload-check.ps1"
 ```
 
-All three run without the game. `sim-check.ps1` runs the rain drop simulation on a real graphics device, checks that it draws, and can write a water map to a picture. `check.ps1` compiles the override against the installed game's block, character and terrain shaders, reads the plugin's buffer layout back out of the compiled shader and compares it with what the plugin writes, applies every game patch, and tests the sealed-room flood, the position maths and the build-up rules. `hotreload-check.ps1` starts the bootstrap, reloads twice and checks the game patches always belong to the newest copy. Run both after a game update.
+All three run without the game. `sim-check.ps1` runs the rain drop simulation on a real graphics device, checks that it draws, and can write a water map to a picture. `check.ps1` compiles the override against the installed game's block, character and terrain shaders, reads the plugin's buffer layout back out of the compiled shader and compares it with what the plugin writes, applies every game patch, and tests the sealed-room flood, the position maths and the build-up rules. `hotreload-check.ps1` starts the bootstrap, reloads twice and checks the game patches always belong to the newest copy. It also checks that what one copy hands to the next arrives (the weather bit for bit). `state-check.ps1` runs the weather model, copies its whole state out to bytes and back, runs it on, and requires the result to be the same as a run never interrupted. Run both after a game update.
 
 ## Open issues
 
