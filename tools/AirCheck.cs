@@ -276,7 +276,8 @@ namespace WsAir
             sb.AppendLine(Guards(all));
             if (a.Views.Trim() == "") return sb.ToString();
             string[] want = a.Planets.Split(new[] { ',' }, StringSplitOptions.RemoveEmptyEntries);
-            if (want.Length > 0) all = all.Where(p => want.Any(n => string.Equals(n.Trim(), p.Name, StringComparison.OrdinalIgnoreCase) || (p.Name + "@" + p.From).StartsWith(n.Trim(), StringComparison.OrdinalIgnoreCase) && n.Contains("@"))).ToList();
+            // ("Mars": every planet of that name; "Mars@": the game's own; "Mars@2794826879": that Workshop item's.)
+            if (want.Length > 0) all = all.Where(p => want.Any(n => string.Equals(n.Trim(), n.Contains("@") ? p.Name + "@" + p.From : p.Name, StringComparison.OrdinalIgnoreCase))).ToList();
 
             string[] views = a.Views.Split(',');
             const int W = 320, H = 180;
@@ -309,12 +310,12 @@ namespace WsAir
                             float[] stock = new Stock(p, 1 + w.Height / w.Radius, w.Radius).Draw(w, p.Sun, groundB);
                             double eStock = Eye.Exposure(stock, groundB, W, H);
                             sheet.Put(Eye.Seen(stock, eStock), W, H, x, top + 18);
-                            sheet.Say("stock " + views[v] + " " + eStock.ToString("0.0"), x + 150, top, 8);
+                            sheet.Say("stock " + views[v] + " " + eStock.ToString("0.0"), x + 200, top, 8);
                             said += "\r\n           stock: high " + Patch(stock, groundB, W, H, 0, 0.25, true) + " | low " + Patch(stock, groundB, W, H, 0.6, 1, true) + " | ground " + Patch(stock, groundB, W, H, 0.5, 1, false) + " exp " + eStock.ToString("0.0");
                             x += W;
                         }
                         sheet.Put(Eye.Seen(ours, eOurs), W, H, x, top + 18);
-                        sheet.Say("ours " + views[v] + " " + eOurs.ToString("0.0"), x + (alone ? 150 : 8), top, 8);
+                        sheet.Say("ours " + views[v] + " " + eOurs.ToString("0.0"), x + (alone ? 200 : 8), top, 8);
                         sb.AppendLine(said);
                     }
                 }
@@ -322,6 +323,9 @@ namespace WsAir
                 sheet.Save(file);
                 sb.AppendLine("sheet: " + file);
             }
+            // (Every shader drawn with has to have been built along with the plugin: one that is not is built in the game while the player waits.)
+            Type bin = _plugin.GetType("WeatherSurfaces.ShaderBin");
+            sb.AppendLine("shaders: " + bin.GetField("_read", All).GetValue(null) + " read ready made, " + bin.GetField("_built", All).GetValue(null) + " had to be built");
             return sb.ToString();
         }
     }
