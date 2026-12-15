@@ -108,9 +108,6 @@ namespace WeatherSurfaces
         public float Crevice;           // how much sooner creases and recesses fill than open faces
         public float WetDarkens;        // how much darker it is when the surface under it is soaked: mud is darker than dust
 
-        /// <summary>Whether the squares of ground round the camera (wet ground and lying snow) are kept while this is the material.</summary>
-        public bool LiesOnGround;
-
         /// <summary>Whether snow lying on the ground is blown about by the wind while this is the material. Not in dust, which has its own storms to come.</summary>
         public bool SnowBlows;
 
@@ -169,7 +166,6 @@ namespace WeatherSurfaces
             Water = true,
             Melts = false,
             BuildSeconds = 20f,         // (a downpour soaks a bare surface in about that)
-            LiesOnGround = true,
             SnowBlows = true,
             BlownLands = 0f,
 
@@ -221,7 +217,6 @@ namespace WeatherSurfaces
             Opacity = 1f,
             Crevice = 0.3f,
             WetDarkens = 0f,
-            LiesOnGround = true,
             SnowBlows = true,
             BlownLands = 0.6f,
 
@@ -255,7 +250,6 @@ namespace WeatherSurfaces
             Opacity = 0.85f,
             Crevice = 0.3f,
             WetDarkens = 0.4f,
-            LiesOnGround = false,
             SnowBlows = false,
             BlownLands = 0f,
 
