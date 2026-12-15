@@ -138,7 +138,7 @@ cbuffer Sky : register(b0)
     // What the planet's own sky is made of (PlanetAir.cs, Sky.AirConstants). On the stock Earth-like planet, where our air was set by eye, these are those very figures.
     float4 airStops;    // rgb = what the clean air takes out of light, per metre at the ground in air 8 km deep, w = what the fine dust and damp all through it do
     float4 airTakes;    // rgb = how much stands overhead between a place and the sun, which is what tints sunlight, w = what the mist near the ground takes, per metre
-    float4 airOver;     // rgb = how much of the clean air stands overhead, which is what the light of the whole sky goes by, w = how much of the colour the air gives to what is seen through it is left out (0 on the stock planet: none of it; see Evened)
+    float4 airOver;     // rgb = how much of the clean air stands overhead, which is what the light of the whole sky goes by, w = how far this sky is from that planet's blue (0 on the stock planet: not at all): so much of the colour the air gives to what is seen through it is left out (see Evened), and so much of the rim of the haze's glow round the sun is rounded off (see HazeWay)
     float4 airAlbedo;   // rgb = how much the clean air sends on of what it stops (1 on the stock planet)
     float4 airGives;    // rgb = how bright the planet's author has his sky beside that (1), for everything besides the air itself that is lit by the sky
     float4 airMore;     // rgb = how much more the clean air sends on than it stops, with both of those in it, per metre (0 on the stock planet; under 0: less)
@@ -349,6 +349,17 @@ void AirColours(float towards, float blueWay, float greyWay, float thin, out flo
         float g = airGlow.w, way = (1.0 - g * g) / pow(max(1.0 + g * g - 2.0 * g * towards, 0.002), 1.5);
         airSent += airGlow.rgb * (way * 16.0 / (way + 16.0) * thin);
     }
+}
+
+// How much of the light that dust and mist send on goes the way of a line of sight, against its even share (1): most of it
+// goes on nearly the way it came, which is the glow round the sun. It is cut off at twelve times, and that is a disc some
+// fifteen degrees out from the sun with a rim to it. In the Earth-like planet's sky the rim is lost in the blaze, and there
+// it stays as it has always been. In a dark sky, or one of another colour, it showed: so the less like that blue the planet's
+// sky is, the more the rim is rounded off.
+float HazeWay(float towards)
+{
+    float way = 0.4224 / pow(max(1.5776 - 1.52 * towards, 0.002), 1.5);
+    return lerp(min(way, 12.0), way / sqrt(1.0 + way * way / 144.0), airOver.w);
 }
 
 // What a stretch of air lets through of what is seen behind it, colour by colour, made more even. The stock Earth-like
@@ -1934,7 +1945,7 @@ void AirWalk(float3 dir, float end, float split, float start, bool rains, out fl
 
     float towards = dot(dir, sun.xyz);
     float blueWay = 0.75 * (1.0 + towards * towards);
-    float greyWay = min(0.4224 / pow(max(1.5776 - 1.52 * towards, 0.002), 1.5), 12.0);
+    float greyWay = HazeWay(towards);
     // The same sun as lights the cloud and the ground. The quarter is not a setting: the two ways
     // of scattering above are written as four pi times the share of light sent each way, and a white
     // surface in sunlight that reads 1 is being given pi, so pi over four pi of it is what air sends on.
@@ -2175,7 +2186,7 @@ void AirPiece(float3 dir, float t0, float t1, float at, out float3 given, out fl
     float mist = airTakes.w * tuneG.y;
     float towards = dot(dir, sun.xyz);
     float blueWay = 0.75 * (1.0 + towards * towards);
-    float greyWay = min(0.4224 / pow(max(1.5776 - 1.52 * towards, 0.002), 1.5), 12.0);
+    float greyWay = HazeWay(towards);
     float3 strength = tuneG.x * 0.25 * sunGives.rgb;
     float rays = saturate(tuneE.y), raysOver = max(tuneE.y, 1.0);
     float3 airSent, airEven, mistSent, mistEven;

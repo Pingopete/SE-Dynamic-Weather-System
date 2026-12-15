@@ -261,7 +261,7 @@ namespace WeatherSurfaces
         /// <summary>How bright the sky is made beside what its thickness makes of it.</summary>
         public float Gives;
 
-        /// <summary>How much of the colour the air gives to what is seen through it is left out: 0 as on the Earth-like planet, 1 all of it (Evened in the shader).</summary>
+        /// <summary>How far the sky is from the Earth-like planet's blue: 0 that very blue, 1 nothing like it. So much of the colour the air gives to what is seen through it is left out, and of the rim round the haze's glow (Evened and HazeWay in the shader).</summary>
         public float Evens;
 
         /// <summary>What the fine dust all through the air sends on (that brightness in it), and the mist near the ground; and how much there is of each, which is what they stop.</summary>
@@ -291,8 +291,7 @@ namespace WeatherSurfaces
         private const float SunsetColour = 0.65f;   // how strong the colour is that low sunlight takes on, where the sky is nothing like the Earth-like planet's
         private const float HazeColour = 0.5f;      // and that of the author's haze in our dust and mist
         private const float SkyInDust = 0.5f;       // and that of the sky in the dust
-        private const float MistLess = 1.5f;        // the mist goes with the thickness of the air to this power: it is water, and thin air holds less of it than its share
-        public static float TryEven = 1f, TryDust = 1f;
+        private const float MistLess = 2f;          // the mist goes with the thickness of the air to this power: it is water, and the thin air of a frozen moon has next to none (at less, a pale dome stood about Europa's low sun)
         private const float SunTakesLeast = 0.002f; // what stands between a place and a sun that is under the horizon is the planet, and the planet is in our sum as air four thousand times as thick: with less than this night would not fall
 
         // Our own air over the Earth-like planet, straight up: what clean air 8 km deep takes (AirWalk in the shader), and
@@ -347,14 +346,14 @@ namespace WeatherSurfaces
 
             // What is seen through the air, ground and far cloud, is given its colour on the Earth-like planet, where that is the
             // golden one of far things in life, and none elsewhere: Mars's air would turn its own ground blue grey.
-            tint.Evens = (1f - like) * Math.Min(amount, 1f) * TryEven;
+            tint.Evens = (1f - like) * Math.Min(amount, 1f);
 
             // Dust and mist: as much as there is air, and no more than on the Earth-like planet, where the two were set; and no
             // more dust than the author gave his sky haze, or there is a pale dome about the sun in skies he left clear. Near the
             // sun they are what is seen, so they have the colour of the author's own haze; and the dust that of the sky as well,
             // for on a dusty planet the two are one.
             double thick = Math.Min(Math.Min(PlanetAir.Grey(all) / PlanetAir.Grey(stockAll), air.Thickness), 1.0);
-            double dusty = TryDust > 0.5f ? Math.Min(PlanetAir.Grey(air.HazeUp) / PlanetAir.Grey(stock.HazeUp), thick) : thick;
+            double dusty = Math.Min(PlanetAir.Grey(air.HazeUp) / PlanetAir.Grey(stock.HazeUp), thick);
             Vector3 hue = Pale(air.HazeUp, (1f - like) * HazeColour * Math.Min(amount, 1f));
             tint.DustStops = Times(dusty, 1e-6, 1.0, amount) * thin;
             tint.Dust = hue * Pale(tint.Albedo, SkyInDust) * (tint.DustStops * lit);
