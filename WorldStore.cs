@@ -758,10 +758,16 @@ namespace WeatherSurfaces
         {
             try
             {
-                if (!_hooked || !__result || snapshot == null || !WeatherState.KeepWithWorld || !Sync.IsServer || Faults.Holds(Faults.WorldKeeping))
+                if (!_hooked || !Sync.IsServer)
                     return;
                 World world = TakeUp(__instance);
                 if (world == null || world.Folder == null)
+                    return;
+
+                // (Save as has moved the world to another folder: a hot reload finds it again by the folder it is in.)
+                if (!string.IsNullOrEmpty(__instance.CurrentPath))
+                    world.Folder = __instance.CurrentPath;
+                if (!__result || snapshot == null || !WeatherState.KeepWithWorld || Faults.Holds(Faults.WorldKeeping))
                     return;
 
                 Job job = CopyOut(world, __state);

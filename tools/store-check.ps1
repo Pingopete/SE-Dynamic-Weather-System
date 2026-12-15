@@ -1035,6 +1035,17 @@ static class StoreCheck
         Save(session, "3");
         Expect("and a save after it has everything", Same(SectionOf(Ours(folder), "weather"), Field(31, 40000)) && Read(SectionOf(Ours(folder), "planet before")) == "let go");
 
+        // The world is moved to another folder by save as, and goes on a while before the plugin is loaded again.
+        CopyOf(session, "4", "Reload 2").Save(null, null, null);
+        again.State = Field(32, 40000);
+        WorldStore.Leave(true);
+        ReloadRecord.Send();
+        ReloadRecord.Arrive();
+        WorldStore.Arrive();
+        WorldStore.Update();
+        again = new Thing("weather", null).Start();
+        Expect("after a save as the next copy goes on from the moment of the reload too", again.GoesOn && Same(again.Got, Field(32, 40000)) && WorldStore.Seed == seed);
+
         // Left in one world and arriving in another.
         WorldStore.Leave(true);
         ReloadRecord.Send();
