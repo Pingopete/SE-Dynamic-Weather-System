@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Globalization;
 using System.Text;
 using VRageMath;
+using VRageRender.Messages;
 
 namespace WeatherSurfaces
 {
@@ -19,6 +20,9 @@ namespace WeatherSurfaces
     /// planet's ground; and the weather model with rain, snow and a gale for the place. Where there is to be no weather each of
     /// them has to come to nothing at all. Where there is to be some, none of them may: a part that had gone dead would
     /// otherwise pass.
+    ///
+    /// And the one figure for how much air a planet has (PlanetFacts.AirAmount): what it comes to for the game's planets and the
+    /// Workshop's, and that the new weather takes it up, makes less cloud of less air, and does not lose its dust by it.
     ///
     /// It sets what it needs of the plugin's state and does not put it back: it is for a process that does nothing else.
     /// Nothing here runs in the game.
@@ -77,6 +81,18 @@ namespace WeatherSurfaces
 
         // The game's Europa: 9.5 km, a quarter of a g, and it has air of its own, to 1.1 km up (its definition gives neither the density nor the height; the game's own stand-ins are 1 and 2).
         private static PlanetFacts Europa(Vector3D centre) { return Made("europa", 9500f, -0.03f, 0.06f, 2f, 1f, 0.25f, "Freeze", centre); }
+
+        // The same body with the sky its author gave it, as far as that says how much clean air is in it: how little of each colour the air scatters, the height
+        // it thins over as seen from near and from far off, where the one goes over into the other, and where it is thickest and where it ends. (0: the author left it out.)
+        private static PlanetFacts Under(PlanetFacts facts, float red, float green, float blue, float near, float far, float goesOver, float thickest, float ends)
+        {
+            facts.Air = new PlanetAir(new MyAtmosphereSettings
+            {
+                RayleighScattering = new Vector3(red, green, blue), MieScattering = 50f, MieColorScattering = new Vector3(44f, 62f, 150f), RayleighHeight = near, RayleighHeightSpace = far,
+                RayleighTransitionModifier = goesOver, MieHeight = 200f, MieG = 0.999832332f, Intensity = 6f, FogIntensity = 1f, SeaLevelModifier = thickest, AtmosphereTopModifier = ends, Scale = 1f,
+            }, 1.75f);
+            return facts;
+        }
 
         private static PlanetFacts Without(PlanetFacts facts, float limit, float density)
         {
@@ -303,6 +319,11 @@ namespace WeatherSurfaces
                         wrong.Add("the cloud seen is " + (frame.Sky != null ? "that of " + frame.Sky.Name : "nobody's"));
                     if ((frame.Bare?.Name ?? "") != place.At)
                         wrong.Add("the body without air the camera is at is " + (frame.Bare != null ? frame.Bare.Name : "none"));
+                    // (What the model has for the planet's ground straight below is this place's weather, but not where the camera is at another body. The planet's own ground keeps it all the same.)
+                    if (WeatherMap.HereValid != (frame.Bare == null))
+                        wrong.Add("what the model has for the planet's ground is " + (WeatherMap.HereValid ? "taken" : "not taken") + " for this place");
+                    if (!WeatherMap.UnderKnown)
+                        wrong.Add("the planet's own ground has lost what the model has for it");
 
                     List<Asked> answers = Ask(place.Camera);
                     foreach (Asked one in answers)
@@ -343,6 +364,7 @@ namespace WeatherSurfaces
 
                 Judge(asked >= 30 && with >= 15 && without >= 50, asked + " things that fall, land, lie, blow, flash or sound were asked for at each, at their worst: at the " + without + " places without weather every one came to nothing at all, at the " + with + " with it none did");
                 Amounts();
+                Thinner();
             }
             catch (Exception ex)
             {
@@ -441,15 +463,132 @@ namespace WeatherSurfaces
             amount("a planet said to have air, of density 0", Without(Stock(), 14400f, 0f), 0.0);
             amount("a planet that does not say how far up its air goes", Without(Stock(), 0f, 1f), 1.0);
             amount("a planet whose air ends at no number", Without(Stock(), float.NaN, 1f), 1.0);
-            amount("the game's Mars (in its numbers its air is the Earth-like planet's)", Made("mars", 60000f, -0.01f, 0.12f, 2f, 1f, 0.9f, "Freeze", here), 1.0);
+
+            // The game's own planets, by its files. (Where a definition leaves the density and the height out the game takes 1 and 2.)
+            amount("the game's Mars (in its numbers its air is the Earth-like planet's)", Made("mars", 60000f, -0.01f, 0.12f, 2f, 1f, 0.9f, "Cozy", here), 1.0);
             amount("the game's Alien planet (density 1.2)", Made("alien", 60000f, -0.01f, 0.12f, 2f, 1.2f, 1.1f, "Cozy", here), 1.2);
-            amount("the game's Triton (its air ends 3.8 km up, where 9.6 is usual: held to half of that)", Triton(), 0.5);
-            amount("the game's Europa (its air ends 1.1 km up, where 2.3 is usual)", Europa(here), 0.5);
-            amount("the game's Titan (its air ends 0.6 km up: held to half of what is usual)", Made("titan", 9500f, -0.03f, 0.03f, 2f, 1f, 0.25f, "Freeze", here), 0.5);
-            amount("one whose air ends ten times as high as is usual, as Pertam 2.0 says (held to twice)", Made("pertam", 30000f, -0.01f, 0.12f, 20f, 1f, 1f, "ExtremeHot", here), 2.0);
+            amount("the game's Pertam (its air ends 1.5 km up, where 7.2 is usual, but only because its hills are low)", Under(Made("pertam", 30000f, -0.025f, 0.025f, 2f, 1f, 1.2f, "Hot", here), 11.7f, 17.7f, 23.65f, 15f, 8f, 0.45f, 1f, 1.1f), 1.0);
+            amount("the game's Triton (its air ends 3.8 km up, where 9.6 is usual, and its author meant it: held to half)", Triton(), 0.5);
+            amount("the same with its own black sky (both say it, and it counts once)", Under(Triton(), 1f, 1f, 1f, 1.5f, 10.75f, 0.3f, 0.8f, 1.03f), 0.5);
+            amount("the game's Europa (no more is said of its air than that there is some; its sky is black)", Under(Europa(here), 17.1f, 24.3f, 47f, 10f, 0f, 1f, 0.933f, 0.9f), 0.5);
+            amount("the game's Titan (the same)", Under(Made("titan", 9500f, -0.03f, 0.03f, 2f, 1f, 0.25f, "Cozy", here), 2.51488018f, 19.4201069f, 100f, 9.386989f, 0f, 1f, 0.912886143f, 0.9042163f), 0.5);
+
+            // The Workshop's that are installed here, by theirs. Nearly all have low hills, and air that ends low by the game's reckoning.
+            amount("Komorebi (density 1.12)", Under(Made("komorebi", 250000f, -0.008f, 0.032f, 2.4f, 1.12f, 1.14f, "Hot", here), 38f, 49f, 120f, 13f, 8f, 0.5f, 0.992f, 0f), 1.12);
+            amount("Miasma (density 1.1, its air said to end a tenth lower than is usual)", Under(Made("miasma", 120000f, -0.01f, 0.02f, 1.8f, 1.1f, 1.2f, "Cozy", here), 13.392f, 15.714f, 40.596f, 5.75f, 3.45f, 1.5f, 0.994f, 0.939f), 1.0);
+            amount("Tellus", Under(Made("tellus", 60000f, 0f, 0.06f, 2.7f, 1f, 1f, "Cozy", here), 45f, 55f, 90f, 14f, 6.5f, 0.5f, 1f, 0f), 1.0);
+            amount("Cauldron", Under(Made("cauldron", 250000f, -0.01f, 0.01f, 3.5f, 1f, 1.58f, "ExtremeHot", here), 15f, 60f, 200f, 20f, 4.5f, 0.5f, 0.95f, 1.2f), 1.0);
+            amount("Satreus (density 0.9, its air said to end a quarter lower than is usual)", Under(Made("satreus", 120000f, 0f, 0.04f, 1.5f, 0.9f, 0.95f, "Hot", here), 55f, 82f, 200f, 12f, 5f, 0.5f, 1f, 0f), 0.675);
+            amount("Agni (density 0.55)", Under(Made("agni", 60000f, -0.006f, 0.022f, 2.3f, 0.55f, 1.27f, "Hot", here), 15f, 80f, 500f, 12f, 5f, 0.5f, 0.994f, 0f), 0.55);
+            amount("Pertam 2.0 (hills of 200 m on 500 km, and air said to end at twenty times that)", Under(Made("pertam 2", 500000f, -0.0003f, 0.0004f, 20f, 1f, 1f, "Cozy", here), 11.7f, 17.7f, 23.65f, 15f, 12f, 0.55f, 0.99f, 1.1f), 1.0);
+
+            // And what nobody has written yet.
+            amount("one whose air is said to end at a quarter of what is usual, with the usual hills (held to half)", Made("low", 60000f, -0.01f, 0.12f, 0.5f, 1f, 1f, "Cozy", here), 0.5);
+            amount("one whose air is said to end at ten times what is usual (held to twice)", Made("tall", 60000f, -0.01f, 0.12f, 20f, 1f, 1f, "Cozy", here), 2.0);
             amount("a planet with air like that of the real Mars (density 0.02)", Made("thin", 60000f, -0.01f, 0.12f, 2f, 0.02f, 0.4f, "Freeze", here), 0.02);
             amount("a planet of hardly any air (density 0.0001: held to the least there is)", Made("wisp", 60000f, -0.01f, 0.12f, 2f, 0.0001f, 1f, "Cozy", here), 0.01);
             amount("a planet of absurdly much (density 50: held to the most there is)", Made("heavy", 60000f, -0.01f, 0.12f, 2f, 50f, 1f, "Cozy", here), 4.0);
+            amount("one without any hills at all (the game then ends its air on the ground, and the usual is taken)", Made("flat", 60000f, 0f, 0f, 2f, 1f, 1f, "Cozy", here), 1.0);
+
+            // How readily dust flies in it: never less readily than on the stock planet, and more the less air there is.
+            Action<string, PlanetFacts, double> dust = (name, facts, wanted) =>
+            {
+                float got = facts.DustAir;
+                bool right = wanted == 1.0 ? got == 1f : Math.Abs(got - wanted) < 0.001;
+                Judge(right, "for dust, " + name + " counts as air of density " + N(got) + (right ? "" : ", and it should be " + N(wanted)));
+            };
+
+            dust("the stock planet", Stock(), 1.0);
+            dust("the Alien planet", Made("alien", 60000f, -0.01f, 0.12f, 2f, 1.2f, 1.1f, "Cozy", here), 1.2);
+            dust("a planet of half the air", Made("half", 60000f, -0.01f, 0.12f, 2f, 0.5f, 1f, "Cozy", here), Math.Sqrt(2.0));
+            dust("one of the real Mars's", Made("thin", 60000f, -0.01f, 0.12f, 2f, 0.02f, 0.4f, "Freeze", here), 2.0);
+        }
+
+        // What the new weather makes of it, all the way from the planet's record to the sky: the made-up planet with as much air as the stock one, half of that
+        // and a fifth, its weather run in and looked at for a while. Less air: less cloud, less rain, and no less dust.
+        private static void Thinner()
+        {
+            _said.Add("What the new weather makes of it, run on the made-up planet:");
+            float was = Sky.TestAir;
+            try
+            {
+                var found = new List<float[]>();
+                foreach (float much in new[] { 1f, 0.5f, 0.2f })
+                {
+                    Sky.TestAir = much;
+                    float[] got = WeatherMap.Comes(100, 40, -1f, -1f);
+                    found.Add(got);
+                    Judge(got[6] == much && Math.Abs(got[7] - 1.0 / Math.Sqrt(Math.Max(much, 0.25))) < 0.001, "with " + N(much) + " of the stock planet's air the model is told " + N(got[6]) + ", and " + N(got[7]) + " for dust: low cloud over "
+                        + N(100.0 * got[0], "0.0") + "% of it, clear sky over " + N(100.0 * got[1], "0") + "%, rain or snow on " + N(100.0 * got[3], "0.0") + "%, dust " + N(got[5], "0.00") + " in a thousand");
+                }
+
+                Judge(found[1][0] < 0.7f * found[0][0] && found[2][0] < 0.7f * found[1][0] && found[2][0] > 0f, "the less air the less cloud, and still some in a fifth of it");
+                Judge(found[1][3] < 0.7f * found[0][3] && found[2][3] < 0.7f * found[1][3], "and the less rain");
+                Judge(found[2][5] > found[0][5], "and in a fifth of the air more dust than in all of it");
+            }
+            finally
+            {
+                Sky.TestAir = was;
+            }
+        }
+    }
+
+    // The new weather under so much air, outside the game (tools\planet-check.ps1).
+    internal sealed partial class WeatherMap
+    {
+        /// <summary>
+        /// What the new weather comes to on the made-up planet (or on a real one's ground: Sky.TestGround) under the air its record gives it, or under
+        /// another if one is given (how much there is, and how dense it is at the ground; less than nothing: as the record has it). It is begun, run for
+        /// `first` quick steps, and what follows is the mean over the planet and over `then` steps more: low cloud; the share of the ground with a clear sky
+        /// (cover under 0.08); high cloud; the share it rains or snows on; how wet rain has left the ground; the loose dust in the wind (times a thousand).
+        /// And last the two figures of the air it ran with.
+        /// </summary>
+        internal static float[] Comes(int first, int then, float air, float density)
+        {
+            WeatherMap was = _now;
+            float test = Sky.TestNew;
+            try
+            {
+                Sky.TestNew = 1f;
+                Resolved.Fresh();
+                WeatherMap made = MadeUpNew();
+                AirModel model = made._air;
+                if (air >= 0f)
+                    model.Air = air;
+                if (density >= 0f)
+                    model.Density = density;
+                if (air >= 0f || density >= 0f)
+                    model.Begin(made._seed, 0.0);
+                model.Pace(true, 0f);
+                var cells = new Condition[FN];
+                double cover = 0.0, clear = 0.0, high = 0.0, rains = 0.0, soil = 0.0, dust = 0.0, whole = 0.0;
+                for (int n = 0; n < first + then; n++)
+                {
+                    made.Step();
+                    if (n < first || (n - first) % 6 != 0)
+                        continue;
+                    model.Tell(cells);
+                    for (int at = 0; at < FN; at++)
+                    {
+                        double area = FineCos[at / FineW];
+                        whole += area;
+                        cover += area * model.Cover[at];
+                        clear += model.Cover[at] < 0.08f ? area : 0.0;
+                        high += area * model.HighCover[at];
+                        rains += area * (model.Steady[at] > 0.05f || model.Drizzle[at] > 0.2f ? 1.0 : model.Showers[at]);
+                        soil += area * model.Soil[at];
+                        dust += area * cells[at].Dust * 1000.0;
+                    }
+                }
+
+                return new[] { (float)(cover / whole), (float)(clear / whole), (float)(high / whole), (float)(rains / whole), (float)(soil / whole), (float)(dust / whole), model.Air, model.Density };
+            }
+            finally
+            {
+                _checkSystems = -1;
+                Sky.TestNew = test;
+                _now = was;
+            }
         }
     }
 }

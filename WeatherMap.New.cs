@@ -480,12 +480,14 @@ namespace WeatherSurfaces
             if (facts == null || _key != 0L && facts.Key != _key)
                 return false;
 
-            float depth = NewDepth * use.Planet.AirDepth, air = Math.Max(facts.SurfaceDensity, 0f), gravity = 9.81f * Math.Max(facts.SurfaceGravity, 0.01f), warmer = Warmer(facts.Level);
-            if (_air.Depth == depth && _air.Air == air && _air.Density == air && _air.Gravity == gravity && _air.Warmer == warmer)
+            // (How much air there is, for the water it can hold and so for cloud, and how readily it lifts dust, are the planet record's
+            // to say: PlanetFacts.AirAmount and DustAir. The game's own density is the stock planet's on nearly every planet, also where the sky is black.)
+            float depth = NewDepth * use.Planet.AirDepth, air = facts.AirAmount, density = facts.DustAir, gravity = 9.81f * Math.Max(facts.SurfaceGravity, 0.01f), warmer = Warmer(facts.Level);
+            if (_air.Depth == depth && _air.Air == air && _air.Density == density && _air.Gravity == gravity && _air.Warmer == warmer)
                 return false;
             _air.Depth = depth;
             _air.Air = air;
-            _air.Density = air;
+            _air.Density = density;
             _air.Gravity = gravity;
             _air.Warmer = warmer;
             return true;

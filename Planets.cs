@@ -56,6 +56,9 @@ namespace WeatherSurfaces
         /// </summary>
         public float AirAmount => PlanetFactors.AirAmount(this);
 
+        /// <summary>The same number as it bears on dust: how dense the air counts as for the wind to lift it, 1 on the stock planet, more in denser air and more where there is little air, never less than 1 (PlanetFactors.DustAir).</summary>
+        public float DustAir => PlanetFactors.DustAir(this);
+
         /// <summary>
         /// The game's air density so far from the centre, by the game's own rule (MyPlanet.GetAirDensity): full at
         /// and below the average radius, thinning evenly to nothing at the air's limit.
@@ -906,7 +909,7 @@ namespace WeatherSurfaces
                 .Append(" km (relief ").Append((f.Span / 1000f).ToString("0.0", c)).Append(" km)");
             if (f.HasAir)
                 sb.Append(", air to ").Append((f.AirLimit / 1000f).ToString("0.0", c)).Append(" km up at density ").Append(f.SurfaceDensity.ToString("0.00", c))
-                    .Append(" (").Append(f.AirAmount.ToString("0.00", c)).Append(" of the stock planet's for its size), ").Append(f.Air.Says());
+                    .Append(" (the weather goes by ").Append(f.AirAmount.ToString("0.00", c)).Append(" of the stock planet's air), ").Append(f.Air.Says());
             else
                 sb.Append(", no air");
             sb.Append(", gravity ").Append(f.SurfaceGravity.ToString("0.00", c)).Append(" g out to ").Append((f.GravityEnds / 1000f).ToString("0", c)).Append(" km");
