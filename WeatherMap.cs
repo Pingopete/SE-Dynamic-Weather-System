@@ -220,17 +220,20 @@ namespace WeatherSurfaces
 
         private float LiftSpan => _span * (1f - _lowShare);
 
-        /// <summary>How far the planet's average radius is above the low ground, in metres. (Far terrain is drawn pulled towards the average radius: see Sky.cs.)</summary>
+        /// <summary>
+        /// How far the planet's average radius is above the low ground, in metres: less than nothing where it is under it, as
+        /// it is on most planets. (Far terrain is drawn pulled towards the average radius: see Sky.cs.) It used to be held at
+        /// nothing there, and the cloud was not let down with the ground. Nothing until the low ground has been measured, and
+        /// for a planet made up outside the game, whose average is its low ground.
+        /// </summary>
         public static float AverageUp
         {
             get
             {
-                WeatherMap model = _now;
-                return MathHelper.Clamp(_average - model._lowGround, 0f, model.LiftSpan);
+                PlanetFrame frame = Planets.Now;
+                return frame.Sky != null && frame.GroundKnown ? frame.Sky.Radius - frame.LowGround : 0f;
             }
         }
-
-        private static float _average;      // the planet's average radius, as the game has it
 
         // How much dry air raises the base at the most: in air with no water in it at all. Rising air
         // cools about a degree in 125 m more than its dew point does, and bone dry air is some twenty
@@ -381,7 +384,6 @@ namespace WeatherSurfaces
                 {
                     _centre = middle;
                     _groundRadius = sky.MinRadius;      // nothing of the planet is below this
-                    _average = sky.Radius;
                     _topRadius = model._lowGround;
                     _sun = MySector.DirectionToSunNormalized;
                     _cameraWay = (Vector3)Vector3D.Normalize(camera - middle);
@@ -490,6 +492,7 @@ namespace WeatherSurfaces
 
         private static void Stop(string status)
         {
+            LetGo();
             WeatherMap model = _now;
             if (_planet != null || model._started)
                 _generation++;
@@ -518,7 +521,13 @@ namespace WeatherSurfaces
             // After a hot reload: the weather this planet had in the copy of the plugin before, if that left it (see
             // Shutdown). It is taken up as it stood, on a stepping thread that goes on with the chance where it had
             // got to, and whatever of the ground was still to be read in detail is read from where that had got to.
+            // Or else what the world has of it, from an earlier visit or from before another planet was gone to (WeatherMap.Keep.cs).
+            // (The new weather comes through a hot reload and is kept for the planets left last, but not with the world yet.)
             WeatherMap kept = TakeBack(planet.EntityId, seed, planet.AverageRadius);
+            if (on)
+                LetGo();
+            else
+                kept = Keep(planet.EntityId, seed, planet.AverageRadius, kept);
             if (kept != null)
             {
                 kept._name = planet.StorageName;
@@ -527,7 +536,7 @@ namespace WeatherSurfaces
                 Conditions.Clear();
                 Planets.Surveyed(planet.EntityId, kept._lowShare, kept._lowGround);
                 // (Said before its thread is started: the line has a number in it that is worked out from the whole state.)
-                Plugin.Log("Weather model: the weather of \"" + kept._name + "\" is taken up where the copy of the plugin before left it (" + kept.Print() + ").");
+                Plugin.Log("Weather model: the weather of \"" + kept._name + "\" is taken up where it was left (" + kept.Print() + ").");
                 int generation = _generation;
                 Task.Factory.StartNew(() => kept.Run(generation, seed, true), TaskCreationOptions.LongRunning);
                 return;

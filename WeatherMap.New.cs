@@ -84,6 +84,7 @@ namespace WeatherSurfaces
                 Faults.Clear(Faults.ModelSteps);
                 aside._handedUse = null;        // (its conditions are to be given out again, though its clock has not moved)
                 _now = aside;
+                Keep(aside._key, aside._seed, aside._radius, aside);        // (saved with the world again from here on)
                 int old = _generation;
                 Task.Factory.StartNew(() => aside.Run(old, aside._seed, true), TaskCreationOptions.LongRunning);
                 Plugin.Log("Weather model: the old weather goes on from where it stood.");
@@ -97,6 +98,7 @@ namespace WeatherSurfaces
                 return;
             }
 
+            LetGo();        // (what the world keeps of today's weather is how it stands now, until it goes on)
             _generation++;
             _died = -1;
             Faults.Clear(Faults.ModelSteps);
@@ -581,8 +583,21 @@ namespace WeatherSurfaces
             Ready();
             _air.Advance();
             _clock = _air.Clock;
+            Sound();
             Lies(use.PrecipDensity);
             _stepMilliseconds = _stepMilliseconds * 0.9 + (Stopwatch.GetTimestamp() - began) * 100.0 / Stopwatch.Frequency;
+        }
+
+        // A number that is none spreads over the whole planet in a few steps and never goes away again: that is an error like any
+        // other. One row is looked at in a step, each in its turn.
+        private void Sound()
+        {
+            for (int at = (int)(_air.Steps % FineH) * FineW, end = at + FineW; at < end; at++)
+            {
+                float all = _air.Warm[at] + _air.Damp[at] + _air.Chill[at] + _air.Heat[at] + _air.Mixed[at] + _air.Soil[at] + _air.CloudE[at] + _air.CloudN[at];
+                if (float.IsNaN(all) || float.IsInfinity(all))
+                    throw new InvalidDataException("the new weather has a number in it that is none (column " + at % FineW + ", row " + at / FineW + ", step " + _air.Steps + ")");
+            }
         }
 
         // What falls at a cell, 0 to 1, as today's drawing and today's ground take rain: steady rain as it is, a third of drizzle,
