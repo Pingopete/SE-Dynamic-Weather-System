@@ -169,10 +169,15 @@ namespace WeatherSurfaces
             return -1;
         }
 
-        // The conditions have been given out as they are after the newest step.
+        // The conditions have been given out as they are after the newest step: there is weather to be seen.
         private void GivenOut()
         {
             _showsFirst = double.PositiveInfinity;
+            NoteTold();
+        }
+
+        private void NoteTold()
+        {
             lock (_shelf)
             {
                 int last = _taken.Count - 1;
@@ -337,6 +342,7 @@ namespace WeatherSurfaces
                         FillNew(told);
                         told.InOrder();
                         before.Add(told);
+                        NoteTold();
                     }
                 }
             }
