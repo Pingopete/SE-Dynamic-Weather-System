@@ -567,7 +567,7 @@ namespace WeatherSurfaces
             _right = Vector3.Cross(Conditions.North(_middle), _middle);
 
             string name = scene == 0 ? (NewWeather.On ? "the NEW model after as much time as " + steps + " steps of today's" : "today's model after " + steps + " steps") : "the scene \"" + ConditionScenes.Names[scene] + "\"";
-            Say("What is in it: " + name + ", for weather " + N(depth, "#,0") + " m deep:");
+            Say("What is in it: " + name + (scene == 0 ? string.Empty : ", for weather " + N(depth, "#,0") + " m deep") + ":");
             var fills = new List<double>();
             var orders = new List<double>();
             var packs = new List<double>();
@@ -722,13 +722,14 @@ namespace WeatherSurfaces
         private static void Together(Conditions step, bool smooth)
         {
             float depth = step.Depth;
-            float Wants(Condition c) => smooth ? Math.Min((c.Steady - 0.05f) / 0.45f, 1f) : 1f;
+            // (And a light rain, up to a fifth of the heaviest, may fall from deep heaps as well: they grow together into a layer where it rains harder.)
+            float Wants(Condition c) => smooth ? MathHelper.Clamp((c.Steady - 0.2f) / 0.4f, 0f, 1f) : 1f;
             var rules = new[]
             {
                 Rule("the lid is not under the base, nor over the highest top", c => c.Lid >= c.Base && c.Top >= c.Lid),
                 Rule("where cells can pass the lid there is room for them over it", c => c.Unstable < 0.05f || c.Top - c.Lid > 0.1f * depth),
                 Rule("the high sheet is over the low cloud and under the highest top", c => c.High < 0.05f || c.HighBase >= c.Base + (c.Layered > 0.3f && c.Low > 0.05f ? c.Deck : 0f) && c.HighBase + c.HighDeep <= c.Top * 1.02f),
-                Rule("steady rain falls from a deep layer that fills the sky", c => c.Steady < 0.05f || c.Low >= (smooth ? 0.6f : 0.8f) * Wants(c) && c.Layered >= 0.5f * Wants(c) && c.Deck >= 0.15f * depth * Wants(c)),
+                Rule("steady rain falls from a deep layer that fills the sky", c => c.Steady < 0.05f || smooth && c.Low > 0.02f && c.Steady <= 0.2f || c.Low >= (smooth ? 0.6f : 0.8f) * Wants(c) && c.Layered >= 0.5f * Wants(c) && c.Deck >= 0.15f * depth * Wants(c)),
                 Rule("drizzle falls from a full sheet in damp air", c => c.Drizzle < 0.05f || c.Low >= 0.8f && c.Dry <= 0.4f),
                 Rule("a sky that is full has damp air under it", c => c.Low < 0.9f || c.Dry <= 0.6f),
                 Rule("rows have a wind to line up along", c => c.Rows < 0.3f || c.WindE * c.WindE + c.WindN * c.WindN >= 25f),

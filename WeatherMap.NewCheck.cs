@@ -105,6 +105,9 @@ namespace WeatherSurfaces
                 many.Advance(Math.Min(then, 40));
                 Equal(alone.Pack(), many.Pack(), "one thread and four, " + Math.Min(then, 40) + " steps");
 
+                Beside(middle, Math.Min(then, 40), Line, Equal);
+                said.Append(Parts(Unpack(middle, out _)));
+
                 WeatherMap pressed = Unpack(Unpress(Press(middle)), out _);
                 Equal(middle, pressed.Pack(), "pressed and drawn out again, as the weather of a planet that was left is (" + (Press(middle).Length / 1048576.0).ToString("0.0", CultureInfo.InvariantCulture) + " MB)");
 
@@ -379,6 +382,65 @@ namespace WeatherSurfaces
             }
 
             return string.Empty;
+        }
+
+        // The slow sums of a step, eight at a time (AirModel.Wide.cs) and one at a time as they are written to be read: the same numbers?
+        private static void Beside(byte[] middle, int steps, Action<bool, string> line, Action<byte[], byte[], string> equal)
+        {
+            if (!AirModel.Wide)
+            {
+                line(true, "this processor, or the system under it, does not do eight sums at a time: there is only the plain form here");
+                return;
+            }
+
+            WeatherMap wide = Unpack(middle, out _), plain = Unpack(middle, out _);
+            wide._air.Threads = plain._air.Threads = QuickThreads;
+            var told = new Condition[FN];
+            var wanted = new Condition[FN];
+            wide.Advance(steps);
+            wide._air.Tell(told);
+            try
+            {
+                AirModel.Plain = true;
+                plain.Advance(steps);
+                plain._air.Tell(wanted);
+            }
+            finally
+            {
+                AirModel.Plain = false;
+            }
+
+            equal(plain.Pack(), wide.Pack(), "the slow sums done eight at a time and one at a time, " + steps + " steps");
+            int unlike = 0;
+            for (int at = 0; at < FN; at++)
+                unlike += told[at].Equals(wanted[at]) ? 0 : 1;
+            line(unlike == 0, "and what they tell" + (unlike == 0 ? ": the same, bit for bit" : ": NOT the same in " + unlike + " cells"));
+        }
+
+        // What a step costs on one thread, and what is done after it.
+        private static string Parts(WeatherMap model)
+        {
+            CultureInfo c = CultureInfo.InvariantCulture;
+            model._air.Threads = 1;
+            model.Advance(2);
+            Conditions cells = Conditions.Blank();
+            string Took(Action what)
+            {
+                var all = new List<double>();
+                for (int n = 0; n < 12; n++)
+                {
+                    long began = Stopwatch.GetTimestamp();
+                    what();
+                    all.Add((Stopwatch.GetTimestamp() - began) * 1000.0 / Stopwatch.Frequency);
+                }
+
+                all.Sort();
+                return all[all.Count / 2].ToString("0.0", c) + " ms (at best " + all[0].ToString("0.0", c) + ")";
+            }
+
+            return "  what it costs, with whatever else this PC is doing: a step of the model " + Took(model._air.Advance) + " on one thread, and what falls and lies " + Took(() => model.Lies(1f))
+                + "; then, once for all the steps since the last time, the conditions " + Took(() => model.FillNew(cells)) + " on " + QuickThreads + " threads, and the fields of today's kind "
+                + Took(() => model.OldFields(cells.Cells)) + " on as many as there are\n";
         }
 
         // How far the cloud moves in a step: the greatest of the mean changes over the planet, in so many steps.

@@ -643,7 +643,12 @@ namespace WeatherSurfaces
             into.Radius = _radius;
             into.LowGround = _key == 0L ? Planets.Now.LowGround : _lowGround;       // (a made-up planet's is in its made-up record)
             into.Depth = _air.Depth;
+
+            // (By a few threads at once, as today's are filled: this is wanted soon, and is the same for any number of them.)
+            int threads = _air.Threads;
+            _air.Threads = QuickThreads;
             _air.Tell(into.Cells);
+            _air.Threads = threads;
 
             // (Over a deep deck on high ground the high sheet would come out over the greatest height there is for cloud: there it is as deep as there is room for.)
             Condition[] cells = into.Cells;
