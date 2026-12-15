@@ -76,15 +76,18 @@ namespace WeatherSurfaces
 
         // ---- the planet and the model ---------------------------------------------------------------------------------
 
-        // THE PLACE FOR ANOTHER MODEL. Whatever fills a Conditions at each step can be counted: it needs a class that is an ICountedWeather, and a line here.
+        // Whatever fills a Conditions at each step can be counted: it needs a class that is an ICountedWeather (ClimateToday.cs, ClimateNew.cs), and a line here.
         private static ICountedWeather Begin(string model, CountedPlanet planet)
         {
             switch (model)
             {
                 case "today":
                     return WeatherMap.Counted(planet);
+                case "new":
+                case "new-short":
+                    return WeatherMap.CountedNew(planet, model == "new-short");
                 default:
-                    throw new ArgumentException("there is no weather model called \"" + model + "\" to count: today");
+                    throw new ArgumentException("there is no weather model called \"" + model + "\" to count: today, new, new-short");
             }
         }
 

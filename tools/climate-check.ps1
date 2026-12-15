@@ -13,7 +13,7 @@
 #
 # What is wanted is a yardstick and no setting: no rule of the weather may read it. A figure outside it shows which rule to look at.
 #
-#   -Model    which weather model is counted: today (ClimateCheck.Begin has the list)
+#   -Model    which weather model is counted: today, or new (the new weather system's, by the long steps it takes when its clock runs fast; new-short: by its ordinary ones)
 #   -Ground   mixed (a made-up planet with wet and dry country, the standard), desert (sand all over), ice (ice all over), or a
 #             file with the ground of a real planet as it was surveyed (tools\survey-list.ps1 -Save <folder> writes one for each)
 #   -Days     how many of the planet's days; -Seed: what chance begins from

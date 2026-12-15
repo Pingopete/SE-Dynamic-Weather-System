@@ -96,7 +96,8 @@ namespace WeatherSurfaces
             // (Where there is hardly a cloud, how high its base is tells nobody anything.)
             if (c.Low >= KindLimit.Scattered && !inCloud)
                 text.Append(below ? "; base " + Metres(c.Base - ground) : "; its top " + Metres(ground - WeatherKinds.SheetTop(ref c)) + " below you");
-            text.Append("; ").Append(Math.Round(c.Air - 65f * ground / Math.Max(depth, 1f)).ToString("0", Plain)).Append(" degrees");
+            int degrees = (int)Math.Round(c.Air - 65f * ground / Math.Max(depth, 1f));
+            text.Append("; ").Append(degrees.ToString(Plain)).Append(Math.Abs(degrees) == 1 ? " degree" : " degrees");
             return text.ToString();
         }
 

@@ -16,7 +16,7 @@ namespace WeatherSurfaces
     /// <summary>
     /// A weather model as the count runs it (ClimateCheck.cs, tools\climate-check.ps1): outside the game, a step at a time, as
     /// fast as it goes. Whatever is counted is read from the conditions it tells, so any model that fills those can be put in
-    /// here: today's is below, and the new one brings its own (see ClimateCheck.Begin, which asks for it by name).
+    /// here: today's is below, and the new one is in ClimateNew.cs (ClimateCheck.Begin asks for them by name).
     /// </summary>
     internal interface ICountedWeather
     {
