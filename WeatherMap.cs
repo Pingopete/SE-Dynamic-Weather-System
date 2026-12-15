@@ -258,12 +258,49 @@ namespace WeatherSurfaces
             }
         }
 
+        /// <summary>
+        /// True while the model is both asked for and not stopped on an error. The setting alone no longer says so: an
+        /// error leaves the setting on, as the owner has it (see Faults), so whatever is to fall silent with the model
+        /// asks this.
+        /// </summary>
+        public static bool Running => WeatherState.SkyModel && !Faults.Model.Stopped;
+
+        /// <summary>
+        /// True while the model is running and has given out a map of its own. Between a stop or a new beginning and its
+        /// first map, the map the drawing last copied is an older model's.
+        /// </summary>
+        public static bool Live
+        {
+            get
+            {
+                if (!Running)
+                    return false;
+                lock (Sync)
+                    return _ready;
+            }
+        }
+
         // ---- every game update ------------------------------------------------------------------------------------
+
+        private static bool _inWorld;       // there was a world at the last update (game thread)
 
         public static void Update()
         {
             try
             {
+                // The world has been left: what stopped in it is forgotten, the model's own parts and the drawing's, so
+                // that a part stopped for good there is not found still stopped in the next world. (This comes before
+                // the test below, which would otherwise return first. It is done on leaving and not for as long as
+                // there is no world: the checks outside the game stop parts with no world at all.)
+                bool inWorld = MySession.Static != null;
+                if (_inWorld && !inWorld)
+                {
+                    Faults.Clear(Faults.Model);
+                    Faults.Clear(Faults.ModelSteps);
+                    Sky.ClearFaults();
+                }
+                _inWorld = inWorld;
+
                 // Stopped on an error, and not yet due to be tried again (see Faults): the setting stays on, as the owner
                 // has it, and the line in the menu says what went wrong. (Asked only while the setting is on: asking is
                 // what starts a stopped part again.)
@@ -390,6 +427,10 @@ namespace WeatherSurfaces
         private static void Begin(MyPlanet planet)
         {
             _generation++;
+            // (Coming straight from another planet's model, without passing through Stop: a stepping thread that had
+            // stopped belonged to that model, and the thread started for this one is not to be shown as stopped.)
+            Faults.Clear(Faults.ModelSteps);
+            _died = -1;
             _planet = planet;
             _radius = planet.AverageRadius;
             _name = planet.StorageName;

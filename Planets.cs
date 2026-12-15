@@ -128,6 +128,12 @@ namespace WeatherSurfaces
         /// <summary>The sky planet is held out to this many of its greatest radii from its centre, and its weather is seen in full out to FadeRadii.</summary>
         public const double HoldRadii = 6.0, FadeRadii = 5.0;
 
+        // A sky planet already held is given up only this much further out than it is taken up. Without the margin a
+        // camera resting at the hold distance took the planet up and gave it up on alternate updates, and each taking
+        // up begins the weather model again from nothing. (Its weather has faded to nothing by HoldRadii, so nothing
+        // is seen of it in the margin.)
+        private const double GiveUpRadii = HoldRadii * 1.05;
+
         // A planet is given up for another only when the other has been better by this share for this many seconds.
         private const double BetterBy = 0.2, BetterFor = 2.0;
 
@@ -378,7 +384,7 @@ namespace WeatherSurfaces
             if (sky != null)
             {
                 double far = Vector3D.Distance(camera, sky.Centre);
-                skyStands = planets.Contains(sky) && sky.HasAir && far < HoldRadii * sky.MaxRadius;
+                skyStands = planets.Contains(sky) && sky.HasAir && far < GiveUpRadii * sky.MaxRadius;
                 skyFixed = far < sky.Radius + sky.AirLimit;     // in its air: never given up
                 skyHeight = SkyHeight(sky, far);
             }

@@ -6361,6 +6361,20 @@ float4 PSVolumeCopy(VOut i) : SV_Target
                 }
                 catch (Exception ex)
                 {
+                    // (Whatever of the pass was already recorded is thrown away. The part is tried again later, and what
+                    // was left on the recording context would then be run ahead of the next good pass, with this frame's
+                    // targets.)
+                    try
+                    {
+                        DeviceContext recording = _shadeContext;
+                        if (recording != null)
+                        {
+                            recording.ClearState();
+                            using (recording.FinishCommandList(false)) { }
+                        }
+                    }
+                    catch { }
+
                     // (Stopped, and tried again later: see Faults. No setting is touched.)
                     string then = Faults.Stop(Faults.SunShadow, ex);
                     Plugin.Log("Cloud shadow in the game's sunlight stopped (shadow will be laid over the finished picture instead). " + then + " " + ex);
@@ -10267,11 +10281,17 @@ private static readonly int[][] PixelOrder = MakeOrders(8);
             lock (Gate)
             {
                 Forget();
-                Faults.Clear(Faults.Clouds);
-                Faults.Clear(Faults.SunShadow);
-                Faults.Clear(Faults.LightVolume);
-                Faults.Clear(Faults.AirGrid);
+                ClearFaults();
             }
+        }
+
+        /// <summary>Forgets that any of the drawing's parts ever stopped: on unload, and when the world is left (WeatherMap.Update).</summary>
+        internal static void ClearFaults()
+        {
+            Faults.Clear(Faults.Clouds);
+            Faults.Clear(Faults.SunShadow);
+            Faults.Clear(Faults.LightVolume);
+            Faults.Clear(Faults.AirGrid);
         }
 
         // Lets go of everything made on the graphics card, and of what is remembered of the weather map, so that the

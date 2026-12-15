@@ -79,7 +79,10 @@ namespace WeatherSurfaces
                 _last = now;
 
                 float setting = Resolved.Now.Lightning;
-                if (setting <= 0.001f || !WeatherState.SkyModel || dt <= 0.0)
+                // (Only while the model runs and has a map of its own: the drawing keeps its last copy of the map when
+                // the model stops on an error or begins again, and thunder is not to be made from that under a sky
+                // with no cloud in it.)
+                if (setting <= 0.001f || !WeatherMap.Live || dt <= 0.0)
                 {
                     if (setting <= 0.001f)
                         Status = "Lightning: off (set to 0).";

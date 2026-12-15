@@ -79,7 +79,7 @@ namespace WeatherSurfaces
             {
                 float loud = 0f, speed = 0f;
                 float setting = MathHelper.Clamp(WeatherState.WindVolume, 0f, 2f);
-                bool on = setting > 0.001f && WeatherState.SkyModel;
+                bool on = setting > 0.001f && WeatherMap.Running;      // (silent too while the model is stopped on an error)
                 if (on)
                 {
                     // The gust as the ear has it: the swell of a gust over a second or so, not every small patch of the
