@@ -14,7 +14,9 @@
 # them, the weather bit for bit. A made-up world is also taken up by the first copy's store
 # (WorldStore.cs) with a made-up part in it, and the same part must be given its state back by the
 # new copy's. After the second reload, for which nothing was held, the third copy must have been
-# left no weather.
+# left no weather. Then the new weather (the switch "New weather system") is run and held in the
+# third copy, and the fourth must have it, bit for bit; and a copy in which the switch is the other
+# way must not take it up.
 #
 # Usage:  powershell -ExecutionPolicy Bypass -File tools\hotreload-check.ps1
 
@@ -205,6 +207,26 @@ Expect "third copy owns all 17 patches" ((Count-In $p3 $asm3) -eq 17 -and $p3.Co
 Expect "no weather was held for this reload, and the third copy was left none" (([string](Get-WsType $asm3 "WeatherMap").GetMethod("TestTaken", $all).Invoke($null, @())) -eq "nothing")
 $part3 = Get-WsPart $asm3 "LightVolume"
 Expect "the part's count went across again" ((-not (Get-WsOf $part3 "Stopped")) -and (Get-WsOf $part3 "Times") -eq 1)
+
+Write-Host "`n== 5. the new weather through a reload ==" -ForegroundColor Cyan
+function Set-WsNew($asm, [single]$to) { (Get-WsType $asm "Sky").GetField("TestNew", $all).SetValue($null, $to) }
+Set-WsNew $asm3 1
+$new3 = [string](Get-WsType $asm3 "WeatherMap").GetMethod("TestHold", $all).Invoke($null, @([int]40))
+Write-Host "  held for the next copy: $new3"
+$asm3.GetType("WeatherSurfaces.Plugin").GetMethod("RequestHotReload").Invoke($null, @())
+$boot.Update()
+$asm4 = $bt.GetField("_coreAssembly", $all).GetValue($boot)
+Set-WsNew $asm4 1
+$new4 = [string](Get-WsType $asm4 "WeatherMap").GetMethod("TestTaken", $all).Invoke($null, @())
+Write-Host "  taken up by the new copy: $new4"
+Expect "it is another weather than today's, with lows of its own" ($new3 -match " lows," -and $weather1 -match " pressure systems,")
+Expect "the new weather came across bit for bit: same day, same lows, same state number" (($new4 -ne "nothing") -and ($new4 -eq $new3))
+$new4 = [string](Get-WsType $asm4 "WeatherMap").GetMethod("TestHold", $all).Invoke($null, @([int]40))
+$asm4.GetType("WeatherSurfaces.Plugin").GetMethod("RequestHotReload").Invoke($null, @())
+$boot.Update()
+$asm5 = $bt.GetField("_coreAssembly", $all).GetValue($boot)
+Expect "a copy with the switch off does not take the new weather for today's" (([string](Get-WsType $asm5 "WeatherMap").GetMethod("TestTaken", $all).Invoke($null, @())) -eq "nothing")
+Expect "the fifth copy owns all $($p1.Count) patches, as the first did" ((Count-In @(Get-WsPatches) $asm5) -eq $p1.Count)
 $boot.Dispose()
 Expect "no patches left after Dispose" (@(Get-WsPatches).Count -eq 0)
 

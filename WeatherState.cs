@@ -328,6 +328,9 @@ namespace WeatherSurfaces
         public static float PixelShare = 1f;            // how far, in pixels of the screen, a walked pixel's answer is shared with the pixels beside it as the picture is built up (0: not at all)
         public static bool SkipClearAir = true;         // the walk strides over the clear air above the cloud, by a map of where cloud can be (off: it asks the cloud at every step, as it used to)
         public static float DetailBySteps = 1f;         // how strictly a size of noise has to be one the walk's steps can find to be there at all (0: not asked)
+        // ---- the new weather system (the whole of it: model, cells, cloud, rain, lightning). New settings all, so that no old value comes in under a new meaning. ----
+        public static bool NewWeather;                 // the one switch: off, everything is as it was before
+
         public static bool LightVolume = true;          // cloud shadow is worked out once, into a grid all round the camera, and read from there by the cloud, the air and the rain (off: each works out its own, as before)
         public static float LightVolSide = 192f;        // how many cells across that grid is
         public static float LightVolLevels = 32f;       // how many levels it has, from the cloud base to the top of the weather
@@ -467,7 +470,8 @@ namespace WeatherSurfaces
         /// line, and not read from the light volume, whatever GroundShadowFromVolume says. The volume stays in use for
         /// everything else.
         /// FarShiftOff: the cloud base and the rain under it are not moved to follow the game's flattening of ground
-        /// more than 30 km off (`flat` in the sky's shader is 0).
+        /// more than 30 km off (`flat` in the sky's shader is 0), nor is anything let down with it where the planet's
+        /// average radius is under its low ground (farOff.z is 0).
         /// </summary>
         public static float FarShadowNoVolume = 0f, FarShiftOff = 0f;
 

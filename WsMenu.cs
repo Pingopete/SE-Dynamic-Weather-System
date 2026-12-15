@@ -711,6 +711,10 @@ namespace WeatherSurfaces
         // Everything under WEATHER SYSTEMS. Clouds and storm systems will be set up here.
         private void WeatherPage(ref float y)
         {
+            AddSection(ref y, "New weather system");
+            AddToggle(ref y, "New weather system", () => WeatherState.NewWeather, v => WeatherState.NewWeather = v,
+                "The whole of the new weather, or the whole of the old. On: cloud is made of cells of rising air that are born, grow, rain and die by what the air is like where they are, and everything that comes of them goes by the same cells. Off: everything is as it was before, and nothing of the new is worked out or kept. It can be switched at any time; the picture takes a moment to be made again. Its settings are its own: none of the old cloud's count for it.", Faults.NewModel, Faults.NewClouds);
+
             AddSection(ref y, "Planet weather model");
             AddToggle(ref y, "Weather model", () => WeatherState.SkyModel, v => WeatherState.SkyModel = v,
                 "A very simple model of the weather of the planet you are at, on a map of the whole planet about 3 km to a cell: wind in bands by latitude stirred by a few slow pressure systems, water rising off wet ground, cloud forming where humid air is lifted, rain falling from thick cloud. Its map is shown on the planet as one flat layer, to judge the model by; it does not drive the surface effects yet.", Faults.Model, Faults.ModelSteps);

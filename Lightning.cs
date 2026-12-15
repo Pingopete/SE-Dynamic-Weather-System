@@ -105,7 +105,7 @@ namespace WeatherSurfaces
                 }
 
                 // Where it could be: a few places a go, anywhere within thirty kilometres. (Thirty on a 60 km planet, and
-                // on another as much further or nearer as its horizon is: PlanetFactors.LightningReach.)
+                // on another as much further or nearer as its storms are in sight: PlanetFactors.LightningReach.)
                 Vector3 east = WeatherState.East, north = WeatherState.North;
                 double within = Resolved.Now.Planet.LightningReach;
                 for (int n = 0; n < 6; n++)
@@ -158,7 +158,11 @@ namespace WeatherSurfaces
                     // (Close to the middle of its tower: within a hundred and fifty metres of where the tower was found, and
                     // its bolt comes down nearly under that. It was put anywhere within seven hundred metres, and its bolt
                     // further out again: a bolt could come down out of clear air beside a cloud.)
-                    double off = 150.0 * Rng.NextDouble(), way = Rng.NextDouble() * Math.PI * 2.0;
+                    // (These, and the lengths of the channel below, are the stock planet's. Where the weather is shallower they are
+                    // as much less: on a 10 km planet storms are a kilometre high and stand a kilometre apart, and a channel of
+                    // five would cross four of them.)
+                    double small = Resolved.Now.Planet.AirDepthLess;
+                    double off = 150.0 * small * Rng.NextDouble(), way = Rng.NextDouble() * Math.PI * 2.0;
                     Vector3D aside = (Vector3D)east * (Math.Cos(way) * off) + (Vector3D)north * (Math.Sin(way) * off);
                     bool bolt = Rng.NextDouble() < Resolved.Now.LightningBolts;
 
@@ -175,9 +179,9 @@ namespace WeatherSurfaces
                         {
                             up /= tall;
                             double depth = Resolved.Now.SkyDepth;
-                            double heading = Rng.NextDouble() * Math.PI * 2.0, length = 1200.0 + 4000.0 * Rng.NextDouble() * Rng.NextDouble();
+                            double heading = Rng.NextDouble() * Math.PI * 2.0, length = small * (1200.0 + 4000.0 * Rng.NextDouble() * Rng.NextDouble());
                             Vector3D along = (Vector3D)east * Math.Cos(heading) + (Vector3D)north * Math.Sin(heading);
-                            acrossFrom = chosen.Cloud + aside - up * (0.4 * depth + 40.0 + 80.0 * Rng.NextDouble());        // just under the base
+                            acrossFrom = chosen.Cloud + aside - up * (0.4 * depth + small * (40.0 + 80.0 * Rng.NextDouble()));        // just under the base
                             acrossTo = acrossFrom + along * length + up * ((Rng.NextDouble() - 0.6) * 0.12 * length);
                         }
                         else

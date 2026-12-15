@@ -53,7 +53,10 @@ namespace WeatherSurfaces
         public static readonly Part Ground = new Part(11, "Ground survey", "what the ground of the planet is like is not known");
         public static readonly Part WorldKeeping = new Part(21, "Weather kept with the world", "saves go by without the weather's newest state");
 
-        public static readonly Part[] All = { LightVolume, AirGrid, Clouds, SunShadow, Model, ModelSteps, Ground, WorldKeeping };
+        public static readonly Part NewClouds = new Part(12, "New weather's cloud", "the old weather and its cloud are used");
+        public static readonly Part NewModel = new Part(13, "New weather model", "the old weather and its cloud are used");
+
+        public static readonly Part[] All = { LightVolume, AirGrid, Clouds, SunShadow, Model, ModelSteps, Ground, WorldKeeping, NewClouds, NewModel };
 
         // The waits before a part is tried again by itself: after its first stop and after its second.
         private const double FirstWait = 5.0, SecondWait = 30.0;

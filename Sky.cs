@@ -177,7 +177,7 @@ Texture2D<float4> BehindRain : register(t13);  // a copy of the finished picture
 Texture3D<float> Rooms : register(t12);     // what is solid, and what is sealed, in the grids near by (the surface effects' own maps, ShelterFeed.cs): one number a cell, side by side for all the grids
 Texture2D<float4> Behind : register(t11);   // small: with our own air, the air beyond the cloud on each line: rgb = its light, a = how much of what is behind it shows
 Texture2D<float4> Air : register(t6);   // small: r = cloud shadow on what is seen, g = shadowed air in front of it, b = lit air in front of it
-Texture3D<float4> LightVol : register(t28);    // the light volume, for each place in the weather: r = how much cloud there is between it and the sun, g = how much straight over it, b = how much the ground stands between it and the sun, 0 to 1 (see VolShade)
+Texture3D<float4> LightVol : register(t28);    // the light volume, for each place in the weather: r = how much cloud there is between it and the sun, g = how much straight over it, b = how much the ground stands between it and the sun, 0 to 1, a = on a large planet, how much of the sun's light comes past the cloud, 0 to 1 (see VolShade)
 Texture2D<float4> LightAbove : register(t29);   // while it is being filled: the level above the one being worked out
 Texture3D<float4> AirLight : register(t30);    // the air grid, for each place in view: rgb = the light the air between the camera and there sends to the eye
 Texture3D<float4> AirShows : register(t31);    // rgb = how much of what is behind that air shows through it
@@ -236,8 +236,10 @@ float2 Roots(float a, float b, float c)
 // The plain way, in Meets below, takes the square of how far the camera is from the middle from the square of the sphere's
 // radius. A number here has about seven figures. The two squares are the same in nearly all of theirs, and the little
 // that is left is the whole of the answer. On a planet of 60 km that is good enough. On one of 1,000 km both squares are 280
-// times larger and the answer is not: the crossings with the cloud base and with the ground were out by hundreds of metres
-// towards the edge of the world. Here the height is handed over as it is (farOff.x), and no large number is taken from another.
+// times larger and the answer is not: for a line that only just touches the sphere, towards the edge of the world, it was out
+// by up to forty metres along the line, and by six tenths of a metre on average (a thirtieth of that on 60 km). Here the height is
+// handed over as it is (farOff.x), and no large number is taken from another: one metre at the worst, five centimetres on
+// average. (tools\meets-check.ps1 measures both.)
 float2 MeetsBy(float climbs, float over, float radius)
 {
     return Roots(1.0, climbs, over * (2.0 * radius + over));
@@ -1584,6 +1586,12 @@ float Ridge(float3 p, int looks)
     return blocked;
 }
 
+// The other way about from Passes, below: how thick the cloud is that so much light comes through.
+float Thickness(float passed)
+{
+    return (1.0 / max(passed, 0.01) - 1.0) / 0.45;
+}
+
 // The light volume. How much cloud there is between a place and the sun is wanted everywhere: at every step of the walk
 // through the cloud, in the air, in the rain, in snow blown along the ground, on the ground itself. Each of those used to
 // find it for itself, by looking at the cloud at so many places along the line to the sun, every time: most of what a step
@@ -1626,7 +1634,12 @@ float3 VolPlace(float3 rel, out float inside)
 
 // How much cloud is between a place (from the camera) and the sun, read from the light volume: the same measure as ShadeAt
 // gives. Less than nothing if the place is further out than the volume reaches (and the asker must find it another way).
-float VolShade(float3 p)
+// `laid`: it is wanted for the shadow on the ground. On a large planet that is made from how much LIGHT comes past the cloud
+// (PSVolume keeps it in a), and not from how much cloud there is (r). Between one place of the grid in the open and the next
+// under a thick cloud, the mean of the two amounts of cloud is still a thick cloud, and dark: so every shadow was dark for a
+// whole cell further out than it should be, all round. Near the camera that is nothing. But far out a cell is a kilometre or
+// two wide, and the shadows of small clouds there came out a third to a half too large. The mean of the light is what is wanted.
+float VolShade(float3 p, bool laid)
 {
     float3 rel = p - planet.xyz;
     float r = length(rel);
@@ -1639,13 +1652,22 @@ float VolShade(float3 p)
     float3 at = VolPlace(rel, inside);
     if (inside < 0.5)
         return -1.0;
-    return LightVol.SampleLevel(Smooth, at, 0).r * ground.w * saturate(high * 8.0);
+    float4 kept = LightVol.SampleLevel(Smooth, at, 0);
+    float thick = kept.r * ground.w;
+    [branch] if (laid && farOff.w > 0.0)
+        thick = Thickness(kept.a);
+    return thick * saturate(high * 8.0);
+}
+
+float VolShade(float3 p)
+{
+    return VolShade(p, false);
 }
 
 // All that the light volume holds for a place in the weather (`rel`: from the planet's middle), as it is kept: r = the
 // cloud between it and the sun and g = the cloud straight over it (both to be multiplied by how dense cloud is set to be,
-// ground.w), b = how much the ground stands between it and the sun (as Ridge has it). `inside`: 0 if the volume does not
-// reach that far.
+// ground.w), b = how much the ground stands between it and the sun (as Ridge has it). (a is for the ground alone: see
+// VolShade.) `inside`: 0 if the volume does not reach that far.
 float4 VolRead(float3 rel, out float inside)
 {
     float3 at = VolPlace(rel, inside);
@@ -1671,7 +1693,7 @@ float ShadeAt(float3 p, int samples, bool whole, float shift)
     // (From the light volume where there is one, unless the very finest of the cloud's shape is wanted, which it does not hold.)
     if ((!whole || volFill.w > 0.5) && volNorth.w > 0.5)
     {
-        float kept = VolShade(p);
+        float kept = VolShade(p, whole);
         if (kept >= 0.0)
             return kept;
     }
@@ -5581,7 +5603,7 @@ float4 PSVolume(VOut i) : SV_Target
     // sunset. Asked here once for each place of the grid, and no longer at every step of every line through the cloud.)
     float ridge = Ridge(p, 12);
     if (level > count - 1.5)
-        return float4(0.0, 0.0, ridge, 0.0);
+        return float4(0.0, 0.0, ridge, 1.0);
 
     // Straight over it: the cloud up to the level above, and what that level has over it. (This is for the light of the
     // sky, which comes down from all round: how much cloud is over a place says how much open sky it has.)
@@ -5599,7 +5621,9 @@ float4 PSVolume(VOut i) : SV_Target
     up = up * ((next - r) / looksUp) * 0.008 + over.g;
 
     // Towards the sun, the same way: as far as the level above, and what the place where the line meets it has beyond.
-    float toSun = 0.0;
+    // (And on a large planet, how much of the sun's light comes past all that, for the shadow on the ground: see VolShade. What
+    // the level above has is read between its cells here as well, and the same thing holds for it, so it goes on as light.)
+    float toSun = 0.0, light = 1.0;
     float far = MeetsFrom(p, sun.xyz, next).y;
     if (dot(n, sun.xyz) >= 0.02 && far > 0.0)
     {
@@ -5613,10 +5637,13 @@ float4 PSVolume(VOut i) : SV_Target
 
         float inside;
         float3 at = VolPlace(p + sun.xyz * far - planet.xyz, inside);
-        toSun = toSun * (far / looks) * 0.008 + (inside > 0.5 ? LightAbove.SampleLevel(Smooth, at.xy, 0).r : 0.0);
+        float4 beyond = LightAbove.SampleLevel(Smooth, at.xy, 0);
+        [branch] if (farOff.w > 0.0)
+            light = 1.0 / (1.0 + 0.45 * (toSun * (far / looks) * 0.008 * ground.w + (inside > 0.5 ? Thickness(beyond.a) : 0.0)));
+        toSun = toSun * (far / looks) * 0.008 + (inside > 0.5 ? beyond.r : 0.0);
     }
 
-    return float4(toSun, up, ridge, 0.0);
+    return float4(toSun, up, ridge, light);
 }
 
 // Filling the air grid, a sheet at a time from the camera outwards (airGrid.x: which): the sheet in front, and the stretch
@@ -7439,7 +7466,9 @@ float4 PSVolumeCopy(VOut i) : SV_Target
         //   TestBig: the storm pictures so many times larger each way (2: 1920x1080).  TestTime 1: how long the card takes over the walk alone is measured, each frame, and said.
         public static float TestGrain = -1f, TestFine = 1f, TestSub = 8f, TestSeek = 0f, TestLit = 0f, TestFloor = 0f, TestStepBy = 0f, TestCeil = 30f, TestCount = 0f, TestSpan = -1f, TestEdge = -1f, TestMend = -1f, TestCalm = -1f, TestSharp = -1f, TestSoft = -1f, TestShape = 0f, TestShapeWide = 8000f, TestShapeUse = 2f, TestBig = 1f, TestTime = 0f;
         //   TestRadius    metres from the planet's middle to its low ground. 60 km is the planet every picture was of before this could be set, and with it left there the pictures are unchanged.
-        //                 The orbit view stands one and a half radii up; the made-up storm keeps its size and its distance in metres, so on a large planet it is a few cells of the map.
+        //                 The orbit view stands one and a half radii up, and the other plain views as high as suits the depth of the planet's weather; the made-up storm keeps its size and its
+        //                 distance in metres, so on a large planet it is a few cells of the map. (For the same view at each planet's own scale, set TestStormWide, TestAway and TestHeight to
+        //                 what they are on the stock planet times the weather's depth, which is the factor in the planet's line that comes with the picture.)
         //   TestMountains metres from the made-up planet's low ground to the top of its highest. 7 km is what it has always had, at every size; a planet the game makes has hills in proportion to
         //                 its size, and on one of 10 km (1.2 km of them) 7 km lifts the cloud clean out of the weather.
         //   TestTrue      1: the cloud's base, depth and most steps, the size of block, the frames built up over and the sharing between pixels are the loaded settings', as the game would draw them,
@@ -7456,7 +7485,7 @@ float4 PSVolumeCopy(VOut i) : SV_Target
         public static float TestScene = 0f, TestSceneClock = 100000f, TestShow = 0f;
         // For checking what happens when a part stops on an error (Faults.cs; tools\fault-check.ps1). All off as they stand.
         //   TestFault       which part throws from inside its own work: 1 the light volume, 2 the air grid, 3 the cloud drawing, 4 cloud shadow in the game's sunlight,
-        //                   5 the weather model's update, 6 the weather model's stepping thread.
+        //                   5 the weather model's update, 6 the weather model's stepping thread, 12 the new weather's cloud, 13 the new weather model's stepping.
         //   TestFaultTimes  how many times it throws; it counts down by one each time.
         //   TestFaultClock  above 0: the clock the waits before a retry are timed by reads this many seconds and stands still, so a check moves it on by hand.
         public static float TestFault = 0f, TestFaultTimes = 0f, TestFaultClock = 0f;
@@ -8210,7 +8239,7 @@ float4 PSVolumeCopy(VOut i) : SV_Target
                     float liftSpan = farView && hillSpan > 0.0 ? (float)hillSpan : WeatherMap.GroundLift;
                     float averageUp = farView ? Math.Min(TestAverage, liftSpan) : WeatherMap.AverageUp;
                     // (The ball that is taken for ground where the picture has none: a little under the low ground, and under the far ground as it is drawn if that is let down further.)
-                    float ballRadius = low - 300f + Math.Min(averageUp, 0f);
+                    float ballRadius = low - 300f * Math.Min(use.Planet.Size, 1f) + Math.Min(averageUp, 0f);
                     _planetSaid = string.Format(System.Globalization.CultureInfo.InvariantCulture, "\n  {0} The picture was drawn with: low ground {1:R} m from the middle, most a base is raised by high ground {2:R} m, average radius {3:R} m over the low ground.\n  {4}",
                         Planets.Line(), low, liftSpan, averageUp, PlanetFactors.Line());
                     var farAt = new float[4];
@@ -8316,8 +8345,10 @@ float4 PSVolumeCopy(VOut i) : SV_Target
                         depthOfCloud = use.SkyDepth;
                     }
 
-                    // (From orbit: one and a half radii up, which is the 90 km it always was over the 60 km planet.)
-                    float height = place == 0 ? 1.5f * low : place == 2 ? baseHeight + depthOfCloud + 1200f : 150f;
+                    // (From orbit: one and a half radii up, which is the 90 km it always was over the 60 km planet. From near the ground and from
+                    // just above the tops: as much higher or lower than there as the planet's weather is deeper or shallower, or the view from the
+                    // ground of a 10 km planet, whose cloud begins 10 m up, would be from well inside the cloud.)
+                    float height = place == 0 ? 1.5f * low : place == 2 ? baseHeight + depthOfCloud + 1200f * use.Planet.AirDepth : 150f * use.Planet.AirDepth;
                     float pitch = MathHelper.ToRadians(place == 0 ? -90f : place == 2 ? -12f : place == 3 ? 35f : 18f);
                     Vector3 forward = Vector3.Normalize(east * (float)Math.Cos(pitch) + out_ * (float)Math.Sin(pitch));
                     // (How many times narrower than its usual angle the view is.)
@@ -9102,7 +9133,7 @@ float4 PSVolumeCopy(VOut i) : SV_Target
         /// `camera` is from the planet's middle. `hill` gives the ground's height over the low ground by direction; `slope`
         /// is the steepest it gets. With `flatten` the ground is drawn where the game draws far ground: moved towards the
         /// average radius (`average` metres over the low ground) by a share that grows from nothing at 30 km from the
-        /// camera to four fifths at 80 km, measured to the ground where it really stands (the game moves the corners of
+        /// camera to four fifths at 70 km, measured to the ground where it really stands (the game moves the corners of
         /// its triangles so; here it is done for each pixel). Where the wall has already been drawn into `depths`, the
         /// nearer of the two is kept. The other lists are filled for every pixel of ground (see where they are made).
         /// </summary>
@@ -9948,8 +9979,10 @@ private static readonly int[][] PixelOrder = MakeOrders(8);
         }
 
         // On a large planet, how far from the middle of the light volume its cells are twice as wide as there, metres for weather as
-        // deep as the stock planet's.
-        private const float VolumeBend = 1100f;
+        // deep as the stock planet's. (With this the cells in the middle are as small beside the planet's clouds as they are on the
+        // stock planet: 35 m there, 125 m at 1,000 km, where the clouds are 3.6 times as large. Twice and four times as much were
+        // tried: far shadows came out no better.)
+        private const float VolumeBend = 1400f;
 
         /// <summary>
         /// Works out some more of the light volume (all of it if there is none yet, or `all`), and sets what the shaders need
@@ -10038,8 +10071,14 @@ private static readonly int[][] PixelOrder = MakeOrders(8);
                         double high = Math.Max(out3.Length(), 1.0), low = Math.Min(groundRadius, high);
                         var up = (Vector3)(out3 / high);
                         double sweep = Math.Acos(MathHelper.Clamp(low / high, 0.0, 1.0)) + Math.Acos(MathHelper.Clamp(low / Math.Max(topRadius, low), 0.0, 1.0));
-                        float range = (float)MathHelper.Clamp(baseRadius * sweep * 1.15, 15000.0, baseRadius * Math.PI * 0.45);
-                        float bend = MathHelper.Clamp(range / 8f, 3000f, 12000f), spread = 0f;
+                        // (The least reach, and the least and the most of the bend, are the stock planet's, where none of them is ever
+                        // come to: the reach there is never under 45 km. On a smaller planet they go with its size. Left as they are in
+                        // metres they were all that counted on a 10 km planet: the volume always reached 15 km there, a quarter of the
+                        // way round, where from the ground cloud can be seen to 9 at the most, and its cells near the camera were twice
+                        // as large beside the clouds as on the stock planet.)
+                        double small = Math.Min(Resolved.Now.Planet.Size, 1f);
+                        float range = (float)MathHelper.Clamp(baseRadius * sweep * 1.15, 15000.0 * small, baseRadius * Math.PI * 0.45);
+                        float bend = MathHelper.Clamp(range / 8f, (float)(3000.0 * small), (float)(12000.0 * small)), spread = 0f;
                         bool near = _volGood && Vector3.Dot(up, _volUp) > Math.Cos(0.15 * _volBend / baseRadius);
                         if (Resolved.Now.Planet.Large)
                         {
