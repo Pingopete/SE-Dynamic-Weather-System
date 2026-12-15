@@ -20,7 +20,7 @@
 # then the switch is thrown while the weather runs on its own thread, as in the game (WeatherMap.SwitchCheck): on, off, an
 # error in the new model, and a planet left and come back to.
 #
-# Usage:  powershell -ExecutionPolicy Bypass -File tools\state-check.ps1 [-New] [-First 400] [-Then 400] [-SettingsFile <file>]
+# Usage:  powershell -ExecutionPolicy Bypass -File tools\state-check.ps1 [-New] [-First 400 (401 with -New)] [-Then 400] [-SettingsFile <file>]
 #         -Ground <file.ground>: with -New, on a real planet's ground (tools\survey-list.ps1 -Save) in place of the made-up planet's.
 # The last line is STATE CHECK PASSED or STATE CHECK FAILED.
 param(
@@ -72,10 +72,12 @@ if ($SettingsFile) {
 
 $wanted = 13
 if ($New) {
+    # (The new weather puts aside what its air carries every second step, and on that step there is nothing left over that could be forgotten. An odd number of steps stops it in between.)
+    if (-not $PSBoundParameters.ContainsKey("First")) { $First = 401 }
     $sky = $plugin.GetType("WeatherSurfaces.Sky")
     $sky.GetField("TestNew", $all).SetValue($null, [single]1)
     if ($Ground) { $sky.GetField("TestGround", $all).SetValue($null, (Resolve-Path $Ground).Path) }
-    $wanted = 46
+    $wanted = 47
     Write-Output "The NEW weather."
 }
 
@@ -86,5 +88,5 @@ $lines = @($said -split "`n" | Where-Object { $_ })
 $lines | ForEach-Object { Write-Output $_ }
 $faults = @($lines | Where-Object { $_ -match "^\s*FAULT" }).Count
 $passes = @($lines | Where-Object { $_ -match "^\s*ok" }).Count
-# (Thirteen things are looked at, and forty-six of the new weather. Fewer lines than that means the check stopped part of the way.)
+# (Thirteen things are looked at, and forty-seven of the new weather. Fewer lines than that means the check stopped part of the way.)
 if ($faults -eq 0 -and $passes -ge $wanted) { Write-Output "STATE CHECK PASSED" } else { Write-Output "STATE CHECK FAILED ($faults faults, $passes of $wanted passed)"; exit 1 }

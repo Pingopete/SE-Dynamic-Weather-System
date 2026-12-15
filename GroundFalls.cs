@@ -18,8 +18,7 @@ namespace WeatherSurfaces
         ///
         /// One thread at a time.
         ///
-        /// (This is the old cloud's rain. Where the new weather's cloud is the one drawn, its own rule for the rain out of
-        /// its cells takes the place of this: GroundRecord.Comes is the one place that asks.)
+        /// (This is the old cloud's rain, and is not asked where the new weather's cloud is the one drawn: GroundRecord.Asks.)
         /// </summary>
         internal sealed class GroundFalls
         {

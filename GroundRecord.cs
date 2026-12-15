@@ -181,6 +181,7 @@ namespace WeatherSurfaces
             public double Far;              // and how far off it is, metres
             public float LowRadius, MaxRadius;
             public Resolved Use;
+            public bool NewCloud;           // the new weather's cloud is the one that is drawn, and rains
             public ByHand Hand;
             public bool ByItself;           // how fast ground dries is left to the weather; or it is HandDries
             public float HandDries;         // the player's seconds for what is wet here to dry, as surfaces at the camera do
@@ -260,6 +261,7 @@ namespace WeatherSurfaces
         {
             Resolved use = Resolved.Now;
             ask.Use = use;
+            ask.NewCloud = NewWeather.On;
             ask.ByItself = WeatherState.FadeAuto;
             ask.HandDries = Math.Max(WeatherState.DryingNow, 1f);
             ask.Paces = new Paces
@@ -450,7 +452,7 @@ namespace WeatherSurfaces
             int parts = first ? 1 : Hurry(looks, store.Radius, gone), round = looks.Round, turn = first ? 0 : round / parts + 1;
             looks.Round++;
             Resolved use = ask.Use;
-            bool drawn = Asks(looks, use);
+            bool drawn = Asks(ask, looks);
             Ways((float)((0.5 + turn * 0.7548776662) % 1.0 - 0.5), (float)((0.5 + turn * 0.5698402910) % 1.0 - 0.5), SpotLonCos, SpotLonSin, SpotLatCos, SpotLatSin);
 
             GroundSurvey survey = GroundSurvey.Of(store.Key);
@@ -595,16 +597,19 @@ namespace WeatherSurfaces
         // else. Asks, once for a pass, takes up whatever the rule goes by, so that the whole pass goes by one moment of it;
         // Comes then says it for each spot.
         //
-        // It is as it is drawn falling, where that can be asked: the curtains of the old cloud and the showers under its towers.
-        // Until the sky has been drawn, the steady rain of the conditions. And a low grey sheet in damp air leaves the ground
-        // damp under it, a fifth as hard as its drizzle says.
-        // (Where the new weather's cloud is drawn, its cells are to be asked here in place of the old one's: the steady rain, the
-        // showers of the cells and the drizzle, all three by the rule they are drawn by.)
+        // It is to be what is seen falling. The old cloud can be asked: its curtains, and the showers under its towers. Until it
+        // has been drawn it is the steady rain of the conditions, and that is what it is under the new weather, whose cloud
+        // draws its steady rain from the same number. In both, a low grey sheet in damp air leaves the ground damp under it, a
+        // fifth as hard as its drizzle says.
+        //
+        // NOT THERE YET: the showers under the cells of the new cloud leave nothing on the ground. CloudAsk knows them near the
+        // camera alone, and what lies on the ground must not go by where the camera is. It takes a map of them for the whole
+        // planet: taken up in Asks, and its number one more to choose from in Comes.
 
-        // True: the drawn rain can be asked in this pass.
-        private static bool Asks(Looks looks, Resolved use)
+        // True: the old cloud's drawn rain can be asked in this pass.
+        private static bool Asks(Ask ask, Looks looks)
         {
-            return looks.Falls.Take(use);
+            return !ask.NewCloud && looks.Falls.Take(ask.Use);
         }
 
         // 0 to 1, whether as rain or as snow, at a spot (`way`, from the planet's middle) in a cell (`at`). The steady rain and

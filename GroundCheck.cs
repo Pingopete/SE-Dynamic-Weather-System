@@ -579,23 +579,54 @@ namespace WeatherSurfaces
 
         private static void Falls()
         {
-            Say("Rain taken as it is drawn:");
-            string said = Sky.TryGroundFalls(4000, out bool good);
-            Judge(good, said);
-
-            // What that costs, by itself and in whole passes.
-            Sky.GroundFalls falls = new Sky.GroundFalls();
-            long began = Stopwatch.GetTimestamp();
-            bool there = falls.Take(Resolved.Now);
-            double takes = Ms(began);
-            began = Stopwatch.GetTimestamp();
-            float sum = 0f;
-            for (int y = 0; y < GroundRecord.Tall; y += 8)
-            for (int x = 0; x < GroundRecord.Wide; x++)
-                sum += falls.On(Conditions.Way(x, y));
-            Say("  taking up the maps " + N(takes, "0.0") + " ms, asking for an eighth of the planet's cells " + N(Ms(began), "0.0") + " ms (mean " + N(sum / (GroundRecord.Cells / 8), "0.000") + ")");
-            Judge(there, "the sky's maps are there to be asked");
+            long began;
             var store = new GroundRecord.Store { Key = Planets.Now.Sky.Key, Radius = Planets.Now.Sky.Radius };
+            if (NewWeather.On)
+            {
+                // (The old cloud is not drawn, and is not to be asked though its maps are there: it is the steady rain and the drizzle of the conditions.)
+                Say("What comes down under the new weather:");
+                Sky.TryGroundFalls(4000, out _);
+                Judge(new Sky.GroundFalls().Take(Resolved.Now), "the old cloud's maps are there to be asked, were it asked");
+                GroundRecord.Reset();
+                GroundRecord.Ask ask = AskOn(store, Vector3.Up, store.Radius * 2.0);
+                ask.Coming = true;
+                GroundRecord.PassNow(ask);
+                GroundRecord.Picture lies = GroundRecord.Take();
+                double off = 0.0;
+                int some = 0;
+                using (ConditionsView now = Conditions.Take())
+                    for (int at = 0; at < GroundRecord.Cells; at++)
+                    {
+                        Condition a = now.Old.Cells[at], b = now.New.Cells[at];
+                        float steady = MathHelper.Lerp(a.Steady, b.Steady, now.Share), drizzle = MathHelper.Lerp(a.Drizzle, b.Drizzle, now.Share);
+                        double right = MathHelper.Clamp(Math.Max(steady, 0.2f * drizzle) * ask.Use.PrecipDensity, 0f, 1f);
+                        off = Math.Max(off, Math.Abs((lies.Coming[at * 4] + lies.Coming[at * 4 + 1]) / 255.0 - right));
+                        some += right > 0.02 ? 1 : 0;
+                    }
+
+                GroundRecord.Give(lies);
+                Judge(some > 0 && off < 1.1 / 255.0, "it is told the steady rain and the drizzle of the conditions, on " + N(some, "#,0") + " cells, and nothing anywhere else (furthest off " + N(off, "0.0000") + ")");
+            }
+            else
+            {
+                Say("Rain taken as it is drawn:");
+                string said = Sky.TryGroundFalls(4000, out bool good);
+                Judge(good, said);
+
+                // What that costs, by itself and in whole passes.
+                Sky.GroundFalls falls = new Sky.GroundFalls();
+                began = Stopwatch.GetTimestamp();
+                bool there = falls.Take(Resolved.Now);
+                double takes = Ms(began);
+                began = Stopwatch.GetTimestamp();
+                float sum = 0f;
+                for (int y = 0; y < GroundRecord.Tall; y += 8)
+                for (int x = 0; x < GroundRecord.Wide; x++)
+                    sum += falls.On(Conditions.Way(x, y));
+                Say("  taking up the maps " + N(takes, "0.0") + " ms, asking for an eighth of the planet's cells " + N(Ms(began), "0.0") + " ms (mean " + N(sum / (GroundRecord.Cells / 8), "0.000") + ")");
+                Judge(there, "the sky's maps are there to be asked");
+            }
+
             foreach (float speed in new[] { 1f, 12f, 120f, 1000f })
             {
                 GroundRecord.Reset();
@@ -613,7 +644,7 @@ namespace WeatherSurfaces
                 double first = passes[0];
                 passes.RemoveAt(0);
                 passes.Sort();
-                Say("  a whole pass with that in it, one each half second, at a time speed of " + N(speed, "0") + ": " + N(passes[passes.Count / 2], "0.0") + " ms of one thread (the longest " + N(passes[passes.Count - 1], "0.0")
+                Say("  a whole pass with " + (NewWeather.On ? "the new weather" : "that in it") + ", one each half second, at a time speed of " + N(speed, "0") + ": " + N(passes[passes.Count / 2], "0.0") + " ms of one thread (the longest " + N(passes[passes.Count - 1], "0.0")
                     + "); the first on a planet " + N(first, "0.0") + " ms");
             }
         }
