@@ -75,11 +75,13 @@ namespace WeatherSurfaces
         // What lies on the ground, as it was last copied out for the filling of one: half a megabyte, used again by the next.
         [ThreadStatic] private static byte[] _lies;
 
-        /// <summary>And the same so many steps of the weather later.</summary>
-        internal static void Later(int steps)
+        /// <summary>And the same so many steps of the weather later. How many seconds of its time that is.</summary>
+        internal static double Later(int steps)
         {
+            double was = _now._clock;
             _now.Advance(steps);
             ConditionsNow();
+            return _now._clock - was;
         }
 
         /// <summary>

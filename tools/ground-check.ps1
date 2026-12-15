@@ -12,13 +12,15 @@
 # With -Out, pictures: ground-map.png and ground-map-falling.png, the planet laid out flat; ground-planets.png, whole planets
 # of three sizes with the real overlay on their ground; ground-views.png, the ground fault views (/ws ground 1 to 5).
 #
-# Usage:  powershell -ExecutionPolicy Bypass -File tools\ground-check.ps1 [-Out folder] [-Hardware] [-SettingsFile <file>]
+# Usage:  powershell -ExecutionPolicy Bypass -File tools\ground-check.ps1 [-New] [-Out folder] [-Hardware] [-SettingsFile <file>]
+#         -New: under the new weather model in place of today's.
 # The last line is GROUND CHECK PASSED or GROUND CHECK FAILED.
 param(
     [string]$PluginDll = (Join-Path $PSScriptRoot "..\bin\Debug\net48\Weather Surfaces.dll"),
     [string]$GameBin = "C:\Program Files (x86)\Steam\steamapps\common\SpaceEngineers\Bin64",
     [string]$Out = "",
     [string]$SettingsFile = "",    # the settings to run with (a copy of settings.txt); the built-in ones if not given. It is only read.
+    [switch]$New,                  # the new weather model in place of today's
     [switch]$Hardware              # the graphics card itself; without it the processor stands in for one
 )
 
@@ -61,6 +63,8 @@ if ($SettingsFile) {
 } else {
     Write-Output "Settings: the built-in ones"
 }
+
+if ($New) { $plugin.GetType("WeatherSurfaces.Sky").GetField("TestNew", $all).SetValue($null, [single]1) }
 
 $folder = ""
 if ($Out) {

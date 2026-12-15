@@ -123,6 +123,15 @@ namespace WeatherSurfaces
             Lying drying = After(soaked, dry, 450f), dried = After(soaked, dry, 901f);
             Judge(Math.Abs(drying.Wet - 0.5f) < 0.01f && dried.Wet <= 0f, "soaked ground dries in the quarter of an hour it is given: half way " + Tell(drying));
 
+            GroundRecord.Weather hard = dry;
+            hard.Dries = 1e9f;
+            hard.Warmth = -10f;
+            float freezes = Land.Freezes(-10f);
+            Lying freezing = After(soaked, hard, freezes * 0.5f / 12f, 12f), frozenOver = After(soaked, hard, freezes * 1.02f / 12f, 12f);
+            hard.Warmth = 0.5f;
+            Judge(Math.Abs(freezing.Wet - 0.5f) < 0.01f && frozenOver.Wet <= 0f && frozenOver.Snow <= 0f && After(soaked, hard, freezes / 12f, 12f).Wet > 0.99f,
+                "at ten degrees of frost soaked ground has frozen over in " + N(freezes / 3600f, "0.0") + " hours of the planet's, half way " + Tell(freezing) + "; half a degree above freezing it never does");
+
             Lying dusted = After(default, dusty, 600f), still = After(dusted, dry, 600f), blown = After(dusted, gale, 250f), rinsed = After(dusted, rain, 61f);
             Judge(Math.Abs(dusted.Dust - Land.Reach(0.6f)) < 0.01f && still.Dust > 0.6f && blown.Dust <= 0f && rinsed.Dust <= 0f && rinsed.Wet >= 1f,
                 "dust settles, lies in still air, goes in a gale and is washed off by rain: " + Tell(dusted) + "; ten still minutes later " + Tell(still));
@@ -362,14 +371,15 @@ namespace WeatherSurfaces
             WeatherMap.ConditionsNow();
             store = new GroundRecord.Store { Key = frame.Sky.Key, Radius = frame.Sky.Radius };
             began = null;
-            for (int n = 0; n <= steps; n++)
+            double gone = 0.0;
+            for (int n = 0; gone < steps * 120.0; n++)
             {
-                // (Two minutes of the planet's to a step of the weather, and here as long a pass: ten seconds of the player's, with the planet's clock twelve times as fast.)
-                if (n > 0)
-                    WeatherMap.Later(1);
+                // (A step of today's weather is two minutes of the planet's, and here as long a pass: ten seconds of the player's, with the planet's clock twelve times as fast.)
+                double more = n > 0 ? WeatherMap.Later(1) : 0.0;
+                gone += more;
                 GroundRecord.Ask ask = AskOn(store, Vector3.Up, frame.Sky.Radius * 2.0);
-                ask.Player += n > 0 ? 10.0 : 0.0;
-                ask.Planet += n > 0 ? 120.0 : 0.0;
+                ask.Player += more / 12.0;
+                ask.Planet += more;
                 ask.Coming = true;
                 long started = Stopwatch.GetTimestamp();
                 GroundRecord.PassNow(ask);
@@ -441,7 +451,7 @@ namespace WeatherSurfaces
         private static byte[] Weather(string folder)
         {
             const int Steps = 360;
-            Say("Under today's weather model, on its made-up planet, for half a day of the planet's:");
+            Say("Under " + (NewWeather.On ? "the new" : "today's") + " weather model, on its made-up planet, for half a day of the planet's:");
             List<double> looks = new List<double>(), passes = new List<double>();
             byte[] one = HalfADay(Steps, out GroundRecord.Store store, looks, passes, out string began);
             Say("  as the planet is first met: " + began);
@@ -586,21 +596,26 @@ namespace WeatherSurfaces
             Say("  taking up the maps " + N(takes, "0.0") + " ms, asking for an eighth of the planet's cells " + N(Ms(began), "0.0") + " ms (mean " + N(sum / (GroundRecord.Cells / 8), "0.000") + ")");
             Judge(there, "the sky's maps are there to be asked");
             var store = new GroundRecord.Store { Key = Planets.Now.Sky.Key, Radius = Planets.Now.Sky.Radius };
-            var passes = new List<double>();
-            for (int n = 0; n < 25; n++)
+            foreach (float speed in new[] { 1f, 12f, 120f, 1000f })
             {
-                GroundRecord.Ask ask = AskOn(store, Vector3.Up, store.Radius * 2.0);
-                ask.Player += n > 0 ? 0.5 : 0.0;
-                ask.Planet += n > 0 ? 6.0 : 0.0;
-                began = Stopwatch.GetTimestamp();
-                GroundRecord.PassNow(ask);
-                passes.Add(Ms(began));
-            }
+                GroundRecord.Reset();
+                var passes = new List<double>();
+                for (int n = 0; n < 25; n++)
+                {
+                    GroundRecord.Ask ask = AskOn(store, Vector3.Up, store.Radius * 2.0);
+                    ask.Player += n > 0 ? 0.5 : 0.0;
+                    ask.Planet += n > 0 ? 0.5 * speed : 0.0;
+                    began = Stopwatch.GetTimestamp();
+                    GroundRecord.PassNow(ask);
+                    passes.Add(Ms(began));
+                }
 
-            double first = passes[0];
-            passes.RemoveAt(0);
-            passes.Sort();
-            Say("  a whole pass with that in it, one each half second: " + N(passes[passes.Count / 2], "0.0") + " ms of one thread (the longest " + N(passes[passes.Count - 1], "0.0") + "); the first on a planet " + N(first, "0.0") + " ms");
+                double first = passes[0];
+                passes.RemoveAt(0);
+                passes.Sort();
+                Say("  a whole pass with that in it, one each half second, at a time speed of " + N(speed, "0") + ": " + N(passes[passes.Count / 2], "0.0") + " ms of one thread (the longest " + N(passes[passes.Count - 1], "0.0")
+                    + "); the first on a planet " + N(first, "0.0") + " ms");
+            }
         }
 
         // ---- on the graphics card ----------------------------------------------------------------------------------

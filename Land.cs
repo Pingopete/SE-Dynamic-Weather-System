@@ -41,12 +41,22 @@ namespace WeatherSurfaces
         /// on mild ground in still air under an overcast sky, and sooner the more wind there is over the ground to carry the
         /// water off and the more sun gets through to it. It is the same as for surfaces (WeatherState.DryingNow), worked out
         /// for the place and not for where the camera is, and by how warm the place is besides: warm air takes up water
-        /// faster than cold, about twice as fast for every twelve degrees. Frozen ground holds what wet it has for longest.
+        /// faster than cold, about twice as fast for every twelve degrees.
         /// </summary>
         public static float Dries(float windAtGround, float overcast, float warmth)
         {
             float still = 900f / (1f + MathHelper.Clamp(windAtGround / 10f, 0f, 2f) + 1.2f * (1f - MathHelper.Clamp(overcast, 0f, 1f)));
             return still * MathHelper.Clamp((float)Math.Exp(0.06f * (15f - warmth)), 0.25f, 6f);
+        }
+
+        /// <summary>
+        /// Seconds of the planet's own time for soaked ground to freeze over, after which it is hard and dull and no longer wet to
+        /// look at. A millimetre or two of water has to freeze, and it loses its heat as fast as the air is cold: at ten
+        /// degrees of frost that takes some two hours, at one most of a day. Above freezing it never does.
+        /// </summary>
+        public static float Freezes(float warmth)
+        {
+            return warmth < 0f ? 66800f / -warmth : float.PositiveInfinity;
         }
 
         /// <summary>

@@ -36,7 +36,8 @@ namespace WeatherSurfaces
     /// wets the ground round the camera like any other. Twice a second the game's own update starts one pass on it:
     ///
     ///   Look   for one row of cells in eight, what is coming down there and how warm and windy it is (all of the planet
-    ///          every four seconds). What comes down is the rain as it is drawn, by a rule that has no camera in it.
+    ///          every four seconds, and where something is falling sooner, if the planet's clock runs fast). What comes down
+    ///          is the rain as it is drawn, by a rule that has no camera in it.
     ///   Go     every cell is moved on by the time that has gone: things build up, melt, dry, blow off and are washed off.
     ///   Show   a copy of it all is given out, and never changed afterwards. Everybody reads that: the terrain's shader as
     ///          a picture, everyone else through At.
@@ -49,7 +50,8 @@ namespace WeatherSurfaces
         public const int Wide = WeatherMap.FineW, Tall = WeatherMap.FineH, Cells = Wide * Tall;
 
         private const int Every = 30;       // game updates from one pass to the next
-        private const int Parts = 8;        // a pass looks at one row of cells in so many
+        private const int Parts = 8;        // a pass looks at one row of cells in so many (and where something is falling at more of them: Hurry)
+        private const int Block = 8;        // and which parts of the planet those are is kept by blocks of so many cells each way
         private const float Trace = 0.01f;  // less than this coming down is nothing coming down (Land.Lands)
 
         // Weather set by hand falls on the ground this far round the camera, as an angle at the planet's middle, and thins
@@ -89,6 +91,7 @@ namespace WeatherSurfaces
             public readonly float[] Warmth = new float[Cells];      // degrees, at the ground
             public readonly float[] Dries = new float[Cells];       // the player's seconds for soaked ground to dry
             public readonly float[] Blows = new float[Cells];       // and for a cover of dust to be blown off it
+            public readonly bool[] Busy = new bool[Wide / Block * (Tall / Block)];     // for each block of cells: something is coming down there, or may be by the next look (Hurry)
             public readonly Sky.GroundFalls Falls = new Sky.GroundFalls();
             public GroundSurvey Surveyed;   // the survey of the ground the next was made from
             public readonly float[] Settles = new float[Cells];     // how much of the dust in the air over each cell settles there to be seen, 0 to 1 (Settling)
@@ -120,7 +123,7 @@ namespace WeatherSurfaces
         /// <summary>
         /// One piece of ground moved on. Snow piles up while it falls and melts by how warm it is; rain soaks the ground, as
         /// far as rain that hard can, and takes snow and dust off it; ground under melting snow is wet; what is left to itself
-        /// dries, and dust blows off.
+        /// dries, or freezes over if it is cold enough, and dust blows off.
         /// </summary>
         internal static void Step(ref float wet, ref float snow, ref float dust, in Weather here, in Paces by)
         {
@@ -137,7 +140,10 @@ namespace WeatherSurfaces
             snow = Math.Max(snow - washes * by.WashesSnow, 0f);
             dust = Math.Max(dust - washes * by.WashesDust, 0f);
 
-            wet = Land.Lands(wet, here.Rain, by.Player, by.BuildRain, melted > 0f ? float.PositiveInfinity : here.Dries);
+            float dries = here.Dries;
+            if (here.Warmth < 0f && by.Planet > 0f)
+                dries = 1f / (1f / dries + by.Planet / by.Player / Land.Freezes(here.Warmth));
+            wet = Land.Lands(wet, here.Rain, by.Player, by.BuildRain, melted > 0f ? float.PositiveInfinity : dries);
             if (melted > 0f)
                 wet = Math.Min(wet + melted * by.LeavesWet, 1f);
         }
@@ -373,7 +379,7 @@ namespace WeatherSurfaces
             double player = Math.Max(ask.Player - store.Player, 0.0), planet = Math.Max(ask.Planet - store.Planet, 0.0);
             Looks looks = _looks ?? (_looks = new Looks());
             if (model)
-                Look(ask, looks, view);
+                Look(ask, looks, view, (float)planet);
             if (_generation != generation)
                 return;
 
@@ -429,7 +435,9 @@ namespace WeatherSurfaces
         // What is coming down, how warm it is and how fast things dry: one row of cells in eight each time, all of them the first
         // time on a planet. Rain is looked for at another spot of the cell every time, in an order that fills the cell evenly,
         // so that a shower narrower than a cell is neither missed nor taken for all of it.
-        private static void Look(Ask ask, Looks looks, ConditionsView view)
+        //
+        // (`gone`: seconds of the planet's since the last pass.)
+        private static void Look(Ask ask, Looks looks, ConditionsView view, float gone)
         {
             Store store = ask.Store;
             if (looks.Key != store.Key)
@@ -439,7 +447,7 @@ namespace WeatherSurfaces
             }
 
             bool first = looks.Round == 0;
-            int part = looks.Round % Parts, turn = first ? 0 : looks.Round / Parts + 1;
+            int parts = first ? 1 : Hurry(looks, store.Radius, gone), round = looks.Round, turn = first ? 0 : round / parts + 1;
             looks.Round++;
             Resolved use = ask.Use;
             bool drawn = looks.Falls.Take(use);
@@ -450,10 +458,21 @@ namespace WeatherSurfaces
                 Settling(looks, survey);
             Condition[] old = view.Old.Cells, next = view.New.Cells;
             float share = view.Share, depth = view.Depth, nearGround = Sky.SurfaceShare(0f), amount = use.PrecipDensity, dusty = use.GroundDust;
-            for (int y = first ? 0 : part; y < Tall; y += first ? 1 : Parts)
+            for (int y = 0; y < Tall; y++)
             {
+                bool due = first || y % Parts == round % Parts, soon = parts < Parts && y % parts == round % parts;
+                if (!due && !soon)
+                    continue;
                 for (int x = 0, at = y * Wide; x < Wide; x++, at++)
                 {
+                    bool busy = soon && looks.Busy[x / Block + y / Block * (Wide / Block)];
+                    if (!due && !busy)
+                    {
+                        x += Block - 1;
+                        at += Block - 1;
+                        continue;
+                    }
+
                     ref Condition a = ref old[at], b = ref next[at];
                     float snowy = a.Snow + (b.Snow - a.Snow) * share;
                     float warmth = WarmthOn(a.Freeze + (b.Freeze - a.Freeze) * share, snowy, survey != null ? survey.Height[at] : 0f, depth);
@@ -479,12 +498,54 @@ namespace WeatherSurfaces
                     // The snow that lands now remembers the wind it came in, by how much of the snow that lies it is.
                     if (snows >= Trace)
                     {
-                        float new0 = Math.Min(snows * (Parts * Every / 60f) / ask.Paces.BuildSnow / Math.Max(store.Snow[at], 0.05f), 1f);
+                        float new0 = Math.Min(snows * ((busy ? parts : Parts) * Every / 60f) / ask.Paces.BuildSnow / Math.Max(store.Snow[at], 0.05f), 1f);
                         store.FromE[at] += (east - store.FromE[at]) * new0;
                         store.FromN[at] += (north - store.FromN[at]) * new0;
                     }
                 }
             }
+        }
+
+        // One row of cells in how many is to be looked at this time where something is falling, and which blocks of cells those are.
+        //
+        // With the planet's clock running fast a band of rain has crossed several cells by the time the last of eight rows has its
+        // turn. It would be caught at one place in one row and at another in the next, and what it leaves would lie in stripes. So
+        // it is to go no further than two cells and a half between two looks at a row, as weather travels (some 15 m/s), if that can
+        // be done; and a block is looked at as often as that if something is falling in it, or within as far of it as twice that
+        // speed carries. All the rest of the planet, most of it, has its eight turns.
+        private static int Hurry(Looks looks, float radius, float gone)
+        {
+            const int Across = Wide / Block, Down = Tall / Block;
+            float cell = (float)Math.PI * radius / Tall;
+            int parts = Parts;
+            while (parts > 1 && parts * gone * 15f > 2.5f * cell)
+                parts /= 2;
+            if (parts == Parts)
+                return parts;
+
+            var falls = new bool[Across * Down];
+            for (int y = 0, at = 0; y < Tall; y++)
+                for (int x = 0; x < Wide; x++, at++)
+                    if (looks.Rain[at] + looks.Snow[at] + looks.Dust[at] >= Trace)
+                        falls[x / Block + y / Block * Across] = true;
+
+            // (Towards a pole the cells are narrower, and the same way goes through more of them.)
+            float reach = 1f + parts * gone * 30f / (cell * Block);
+            int up = Math.Min((int)reach, Down);
+            for (int y = 0; y < Down; y++)
+            {
+                int along = Math.Min((int)(reach / Math.Max(Math.Sin((y + 0.5) / Down * Math.PI), 0.01)), Across / 2);
+                for (int x = 0; x < Across; x++)
+                {
+                    bool near = false;
+                    for (int n = Math.Max(y - up, 0); n <= Math.Min(y + up, Down - 1) && !near; n++)
+                        for (int m = -along; m <= along && !near; m++)
+                            near = falls[((x + m + Across) & (Across - 1)) + n * Across];
+                    looks.Busy[x + y * Across] = near;
+                }
+            }
+
+            return parts;
         }
 
         // Dust in the air is dust off the ground, and it does not go far: it is laid where there is loose ground within four
