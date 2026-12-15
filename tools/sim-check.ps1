@@ -1,10 +1,11 @@
-# Runs the rain drop simulation (DropSim.cs) on a real Direct3D device without the game, and
-# writes one of its water maps to a picture so the drops and their trails can be looked at.
+# Runs the rain drop simulation (DropSim.cs) on a Direct3D device without the game, and writes one of its water maps to a
+# picture so the drops and their trails can be looked at. The processor stands in for a graphics card, or with -Hardware it
+# is the card itself.
 #
 # The run: rain on a wall in still air for a while, then a side wind that rises and swings,
 # so trails laid before, during and after the change are all in the picture.
 #
-# Usage:  powershell -ExecutionPolicy Bypass -File tools\sim-check.ps1 [-Out picture.png]
+# Usage:  powershell -ExecutionPolicy Bypass -File tools\sim-check.ps1 [-Out picture.png] [-Hardware]
 
 param(
     [string]$GameBin = "C:\Program Files (x86)\Steam\steamapps\common\SpaceEngineers\Bin64",
@@ -21,7 +22,8 @@ param(
     [string]$Ice = "",
     [string]$Sky = "",
     [int]$SkySteps = 1500,
-    [string]$Clouds = ""
+    [string]$Clouds = "",
+    [switch]$Hardware       # the graphics card itself; without it the processor stands in for one
 )
 
 $ErrorActionPreference = "Stop"
@@ -59,7 +61,7 @@ $sim = $plugin.GetType("WeatherSurfaces.DropSim")
 $step = $sim.GetMethod("StepFor", $all)
 
 $plugin.GetType("WeatherSurfaces.WeatherState").GetField("AirPressure", $all).SetValue($null, [float]$Pressure)
-$device = New-Object SharpDX.Direct3D11.Device ([SharpDX.Direct3D.DriverType]::Hardware)
+$device = New-Object SharpDX.Direct3D11.Device $(if ($Hardware) { [SharpDX.Direct3D.DriverType]::Hardware } else { [SharpDX.Direct3D.DriverType]::Warp })
 Write-Host ("device: feature level {0}" -f $device.FeatureLevel)
 
 

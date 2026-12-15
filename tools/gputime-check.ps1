@@ -1,8 +1,9 @@
-# Tries the graphics card timer (GpuTime.cs) on a real Direct3D device without the game: thirty frames with one part
-# marked in each, and how many of them could be read back.
+# Tries the graphics card timer (GpuTime.cs) on a Direct3D device without the game: thirty frames with one part marked in
+# each, and how many of them could be read back. The processor stands in for a card, or with -Hardware it is the card itself.
 param(
     [string]$GameBin = "C:\Program Files (x86)\Steam\steamapps\common\SpaceEngineers\Bin64",
-    [string]$PluginDll = "$env:APPDATA\SpaceEngineers\WeatherSurfaces\bin\WeatherSurfaces.Logic.dll"
+    [string]$PluginDll = "$env:APPDATA\SpaceEngineers\WeatherSurfaces\bin\WeatherSurfaces.Logic.dll",
+    [switch]$Hardware
 )
 
 $ErrorActionPreference = "Stop"
@@ -12,7 +13,7 @@ foreach ($name in "SharpDX", "SharpDX.DXGI", "SharpDX.Direct3D11", "SharpDX.D3DC
 
 $plugin = [Reflection.Assembly]::Load([IO.File]::ReadAllBytes((Resolve-Path $PluginDll).Path))
 $all = [Reflection.BindingFlags]"Public,NonPublic,Static"
-$device = New-Object SharpDX.Direct3D11.Device ([SharpDX.Direct3D.DriverType]::Hardware)
+$device = New-Object SharpDX.Direct3D11.Device $(if ($Hardware) { [SharpDX.Direct3D.DriverType]::Hardware } else { [SharpDX.Direct3D.DriverType]::Warp })
 $result = $plugin.GetType("WeatherSurfaces.GpuTime").GetMethod("SelfCheck", $all).Invoke($null, [object[]]@($device.PSObject.BaseObject))
 Write-Host $result
 if ($result -match "frames read: (\d+)" -and [int]$Matches[1] -ge 10) { Write-Host "GPU TIMER CHECK PASSED" -ForegroundColor Green } else { Write-Host "GPU TIMER CHECK FAILED" -ForegroundColor Red; exit 1 }
