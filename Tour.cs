@@ -18,7 +18,7 @@ using Vector4 = VRageMath.Vector4;
 namespace WeatherSurfaces
 {
     // Looking round the new weather outside the game: what the conditions are along a line, and how steep they are from cell to cell.
-    internal static unsafe class Tour
+    internal static unsafe partial class Tour
     {
         private static string F(string how, params object[] with) => string.Format(CultureInfo.InvariantCulture, how, with);
 

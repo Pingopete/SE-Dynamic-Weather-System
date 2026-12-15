@@ -8308,6 +8308,8 @@ float4 PSVolumeCopy(VOut i) : SV_Target
                 smallWide = (wide + block - 1) / block;
                 smallTall = (tall + block - 1) / block;
                 rounds = Math.Min(Math.Max(rounds, 2 * block * block + (int)(3f * trueFrames)), 400);
+                if (Tour.Now != null && Tour.Rounds > 0)
+                    rounds = Tour.Rounds;
             }
             float[] lightSum = flicker ? new float[wide * tall] : null, lightSquares = flicker ? new float[wide * tall] : null, lightLast = flicker ? new float[wide * tall] : null, lightMoved = flicker ? new float[wide * tall] : null;
             string flickerSaid = "", partsSaid = "";
@@ -8522,9 +8524,21 @@ float4 PSVolumeCopy(VOut i) : SV_Target
                         forward = Vector3.Normalize(north * (float)Math.Cos(pitch) + out_ * (float)Math.Sin(pitch));
                     }
 
+                    // (A place of the tour: its own camera, the model's ground to stand on and the model's sun. See TourPlaces.cs.)
+                    TourView tour = Tour.Now;
+                    if (tour != null)
+                    {
+                        out_ = tour.Foot;
+                        east = Vector3.Normalize(new Vector3(-out_.Z, 0f, out_.X));
+                        north = Vector3.Cross(east, out_);
+                        height = tour.Height;
+                        forward = tour.Forward;
+                        lensBy = tour.Lens;
+                    }
+
                     // (Looking straight up or down there is no telling right from left by which way is up: north is used.)
                     float upness = Vector3.Dot(forward, out_);
-                    Vector3 right = Vector3.Normalize(Vector3.Cross(forward, place == 0 ? north : Math.Abs(upness) > 0.999999f ? north * -Math.Sign(upness) : out_));
+                    Vector3 right = Vector3.Normalize(Vector3.Cross(forward, tour != null && tour.Up != Vector3.Zero ? tour.Up : place == 0 ? north : Math.Abs(upness) > 0.999999f ? north * -Math.Sign(upness) : out_));
                     Vector3 up = Vector3.Cross(right, forward);
                     // The weather for whatever is drawn from the conditions: a made-up scene round what the picture looks at (TestScene), or today's model.
                     ConditionScenes.ForPicture(stormView ? stormWay : out_, right, low, depthOfCloud);
@@ -8549,7 +8563,10 @@ float4 PSVolumeCopy(VOut i) : SV_Target
                         sun = Vector3.Normalize(out_ * (float)Math.Sin(sunUp) + (right * (float)Math.Sin(aside) + Vector3.Cross(out_, right) * (float)Math.Cos(aside)) * (float)Math.Cos(sunUp));
                     }
 
-                    bool floaty = TestGain > 0f, wall = TestWall > 0f, solid = wall || terrainOn;
+                    if (tour != null)
+                        sun = tour.Sun;
+
+                    bool floaty = TestGain > 0f, wall = TestWall > 0f, solid = wall || terrainOn || tour != null;
                     // The block of sky the cloud's shape is kept in, if one is asked for: over the made-up storm, as tall as the weather.
                     bool shapeOn = stormView && TestShape > 0f;
                     float shapeHalf = Math.Max(TestShapeWide, 500f), shapeHigh = depthOfCloud + WeatherMap.GroundLift + use.DryLift;
@@ -8651,6 +8668,12 @@ float4 PSVolumeCopy(VOut i) : SV_Target
                                 Array.Clear(wallDepths, 0, wallDepths.Length);
                             StandInGround(wide, tall, -middleExact, right, up, forward, lensX, lensY, low, hill, hillSpan, Math.PI * hillSpan / Math.Max(TestHillWide, 100f), TestFlatten > 0.5f, TestAverage,
                                 new Vector3D(out_.X, out_.Y, out_.Z), new Vector3D(north.X, north.Y, north.Z), new Vector3D(east.X, east.Y, east.Z), wallDepths, groundNorth, groundEast, groundArea, groundHigh, groundRaise);
+                            context.UpdateSubresource(wallDepths, wallPicture, 0, wide * 4);
+                        }
+
+                        if (tour != null && shot == 0)
+                        {
+                            tour.Ground(wallDepths, wide, tall, lensX, lensY, low);
                             context.UpdateSubresource(wallDepths, wallPicture, 0, wide * 4);
                         }
 
@@ -8915,6 +8938,8 @@ float4 PSVolumeCopy(VOut i) : SV_Target
                         var behindAll = TestRaw > 0.5f ? new SharpDX.Mathematics.Interop.RawColor4(0f, 0f, 0f, 1f) : TestNight > 0.5f ? new SharpDX.Mathematics.Interop.RawColor4(0.5f, 0.1f, 0.5f, 1f) : (place == 0 || WeatherState.OwnAir) ? new SharpDX.Mathematics.Interop.RawColor4(0.02f, 0.03f, 0.05f, 1f) : new SharpDX.Mathematics.Interop.RawColor4(0.16f, 0.32f, 0.62f, 1f);
                         context.OutputMerger.SetRenderTargets(target);
                         context.ClearRenderTargetView(target, behindAll);
+                        if (tour != null && !floaty)
+                            context.UpdateSubresource(tour.Paint(wide, tall, new Vector3(0.02f, 0.03f, 0.05f)), picture, 0, wide * 4);
                         if (terrainOn)
                         {
                             // And the made-up ground: plain, a little lighter up its hills, lit by the sun where the laid shadow lets it be. (Written
