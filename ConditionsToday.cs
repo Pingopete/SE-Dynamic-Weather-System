@@ -127,6 +127,10 @@ namespace WeatherSurfaces
             into.LowGround = _key == 0L ? Planets.Now.LowGround : _lowGround;       // (a made-up planet's is in its made-up record)
             into.Depth = depth;
 
+            // (What lies on the ground is the ground record's, as it was last given out. Only how much dust can rise goes by it.)
+            var lies = new byte[FN * 4];
+            GroundRecord.GiveSky(lies, 0, _key);
+
             Condition[] cells = into.Cells;
             float[] clouds = _cloud;
             Parallel.For(0, FineH, y =>
@@ -230,7 +234,7 @@ namespace WeatherSurfaces
                     here.Press = -Low[at];
                     // Loose dust: dry ground with nothing lying on it, and a wind that can lift it.
                     here.Dust = MathHelper.Clamp((0.22f - wet) / 0.15f, 0f, 1f) * MathHelper.Clamp((wind - 9f) / 10f, 0f, 1f)
-                        * (1f - MathHelper.Clamp(LaidSnow[at] * 3f, 0f, 1f)) * (1f - MathHelper.Clamp(LaidWet[at] * 2f, 0f, 1f)) * (1f - MathHelper.Clamp(Rain[at] * 3f, 0f, 1f));
+                        * (1f - MathHelper.Clamp(lies[at * 4 + 1] * (3f / 255f), 0f, 1f)) * (1f - MathHelper.Clamp(lies[at * 4 + 2] * (2f / 255f), 0f, 1f)) * (1f - MathHelper.Clamp(Rain[at] * 3f, 0f, 1f));
 
                     cells[at] = here;
                 }

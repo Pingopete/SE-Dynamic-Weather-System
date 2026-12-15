@@ -88,6 +88,8 @@ namespace WeatherSurfaces
             public readonly float[] Dries = new float[Cells];       // the player's seconds for soaked ground to dry
             public readonly float[] Blows = new float[Cells];       // and for a cover of dust to be blown off it
             public readonly Sky.GroundFalls Falls = new Sky.GroundFalls();
+            public GroundSurvey Surveyed;   // the survey of the ground the next was made from
+            public readonly float[] Settles = new float[Cells];     // how much of the dust in the air over each cell settles there to be seen, 0 to 1 (Settling)
         }
 
         private static readonly Dictionary<long, Store> Stores = new Dictionary<long, Store>();     // (game thread only)
@@ -435,6 +437,8 @@ namespace WeatherSurfaces
             Ways((float)((0.5 + turn * 0.7548776662) % 1.0 - 0.5), (float)((0.5 + turn * 0.5698402910) % 1.0 - 0.5), SpotLonCos, SpotLonSin, SpotLatCos, SpotLatSin);
 
             GroundSurvey survey = GroundSurvey.Of(store.Key);
+            if (!ReferenceEquals(survey, looks.Surveyed) || first)
+                Settling(looks, survey);
             Condition[] old = view.Old.Cells, next = view.New.Cells;
             float share = view.Share, depth = view.Depth, nearGround = Sky.SurfaceShare(0f), amount = use.PrecipDensity, dusty = use.GroundDust;
             for (int y = first ? 0 : part; y < Tall; y += first ? 1 : Parts)
@@ -449,7 +453,7 @@ namespace WeatherSurfaces
 
                     var way = new Vector3(SpotLatCos[y] * SpotLonCos[x], SpotLatSin[y], SpotLatCos[y] * SpotLonSin[x]);
                     float falls = Comes(looks.Falls, drawn, way, a.Steady + (b.Steady - a.Steady) * share, a.Drizzle + (b.Drizzle - a.Drizzle) * share, amount);
-                    float dust = MathHelper.Clamp((a.Dust + (b.Dust - a.Dust) * share) * dusty, 0f, 1f) * (survey != null ? 1f - 0.9f * survey.Dust[at] : 1f);      // (dust on ground that is itself loose dust shows nothing)
+                    float dust = MathHelper.Clamp((a.Dust + (b.Dust - a.Dust) * share) * looks.Settles[at] * dusty, 0f, 1f);
 
                     // (What falls is eased over two looks or so, so that the shape of a shower does not flicker as the spot moves.)
                     float ease = first ? 1f : 0.5f, snows = falls * snowy, rains = falls - snows;
@@ -470,6 +474,47 @@ namespace WeatherSurfaces
                         store.FromE[at] += (east - store.FromE[at]) * new0;
                         store.FromN[at] += (north - store.FromN[at]) * new0;
                     }
+                }
+            }
+        }
+
+        // Dust in the air is dust off the ground, and it does not go far: it is laid where there is loose ground within four
+        // cells or so, upwind or not (some three kilometres on a 60 km planet), and not over all the dry country there is. And
+        // on ground that is itself loose dust it shows nothing. What the ground is like is the survey's to say: until there is
+        // one, no dust is laid.
+        private static void Settling(Looks looks, GroundSurvey survey)
+        {
+            const int Reach = 4;
+            looks.Surveyed = survey;
+            float[] settles = looks.Settles;
+            Array.Clear(settles, 0, Cells);
+            if (survey == null)
+                return;
+
+            // (The average of the cells round each, taken along the rows and then down the columns.)
+            var rows = new float[Cells];
+            for (int y = 0; y < Tall; y++)
+            {
+                float sum = 0f;
+                for (int x = -Reach; x < Wide + Reach; x++)
+                {
+                    sum += survey.Dust[((x + Wide) & (Wide - 1)) + y * Wide];
+                    if (x >= Reach + 1)
+                        sum -= survey.Dust[((x - 2 * Reach - 1 + Wide) & (Wide - 1)) + y * Wide];
+                    if (x >= Reach)
+                        rows[x - Reach + y * Wide] = sum / (2 * Reach + 1);
+                }
+            }
+
+            for (int x = 0; x < Wide; x++)
+            {
+                for (int y = 0; y < Tall; y++)
+                {
+                    float sum = 0f;
+                    for (int n = -Reach; n <= Reach; n++)
+                        sum += rows[x + Math.Min(Math.Max(y + n, 0), Tall - 1) * Wide];
+                    int at = x + y * Wide;
+                    settles[at] = MathHelper.Clamp(sum / (2 * Reach + 1) * 2f, 0f, 1f) * (1f - 0.9f * MathHelper.Clamp(survey.Dust[at], 0f, 1f));
                 }
             }
         }

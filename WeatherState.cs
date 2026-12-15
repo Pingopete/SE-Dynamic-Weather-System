@@ -203,6 +203,9 @@ namespace WeatherSurfaces
         /// </summary>
         public static float RainWashes = 1f;
 
+        /// <summary>How much of the dust the wind carries is left lying on the ground, as a scale on what the weather gives: 1 is as worked out, 0 none. (Dust that is made to fall by hand is not scaled by it.)</summary>
+        public static float GroundDust = 1f;
+
         /// <summary>
         /// How much of what is coming down where the camera is is this material, 0 to 1. One of them falls at a time for
         /// now, so it is all of it or none; what goes by this takes any mixture.
@@ -245,8 +248,6 @@ namespace WeatherSurfaces
         // Snow has its own of everything rain has that it also goes by: so one can be set up without undoing the other.
         public static float SnowDrift = 1f;         // snow blown along the ground: how much of it (0 = none)
         public static float SnowDriftHeight = 5f;   // how deep the layer of it is, metres, in a middling gust
-        public static float SnowPaintFar = 20f;     // how far off snow and wet on the ground are drawn in full, kilometres
-        public static float SnowPaintFade = 12f;    // the stretch they fade out over beyond that, kilometres
         public static float SnowBright = 1.3f;      // how bright snow on the ground is: the game's own and what is laid over it (1 = the game's own colour for it)
         public static float SnowDriftBright = 1f;   // how bright blown snow is, as a scale
         public static float SnowDriftWhite = 0.6f;  // how white it is: 0 the colour of the light on it (blue, in the shade), 1 white

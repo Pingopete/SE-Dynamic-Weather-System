@@ -155,10 +155,11 @@ namespace WeatherSurfaces
         private static readonly List<string> Twice = new List<string>();
 
         // Names that were in the file once, for settings nothing ever read (five keep* switches for finding faults,
-        // exactPixels, rainStreaksAuto and rainLargeSize: retired 2026-12-14). A file that still has them is read as
+        // exactPixels, rainStreaksAuto and rainLargeSize: retired 2026-12-14), and two for how far from the camera lying snow
+        // was drawn (snowPaintFar and snowPaintFade: 2026-12-15, when it came to be kept and drawn the whole planet over). A file that still has them is read as
         // before: a name the table does not have is passed over without complaint, and it is not written again. They
         // are listed so that none is taken for a new setting by mistake (TableFaults looks).
-        internal static readonly string[] Retired = { "rainLargeSize", "keepCloudOff", "keepSolidOff", "keepAirOff", "keepByMotion", "keepCutOnly", "exactPixels", "rainStreaksAuto" };
+        internal static readonly string[] Retired = { "rainLargeSize", "keepCloudOff", "keepSolidOff", "keepAirOff", "keepByMotion", "keepCutOnly", "exactPixels", "rainStreaksAuto", "snowPaintFar", "snowPaintFade" };
 
         private static readonly string[] NoiseKinds = { "Puffy (inverted Worley)", "Cells (Worley)", "Smooth (value noise)", "Streaks (ridged value noise)" };
 
@@ -435,8 +436,6 @@ namespace WeatherSurfaces
             Number("snowFlakes", nameof(WeatherState.SnowFlakes), () => WeatherState.SnowFlakes, v => WeatherState.SnowFlakes = v, 3f, 0f, 12f).Slider(MenuPage.Precipitation, "Falling flakes", 0f, 12f, 2).WhenRead(() => _snowHasItsOwn = true);
             Number("snowDrift", nameof(WeatherState.SnowDrift), () => WeatherState.SnowDrift, v => WeatherState.SnowDrift = v, 1f, 0f, 5f).Slider(MenuPage.Precipitation, "Blowing snow", 0f, 5f, 2);
             Number("snowDriftHeight", nameof(WeatherState.SnowDriftHeight), () => WeatherState.SnowDriftHeight, v => WeatherState.SnowDriftHeight = v, 5f, 0.5f, 40f).Slider(MenuPage.Precipitation, "Blowing snow depth (m)", 0.5f, 40f, 1).In("m").ByPlanet(PlanetRule.Same);
-            Number("snowPaintFar", nameof(WeatherState.SnowPaintFar), () => WeatherState.SnowPaintFar, v => WeatherState.SnowPaintFar = v, 20f, 1f, 100f).Slider(MenuPage.Surface, "Ground snow distance (km)", 1f, 100f, 1).In("km").ByPlanet(PlanetRule.Horizon);
-            Number("snowPaintFade", nameof(WeatherState.SnowPaintFade), () => WeatherState.SnowPaintFade, v => WeatherState.SnowPaintFade = v, 12f, 0.5f, 50f).Slider(MenuPage.Surface, "Ground snow fade (km)", 0.5f, 50f, 1).In("km").ByPlanet(PlanetRule.Horizon);
             Number("snowBright", nameof(WeatherState.SnowBright), () => WeatherState.SnowBright, v => WeatherState.SnowBright = v, 1.3f, 0.6f, 8f).Slider(MenuPage.Surface, "Snow brightness on the ground", 0.6f, 8f, 2);
             Number("snowDriftBright", nameof(WeatherState.SnowDriftBright), () => WeatherState.SnowDriftBright, v => WeatherState.SnowDriftBright = v, 1f, 0f, 5f).Slider(MenuPage.Precipitation, "Blowing snow brightness", 0f, 5f, 2);
             Number("snowDriftWhite", nameof(WeatherState.SnowDriftWhite), () => WeatherState.SnowDriftWhite, v => WeatherState.SnowDriftWhite = v, 0.6f, 0f, 1f).Slider(MenuPage.Precipitation, "Blowing snow whiteness", 0f, 1f, 2);
@@ -493,6 +492,7 @@ namespace WeatherSurfaces
 
             // What lies on surfaces and on the ground.
             Number("rainWashes", nameof(WeatherState.RainWashes), () => WeatherState.RainWashes, v => WeatherState.RainWashes = v, 1f, 0f, 5f).Slider(MenuPage.Surface, "Washed off by rain", 0f, 5f, 2);
+            Number("groundDust", nameof(WeatherState.GroundDust), () => WeatherState.GroundDust, v => WeatherState.GroundDust = v, 1f, 0f, 4f).Slider(MenuPage.Surface, "Dust left on the ground", 0f, 4f, 2);
 
             // Where the menu was left. These are kept in the file and left out of presets and undo.
             // The page is held to the list of pages, so the last page (LIGHTING) is remembered like the rest. It used to be held to 0..5 and came back as ATMOSPHERE.
