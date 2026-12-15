@@ -195,6 +195,7 @@ namespace WeatherSurfaces
         private double _owed;                       // planet time not yet stepped
         private static long _lastTicks;
         private double _clock;                      // planet time since the model started, seconds
+        private volatile SunClock _sunClock;        // the world's clock beside this one, for the step in hand: _sunClock.At(_clock) is the sun as it stood at that step (SunPath.cs). For the model to come; today's goes by _sun.
         private readonly Dictionary<string, int> Ground = new Dictionary<string, int>();
 
         // Held round every step, so that whoever copies the state out (Pack) gets it as it stands between two steps
@@ -381,6 +382,9 @@ namespace WeatherSurfaces
 
                 // (And the ground close round the camera, in detail: for what lies on it.)
                 NearGround.Update(planet, middle, camera);
+
+                // (And what the ground of the whole planet is like, for the model to come: Survey.cs. Its turn at the detail is after this model's own.)
+                GroundSurvey.Update(planet, model._started && model._detail >= FN);
 
                 if (!model._started)
                 {
@@ -634,6 +638,10 @@ namespace WeatherSurfaces
                     _cloud[at] = 0f;
                 }
             }
+
+            // (Its ground as a real planet's would be surveyed, made from these and changing none of them, and its sun's clock.)
+            GroundSurvey.MakeUp(made, Wet, High, Warm);
+            _sunClock = new SunClock(SunPath.MadeUp, 0.0, 0.0, 120.0);
 
             _started = true;
             _runIn = 0;
@@ -997,6 +1005,9 @@ namespace WeatherSurfaces
                         // day of its own time, before it settles to the speed set.
                         for (; done < 8 && _runIn > 0 && generation == _generation; done++, _runIn--)
                         {
+                            // (The run-in ends now, by the world's clock as it stands when it begins: so the sun goes round evenly all through it, however long it takes.)
+                            if (_sunClock == null)
+                                _sunClock = SunPath.Beside(_clock + _runIn * (double)StepSeconds);
                             lock (Stepping)
                                 Step();
                         }
@@ -1009,6 +1020,7 @@ namespace WeatherSurfaces
                             {
                                 if (_owed < StepSeconds)
                                     break;
+                                _sunClock = SunPath.Beside(_clock + _owed);
                                 _owed -= StepSeconds;
                             }
 
