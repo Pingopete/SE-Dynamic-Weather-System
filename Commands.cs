@@ -289,6 +289,20 @@ namespace WeatherSurfaces
                     Say(ShelterFeed.GroundStatus().Replace("\r", "").Replace("\n", " "));
                     break;
 
+                case "planet":
+                    // Which planet the plugin has itself on, and the facts it read of it (Planets.cs). "check on" also runs
+                    // the old lookups beside the record and counts where they differ (WeatherState.PlanetCheck).
+                    if (option == "check" && args.Length > 2)
+                        WeatherState.PlanetCheck = args[2].ToLowerInvariant() == "on" ? 1f : 0f;
+                    else if (option != null)
+                    {
+                        Say("Usage: /ws planet | /ws planet check on|off");
+                        break;
+                    }
+
+                    Say(Planets.Line());
+                    break;
+
                 case "farshadow":
                     // The two switches for finding why far cloud shadows drop below the ground on a very large planet
                     // (WeatherState.FarShadowNoVolume, FarShiftOff). With nothing after it, only how they stand.
@@ -334,7 +348,7 @@ namespace WeatherSurfaces
                     break;
 
                 default:
-                    Say("Commands: /ws <0-1> | off | fill | clear | snow | dust | rain | wind [deg|auto|calm] | speed <m/s>|auto | fall <m/s>|auto | build | fade | scatter | probe | drops size|amount|bend|push|mist|frost|film|peak <n> | shelter on|off | terrain on|off | debug | ground off|1-5 | farshadow volume|shift on|off | perf on|off | retry | menu | reload | hotreload | status");
+                    Say("Commands: /ws <0-1> | off | fill | clear | snow | dust | rain | wind [deg|auto|calm] | speed <m/s>|auto | fall <m/s>|auto | build | fade | scatter | probe | drops size|amount|bend|push|mist|frost|film|peak <n> | shelter on|off | terrain on|off | debug | ground off|1-5 | farshadow volume|shift on|off | planet [check on|off] | perf on|off | retry | menu | reload | hotreload | status");
                     break;
             }
         }

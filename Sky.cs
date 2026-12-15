@@ -5991,8 +5991,6 @@ float4 PSVolumeCopy(VOut i) : SV_Target
 
         private static Constants Basics(Vector3D centre, Vector3D camera, float groundRadius, float lowRadius, Vector3 sun, Matrix view, Matrix projection)
         {
-            _rainCentre = centre;
-            _rainLow = lowRadius;
             _rainKnown = true;
             WeatherSurfaces.Lightning.Fill(camera, out Vector4 flashAt0, out Vector4 flashTo0, out Vector4 flashHue0, out Vector4 flashAt1, out Vector4 flashTo1, out Vector4 flashHue1);
             return new Constants
@@ -6799,7 +6797,7 @@ float4 PSVolumeCopy(VOut i) : SV_Target
                         // a mountainside the camera is hundreds of metres above it. The sky was then being looked at from down inside
                         // the hill, where the model has every ridge round about standing between it and a low sun: at dusk the air
                         // it saw was all in shadow, and the ground got no light from a sky that was still plainly bright.)
-                        double ground = _rainLow + LiftEased(u, v, 4).X * WeatherMap.GroundLift + 1500.0;
+                        double ground = topRadius + LiftEased(u, v, 4).X * WeatherMap.GroundLift + 1500.0;
                         if (high > ground)
                             origin = centre + (Vector3D)way * ground;
                     }
@@ -7005,9 +7003,18 @@ float4 PSVolumeCopy(VOut i) : SV_Target
         // cores and gaps under them, the same slant on the wind. So it is the same sum, done here
         // for the one place. (Rains and the rain part of AirWalk, in the shader above: keep alike.)
 
-        private static Vector3D _rainCentre;
-        private static float _rainLow;
+        // Which planet the sums are done on is not kept here: it is the sky planet of the record every part goes by
+        // (Planets.cs), its centre and the low ground the weather model measured, read in one piece each time. All that
+        // is kept is whether the sky has been drawn yet, for until it has there is no map here to do the sums on.
         private static bool _rainKnown;
+
+        private static bool RainPlanet(out Vector3D rainCentre, out float rainLow)
+        {
+            PlanetFrame frame = Planets.Now;
+            rainCentre = frame.Sky != null ? frame.Sky.Centre : Vector3D.Zero;
+            rainLow = frame.LowGround;
+            return _rainKnown && frame.GroundKnown;
+        }
 
         /// <summary>Whether the sky has been drawn yet, so that RainOnGround and LaidOnGround can answer. For the ground fault view's words.</summary>
         internal static bool RainKnown => _rainKnown;
@@ -7115,19 +7122,19 @@ float4 PSVolumeCopy(VOut i) : SV_Target
             try
             {
                 Task<byte[]> making = _puffMaking;
-                if (!_rainKnown || making == null || making.Status != TaskStatus.RanToCompletion)
+                if (!RainPlanet(out Vector3D rainCentre, out float rainLow) || making == null || making.Status != TaskStatus.RanToCompletion)
                     return 0f;
 
-                Vector3D rel = place - _rainCentre;
+                Vector3D rel = place - rainCentre;
                 double r = rel.Length();
                 if (r < 1.0)
                     return 0f;
 
                 var way = (Vector3)(rel / r);
                 float u = (float)(Math.Atan2(way.Z, way.X) / (Math.PI * 2.0) + 0.5), v = (float)(0.5 - Math.Asin(MathHelper.Clamp(way.Y, -1f, 1f)) / Math.PI);
-                float planetW = _rainLow + MathHelper.Clamp(WeatherState.SkyHeight, 50f, 30000f), depth = MathHelper.Clamp(WeatherState.SkyDepth, 300f, 12000f);
-                ground = _rainCentre + (Vector3D)way * (_rainLow + LiftEased(u, v, 4).X * WeatherMap.GroundLift);
-                cloud = _rainCentre + (Vector3D)way * (planetW + depth * 0.4f);
+                float planetW = rainLow + MathHelper.Clamp(WeatherState.SkyHeight, 50f, 30000f), depth = MathHelper.Clamp(WeatherState.SkyDepth, 300f, 12000f);
+                ground = rainCentre + (Vector3D)way * (rainLow + LiftEased(u, v, 4).X * WeatherMap.GroundLift);
+                cloud = rainCentre + (Vector3D)way * (planetW + depth * 0.4f);
 
                 float rate = RainsHere(making.Result, way * planetW, planetW, (float)_drift);
                 // (How readily: WeatherState.LightningReach. At 1 a tower has to stand seven tenths of the way to the top of the
@@ -7167,7 +7174,7 @@ float4 PSVolumeCopy(VOut i) : SV_Target
             float tallX = MathHelper.Clamp(WeatherState.CeilingNeeds, 0.2f, 4f), sharp = MathHelper.Lerp(MathHelper.Clamp(WeatherState.PrecipSharp, 0.25f, 20f), MathHelper.Clamp(WeatherState.SnowSharp, 0.25f, 20f), snow);
 
             Vector3 east = Vector3.Normalize(new Vector3(-way.Z, 0f, way.X) + new Vector3(1e-5f, 0f, 0f)), north = Vector3.Cross(east, way);
-            Vector3 carried = (east * ((cell.Z - 0.5f) * 80f) + north * ((cell.W - 0.5f) * 80f)) * (MathHelper.Clamp(WeatherState.CloudDrift, 0f, 1f) * _rainLow / 35f);
+            Vector3 carried = (east * ((cell.Z - 0.5f) * 80f) + north * ((cell.W - 0.5f) * 80f)) * (MathHelper.Clamp(WeatherState.CloudDrift, 0f, 1f) * Planets.Now.LowGround / 35f);
             float one = Frac(drift), two = Frac(drift + 0.5f), turn = 1f - Math.Abs(one * 2f - 1f);
             Vector3 seatOne = Vector3.Normalize(at - carried * (one - 0.5f)) * planetW, seatTwo = Vector3.Normalize(at - carried * (two - 0.5f)) * planetW;
 
@@ -7237,11 +7244,11 @@ float4 PSVolumeCopy(VOut i) : SV_Target
                 }
 
                 Task<byte[]> making = _puffMaking;
-                if (!_rainKnown || making == null || making.Status != TaskStatus.RanToCompletion)
+                if (!RainPlanet(out Vector3D rainCentre, out float rainLow) || making == null || making.Status != TaskStatus.RanToCompletion)
                     return false;
 
-                Vector3 rel = (Vector3)(place - _rainCentre);
-                float r = rel.Length(), planetW = _rainLow + MathHelper.Clamp(WeatherState.SkyHeight, 50f, 30000f);
+                Vector3 rel = (Vector3)(place - rainCentre);
+                float r = rel.Length(), planetW = rainLow + MathHelper.Clamp(WeatherState.SkyHeight, 50f, 30000f);
                 if (r < 1f)
                     return false;
 
@@ -7273,7 +7280,7 @@ float4 PSVolumeCopy(VOut i) : SV_Target
                 Vector4 about = MapAt(u, v, 0);
                 float snowShare = SnowShare(u, v);
                 Vector3 east = Vector3.Normalize(new Vector3(-spot.Z, 0f, spot.X) + new Vector3(1e-5f, 0f, 0f)), north = Vector3.Cross(east, spot);
-                Vector3 blown = (east * ((about.Z - 0.5f) * 80f) + north * ((about.W - 0.5f) * 80f)) * (Trails(fallen, baseAt - _rainLow - lifted.X * WeatherMap.GroundLift) * Slower(snowShare));
+                Vector3 blown = (east * ((about.Z - 0.5f) * 80f) + north * ((about.W - 0.5f) * 80f)) * (Trails(fallen, baseAt - rainLow - lifted.X * WeatherMap.GroundLift) * Slower(snowShare));
                 float dries = Sat((lifted.Y - 0.35f) / 0.65f);
                 rate = RainsHere(making.Result, rel + blown, planetW, (float)_drift, snowShare) * ramp * (float)Math.Exp(-fallen * dries / 400f);
 
@@ -7306,19 +7313,19 @@ float4 PSVolumeCopy(VOut i) : SV_Target
         {
             rate = 0f;
             warmth = 10f;
-            if (!_rainKnown)
+            if (!RainPlanet(out Vector3D rainCentre, out float rainLow))
                 return false;
 
-            Vector3D rel = place - _rainCentre;
+            Vector3D rel = place - rainCentre;
             double r = rel.Length();
             if (r < 1.0)
                 return false;
 
             Vector3 way = (Vector3)(rel / r);
             float u = (float)(Math.Atan2(way.Z, way.X) / (Math.PI * 2.0) + 0.5), v = (float)(0.5 - Math.Asin(MathHelper.Clamp(way.Y, -1f, 1f)) / Math.PI);
-            float ground = _rainLow + LiftEased(u, v, 4).X * WeatherMap.GroundLift;
+            float ground = rainLow + LiftEased(u, v, 4).X * WeatherMap.GroundLift;
             warmth = WeatherMap.WarmthAt(way);
-            return RainAt(_rainCentre + (Vector3D)way * ground, out rate);
+            return RainAt(rainCentre + (Vector3D)way * ground, out rate);
         }
 
         /// <summary>
@@ -7328,10 +7335,10 @@ float4 PSVolumeCopy(VOut i) : SV_Target
         public static bool LaidOnGround(Vector3D place, out float wet, out float snow)
         {
             wet = snow = 0f;
-            if (!_rainKnown)
+            if (!RainPlanet(out Vector3D rainCentre, out float rainLow))
                 return false;
 
-            Vector3D rel = place - _rainCentre;
+            Vector3D rel = place - rainCentre;
             double r = rel.Length();
             return r >= 1.0 && WeatherMap.LaidAt((Vector3)(rel / r), out wet, out snow, out _, out _);
         }
@@ -7647,8 +7654,9 @@ float4 PSVolumeCopy(VOut i) : SV_Target
 
                     // The storm views (tools\storm-check.ps1): 5 and 7 a made-up storm standing on its own, 6 the rainiest place the model has.
                     bool stormView = place >= 5;
-                    // The made-up planet's low ground, in metres from its middle. (Kept to a size the rest can be drawn at: not under a kilometre.)
-                    float low = Math.Max(TestRadius, 1000f);
+                    // The made-up planet's low ground, in metres from its middle, from the made-up record of the planet (Planets.MadeUp:
+                    // TestRadius, kept to a size the rest can be drawn at, not under a kilometre).
+                    float low = Planets.MadeUp().LowGround;
                     int fineW = WeatherMap.FineW, fineH = WeatherMap.FineH, fineN = fineW * fineH;
                     int stormAt = fineW / 3 + (fineH * 2 / 5) * fineW;
                     if (place == 6)
@@ -7671,6 +7679,8 @@ float4 PSVolumeCopy(VOut i) : SV_Target
                     // radius is the one set, held as the game holds it. In every other view both are the weather model's, as they always were.
                     float liftSpan = farView && hillSpan > 0.0 ? (float)hillSpan : WeatherMap.GroundLift;
                     float averageUp = farView ? MathHelper.Clamp(TestAverage, 0f, liftSpan) : WeatherMap.AverageUp;
+                    _planetSaid = string.Format(System.Globalization.CultureInfo.InvariantCulture, "\n  {0} The picture was drawn with: low ground {1:R} m from the middle, most a base is raised by high ground {2:R} m, average radius {3:R} m over the low ground.",
+                        Planets.Line(), low, liftSpan, averageUp);
                     var farAt = new float[4];
                     for (int k = 0; k < farAt.Length; k++)
                         farAt[k] = Math.Max(TestFarFrom, 1000f) * (float)Math.Pow(Math.Max(TestFarTo, TestFarFrom + 1000f) / Math.Max(TestFarFrom, 1000f), k / (farAt.Length - 1.0));
@@ -8394,7 +8404,7 @@ float4 PSVolumeCopy(VOut i) : SV_Target
                     Release();
                 }
 
-                return "ok: " + path + flickerSaid + _shadowSaid + _tallySaid + _shapeSaid + (_walkTimed > 0 ? string.Format(System.Globalization.CultureInfo.InvariantCulture, "\n  the walk: {0:0.000} ms a frame for {1} x {2} lines of sight (mean of {3} frames{4})", _walkMs / _walkTimed, smallWide, smallTall, _walkTimed, TestHardware > 0.5f ? ", on the card" : ", on the processor standing in for the card: not the card's time") : "") + (TestProbe > 0.5f ? TestProbeSaid + "\n  (a white surface in the sun reads " + WeatherState.SunGives + ")" : "");
+                return "ok: " + path + _planetSaid + flickerSaid + _shadowSaid + _tallySaid + _shapeSaid + (_walkTimed > 0 ? string.Format(System.Globalization.CultureInfo.InvariantCulture, "\n  the walk: {0:0.000} ms a frame for {1} x {2} lines of sight (mean of {3} frames{4})", _walkMs / _walkTimed, smallWide, smallTall, _walkTimed, TestHardware > 0.5f ? ", on the card" : ", on the processor standing in for the card: not the card's time") : "") + (TestProbe > 0.5f ? TestProbeSaid + "\n  (a white surface in the sun reads " + WeatherState.SunGives + ")" : "");
             }
             catch (Exception ex)
             {
@@ -8408,6 +8418,7 @@ float4 PSVolumeCopy(VOut i) : SV_Target
         // (Three fixed directions the made-up hills run across: see the rule in Picture.)
         private static readonly Vector3D HillA = new Vector3D(0.36, 0.48, 0.80), HillB = new Vector3D(-0.60, 0.64, 0.48), HillC = new Vector3D(0.80, -0.36, 0.48);
         private static string _shadowSaid = "";
+        private static string _planetSaid = "";     // the made-up planet's record and the figures the picture took from it, for the picture's report
 
         /// <summary>
         /// Draws the made-up ground as the game would hand its own over: for every pixel, one over how far in front of the

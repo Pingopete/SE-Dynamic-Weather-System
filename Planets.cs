@@ -1,0 +1,740 @@
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.Globalization;
+using System.Text;
+using Sandbox.Game.Entities;
+using Sandbox.Game.Entities.Planet;
+using Sandbox.Game.GameSystems;
+using Sandbox.Game.World;
+using VRageMath;
+
+namespace WeatherSurfaces
+{
+    /// <summary>
+    /// What is known of one planet, read once from the game when the planet is first seen and never changed after:
+    /// whoever holds one can read it on any thread. (Except Planet, the game's own object, which is for the game
+    /// thread only, and is null for a planet made up outside the game.)
+    /// </summary>
+    internal sealed class PlanetFacts
+    {
+        public long Key;                // the game's number for the planet, kept in the save
+        public string Name = "?";       // its name in the world
+        public string Kind = "?";       // the definition it was made from
+        public int Seed;
+        public Vector3D Centre;
+        public float Radius;            // the average radius, as the game has it
+        public float MinRadius;         // nothing of the planet is below this
+        public float MaxRadius;         // nothing of the planet is above this
+        public float HillMin, HillMax;  // the definition's range of ground height, as shares of the radius
+        public bool HasAir;
+        public float AirLimit;          // metres over the average radius at which the game's air ends
+        public float SurfaceDensity;    // the game's air density at and below the average radius
+        public float MaxWind;           // the game's own greatest wind for the planet, m/s
+        public float ShellRadius;       // the radius of the shell of air the game draws (not where its air ends)
+        public float SurfaceGravity;    // in g
+        public float Falloff;           // the power gravity falls off by above the greatest radius
+        public float GravityEnds;       // metres from the centre at which the planet's gravity ends
+        public string Level = "?";      // the definition's temperature class
+        public string Defaulted = "";   // the facts the game did not give, for which a stand-in was taken
+        public MyPlanet Planet;
+
+        /// <summary>Metres between the lowest and the highest ground the planet can have: its relief.</summary>
+        public float Span;
+
+        /// <summary>
+        /// The game's air density so far from the centre, by the game's own rule (MyPlanet.GetAirDensity): full at
+        /// and below the average radius, thinning evenly to nothing at the air's limit.
+        /// </summary>
+        public float DensityAt(double fromCentre)
+        {
+            if (!HasAir || AirLimit <= 0f)
+                return 0f;
+            return (float)MathHelper.Clamp(1.0 - (fromCentre - Radius) / AirLimit, 0.0, 1.0) * SurfaceDensity;
+        }
+
+        /// <summary>
+        /// The planet's own gravity so far from its centre, in g, by the game's rule for a planet: full between the
+        /// lowest and the highest ground, falling off by a power above, less in proportion below, none past its end.
+        /// </summary>
+        public float GravityAt(double fromCentre)
+        {
+            if (fromCentre <= 0.0 || fromCentre >= GravityEnds || SurfaceGravity <= 0f)
+                return 0f;
+            if (fromCentre > MaxRadius)
+                return SurfaceGravity * (float)Math.Pow(fromCentre / MaxRadius, -Falloff);
+            if (fromCentre < MinRadius)
+                return SurfaceGravity * (float)(fromCentre / MinRadius);
+            return SurfaceGravity;
+        }
+    }
+
+    /// <summary>
+    /// Which planet the plugin is on, for one game update: made once at the top of the update and never changed
+    /// after, so every reader of one copy sees the same planet all through its work, on any thread.
+    /// </summary>
+    internal sealed class PlanetFrame
+    {
+        /// <summary>The planet whose weather is modelled and whose sky is drawn, or null.</summary>
+        public PlanetFacts Sky;
+
+        /// <summary>The body the camera stands on: the one whose own gravity is strongest where the camera is. It may have no air. Null out of all gravity.</summary>
+        public PlanetFacts Ground;
+
+        /// <summary>The camera stands on the sky planet and is inside its air.</summary>
+        public bool OnSkyPlanet;
+
+        /// <summary>How much of the sky planet's weather is to be seen from here: 1 out to five of its radii, falling to 0 at six. (Given out, and not yet used by the drawing.)</summary>
+        public float Presence;
+
+        /// <summary>Metres from the camera to the sky planet's centre (0 with no sky planet), and to the ground body's.</summary>
+        public double SkyDistance, GroundDistance;
+
+        /// <summary>
+        /// The low ground of the sky planet, as the weather model measured it: the level one part in ten of the planet
+        /// is below, as a share of the way from the lowest ground to the highest and as a radius. Until it has been
+        /// measured GroundKnown is false and LowGround is the lowest radius the planet can have.
+        /// </summary>
+        public bool GroundKnown;
+        public float LowShare, LowGround;
+
+        /// <summary>The world's sun: the way to it, the axis it goes round, and how long one turn takes in seconds (0: it does not turn, or the game did not say).</summary>
+        public Vector3 Sun = Vector3.Up, SunAxis;
+        public float DaySeconds;
+
+        /// <summary>The count of updates.</summary>
+        public long Number;
+    }
+
+    /// <summary>
+    /// The one place that says which planet the plugin is on.
+    ///
+    /// Four parts of the plugin each used to ask the game for the nearest planet, each by its own rule (the weather
+    /// model, the ground layer, the height over the ground, the air density), and the sky's drawing kept a copy of its
+    /// own. On the ground of a lone planet they all agreed. Leaving it, or near a moon, they could name three different
+    /// bodies at once. Now the question is asked once, at the top of every game update, and the answer is given out
+    /// as one record (Now) that nothing changes afterwards.
+    ///
+    /// Two things are decided, each for itself. The sky planet: the planet with air that the camera is nearest to for
+    /// its size, held out to six of its radii, so its cloud goes on being seen from a moon and from space. The ground
+    /// body: the one whose gravity holds the camera. Neither is given up lightly: the sky planet never while the camera
+    /// is in its air, and otherwise only to one that has been clearly better for two seconds.
+    ///
+    /// Static state with no threads, hooks or resources: a hot reload starts it clean, and Reset lets go of the game's
+    /// planets on the way out.
+    /// </summary>
+    internal static class Planets
+    {
+        /// <summary>The sky planet is held out to this many of its greatest radii from its centre, and its weather is seen in full out to FadeRadii.</summary>
+        public const double HoldRadii = 6.0, FadeRadii = 5.0;
+
+        // A planet is given up for another only when the other has been better by this share for this many seconds.
+        private const double BetterBy = 0.2, BetterFor = 2.0;
+
+        private static readonly PlanetFrame Empty = new PlanetFrame();
+        private static volatile PlanetFrame _now = Empty;
+
+        /// <summary>The record of this update. Never null: with no world it names no planet. Take one copy and read that.</summary>
+        public static PlanetFrame Now => _now;
+
+        // One of the two things decided: what is held, and who is contending for it and since when.
+        private sealed class Role
+        {
+            public PlanetFacts Held, Rival;
+            public double Since;
+        }
+
+        private static readonly Role SkyRole = new Role(), GroundRole = new Role();
+        private static readonly Dictionary<long, PlanetFacts> Known = new Dictionary<long, PlanetFacts>();
+        private static readonly List<PlanetFacts> Here = new List<PlanetFacts>();
+        private static readonly List<long> Gone = new List<long>();
+        private static long _number;
+
+        // The low ground of a planet, as the weather model measured it, kept by the planet's number.
+        private sealed class Survey
+        {
+            public long Key;
+            public float LowShare, LowGround;
+        }
+
+        private static volatile Survey _survey;
+
+        // ---- every game update, before anything else ----------------------------------------------------------
+
+        public static void Update()
+        {
+            try
+            {
+                _number++;
+                if (MySession.Static == null || MySector.MainCamera == null)
+                {
+                    SkyRole.Held = SkyRole.Rival = GroundRole.Held = GroundRole.Rival = null;
+                    Known.Clear();
+                    _now = Empty;
+                    return;
+                }
+
+                Vector3D camera = MySector.MainCamera.Position;
+                Gather();
+                PlanetFrame frame = Decide(Here, camera, Stopwatch.GetTimestamp() / (double)Stopwatch.Frequency);
+                frame.Number = _number;
+                World(frame);
+                _now = frame;
+
+                if (WeatherState.PlanetCheck > 0.5f)
+                    Check(frame, camera);
+                else if (_checked > 0)
+                    CheckEnds();
+            }
+            catch (Exception ex)
+            {
+                // The record of the last update stays. (Said once: this runs sixty times a second.)
+                if (!_failed)
+                    Plugin.Log("Planet context: " + ex);
+                _failed = true;
+            }
+        }
+
+        private static bool _failed;
+
+        /// <summary>On unload: lets go of the game's planets.</summary>
+        public static void Reset()
+        {
+            SkyRole.Held = SkyRole.Rival = GroundRole.Held = GroundRole.Rival = null;
+            Known.Clear();
+            Here.Clear();
+            _survey = null;
+            _oldHeld = null;
+            _now = Empty;
+        }
+
+        // The planets of the world, as facts. A planet's facts are read once and kept by its number; they are read
+        // again only if the game has a different object under that number or has moved it.
+        private static void Gather()
+        {
+            Here.Clear();
+            List<MyPlanet> planets = MyPlanets.GetPlanets();
+            if (planets != null)
+            {
+                for (int n = 0; n < planets.Count; n++)
+                {
+                    MyPlanet planet = planets[n];
+                    if (planet == null || planet.Closed || planet.MarkedForClose)
+                        continue;
+
+                    long key = planet.EntityId;
+                    if (!Known.TryGetValue(key, out PlanetFacts facts) || !ReferenceEquals(facts.Planet, planet) || facts.Centre != planet.PositionComp.GetPosition())
+                    {
+                        facts = Read(planet);
+                        Known[key] = facts;
+                        Plugin.Log("Planet context: read " + Describe(facts) + ".");
+                    }
+
+                    Here.Add(facts);
+                }
+            }
+
+            if (Known.Count == Here.Count)
+                return;
+
+            Gone.Clear();
+            foreach (KeyValuePair<long, PlanetFacts> pair in Known)
+            {
+                if (!Here.Contains(pair.Value))
+                    Gone.Add(pair.Key);
+            }
+
+            foreach (long key in Gone)
+                Known.Remove(key);
+        }
+
+        // A planet's facts from the game. Each is read in a step of its own: a fact the game does not give (a planet
+        // from a mod with no definition, a member that has changed) gets a stand-in and is named in Defaulted, and
+        // the rest are still read.
+        private static PlanetFacts Read(MyPlanet planet)
+        {
+            var facts = new PlanetFacts { Planet = planet, Key = planet.EntityId };
+            var missing = new List<string>();
+            facts.Centre = planet.PositionComp.GetPosition();
+            facts.Radius = planet.AverageRadius;
+            facts.MinRadius = planet.MinimumRadius;
+            facts.MaxRadius = planet.MaximumRadius;
+            facts.Span = planet.MaximumRadius - planet.MinimumRadius;
+            facts.HasAir = planet.HasAtmosphere;
+            Try(missing, "name", () => facts.Name = planet.StorageName ?? "?");
+            Try(missing, "seed", () => facts.Seed = planet.GetInitArguments.Seed);
+            Try(missing, "kind", () => facts.Kind = planet.Generator.Id.SubtypeName);
+            Try(missing, "temperature", () => facts.Level = planet.Generator.DefaultSurfaceTemperature.ToString());
+
+            // (The stand-in for the hills is what the radii themselves say.)
+            float radius = Math.Max(facts.Radius, 1f);
+            facts.HillMin = (facts.MinRadius - facts.Radius) / radius;
+            facts.HillMax = (facts.MaxRadius - facts.Radius) / radius;
+            Try(missing, "hills", () =>
+            {
+                facts.HillMin = planet.Generator.HillParams.Min;
+                facts.HillMax = planet.Generator.HillParams.Max;
+            });
+
+            // (The stand-in for where the air ends is the game's own rule with its usual figures: twice the height of
+            // the highest hills of a planet whose hills reach 0.12 of its radius.)
+            Try(missing, "air limit", () => facts.AirLimit = planet.AtmosphereAltitude);
+            if (facts.HasAir && !(facts.AirLimit > 0f && facts.AirLimit < 1e9f))
+            {
+                facts.AirLimit = 0.24f * facts.Radius;
+                if (!missing.Contains("air limit"))
+                    missing.Add("air limit");
+            }
+
+            facts.SurfaceDensity = facts.HasAir ? 1f : 0f;
+            Try(missing, "air density", () => facts.SurfaceDensity = facts.HasAir ? planet.Generator.Atmosphere.Density : 0f);
+            Try(missing, "greatest wind", () => facts.MaxWind = planet.Generator.Atmosphere.MaxWindSpeed);
+            Try(missing, "air shell", () => facts.ShellRadius = planet.AtmosphereRadius);
+
+            facts.SurfaceGravity = 1f;
+            facts.Falloff = 7f;
+            Try(missing, "gravity", () =>
+            {
+                MyPlanetInitArguments made = planet.GetInitArguments;
+                if (!(made.SurfaceGravity > 0f) || !(made.GravityFalloff > 0f))
+                    throw new InvalidOperationException();
+                facts.SurfaceGravity = made.SurfaceGravity;
+                facts.Falloff = made.GravityFalloff;
+            });
+            facts.GravityEnds = GravityEnds(facts.MaxRadius, facts.SurfaceGravity, facts.Falloff);
+            facts.Defaulted = string.Join(", ", missing);
+            return facts;
+        }
+
+        private static void Try(List<string> missing, string what, Action read)
+        {
+            try
+            {
+                read();
+            }
+            catch
+            {
+                missing.Add(what);
+            }
+        }
+
+        // The game ends a planet's gravity where it has fallen to a twentieth of a g.
+        private static float GravityEnds(float maxRadius, float gravity, float falloff)
+        {
+            return maxRadius * (float)Math.Pow(Math.Max(gravity, 0.05f) / 0.05f, 1.0 / Math.Max(falloff, 0.1f));
+        }
+
+        // The facts of the world, which belong to no planet: the sun and the length of the day.
+        private static void World(PlanetFrame frame)
+        {
+            try
+            {
+                frame.Sun = MySector.DirectionToSunNormalized;
+                frame.SunAxis = MySector.SunProperties.SunRotationAxis;
+                var settings = MySession.Static.Settings;
+                frame.DaySeconds = settings != null && settings.EnableSunRotation ? Math.Max(settings.SunRotationIntervalMinutes, 0f) * 60f : 0f;
+            }
+            catch
+            {
+                frame.DaySeconds = 0f;
+            }
+        }
+
+        // ---- the rule ------------------------------------------------------------------------------------------
+
+        // Which of these planets is the sky planet and which the ground body, for a camera at this place at this time
+        // (seconds, from any beginning). It goes by the facts alone and asks nothing of the game, so it is the same
+        // rule in the game and in the check outside it (Roles).
+        private static PlanetFrame Decide(List<PlanetFacts> planets, Vector3D camera, double time)
+        {
+            // The sky planet: among planets with air that the camera is within the hold distance of, the one it is
+            // lowest over for the planet's size.
+            PlanetFacts bestSky = null, bestGround = null;
+            double bestHeight = double.MaxValue, bestPull = 0.0;
+            foreach (PlanetFacts planet in planets)
+            {
+                double far = Vector3D.Distance(camera, planet.Centre);
+                if (planet.HasAir && far < HoldRadii * planet.MaxRadius)
+                {
+                    double height = SkyHeight(planet, far);
+                    if (height < bestHeight)
+                    {
+                        bestHeight = height;
+                        bestSky = planet;
+                    }
+                }
+
+                double pull = planet.GravityAt(far);
+                if (pull > bestPull)
+                {
+                    bestPull = pull;
+                    bestGround = planet;
+                }
+            }
+
+            PlanetFacts sky = SkyRole.Held;
+            bool skyStands = false, skyFixed = false;
+            double skyHeight = 0.0;
+            if (sky != null)
+            {
+                double far = Vector3D.Distance(camera, sky.Centre);
+                skyStands = planets.Contains(sky) && sky.HasAir && far < HoldRadii * sky.MaxRadius;
+                skyFixed = far < sky.Radius + sky.AirLimit;     // in its air: never given up
+                skyHeight = SkyHeight(sky, far);
+            }
+
+            // (Better by a fifth: a fifth lower for its size.)
+            Settle(SkyRole, bestSky, skyStands, skyFixed, bestSky != null && bestHeight < skyHeight - BetterBy * Math.Abs(skyHeight), time);
+
+            PlanetFacts ground = GroundRole.Held;
+            double groundPull = ground != null && planets.Contains(ground) ? ground.GravityAt(Vector3D.Distance(camera, ground.Centre)) : 0.0;
+            Settle(GroundRole, bestGround, groundPull > 0.0, false, bestGround != null && bestPull > groundPull * (1.0 + BetterBy), time);
+
+            var frame = new PlanetFrame { Sky = SkyRole.Held, Ground = GroundRole.Held };
+            if (frame.Ground != null)
+                frame.GroundDistance = Vector3D.Distance(camera, frame.Ground.Centre);
+            if (frame.Sky != null)
+            {
+                frame.SkyDistance = Vector3D.Distance(camera, frame.Sky.Centre);
+                frame.OnSkyPlanet = ReferenceEquals(frame.Ground, frame.Sky) && frame.SkyDistance < frame.Sky.Radius + frame.Sky.AirLimit;
+                frame.Presence = (float)MathHelper.Clamp((HoldRadii - frame.SkyDistance / Math.Max(frame.Sky.MaxRadius, 1f)) / (HoldRadii - FadeRadii), 0.0, 1.0);
+                frame.LowGround = frame.Sky.MinRadius;
+                Survey survey = _survey;
+                if (survey != null && survey.Key == frame.Sky.Key)
+                {
+                    frame.GroundKnown = true;
+                    frame.LowShare = survey.LowShare;
+                    frame.LowGround = survey.LowGround;
+                }
+            }
+
+            return frame;
+        }
+
+        // How high the camera is over a planet's average radius, for the planet's size.
+        private static double SkyHeight(PlanetFacts planet, double fromCentre)
+        {
+            return (fromCentre - planet.Radius) / Math.Max(planet.Radius, 1f);
+        }
+
+        // One role, settled for this update. What is held is kept while it still stands, unless the best to be had is
+        // another, is clearly better, and has been so without a break for long enough. What no longer stands gives way
+        // to the best at once.
+        private static void Settle(Role role, PlanetFacts best, bool heldStands, bool heldFixed, bool bestIsBetter, double time)
+        {
+            if (role.Held == null || !heldStands)
+            {
+                role.Held = best;
+                role.Rival = null;
+                return;
+            }
+
+            if (best == null || ReferenceEquals(best, role.Held) || heldFixed || !bestIsBetter)
+            {
+                role.Rival = null;
+                return;
+            }
+
+            if (!ReferenceEquals(role.Rival, best))
+            {
+                role.Rival = best;
+                role.Since = time;
+                return;
+            }
+
+            if (time - role.Since >= BetterFor)
+            {
+                role.Held = best;
+                role.Rival = null;
+            }
+        }
+
+        /// <summary>
+        /// The weather model's measure of a planet's low ground, when it has read the ground (game thread). It is kept
+        /// by the planet's number, so it stays while the model is switched off or begun again on the same planet.
+        /// </summary>
+        public static void Surveyed(long key, float lowShare, float lowGround)
+        {
+            _survey = new Survey { Key = key, LowShare = lowShare, LowGround = lowGround };
+            PlanetFrame now = _now;
+            if (now.Sky == null || now.Sky.Key != key)
+                return;
+
+            // (The record of this update is given out again with the measure in it, so the sky can be drawn by it this frame.)
+            _now = new PlanetFrame
+            {
+                Sky = now.Sky, Ground = now.Ground, OnSkyPlanet = now.OnSkyPlanet, Presence = now.Presence, SkyDistance = now.SkyDistance, GroundDistance = now.GroundDistance,
+                GroundKnown = true, LowShare = lowShare, LowGround = lowGround, Sun = now.Sun, SunAxis = now.SunAxis, DaySeconds = now.DaySeconds, Number = now.Number
+            };
+        }
+
+        // ---- a planet made up outside the game -----------------------------------------------------------------
+
+        private const long MadeUpKey = 0x57530C10L;
+
+        /// <summary>
+        /// The facts of a made-up planet, for the pictures drawn outside the game. Its low ground is its lowest
+        /// ground and its average radius, at lowRadius from the centre, and its highest ground is span above that.
+        /// The air ends where the game would end it on a planet of that radius made from its Earth-like definition
+        /// (hills to 0.12 of the radius, air to twice their height): 14,400 m at 60 km.
+        /// </summary>
+        public static PlanetFacts MadeUpFacts(float lowRadius, float span, float gravity = 1f, float density = 1f)
+        {
+            float radius = Math.Max(lowRadius, 1000f);
+            return new PlanetFacts
+            {
+                Key = MadeUpKey, Name = "made up", Kind = "made up", Level = "Cozy", Centre = Vector3D.Zero,
+                Radius = radius, MinRadius = radius, MaxRadius = radius + span, Span = span, HillMin = 0f, HillMax = span / radius,
+                HasAir = true, AirLimit = 0.24f * radius, SurfaceDensity = density, MaxWind = 80f, ShellRadius = 1.75f * radius,
+                SurfaceGravity = gravity, Falloff = 7f, GravityEnds = GravityEnds(radius + span, gravity, 7f)
+            };
+        }
+
+        /// <summary>
+        /// Outside the game: makes up the planet the pictures are of (Sky.TestRadius; 60 km unless a check sets it,
+        /// with 7 km from its lowest ground to its highest), and gives it out as the record, as the game's update
+        /// gives out a real one. The camera is taken to stand on it. The day is the two hours of the owner's worlds.
+        /// </summary>
+        public static PlanetFrame MadeUp()
+        {
+            PlanetFacts facts = MadeUpFacts(Sky.TestRadius, 7000f);
+            var frame = new PlanetFrame
+            {
+                Sky = facts, Ground = facts, OnSkyPlanet = true, Presence = 1f, SkyDistance = facts.Radius, GroundDistance = facts.Radius,
+                GroundKnown = true, LowShare = 0f, LowGround = facts.MinRadius, DaySeconds = 7200f, Number = ++_number
+            };
+            _now = frame;
+            return frame;
+        }
+
+        /// <summary>
+        /// Outside the game (tools\planet-check.ps1): the two roles as the rule gives them for a camera at a list of
+        /// places about a made-up planet with air and an airless moon beside it, a line each. The places are gone
+        /// through in order as one journey, a minute of the rule's time apart, so the holding on is in it as well.
+        /// </summary>
+        public static string Roles()
+        {
+            PlanetFacts planet = MadeUpFacts(60000f, 7000f);
+            planet.Name = "planet";
+            PlanetFacts moon = MadeUpFacts(9500f, 600f, 0.25f, 0f);
+            moon.Key = MadeUpKey + 1;
+            moon.Name = "moon";
+            moon.HasAir = false;
+            moon.AirLimit = 0f;
+            moon.Centre = new Vector3D(200000.0, 0.0, 0.0);
+            var both = new List<PlanetFacts> { planet, moon };
+
+            var places = new[]
+            {
+                new KeyValuePair<string, Vector3D>("on the planet's ground", new Vector3D(0.0, 60002.0, 0.0)),
+                new KeyValuePair<string, Vector3D>("20 km over it", new Vector3D(0.0, 80000.0, 0.0)),
+                new KeyValuePair<string, Vector3D>("100 km over it", new Vector3D(0.0, 160000.0, 0.0)),
+                new KeyValuePair<string, Vector3D>("on the moon's ground", new Vector3D(200000.0, 9502.0, 0.0)),
+                new KeyValuePair<string, Vector3D>("5 radii from the planet", new Vector3D(0.0, 5.0 * 67000.0, 0.0)),
+                new KeyValuePair<string, Vector3D>("5.5 radii from the planet", new Vector3D(0.0, 5.5 * 67000.0, 0.0)),
+                new KeyValuePair<string, Vector3D>("7 radii from the planet", new Vector3D(0.0, 7.0 * 67000.0, 0.0)),
+                new KeyValuePair<string, Vector3D>("back on the planet's ground", new Vector3D(0.0, 60002.0, 0.0)),
+            };
+
+            Role keptSky = new Role { Held = SkyRole.Held, Rival = SkyRole.Rival, Since = SkyRole.Since }, keptGround = new Role { Held = GroundRole.Held, Rival = GroundRole.Rival, Since = GroundRole.Since };
+            SkyRole.Held = SkyRole.Rival = GroundRole.Held = GroundRole.Rival = null;
+            var sb = new StringBuilder();
+            CultureInfo c = CultureInfo.InvariantCulture;
+            double time = 0.0;
+            foreach (KeyValuePair<string, Vector3D> place in places)
+            {
+                // (Twice, three seconds apart: a change of planet that waits its two seconds is through by the second.)
+                Decide(both, place.Value, time);
+                PlanetFrame frame = Decide(both, place.Value, time + 3.0);
+                time += 60.0;
+                Terrain(frame, out _, out float terrain);
+                sb.Append(place.Key).Append(": sky=").Append(frame.Sky == null ? "none" : frame.Sky.Name)
+                    .Append(" ground=").Append(frame.Ground == null ? "none" : frame.Ground.Name)
+                    .Append(" onSky=").Append(frame.OnSkyPlanet ? "yes" : "no")
+                    .Append(" presence=").Append(frame.Presence.ToString("0.00", c))
+                    .Append(" groundLayerRadius=").Append(terrain.ToString("0", c))
+                    .Append(" air=").Append(frame.Sky == null ? "0.000" : frame.Sky.DensityAt(frame.SkyDistance).ToString("0.000", c))
+                    .Append(" pull=").Append(frame.Ground == null ? "0.000" : frame.Ground.GravityAt(frame.GroundDistance).ToString("0.000", c))
+                    .Append('\n');
+            }
+
+            SkyRole.Held = keptSky.Held; SkyRole.Rival = keptSky.Rival; SkyRole.Since = keptSky.Since;
+            GroundRole.Held = keptGround.Held; GroundRole.Rival = keptGround.Rival; GroundRole.Since = keptGround.Since;
+            return sb.ToString();
+        }
+
+        // ---- what the readers ask ------------------------------------------------------------------------------
+
+        /// <summary>
+        /// Whose ground is painted with what lies on it (snow, wet): the sky planet's, at any distance at which there
+        /// is one, and not only from inside its air. The radius is a little over its highest ground; 0 says no ground
+        /// is painted. Ground of any other body (a moon under the sky planet's weather, an airless planet) is left bare.
+        /// </summary>
+        public static void Terrain(PlanetFrame frame, out Vector3D centre, out float radius)
+        {
+            PlanetFacts sky = frame.Sky;
+            centre = sky != null ? sky.Centre : Vector3D.Zero;
+            radius = sky != null ? sky.MaxRadius * 1.02f : 0f;
+        }
+
+        /// <summary>The body the camera's height over the ground is measured on: the one it stands on, or with none, the sky planet.</summary>
+        public static PlanetFacts Under(PlanetFrame frame)
+        {
+            return frame.Ground ?? frame.Sky;
+        }
+
+        private static string Describe(PlanetFacts f)
+        {
+            CultureInfo c = CultureInfo.InvariantCulture;
+            var sb = new StringBuilder();
+            sb.Append('"').Append(f.Name).Append("\" (").Append(f.Kind).Append("), radius ").Append((f.Radius / 1000f).ToString("0.0", c))
+                .Append(" km, ground from ").Append((f.MinRadius / 1000f).ToString("0.0", c)).Append(" to ").Append((f.MaxRadius / 1000f).ToString("0.0", c))
+                .Append(" km (relief ").Append((f.Span / 1000f).ToString("0.0", c)).Append(" km)");
+            if (f.HasAir)
+                sb.Append(", air to ").Append((f.AirLimit / 1000f).ToString("0.0", c)).Append(" km up at density ").Append(f.SurfaceDensity.ToString("0.00", c));
+            else
+                sb.Append(", no air");
+            sb.Append(", gravity ").Append(f.SurfaceGravity.ToString("0.00", c)).Append(" g out to ").Append((f.GravityEnds / 1000f).ToString("0", c)).Append(" km");
+            if (f.Defaulted.Length > 0)
+                sb.Append(" [not given by the game, stand-ins taken: ").Append(f.Defaulted).Append(']');
+            return sb.ToString();
+        }
+
+        /// <summary>For the menu's status text and /ws planet: the planet and its facts, in one line.</summary>
+        public static string Line()
+        {
+            PlanetFrame frame = _now;
+            CultureInfo c = CultureInfo.InvariantCulture;
+            var sb = new StringBuilder("Planet: ");
+            if (frame.Sky == null)
+                sb.Append("none with air within ").Append(HoldRadii.ToString("0", c)).Append(" of its radii");
+            else
+            {
+                sb.Append(Describe(frame.Sky));
+                if (frame.GroundKnown)
+                    sb.Append(", low ground at ").Append((frame.LowGround / 1000f).ToString("0.00", c)).Append(" km");
+                sb.Append("; camera ").Append((frame.SkyDistance / Math.Max(frame.Sky.MaxRadius, 1f)).ToString("0.00", c)).Append(" radii out, ")
+                    .Append(frame.OnSkyPlanet ? "in its air" : "out of its air");
+                if (frame.Presence < 1f)
+                    sb.Append(", weather seen ").Append((frame.Presence * 100f).ToString("0", c)).Append('%');
+            }
+
+            if (frame.Ground != null && !ReferenceEquals(frame.Ground, frame.Sky))
+                sb.Append("; standing on ").Append(Describe(frame.Ground));
+            else if (frame.Ground == null && frame.Sky != null)
+                sb.Append(", out of all gravity");
+            sb.Append("; day ").Append(frame.DaySeconds > 0f ? (frame.DaySeconds / 60f).ToString("0", c) + " min" : "not turning").Append('.');
+            if (WeatherState.PlanetCheck > 0.5f)
+                sb.Append(' ').Append(CheckSays());
+            return sb.ToString();
+        }
+
+        // ---- the old lookups, run beside the new (for this build only) ------------------------------------------
+        //
+        // With the test switch on (WeatherState.PlanetCheck), each of the four questions is also asked of the game
+        // the way it was asked before there was one record, and every update on which the old answer and the new are
+        // not the same is counted, by question. On the ground of a lone planet none should be. The counts go to the
+        // log every ten seconds while they change, and once more when the switch goes off.
+
+        private static MyPlanet _oldHeld;
+        private static long _checked, _skyOff, _terrainOff, _underOff, _airOff, _saidAt;
+        private static float _airGap, _pullGap;
+        private static string _skyFirst, _terrainFirst, _underFirst, _airFirst;
+
+        private static void Check(PlanetFrame frame, Vector3D camera)
+        {
+            CultureInfo c = CultureInfo.InvariantCulture;
+            MyPlanet closest = MyGamePruningStructure.GetClosestPlanet(camera);
+            string where = frame.Sky != null ? (frame.SkyDistance / Math.Max(frame.Sky.MaxRadius, 1f)).ToString("0.00", c) + " radii out" : "no sky planet";
+
+            // The weather model's: the game's closest, which must have air; or else the one it had, out to six radii.
+            MyPlanet oldSky = closest;
+            if ((oldSky == null || !oldSky.HasAtmosphere) && _oldHeld != null && !_oldHeld.Closed
+                && Vector3D.DistanceSquared(camera, _oldHeld.PositionComp.GetPosition()) < 36.0 * (double)_oldHeld.MaximumRadius * _oldHeld.MaximumRadius)
+                oldSky = _oldHeld;
+            if (oldSky != null && (!oldSky.HasAtmosphere || oldSky.Closed))
+                oldSky = null;
+            _oldHeld = oldSky;
+            MyPlanet newSky = frame.Sky?.Planet;
+            if (!ReferenceEquals(oldSky, newSky))
+                Count(ref _skyOff, ref _skyFirst, "old " + Named(oldSky) + ", new " + Named(newSky) + ", " + where);
+
+            // The ground layer's: the game's closest, air or none, while the camera is within 1.3 of its reach; or else the weather model's.
+            Vector3D oldCentre = Vector3D.Zero;
+            float oldRadius = 0f;
+            if (closest != null && Vector3D.Distance(camera, closest.PositionComp.GetPosition()) <= Math.Max(closest.MaximumRadius, closest.AtmosphereRadius) * 1.3)
+            {
+                oldCentre = closest.PositionComp.GetPosition();
+                oldRadius = closest.MaximumRadius * 1.02f;
+            }
+            else if (oldSky != null)
+            {
+                oldCentre = oldSky.PositionComp.GetPosition();
+                oldRadius = oldSky.MaximumRadius * 1.02f;
+            }
+
+            Terrain(frame, out Vector3D newCentre, out float newRadius);
+            if (oldRadius != newRadius || (oldRadius > 0f && oldCentre != newCentre))
+                Count(ref _terrainOff, ref _terrainFirst, "old radius " + oldRadius.ToString("0", c) + ", new " + newRadius.ToString("0", c) + ", " + where);
+
+            // The height over the ground: the game's closest, air or none.
+            MyPlanet newUnder = Under(frame)?.Planet;
+            if (!ReferenceEquals(closest, newUnder))
+                Count(ref _underOff, ref _underFirst, "old " + Named(closest) + ", new " + Named(newUnder) + ", " + where);
+
+            // The air density: the game's closest, if it has air.
+            float oldAir = closest != null && closest.HasAtmosphere ? closest.GetAirDensity(camera) : 0f;
+            float newAir = newSky != null ? newSky.GetAirDensity(camera) : 0f;
+            if (Math.Abs(oldAir - newAir) > 1e-6f)
+                Count(ref _airOff, ref _airFirst, "old " + oldAir.ToString("0.000", c) + ", new " + newAir.ToString("0.000", c) + ", " + where);
+
+            // (And how far the two rules worked out here from the facts are from the game's own figures.)
+            if (frame.Sky != null)
+                _airGap = Math.Max(_airGap, Math.Abs(newAir - frame.Sky.DensityAt(frame.SkyDistance)));
+            float pull = MyGravityProviderSystem.CalculateNaturalGravityInPoint(camera).Length() / 9.81f;
+            _pullGap = Math.Max(_pullGap, Math.Abs(pull - (frame.Ground != null ? frame.Ground.GravityAt(frame.GroundDistance) : 0f)));
+
+            _checked++;
+            if (_checked - _saidAt >= 600)
+            {
+                _saidAt = _checked;
+                Plugin.Log(CheckSays());
+            }
+        }
+
+        private static void Count(ref long count, ref string first, string what)
+        {
+            if (count++ == 0)
+                first = what;
+        }
+
+        private static string Named(MyPlanet planet)
+        {
+            return planet == null ? "none" : "\"" + planet.StorageName + "\"";
+        }
+
+        private static void CheckEnds()
+        {
+            Plugin.Log(CheckSays() + " (The check was switched off; its counts begin again from nothing.)");
+            _checked = _skyOff = _terrainOff = _underOff = _airOff = _saidAt = 0;
+            _airGap = _pullGap = 0f;
+            _skyFirst = _terrainFirst = _underFirst = _airFirst = null;
+            _oldHeld = null;
+        }
+
+        /// <summary>The counts of the check so far, in one line.</summary>
+        public static string CheckSays()
+        {
+            CultureInfo c = CultureInfo.InvariantCulture;
+            return "Planet check: over " + _checked + " updates the old lookups differed from the record on: sky planet " + _skyOff + First(_skyFirst)
+                + ", ground layer's planet " + _terrainOff + First(_terrainFirst) + ", body under the camera " + _underOff + First(_underFirst)
+                + ", air density " + _airOff + First(_airFirst) + ". Furthest the record's own rules were from the game's figures: air density "
+                + _airGap.ToString("0.0000", c) + ", gravity " + _pullGap.ToString("0.0000", c) + " g.";
+        }
+
+        private static string First(string first)
+        {
+            return first == null ? "" : " (first: " + first + ")";
+        }
+    }
+}

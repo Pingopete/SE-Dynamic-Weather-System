@@ -442,6 +442,14 @@ namespace WeatherSurfaces
         /// </summary>
         public static float FarShadowNoVolume = 0f, FarShiftOff = 0f;
 
+        /// <summary>
+        /// A switch for checking the one record of which planet this is (Planets.cs) against the four separate
+        /// lookups it took the place of (1 = on). While it is on the old lookups are run as well, every update, and the
+        /// updates on which an old answer and the record differ are counted and written to the log. Nothing is drawn
+        /// or worked out differently either way, and it is not kept from one run to the next.
+        /// </summary>
+        public static float PlanetCheck = 0f;
+
         // ---- worked out each update ----------------------------------------------------------------------------
 
         /// <summary>World "up" at the camera (against natural gravity).</summary>
@@ -744,7 +752,9 @@ namespace WeatherSurfaces
         {
             try
             {
-                MyPlanet planet = MyGamePruningStructure.GetClosestPlanet(position);
+                // (On the body this update's record has the camera standing on; out of all gravity, on the sky planet;
+                // with neither, the last figures stay.)
+                MyPlanet planet = Planets.Under(Planets.Now)?.Planet;
                 if (planet != null)
                 {
                     Vector3D ground = planet.GetClosestSurfacePointGlobal(ref position);
@@ -764,12 +774,14 @@ namespace WeatherSurfaces
         {
             try
             {
-                MyPlanet planet = MyGamePruningStructure.GetClosestPlanet(position);
-                return planet != null && planet.HasAtmosphere ? planet.GetAirDensity(position) : 0f;
+                // The air is the sky planet's, by the game's own figure for the place. With no sky planet there is none.
+                MyPlanet planet = Planets.Now.Sky?.Planet;
+                return planet != null ? planet.GetAirDensity(position) : 0f;
             }
             catch
             {
-                return 1f;
+                // (The last figure stays. It used to become full air on an error, which is as wrong in space as none is on the ground.)
+                return AirDensity;
             }
         }
 

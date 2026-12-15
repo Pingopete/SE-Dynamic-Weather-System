@@ -285,17 +285,14 @@ namespace WeatherSurfaces
                 }
 
                 Vector3D camera = MySector.MainCamera.Position;
-                MyPlanet planet = MyGamePruningStructure.GetClosestPlanet(camera);
 
-                // The game only answers with a planet while the camera is inside the box the planet's
-                // ground is kept in, which ends not far above the air. Further out than that, the planet
-                // we already have is held on to (out to six times its radius from its middle, for now),
-                // so backing away from it does not throw the weather away and start it again on return.
-                if ((planet == null || !planet.HasAtmosphere) && _planet != null && !_planet.Closed
-                    && Vector3D.DistanceSquared(camera, _planet.PositionComp.GetPosition()) < 36.0 * (double)_planet.MaximumRadius * _planet.MaximumRadius)
-                    planet = _planet;
-
-                if (planet == null || !planet.HasAtmosphere || planet.Closed)
+                // Which planet: the sky planet of this update's record (Planets.cs). That is a planet with air, and it
+                // is held on to out to six times its radius from its middle, far past where the game itself goes on
+                // answering with a planet, so backing away from it does not throw the weather away and start it again
+                // on return.
+                PlanetFacts sky = Planets.Now.Sky;
+                MyPlanet planet = sky?.Planet;
+                if (planet == null || planet.Closed)
                 {
                     Stop("Weather model: no planet with air near by.");
                     return;
@@ -304,12 +301,12 @@ namespace WeatherSurfaces
                 if (!ReferenceEquals(planet, _planet))
                     Begin(planet);
 
-                Vector3D middle = planet.PositionComp.GetPosition();
+                Vector3D middle = sky.Centre;
                 lock (Sync)
                 {
                     _centre = middle;
-                    _groundRadius = planet.MinimumRadius;      // nothing of the planet is below this
-                    _average = planet.AverageRadius;
+                    _groundRadius = sky.MinRadius;      // nothing of the planet is below this
+                    _average = sky.Radius;
                     _topRadius = _lowGround;
                     _sun = MySector.DirectionToSunNormalized;
                     _cameraWay = (Vector3)Vector3D.Normalize(camera - middle);
@@ -373,27 +370,6 @@ namespace WeatherSurfaces
         public static void Shutdown()
         {
             Stop("Weather model: off.");
-        }
-
-        /// <summary>
-        /// The planet the weather is being kept for, if there is one: its middle and its greatest radius. This is held
-        /// further out than the game goes on answering with a planet (see Update), and what lies on the ground (Land)
-        /// goes on being kept for as long, so whoever says whose ground gets painted asks here when the game has stopped
-        /// answering. Game thread.
-        /// </summary>
-        public static bool HeldPlanet(out Vector3D centre, out float greatestRadius)
-        {
-            MyPlanet planet = _planet;
-            if (planet == null || planet.Closed)
-            {
-                centre = Vector3D.Zero;
-                greatestRadius = 0f;
-                return false;
-            }
-
-            centre = planet.PositionComp.GetPosition();
-            greatestRadius = planet.MaximumRadius;
-            return true;
         }
 
         private static void Stop(string status)
@@ -480,9 +456,12 @@ namespace WeatherSurfaces
             _planet = null;
             // (The made-up planet is the size the pictures of it are drawn at: 60 km unless a check sets Sky.TestRadius.
             // The weather is stepped on a planet of that size, as the game steps it on a real one, so a picture of
-            // another size shows what the model makes there today and not the 60 km planet's weather stretched over it.)
-            _radius = Math.Max(Sky.TestRadius, 1000f);
-            _span = 7000f;
+            // another size shows what the model makes there today and not the 60 km planet's weather stretched over it.
+            // Its size and its relief are the made-up record's (Planets.MadeUp), which is given out here as the game's update
+            // gives out a real planet's.)
+            PlanetFacts made = Planets.MadeUp().Sky;
+            _radius = made.Radius;
+            _span = made.Span;
             Setup();
 
             // Its own count of pressure systems and its own beginning for the chance, so that it comes
@@ -710,6 +689,8 @@ namespace WeatherSurfaces
             Array.Sort(sorted);
             _lowShare = sorted[N / 10];
             _lowGround = low + span * sorted[N / 10];
+            // (Told to the record of which planet this is, so the sky's own sums of the rain go by the same low ground.)
+            Planets.Surveyed(planet.EntityId, _lowShare, _lowGround);
 
             // One cell is one reading, and one odd reading is not a climate: smoothed a little.
             Smooth(FirstWet, W, H, 0.5f, SpareCoarse);

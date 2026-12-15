@@ -1036,6 +1036,9 @@ namespace WeatherSurfaces
             AddToggle(ref y, "Far shadow test: far-ground shift off", () => WeatherState.FarShiftOff > 0.5f, v => WeatherState.FarShiftOff = v ? 1f : 0f,
                 "Only for finding why far cloud shadows drop below the ground on a very large planet; it is not saved. The game draws ground more than 30 km off pulled towards the planet's average radius, and the cloud base and the rain under it are moved by the same rule to stay with it. On: they are not moved at all. Cloud beyond 30 km then sits higher or lower than before (watch it shift as you flip this), and its shadow moves with it. If the far shadows now lie on the ground under their clouds, the shift is the cause. Nothing changes within 30 km. Also /ws farshadow shift on|off.");
 
+            AddToggle(ref y, "Planet lookup check", () => WeatherState.PlanetCheck > 0.5f, v => WeatherState.PlanetCheck = v ? 1f : 0f,
+                "Only for checking the one record of which planet this is against the four separate lookups it took the place of; it is not saved, and nothing is drawn differently. On: the old lookups are run as well, every update, and each update on which an old answer and the record differ is counted. The counts are at the end of the Planet line in the status text below and go to the game's log every ten seconds. On the ground of a planet with air they should all stay at 0. Also /ws planet check on|off.");
+
             AddSection(ref y, "Status");
             // A part that stops on an error is tried again by itself twice (see Faults.cs); after that, and at any time
             // before, this starts every stopped part again. What stopped, and why, is in the text below.
@@ -1051,7 +1054,7 @@ namespace WeatherSurfaces
             status.OriginAlign = MyGuiDrawAlignEnum.HORISONTAL_LEFT_AND_VERTICAL_TOP;
             Add(status);
             _readouts.Add(new ReadoutBinding(status, StatusText));
-            y += 0.30f;
+            y += 0.33f;
         }
 
         // Everything under PRECIPITATION: the rain seen falling from the cloud at a distance, and the wind near the camera.
@@ -1370,6 +1373,7 @@ namespace WeatherSurfaces
                 sb.AppendLine("Frame feed NOT active; see the game log.");
             if (!ShelterFeed.Ready)
                 sb.AppendLine("Render pass hooks NOT active; only the simple fallback look is drawn.");
+            sb.AppendLine(Planets.Line());
 
             sb.Append("Wind heading ").Append(WeatherState.WindAngleNow.ToString("0", CultureInfo.InvariantCulture))
                 .Append(" at ").Append(WeatherState.WindSpeedNow.ToString("0.0", CultureInfo.InvariantCulture)).Append(" m/s, falling at ")

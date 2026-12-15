@@ -1026,34 +1026,15 @@ namespace WeatherSurfaces
                 Known.Remove(id);
         }
 
-        // The ground's build-up belongs to the planet the camera is on. Terrain anywhere else
-        // (another planet or a moon in the sky, an asteroid) is left alone.
+        // The ground's build-up belongs to the planet whose weather it is: the sky planet of this update's record
+        // (Planets.cs), from any distance at which there is one, so the snow and wet seen from high above do not all
+        // go at once on the way up and all come back at once on the way down. Terrain anywhere else (a moon under
+        // that planet's sky, a body with no air, an asteroid) is left alone.
         private static void FindPlanet(Vector3D cameraPosition)
         {
-            _planetRadius = 0f;
-
-            MyPlanet planet = MyGamePruningStructure.GetClosestPlanet(cameraPosition);
-            if (planet != null)
-            {
-                Vector3D centre = planet.PositionComp.GetPosition();
-                float reach = Math.Max(planet.MaximumRadius, planet.AtmosphereRadius);
-                if (Vector3D.Distance(cameraPosition, centre) <= reach * 1.3)
-                {
-                    _planetCentre = centre;
-                    _planetRadius = planet.MaximumRadius * 1.02f;
-                    return;
-                }
-            }
-
-            // Well out in space, or past where the game answers with a planet at all: not "on" one. But the weather
-            // model holds on to its planet much further out than that, and what lies on that planet's ground is kept
-            // for as long. While it does, the ground is still that planet's: otherwise the snow and wet seen from high
-            // above would all go at once on the way up, and all come back at once on the way down.
-            if (WeatherMap.HeldPlanet(out Vector3D held, out float greatest))
-            {
-                _planetCentre = held;
-                _planetRadius = greatest * 1.02f;
-            }
+            Planets.Terrain(Planets.Now, out Vector3D centre, out _planetRadius);
+            if (_planetRadius > 0f)
+                _planetCentre = centre;
         }
 
         // A record outlives tracking, so a grid that drops out of range and comes back keeps what it had,
