@@ -109,6 +109,18 @@ namespace WeatherSurfaces
                 Beside(middle, Math.Min(then, 40), Line, Equal);
                 said.Append(Parts(Unpack(middle, out _)));
 
+                // The other form there is of it, the one for the world's file (AirState): whatever a state is made of has to be in that as well.
+                WeatherMap filed = Unpack(middle, out _);
+                var state = new AirState();
+                state.Take(filed._air);
+                var form = new MemoryStream();
+                state.Write(new BinaryWriter(form));
+                filed.Advance(5);
+                form.Position = 0;
+                filed._air.PutBack(AirState.Read(new BinaryReader(form)));
+                filed._clock = filed._air.Clock;
+                Equal(middle, filed.Pack(), "copied out in the form for the world's file, and put back over a later state, it is all there (" + (form.Length / 1048576.0).ToString("0.0", CultureInfo.InvariantCulture) + " MB)");
+
                 // The check itself, checked.
                 var spoils = new[]
                 {

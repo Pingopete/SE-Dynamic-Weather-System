@@ -19,12 +19,15 @@ namespace WeatherSurfaces
     // taken. When the world is loaded those steps are taken again, on the thread that steps. The last of them have the conditions
     // they had the first time, and the clock that is shown is put between them where it stood. From there the weather goes on,
     // as it would have if it had never been away.
-    // (Nearly so, and not to the last bit, if in those few steps a finer reading of the ground was just being taken up, as happens twice
-    // in the first minutes at a planet, or one of the weather's settings was moved: the steps are taken again with what holds now.)
     //
     // The copies of the state are made by the thread that steps, as it goes: one or two milliseconds of its time, whenever the model
-    // has just kept its carried fields afresh (every second step on the stock planet). A save, on the game's own thread, only
-    // takes hold of one of those that are there. It waits for no step, and copies nothing.
+    // has just kept its carried fields afresh (every second step on the stock planet, every thirtieth or so on one of 1,000 km). A
+    // save, on the game's own thread, only takes hold of one of those that are there. It waits for no step, and copies nothing.
+    //
+    // Steps are taken again with the settings and the ground that hold now. So when one of those has just become another, the
+    // state is copied as it is first shown with it, and is put together from there: at a time speed of 1 the next copy could be an hour
+    // away. (Only if the save falls into the very step in which a setting was moved on a fast clock, or into the twenty seconds in which
+    // a finer reading of the ground is being taken up, is the sky nearly the same and not to the last bit.)
     internal sealed partial class WeatherMap
     {
         private const int SeenLayout = 1;
@@ -118,7 +121,7 @@ namespace WeatherSurfaces
         {
             Note();
             if (_air.SinceKept == 0)
-                Shelve();
+                Shelve(false);
         }
 
         private void Note()
@@ -127,7 +130,8 @@ namespace WeatherSurfaces
                 _taken.Add(new StepTaken { Clock = _clock, Quick = _air.Quick, QuickStep = _air.QuickStep, Weather = _sky.Weather, World = _sky.World, Rate = _sky.Rate });
         }
 
-        private void Shelve()
+        // `anew`: the copies there are were taken with other settings, or on another ground.
+        private void Shelve(bool anew)
         {
             // (Whatever is shown later is later than what is shown now.)
             double old = _showsFirst;
@@ -148,7 +152,7 @@ namespace WeatherSurfaces
                     _taken.RemoveAll(step => step.Clock < oldest);
                 }
 
-                if (_shelf.Count >= ShelfMost)
+                if (_shelf.Count >= ShelfMost && !anew)
                     return;         // (there are enough until what is shown has come further)
                 state = _unused ?? new AirState();
                 _unused = null;
@@ -156,7 +160,18 @@ namespace WeatherSurfaces
 
             state.Take(_air);
             lock (_shelf)
+            {
+                // (It takes the place of the one of the same step, or of the newest if there are too many: that one had not been needed yet.)
+                int last = _shelf.Count - 1;
+                if (last >= 0 && (_shelf[last].Clock == state.Clock || last + 1 >= ShelfMost))
+                {
+                    if (!_shelf[last].Asked)
+                        _unused = _shelf[last];
+                    _shelf.RemoveAt(last);
+                }
+
                 _shelf.Add(state);
+            }
         }
 
         // Which of the copies is the newest from which the conditions of the step at this clock can be made again: one from before that
@@ -169,11 +184,20 @@ namespace WeatherSurfaces
             return -1;
         }
 
-        // The conditions have been given out as they are after the newest step: there is weather to be seen.
+        // The conditions as they are after the newest step are being given out: there is weather to be seen.
         private void GivenOut()
         {
             _showsFirst = double.PositiveInfinity;
             NoteTold();
+            if (_set || !_land.Moving && Other(_land))
+                Shelve(true);
+        }
+
+        // Whether the ground is another than the newest copy has.
+        private bool Other(AirGround land)
+        {
+            lock (_shelf)
+                return _shelf.Count > 0 && !land.Stands(_shelf[_shelf.Count - 1].Ground);
         }
 
         private void NoteTold()
@@ -262,7 +286,7 @@ namespace WeatherSurfaces
                     lock (Stepping)
                     {
                         Note();
-                        Shelve();
+                        Shelve(false);
                     }
                 return;
             }

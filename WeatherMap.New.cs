@@ -470,6 +470,7 @@ namespace WeatherSurfaces
             OldFields(into.Cells);
             _toldClock = _clock;
             into.InOrder();
+            GivenOut();         // (before they are, and not after: so whatever is seen of them has been noted, whenever a save comes)
             long now = _time.Now;
             if (!double.IsNaN(_shownFrom))
             {
@@ -485,7 +486,6 @@ namespace WeatherSurfaces
             }
 
             _set = false;
-            GivenOut();
         }
 
         // Whether the map in hand (Work) is another than the last one given out. The drawing slides from each map it is told of to the

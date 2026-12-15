@@ -1171,6 +1171,9 @@ static class StoreCheck
                 Come(folder, "New weather", out session);
                 WorldAt(world);
                 var clock = Stopwatch.StartNew();
+                WeatherMap.TestCome(true);
+                double read = clock.Elapsed.TotalMilliseconds;
+                clock.Restart();
                 bool goesOn = WeatherMap.TestCome();
                 double took = clock.Elapsed.TotalMilliseconds;
                 string again = WeatherMap.TestShown(), cellsBack = WeatherMap.TestCells(place, out back);
@@ -1178,7 +1181,7 @@ static class StoreCheck
                 string said = log.Split('\n').FirstOrDefault(l => l.Contains("stands as it was seen last"));
                 string times = visit == 1 ? "the game has gone down, and the world is loaded from that save: " : "loaded from it once more: ";
                 Expect(times + "it goes on from it", goesOn && said != null);
-                if (said != null) Say("         log: " + said.Substring(said.IndexOf("Weather model", StringComparison.Ordinal)).Trim() + " (" + took.ToString("0", c) + " ms in all)");
+                if (said != null) Say("         log: " + said.Substring(said.IndexOf("Weather model", StringComparison.Ordinal)).Trim() + " (On the game's thread it is read out of the file in " + read.ToString("0", c) + " ms; it is there to be seen after " + took.ToString("0", c) + ".)");
                 Expect("   what is shown is the same to the bit: the clock, and the conditions of the steps on either side of it", again == shown);
                 if (again != shown) Say("         it is shown at " + again);
                 Expect("   there are the same cells round that place, each of them to the bit (" + cellsBack + ")", cellsBack == cells);
@@ -1235,6 +1238,29 @@ static class StoreCheck
             Expect("come back to after half an hour of the world's, it has gone on by that at the time speed of 240 (" + (on / 3600.0).ToString("0.00", c) + " hours of 120), and there is something to save of it", wentOn && Math.Abs(on - 1800.0 * 240.0) < 600.0 && WeatherMap.TestCopy() >= 0.0);
             string gone = Logged().Split('\n').FirstOrDefault(l => l.Contains("have gone by"));
             if (gone != null) Say("         log: " + gone.Substring(gone.IndexOf("Weather model", StringComparison.Ordinal)).Trim());
+
+            // At a time speed of 1 the next step is a minute away. What has been set in the menu a second before has to be in what is kept all the same.
+            // (One step further each time: every second of them is one after which the state is copied anyhow.)
+            float deep = WeatherState.WeatherDepth;
+            int same = 0;
+            float[] moved = { 1.15f, 1.3f, 1.1f, 0.9f, 1.2f, 1f };
+            foreach (float by in moved)
+            {
+                WeatherState.SkySpeed = 60f;
+                WeatherMap.TestPassTo(WeatherMap.TestModelClock + WeatherMap.TestModelStep);
+                WeatherState.SkySpeed = 1f;
+                WeatherMap.TestPass(1.5);
+                WeatherState.WeatherDepth = deep * by;
+                WeatherMap.TestPass(1.5);
+                shown = WeatherMap.TestShown();
+                cells = WeatherMap.TestCells(place, out lines);
+                WeatherMap.TestLeave();
+                WorldAt(WeatherMap.TestWorld);
+                AnotherInHand();
+                if (WeatherMap.TestCome() && WeatherMap.TestShown() == shown && WeatherMap.TestCells(place, out back) == cells) same++;
+            }
+            Expect("at a time speed of 1, the weather's depth moved in the menu and the planet left a second later: it is seen as it was, with the same cells (" + same + " times of " + moved.Length + ")", same == moved.Length);
+            WeatherState.SkySpeed = 240f;
             Leave();
             WeatherMap.TestLeave();
 

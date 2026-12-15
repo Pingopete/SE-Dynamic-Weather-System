@@ -177,6 +177,12 @@ namespace WeatherSurfaces
             return _still;
         }
 
+        /// <summary>Whether they still are as they were in such a copy.</summary>
+        public bool Stands(float[][] still)
+        {
+            return ReferenceEquals(_still, still);
+        }
+
         /// <summary>The fields as they were in such a copy.</summary>
         public void Put(float[][] still)
         {
