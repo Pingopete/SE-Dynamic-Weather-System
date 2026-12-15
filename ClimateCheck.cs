@@ -111,12 +111,24 @@ namespace WeatherSurfaces
             }
 
             GroundSurvey survey = GroundSurvey.Open(ground, 0L);
-            float size = (float)Asked("radius", survey.Radius);
-            if (Math.Abs(size - survey.Radius) > 1f)
-                throw new ArgumentException("a ground that is read from a file has the size it was read at (" + N(survey.Radius) + " m)");
-            // (How low and how high its ground can be, its gravity and its air go by its definition, which the tool reads from the game's files: one of the
-            // game's own planets. For any other the lowest and the highest ground that were read will do, and the stock planet's gravity and air.)
+            float size = (float)Asked("radius", survey.Radius), by = size / survey.Radius;
+            if (Math.Abs(by - 1f) > 1e-5f)
+            {
+                // (The same ground on a planet of another size: its hills are so many times as high as it is larger, since that is how a planet's definition gives them.)
+                for (int at = 0; at < GroundSurvey.Cells; at++)
+                {
+                    survey.Height[at] *= by;
+                    survey.Relief[at] *= by;
+                }
+
+                survey.Radius = size;
+                survey.LowGround *= by;
+            }
+
+            // (How low and how high its ground can be, its gravity, its air and its class of temperature go by its definition, which the tool reads from the game's
+            // files: one of the game's own planets. For any other the lowest and the highest ground that were read will do, and the rest as on the stock planet.)
             float least = survey.LowGround + survey.Height.Min(), most = survey.LowGround + survey.Height.Max(), gravity = 1f, air = 1f;
+            string level = null;
             foreach (string one in AskedWord("hills", string.Empty).Split('|'))
             {
                 string[] parts = one.Split(':');
@@ -126,6 +138,7 @@ namespace WeatherSurfaces
                 most = size * (1f + float.Parse(parts[2], NumberStyles.Float, Plain));
                 gravity = float.Parse(parts[3], NumberStyles.Float, Plain);
                 air = float.Parse(parts[4], NumberStyles.Float, Plain);
+                level = parts.Length > 5 ? parts[5] : null;
             }
 
             planet.Real = true;
@@ -136,12 +149,13 @@ namespace WeatherSurfaces
             planet.Facts.Key = survey.Key;
             planet.Facts.Name = survey.Name;
             planet.Facts.Kind = survey.Kind;
+            planet.Facts.Level = level ?? planet.Facts.Level;
             planet.Facts.MinRadius = least;
             planet.Facts.MaxRadius = most;
             planet.Facts.Span = most - least;
             planet.Facts.HillMin = least / size - 1f;
             planet.Facts.HillMax = most / size - 1f;
-            planet.Says = "the ground of " + survey.Name + " (" + survey.Kind + ") as it was surveyed, from " + N(least - survey.LowGround, "#,0") + " to " + N(most - survey.LowGround, "#,0") + " m over its low ground";
+            planet.Says = "the ground of " + survey.Name + " (" + survey.Kind + ") as it was surveyed, from " + N(least - survey.LowGround, "#,0") + " to " + N(most - survey.LowGround, "#,0") + " m over its low ground" + (planet.Facts.Level == "Cozy" ? string.Empty : ", class of temperature " + planet.Facts.Level);
             return planet;
         }
 

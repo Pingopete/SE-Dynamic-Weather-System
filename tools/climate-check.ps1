@@ -17,7 +17,7 @@
 #   -Ground   mixed (a made-up planet with wet and dry country, the standard), desert (sand all over), ice (ice all over), or a
 #             file with the ground of a real planet as it was surveyed (tools\survey-list.ps1 -Save <folder> writes one for each)
 #   -Days     how many of the planet's days; -Seed: what chance begins from
-#   -Radius   metres (made-up planets); -Mountains: how high they rise, metres (0.117 of the radius if not given, 15 km at the most)
+#   -Radius   metres (a real planet's ground is laid on that size, its hills so many times as high); -Mountains: how high those of the made-up planet rise, metres (0.117 of the radius if not given, 15 km at the most)
 #   -DayHours how long the planet's day is; 0: the sun stands still (then an hour is 5 minutes, as on a planet with a day of two hours)
 #   -Air      how thick the air is at the ground, next to the stock planet's; -Gravity: in g
 #   -Speed    how fast the weather's clock runs next to the world's (the setting's value if not given)
@@ -98,15 +98,15 @@ foreach ($pair in ($Set -split "," | Where-Object { $_ })) {
 $asked = @("model=$Model", ("days=" + $Days.ToString([Globalization.CultureInfo]::InvariantCulture)), "seed=$Seed", "radius=$Radius", "mountains=$Mountains", "dayhours=$DayHours", "air=$Air", "gravity=$Gravity", "speed=$Speed")
 if ($Ground -notin "mixed", "desert", "ice") {
     $Ground = (Resolve-Path $Ground).Path
-    # How low and how high a planet's ground can be, its gravity and its air go by its definition, which a survey does not hold: the game's own are read here.
+    # How low and how high a planet's ground can be, its gravity, its air and its class of temperature go by its definition, which a survey does not hold: the game's own are read here.
     $hills = @()
     foreach ($file in Get-ChildItem (Join-Path $GameBin "..\Content\Data") -Filter "*Planet*Definitions*.sbc" | Where-Object { $_.Name -notlike "*ModExamples*" }) {
         $text = [IO.File]::ReadAllText($file.FullName)
         foreach ($one in [regex]::Split($text, '(?=<SubtypeId>)')) {
             $named = [regex]::Match($one, '^<SubtypeId>([^<]+)</SubtypeId>'); $range = [regex]::Match($one, '<HillParams\s+Min\s*=\s*"([^"]+)"\s+Max\s*=\s*"([^"]+)"')
             if (-not $named.Success -or -not $range.Success) { continue }
-            $pull = [regex]::Match($one, '<SurfaceGravity>([^<]+)<'); $thick = [regex]::Match($one, '<Density>([^<]+)<')
-            $hills += ($named.Groups[1].Value, $range.Groups[1].Value, $range.Groups[2].Value, $(if ($pull.Success) { $pull.Groups[1].Value } else { "1" }), $(if ($thick.Success) { $thick.Groups[1].Value } else { "1" })) -join ":"
+            $pull = [regex]::Match($one, '<SurfaceGravity>([^<]+)<'); $thick = [regex]::Match($one, '<Density>([^<]+)<'); $warmth = [regex]::Match($one, '<DefaultSurfaceTemperature>([^<]+)<')
+            $hills += ($named.Groups[1].Value, $range.Groups[1].Value, $range.Groups[2].Value, $(if ($pull.Success) { $pull.Groups[1].Value } else { "1" }), $(if ($thick.Success) { $thick.Groups[1].Value } else { "1" }), $(if ($warmth.Success) { $warmth.Groups[1].Value } else { "Cozy" })) -join ":"
         }
     }
     $asked += "hills=" + ($hills -join "|")

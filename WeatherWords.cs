@@ -502,8 +502,8 @@ namespace WeatherSurfaces
                 WeatherMoment moment = WeatherKinds.At(ref c, ref odds, ground, now.Depth, ref lots);
                 var hour = new HourTally();
                 hour.Add(ref moment, 3600f);
-                said.Add("Counted as: " + WeatherKinds.Names[(int)hour.Kind()] + ". Cloud hides " + Math.Round(moment.Cover * 100f).ToString("0", Plain) + "% of the sky; one place in "
-                    + (odds.Rain > 0.0005f ? Math.Round(1f / odds.Rain).ToString("#,0", Plain) + " has a shower" : "no matter how many has a shower") + "; storms within hearing: " + (odds.Storms * MathHelper.Pi * KindLimit.Hearing * KindLimit.Hearing).ToString("0.0", Plain) + ".");
+                said.Add("Counted as: " + WeatherKinds.Names[(int)hour.Kind()] + ". Cloud hides " + Math.Round(moment.Cover * 100f).ToString("0", Plain) + "% of the sky; "
+                    + (odds.Rain > 0.0005f ? "one place in " + Math.Round(1f / odds.Rain).ToString("#,0", Plain) + " has a shower" : "no showers about") + "; storms within hearing: " + (odds.Storms * MathHelper.Pi * KindLimit.Hearing * KindLimit.Hearing).ToString("0.0", Plain) + ".");
                 if (numbers)
                     said.Add(Numbers(ref c, now));
                 return said.ToArray();
