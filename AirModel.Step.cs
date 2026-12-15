@@ -212,7 +212,7 @@ namespace WeatherSurfaces
                         float heaps = ra * 0.5f * rises * cover * (0.3f + breaks) * per, upward = heaps + ra * 4f * broad * broad * per;
                         CLift[ci] += upward * 0.0625f; CRain[ci] += (steady + 1.5f * showers) * 0.0625f; CShow[ci] += showers * 0.0625f;
                         float lost = (q * (falls + (top > 1f ? 1.5f * (top - 1f) : 0f)) + q * (1f - 0.7f * high1) * AirRules.Dries * (0.25f + intoAir + 0.8f * sink)) * per + heaps * full * 0.5f;
-                        float can = full * holds, give = water * (0.4f + 0.1f * blow) * (0.6f + 1.4f * heat) * gives; if (give > 1f) give = 1f;
+                        float can = full * holds, give = water * (0.4f + 0.1f * blow) * (AirRules.GivesDark + AirRules.GivesSun * heat) * gives; if (give > 1f) give = 1f;
                         float dq = (can > q ? (can - q) * give : 0f) - (q > full ? (q - full) * dews : 0f) - lost; if (q + dq < 0.05f) dq = 0.05f - q;
                         float dt2 = (climate - t) * takes * (0.6f + 0.6f * heats);
                         float wet3 = showers * 3f; if (wet3 > 1f) wet3 = 1f;

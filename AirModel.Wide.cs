@@ -233,7 +233,7 @@ namespace WeatherSurfaces
                         V heaps = ra * half * rises * cover * (new V(0.3f) + breaks) * vPer, upward = heaps + ra * new V(4f) * broad * broad * vPer;
                         Add8(coarseLift + ci, upward * sixteenth, hand); Add8(coarseRain + ci, (steady + new V(1.5f) * showers) * sixteenth, hand); Add8(coarseShow + ci, showers * sixteenth, hand);
                         V lost = (q * (falls + If(Vector.GreaterThan(top, one), new V(1.5f) * (top - one), none)) + q * (one - new V(0.7f) * high1) * new V(AirRules.Dries) * (new V(0.25f) + intoAir + new V(0.8f) * sink)) * vPer + heaps * full * half;
-                        V can = full * vHolds, give = Vector.Min(water * (new V(0.4f) + new V(0.1f) * blow) * (new V(0.6f) + new V(1.4f) * heat) * vGives, one);
+                        V can = full * vHolds, give = Vector.Min(water * (new V(0.4f) + new V(0.1f) * blow) * (new V(AirRules.GivesDark) + new V(AirRules.GivesSun) * heat) * vGives, one);
                         V dq = If(Vector.GreaterThan(can, q), (can - q) * give, none) - If(Vector.GreaterThan(q, full), (q - full) * vDews, none) - lost; dq = If(Vector.LessThan(q + dq, new V(0.05f)), new V(0.05f) - q, dq);
                         V dt2 = (climate - t) * vTakes * (new V(0.6f) + new V(0.6f) * heats);
                         V wet3 = Vector.Min(showers * three, one);

@@ -63,6 +63,9 @@ namespace WeatherSurfaces
         // the ground gives the air (GroundSurvey.Water), and the air at the surface next to the stock planet's.
         public const float EquatorialTo = 18f, SubtropicalTo = 30f, PolarFrom = 62f, HighFrom = 0.3f, DryUnder = 0.15f, FrozenFrom = 0.5f, ThinUnder = 0.3f;
 
+        // (Bare rock on a steep slope gives little water because it is steep. It is no desert, and has the climate of the country it stands in.)
+        public const float SteepFrom = 0.7f;
+
         //                                                  clear       scattered   broken      overcast    fog          drizzle        steady       showers      thunder         frequent        snow         dust
         public static readonly ClimateKind[] All =
         {
@@ -75,7 +78,7 @@ namespace WeatherSurfaces
             new ClimateKind("subtropical", 'S', "damp ground 18 to 30 degrees from the sun's path", W(55f, 85f), W(3f, 13f), W(22f, 45f),
                 new[] {                                     W(25f, 50f), W(25f, 42f), W(8f, 20f), W(4f, 14f), W(0f, 3f), W(0f, 2f), W(1f, 4f), W(1f, 6f), W(0.3f, 3f), W(0.05f, 1f), W(0f, 1f), W(0f, 2f) },
                 new[] { W(55f, 82f), W(6f, 20f), W(6f, 22f), W(2f, 12f), W(0.3f, 4f) }),
-            new ClimateKind("desert", 'D', "dry ground, within 62 degrees of the sun's path", W(78f, 97f), W(0.1f, 3f), W(5f, 28f),
+            new ClimateKind("desert", 'D', "dry ground that is not just steep rock, within 62 degrees of the sun's path", W(78f, 97f), W(0.1f, 3f), W(5f, 28f),
                 new[] {                                     W(50f, 85f), W(10f, 35f), W(1f, 10f), W(0f, 5f), W(0f, 1f), W(0f, 0.5f), W(0f, 1f), W(0f, 1.5f), W(0f, 1f), W(0f, 0.3f), W(0f, 0.5f), W(1f, 8f) },
                 new[] { W(80f, 97f), W(1f, 12f), W(0.3f, 6f), W(0f, 4f), W(0f, 1.5f) }),
             new ClimateKind("polar or ice", 'P', "more than 62 degrees from the sun's path, or frozen ground", W(30f, 65f), W(8f, 28f), W(35f, 65f),
@@ -89,7 +92,7 @@ namespace WeatherSurfaces
                 new[] { W(75f, 98f), W(1f, 20f), W(0f, 5f), W(0f, 0.5f), W(0f, 0.2f) }),
         };
 
-        public static int Of(PlanetFacts planet, SunPath sun, Vector3 way, float ground, float depth, float water, float frozen)
+        public static int Of(PlanetFacts planet, SunPath sun, Vector3 way, float ground, float depth, float water, float frozen, float steep)
         {
             if (planet.SurfaceDensity < ThinUnder)
                 return ThinAir;
@@ -98,7 +101,7 @@ namespace WeatherSurfaces
             double off = sun.SunLatitude(way) * 180.0 / Math.PI;
             if (off >= PolarFrom || frozen >= FrozenFrom)
                 return Polar;
-            if (water < DryUnder)
+            if (water < DryUnder && steep < SteepFrom)
                 return Desert;
             return off < EquatorialTo ? Equatorial : off < SubtropicalTo ? Subtropical : Temperate;
         }

@@ -45,6 +45,7 @@ namespace WeatherSurfaces
         // water
         public static float WetAt15 = 9f, WetSteep = 0.05f;         // g/kg that fills air of 15 C, and how much steeper for each K
         public static float GivesOff = 0.36f;                        // crossings for open water to fill the air over it
+        public static float GivesDark = 0.6f, GivesSun = 1.4f;       // how fast that goes without sun, and how much faster in full sun
         public static float Dries = 0.42f;                           // share a crossing of the low water lost by stirring in the air above, by full heating
         public static float Scale = 2500f;                          // m: height of the cloud base over ground with quite dry air, on the stock depth
         public static float CloudFrom = 0.62f, CloudFull = 1.0f;    // fullness at the top of the stirred air where cloud begins, and where it closes

@@ -299,7 +299,7 @@ namespace WeatherSurfaces
                     double turned = Math.Atan2(Vector3D.Dot(place.Way, across), Vector3D.Dot(place.Way, flat)) / (2.0 * Math.PI);
                     place.Later = sun.Moves ? 0.5 - turned : 0.0;
                     place.Ground = Math.Max(ground.Height[place.Cell], 0f);
-                    place.Climate = ClimateKind.Of(planet.Facts, sun, place.Way, place.Ground, depth, ground.Water[place.Cell], ground.Frozen[place.Cell]);
+                    place.Climate = ClimateKind.Of(planet.Facts, sun, place.Way, place.Ground, depth, ground.Water[place.Cell], ground.Frozen[place.Cell], ground.Steep[place.Cell]);
                     place.Chance = (uint)(places.Count + 1) * 2654435761u ^ (uint)planet.Seed * 40503u | 1u;
                     for (int n = 0; n < 8; n++)
                         place.Draw();
