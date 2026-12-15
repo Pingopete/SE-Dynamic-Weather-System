@@ -67,6 +67,7 @@ namespace WeatherSurfaces
             public long Key;                // the game's number for the planet
             public float Radius;            // its average radius, metres
             public bool Begun;              // what lay there before the weather began has been put in (Begin)
+            public bool WithWorld;          // it is kept with the world the game is in (Keep)
             public double Player, Planet;   // up to when it has been moved on, on each of the two clocks (seconds since this copy of the plugin was loaded)
 
             public readonly float[] Wet = new float[Cells], Snow = new float[Cells], Dust = new float[Cells];
@@ -74,6 +75,7 @@ namespace WeatherSurfaces
             // The wind the snow came in, m/s towards the east and the north: the average over the snow that lies, so where the
             // heaviest of it fell from counts for most. From it anything standing on the ground can be given its snow on the
             // side it was driven against, long after the storm has gone, without anything having been kept for the thing itself.
+            // Nought where no snow lies: the next to fall there has only its own wind.
             public readonly float[] FromE = new float[Cells], FromN = new float[Cells];
         }
 
@@ -186,16 +188,19 @@ namespace WeatherSurfaces
         private static int _tick;
         private static Task _pass;
         private static volatile int _generation;        // a pass begun under another number gives nothing out: what it was working for has been let go
+        private static MySession _session;              // the visit to a world that what is kept is of
 
         /// <summary>Game thread, every update, after the weather model's.</summary>
         public static void Update()
         {
-            if (MySession.Static == null)
-            {
-                if ((Stores.Count > 0 || _shown != null) && !_testHeld)
-                    Forget();
+            // (A world can be loaded over another, or over an earlier save of itself, with the same planets in it: what lay on
+            // the ground in the visit before is no part of this one.)
+            MySession session = MySession.Static;
+            if ((session == null || _session != null && !ReferenceEquals(session, _session)) && (Stores.Count > 0 || _shown != null) && !_testHeld)
+                Forget();
+            _session = session;
+            if (session == null)
                 return;
-            }
 
             if (!WeatherState.Held)
             {
@@ -226,11 +231,8 @@ namespace WeatherSurfaces
         internal static Ask AskFor(PlanetFrame frame, Vector3D camera)
         {
             PlanetFacts planet = frame.Sky;
-            if (!Stores.TryGetValue(planet.Key, out Store store))
-            {
-                store = new Store { Key = planet.Key, Radius = planet.Radius, Player = _player, Planet = _planet };
-                Stores[planet.Key] = store;
-            }
+            if (!Stores.TryGetValue(planet.Key, out Store store) || !store.WithWorld)
+                Stores[planet.Key] = store = Keep(planet, store);
 
             Planets.Terrain(frame, out Vector3D centre, out float reach);
             _lastCentre = centre;
@@ -279,6 +281,7 @@ namespace WeatherSurfaces
         private static void Forget()
         {
             _generation++;
+            _session = null;
             Stores.Clear();
             _shown = null;
             _lastReach = 0f;
@@ -344,7 +347,9 @@ namespace WeatherSurfaces
                 long began = Stopwatch.GetTimestamp();
                 using (ConditionsView view = Conditions.Take())
                 {
-                    Work(ask, view, generation);
+                    // (Held while it is changed: a save of the world copies it out on the game's thread, and waits for it.)
+                    lock (ask.Store)
+                        Work(ask, view, generation);
                     if (_generation != generation)
                         return;
                     Show(ask, generation);
@@ -555,8 +560,8 @@ namespace WeatherSurfaces
                 float cold = MathHelper.Clamp((0.5f - looks.Warmth[at]) / 4f, 0f, 1f), damp = MathHelper.Clamp((0.95f - here.Dry) / 0.3f, 0f, 1f);
                 store.Snow[at] = Math.Max(store.Snow[at], cold * damp);
                 store.Wet[at] = Math.Max(store.Wet[at], Land.Reach(looks.Rain[at]));
-                store.FromE[at] = here.WindE;
-                store.FromN[at] = here.WindN;
+                store.FromE[at] = store.Snow[at] > 0f ? here.WindE : 0f;
+                store.FromN[at] = store.Snow[at] > 0f ? here.WindN : 0f;
             }
         }
 
@@ -633,6 +638,9 @@ namespace WeatherSurfaces
                         here.Dries = here.Blows = ask.HandDries;
                         Step(ref wet[at], ref snow[at], ref dust[at], here, alone);
                     }
+
+                    if (snow[at] <= 0f)
+                        store.FromE[at] = store.FromN[at] = 0f;
                 }
             }
         }
@@ -642,7 +650,7 @@ namespace WeatherSurfaces
         // A number that says what this is, the number of this layout, the planet, and then blocks, each with a name, a length
         // and its contents, as the weather model's state has them: whoever reads it finds its blocks by name, passes over those
         // it does not know, and takes nothing up if one it needs is missing. Numbers are kept whole, bit for bit. It crosses a
-        // hot reload in this form, and can be saved with the world in it.
+        // hot reload in this form, and is saved with the world in it (GroundRecord.Keep.cs).
 
         private const int PackMagic = 0x52475357;       // the letters WSGR
         private const int PackLayout = 1;               // goes up when a block changes its meaning or its form

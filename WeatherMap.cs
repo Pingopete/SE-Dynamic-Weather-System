@@ -472,6 +472,7 @@ namespace WeatherSurfaces
 
         private static void Stop(string status)
         {
+            LetGo();
             WeatherMap model = _now;
             if (_planet != null || model._started)
                 _generation++;
@@ -497,7 +498,8 @@ namespace WeatherSurfaces
             // After a hot reload: the weather this planet had in the copy of the plugin before, if that left it (see
             // Shutdown). It is taken up as it stood, on a stepping thread that goes on with the chance where it had
             // got to, and whatever of the ground was still to be read in detail is read from where that had got to.
-            WeatherMap kept = TakeBack(planet.EntityId, seed, planet.AverageRadius);
+            // Or else what the world has of it, from an earlier visit or from before another planet was gone to (WeatherMap.Keep.cs).
+            WeatherMap kept = Keep(planet.EntityId, seed, planet.AverageRadius, TakeBack(planet.EntityId, seed, planet.AverageRadius));
             if (kept != null)
             {
                 kept._name = planet.StorageName;
@@ -506,7 +508,7 @@ namespace WeatherSurfaces
                 Conditions.Clear();
                 Planets.Surveyed(planet.EntityId, kept._lowShare, kept._lowGround);
                 // (Said before its thread is started: the line has a number in it that is worked out from the whole state.)
-                Plugin.Log("Weather model: the weather of \"" + kept._name + "\" is taken up where the copy of the plugin before left it (" + kept.Print() + ").");
+                Plugin.Log("Weather model: the weather of \"" + kept._name + "\" is taken up where it was left (" + kept.Print() + ").");
                 int generation = _generation;
                 Task.Factory.StartNew(() => kept.Run(generation, seed, true), TaskCreationOptions.LongRunning);
                 return;

@@ -981,14 +981,32 @@ namespace WeatherSurfaces
         /// <summary>For tools\fault-check.ps1: a pass as the game's update has one done, but on the made-up planet and at once, with rain set by hand. None if the part is stopped.</summary>
         public static void TestPass()
         {
+            TestFall(false);
+        }
+
+        /// <summary>The same for tools\store-check.ps1, with rain or with snow.</summary>
+        internal static void TestFall(bool snows)
+        {
             if (Faults.Holds(Faults.GroundRecord))
                 return;
-            PlanetFrame frame = Planets.Now.Sky != null ? Planets.Now : Planets.MadeUp();
             _player += Every / 60.0;
             _planet += Every / 60.0;
-            Ask ask = AskFor(frame, frame.Sky.Centre + new Vector3D(0.0, frame.Sky.Radius + 2.0, 0.0));
-            ask.Hand = new ByHand { On = true, Falls = Materials.Rain, Strength = 0.5f };
+            Ask ask = TestAsk();
+            ask.Hand = new ByHand { On = true, Falls = snows ? Materials.Snow : Materials.Rain, Strength = 0.5f };
             Pass(ask, _generation);
+        }
+
+        private static Ask TestAsk()
+        {
+            PlanetFrame frame = Planets.Now.Sky != null ? Planets.Now : Planets.MadeUp();
+            return AskFor(frame, frame.Sky.Centre + new Vector3D(0.0, frame.Sky.Radius + 2.0, 0.0));
+        }
+
+        /// <summary>For tools\store-check.ps1: the made-up planet is come to, as the first update on a real one does it. Says what is then on its ground.</summary>
+        internal static string TestMeet()
+        {
+            TestAsk();
+            return TestTaken();
         }
 
         // (The check of the hot reload has no world, and without one what lies on the ground is let go of at the next update:

@@ -32,6 +32,12 @@ namespace WeatherSurfaces
         public float SurfaceDensity;    // the game's air density at and below the average radius
         public float MaxWind;           // the game's own greatest wind for the planet, m/s
         public float ShellRadius;       // the radius of the shell of air the game draws (not where its air ends)
+
+        // What its author wrote of its sky, and what that comes to (PlanetAir.cs). The one fact that can be replaced: a mod
+        // may change a planet's sky while the game runs, and it is then another whole PlanetAir that stands here. (Take one
+        // copy and read that.)
+        public volatile PlanetAir Air = PlanetAir.Stock;
+
         public float SurfaceGravity;    // in g
         public float Falloff;           // the power gravity falls off by above the greatest radius
         public float GravityEnds;       // metres from the centre at which the planet's gravity ends
@@ -299,6 +305,10 @@ namespace WeatherSurfaces
                         Known[key] = facts;
                         Plugin.Log("Planet context: read " + Describe(facts) + ".");
                     }
+                    else if (facts.HasAir && _number % 30 == 0)
+                    {
+                        SkyAgain(planet, facts);
+                    }
 
                     Here.Add(facts);
                 }
@@ -360,6 +370,7 @@ namespace WeatherSurfaces
             Try(missing, "air density", () => facts.SurfaceDensity = facts.HasAir ? planet.Generator.Atmosphere.Density : 0f);
             Try(missing, "greatest wind", () => facts.MaxWind = planet.Generator.Atmosphere.MaxWindSpeed);
             Try(missing, "air shell", () => facts.ShellRadius = planet.AtmosphereRadius);
+            Try(missing, "sky", () => facts.Air = new PlanetAir(planet.AtmosphereSettings, ShellOf(facts)));
 
             facts.SurfaceGravity = 1f;
             facts.Falloff = 7f;
@@ -375,6 +386,40 @@ namespace WeatherSurfaces
             facts.Defaulted = string.Join(", ", missing);
             return facts;
         }
+
+        private static float ShellOf(PlanetFacts facts)
+        {
+            return facts.ShellRadius / Math.Max(facts.Radius, 1f);
+        }
+
+        // The game itself never changes a planet's sky once the world is loaded, but a mod can, and its renderer follows at
+        // once (MyPlanet.AtmosphereSettings). Looked at twice a second; only the sky is read again, not the planet, so the
+        // weather goes on as it was.
+        private static void SkyAgain(MyPlanet planet, PlanetFacts facts)
+        {
+            if (_skyFailed)
+                return;
+
+            try
+            {
+                var settings = planet.AtmosphereSettings;
+                float shell = ShellOf(facts);
+                if (facts.Air.MadeFrom(settings, shell))
+                    return;
+
+                facts.Air = new PlanetAir(settings, shell);
+                if (_skySaid < 5)
+                    Plugin.Log("Planet context: the sky of \"" + facts.Name + "\" was changed while the game ran: " + facts.Air.Says() + (++_skySaid == 5 ? ". (Further changes are followed and not written here.)" : "."));
+            }
+            catch (Exception ex)
+            {
+                _skyFailed = true;
+                Plugin.Log("Planet context: the sky settings could not be read again, and are left as they were first read. " + ex.Message);
+            }
+        }
+
+        private static bool _skyFailed;
+        private static int _skySaid;
 
         private static void Try(List<string> missing, string what, Action read)
         {
@@ -561,7 +606,7 @@ namespace WeatherSurfaces
             {
                 Key = MadeUpKey, Name = "made up", Kind = "made up", Level = "Cozy", Centre = Vector3D.Zero,
                 Radius = radius, MinRadius = radius, MaxRadius = radius + span, Span = span, HillMin = 0f, HillMax = span / radius,
-                HasAir = true, AirLimit = 0.24f * radius, SurfaceDensity = density, MaxWind = 80f, ShellRadius = 1.75f * radius,
+                HasAir = true, AirLimit = 0.24f * radius, SurfaceDensity = density, MaxWind = 80f, ShellRadius = 1.75f * radius, Air = PlanetAir.MadeUp(),
                 SurfaceGravity = gravity, Falloff = 7f, GravityEnds = GravityEnds(radius + span, gravity, 7f)
             };
         }
@@ -694,7 +739,7 @@ namespace WeatherSurfaces
                 .Append(" km, ground from ").Append((f.MinRadius / 1000f).ToString("0.0", c)).Append(" to ").Append((f.MaxRadius / 1000f).ToString("0.0", c))
                 .Append(" km (relief ").Append((f.Span / 1000f).ToString("0.0", c)).Append(" km)");
             if (f.HasAir)
-                sb.Append(", air to ").Append((f.AirLimit / 1000f).ToString("0.0", c)).Append(" km up at density ").Append(f.SurfaceDensity.ToString("0.00", c));
+                sb.Append(", air to ").Append((f.AirLimit / 1000f).ToString("0.0", c)).Append(" km up at density ").Append(f.SurfaceDensity.ToString("0.00", c)).Append(", ").Append(f.Air.Says());
             else
                 sb.Append(", no air");
             sb.Append(", gravity ").Append(f.SurfaceGravity.ToString("0.00", c)).Append(" g out to ").Append((f.GravityEnds / 1000f).ToString("0", c)).Append(" km");
