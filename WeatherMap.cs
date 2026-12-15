@@ -181,6 +181,7 @@ namespace WeatherSurfaces
         private static double _clock;               // planet time since the model started, seconds
         private static readonly Dictionary<string, int> Ground = new Dictionary<string, int>();
         private static volatile int _generation;    // goes up whenever the model is begun again or stopped: the stepping thread of an older one then ends
+        private static volatile int _died = -1;     // the generation whose stepping thread ended on an error, until it is started again (see Watch)
         private static readonly object Time = new object();
         private static double _stepMilliseconds;
 
@@ -263,6 +264,20 @@ namespace WeatherSurfaces
         {
             try
             {
+                // Stopped on an error, and not yet due to be tried again (see Faults): the setting stays on, as the owner
+                // has it, and the line in the menu says what went wrong. (Asked only while the setting is on: asking is
+                // what starts a stopped part again.)
+                if (WeatherState.SkyModel)
+                {
+                    if (Faults.Holds(Faults.Model))
+                    {
+                        Status = "Weather model: " + Faults.Says(Faults.Model);
+                        return;
+                    }
+
+                    Faults.Trip(Faults.Model);
+                }
+
                 if (!WeatherState.SkyModel || MySession.Static == null || MySector.MainCamera == null)
                 {
                     Stop("Weather model: off.");
@@ -310,6 +325,9 @@ namespace WeatherSurfaces
                     return;
                 }
 
+                // (Its stepping thread, if that has ended on an error, is started again when its wait is over.)
+                Watch();
+
                 // The ground in detail: a millisecond's worth each update, until it is all read.
                 if (_detail < FN)
                     ReadDetail(planet);
@@ -323,10 +341,32 @@ namespace WeatherSurfaces
             }
             catch (Exception ex)
             {
+                // The setting is left as the owner has it. The model is let go, marked stopped, and begun again from the
+                // start when its wait is over (see Faults).
                 Stop("Weather model: stopped (" + ex.Message + ").");
-                Plugin.Log("Weather model stopped: " + ex);
-                WeatherState.SkyModel = false;
+                string then = Faults.Stop(Faults.Model, ex);
+                Status = "Weather model: " + Faults.Says(Faults.Model);
+                Plugin.Log("Weather model stopped. " + then + " " + ex);
             }
+        }
+
+        // Game thread, each update while the weather runs: if the stepping thread has ended on an error, it is started
+        // again once its wait is over. It goes on from the fields as they stand, with the chance where it had got to.
+        private static void Watch()
+        {
+            int generation = _generation;
+            if (_died != generation)
+                return;
+
+            if (Faults.Holds(Faults.ModelSteps))
+            {
+                Status = "Weather model: its stepping has " + Faults.Says(Faults.ModelSteps);
+                return;
+            }
+
+            _died = -1;
+            ulong seed = _seed;
+            Task.Factory.StartNew(() => Run(generation, seed, true), TaskCreationOptions.LongRunning);
         }
 
         /// <summary>On unload: ends the stepping thread.</summary>
@@ -360,6 +400,8 @@ namespace WeatherSurfaces
         {
             if (_planet != null || _started)
                 _generation++;
+            // (A stepping thread that had stopped belonged to the model now let go: there is nothing left of it to retry.)
+            Faults.Clear(Faults.ModelSteps);
             Status = status;
             HereValid = false;
             _planet = null;
@@ -706,7 +748,7 @@ namespace WeatherSurfaces
             _started = true;
             int generation = _generation;
             ulong seed = _seed;
-            Task.Factory.StartNew(() => Run(generation, seed), TaskCreationOptions.LongRunning);
+            Task.Factory.StartNew(() => Run(generation, seed, false), TaskCreationOptions.LongRunning);
         }
 
         // The ground in detail: one spot to each fine cell, as many each update as fit in about a
@@ -798,19 +840,21 @@ namespace WeatherSurfaces
 
         // ---- the stepping, on its own thread ----------------------------------------------------------------------
 
-        private static void Run(int generation, ulong seed)
+        // `again`: this thread takes over from one that ended on an error, and goes on with the chance where that had got to.
+        private static void Run(int generation, ulong seed, bool again)
         {
             try
             {
                 // The chance is begun here, on the thread that uses it and not where the planet was
                 // taken up: the thread of the planet before may still have been in the middle of a
                 // step then, and would have drawn from it.
-                if (generation == _generation)
+                if (generation == _generation && !again)
                     Seed(seed);
 
                 long handed = 0;
                 while (generation == _generation)
                 {
+                    Faults.Trip(Faults.ModelSteps);
                     int done = 0;
                     if (_runIn > 0)
                     {
@@ -850,8 +894,20 @@ namespace WeatherSurfaces
             }
             catch (Exception ex)
             {
-                Status = "Weather model: stopped (" + ex.Message + ").";
-                Plugin.Log("Weather model stopped: " + ex);
+                // The thread ends here. That used to show only as a line in the menu, with the weather standing still for
+                // the rest of the session. Now it is marked stopped where the owner sees it, and the game thread starts
+                // another when the wait is over (Watch). An older model's thread ending is nobody's concern.
+                if (generation == _generation)
+                {
+                    string then = Faults.Stop(Faults.ModelSteps, ex);
+                    Status = "Weather model: its stepping has " + Faults.Says(Faults.ModelSteps);
+                    Plugin.Log("Weather model: its stepping thread stopped. " + then + " " + ex);
+                    _died = generation;
+                }
+                else
+                {
+                    Plugin.Log("Weather model: the stepping thread of a model already let go ended on an error: " + ex);
+                }
             }
         }
 

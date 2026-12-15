@@ -211,7 +211,7 @@ namespace WeatherSurfaces
                         WeatherState.RainDropAmountAuto = true;
                         Say("Drop amount: auto (follows the storm intensity).");
                     }
-                    else if (args.Length > 2 && TryParse(args[2], out float dropValue) && (option == "size" || option == "amount" || option == "bend" || option == "push" || option == "mist" || option == "film" || option == "frost" || option == "peak" || option == "large" || option == "friction" || option == "wander" || option == "vary" || option == "spread" || option == "grip" || option == "jag"))
+                    else if (args.Length > 2 && TryParse(args[2], out float dropValue) && (option == "size" || option == "amount" || option == "bend" || option == "push" || option == "mist" || option == "film" || option == "frost" || option == "peak" || option == "friction" || option == "wander" || option == "vary" || option == "spread" || option == "grip" || option == "jag"))
                     {
                         if (option == "size") WeatherState.RainDropSize = MathHelper.Clamp(dropValue, 0.4f, 3f);
                         else if (option == "amount")
@@ -224,7 +224,6 @@ namespace WeatherSurfaces
                         else if (option == "film") WeatherState.RainFilm = MathHelper.Clamp(dropValue, 0f, 2f);
                         else if (option == "frost") WeatherState.RainFrost = MathHelper.Clamp(dropValue, 0f, 1f);
                         else if (option == "peak") WeatherState.RainPeakWind = MathHelper.Clamp(dropValue, 5f, 200f);
-                        else if (option == "large") WeatherState.RainLargeSize = MathHelper.Clamp(dropValue, 0.4f, 3f);
                         else if (option == "friction") WeatherState.RainFriction = MathHelper.Clamp(dropValue, 0.25f, 4f);
                         else if (option == "wander") WeatherState.RainWander = MathHelper.Clamp(dropValue, 0f, 2f);
                         else if (option == "vary") WeatherState.RainVary = MathHelper.Clamp(dropValue, 0f, 1.5f);
@@ -237,7 +236,7 @@ namespace WeatherSurfaces
                     }
                     else
                     {
-                        Say("Usage: /ws drops size <0.4 to 3> | amount <0 to 20>|auto | bend <0 to 3> | push <0 to 4> | mist <0 to 1> | frost <0 to 1> | film <0 to 2> | peak <m/s> | large <0.4 to 3> | friction <0.25 to 4> | wander <0 to 2> | vary <0 to 1.5> | spread <0 to 2> | grip <0 to 2> | jag <0 to 2>");
+                        Say("Usage: /ws drops size <0.4 to 3> | amount <0 to 20>|auto | bend <0 to 3> | push <0 to 4> | mist <0 to 1> | frost <0 to 1> | film <0 to 2> | peak <m/s> | friction <0.25 to 4> | wander <0 to 2> | vary <0 to 1.5> | spread <0 to 2> | grip <0 to 2> | jag <0 to 2>");
                     }
                     break;
 
@@ -250,6 +249,14 @@ namespace WeatherSurfaces
                 case "terrain":
                     WeatherState.TerrainEnabled = option == null ? !WeatherState.TerrainEnabled : option == "on";
                     Say("Terrain " + (WeatherState.TerrainEnabled ? "collects too." : "is left alone."));
+                    break;
+
+                case "retry":
+                    // Every part that has stopped on an error is tried again now (Faults.cs). With "status" after it, only how they stand.
+                    if (option != "status")
+                        Say(Faults.RetryAll());
+                    if (Faults.Any)
+                        Say(Faults.Status().Replace("\r", "").Replace("\n", " "));
                     break;
 
                 case "perf":
@@ -327,7 +334,7 @@ namespace WeatherSurfaces
                     break;
 
                 default:
-                    Say("Commands: /ws <0-1> | off | fill | clear | snow | dust | rain | wind [deg|auto|calm] | speed <m/s>|auto | fall <m/s>|auto | build | fade | scatter | probe | drops size|amount|bend|push|mist|frost|film|peak <n> | shelter on|off | terrain on|off | debug | ground off|1-5 | farshadow volume|shift on|off | perf on|off | menu | reload | hotreload | status");
+                    Say("Commands: /ws <0-1> | off | fill | clear | snow | dust | rain | wind [deg|auto|calm] | speed <m/s>|auto | fall <m/s>|auto | build | fade | scatter | probe | drops size|amount|bend|push|mist|frost|film|peak <n> | shelter on|off | terrain on|off | debug | ground off|1-5 | farshadow volume|shift on|off | perf on|off | retry | menu | reload | hotreload | status");
                     break;
             }
         }
@@ -351,7 +358,7 @@ namespace WeatherSurfaces
                 + ", wind heading " + Number(WeatherState.WindAngleNow, "0") + (WeatherState.WindDirectionAuto ? " (auto)" : "")
                 + " at " + Number(WeatherState.WindSpeedNow, "0.#") + " m/s" + (WeatherState.WindSpeedAuto ? " (auto)" : "")
                 + ", falling at " + Number(WeatherState.FallSpeedNow, "0.#") + " m/s" + (WeatherState.FallSpeedAuto ? " (auto)" : "")
-                + ". " + Scene.Status().Replace("\n", "; ") + Problems();
+                + ". " + Scene.Status().Replace("\n", "; ") + Problems() + (Faults.Any ? " STOPPED: " + Faults.Status().Replace("\r", "").Replace("\n", " ") : "");
         }
 
         private static string Problems()

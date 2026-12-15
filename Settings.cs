@@ -59,6 +59,13 @@ namespace WeatherSurfaces
                     Plugin.Log("Settings: snow now has its own settings for the flakes and the curtains; they begin as the rain's were.");
                 }
 
+                // Until 2026-12-14 an error in one of these three parts switched its setting off, and the file kept it off
+                // from then on. The file cannot say whether the owner or an error did it, so it is left as it is and said
+                // here. (Now an error stops the part and leaves the setting alone: see Faults.cs.)
+                if (!WeatherState.SkyModel || !WeatherState.LightVolume || !WeatherState.AirGrid)
+                    Plugin.Log("Settings: switched off in the settings file:" + (WeatherState.SkyModel ? "" : " Weather model;") + (WeatherState.LightVolume ? "" : " Shared light volume;")
+                        + (WeatherState.AirGrid ? "" : " Air grid;") + " an earlier build switched these off by itself after an error. If that was not your choice, switch them on again in the menu.");
+
                 _lastWritten = Serialize();
             }
             catch (Exception ex)

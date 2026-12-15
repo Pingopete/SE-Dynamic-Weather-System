@@ -5621,7 +5621,7 @@ float4 PSVolumeCopy(VOut i) : SV_Target
         /// <summary>The sky itself by direction (32 by 16, all round), for the game's lighting to mirror in glossy and wet surfaces; null until there is one.</summary>
         public static ShaderResourceView SkySeen => SkyLight != null ? _probeView : null;
 
-        public static ShaderResourceView SkyLight => _skyLightReady && !_failed && WeatherState.SkyLight > 0.00001f && WeatherState.SkyModel && WeatherState.OwnAir ? _skyLightView : null;
+        public static ShaderResourceView SkyLight => _skyLightReady && !Faults.Clouds.Stopped && WeatherState.SkyLight > 0.00001f && WeatherState.SkyModel && WeatherState.OwnAir ? _skyLightView : null;
         private static Buffer _constants, _shadeConstants;
         private static BlendState _blend, _multiply;
         private static DeviceContext _shadeContext;
@@ -5629,7 +5629,6 @@ float4 PSVolumeCopy(VOut i) : SV_Target
         private static RenderTargetView _shadeTarget;
         private static ShaderResourceView _shadeView;
         private static int _shadeWide, _shadeTall, _shadeVersion = -1;
-        private static bool _shadeFailed;
         private static long _shadedTicks;       // when cloud shadow last went into the game's own sunlight
         private static readonly object Gate = new object();
         private static RasterizerState _raster;
@@ -5717,7 +5716,6 @@ float4 PSVolumeCopy(VOut i) : SV_Target
                 System.Buffer.BlockCopy(Latest, 0, Cells, 0, Latest.Length);    // exactly the newest at the end, with nothing lost to rounding
             _mapStale = true;
         }
-        private static bool _failed;
         private static long _lastTicks;
         private static float _driftStep;   // how far that went on the last frame
         private static double _drift;      // rounds of the drifting of the lumps
@@ -6070,7 +6068,7 @@ float4 PSVolumeCopy(VOut i) : SV_Target
         private static long _drawnTicks;
 
         /// <summary>True while the cloud and air are being drawn each frame: the game's own air may then be left out.</summary>
-        public static bool Alive => !_failed && (System.Diagnostics.Stopwatch.GetTimestamp() - _drawnTicks) < System.Diagnostics.Stopwatch.Frequency / 2;
+        public static bool Alive => !Faults.Clouds.Stopped && (System.Diagnostics.Stopwatch.GetTimestamp() - _drawnTicks) < System.Diagnostics.Stopwatch.Frequency / 2;
 
         /// <summary>
         /// On whichever thread the game is setting its lighting down on, just before it lights the
@@ -6081,15 +6079,19 @@ float4 PSVolumeCopy(VOut i) : SV_Target
         /// </summary>
         public static void Shadow(Device device, DeviceContext gameContext, RenderTargetView mask, Matrix view, Matrix projection)
         {
-            if (_shadeFailed || _failed || device == null || gameContext == null || mask == null)
+            if (Faults.Clouds.Stopped || device == null || gameContext == null || mask == null)
                 return;
             if (!WeatherState.SkyModel || !WeatherState.CloudSunShadow || WeatherState.SkyShow != 0 || WeatherState.CloudGroundShadow <= 0f)
+                return;
+            // (Asked last, when everything else says it is to run: asking is what starts a stopped part again.)
+            if (Faults.Holds(Faults.SunShadow))
                 return;
 
             lock (Gate)
             {
                 try
                 {
+                    Faults.Trip(Faults.SunShadow);
                     if (!ReferenceEquals(device, _device) || _puffView == null)
                         return;     // the cloud drawing has not set itself up yet
                     if (!WeatherMap.Read(null, ref _shadeVersion, out Vector3D centre, out float groundRadius, out float lowRadius, out Vector3 sun))      // (no cells asked for: they were copied, a megabyte and a half each time the map changed, and never read)
@@ -6188,19 +6190,26 @@ float4 PSVolumeCopy(VOut i) : SV_Target
                 }
                 catch (Exception ex)
                 {
-                    _shadeFailed = true;
-                    Plugin.Log("Cloud shadow in the game's sunlight stopped (shadow will be laid over the finished picture instead): " + ex);
+                    // (Stopped, and tried again later: see Faults. No setting is touched.)
+                    string then = Faults.Stop(Faults.SunShadow, ex);
+                    Plugin.Log("Cloud shadow in the game's sunlight stopped (shadow will be laid over the finished picture instead). " + then + " " + ex);
                 }
             }
         }
 
         private static void DrawHeld(Device device, RenderTargetView target, int width, int height, Matrix view, Matrix projection)
         {
-            if (_failed || device == null || target == null || !WeatherState.SkyModel)
+            if (device == null || target == null || !WeatherState.SkyModel)
                 return;
+            if (Faults.Holds(Faults.Clouds))
+            {
+                Status = "Clouds: " + Faults.Says(Faults.Clouds);
+                return;
+            }
 
             try
             {
+                Faults.Trip(Faults.Clouds);
                 int had = _version;
                 bool read = WeatherMap.Read(Latest, ref _version, out Vector3D centre, out float groundRadius, out float topRadius, out Vector3 sun);
                 if (read)
@@ -6308,7 +6317,7 @@ float4 PSVolumeCopy(VOut i) : SV_Target
                 float stirred = MathHelper.Clamp((1f - Vector3.Dot(back, _wasBack)) * 4000f + (float)moved.Length() / 15f, 0f, 1f);
 
                 // Has cloud shadow gone into the game's own sunlight this frame? Then it is not laid over the picture as well.
-                bool shaded = !_shadeFailed && WeatherState.CloudSunShadow && (now - _shadedTicks) < System.Diagnostics.Stopwatch.Frequency / 4;
+                bool shaded = !Faults.SunShadow.Stopped && WeatherState.CloudSunShadow && (now - _shadedTicks) < System.Diagnostics.Stopwatch.Frequency / 4;
                 ShadowStatus = shaded ? "in the game's own sunlight" : "laid over the finished picture";
 
                 NoteSunTint(centre - camera, topRadius, sun);
@@ -6848,10 +6857,12 @@ float4 PSVolumeCopy(VOut i) : SV_Target
             }
             catch (Exception ex)
             {
-                _failed = true;
-                Plugin.Log("Cloud drawing stopped: " + ex);
-                Status = "Clouds: stopped (" + ex.Message + ").";
-                Release();
+                // Stopped, and tried again later (see Faults). Everything is let go and what is remembered of the map is
+                // forgotten, as Reset does, so the next try sets itself up from nothing.
+                string then = Faults.Stop(Faults.Clouds, ex);
+                Plugin.Log("Cloud drawing stopped. " + then + " " + ex);
+                Status = "Clouds: " + Faults.Says(Faults.Clouds);
+                Forget();
             }
         }
 
@@ -6938,6 +6949,12 @@ float4 PSVolumeCopy(VOut i) : SV_Target
         //   TestTrue      1: the cloud's base, depth and most steps, the size of block, the frames built up over and the sharing between pixels are the loaded settings', as the game would draw them,
         //                 not the fixed ones a picture has always had. (TestSteps and TestBlock still win if set.)
         public static float TestRadius = 60000f, TestTrue = 0f;
+        // For checking what happens when a part stops on an error (Faults.cs; tools\fault-check.ps1). All off as they stand.
+        //   TestFault       which part throws from inside its own work: 1 the light volume, 2 the air grid, 3 the cloud drawing, 4 cloud shadow in the game's sunlight,
+        //                   5 the weather model's update, 6 the weather model's stepping thread.
+        //   TestFaultTimes  how many times it throws; it counts down by one each time.
+        //   TestFaultClock  above 0: the clock the waits before a retry are timed by reads this many seconds and stands still, so a check moves it on by hand.
+        public static float TestFault = 0f, TestFaultTimes = 0f, TestFaultClock = 0f;
         // Ground to draw the cloud against and to lay its shadow on, made up (there is no terrain outside the game). All off as they stand.
         //   TestTerrain   0: no ground (the pictures as they always were).  1: a smooth ball at the low ground.  2: the ball with broad rounded hills on it, from a fixed rule.
         //   TestRelief    metres from the foot of those hills to their tops.  TestHillWide  metres from one hill to the next.
@@ -9248,17 +9265,21 @@ private static readonly int[][] PixelOrder = MakeOrders(8);
         {
             data.VolUp = data.VolEast = data.VolNorth = data.VolFill = new Vector4(0f, 0f, 0f, 0f);
             context.PixelShader.SetShaderResource(28, null);
-            if (!WeatherState.LightVolume || TestNoVolume > 0.5f || _volShader == null || _volCopyShader == null || WeatherState.SkyShow != 0)
+            // (The setting says whether the owner wants it; the registry of stopped parts says whether it is able. Asked
+            // last, when everything else says it is to run: asking is what starts a stopped part again.)
+            bool volumeWanted = WeatherState.LightVolume && TestNoVolume <= 0.5f && _volShader != null && _volCopyShader != null && WeatherState.SkyShow == 0;
+            if (!volumeWanted || Faults.Holds(Faults.LightVolume))
             {
                 _volGood = false;
                 _volNext = -1;
-                VolumeStatus = "off";
+                VolumeStatus = volumeWanted ? "stopped" : "off";
                 context.UpdateSubresource(ref data, _constants);
                 return;
             }
 
             try
             {
+                Faults.Trip(Faults.LightVolume);
                 int side = MathHelper.Clamp((int)(WeatherState.LightVolSide / 16f + 0.5f) * 16, 64, 384);
                 int deep = MathHelper.Clamp((int)(WeatherState.LightVolLevels + 0.5f), 8, 64);
                 if (Vol[0] == null || side != _volSide || deep != _volDeep)
@@ -9391,8 +9412,10 @@ private static readonly int[][] PixelOrder = MakeOrders(8);
             }
             catch (Exception ex)
             {
-                Plugin.Log("The light volume stopped (every place works out its own cloud shadow, as before): " + ex);
-                WeatherState.LightVolume = false;
+                // The setting is left as the owner has it: the part is marked stopped, and is tried again later (see Faults).
+                string then = Faults.Stop(Faults.LightVolume, ex);
+                Plugin.Log("The light volume stopped (every place works out its own cloud shadow meanwhile). " + then + " " + ex);
+                VolumeStatus = "stopped";
                 VolumeRelease();
                 data.VolUp = data.VolEast = data.VolNorth = data.VolFill = new Vector4(0f, 0f, 0f, 0f);
                 context.UpdateSubresource(ref data, _constants);
@@ -9720,15 +9743,17 @@ private static readonly int[][] PixelOrder = MakeOrders(8);
             context.PixelShader.SetShaderResource(30, null);
             context.PixelShader.SetShaderResource(31, null);
             context.PixelShader.SetShaderResource(32, null);
-            if (!WeatherState.AirGrid || TestNoAirGrid > 0.5f || !_volGood || data.VolNorth.W < 0.5f || data.TuneC.Z < 0.5f || _airFillShader == null || _airCopyShader == null)
+            bool airWanted = WeatherState.AirGrid && TestNoAirGrid <= 0.5f && _volGood && data.VolNorth.W >= 0.5f && data.TuneC.Z >= 0.5f && _airFillShader != null && _airCopyShader != null;
+            if (!airWanted || Faults.Holds(Faults.AirGrid))
             {
-                AirStatus = !WeatherState.AirGrid ? "off" : "not in use (it needs the light volume and our own air)";
+                AirStatus = !WeatherState.AirGrid ? "off" : airWanted ? "stopped" : "not in use (it needs the light volume and our own air)";
                 context.UpdateSubresource(ref data, _constants);
                 return;
             }
 
             try
             {
+                Faults.Trip(Faults.AirGrid);
                 int wide = MathHelper.Clamp((int)(WeatherState.AirGridWide / 8f + 0.5f) * 8, 64, 320);
                 int tall = Math.Max(8, (int)Math.Round(wide * (double)height / Math.Max(width, 1)));
                 int deep = MathHelper.Clamp((int)(WeatherState.AirGridSheets + 0.5f), 16, 128);
@@ -9822,8 +9847,10 @@ private static readonly int[][] PixelOrder = MakeOrders(8);
             }
             catch (Exception ex)
             {
-                Plugin.Log("The air grid stopped (the air is walked on every line, as before): " + ex);
-                WeatherState.AirGrid = false;
+                // The setting is left as the owner has it: the part is marked stopped, and is tried again later (see Faults).
+                string then = Faults.Stop(Faults.AirGrid, ex);
+                Plugin.Log("The air grid stopped (the air is walked on every line meanwhile). " + then + " " + ex);
+                AirStatus = "stopped";
                 AirRelease();
                 data.AirCells = new Vector4(0f, 0f, 0f, data.AirCells.W);
                 context.UpdateSubresource(ref data, _constants);
@@ -9985,14 +10012,23 @@ private static readonly int[][] PixelOrder = MakeOrders(8);
         {
             lock (Gate)
             {
-                Release();
-                _failed = false;
-                _shadeFailed = false;
-                _version = -1;
-                _anyMap = false;
-                _slid = 1f;
-                _shadeVersion = -1;
+                Forget();
+                Faults.Clear(Faults.Clouds);
+                Faults.Clear(Faults.SunShadow);
+                Faults.Clear(Faults.LightVolume);
+                Faults.Clear(Faults.AirGrid);
             }
+        }
+
+        // Lets go of everything made on the graphics card, and of what is remembered of the weather map, so that the
+        // drawing sets itself up again from nothing.
+        private static void Forget()
+        {
+            Release();
+            _version = -1;
+            _anyMap = false;
+            _slid = 1f;
+            _shadeVersion = -1;
         }
 
         private static void Dispose<T>(ref T thing) where T : class, IDisposable

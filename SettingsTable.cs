@@ -140,6 +140,12 @@ namespace WeatherSurfaces
         // where nothing may throw.)
         private static readonly List<string> Twice = new List<string>();
 
+        // Names that were in the file once, for settings nothing ever read (five keep* switches for finding faults,
+        // exactPixels, rainStreaksAuto and rainLargeSize: retired 2026-12-14). A file that still has them is read as
+        // before: a name the table does not have is passed over without complaint, and it is not written again. They
+        // are listed so that none is taken for a new setting by mistake (TableFaults looks).
+        internal static readonly string[] Retired = { "rainLargeSize", "keepCloudOff", "keepSolidOff", "keepAirOff", "keepByMotion", "keepCutOnly", "exactPixels", "rainStreaksAuto" };
+
         private static readonly string[] NoiseKinds = { "Puffy (inverted Worley)", "Cells (Worley)", "Smooth (value noise)", "Streaks (ridged value noise)" };
 
         static Settings()
@@ -216,7 +222,6 @@ namespace WeatherSurfaces
             Number("rainBend", nameof(WeatherState.RainBend), () => WeatherState.RainBend, v => WeatherState.RainBend = v, 1f, 0f, 3f).Slider(MenuPage.Surface, "Distortion", 0f, 3f, 2);
             Number("rainWindPush", nameof(WeatherState.RainWindPush), () => WeatherState.RainWindPush, v => WeatherState.RainWindPush = v, 1f, 0f, 4f);
             Number("rainPeakWind", nameof(WeatherState.RainPeakWind), () => WeatherState.RainPeakWind, v => WeatherState.RainPeakWind = v, 50f, 5f, 200f).Slider(MenuPage.Surface, "Peak wind (m/s)", 10f, 100f, 0).In("m/s");
-            Number("rainLargeSize", nameof(WeatherState.RainLargeSize), () => WeatherState.RainLargeSize, v => WeatherState.RainLargeSize = v, 1f, 0.4f, 3f);
             Number("rainFriction", nameof(WeatherState.RainFriction), () => WeatherState.RainFriction, v => WeatherState.RainFriction = v, 1f, 0.25f, 4f).Slider(MenuPage.Surface, "Drop friction", 0.25f, 4f, 2);
             Number("rainWander", nameof(WeatherState.RainWander), () => WeatherState.RainWander, v => WeatherState.RainWander = v, 1f, 0f, 2f).Slider(MenuPage.Surface, "Drop wander", 0f, 2f, 2);
             Number("rainVary", nameof(WeatherState.RainVary), () => WeatherState.RainVary, v => WeatherState.RainVary = v, 1f, 0f, 1.5f).Slider(MenuPage.Surface, "Speed variation", 0f, 1.5f, 2);
@@ -275,11 +280,6 @@ namespace WeatherSurfaces
             Number("lightningBolts", nameof(WeatherState.LightningBolts), () => WeatherState.LightningBolts, v => WeatherState.LightningBolts = v, 0.35f, 0f, 1f).Slider(MenuPage.Precipitation, "Bolts to ground", 0f, 1f, 2);
             Number("lightningLight", nameof(WeatherState.LightningLight), () => WeatherState.LightningLight, v => WeatherState.LightningLight = v, 1f, 0f, 8f).Slider(MenuPage.Precipitation, "Lightning brightness", 0f, 8f, 2);
             Number("windHighGround", nameof(WeatherState.WindHighGround), () => WeatherState.WindHighGround, v => WeatherState.WindHighGround = v, 3000f, 0f, 20000f).Slider(MenuPage.Precipitation, "High-ground wind from (m)", 0f, 12000f, 0).In("m");
-            Switch("keepCloudOff", nameof(WeatherState.KeepCloudOff), () => WeatherState.KeepCloudOff, v => WeatherState.KeepCloudOff = v, false);
-            Switch("keepSolidOff", nameof(WeatherState.KeepSolidOff), () => WeatherState.KeepSolidOff, v => WeatherState.KeepSolidOff = v, false);
-            Switch("keepAirOff", nameof(WeatherState.KeepAirOff), () => WeatherState.KeepAirOff, v => WeatherState.KeepAirOff = v, false);
-            Switch("keepByMotion", nameof(WeatherState.KeepByMotion), () => WeatherState.KeepByMotion, v => WeatherState.KeepByMotion = v, true);
-            Switch("keepCutOnly", nameof(WeatherState.KeepCutOnly), () => WeatherState.KeepCutOnly, v => WeatherState.KeepCutOnly = v, true);
             Switch("skyBeforeGlass", nameof(WeatherState.SkyBeforeGlass), () => WeatherState.SkyBeforeGlass, v => WeatherState.SkyBeforeGlass = v, true).Toggle(MenuPage.Settings, "Sky drawn before glass and flames");
             Switch("runWhilePaused", nameof(WeatherState.RunWhilePaused), () => WeatherState.RunWhilePaused, v => WeatherState.RunWhilePaused = v, false).Toggle(MenuPage.Settings, "Weather runs while the game is paused");
             Switch("thunderMade", nameof(WeatherState.ThunderMade), () => WeatherState.ThunderMade, v => WeatherState.ThunderMade = v, true).Toggle(MenuPage.Precipitation, "Thunder made from each flash");
@@ -328,7 +328,6 @@ namespace WeatherSurfaces
             Number("pixelShare", nameof(WeatherState.PixelShare), () => WeatherState.PixelShare, v => WeatherState.PixelShare = v, 1f, 0f, 2f).Slider(MenuPage.Settings, "Shared with neighbouring pixels (pixels)", 0f, 2f, 2);
             Switch("skipClearAir", nameof(WeatherState.SkipClearAir), () => WeatherState.SkipClearAir, v => WeatherState.SkipClearAir = v, true).Toggle(MenuPage.Settings, "Skip clear air above the cloud");
             Number("detailBySteps", nameof(WeatherState.DetailBySteps), () => WeatherState.DetailBySteps, v => WeatherState.DetailBySteps = v, 1f, 0f, 3f).Slider(MenuPage.Settings, "Detail the steps can find", 0f, 3f, 2);
-            Switch("exactPixels", nameof(WeatherState.ExactPixels), () => WeatherState.ExactPixels, v => WeatherState.ExactPixels = v, true);
             Switch("airGrid", nameof(WeatherState.AirGrid), () => WeatherState.AirGrid, v => WeatherState.AirGrid = v, true).Toggle(MenuPage.Lighting, "Air grid");
             Number("airGridWide", nameof(WeatherState.AirGridWide), () => WeatherState.AirGridWide, v => WeatherState.AirGridWide = v, 160f, 64f, 320f).Slider(MenuPage.Lighting, "Air grid: places across", 64f, 320f, 0);
             Number("airGridSheets", nameof(WeatherState.AirGridSheets), () => WeatherState.AirGridSheets, v => WeatherState.AirGridSheets = v, 64f, 16f, 128f).Slider(MenuPage.Lighting, "Air grid: sheets in depth", 16f, 128f, 0);
@@ -388,7 +387,6 @@ namespace WeatherSurfaces
             Number("rainStreakSpeed", nameof(WeatherState.RainStreakSpeed), () => WeatherState.RainStreakSpeed, v => WeatherState.RainStreakSpeed = v, 1f, 0.05f, 4f).Slider(MenuPage.Precipitation, "Drop speed (x)", 0.05f, 4f, 2).In("x");
             Number("rainStreakWidth", nameof(WeatherState.RainStreakWidth), () => WeatherState.RainStreakWidth, v => WeatherState.RainStreakWidth = v, 1f, 0.2f, 8f).Slider(MenuPage.Precipitation, "Drop thickness (x)", 0.2f, 8f, 2).In("x");
             Number("rainStreakShow", nameof(WeatherState.RainStreakShow), () => WeatherState.RainStreakShow, v => WeatherState.RainStreakShow = v, 1f, 0f, 4f).Slider(MenuPage.Precipitation, "Drop opacity (x)", 0f, 4f, 2).In("x");
-            Switch("rainStreaksAuto", nameof(WeatherState.RainStreaksAuto), () => WeatherState.RainStreaksAuto, v => WeatherState.RainStreaksAuto = v, true);
             Number("rainStreaks", nameof(WeatherState.RainStreaks), () => WeatherState.RainStreaks, v => WeatherState.RainStreaks = v, 2f, 0f, 12f).Slider(MenuPage.Precipitation, "Falling drops", 0f, 12f, 2);
             Number("rainStreakLamp", nameof(WeatherState.RainStreakLamp), () => WeatherState.RainStreakLamp, v => WeatherState.RainStreakLamp = v, 1f, 0f, 4f).Slider(MenuPage.Precipitation, "Lamp light on drops", 0f, 4f, 2);
             Number("rainStreakLight", nameof(WeatherState.RainStreakLight), () => WeatherState.RainStreakLight, v => WeatherState.RainStreakLight = v, 1f, 0f, 4f).Slider(MenuPage.Precipitation, "Drop brightness", 0f, 4f, 2);
@@ -489,6 +487,9 @@ namespace WeatherSurfaces
             var faults = new List<string>();
             foreach (string key in Twice)
                 faults.Add(key + ": the name is in the table twice");
+            foreach (string key in Retired)
+                if (ByKey.ContainsKey(key))
+                    faults.Add(key + ": the name is retired (an old file may still hold a value that meant something else) and must not be used again");
 
             const BindingFlags fields = BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static;
             foreach (SettingDef def in Table)

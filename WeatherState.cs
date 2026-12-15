@@ -66,9 +66,6 @@ namespace WeatherSurfaces
         /// <summary>Rain: size of the drops. 1 is the normal size.</summary>
         public static float RainDropSize = 1f;
 
-        /// <summary>Rain: size of the large drops, the ones that run and leave long trails. 1 is the normal size.</summary>
-        public static float RainLargeSize = 1f;
-
         /// <summary>
         /// Rain: how strongly a surface holds on to drops. Every drop's speed is divided by it, and a drop
         /// needs that much more push to start moving at all. 1 is normal; higher is stickier and slower.
@@ -217,7 +214,6 @@ namespace WeatherSurfaces
         public static float TowerEdgeRise = 2f;     // how many times faster the noise on a tower's sides goes up than the cloud does (1 = with it)
         public static float RainStreakLength = 1f, RainStreakSpeed = 1f, RainStreakWidth = 1f, RainStreakShow = 1f;     // scales on the falling drops: how long a streak is, how fast they go by, how thick, how strongly they show
         public static float RainStreakBend = 1f;    // how far a falling drop bends the view behind it (0 = not at all)
-        public static bool RainStreaksAuto = true;  // how many falling drops goes by how hard it is raining here; off, as set by hand
         public static float RainStreaksNow;         // how many there are just now (1 = a drop to every place, up to 3)
         public static float RainStreakLamp = 1f;       // rain seen falling close to the camera: how strongly lamps light the drops (a scale on what is worked out; 0 = not at all)
         public static float RainStreaks = 2f, RainStreakLight = 1f;     // rain seen falling close to the camera: how many drops, and how brightly they show
@@ -297,7 +293,6 @@ namespace WeatherSurfaces
         public static bool AirGrid = true;              // the air is worked out once a frame for a coarse grid that fills the view, and read from it (off: walked on every line, as before)
         public static float AirGridWide = 160f;         // how many places across the screen that grid has
         public static float AirGridSheets = 64f;        // and how many sheets going away from the camera
-        public static bool ExactPixels = true;          // the walk goes through real pixels of the screen, one of each block a frame, and each pixel keeps its own (off: lines nudged anywhere in a cell and joined up, as before)
         public static bool GroundShadowFromVolume = true;   // cloud shadow on the ground is read from the light volume (off: worked out for itself, finer and far dearer)
         public static bool TrustKeptStill = true;       // with the camera still, the kept cloud is not pulled in to what this frame's few lines of sight found (off: it always is; thin far cloud comes and goes at a large draw scale)
         public static bool SteadyJoin = true;           // each cell of the small picture is joined into the kept one from where its line of sight really went this frame (off: from the middle of its block, as it was: the cloud bobs at a large draw scale)
@@ -380,8 +375,6 @@ namespace WeatherSurfaces
         public static float WetSheen = 0.4f;        // how glossy wet ground and wet surfaces get, short of standing water (0 a damp sheen, 1 nearly a mirror)
         public static float SkyMirrorDull = 1f;     // how bright the sky is mirrored in surfaces that are not standing water (a scale)
         public static float Puddles = 1f;           // how much of flat wet ground stands in puddles (0 = none)
-        // For finding faults in what the sky builds up over frames; none of these is kept.
-        public static bool KeepCloudOff, KeepSolidOff, KeepAirOff;      // each frame's picture used as it comes: of the cloud; of the cloud and rain in front of solid things; of the air
         // Whether the weather goes on while the game is paused. Off, it is held: the model, the drift of the cloud, the gusts
         // and the lightning all stand still, and go on from where they were.
         public static bool RunWhilePaused;
@@ -400,8 +393,6 @@ namespace WeatherSurfaces
         public static float SpeedNow => Held ? 0f : SkySpeed;
 
         public static bool SkyBeforeGlass = true;   // the sky is drawn before the game's see-through things (glass, flames), not over them; not kept
-        public static bool KeepByMotion = true;     // what was kept is trusted less the further things have shifted on the screen
-        public static bool KeepCutOnly = true;      // something solid has its own picture of the cloud only where it cuts the cloud short
         public static float SkyLightTest = 0f;      // for finding a fault, not kept: 1 = the sky's light is worked out once and then left as it is, 2 = it goes on being worked out but is not handed to the game
         public static float SkyLight = 0.03f;          // how much of the light of the sky as drawn is given to the game to light surfaces with (0 = none: the game's own even light)
         public static float SkyMirror = 1f, SkyMirrorSharp = 1f;    // the sky as mirrored in glossy surfaces (puddles, wet ground, polished metal): how bright, and how sharply

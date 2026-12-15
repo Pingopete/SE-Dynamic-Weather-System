@@ -258,11 +258,15 @@ namespace WeatherSurfaces
 
             float y = -Height * 0.5f + 0.040f;
             Add(Label("Weather Surfaces", new Vector2(Left, y), 0.90f, "Blue"));
-            // (The test switches on the Settings page are kept from one run to the next like every other setting, and each of
-            // them makes the picture worse on purpose: so while any is on, the heading says so, in red.)
-            bool testing = false;
-            Add(Label("build " + (Plugin.BuildStamp ?? "?") + "  (load #" + Plugin.LoadGeneration + ")   " + (testing ? "A TEST SWITCH IS ON (Settings)" : "Alt+W closes"),
-                new Vector2(-0.075f, y + 0.003f), 0.46f, testing ? "Red" : "White"));
+            // (Some of the test switches are kept from one run to the next like every other setting, and each of them makes
+            // the picture wrong on purpose: so while any is on, the heading says so, in red. It says so too while a part
+            // of the plugin has stopped on an error. It is looked at again on every update, since either can change
+            // while the menu is open.)
+            string build = "build " + (Plugin.BuildStamp ?? "?") + "  (load #" + Plugin.LoadGeneration + ")   ";
+            MyGuiControlLabel heading = Label(build + "Alt+W closes", new Vector2(-0.075f, y + 0.003f), 0.46f, "White");
+            Add(heading);
+            _readouts.Add(new ReadoutBinding(heading, () => { string warning = Faults.Heading(); return build + (warning.Length > 0 ? warning : "Alt+W closes"); },
+                () => Faults.Heading().Length > 0 ? "Red" : "White"));
 
             // The two groups of pages. The lit one is the heading of everything below it.
             y += 0.034f;
@@ -706,7 +710,7 @@ namespace WeatherSurfaces
         {
             AddSection(ref y, "Planet weather model");
             AddToggle(ref y, "Weather model", () => WeatherState.SkyModel, v => WeatherState.SkyModel = v,
-                "A very simple model of the weather of the planet you are at, on a map of the whole planet about 3 km to a cell: wind in bands by latitude stirred by a few slow pressure systems, water rising off wet ground, cloud forming where humid air is lifted, rain falling from thick cloud. Its map is shown on the planet as one flat layer, to judge the model by; it does not drive the surface effects yet.");
+                "A very simple model of the weather of the planet you are at, on a map of the whole planet about 3 km to a cell: wind in bands by latitude stirred by a few slow pressure systems, water rising off wet ground, cloud forming where humid air is lifted, rain falling from thick cloud. Its map is shown on the planet as one flat layer, to judge the model by; it does not drive the surface effects yet.", Faults.Model, Faults.ModelSteps);
             AddToggle(ref y, "Hide the game's own weather", () => WeatherState.HideStock, v => WeatherState.HideStock = v,
                 "Puts the game's own cloud layers and its weather out of sight, so the model's layer is the only weather showing. The game's clouds are simply not drawn, and its weather is held at no strength: no fog, rain, sound or lightning from it, and it no longer changes what solar panels and wind turbines get. Nothing is deleted; turn this off and it all comes back.");
             AddToggle(ref y, "Model drives the weather here", () => WeatherState.SkyDrive, v => WeatherState.SkyDrive = v,
@@ -903,7 +907,7 @@ namespace WeatherSurfaces
         {
             AddSection(ref y, "Light volume");
             AddToggle(ref y, "Shared light volume", () => WeatherState.LightVolume, v => WeatherState.LightVolume = v,
-                "On: how much cloud lies between each place and the sun is worked out once, for a coarse grid that fills the weather all round you, and the cloud, the air, the rain and the blown snow all read it from there. They agree with one another about where the shadow is, and a step through cloud costs far less, because it no longer looks all the way to the sun for itself. Off: each of them works out its own shadow, as before. Turn it off and on to compare. The line under these settings says how the grid is laid out just now.");
+                "On: how much cloud lies between each place and the sun is worked out once, for a coarse grid that fills the weather all round you, and the cloud, the air, the rain and the blown snow all read it from there. They agree with one another about where the shadow is, and a step through cloud costs far less, because it no longer looks all the way to the sun for itself. Off: each of them works out its own shadow, as before. Turn it off and on to compare. The line under these settings says how the grid is laid out just now.", Faults.LightVolume);
             AddSlider(ref y, "Cells across", 64f, 384f, 0, () => WeatherState.LightVolSide, v => WeatherState.LightVolSide = v, 192f, null,
                 "How many cells the grid has from side to side. It reaches as far as cloud can be seen, and its cells are smallest near you: with 192, about fifty metres there. More cells give a finer edge to the shadow of one cloud on another and on the air, and cost more to work out, in proportion to the square of this. The shadow close in, of one bulge of a cloud on the next, is not taken from the grid and does not get coarser with fewer cells. (Set in steps of sixteen.)");
             AddSlider(ref y, "Levels", 8f, 64f, 0, () => WeatherState.LightVolLevels, v => WeatherState.LightVolLevels = v, 32f, null,
@@ -913,7 +917,7 @@ namespace WeatherSurfaces
             MyGuiControlLabel volume = Label(string.Empty, new Vector2(Left, y), 0.48f, "White");
             volume.OriginAlign = MyGuiDrawAlignEnum.HORISONTAL_LEFT_AND_VERTICAL_TOP;
             Add(volume);
-            _readouts.Add(new ReadoutBinding(volume, () => "Light volume: " + Sky.VolumeStatus));
+            _readouts.Add(new ReadoutBinding(volume, () => "Light volume: " + (Faults.LightVolume.Stopped ? Faults.Brief(Faults.LightVolume) : Sky.VolumeStatus)));
             y += 0.03f;
 
             AddSection(ref y, "Cloud shadow on the world");
@@ -928,7 +932,7 @@ namespace WeatherSurfaces
 
             AddSection(ref y, "Light and shadow in the air");
             AddToggle(ref y, "Air grid", () => WeatherState.AirGrid, v => WeatherState.AirGrid = v,
-                "On: the air, with its haze and the shafts of light and shadow in it, is worked out once each frame for a coarse grid that fills your view, from the light volume, and every pixel reads it from there, blended smoothly. There is no grain in it, so none to smooth away, and nothing of it is joined across the outlines of things. Off: the air is walked afresh along every line of sight, as before. Needs the light volume above, and our own air (Atmosphere). The line under these settings says how the grid is laid out.");
+                "On: the air, with its haze and the shafts of light and shadow in it, is worked out once each frame for a coarse grid that fills your view, from the light volume, and every pixel reads it from there, blended smoothly. There is no grain in it, so none to smooth away, and nothing of it is joined across the outlines of things. Off: the air is walked afresh along every line of sight, as before. Needs the light volume above, and our own air (Atmosphere). The line under these settings says how the grid is laid out.", Faults.AirGrid);
             AddSlider(ref y, "Air grid: places across", 64f, 320f, 0, () => WeatherState.AirGridWide, v => WeatherState.AirGridWide = v, 160f, null,
                 "How many places the grid has across the screen (and in proportion down it). More gives finer edges to shafts of light and to the shadows of hills and ships in the air near you, and costs more in proportion to the square of this. (Set in steps of eight.)");
             AddSlider(ref y, "Air grid: sheets in depth", 16f, 128f, 0, () => WeatherState.AirGridSheets, v => WeatherState.AirGridSheets = v, 64f, null,
@@ -936,7 +940,7 @@ namespace WeatherSurfaces
             MyGuiControlLabel airLine = Label(string.Empty, new Vector2(Left, y), 0.48f, "White");
             airLine.OriginAlign = MyGuiDrawAlignEnum.HORISONTAL_LEFT_AND_VERTICAL_TOP;
             Add(airLine);
-            _readouts.Add(new ReadoutBinding(airLine, () => "Air grid: " + Sky.AirStatus));
+            _readouts.Add(new ReadoutBinding(airLine, () => "Air grid: " + (Faults.AirGrid.Stopped ? Faults.Brief(Faults.AirGrid) : Sky.AirStatus)));
             y += 0.03f;
             AddSlider(ref y, "Shafts of light", 0f, 10f, 1, () => WeatherState.CloudRays, v => WeatherState.CloudRays = v, 1f, null,
                 "Beams of sunlight and bars of shadow in the air. With our own air on: up to 1, how much of the sunlight is kept from air the sun does not reach (at 1, all of it, which is as it is in life). Past 1 it is pushed further than life: mist and dust in sunlight send more of it towards you, so the beams are brighter. The air in shadow is left as it is, and there is no more or less mist or haze than before. Beams show in mist and dust, so they need some Haze intensity, and humid air, to show at all. With our own air off, this is how strongly the game's picture is dimmed and brightened.");
@@ -1033,6 +1037,16 @@ namespace WeatherSurfaces
                 "Only for finding why far cloud shadows drop below the ground on a very large planet; it is not saved. The game draws ground more than 30 km off pulled towards the planet's average radius, and the cloud base and the rain under it are moved by the same rule to stay with it. On: they are not moved at all. Cloud beyond 30 km then sits higher or lower than before (watch it shift as you flip this), and its shadow moves with it. If the far shadows now lie on the ground under their clouds, the shift is the cause. Nothing changes within 30 km. Also /ws farshadow shift on|off.");
 
             AddSection(ref y, "Status");
+            // A part that stops on an error is tried again by itself twice (see Faults.cs); after that, and at any time
+            // before, this starts every stopped part again. What stopped, and why, is in the text below.
+            const string retryHint = "A part of the plugin that hits an error is stopped, and its switch stays as you set it: the switch then reads ON: STOPPED. A stopped part is tried again by itself after 5 seconds, and once more after 30; if it stops a third time it stays stopped. Press this to try every stopped part again now. The chat command /ws retry does the same, and so does switching the part off and on. What stopped and why is listed in the status text below, and in the game log.";
+            MyGuiControlLabel stoppedLabel = Label("Stopped parts", new Vector2(Left, y), 0.56f, "White");
+            SetHint(stoppedLabel, retryHint);
+            Add(stoppedLabel);
+            WsButton retry = SmallButton(new Vector2(ButtonX, y), retryHint);
+            Add(retry);
+            _toggles.Add(new ToggleBinding("Retry stopped parts", retry, () => Notify(Faults.RetryAll()), () => Faults.Any ? "RETRY (" + Faults.Count + ")" : "NONE", () => Faults.Any));
+            y += ToggleRow + 0.008f;
             MyGuiControlLabel status = Label(string.Empty, new Vector2(Left, y - 0.008f), 0.50f, "White");
             status.OriginAlign = MyGuiDrawAlignEnum.HORISONTAL_LEFT_AND_VERTICAL_TOP;
             Add(status);
@@ -1343,6 +1357,11 @@ namespace WeatherSurfaces
         private static string StatusText()
         {
             var sb = new StringBuilder();
+            // (First, what the owner most needs to know: a part that has stopped, and a test switch left on.)
+            sb.Append(Faults.Status());
+            List<string> testing = Faults.TestSwitchesOn();
+            if (testing.Count > 0)
+                sb.Append("Test switches on: ").Append(string.Join("; ", testing)).AppendLine(".");
             if (ShaderInstaller.Checking)
                 sb.AppendLine(ShaderInstaller.Phase ?? "Working on shaders in the background...");
             else if (!ShaderInstaller.Active)
@@ -1506,7 +1525,9 @@ namespace WeatherSurfaces
             _sliders[_sliders.Count - 1].Show = () => get().ToString(get() < 10f ? "0.0" : "0", CultureInfo.InvariantCulture);
         }
 
-        private void AddToggle(ref float y, string label, Func<bool> get, Action<bool> set, string tooltip)
+        // `parts`: the parts of the plugin this switch is for, if they can stop on an error (Faults.cs). While one of them is
+        // stopped the switch stays as the owner set it and reads ON: STOPPED; a click on it starts them again.
+        private void AddToggle(ref float y, string label, Func<bool> get, Action<bool> set, string tooltip, params Faults.Part[] parts)
         {
             MyGuiControlLabel labelControl = Label(label, new Vector2(Left, y), 0.56f, "White");
             SetHint(labelControl, tooltip);
@@ -1514,7 +1535,27 @@ namespace WeatherSurfaces
 
             WsButton button = SmallButton(new Vector2(ButtonX, y), tooltip);
             Add(button);
-            _toggles.Add(new ToggleBinding(label, button, () => set(!get()), () => get() ? "ON" : "OFF", get));
+            if (parts == null || parts.Length == 0)
+            {
+                _toggles.Add(new ToggleBinding(label, button, () => set(!get()), () => get() ? "ON" : "OFF", get));
+            }
+            else
+            {
+                Func<bool> stopped = () =>
+                {
+                    foreach (Faults.Part part in parts)
+                        if (part.Stopped)
+                            return true;
+                    return false;
+                };
+                _toggles.Add(new ToggleBinding(label, button, () =>
+                {
+                    set(!get());
+                    foreach (Faults.Part part in parts)
+                        Faults.Retry(part);
+                }, () => !get() ? "OFF" : stopped() ? "ON: STOPPED" : "ON", get));
+            }
+
             y += ToggleRow;
         }
 
@@ -1628,16 +1669,29 @@ namespace WeatherSurfaces
         {
             private readonly MyGuiControlLabel _label;
             private readonly Func<string> _getText;
+            private readonly Func<string> _getFont;     // which font (they differ by colour), where that changes with what is said
             private string _lastText;
+            private string _lastFont;
 
-            public ReadoutBinding(MyGuiControlLabel label, Func<string> getText)
+            public ReadoutBinding(MyGuiControlLabel label, Func<string> getText, Func<string> getFont = null)
             {
                 _label = label;
                 _getText = getText;
+                _getFont = getFont;
             }
 
             public void Refresh()
             {
+                if (_getFont != null)
+                {
+                    string font = _getFont();
+                    if (!string.Equals(font, _lastFont, StringComparison.Ordinal))
+                    {
+                        _lastFont = font;
+                        _label.Font = font;
+                    }
+                }
+
                 string text = _getText() ?? string.Empty;
                 if (string.Equals(text, _lastText, StringComparison.Ordinal))
                     return;
