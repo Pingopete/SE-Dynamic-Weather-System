@@ -14,9 +14,11 @@ Texture3D<float2> VeilNoise : register(t59);       // a block of noise with smal
 static const float2 VeilLong = float2(0.082, 0.0366), VeilFine = float2(0.068, 0.0202), VeilHeads = float2(0.065, 0.0588);
 
 // What the heads within `tail` metres down the wind have let fall on a place. bend: how far the far end of a tail lies aside, as a share of its length.
-float VeilTails(float3 at, float3 along, float3 aside, float size, float tail, float bend, uint many, float spot, float3 off)
+// coarse: how far apart the looks are in the middle of the tail at the most, metres. (Further apart than the heads are wide, and a fibre is a row of beads; nearer together than the map's spots is for nothing.)
+float VeilTails(float3 at, float3 along, float3 aside, float size, float tail, float bend, float coarse, float spot, float3 off)
 {
     float sum = 0.0, weight = 0.0, was = 0.0;
+    uint many = (uint)clamp(ceil(1.06 * tail / max(coarse, spot)), 6.0, 56.0);
     [loop] for (uint k = 0; k < many; k++)
     {
         // (Close together near the place and further apart the further off they are: what is far off counts for little, and is spread wide. Each look is as wide as the stretch it stands for.)
@@ -25,7 +27,7 @@ float VeilTails(float3 at, float3 along, float3 aside, float size, float tail, f
         float wide = till - was, counts = exp(-2.6 * far / tail) * wide;
         was = till;
         float3 q = at + along * far + aside * (bend * far * far / tail);
-        sum += counts * VeilNoise.SampleLevel(Tile, q / size + off, log2(max(max(0.4 * wide, spot) * 128.0 / size, 1.0))).x;
+        sum += counts * VeilNoise.SampleLevel(Tile, q / size + off, log2(max(max(0.55 * wide, spot) * 128.0 / size, 1.0))).x;
         weight += counts;
     }
 
@@ -37,16 +39,17 @@ float VeilTails(float3 at, float3 along, float3 aside, float size, float tail, f
 float VeilAt(float3 rel, float3 along, float3 up, float share, float spot, float one, float two, float tail, float strong, float3 off)
 {
     float3 aside = cross(up, along);
-    // (Great patches: here the fibres are long, there small heads stand by themselves in flocks; here the sheet is thicker, there thinner; and the tails bend one way or the other.
-    // The same two looks push the heads about by up to half a block: a block that comes again and again stands in rows else.)
-    float2 wide = VeilNoise.SampleLevel(Tile, rel / (one * 9.0) + off.zxy, 0.0), wider = VeilNoise.SampleLevel(Tile, rel / (one * 13.0) + off.yzx, 0.0);
-    float flocks = smoothstep(0.53, 0.68, wide.y), longer = lerp(1.0, 0.1, flocks), bend = (wider.y - 0.5) * 2.2;
-    float patches = (VeilNoise.SampleLevel(Tile, rel / (one * 5.0) + off.yzx + 0.4, 0.0).y - 0.5) / 0.14;
-    float3 at = rel + (along * (wide.y - 0.5) + aside * (wider.y - 0.5)) * (2.0 * one);
-    float a = (VeilTails(at, along, aside, one, tail, bend, 40, spot, off) - VeilLong.x) / VeilLong.y;
+    // (Great patches: here the fibres are long, there small heads stand by themselves in flocks; here the sheet is thicker, there thinner; and the tails bend one way or the other. All of them
+    // from the smaller copies of the noise, so that they change over many kilometres and nowhere quickly. The same two looks push the heads about by up to half a block: a block that comes
+    // again and again stands in rows else.)
+    float2 wide = VeilNoise.SampleLevel(Tile, rel / (one * 9.0) + off.zxy, 2.5), wider = VeilNoise.SampleLevel(Tile, rel / (one * 14.0) + off.yzx, 3.0);
+    float flocks = smoothstep(0.55, 0.68, wide.y), longer = lerp(1.0, 0.1, flocks), bend = (wider.y - 0.5) * 2.2;
+    float patches = (VeilNoise.SampleLevel(Tile, rel / (one * 5.0) + off.yzx + 0.4, 1.0).y - 0.5) / 0.14;
+    float3 at = rel + (along * (wide.y - 0.5) + aside * (wider.y - 0.5)) * (2.2 * one);
+    float a = (VeilTails(at, along, aside, one, tail, bend, 0.055 * one, spot, off) - VeilLong.x) / VeilLong.y;
     float2 fine = lerp(VeilFine, VeilHeads, flocks * flocks);
-    float b = (VeilTails(at, along, aside, two, 0.4 * tail * longer, bend, 28, spot, off.yzx + 0.21) - fine.x) / fine.y;
-    float f = strong * lerp(0.66 * a + 0.36 * b, 0.25 * a + 0.65 * b, flocks) + 0.6 * patches;
+    float b = (VeilTails(at, along, aside, two, 0.4 * tail * longer, bend, 0.13 * two, spot, off.yzx + 0.21) - fine.x) / fine.y;
+    float f = strong * lerp(0.66 * a + 0.36 * b, 0.35 * a + 0.5 * b + 0.25, flocks) + 0.6 * patches;
     // (How much of it has to be there for that share of the sky to be filled; a full sky is an even veil with faint fibres in it. It comes out of nothing softly: ice has no edge.)
     float least = -0.62 * log(share / (1.0 - share)) - 0.5, over = max(f - least, 0.0);
     return over * over / (over * over + 2.5) * lerp(0.7, 1.15, share);

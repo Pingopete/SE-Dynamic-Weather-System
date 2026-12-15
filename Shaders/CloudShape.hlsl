@@ -479,8 +479,9 @@ float HighAt(float3 p)
     {
         // (From high up a stretch is kilometres long and the sheet is thin: it is asked for where the stretch goes through it, not at the stretch's middle far over it or under it.)
         IceOff = (0.5 * (from + to) - y) / (2.0 * rises);
-        [branch] if (abs(IceOff) * length(LookWay) > 25.0 * nestH.z)
+        [branch] if (LookWide <= 0.0 && abs(IceOff) * length(LookWay) > 25.0 * nestH.z)
         {
+            // (Not for the looks toward the sun: they are short, and stand for more than the spot they fall on.)
             h = HighMap(p + LookWay * IceOff);
             deep = max(h.z, 1.0);
             y = (high - h.y) / deep;
