@@ -1,0 +1,585 @@
+using System;
+using System.Threading.Tasks;
+using VRageMath;
+
+namespace WeatherSurfaces
+{
+    /// <summary>
+    /// The cells of rising air. What cells there are, and how strong, large and old each is, is worked out from the seed,
+    /// the weather's clock and the conditions, and from nothing else: nothing is remembered from one time to the next, so
+    /// there is nothing to save, and a world loaded again has the cells it had.
+    /// </summary>
+    internal sealed unsafe class CellRule
+    {
+        // The three sizes of patch: small, medium, large. Shares of the weather's depth, and seconds at the stock planet's depth.
+        private static readonly float[] SpacingShare = { 0.16f, 0.45f, 1.1f }, LifeStock = { 900f, 1800f, 3600f };
+        private static readonly float[] Middling = { 0.55f, 0.85f, 0.95f }, Uneven = { 0.45f, 0.45f, 0.6f };
+        private static readonly float[] Tallest = { 1.7f, 2.2f, 2.4f };     // how many times as high as half its widest a cell can get
+        public const float StockDepth = 5700f;
+
+        public readonly float Radius, Depth;                // the low ground's radius and the weather's depth, metres
+        public readonly float[] Spacing = new float[3], Life = new float[3];
+        private readonly int[] _patches = new int[3];       // how many of each there are round the planet
+        private readonly uint _seed;
+        private readonly float _rowApart;                   // metres between rows
+        private readonly Vector3[] _frames, _across;        // where the wind is asked for the rows, and the way across it there
+        private readonly Boxes _frameBoxes = new Boxes();
+
+        private const double Golden = 0.6180339887498949;
+
+        public CellRule(float radius, float depth, uint seed, float sizeBy = 1f, float lifeBy = 1f)
+        {
+            Radius = radius;
+            Depth = depth;
+            _seed = seed;
+            for (int k = 0; k < 3; k++)
+            {
+                Spacing[k] = SpacingShare[k] * depth * sizeBy;
+                Life[k] = LifeStock[k] * (float)Math.Sqrt(depth / StockDepth) * lifeBy;
+                _patches[k] = (int)Math.Min(4.0 * Math.PI * radius * (double)radius / ((double)Spacing[k] * Spacing[k]), 1.9e9);
+            }
+
+            _rowApart = 0.55f * depth * sizeBy;
+            double frame = 10.0 * _rowApart;
+            int frames = (int)MathHelper.Clamp((float)(4.0 * Math.PI * radius * (double)radius / (frame * frame)), 12f, 60000f);
+            _frames = new Vector3[frames];
+            _across = new Vector3[frames];
+            var places = new Cell[frames];
+            for (int n = 0; n < frames; n++)
+                places[n].Way = _frames[n] = Lattice(n, frames);
+            _frameBoxes.Fill(places, frames, radius, 15f * _rowApart);
+        }
+
+        public int Patches(int kind) => _patches[kind];
+
+        // Place n of so many spread evenly over a sphere, with no poles and no seam: each is a golden turn further round than the last and a little lower.
+        private static Vector3 Lattice(int n, int of)
+        {
+            double y = 1.0 - (2.0 * n + 1.0) / of, turn = n * Golden;
+            turn -= Math.Floor(turn);
+            double flat = Math.Sqrt(Math.Max(1.0 - y * y, 0.0)), lon = turn * 2.0 * Math.PI - Math.PI;
+            return new Vector3((float)(flat * Math.Cos(lon)), (float)y, (float)(flat * Math.Sin(lon)));
+        }
+
+        private static uint Mix(uint h)
+        {
+            h ^= h >> 16;
+            h *= 0x7feb352du;
+            h ^= h >> 15;
+            h *= 0x846ca68bu;
+            return h ^ (h >> 16);
+        }
+
+        // Number n of the numbers that go with a draw, even from 0 up to 1.
+        private static float Unit(uint draw, uint n)
+        {
+            return Mix(draw + n * 0x9E3779B9u) * (1f / 4294967296f);
+        }
+
+        // The same, bell shaped about 0, one wide, held within 2.2.
+        private static float Bell(uint draw, uint n)
+        {
+            double one = 1.0 - Unit(draw, n), two = Unit(draw, n + 101u);
+            return MathHelper.Clamp((float)(Math.Sqrt(-2.0 * Math.Log(Math.Max(one, 1e-12))) * Math.Cos(2.0 * Math.PI * two)), -2.2f, 2.2f);
+        }
+
+        private static float Sat(float v) => v < 0f ? 0f : v > 1f ? 1f : v;
+
+        internal static float Ease(float from, float to, float v)
+        {
+            float t = Sat((v - from) / (to - from));
+            return t * t * (3f - 2f * t);
+        }
+
+        private static float Mixed(float a, float b, float t) => a + (b - a) * t;
+
+        // How high over the base a cell of a strength gets: up to the lid at strength 1, and through it by what is left over and by how unstable the air above is.
+        private static float Climb(float strength, float lid, float room, float unstable)
+        {
+            float over = Math.Max(strength - 1f, 0f);
+            float below = strength < 1f ? (1f - (float)Math.Exp(-1.3f * strength)) / 0.7275f : 1f + 0.08f * (1f - (float)Math.Exp(-2f * over));
+            return lid * below + Math.Max(room - lid, 0f) * (1f - (float)Math.Exp(-1.6f * over * unstable));
+        }
+
+        // A height held under a limit, smoothly.
+        private static float Held(float height, float most)
+        {
+            float part = height / most;
+            part *= part;
+            return height / (float)Math.Sqrt(Math.Sqrt(1f + part * part));
+        }
+
+        // Half a cell's natural width for its height: low heaps are wider than they are high, towers higher than they are wide.
+        private float Wide(float height)
+        {
+            return 0.5f * height * Mixed(1.9f, 0.75f, Sat(height / (0.7f * Depth)));
+        }
+
+        // How a cell grows and goes: its height, its width, and how much it counts in a sheet, by its age.
+        // (It widens first and then climbs; when no more air comes up it sinks together faster than it narrows, so that it ends flat and not as a spike.)
+        private static float GrowsTo(float age) => Ease(-0.05f, 0.42f, age) * (1f - 0.8f * Ease(0.62f, 1f, age));
+        private static float WidensTo(float age) => (float)Math.Sqrt(Ease(0f, 0.3f, age)) * (1f - Ease(0.78f, 1f, age));
+        private static float Ends(float age) => Ease(0f, 0.14f, age) * (1f - Ease(0.86f, 1f, age));
+
+        /// <summary>How high the even sheet stands over the base where the sky is full: the lid's height, or the layered deck's where that is what there is. (PSFloor in CloudMaps.hlsl works out the same.)</summary>
+        public static float SheetTop(ref Condition at, float depth)
+        {
+            float lid = Math.Max(at.Lid - at.Base, 0.02f * depth) * 0.86f;
+            return Mixed(lid, Math.Max(lid, at.Deck * 0.88f), at.Layered);
+        }
+
+        // Where the air that is at a place now will be so many seconds later (or was, if it is under nought), by the wind as it stands.
+        private Vector3 Carried(CellField air, Vector3 way, float seconds, int steps)
+        {
+            float dt = seconds / steps / Radius;
+            for (int n = 0; n < steps; n++)
+            {
+                Vector3 half = Vector3.Normalize(way + air.Wind(way) * (0.5f * dt));
+                way = Vector3.Normalize(way + air.Wind(half) * dt);
+            }
+
+            return way;
+        }
+
+        internal static readonly int Threads = MathHelper.Clamp(Environment.ProcessorCount / 4, 1, 4);
+
+        /// <summary>Every cell within reach of a place at the moment of `air`. `reach`: metres along the ground, for each size of patch.</summary>
+        public void Find(CellField air, Vector3 foot, float[] reach, CellSet into)
+        {
+            double clock = air.Clock;
+            into.Clock = clock;
+            into.Foot = foot;
+            for (int n = 0; n < _frames.Length; n++)
+            {
+                Vector3 across = Vector3.Cross(_frames[n], air.Wind(_frames[n]));
+                float length = across.Length();
+                _across[n] = length > 1e-3f ? across / length : Vector3.Zero;
+            }
+
+            for (int kind = 2; kind >= 0; kind--)
+            {
+                int count = Within(kind, foot, reach[kind], into), k = kind;
+                Cell[] cells = into.Cells[kind];
+                Parallel.For(0, Threads, part =>
+                {
+                    for (int n = (int)((long)count * part / Threads); n < (int)((long)count * (part + 1) / Threads); n++)
+                        Put(air, clock, ref cells[n]);
+                });
+                if (kind > 0)
+                    (kind == 2 ? into.Large : into.Medium).Fill(cells, count, Radius, Spacing[kind] * 1.25f);
+                // (The large ones are done first: the rest ask how strong the large ones near them are.)
+                Parallel.For(0, Threads, part =>
+                {
+                    var near = new int[512];
+                    for (int n = (int)((long)count * part / Threads); n < (int)((long)count * (part + 1) / Threads); n++)
+                        Shape(air, into, ref cells[n], k == 2, foot, near);
+                });
+            }
+        }
+
+        // Which patches of a size there are within reach: the same ones, in the same order, for the same place and reach.
+        private int Within(int kind, Vector3 foot, float reach, CellSet into)
+        {
+            into.Count[kind] = 0;
+            into.Reach[kind] = reach;
+            int of = _patches[kind], count = 0;
+            double lat = Math.Asin(MathHelper.Clamp(foot.Y, -1f, 1f)), a = reach / Radius;
+            double top = lat + a >= Math.PI / 2 ? 1.0 : Math.Sin(lat + a), bottom = lat - a <= -Math.PI / 2 ? -1.0 : Math.Sin(lat - a);
+            int first = Math.Max((int)Math.Floor((1.0 - top) * 0.5 * of - 0.5), 0), last = Math.Min((int)Math.Ceiling((1.0 - bottom) * 0.5 * of - 0.5), of - 1);
+            float near = (float)Math.Cos(Math.Min(reach / Radius, Math.PI));
+            double footLon = Math.Atan2(foot.Z, foot.X) / (2.0 * Math.PI) + 0.5;
+            // (How far round from the place a patch can be, in turns, for sixty-four slices of the band: most are passed over by this alone.)
+            const int slices = 64;
+            for (int slice = 0; slice < slices; slice++)
+            {
+                int from = first + (int)((last - first + 1L) * slice / slices), to = first + (int)((last - first + 1L) * (slice + 1) / slices) - 1;
+                if (from > to)
+                    continue;
+                double halfTurn = HalfTurn(foot, near, 1.0 - (2.0 * from + 1.0) / of, 1.0 - (2.0 * to + 1.0) / of);
+                for (int n = from; n <= to; n++)
+                {
+                    double turn = n * Golden;
+                    turn -= Math.Floor(turn);
+                    double off = Math.Abs(turn - footLon);
+                    if (Math.Min(off, 1.0 - off) > halfTurn)
+                        continue;
+                    Vector3 way = Lattice(n, of);
+                    if (Vector3.Dot(way, foot) < near)
+                        continue;
+                    if (count == into.Cells[kind].Length)
+                        Array.Resize(ref into.Cells[kind], into.Cells[kind].Length * 2);
+                    into.Cells[kind][count++] = new Cell { Patch = n, Kind = kind, Way = way };
+                }
+            }
+
+            return into.Count[kind] = count;
+        }
+
+        private static double HalfTurn(Vector3 foot, double near, double yOne, double yTwo)
+        {
+            double flat = Math.Sqrt(Math.Max(1.0 - foot.Y * (double)foot.Y, 0.0)), most = 0.0;
+            for (int n = 0; n <= 2; n++)
+            {
+                double y = yOne + (yTwo - yOne) * n * 0.5, r = Math.Sqrt(Math.Max(1.0 - y * y, 0.0));
+                if (r * flat < 1e-6)
+                    return 0.5;
+                double c = (near - y * foot.Y) / (r * flat);
+                if (c <= -1.0)
+                    return 0.5;
+                if (c < 1.0)
+                    most = Math.Max(most, Math.Acos(c) / (2.0 * Math.PI));
+            }
+
+            return most * 1.1 + 0.002;
+        }
+
+        // The patch's cell of this time: which round of the patch it is, how old it is, and where it has got to. (cell.Way comes in as the patch's own place.)
+        private void Put(CellField air, double clock, ref Cell cell)
+        {
+            int kind = cell.Kind;
+            uint key = Mix(Mix(_seed + (uint)kind * 0x9E3779B9u) ^ (uint)cell.Patch);
+            double period = Life[kind] * (0.75 + 0.5 * Unit(key, 2u)), phase = Unit(key, 1u), cycle = clock / period + phase;
+            cell.Round = (long)Math.Floor(cycle);
+            cell.Age = (float)(cycle - cell.Round);
+            cell.Born = (cell.Round - phase) * period;
+            cell.Ends = cell.Born + period;
+            cell.Draw = Mix(key ^ (uint)cell.Round * 0x85EBCA6Bu);
+
+            float spacing = Spacing[kind];
+            Vector3 way = cell.Way, east = Conditions.East(way), north = Vector3.Cross(east, way);
+            way = Vector3.Normalize(way + (east * (Unit(cell.Draw, 3u) - 0.5f) + north * (Unit(cell.Draw, 4u) - 0.5f)) * (0.9f * spacing / Radius));
+            if (kind > 0)
+            {
+                // Toward better ground: up the slope of rising air, by at most half the patch.
+                air.At(way, out _, out float pullE, out float pullN);
+                float pull = (float)Math.Sqrt(pullE * pullE + pullN * pullN) * spacing;
+                if (pull > 1e-4f)
+                    way = Vector3.Normalize(way + (east * pullE + north * pullN) * (0.45f * spacing * spacing / Radius / (1f + pull)));
+            }
+
+            cell.Way = Carried(air, way, (cell.Age - 0.5f) * (float)period, kind == 0 ? 2 : 3);
+            cell.Power = (1f - Ends(cell.Age)) * 0.5f * Spacing[2] * Spacing[2];
+        }
+
+        // How far a place is from the nearest rim between two large patches' own ground, metres, and how much the strong large cells near it hold it down.
+        private void Neighbours(CellSet set, Vector3 way, bool isLarge, int[] near, out float rim, out float held, out float lifted)
+        {
+            int got = set.Large.Near(way, near);
+            Cell[] large = set.Cells[2];
+            float best = float.MaxValue;
+            int nearest = -1;
+            held = lifted = 0f;
+            for (int n = 0; n < got; n++)
+            {
+                ref Cell one = ref large[near[n]];
+                float far = (one.Way - way).LengthSquared() * Radius * Radius, pd = far + one.Power;
+                if (pd < best)
+                {
+                    best = pd;
+                    nearest = near[n];
+                }
+
+                if (!isLarge && one.Strength > 1f && one.Radius > 0f)
+                {
+                    float off = (float)Math.Sqrt(far) / one.Radius;
+                    held = Math.Max(held, Sat((one.Strength - 1f) / 0.8f) * Ease(0.6f, 1f, off) * (1f - Ease(1.7f, 2.6f, off)));
+                }
+
+                if (!isLarge && one.Pool > 0.01f)
+                {
+                    // Over the cold air that a storm has left nothing rises; where that air pushes out under the warm, it lifts it.
+                    float off = (float)Math.Sqrt(far) / one.PoolRadius;
+                    held = Math.Max(held, one.Pool * (1f - Ease(0.75f, 1f, off)));
+                    lifted = Math.Max(lifted, one.Pool * Ease(0.8f, 1f, off) * (1f - Ease(1.1f, 1.4f, off)));
+                }
+            }
+
+            rim = Spacing[2];
+            if (nearest < 0)
+                return;
+            for (int n = 0; n < got; n++)
+            {
+                if (near[n] == nearest)
+                    continue;
+                ref Cell one = ref large[near[n]];
+                float apart = (one.Way - large[nearest].Way).Length() * Radius;
+                if (apart < 1f)
+                    continue;
+                float pd = (one.Way - way).LengthSquared() * Radius * Radius + one.Power;
+                rim = Math.Min(rim, (pd - best) / (2f * apart));
+            }
+        }
+
+        // Where a place is between two rows, 0 in the clear lane to 1 on the line: waves across the wind, each from the wind at one of a few widely spaced places, mixed by nearness. Where two meet that do not agree a row ends or forks, as real ones do.
+        private float Row(Vector3 way, int[] near)
+        {
+            float reach = 15f * _rowApart / Radius, one = 0f, two = 0f, k = MathHelper.TwoPi / _rowApart * Radius;
+            int got = _frameBoxes.Near(way, near);
+            for (int i = 0; i < got; i++)
+            {
+                int n = near[i];
+                Vector3 off = way - _frames[n];
+                float far = off.LengthSquared() / (reach * reach);
+                if (far >= 1f)
+                    continue;
+                float weight = (1f - far) * (1f - far), turn = k * Vector3.Dot(off, _across[n]) + Unit(_seed, 700u + (uint)n) * MathHelper.TwoPi;
+                one += weight * (float)Math.Cos(turn);
+                two += weight * (float)Math.Sin(turn);
+            }
+
+            float length = (float)Math.Sqrt(one * one + two * two);
+            return length > 1e-4f ? 0.5f + 0.5f * one / length : 1f;
+        }
+
+        // How the sky is shared out among the three sizes by what each comes to of itself here: the ground its cells cover against the ground of their patches, summed; and the medium ones' part.
+        private float Natural(ref Condition at, float lid, float room, out float medium)
+        {
+            float sum = medium = 0f;
+            for (int k = 0; k < 3; k++)
+            {
+                float wide = Math.Min(Wide(Held(Climb(Math.Max(at.Rising, 0f) * Middling[k], lid, room, at.Unstable), Tallest[k] * 0.45f * Spacing[k])), 0.45f * Spacing[k]) / Spacing[k], part = 3.1416f * 0.42f * wide * wide;
+                sum += part;
+                if (k == 1)
+                    medium = part;
+            }
+
+            return sum;
+        }
+
+        /// <summary>For cloud too small or too far to be drawn cell by cell: how much of the sky each size of cell fills here (shares that come to -ln(1 - Low)), and how high over the base its cells stand as a rule, metres.</summary>
+        public void Even(ref Condition at, int kind, out float thick, out float high)
+        {
+            float lid = Math.Max(at.Lid - at.Base, 0.02f * Depth), room = Math.Max(at.Top - at.Base, lid), all = Natural(ref at, lid, room, out _);
+            high = Held(Climb(Math.Max(at.Rising, 0f) * Middling[kind], lid, room, at.Unstable), Tallest[kind] * 0.45f * Spacing[kind]);
+            float wide = Math.Min(Wide(high), 0.45f * Spacing[kind]) / Spacing[kind];
+            thick = 3.1416f * 0.42f * wide * wide / Math.Max(all, 0.01f) * -(float)Math.Log(1f - Math.Min(Sat(at.Low), 0.985f));
+            high *= 0.75f;      // (taken over a cell's life and the roundness of its top)
+        }
+
+        // Works out how strong a cell is, how high and how wide, from the conditions where it is now.
+        private void Shape(CellField air, CellSet set, ref Cell cell, bool isLarge, Vector3 foot, int[] near)
+        {
+            int kind = cell.Kind;
+            air.At(cell.Way, out Condition at, out _, out _);
+            float lid = Math.Max(at.Lid - at.Base, 0.02f * Depth), room = Math.Max(at.Top - at.Base, lid);
+            float rising = Math.Max(at.Rising, 0f), low = Sat(at.Low);
+            cell.Base = at.Base;
+            cell.Freeze = at.Freeze;
+            if (low <= 0.002f)
+                return;
+
+            Neighbours(set, cell.Way, isLarge, near, out float rim, out float held, out float lifted);
+            cell.Rim = rim;
+            float closed = Sat(-at.Open), open = Sat(at.Open), rows = Sat(at.Rows), apart = Spacing[2];
+
+            // How much ground the cells have to cover here. Where they keep to rims or to rows there is less room for them, and they stand closer in it.
+            float share = Mixed(1f, 0.7f, open) * Mixed(1f, 0.5f, rows);
+            float wanted = -(float)Math.Log(1f - Math.Min(low / share, 0.985f)), natural = Natural(ref at, lid, room, out float naturalMedium);
+
+            // First more of the patches have a cell (active), then the cells get wider (swollen), then they run together (filled).
+            float asked = wanted / Math.Max(natural, 0.01f), active = 1f - (float)Math.Exp(-1.6f * asked), wider = (float)Math.Sqrt(Math.Max(asked / Math.Max(active, 0.05f), 1f));
+            float filled = Ease(1.35f, 2.6f, wider), swollen = Math.Min(wider, 1.35f), closing = Ease(0.93f, 0.995f, low);
+            filled *= 1f - rows * (1f - closing);       // (rows stay rows: they close only where the whole sky does)
+            cell.Filled = filled;
+
+            float rank = Unit(cell.Draw, 5u), keep = Ease(rank - 0.12f, rank + 0.12f, active * 1.24f - 0.12f);
+            keep *= 1f - open * Ease(0.13f * apart, 0.27f * apart, rim);
+            if (rows > 0.01f)
+                keep *= Mixed(1f, Ease(0.3f, 0.7f, Row(cell.Way, near)), rows);
+            if (!isLarge)
+                keep *= 1f - 0.8f * held;
+            keep = Sat(keep);
+
+            float strength = rising * Middling[kind] * (float)Math.Exp(Uneven[kind] * Bell(cell.Draw, 6u)) * (1f + 0.5f * lifted);
+            if (isLarge)
+            {
+                // What the patch's last cell was like, had it lived under the air as it is now: if it was a storm, its cold air lies here still and is spreading.
+                uint before = Mix(Mix(Mix(_seed + (uint)kind * 0x9E3779B9u) ^ (uint)cell.Patch) ^ (uint)(cell.Round - 1) * 0x85EBCA6Bu);
+                float last = Held(Climb(rising * Middling[2] * (float)Math.Exp(Uneven[2] * Bell(before, 6u)), lid, room, at.Unstable), Tallest[2] * 0.45f * apart);
+                cell.Pool = Ease(0.45f, 0.75f, last / Depth) * (1f - Ease(0.3f, 0.8f, cell.Age)) * Ease(Unit(before, 5u) - 0.12f, Unit(before, 5u) + 0.12f, active * 1.24f - 0.12f);
+                cell.PoolRadius = (0.4f + 0.75f * (float)Math.Sqrt(Sat(cell.Age / 0.6f))) * apart;
+                strength *= 1f - 0.6f * cell.Pool;
+            }
+
+            strength *= Mixed(0.5f, 1f, keep);
+            cell.Strength = strength * Ends(cell.Age);
+            // (No cell gets much higher than its patch lets it be wide: a narrow stream of rising air is mixed away into the air round it before it gets far.)
+            float widest = 0.45f * Spacing[kind], height = Held(Climb(strength, lid, room, at.Unstable), Tallest[kind] * widest);
+            float radius = Math.Min(Wide(height), widest) * swollen, spread = radius;
+
+            // A sheet. The medium cells carry it: each has a flat body that spreads until it runs together with its neighbours', as high as the lid (or as the deck of layered cloud, where that is what there is). The cells themselves stand out of it only as its lumps and swells, no higher over it than they are wide.
+            float even = Unit(cell.Draw, 7u), firm = filled * (1f - 0.75f * Sat(at.Unstable * Math.Max(rising - 0.6f, 0f)));
+            float body = filled * SheetTop(ref at, Depth);
+            height = Math.Max(height, body + filled * Math.Min(0.14f * body, 0.7f * radius) * (0.2f + 1.2f * even) * (1f - 0.75f * at.Layered));
+            body *= 0.88f + 0.24f * even;
+            if (kind == 0)
+                radius = Math.Max(radius, closed * filled * Spacing[0]);
+            if (kind == 1)
+            {
+                float rest = (asked / Math.Max(active, 0.05f) - swollen * swollen) * natural / Math.Max(naturalMedium, 0.005f) + swollen * swollen;
+                spread = Math.Max(Math.Min(radius / swollen * (float)Math.Sqrt(Math.Max(rest, 1f)), 1.45f * Spacing[1]), filled * Spacing[1] * 1.4f * Sat(wanted / 3.4f));
+            }
+
+            // Where the sky is quite full there are no bodies: one even sheet closes it, with the cells as its swells (PSFloor), and only what stands well out of it is drawn.
+            spread *= 1f - closing;
+
+            // Closed cells: none reaches over the rim of the large patch it stands in, which leaves a clear line along it.
+            if (closed > 0.01f)
+            {
+                float most = Math.Max(rim + apart * Mixed(-0.05f, 0.1f, Sat((low - 0.6f) / 0.4f)) + (1f - closed) * (1f - closed) * 2f * apart, 0f);
+                radius = Math.Min(radius, most);
+                spread = Math.Min(spread, most);
+            }
+
+            float grows = Mixed(GrowsTo(cell.Age), (float)Math.Sqrt(Ends(cell.Age)), filled), widens = Mixed(WidensTo(cell.Age), Ends(cell.Age), filled);
+            float there = 1f - Ease(0.9f, 1f, (cell.Way - foot).Length() * Radius / set.Reach[kind]);
+            cell.Height = height * grows * Mixed(0.4f, 1f, keep);
+            cell.Body = body * grows;
+            float shown = widens * (float)Math.Sqrt(keep) * there;
+            // (What would not show over the sheet is left out.)
+            cell.Radius = radius * shown * Mixed(1f, Ease(Mixed(0.02f, 0.2f, closing), Mixed(0.06f, 0.45f, closing), (height - body) / Math.Max(body, 1f)), filled * filled);
+            cell.Spread = spread * shown;
+            cell.Even = (2f * even - 1f) * Ends(cell.Age);
+            cell.Vigour = Sat(strength * 0.5f * (1f - Ease(0.55f, 0.9f, cell.Age))) * (1f - 0.7f * firm);
+            cell.Ragged = Sat(Ease(0.6f, 0.95f, cell.Age) * (1f - filled) + 0.3f * at.Dry * (1f - filled));
+            float deep = cell.Height / Depth;
+            cell.Rain = Ease(0.26f, 0.6f, deep) * Ease(0.3f, 0.42f, cell.Age) * (1f - Ease(0.8f, 0.97f, cell.Age)) * Sat(cell.Radius / (0.1f * Depth));
+            cell.Charge = Sat((at.Base + cell.Height - at.Freeze) / (0.35f * Depth) - 0.2f) * Sat(cell.Strength - 1f);
+            cell.Charge *= cell.Charge;
+            cell.Anvil = isLarge ? Ease(0.75f, 0.9f, cell.Height / Math.Max(room, 1f)) * Ease(0.3f, 0.5f, cell.Age) * (1f - Ease(0.9f, 1f, cell.Age)) : 0f;
+            // Rising air takes time to get up, and the wind higher up carries it off on the way: it leans by the shear over how fast it rises, 12 m/s for a cell of strength 1.
+            cell.Lean = Conditions.Along(cell.Way, at.ShearE, at.ShearN) * (0.35f / (12f * (float)Math.Sqrt(Math.Max(strength, 0.4f))));
+        }
+
+        // ---- from cells to domes ------------------------------------------------------------------------------------
+
+        public const int DomesMost = 120;
+
+        // How a cell is put together: columns that stand on the base (the first is the middle one, then a ring against it, then a ring of small low ones outside), and on their upper halves
+        // balls of cloud, where one bubble of rising air after another has come up and rolled out, and on those still smaller ones; and for a medium cell its part of a sheet.
+        private static readonly int[] Ring = { 3, 4, 5 }, Outer = { 0, 4, 6 }, Second = { 9, 30, 44 }, Third = { 0, 40, 60 }, Sheet = { 0, 10, 0 };
+
+        /// <summary>How many domes a cell of a kind is made of at the most.</summary>
+        public static int DomesOf(int kind) => 1 + Ring[kind] + Outer[kind] + Second[kind] + Third[kind] + Sheet[kind];
+
+        // One column, or one ball, about the cell's own middle: metres east and north, its half width, the height of its top, and for a ball the height of its middle.
+        private struct Piece
+        {
+            public float X, Y, Wide, High;
+        }
+
+        /// <summary>The domes of a cell at one moment, always in the same order, so that two moments can be joined. `least`: no column narrower than this is made and `leastBall`: no ball (its Radius is left 0), since it could not be seen.</summary>
+        public int Domes(ref Cell cell, float least, float leastBall, Dome[] into)
+        {
+            int kind = cell.Kind, count = DomesOf(kind), columns = 1 + Ring[kind] + Outer[kind], seconds = columns + Second[kind], thirds = seconds + Third[kind];
+            Vector3 east = Conditions.East(cell.Way), north = Vector3.Cross(east, cell.Way);
+            float tall = Math.Max(cell.Height, 1f), radius = cell.Radius, per = 1f / Radius, first = Unit(cell.Draw, 19u) * 6.283f;
+            float slim = Sat(tall / (1.5f * Math.Max(radius, 1f)) - 0.45f), grown = Ease(0.45f, 0.85f, tall / Depth);
+            Piece* made = stackalloc Piece[seconds];
+            // (Far off no ball would be wide enough to be drawn: then none is worked out.)
+            bool balls = 0.34f * radius > Math.Max(leastBall, 5f), lesser = 0.18f * radius > Math.Max(leastBall, 5f);
+            for (int n = 0; n < count; n++)
+            {
+                ref Dome dome = ref into[n];
+                dome = default(Dome);
+                if (n >= columns && n < seconds && !balls || n >= seconds && n < thirds && !lesser || n >= thirds && cell.Spread < 9f)
+                    continue;
+                uint own = (uint)n;
+                float a = Unit(cell.Draw, 30u + own), b = Unit(cell.Draw, 160u + own), c = Unit(cell.Draw, 290u + own), d = Unit(cell.Draw, 420u + own);
+                float x, y, wide, high, reach = 0f, waist = 0f;
+                if (n < columns)
+                {
+                    if (n == 0)
+                    {
+                        x = 0.1f * radius * (float)Math.Cos(first); y = 0.1f * radius * (float)Math.Sin(first);
+                        wide = 0.56f * radius;
+                        high = 0.93f * tall;
+                        waist = kind == 0 ? 0f : 0.1f * slim;
+                    }
+                    else
+                    {
+                        bool ring = n <= Ring[kind];
+                        float turn = first + (ring ? (n - 1 + 0.8f * a) / Ring[kind] : (n - 1 - Ring[kind] + 0.8f * a) / Outer[kind] + 0.07f) * 6.283f;
+                        float off = (ring ? 0.46f + 0.12f * c : 0.7f + 0.12f * c) * radius;
+                        x = off * (float)Math.Cos(turn); y = off * (float)Math.Sin(turn);
+                        wide = (ring ? 0.36f + 0.14f * b : 0.22f + 0.1f * b) * radius;
+                        high = (ring ? 0.46f + 0.36f * d + grown * (0.24f - 0.14f * d) : 0.22f + 0.28f * d + 0.12f * grown) * tall;     // (a great storm is a column: its turrets get nearly as high as it does)
+                        if (kind == 2)      // (The turrets of a large cell come up and sink each in its own time.)
+                            high *= 0.8f + 0.2f * (float)Math.Sin((cell.Age * (2.2f + 1.6f * a) + c) * 6.283f);
+                    }
+
+                    // (None is a flat brim: each is at least nearly as high as it is wide, as long as that is not the whole cell.)
+                    high = Math.Max(high, Math.Min(0.95f * wide, 0.7f * tall));
+                    high = Mixed(high, Math.Max(high, cell.Body * 0.96f + 0.6f * (tall - cell.Body)), cell.Filled);
+                    made[n] = new Piece { X = x, Y = y, Wide = wide, High = high };
+                    if (wide < Math.Max(n == 0 ? 0f : least, 5f))
+                        continue;
+                    if (n > 0)
+                        wide *= Ease(least, 1.5f * least, wide);
+                }
+                else if (n < thirds)
+                {
+                    // A bubble: it comes up at the crown, grows as it mixes with the air round it, is left behind down the side as the crown goes on up, and sinks back in. Then the next, elsewhere.
+                    bool second = n < seconds;
+                    float turns = (kind == 0 ? 1.6f : kind == 1 ? 3f : 5f) * (second ? 1f : 1.7f), at = cell.Age * turns + c, went = (float)Math.Floor(at), p = at - went;
+                    uint draw = Mix(cell.Draw + own * 0x9E3779B9u + (uint)(int)went * 0x632BE59Bu);
+                    float e = Unit(draw, 1u), f = Unit(draw, 2u), g = Unit(draw, 3u), size = Ease(-0.05f, 0.2f, p) * (1f - Ease(0.75f, 1.02f, p));
+                    if (second)
+                    {
+                        // On which column: the middle one for half of them, or one of the ring. And how far up it: 1 the top of its crown.
+                        int on = n % 3 == 0 ? 0 : 1 + (n - n / 3) % (kind == 0 ? Ring[0] : Ring[kind] + Outer[kind] / 2);
+                        Piece under = made[on];
+                        float round = Math.Min(under.Wide, under.High), side = Math.Max(0.7f * under.High - round, 0f), along = (1f - 0.6f * p - 0.3f * e) * (side + 1.35f * round), over = Math.Max(along - side, 0f) / round;
+                        float turn = on == 0 ? (n * 0.618034f + f * 0.4f) * 6.283f : (float)Math.Atan2(under.Y, under.X) + (f - 0.5f) * 3.6f;
+                        wide = (0.4f + 0.2f * g) * round * (0.7f + 0.3f * p) * size;
+                        float far = under.Wide * (over > 0f ? (float)Math.Cos(over) : 1f) - 0.35f * wide * (float)Math.Cos(over);
+                        x = under.X + far * (float)Math.Cos(turn); y = under.Y + far * (float)Math.Sin(turn);
+                        high = (over > 0f ? under.High - round + round * (float)Math.Sin(over) : under.High - round - side + along) - 0.35f * wide * (float)Math.Sin(over) + wide;
+                        made[n] = new Piece { X = x, Y = y, Wide = wide, High = high };
+                    }
+                    else
+                    {
+                        // On a ball of the second kind, on its outer and upper side.
+                        Piece under = made[columns + (n - seconds) % Second[kind]];
+                        float turn = (float)Math.Atan2(under.Y, under.X) + (f - 0.5f) * 3.4f, over = -0.25f + 1.6f * e;
+                        wide = (0.36f + 0.16f * g) * under.Wide * size;
+                        float far = under.Wide - 0.25f * wide;
+                        x = under.X + far * (float)Math.Cos(over) * (float)Math.Cos(turn); y = under.Y + far * (float)Math.Cos(over) * (float)Math.Sin(turn);
+                        high = under.High - under.Wide + far * (float)Math.Sin(over) + wide;
+                    }
+
+                    if (wide < Math.Max(leastBall, 5f))
+                        continue;
+                    wide *= Ease(leastBall, 1.5f * leastBall, wide);
+                    dome.Ball = 1f;
+                    reach = 0.9f * wide;
+                }
+                else
+                {
+                    // One round piece in the middle and nine lobes round it, some further out than others, so that its outline is not a circle.
+                    int k = n - thirds;
+                    float turn = first + (k + 0.8f * a) * 0.69813f, off = k == 0 ? 0f : (0.5f + 0.16f * b) * cell.Spread;
+                    x = off * (float)Math.Cos(turn); y = off * (float)Math.Sin(turn);
+                    wide = (k == 0 ? 0.62f : 0.22f + 0.16f * c) * cell.Spread * cell.Filled;
+                    high = cell.Body * (0.9f + 0.14f * d);
+                    if (wide < Math.Max(least, 5f))
+                        continue;
+                    wide *= Ease(least, 1.5f * least, wide);
+                }
+
+                dome.At = Vector3.Normalize(cell.Way + (east * x + north * y) * per);
+                dome.Radius = wide;
+                dome.Height = high;
+                dome.Leans = cell.Lean;
+                dome.Waist = waist;
+                dome.Turn = a * 6.283f;
+                dome.Vigour = cell.Vigour;
+                dome.Ragged = cell.Ragged;
+                dome.Rain = n < columns ? cell.Rain : 0f;
+                dome.Reach = reach;
+            }
+
+            return count;
+        }
+    }
+}

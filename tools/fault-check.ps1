@@ -10,6 +10,8 @@
 #     until it is told to try again (Faults.RetryAll, which the menu's Retry button and /ws retry call).
 # The light volume and the air grid are drawn for real (the made-up storm, place 5): while stopped the picture must be
 # the one with that part switched off, and after the retry it must be the ordinary picture again, pixel for pixel.
+# The new weather system's cloud is drawn for real as well (with Sky.TestNew, over a made-up scene): while it is stopped
+# the picture must be today's, and after the retry the new one's again, pixel for pixel.
 # The weather model's stepping thread is run for real too: it is made to die, is seen to be started again by the
 # game thread's watch, and is seen to step the weather afterwards.
 # The cloud drawing, cloud shadow in the game's sunlight, the weather model's update and the survey of the ground need the
@@ -246,6 +248,35 @@ public static class WsFaultCheck
 
         Drawn("the light volume", Part("LightVolume"), 1, "LightVolume", "TestNoVolume", written, plain, take);
         Drawn("the air grid", Part("AirGrid"), 2, "AirGrid", "TestNoAirGrid", written, plain, take);
+
+        // ---- the new weather system's cloud, drawn -----------------------------------------------------------------------
+        // (Thrown from its maps. The picture in which it is thrown has a sky with no cloud; from the next on the old weather is drawn, until it is tried again.)
+        Say("the new weather system's cloud:");
+        object newClouds = Part("NewClouds");
+        SetSky("TestScene", 10f);
+        SetSky("TestNew", -1f);
+        string today = take("new-off");
+        SetSky("TestNew", 1f);
+        string other = take("new-on");
+        int differs = Differing(today, other);
+        Must(differs > 0, "the picture is another with it switched on (" + differs + " pixels differ)");
+        Must(Differing(other, take("new-again")) == 0, "and it comes out the same twice");
+        Fault(12, 1);
+        take("new-thrown");
+        Must(Stopped(newClouds) && Times(newClouds) == 1 && GetSky("TestFaultTimes") == 0f && (Message(newClouds) ?? "").IndexOf("made for the test", StringComparison.Ordinal) >= 0,
+            "the fault stops it, with the message (" + Message(newClouds) + ")");
+        Must(Written() == written, "the settings file would be written the same");
+        Must(Differing(take("new-stopped"), today) == 0, "while it is stopped the picture is today's, pixel for pixel");
+        Wait(4f);
+        Must(Differing(take("new-still"), today) == 0 && Stopped(newClouds), "4 s on it is still stopped");
+        Wait(2f);
+        Must(Differing(take("new-back"), other) == 0 && !Stopped(newClouds) && Times(newClouds) == 1, "6 s on it is tried again and runs, and the picture is the new one, pixel for pixel");
+        Wait(200f);
+        Ladder("New weather system", newClouds, 12, "SkyModel", written, delegate { take("new-ladder"); });
+        Must(Differing(take("new-retried"), other) == 0, "after Retry the picture is the new one again, pixel for pixel");
+        SetSky("TestNew", 0f);
+        SetSky("TestScene", 0f);
+        Must(Differing(take("plain-after"), plain) == 0, "and with it put back as it was, the ordinary picture is the one it was at the start");
 
         // ---- the weather model's stepping thread -----------------------------------------------------------------------
         Say("the weather model's stepping thread:");
