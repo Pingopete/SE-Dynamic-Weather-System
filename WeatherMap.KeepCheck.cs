@@ -31,13 +31,18 @@ namespace WeatherSurfaces
             }
         }
 
-        /// <summary>The planet is come to, as Begin comes to a real one: what the world has of its weather is taken up, or it begins. True if it was taken up.</summary>
-        internal static bool TestCome()
+        /// <summary>
+        /// The planet is come to, as Begin comes to a real one: what the world has of its weather is taken up, or it begins. True if it
+        /// was taken up. (`asked`: only whether it would be.)
+        /// </summary>
+        internal static bool TestCome(bool asked = false)
         {
             Resolved.Fresh();
             ulong seed = SeedNew(TestSeed);
             WeatherMap come = Keep(true, 0L, seed, Planets.MadeUp().Sky.Radius, null);
             bool goesOn = come != null;
+            if (asked)
+                return goesOn;
             if (come == null)
             {
                 come = new WeatherMap { _new = true };
@@ -77,6 +82,15 @@ namespace WeatherSurfaces
         }
 
         internal static double TestModelClock => _now._clock;
+        internal static double TestShownClock
+        {
+            get
+            {
+                using (ConditionsView view = TestView())
+                    return view.Weather ? view.Clock : double.NaN;
+            }
+        }
+
         internal static float TestModelStep => _now._ordinary;
         internal static ulong TestModelSeed => _now._seed;
 
