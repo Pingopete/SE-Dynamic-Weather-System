@@ -161,6 +161,23 @@ namespace WeatherSurfaces
 
                 Equal(quick.Pack(), quickBack.Pack(), "and goes through the rest of it, and on");
 
+                // Left for a while, as a planet is: a short while is gone through in quick steps, and of a long one only the last.
+                foreach (double away in new[] { 3000.0, 400000.0 })
+                {
+                    WeatherMap gone = Unpack(middle, out _);
+                    double stood = gone._clock, cover = 0.0;
+                    gone.GoneBy(away);
+                    int quickly = gone._runInNew;
+                    for (; gone._runInNew > 0; gone._runInNew--)
+                        gone.Step();
+                    double off = gone._clock - stood - away;
+                    for (int at = 0; at < FN; at++)
+                        cover += gone._air.Cover[at] * FineCos[at / FineW] / (FN * 0.6366);
+                    gone._air.Pace(false, 0f);
+                    Line(off >= -0.01 && off < 600.0 && quickly <= RunInMost && cover > 0.02 && cover < 0.95 && gone.Print().Length > 0, "come back to after " + away.ToString("#,0", CultureInfo.InvariantCulture) + " s of its time, it has gone on: "
+                        + quickly + " quick steps, the clock " + off.ToString("0", CultureInfo.InvariantCulture) + " s past the moment, cloud over " + (100.0 * cover).ToString("0", CultureInfo.InvariantCulture) + "% of it");
+                }
+
                 // The two weathers' states beside each other: each is read for what it is, and neither is taken for the other.
                 WeatherMap today = new WeatherMap();
                 today.MakeUp();

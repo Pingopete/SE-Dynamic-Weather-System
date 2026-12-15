@@ -75,7 +75,7 @@ if ($New) {
     $sky = $plugin.GetType("WeatherSurfaces.Sky")
     $sky.GetField("TestNew", $all).SetValue($null, [single]1)
     if ($Ground) { $sky.GetField("TestGround", $all).SetValue($null, (Resolve-Path $Ground).Path) }
-    $wanted = 45
+    $wanted = 47
     Write-Output "The NEW weather."
 }
 
