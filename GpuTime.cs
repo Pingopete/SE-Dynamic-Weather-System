@@ -272,6 +272,99 @@ namespace WeatherSurfaces
                     + "; mark not ready: " + _notMark + (_notMark > 0 ? " (" + _notMarkName + ")" : "");
         }
 
+        /// <summary>
+        /// The same clock for the pictures that are drawn outside the game (Sky.TestParts): how long each pass of a frame takes the
+        /// card. Here its answers are waited for after every frame, since nobody is playing.
+        /// </summary>
+        public sealed class Parts : IDisposable
+        {
+            private readonly Device _device;
+            private readonly DeviceContext _context;
+            private readonly Query _whole;
+            private readonly List<Query> _at = new List<Query>();
+            private readonly List<string> _marked = new List<string>(), _order = new List<string>();
+            private readonly Dictionary<string, List<double>> _times = new Dictionary<string, List<double>>();
+
+            public Parts(Device device)
+            {
+                _device = device;
+                _context = device.ImmediateContext;
+                _whole = new Query(device, new QueryDescription { Type = QueryType.TimestampDisjoint });
+            }
+
+            /// <summary>The start of a frame.</summary>
+            public void Begin()
+            {
+                _marked.Clear();
+                _context.Begin(_whole);
+                Mark(null);
+            }
+
+            /// <summary>The end of a pass: the time since the mark before it is its own.</summary>
+            public void Mark(string name)
+            {
+                if (_marked.Count == _at.Count)
+                    _at.Add(new Query(_device, new QueryDescription { Type = QueryType.Timestamp }));
+                _context.End(_at[_marked.Count]);
+                _marked.Add(name);
+            }
+
+            /// <summary>The end of a frame. Its times are kept only if they are to count (not those of the frames a picture is first built up from).</summary>
+            public void End(bool counts)
+            {
+                _context.End(_whole);
+                Span whole;
+                while (!_context.GetData(_whole, AsynchronousFlags.None, out whole))
+                    _device.DeviceRemovedReason.CheckError();
+                long last = 0;
+                for (int m = 0; m < _marked.Count; m++)
+                {
+                    long at;
+                    while (!_context.GetData(_at[m], AsynchronousFlags.None, out at))
+                        _device.DeviceRemovedReason.CheckError();
+                    if (counts && _marked[m] != null && whole.Disjoint == 0 && whole.Frequency > 0)
+                    {
+                        if (!_times.TryGetValue(_marked[m], out List<double> times))
+                        {
+                            _times[_marked[m]] = times = new List<double>();
+                            _order.Add(_marked[m]);
+                        }
+
+                        times.Add((at - last) * 1000.0 / whole.Frequency);
+                    }
+
+                    last = at;
+                }
+            }
+
+            /// <summary>Each pass: its time in the middle one of all the frames, on average, and at the most; and the passes together, on average.</summary>
+            public string Said()
+            {
+                var said = new StringBuilder();
+                double all = 0.0;
+                foreach (string name in _order)
+                {
+                    List<double> times = _times[name];
+                    double sum = 0.0;
+                    foreach (double one in times)
+                        sum += one;
+                    times.Sort();
+                    all += sum / times.Count;
+                    said.Append(string.Format(CultureInfo.InvariantCulture, "; {0} {1:0.000} ({2:0.000}, {3:0.000})", name, times[times.Count / 2], sum / times.Count, times[times.Count - 1]));
+                }
+
+                return string.Format(CultureInfo.InvariantCulture, "\n  by the card's clock, ms a frame, the middle one of {0} (mean, most): ", _order.Count > 0 ? _times[_order[0]].Count : 0) + said.ToString().TrimStart(';', ' ')
+                    + string.Format(CultureInfo.InvariantCulture, "; together {0:0.000}", all);
+            }
+
+            public void Dispose()
+            {
+                _whole.Dispose();
+                foreach (Query one in _at)
+                    one.Dispose();
+            }
+        }
+
         public static void Release()
         {
             lock (Sync)

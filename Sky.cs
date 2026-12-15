@@ -7529,6 +7529,7 @@ float4 PSVolumeCopy(VOut i) : SV_Target
         //   TestHardware  1: drawn by the graphics card, not by the processor standing in for one (far quicker; not the same to the last bit).
         //   TestMove, TestSide  metres the camera goes forward / to its right between one measured frame and the next (TestFlicker frames).
         //   TestPan       degrees it turns (about straight up) between them.
+        //   TestStart     the camera (and the new weather's clock) begins as far on as it gets in so many frames: what a frame of the moving picture ought to be, as a still (SkyNew.cs; TestParts and TestClockRate are there too).
         //   TestDriftStep how far the drifting goes on between them (the game: about 1/(64 * 50 * 60) a frame at its usual pace).
         //   TestKeep      1: every measured frame is saved, as <name>-000.png and so on, not the last alone.
         //   TestWall      metres: a flat solid wall that far in front of where the camera starts, facing it, standing still as the camera moves.
@@ -8252,7 +8253,7 @@ float4 PSVolumeCopy(VOut i) : SV_Target
                 rounds = Math.Min(Math.Max(rounds, 2 * block * block + (int)(3f * trueFrames)), 400);
             }
             float[] lightSum = flicker ? new float[wide * tall] : null, lightSquares = flicker ? new float[wide * tall] : null, lightLast = flicker ? new float[wide * tall] : null, lightMoved = flicker ? new float[wide * tall] : null;
-            string flickerSaid = "";
+            string flickerSaid = "", partsSaid = "";
             bool dusk = place == 4;
             if (dusk)
                 place = 2;
@@ -8526,6 +8527,7 @@ float4 PSVolumeCopy(VOut i) : SV_Target
                         SampleDescription = new SampleDescription(1, 0), Usage = ResourceUsage.Default, BindFlags = BindFlags.ShaderResource,
                     }))
                     using (var wallView = new ShaderResourceView(device, wallPicture))
+                    using (GpuTime.Parts parts = TestParts > 0.5f ? new GpuTime.Parts(device) : null)
                     {
                         // (What is solid in view: nothing, or the made-up wall, or the made-up ground.)
                         ShaderResourceView solidView = solid ? wallView : emptyView;
@@ -8555,8 +8557,8 @@ float4 PSVolumeCopy(VOut i) : SV_Target
                         for (int shot = 0; shot < shots; shot++)
                         {
                         // Where the camera has got to by this measured frame, and which way it has turned (it stands still while the picture is first built up).
-                        Vector3 gone = startForward * (TestMove * shot) + startRight * (TestSide * shot);
-                        float turned = MathHelper.ToRadians(TestPan) * shot;
+                        Vector3 gone = startForward * (TestMove * (shot + TestStart)) + startRight * (TestSide * (shot + TestStart));
+                        float turned = MathHelper.ToRadians(TestPan) * (shot + TestStart);
                         forward = TurnedAbout(startForward, out_, turned);
                         right = TurnedAbout(startRight, out_, turned);
                         up = TurnedAbout(startUp, out_, turned);
@@ -8692,12 +8694,13 @@ float4 PSVolumeCopy(VOut i) : SV_Target
                                 return "dumped: " + path + ".constants";
                             }
 
+                            parts?.Begin();
                             context.UpdateSubresource(ref data, _constants);
                             if (_newIn)
                             {
                                 // (The weather's clock goes on from one measured frame to the next if it is asked to: TestClockRate. While it does, and while the camera moves, the maps are drawn turn by turn, as in the game.)
                                 if (TestClockRate > 0f)
-                                    Conditions.HoldClock(TestSceneClock + TestClockRate / 60.0 * shot, TestClockRate);
+                                    Conditions.HoldClock(TestSceneClock + TestClockRate / 60.0 * (shot + TestStart), TestClockRate);
                                 CloudsRun(device, context, ref data, shot == 0 || !flicker, true);
                             }
                             else
@@ -8705,9 +8708,12 @@ float4 PSVolumeCopy(VOut i) : SV_Target
                                 CellsRun(device, context, ref data);
                                 SpanRun(device, context, ref data);
                             }
+                            parts?.Mark("the cloud's maps");
                             // (The light volume, all of it at once on the first go: there are no frames here to spread it over.)
                             VolumeRun(device, context, ref data, new Vector3D(data.Planet.X, data.Planet.Y, data.Planet.Z), Vector3D.Zero, ballRadius, round == 0);
+                            parts?.Mark("the light volume");
                             AirRun(device, context, ref data, null, null, wide, tall);
+                            parts?.Mark("the air grid");
                             ShapeRun(device, context, ref data, round == 0 || TestDriftStep != 0f);
                             _testData = data;
 
@@ -8729,6 +8735,7 @@ float4 PSVolumeCopy(VOut i) : SV_Target
                                 context.OutputMerger.SetRenderTargets((RenderTargetView)null);
                             }
 
+                            parts?.Mark("the rain");
                             context.OutputMerger.SetRenderTargets((DepthStencilView)null, _nowTarget, _farTarget, _airTarget, _behindTarget, _upToTarget, _flashTarget);
                             context.Rasterizer.SetViewport(0, 0, smallWide, smallTall);
                             context.PixelShader.Set(_walk);
@@ -8765,6 +8772,7 @@ float4 PSVolumeCopy(VOut i) : SV_Target
                             }
                             else
                                 context.Draw(3, 0);
+                            parts?.Mark("the walk");
 
                             if (TestCount > 0.5f)
                             {
@@ -8823,6 +8831,8 @@ float4 PSVolumeCopy(VOut i) : SV_Target
                             context.PixelShader.SetShaderResource(24, _rainFarView);
                             context.PixelShader.SetShaderResource(25, KeptRainView[kept]);
                             context.Draw(3, 0);
+                            parts?.Mark("the keeping");
+                            parts?.End(flicker ? shot > 0 : round >= 2);
                             foreach (int slot in new[] { 3, 4, 5, 6, 11, 16, 17, 18, 19, 20, 23, 24, 25 })
                                 context.PixelShader.SetShaderResource(slot, null);
                             context.OutputMerger.SetRenderTargets((RenderTargetView)null);
@@ -9064,6 +9074,9 @@ float4 PSVolumeCopy(VOut i) : SV_Target
                         context.UnmapSubresource(read, 0);
                         }
 
+                        if (parts != null)
+                            partsSaid = (_newIn ? "\n  " + CloudMaps.Says() : "") + parts.Said();
+
                         if (flicker)
                         {
                             // In figures: over the pixels that changed at all, how far one moves from one frame to the next
@@ -9101,7 +9114,7 @@ float4 PSVolumeCopy(VOut i) : SV_Target
                     Release();
                 }
 
-                return "ok: " + path + _planetSaid + flickerSaid + _shadowSaid + _tallySaid + _shapeSaid + (_walkTimed > 0 ? string.Format(System.Globalization.CultureInfo.InvariantCulture, "\n  the walk: {0:0.000} ms a frame for {1} x {2} lines of sight (mean of {3} frames{4}), the quickest {5:0.000}", _walkMs / _walkTimed, smallWide, smallTall, _walkTimed, TestHardware > 0.5f ? ", on the card" : ", on the processor standing in for the card: not the card's time", _walkLeast) : "") + (TestProbe > 0.5f ? TestProbeSaid + "\n  (a white surface in the sun reads " + WeatherState.SunGives + ")" : "");
+                return "ok: " + path + _planetSaid + flickerSaid + partsSaid + _shadowSaid + _tallySaid + _shapeSaid + (_walkTimed > 0 ? string.Format(System.Globalization.CultureInfo.InvariantCulture, "\n  the walk: {0:0.000} ms a frame for {1} x {2} lines of sight (mean of {3} frames{4}), the quickest {5:0.000}", _walkMs / _walkTimed, smallWide, smallTall, _walkTimed, TestHardware > 0.5f ? ", on the card" : ", on the processor standing in for the card: not the card's time", _walkLeast) : "") + (TestProbe > 0.5f ? TestProbeSaid + "\n  (a white surface in the sun reads " + WeatherState.SunGives + ")" : "");
             }
             catch (Exception ex)
             {
