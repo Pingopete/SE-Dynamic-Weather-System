@@ -92,21 +92,22 @@ cbuffer WS_Extra : register(b12)
     float4 ws_more;             // x = how well frost on glass holds against wind (1 normal), y = how many lamps follow, z = how strongly drops glint from them, w = how much mist has gathered on glass
     WS_Light ws_lights[8];
     float4 ws_last;             // y = how far frost has built up in full rain, z = how far mist has (both 0 to 1); x = the share of the rain that gets round as spray to surfaces it does not fall on (must match DropSim.Exposure), w = 1 when set
-    float4 ws_landAt;           // where rain has landed on the ground round the camera (Land.cs): xyz = the middle of the square from the camera, w = half its side in metres (0 = there is none)
-    float4 ws_landEast;         // xyz = which way east runs along it, w = how many cells it is across
-    float4 ws_landNorth;        // xyz = which way north runs along it
-    float4 ws_land[256];        // the cells, four to a vector, row by row. Each is two things in one number: how much snow lies there in its whole part (0 to 1023), how wet the ground is in its fraction
+    float4 ws_landAt;           // (Not in use any more, and left where they are so that nothing after them moves: a square of ground round the camera,
+    float4 ws_landEast;         // which what lies on the ground was drawn from before there was a record of the whole planet. Nought in w: there is none.)
+    float4 ws_landNorth;
+    float4 ws_land[256];
     float4 ws_wet;              // x = how far off wet ground still shines (metres; 0 = any distance), y = how much of flat wet ground stands in puddles (0 = none), z = how much of the light from all round is left to what is indoors, w = 1 when the sky's light is in use
     float4 ws_wet2;             // x = how big puddles are (1 = hollows of some three metres), y = how much of flat ground they can come to cover (0 to 1), z = how glossy wet ground and wet surfaces get short of a puddle (0 to 1), w = over a half when set, and then how bright snow on the ground is (1 = as it is)
-    float4 ws_landAt2;          // the same further off, in wider cells (for hills and mountains seen at a distance): the middle of that square from the camera, w = half its side (0 = none)
-    float4 ws_landEast2;        // xyz = which way east runs along it, w = how many cells it is across
-    float4 ws_landNorth2;       // xyz = which way north runs along it, w = how far off what has landed is drawn in full, metres (and ws_landNorth.w: the stretch it fades out over beyond that)
-    float4 ws_land2[256];       // its cells, as ws_land
+    float4 ws_landAt2;          // (And the same for a second, wider square.)
+    float4 ws_landEast2;
+    float4 ws_landNorth2;
+    float4 ws_land2[256];
     float4 ws_wetOn[18];        // how wet each thing is: a pair of vectors (its +X +Y +Z sides, then its -X -Y -Z ones) for the ground where the camera is, and then for each entry in turn
     float4 ws_snowOn[18];       // how much snow lies on it, the same way
     float4 ws_dustOn[18];       // and how much dust
     float4 ws_loose;            // how much there is about of each that is loose, as it falls now: x = rain, y = snow, z = dust (0 to 1); w = 1 when set
     float4 ws_look[4];          // how snow looks lying on a surface, and then how dust does, two vectors each: colour and how glossy; x = how much of a surface a full cover hides, y = how much sooner creases fill, z = how much darker it is when wet
+    float4 ws_lies;             // the record of what lies on the planet's ground (WS_Record): x = how many cells it has round the planet, y = how many from pole to pole, z = 1 when what is coming down on the ground is there to be read too (WS_Falling), w = 1 when there is a record of the ground of the planet given above
 };
 
 // Every sealed-room map side by side along X. One value per grid cell: how much of the
@@ -118,10 +119,14 @@ Texture3D<float> WS_SealedMap : register(t40);
 Texture2DArray<float4> WS_Water : register(t41);
 SamplerState WS_WaterSampler : register(s12);
 
-// The planet's own record of what lies on its ground, as the sky's shaders are given it (Sky.cs: r = how much of what
-// falls is snow, g = how much snow lies, b = how wet the ground is). Read by the ground fault view alone
-// (WS_GroundRecord), and bound only while that view is on: at any other time there is nothing in this slot.
+// What lies on the ground, the whole planet over (GroundRecord.cs): red = how wet it is, green = how much snow lies on it,
+// blue = how much dust, 0 to 1 each. A cell to each of so many steps round the planet and from pole to pole; the first row
+// is at the north pole, and the first column where the longitude is half a turn back from the world's X axis.
 Texture2D<float4> WS_Record : register(t42);
+
+// The same for what is coming down on it just now: rain, snow, dust. Read by a ground fault view alone, and bound only
+// while that view is on: at any other time there is nothing in this slot.
+Texture2D<float4> WS_Falling : register(t43);
 
 // The camera offset the plugin sends is wrapped to this many metres, so every noise
 // lattice below must repeat on a period that divides it (period = 256 * cells per metre).
@@ -205,7 +210,8 @@ static const bool WS_SKINNED = false;
 
 // Finds the tracked object this pixel belongs to and returns its build-up for the direction
 // the surface faces (x = wet, y = snow, z = dust). Terrain always uses the ground's build-up,
-// but still asks a grid's map whether it is inside a sealed room.
+// where the camera is (and WS_Amount puts the planet's record in its place), but still asks a grid's map whether it is inside
+// a sealed room.
 //   shelter.x = how much of the build-up is kept out here: 1 inside a sealed room, 0 in the
 //               open (or with no map), in between while a room is filling or clearing
 //   shelter.y = 1 when inside a mapped grid
@@ -213,87 +219,81 @@ static const bool WS_SKINNED = false;
 //   most      = the deepest side of the same record, for each of the three
 float3 WS_Lookup(float3 camRel, float3 n, float3 geomN, float probe, bool terrain, bool shelterOn, out float3 shelter, out float3 most);
 
-// What has landed on the ground at a place, from the two squares of ground the plugin keeps (Land.cs): x = how wet it is,
-// y = how much snow lies on it (each 0 to 1), z = 1 (or -1 if there are no squares). Between the four nearest cells,
-// eased from one to the next so the cells do not show. The near square where it reaches; towards its rim it gives way to
-// the far one, and that towards its own rim to nothing, so neither has an edge to see.
-float2 WS_LandOpen(float held)
+// Which way is up on the planet's ground at a place. The one the game gives (WS_UP) is up where the camera is, and the
+// ground goes by its own: a kilometre off on a planet of ten it is already six degrees out, which is more than a puddle may
+// lean, and from orbit the ground at the planet's edge stands upright to it.
+float3 WS_UpAt(float3 camRel)
 {
-    return float2(frac(held), floor(held) / 1023.0);
+    // (With this set, for comparing only: up as it was, the same everywhere. tools/overlay-check.ps1.)
+#ifndef WS_GROUND_AS_BEFORE
+    if (ws_planet.w > 0.0)
+        return normalize(camRel - ws_planet.xyz);
+#endif
+    return WS_UP;
 }
 
-float2 WS_LandCell(int2 c)
+// Where a direction from the planet's middle is in the cells of the record: whole numbers are the edges between them.
+// (The latitude comes of two sides of the triangle and not of one, since an arc sine taken near a pole is hundreds of
+// metres out. Straight over a pole there is no longitude and any will do, but the arc tangent of nothing and nothing is not
+// a number.)
+float2 WS_CellsAt(float3 way)
 {
-    int side = (int)(ws_landEast.w + 0.5);
-    c = clamp(c, 0, side - 1);
-    int i = c.x + c.y * side;
-    return WS_LandOpen(ws_land[i >> 2][i & 3]);
+    float2 level = max(abs(way.x), abs(way.z)) < 1e-9 ? float2(1e-9, 0.0) : way.xz;
+    return float2((atan2(level.y, level.x) / 6.28318531 + 0.5) * ws_lies.x, (0.5 - atan2(way.y, length(level)) / 3.14159265) * ws_lies.y);
 }
 
-float2 WS_LandCell2(int2 c)
+// The record at a place. The plugin itself reads it by the same formula (GroundRecord.At: keep the two alike;
+// tools/ground-check.ps1 sets one against the other). It is read between the nine cells nearest, each counting for more the
+// nearer it is, along the curve that three evenly spread weights make (a quadratic B-spline), which has no corner and no
+// crease in it anywhere, so that the cells do not show: half a kilometre wide and more, they would. Over a pole the next row
+// is the same row on the far side.
+float3 WS_RecordAt(Texture2D<float4> record, float3 way)
 {
-    int side = (int)(ws_landEast2.w + 0.5);
-    c = clamp(c, 0, side - 1);
-    int i = c.x + c.y * side;
-    return WS_LandOpen(ws_land2[i >> 2][i & 3]);
-}
+    int wide = (int)(ws_lies.x + 0.5);
+    int tall = (int)(ws_lies.y + 0.5);
+    float2 at = WS_CellsAt(way);
+    int2 cell = (int2)floor(at);
+    float2 f = at - cell;
+    float3 columns = float3(0.5 * (1.0 - f.x) * (1.0 - f.x), 0.75 - (f.x - 0.5) * (f.x - 0.5), 0.5 * f.x * f.x);
+    float3 rows = float3(0.5 * (1.0 - f.y) * (1.0 - f.y), 0.75 - (f.y - 0.5) * (f.y - 0.5), 0.5 * f.y * f.y);
+    float3 sum = float3(0.0, 0.0, 0.0);
 
-float3 WS_Landed(float3 camRel)
-{
-    if (ws_landAt.w < 1.0)
-        return float3(0.0, 0.0, -1.0);
-
-    // (Beyond the squares nothing is known of what has landed, and the ground there is left as it is.)
-    float2 held = float2(0.0, 0.0);
-    float inside = 0.0;
-    float3 d = camRel - ws_landAt.xyz;
-    float2 uv = float2(dot(d, ws_landEast.xyz), dot(d, ws_landNorth.xyz)) / (2.0 * ws_landAt.w) + 0.5;
-    if (all(uv >= 0.0) && all(uv <= 1.0))
+    [unroll]
+    for (int j = 0; j < 3; j++)
     {
-        float2 p = uv * ws_landEast.w - 0.5;
-        float2 f = frac(p);
-        int2 c = (int2)floor(p);
-        f = f * f * (3.0 - 2.0 * f);
-        held = lerp(lerp(WS_LandCell(c), WS_LandCell(c + int2(1, 0)), f.x), lerp(WS_LandCell(c + int2(0, 1)), WS_LandCell(c + int2(1, 1)), f.x), f.y);
-        float2 rim = min(uv, 1.0 - uv);
-        inside = saturate(min(rim.x, rim.y) * 12.0);
-    }
-
-    [branch]
-    if (inside < 1.0)
-    {
-        float2 further = float2(0.0, 0.0);
-        if (ws_landAt2.w >= 1.0)
+        int row = cell.y + j - 1;
+        int over = 0;
+        if (row < 0 || row >= tall)
         {
-            d = camRel - ws_landAt2.xyz;
-            uv = float2(dot(d, ws_landEast2.xyz), dot(d, ws_landNorth2.xyz)) / (2.0 * ws_landAt2.w) + 0.5;
-            if (all(uv >= 0.0) && all(uv <= 1.0))
-            {
-                float2 p = uv * ws_landEast2.w - 0.5;
-                float2 f = frac(p);
-                int2 c = (int2)floor(p);
-                f = f * f * (3.0 - 2.0 * f);
-                further = lerp(lerp(WS_LandCell2(c), WS_LandCell2(c + int2(1, 0)), f.x), lerp(WS_LandCell2(c + int2(0, 1)), WS_LandCell2(c + int2(1, 1)), f.x), f.y);
-                // (Giving way to nothing gradually, over the outer half of its reach: from sixteen kilometres off to thirty-two.
-                // Over its outer twelfth, the snow on far country ended at what looked like a line.)
-                float2 rim = min(uv, 1.0 - uv);
-                float fades = saturate(min(rim.x, rim.y) * 10.0);
-                further *= fades * fades * (3.0 - 2.0 * fades);
-            }
+            row = row < 0 ? -1 - row : 2 * tall - 1 - row;
+            over = wide / 2;
         }
 
-        held = lerp(further, held, inside);
+        [unroll]
+        for (int i = 0; i < 3; i++)
+            sum += record.Load(int3((cell.x + i - 1 + over + wide) & (wide - 1), row, 0)).rgb * (columns[i] * rows[j]);
     }
 
-    // How far off it is drawn is set: in full out to so far (ws_landNorth2.w), and thinning away to nothing over a stretch
-    // beyond that (ws_landNorth.w). The far square is laid out to cover both.
-    if (ws_landNorth2.w > 1.0)
-    {
-        float gone = saturate((ws_landNorth2.w + ws_landNorth.w - length(camRel)) / max(ws_landNorth.w, 1.0));
-        held *= gone * gone * (3.0 - 2.0 * gone);
-    }
+    return sum;
+}
 
-    return float3(held, 1.0);
+// What lies on the ground at a place: x = how wet it is, y = how much snow is on it, z = how much dust, 0 to 1 each. As it
+// is kept, with nothing taken off: no fade by distance and no edge, since it is the planet's and not the camera's. Nothing
+// where there is no record.
+float3 WS_Landed(float3 camRel)
+{
+    float3 landed = float3(0.0, 0.0, 0.0);
+    [branch]
+    if (ws_lies.w > 0.5 && ws_planet.w > 0.0)
+        landed = WS_RecordAt(WS_Record, normalize(camRel - ws_planet.xyz));
+    return landed;
+}
+
+// How much of what lies there a piece of ground holds, by how steep it is: all of it up to about forty degrees, less and
+// less from there, none on a face steeper than seventy. So a mountain is white on its shoulders and bare on its cliffs.
+float WS_Holds(float3 camRel, float3 geomN)
+{
+    return saturate((dot(geomN, WS_UpAt(camRel)) - 0.3) / 0.45);
 }
 
 float3 WS_Lookup(float3 camRel, float3 n, float3 geomN, float probe, bool terrain, bool shelterOn, out float3 shelter, out float3 most)
@@ -433,9 +433,9 @@ bool WS_Active(bool terrain)
 //   most    = the same on the deepest side of the same object
 //   loose   = how much loose snow (x) and dust (y) there is about, for the specks on sides that are not collecting
 //   shelter = see WS_Lookup
-// (What WS_Amount found had landed on the ground at the pixel it was last asked about: x wet, y snow, z = 1 if the squares of
-// ground are there to go by, -1 if not. Kept for WS_Apply, which draws the two of them apart.)
-static float3 WS_landNow = float3(0.0, 0.0, -1.0);
+// (What WS_Amount found to lie on the ground at the pixel it was last asked about: x wet, y snow, z dust. Kept for WS_Apply,
+// which draws what lies over the ground apart from the wet.)
+static float3 WS_landNow = float3(0.0, 0.0, 0.0);
 
 void WS_Amount(float3 camRel, float3 n, float3 geomN, bool terrain, out float3 laid, out float3 most, out float2 loose, out float3 shelter)
 {
@@ -457,24 +457,22 @@ void WS_Amount(float3 camRel, float3 n, float3 geomN, bool terrain, out float3 l
         laid = WS_Lookup(camRel, n, geomN, tProbe, terrain, shelterOn, shelter, most);
         loose = ws_loose.yz;
 
-        // The ground is wet where rain has landed on it, not all alike for as far as can be
-        // seen: where a shower has passed and not beside it. How much has landed at this spot
-        // comes from the plugin's square of ground; which faces of a slope took more of it (the
-        // side turned to the wind) is kept from the build-up worked out where the camera is,
-        // where there is any, and otherwise the ground is taken to be wetted evenly.
+        // The ground is as the planet's record has it, place by place: wet where a shower has passed and dry beside it,
+        // white where snow has lain since a storm nobody saw, whatever is falling where the camera is.
         if (terrain)
         {
-            // (The snow is the squares' too, and not the camera's: how much of it lies on a face goes by how steep that
-            // is, which WS_Apply works out. Dust the squares do not hold yet, and it stays the camera's.)
-            float3 landed = WS_Landed(camRel);
-            landed.xy *= here;
-            WS_landNow = landed;
-            if (landed.z >= 0.0)
-            {
-                float share = most.x > 0.02 ? saturate(laid.x / most.x) : 1.0;
-                laid.xy = float2(landed.x * share, 0.0);
-                most.xy = float2(landed.x, 0.0);
-            }
+            WS_landNow = WS_Landed(camRel) * here;
+
+            // How much of the snow and dust lies on a face goes by how steep that is, which WS_Apply works out. Wet ground is
+            // wet on every face; but close by, where the rain that fell is the rain that fell on everything else here, the
+            // faces that were turned to the wind took more of it: that share is from what has built up where the camera is.
+            // It says nothing about ground far off, where the wind was another.
+            float share = most.x > 0.02 ? saturate(laid.x / most.x) : 1.0;
+#ifndef WS_GROUND_AS_BEFORE
+            share = lerp(share, 1.0, saturate((length(camRel) - 500.0) / 1500.0));
+#endif
+            laid = float3(WS_landNow.x * share, 0.0, 0.0);
+            most = float3(WS_landNow.x, 0.0, 0.0);
         }
     }
     else
@@ -1357,9 +1355,11 @@ void WS_Apply(PixelInterface pixel, inout MaterialOutputInterface output, float3
         if (ws_wet.w > 0.5 && !terrain)
             output.ao *= lerp(1.0, ws_wet.z, saturate(shelter.x));
 
-        // The ground is drawn from what has landed on it, place by place: wet where rain has, and (further down) white where
-        // snow has, whichever of the two is falling where the camera is.
-        bool mapped = terrain && WS_landNow.z >= 0.0;
+        // The ground is drawn from the planet's record of it, place by place: wet where rain has landed, and (further down)
+        // white where snow lies and brown where dust does, whichever of them is falling where the camera is. And by its own
+        // up, not the camera's.
+        bool mapped = terrain && ws_tune.w > 0.5;
+        float3 up = mapped ? WS_UpAt(camRel) : WS_UP;
 
         // The first part: what water does.
         [branch]
@@ -1410,7 +1410,7 @@ void WS_Apply(PixelInterface pixel, inout MaterialOutputInterface output, float3
             // so the puddles stay where they are on a ship that moves.
             if (ws_wet.y > 0.001 && wet > 0.05)
             {
-                float flat = dot(geomN, WS_UP);
+                float flat = dot(geomN, up);
                 // (On the ground as on a deck, only where it is very nearly level: in full within about four degrees, none
                 // past eight. Water does not stand on the side of a hill. It used to be allowed out to some twenty degrees,
                 // and whole slopes were dotted with pools.)
@@ -1440,22 +1440,18 @@ void WS_Apply(PixelInterface pixel, inout MaterialOutputInterface output, float3
                     // (No glossier than the drops are, 0.96. At 0.985 the game's own lamps made a highlight in a puddle too bright
                     // for its picture to hold, and its bloom spread the broken pixel into black boxes that flashed on the screen.)
                     output.gloss = lerp(output.gloss, 0.96, puddle);
-                    output.normal = normalize(lerp(output.normal, WS_UP, puddle * 0.97));
+                    output.normal = normalize(lerp(output.normal, up, puddle * 0.97));
                     output.ao = lerp(output.ao, 1.0, puddle * 0.5);
                 }
             }
         }
 
-        // The second part: the snow and dust lying over that, hiding it. Snow on the ground lies where it has fallen, where
-        // the ground is not too steep for it: all of it up to about forty degrees, less and less from there, none on a
-        // face steeper than seventy. So a mountain is white on its shoulders and bare on its cliffs. (Its specks go by how
-        // much lies there, being the ragged edge of a cover and not flakes blown against a wall.)
+        // The second part: the snow and dust lying over that, hiding it. On the ground they lie where they have fallen, where
+        // it is not too steep for them. (The specks there go by how much lies, being the ragged edge of a cover and not flakes
+        // blown against a wall.)
         float2 lies = laid.yz;
         if (mapped)
-        {
-            lies.x = WS_landNow.y * saturate((dot(geomN, WS_UP) - 0.3) / 0.45);
-            loose.x = lies.x;
-        }
+            lies = loose = WS_landNow.yz * WS_Holds(camRel, geomN);
 
         [branch]
         if (max(lies.x + lies.y, loose.x + loose.y) > 0.002 || (WS_DebugView() && !mapped))
@@ -1487,10 +1483,11 @@ void WS_Apply(PixelInterface pixel, inout MaterialOutputInterface output, float3
 //
 // Snow a storm laid on far mountains was sometimes not drawn at all, and there are a dozen separate things that can
 // leave a piece of ground bare whose store holds snow: this shader never ran on it, the plugin's buffer is not reaching
-// it, it failed the test for being this planet's ground, neither square of ground reaches it, the square holds nothing
-// there though the planet's own record does, or it was faded out by distance, by the far square's rim or by the slope,
-// or it came in under the cover rule. From the look of the ground they cannot be told apart. Here each is given a flat
-// colour of its own, on terrain only, in place of the ground's own colour.
+// it, it failed the test for being this planet's ground, there is no record of the planet, the record holds nothing there
+// because nothing is coming down on it, or it was taken off by the slope, or it came in under the cover rule. From the look
+// of the ground they cannot be told apart. Here each is given a flat colour of its own, on terrain only, in place of the
+// ground's own colour. (There were two flat squares of ground round the camera once, with rims, and a fade by distance: five
+// more ways for snow to go missing.)
 //
 // It does not go through WS_Active or WS_Amount, and it is not the switch for the sealed-room view (ws_misc.x): that
 // one wakes the plugin's tracking of the scene, and the commonest of these faults was there only while the tracking was
@@ -1504,126 +1501,21 @@ float WS_GroundView()
     return ws_tune.w > 0.5 ? ws_groundRow0.w : max(-WS_FALLBACK_AMOUNT, 0.0);
 }
 
-// What the two squares hold for a place, with nothing taken off it yet. (The two lookups are those of WS_Landed, above:
-// keep them alike.)
-struct WS_GroundRead
-{
-    float2 held;        // x = wet, y = snow, as stored: the near square where it reaches, handed over to the far one towards its rim as the layer does it, and no fade
-    float2 rimmed;      // the same once the far square has been faded towards its own rim (what WS_Landed has before its fade by distance)
-    float nearShare;    // how much of it is the near square's (0 where that does not reach)
-    float farIn;        // 1 where the far square reaches
-    float squares;      // 1 if there are squares at all
-    float2 at;          // where the place is in the cells of the square that has it
-    float cell;         // and how wide one of those cells is, metres
-};
-
-WS_GroundRead WS_GroundRaw(float3 camRel)
-{
-    WS_GroundRead r;
-    r.held = float2(0.0, 0.0);
-    r.rimmed = float2(0.0, 0.0);
-    r.nearShare = 0.0;
-    r.farIn = 0.0;
-    r.squares = ws_landAt.w >= 1.0 ? 1.0 : 0.0;
-    r.at = float2(0.0, 0.0);
-    r.cell = 1.0;
-
-    if (r.squares > 0.5)
-    {
-        float2 nearHeld = float2(0.0, 0.0);
-        float3 d = camRel - ws_landAt.xyz;
-        float2 uv = float2(dot(d, ws_landEast.xyz), dot(d, ws_landNorth.xyz)) / (2.0 * ws_landAt.w) + 0.5;
-        if (all(uv >= 0.0) && all(uv <= 1.0))
-        {
-            float2 p = uv * ws_landEast.w - 0.5;
-            float2 f = frac(p);
-            int2 c = (int2)floor(p);
-            f = f * f * (3.0 - 2.0 * f);
-            nearHeld = lerp(lerp(WS_LandCell(c), WS_LandCell(c + int2(1, 0)), f.x), lerp(WS_LandCell(c + int2(0, 1)), WS_LandCell(c + int2(1, 1)), f.x), f.y);
-            float2 rim = min(uv, 1.0 - uv);
-            r.nearShare = saturate(min(rim.x, rim.y) * 12.0);
-            r.at = uv * ws_landEast.w;
-            r.cell = 2.0 * ws_landAt.w / max(ws_landEast.w, 1.0);
-        }
-
-        float2 farHeld = float2(0.0, 0.0);
-        float farFade = 0.0;
-        if (r.nearShare < 1.0 && ws_landAt2.w >= 1.0)
-        {
-            d = camRel - ws_landAt2.xyz;
-            uv = float2(dot(d, ws_landEast2.xyz), dot(d, ws_landNorth2.xyz)) / (2.0 * ws_landAt2.w) + 0.5;
-            if (all(uv >= 0.0) && all(uv <= 1.0))
-            {
-                float2 p = uv * ws_landEast2.w - 0.5;
-                float2 f = frac(p);
-                int2 c = (int2)floor(p);
-                f = f * f * (3.0 - 2.0 * f);
-                farHeld = lerp(lerp(WS_LandCell2(c), WS_LandCell2(c + int2(1, 0)), f.x), lerp(WS_LandCell2(c + int2(0, 1)), WS_LandCell2(c + int2(1, 1)), f.x), f.y);
-                float2 rim = min(uv, 1.0 - uv);
-                float fades = saturate(min(rim.x, rim.y) * 10.0);
-                farFade = fades * fades * (3.0 - 2.0 * fades);
-                r.farIn = 1.0;
-                if (r.nearShare < 0.5)
-                {
-                    r.at = uv * ws_landEast2.w;
-                    r.cell = 2.0 * ws_landAt2.w / max(ws_landEast2.w, 1.0);
-                }
-            }
-        }
-
-        r.held = lerp(farHeld, nearHeld, r.nearShare);
-        r.rimmed = lerp(farHeld * farFade, nearHeld, r.nearShare);
-    }
-
-    return r;
-}
-
-// What is left of it by how far off it is: WS_Landed's fade by distance (keep alike).
-float WS_GroundByDistance(float dist)
-{
-    float left = 1.0;
-    if (ws_landNorth2.w > 1.0)
-    {
-        float gone = saturate((ws_landNorth2.w + ws_landNorth.w - dist) / max(ws_landNorth.w, 1.0));
-        left = gone * gone * (3.0 - 2.0 * gone);
-    }
-
-    return left;
-}
-
-// The planet's own record of what lies on the ground (WeatherMap's, the whole planet over, as the sky is given it), in a
-// direction from the planet's middle: x = wet, y = snow, z = 1 if the record is there to be read. Read cell by cell and
-// eased between the four nearest by hand, as the plugin itself reads it (WeatherMap.LaidAt), and so with no sampler.
-// The plugin binds it only while the view that needs it is on.
-float3 WS_GroundRecord(float3 way)
-{
-    uint wide, tall;
-    WS_Record.GetDimensions(wide, tall);
-    float3 got = float3(0.0, 0.0, 0.0);
-    if (wide > 1 && tall > 1)
-    {
-        int w = (int)wide, h = (int)tall;
-        float2 p = float2((atan2(way.z, way.x) / 6.28318531 + 0.5) * w - 0.5, (0.5 - asin(clamp(way.y, -1.0, 1.0)) / 3.14159265) * h - 0.5);
-        p.y = clamp(p.y, 0.0, h - 1.001);
-        int2 c = (int2)floor(p);
-        float2 f = p - c;
-        int xa = ((c.x % w) + w) % w, xb = (xa + 1) % w;
-        float4 top = lerp(WS_Record.Load(int3(xa, c.y, 0)), WS_Record.Load(int3(xb, c.y, 0)), f.x);
-        float4 bottom = lerp(WS_Record.Load(int3(xa, c.y + 1, 0)), WS_Record.Load(int3(xb, c.y + 1, 0)), f.x);
-        float4 both = lerp(top, bottom, f.y);
-        got = float3(both.b, both.g, 1.0);
-    }
-
-    return got;
-}
-
-// Lines along the edges of a square's cells, drawn dark: about two pixels wide however far off (by the distance, and
+// Lines along the edges of the record's cells, drawn dark: about two pixels wide however far off (by the distance, and
 // not by how the place changes from pixel to pixel, which cannot be asked inside a branch), and never much of a cell.
-float3 WS_GroundLines(float3 colour, float2 at, float cell, float dist)
+float3 WS_GroundLines(float3 colour, float2 at, float2 cell, float dist)
 {
     float2 edge = min(frac(at), 1.0 - frac(at)) * cell;
-    float wide = min(max(dist * 0.0015, 0.05), cell * 0.08);
-    return min(edge.x, edge.y) < wide ? colour * 0.2 : colour;
+    float2 wide = min(max(dist * 0.0015, 0.05), cell * 0.08);
+    return any(edge < wide) ? colour * 0.2 : colour;
+}
+
+// Three amounts in flat colours: snow red, rain or wet green, dust blue, mixed where there is more than one. Any amount at
+// all shows plainly, and more is brighter; grey where there is nothing.
+float3 WS_GroundAmounts(float3 held)
+{
+    float3 lit = step(0.002, held) * (0.2 + 0.8 * saturate(held));
+    return dot(lit, 1.0) > 0.0 ? lit.yxz : float3(0.12, 0.12, 0.12);
 }
 
 void WS_GroundShow(PixelInterface pixel, inout MaterialOutputInterface output, float3 geomNormal, float view)
@@ -1658,40 +1550,33 @@ void WS_GroundShow(PixelInterface pixel, inout MaterialOutputInterface output, f
     }
     else if (fed)
     {
-        WS_GroundRead read = WS_GroundRaw(camRel);
-        bool reached = read.nearShare > 0.0 || read.farIn > 0.5;
+        float3 from = camRel - ws_planet.xyz;
+        float3 held = WS_Landed(camRel);
 
-        // (In each of the views below: purple = there are no squares of ground at all, black = neither reaches here.)
-        if (read.squares < 0.5)
+        // (In each of the views below: purple = there is no record of this ground.)
+        if (ws_lies.w < 0.5 || !planet)
         {
             shown = float3(0.35, 0.08, 0.55);
         }
-        else if (!reached)
-        {
-            shown = float3(0.0, 0.0, 0.0);
-        }
         else if (view < 2.5)
         {
-            // 2, which store this ground is read from: blue = the near square, orange = the far one (the one running
-            // into the other where the layer hands over), with the edges of that square's cells drawn dark.
-            float3 further = read.farIn > 0.5 ? float3(1.0, 0.45, 0.03) : float3(0.0, 0.0, 0.0);
-            shown = WS_GroundLines(lerp(further, float3(0.08, 0.3, 1.0), read.nearShare), read.at, read.cell, dist);
+            // 2, which level of the record this ground is read from: orange = the planet level, the only one there is so far,
+            // with the edges of its cells drawn dark. (Blue is kept for the finer ones round the camera.)
+            float tall = 3.14159265 * length(from) / max(ws_lies.y, 1.0);
+            float2 cell = float2(6.28318531 * length(from.xz) / max(ws_lies.x, 1.0), tall);
+            shown = WS_GroundLines(float3(1.0, 0.45, 0.03), WS_CellsAt(normalize(from)), cell, dist);
         }
         else if (view < 3.5)
         {
-            // 3, what the store holds here, before any fade, the planet test, the slope or the cover rule: red = snow,
-            // green = wet, yellow = both; grey = the store reaches here and holds nothing. (Any amount at all shows
-            // plainly, and more is brighter.)
-            float2 lit = step(0.002, read.held) * (0.2 + 0.8 * saturate(read.held));
-            shown = lit.x + lit.y > 0.0 ? float3(lit.y, lit.x, 0.0) : float3(0.12, 0.12, 0.12);
+            // 3, what the record holds here, before the planet test, the slope or the cover rule.
+            shown = WS_GroundAmounts(held);
         }
         else if (view < 4.5)
         {
-            // 4, what took stored snow away, a colour to each: red = the planet test, orange = the far square's fade
-            // towards its rim, yellow = the fade by distance, blue = the slope, cyan = the cover rule (the amount is too
-            // thin for it, with nothing else much to blame); white = it is drawn, and between white and a colour, drawn
-            // in part. Grey = the store holds no snow here. Of the three fades, the one that leaves least is named.
-            if (read.held.y <= 0.002)
+            // 4, what took stored snow away, a colour to each: red = the planet test, blue = the slope, cyan = the cover rule
+            // (the amount is too thin for it, with nothing else much to blame); white = it is drawn, and between white and a
+            // colour, drawn in part. Grey = the record holds no snow here.
+            if (held.y <= 0.002)
             {
                 shown = float3(0.12, 0.12, 0.12);
             }
@@ -1701,10 +1586,8 @@ void WS_GroundShow(PixelInterface pixel, inout MaterialOutputInterface output, f
             }
             else
             {
-                float rim = saturate(read.rimmed.y / read.held.y);
-                float byDistance = WS_GroundByDistance(dist);
-                float slope = saturate((dot(geomN, WS_UP) - 0.3) / 0.45);
-                float lying = read.held.y * rim * byDistance * slope;
+                float slope = WS_Holds(camRel, geomN);
+                float lying = held.y * slope;
 
                 // (The cover is asked of the layer itself, as WS_Apply asks it: once for what is left, once for what was stored.)
                 float3 n = normalize(lerp(geomN, normalize(output.normal), 0.6));
@@ -1715,39 +1598,20 @@ void WS_GroundShow(PixelInterface pixel, inout MaterialOutputInterface output, f
                 float drawn = 0.0;
                 if (lying > 0.002)
                     drawn = WS_Layer(camRel, n, float2(lying, 0.0), float2(lying, 0.0), 0.0, none, crevice, none, layerColor, layerGloss);
-                float alone = WS_Layer(camRel, n, float2(read.held.y, 0.0), float2(read.held.y, 0.0), 0.0, none, crevice, none, layerColor, layerGloss);
+                float alone = WS_Layer(camRel, n, float2(held.y, 0.0), float2(held.y, 0.0), 0.0, none, crevice, none, layerColor, layerGloss);
 
-                float least = min(rim, min(byDistance, slope));
-                float3 blame = float3(0.0, 0.9, 0.9);
-                if (alone >= 0.05 && least <= 0.98)
-                    blame = slope <= least + 0.0001 ? float3(0.05, 0.15, 1.0) : byDistance <= least + 0.0001 ? float3(1.0, 0.9, 0.0) : float3(1.0, 0.45, 0.03);
+                float3 blame = alone >= 0.05 && slope <= 0.98 ? float3(0.05, 0.15, 1.0) : float3(0.0, 0.9, 0.9);
                 shown = lerp(blame, float3(1.0, 1.0, 1.0), saturate(drawn));
             }
         }
+        else if (ws_lies.z < 0.5)
+        {
+            // 5, what is coming down on the ground now, as the record takes it. Brown: that is not there to be read.
+            shown = float3(0.3, 0.17, 0.04);
+        }
         else
         {
-            // 5, the planet's own record of snow in the true direction of this ground, against what the square holds for
-            // it: grey = they agree (brighter for more snow), red = the record has more, blue = the square has more. Grey
-            // as in view 1 where no planet has been given out, brown where the record is not there to be read.
-            float3 record = planet ? WS_GroundRecord(normalize(camRel - ws_planet.xyz)) : float3(0.0, 0.0, 0.0);
-            if (!planet)
-            {
-                shown = float3(0.35, 0.35, 0.35);
-            }
-            else if (record.z < 0.5)
-            {
-                shown = float3(0.3, 0.17, 0.04);
-            }
-            else
-            {
-                float more = record.y - read.held.y;
-                float grey = 0.1 + 0.7 * saturate(max(record.y, read.held.y));
-                shown = float3(grey, grey, grey);
-                if (more > 0.08)
-                    shown = float3(0.4 + 0.6 * saturate(more), 0.03, 0.03);
-                else if (more < -0.08)
-                    shown = float3(0.03, 0.1, 0.4 + 0.6 * saturate(-more));
-            }
+            shown = WS_GroundAmounts(WS_RecordAt(WS_Falling, normalize(from)));
         }
     }
 

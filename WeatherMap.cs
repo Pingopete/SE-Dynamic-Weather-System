@@ -97,16 +97,6 @@ namespace WeatherSurfaces
         // most of the sun off it.
         private readonly float[] Heat = new float[FN];
 
-        // What lies on the ground, the whole planet over, whether anyone is there to see it or not: how
-        // wet it is and how much snow is on it (each 0 to 1), and the wind the snow came down in (m/s
-        // east and north, as the model has the wind: the average over the snow that lies, so where the
-        // heaviest of it fell from counts for most). From that wind anything standing on the ground can
-        // be given its snow on the side it was driven against, long after the storm has gone and without
-        // anything having been kept for the thing itself. Four numbers to each cell of the fine map,
-        // kept up in the model's own step: so a storm on the far side of the planet leaves its track of
-        // snow, the track melts in its own time, and whoever comes there later finds what is left of it.
-        private readonly float[] LaidSnow = new float[FN], LaidWet = new float[FN], LaidE = new float[FN], LaidN = new float[FN];
-        public static float HereSnow, HereWetGround, HereSnowFrom;     // where the camera is: snow lying, wet ground (0 to 1), and the bearing the snow came from, degrees from north
         private static readonly float[] FineSin = new float[FineH], FineCosLon = new float[FineW], FineSinLon = new float[FineW];
         private const float HeatMiddle = 0.3f;
 
@@ -719,7 +709,7 @@ namespace WeatherSurfaces
 
             // Down to the coarse size for the picture: each coarse cell is the middle of its sixteen fine ones, near enough.
             var picture = new byte[N * 2];
-            float cover = 0f, raining = 0f, thickest = 0f, snowy = 0f, wetted = 0f, snowWarmest = -100f, snowWind = 0f;
+            float cover = 0f, raining = 0f, thickest = 0f;
             float frozen = 0f, frozenFalls = 0f, frozenCloud = 0f, mild = 0f, mildFalls = 0f, mildCloud = 0f;
             float frozenDrawn = 0f, mildDrawn = 0f, frozenTowers = 0f, mildTowers = 0f;
             float frozenLands = 0f, frozenFell = 0f, mildLands = 0f, mildFell = 0f, frozenDry = 0f, mildDry = 0f;
@@ -760,14 +750,6 @@ namespace WeatherSurfaces
                     }
                 }
 
-                wetted += LaidWet[at] > 0.05f ? 1f : 0f;
-                if (LaidSnow[at] > 0.05f)
-                {
-                    snowy += 1f;
-                    snowWarmest = Math.Max(snowWarmest, Warm[at]);
-                    snowWind += (float)Math.Sqrt(LaidE[at] * LaidE[at] + LaidN[at] * LaidN[at]);
-                }
-
                 cover += MathHelper.Clamp(_cloud[at], 0f, 1f);
                 raining += Rain[at] > 0.05f ? 1f : 0f;
                 thickest = Math.Max(thickest, _cloud[at]);
@@ -802,9 +784,6 @@ namespace WeatherSurfaces
                 + "; where it falls the air is this dry (0 damp, 1 dry): frozen ground " + (frozenDry / Math.Max(frozenFell, 1f)).ToString("0.00", CultureInfo.InvariantCulture) + ", the rest "
                 + (mildDry / Math.Max(mildFell, 1f)).ToString("0.00", CultureInfo.InvariantCulture) + "; so of what leaves the cloud, the share left 1500 m below it: frozen ground "
                 + (100f * frozenLands / Math.Max(frozenFell, 1f)).ToString("0", CultureInfo.InvariantCulture) + "%, the rest " + (100f * mildLands / Math.Max(mildFell, 1f)).ToString("0", CultureInfo.InvariantCulture) + "%"
-                + "; snow lying on " + (100f * snowy / FN).ToString("0.0", CultureInfo.InvariantCulture) + "% of the ground (the warmest of it usually at "
-                + snowWarmest.ToString("0", CultureInfo.InvariantCulture) + " degrees; it came in winds of " + (snowWind / Math.Max(snowy, 1f)).ToString("0.0", CultureInfo.InvariantCulture)
-                + " m/s on average), wet ground on " + (100f * wetted / FN).ToString("0.0", CultureInfo.InvariantCulture) + "%"
                 + "; a step takes " + (watch.Elapsed.TotalMilliseconds / Math.Max(steps, 1)).ToString("0.0", CultureInfo.InvariantCulture) + " ms";
             return picture;
         }
@@ -1185,11 +1164,6 @@ namespace WeatherSurfaces
             Resolved use = Resolved.Fresh();
             float daily = use.DailyHeating;
 
-            // (For what lands on the ground: the time this step stands for as the player has it, since how fast
-            // surfaces cover over and clear is set in the player's seconds. And the one scale on all the rain there is.)
-            float laidSeconds = dt / Math.Max(WeatherState.SpeedNow, _runIn > 0 ? 1f : 0.05f);
-            float laidBuild = Math.Max(WeatherState.BuildNow, 1f), laidFade = Math.Max(WeatherState.DryingNow, 1f);
-            float laidAmount = use.PrecipDensity;
             Parallel.For(0, FineH, y =>
             {
                 float gy = (y + 0.5f) / FineH * H;
@@ -1256,23 +1230,6 @@ namespace WeatherSurfaces
                     float sheds = Math.Max(cloud - 0.36f, 0f);
                     cloud -= sheds * Math.Min(1f, dt / 1800f);
                     Rain[at] = MathHelper.Clamp(sheds * 2.4f * (0.3f + 0.7f * MathHelper.Clamp(lift * 1.5f, 0f, 1f)), 0f, 1f);
-
-                    // And what falls lands: as snow on freezing ground, as wet on warmer (the same rule, and the same
-                    // paces, as the ground near the camera is kept by: Land.cs). The snow remembers the wind it came in.
-                    float falls = MathHelper.Clamp(Rain[at] * laidAmount, 0f, 1f);
-                    float snows = falls * Land.Cold(warmNow), rains = falls - snows;
-                    LaidWet[at] = Land.Lands(LaidWet[at], rains, laidSeconds, laidBuild, laidFade);
-
-                    float lay = LaidSnow[at];
-                    float lies = Land.Lands(lay, snows, laidSeconds, laidBuild, Land.SnowLasts(warmNow) * laidSeconds / dt, true);       // (snow goes by the planet's clock: this step is dt of it)
-                    if (lies > lay)
-                    {
-                        float share = (lies - lay) / Math.Max(lies, 0.001f);
-                        LaidE[at] += (AirE[at] - LaidE[at]) * share;
-                        LaidN[at] += (AirN[at] - LaidN[at]) * share;
-                    }
-
-                    LaidSnow[at] = lies;
 
                     humidity[at] = MathHelper.Clamp(humid, 0f, 2f);
                     clouds[at] = MathHelper.Clamp(cloud, 0f, 1.5f);
@@ -1557,26 +1514,6 @@ namespace WeatherSurfaces
                 + 14f * Swing(Between(model.Heat, FineW, FineH, fx, fy), Resolved.Now.DailyHeating);
         }
 
-        /// <summary>
-        /// What lies on the ground in a direction from the planet's middle: how wet it is, how much snow is on it (each 0 to
-        /// 1), and the wind that snow came down in (m/s east and north; nothing where no snow lies). False before the model has begun.
-        /// </summary>
-        public static bool LaidAt(Vector3 way, out float wet, out float snow, out float windEast, out float windNorth)
-        {
-            wet = snow = windEast = windNorth = 0f;
-            WeatherMap model = _now;
-            if (!model._started)
-                return false;
-
-            float lat = (float)Math.Asin(MathHelper.Clamp(way.Y, -1f, 1f)), lon = (float)Math.Atan2(way.Z, way.X);
-            float fx = (lon + MathHelper.Pi) / MathHelper.TwoPi * FineW - 0.5f, fy = (0.5f - lat / MathHelper.Pi) * FineH - 0.5f;
-            wet = Between(model.LaidWet, FineW, FineH, fx, fy);
-            snow = Between(model.LaidSnow, FineW, FineH, fx, fy);
-            windEast = Between(model.LaidE, FineW, FineH, fx, fy);
-            windNorth = Between(model.LaidN, FineW, FineH, fx, fy);
-            return true;
-        }
-
         // How dry the air is at a cell, as the drawing is told it: 0 holding all it can, 1 bone dry.
         //
         // By how much water the air has against how much it could hold, cold as it is. Cold air cannot hold much: at ten
@@ -1651,10 +1588,6 @@ namespace WeatherSurfaces
             HereWarmth = Between(Warm, FineW, FineH, fx, fy) + 14f * Swing(Between(Heat, FineW, FineH, fx, fy), Resolved.Now.DailyHeating);
             // How damp the air is here: what it holds against what it could hold at this warmth (0 dry, 1 holding all it can).
             HereDamp = _new ? DampNew(fx, fy) : MathHelper.Clamp(Between(_humid, FineW, FineH, fx, fy) / Math.Max(Saturation(HereWarmth), 0.05f), 0f, 1.2f);
-            HereSnow = Between(LaidSnow, FineW, FineH, fx, fy);
-            HereWetGround = Between(LaidWet, FineW, FineH, fx, fy);
-            float fromE = Between(LaidE, FineW, FineH, fx, fy), fromN = Between(LaidN, FineW, FineH, fx, fy);
-            HereSnowFrom = (MathHelper.ToDegrees((float)Math.Atan2(fromE, fromN)) + 540f) % 360f;       // (the way it came from: against the wind)
             HereValid = true;
             if (_new)
             {
@@ -1758,16 +1691,17 @@ namespace WeatherSurfaces
 
                     // And four more: how much of what falls here is snow (by how cold the ground is just now: all of it at
                     // freezing, none a degree or two over), so the drawing can let it fall as snow falls; then the snow and
-                    // the wet lying on the ground here.
+                    // the wet lying on the ground here, which the record of the ground has (below).
                     if (into.Length >= FN * 12)
                     {
                         into[FN * 8 + at * 4] = (byte)(Land.Cold(Warm[at] + 14f * Swing(Heat[at], dailyNow)) * 255f);
-                        into[FN * 8 + at * 4 + 1] = (byte)(MathHelper.Clamp(LaidSnow[at], 0f, 1f) * 255f);
-                        into[FN * 8 + at * 4 + 2] = (byte)(MathHelper.Clamp(LaidWet[at], 0f, 1f) * 255f);
                         into[FN * 8 + at * 4 + 3] = 255;
                     }
                 }
             });
+
+            if (into.Length >= FN * 12)
+                GroundRecord.GiveSky(into, FN * 8, _key);
         }
 
         // ---- the state copied out, and put back -------------------------------------------------------------------
@@ -1785,11 +1719,12 @@ namespace WeatherSurfaces
         private const int PackMagic = 0x4D575357;       // the letters WSWM
         private const int PackLayout = 1;               // goes up when a block changes its meaning or its form
 
-        // The fine fields that are kept, by the names they go under. The first ten are what the weather to come is
+        // The fine fields that are kept, by the names they go under. The first six are what the weather to come is
         // worked out from. The ones named "now" are worked out afresh by every step and nothing to come depends on
         // them; they are kept too so that the map given out before the first step afterwards is the one given out
         // last, and not one with no rain and no wind in it. (The coarse map is not kept: every step makes all of it
-        // before anything reads it.)
+        // before anything reads it. What lies on the ground was kept here too, under names that begin with "laid": the
+        // ground record has it now, and takes care of its own.)
         private KeyValuePair<string, float[]>[] Kept()
         {
             return new[]
@@ -1797,8 +1732,6 @@ namespace WeatherSurfaces
                 new KeyValuePair<string, float[]>("ground.wet", Wet), new KeyValuePair<string, float[]>("ground.high", High),
                 new KeyValuePair<string, float[]>("ground.warm", Warm), new KeyValuePair<string, float[]>("ground.heat", Heat),
                 new KeyValuePair<string, float[]>("air.humid", _humid), new KeyValuePair<string, float[]>("air.cloud", _cloud),
-                new KeyValuePair<string, float[]>("laid.snow", LaidSnow), new KeyValuePair<string, float[]>("laid.wet", LaidWet),
-                new KeyValuePair<string, float[]>("laid.east", LaidE), new KeyValuePair<string, float[]>("laid.north", LaidN),
                 new KeyValuePair<string, float[]>("now.rain", Rain), new KeyValuePair<string, float[]>("now.east", AirE),
                 new KeyValuePair<string, float[]>("now.north", AirN), new KeyValuePair<string, float[]>("now.rise", Rise),
                 new KeyValuePair<string, float[]>("now.climb", Climb), new KeyValuePair<string, float[]>("now.updraft", Updraft),
@@ -1818,7 +1751,7 @@ namespace WeatherSurfaces
             lock (Time)
                 owed = _owed;
 
-            using (var stream = new MemoryStream(FN * 4 * 17))
+            using (var stream = new MemoryStream(FN * 4 * 13))
             using (var w = new BinaryWriter(stream, Encoding.UTF8))
             {
                 w.Write(PackMagic);
@@ -2147,7 +2080,6 @@ namespace WeatherSurfaces
                     new KeyValuePair<string, Action<WeatherMap>>("one pressure system left out", m => { if (m.Swirls.Count > 0) m.Swirls.RemoveAt(0); }),
                     new KeyValuePair<string, Action<WeatherMap>>("the ground's heat forgotten", m => Array.Clear(m.Heat, 0, FN)),
                     new KeyValuePair<string, Action<WeatherMap>>("the humidity of one cell changed", m => m._humid[FN / 2 + FineW / 3] += 0.25f),
-                    new KeyValuePair<string, Action<WeatherMap>>("the lying snow forgotten", m => Array.Clear(m.LaidSnow, 0, FN)),
                 };
 
                 foreach (KeyValuePair<string, Action<WeatherMap>> spoil in spoils)

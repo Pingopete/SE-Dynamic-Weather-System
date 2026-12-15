@@ -30,15 +30,10 @@ namespace WeatherSurfaces
         /// <summary>Pixel-shader texture slot. The game uses up to 29. Must match Overlay.hlsli.</summary>
         public const int TextureSlot = 40;
 
-        /// <summary>Pixel-shader texture slot for the planet's record of what lies on its ground, which only the ground fault view reads. Must match Overlay.hlsli.</summary>
-        public const int RecordSlot = 42;
-        private const int RecordView = 5;       // the ground fault view that reads it
-        private const int RecordClears = 512;   // how many times a pass is begun with the slot emptied, after that view goes off
-
-        // How many more passes are to be begun with the record's slot emptied. It starts full: a copy of this plugin
-        // unloaded with the view on has left the record in the slot, and this copy lets it go. (Counted down from
-        // whichever thread begins a pass. A count lost between two of them only empties the slot once more.)
-        private static int _recordClears = RecordClears;
+        /// <summary>Pixel-shader texture slots for the record of what lies on the planet's ground (GroundRecord.cs), and for what is coming down on it, which only a fault view reads. Must match Overlay.hlsli.</summary>
+        public const int RecordSlot = 42, ComingSlot = 43;
+        private const int ComingClears = 512;   // how many times a pass is begun with the second of them emptied, after that view goes off
+        private static int _comingClears;       // and how many of those are still to come (counted down from whichever thread begins a pass; one lost between two of them does no harm)
 
         // Layout, in float4s (must match cbuffer WS_Extra in Overlay.hlsli):
         //   0      tune    x scatter, y probe distance (cells), z entry count, w 1 = this buffer is fed
@@ -72,14 +67,17 @@ namespace WeatherSurfaces
         //     how much sooner creases fill, how much darker it is when wet.
         private const int BuiltVectors = (1 + Scene.MaxEntries) * 2;
         private const int MaterialVectors = BuiltVectors * 3 + 1 + 4;
-        //   after the last of the above: where rain has landed on the ground round the camera (Land.cs):
-        //     the middle of the square from the camera (xyz) and half its side in metres (w, 0 = there is none);
-        //     which way east runs along it (xyz) and how many cells it is across (w); which way north runs (xyz);
-        //     then the cells, four to a vector, row by row.
+        //     and then the ground record: how many cells round the planet it has (x) and from pole to pole (y); whether what is
+        //     coming down on the ground is there to be read too (z); w 1 = set, and there is a record of this ground.
+        //   before all those, after the lamps: two squares of ground round the camera, which what lies on the ground was painted
+        //     from before there was a record of the whole planet. Nothing is written in them and nothing reads them now, but
+        //     a shader built from an older text does, for the moments after a hot reload: nought in the first one's w tells it
+        //     that there are none. Between the two, the two vectors of wet settings, which are in use.
+        internal const int SquareSide = 32;                  // cells across one
         internal const int Land2Index = WetIndex + 8;        // the far square, after the two vectors of wet settings: its place, east, north, then its cells
-        private const int LandVectors = 3 + Land.Side * Land.Side / 4 + 2 + 3 + Land.Side * Land.Side / 4;     // (and one more after the cells: how far off wet ground shines, and how much of it stands in puddles)
-        internal const int WetIndex = LandIndex + 12 + Land.Side * Land.Side;
-        private const int TailVectors = 1 + 1 + Scene.MaxEntries + 1 + 1 + MotionVectors * 3 + 1 + 3 + 1 + Lights.Max * 3 + 1 + LandVectors + MaterialVectors;
+        private const int LandVectors = 3 + SquareSide * SquareSide / 4 + 2 + 3 + SquareSide * SquareSide / 4;     // (and two more after the cells of the first: how far off wet ground shines, and how much of it stands in puddles)
+        internal const int WetIndex = LandIndex + 12 + SquareSide * SquareSide;
+        private const int TailVectors = 1 + 1 + Scene.MaxEntries + 1 + 1 + MotionVectors * 3 + 1 + 3 + 1 + Lights.Max * 3 + 1 + LandVectors + MaterialVectors + 1;
         private const int AirIndex = RainIndex + 4;
         private const int MotionIndex = AirIndex + 4;
         private const int MotionMIndex = MotionIndex + MotionVectors * 4;
@@ -90,11 +88,12 @@ namespace WeatherSurfaces
         internal const int LightsIndex = MoreIndex + 4;
         private const int LastIndex = LightsIndex + Lights.Max * 12;
         internal const int LandIndex = LastIndex + 4;
-        private const int WetOnIndex = Land2Index + 12 + Land.Side * Land.Side;
+        private const int WetOnIndex = Land2Index + 12 + SquareSide * SquareSide;
         private const int SnowOnIndex = WetOnIndex + BuiltVectors * 4;
         private const int DustOnIndex = SnowOnIndex + BuiltVectors * 4;
         private const int LooseIndex = DustOnIndex + BuiltVectors * 4;
         private const int LookIndex = LooseIndex + 4;
+        internal const int LiesIndex = LookIndex + 16;
         private static readonly Lights.Lamp[] Lamps = new Lights.Lamp[Lights.Max];
         private const int FlowIndex = PlanetIndex + 4;
         private const int RainIndex = FlowIndex + 4 + Scene.MaxEntries * 4;
@@ -113,7 +112,7 @@ namespace WeatherSurfaces
             At("ws_storm", StormIndex), At("ws_sim", SimIndex), At("ws_simOrigin", SimIndex + 4), At("ws_simInfo", SimIndex + 8), At("ws_more", MoreIndex), At("ws_lights", LightsIndex), At("ws_last", LastIndex),
             At("ws_landAt", LandIndex), At("ws_landEast", LandIndex + 4), At("ws_landNorth", LandIndex + 8), At("ws_land", LandIndex + 12), At("ws_wet", WetIndex), At("ws_wet2", WetIndex + 4),
             At("ws_landAt2", Land2Index), At("ws_landEast2", Land2Index + 4), At("ws_landNorth2", Land2Index + 8), At("ws_land2", Land2Index + 12),
-            At("ws_wetOn", WetOnIndex), At("ws_snowOn", SnowOnIndex), At("ws_dustOn", DustOnIndex), At("ws_loose", LooseIndex), At("ws_look", LookIndex),
+            At("ws_wetOn", WetOnIndex), At("ws_snowOn", SnowOnIndex), At("ws_dustOn", DustOnIndex), At("ws_loose", LooseIndex), At("ws_look", LookIndex), At("ws_lies", LiesIndex),
         };
 
         private static KeyValuePair<string, int> At(string name, int index)
@@ -288,6 +287,9 @@ namespace WeatherSurfaces
                 tDrops = Perf.Now();
                 Visor.Step(device, _dropSeconds, _dropLevel, _frostBuilt * AirHaze);
                 Perf.Took("draw: visor drops", tDrops, 3.0);
+                long tGround = Perf.Now();
+                GroundRecord.Send(device);
+                Perf.Took("draw: the ground record to the graphics card", tGround, 1.0);
                 Fill(data.Data, Frame, camera, _view != null, (float)Math.Max(0.0, Math.Min(ahead, 0.1)));
 
                 // The same maps of what is solid and what is sealed, for the rain seen falling
@@ -740,7 +742,9 @@ namespace WeatherSurfaces
             float stillFading = Math.Max(_mistBuilt * AirHaze * WeatherState.RainMist, WeatherState.RainFrost * _frostBuilt * AirHaze) * Math.Min(_dropLevel * 3f, 1f);
             if (_simEntry >= 0 && DropSim.DropCount > 0)
                 stillFading = Math.Max(stillFading, 0.01f);
-            f[7] = Math.Max(Math.Max(frame.MaxDepth, Math.Min(stillFading, 1f)), Land.Valid ? Land.Most : 0f);
+            // (And the deepest of what lies on any ground that can be seen from here.)
+            bool lies = GroundRecord.Drawn;
+            f[7] = Math.Max(Math.Max(frame.MaxDepth, Math.Min(stillFading, 1f)), lies ? GroundRecord.InSight : 0f);
 
             // (With the first row, in the place it leaves over: which ground fault view is asked for. Nothing else is done
             // for that view on this side: the shader works its colours out from what it is sent anyway.)
@@ -753,7 +757,10 @@ namespace WeatherSurfaces
             Put(f + LooseIndex, _loose, 1f);
             PutLook(f + LookIndex, Materials.Snow);
             PutLook(f + LookIndex + 8, Materials.Dust);
-            Put(f + PlanetIndex, (Vector3)(frame.PlanetCentre - camera), frame.PlanetRadius);
+            Vector3D planetCentre = frame.PlanetCentre;
+            float planetReach = frame.PlanetRadius;
+            GroundRecord.Place(ref planetCentre, ref planetReach);
+            Put(f + PlanetIndex, (Vector3)(planetCentre - camera), planetReach);
             Put(f + FlowIndex, frame.GroundFlow, 0f);
             for (int i = 0; i < frame.Count; i++)
                 Put(f + FlowIndex + 4 + i * 4, frame.Entries[i].Flow, 0f);
@@ -833,26 +840,12 @@ namespace WeatherSurfaces
             f[WetIndex + 6] = use.WetSheen;
             f[WetIndex + 7] = use.SnowBright;     // (over a half: the shader takes that as these being set)
 
-            // Where rain has landed on the ground round the camera.
-            Land.Update(camera);
-            if (Land.Valid)
-            {
-                Put(f + LandIndex, (Vector3)(Land.Near.Middle - camera), Land.Side * Land.Cell * 0.5f);
-                Put(f + LandIndex + 4, Land.Near.East, Land.Side);
-                Put(f + LandIndex + 8, Land.Near.North, use.SnowPaintFade * 1000f);       // (w: the stretch what has landed fades out over, past how far it is drawn, metres)
-                for (int n = 0; n < Land.Side * Land.Side; n++)
-                    f[LandIndex + 12 + n] = Land.Near.Packed(n);
-            }
+            // What lies on the ground, the planet over, is a picture of its own (GroundRecord): here is only how it is laid out.
+            f[LiesIndex] = GroundRecord.Wide;
+            f[LiesIndex + 1] = GroundRecord.Tall;
+            f[LiesIndex + 2] = GroundRecord.ComingView != null ? 1f : 0f;
+            f[LiesIndex + 3] = lies ? 1f : 0f;
 
-            // And further off, in wider cells: for hills and mountains seen at a distance.
-            if (Land.Valid && Land.Far.Laid)
-            {
-                Put(f + Land2Index, (Vector3)(Land.Far.Middle - camera), Land.Side * Land.Far.Cell * 0.5f);
-                Put(f + Land2Index + 4, Land.Far.East, Land.Side);
-                Put(f + Land2Index + 8, Land.Far.North, use.SnowPaintFar * 1000f);       // (w: how far off what has landed is drawn in full, metres)
-                for (int n = 0; n < Land.Side * Land.Side; n++)
-                    f[Land2Index + 12 + n] = Land.Far.Packed(n);
-            }
             for (int i = 0; i < lamps; i++)
             {
                 float* l = f + LightsIndex + i * 12;
@@ -1092,18 +1085,19 @@ namespace WeatherSurfaces
             context.PixelShader.SetShaderResource(DropSim.TextureSlot, DropSim.View);
             context.PixelShader.SetSampler(DropSim.SamplerSlot, DropSim.Sampler);
 
-            // The planet's own record of what lies on the ground, for the one ground fault view that sets it against the
-            // squares (WS_GroundRecord in Overlay.hlsli), and only while that view is on. For a while after it goes off
-            // the slot is emptied again, so that nothing of the sky's is left held by a pass; then nothing is done at all.
-            if (WeatherState.GroundView == RecordView)
+            // What lies on the planet's ground. And what is coming down on it, for the one ground fault view that shows that,
+            // and only while the view is on: for a while after it goes off the slot is emptied again, and then left alone.
+            context.PixelShader.SetShaderResource(RecordSlot, GroundRecord.View);
+            ShaderResourceView coming = GroundRecord.ComingView;
+            if (coming != null)
             {
-                context.PixelShader.SetShaderResource(RecordSlot, Sky.GroundRecordView);
-                _recordClears = RecordClears;
+                context.PixelShader.SetShaderResource(ComingSlot, coming);
+                _comingClears = ComingClears;
             }
-            else if (_recordClears > 0)
+            else if (_comingClears > 0)
             {
-                _recordClears--;
-                context.PixelShader.SetShaderResource(RecordSlot, null);
+                _comingClears--;
+                context.PixelShader.SetShaderResource(ComingSlot, null);
             }
         }
 
@@ -1115,18 +1109,18 @@ namespace WeatherSurfaces
             switch (view)
             {
                 case 1: return "1, did the layer run: green = ran and this ground passed the planet test (dark green: passed, but nothing is held anywhere, so the layer is not run); red = failed the planet test; grey = no planet given out; yellow = terrain switched off; blue = left out as a projection; magenta = the plugin's buffer is not reaching the shader; the ground's own colours = a shader built without the layer.";
-                case 2: return "2, which store: blue = the near square, orange = the far square, with cell edges drawn dark; black = neither reaches; purple = there are no squares; magenta = buffer not reaching the shader.";
-                case 3: return "3, what the store holds before any fade: red = snow, green = wet, yellow = both, brighter for more; grey = holds nothing; black = neither square reaches; purple = no squares.";
-                case 4: return "4, what took stored snow away: red = planet test, orange = far square's rim fade, yellow = distance fade, blue = slope, cyan = too thin for the cover rule; white = drawn (towards white: drawn in part); grey = no snow stored; black = neither square reaches; purple = no squares.";
-                case 5: return "5, the planet's record against the square: grey = they agree (brighter for more snow), red = the record has more snow, blue = the square has more; brown = the record is not there to be read; black = neither square reaches; purple = no squares.";
+                case 2: return "2, which level of the ground record this ground is read from: orange = the planet level (the only one so far), with the edges of its cells drawn dark; purple = there is no record of this planet; magenta = buffer not reaching the shader.";
+                case 3: return "3, what the record holds here, with nothing taken off it: red = snow, green = wet, blue = dust (mixed where there is more than one), brighter for more; grey = it holds nothing; purple = no record.";
+                case 4: return "4, what took stored snow away: red = planet test, blue = slope, cyan = too thin for the cover rule; white = drawn (towards white: drawn in part); grey = no snow stored; purple = no record.";
+                case 5: return "5, what is coming down on the ground now, as the record takes it: red = snow, green = rain, blue = dust, brighter for more; grey = nothing; brown = not known (no pass has been made with the view on yet, or the weather model has nothing to give); purple = no record.";
                 default: return "off.";
             }
         }
 
         /// <summary>
         /// Everything the shader's choice of what to paint on the ground goes by, in words, to set beside the colours of the
-        /// ground fault view: whether the scene's tracking is asleep, which planet has been given out, the two squares of
-        /// ground, the planet's own record here, and whether the feed and the game's shaders are as they should be.
+        /// ground fault view: whether the scene's tracking is asleep, which planet has been given out, the record of what
+        /// lies on its ground, and whether the feed and the game's shaders are as they should be.
         /// (Game thread. It reads what the drawing thread last copied, which is good enough for words.)
         /// </summary>
         public static string GroundStatus()
@@ -1145,25 +1139,13 @@ namespace WeatherSurfaces
                 else
                     sb.Append("NO planet given out (radius 0): no ground passes the planet test.");
 
-                if (!Land.Valid)
-                {
-                    sb.AppendLine().Append("Squares of ground: NONE.");
-                    if (!WeatherState.SkyModel) sb.Append(" The weather model is off.");
-                    if (!WeatherState.SkyDrive) sb.Append(" The model does not drive the weather here.");
-                    if (!WeatherState.TerrainEnabled) sb.Append(" Terrain is switched off.");
-                    if (!Materials.Now.LiesOnGround) sb.Append(" The material is ").Append(Materials.Now.Key).Append(".");
-                    if (!WeatherMap.HereValid) sb.Append(" The model has nothing for this place yet.");
-                }
-                else
-                {
-                    GroundSquare(sb, "Near square", Land.Near, camera, c);
-                    GroundSquare(sb, "Far square", Land.Far, camera, c);
-                }
-
-                sb.AppendLine().Append("Planet's record here: snow ").Append(WeatherMap.HereSnow.ToString("0.00", c)).Append(", wet ").Append(WeatherMap.HereWetGround.ToString("0.00", c))
-                    .Append(WeatherMap.HereValid ? "" : " (model has nothing for this place)").Append(Sky.RainKnown ? "" : " (sky not drawn yet: squares begin empty)")
-                    .Append(Sky.GroundRecordView != null ? "" : " (no record picture for view 5)")
-                    .Append(". Feed errors ").Append(_errors.ToString(c)).Append(_stopped ? ", STOPPED" : "")
+                sb.AppendLine().Append(GroundRecord.Says());
+                if (!GroundRecord.Drawn) sb.Append(" It is NOT on the graphics card for this planet, so nothing is painted on the ground.");
+                if (!WeatherState.TerrainEnabled) sb.Append(" Terrain is switched off.");
+                if (!WeatherState.SkyModel) sb.Append(" The weather model is off: only weather set by hand falls, round the camera.");
+                else if (!WeatherMap.HereValid) sb.Append(" The weather model has nothing for this place yet.");
+                sb.Append(Sky.RainKnown ? "" : " (Sky not drawn yet: only the steady rain of the conditions is laid.)")
+                    .AppendLine().Append("Feed errors ").Append(_errors.ToString(c)).Append(_stopped ? ", STOPPED" : "")
                     .Append(ShaderInstaller.GameIsBehind ? "; the game's shaders are BEHIND this build." : "; the game's shaders are this build's.");
                 return sb.ToString();
             }
@@ -1171,25 +1153,6 @@ namespace WeatherSurfaces
             {
                 return "Ground fault view: " + ex.Message;
             }
-        }
-
-        // One square of ground in words: whether it is laid, its cells, the most it holds, how far its middle is from the
-        // camera, and how far its plane is tilted from level where the camera is (it is laid flat where the camera was, and
-        // a far square carried a long way round the planet is no longer flat on the ground: what it paints is then out of place).
-        private static void GroundSquare(System.Text.StringBuilder sb, string name, Land.Level square, Vector3D camera, System.Globalization.CultureInfo c)
-        {
-            sb.AppendLine().Append(name).Append(": ");
-            if (!square.Laid)
-            {
-                sb.Append("not laid.");
-                return;
-            }
-
-            Vector3 normal = Vector3.Cross(square.East, square.North);
-            float level = normal.LengthSquared() > 1e-6f ? Math.Abs(Vector3.Dot(Vector3.Normalize(normal), WeatherState.Up)) : 0f;
-            sb.Append(Land.Side.ToString(c)).Append(" cells of ").Append(square.Cell.ToString("0", c)).Append(" m, deepest ").Append(square.Most.ToString("0.00", c))
-                .Append(", middle ").Append(Vector3D.Distance(square.Middle, camera).ToString("0", c)).Append(" m from the camera, tilted ")
-                .Append((Math.Acos(Math.Min(level, 1f)) * 180.0 / Math.PI).ToString("0.0", c)).Append(" degrees from level here.");
         }
 
         /// <summary>Call after the patches are removed.</summary>
@@ -1210,6 +1173,7 @@ namespace WeatherSurfaces
             try { view?.Dispose(); } catch { }
             try { texture?.Dispose(); } catch { }
             try { constants?.Dispose(); } catch { }
+            GroundRecord.Release();
             Visor.Reset();
             DropSim.Reset();
         }

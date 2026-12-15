@@ -18,7 +18,8 @@
 #   3. The weather itself (WeatherMap.Keep.cs), on the made-up planet: after a save and a visit later it stands where it
 #      stood at the save, to the bit, and goes on from there exactly as it did the first time; with a number in it that is
 #      none, or after its stepping has stopped twice, the next visit begins afresh.
-#   4. How long it takes with a state of eight million bytes, as large as the weather model's.
+#   4. What lies on the ground (GroundRecord.Keep.cs), on the same planet: the same, with snow and then rain set by hand.
+#   5. How long it takes with a state of eight million bytes, as large as the weather model's.
 #
 # Nothing is read from or written to the player's own saves or the plugin's own folder: the game's folders are moved to the
 # scratch folder first, and that is confirmed before anything else is run.
@@ -404,6 +405,7 @@ static class StoreCheck
         Reloading();
         ManyPlanets();
         TheWeather();
+        TheGround();
         Costs();
 
         Say(_faults == 0 ? "STORE CHECK PASSED (" + _passed + " things)" : "STORE CHECK FAILED (" + _faults + " faults, " + _passed + " passed)");
@@ -1165,6 +1167,56 @@ static class StoreCheck
         WeatherMap.TestLeave();
         Faults.Clear(Faults.ModelSteps);
         ClearAside();
+        Logged();
+    }
+
+    // What lies on the ground, on the same made-up planet, with snow and then rain set by hand round the camera.
+    static void TheGround()
+    {
+        Say("What lies on the ground, kept with a world:");
+        string folder = World("Ground");
+        MySession session = Load(folder, "Ground", 1.0);
+        WorldStore.Update();
+        GroundRecord.Reset();
+        string bare = GroundRecord.TestMeet();
+        for (int i = 0; i < 12; i++) GroundRecord.TestFall(true);
+        string saved = GroundRecord.TestTaken();
+        Save(session, "1");
+        string kept = Logged().Split('\n').Last(l => l.Contains("kept with \"Ground\""));
+        Say("         log: " + kept.Substring(kept.IndexOf("World store", StringComparison.Ordinal)).Trim());
+        for (int i = 0; i < 12; i++) GroundRecord.TestFall(false);
+        string later = GroundRecord.TestTaken();
+        Expect("it snows, it is saved, and then it rains (" + bare + "; " + saved + "; " + later + ")", bare != saved && later != saved);
+        Leave();
+        GroundRecord.Reset();
+
+        session = Load(folder, "Ground", 1.0);
+        WorldStore.Update();
+        var clock = Stopwatch.StartNew();
+        string back = GroundRecord.TestMeet();
+        double took = clock.Elapsed.TotalMilliseconds;
+        Expect("left without saving and loaded again, on the ground lies what lay there at the save, to the bit", back == saved);
+        for (int i = 0; i < 12; i++) GroundRecord.TestFall(false);
+        Expect("and under the same rain it goes on as it did the first time, to the bit", GroundRecord.TestTaken() == later);
+        Save(session, "2");
+        Leave();
+        GroundRecord.Reset();
+
+        session = Load(folder, "Ground", 1.0);
+        WorldStore.Update();
+        Expect("saved later, the next visit has the later of the two", GroundRecord.TestMeet() == later);
+        for (int i = 0; i < 12; i++) Save(session, "again");
+        var copied = new List<double>();
+        foreach (string line in Logged().Split('\n').Where(l => l.Contains("kept with \"Ground\""))) if (line.Contains("copied out in ")) copied.Add(double.Parse(Between(line, "copied out in ", " ms"), CultureInfo.InvariantCulture));
+        copied.Sort();
+        Say("         taken up out of the file in " + took.ToString("0", CultureInfo.InvariantCulture) + " ms of the game's thread; twelve saves: copied out on it in " + Show(copied));
+        Leave();
+        GroundRecord.Reset();
+        session = Load(World("Ground too"), "Ground too", 1.0);
+        WorldStore.Update();
+        Expect("another world with the same planet in it has nothing of it", GroundRecord.TestMeet() == bare);
+        Leave();
+        GroundRecord.Reset();
         Logged();
     }
 

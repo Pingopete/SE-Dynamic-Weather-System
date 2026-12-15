@@ -66,6 +66,7 @@ namespace WeatherSurfaces
                 WorldStore.Arrive();
                 Planets.Arrive();
                 Sky.Arrive();
+                GroundRecord.Arrive();
                 ShaderInstaller.Arrive();
 
                 _harmony = new Harmony(HarmonyId);
@@ -134,6 +135,9 @@ namespace WeatherSurfaces
             WeatherMap.Update();
             StockWeather.Update();
             Perf.Took("game: weather model", t);
+            t = Perf.Now();
+            GroundRecord.Update();
+            Perf.Took("game: ground record", t);
             t = Perf.Now();
             Lights.UpdateGame();
             Perf.Took("game: lamps", t);
@@ -262,6 +266,7 @@ namespace WeatherSurfaces
                 Faults.Leave();
                 Planets.Leave();
                 Sky.Leave();
+                GroundRecord.Leave();
                 ShaderInstaller.Leave();
 
                 // Each step is logged as it completes: if an unload ever hangs, the last line names the step.
@@ -280,6 +285,7 @@ namespace WeatherSurfaces
                 Log("unload: patches removed; releasing render resources");
                 ShelterFeed.Dispose();
                 Scene.Reset();
+                GroundRecord.Reset();
                 Planets.Reset();
                 Resolved.Reset();
                 ReloadRecord.Reset();
