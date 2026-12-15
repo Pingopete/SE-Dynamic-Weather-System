@@ -11,8 +11,10 @@
 # It also checks the hand-over from one copy to the next (ReloadRecord.cs). In the first copy a
 # made-up planet's weather is run and held, a part is marked as having stopped, and a survey, a
 # drift and a loaded shader set are put in place; after the reload the new copy must have all of
-# them, the weather bit for bit. After the second reload, for which nothing was held, the third
-# copy must have been left no weather.
+# them, the weather bit for bit. A made-up world is also taken up by the first copy's store
+# (WorldStore.cs) with a made-up part in it, and the same part must be given its state back by the
+# new copy's. After the second reload, for which nothing was held, the third copy must have been
+# left no weather.
 #
 # Usage:  powershell -ExecutionPolicy Bypass -File tools\hotreload-check.ps1
 
@@ -46,6 +48,32 @@ public static class WsTestResolver {
         string p = Path.Combine(Bin, name + ".dll");
         if (File.Exists(p)) { a = Assembly.LoadFrom(p); Cache[name] = a; }
         return a; }; }
+}
+"@
+# A made-up world, and a made-up part in it whose state is some bytes, for the store (WorldStore.cs) of whichever copy is asked.
+Add-Type -TypeDefinition @"
+using System; using System.IO; using System.Reflection; using System.Runtime.Serialization;
+public static class WsTestWorld {
+    const BindingFlags All = BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static | BindingFlags.Instance;
+    static object _session; static Type _kind;
+    public static void Make(Assembly game, string folder) {
+        _kind = game.GetType("Sandbox.Game.World.MySession", true);
+        _session = FormatterServices.GetUninitializedObject(_kind);
+        _kind.GetProperty("CurrentPath").SetValue(_session, folder, null);
+    }
+    // Registers the part in that copy's store while the world is the one at hand, and gives what it was given back (null: nothing).
+    public static byte[] Register(Assembly plugin, byte[] state) {
+        FieldInfo at = _kind.GetField("m_static", All);
+        at.SetValue(null, _session);
+        try {
+            byte[] got = null;
+            Func<object> copy = delegate { return state.Clone(); };
+            Action<object, BinaryWriter> write = delegate (object one, BinaryWriter to) { to.Write(((byte[])one).Length); to.Write((byte[])one); };
+            Func<BinaryReader, int, bool> read = delegate (BinaryReader from, int version) { got = from.ReadBytes(from.ReadInt32()); return true; };
+            plugin.GetType("WeatherSurfaces.WorldStore", true).GetMethod("Register", All).Invoke(null, new object[] { "made up", 1, copy, write, read });
+            return got;
+        } finally { at.SetValue(null, null); }
+    }
 }
 "@
 [WsTestResolver]::Bin = $GameBin
@@ -113,7 +141,7 @@ $pt1 = $asm1.GetType("WeatherSurfaces.Plugin")
 Write-Host ("  HostedByBootstrap={0}  BuildStamp={1}  LoadGeneration={2}" -f $pt1.GetProperty("HostedByBootstrap").GetValue($null), $pt1.GetProperty("BuildStamp").GetValue($null), $pt1.GetProperty("LoadGeneration").GetValue($null))
 $p1 = @(Get-WsPatches)
 $p1 | ForEach-Object { Write-Host ("  patch: {0} [{1}]" -f $_.Target, $_.Kind) }
-Expect "12 game patches applied (frame feed, 3 pass hooks, compiler prefix + postfix, camera hook, 2 visor hooks, stock clouds, lighting hook, game air)" ($p1.Count -eq 12)
+Expect "17 game patches applied (frame feed, 3 pass hooks, compiler prefix + postfix, camera hook, 2 visor hooks, stock clouds, lighting hook, game air, 5 on the game's save)" ($p1.Count -eq 17)
 Expect "all of them belong to the running copy, none to plugin.dll" ((Count-In $p1 $asm1) -eq $p1.Count -and (Count-In $p1 $pluginAsm) -eq 0)
 $boot.Update()
 Expect "an Update outside the game does not throw" $true
@@ -130,18 +158,24 @@ $stop.Invoke($null, @((Get-WsPart $asm1 "LightVolume"), [string]"made for the ch
 (Get-WsType $asm1 "Planets").GetMethod("Surveyed", $all).Invoke($null, @([long]4242, [float]0.25, [float]61750))
 (Get-WsType $asm1 "Sky").GetField("_drift", $all).SetValue($null, [double]7.5)
 (Get-WsType $asm1 "ShaderInstaller").GetField("_loaded", $all).SetValue($null, [string]"made for the check")
+$game = [AppDomain]::CurrentDomain.GetAssemblies() | Where-Object { $_.GetName().Name -eq "Sandbox.Game" } | Select-Object -First 1
+[WsTestWorld]::Make($game, (Join-Path $work "a world"))
+$state1 = New-Object byte[] 50000
+(New-Object Random 7).NextBytes($state1)
+Expect "a part registered in the store of the first copy, in a made-up world, has nothing to go on from" ($null -eq [WsTestWorld]::Register($asm1, $state1))
 
 Write-Host "`n== 3. hot reload ==" -ForegroundColor Cyan
 $pt1.GetMethod("RequestHotReload").Invoke($null, @())
-$boot.Update()
+# (The reload by itself, without the update that comes before it in a frame: that would find the made-up world gone.)
+$bt.GetMethod("PollReload", $all).Invoke($boot, @()) | Out-Null
 $core2 = $bt.GetField("_core", $all).GetValue($boot)
 $asm2 = $bt.GetField("_coreAssembly", $all).GetValue($boot)
 Expect "a new logic instance from a new assembly copy is running" (($null -ne $core2) -and (-not [object]::ReferenceEquals($core1, $core2)) -and (-not [object]::ReferenceEquals($asm1, $asm2)))
 $pt2 = $asm2.GetType("WeatherSurfaces.Plugin")
 Expect ("new copy reports load #2 (got #" + $pt2.GetProperty("LoadGeneration").GetValue($null) + ")") ($pt2.GetProperty("LoadGeneration").GetValue($null) -eq 2)
 $p2 = @(Get-WsPatches)
-Expect "still 12 game patches" ($p2.Count -eq 12)
-Expect "all of them moved to the new copy; the old copy holds none" ((Count-In $p2 $asm2) -eq 12 -and (Count-In $p2 $asm1) -eq 0 -and (Count-In $p2 $pluginAsm) -eq 0)
+Expect "still 17 game patches" ($p2.Count -eq 17)
+Expect "all of them moved to the new copy; the old copy holds none" ((Count-In $p2 $asm2) -eq 17 -and (Count-In $p2 $asm1) -eq 0 -and (Count-In $p2 $pluginAsm) -eq 0)
 Expect "the three copies have different module ids" (@($pluginAsm.ManifestModule.ModuleVersionId, $asm1.ManifestModule.ModuleVersionId, $asm2.ManifestModule.ModuleVersionId | Select-Object -Unique).Count -eq 3)
 
 Write-Host "`n== 3b. what the old copy handed to the new ==" -ForegroundColor Cyan
@@ -158,6 +192,8 @@ $weather2 = [string](Get-WsType $asm2 "WeatherMap").GetMethod("TestTaken", $all)
 Write-Host "  taken up by the new copy: $weather2"
 Expect "the weather came across bit for bit: same day, same pressure systems, same state number" (($weather2 -ne "nothing") -and ($weather2 -eq $weather1))
 Expect "it is given once: asked again, there is none" (([string](Get-WsType $asm2 "WeatherMap").GetMethod("TestTaken", $all).Invoke($null, @())) -eq "nothing")
+$state2 = [WsTestWorld]::Register($asm2, $state1)
+Expect "the same part, registered in the new copy's store, is given back its state to the byte" (($null -ne $state2) -and (@(Compare-Object $state1 $state2 -SyncWindow 0).Count -eq 0))
 Expect "nothing is left behind in the application's table" ($null -eq [AppDomain]::CurrentDomain.GetData("WeatherSurfaces.Reload"))
 
 Write-Host "`n== 4. second reload, then shut down ==" -ForegroundColor Cyan
@@ -165,7 +201,7 @@ $pt2.GetMethod("RequestHotReload").Invoke($null, @())
 $boot.Update()
 $asm3 = $bt.GetField("_coreAssembly", $all).GetValue($boot)
 $p3 = @(Get-WsPatches)
-Expect "third copy owns all 12 patches" ((Count-In $p3 $asm3) -eq 12 -and $p3.Count -eq 12)
+Expect "third copy owns all 17 patches" ((Count-In $p3 $asm3) -eq 17 -and $p3.Count -eq 17)
 Expect "no weather was held for this reload, and the third copy was left none" (([string](Get-WsType $asm3 "WeatherMap").GetMethod("TestTaken", $all).Invoke($null, @())) -eq "nothing")
 $part3 = Get-WsPart $asm3 "LightVolume"
 Expect "the part's count went across again" ((-not (Get-WsOf $part3 "Stopped")) -and (Get-WsOf $part3 "Times") -eq 1)
