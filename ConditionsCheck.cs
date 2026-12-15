@@ -566,8 +566,8 @@ namespace WeatherSurfaces
             _middle = new Vector3((float)(Math.Cos(lat) * Math.Cos(lon)), (float)Math.Sin(lat), (float)(Math.Cos(lat) * Math.Sin(lon)));
             _right = Vector3.Cross(Conditions.North(_middle), _middle);
 
-            string name = scene == 0 ? "today's model after " + steps + " steps" : "the scene \"" + ConditionScenes.Names[scene] + "\"";
-            Say("What is in it: " + name + ", for weather " + N(depth, "#,0") + " m deep:");
+            string name = scene == 0 ? (NewWeather.On ? "the NEW model after as much time as " + steps + " steps of today's" : "today's model after " + steps + " steps") : "the scene \"" + ConditionScenes.Names[scene] + "\"";
+            Say("What is in it: " + name + (scene == 0 ? string.Empty : ", for weather " + N(depth, "#,0") + " m deep") + ":");
             var fills = new List<double>();
             var orders = new List<double>();
             var packs = new List<double>();
@@ -611,15 +611,27 @@ namespace WeatherSurfaces
                 using (ConditionsView now = Conditions.Take())
                     first = (Condition[])now.New.Cells.Clone();
                 int unlike = 0;
-                string apart = WeatherMap.Untouched(More, () =>
+                double off = 0.0, moved = 0.0;
+                string apart = WeatherMap.Untouched(More, n =>
                 {
                     using (ConditionsView now = Conditions.Take())
                     {
-                        for (int at = 0; at < Conditions.Count; at++)
-                            unlike += now.New.Cells[at].Equals(first[at]) ? 0 : 1;
+                        if (n == 0)
+                            for (int at = 0; at < Conditions.Count; at++)
+                                unlike += now.New.Cells[at].Equals(first[at]) ? 0 : 1;
+                        double so = Off(first, now.New.Cells);
+                        if (n == 0)
+                            off = so;
+                        else
+                            moved = so;
                     }
                 });
-                Judge(unlike == 0, "the same weather taken up as after a hot reload gives out the same conditions, bit for bit" + (unlike > 0 ? ": NOT in " + unlike + " cells" : string.Empty));
+                // (Today's model tells them from its state alone. The new one tells what it found in the middle of its last step, where the rain was made. That is not
+                // in the state, and after a reload it is found again from the end of that step: not the same to the bit, but less far off than the next step takes it anyway.)
+                if (NewWeather.On)
+                    Judge(off <= moved, "the same weather taken up as after a hot reload gives out the same conditions to " + N(off * 100.0, "0.000") + "% of their ranges on the mean, and the next step moves them by " + N(moved * 100.0, "0.000") + "%");
+                else
+                    Judge(unlike == 0, "the same weather taken up as after a hot reload gives out the same conditions, bit for bit" + (unlike > 0 ? ": NOT in " + unlike + " cells" : string.Empty));
                 Judge(apart.Length == 0, "and giving them out changes nothing of the weather to come: " + More + " steps with it and without it come out the same, bit for bit" + (apart.Length > 0 ? ": NOT " + apart : string.Empty));
                 Conditions.Clear();
                 WeatherMap.ConditionsNow();
@@ -631,8 +643,8 @@ namespace WeatherSurfaces
                 Judge(step.Broken == 0, "every one of " + N(Conditions.Count * (double)Condition.Numbers, "#,0") + " numbers was a number" + (step.Broken > 0 ? ": NOT " + step.Broken + " of them, the first " + step.FirstBroken : string.Empty));
                 Judge(step.Held == 0, step.Held == 0 ? "and inside what it can be" : step.Held + " numbers were outside what they can be");
                 Ranges(step);
-                Together(step);
-                Edges(scene == 0 ? "today's weather" : "the scene");
+                Together(step, scene == 0 && NewWeather.On);
+                Edges(scene == 0 ? (NewWeather.On ? "the new weather" : "today's weather") : "the scene");
 
                 if (!string.IsNullOrEmpty(folder))
                 {
@@ -640,6 +652,28 @@ namespace WeatherSurfaces
                     Say(said);
                 }
             }
+        }
+
+        // How far two steps' conditions are from each other: the mean over all numbers of all cells, each as a share of what that number ranges over in the first.
+        private static double Off(Condition[] one, Condition[] other)
+        {
+            double all = 0.0;
+            for (int k = 0; k < Condition.Numbers; k++)
+            {
+                float least = float.MaxValue, most = float.MinValue;
+                double sum = 0.0;
+                for (int at = 0; at < one.Length; at++)
+                {
+                    float v = Number(one[at], k);
+                    least = Math.Min(least, v);
+                    most = Math.Max(most, v);
+                    sum += Math.Abs(v - Number(other[at], k));
+                }
+
+                all += most > least ? sum / one.Length / (most - least) : 0.0;
+            }
+
+            return all / Condition.Numbers;
         }
 
         private static double Middling(List<double> of)
@@ -682,19 +716,24 @@ namespace WeatherSurfaces
         }
 
         // Do the numbers of a place belong together? Each rule is of a kind that a sky that breaks it would look wrong, or could not be.
-        private static void Together(Conditions step)
+        // (`smooth`: the new weather's fields, in which nothing begins at an edge: a rain deck is at its fullest and deepest in the middle of the rain and thins out
+        // towards its rim, so what is asked of it goes with how hard it rains. And its ground is not flat: up on a mountain the height of freezing is far over
+        // the low ground, and yet it snows there, because the ground is up there with it.)
+        private static void Together(Conditions step, bool smooth)
         {
             float depth = step.Depth;
+            // (And a light rain, up to a fifth of the heaviest, may fall from deep heaps as well: they grow together into a layer where it rains harder.)
+            float Wants(Condition c) => smooth ? MathHelper.Clamp((c.Steady - 0.2f) / 0.4f, 0f, 1f) : 1f;
             var rules = new[]
             {
                 Rule("the lid is not under the base, nor over the highest top", c => c.Lid >= c.Base && c.Top >= c.Lid),
                 Rule("where cells can pass the lid there is room for them over it", c => c.Unstable < 0.05f || c.Top - c.Lid > 0.1f * depth),
                 Rule("the high sheet is over the low cloud and under the highest top", c => c.High < 0.05f || c.HighBase >= c.Base + (c.Layered > 0.3f && c.Low > 0.05f ? c.Deck : 0f) && c.HighBase + c.HighDeep <= c.Top * 1.02f),
-                Rule("steady rain falls from a deep layer that fills the sky", c => c.Steady < 0.05f || c.Low >= 0.8f && c.Layered >= 0.5f && c.Deck >= 0.15f * depth),
+                Rule("steady rain falls from a deep layer that fills the sky", c => c.Steady < 0.05f || smooth && c.Low > 0.02f && c.Steady <= 0.2f || c.Low >= (smooth ? 0.6f : 0.8f) * Wants(c) && c.Layered >= 0.5f * Wants(c) && c.Deck >= 0.15f * depth * Wants(c)),
                 Rule("drizzle falls from a full sheet in damp air", c => c.Drizzle < 0.05f || c.Low >= 0.8f && c.Dry <= 0.4f),
                 Rule("a sky that is full has damp air under it", c => c.Low < 0.9f || c.Dry <= 0.6f),
                 Rule("rows have a wind to line up along", c => c.Rows < 0.3f || c.WindE * c.WindE + c.WindN * c.WindN >= 25f),
-                Rule("snow falls only where the air is cold enough", c => c.Snow < 0.5f || c.Air < 30f && c.Freeze < 0.5f * depth),
+                Rule("snow falls only where the air is cold enough", c => c.Snow < 0.5f || c.Air < 30f && (c.Freeze < 0.5f * depth || smooth && c.Freeze < c.Base + 0.1f * depth)),
             };
             // Past 60 degrees the cells of a row are averaged (Conditions.Finish), and what is true of each of several kinds of weather
             // need not be true of their average: the edge of a rain deck and the clear sky beside it, in one cell. Those rows are counted

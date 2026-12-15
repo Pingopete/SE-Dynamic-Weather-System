@@ -208,7 +208,7 @@ public static class WsFaultCheck
         pass.Invoke(null, null);
         pass.Invoke(null, null);
         string lay = (string)lies.Invoke(null, null);
-        Ladder("Ground record", Part("GroundRecord"), 13, "SkyModel", written, delegate { pass.Invoke(null, null); });
+        Ladder("Ground record", Part("GroundRecord"), 14, "SkyModel", written, delegate { pass.Invoke(null, null); });
         Must(!Stopped(model) && lay != "nothing" && (string)lies.Invoke(null, null) == lay, "the weather model goes on without it, and what lies on the ground is as it was when it stopped (" + lay + ")");
         pass.Invoke(null, null);
         Must(!Stopped(Part("GroundRecord")) && (string)lies.Invoke(null, null) != lay, "after Retry it runs again, and the ground is moved on");

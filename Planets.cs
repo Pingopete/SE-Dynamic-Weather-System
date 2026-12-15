@@ -575,8 +575,14 @@ namespace WeatherSurfaces
         /// </summary>
         public static void Surveyed(long key, float lowShare, float lowGround)
         {
-            _survey = new Survey { Key = key, LowShare = lowShare, LowGround = lowGround };
             GroundSurvey.LowGroundIs(key, lowGround);
+            SurveyedBefore(key, lowShare, lowGround);
+        }
+
+        /// <summary>The same for a planet come back to, whose weather has its ground with it and waits for no reading: the ground survey is left to come to it in its own time.</summary>
+        public static void SurveyedBefore(long key, float lowShare, float lowGround)
+        {
+            _survey = new Survey { Key = key, LowShare = lowShare, LowGround = lowGround };
             PlanetFrame now = _now;
             if (now.Sky == null || now.Sky.Key != key)
                 return;
@@ -618,7 +624,7 @@ namespace WeatherSurfaces
         /// </summary>
         public static PlanetFrame MadeUp()
         {
-            PlanetFacts facts = MadeUpFacts(Sky.TestRadius, Sky.TestMountains);
+            PlanetFacts facts = MadeUpFacts(Sky.TestRadius, Sky.TestMountains, 1f, Sky.TestAir);
             var frame = new PlanetFrame
             {
                 Sky = facts, Ground = facts, OnSkyPlanet = true, Presence = 1f, SkyDistance = facts.Radius, GroundDistance = facts.Radius,
