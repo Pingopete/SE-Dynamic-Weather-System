@@ -921,7 +921,8 @@ namespace WeatherSurfaces
                 + (_lowGround / 1000f).ToString("0.00", CultureInfo.InvariantCulture) + " km from the middle). Found:");
             foreach (KeyValuePair<string, int> pair in Ground)
                 text.Append(' ').Append(pair.Key).Append(' ').Append(100 * pair.Value / N).Append("%;");
-            text.Append(" Now reading it in detail at " + FN + " spots, a little each update.");
+            if (!_new)
+                text.Append(" Now reading it in detail at " + FN + " spots, a little each update.");
             Plugin.Log(text.ToString());
 
             // The weather can begin: its stepping goes on a thread of its own from here.
@@ -1604,10 +1605,12 @@ namespace WeatherSurfaces
             HandConditions();
             Fill(Work, WeatherState.SkyShow);
             Vector3 way;
+            bool another = !_new || AnotherMap();
             lock (Sync)
             {
                 System.Buffer.BlockCopy(Work, 0, Shared, 0, Shared.Length);
-                _sharedVersion++;
+                if (another)
+                    _sharedVersion++;
                 _ready = true;
                 way = _cameraWay;
             }
