@@ -412,7 +412,7 @@ namespace WeatherSurfaces
                 }
                 catch (Exception ex)
                 {
-                    world.Trouble = "the file could not be read: " + ex.Message;
+                    world.Trouble = "the file could not be read: " + Short(ex);
                     Plugin.Log("World store: the file kept with \"" + world.Name + "\" could not be read, so the weather begins afresh: " + ex);
                 }
             }
@@ -603,7 +603,7 @@ namespace WeatherSurfaces
                     {
                         job.Wrong = true;
                         job.Bytes = null;
-                        job.Of.Trouble = "the last one could not be made: " + ex.Message;
+                        job.Of.Trouble = "the last one could not be made: " + Short(ex);
                         Plugin.Log("World store: the file could not be made. " + Faults.Stop(Faults.WorldKeeping, ex) + " " + ex);
                     }
 
@@ -793,7 +793,7 @@ namespace WeatherSurfaces
                 }
 
                 if (job != null)
-                    job.Of.Trouble = "the last one could not be written: " + ex.Message;
+                    job.Of.Trouble = "the last one could not be written: " + Short(ex);
                 Plugin.Log("World store: the file could not be put with the game's save. " + Faults.Stop(Faults.WorldKeeping, ex) + " " + ex);
             }
             finally
@@ -824,7 +824,7 @@ namespace WeatherSurfaces
             }
             catch (Exception ex)
             {
-                world.Trouble = "the last one could not be made: " + ex.Message;
+                world.Trouble = "the last one could not be made: " + Short(ex);
                 Plugin.Log("World store: the state could not be copied out. " + Faults.Stop(Faults.WorldKeeping, ex) + " " + ex);
             }
         }
@@ -852,7 +852,7 @@ namespace WeatherSurfaces
             }
             catch (Exception ex)
             {
-                world.Trouble = "the last one could not be written: " + ex.Message;
+                world.Trouble = "the last one could not be written: " + Short(ex);
                 Plugin.Log("World store: the file in the plugin's folder could not be written. " + Faults.Stop(Faults.WorldKeeping, ex) + " " + ex);
             }
         }
@@ -863,15 +863,27 @@ namespace WeatherSurfaces
         // folder is held open by someone.)
         private static byte[] ReadAll(string path)
         {
-            using (var from = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete))
+            for (int tries = 1; ; tries++)
             {
-                var bytes = new byte[checked((int)from.Length)];
-                int at = 0, got;
-                while (at < bytes.Length && (got = from.Read(bytes, at, bytes.Length - at)) > 0)
-                    at += got;
-                if (at < bytes.Length)
-                    Array.Resize(ref bytes, at);
-                return bytes;
+                try
+                {
+                    using (var from = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete))
+                    {
+                        var bytes = new byte[checked((int)from.Length)];
+                        int at = 0, got;
+                        while (at < bytes.Length && (got = from.Read(bytes, at, bytes.Length - at)) > 0)
+                            at += got;
+                        if (at < bytes.Length)
+                            Array.Resize(ref bytes, at);
+                        return bytes;
+                    }
+                }
+                catch (IOException) when (tries < 5)
+                {
+                    // (Held by something that looks at every new file, as a virus scanner does: it lets go in a moment, and the weather
+                    // of a world is worth half a second of its loading.)
+                    Thread.Sleep(50 * tries);
+                }
             }
         }
 
@@ -1062,6 +1074,16 @@ namespace WeatherSurfaces
                     return ex.Message;
                 }
             }
+        }
+
+        // (For a line in the menu: the first of it, without the paths that errors about files are full of.)
+        private static string Short(Exception ex)
+        {
+            string message = ex.Message.Replace('\r', ' ').Replace('\n', ' ');
+            int path = message.IndexOf('\''), end = path < 0 ? -1 : message.IndexOf('\'', path + 1);
+            if (end > 0)
+                message = message.Substring(0, path) + FileName + message.Substring(end + 1);
+            return message.Trim().TrimEnd('.');
         }
 
         private static string SaySize(int bytes)
