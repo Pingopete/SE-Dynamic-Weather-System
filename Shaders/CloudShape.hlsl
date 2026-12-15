@@ -1,0 +1,336 @@
+// The cloud's shape: how far inside it a place is, what its edges look like there, and how thick it is.
+//
+// The shape comes from the cells of rising air (CloudCells.cs), drawn as domes into a nest of square maps about the
+// camera's foot point (CloudMaps.hlsl). Each square is twice as wide as the one inside it. A place on a map is two dot
+// products: the place's direction against the maps' east and north.
+//
+// Read by the sky's shaders (Sky.cs puts it into their text: CLOUD_IN_SKY is defined there, and the samplers and the noise
+// are theirs) and by the shaders that draw the maps (CloudMaps.hlsl).
+
+#ifndef CLOUD_IN_SKY
+SamplerState Round : register(s0);
+SamplerState Exact : register(s1);
+SamplerState Tile : register(s2);
+SamplerState Smooth : register(s3);
+Texture3D<float4> Puff : register(t2);
+#endif
+
+Texture2DArray<float4> CloudSlices : register(t47);     // 8 to a level: 0 to 6 how far inside the nearest cloud a place is, metres, at 22 heights (four to a layer, neighbours share one); 7: top, vigour, ragged, rain
+Texture2DArray<float4> CloudFloor  : register(t48);     // 4 to a level: 0 base (less nestH.y), height of the even sheet over it, how far the sheet is closed (metres), how even the cloud is; 1 wind along the maps' axes (m/s), height of freezing over the base, the sheet's swells (-1 to 1); 2 the even share: how thick, how high; steady rain, drizzle; 3 how dry the air is, how much of what falls is snow, height of the ground (over the low ground, metres), dust
+Texture2DArray<float4> CloudHigh   : register(t49);     // 1 to a level: the high sheet and the anvils, sums: amount, amount x base, amount x depth, amount x vigour
+Texture2DArray<float4> CloudSpan   : register(t56);     // 1 to a level, with smaller copies: the greatest height that low cloud reaches in a block and all round it, and the least that it begins at; the same two for the high sheet
+
+#define EdgeLooks 5
+#define NestMost 6
+cbuffer CloudNest : register(b5)
+{
+    float4 nestG;       // x: the low ground's radius, metres; y: half the width of the innermost square, metres; z: the number of the last square; w: texels a side
+    float4 nestH;       // x: the weather's depth, metres; y: the height that bases are kept less; z: the depth over the stock planet's; w: 1 with edges, 0 bare
+    float4 nestT;       // x, y: seconds since each copy of the edge noise was in its place; z: how much of the second; w: how far edges can stand out of the bare shape at the most, metres
+    float4 nestX;       // x: light takes so much a metre; y: ice's share of that; z: 1 to colour the cloud by its look; w: seconds of the weather's clock since the last frame
+    float4 nestE[NestMost];         // for each square: east at its middle; w: the height of its last slice over the base, metres
+    float4 nestN[NestMost];         // north; w: how far the air has gone east since it was drawn, metres
+    float4 nestC[NestMost];         // its middle, a direction; w: how far north
+    float4 edgeOne[EdgeLooks];      // sheet, heap, tower, ice, ragged: size (metres to a block of noise), strength, reach (in lumps: a fifth of the size), kind
+    float4 edgeTwo[EdgeLooks];
+    float4 edgeAll[EdgeLooks];      // x: how hard (metres from nothing to solid); y: how fast its noise goes up, m/s; z: stretched along the shear so many times; w: opacity
+};
+
+// The heights of a square's slices: close together near the base and further apart higher up.
+static const float SliceA = 0.22;
+#define SliceLast 21.0
+float SliceOf(float z, float last) { float y = saturate(z / last); return SliceLast * (sqrt(SliceA * SliceA + 4.0 * (1.0 - SliceA) * y) - SliceA) / (2.0 * (1.0 - SliceA)); }
+
+struct Spot
+{
+    float3 w;           // its direction from the planet's middle
+    float2 m;           // metres east and north on its square of the maps
+    float level, half, blend;       // which square, half its width, how much of the next
+    float height;       // over the low ground
+    bool on;
+};
+
+float2 OnMap(float3 w, float level)
+{
+    uint n = (uint)level;
+    return float2(dot(w, nestE[n].xyz), dot(w, nestN[n].xyz)) * nestG.x - float2(nestN[n].w, nestC[n].w);
+}
+
+Spot SpotOf(float3 p)
+{
+    Spot s;
+    float r = length(p);
+    s.w = p / r;
+    s.height = r - nestG.x;
+    float2 m = OnMap(s.w, 0.0);
+    float far = max(abs(m.x), abs(m.y));
+    s.level = clamp(ceil(log2(max(far, 1.0) / (nestG.y * 0.94))), 0.0, nestG.z);
+    s.half = nestG.y * exp2(s.level);
+    s.blend = s.level < nestG.z ? saturate((far / s.half - 0.82) / 0.12) : 0.0;
+    s.m = OnMap(s.w, s.level);
+    s.on = dot(s.w, nestC[0].xyz) > 0.02 && max(abs(s.m.x), abs(s.m.y)) < s.half;
+    return s;
+}
+
+struct Place
+{
+    float inside;       // metres inside the bare shape (less than nothing: so far outside at the least)
+    float z;            // height over the base
+    float4 floor0, floor1;
+    float4 what;        // top, vigour, firmness (1: whole, 0: falling to scraps), rain
+};
+
+// How far outside a dome the maps still know of it: further than its edges can stand out, and four spots of the map.
+float MarginOf(float half1) { return max(8.0 * half1 / nestG.w, 1.15 * nestT.w) + 10.0; }
+
+// One square's answer. Two looks; with `all` two more.
+Place PlaceIn(float2 m, float height, float level, float half1, bool all)
+{
+    Place a;
+    float2 uv = 0.5 + 0.5 * m / half1;
+    a.floor0 = CloudFloor.SampleLevel(Smooth, float3(uv, level * 4.0), 0);
+    a.z = height - a.floor0.x - nestH.y;
+    float k = SliceOf(a.z, nestE[(uint)level].w), layer = min(floor(k / 3.0), 6.0), f = k - layer * 3.0;
+    float4 s = CloudSlices.SampleLevel(Smooth, float3(uv, level * 8.0 + layer), 0);
+    // (A curve through all four of them, so that a round side comes out round and not as a row of flat pieces from slice to slice.)
+    float3 g = f - float3(1, 2, 3);
+    a.inside = dot(s, float4(-g.x * g.y * g.z / 6.0, f * g.y * g.z * 0.5, -f * g.x * g.z * 0.5, f * g.x * g.y / 6.0));
+    // (Where the sky is quite full the sides of the cloud are pushed outwards until no hole is left, below the height of the even sheet.)
+    a.inside = max(a.inside, min(max(a.inside, -MarginOf(half1)) + a.floor0.z, a.floor0.y - a.z));
+    a.floor1 = a.what = 0.0;
+    if (all)
+    {
+        a.floor1 = CloudFloor.SampleLevel(Smooth, float3(uv, level * 4.0 + 1.0), 0);
+        a.what = CloudSlices.SampleLevel(Smooth, float3(uv, level * 8.0 + 7.0), 0);
+    }
+
+    return a;
+}
+
+Place PlaceAt(Spot s, bool all)
+{
+    Place a = PlaceIn(s.m, s.height, s.level, s.half, all);
+    [branch] if (s.blend > 0.0)
+    {
+        Place b = PlaceIn(OnMap(s.w, s.level + 1.0), s.height, s.level + 1.0, s.half * 2.0, all);
+        a.inside = lerp(a.inside, b.inside, s.blend);
+        a.z = lerp(a.z, b.z, s.blend);
+        a.floor0 = lerp(a.floor0, b.floor0, s.blend);
+        a.floor1 = lerp(a.floor1, b.floor1, s.blend);
+        a.what = lerp(a.what, b.what, s.blend);
+    }
+
+    return a;
+}
+
+// ---- edges ----------------------------------------------------------------------------------------------------------
+
+// What bites: 0 to 1, about 0.38 in the middle. 0 rounded heads packed together, 1 broad rounded lobes, 2 soft swells, 3 streaks.
+float EdgeBite(float4 s, float kind)
+{
+    if (kind < 0.5) return s.b;
+    if (kind < 1.5) return saturate(1.15 - s.g * 1.25);
+    if (kind < 2.5) return saturate((s.r - 0.25) * 1.4);
+    return saturate(1.0 - abs(s.r - s.a) * 5.0);
+}
+
+static const float4 EdgeMean = float4(0.375, 0.384, 0.358, 0.413);      // (measured over the whole block)
+
+// How far one size of noise moves the surface at a place: more than nothing outwards, less inwards, metres. Nothing on the whole, so edges take no cloud away and add none.
+float EdgeMoves(float3 rel, float3 wind, float3 up, float4 edge, float rise, float seen, float3 off)
+{
+    float mean = edge.w < 0.5 ? EdgeMean.x : edge.w < 1.5 ? EdgeMean.y : edge.w < 2.5 ? EdgeMean.z : EdgeMean.w;
+    float3 carried = wind + up * rise;
+    float one = 0.0, two = 0.0, t = nestT.z;
+    [branch] if (t < 0.999)
+        one = EdgeBite(Puff.SampleLevel(Tile, (rel - carried * nestT.x) / edge.x + off, 0), edge.w) - mean;
+    [branch] if (t > 0.001)
+        two = EdgeBite(Puff.SampleLevel(Tile, (rel - carried * nestT.y) / edge.x + off.yzx + 0.37, 0), edge.w) - mean;
+    float bite = (one * (1.0 - t) + two * t) / sqrt(max((1.0 - t) * (1.0 - t) + t * t, 0.25));
+    return -clamp(bite * edge.y, -1.0, 1.0) * edge.z * 0.2 * edge.x * seen;
+}
+
+float EdgeSeen(float away, float width) { return saturate(2.0 - away / (width * 40.0)); }
+
+// How much of each look there is at a place: sheet, heap, tower, ice, ragged. They come to 1.
+void LooksAt(Place a, out float looks[EdgeLooks])
+{
+    float ice = smoothstep(0.10, 0.30, (a.z - a.floor1.z) / nestH.x), left = 1.0 - ice;
+    float even = left * saturate(a.floor0.w * (1.0 - smoothstep(0.2, 0.5, a.what.y)));
+    left -= even;
+    float ragged = left * (1.0 - smoothstep(0.2, 0.75, a.what.z));
+    left -= ragged;
+    float tower = left * smoothstep(0.35, 0.75, a.what.y);
+    looks[0] = even; looks[1] = left - tower; looks[2] = tower; looks[3] = ice; looks[4] = ragged;
+}
+
+// ---- the density ------------------------------------------------------------------------------------------------------
+
+static float3 LookTint = 1.0;       // (for the view that colours the cloud by its look: what the last place asked about was)
+
+// How thick the cloud is at a place, 0 to 1. `fine`: with the finer of the two edges. `wide`: how wide a look the asker has at this distance, metres (nothing narrower is drawn hard).
+// free: how far it is to the nearest cloud at the least, when there is none here.
+float CloudAt(float3 p, bool fine, float away, out Place a, out float free, out float crease)
+{
+    Spot s = SpotOf(p);
+    a = (Place)0;
+    free = 1e9;
+    crease = 0.0;
+    [branch] if (!s.on)
+        return 0.0;
+
+    a = PlaceAt(s, false);
+    float most = nestH.w > 0.5 ? nestT.w : 0.0;
+    free = min(-a.inside, MarginOf(s.half)) - most;
+    [branch] if (free > 0.0 || a.z < -most * 0.25)
+    {
+        free = max(free, -a.z - most * 0.25);
+        return 0.0;
+    }
+
+    free = 0.0;
+    float hard = 30.0 * nestH.z;
+    [branch] if (nestH.w < 0.5)
+    {
+        // Bare.
+        return saturate(min(a.inside, a.z) / hard);
+    }
+
+    // (Deep inside nothing at the edge is felt.)
+    [branch] if (a.inside > most + 4.0 * hard && a.z > most + 4.0 * hard)
+        return 1.0;
+
+    a = PlaceAt(s, true);
+    float looks[EdgeLooks];
+    LooksAt(a, looks);
+    int first = 0, second = 1;
+    [unroll] for (int n = 1; n < EdgeLooks; n++)
+        if (looks[n] > looks[first]) first = n;
+    second = first == 0 ? 1 : 0;
+    [unroll] for (int q = 0; q < EdgeLooks; q++)
+        if (q != first && looks[q] > looks[second]) second = q;
+    float share = looks[second] / max(looks[first] + looks[second], 1e-4);
+    share = share > 0.02 ? share : 0.0;
+
+    float3 up = s.w, wind = nestE[(uint)s.level].xyz * a.floor1.x + nestN[(uint)s.level].xyz * a.floor1.y;
+    float3 rel = p;
+    float moves = 0.0, solid = 0.0, opacity = 0.0;
+    [unroll] for (int k = 0; k < 2; k++)
+    {
+        int look = k == 0 ? first : second;
+        float part = k == 0 ? 1.0 - share : share;
+        [branch] if (part > 0.0)
+        {
+            float4 one = edgeOne[look], two = edgeTwo[look], all = edgeAll[look];
+            float3 at = rel;
+            // (A wide even sheet would show that the block of noise comes again and again: the sheet's own swells push it about.)
+            if (look == 0)
+                at += (nestE[0].xyz - 0.6 * nestN[0].xyz) * (a.floor1.w * 0.45 * one.x);
+            if (all.z > 1.01)
+            {
+                // Drawn out along the shear: ice.
+                float3 along = normalize(wind + 1e-3);
+                at -= along * dot(rel, along) * (1.0 - 1.0 / all.z);
+            }
+
+            float m = EdgeMoves(at, wind, up, one, all.y, EdgeSeen(away, one.x), float3(0.13, 0.71, 0.47));
+            crease += part * saturate(-m / max(one.z * 0.2 * one.x * one.y, 1.0));
+            if (fine)
+                m += EdgeMoves(at, wind, up, two, all.y, EdgeSeen(away, two.x), float3(0.83, 0.29, 0.61));
+            // (The even sheet can be thin, and fog is: its edges go no deeper than a third of it.)
+            if (look == 0)
+                m *= min(1.0, 0.3 * a.floor0.y / (0.2 * (one.x * one.z + two.x * two.z)));
+            moves += part * m;
+            solid += part * log(all.x);
+            opacity += part * all.w;
+        }
+    }
+
+    hard = exp(solid);
+    // (Fog, and the thinnest of sheets, can be seen into: a third as thick as cloud where the sheet is only a fiftieth of the weather's depth high.)
+    opacity *= lerp(1.0, lerp(0.33, 1.0, saturate((a.floor0.y / nestH.x - 0.02) / 0.05)), looks[0]);
+    [branch] if (nestX.z > 0.5)
+        LookTint = looks[0] * float3(0.3, 0.6, 1.0) + looks[1] + looks[2] * float3(1.0, 0.45, 0.25) + looks[3] * float3(0.8, 0.4, 1.0) + looks[4] * float3(0.4, 1.0, 0.4);
+    // (The underside is level: edges move it by a quarter of what they move the rest.)
+    moves = min(moves, most);
+    float inside = min(a.inside + moves, a.z + 0.25 * moves);
+    return saturate(inside / hard) * opacity;
+}
+
+// How far until a line that climbs so much a metre comes to a layer between two heights (x top, y base): 0 inside it. (The planet falls away under a line, so it comes down to a top later than it would over flat ground, and up to a base sooner.)
+float Gap(float height, float climb, float2 layer)
+{
+    if (height > layer.x)
+        return climb < 0.0 ? (height - layer.x) / -climb : 1e6;
+    if (height < layer.y)
+        return nestG.x * (sqrt(climb * climb + 2.0 * (layer.y - height) / nestG.x) - climb);
+    return 0.0;
+}
+
+// How far a line of sight can go from a place without meeting cloud, metres: 0 if that cannot be told here.
+// size: which of the smaller copies was read last; the walk keeps it from one step to the next, so that in the clear one look is enough.
+// within: how far the line has to go to cross the whole depth of the cloud that it is in or will come to in this block. No step may be longer than a share of it, or a step from far off goes over the cloud, or lands in its dark middle.
+float ClearAhead(float3 p, float3 dir, inout float size, out float within)
+{
+    within = 1e9;
+    Spot s = SpotOf(p);
+    [branch] if (!s.on)
+        return 0.0;
+    float climb = dot(dir, s.w), flat = sqrt(saturate(1.0 - climb * climb)), got = 0.0;
+    float2 uv = 0.5 + 0.5 * s.m / s.half;
+    float block = 8.0 * 2.0 * s.half / nestG.w;
+    [loop] for (uint n = 0; n < 2; n++)
+    {
+        float4 span = CloudSpan.SampleLevel(Exact, float3(uv, s.level), size) + nestH.y;
+        // (How far the line stays within the blocks that were taken together; straight up or down for ever.)
+        float wide = block * exp2(size), reach = wide / max(flat, wide / 30000.0);
+        float low = Gap(s.height, climb, span.xy), high = Gap(s.height, climb, span.zw), gap = min(low, high);
+        got = min(gap, reach);
+        within = 1e9;
+        if (low < reach)
+            within = (span.x - span.y) / max(abs(climb), 0.05);
+        if (high < reach)
+            within = min(within, (span.z - span.w) / max(abs(climb), 0.05));
+        if (gap >= reach)
+        {
+            size = min(size + 1.0, 4.0);
+            return got;
+        }
+
+        if (gap > 0.5 * reach || size < 0.5)
+            return got;
+        size = max(size - 2.0, 0.0);
+    }
+
+    return got;
+}
+
+// The high sheet and the anvils at a place: how thick, 0 to 1. Ice: drawn out along the wind, and thinner than cloud of drops (nestX.y).
+float HighAt(float3 p, float away, bool fine)
+{
+    Spot s = SpotOf(p);
+    [branch] if (!s.on)
+        return 0.0;
+    float2 uv = 0.5 + 0.5 * s.m / s.half;
+    float4 h = CloudHigh.SampleLevel(Smooth, float3(uv, s.level), 0);
+    [branch] if (s.blend > 0.0)
+        h = lerp(h, CloudHigh.SampleLevel(Smooth, float3(0.5 + 0.25 * OnMap(s.w, s.level + 1.0) / s.half, s.level + 1.0), 0), s.blend);
+    [branch] if (h.x < 0.01)
+        return 0.0;
+    float base = h.y / h.x * 1000.0, deep = max(h.z / h.x * 1000.0, 1.0), y = (s.height - base) / deep;
+    [branch] if (y <= 0.0 || y >= 1.0)
+        return 0.0;
+    float share = 1.0 - exp(-h.x), n = 0.0;      // (share: of the sky filled)
+    [branch] if (nestH.w > 0.5)
+    {
+        float4 f1 = CloudFloor.SampleLevel(Smooth, float3(uv, s.level * 4.0 + 1.0), 0), one = edgeOne[3], two = edgeTwo[3], all = edgeAll[3];
+        float3 wind = nestE[(uint)s.level].xyz * f1.x + nestN[(uint)s.level].xyz * f1.y, along = normalize(wind + 1e-3);
+        float3 at = p - along * dot(p, along) * (1.0 - 1.0 / max(all.z, 1.0));
+        n = EdgeMoves(at, wind, s.w, one, 0.0, EdgeSeen(away, one.x * 2.0), float3(0.13, 0.71, 0.47)) / (0.2 * one.x) * 1.2;
+        if (fine)
+            n += EdgeMoves(at, wind, s.w, two, 0.0, EdgeSeen(away, two.x * 2.0), float3(0.83, 0.29, 0.61)) / (0.2 * two.x) * 0.5;
+    }
+
+    float body = saturate((share * 1.5 - 0.5 + n) * 1.2 + 0.2) * smoothstep(0.0, 0.2, share);
+    return body * saturate(y * 4.0) * saturate((1.0 - y) * 2.0);
+}

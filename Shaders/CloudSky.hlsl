@@ -1,0 +1,106 @@
+// The new weather's answers to what the sky's shaders ask about cloud and rain: how thick the cloud is at a place (Cloud),
+// how hard it rains out of it (Rains), and how far a line of sight can go without meeting anything (OverTheClear).
+// Sky.cs puts this into its shaders' text in place of the old ones where the new weather is on (NEW_WEATHER).
+#include "CloudShape.hlsl"
+#include "Conditions.hlsl"
+
+// How thick the cloud is at a place, 0 to 1. p: from the camera. wisps: with the finest of its edges. away: how far off the looker is.
+// h: how far up the cloud, 0 at its base, 1 from just under half of the weather's depth up. rainy: 0 to 1, how much rain hangs in it.
+// open: 1 on the crowns, towards 0 down in the creases between them.
+float Cloud(float3 p, bool wisps, float away, out float h, out float rainy, out float open)
+{
+    float3 rel = p - planet.xyz;
+    h = 0.0;
+    rainy = 0.0;
+    open = 1.0;
+    float r = length(rel);
+    [branch] if (r <= planet.w || r >= planet.w + more.x + sunGives.w)
+        return 0.0;
+
+    Place a;
+    float free, crease, d = CloudAt(rel, wisps, away, a, free, crease);
+    if (d > 0.0)
+    {
+        h = saturate(a.z / (0.45 * nestH.x));
+        open = 1.0 - crease;
+        // (The lower part of a cloud that rains is full of drops, and dark. `what` is read only where there are edges to work out: bare cloud has none of it.)
+        rainy = a.what.w * saturate(1.0 - a.z / (0.3 * nestH.x));
+    }
+
+    // The high sheet and the anvils: ice, thinner to look through.
+    float ice = HighAt(rel, away, wisps) * nestX.y;
+    [branch] if (ice > d)
+    {
+        h = 1.0;
+        open = 1.0;
+        if (nestX.z > 0.5)
+            LookTint = float3(0.8, 0.4, 1.0);
+    }
+
+    return d + ice * (1.0 - d);
+}
+
+// How hard it rains out of the cloud over a place (from the planet's middle), 0 to 1, by one rule for the three kinds:
+// steady rain out of a deep sheet, drizzle out of a low one, and a shower out of the middle of a strong cell.
+// The same is worked out on the processor by CloudAsk.OutOf: the two must be kept alike.
+float Rains(float3 at, float snow)
+{
+    Spot s = SpotOf(at);
+    [branch] if (!s.on)
+        return 0.0;
+    float2 uv = 0.5 + 0.5 * s.m / s.half;
+    float4 falls = CloudFloor.SampleLevel(Smooth, float3(uv, s.level * 4.0 + 2.0), 0);
+    float shower = CloudSlices.SampleLevel(Smooth, float3(uv, s.level * 8.0 + 7.0), 0).w;
+    float rate = max(max(falls.z, shower), 0.2 * falls.w);
+    [branch] if (rate <= 0.002)
+        return 0.0;
+
+    // The cores and the gaps, carried along with the wind as the cloud's edges are. (Not in drizzle, which is even.)
+    float sharpNow = lerp(lasts.y, snowy.x, snow), coresNow = lerp(lasts.w, snowy.y, snow) * saturate((rate - 0.1) * 10.0);
+    [branch] if (coresNow > 0.001)
+    {
+        float4 air = CloudFloor.SampleLevel(Smooth, float3(uv, s.level * 4.0 + 1.0), 0);
+        float3 wind = nestE[(uint)s.level].xyz * air.x + nestN[(uint)s.level].xyz * air.y, on = s.w * nestG.x;
+        float3 one = on - wind * nestT.x, two = on - wind * nestT.y;
+        float size = scaled3.x;      // (the cores go with the weather's depth)
+        float cores = lerp(Puff.SampleLevel(Tile, one / (3200.0 * size) + float3(0.15, 0.55, 0.35), 0).g, Puff.SampleLevel(Tile, two / (3200.0 * size) + float3(0.75, 0.05, 0.65), 0).g, nestT.z);
+        float bands = lerp(Puff.SampleLevel(Tile, one / (800.0 * size) + float3(0.31, 0.83, 0.09), 0).r, Puff.SampleLevel(Tile, two / (800.0 * size) + float3(0.59, 0.27, 0.71), 0).r, nestT.z);
+        rate = saturate(rate * lerp(1.0, saturate((0.65 * cores + 0.35 * bands - 0.38) * 3.2) * 1.8, coresNow));
+    }
+
+    // (Rain has an edge: see the old Rains.)
+    float edge = saturate(rate * 4.0 * sharpNow);
+    return edge * max(rate, 0.25 * edge);
+}
+
+// Whether any rain can be met near a place, between the cloud and the ground: from the map of what can be passed over.
+bool CloudWet(float3 rel)
+{
+    Spot s = SpotOf(rel);
+    return s.on && CloudSpan.SampleLevel(Exact, float3(0.5 + 0.5 * s.m / s.half, s.level), 1.0).y < -nestH.y - 100.0 * nestH.z;
+}
+
+// What the floor of the maps says at a place: 0 to 3, see CloudFloor.
+float4 FloorAt(float3 rel, float which)
+{
+    Spot s = SpotOf(rel);
+    float far = min(s.level, nestG.z);
+    return CloudFloor.SampleLevel(Smooth, float3(0.5 + 0.5 * clamp(s.m / s.half, -1.0, 1.0), far * 4.0 + which), 0);
+}
+
+// How much of the sky over a place is filled, and how damp its air is (for the haze), 0 to 1: one look each, taken wide.
+float SkyFilled(float3 way) { return CondLow.SampleLevel(CondRound, ConditionPlace(way), 1.0).x; }
+float AirDamp(float3 way) { return 1.0 - CondRising.SampleLevel(CondRound, ConditionPlace(way), 1.0).w; }
+
+// One turn of the walk through clear air. True: `lands` is where to go on looking, and there is nothing before that.
+// stride: how long the next step of the walk may be; shortened here where the cloud is thin, so that no step goes over it. near: the shortest it may get.
+static float cloudSize = 2.0;       // (which of the smaller copies was read last: see ClearAhead)
+bool OverTheClear(float3 rel, float3 dir, float t, float near, float grain, inout float stride, out float lands)
+{
+    float within, clear = ClearAhead(rel, dir, cloudSize, within);
+    stride = min(stride, max(within / 7.0, near));
+    // To the end of the clear; where cloud begins there, short of it by the pixel's own share of the very step that goes on from there.
+    // (So every pixel's first look inside falls anywhere within one step, however it came there. Otherwise rings show from high up.)
+    lands = t + max(clear - (within < 1e8 ? stride * grain : 0.0), stride);
+    return clear > stride;
+}

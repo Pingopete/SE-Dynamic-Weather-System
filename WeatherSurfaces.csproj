@@ -21,6 +21,10 @@
   <ItemGroup>
     <EmbeddedResource Include="Shaders\Overlay.hlsli" LogicalName="Overlay.hlsli" />
     <EmbeddedResource Include="Shaders\Conditions.hlsl" LogicalName="Conditions.hlsl" />
+    <EmbeddedResource Include="Shaders\CloudShape.hlsl" LogicalName="CloudShape.hlsl" />
+    <EmbeddedResource Include="Shaders\CloudMaps.hlsl" LogicalName="CloudMaps.hlsl" />
+    <EmbeddedResource Include="Shaders\CloudSky.hlsl" LogicalName="CloudSky.hlsl" />
+    <EmbeddedResource Include="Shaders\CloudRain.hlsl" LogicalName="CloudRain.hlsl" />
   </ItemGroup>
   <ItemGroup>
     <Reference Include="System.Drawing" />

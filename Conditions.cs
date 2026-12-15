@@ -358,6 +358,20 @@ namespace WeatherSurfaces
             public double Clock, Rate;
         }
 
+        // (For moving pictures outside the game, which keep their own time: the clock that is shown stands where it is put, and says that it runs so fast. Until Clear.)
+        private static bool _held;
+        private static double _heldClock, _heldRate;
+
+        internal static void Held(double clock, double rate)
+        {
+            lock (Gate)
+            {
+                _held = true;
+                _heldClock = clock;
+                _heldRate = rate;
+            }
+        }
+
         private static double Shown(long ticks, out double rate)
         {
             rate = 0.0;
@@ -378,6 +392,12 @@ namespace WeatherSurfaces
                 return false;
 
             now.Clock = Shown(ticks, out now.Rate);
+            if (_held)
+            {
+                now.Clock = _heldClock;
+                now.Rate = _heldRate;
+            }
+
             int n = 0;
             while (n < Line.Count - 2 && Line[n + 1].Clock <= now.Clock)
                 n++;
@@ -522,6 +542,7 @@ namespace WeatherSurfaces
             lock (Gate)
             {
                 _eras++;
+                _held = false;
                 foreach (Conditions one in Line)
                     LetGo(one);
                 Line.Clear();

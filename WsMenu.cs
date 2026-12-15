@@ -18,7 +18,7 @@ namespace WeatherSurfaces
     /// settings menu (RspSettingsMenu.cs): flat dark panel, accent section bars, thin-track sliders,
     /// teal ON / dark OFF toggle buttons.
     /// </summary>
-    internal sealed class WsMenu : MyGuiScreenBase
+    internal sealed partial class WsMenu : MyGuiScreenBase
     {
         private const float Width = 0.52f;
         private const float Height = 0.98f;
@@ -710,6 +710,14 @@ namespace WeatherSurfaces
         // Everything under WEATHER SYSTEMS. Clouds and storm systems will be set up here.
         private void WeatherPage(ref float y)
         {
+            AddSection(ref y, "New weather system");
+            AddToggle(ref y, "New weather system", () => WeatherState.NewWeather, v => WeatherState.NewWeather = v,
+                "The whole of the new weather, or the whole of the old. On: cloud is made of cells of rising air that are born, grow, rain and die by what the air is like where they are, and everything that comes of them goes by the same cells. Off: everything is as it was before, and nothing of the new is worked out or kept. It can be switched at any time; the picture takes a moment to be made again. Its settings are its own: none of the old cloud's count for it.", Faults.NewClouds);
+            AddSlider(ref y, "Cell size (x)", 0.25f, 3f, 2, () => WeatherState.WxCellSize, v => WeatherState.WxCellSize = v, 1f, null,
+                "New weather only. How far apart the cells of rising air stand, and so how wide clouds can get, as a multiple of what is real for the depth of the planet's weather: at 1 small heaps are about 900 m apart, middling ones 2.5 km and great ones 6 km on a 60 km planet. Moving it puts other cells in the sky at once.");
+            AddSlider(ref y, "Cell life (x)", 0.1f, 4f, 2, () => WeatherState.WxCellLife, v => WeatherState.WxCellLife = v, 1f, null,
+                "New weather only. How long a cell lives, as a multiple of what is real: at 1 a small heap is there for a quarter of an hour, a middling one for half an hour and a great one for an hour of the planet's own time, which the Time speed below makes shorter for you. Moving it puts other cells in the sky at once.");
+
             AddSection(ref y, "Planet weather model");
             AddToggle(ref y, "Weather model", () => WeatherState.SkyModel, v => WeatherState.SkyModel = v,
                 "A very simple model of the weather of the planet you are at, on a map of the whole planet about 3 km to a cell: wind in bands by latitude stirred by a few slow pressure systems, water rising off wet ground, cloud forming where humid air is lifted, rain falling from thick cloud. Its map is shown on the planet as one flat layer, to judge the model by; it does not drive the surface effects yet.", Faults.Model, Faults.ModelSteps);
@@ -741,6 +749,18 @@ namespace WeatherSurfaces
         // Everything under CLOUDS: how the weather model's map is drawn as cloud (Sky.cs).
         private void CloudsPage(ref float y)
         {
+            AddSection(ref y, "New weather system: its cloud");
+            AddSlider(ref y, "Cloud thickness to light (x)", 0.1f, 4f, 2, () => WeatherState.WxCloudSolid, v => WeatherState.WxCloudSolid = v, 1f, null,
+                "New weather only. How soon light is lost in cloud, as a multiple of what is real: higher is harder and darker underneath, lower is thin and glowing.");
+            AddToggle(ref y, "Cloud edges", () => WeatherState.WxEdges, v => WeatherState.WxEdges = v,
+                "New weather only. The fine noise that makes the edges of the cloud. Off: the bare shape is seen, as the cells make it, with no noise on it at all.");
+            AddToggle(ref y, "Colour cloud by its look", () => WeatherState.WxShowLooks, v => WeatherState.WxShowLooks = v,
+                "New weather only. Colours each part of the cloud by which of the five looks its edges have: grey an even sheet, green a heap, orange the side of a tower, blue ice, red scraps of a cloud that is dying. Where two meet the colours run into each other, as the looks do.");
+            AddDropdown(ref y, "Look to set", CloudLooks.Names,
+                () => WeatherState.WxLook, choice => { WeatherState.WxLook = choice; _rebuild = true; },
+                "New weather only. Which of the five looks the sliders below set. Each place in the sky has the look that the weather there gives it: the edges of a look are the same wherever it is found.");
+            LookRows(ref y);
+
             AddSection(ref y, "Where the cloud is");
             AddSlider(ref y, "Lowest cloud base (m)", 50f, 15000f, 0, () => WeatherState.SkyHeight, v => WeatherState.SkyHeight = v, 2000f, null,
                 "The lowest the base of any cloud can be, in metres over the planet's low ground. That is where cloud forms in damp air over low country. Everything else only ever puts the base higher than this, and is worked out, not set: drier air has to rise further before it turns to cloud, by 25 m for each per cent short of full its humidity is where it stands (on a 60 km planet; as much less or more as the weather of the planet you are at is shallower or deeper); broad high country lifts the base with it (see Base follows high ground); and where wind is forced up a slope the base lifts to the crest.");
