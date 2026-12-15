@@ -161,11 +161,11 @@ namespace WeatherSurfaces
 
                 Equal(quick.Pack(), quickBack.Pack(), "and goes through the rest of it, and on");
 
-                // Left for a while, as a planet is: a short while is gone through in quick steps, and of a long one only the last.
+                // Left for a while, as a planet is: a short while is gone through in quick steps, and of a long one only the last. (The model is then as far past the moment as it is to keep ahead of it, or up to a quick step more.)
                 foreach (double away in new[] { 3000.0, 400000.0 })
                 {
                     WeatherMap gone = Unpack(middle, out _);
-                    double stood = gone._clock, cover = 0.0;
+                    double stood = gone._clock + gone._owed, cover = 0.0;
                     gone.GoneBy(away);
                     int quickly = gone._runInNew;
                     for (; gone._runInNew > 0; gone._runInNew--)
@@ -174,7 +174,7 @@ namespace WeatherSurfaces
                     for (int at = 0; at < FN; at++)
                         cover += gone._air.Cover[at] * FineCos[at / FineW] / (FN * 0.6366);
                     gone._air.Pace(false, 0f);
-                    Line(off >= -0.01 && off < 600.0 && quickly <= RunInMost && cover > 0.02 && cover < 0.95 && gone.Print().Length > 0, "come back to after " + away.ToString("#,0", CultureInfo.InvariantCulture) + " s of its time, it has gone on: "
+                    Line(off >= gone.Ahead(Speed) - 0.01 && off < gone.Ahead(Speed) + 600.0 && quickly <= RunInMost && cover > 0.02 && cover < 0.95 && gone.Print().Length > 0, "come back to after " + away.ToString("#,0", CultureInfo.InvariantCulture) + " s of its time, it has gone on: "
                         + quickly + " quick steps, the clock " + off.ToString("0", CultureInfo.InvariantCulture) + " s past the moment, cloud over " + (100.0 * cover).ToString("0", CultureInfo.InvariantCulture) + "% of it");
                 }
 
@@ -236,7 +236,7 @@ namespace WeatherSurfaces
             }
 
             WeatherMap was = _now;
-            float testNew = Sky.TestNew, fault = Sky.TestFault, times = Sky.TestFaultTimes, held = Sky.TestFaultClock;
+            float testNew = Sky.TestNew, fault = Sky.TestFault, times = Sky.TestFaultTimes, held = Sky.TestFaultClock, speed = WeatherState.SkySpeed;
             CultureInfo c = CultureInfo.InvariantCulture;
             try
             {
@@ -261,12 +261,16 @@ namespace WeatherSurfaces
                 bool there = Until(() => Told(fresh), 60.0);
                 double took = (Stopwatch.GetTimestamp() - began) / (double)Stopwatch.Frequency;
                 Line(there && fresh._new && took < 12.0, "switched on, the new weather is there after " + took.ToString("0.0", c) + " s, of which " + fresh._runInWhole + " quick steps on " + QuickThreads + " threads (with whatever else this PC is doing)");
+                // (The new weather keeps its own time by the computer's clock, at the time speed: WeatherMap.Pace.cs. Its ways are looked at closely by tools\pace-check.ps1.)
+                WeatherState.SkySpeed = 120f;
                 double from = fresh._clock;
+                began = Stopwatch.GetTimestamp();
                 Give(today, 3 * StepSeconds);
-                Give(fresh, 3.0 * fresh._ordinary + 1.0);
-                Line(Until(() => fresh._clock >= from + 3.0 * fresh._ordinary, 20.0) && Until(() => fresh._air.Threads == 1, 5.0), "and steps by the clock, " + fresh._ordinary.ToString("0", c) + " s at a time, on one thread");
-                using (ConditionsView now = Conditions.Take())
-                    Line(Until(() => { using (ConditionsView next = Conditions.Take()) return next.New.Clock == fresh._clock; }, 5.0), "each step is told: the conditions are those of its clock");
+                bool went = Until(() => fresh._clock >= from + 3.0 * fresh._ordinary, 20.0);
+                took = (Stopwatch.GetTimestamp() - began) / (double)Stopwatch.Frequency;
+                Line(went && fresh._air.Threads == 1 && took > 0.5, "and steps by the clock, " + fresh._ordinary.ToString("0", c) + " s at a time, on one thread: three of them in " + took.ToString("0.0", c) + " s at time speed 120");
+                WeatherState.SkySpeed = 0f;
+                Line(Until(() => Conditions.Stands(0L, fresh._seed, Stopwatch.GetTimestamp(), out double shown, out double newest) && newest == fresh._clock && shown < newest, 5.0), "each step is told: the newest of the conditions are those of its clock, ahead of what is shown");
                 // (The map for today's drawing is handed over twice a second, and is only another one after a step.)
                 int Maps()
                 {
@@ -279,11 +283,13 @@ namespace WeatherSurfaces
                 Thread.Sleep(1400);
                 int between = Maps() - first;
                 from = fresh._clock;
-                Give(fresh, fresh._ordinary);
+                WeatherState.SkySpeed = 120f;
                 Until(() => fresh._clock > from, 20.0);
+                WeatherState.SkySpeed = 0f;
                 Thread.Sleep(1400);
-                int after = Maps() - first - between;
-                Line(between == 0 && after == 1, "the drawing is told of another map at each step and not in between (" + between + " in 1.4 s without a step, " + after + " with one)");
+                int after = Maps() - first - between, steps = (int)Math.Round((fresh._clock - from) / fresh._ordinary);
+                Line(between == 0 && steps > 0 && after == steps, "the drawing is told of another map at each step and not in between (" + between + " in 1.4 s held, and then " + after + " with " + steps + (steps == 1 ? " step)" : " steps)"));
+                WeatherState.SkySpeed = 120f;
                 Line(Same(stood, Of(today)) || Unlike(stood, Of(today)) == "clock", "today's weather does not step meanwhile, though it is given time");
                 lock (Time)
                     today._owed = 0.0;
@@ -321,10 +327,12 @@ namespace WeatherSurfaces
                 WeatherMap here = _now;
                 Line(here._new && !ReferenceEquals(here, failing) && Until(() => Told(here), 60.0) && !Faults.NewModel.Stopped, "and begins afresh, and is told");
 
-                // The planet is left, and come back to.
-                Give(here, 5.0 * here._ordinary + 1.0);
+                // The planet is left, and come back to. (Held meanwhile, so that the two can be laid beside each other.)
                 double then = here._clock;
                 Until(() => here._clock >= then + 5.0 * here._ordinary, 20.0);
+                WeatherState.SkySpeed = 0f;
+                Thread.Sleep(200);
+                Conditions.Stands(0L, here._seed, Stopwatch.GetTimestamp(), out double stands, out _);
                 PutBy();
                 _generation++;
                 var back = new WeatherMap { _new = true, _key = here._key, _radius = here._radius, _name = here._name, _seed = here._seed };
@@ -341,6 +349,8 @@ namespace WeatherSurfaces
                 for (int i = 0; i < FN && equal; i++)
                     equal = back._air.Warm[i] == here._air.Warm[i] && back._air.Damp[i] == here._air.Damp[i] && back.LaidSnow[i] == here.LaidSnow[i] && back._land.Height[i] == here._land.Height[i];
                 Line(kept && equal, "a planet left and come back to has the weather it had, and it is told after " + took.ToString("0.00", c) + " s");
+                Conditions.Stands(0L, back._seed, Stopwatch.GetTimestamp(), out double standsNow, out _);
+                Line(Math.Abs(standsNow - stands) < 1e-6, "and what is shown of it is the moment at which it was left, to " + Math.Abs(standsNow - stands).ToString("0.000000", c) + " s");
                 using (ConditionsView now = Conditions.Take())
                     Line(now.Weather, "(" + Conditions.Keeps() + ")");
             }
@@ -353,6 +363,7 @@ namespace WeatherSurfaces
                 Sky.TestFault = fault;
                 Sky.TestFaultTimes = times;
                 Sky.TestFaultClock = held;
+                WeatherState.SkySpeed = speed;
                 Faults.Clear(Faults.NewModel);
                 _now = was;
                 Conditions.Clear();

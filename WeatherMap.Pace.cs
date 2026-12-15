@@ -30,10 +30,16 @@ namespace WeatherSurfaces
         // worked out ten seconds ahead: CloudCells.Begin), and of the player's time what the cells look ahead and a bit more.
         private const double AheadLeast = 12.0, AheadReal = 0.6;
 
-        /// <summary>The computer's clock, and a rest from work, for the thread that steps. (The check of the pace puts a made-up one in its place: WeatherMap.PaceCheck.cs.)</summary>
+        /// <summary>The computer's clock and the world's, and a rest from work, for the thread that steps. (The check of the pace puts made-up ones in their place: WeatherMap.PaceCheck.cs.)</summary>
         private class Timepiece
         {
             public virtual long Now => Stopwatch.GetTimestamp();
+
+            /// <summary>The world's clock laid beside the weather's, whose present is this. Null: the weather's sun is not the world's (the made-up planet's is laid once: see AdvanceNew).</summary>
+            public virtual SunClock Beside(WeatherMap weather, double present)
+            {
+                return weather._key == 0L ? null : SunPath.Beside(present);
+            }
 
             public virtual void Rest(int milliseconds)
             {

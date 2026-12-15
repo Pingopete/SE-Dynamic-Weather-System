@@ -359,7 +359,7 @@ namespace WeatherSurfaces
                 return;
             }
 
-            double away = Math.Max(SunPath.Beside(0.0).World - from.World, 0.0) * Speed;
+            double away = Math.Max((_time.Beside(this, 0.0)?.World ?? 0.0) - from.World, 0.0) * Speed;
             lock (Stepping)
             {
                 Adopt(kept);
@@ -482,9 +482,9 @@ namespace WeatherSurfaces
         // state. True if the sun goes another way than it did.
         private bool Beside(double weatherNow, bool anew)
         {
-            if (_key == 0L)
-                return false;       // (the made-up planet's sun is laid once: see AdvanceNew)
-            SunClock now = SunPath.Beside(weatherNow);
+            SunClock now = _time.Beside(this, weatherNow);
+            if (now == null)
+                return false;
             bool other = _sky.Go(now.Path);
             // (A step made while the weather is held is one of the run-in, and has the sun go over as it will when the weather is let go.)
             double rate = now.Rate > 0.0 ? now.Rate : MathHelper.Clamp(WeatherState.SkySpeed, 0f, 5000f);
