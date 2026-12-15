@@ -291,6 +291,31 @@ namespace WeatherSurfaces
             return setting * flash.Power * Carries(far) * (WeatherState.IndoorsHere ? 0.6f : 1f);
         }
 
+        /// <summary>Outside the game (NoAirCheck.cs): how loud the thunder of a flash of the usual power would be here, so many metres off.</summary>
+        internal static float Heard(double far)
+        {
+            return Loudness(new Flash { Power = 1f }, far);
+        }
+
+        /// <summary>Outside the game (NoAirCheck.cs): whether a flash that is lit at the moment the camera comes here goes on.</summary>
+        internal static bool Tried(Vector3D camera)
+        {
+            lock (Sync)
+            {
+                Flashes.Clear();
+                Flashes.Add(new Flash { At = camera, To = camera, Start = System.Diagnostics.Stopwatch.GetTimestamp(), Power = 1f, Lasts = 10f, Strokes = 1 });
+            }
+
+            _atBare = false;
+            Update(camera);
+            lock (Sync)
+            {
+                bool goesOn = Flashes.Count > 0;
+                Flashes.Clear();
+                return goesOn;
+            }
+        }
+
         // How much of a flash's loudness gets that far (metres). On its own so that it can be asked from the thread
         // the thunder is made on, before the making (see MakeThunder): it looks at nothing but the number given.
         private static float Carries(double far)

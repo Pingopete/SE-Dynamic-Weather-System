@@ -535,6 +535,30 @@ namespace WeatherSurfaces
         /// <summary>How hard the storm is acting here: its strength, less where the air is thin, nothing in vacuum.</summary>
         public static float StormHere => StrengthHere * AirPressure;
 
+        /// <summary>
+        /// What blows here of a wind of so many metres a second, the model's or one set by hand: all of it, and nothing where
+        /// there is no air. Wind is air going by.
+        /// </summary>
+        internal static float Blows(float speed) => Planets.AirHere ? speed : 0f;
+
+        /// <summary>
+        /// How overcast it is here, 0 to 1, for the light of the sky that reaches everything near the camera. It goes by the same
+        /// measure the cloud is drawn by (the model's cloud times "Cover from the model"), so that a sky that looks covered
+        /// counts as covered: nothing up to about a third cover, full from about four fifths, and full wherever it rains.
+        /// </summary>
+        internal static float OverheadHere
+        {
+            get
+            {
+                if (!SkyModel || !WeatherMap.HereValid)
+                    return 0f;
+
+                float cover = MathHelper.Clamp(WeatherMap.HereCloud * CloudCover, 0f, 1f);
+                float overhead = Math.Max(MathHelper.Clamp((cover - 0.3f) / 0.5f, 0f, 1f), MathHelper.Clamp(WeatherMap.HereRain * 3f, 0f, 1f));
+                return overhead * MathHelper.Clamp(WeatherAir * 4f, 0f, 1f);
+            }
+        }
+
         /// <summary>Flow seen by anything standing still: wind plus fall, m/s.</summary>
         public static Vector3 GroundFlow = Vector3.Down;
 
@@ -716,15 +740,7 @@ namespace WeatherSurfaces
             _driving = driving;
 
             // Thick cloud overhead takes the light of the sky down with it, for everything near the camera.
-            // How overcast it is goes by the same measure the cloud is drawn by (the model's cloud times
-            // "Cover from the model"), so that a sky that looks covered counts as covered: nothing up
-            // to about a third cover, full from about four fifths, and full wherever it rains.
-            float cover = SkyModel && WeatherMap.HereValid ? MathHelper.Clamp(WeatherMap.HereCloud * CloudCover, 0f, 1f) : 0f;
-            float overhead = MathHelper.Clamp((cover - 0.3f) / 0.5f, 0f, 1f);
-            if (SkyModel && WeatherMap.HereValid)
-                overhead = Math.Max(overhead, MathHelper.Clamp(WeatherMap.HereRain * 3f, 0f, 1f));
-            overhead *= MathHelper.Clamp(WeatherAir * 4f, 0f, 1f);
-            Overcast += (overhead - Overcast) * 0.05f;
+            Overcast += (OverheadHere - Overcast) * 0.05f;
             AmbientDim = 1f - 0.85f * MathHelper.Clamp(CloudOvercast, 0f, 1f) * Overcast;
             OvercastStatus = "Overhead: the model has " + (WeatherMap.HereValid ? WeatherMap.HereCloud : 0f).ToString("0.00", System.Globalization.CultureInfo.InvariantCulture)
                 + " cloud here, counted as " + (Overcast * 100f).ToString("0", System.Globalization.CultureInfo.InvariantCulture)
@@ -756,10 +772,7 @@ namespace WeatherSurfaces
                 ReadGameWeather(position, ref angle, ref speed);
             }
 
-            // (Wind is air going by. Where there is none nothing blows, whatever the model has for the planet below and whatever
-            // is set by hand.)
-            if (!Planets.AirHere)
-                speed = 0f;
+            speed = Blows(speed);
 
             // The wind just here is the steady wind made gusty: faster as a gust passes, slacker
             // in the lull after it (see Gusts). Everything near the camera goes by the gusty one.

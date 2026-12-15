@@ -1,0 +1,440 @@
+using System;
+using System.Collections.Generic;
+using System.Globalization;
+using System.Text;
+using VRageMath;
+
+namespace WeatherSurfaces
+{
+    /// <summary>
+    /// No air, no weather, tried outside the game (tools\planet-check.ps1).
+    ///
+    /// A table of made-up places: on a planet like the game's, on moons without air near it, touching it and far from it, on a
+    /// planet with little air, on planets whose definitions leave things out, and in open space. For each, whether there is to be
+    /// weather, whose cloud is to be seen, and which body without air the camera is at. The answers come from the very rule the
+    /// game runs (Planets.Decide). Then every part of the plugin that lets something fall, land, lie, blow, flash or sound where
+    /// the camera is, is asked what it makes of the place.
+    ///
+    /// They are asked at the worst: the hardest storm there is, set by hand; the game's air pressure full, as if it were the
+    /// planet's ground; and the weather model with rain, snow and a gale for the place. Where there is to be no weather each of
+    /// them has to come to nothing at all. Where there is to be some, none of them may: a part that had gone dead would
+    /// otherwise pass.
+    ///
+    /// It sets what it needs of the plugin's state and does not put it back: it is for a process that does nothing else.
+    /// Nothing here runs in the game.
+    /// </summary>
+    internal static class NoAirCheck
+    {
+        private static CultureInfo Plain => CultureInfo.InvariantCulture;
+        private static List<string> _said;
+
+        private static void Judge(bool good, string line) { _said.Add((good ? "  ok     " : "  FAULT  ") + line); }
+
+        private static string N(double value, string form = "0.###") { return value.ToString(form, Plain); }
+
+        // ---- the bodies ------------------------------------------------------------------------------------------------
+
+        // A planet as the game makes one from a definition: how large it is on the average, its lowest and highest ground as
+        // shares of that, and how far up the air goes as a multiple of the highest (LimitAltitude).
+        private static PlanetFacts Made(string name, float radius, float hillMin, float hillMax, float limit, float density, float gravity, string level, Vector3D centre)
+        {
+            PlanetFacts facts = Planets.MadeUpFacts(radius, 0f, gravity, density);
+            facts.Key = name.GetHashCode();
+            facts.Name = name;
+            facts.Kind = name;
+            facts.Level = level;
+            facts.Centre = centre;
+            facts.HillMin = hillMin;
+            facts.HillMax = hillMax;
+            facts.MinRadius = radius * (1f + hillMin);
+            facts.MaxRadius = radius * (1f + hillMax);
+            facts.Span = facts.MaxRadius - facts.MinRadius;
+            facts.GravityEnds = facts.MaxRadius * (float)Math.Pow(Math.Max(gravity, 0.05f) / 0.05f, 1.0 / 7.0);
+            facts.AirLimit = limit * hillMax * radius;
+            Planets.AirMadeWhole(facts, new List<string>());
+            return facts;
+        }
+
+        // The game's Earth-like planet at 60 km: ground from 59.4 to 67.2 km, air to 14.4 km up.
+        private static PlanetFacts Stock(Vector3D centre = default(Vector3D)) { return Made("planet", 60000f, -0.01f, 0.12f, 2f, 1f, 1f, "Cozy", centre); }
+
+        // A body whose definition says that it has no atmosphere. (The rest of an atmosphere stands in the definition all the same, as it does in the game.)
+        private static PlanetFacts Airless(string name, float radius, float hillMin, float hillMax, float gravity, Vector3D centre)
+        {
+            PlanetFacts body = Made(name, radius, hillMin, hillMax, 2f, 1f, gravity, "Freeze", centre);
+            body.HasAir = false;
+            body.AirLimit = 2f * hillMax * radius;
+            body.SurfaceDensity = 1f;
+            Planets.AirMadeWhole(body, new List<string>());
+            return body;
+        }
+
+        // The game's Moon: 9.5 km, hills from 285 m under its average to 285 m over it, a quarter of a g, no atmosphere.
+        private static PlanetFacts Moon(double far, float gravity = 0.25f) { return Airless("moon", 9500f, -0.03f, 0.03f, gravity, new Vector3D(far, 0.0, 0.0)); }
+
+        // The game's Triton: 40 km with mountains of 8 km, and air that ends at 0.47 of the height of those, 3.8 km up.
+        private static PlanetFacts Triton() { return Made("triton", 40126.5f, -0.05f, 0.2f, 0.47f, 1f, 1f, "ExtremeFreeze", Vector3D.Zero); }
+
+        // The game's Europa: 9.5 km, a quarter of a g, and it has air of its own, to 1.1 km up (its definition gives neither the density nor the height; the game's own stand-ins are 1 and 2).
+        private static PlanetFacts Europa(Vector3D centre) { return Made("europa", 9500f, -0.03f, 0.06f, 2f, 1f, 0.25f, "Freeze", centre); }
+
+        private static PlanetFacts Without(PlanetFacts facts, float limit, float density)
+        {
+            facts.AirLimit = limit;
+            facts.SurfaceDensity = density;
+            Planets.AirMadeWhole(facts, new List<string>());
+            return facts;
+        }
+
+        // ---- the places ------------------------------------------------------------------------------------------------
+
+        private sealed class Place
+        {
+            public string Name;
+            public List<PlanetFacts> Bodies;
+            public Vector3D Camera;
+            public bool Weather;
+            public string Cloud = "", At = "";      // whose cloud is seen, and the body without air the camera is at ("": none)
+            public bool InSky;                      // that body stands in the planet's own cloud or haze: none of it is drawn
+            public bool GoesOn;                     // what was held at the place before is still held
+            public double Later;                    // and so many seconds have gone by since
+            public string Says = "No air here, so no weather";
+        }
+
+        private static List<Place> Places()
+        {
+            var places = new List<Place>();
+            PlanetFacts planet = Stock();
+            var alone = new List<PlanetFacts> { planet };
+            Action<string, List<PlanetFacts>, Vector3D, bool, string, string> add = (name, bodies, camera, weather, cloud, at) =>
+                places.Add(new Place { Name = name, Bodies = bodies, Camera = camera, Weather = weather, Cloud = cloud, At = at });
+
+            add("the stock planet, on its ground", alone, new Vector3D(0.0, 60002.0, 0.0), true, "planet", "");
+            add("the stock planet, in its deepest pit", alone, new Vector3D(0.0, 59402.0, 0.0), true, "planet", "");
+            add("the stock planet, on its highest summit", alone, new Vector3D(0.0, 67202.0, 0.0), true, "planet", "");
+            add("14 km over it, in the last of its air", alone, new Vector3D(0.0, 74000.0, 0.0), true, "planet", "");
+            add("15 km over it, out of its air", alone, new Vector3D(0.0, 75000.0, 0.0), false, "planet", "");
+            add("100 km over it", alone, new Vector3D(0.0, 160000.0, 0.0), false, "planet", "");
+
+            // Its moon. (In the game's own worlds the middle of it is 178 km from the middle of the planet. At 80 km its nearest
+            // ground is in the air the game gives the planet, and at 75 under the planet's highest mountains: nobody's world has
+            // such a one, but the rule has to hold there as well.)
+            foreach (double km in new[] { 75.0, 80.0, 90.0, 120.0, 178.263, 200.0, 300.0, 400.0, 420.0, 500.0 })
+            {
+                double far = km * 1000.0;
+                PlanetFacts moon = Moon(far);
+                var both = new List<PlanetFacts> { planet, moon };
+                foreach (var one in new[]
+                {
+                    Tuple.Create("the side towards the planet", new Vector3D(far - 9502.0, 0.0, 0.0)),
+                    Tuple.Create("the far side", new Vector3D(far + 9502.0, 0.0, 0.0)),
+                    Tuple.Create("the summit nearest the planet", new Vector3D(far - 9787.0, 0.0, 0.0)),
+                    Tuple.Create("the deepest pit", new Vector3D(far, 0.0, -9217.0)),
+                    Tuple.Create("3 km over its far side", new Vector3D(far + 12500.0, 0.0, 0.0)),
+                })
+                {
+                    bool seen = one.Item2.Length() < Planets.HoldRadii * planet.MaxRadius;
+                    add("its airless moon at " + N(km, "0") + " km, " + one.Item1, both, one.Item2, false, seen ? "planet" : "", "moon");
+                    places[places.Count - 1].InSky = km < 85.0;
+                }
+
+                if (km <= 90.0)
+                    add("the planet's ground straight under that moon", both, new Vector3D(60002.0, 0.0, 0.0), true, "planet", "");
+            }
+
+            // Where the pull of the planet, or of the moon, would give another answer than the definitions do.
+            PlanetFacts heavy = Moon(120000.0, 1f);
+            add("an airless moon that pulls as hard as the planet", new List<PlanetFacts> { planet, heavy }, new Vector3D(110498.0, 0.0, 0.0), false, "planet", "moon");
+            PlanetFacts twin = Airless("twin", 60000f, -0.01f, 0.12f, 1f, new Vector3D(160000.0, 0.0, 0.0));
+            var twins = new List<PlanetFacts> { planet, twin };
+            add("an airless planet as large as the stock one, close beside it", twins, new Vector3D(99998.0, 0.0, 0.0), false, "planet", "twin");
+            add("the stock planet, on the side towards that one", twins, new Vector3D(60002.0, 0.0, 0.0), true, "planet", "");
+            add("an airless planet with nothing near it", new List<PlanetFacts> { Airless("bare", 60000f, -0.01f, 0.12f, 0.74f, Vector3D.Zero) }, new Vector3D(0.0, 60002.0, 0.0), false, "", "bare");
+
+            // A moon that has air of its own has weather of its own: the game's Europa, 163 km from the middle of its Mars.
+            PlanetFacts europa = Europa(new Vector3D(162857.0, 0.0, 0.0));
+            var ofMars = new List<PlanetFacts> { Made("mars", 60000f, -0.01f, 0.12f, 2f, 1f, 0.9f, "Freeze", Vector3D.Zero), europa };
+            add("the game's Europa, which has air of its own", ofMars, new Vector3D(162857.0 - 9502.0, 0.0, 0.0), true, "europa", "");
+            add("2 km over Europa, out of its air", ofMars, new Vector3D(162857.0 - 11500.0, 0.0, 0.0), false, "europa", "");
+            add("the ground of Mars, on the side towards it", ofMars, new Vector3D(60002.0, 0.0, 0.0), true, "mars", "");
+
+            // Little air: the game's Triton.
+            var cold = new List<PlanetFacts> { Triton() };
+            add("Triton, on its ground", cold, new Vector3D(0.0, 40128.5, 0.0), true, "triton", "");
+            add("Triton, 3 km up", cold, new Vector3D(0.0, 43126.5, 0.0), true, "triton", "");
+            add("Triton, on a mountain that stands out of its air", cold, new Vector3D(0.0, 45000.0, 0.0), false, "triton", "");
+
+            // Definitions with fields left out, or that say one thing and give another.
+            add("a planet that does not say how far up its air goes", new List<PlanetFacts> { Without(Stock(), 0f, 1f) }, new Vector3D(0.0, 60002.0, 0.0), true, "planet", "");
+            add("a planet whose air ends at no number", new List<PlanetFacts> { Without(Stock(), float.NaN, 1f) }, new Vector3D(0.0, 60002.0, 0.0), true, "planet", "");
+            add("a planet said to have air, of density 0", new List<PlanetFacts> { Without(Stock(), 14400f, 0f) }, new Vector3D(0.0, 60002.0, 0.0), false, "", "planet");
+            add("a planet said to have air, its density no number", new List<PlanetFacts> { Without(Stock(), 14400f, float.NaN) }, new Vector3D(0.0, 60002.0, 0.0), false, "", "planet");
+
+            // Open space.
+            add("deep space, the planet and its moon far behind", new List<PlanetFacts> { planet, Moon(178263.0) }, new Vector3D(0.0, 5e6, 0.0), false, "", "");
+            add("a world with no planets", new List<PlanetFacts>(), new Vector3D(1.0, 2.0, 3.0), false, "", "");
+
+            // From one planet with air to another: no weather until the weather is the new planet's, which takes two seconds.
+            PlanetFacts other = Made("other", 30000f, -0.01f, 0.12f, 2f, 1f, 1f, "Cozy", new Vector3D(150000.0, 0.0, 0.0));
+            var two = new List<PlanetFacts> { planet, other };
+            add("two planets with air: on the first", two, new Vector3D(0.0, 60002.0, 0.0), true, "planet", "");
+            places.Add(new Place { Name = "then at once on the second", Bodies = two, Camera = new Vector3D(119998.0, 0.0, 0.0), Cloud = "planet", GoesOn = true, Later = 0.1, Says = "No weather here: the weather is still that of" });
+            places.Add(new Place { Name = "and three seconds later", Bodies = two, Camera = new Vector3D(119998.0, 0.0, 0.0), Weather = true, Cloud = "other", GoesOn = true, Later = 3.0 });
+
+            // And on to a moon and off it again, a step at a time, so that what was held a moment before is in it too.
+            PlanetFacts near = Moon(90000.0);
+            var pair = new List<PlanetFacts> { planet, near };
+            add("a flight: on the planet", pair, new Vector3D(60002.0, 0.0, 0.0), true, "planet", "");
+            places.Add(new Place { Name = "landed on its moon at 90 km", Bodies = pair, Camera = new Vector3D(80498.0, 0.0, 0.0), Cloud = "planet", At = "moon", GoesOn = true, Later = 1.0 });
+            places.Add(new Place { Name = "and down on the planet again", Bodies = pair, Camera = new Vector3D(60002.0, 0.0, 0.0), Weather = true, Cloud = "planet", GoesOn = true, Later = 1.0 });
+            return places;
+        }
+
+        // ---- what each part makes of a place ---------------------------------------------------------------------------
+
+        private sealed class Asked
+        {
+            public string What;
+            public float Got;
+        }
+
+        // Everything at its worst, whatever the place.
+        private static void Worst()
+        {
+            WeatherState.IntensityAuto = false;
+            WeatherState.Intensity = 1f;
+            WeatherState.AirPressure = WeatherState.AirDensity = 1f;
+            WeatherState.Gravity = 1f;
+            WeatherState.IndoorsHere = false;
+            WeatherState.SkyModel = WeatherState.SkyDrive = WeatherState.OwnAir = true;
+            WeatherState.RainDropAmountAuto = true;
+            WeatherState.RainVolume = WeatherState.WindVolume = WeatherState.ThunderVolume = WeatherState.Lightning = 1f;
+            WeatherState.Gustiness = WeatherState.VisorShake = WeatherState.VisorSnow = WeatherState.VisorIce = 1f;
+            WeatherMap.HereValid = true;
+            WeatherMap.HereRain = WeatherMap.HereCloud = WeatherMap.HereDamp = WeatherMap.HereRising = WeatherMap.HereSnow = WeatherMap.HereWetGround = 1f;
+            WeatherMap.HereDrawn = 10f;
+            WeatherMap.HereWind = new Vector3(0f, 0f, 25f);
+            WeatherState.WindDirection = Vector3.Backward;
+            WeatherState.Up = Vector3.Up;
+        }
+
+        private static List<Asked> Ask(Vector3D camera)
+        {
+            var asked = new List<Asked>();
+            Action<string, float> ask = (what, got) => asked.Add(new Asked { What = what, Got = got });
+
+            // (Each material has a turn at being what falls, in the cold or the warm that suits it.)
+            foreach (Material falling in new[] { Materials.Rain, Materials.Snow, Materials.Dust })
+            {
+                WeatherState.Type = falling.Number;
+                WeatherMap.HereWarmth = falling == Materials.Rain ? 10f : -6f;
+                Resolved.Fresh();
+                WeatherState.WindSpeedSteady = WeatherState.WindSpeedNow = WeatherState.Blows(25f);
+                WeatherState.GroundFlow = WeatherState.FlowOf(falling);
+                string of = " (" + falling.Key + ")";
+
+                ask("loose on every surface" + of, ShelterFeed.LooseNow(falling));
+                Weathering weather = Scene.WeatherHere();
+                ask("coming down on things" + of, (falling == Materials.Rain ? weather.Rain : falling == Materials.Snow ? weather.Snow : weather.Dust).Strength);
+                var record = new DepositRecord();
+                Weathering meets = Scene.Meets(weather, Vector3.Zero, MatrixD.Identity, false);
+                for (int n = 0; n < 6000; n++)
+                    record.Step(meets, 0.1f);
+                ask("built up on a ship after ten minutes" + of, record.Max);
+
+                if (falling == Materials.Rain)
+                {
+                    ask("drops on glass, how many", WeatherState.DropAmountWanted);
+                    ask("drops on glass, how hard", ShelterFeed.DropsWanted);
+                    ask("rain heard", RainSound.Heard);
+                }
+
+                if (falling == Materials.Snow)
+                {
+                    Visor.Tried(5f, out float snow, out float shaken);
+                    ask("snow on the visor", snow);
+                    ask("the visor shaken by the wind", shaken);
+                }
+
+                if (falling != Materials.Dust)
+                {
+                    float[] sky = Sky.Tried();
+                    ask("falling round the camera" + of, sky[0]);
+                    ask("falling within reach" + of, sky[1]);
+                    ask("cloud round the camera", sky[2]);
+                    ask("snow blown about the camera", sky[3]);
+                }
+            }
+
+            ask("the storm's strength", WeatherState.StrengthHere);
+            ask("the storm as it acts", WeatherState.StormHere);
+            ask("air for weather", WeatherState.WeatherAir);
+            ask("air that pushes", WeatherState.WeatherDensity);
+            ask("mist and frost on glass", ShelterFeed.AirHaze);
+            ask("how overcast it is", WeatherState.OverheadHere);
+            ask("wind near the ground", WeatherState.Blows(25f));
+            WeatherState.RainHere = 1f;
+            Gusts.Update(new Vector3(0f, 0f, 25f), camera);
+            ask("gusts", Gusts.Strength);
+            ask("wind heard", WindSound.Heard(WeatherState.Blows(25f)));
+            ask("thunder heard", Lightning.Heard(2000.0));
+            return asked;
+        }
+
+        /// <summary>The whole table, a line for each place and one for each thing said of them all; a line that is not as it should be begins with FAULT.</summary>
+        public static string Run()
+        {
+            _said = new List<string>();
+            try
+            {
+                double time = 1000.0;
+                int asked = 0, without = 0, with = 0;
+                string words = "";
+                foreach (Place place in Places())
+                {
+                    time += place.GoesOn ? place.Later : 100.0;
+                    // (Unless it says otherwise the rule is begun afresh, as on loading a world with the player standing there: the first answer has to be right.)
+                    PlanetFrame frame = Planets.Pretend(place.Bodies, place.Camera, time, place.GoesOn);
+                    Worst();
+                    var wrong = new List<string>();
+                    if (Planets.AirHere != place.Weather)
+                        wrong.Add("weather is " + (Planets.AirHere ? "let in" : "kept out"));
+                    if ((frame.Sky?.Name ?? "") != place.Cloud)
+                        wrong.Add("the cloud seen is " + (frame.Sky != null ? "that of " + frame.Sky.Name : "nobody's"));
+                    if ((frame.Bare?.Name ?? "") != place.At)
+                        wrong.Add("the body without air the camera is at is " + (frame.Bare != null ? frame.Bare.Name : "none"));
+
+                    List<Asked> answers = Ask(place.Camera);
+                    foreach (Asked one in answers)
+                    {
+                        if (place.Weather ? !(one.Got > 0f) : one.Got != 0f)
+                            wrong.Add(one.What + " is " + N(one.Got, "0.#####"));
+                    }
+
+                    asked = answers.Count;
+                    if (place.Weather)
+                        with++;
+                    else
+                        without++;
+
+                    // The words: nothing at all where there is weather, and where there is none, that and why.
+                    string says = Planets.NoAirSays();
+                    if (place.Weather ? says.Length > 0 : !says.StartsWith(place.Says, StringComparison.Ordinal) || frame.Bare != null && says.IndexOf("\"" + frame.Bare.Name + "\" has no atmosphere", StringComparison.Ordinal) < 0)
+                        wrong.Add("it says: " + (says.Length > 0 ? says : "nothing"));
+
+                    if (frame.Bare != null)
+                        Neighbour(place, frame, wrong);
+                    bool flashes = Lightning.Tried(place.Camera);
+                    if (flashes != (frame.Bare == null))
+                        wrong.Add(flashes ? "lightning goes on" : "lightning is let go");
+
+                    Judge(wrong.Count == 0, place.Name + ": " + (place.Weather ? "weather" : "no weather") + (place.Cloud.Length > 0 ? ", the cloud of " + place.Cloud + " is drawn" : ", no cloud to draw")
+                        + (place.InSky ? ", but not from here: this is in it" : "") + (frame.Bare != null && frame.Ground != null && !ReferenceEquals(frame.Ground, frame.Bare) ? " (" + frame.Ground.Name + " pulls harder here)" : "")
+                        + (wrong.Count == 0 ? "" : " -- BUT " + string.Join("; ", wrong)));
+                    // (The words themselves, once for each kind of place, to be read.)
+                    if (says.Length > 0 && Kind(says) != words)
+                    {
+                        words = Kind(says);
+                        _said.Add("           it says: " + says);
+                    }
+                }
+
+                Judge(asked >= 30 && with >= 15 && without >= 50, asked + " things that fall, land, lie, blow, flash or sound were asked for at each, at their worst: at the " + without + " places without weather every one came to nothing at all, at the " + with + " with it none did");
+                Amounts();
+            }
+            catch (Exception ex)
+            {
+                Judge(false, "the check itself stopped: " + ex);
+            }
+
+            return string.Join("\n", _said);
+        }
+
+        // The words without the names and figures in them.
+        private static string Kind(string says)
+        {
+            var plain = new StringBuilder();
+            bool name = false;
+            foreach (char one in says)
+            {
+                if (one == '"')
+                    name = !name;
+                else if (!name && !char.IsDigit(one) && one != '.')
+                    plain.Append(one);
+            }
+
+            return plain.ToString();
+        }
+
+        // What of the planet's sky reaches the body without air the camera is at.
+        private static void Neighbour(Place place, PlanetFrame frame, List<string> wrong)
+        {
+            if (Sky.InPlanetsSky(frame) != place.InSky)
+                wrong.Add(place.InSky ? "the planet's cloud and haze are drawn round it" : "the planet's cloud is not drawn");
+
+            // (Nothing lying on its ground: what is painted is whatever is within a distance of the planet's middle.)
+            Planets.Terrain(frame, out Vector3D centre, out float painted);
+            if (painted > 0f && Vector3D.Distance(frame.Bare.Centre, centre) - frame.Bare.MaxRadius < painted)
+                wrong.Add("the ground there is painted as the planet's");
+            if (frame.Sky != null && !place.InSky && painted <= 0f)
+                wrong.Add("the planet's own ground is not painted, seen from there");
+
+            float light = Sky.LightAfter(3f);
+            if (light != 0f)
+                wrong.Add("the light of the planet's sky is still there, " + N(light));
+            if (frame.Sky == null || place.InSky)
+                return;
+
+            // Sunlight on it, through a whole turn of the sun: white wherever the planet is not in front of it. (A margin of eight
+            // degrees round the planet's rim is left out: there the light does come through its air, as in an eclipse.)
+            Vector3D from = place.Camera - frame.Sky.Centre;
+            double hides = Math.Asin(Math.Min(frame.LowGround / from.Length(), 1.0)) * 180.0 / Math.PI;
+            for (double turn = 0.0; turn < 172.0 - hides; turn += 2.0)
+            {
+                Vector3D aside = Vector3D.Normalize(Vector3D.CalculatePerpendicularVector(from));
+                var sun = (Vector3)(Vector3D.Normalize(from) * Math.Cos(turn * Math.PI / 180.0) + aside * Math.Sin(turn * Math.PI / 180.0));
+                Vector3 tint = Sky.SunTintAt(from, frame.LowGround, sun);
+                if (Math.Min(tint.X, Math.Min(tint.Y, tint.Z)) < 0.98f)
+                {
+                    wrong.Add("with the sun " + N(turn) + " degrees from overhead the planet's air takes " + N(100f * (1f - tint.Z), "0") + "% of its blue");
+                    return;
+                }
+            }
+
+            if (Sky.SunTintAt(from, frame.LowGround, (Vector3)(-Vector3D.Normalize(from))).X > 0.001f)
+                wrong.Add("the sun shines through the planet");
+        }
+
+        // ---- how much air ----------------------------------------------------------------------------------------------
+
+        private static void Amounts()
+        {
+            _said.Add("How much air stands over a planet's ground against the stock planet (PlanetFacts.AirAmount, what the weather is to go by):");
+            Vector3D here = Vector3D.Zero;
+            Action<string, PlanetFacts, double> amount = (name, facts, wanted) =>
+            {
+                float got = facts.AirAmount;
+                // (Exactly 1 and exactly 0 where that is the answer: the stock planet is not to be changed by a hair, and no air is none.)
+                bool right = wanted == 1.0 || wanted == 0.0 ? got == (float)wanted : Math.Abs(got - wanted) < 0.001;
+                Judge(right, name + ": " + N(got) + (right ? "" : ", and it should be " + N(wanted)));
+            };
+
+            amount("the stock planet", Stock(), 1.0);
+            amount("one made the same, of 10 km", Made("small", 10000f, -0.01f, 0.12f, 2f, 1f, 1f, "Cozy", here), 1.0);
+            amount("one made the same, of 250 km", Made("large", 250000f, -0.01f, 0.12f, 2f, 1f, 1f, "Cozy", here), 1.0);
+            amount("its moon without air", Moon(178263.0), 0.0);
+            amount("a planet said to have air, of density 0", Without(Stock(), 14400f, 0f), 0.0);
+            amount("a planet that does not say how far up its air goes", Without(Stock(), 0f, 1f), 1.0);
+            amount("a planet whose air ends at no number", Without(Stock(), float.NaN, 1f), 1.0);
+            amount("the game's Mars (in its numbers its air is the Earth-like planet's)", Made("mars", 60000f, -0.01f, 0.12f, 2f, 1f, 0.9f, "Freeze", here), 1.0);
+            amount("the game's Alien planet (density 1.2)", Made("alien", 60000f, -0.01f, 0.12f, 2f, 1.2f, 1.1f, "Cozy", here), 1.2);
+            amount("the game's Triton (its air ends 3.8 km up, where 9.6 is usual: held to half of that)", Triton(), 0.5);
+            amount("the game's Europa (its air ends 1.1 km up, where 2.3 is usual)", Europa(here), 0.5);
+            amount("the game's Titan (its air ends 0.6 km up: held to half of what is usual)", Made("titan", 9500f, -0.03f, 0.03f, 2f, 1f, 0.25f, "Freeze", here), 0.5);
+            amount("one whose air ends ten times as high as is usual, as Pertam 2.0 says (held to twice)", Made("pertam", 30000f, -0.01f, 0.12f, 20f, 1f, 1f, "ExtremeHot", here), 2.0);
+            amount("a planet with air like that of the real Mars (density 0.02)", Made("thin", 60000f, -0.01f, 0.12f, 2f, 0.02f, 0.4f, "Freeze", here), 0.02);
+            amount("a planet of hardly any air (density 0.0001: held to the least there is)", Made("wisp", 60000f, -0.01f, 0.12f, 2f, 0.0001f, 1f, "Cozy", here), 0.01);
+            amount("a planet of absurdly much (density 50: held to the most there is)", Made("heavy", 60000f, -0.01f, 0.12f, 2f, 50f, 1f, "Cozy", here), 4.0);
+        }
+    }
+}

@@ -81,6 +81,24 @@ namespace WeatherSurfaces
             return new Vector3(x, y, z * 0.4f) * (Radius * 0.004f * setting * _buffet * swell);
         }
 
+        /// <summary>
+        /// Outside the game (NoAirCheck.cs): how hard snow lands on a clean visor that is out in the open, and how hard the air
+        /// shakes it, after so many seconds of the weather as it stands.
+        /// </summary>
+        internal static void Tried(float seconds, out float snow, out float shaken)
+        {
+            _open = _snowOpen = 1f;
+            _snowOn = _snowOwed = _buffet = 0f;
+            for (float gone = 0f; gone < seconds; gone += 1f / 60f)
+            {
+                GrowSnow(1f / 60f);
+                Buffet();
+            }
+
+            snow = _snowOn;
+            shaken = _buffet;
+        }
+
         /// <summary>A visor is small and curved and sheds much of what hits it: this share of the rain rate lands on it.</summary>
         private const float RateShare = 0.35f;
 

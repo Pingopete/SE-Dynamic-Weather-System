@@ -173,7 +173,7 @@ namespace WeatherSurfaces
         /// planet's 14.4 km: how deep the weather of a small planet is has its size in it already (Own), and with the size
         /// counted here as well, a 10 km planet made exactly as the stock one would have a fifth of its air, and no cloud.
         ///
-        /// So the game's Triton, whose air ends a quarter as far up as is usual, has 0.5; its Alien 1.2; and its Mars 1, for in
+        /// So the game's Triton, whose air ends two fifths as far up as is usual, has 0.5; its Alien 1.2; and its Mars 1, for in
         /// the game's numbers the air of Mars is the stock planet's: what makes its weather dry is its ground.
         /// </summary>
         public static float AirAmount(PlanetFacts facts)
