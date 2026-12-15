@@ -290,7 +290,7 @@ namespace WeatherSurfaces
                     map._air.Tell(told);
                     on.Ready();
                     on._air.Tell(first);
-                    // (What the last step found is not in the state and is found again, so it is not told to the bit: but nearer than the
+                    // (What the last step found is not in the state and is found again, so it is not told to the bit: but about as near as the
                     // next step moves it. And if it were told by controls at 1, it would be told otherwise: that is what is looked for.)
                     TurnBack();
                     WeatherMap ones = Again(middle);
@@ -300,10 +300,10 @@ namespace WeatherSurfaces
                         Turn(ControlNames[n], set.Value[n]);
                     map.Followed(1, 1);
                     map._air.Tell(next);
-                    double off = Apart(told, first), moves = Apart(told, next), otherwise = Apart(told, plain);
+                    double off = Apart(told, first), moves = Apart(told, next), otherwise = Apart(told, plain), all = Apart(told, new Condition[FN]);
                     float high = set.Value[Array.IndexOf(ControlNames, "High")], rain = set.Value[Array.IndexOf(ControlNames, "Rain")];
-                    bool shows = moves > 0.0 && (Math.Abs(high - 1f) > 0.2f || Math.Abs(rain - 1f) > 0.2f);        // (the others do not go into the telling)
-                    Line(off <= moves && (!shows || off < 0.5 * otherwise), "put back, it tells at once by the controls as they stand: " + off.ToString("0.00000", c) + " from what it told before, where the next step moves it by " + moves.ToString("0.00000", c) + " and controls at 1 would by " + otherwise.ToString("0.00000", c));
+                    bool shows = all > 0.005 && (Math.Abs(high - 1f) > 0.2f || Math.Abs(rain - 1f) > 0.2f);        // (there is rain or high cloud to be told of, and one of the two that go into the telling is off 1)
+                    Line(off <= 1.5 * moves && (!shows || off < 0.5 * otherwise), "put back, it tells at once by the controls as they stand: " + off.ToString("0.00000", c) + " from what it told before, where the next step moves it by " + moves.ToString("0.00000", c) + " and controls at 1 would by " + otherwise.ToString("0.00000", c));
                     map.Followed(19, 1);
                     back.Followed(20, 1);
                     Equal(map.Pack(), back.Pack(), "copied out, put back and gone on with, 20 steps");

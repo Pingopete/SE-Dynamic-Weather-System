@@ -569,7 +569,7 @@ namespace WeatherSurfaces
             if (!_fresh)
                 return;
             _fresh = false;
-            _air.By.Take(Resolved.Now);     // (they are not in the state: what is told first would be told with every one of them at 1)
+            _air.By.Take(Resolved.Fresh());     // (they are not in the state: what is told first would be told with every one of them at 1)
             _air.Measure();
             _air.FindOut();
         }
