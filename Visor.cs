@@ -65,7 +65,7 @@ namespace WeatherSurfaces
                 return Vector3.Zero;
 
             Vector3 past = WeatherState.WindDirection * WeatherState.WindSpeedNow - _velocity;
-            float air = MathHelper.Clamp(WeatherState.AirPressure, 0f, 1f);
+            float air = MathHelper.Clamp(WeatherState.WeatherAir, 0f, 1f);
             float force = MathHelper.Clamp((past.Length() * (float)Math.Sqrt(air) - 9f) / 55f, 0f, 1f);
             force = force * (float)Math.Sqrt(force);
             _buffet += (force - _buffet) * 0.15f;      // comes on and dies away over a few frames, not in a step
@@ -79,6 +79,24 @@ namespace WeatherSurfaces
             float y = (float)(Math.Sin(t * 6.2832 * 19.9 + 2.1) + 0.6 * Math.Sin(t * 6.2832 * 23.3 + 0.2) + 0.4 * Math.Sin(t * 6.2832 * 11.9 + 1.9));
             float z = (float)(Math.Sin(t * 6.2832 * 13.7 + 0.9) + 0.5 * Math.Sin(t * 6.2832 * 21.7 + 2.6));
             return new Vector3(x, y, z * 0.4f) * (Radius * 0.004f * setting * _buffet * swell);
+        }
+
+        /// <summary>
+        /// Outside the game (NoAirCheck.cs): how hard snow lands on a clean visor that is out in the open, and how hard the air
+        /// shakes it, after so many seconds of the weather as it stands.
+        /// </summary>
+        internal static void Tried(float seconds, out float snow, out float shaken)
+        {
+            _open = _snowOpen = 1f;
+            _snowOn = _snowOwed = _buffet = 0f;
+            for (float gone = 0f; gone < seconds; gone += 1f / 60f)
+            {
+                GrowSnow(1f / 60f);
+                Buffet();
+            }
+
+            snow = _snowOn;
+            shaken = _buffet;
         }
 
         /// <summary>A visor is small and curved and sheds much of what hits it: this share of the rain rate lands on it.</summary>
@@ -313,7 +331,7 @@ namespace WeatherSurfaces
         private static void GrowSnow(float seconds)
         {
             _snowOpen += MathHelper.Clamp(_open - _snowOpen, -seconds / 0.4f, seconds / 0.4f);
-            bool snowing = Materials.Now.FlakesOnVisor && WeatherState.AirPressure > 0.05f && !WeatherState.IndoorsHere;
+            bool snowing = Materials.Now.FlakesOnVisor && WeatherState.WeatherAir > 0.05f && !WeatherState.IndoorsHere;
             float falls = snowing ? MathHelper.Clamp(WeatherState.StormHere, 0f, 1f) : 0f;
             float driven = MathHelper.Clamp(_easedAir.Length() / 10f, 0f, 1f);
             // (And the snow the wind is throwing about along the ground, when you are standing in a gust of it: with no snow
@@ -486,7 +504,7 @@ namespace WeatherSurfaces
         {
             float most = MathHelper.Clamp(WeatherState.VisorIce, 0f, 2f);
             float towards = 0f;
-            bool air = WeatherState.AirPressure > 0.05f;
+            bool air = WeatherState.WeatherAir > 0.05f;
             if (_ice <= 0f)
                 _iceSeed = (float)(IceRandom.NextDouble() * 90.0 + 1.0);       // bare glass: what grows next is a new growth, like no other
 
@@ -1775,7 +1793,7 @@ float4 PSBake(VOut i) : SV_Target
                     IceB = new Vector4(_iceKinds, 0f),
                     SnowA = new Vector4(_snowAny ? 1f : 0f, 0f, SnowSpan, MathHelper.Clamp(WeatherState.VisorSnowSharp, 0f, 1f)),
                     // (The air past the helmet, in the view's frame: where it comes from, across the visor. Crystals grow into it.)
-                    IceWind = WeatherState.AirPressure > 0.05f && _easedAir.LengthSquared() > 0.25f
+                    IceWind = WeatherState.WeatherAir > 0.05f && _easedAir.LengthSquared() > 0.25f
                         ? new Vector4(-_easedAir.X, -_easedAir.Y, 0f, 0f) * (MathHelper.Clamp(_easedAir.Length() / 14f, 0f, 1f) / _easedAir.Length())
                         : Vector4.Zero,
                     Dirt = new Vector4(MathHelper.Clamp(WeatherState.VisorGrime, 0f, 2f), MathHelper.Clamp(WeatherState.VisorGlare, 0f, 3f), _fog, MathHelper.Clamp(WeatherState.VisorFrame, 0f, 1.5f)),

@@ -402,19 +402,29 @@ namespace WeatherSurfaces
                 return (over > now.Ceiling ? "Under you: " : string.Empty) + Say(now, way, ground, GroundSurvey.Of(now.Key), Planets.Now.Path, MySector.MainCamera.ForwardVector, most);
         }
 
+        /// <summary>
+        /// Why there is no weather to tell of at the camera's place, or null if there may be some. At a body without air and in open space there is
+        /// none, whatever the planet near by has, and what is said is the planet record's one answer to that. (From above a planet's air, with nothing
+        /// else near, the weather under one is told.)
+        /// </summary>
+        internal static string WhyNone(PlanetFrame frame)
+        {
+            if (frame.Sky != null && frame.Bare == null)
+                return null;
+            string noAir = Planets.NoAirSays();
+            return noAir.Length > 0 ? noAir : "There is no planet with air here.";
+        }
+
         // The conditions and the place of the camera on the planet. False: there is no weather there, and `why`.
         private static bool Find(out ConditionsView now, out Vector3 way, out float ground, out float over, out string why)
         {
             now = null;
             way = Vector3.Up;
             ground = over = 0f;
-            why = null;
             PlanetFrame frame = Planets.Now;
-            if (frame.Sky == null || MySector.MainCamera == null)
-            {
-                why = "There is no planet with air here.";
+            why = MySector.MainCamera == null ? "There is no planet with air here." : WhyNone(frame);
+            if (why != null)
                 return false;
-            }
 
             now = Conditions.Take();
             if (!now.Weather || now.Key != frame.Sky.Key)
@@ -447,8 +457,8 @@ namespace WeatherSurfaces
             _lineAt = ticks;
             try
             {
-                string text = Here(2);
-                _line = Wrapped(text.StartsWith("Under you", StringComparison.Ordinal) ? text : "Here: " + text, 118);
+                string text = Here(2), noAir = Planets.NoAirSays();
+                _line = Wrapped(text.StartsWith("Under you", StringComparison.Ordinal) ? (noAir.Length > 0 ? noAir + " " : noAir) + text : text == noAir ? text : "Here: " + text, 118);
             }
             catch (Exception ex)
             {

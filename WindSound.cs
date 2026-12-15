@@ -73,6 +73,16 @@ namespace WeatherSurfaces
         /// <summary>What it is doing, for the status page.</summary>
         public static string Status = "Wind sound: not started.";
 
+        /// <summary>
+        /// How much of the wind is heard at so many metres a second, 0 to 1, before the volume that is set: less in thin air,
+        /// and nothing where there is no air for weather.
+        /// </summary>
+        internal static float Heard(float speed)
+        {
+            float blows = MathHelper.Clamp((speed - 1f) / 19f, 0f, 1f);
+            return (float)Math.Pow(blows, 0.9) * MathHelper.Clamp(WeatherState.WeatherAir * 2f, 0f, 1f);
+        }
+
         public static void Update()
         {
             try
@@ -104,8 +114,7 @@ namespace WeatherSurfaces
                     // Nothing in still air; all of it in a gale; and in between nearly in step with the wind. (With the
                     // sandstorm's roar for a recording it was kept to nothing under a fresh breeze and rose steeply after:
                     // these are winds, and a breeze is heard as a breeze.)
-                    float blows = MathHelper.Clamp((speed - 1f) / 19f, 0f, 1f);
-                    loud = setting * (float)Math.Pow(blows, 0.9) * MathHelper.Clamp(WeatherState.AirPressure * 2f, 0f, 1f);
+                    loud = setting * Heard(speed);
                 }
 
                 // Where the camera is, as shares.
@@ -121,7 +130,7 @@ namespace WeatherSurfaces
                 Drive(Mild, loud * (float)Math.Sqrt(ground * cold * (1f - strong)));
                 Drive(Hard, loud * (float)Math.Sqrt(ground * cold * strong));
                 Drive(Aloft, loud * (float)Math.Sqrt(aloft));
-                HushGame(on);
+                HushGame(on && Planets.AirHere);        // (where there is no air for our wind, the game's own is left to the game)
 
                 // The words below are for the status page alone, so they are put together only while the menu is open.
                 // (They were put together at every update: a dozen numbers turned to text and joined, read by nobody.)

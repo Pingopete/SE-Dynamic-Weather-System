@@ -275,7 +275,7 @@ namespace WeatherSurfaces
         // Whether what falls where the camera is is as set by hand, and what it is. It goes by the settings, and not by
         // whether the model has weather to give just now: while it is still being worked out, after a world is loaded, whatever
         // strength was once left set by hand is not to be laid on the ground.
-        private static ByHand HandNow(PlanetFrame frame)
+        internal static ByHand HandNow(PlanetFrame frame)
         {
             bool model = WeatherState.SkyModel && WeatherState.SkyDrive && !Faults.Model.Stopped;
             if (model && WeatherState.IntensityAuto || !frame.OnSkyPlanet)

@@ -371,7 +371,9 @@ namespace WeatherSurfaces
         private static void SetIntensity(float value)
         {
             WeatherState.Intensity = MathHelper.Clamp(value, 0f, 1f);
-            Say("Storm intensity " + Number(WeatherState.Intensity, "0.00") + Problems());
+            string noAir = Planets.NoAirSays();
+            Say("Storm intensity " + Number(WeatherState.Intensity, "0.00")
+                + (noAir.Length > 0 && WeatherState.Intensity > 0f ? ". " + noAir + " It is kept as set, and does nothing until you are in a planet's air." : "") + Problems());
         }
 
         private static void SetType(string name)
@@ -382,8 +384,8 @@ namespace WeatherSurfaces
 
         private static string Status()
         {
-            string type = Materials.Now.Key;
-            return "intensity " + Number(WeatherState.Intensity, "0.00") + ", " + type
+            string type = Materials.Now.Key, noAir = Planets.NoAirSays();
+            return (noAir.Length > 0 ? noAir + " " : "") + "intensity " + Number(WeatherState.Intensity, "0.00") + ", " + type
                 + ", wind heading " + Number(WeatherState.WindAngleNow, "0") + (WeatherState.WindDirectionAuto ? " (auto)" : "")
                 + " at " + Number(WeatherState.WindSpeedNow, "0.#") + " m/s" + (WeatherState.WindSpeedAuto ? " (auto)" : "")
                 + ", falling at " + Number(WeatherState.FallSpeedNow, "0.#") + " m/s" + (WeatherState.FallSpeedAuto ? " (auto)" : "")

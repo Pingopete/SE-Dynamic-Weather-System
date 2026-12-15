@@ -60,7 +60,7 @@ namespace WeatherSurfaces
         public const int Temperate = 0, Equatorial = 1, Subtropical = 2, Desert = 3, Polar = 4, Mountain = 5, ThinAir = 6;
 
         // Where one ends and the next begins: degrees from the sun's path, height as a share of the weather depth, how much water
-        // the ground gives the air (GroundSurvey.Water), and the air at the surface next to the stock planet's.
+        // the ground gives the air (GroundSurvey.Water), and how much air there is next to the stock planet's (PlanetFacts.AirAmount).
         public const float EquatorialTo = 18f, SubtropicalTo = 30f, PolarFrom = 62f, HighFrom = 0.3f, DryUnder = 0.15f, FrozenFrom = 0.5f, ThinUnder = 0.3f;
 
         //                                                  clear       scattered   broken      overcast    fog          drizzle        steady       showers      thunder         frequent        snow         dust
@@ -91,7 +91,7 @@ namespace WeatherSurfaces
 
         public static int Of(PlanetFacts planet, SunPath sun, Vector3 way, float ground, float depth, float water, float frozen)
         {
-            if (planet.SurfaceDensity < ThinUnder)
+            if (planet.AirAmount < ThinUnder)
                 return ThinAir;
             if (ground >= HighFrom * depth)
                 return Mountain;
