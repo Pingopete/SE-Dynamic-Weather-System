@@ -140,7 +140,7 @@ namespace WeatherSurfaces
         private static void PutBy()
         {
             WeatherMap model = _now;
-            if (!model._new || !model._started || _planet == null || Faults.NewModel.Stopped)
+            if (!model._new || !model._started || _planet == null && model._key != 0L || Faults.NewModel.Stopped)
                 return;
             var left = new Left { Key = model._key, Seed = model._seed, Radius = model._radius, Span = model._span, LowShare = model._lowShare, LowGround = model._lowGround, World = SunPath.Beside(0.0).World };
             model._aside = null;

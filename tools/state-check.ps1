@@ -16,7 +16,9 @@
 # -New: the same for the new weather (WeatherMap.New.cs; AirModel*.cs), by WeatherMap.StateCheckNew, and some things only it
 # has: that it comes out the same on one thread and on four, when it is copied out part of the way to a finer reading of
 # the ground or in the middle of its quick start, and pressed as the weather of a planet that has been left is; that a
-# state of today's weather is still read; and that a finer reading of the ground makes nothing jump as it is taken up.
+# state of today's weather is still read; and that a finer reading of the ground makes nothing jump as it is taken up. And
+# then the switch is thrown while the weather runs on its own thread, as in the game (WeatherMap.SwitchCheck): on, off, an
+# error in the new model, and a planet left and come back to.
 #
 # Usage:  powershell -ExecutionPolicy Bypass -File tools\state-check.ps1 [-New] [-First 400] [-Then 400] [-SettingsFile <file>]
 #         -Ground <file.ground>: with -New, on a real planet's ground (tools\survey-list.ps1 -Save) in place of the made-up planet's.
@@ -73,15 +75,16 @@ if ($New) {
     $sky = $plugin.GetType("WeatherSurfaces.Sky")
     $sky.GetField("TestNew", $all).SetValue($null, [single]1)
     if ($Ground) { $sky.GetField("TestGround", $all).SetValue($null, (Resolve-Path $Ground).Path) }
-    $wanted = 28
+    $wanted = 41
     Write-Output "The NEW weather."
 }
 
 Write-Output "The made-up planet's weather, $First steps, copied out and put back, then $Then steps more:"
 $said = [string]$check.Invoke($null, @([int]$First, [int]$Then))
+if ($New) { $said += "The switch between the two weathers, thrown while they run on their own threads:`n" + [string]$map.GetMethod("SwitchCheck", $all).Invoke($null, @()) }
 $lines = @($said -split "`n" | Where-Object { $_ })
 $lines | ForEach-Object { Write-Output $_ }
 $faults = @($lines | Where-Object { $_ -match "^\s*FAULT" }).Count
 $passes = @($lines | Where-Object { $_ -match "^\s*ok" }).Count
-# (Fourteen things are looked at, and twenty-eight of the new weather. Fewer lines than that means the check stopped part of the way.)
+# (Fourteen things are looked at, and forty-one of the new weather. Fewer lines than that means the check stopped part of the way.)
 if ($faults -eq 0 -and $passes -ge $wanted) { Write-Output "STATE CHECK PASSED" } else { Write-Output "STATE CHECK FAILED ($faults faults, $passes of $wanted passed)"; exit 1 }
