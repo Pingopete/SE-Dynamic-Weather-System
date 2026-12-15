@@ -110,8 +110,8 @@ foreach ($one in $asked) {
 
 if ($table.Count) {
     Write-Output ""
-    Write-Output "| planet | air | clear | scattered | broken | overcast | fog | drizzle | steady rain | showers | thunder | mean C | cover | high cloud | wind m/s | of what falls, snow % | lows |"
-    Write-Output "|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|"
+    Write-Output "| planet | air | clear | scattered | broken | overcast | fog | drizzle | steady rain | showers | thunder | mean C | cover | high cloud | dust blows | wind m/s | of what falls, snow % | lows |"
+    Write-Output "|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|"
     $table | ForEach-Object { Write-Output $_ }
 }
 
