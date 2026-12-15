@@ -1495,9 +1495,15 @@ float ShadeAt(float3 p, int samples, bool whole, float shift)
         float3 q = p + sun.xyz * (enters + all * along * along);
         float h, rainy;
         float open;
+#ifdef NEW_WEATHER
+        LookWide = all * 2.0 * along / samples;      // (the stretch of the line that this look stands for)
+#endif
         sum += Cloud(q, whole, length(q), h, rainy, open) * (1.0 + 1.2 * rainy) * (2.0 * along / samples);
     }
 
+#ifdef NEW_WEATHER
+    LookWide = 0.0;
+#endif
     return sum * all * 0.008 * ground.w * saturate(high * 8.0);
 }
 
@@ -4196,6 +4202,7 @@ float4 PSProbe(VOut i) : SV_Target
     if (Slab(dir, from, to, again, until) && from < reach)
     {
         to = min(to, reach);
+#ifndef NEW_WEATHER
         float stride = (to - from) / 10.0;
         [loop] for (int k = 0; k < 10; k++)
         {
@@ -4217,6 +4224,9 @@ float4 PSProbe(VOut i) : SV_Target
                 through *= 1.0 - stops;
             }
         }
+#else
+//@CloudProbe.hlsl
+#endif
     }
 
     // And the air, in front of the cloud and beyond it.
@@ -5406,6 +5416,9 @@ float4 PSVolume(VOut i) : SV_Target
     {
         float3 q = p + n * ((next - r) * (k + 0.5) / looksUp);
         float h, rainy, open;
+#ifdef NEW_WEATHER
+        LookWide = (next - r) / looksUp;
+#endif
         up += Cloud(q, false, length(q), h, rainy, open) * (1.0 + 1.2 * rainy);
     }
 
@@ -5421,6 +5434,9 @@ float4 PSVolume(VOut i) : SV_Target
         {
             float3 q = p + sun.xyz * (far * (j + 0.5) / looks);
             float h, rainy, open;
+#ifdef NEW_WEATHER
+            LookWide = far / looks;
+#endif
             toSun += Cloud(q, false, length(q), h, rainy, open) * (1.0 + 1.2 * rainy);
         }
 

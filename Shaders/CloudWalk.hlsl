@@ -4,9 +4,9 @@
         // The new cloud's shape says at every place how far it is to its surface (CloudIn). The walk goes by that. Outside, a step is
         // as long as it is to the nearest cloud: never less than a share of the ordinary step, never more than the ordinary step.
         // Where a look finds cloud and the last did not, the surface is between the two, as much nearer to the one as that is nearer
-        // to it; the walk goes back there, and from there on in steps that fit the cloud: short where light is lost fast, and each
-        // longer than the last. So the same part of the cloud, the few tens of metres under its surface that light comes from, is lit
-        // in every pixel and every frame, and the picture has next to no grain. (Steps that are set by distance alone land anywhere
+        // to it: the walk looks there next, until it has it to within a few metres, and from there goes on in steps that fit the cloud:
+        // short where light is lost fast, and each longer than the last. So the same part of the cloud, the few tens of metres under its
+        // surface that light comes from, is lit in every pixel and every frame, and the picture has next to no grain. Nothing here goes by chance. (Steps that are set by distance alone land anywhere
         // under the surface, and the new cloud is hard: one pixel was lit at the surface and the next a hundred metres in, in the dark.)
         float stepNear = more.z, stepGrow = tuneG.z;
 
@@ -23,6 +23,7 @@
         float edge = from, last = to;               // how far along the line the walk has come, and where this stretch of it ends
         bool second = false, inside = false;        // inside: in cloud
         float outAt = from, outBy = 0.0;            // the last place that was clear, and how far it was from there to the cloud
+        float hitAt = -1.0, hitBy = 0.0;            // beyond it, a place that is in cloud, and how far inside (less than nothing: none has been found)
         float pace = stepNear, looks = 0.0;         // in cloud: how long the next step is
         bool lit = false;
         float4 shade = 0.0;                         // the light of the last step that was lit: see below
@@ -57,10 +58,11 @@
                 edge = again;
                 outAt = again;
                 outBy = 0.0;
+                hitAt = -1.0;
             }
 
             float ordinary = stepNear + stepGrow * edge;
-            [branch] if (!inside && span.x > 0.5)
+            [branch] if (!inside && hitAt < 0.0 && span.x > 0.5)
             {
                 // Clear air above, below and between clouds: to its end in one go (ClearAhead). No step near the cloud goes further than a seventh of the way the line has to go through it.
                 float within, clear = ClearAhead(dir * edge - planet.xyz, dir, cloudSize, within);
@@ -75,8 +77,8 @@
                 }
             }
 
-            float least = max(ordinary * 0.2, 6.0 * scaled3.x), stride = min(pace, max(last - edge, 1.0));
-            float t = inside ? edge + stride * lerp(0.45, 0.55, grain) : edge;
+            float least = max(ordinary * 0.3, 6.0 * scaled3.x), stride = min(pace, max(last - edge, 1.0));
+            float t = inside ? edge + stride * 0.5 : edge;
             float3 p = dir * t, rel = p - planet.xyz;
             float h, rainy, open;
             looks += 1.0;
@@ -88,22 +90,38 @@
             float3 looked = LookTint;
             if (d <= 0.002)
             {
-                // Clear here: on, by as far as it is to the nearest cloud. (Not quite the same in every pixel and frame: what a step goes over is then missed here and there, and not in rows.)
+                // Clear here: on, by as far as it is to the nearest cloud.
                 inside = false;
                 outAt = t;
                 outBy = clamp(-deep, 1.0, ordinary);
-                edge = t + max(clamp(-deep * lerp(0.75, 1.1, grain), least, ordinary), CloudFree);
+                edge = t + max(clamp(-deep * 0.9, least, ordinary), CloudFree);
+                // (There is cloud a little way on already: between here and there, then.)
+                if (hitAt > t)
+                    edge = hitAt - t > 0.15 * pace ? lerp(t, hitAt, clamp(outBy / (outBy + hitBy), 0.1, 0.9)) : hitAt;
+                else
+                    hitAt = -1.0;
                 continue;
             }
 
             if (!inside)
             {
+                pace = max(CloudPace(), 0.12 * ordinary);
+                bool ice = deep <= 0.0;
+                if (!ice && deep > 0.15 * pace && edge - outAt > 0.15 * pace)
+                {
+                    // Cloud here, and none at the last place.
+                    hitAt = edge;
+                    hitBy = deep;
+                    edge = lerp(outAt, hitAt, clamp(outBy / (outBy + hitBy), 0.1, 0.9));
+                    continue;
+                }
+
                 inside = true;
                 lit = false;
-                pace = max(CloudPace(), 0.12 * ordinary);
-                if (deep > 0.0 || edge - outAt < 1.0)
+                hitAt = -1.0;
+                if (!ice || edge - outAt < 1.0)
                 {
-                    edge = outAt + (edge - outAt) * outBy / (outBy + max(deep, 0.0) + 0.01);
+                    edge = max(edge - deep, outAt);
                     continue;
                 }
 
@@ -114,7 +132,7 @@
             }
 
             edge += stride;
-            pace = min(pace * 1.6, max(ordinary, pace));
+            pace = max(min(pace * 1.6, max(ordinary, pace)), 0.8 * deep);      // (it is at least so far to the cloud's surface, whichever way the line goes)
             float before = passed ? 1.0 : saturate((really - (edge - stride)) / stride);
             float thickness = 0.008 * ground.w * (1.0 + 1.2 * rainy);
 
@@ -132,7 +150,7 @@
                 {
                     float h2, r2, o2;
                     LookWide = reach;
-                    between += Cloud(p + sun.xyz * (gone + reach * lerp(0.4, 0.6, grainToo)), false, t, h2, r2, o2) * reach * (1.0 + 1.2 * r2);
+                    between += Cloud(p + sun.xyz * (gone + reach * 0.5), false, t, h2, r2, o2) * reach * (1.0 + 1.2 * r2);
                     gone += reach;
                     reach *= 2.2;
                 }
@@ -185,7 +203,9 @@
                     over = share * nestH.x * 0.008 * ground.w;
                 }
 
-                float skyOpen = 0.6 * exp(-over) + 0.4 * exp(-0.2 * over);
+                // (Straight up from the side of a tower there is nothing but tower. But its side looks out on half the sky, and is lit by that; only a little way in, and not at the cloud's foot, where what is below is the ground.)
+                float skyOpen = 0.6 * exp(-over) + 0.4 * exp(-0.2 * over), side = 0.45 * exp(-0.0024 * ground.w * max(deep, 0.0)) * saturate(h * 8.0);
+                skyOpen += (1.0 - skyOpen) * side;
                 float evenly = (1.0 - 0.3 * rainy) * (0.3 + 0.7 * open) * tuneC.y;
                 float fromOver = skyOpen * 1.3 * lerp(0.3, 1.0, h) * evenly;
                 float groundLit = 1.0;
