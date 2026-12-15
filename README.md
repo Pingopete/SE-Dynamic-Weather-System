@@ -179,6 +179,8 @@ All three run without the game. `sim-check.ps1` runs the rain drop simulation on
 
 `survey-list.ps1 -Check` tests what surfaces are taken for, the sun's path against the game's own sums, and the reading of the ground from start to finish on the stock planet's own maps, with a hot reload in the middle of it. Without `-Check` it lists every surface of every planet.
 
+`conditions-check.ps1` tests the one map of the weather that everything else is to read (`Conditions.cs`): that it reads the same between its cells, over the poles and from one step of the weather to the next, on the processor and on the graphics card, and that its numbers belong together. It writes a picture of every field, of the model's weather or of one of fourteen made-up scenes (`-Scene 1` to `14`, or `all`).
+
 ## Open issues
 
 ### Graphics device lost, 2 December 2026, 20:25 (not diagnosed)
