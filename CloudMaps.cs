@@ -384,7 +384,7 @@ namespace WeatherSurfaces
             for (int k = Levels - 1; k >= 0; k--)
             {
                 double half = _half * (1 << k), far = half * 1.42;
-                if (2.0 * half / Texels > 0.0135 * view.Depth || far > 0.6 * _shown.Reach[0] || 0.0018 * Math.Sqrt(far * far + (double)_above * _above) > 0.0095 * view.Depth)
+                if (2.0 * half / Texels > 0.023 * view.Depth || far > 0.6 * _shown.Reach[0] || 0.0018 * Math.Sqrt(far * far + (double)_above * _above) > 0.0095 * view.Depth)
                     even = k;
             }
 

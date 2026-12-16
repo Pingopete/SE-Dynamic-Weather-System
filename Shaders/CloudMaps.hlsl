@@ -44,6 +44,9 @@ cbuffer CloudPass : register(b6)
 // `far`: how far it is from the point below the camera, metres. (0.0018: what looks narrower than that is left out, as in CloudInterval.Join.)
 float LeastSeen(float far) { return 0.0018 * length(float2(far, passY.w)); }
 float FarAll(float least) { return smoothstep(0.014, 0.030, least / nestH.x); }
+// How wide the spots of the maps are as far out on this square as a place is, metres, were they to get wider evenly from square to square: half of this square's own where the finer one ends, and its own at its edge. (What is drawn cell by
+// cell and what is laid out evenly change over by this: by the square's own width alone the change came all at once, at the square's edge, and showed as a straight line.) `out1`: the larger of its two distances from the middle, as a share of the half width.
+float SpotHere(float out1) { return passX.y * 2.0 / passX.w * clamp(out1 / 0.94, 0.5, 1.0); }
 
 struct Drawn
 {
@@ -65,7 +68,7 @@ Drawn VSDomes(uint corner : SV_VertexID, uint which : SV_InstanceID)
     bool ball = one.ball > 0.5, small = radius < (ball ? 1.0 : 0.5) * texel;
     // (A column that the spots can hardly hold goes the same way: as much of it as is taken from it here is laid out evenly in PSFloor, and no more. Both at once, the far cloud was twice as bright as the near.)
     if (!ball)
-        radius *= 1.0 - smoothstep(0.7, 1.1, 0.5 * texel / max(radius, 1.0));
+        radius *= 1.0 - smoothstep(0.6, 1.0, SpotHere(max(abs(dot(way, passE1.xyz)), abs(dot(way, passN1.xyz))) * R / passX.y) / max(radius, 1.0));
     if (ball)
     {
         // (A ball is carried out by its cell's lean as one piece. One that is hardly wider than a spot of the map comes in little by little.)
@@ -339,7 +342,8 @@ Floors PSFloor(float4 at : SV_Position)
     // What is too far off or too small to be drawn cell by cell: an even share of cloud that hides as much of the sky on the whole.
     float4 even = Curve(MapEven, place);
     float2 drawn = 1.0 - smoothstep(passE.xy * 0.6, passE.xy, far), left = 1.0 - drawn * drawn;     // (they get narrower toward the end of their reach: CellRule.Shape)
-    left = max(left, smoothstep(0.7, 1.1, texel / max(passE.zw, 1.0)));
+    float2 out2 = abs(at.xy / passX.w * 2.0 - 1.0);
+    left = max(left, smoothstep(0.5, 1.1, SpotHere(max(out2.x, out2.y)) / max(passE.zw, 1.0)));
     left = max(left, smoothstep(0.45, 1.0, 2.0 * least / max(passE.zw, 1.0)));       // (and those that would look too small from here are left out: CloudInterval.Join)
     float fill = dot(even.xz, left), high = dot(even.xz * even.yw, left) / max(fill, 1e-4), cells = max(1.0 - exp(-fill), FarAll(least) * air.Low), deck = farOn * smoothstep(0.6, 0.97, air.Low) * min(air.Low, 0.985);
     [branch] if (max(cells, deck) > 0.002)

@@ -13,7 +13,7 @@ namespace WeatherSurfaces
     {
         // The three sizes of patch: small, medium, large. Shares of the weather's depth, and seconds at the stock planet's depth.
         private static readonly float[] SpacingShare = { 0.16f, 0.45f, 1.1f }, LifeStock = { 900f, 1800f, 3600f };
-        private static readonly float[] Middling = { 0.55f, 0.85f, 0.95f }, Uneven = { 0.45f, 0.45f, 0.6f };
+        private static readonly float[] Middling = { 0.5f, 0.85f, 0.95f }, Uneven = { 0.95f, 0.6f, 0.6f };
         private static readonly float[] Tallest = { 1.7f, 2.2f, 2.4f };     // how many times as high as half its widest a cell can get
         public const float StockDepth = 5700f;
 
@@ -92,6 +92,31 @@ namespace WeatherSurfaces
         {
             double one = 1.0 - Unit(draw, n), two = Unit(draw, n + 101u);
             return MathHelper.Clamp((float)(Math.Sqrt(-2.0 * Math.Log(Math.Max(one, 1e-12))) * Math.Cos(2.0 * Math.PI * two)), -2.2f, 2.2f);
+        }
+
+        // A number that a patch shares with the patches round it, bell shaped about 0 and about one wide: a smooth blend between the corners of a net one and a half times as wide as the next larger size of patch, and of a finer
+        // one in it. It stays the same for the whole of a cell's life, and is another after a few lives.
+        private float Shared(ref Cell cell)
+        {
+            // (The coarse part is the same one for small patches and for medium ones: small heaps stand round the larger.)
+            Vector3 way = Lattice(cell.Patch, _patches[cell.Kind]) * Radius;
+            double when = cell.Born / (3.0 * Life[1]);
+            return (0.75f * Blend(way / (1.5f * Spacing[2]), when, 11u) + 0.66f * Blend(way / (1.5f * Spacing[1]), when * 2.0, 12u)) * 6.2f;
+        }
+
+        // The blend of even draws from -0.5 to 0.5 at the sixteen corners round a place and a time.
+        private float Blend(Vector3 at, double when, uint net)
+        {
+            double x0 = Math.Floor(at.X), y0 = Math.Floor(at.Y), z0 = Math.Floor(at.Z), w0 = Math.Floor(when);
+            float x = Ease(0f, 1f, (float)(at.X - x0)), y = Ease(0f, 1f, (float)(at.Y - y0)), z = Ease(0f, 1f, (float)(at.Z - z0)), w = Ease(0f, 1f, (float)(when - w0)), sum = 0f;
+            uint first = Mix(_seed ^ (net * 0x9E3779B9u));
+            for (int n = 0; n < 16; n++)
+            {
+                uint corner = Mix(Mix(Mix(first + (uint)((int)x0 + (n & 1)) * 0x8DA6B343u) + (uint)((int)y0 + ((n >> 1) & 1)) * 0xD8163841u) + (uint)((int)z0 + ((n >> 2) & 1)) * 0xCB1AB31Fu + (uint)(int)((long)w0 + (n >> 3)) * 0x165667B1u);
+                sum += (Unit(corner, 1u) - 0.5f) * ((n & 1) != 0 ? x : 1f - x) * ((n & 2) != 0 ? y : 1f - y) * ((n & 4) != 0 ? z : 1f - z) * ((n & 8) != 0 ? w : 1f - w);
+            }
+
+            return sum;
         }
 
         private static float Sat(float v) => v < 0f ? 0f : v > 1f ? 1f : v;
@@ -388,7 +413,10 @@ namespace WeatherSurfaces
             float wanted = -(float)Math.Log(1f - Math.Min(low / share, 0.985f)), natural = Natural(ref at, lid, room, out float naturalMedium);
 
             // First more of the patches have a cell (active), then the cells get wider (swollen), then they run together (filled).
-            float asked = wanted / Math.Max(natural, 0.01f), active = 1f - (float)Math.Exp(-1.6f * asked), wider = (float)Math.Sqrt(Math.Max(asked / Math.Max(active, 0.05f), 1f));
+            // (Heaps stand in groups with clear ground between, the largest in the middle and small ones round about, and not one beside the other at even distances: so how much of its ground a patch is asked to fill, how strong its cell is,
+            // and which of them have one first, go partly by a number that it shares with its neighbours. Over the whole sky it comes to what it was; and the fuller the sky the less there is of it.)
+            float shared = isLarge ? 0f : Shared(ref cell), grouped = 0.95f * (1f - Ease(0.45f, 0.9f, low)) * (1f - rows);
+            float asked = wanted / Math.Max(natural, 0.01f) * (isLarge ? 1f : (float)Math.Exp(grouped * shared - 0.2f * grouped * grouped)), active = 1f - (float)Math.Exp(-1.6f * asked), wider = (float)Math.Sqrt(Math.Max(asked / Math.Max(active, 0.05f), 1f));
             float filled = Ease(1.35f, 2.6f, wider), swollen = Math.Min(wider, 1.35f), closing = Ease(0.93f, 0.995f, low);
             filled *= 1f - rows * (1f - closing);       // (rows stay rows: they close only where the whole sky does)
             cell.Filled = filled;
@@ -401,7 +429,7 @@ namespace WeatherSurfaces
                 keep *= 1f - 0.8f * held;
             keep = Sat(keep);
 
-            float strength = rising * Middling[kind] * (float)Math.Exp(Uneven[kind] * Bell(cell.Draw, 6u)) * (1f + 0.5f * lifted);
+            float strength = rising * Middling[kind] * (float)Math.Exp(Uneven[kind] * (isLarge ? Bell(cell.Draw, 6u) : 0.5f * shared + 0.87f * Bell(cell.Draw, 6u))) * (1f + 0.5f * lifted);
             if (isLarge)
             {
                 // What the patch's last cell was like, had it lived under the air as it is now: if it was a storm, its cold air lies here still and is spreading.
