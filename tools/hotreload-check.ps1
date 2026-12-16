@@ -235,9 +235,12 @@ Expect "the fifth copy owns all $($p1.Count) patches, as the first did" ((Count-
 $boot.Dispose()
 Expect "no patches left after Dispose" (@(Get-WsPatches).Count -eq 0)
 
-# The bootstrap arms a hang recorder on every reload; this process is not a game loop, so remove anything it wrote.
-Get-ChildItem "$env:APPDATA\SpaceEngineers\WeatherSurfaces" -Filter "hotreload-hang-*.txt" -ErrorAction SilentlyContinue |
-    Where-Object { $_.LastWriteTime -ge $testStart } | Remove-Item -Force -ErrorAction SilentlyContinue
+# The bootstrap arms a hang recorder on every reload, and this process is not a game loop: it writes its report beside the
+# logic it loaded. That is this check's own folder, which goes away with the check; only with -Deployed is it the player's.
+if ($Deployed) {
+    Get-ChildItem "$env:APPDATA\SpaceEngineers\WeatherSurfaces" -Filter "hotreload-hang-*.txt" -ErrorAction SilentlyContinue |
+        Where-Object { $_.LastWriteTime -ge $testStart } | Remove-Item -Force -ErrorAction SilentlyContinue
+}
 
 Write-Host ""
 if ($failed) { Write-Host "HOT-RELOAD CHECK FAILED" -ForegroundColor Red; exit 1 }
