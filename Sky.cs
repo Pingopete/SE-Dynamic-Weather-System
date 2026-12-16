@@ -2809,11 +2809,12 @@ float Drift(float3 q, float over, float blows)
 //@DustAir.hlsl
 #endif
 
-Rained PSRain(VOut i)
+// The rain on each line, and the blown snow behind it; with `dust`, the dust in the air between them (DustAir.hlsl).
+Rained RainAndDrift(VOut i, bool dust)
 {
     Rained o = RainOnly(i);
 #ifdef NEW_WEATHER
-    [branch] if (dusty.x > 0.0)
+    if (dust)
         DustOn(i, o);
 #endif
     if (drifty.x <= 0.001)
@@ -2925,6 +2926,15 @@ Rained PSRain(VOut i)
     o.rain.a = both;
     return o;
 }
+
+Rained PSRain(VOut i) { return RainAndDrift(i, false); }
+
+#ifdef NEW_WEATHER
+// (The same with the dust in the air, drawn in its place while there is dust in reach: DustAir.cs. PSRain is left without it, so
+// that where there is none not a bit of the picture changes: with it in the same shader, even where it was not taken, the
+// compiler laid out the rain's own sums a little differently, and a few pixels of rain came out a step or two apart.)
+Rained PSRainDust(VOut i) { return RainAndDrift(i, true); }
+#endif
 
 //    upTo:   the cloud and rain as far as what the game drew and no further, for the pixels that have something solid on
 //            them: rgb = their light, a = how much they hide. (`colour` is of the whole line, as if nothing solid were there.)
@@ -5747,13 +5757,14 @@ float4 PSVolumeCopy(VOut i) : SV_Target
         {
             foreach (string one in new[] { "VS:vs_5_0", "PSWalk:ps_5_0", "PSKeep:ps_5_0", "PSDraw:ps_5_0", "PSShade:ps_5_0", "PSLay:ps_5_0", "PSProbe:ps_5_0", "PSGather:ps_5_0", "PSHere:ps_5_0", "PSRainMap:ps_5_0", "PSRainMost:ps_5_0", "PSRain:ps_5_0", "PSSoft:ps_5_0", "PSVolume:ps_5_0", "PSVolumeCopy:ps_5_0", "PSAirFill:ps_5_0", "PSAirCopy:ps_5_0", "PSCells:ps_5_0", "PSCellSeats:ps_5_0", "PSSpan:ps_5_0", "PSSpanDown:ps_5_0", "PSShapeFill:ps_5_0", "PSBlocks:ps_5_0" })
                 ShadersOf(one, into);
+            into.Add(new[] { NewText, "PSRainDust", "ps_5_0" });      // (the new weather's only: DustAir.hlsl)
             RainDrops.Shaders(OldText, into);
             RainDrops.Shaders(NewText, into);
             ConditionsCard.Shaders(into);
             CloudMaps.Shaders(into);
             CloudShade.Shaders(into);
         }
-        private static PixelShader _walk, _keep, _draw, _shadeShader, _lay, _probeShader, _gatherShader, _rainShader;
+        private static PixelShader _walk, _keep, _draw, _shadeShader, _lay, _probeShader, _gatherShader, _rainShader, _rainDustShader;
         // The rain's own small picture and what goes with it (PSRain), and the two full-size pictures that take turns keeping it.
         private static Texture2D _rainNow, _rainFar, _rainSoft;
         private static RenderTargetView _rainNowTarget, _rainFarTarget, _rainSoftTarget;
@@ -6880,7 +6891,8 @@ float4 PSVolumeCopy(VOut i) : SV_Target
                         _context.OutputMerger.SetBlendState(null);
                         _context.OutputMerger.SetRenderTargets((DepthStencilView)null, _rainNowTarget, _rainFarTarget);
                         _context.Rasterizer.SetViewport(0, 0, smallWide, smallTall);
-                        _context.PixelShader.Set(_rainShader);
+                        bool dusty = data.Dusty.X > 0f && _rainDustShader != null;     // (the dust in the air with it: DustAir.hlsl)
+                        _context.PixelShader.Set(dusty ? _rainDustShader : _rainShader);
                         _context.PixelShader.SetShaderResource(12, ShelterFeed.RoomView);
                         _context.PixelShader.SetShaderResource(0, _mapView);
                         _context.PixelShader.SetShaderResource(9, _liftView);
@@ -6889,7 +6901,8 @@ float4 PSVolumeCopy(VOut i) : SV_Target
                         _context.PixelShader.SetShaderResource(1, depth);
                         _context.PixelShader.SetShaderResource(2, _puffView);
                         _context.PixelShader.SetShaderResource(10, _blueView);
-                        ConditionsCard.Bind(_context.PixelShader);      // (the conditions' maps, for the dust in the air, which is there under a clear sky too, when the cloud's maps that bind them are not drawn: DustAir.hlsl)
+                        if (dusty)
+                            ConditionsCard.Bind(_context.PixelShader);      // (the conditions' maps, for the dust in the air, which is there under a clear sky too, when the cloud's maps that bind them are not drawn: DustAir.hlsl)
                         if (mapped)
                         {
                             _context.PixelShader.SetConstantBuffer(4, mapSettings);
@@ -9719,6 +9732,7 @@ float4 PSVolumeCopy(VOut i) : SV_Target
             using (ShaderBin.Built rainMap = ShaderBin.Compile(text, "PSRainMap", "ps_5_0"))
             using (ShaderBin.Built rainMost = ShaderBin.Compile(text, "PSRainMost", "ps_5_0"))
             using (ShaderBin.Built rain = ShaderBin.Compile(text, "PSRain", "ps_5_0"))
+            using (ShaderBin.Built rainDust = _newIn ? ShaderBin.Compile(text, "PSRainDust", "ps_5_0") : null)
             using (ShaderBin.Built soft = ShaderBin.Compile(text, "PSSoft", "ps_5_0"))
             using (ShaderBin.Built volume = ShaderBin.Compile(text, "PSVolume", "ps_5_0"))
             using (ShaderBin.Built volumeCopy = ShaderBin.Compile(text, "PSVolumeCopy", "ps_5_0"))
@@ -9743,6 +9757,7 @@ float4 PSVolumeCopy(VOut i) : SV_Target
                 _volCopyShader = new PixelShader(device, volumeCopy.Bytecode);
                 _softShader = new PixelShader(device, soft.Bytecode);
                 _rainShader = new PixelShader(device, rain.Bytecode);
+                _rainDustShader = rainDust != null ? new PixelShader(device, rainDust.Bytecode) : null;
                 _rainMostShader = new PixelShader(device, rainMost.Bytecode);
                 _rainMapShader = new PixelShader(device, rainMap.Bytecode);
                 _hereShader = new PixelShader(device, here.Bytecode);
@@ -10817,6 +10832,7 @@ private static readonly int[][] PixelOrder = MakeOrders(8);
             Dispose(ref _volCopyShader);
             Dispose(ref _softShader);
             Dispose(ref _rainShader);
+            Dispose(ref _rainDustShader);
             Dispose(ref _rainMostShader);
             Dispose(ref _rainMapShader);
             Dispose(ref _hereShader);
