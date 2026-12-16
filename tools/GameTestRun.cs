@@ -69,6 +69,8 @@ public static class WsGameRun
     [DllImport("kernel32.dll")] private static extern uint WaitForSingleObject(IntPtr what, uint ms);
     [DllImport("kernel32.dll")] private static extern bool GetExitCodeProcess(IntPtr process, out uint code);
     [DllImport("kernel32.dll")] private static extern bool CloseHandle(IntPtr handle);
+    [DllImport("kernel32.dll", SetLastError = true)] private static extern IntPtr OpenProcess(uint access, bool inherit, int id);
+    [DllImport("kernel32.dll", SetLastError = true)] private static extern bool IsProcessInJob(IntPtr process, IntPtr job, out bool isIn);
     [DllImport("kernel32.dll")] private static extern uint SetErrorMode(uint mode);
     [DllImport("kernel32.dll")] private static extern uint SetThreadExecutionState(uint flags);
     [DllImport("kernel32.dll")] private static extern uint GetTickCount();
@@ -136,6 +138,25 @@ public static class WsGameRun
     {
         Counts c;
         return _job != IntPtr.Zero && QueryInformationJobObject(_job, 1, out c, Marshal.SizeOf(typeof(Counts)), IntPtr.Zero) ? (int)c.Active : 0;
+    }
+
+    /// <summary>Whether a program is one of those this script has started. (One that cannot be asked is not.)</summary>
+    public static bool Ours(int id)
+    {
+        if (_job == IntPtr.Zero)
+            return false;
+        IntPtr process = OpenProcess(0x1000, false, id);
+        if (process == IntPtr.Zero)
+            return false;
+        try
+        {
+            bool isIn;
+            return IsProcessInJob(process, _job, out isIn) && isIn;
+        }
+        finally
+        {
+            CloseHandle(process);
+        }
     }
 
     /// <summary>Ends whatever of the job still runs, and nothing else.</summary>

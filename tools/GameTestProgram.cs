@@ -110,6 +110,13 @@ public static class WsGameTestProgram
         if (at < 0 || at + 1 >= args.Length)
             throw new Exception("the stand-in was started without -appdata, and will not touch the player's folder");
         string data = args[at + 1];
+        if (how == "astray")
+        {
+            // (A game that does not go by -appdata: its log comes into the player's folder, here the made-up one of the check.)
+            File.WriteAllText(Path.Combine(Environment.GetEnvironmentVariable("WS_ASTRAY"), "SpaceEngineers_" + DateTime.Now.ToString("yyyyMMdd_HHmmssfff") + ".log"), "made by the stand-in, in the wrong folder\r\n");
+            System.Threading.Thread.Sleep(System.Threading.Timeout.Infinite);
+        }
+
         // What the game does with its folder, as far as the script has to do with it: a log, and the note of the last world.
         File.WriteAllText(Path.Combine(data, "SpaceEngineers_" + DateTime.Now.ToString("yyyyMMdd_HHmmssfff") + ".log"),
             "made by the stand-in\r\n[WeatherSurfaces] Logic loaded\r\n" + (how == "fails" ? "[WeatherSurfaces] Cloud drawing stopped: made-up fault\r\n" : "") + "the end of it\r\n");

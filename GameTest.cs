@@ -218,6 +218,14 @@ namespace WeatherSurfaces
         }
     }
 
+    /// <summary>Somebody at the PC wants the game gone: they have closed its window, or asked for it in its menu. The test makes way at once.</summary>
+    internal sealed class TestLeft : Exception
+    {
+        public TestLeft(string message) : base(message)
+        {
+        }
+    }
+
     /// <summary>What the frames of one measurement took. Made by TestTally.</summary>
     internal sealed class TestCounts
     {
@@ -323,10 +331,16 @@ namespace WeatherSurfaces
         /// <summary>Seconds, from a clock that only goes forwards and is the same for every copy of the plugin.</summary>
         public abstract double Now { get; }
 
+        /// <summary>The data folder the game itself writes into, asked of the game.</summary>
+        public abstract string DataPath { get; }
+
         /// <summary>The game is at its main menu and has nothing else to do.</summary>
         public abstract bool AtMenu { get; }
 
-        /// <summary>What a message box of the game says that stands in the way, or null. Asking closes it.</summary>
+        /// <summary>The game's screens that are open, by name: for the log, when the menu does not come.</summary>
+        public abstract string Screens { get; }
+
+        /// <summary>What a message box of the game says that stands in the way, or null. Asking closes it. Throws TestLeft if it is the question that comes when somebody closes the game.</summary>
         public abstract string Box();
 
         public abstract void Load(string world);
@@ -489,6 +503,17 @@ namespace WeatherSurfaces
                 _hands.Count(false);
                 goes = false;
                 Skipped(name + ": " + ex.Message);
+            }
+            catch (TestLeft ex)
+            {
+                // (Whoever is at the PC comes first: no scene more, the verdict is written and the game goes.)
+                _hands.Count(false);
+                goes = false;
+                Failed(name + ": " + ex.Message);
+                _over = _at > _order.Scenes.Count;
+                _at = _order.Scenes.Count;
+                if (_over)
+                    _hands.Exit();
             }
             catch (Exception ex)
             {
@@ -795,6 +820,12 @@ namespace WeatherSurfaces
         private static bool _nothing;       // there is no test in this run of the game, or it is over: the one thing that is asked from then on
         private static TestRun _run;
         private static TestHands _hands;
+        private static double _lookedAt;    // when it was last said what the game shows in place of its menu, on the hands' clock
+
+        private static bool Same(string one, string other)
+        {
+            return one != null && string.Equals(Path.GetFullPath(one).TrimEnd('\\'), Path.GetFullPath(other).TrimEnd('\\'), StringComparison.OrdinalIgnoreCase);
+        }
 
         public static void Update()
         {
@@ -809,7 +840,19 @@ namespace WeatherSurfaces
                 return false;
             try
             {
-                _hands = _hands ?? hands();
+                if (_hands == null)
+                {
+                    _hands = hands();
+                    _lookedAt = _hands.Now;
+                }
+
+                // (The command line has named a folder. The test goes on only if the game says itself that this is the one it uses: in any other case what it loads and saves would be the player's.)
+                if (_run == null && !Same(_hands.DataPath, dataFolder))
+                {
+                    Plugin.Log("Game test: the game was told to use the folder " + dataFolder + " and uses " + (_hands.DataPath ?? "none") + ": no test.");
+                    return false;
+                }
+
                 if (_run == null)
                     _run = TestRun.GoesOn(_hands);
                 if (_run == null)
@@ -819,7 +862,16 @@ namespace WeatherSurfaces
                     if (box != null)
                         Plugin.Log("Game test: the game said before its menu, and was answered: " + box.Replace("\r", "").Replace("\n", " "));
                     if (!_hands.AtMenu)
+                    {
+                        if (_hands.Now - _lookedAt > 30.0)
+                        {
+                            _lookedAt = _hands.Now;
+                            Plugin.Log("Game test: waits for the main menu; the game shows: " + _hands.Screens + ".");
+                        }
+
                         return true;
+                    }
+
                     TestOrder order = TestOrder.Take(Path.Combine(dataFolder, "WeatherSurfaces", OrderFile), DateTime.UtcNow, dataFolder, out string why);
                     if (why != null)
                         Plugin.Log("Game test: there was an order for a test, and it is not one to go by: " + why + ".");
@@ -829,6 +881,13 @@ namespace WeatherSurfaces
                 }
 
                 return _run.Step();
+            }
+            catch (TestLeft ex)
+            {
+                // (Before the test has begun.)
+                Plugin.Log("Game test: " + ex.Message + ".");
+                _hands.Exit();
+                return false;
             }
             catch (Exception ex)
             {

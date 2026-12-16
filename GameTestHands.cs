@@ -21,6 +21,7 @@ using VRage.Game;
 using VRage.Game.Entity;
 using VRage.ObjectBuilders;
 using VRage.ObjectBuilders.Private;
+using VRage.Utils;
 using VRageMath;
 using VRageRender;
 
@@ -64,6 +65,29 @@ namespace WeatherSurfaces
             }
         }
 
+        public override string DataPath => VRage.FileSystem.MyFileSystem.UserDataPath;
+
+        public override string Screens
+        {
+            get
+            {
+                var names = new List<string>();
+                foreach (MyGuiScreenBase screen in MyScreenManager.Screens)
+                    names.Add(screen.GetType().Name + " (" + screen.State.ToString().ToLowerInvariant() + ")");
+                return names.Count > 0 ? string.Join(", ", names) : "nothing";
+            }
+        }
+
+        // What the game asks when its window is closed or its menu's way out is taken. Nothing in the test does either, so it is somebody at the PC who wants it gone. (To click the question away, as any other box, would
+        // leave them with a game that cannot be closed.)
+        private static bool Leaving(string says)
+        {
+            foreach (MyStringId one in new[] { MyCommonTexts.MessageBoxTextDoYouWantToSaveYourProgress, MyCommonTexts.MessageBoxTextSaveChangesBeforeExit, MyCommonTexts.MessageBoxTextAreYouSureYouWantToExit, MyCommonTexts.MessageBoxTextCampaignBeforeExit, MyCommonTexts.MessageBoxTextAnyWorldBeforeExit })
+                if (says.Length > 0 && says == MyTexts.Get(one).ToString())
+                    return true;
+            return false;
+        }
+
         public override string Box()
         {
             foreach (MyGuiScreenBase screen in MyScreenManager.Screens)
@@ -71,6 +95,8 @@ namespace WeatherSurfaces
                 {
                     string says = box.MessageText?.ToString() ?? "";
                     box.CloseScreen();
+                    if (Leaving(says))
+                        throw new TestLeft("somebody at the PC has closed the game, and the test made way for them");
                     return says.Length > 0 ? says : "(a message box with no text)";
                 }
 

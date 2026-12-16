@@ -15,7 +15,8 @@ namespace WeatherSurfaces
     {
         public double Clock;
         public double Speed;                                    // 0: the check turns the clock. Otherwise (the stand-in for the game) the computer does, and it goes so many times as fast
-        public string Goes = "well";                            // well, box, noworld, error, othersky, noreload, nopicture, unsafe
+        public string Goes = "well";                            // well, box, left, noworld, error, othersky, noreload, nopicture, unsafe
+        public string Folder;                                   // the data folder this game says it uses
         public readonly List<string> Did = new List<string>();
         public bool Ended, ReloadAsked;
         public int Load_ = 1;
@@ -28,15 +29,19 @@ namespace WeatherSurfaces
         public override double Now => Speed > 0.0 ? Stopwatch.GetTimestamp() / (double)Stopwatch.Frequency * Speed : Clock;
         public override bool AtMenu => Now >= MenuAt;
         public double MenuAt;
+        public override string DataPath => Folder;
+        public override string Screens => "MyGuiScreenMadeUp (opened)";
 
         private string Busy(string what) => Now < _busyUntil ? what : null;
         private void Takes(double seconds) => _busyUntil = Now + seconds;
 
         public override string Box()
         {
-            if (Goes != "box" || _boxed || Did.Count < 4)
+            if (Goes != "box" && Goes != "left" || _boxed || Did.Count < (Goes == "left" ? 12 : 4))
                 return null;
             _boxed = true;
+            if (Goes == "left")
+                throw new TestLeft("somebody at the PC has closed the game, and the test made way for them");
             return "The mods could not be fetched.";
         }
 
@@ -315,11 +320,22 @@ namespace WeatherSurfaces
             File.Delete(file);
             int asked = 0;
             GameTest.Forget();
-            var hands = new MadeUpHands { MenuAt = 5.0 };
+            var hands = new MadeUpHands { MenuAt = 5.0, Folder = data };
             bool early = GameTest.Goes(data, () => { asked++; return hands; });
             hands.Clock = 6.0;
             bool late = GameTest.Goes(data, () => { asked++; return hands; });
             Must(early && !late && asked == 1 && hands.Did.Count == 0, "with -appdata and no order: asked once, at the main menu, and then never again");
+
+            // The command line names the test's folder, and the game uses another for all that (the player's): a good order is not even looked at.
+            File.WriteAllText(file, good);
+            foreach (string other in new[] { Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "SpaceEngineers"), null })
+            {
+                GameTest.Forget();
+                hands = new MadeUpHands { Folder = other };
+                Must(!GameTest.Goes(data, () => hands) && hands.Did.Count == 0 && File.Exists(file), "a good order in a game that uses " + (other == null ? "no folder it can name" : "the player's folder") + ": no test");
+            }
+
+            File.Delete(file);
         }
 
         // ---- whole runs ---------------------------------------------------------------------------------------------
@@ -352,6 +368,8 @@ namespace WeatherSurfaces
 
             Play(work, "box", "box", "12", Scenes, out verdict, out table, out progress);
             Must(verdict.Contains("FAILED") && verdict.Contains("the game says: The mods could not be fetched."), "a message box of the game is told and closed: " + Line(verdict, 2));
+            hands = Play(work, "left", "left", "12", Scenes, out verdict, out table, out progress);
+            Must(verdict.Contains("FAILED") && verdict.Contains("somebody at the PC has closed the game") && hands.Ended && !table.Contains("last ") && !hands.Did.Contains("save"), "somebody closes the game's window: no scene more, the verdict, and the game goes: " + Line(verdict, 2));
             hands = Play(work, "noworld", "noworld", "20", Scenes, out verdict, out table, out progress);
             Must(verdict.Contains("FAILED") && verdict.Contains("loading the world: waited 420 s") && hands.Ended && !table.Contains("plain "), "a world that never stands: FAILED, and straight to the end");
             Play(work, "error", "error", "12", Scenes, out verdict, out table, out progress);
@@ -378,7 +396,7 @@ namespace WeatherSurfaces
         {
             string data = Path.Combine(work, "data"), world = Path.Combine(data, "Saves", "1", "A world"), into = Path.Combine(work, "out-" + name);
             File.WriteAllText(Path.Combine(data, "WeatherSurfaces", GameTest.OrderFile), Order(DateTime.UtcNow, world, into, minutes, scenes));
-            var hands = new MadeUpHands { Goes = goes, MenuAt = 3.0 };
+            var hands = new MadeUpHands { Goes = goes, MenuAt = 3.0, Folder = data };
             GameTest.Forget();
             int updates = 0;
             while (GameTest.Goes(data, () => hands) && !hands.Ended && updates++ < 200000)
@@ -408,7 +426,7 @@ namespace WeatherSurfaces
         /// </summary>
         public static void StandIn(string how, string dataFolder)
         {
-            var hands = new MadeUpHands { Speed = 5.0, Goes = how == "fails" ? "error" : "well" };
+            var hands = new MadeUpHands { Speed = 5.0, Goes = how == "fails" ? "error" : "well", Folder = dataFolder };
             hands.MenuAt = hands.Now + 1.0;
             int updates = 0;
             if (how != "deaf")
