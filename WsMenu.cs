@@ -1473,6 +1473,8 @@ namespace WeatherSurfaces
             sb.AppendLine(Sky.FallsStatus);
             sb.AppendLine(Lightning.Status);
             sb.AppendLine(ShelterFeed.RoomStatus);
+            sb.AppendLine(RainStops.Status);
+            sb.AppendLine(RainTops.Status);
             sb.AppendLine(Sky.SkyLightStatus());
             sb.AppendLine(DropStatus());
             sb.AppendLine(Visor.Status);

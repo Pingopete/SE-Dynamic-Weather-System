@@ -153,13 +153,14 @@ namespace WeatherSurfaces
         private static Texture3D _texture;
         private static ShaderResourceView _view;
 
-        /// <summary>For the rain seen falling: the maps of what is solid or sealed (null if there are none), how many grids' worth are described in RoomData, and that description (16 numbers a grid).</summary>
+        /// <summary>For the game's lighting: the maps of what is solid or sealed (null if there are none), how many grids' worth are described in RoomData, and that description
+        /// (for each, three rows that turn a place from the camera into a cell, and its box: how many cells it is each way and where its map starts in the picture).</summary>
         public static ShaderResourceView SealedView => _view;
 
         /// <summary>For the rain seen falling: what is solid in the grids near by, as it stands now (RainStops.cs). In the sky's shaders it is Rooms, t12.</summary>
         public static ShaderResourceView RoomView => RainStops.View;
         public static int RoomCount;
-        public static string RoomStatus = "Rain shadow: not looked at yet.";
+        public static string RoomStatus = "Rooms: not looked at yet.";
         public static readonly float[] RoomData = new float[4 * 16];
         private static readonly System.Collections.Generic.List<System.Collections.Generic.KeyValuePair<double, int>> RoomOrder = new System.Collections.Generic.List<System.Collections.Generic.KeyValuePair<double, int>>();
         private static long _roomSaid;      // when RoomStatus was last put together (Stopwatch ticks)
@@ -295,10 +296,10 @@ namespace WeatherSurfaces
                 Perf.Took("draw: the ground record to the graphics card", tGround, 1.0);
                 Fill(data.Data, Frame, camera, _view != null, (float)Math.Max(0.0, Math.Min(ahead, 0.1)));
 
-                // The same maps of what is solid and what is sealed, for the rain seen falling
-                // (Sky.cs), which leaves out drops that something stands in the way of: the first
-                // four grids that have a map, each as the three rows that turn a place from the
-                // camera into a cell of its map, and its box.
+                // The same maps of what is solid and what is sealed, for the game's lighting (ShaderOverride.cs: whether
+                // a grid stands the way a puddle mirrors): the first four grids that have a map, each as the three rows
+                // that turn a place from the camera into a cell of its map, and its box. (The rain seen falling went by
+                // them too. It has its own now, of what stands there at the moment: RainStops.cs.)
                 // (Those the camera is in or beside come first: a base with other grids about it must not be left out for want of room.)
                 int rooms = 0;
 
@@ -366,8 +367,8 @@ namespace WeatherSurfaces
                 {
                     _roomSaid = saidNow;
                     RoomStatus = rooms == 0
-                        ? "Rain shadow: no grid near by has a map of its blocks" + (_view == null ? " (there are no maps at all)." : ".")
-                        : "Rain shadow: going by " + rooms + " grid map" + (rooms == 1 ? "" : "s") + ":" + said + " (0 = open air, 253 = sealed or under cover, 254 = pane, 255 = solid).";
+                        ? "Rooms: no grid near by has a map of them" + (_view == null ? " (there are no maps at all)." : ".")
+                        : "Rooms: " + rooms + " grid map" + (rooms == 1 ? "" : "s") + ":" + said + " (0 = open air, 253 = sealed or under cover, 254 = pane, 255 = solid).";
                 }
 
                 RoomCount = rooms;
