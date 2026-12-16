@@ -291,6 +291,9 @@ namespace WeatherSurfaces
         private static readonly MyEntity[] EntryEntities = new MyEntity[MaxEntries];
         private static bool _cameraHooked;
 
+        /// <summary>Whether CameraSent is called as the camera goes to the renderer.</summary>
+        internal static bool CameraHooked => _cameraHooked;
+
         /// <summary>
         /// Hooks the moment the game hands the camera to the renderer for a frame. See <see cref="CameraSent"/>.
         /// </summary>
@@ -338,6 +341,8 @@ namespace WeatherSurfaces
                             Shared.Entries[i].WorldInv = entity.PositionComp.WorldMatrixNormalizedInv;
                     }
                 }
+
+                RainStops.CameraSent(cameraPosition);
             }
             catch
             {
@@ -1579,7 +1584,7 @@ namespace WeatherSurfaces
         // (trusses, railings, catwalks and grating, ladders, tubes) and small fittings do not: rain
         // falls through or past them. Told apart by name; nothing in a block's definition says how
         // much of its cell it fills.
-        private static bool KeepsWeatherOff(MySlimBlock block)
+        internal static bool KeepsWeatherOff(MySlimBlock block)
         {
             MyCubeBlockDefinition definition = block.BlockDefinition;
             if (definition == null)

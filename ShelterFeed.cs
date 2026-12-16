@@ -160,7 +160,10 @@ namespace WeatherSurfaces
         private static ShaderResourceView _view;
 
         /// <summary>For the rain seen falling: the maps of what is solid or sealed (null if there are none), how many grids' worth are described in RoomData, and that description (16 numbers a grid).</summary>
-        public static ShaderResourceView RoomView => _view;
+        public static ShaderResourceView SealedView => _view;
+
+        /// <summary>For the rain seen falling: what is solid in the grids near by, as it stands now (RainStops.cs). In the sky's shaders it is Rooms, t12.</summary>
+        public static ShaderResourceView RoomView => RainStops.View;
         public static int RoomCount;
         public static string RoomStatus = "Rain shadow: not looked at yet.";
         public static readonly float[] RoomData = new float[4 * 16];
