@@ -98,7 +98,22 @@ namespace WeatherSurfaces
         private float Raises(int i)
         {
             float cold = Comes[i] > 0f ? Comes[i] / AirRules.ComesBy : 0f; cold *= cold; cold = cold * cold / (1f + cold * cold);
-            return AirRules.FrontRaises * cold * Sat(0.5f - 1.5f * Under[i]) * Damp[i] * Richer[i];
+            return AirRules.FrontRaises * Math.Min(By.Instability, 1f) * cold * Sat(0.5f - 1.5f * Under[i]) * Damp[i] * Richer[i];
+        }
+
+        /// <summary>
+        /// How dry the air round the cloud is, 0 to 1 (Condition.Dry): by how full the low air is (rh) and the air above (high), never very dry in thick cloud or fog;
+        /// a desert's air is dry, but not under fog (fogs: how much fog lies round about; on a small planet its nights are long enough for some). The step asks the same, to know where heaps rain (CellRule.RainsFrom).
+        /// </summary>
+        internal static float DryOf(float rh, float high, float cover, float fog, float arid, float fogs)
+        {
+            return Math.Max(Math.Min(1f - Sat(0.55f * rh + 0.45f * high), 1f - 0.55f * Math.Max(cover, fog)), 0.8f * arid * (1f - fogs));
+        }
+
+        /// <summary>How many times as deep as by the stirred air alone the ordinary heaps get over their base, by how dry the air round them is (the step and the conditions alike). Not over a desert, however damp a spell is there: the air sinks over it (arid, 0 to 1).</summary>
+        internal static float Deeper(float dry, float arid)
+        {
+            return 1f + AirRules.LidMoist * Sat((0.5f - dry) * 5f) * (1f - arid);
         }
 
         /// <summary>The weather as everything else is told of it: every number of every cell, from what the last step found.</summary>
@@ -122,11 +137,13 @@ namespace WeatherSurfaces
 
                     // Heights: how far over the land the cloud would begin, and how deep it is; then the level its base keeps to (see Level). Only fog lies on the land itself, a shallow sheet by itself; or it fills the air between the land and a deck of layered cloud, which stays as high as it is.
                     float over = OverLand(i), country = Country[i], level = _level[i], floor = Floor[i] + 0.0026f * D, alone = fogs * (1f - _sheet[i]);
-                    float lid = level + Math.Max(Mixed[i] * AirRules.LidOver - over, 0.04f * D * (1f + cover)) * perLid; lid += (floor + 0.0374f * D - lid) * alone;
+                    float dry = DryOf(rh, HighDampF[i], cover, fog, Arid[i], fogs);
+                    float lid = level + Math.Max(Mixed[i] * AirRules.LidOver - over, 0.04f * D * (1f + cover)) * Deeper(dry, Arid[i]) * perLid; lid += (floor + 0.0374f * D - lid) * alone;
                     Over[i] = over + (0.0026f * D - over) * fogs;
                     c.Base = level + (floor - level) * (floor < level ? fogs : alone);      // (a high valley whose floor is over a deck's own level stands in the deck: the deck is not raised to it)
                     c.Top = Math.Max(0.5f * country + D * (0.80f + 0.30f * warm), Math.Max(level, c.Base) + 0.35f * D);
-                    c.Lid = Math.Max(Math.Min(lid, c.Top - 0.05f * D), c.Base + 0.03f * D);
+                    // (A lid that moist air has deepened (Deeper) still leaves an eighth of the depth over it, for what gets through to go on into.)
+                    c.Lid = Math.Max(Math.Min(lid, c.Top - 0.12f * D), c.Base + 0.03f * D);
                     if (c.Top > Ends)
                         c.Top = Math.Max(Ends, c.Lid + 0.05f * D);
                     c.Lid = Math.Max(c.Lid, Math.Min(c.Lid + D * Raises(i) * perLid * (1f - fogs), c.Top - 0.15f * D));      // (before a cold front; and what breaks through there still has room over it)
@@ -146,7 +163,7 @@ namespace WeatherSurfaces
                     c.Rising = rises;
                     c.Unstable = Breaks[i];
                     c.Rows = Ease(5f, 10f, wind) * (1f - Ease(24f, 36f, wind)) * Sat(rises * 1.5f) * (1f - Sat((rises - 1.6f) / 0.8f)) * (1f - c.Layered);
-                    c.Dry = Math.Max(Math.Min(1f - Sat(0.55f * rh + 0.45f * HighDampF[i]), 1f - 0.55f * Math.Max(cover, fog)), 0.8f * Arid[i] * (1f - fogs));      // (a desert's air is dry, but not under fog: on a small planet its nights are long enough for some)
+                    c.Dry = dry;
 
                     c.High = high;
                     c.HighDeep = D * (0.04f + 0.16f * high);
