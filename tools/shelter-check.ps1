@@ -5,7 +5,8 @@
 #                rain slanting three ways, with the voxels turned some other way each time; then with the cave dug open
 #   The storage  the same out of a storage of voxels of the game's own (Sandbox.Game.dll, no game running): its samples, the map
 #                made of them, read while another thread digs in it, and closed while it is read
-#   The shapes   which parts of a cell a cube, half a cube, a slope, a thin ceiling and a rail fill (RainStops.cs)
+#   The shapes   which parts of a cell a cube, half a cube, a slope, each of the game's own shapes of armour, a thin ceiling and a rail
+#                fill (RainStops.cs)
 #   The blocks   the sky's own RainStopped on made-up grids: a hall with a roof of panels that is open along one side, a bridge sixty
 #                metres up, a small ship's wings, and a ship going past overhead at a hundred metres a second
 #
@@ -53,5 +54,5 @@ $lines = @($said -split "`n" | Where-Object { $_ })
 $lines | ForEach-Object { Write-Output $_ }
 $faults = @($lines | Where-Object { $_ -match "^\s*FAULT" }).Count
 $passes = @($lines | Where-Object { $_ -match "^\s*ok" }).Count
-# (Twenty-seven things are looked at. Fewer lines than that means the check stopped part of the way.)
-if ($faults -eq 0 -and $passes -ge 27) { Write-Output "SHELTER CHECK PASSED ($passes things looked at)" } else { Write-Output "SHELTER CHECK FAILED ($faults faults, $passes passed)"; exit 1 }
+# (Twenty-eight things are looked at. Fewer lines than that means the check stopped part of the way.)
+if ($faults -eq 0 -and $passes -ge 28) { Write-Output "SHELTER CHECK PASSED ($passes things looked at)" } else { Write-Output "SHELTER CHECK FAILED ($faults faults, $passes passed)"; exit 1 }
