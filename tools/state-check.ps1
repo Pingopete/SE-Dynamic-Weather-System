@@ -18,7 +18,7 @@
 # the ground or in the middle of its quick start, and pressed as the weather of a planet that has been left is; that a
 # state of today's weather is still read; and that a finer reading of the ground makes nothing jump as it is taken up. And
 # then the switch is thrown while the weather runs on its own thread, as in the game (WeatherMap.SwitchCheck): on, off, an
-# error in the new model, and a planet left and come back to.
+# error in the new model, and a planet left and come back to. (How the new weather keeps time is tools\pace-check.ps1's to look at.)
 #
 # Usage:  powershell -ExecutionPolicy Bypass -File tools\state-check.ps1 [-New] [-First 400 (401 with -New)] [-Then 400] [-SettingsFile <file>]
 #         -Ground <file.ground>: with -New, on a real planet's ground (tools\survey-list.ps1 -Save) in place of the made-up planet's.
@@ -77,7 +77,7 @@ if ($New) {
     if ($Ground) { $sky.GetField("TestGround", $all).SetValue($null, (Resolve-Path $Ground).Path) }
     # (The new weather keeps its carried fields every second step. Copied out just after that it has nothing put in since, and the check could not see that forgotten: so one step more, if it is not told how many.)
     if (-not $PSBoundParameters.ContainsKey("First")) { $First++ }
-    $wanted = 47
+    $wanted = 48
     Write-Output "The NEW weather."
 }
 
@@ -88,5 +88,5 @@ $lines = @($said -split "`n" | Where-Object { $_ })
 $lines | ForEach-Object { Write-Output $_ }
 $faults = @($lines | Where-Object { $_ -match "^\s*FAULT" }).Count
 $passes = @($lines | Where-Object { $_ -match "^\s*ok" }).Count
-# (Thirteen things are looked at, and forty-seven of the new weather. Fewer lines than that means the check stopped part of the way.)
+# (Thirteen things are looked at, and forty-eight of the new weather. Fewer lines than that means the check stopped part of the way.)
 if ($faults -eq 0 -and $passes -ge $wanted) { Write-Output "STATE CHECK PASSED" } else { Write-Output "STATE CHECK FAILED ($faults faults, $passes of $wanted passed)"; exit 1 }
