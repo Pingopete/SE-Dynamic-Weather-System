@@ -17,22 +17,25 @@ namespace WeatherSurfaces
     // radius of the planet), nearly all after 2.4. At Time speed 1 that is hours of the player's, and a control that does nothing
     // for hours is taken for broken.
     //
-    // So the model keeps a copy of its state about once a crossing, the last four of them. When one of the thirteen controls has
-    // been moved and then left alone for a moment, the oldest copy is taken, the controls are set as they stand now, and it is
-    // stepped up to the present in quick steps, as the run-in does: the weather as it would be had the controls stood so all
-    // that time. It is stepped on the stepping thread, between the steps of the weather that is shown, so that one keeps its
+    // So the model keeps a copy of its state about once a crossing, the last five of them. When one of the thirteen controls has
+    // been moved and then left alone for a moment, the copy from three crossings back or a little more is taken, the controls are
+    // set as they stand now, and it is stepped up to the present in quick steps, as the run-in does: the weather as it would be
+    // had the controls stood so all that time. It is stepped on the stepping thread, between the steps of the weather that is shown, so that one keeps its
     // pace meanwhile. The last few steps it takes are the same as those of the weather that is shown, at the same moments; when
     // it has come to the newest of them it takes that weather's place. Its clock, its sun and so the cells' places and ages are
     // the same, so the same clouds swell or shrink. What is shown glides over from the one to the other in about two seconds of
     // the player's, and whatever was worked out ahead of that is made anew (CloudCells, by WeatherTurned).
     //
-    // A weather that is young goes back only as far as it has copies: one that has just been taken up from the world's save,
-    // or handed over by a hot reload, has none from before that. Moved again meanwhile, the run is dropped and begun again.
+    // A weather that is young (one just taken up from the world's save, or handed over by a hot reload) has no copy from so far
+    // back: its oldest is taken for the weather three crossings back then, so that the controls have as long to work. On a large
+    // planet three crossings are more quick steps than there is time for, as with the run-in: it goes back as far as a hundred of
+    // them go. Moved again meanwhile, the run is dropped and begun again.
     // Nothing is done while the weather is run in, nor where the clock runs so fast that four crossings go by in some twenty
     // seconds: the weather comes round by itself as quickly there. What the world keeps of the weather afterwards is the new one.
     internal sealed partial class WeatherMap
     {
-        private const int PastMost = 4;                 // copies of the state kept, about a crossing apart
+        private const int PastMost = 5;                 // copies of the state kept,
+        private const float PastApart = 0.75f;          // so many crossings apart: the oldest is three to three and three quarters back
         private const int RanMost = 64;                 // steps remembered, how each was taken
         private const double StillFor = 0.7;            // seconds of the player's that the controls have to stand still before the weather is brought round to them
         private const double GlideFor = 2.0;            // seconds of the player's over which what is shown goes over to it
@@ -71,7 +74,7 @@ namespace WeatherSurfaces
                 _ran.RemoveAt(0);
 
             // (Only just after the model has kept its carried fields afresh: the state is at its smallest then.)
-            if (_air.SinceKept != 0 || _past.Count > 0 && _clock - _past[_past.Count - 1].Clock < 0.9 * _air.Crossing)
+            if (_air.SinceKept != 0 || _past.Count > 0 && _clock - _past[_past.Count - 1].Clock < 0.98 * PastApart * _air.Crossing)
                 return;
             AirState copy = null;
             if (_past.Count >= PastMost)
@@ -141,9 +144,6 @@ namespace WeatherSurfaces
             // From the newest step at or before what is shown (or the first there is), the steps are those of the weather that is shown.
             int at = Math.Max(_ran.FindLastIndex(step => step.Clock <= shown), 0);
             double to = _ran[at].Clock;
-            AirState from = _past[0];
-            if (to - from.Clock < _ordinary)
-                return false;       // (nothing to go back to: the weather is too young)
 
             var air = new AirModel { Land = _land, Sun = new AirSun(), Threads = QuickThreads };
             air.Sun.Axis = _sky.Axis;
@@ -152,7 +152,25 @@ namespace WeatherSurfaces
             air.Sun.Weather = _sky.Weather;
             air.Sun.World = _sky.World;
             air.Sun.Rate = _sky.Rate;
+            air.Pace(true, 0f);
+            air.Measure();
+
+            // How far back: three crossings, in which nearly all of what a control does comes round (tools\controls-check.ps1 -Soon), but
+            // never more than the run-in's quick steps, which on a large planet are a part of one. From the newest copy that is as far back.
+            double want = Math.Min(3.0 * air.Crossing, RunInMost * (double)air.Dt);
+            AirState from = _past.FindLast(one => one.Clock <= to - want + 1.0) ?? _past[0];
+            double back = to - from.Clock, way = back;
+            if (back < _ordinary)
+                return false;       // (nothing to go back to)
+
+            // A weather that is young, as one just taken up from the world's save, has no copy so far back; and on a large planet the newest one that is
+            // may be further back than there is time for. Its oldest copy (or the one before what is wanted) is taken then for the weather as it was
+            // that far back: so the controls have as long to work in it, and nothing is drawn from the weather's past that it has not had.
+            if (back < want - 1.0 || back > RunInMost * (double)air.Dt + 1.0)
+                way = want;
+
             air.TakeUp(from);
+            air.Clock = to - way;
             air.Air = _air.Air;
             air.Depth = _air.Depth;
             air.Density = _air.Density;
@@ -163,7 +181,6 @@ namespace WeatherSurfaces
             // As many quick steps as it takes, each as long as the others, to come to that step to the second.
             air.Pace(true, 0f);
             air.Measure();
-            double way = to - air.Clock;
             int quick = Math.Max((int)Math.Ceiling(way / air.Dt - 1e-6), 1);
             air.Pace(true, (float)(way / quick));
             air.Measure();
@@ -173,7 +190,7 @@ namespace WeatherSurfaces
             Array.Copy(_controls, turning.Controls, _controls.Length);
             _turning = turning;
             Plugin.Log("Weather model: a control was moved; the weather is brought round to it from " + (way / air.Crossing).ToString("0.0", c) + " crossings back (" + (way / 3600.0).ToString("0.0", c) + " hours of its time), in "
-                + quick + " quick steps of " + air.Dt.ToString("0", c) + " s.");
+                + quick + " quick steps of " + air.Dt.ToString("0", c) + " s" + (way == back ? "." : ", from the copy of its state that is " + (back / air.Crossing).ToString("0.0", c) + " crossings back."));
             return true;
         }
 
