@@ -53,13 +53,14 @@ namespace WeatherSurfaces
         public static float Scale = 2500f;                          // m: height of the cloud base over ground with quite dry air, on the stock depth
         public static float CloudFrom = 0.61f, CloudFull = 0.89f;    // fullness at the top of the stirred air where cloud begins, and where it closes
         public static float DryEats = -0.5f, DampFeeds = 2.4f;      // an instability under upper air of a fullness h counts so much: DryEats + DampFeeds x h, none under 0 (dry air up there eats what rises through it)
-        public static float BreaksBy = 10f;                         // K that low air is worth over the air above for an instability of 1
+        public static float BreaksBy = 12f;                         // K that low air is worth over the air above for an instability of 1
         public static float SheetFrom = 0.69f, SheetBy = 7f;        // fullness from which cloud holds with nothing rising into it, and how fast it comes to hold all of it
         public static float AridDries = 0.24f;                      // how much less full the air over a desert is at the top of the stirred layer, besides what its sinking takes
         public static float AridLid = 20f;                          // K: how much warmer the air over a desert lies than its neighbours' (it sinks there): taken from what low air is worth
         public static float FogNight = 0.55f;                       // how much fuller the air gets that lies on wet ground through a still, clear night
         public static float LidOver = 1.35f;                        // ordinary heaps reach this many times as high as the air is stirred
-        public static float LidMoist = 5f;                          // and so much more again where the air round the cloud is moist (Condition.Dry 0.3 and under; none from 0.55): dry air mixed into a heap from above stops it, moist air lets it grow on, high enough to shower
+        public static float SheetNight = 0.05f;                     // share of the weather depth that the air under a sheet which nearly closes the sky stays stirred to through the night: its top cools, the cold sinks through it and keeps it turning over, so the sheet holds and thickens till morning
+        public static float LidMoist = 4f;                          // and so much more again where the air round the cloud is moist (fully where Condition.Dry is 0.3 and under, none from 0.5, and none over a desert): dry air mixed into a heap from above stops it, moist air lets it grow on, high enough to shower
         // rain
         public static float SteadyFrom = 0.21f, SteadyBy = 2.2f;    // broad lift where steady rain begins, and how fast it comes to full
         public static float DrizzleFrom = 0.9f;                     // fullness at the top of the stirred air where a sheet begins to drizzle

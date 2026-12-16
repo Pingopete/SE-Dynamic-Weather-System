@@ -121,7 +121,7 @@ namespace WeatherSurfaces
             fixed (float* outTs = Ts, outCover = Cover, outFog = Fog, outLift = Lift, outRises = Rises, outBreaks = Breaks, outSteady = Steady, outDrizzle = Drizzle, outShowers = Showers, outThunder = Thunder, outFull = TopFull, outBase = BaseOver, outHigh = HighCover, outUnder = Under, outLayer = Layer, outSinks = Sinks)
                 for (int y = cy * 4; y < cy * 4 + 4; y++)
                 {
-                    V sx = new V(Cos[y] * sun.X), sz = new V(Cos[y] * sun.Z), sy = new V(Sin[y] * sun.Y);
+                    V sx = new V(Cos[y] * sun.X), sz = new V(Cos[y] * sun.Z), sy = new V(Sin[y] * sun.Y), ny = new V(Cos[y] * sun.Y), sinY = new V(Sin[y]), sunX = new V(sun.X), sunZ = new V(sun.Z);
                     for (int x = 0; x < W; x += 8)
                     {
                         int i = x + y * W, ci = cy * CW + (x >> 2);
@@ -129,7 +129,12 @@ namespace WeatherSurfaces
                         water += (one - water) * new V(0.6f) * Of(soilA + i);
 
                         // ---- the ground and the sun
-                        V up = Vector.Max(sx * Of(cosLon + x) + sz * Of(sinLon + x) + sy, none);
+                        // (The sun against the slope's own upright, while it is over the horizon: as in GroundBand.)
+                        V cl = Of(cosLon + x), sl = Of(sinLon + x), up = sx * cl + sz * sl + sy;
+                        V gE = Of(riseE + i), gN = Of(riseN + i), g2 = gE * gE + gN * gN, cap = Vector.Min(one, new V(Steepest) / Vector.SquareRoot(Vector.Max(g2, new V(1e-12f))));
+                        gE *= cap; gN *= cap; g2 = Vector.Min(g2, new V(Steepest * Steepest));
+                        V sunE = cl * sunZ - sl * sunX, sunN = ny - sinY * (cl * sunX + sl * sunZ);
+                        up = If(Vector.GreaterThan(up, none), Vector.Max((up - gE * sunE - gN * sunN) / Vector.SquareRoot(one + g2), none), none);
                         V heat = Of(heatA + i);
                         if (moves) { heat += (up * Of(shadeA + i) - heat) * Of(answers + i); Into(heatA + i, heat); }
                         V ground = t - Of(colder + i), warms = vSwing * heats * (heat - new V(0.3f)), ts = ground + warms - ch, ta = ground + new V(0.45f) * warms - ch;
@@ -159,6 +164,8 @@ namespace WeatherSurfaces
                         Which warmed = Vector.GreaterThan(under, none);
                         V reach = new V(0.06f) + new V(0.40f) * Vector.SquareRoot(intoAir) * (one - new V(0.35f) * water) + If(warmed, new V(0.12f) * under, new V(0.03f) * under) + new V(0.08f) * broad - new V(0.10f) * sink;
                         reach = vD * Vector.Min(Vector.Max(reach, new V(0.03f)), new V(0.6f));
+                        // (Under a sheet that nearly closes the sky the air stays stirred through the night: as in GroundBand.)
+                        reach = Vector.Max(reach, vD * new V(AirRules.SheetNight) * Sat8((new V(0.55f) - Of(shadeA + i)) * new V(10f)) * (one - Sat8(heat * new V(4f))));
                         V mixed = Of(mixedA + i);
                         if (moves) { mixed += (reach - mixed) * If(Vector.GreaterThan(reach, mixed), vGrow, vSinks); Into(mixedA + i, mixed); }
 
@@ -194,7 +201,7 @@ namespace WeatherSurfaces
                         V steady = Sat8(new V(AirRules.SteadyBy) * (broad - new V(AirRules.SteadyFrom))) * moist * virga * showery;
                         // (How dry the air round the cloud is, as the conditions tell it, one by one: in moist air heaps grow higher and rain from lower down. What a front raises the lid by goes with the Thunderstorms control too.)
                         Into(aRs, Vector.Min(rs, one)); Into(aHigh, high); Into(aFog, fog); Into(aArid, arid); Into(aCover, cover);
-                        for (int n = 0; n < 8; n++) { aDry[n] = DryOf(aRs[n], aHigh[n], aCover[n], aFog[n], aArid[n], Ease(0.04f, 0.3f, aFog[n])); aLid[n] = Deeper(aDry[n]); }
+                        for (int n = 0; n < 8; n++) { aDry[n] = DryOf(aRs[n], aHigh[n], aCover[n], aFog[n], aArid[n], Ease(0.04f, 0.3f, aFog[n])); aLid[n] = Deeper(aDry[n], aArid[n]); }
                         V lidOver = mixed * new V(AirRules.LidOver); lidOver = baseOver + (If(Vector.GreaterThan(lidOver, baseOver + leastRoom), lidOver - baseOver, leastRoom) * Of(aLid) + vD * new V(AirRules.FrontRaises * raisesBy) * line * q * Of(richer + i)) * vPerLid;
                         V thick = Vector.Min((lidOver - baseOver) * vPerD, new V(0.8f)), showers = none, thunder = none, deep = none;
                         Which may = Vector.BitwiseAnd(Vector.BitwiseAnd(Vector.GreaterThan(rises, new V(0.35f)), Vector.GreaterThan(cover, new V(0.02f))), Vector.GreaterThan(breaks + thick, new V(0.12f)));
@@ -236,7 +243,7 @@ namespace WeatherSurfaces
                         Into(shadeA + i, one - new V(0.72f) * (one - (one - over * (new V(0.75f) + new V(0.25f) * broad)) * (one - new V(0.35f) * highCover)));
 
                         // ---- what that does to the air
-                        V falls = (new V(1.1f) * steady + new V(3.2f) * showers + new V(0.12f) * drizzle) * byRain;
+                        V falls = (new V(1.1f) * steady + new V(3.2f) * showers * (half + half * deep) + new V(0.12f) * drizzle) * byRain;
                         V heaps = ra * half * rises * cover * (new V(0.3f) + breaks) * vPer, upward = heaps + ra * new V(4f) * broad * broad * vPer;
                         Add8(coarseLift + ci, upward * sixteenth, hand); Add8(coarseRain + ci, (steady + new V(1.5f) * showers) * sixteenth, hand); Add8(coarseShow + ci, showers * deep * sixteenth, hand);
                         V lost = (q * (falls + If(Vector.GreaterThan(top, one), new V(1.5f) * (top - one), none)) + q * (one - new V(0.7f) * high1) * new V(AirRules.Dries) * (new V(0.25f) + intoAir + new V(0.8f) * sink + new V(AirRules.HighLandDries) * Vector.Max(Of(colder + i) - new V(AirRules.HighLandFrom), none))) * vPer + heaps * full * half;
