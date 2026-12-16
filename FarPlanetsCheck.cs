@@ -234,6 +234,25 @@ namespace WeatherSurfaces
                 WeatherState.HideStock = hide;
             }
 
+            // What it costs the drawing thread in a frame with three planets in the game's lists: the look (as it is most frames,
+            // nothing changed), and each planet's air and cloud asked for once. (From six radii out this is all of it: nothing
+            // of our own sky is drawn there.)
+            Planets.Pretend(list, a.Centre + new Vector3D(0.0, 60100.0, 0.0), 0.0, false);
+            FarPlanets.Forget();
+            const int Frames = 200000;
+            float sum = 0f;
+            var clock = System.Diagnostics.Stopwatch.StartNew();
+            for (int f = 0; f < Frames; f++)
+            {
+                FarPlanets.Look(atmospheres, place);
+                foreach (uint id in new[] { 9u, 7u, 12u })
+                    sum += FarPlanets.AirShare(id) + FarPlanets.CloudShare(id);
+                sum += FarPlanets.CloudShare(uint.MaxValue);
+            }
+
+            double each = clock.Elapsed.TotalMilliseconds * 1000.0 / Frames;
+            Judge(each < 5.0 && sum > 0f, "its cost on the drawing thread: " + N(each, "0.00") + " microseconds a frame with three planets, standing on one (on this processor, the checks running beside it)");
+
             // (Without our cloud hiding the game's: all of the game's cloud everywhere, the sky planet's too.)
             Judge(FarPlanets.GameShare(true, false, 1f) == 1f, "with the game's own weather not hidden, the sky planet's own cloud layers are drawn in full by the game as well");
         }
