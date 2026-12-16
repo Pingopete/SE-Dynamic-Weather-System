@@ -890,7 +890,10 @@ namespace WeatherSurfaces
                 m.Cut67 = Halves(Inv(6), Inv(7));
             }
             else m.Cut01 = m.Cut23 = m.Cut45 = m.Cut67 = 0;
-            m.Ripe = 1;
+            // (An ancestor more than one level coarser than the leaf is not ripe: its places stand four or more times wider apart than the
+            // leaf wants, and laid over a deck it showed as a flat grey sheet with the near rays' cut in 16-pixel stairs above it (the gate,
+            // 16 December: inside a deck's top at speed, before the map had filled). The near rays draw such a leaf until it has its own.)
+            m.Ripe = kind == 2 && level - pl > 1 ? 0 : 1;
             m.Kind = kind;
             m.Wind = (Vector3)s.Wind;
         }
