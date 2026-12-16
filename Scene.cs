@@ -31,7 +31,7 @@ namespace WeatherSurfaces
     /// game uses for pressurisation, one grid at a time, a millisecond per frame, and packed
     /// side by side into one 3D texture.
     /// </summary>
-    internal static class Scene
+    internal static partial class Scene
     {
         public const int MaxEntries = 8;
         private const int MaxGrids = 6;
@@ -426,16 +426,20 @@ namespace WeatherSurfaces
                     return;
                 }
 
+                long now = Stopwatch.GetTimestamp();
                 if (!ReferenceEquals(session, _session))
                 {
-                    // Entity ids mean nothing in another world.
+                    // Entity ids mean nothing in another world. What lay on the things of this one is taken up from it (Scene.Keep.cs).
                     Reset();
                     _session = session;
+                    Keep(now);
                 }
 
-                long now = Stopwatch.GetTimestamp();
+                DropGone(now);
                 float deepest = DeepestRecord();
-                bool wanted = WeatherState.StrengthHere > 0f || WeatherState.DebugView || deepest > 0f;
+                // (Awake for a few seconds after a world is taken up, whatever there is: the grids round the camera are found only
+                // while awake, and until they are, what lies on them counts for nothing here.)
+                bool wanted = WeatherState.StrengthHere > 0f || WeatherState.DebugView || deepest > 0f || now < _wakeUntil;
                 if (!wanted)
                 {
                     if (!_idle)
@@ -1068,7 +1072,7 @@ namespace WeatherSurfaces
             if (Records.TryGetValue(entityId, out DepositRecord record))
             {
                 if (record.LastTicks != 0)
-                    record.Away(WeatherHere(), (float)((now - record.LastTicks) / (double)Stopwatch.Frequency));
+                    record.Away(OnThing(WeatherHere(), WeatherState.Air.Length(), false), (float)((now - record.LastTicks) / (double)Stopwatch.Frequency));
             }
             else
             {
@@ -1134,13 +1138,30 @@ namespace WeatherSurfaces
 
         /// <summary>
         /// The same as one thing meets it: with the thing's own motion taken off each flow, and in the thing's own frame.
-        /// Out of the weather, nothing new reaches it; what it has on it goes as ever.
+        /// Out of the weather, nothing new reaches it; what it has on it goes as it goes on a thing (see OnThing).
         /// </summary>
         internal static Weathering Meets(Weathering weather, Vector3 velocity, in MatrixD inverse, bool sheltered)
         {
+            weather = OnThing(weather, (WeatherState.Air - velocity).Length(), sheltered);
             Meets(ref weather.Rain, velocity, inverse, sheltered);
             Meets(ref weather.Snow, velocity, inverse, sheltered);
             Meets(ref weather.Dust, velocity, inverse, sheltered);
+            return weather;
+        }
+
+        /// <summary>
+        /// How long what lies on a thing (a ship, a block, the player, a tool in hand) lasts, against the ground's time that
+        /// WeatherHere gives: a thin layer on metal, going by the warmth and by the air going past it (WeatherState.ThingFadeOf),
+        /// and in a sealed room melting within minutes into water that then dries as wet does. The amount goes down at that pace,
+        /// side by side; what is drawn of it is patches that shrink, never a cover fading through.
+        /// </summary>
+        internal static Weathering OnThing(Weathering weather, float airPast, bool sheltered)
+        {
+            if (!WeatherState.FadeAuto)
+                return weather;
+            weather.Snow.Fade = WeatherState.ThingFadeOf(Materials.Snow, airPast, sheltered) / (sheltered ? 1f : 1f + 4f * (1f - WeatherState.WeatherAir));
+            if (sheltered)
+                weather.LeavesWet = Materials.Snow.LeavesWet;
             return weather;
         }
 
@@ -1165,6 +1186,10 @@ namespace WeatherSurfaces
             onGround.Rain.Flow = InGroundFrame(weather.Rain.Flow);
             onGround.Snow.Flow = InGroundFrame(weather.Snow.Flow);
             onGround.Dust.Flow = InGroundFrame(weather.Dust.Flow);
+            // (After a hot reload, the seconds between are made up first, with nothing landing: Scene.Keep.cs.)
+            float away = Ground.LastTicks != 0 ? (float)((now - Ground.LastTicks) / (double)Stopwatch.Frequency) - seconds : 0f;
+            if (away > 1f)
+                Ground.Away(onGround, away);
             Ground.Step(onGround, seconds);
             Ground.LastTicks = now;
             FallbackAmount = Ground.Of(Materials.Now).Max;
@@ -1702,7 +1727,8 @@ namespace WeatherSurfaces
                     continue;
 
                 float gain = intensity * seconds / build;
-                float loss = seconds / Math.Max(WeatherState.FadeOf(tracked.Record.Mostly()), 0.1f);
+                // (Sealed cells clear at the pace of what lies in a sealed room: snow melts within minutes there.)
+                float loss = seconds / Math.Max(WeatherState.ThingFadeOf(tracked.Record.Mostly(), 0f, true), 0.1f);
                 bool changed = false;
 
                 // The maps are packed again only when a cell would come out as a different byte: a share moves a
@@ -2298,7 +2324,7 @@ entry.Id = entityId;
         // hitch every second; it is now spread out a millisecond an update, nearest level first.
         private static void UpdateSurfaceMap(Vector3D camera, long now)
         {
-            if (!WeatherState.RainDetailedSurfaces || !Materials.Now.Water || WeatherState.StrengthHere <= 0f)
+            if (!WeatherState.RainDetailedSurfaces || WeatherState.WaterShare <= 0f || WeatherState.StrengthHere <= 0f)
             {
                 if (_surfaces != null || !WeatherState.RainDetailedSurfaces)
                     SurfaceStatus = WeatherState.RainDetailedSurfaces ? "Detailed surfaces: waiting for rain." : "Detailed surfaces: off.";

@@ -30,13 +30,14 @@
 cbuffer DropFrame : register(b1)
 {
     float4 dropGo;          // xyz: the way a drop goes past the camera, along the world's axes, length 1; w: how far off the full number of drops reaches, metres
-    float4 dropLong;        // how far a drop (x) and a flake (y) goes in one look, metres; how much fainter a drop (z) and a flake (w) is for being drawn out so far
+    float4 dropLong;        // how far a drop (x) and a flake (y) goes in one look, metres; how far a drop goes in one look for one who stands still (z), metres; how much fainter a flake (w) is for being drawn out so far
     float4 dropWide;        // half as wide as a drop (x) and a flake (y) is, metres; the least half width either is drawn with, for each metre it is off (z); how strongly they are drawn (w)
     float4 dropSway;        // xy: how far through their swaying the flakes are, as angles; zw: one over the size of the picture in pixels
     float4 dropTops;        // the map of what stands over each place (RainTops.cs): xy where its first place is, metres east and north of the camera; z metres to a place; w over 0.5: there is one
-    uint4 dropMost;         // how many drops (x) and how many lots (y) there is room for; z: how many levels; w: 1 when the pictures of the cloud, the rain and the air of each line are to hand
+    uint4 dropMost;         // how many drops (x) and how many lots (y) there is room for; z: how many levels; (w: free)
     float4 dropCrowd;       // x: how much of a line of sight the drops cover in the heaviest rain, one behind another (1: as much as there is of it); y: nearer than this, metres, a drop is one of the near ones, which are drawn last; z: how many of those there is room for; w: how far a flake's line lies across the way they all go, as a share of its length
     float4 dropFewer;       // what share of the drops (x) and of the flakes (y) is drawn: at speed each is a long line, and fewer of them say as much; z: how much stronger each is for those left out so that the picture is not drawn over too many times; w: the greater of the two shares in use
+    float4 dropLight;       // x: what share of the drops is drawn for the speed alone (as dropFewer.x, before what is left out for the picture's sake); y: the faintest a drop drawn out long is made; (zw: free)
     int4 dropBrick[12];     // for each level: the brick of the field the camera is in
     float4 dropHere[12];    // xyz: where in that brick the camera is, metres east, north and up; w: the side of a brick, metres
     float4 dropReach[12];   // x: the nearest distance at which a drop of this level is given up, metres (the furthest is twice that); y: as far as any of it is looked for; z: how many places a brick has in the heaviest rain
@@ -48,7 +49,7 @@ struct Drop
     float3 at;              // from the camera, metres along the world's axes
     uint shows;             // how strongly its middle shows (can be over 1: then more of it shows in full), and what distance and the rain in front of it leave of that; two halves
     uint light;             // the light it sends to the eye itself: red and green
-    uint more;              // blue; and how much it brightens what is seen through it
+    uint more;              // blue; and how much of what is straight behind it is seen through it
     uint kind;              // how long it is against the others, a half; then a bit, 1 for a flake; 7 bits for which way a flake slides while it falls; and 8 for how big it is against the others
 };
 
@@ -67,6 +68,7 @@ StructuredBuffer<uint2> DropLots : register(t70);
 StructuredBuffer<Drop> DropsIn : register(t71);
 Texture2D<float4> DropSky : register(t72);          // see PSDropSky
 Texture2D<float> DropTops : register(t73);          // the height, over the camera, of the highest solid ground over each place, along the rain's way to the camera's height (-10000: none)
+Texture2D<float4> DropWide : register(t74);         // see PSDropWide
 
 // ---- the light that is the same for all of them ------------------------------------------------------------------------
 
@@ -83,6 +85,19 @@ float4 PSDropSky(VOut i) : SV_Target
 
     float2 off = ((at + 0.5) / 8.0 - 1.0) * fallsAt.w;
     return Passes(Shade(fallsSide.xyz * off.x + fallsNorth.xyz * off.y, 4));
+}
+
+// The picture behind the drops, made small (64 by 36): what a drop shows of the world round it is a wide cone of it, so
+// it is read from this, a few times a drop, and not from the whole picture. Each place is the mean of 64 looks spread
+// over its part of the picture, so that no small bright thing makes one place jump as the camera turns.
+float4 PSDropWide(VOut i) : SV_Target
+{
+    float2 cell = 1.0 / float2(64.0, 36.0), corner = floor(i.pos.xy) * cell;
+    float3 sum = 0.0;
+    [unroll] for (int y = 0; y < 8; y++)
+        [unroll] for (int x = 0; x < 8; x++)
+            sum += BehindRain.SampleLevel(Smooth, corner + (float2(x, y) + 0.5) * (cell / 8.0), 0).rgb;
+    return float4(sum / 64.0, 1.0);
 }
 
 // ---- where the drops are -----------------------------------------------------------------------------------------------
@@ -229,6 +244,45 @@ void CSDropOrders()
     DropOrders.Store4(32, uint4(min(DropCounts.Load(8), (uint)dropCrowd.z) * 6, 1, 0, 0));
 }
 
+// What a clear drop shows of the world round it, on the mean over the whole drop, apart from what lies straight behind it
+// (which PSDrop reads itself, bent).
+//
+// A drop is a ball of water, and a ball of water is a lens that sees nearly half the world: a ray that meets it near its
+// rim comes out turned by up to some eighty degrees. So the drop shows, small and turned over, a wide cone of what is
+// behind it: its upper half shows the ground, its lower half the sky over it. Over the whole drop a quarter of what is
+// seen lies within ten degrees of straight behind, two fifths about twenty degrees off, a quarter about forty, and the
+// last tenth sixty and more. That is read from the small picture (PSDropWide) round where the drop is, four ways about
+// each of those three rings; a way that leaves the picture above the horizon sees the sky, `sky`, and one that leaves it
+// anywhere else sees what is at the picture's edge. (Each drop turns its four ways by an angle of its own, `turn`: no two
+// gather quite the same, so before even grey some show a little brighter and some a little darker, as rain does.)
+float3 DropLens(float3 dir, float turn, float3 sky)
+{
+    float3 upward = normalize(-planet.xyz);
+    float3 e2 = upward - dir * dot(dir, upward);
+    e2 = dot(e2, e2) > 1e-6 ? normalize(e2) : normalize(cross(dir, right.xyz));
+    float3 e1 = cross(dir, e2);
+    const float3 rings = float3(0.34, 0.73, 1.13);      // twenty, forty-two and sixty-five degrees, in radians
+    const float3 weights = float3(0.39, 0.26, 0.10) / 0.75;
+    float3 sum = 0.0;
+    [unroll] for (int r = 0; r < 3; r++)
+    {
+        float3 ring = 0.0;
+        [unroll] for (int k = 0; k < 4; k++)
+        {
+            float angle = turn + k * 1.5707963;
+            float3 d = dir * cos(rings[r]) + (e1 * cos(angle) + e2 * sin(angle)) * sin(rings[r]);
+            float3 v = DropInView(d);
+            float2 uv = 0.5 + float2(0.5, -0.5) * v.xy / (max(v.z, 1e-3) * lens.xy);
+            bool inside = v.z > 1e-3 && all(abs(uv - 0.5) <= 0.5);
+            ring += !inside && dot(d, upward) > 0.0 ? sky : DropWide.SampleLevel(Smooth, saturate(uv), 0).rgb;
+        }
+
+        sum += ring * (0.25 * weights[r]);
+    }
+
+    return sum;
+}
+
 // The drop at one place of the field, if there is one to be seen. The tests are in order of what they cost.
 bool DropThere(uint2 lot, uint number, out Drop drop)
 {
@@ -265,7 +319,7 @@ bool DropThere(uint2 lot, uint number, out Drop drop)
 
     // How strongly it shows: less where it is drawn wider than it is, more for each that it stands for.
     float stands = max(away / dropGo.w, 1.0);
-    float shows = min(own1 / wide * stands * stands * dropFewer.z, 1.0) * (0.4 + 0.6 * vary.w) * dropWide.w * (flake ? dropLong.w : dropLong.z);
+    float shows = min(own1 / wide * stands * stands * dropFewer.z, 1.0) * (0.4 + 0.6 * vary.w) * dropWide.w * (flake ? dropLong.w : 1.0);
 
     // Whether it rains hard enough there for this one to be there.
     float rains = 1.0;
@@ -362,37 +416,27 @@ bool DropThere(uint2 lot, uint number, out Drop drop)
     }
     else
     {
-        float3 daylight = (sunlight * (0.25 * sunOn) + fromSky + fromGround) * ground.y * sunGives.rgb;
-
-        // How brightly a drop shows. As set (falls2.w), against anything dark: the ground, a hillside, a ship. But up in the
-        // rain itself, or in cloud, what is behind a drop is the same even grey as what is round it, and a clear drop over
-        // even grey is nothing at all: the drops were there and could not be seen, so rain seemed only to fall near the
-        // ground. There a drop is seen by the light it throws itself, which is a good deal of what falls on it from all
-        // round. So where the air, the rain and the cloud in front of what the game drew are themselves bright (`veiled`: as
-        // bright as half the daylight, or more), a drop shows as if set to 1.6, whatever it is set to; where they are not,
-        // exactly as set.
-        float veiled = 0.0;
-        [branch] if (dropMost.w > 0)
-        {
-            uint2 size;
-            WasAir.GetDimensions(size.x, size.y);
-            int3 pixel = int3(saturate(uv) * (size - 1.0) + 0.5, 0);
-            float4 air = WasAir.Load(pixel), behind = WasBehind.Load(pixel), rain = WasRain.Load(pixel), cloud = solid < 1e8 ? WasUp.Load(pixel) : Was.Load(pixel);
-            float3 added = air.rgb + (airGrid.y > 0.5 ? 1.0 : air.a) * (rain.rgb + (1.0 - rain.a) * (cloud.rgb + (1.0 - cloud.a) * behind.rgb));
-            veiled = saturate(dot(added, float3(0.3, 0.5, 0.2)) / max(dot(daylight, float3(0.3, 0.5, 0.2)) * 0.5, 1e-5));
-        }
-
-        // A drop is clear water: it has no colour of its own, it gathers light like a lens. So it mostly makes brighter
-        // whatever is seen through it, and adds a little of the daylight from all round that it scatters. (A lamp's light on
-        // a drop counts for a good deal more than the daylight's does, weight for weight: a drop in a beam is lit from one
-        // side against the dark and throws the light back at the eye, which is why rain shows so plainly in a headlamp.
-        // And it does not go by the setting for how brightly drops show against what is behind them: turned down, that took the lamps down with it.)
-        // And so a few drops here and there are all brighter than what is behind them. But where they are so many that they cover
-        // most of it, that would make the whole picture brighter the harder it rains. There some gather light and others, which
-        // have something darker in them, take it away: the rain is as plain to see, and no brighter on the whole.
-        float shown = max(falls2.w, 1.6 * veiled), each = lerp(1.0, vary.w * 1.8 - 0.9, crowd / (crowd + 0.8));
-        gathers = max(0.9 * shown * each, -0.45);
-        light = daylight * (0.06 * shown * max(each, 0.0)) + lamps * (0.9 * rainWay.w) + flashes * 0.5;
+        // A drop is clear water, with no colour or light of its own: what it shows is the world round it, through itself as
+        // through a lens (DropLens), and a little of it in its skin as in a mirror. Nearly all the light that comes to it goes
+        // on, none is made: so before an evenly bright cloud or sky a drop is as bright as what is round it, a little darker
+        // as often as a little brighter, and hard to see, which is how rain looks against grey. Before dark ground it shows
+        // bright, for it carries the sky's light down to the eye; and with the sun behind it, it glints.
+        //
+        // Of what comes through, some 88 parts in a hundred, a third is what is straight behind the drop (PSDrop reads that
+        // itself, bent and turned over) and the rest is the wide cone round it. Some 7 parts are the mirror in its skin,
+        // which shows the sky and what is round about. What the sun lights in it besides is small, unless one looks nearly
+        // towards the sun.
+        //
+        // The setting for how brightly drops show (falls2.w) goes between the view straight behind (0: the drop only bends
+        // what is seen through it) and all of this (1: a real drop), and past 1 makes the drop's own share stronger. Lamps and
+        // lightning are apart from it: a drop in a beam is lit from one side against the dark and throws the light back at the eye.
+        float under = 1.0 - 0.85 * trust2.y * (1.0 - passes);
+        float3 sky = fromSky * sunGives.rgb * (tuneG.x * under * 0.6);
+        float3 gathered = DropLens(dir, vary.w * 6.2831853, sky);
+        float3 sunDir = normalize(sun.xyz), glint = sunlight * sunGives.rgb * (sunOn * (0.015 + 0.25 * pow(saturate(dot(dir, sunDir)), 12.0)));
+        float s = max(falls2.w, 0.0);
+        gathers = saturate(1.0 - s * (1.0 - 0.88 * 0.3));
+        light = (gathered * (0.88 * 0.7) + lerp(gathered, sky, 0.5) * 0.07 + glint) * s + lamps * (0.9 * rainWay.w) + flashes * 0.5;
     }
 
     drop.at = at;
@@ -452,7 +496,7 @@ struct DropSeen
 {
     float4 pos : SV_Position;
     float3 on : TEXCOORD0;                              // across the strip, -1 to 1; along it, in half widths from the drop's one end; how far ahead of the camera
-    nointerpolation float4 light : TEXCOORD1;           // its own light, and how much it brightens what is seen through it
+    nointerpolation float4 light : TEXCOORD1;           // the light it sends to the eye, and how much of what is straight behind it is seen through it
     nointerpolation float4 more : TEXCOORD2;            // how strongly its middle shows; what is left of that; how long it is, in half widths; 1 for a flake
     nointerpolation float4 bends : TEXCOORD3;           // a drop: how far it moves what is seen through it, for the side of its middle (xy) and for all of it (z), as shares of the picture.  A flake: how bright full daylight would make it (rgb), and how much brighter than what is behind it it is at least (w)
 };
@@ -496,6 +540,14 @@ DropSeen VSDrop(uint id : SV_VertexID)
     o.on = float3(across, far ? lengthNow + 1.0 : -1.0, z);
     o.light = float4(f16tof32(drop.light & 0xFFFF), f16tof32(drop.light >> 16), f16tof32(drop.more & 0xFFFF), f16tof32(drop.more >> 16));
     o.more = float4(f16tof32(drop.shows & 0xFFFF), f16tof32(drop.shows >> 16), lengthNow, flake ? 1.0 : 0.0);
+    if (!flake)
+    {
+        // The faster a drop crosses the picture, the thinner its light: each pixel along its line has it for only so much of
+        // the look, as much as its width is of its length on the picture. Against how it looks to one standing still, and
+        // made up for by how many fewer there are at speed (so the light of all of them stays what it was), never under the least.
+        float still = dropLong.z * longer / max(own, 1e-5);
+        o.more.x *= clamp((still + 2.0) / (lengthNow + 2.0) / max(dropLight.x, 0.05), dropLight.y, 1.0);
+    }
     if (flake)
         o.bends = float4((DropSky.Load(int3(0, 16, 0)).rgb * 0.75 + (DropSky.Load(int3(1, 16, 0)).rgb + DropSky.Load(int3(2, 16, 0)).rgb) * 2.0) * (tuneG.x * 0.25 / 1.1) * sunGives.rgb,
             lerp(1.15, 1.5, saturate(1.0 - away / 50.0)));
@@ -538,7 +590,7 @@ float4 PSDrop(DropSeen i) : SV_Target
     {
         float hides = saturate(middle * ends * i.more.x) * i.more.y * clear;
         float3 seen = falls4.x > 0.001 ? BehindRain.SampleLevel(Smooth, uv + i.bends.xy * i.on.x + float2(0.0, i.bends.z), 0).rgb : BehindRain.SampleLevel(Smooth, uv, 0).rgb;
-        result = float4((seen * (1.0 + i.light.w * hides) + i.light.rgb) * hides, hides);
+        result = float4((seen * i.light.w + i.light.rgb) * hides, hides);
     }
 
     return result;

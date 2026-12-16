@@ -23,6 +23,8 @@ namespace WeatherSurfaces
             ok &= Check(sb, "build-up: where there is only rain, the wet goes as it did when it was the only amount kept", OnlyRain());
             ok &= Check(sb, "build-up: snow stays snow when it turns to rain, and the rain washes it off", RainOnSnow());
             ok &= Check(sb, "build-up: melting snow leaves things wet, snow in the cold does not, and a long time away leaves them dry", Thaw());
+            ok &= Check(sb, "build-up: snow on a thing goes sooner than on the ground when it is warm, stays in hard frost, and melts within minutes in a sealed room", ThingsGo());
+            ok &= Check(sb, "build-up: near freezing some rain and some snow fall, by the ground's own rule, unless the material is picked by hand", Mix());
             ok &= Check(sb, "object table is written where the shader reads it", TableLayout());
 
             report = sb.ToString();
@@ -267,6 +269,133 @@ namespace WeatherSurfaces
             return null;
         }
 
+        // What lies on things goes by WeatherState.ThingFadeOf (WeatherState.Mix.cs) and Scene.OnThing; the statics it reads are set here and put back.
+        private static string ThingsGo()
+        {
+            bool valid = WeatherMap.HereValid, auto = WeatherState.FadeAuto;
+            float warmth = WeatherMap.HereWarmth, speed = WeatherState.SkySpeed;
+            try
+            {
+                WeatherMap.HereValid = true;
+                WeatherState.FadeAuto = true;
+                WeatherState.SkySpeed = 1f;
+
+                WeatherMap.HereWarmth = -10f;
+                float frost = WeatherState.ThingFadeOf(Materials.Snow, 0f, false), frostWind = WeatherState.ThingFadeOf(Materials.Snow, 10f, false);
+                var record = new DepositRecord();
+                record.Snow.Set(1f);
+                record.Away(Snowing(Vector3.Zero, 0f, frost), 3600f);
+                if (frost < 5f * 86400f || frostWind < 3f * 86400f || record.Snow.Max < 0.99f)
+                    return "in ten degrees of frost a cover on a thing should stay for days: " + frost / 3600f + " h still, " + frostWind / 3600f + " h in wind, " + record.Snow.Max + " left after an hour";
+
+                WeatherMap.HereWarmth = 0f;
+                float freezing = WeatherState.ThingFadeOf(Materials.Snow, 0f, false);
+                if (freezing < 2f * 86400f)
+                    return "at freezing a cover on a thing should stay for days: " + freezing / 3600f + " h";
+
+                WeatherMap.HereWarmth = 2f;
+                float mild = WeatherState.ThingFadeOf(Materials.Snow, 0f, false), mildWind = WeatherState.ThingFadeOf(Materials.Snow, 10f, false), ground = Land.SnowLasts(2f);
+                if (mild < 2f * 3600f || mild > 6f * 3600f || mildWind > 0.5f * mild || ground < 24f * 3600f)
+                    return "at two degrees a cover on a thing should go in a few hours, sooner in wind, and the ground's in a day or more: " + mild / 3600f + " h, " + mildWind / 3600f + " h, ground " + ground / 3600f + " h";
+                record.Clear();
+                record.Snow.Set(1f);
+                record.Away(Raining(Vector3.Zero, 0f, 900f, mild, 10f), 2f * 3600f);
+                if (record.Snow.Max <= 0f || record.Snow.Max > 0.6f)
+                    return "after two hours at two degrees about half the cover on a thing should be left: " + record.Snow.Max;
+
+                // In a sealed room, in hard frost outside: gone in minutes, and the thing wet.
+                WeatherMap.HereWarmth = -10f;
+                Weathering indoors = Scene.OnThing(Raining(Vector3.Zero, 0f, 900f, frost, 0f), 0f, true);
+                record.Clear();
+                record.Snow.Set(1f);
+                float wettest = 0f;
+                for (int i = 0; i < 3000; i++)
+                {
+                    record.Step(indoors, 0.1f);
+                    wettest = Math.Max(wettest, record.Wet.Max);
+                }
+                if (record.Snow.Max > 0f || wettest < 0.5f)
+                    return "five minutes in a sealed room should melt a full cover and leave the thing wet: snow " + record.Snow.Max + ", wettest " + wettest;
+
+                WeatherState.FadeAuto = false;
+                if (WeatherState.ThingFadeOf(Materials.Snow, 0f, true) != WeatherState.FadeOf(Materials.Snow))
+                    return "set by hand, a thing's snow should go as the setting says";
+                return null;
+            }
+            finally
+            {
+                WeatherMap.HereValid = valid;
+                WeatherMap.HereWarmth = warmth;
+                WeatherState.FadeAuto = auto;
+                WeatherState.SkySpeed = speed;
+            }
+        }
+
+        private static string Mix()
+        {
+            bool valid = WeatherMap.HereValid, auto = WeatherState.TypeAuto, model = WeatherState.SkyModel, drive = WeatherState.SkyDrive;
+            float warmth = WeatherMap.HereWarmth;
+            int type = WeatherState.Type;
+            try
+            {
+                WeatherMap.HereValid = true;
+                WeatherState.TypeAuto = WeatherState.SkyModel = WeatherState.SkyDrive = true;
+                WeatherState.Type = Materials.Rain.Number;
+                string Shares() => "rain " + WeatherState.ShareOf(Materials.Rain) + ", snow " + WeatherState.ShareOf(Materials.Snow) + ", dust " + WeatherState.ShareOf(Materials.Dust);
+
+                WeatherMap.HereWarmth = 0.5f;
+                if (Math.Abs(WeatherState.ShareOf(Materials.Snow) - 0.5f) > 1e-5f || Math.Abs(WeatherState.ShareOf(Materials.Rain) - 0.5f) > 1e-5f || WeatherState.ShareOf(Materials.Dust) != 0f
+                    || Math.Abs(WeatherState.FlakesWanted - 0.5f) > 1e-5f || Math.Abs(WeatherState.WaterShare - 0.5f) > 1e-5f)
+                    return "at half a degree half of each should fall: " + Shares() + ", flakes " + WeatherState.FlakesWanted;
+                WeatherState.Type = Materials.Snow.Number;
+                if (Math.Abs(WeatherState.ShareOf(Materials.Snow) - 0.5f) > 1e-5f)
+                    return "the mixture should not hang on which was falling before: " + Shares();
+
+                WeatherMap.HereWarmth = -2f;
+                if (WeatherState.ShareOf(Materials.Snow) != 1f || WeatherState.ShareOf(Materials.Rain) != 0f)
+                    return "in two degrees of frost it should all be snow: " + Shares();
+                WeatherMap.HereWarmth = 3f;
+                if (WeatherState.ShareOf(Materials.Snow) != 0f || WeatherState.ShareOf(Materials.Rain) != 1f)
+                    return "at three degrees it should all be rain: " + Shares();
+
+                WeatherMap.HereWarmth = 0.5f;
+                WeatherState.TypeAuto = false;
+                WeatherState.Type = Materials.Rain.Number;
+                if (WeatherState.ShareOf(Materials.Rain) != 1f || WeatherState.ShareOf(Materials.Snow) != 0f)
+                    return "rain picked by hand should be all rain at half a degree: " + Shares();
+                WeatherState.TypeAuto = true;
+                WeatherState.Type = Materials.Dust.Number;
+                if (WeatherState.ShareOf(Materials.Dust) != 1f || WeatherState.ShareOf(Materials.Snow) != 0f)
+                    return "dust picked should be all dust: " + Shares();
+
+                // Both lie on a thing that stands in it for a minute at freezing, where three parts of what falls are snow and one is rain.
+                // (At half a degree, half and half, the rain takes the snow off the top as fast as it lands: wet, and snow only on the sides.)
+                WeatherMap.HereWarmth = 0f;
+                WeatherState.Type = Materials.Rain.Number;
+                if (Math.Abs(WeatherState.ShareOf(Materials.Snow) - 0.75f) > 1e-5f)
+                    return "at freezing three parts of what falls should be snow: " + Shares();
+                var record = new DepositRecord();
+                Weathering both = Raining(new Vector3(0, -3f, 0), 0.25f, 900f, 3600f, 10f);
+                both.Snow.Flow = new Vector3(0, -1.5f, 0);
+                both.Snow.Strength = 0.75f;
+                both.Snow.Build = 30f;
+                for (int i = 0; i < 600; i++)
+                    record.Step(both, 0.1f);
+                if (record.Snow.Sides[1] <= 0.05f || record.Wet.Sides[1] <= 0.05f)
+                    return "a minute of what falls at freezing should leave both on top: snow " + record.Snow.Sides[1] + ", wet " + record.Wet.Sides[1];
+                return null;
+            }
+            finally
+            {
+                WeatherMap.HereValid = valid;
+                WeatherMap.HereWarmth = warmth;
+                WeatherState.TypeAuto = auto;
+                WeatherState.SkyModel = model;
+                WeatherState.SkyDrive = drive;
+                WeatherState.Type = type;
+            }
+        }
+
         private static string FlowDirections()
         {
             // Still air: straight down at fall speed fills the top in exactly the build time (less the fade).
@@ -331,8 +460,9 @@ namespace WeatherSurfaces
             frame.Entries[1].Flow = new Vector3(-40, -1.5f, 2);
             frame.PlanetCentre = new Vector3D(10, 60000, 0);
             frame.PlanetRadius = 61000f;
-            float keepSize = WeatherState.RainDropSize, keepBend = WeatherState.RainBend;
+            float keepSize = WeatherState.RainDropSize, keepBend = WeatherState.RainBend, keepKind = WeatherState.DropKind;
             WeatherState.RainDropSize = 1.5f;
+            WeatherState.DropKind = 1f;
             WeatherState.RainBend = 0.25f;
             frame.GroundMoved = new Vector3(1, 2, 3);
             frame.GroundPath = 5f;
@@ -347,6 +477,7 @@ namespace WeatherSurfaces
             frame.SupplyRate = 1.3f;
             ShelterFeed.Fill(f, frame, new Vector3D(10, 0, 0), true, 0.5f);
             WeatherState.RainDropSize = keepSize;
+            WeatherState.DropKind = keepKind;
             WeatherState.RainBend = keepBend;
 
             if (f[260] != 1.5f || f[262] != 0.25f || f[263] < 1f) return "rain drop settings (ws_rain, byte 1040)";

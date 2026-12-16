@@ -207,13 +207,50 @@ namespace WeatherSurfaces
         public static float GroundDust = 1f;
 
         /// <summary>
-        /// How much of what is coming down where the camera is is this material, 0 to 1. One of them falls at a time for
-        /// now, so it is all of it or none; what goes by this takes any mixture.
+        /// How much of what is coming down where the camera is is this material, 0 to 1. Near freezing, where what falls is
+        /// left to the temperature, some rain and some snow by the ground's own rule (SnowShare, WeatherState.Mix.cs); otherwise,
+        /// and always for a material picked by hand, all of the material in use and none of the rest.
         /// </summary>
-        public static float ShareOf(Material material) => material == Materials.Now ? 1f : 0f;
+        public static float ShareOf(Material material) => !Mixes ? (material == Materials.Now ? 1f : 0f)
+            : material == Materials.Snow ? SnowShare : material == Materials.Rain ? 1f - SnowShare : 0f;
 
         /// <summary>How fast a material falls here in still air, m/s: as set by hand, or worked out for this planet's gravity and air.</summary>
-        public static float FallOf(Material material) => FallSpeedAuto ? AutoFallSpeed(material.Number, Gravity, AirDensity) : Math.Max(0f, FallSpeed);
+        public static float FallOf(Material material) => (FallSpeedAuto ? AutoFallSpeed(material.Number, Gravity, AirDensity) : Math.Max(0f, FallSpeed)) * (material == Materials.Rain ? DropPace : 1f);
+
+        /// <summary>
+        /// How large the drops are that come down here, against the setting (RainDropSize): the new weather's drizzle has fine drops,
+        /// its showers large ones (CloudFalls.Drops). It changes over a few seconds, and stays as it was when the rain is over, for
+        /// the drops that are still about. 1 with the old weather, whose rain is all of one kind.
+        /// </summary>
+        public static float DropKind = 1f;
+
+        /// <summary>The size of drops in use: the setting, times the kind of rain. Whoever draws drops goes by this.</summary>
+        public static float DropSizeNow => RainDropSize * DropKind;
+
+        // Small drops fall slower: a drizzle's about half as fast as a shower's.
+        private static float DropPace => DropKind == 1f ? 1f : (float)Math.Pow(DropKind, 0.8);
+
+        // The edge of a storm's cold air going over, as a wind of its own along the ground, m/s: it comes and goes over three seconds.
+        private static Vector3 _coldAir;
+
+        // Ten times a second, after the cells have been asked about this place: the size of the drops and the cold air.
+        private static void FollowNewWeather()
+        {
+            Sky.HereNew here = Sky.NewHere;
+            if (here == null)
+            {
+                _coldAir = Vector3.Zero;
+                if (!WeatherSurfaces.NewWeather.Wanted)
+                    DropKind = 1f;
+                return;
+            }
+
+            if (here.Drops > 0f)
+                DropKind += (here.Drops - DropKind) * 0.05f;
+            // (Eight metres a second under a storm of the stock planet's, and by the root of how high they get elsewhere: it has fallen that far. It lies along the ground, a few hundred metres deep.)
+            float depth = Resolved.Now.Planet.AirDepth, over = MathHelper.Clamp(1.5f - _overGround / (570f * depth), 0f, 1f);
+            _coldAir += (here.OutflowWay * (here.Outflow * over * 8f * (float)Math.Sqrt(depth)) - _coldAir) * 0.033f;
+        }
 
         /// <summary>How a material goes past anything standing still: wind plus its fall, world axes, m/s. (<see cref="GroundFlow"/> is this for the material in use.)</summary>
         public static Vector3 FlowOf(Material material) => WindDirection * WindSpeedNow - Up * FallOf(material);
@@ -336,9 +373,8 @@ namespace WeatherSurfaces
         public static float WxCellLife = 1f;           // how long they live, the same
         public static float WxCloudBright = 1f;        // how bright the cloud is, against a white thing lit by the same sun (the old cloud's brightness was set for the old cloud, and is not used)
         public static float WxUnderlight = 1f;         // how much of the light from the sky and from the ground reaches it, against what is real
-        public static bool WxEdges = true;             // the noise that makes the edges of the cloud: off, the bare shape is seen
+        public static bool WxEdges = true;             // the noise that makes the edges of the cloud: off, the bare shape is seen (what each kind of edge is like: CloudLooks)
         public static bool WxShowLooks;                // the cloud coloured by which look it has
-        public static int WxLook = 1;                  // which look's sliders the menu shows
 
         public static bool LightVolume = true;          // cloud shadow is worked out once, into a grid all round the camera, and read from there by the cloud, the air and the rain (off: each works out its own, as before)
         public static float LightVolSide = 192f;        // how many cells across that grid is
@@ -566,8 +602,10 @@ namespace WeatherSurfaces
                 if (!SkyModel || !WeatherMap.HereValid)
                     return 0f;
 
-                float cover = MathHelper.Clamp(WeatherMap.HereCloud * CloudCover, 0f, 1f);
-                float overhead = Math.Max(MathHelper.Clamp((cover - 0.3f) / 0.5f, 0f, 1f), MathHelper.Clamp(WeatherMap.HereRain * 3f, 0f, 1f));
+                // (With the new weather: the cloud that is overhead and the rain that falls here, as they are drawn.)
+                Sky.HereNew here = Sky.NewHere;
+                float cover = here != null ? here.Cover : MathHelper.Clamp(WeatherMap.HereCloud * CloudCover, 0f, 1f);
+                float overhead = Math.Max(MathHelper.Clamp((cover - 0.3f) / 0.5f, 0f, 1f), MathHelper.Clamp((here != null ? RainHere : WeatherMap.HereRain) * 3f, 0f, 1f));
                 return overhead * MathHelper.Clamp(WeatherAir * 4f, 0f, 1f);
             }
         }
@@ -679,6 +717,9 @@ namespace WeatherSurfaces
             RainDropAmountNow += MathHelper.Clamp(target - RainDropAmountNow, -0.25f, 0.25f);
         }
 
+        // How hard it rains here when the drawn rain cannot be asked: the old model's rain for its whole cell. With the new weather none: its rain comes out of a cloud, and there is none yet.
+        private static float RainUnknown => WeatherSurfaces.NewWeather.On ? 0f : WeatherMap.HereRain;
+
         public static void UpdateFromGame()
         {
             WindSound.Update();
@@ -701,6 +742,8 @@ namespace WeatherSurfaces
             Gravity = gravity.Length() / 9.81f;
             AirDensity = ReadAirDensity(position);
             AirPressure = MathHelper.Clamp(AirDensity, 0f, 1f);
+            Sky.NoteNewHere(position);
+            FollowNewWeather();
             FallSpeedNow = FallOf(Materials.Now);
 
             UpdateFrame();
@@ -724,7 +767,7 @@ namespace WeatherSurfaces
             if (!driving)
                 RainHere = 0f;
             else if (!raining)
-                RainHere = Sky.RainAt(position, out float seen) ? seen : WeatherMap.HereRain;
+                RainHere = Sky.RainAt(position, out float seen) ? seen : RainUnknown;
             if (raining)
             {
                 if (!_rainDriving)
@@ -733,7 +776,7 @@ namespace WeatherSurfaces
                 // worked out for this one place (its cores and gaps, its slant, its drying up on
                 // the way down), so a sheet of rain seen coming is felt when it arrives. Only if
                 // that cannot be had, the model's rain for the whole cell.
-                float falling = Sky.RainAt(position, out float drawn) ? drawn : WeatherMap.HereRain;
+                float falling = Sky.RainAt(position, out float drawn) ? drawn : RainUnknown;
                 RainHere = falling;
                 // (And snow the wind is throwing about at ground level, where you are standing in it: it lands on you and on
                 // what is round you as falling snow does, in bursts as each gust comes through. On top of what is falling.)
@@ -755,7 +798,7 @@ namespace WeatherSurfaces
             // Thick cloud overhead takes the light of the sky down with it, for everything near the camera.
             Overcast += (OverheadHere - Overcast) * 0.05f;
             AmbientDim = 1f - 0.85f * MathHelper.Clamp(CloudOvercast, 0f, 1f) * Overcast;
-            OvercastStatus = "Overhead: the model has " + (WeatherMap.HereValid ? WeatherMap.HereCloud : 0f).ToString("0.00", System.Globalization.CultureInfo.InvariantCulture)
+            OvercastStatus = "Overhead: the model has " + (Sky.NewHere != null ? Sky.NewHere.Cover : WeatherMap.HereValid ? WeatherMap.HereCloud : 0f).ToString("0.00", System.Globalization.CultureInfo.InvariantCulture)
                 + " cloud here, counted as " + (Overcast * 100f).ToString("0", System.Globalization.CultureInfo.InvariantCulture)
                 + "% overcast; the light of the sky is at " + (AmbientDim * 100f).ToString("0", System.Globalization.CultureInfo.InvariantCulture) + "%.";
 
@@ -778,6 +821,17 @@ namespace WeatherSurfaces
                     WindShareHere = Sky.SurfaceShare(OverGround);
                     WindAloft = length;
                     speed = length * WindShareHere;
+                }
+
+                // (The edge of a storm's cold air is a wind of its own along the ground, on top of what the ground leaves of the weather's.)
+                if (_coldAir.LengthSquared() > 1e-4f)
+                {
+                    Vector3 both = wind * Sky.SurfaceShare(OverGround) + _coldAir - Up * Vector3.Dot(_coldAir, Up);
+                    length = both.Length();
+                    if (WindDirectionAuto && length > 0.05f)
+                        angle = AngleFromDirection(both / length);
+                    if (WindSpeedAuto)
+                        speed = length;
                 }
             }
             else if (WindDirectionAuto || WindSpeedAuto)

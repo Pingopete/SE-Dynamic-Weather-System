@@ -232,6 +232,8 @@ namespace WeatherSurfaces
             WeatherMap.HereWind = new Vector3(0f, 0f, 25f);
             WeatherState.WindDirection = Vector3.Backward;
             WeatherState.Up = Vector3.Up;
+            // (And the new weather's, as it would be in the middle of a storm: left over from the planet the camera has just come from.)
+            Sky.PretendNewHere(NewWeather.Wanted ? new Sky.HereNew { Rising = 1f, Cover = 1f, Steady = 1f, Shower = 1f, Drizzle = 1f, Drops = 1f, Outflow = 1f, OutflowWay = Vector3.Backward } : null);
         }
 
         private static List<Asked> Ask(Vector3D camera)
@@ -303,72 +305,19 @@ namespace WeatherSurfaces
         public static string Run()
         {
             _said = new List<string>();
+            float test = Sky.TestNew;
             try
             {
                 double time = 1000.0;
-                int asked = 0, without = 0, with = 0;
-                string words = "";
-                foreach (Place place in Places())
+                foreach (bool fresh in new[] { false, true })
                 {
-                    time += place.GoesOn ? place.Later : 100.0;
-                    // (Unless it says otherwise the rule is begun afresh, as on loading a world with the player standing there: the first answer has to be right.)
-                    PlanetFrame frame = Planets.Pretend(place.Bodies, place.Camera, time, place.GoesOn);
-                    Worst();
-                    var wrong = new List<string>();
-                    if (Planets.AirHere != place.Weather)
-                        wrong.Add("weather is " + (Planets.AirHere ? "let in" : "kept out"));
-                    if ((frame.Sky?.Name ?? "") != place.Cloud)
-                        wrong.Add("the cloud seen is " + (frame.Sky != null ? "that of " + frame.Sky.Name : "nobody's"));
-                    if ((frame.Bare?.Name ?? "") != place.At)
-                        wrong.Add("the body without air the camera is at is " + (frame.Bare != null ? frame.Bare.Name : "none"));
-                    // (What the model has for the planet's ground straight below is this place's weather, but not where the camera is at another body. The planet's own ground keeps it all the same.)
-                    if (WeatherMap.HereValid != (frame.Bare == null))
-                        wrong.Add("what the model has for the planet's ground is " + (WeatherMap.HereValid ? "taken" : "not taken") + " for this place");
-                    if (!WeatherMap.UnderKnown)
-                        wrong.Add("the planet's own ground has lost what the model has for it");
-
-                    List<Asked> answers = Ask(place.Camera);
-                    foreach (Asked one in answers)
-                    {
-                        if (place.Weather ? !(one.Got > 0f) : one.Got != 0f)
-                            wrong.Add(one.What + " is " + N(one.Got, "0.#####"));
-                    }
-
-                    asked = answers.Count;
-                    if (place.Weather)
-                        with++;
-                    else
-                        without++;
-
-                    // The words: nothing at all where there is weather, and where there is none, that and why.
-                    string says = Planets.NoAirSays();
-                    if (place.Weather ? says.Length > 0 : !says.StartsWith(place.Says, StringComparison.Ordinal) || frame.Bare != null && says.IndexOf("\"" + frame.Bare.Name + "\" has no atmosphere", StringComparison.Ordinal) < 0)
-                        wrong.Add("it says: " + (says.Length > 0 ? says : "nothing"));
-                    if (place.At.Length > 0 && place.Cloud.Length > 0 && place.InSky == says.Contains("is still seen from here"))
-                        wrong.Add("it says of the planet's cloud: " + says);
-                    // (And the weather in words, in the menu and under /ws weather: that and nothing else at a body without air and in open space. On a planet, and from over one, it tells the weather.)
-                    string none = WeatherWords.WhyNone(frame);
-                    if (place.At.Length > 0 || place.Cloud.Length == 0 ? none != says : none != null)
-                        wrong.Add("the weather in words would say: " + (none ?? "what the weather is"));
-
-                    if (frame.Bare != null)
-                        Neighbour(place, frame, wrong);
-                    bool flashes = Lightning.Tried(place.Camera);
-                    if (flashes != (frame.Bare == null))
-                        wrong.Add(flashes ? "lightning goes on" : "lightning is let go");
-
-                    Judge(wrong.Count == 0, place.Name + ": " + (place.Weather ? "weather" : "no weather") + (place.Cloud.Length > 0 ? ", the cloud of " + place.Cloud + " is drawn" : ", no cloud to draw")
-                        + (place.InSky ? ", but not from here: this is in it" : "") + (frame.Bare != null && frame.Ground != null && !ReferenceEquals(frame.Ground, frame.Bare) ? " (" + frame.Ground.Name + " pulls harder here)" : "")
-                        + (wrong.Count == 0 ? "" : " -- BUT " + string.Join("; ", wrong)));
-                    // (The words themselves, once for each kind of place, to be read.)
-                    if (says.Length > 0 && Kind(says) != words)
-                    {
-                        words = Kind(says);
-                        _said.Add("           it says: " + says);
-                    }
+                    Sky.TestNew = fresh ? 1f : -1f;
+                    _said.Add(fresh ? "  Under the new weather:" : "  Under the old weather:");
+                    Table(ref time);
                 }
 
-                Judge(asked >= 30 && with >= 15 && without >= 50, asked + " things that fall, land, lie, blow, flash or sound were asked for at each, at their worst: at the " + without + " places without weather every one came to nothing at all, at the " + with + " with it none did");
+                Sky.TestNew = test;
+                Sky.PretendNewHere(null);
                 Amounts();
                 Thinner();
             }
@@ -376,8 +325,80 @@ namespace WeatherSurfaces
             {
                 Judge(false, "the check itself stopped: " + ex);
             }
+            finally
+            {
+                Sky.TestNew = test;
+                Sky.PretendNewHere(null);
+            }
 
             return string.Join("\n", _said);
+        }
+
+        private static void Table(ref double time)
+        {
+            int asked = 0, without = 0, with = 0;
+            string words = "";
+            foreach (Place place in Places())
+            {
+                time += place.GoesOn ? place.Later : 100.0;
+                // (Unless it says otherwise the rule is begun afresh, as on loading a world with the player standing there: the first answer has to be right.)
+                PlanetFrame frame = Planets.Pretend(place.Bodies, place.Camera, time, place.GoesOn);
+                Worst();
+                var wrong = new List<string>();
+                if (Planets.AirHere != place.Weather)
+                    wrong.Add("weather is " + (Planets.AirHere ? "let in" : "kept out"));
+                if ((frame.Sky?.Name ?? "") != place.Cloud)
+                    wrong.Add("the cloud seen is " + (frame.Sky != null ? "that of " + frame.Sky.Name : "nobody's"));
+                if ((frame.Bare?.Name ?? "") != place.At)
+                    wrong.Add("the body without air the camera is at is " + (frame.Bare != null ? frame.Bare.Name : "none"));
+                // (What the model has for the planet's ground straight below is this place's weather, but not where the camera is at another body. The planet's own ground keeps it all the same.)
+                if (WeatherMap.HereValid != (frame.Bare == null))
+                    wrong.Add("what the model has for the planet's ground is " + (WeatherMap.HereValid ? "taken" : "not taken") + " for this place");
+                if (!WeatherMap.UnderKnown)
+                    wrong.Add("the planet's own ground has lost what the model has for it");
+
+                List<Asked> answers = Ask(place.Camera);
+                foreach (Asked one in answers)
+                {
+                    if (place.Weather ? !(one.Got > 0f) : one.Got != 0f)
+                        wrong.Add(one.What + " is " + N(one.Got, "0.#####"));
+                }
+
+                asked = answers.Count;
+                if (place.Weather)
+                    with++;
+                else
+                    without++;
+
+                // The words: nothing at all where there is weather, and where there is none, that and why.
+                string says = Planets.NoAirSays();
+                if (place.Weather ? says.Length > 0 : !says.StartsWith(place.Says, StringComparison.Ordinal) || frame.Bare != null && says.IndexOf("\"" + frame.Bare.Name + "\" has no atmosphere", StringComparison.Ordinal) < 0)
+                    wrong.Add("it says: " + (says.Length > 0 ? says : "nothing"));
+                if (place.At.Length > 0 && place.Cloud.Length > 0 && place.InSky == says.Contains("is still seen from here"))
+                    wrong.Add("it says of the planet's cloud: " + says);
+                // (And the weather in words, in the menu and under /ws weather: that and nothing else at a body without air and in open space. On a planet, and from over one, it tells the weather.)
+                string none = WeatherWords.WhyNone(frame);
+                if (place.At.Length > 0 || place.Cloud.Length == 0 ? none != says : none != null)
+                    wrong.Add("the weather in words would say: " + (none ?? "what the weather is"));
+
+                if (frame.Bare != null)
+                    Neighbour(place, frame, wrong);
+                bool flashes = Lightning.Tried(place.Camera);
+                if (flashes != (frame.Bare == null))
+                    wrong.Add(flashes ? "lightning goes on" : "lightning is let go");
+
+                Judge(wrong.Count == 0, place.Name + ": " + (place.Weather ? "weather" : "no weather") + (place.Cloud.Length > 0 ? ", the cloud of " + place.Cloud + " is drawn" : ", no cloud to draw")
+                    + (place.InSky ? ", but not from here: this is in it" : "") + (frame.Bare != null && frame.Ground != null && !ReferenceEquals(frame.Ground, frame.Bare) ? " (" + frame.Ground.Name + " pulls harder here)" : "")
+                    + (wrong.Count == 0 ? "" : " -- BUT " + string.Join("; ", wrong)));
+                // (The words themselves, once for each kind of place, to be read.)
+                if (says.Length > 0 && Kind(says) != words)
+                {
+                    words = Kind(says);
+                    _said.Add("           it says: " + says);
+                }
+            }
+
+            Judge(asked >= 30 && with >= 15 && without >= 50, asked + " things that fall, land, lie, blow, flash or sound were asked for at each, at their worst: at the " + without + " places without weather every one came to nothing at all, at the " + with + " with it none did");
         }
 
         // The words without the names and figures in them.

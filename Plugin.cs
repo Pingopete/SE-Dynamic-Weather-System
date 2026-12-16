@@ -67,6 +67,7 @@ namespace WeatherSurfaces
                 Planets.Arrive();
                 Sky.Arrive();
                 GroundRecord.Arrive();
+                Scene.Arrive();
                 ShaderInstaller.Arrive();
 
                 _harmony = new Harmony(HarmonyId);
@@ -134,6 +135,7 @@ namespace WeatherSurfaces
             t = Perf.Now();
             WeatherMap.Update();
             StockWeather.Update();
+            CloudShowers.Update();
             Perf.Took("game: weather model", t);
             t = Perf.Now();
             GroundRecord.Update();
@@ -275,6 +277,7 @@ namespace WeatherSurfaces
                 Planets.Leave();
                 Sky.Leave();
                 GroundRecord.Leave();
+                Scene.Leave();
                 ShaderInstaller.Leave();
 
                 // Each step is logged as it completes: if an unload ever hangs, the last line names the step.
@@ -296,6 +299,7 @@ namespace WeatherSurfaces
                 RainTops.Reset();
                 RainStops.Reset();
                 GroundRecord.Reset();
+                CloudShowers.Clear();
                 Planets.Reset();
                 Resolved.Reset();
                 ReloadRecord.Reset();
