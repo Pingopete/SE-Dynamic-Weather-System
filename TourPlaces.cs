@@ -15,6 +15,18 @@ namespace WeatherSurfaces
         public float Height, Lens = 1f;         // metres over the low ground; so many times narrower than the usual view
         public Vector3 Up;                      // which way is up in the picture (zero: away from the planet)
 
+        /// <summary>The lowest ground of the planet, metres over the low ground (under nought): the picture takes the planet for a ball of that size where it has no ground, as the game does with its lowest ground.</summary>
+        public float Lowest
+        {
+            get
+            {
+                float least = 0f;
+                foreach (float high in WeatherMap.TourAir.Land.Height)
+                    least = Math.Min(least, high);
+                return least;
+            }
+        }
+
         private float[] _seen;                  // of the ground in the picture, for each pixel: red, green, blue as lit (blue under nought: no ground there)
 
         /// <summary>
@@ -279,7 +291,7 @@ namespace WeatherSurfaces
             // ---- asking ---------------------------------------------------------------------------------------------
 
             private float Of(float[] field, Vector3 way) => Globe.At(field, Globe.W, Globe.H, way);
-            private float Ground(Vector3 way) => Math.Max(Of(_air.Land.Height, way), 0f);
+            private float Ground(Vector3 way) => Of(_air.Land.Height, way);      // (under nought on the lowest tenth of the planet)
             private Vector3 Off(Vector3 way, Vector3 along, float metres) => Vector3.Normalize(way * (float)Math.Cos(metres / _low) + along * (float)Math.Sin(metres / _low));
             private static Vector3 Flat(Vector3 along, Vector3 way) => Vector3.Normalize(along - way * Vector3.Dot(along, way));
             private static Vector3 Toward(Vector3 way, float turn) => Conditions.North(way) * (float)Math.Cos(turn) + Conditions.East(way) * (float)Math.Sin(turn);

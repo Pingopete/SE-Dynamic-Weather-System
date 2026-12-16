@@ -198,7 +198,7 @@ namespace WeatherSurfaces
             Spread(_scratchC, Region);
             Smooth(_scratchC, CW, CH, CCos, LevelReach, 2);
             Spread(_scratchC, Country);
-            Floors(_scratch);
+            Floors(Land.Height);        // (the ground as it is: the lowest tenth of a planet lies under the low ground, by up to a kilometre on the stock planet, and fog hung in the air over it)
             // The slope the air feels: of ground evened over a cell and a half.
             Smooth(_scratch, W, H, Cos, 1.5f * Step, 2);
             for (int y = 0; y < H; y++)

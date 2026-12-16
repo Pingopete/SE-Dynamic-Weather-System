@@ -8459,7 +8459,8 @@ float4 PSVolumeCopy(VOut i) : SV_Target
                     float liftSpan = farView && hillSpan > 0.0 ? (float)hillSpan : WeatherMap.GroundLift;
                     float averageUp = farView ? Math.Min(TestAverage, liftSpan) : WeatherMap.AverageUp;
                     // (The ball that is taken for ground where the picture has none: a little under the low ground, and under the far ground as it is drawn if that is let down further.)
-                    float ballRadius = low - 300f * Math.Min(use.Planet.Size, 1f) + Math.Min(averageUp, 0f);
+                    // (The tour's pictures have the planet's own ground, and that can lie a good deal further down.)
+                    float ballRadius = low + (Tour.Now != null ? Tour.Now.Lowest : Math.Min(averageUp, 0f) - 300f * Math.Min(use.Planet.Size, 1f));
                     _planetSaid = string.Format(System.Globalization.CultureInfo.InvariantCulture, "\n  {0} The picture was drawn with: low ground {1:R} m from the middle, most a base is raised by high ground {2:R} m, average radius {3:R} m over the low ground.\n  {4}",
                         Planets.Line(), low, liftSpan, averageUp, PlanetFactors.Line());
                     var farAt = new float[4];
