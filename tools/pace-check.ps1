@@ -50,7 +50,7 @@ $sky.GetField("TestNew", $static).SetValue($null, [single]1)
 $sky.GetField("TestRadius", $static).SetValue($null, [single]$Radius)
 if ($Ground) { $sky.GetField("TestGround", $static).SetValue($null, (Resolve-Path $Ground).Path) }
 
-$wanted = 30
+$wanted = 32
 $said = [string]$map.GetMethod("PaceCheck", $static).Invoke($null, @([bool]$All))
 if ($Minutes) { $said += [string]$map.GetMethod("PaceMinutes", $static).Invoke($null, @()); $wanted += 5 }
 $lines = @($said -split "`n" | Where-Object { $_ })
