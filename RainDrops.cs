@@ -119,7 +119,7 @@ namespace WeatherSurfaces
 
         private static float FlakeDrawnOut(float speed)
         {
-            return Math.Min(speed * FlakeLook * MathHelper.Lerp(0.4f, 1f, MathHelper.Clamp((speed - 3f) / 17f, 0f, 1f)), 2f);
+            return Math.Min(speed * FlakeLook * MathHelper.Lerp(0.2f, 1f, MathHelper.Clamp((speed - 3f) / 17f, 0f, 1f)), 2f);
         }
 
         // ---- what is handed to the card each frame --------------------------------------------------------------------------

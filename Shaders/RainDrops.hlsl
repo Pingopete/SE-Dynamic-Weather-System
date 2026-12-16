@@ -48,8 +48,14 @@ struct Drop
     uint shows;             // how strongly its middle shows (can be over 1: then more of it shows in full), and what distance and the rain in front of it leave of that; two halves
     uint light;             // the light it sends to the eye itself: red and green
     uint more;              // blue; and how much it brightens what is seen through it
-    uint kind;              // how long it is against the others, a half; and 1 for a flake
+    uint kind;              // how long it is against the others, a half; then a bit, 1 for a flake; 7 bits for which way a flake slides while it falls; and 8 for how big it is against the others
 };
+
+// How big a drop or a flake is against the others, from a number of its own (0 to 1). Most flakes are small, and a few are big soft ones.
+float DropSize(float own, bool flake)
+{
+    return flake ? 0.55 + 1.1 * own * own : 0.7 + 0.6 * own;
+}
 
 RWByteAddressBuffer DropCounts : register(u0);      // at 0 how many lots there are, at 4 how many drops, at 8 how many near ones
 RWByteAddressBuffer DropOrders : register(u1);      // what the card is told to do, written by itself: from 0 the groups of the second pass, from 16 the drawing, from 32 the drawing of the near ones
@@ -212,7 +218,8 @@ bool DropThere(uint2 lot, uint number, out Drop drop)
     float longer = 0.65 + 0.7 * vary.z;
     float3 v = DropInView(at), go = DropInView(dropGo.xyz) * ((flake ? dropLong.y : dropLong.x) * longer * 0.5);
     float3 a = v - go, b = v + go;
-    float own1 = flake ? dropWide.y : dropWide.x, wide = max(own1, dropWide.z * away);
+    uint sized = more.x & 255;
+    float own1 = (flake ? dropWide.y : dropWide.x) * DropSize(sized / 255.0, flake), wide = max(own1, dropWide.z * away);
     float2 spare = (wide * 1.5) * sqrt(1.0 + lens.xy * lens.xy);
     if (max(a.z, b.z) < 0.2 || any(min(abs(a.xy) * sign(a.xy * b.xy) - lens.xy * a.z, abs(b.xy) - lens.xy * b.z) > spare))
         return false;
@@ -228,8 +235,9 @@ bool DropThere(uint2 lot, uint number, out Drop drop)
     float places = dropReach[level].z, many = falls.z > 0.5 ? DropsFor(rains) : 1.0;
     fades *= saturate((places * many - (number + own.y)) / max(places * 0.1, 1e-3));
 
-    // How crowded it is there. However many there are, they do not come to a wall: past a point each shows the less for all the others.
-    float crowd = dropCrowd.x * many;
+    // How crowded it is there. However many there are, they do not come to a wall: past a point each shows the less for all the
+    // others. (It is the far ones that crowd. The few close by hide next to nothing, and are what is looked at: they stay plain.)
+    float crowd = dropCrowd.x * many * saturate((away - 3.0) / 15.0);
     shows *= pow(min(1.4 / max(crowd, 1e-3), 1.0), 0.8);
     if (fades * shows <= 0.003)
         return false;
@@ -342,7 +350,7 @@ bool DropThere(uint2 lot, uint number, out Drop drop)
     drop.shows = f32tof16(shows) | (f32tof16(fades) << 16);
     drop.light = f32tof16(light.r) | (f32tof16(light.g) << 16);
     drop.more = f32tof16(light.b) | (f32tof16(gathers) << 16);
-    drop.kind = f32tof16(longer) | (flake ? 0x10000 : 0);
+    drop.kind = f32tof16(longer) | (flake ? 0x10000 : 0) | ((more.y & 127) << 17) | (sized << 24);
     return true;
 }
 
@@ -406,11 +414,18 @@ DropSeen VSDrop(uint id : SV_VertexID)
     Drop drop = DropsIn[id / 6];
     uint corner = id % 6;
     corner = corner < 3 ? corner : corner == 3 ? 2 : corner == 4 ? 1 : 3;
-    bool flake = drop.kind >= 0x10000, far = corner >= 2;
-    float longer = f16tof32(drop.kind & 0xFFFF), away = length(drop.at), own = flake ? dropWide.y : dropWide.x;
+    bool flake = (drop.kind & 0x10000) != 0, far = corner >= 2;
+    float longer = f16tof32(drop.kind & 0xFFFF), away = length(drop.at), own = (flake ? dropWide.y : dropWide.x) * DropSize((drop.kind >> 24) / 255.0, flake);
 
     // Its two ends: where it is at the beginning and at the end of one look. (What of it is behind the eye is cut off.)
     float3 v = DropInView(drop.at), go = DropInView(dropGo.xyz) * ((flake ? dropLong.y : dropLong.x) * longer * 0.5);
+    if (flake)
+    {
+        // (Each flake slides a way of its own as it comes down: no two go quite alike.)
+        float slides = ((drop.kind >> 17) & 127) * (6.2831853 / 128.0);
+        go += float3(cos(slides), sin(slides), 0.0) * (length(go) * 0.45);
+    }
+
     float3 a = v - go, b = v + go;
     const float nearest = 0.12;
     if (a.z < nearest)
