@@ -30,6 +30,13 @@ namespace WeatherSurfaces
             }
         }
 
+        /// <summary>
+        /// Metres over the low ground that no storm's top may go over: a little under where the game's air ends. (Over that a thruster or a
+        /// parachute has nothing to work on, and our own rain and thunder are silent.) On most planets no storm comes near it. Where the hills are low for the size
+        /// of the planet, as on the game's Pertam and on some of the Workshop's, the game's air ends low as well, and the storms spread out under that.
+        /// </summary>
+        public float Ends = float.MaxValue;
+
         /// <summary>The weather as everything else is told of it: every number of every cell, from what the last step found.</summary>
         public void Tell(Condition[] cells)
         {
@@ -56,6 +63,8 @@ namespace WeatherSurfaces
                     c.Base = land + baseOver;
                     c.Top = Math.Max(0.5f * land + D * (0.80f + 0.30f * warm), c.Base + 0.35f * D);
                     c.Lid = Math.Min(land + lid, c.Top - 0.05f * D);
+                    if (c.Top > Ends)
+                        c.Top = Math.Max(Ends, c.Lid + 0.05f * D);
 
                     c.Low = Math.Max(cover, fog);
                     c.Layered = Math.Max(cover > 0.02f ? layered / cover * Ease(0.05f, 0.4f, layered) : 0f, 0.2f * Sat((TopFull[i] - 0.9f) * 5f) * (1f - Sat(rises)));
@@ -68,7 +77,7 @@ namespace WeatherSurfaces
                     c.Rising = rises;
                     c.Unstable = Breaks[i];
                     c.Rows = Ease(5f, 10f, wind) * (1f - Ease(24f, 36f, wind)) * Sat(rises * 1.5f) * (1f - Sat((rises - 1.6f) / 0.8f)) * (1f - c.Layered);
-                    c.Dry = Math.Max(Math.Min(1f - Sat(0.55f * rh + 0.45f * HighDampF[i]), 1f - 0.55f * c.Low), 0.8f * Arid[i]);
+                    c.Dry = Math.Max(Math.Min(1f - Sat(0.55f * rh + 0.45f * HighDampF[i]), 1f - 0.55f * c.Low), 0.8f * Arid[i] * (1f - fogs));      // (a desert's air is dry, but not under fog: on a small planet its nights are long enough for some)
 
                     c.High = high;
                     c.HighDeep = D * (0.04f + 0.16f * high);
