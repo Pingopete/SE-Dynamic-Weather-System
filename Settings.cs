@@ -45,7 +45,7 @@ namespace WeatherSurfaces
                 // the snow has been looking like. It keeps that, as its own, and the rain's can be put back without touching it.
                 if (!_snowHasItsOwn)
                 {
-                    WeatherState.SnowFlakes = Math.Min(WeatherState.RainStreaks * 1.5f, 12f);      // (snow used to be given half as many again as the rain's setting said)
+                    WeatherState.SnowFlakes = Math.Min(WeatherState.RainStreaks * 1.5f, 40f);      // (snow used to be given half as many again as the rain's setting said)
                     WeatherState.SnowFlakeSize = WeatherState.RainStreakWidth;
                     WeatherState.SnowFlakeGrow = WeatherState.RainStreakGrow;
                     WeatherState.SnowFlakeFar = WeatherState.RainStreakFar;

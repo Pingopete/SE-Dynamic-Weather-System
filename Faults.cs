@@ -58,8 +58,9 @@ namespace WeatherSurfaces
         public static readonly Part GroundRecord = new Part(14, "Ground record", "what lies on the ground stays as it was");
         public static readonly Part RainStops = new Part(17, "Blocks over the rain", "drops are seen falling through roofs");
         public static readonly Part RainTops = new Part(16, "Ground over the rain", "drops are seen falling in caves and under overhangs");
+        public static readonly Part Drops = new Part(18, "Falling drops", "no rain or snow is seen falling close by");
 
-        public static readonly Part[] All = { LightVolume, AirGrid, Clouds, SunShadow, Model, ModelSteps, Ground, GroundRecord, RainTops, RainStops, WorldKeeping, NewClouds, NewModel };
+        public static readonly Part[] All = { LightVolume, AirGrid, Clouds, SunShadow, Model, ModelSteps, Ground, GroundRecord, RainTops, RainStops, Drops, WorldKeeping, NewClouds, NewModel };
 
         // The waits before a part is tried again by itself: after its first stop and after its second.
         private const double FirstWait = 5.0, SecondWait = 30.0;
