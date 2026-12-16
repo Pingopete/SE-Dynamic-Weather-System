@@ -31,7 +31,6 @@ namespace WeatherSurfaces
         // The text (ShaderSource) is the weather's own. (The old weather's parts, between #ifdef NEW_WEATHER, #else and #endif, were
         // taken out of it on 16 December: removal-plan.md, step 6.)
 
-        private static readonly string[] OldOnly = { "PSCells:ps_5_0", "PSCellSeats:ps_5_0", "PSSpan:ps_5_0", "PSSpanDown:ps_5_0" };
         private static string _newText;
 
         internal static string NewText => _newText ?? (_newText = "#define CLOUD_IN_SKY 1\n" + Files(ShaderSource));
@@ -41,8 +40,7 @@ namespace WeatherSurfaces
         private static void ShadersOf(string one, List<string[]> into)
         {
             string[] named = one.Split(':');
-            if (Array.IndexOf(OldOnly, one) < 0)
-                into.Add(new[] { NewText, named[0], named[1] });
+            into.Add(new[] { NewText, named[0], named[1] });
         }
 
         // Each line //@Name.hlsl gives way to that file.
@@ -64,7 +62,7 @@ namespace WeatherSurfaces
 
         private static float _slabLow, _slabHigh;
 
-        // The new cloud's maps, in the place of the old tables of cells (CellsRun, SpanRun): made, handed to every shader that follows on this context, and the constants that go with them.
+        // The new cloud's maps, in the place of the old weather's tables of cells: made, handed to every shader that follows on this context, and the constants that go with them.
         private static void CloudsRun(Device device, DeviceContext context, ref Constants data, bool wait, bool picture)
         {
             Resolved use = Resolved.Now;

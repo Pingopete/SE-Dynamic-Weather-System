@@ -3999,7 +3999,7 @@ float4 PSVolumeCopy(VOut i) : SV_Target
         /// <summary>Every shader this draws with: its text, its name in the text, and what kind it is.</summary>
         internal static void Shaders(System.Collections.Generic.List<string[]> into)
         {
-            foreach (string one in new[] { "VS:vs_5_0", "PSWalk:ps_5_0", "PSKeep:ps_5_0", "PSDraw:ps_5_0", "PSShade:ps_5_0", "PSLay:ps_5_0", "PSProbe:ps_5_0", "PSGather:ps_5_0", "PSHere:ps_5_0", "PSRainMap:ps_5_0", "PSRainMost:ps_5_0", "PSRain:ps_5_0", "PSSoft:ps_5_0", "PSVolume:ps_5_0", "PSVolumeCopy:ps_5_0", "PSAirFill:ps_5_0", "PSAirCopy:ps_5_0", "PSCells:ps_5_0", "PSCellSeats:ps_5_0", "PSSpan:ps_5_0", "PSSpanDown:ps_5_0", "PSShapeFill:ps_5_0", "PSBlocks:ps_5_0" })
+            foreach (string one in new[] { "VS:vs_5_0", "PSWalk:ps_5_0", "PSKeep:ps_5_0", "PSDraw:ps_5_0", "PSShade:ps_5_0", "PSLay:ps_5_0", "PSProbe:ps_5_0", "PSGather:ps_5_0", "PSHere:ps_5_0", "PSRainMap:ps_5_0", "PSRainMost:ps_5_0", "PSRain:ps_5_0", "PSSoft:ps_5_0", "PSVolume:ps_5_0", "PSVolumeCopy:ps_5_0", "PSAirFill:ps_5_0", "PSAirCopy:ps_5_0", "PSShapeFill:ps_5_0", "PSBlocks:ps_5_0" })
                 ShadersOf(one, into);
             into.Add(new[] { NewText, "PSRainDust", "ps_5_0" });      // (the dust in the air: DustAir.hlsl)
             RainDrops.Shaders(NewText, into);
@@ -4846,10 +4846,6 @@ float4 PSVolumeCopy(VOut i) : SV_Target
                     context.PixelShader.SetShaderResource(1, depth);
                     context.PixelShader.SetShaderResource(2, _puffView);
                     context.PixelShader.SetShaderResource(10, _blueView);
-                    context.PixelShader.SetShaderResource(36, CellView[0]);
-                    context.PixelShader.SetShaderResource(37, CellView[1]);
-                    context.PixelShader.SetShaderResource(38, CellSeatView[0]);
-                    context.PixelShader.SetShaderResource(39, CellSeatView[1]);
                     CloudMaps.Bind(context.PixelShader);       // (as the last frame's drawing left them)
                     CloudShade.Bind(context.PixelShader);
                     context.PixelShader.SetShaderResource(28, fromVolume ? VolView[_volNow] : null);
@@ -7969,10 +7965,6 @@ float4 PSVolumeCopy(VOut i) : SV_Target
             {
                 _blockShader = new PixelShader(device, blocksBuilt.Bytecode);
                 _shapeShader = new PixelShader(device, shapeBuilt.Bytecode);
-                _spanShader = null;
-                _spanDownShader = null;
-                _cellShader = null;
-                _cellSeatShader = null;
                 _airFillShader = new PixelShader(device, airFill.Bytecode);
                 _airCopyShader = new PixelShader(device, airCopy.Bytecode);
                 _volShader = new PixelShader(device, volume.Bytecode);
@@ -8549,118 +8541,8 @@ private static readonly int[][] PixelOrder = MakeOrders(8);
             context.PixelShader.SetShaderResource(42, _shapeView);
         }
 
-        // ---- The map of where cloud can be (see PSSpan in the shader) ----
-        //
-        // A small picture of the whole planet, made afresh every frame from the weather's maps and the settings, with smaller
-        // copies of itself; the walk reads it to stride over clear air above the cloud. (Sky.TestSpan, for trying it outside
-        // the game: under 0 as the setting says, 0 off, 1 on, 2 not used but checked against the cloud itself.)
-        private const int SpanWide = WeatherMap.FineW / 2, SpanTall = WeatherMap.FineH / 2, SpanLevels = 7;
-        private static Texture2D _span;
-        private static ShaderResourceView _spanView;
-        private static readonly RenderTargetView[] SpanTarget = new RenderTargetView[SpanLevels];
-        private static readonly ShaderResourceView[] SpanLevelView = new ShaderResourceView[SpanLevels];
-        private static PixelShader _spanShader, _spanDownShader;
-
-        private static void SpanRelease()
-        {
-            for (int n = 0; n < SpanLevels; n++)
-            {
-                Dispose(ref SpanTarget[n]);
-                Dispose(ref SpanLevelView[n]);
-            }
-
-            Dispose(ref _spanView);
-            Dispose(ref _span);
-        }
-
-        /// <summary>Works the map out for this frame and hands it to the walk. With the cloud's constants, samplers and vertex shader already set on `context`.</summary>
-        private static void SpanRun(Device device, DeviceContext context, ref Constants data)
-        {
-            context.PixelShader.SetShaderResource(40, null);
-            context.PixelShader.SetShaderResource(41, null);
-            if (_spanShader == null || _spanDownShader == null || data.Span.X < 0.5f)
-                return;
-            try
-            {
-                if (_span == null)
-                {
-                    _span = new Texture2D(device, new Texture2DDescription
-                    {
-                        Width = SpanWide, Height = SpanTall, ArraySize = 1, MipLevels = SpanLevels, Format = Format.R16G16B16A16_Float,
-                        SampleDescription = new SampleDescription(1, 0), Usage = ResourceUsage.Default, BindFlags = BindFlags.ShaderResource | BindFlags.RenderTarget,
-                    });
-                    _spanView = new ShaderResourceView(device, _span);
-                    for (int n = 0; n < SpanLevels; n++)
-                    {
-                        SpanTarget[n] = new RenderTargetView(device, _span, new RenderTargetViewDescription
-                        {
-                            Format = Format.R16G16B16A16_Float, Dimension = RenderTargetViewDimension.Texture2D, Texture2D = { MipSlice = n },
-                        });
-                        SpanLevelView[n] = new ShaderResourceView(device, _span, new ShaderResourceViewDescription
-                        {
-                            Format = Format.R16G16B16A16_Float, Dimension = SharpDX.Direct3D.ShaderResourceViewDimension.Texture2D, Texture2D = { MostDetailedMip = n, MipLevels = 1 },
-                        });
-                    }
-                }
-
-                context.OutputMerger.SetBlendState(null);
-                context.PixelShader.SetShaderResource(0, _mapView);
-                context.PixelShader.SetShaderResource(9, _liftView);
-                context.PixelShader.Set(_spanShader);
-                context.OutputMerger.SetRenderTargets(SpanTarget[0]);
-                context.Rasterizer.SetViewport(0, 0, SpanWide, SpanTall);
-                context.Draw(3, 0);
-                context.PixelShader.Set(_spanDownShader);
-                for (int n = 1; n < SpanLevels; n++)
-                {
-                    // (Each smaller copy from the one above it: one being read while the next is written, never the same one.)
-                    context.OutputMerger.SetRenderTargets((RenderTargetView)null);
-                    context.PixelShader.SetShaderResource(41, SpanLevelView[n - 1]);
-                    context.OutputMerger.SetRenderTargets(SpanTarget[n]);
-                    context.Rasterizer.SetViewport(0, 0, Math.Max(SpanWide >> n, 1), Math.Max(SpanTall >> n, 1));
-                    context.Draw(3, 0);
-                }
-
-                context.OutputMerger.SetRenderTargets((RenderTargetView)null);
-                context.PixelShader.SetShaderResource(41, null);
-                context.PixelShader.SetShaderResource(40, _spanView);
-            }
-            catch (Exception ex)
-            {
-                Plugin.Log("The map of where cloud can be could not be made (the walk goes without it): " + ex);
-                SpanRelease();
-                _spanShader = null;
-                data.Span = new Vector4(0f, data.Span.Y, data.Span.Z, 0f);
-                context.UpdateSubresource(ref data, _constants);
-            }
-        }
-
-        // ---- The cells that towers grow from (see CellTry in the shader) ----
-        private static readonly Texture2D[] CellTable = new Texture2D[2];
-        private static readonly RenderTargetView[] CellTarget = new RenderTargetView[2];
-        private static readonly ShaderResourceView[] CellView = new ShaderResourceView[2];
-        // (With each: where every cell's tower stands and how wide it is. See PSCellSeats in the shader.)
-        private static readonly Texture2D[] CellSeatTable = new Texture2D[2];
-        private static readonly RenderTargetView[] CellSeatTarget = new RenderTargetView[2];
-        private static readonly ShaderResourceView[] CellSeatView = new ShaderResourceView[2];
-        private static PixelShader _cellShader, _cellSeatShader;
-        private static int _cellCount;
-        public static string CellStatus = "none";
-
-        private static void CellsRelease()
-        {
-            for (int n = 0; n < 2; n++)
-            {
-                Dispose(ref CellView[n]);
-                Dispose(ref CellTarget[n]);
-                Dispose(ref CellTable[n]);
-                Dispose(ref CellSeatView[n]);
-                Dispose(ref CellSeatTarget[n]);
-                Dispose(ref CellSeatTable[n]);
-            }
-
-            _cellCount = 0;
-        }
+        // The old weather's map of where cloud can be (PSSpan) is gone; its sizes are still handed over in the constants (Span.y and .z), until those go.
+        private const int SpanTall = WeatherMap.FineH / 2, SpanLevels = 7;
 
         /// <summary>
         /// The planet's own sky, for the shaders (PlanetAir.cs): the figures our air was set by on the stock Earth-like planet,
@@ -8703,71 +8585,7 @@ private static readonly int[][] PixelOrder = MakeOrders(8);
             data.Cells2 = new Vector4(use.CellVariety, use.CellHighGround, use.CellDrift, use.CellLean);
         }
 
-        /// <summary>Works out what every cell is doing this frame, and hands the table to the shaders. With the cloud's constants, samplers and vertex shader already set on `context`.</summary>
-        private static void CellsRun(Device device, DeviceContext context, ref Constants data)
-        {
-            context.PixelShader.SetShaderResource(36, null);
-            context.PixelShader.SetShaderResource(37, null);
-            context.PixelShader.SetShaderResource(38, null);
-            context.PixelShader.SetShaderResource(39, null);
-            if (_cellShader == null || _cellSeatShader == null)
-                return;
-            try
-            {
-                int count = (int)data.Cells.X;
-                if (CellTable[0] == null || count != _cellCount)
-                {
-                    CellsRelease();
-                    Target(device, count, count / 2, Format.R16G16B16A16_Float, out CellTable[0], out CellTarget[0], out CellView[0]);
-                    Target(device, count * 3, count * 3 / 2, Format.R16G16B16A16_Float, out CellTable[1], out CellTarget[1], out CellView[1]);
-                    // (Whole floats: these are places on the planet, tens of kilometres from its middle, wanted to well under a metre.)
-                    Target(device, count, count / 2, Format.R32G32B32A32_Float, out CellSeatTable[0], out CellSeatTarget[0], out CellSeatView[0]);
-                    Target(device, count * 3, count * 3 / 2, Format.R32G32B32A32_Float, out CellSeatTable[1], out CellSeatTarget[1], out CellSeatView[1]);
-                    _cellCount = count;
-                }
-
-                context.OutputMerger.SetBlendState(null);
-                context.PixelShader.Set(_cellShader);
-                context.PixelShader.SetShaderResource(0, _mapView);
-                context.PixelShader.SetShaderResource(9, _liftView);
-                for (int n = 0; n < 2; n++)
-                {
-                    int mult = n == 0 ? 1 : 3;
-                    Constants fill = data;
-                    fill.CellFill = new Vector4(mult, data.CellFill.Y, 0f, 0f);
-                    context.UpdateSubresource(ref fill, _constants);
-                    context.OutputMerger.SetRenderTargets(CellTarget[n]);
-                    context.Rasterizer.SetViewport(0, 0, count * mult, count * mult / 2);
-                    if (n == 1)
-                        context.PixelShader.SetShaderResource(36, CellView[0]);
-                    context.Draw(3, 0);
-                    context.OutputMerger.SetRenderTargets((RenderTargetView)null);
-
-                    // And from the table just made: where each of its cells stands, and how wide.
-                    context.PixelShader.SetShaderResource(36 + n, CellView[n]);
-                    context.PixelShader.Set(_cellSeatShader);
-                    context.OutputMerger.SetRenderTargets(CellSeatTarget[n]);
-                    context.Draw(3, 0);
-                    context.OutputMerger.SetRenderTargets((RenderTargetView)null);
-                    context.PixelShader.Set(_cellShader);
-                }
-
-                context.UpdateSubresource(ref data, _constants);
-                context.PixelShader.SetShaderResource(36, CellView[0]);
-                context.PixelShader.SetShaderResource(37, CellView[1]);
-                context.PixelShader.SetShaderResource(38, CellSeatView[0]);
-                context.PixelShader.SetShaderResource(39, CellSeatView[1]);
-                if (ShelterFeed.MenuOpen())
-                    CellStatus = count + " round the planet, " + (data.Cells.Y / 1000f).ToString("0.0") + " km apart";
-            }
-            catch (Exception ex)
-            {
-                Plugin.Log("The cells that towers grow from could not be worked out (no towers): " + ex);
-                CellsRelease();
-            }
-        }
-
-        // ---- The air grid (see AirGrid in the shader) ----
+        // ---- The air grid ----
         //
         // Three pictures with depth (the air's light, how much shows through it, lightning's light on it), all of them
         // worked out afresh every frame, a sheet at a time from the camera outwards: each sheet into a flat picture, from
@@ -9039,15 +8857,9 @@ private static readonly int[][] PixelOrder = MakeOrders(8);
             TestBehindDone();
             RainDrops.Release();
             VolumeRelease();
-            CellsRelease();
-            SpanRelease();
             ShapeRelease();
             Dispose(ref _shapeShader);
             Dispose(ref _blockShader);
-            Dispose(ref _spanShader);
-            Dispose(ref _spanDownShader);
-            Dispose(ref _cellShader);
-            Dispose(ref _cellSeatShader);
             AirRelease();
             Dispose(ref _airFillShader);
             Dispose(ref _airCopyShader);
