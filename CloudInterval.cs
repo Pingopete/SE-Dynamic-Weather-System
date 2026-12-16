@@ -160,20 +160,41 @@ namespace WeatherSurfaces
             if (a.Rain > 0.02f)
                 Swells[SwellCount++] = new Swell { At = a.Way, Moves = moves, Radius = 1.3f * a.Radius, RadiusGrows = same ? 1.3f * (b.Radius - a.Radius) / seconds : -1.3f * a.Radius / seconds, Top = 0.035f * rule.Depth * a.Rain, Stretch = 0f };
 
-            if (a.Anvil > 0.01f || same && b.Anvil > 0.01f)
+            // The anvils: the cell's own, and the one that the patch's last cell left. Where one round passes into the next within the interval, the old cell's own anvil is the new one's left one.
+            if (same)
             {
-                if (AnvilCount == Anvils.Length)
-                    Array.Resize(ref Anvils, Anvils.Length * 2);
-                // (It spreads the longer it has stood: from a little over the tower's own width to four times that, and further yet down the wind.)
-                float ra = a.Radius * (1.5f + 2.5f * Math.Max(a.Age - 0.35f, 0f) / 0.65f), rb = same ? b.Radius * (1.5f + 2.5f * Math.Max(b.Age - 0.35f, 0f) / 0.65f) : 0f;
-                float blows = a.Lean.Length();
-                Anvils[AnvilCount++] = new Swell
-                {
-                    Along = blows > 1e-4f ? a.Lean / blows : Conditions.East(a.Way), Core = Math.Max(a.Radius, 50f),
-                    At = Vector3.Normalize(a.Way + a.Lean * (a.Height / rule.Radius)), Moves = moves, Radius = ra, RadiusGrows = (rb - ra) / seconds,
-                    More = a.Anvil, MoreGrows = ((same ? b.Anvil : 0f) - a.Anvil) / seconds, Top = a.Base + a.Height, Stretch = 1f + 12f * Math.Min(a.Lean.Length(), 0.25f),
-                };
+                Hang(rule, air, ref a.OwnAnvil, ref b.OwnAnvil, seconds);
+                Hang(rule, air, ref a.LeftAnvil, ref b.LeftAnvil, seconds);
             }
+            else
+            {
+                AnvilShape none = default(AnvilShape);
+                Hang(rule, air, ref a.OwnAnvil, ref b.LeftAnvil, seconds);
+                Hang(rule, air, ref a.LeftAnvil, ref none, seconds);
+                Hang(rule, air, ref none, ref b.OwnAnvil, seconds);
+            }
+        }
+
+        // One anvil from what it is at the beginning of the interval to what it is at its end. One that is not there at one end takes its place there from the other, the wind carrying it.
+        private void Hang(CellRule rule, CellField air, ref AnvilShape x, ref AnvilShape y, float seconds)
+        {
+            bool atX = x.Amount > 1e-3f, atY = y.Amount > 1e-3f;
+            if (!atX && !atY)
+                return;
+            if (AnvilCount == Anvils.Length)
+                Array.Resize(ref Anvils, Anvils.Length * 2);
+            ref AnvilShape one = ref atX ? ref x : ref y;
+            bool both = atX && atY;
+            Vector3 moves = both ? (y.Way - x.Way) / seconds : air.Wind(one.Way) / rule.Radius;
+            Anvils[AnvilCount++] = new Swell
+            {
+                At = atX ? x.Way : Vector3.Normalize(y.Way - moves * seconds), Moves = moves, Along = one.Along, Stretch = one.Stretch,
+                Radius = one.Radius, RadiusGrows = both ? (y.Radius - x.Radius) / seconds : 0f,
+                More = atX ? x.Amount : 0f, MoreGrows = ((atY ? y.Amount : 0f) - (atX ? x.Amount : 0f)) / seconds,
+                Top = one.Top, TopGrows = both ? (y.Top - x.Top) / seconds : 0f,
+                Core = one.Core, CoreGrows = both ? (y.Core - x.Core) / seconds : 0f,
+                Old = one.Old, OldGrows = both ? (y.Old - x.Old) / seconds : 0f,
+            };
         }
 
         private void Join(CellRule rule, CellField air, int kind, int first, int end, float above, ref Dome[] into, ref int made)
