@@ -94,11 +94,11 @@ namespace WeatherSurfaces
             {
                 // First seen, or jumped to: a few hundredths of a second, once, rather than old cloud or none. (Whatever was being made was for somewhere else.)
                 Finish(true, false);
-                Begin(view, foot, above);
+                Begin(view, foot, above, true);
                 Finish(true, true);
             }
             else if (due && _work == null)
-                Begin(view, foot, above);
+                Begin(view, foot, above, false);
 
             now = _now;
             if (now != null && (now.Half != half || now.Levels != levels))
@@ -118,7 +118,8 @@ namespace WeatherSurfaces
             return (float)Math.Min(Math.Sqrt(more) * Reach(0), 1.5 * _rule.Radius);
         }
 
-        private static void Begin(ConditionsView view, Vector3 foot, float above)
+        // `here`: worked out on this thread, which has nothing to draw before it is there.
+        private static void Begin(ConditionsView view, Vector3 foot, float above, bool here)
         {
             CloudInterval into = null;
             foreach (CloudInterval one in Three)
@@ -140,7 +141,7 @@ namespace WeatherSurfaces
             }
 
             _evenMaking = even;
-            _work = Task.Factory.StartNew(() =>
+            _work = new Task(() =>
             {
                 long began = Stopwatch.GetTimestamp();
                 lock (into.Gate)
@@ -163,7 +164,12 @@ namespace WeatherSurfaces
                 }
 
                 _took = 0.7 * _took + 0.3 * (Stopwatch.GetTimestamp() - began) / Stopwatch.Frequency;
-            }, CancellationToken.None, TaskCreationOptions.None, TaskScheduler.Default);      // (one of the threads that are there already: to make a new one held the drawing thread up, until it ran, for up to a tenth of a second)
+            });
+            // (Off to the side on one of the threads that are there already: to make a new one held the drawing thread up, until that ran, for up to a tenth of a second.)
+            if (here)
+                _work.RunSynchronously(TaskScheduler.Default);
+            else
+                _work.Start(TaskScheduler.Default);
         }
 
         private static void MakeEven(CellRule rule, Conditions step, Vector4[] into)
