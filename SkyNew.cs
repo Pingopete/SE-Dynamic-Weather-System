@@ -159,6 +159,24 @@ namespace WeatherSurfaces
                 _slabHigh = CloudMaps.SlabHigh;
                 _volGood = false;
             }
+
+            // The pictures of the light that comes down through the cloud to far ground (CloudShade.cs), a few rows more: only while cloud shadow is laid on the ground.
+            bool shade = picture ? TestShadow > 0.5f : WeatherState.CloudSunShadow && WeatherState.CloudGroundShadow > 0f && WeatherState.SkyShow == 0;
+            if (good && shade && !Faults.Holds(Faults.SunShadow))
+            {
+                try
+                {
+                    CloudShade.Run(device, context, data.Planet, _puffView, wait);
+                }
+                catch (Exception ex)
+                {
+                    string then = Faults.Stop(Faults.SunShadow, ex);
+                    Plugin.Log("Cloud shadow on far ground stopped (and with it the cloud shadow in the game's sunlight). " + then + " " + ex);
+                    CloudShade.Release();
+                }
+
+                context.OutputMerger.SetTargets((DepthStencilView)null, (RenderTargetView)null);
+            }
         }
 
         // The constants that mean something else with the new cloud. Last of all that is done to them, wherever a set is put together.

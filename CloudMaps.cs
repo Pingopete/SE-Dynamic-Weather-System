@@ -185,6 +185,9 @@ namespace WeatherSurfaces
         /// <summary>The heights the cloud's slab goes between, metres over the low ground: the lowest base there is on the planet and the highest top, with their edges, held still for as long as they will do (the light volume is laid out between them).</summary>
         public static float SlabLow, SlabHigh;
 
+        /// <summary>Half the width of the innermost square, metres: each of the others is twice as wide as the one inside it.</summary>
+        public static float Half => _half;
+
         /// <summary>The weather's depth over the stock planet's.</summary>
         public static float Big { get; private set; } = 1f;
 

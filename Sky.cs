@@ -182,7 +182,7 @@ Texture2D<float4> BehindRain : register(t13);  // a copy of the finished picture
 Texture3D<uint2> Rooms : register(t12);     // which parts of their cells are solid, in the grids near by (RainStops.cs): 64 parts to a cell, four each way, a bit each, the lowest first; side by side for all the grids
 Texture2D<float4> Behind : register(t11);   // small: with our own air, the air beyond the cloud on each line: rgb = its light, a = how much of what is behind it shows
 Texture2D<float4> Air : register(t6);   // small: r = cloud shadow on what is seen, g = shadowed air in front of it, b = lit air in front of it
-Texture3D<float4> LightVol : register(t28);    // the light volume, for each place in the weather: r = how much cloud there is between it and the sun, g = how much straight over it, b = how much the ground stands between it and the sun, 0 to 1, a = on a large planet, how much of the sun's light comes past the cloud, 0 to 1 (see VolShade)
+Texture3D<float4> LightVol : register(t28);    // the light volume, for each place in the weather: r = how much cloud there is between it and the sun, g = how much straight over it, b = how much the ground stands between it and the sun, 0 to 1, a = how much of the sun's light comes past the cloud, 0 to 1 (see VolShade)
 Texture2D<float4> LightAbove : register(t29);   // while it is being filled: the level above the one being worked out
 Texture3D<float4> AirLight : register(t30);    // the air grid, for each place in view: rgb = the light the air between the camera and there sends to the eye
 Texture3D<float4> AirShows : register(t31);    // rgb = how much of what is behind that air shows through it
@@ -1657,11 +1657,13 @@ float3 VolPlace(float3 rel, out float inside)
 
 // How much cloud is between a place (from the camera) and the sun, read from the light volume: the same measure as ShadeAt
 // gives. Less than nothing if the place is further out than the volume reaches (and the asker must find it another way).
-// `laid`: it is wanted for the shadow on the ground. On a large planet that is made from how much LIGHT comes past the cloud
-// (PSVolume keeps it in a), and not from how much cloud there is (r). Between one place of the grid in the open and the next
+// `laid`: it is wanted for the shadow on the ground. That is made from how much LIGHT comes past the cloud (PSVolume keeps it
+// in a), and not from how much cloud there is (r). Between one place of the grid in the open and the next
 // under a thick cloud, the mean of the two amounts of cloud is still a thick cloud, and dark: so every shadow was dark for a
 // whole cell further out than it should be, all round. Near the camera that is nothing. But far out a cell is a kilometre or
 // two wide, and the shadows of small clouds there came out a third to a half too large. The mean of the light is what is wanted.
+// (On every planet: it was on large ones only at first, and from high over the stock planet broken cloud threw shadows a
+// quarter to two fifths too dark.)
 float VolShade(float3 p, bool laid)
 {
     float3 rel = p - planet.xyz;
@@ -1677,7 +1679,7 @@ float VolShade(float3 p, bool laid)
         return -1.0;
     float4 kept = LightVol.SampleLevel(Smooth, at, 0);
     float thick = kept.r * ground.w;
-    [branch] if (laid && farOff.w > 0.0)
+    [branch] if (laid)
         thick = Thickness(kept.a);
     return thick * saturate(high * 8.0);
 }
@@ -4669,6 +4671,10 @@ float4 PSGather(VOut i) : SV_Target
     return float4(sum / 3.1415927 * falls3.z + flashed * (0.5 * max(sunGives.r, max(sunGives.g, sunGives.b)) * ground.y), 1.0 + saturate(falls3.w));
 }
 
+#ifdef NEW_WEATHER
+//@CloudShadeRead.hlsl
+#endif
+
 // Before the game lights the world: cloud shadow on everything it drew, on a small picture...
 float PSShade(VOut i) : SV_Target
 {
@@ -4693,7 +4699,20 @@ float PSShade(VOut i) : SV_Target
     int2 pixel = int2(i.pos.xy);
     float along = (pixel.x & 1) != 0 ? ((pixel.y & 1) != 0 ? 0.375 : 0.625) : ((pixel.y & 1) != 0 ? 0.875 : 0.125);
     float off = abs(lens.w / (drawn + lens.z)) * stretch;
-    return 1.0 - Passes(ShadeAt(Stood(dir, off) * off, 10, true, along));
+    float3 p = Stood(dir, off) * off;
+#ifdef NEW_WEATHER
+    // Further out, from the pictures of the light that comes down through the cloud (CloudShadeRead.hlsl), read about as
+    // wide as a pixel is there on the ground: across, and stretched along the line of sight where it comes in low.
+    float3 upHere = normalize(p - planet.xyz);
+    float wide = off * 2.0 * lens.x * shift.z / sqrt(max(abs(dot(dir, upHere)), 0.05));
+    float mapped;
+    float farLight = ShadeFar(p, wide, mapped);
+    [branch] if (mapped > 0.999)
+        return 1.0 - farLight;
+    return 1.0 - lerp(Passes(ShadeAt(p, 10, true, along)), farLight, mapped);
+#else
+    return 1.0 - Passes(ShadeAt(p, 10, true, along));
+#endif
 }
 
 // ...which is then multiplied into the game's own picture of where the sun reaches (1 lit, 0 in
@@ -5331,7 +5350,7 @@ float4 PSVolume(VOut i) : SV_Target
     float2 c = (i.uv - 0.5) * 2.0 / VolEdge;
     float rho = length(c);
     if (rho >= 1.0)
-        return 0.0;
+        return float4(0.0, 0.0, 0.0, 1.0);     // (all the light gets past: a place just inside the rim is read between it and this)
     float along = rho * volEast.w / max(1.0 + volEast.w / volUp.w - rho, 1e-4);
     [branch] if (farOff.w > 0.0)
         along = volEast.w * (exp(rho / farOff.w) - 1.0);        // (the cells of a large planet: see VolPlace, which this undoes)
@@ -5367,7 +5386,7 @@ float4 PSVolume(VOut i) : SV_Target
     up = up * ((next - r) / looksUp) * 0.008 + over.g;
 
     // Towards the sun, the same way: as far as the level above, and what the place where the line meets it has beyond.
-    // (And on a large planet, how much of the sun's light comes past all that, for the shadow on the ground: see VolShade. What
+    // (And how much of the sun's light comes past all that, for the shadow on the ground: see VolShade. What
     // the level above has is read between its cells here as well, and the same thing holds for it, so it goes on as light.)
     float toSun = 0.0, light = 1.0;
     float far = MeetsFrom(p, sun.xyz, next).y;
@@ -5388,11 +5407,10 @@ float4 PSVolume(VOut i) : SV_Target
         float inside;
         float3 at = VolPlace(p + sun.xyz * far - planet.xyz, inside);
         float4 beyond = LightAbove.SampleLevel(Smooth, at.xy, 0);
-        [branch] if (farOff.w > 0.0)
 #ifdef NEW_WEATHER
-            light = Passes(toSun * (far / looks) * 0.008 * ground.w + (inside > 0.5 ? Thickness(beyond.a) : 0.0));
+        light = Passes(toSun * (far / looks) * 0.008 * ground.w + (inside > 0.5 ? Thickness(beyond.a) : 0.0));
 #else
-            light = 1.0 / (1.0 + 0.45 * (toSun * (far / looks) * 0.008 * ground.w + (inside > 0.5 ? Thickness(beyond.a) : 0.0)));
+        light = 1.0 / (1.0 + 0.45 * (toSun * (far / looks) * 0.008 * ground.w + (inside > 0.5 ? Thickness(beyond.a) : 0.0)));
 #endif
         toSun = toSun * (far / looks) * 0.008 + (inside > 0.5 ? beyond.r : 0.0);
     }
@@ -5640,6 +5658,7 @@ float4 PSVolumeCopy(VOut i) : SV_Target
             RainDrops.Shaders(NewText, into);
             ConditionsCard.Shaders(into);
             CloudMaps.Shaders(into);
+            CloudShade.Shaders(into);
         }
         private static PixelShader _walk, _keep, _draw, _shadeShader, _lay, _probeShader, _gatherShader, _rainShader;
         // The rain's own small picture and what goes with it (PSRain), and the two full-size pictures that take turns keeping it.
@@ -6485,11 +6504,17 @@ float4 PSVolumeCopy(VOut i) : SV_Target
                     context.PixelShader.SetShaderResource(38, CellSeatView[0]);
                     context.PixelShader.SetShaderResource(39, CellSeatView[1]);
                     if (_newIn)
+                    {
                         CloudMaps.Bind(context.PixelShader);       // (as the last frame's drawing left them)
+                        CloudShade.Bind(context.PixelShader);
+                    }
                     context.PixelShader.SetShaderResource(28, fromVolume ? VolView[_volNow] : null);
                     context.Draw(3, 0);
                     if (_newIn)
+                    {
                         CloudMaps.Unbind(context.PixelShader);
+                        CloudShade.Unbind(context.PixelShader);
+                    }
                     context.PixelShader.SetShaderResource(28, null);
                     context.PixelShader.SetShaderResource(36, null);
                     context.PixelShader.SetShaderResource(37, null);
@@ -9189,7 +9214,11 @@ float4 PSVolumeCopy(VOut i) : SV_Target
                 context.PixelShader.SetShaderResource(2, _puffView);
                 context.PixelShader.SetShaderResource(10, _blueView);
                 context.PixelShader.SetShaderResource(28, fromVolume ? VolView[_volNow] : null);
+                if (_newIn)
+                    CloudShade.Bind(context.PixelShader);
                 context.Draw(3, 0);
+                if (_newIn)
+                    CloudShade.Unbind(context.PixelShader);
 
                 // Multiplied into a picture of where the sun reaches: all of it, before this.
                 context.ClearRenderTargetView(maskTarget, new SharpDX.Mathematics.Interop.RawColor4(1f, 1f, 1f, 1f));
@@ -10606,6 +10635,7 @@ private static readonly int[][] PixelOrder = MakeOrders(8);
         {
             ReleasePictures();
             CloudMaps.Release();
+            CloudShade.Release();
             CloudCells.Clear();
             ConditionsCard.Release();
             TestBehindDone();
