@@ -632,7 +632,6 @@ namespace WeatherSurfaces
 
             // What they add to what is kept with the world, there where the edge of the snow runs through them.
             GroundRecord.Store whole = GroundRecord.Unpack(lies, out _);
-            int bare = WorldFile.Section.Of("ground", 1, GroundRecord.Pack(whole)).Packed().Bytes.Length;
             GroundRecord.Ask there = AskOn(whole, place, whole.Radius + 2.0);
             there.Near = GroundRecord.NearMost;
             for (int pass = 0; pass < 60; pass++)
@@ -645,6 +644,8 @@ namespace WeatherSurfaces
             }
 
             int withThem = WorldFile.Section.Of("ground", 1, GroundRecord.Pack(whole)).Packed().Bytes.Length;
+            whole.Squares = new GroundRecord.Square[0];
+            int bare = WorldFile.Section.Of("ground", 1, GroundRecord.Pack(whole)).Packed().Bytes.Length;
             Say("  the finer squares add " + N((withThem - bare) / 1024.0, "0") + " KB to the " + N(bare / 1024.0, "0") + " KB that are kept with the world");
         }
 
@@ -896,6 +897,7 @@ namespace WeatherSurfaces
             };
             map("the rain as it is drawn coming down", way => new Vector3(Math.Min(falls.On(way) * 1.5f, 1f), 0f, 0f));
             long asked = 0;
+            double coarse = 0.0, small = 0.0;
             for (int n = 0; n < 2; n++)
             {
                 GroundRecord.Reset();
@@ -911,6 +913,12 @@ namespace WeatherSurfaces
                     GroundRecord.PassNow(ask);
                     passes.Add(Ms(began));
                     asked = GroundRecord.AskedFor - was;
+                    if (n == 1 && pass >= 40)
+                    {
+                        GroundRecord.TestRates(stores[n], out double onCells, out double onSmall);
+                        coarse += onCells / 200.0;
+                        small += onSmall / 200.0;
+                    }
                 }
 
                 passes.RemoveRange(0, 8);
@@ -933,9 +941,11 @@ namespace WeatherSurfaces
                     without += (stores[0].Wet[at] + stores[0].Snow[at]) / 1024.0;
                 }
 
+            // (What comes down is to be the same on every level. What it leaves is less by the small cells: a large one that is half under
+            // the rain is told half of it all over, and the first of it wets the most.)
             float apart = Apart(stores[1]);
-            Judge(without > 0.01 && Math.Abs(with / without - 1.0) < 0.06 && apart < 1e-5f, "where it is drawn coming down hardest (" + N(hardest, "0.00") + ") the finer squares leave as much of it as the planet's cells by themselves: " + N(with, "0.000") + " and " + N(without, "0.000")
-                + " on average after two minutes; every cell above is the mean of its sixteen to " + N(apart, "0.0000000"));
+            Judge(coarse > 0.001 && Math.Abs(small / coarse - 1.0) < 0.08 && with / without > 0.6 && with / without < 1.2 && apart < 1e-5f, "where it is drawn coming down hardest (" + N(hardest, "0.00") + ") the finer squares are told as much of it as the planet's cells: "
+                + N(small, "0.0000") + " and " + N(coarse, "0.0000") + " on average; after two minutes the ground under them is " + N(with, "0.000") + " wet, and " + N(without, "0.000") + " by the planet's cells alone; every cell above is the mean of its sixteen to " + N(apart, "0.0000000"));
             Say("  a whole pass there takes " + N(took[1], "0.0") + " ms of one thread, and " + N(took[0], "0.0") + " without the finer squares; " + asked + " places of theirs are asked about in each");
             if (maps.Count == 0)
                 return;
@@ -1754,6 +1764,23 @@ namespace WeatherSurfaces
 
         /// <summary>How many places of the finer squares have been asked about so far.</summary>
         internal static long AskedFor => _looks != null ? _looks.AskedFor : 0L;
+
+        /// <summary>How hard it is coming down under the first of the finer squares, rain and snow, on the average: on the planet's cells there, and on its own.</summary>
+        internal static void TestRates(Store store, out double onCells, out double onSmall)
+        {
+            Looks looks = _looks;
+            Square one = store.Squares[0];
+            onCells = onSmall = 0.0;
+            for (int j = 0; j < Square.Parents; j++)
+                for (int i = 0; i < Square.Parents; i++)
+                {
+                    int at = CellOf(null, one.X / Square.Finer + i, one.Y / Square.Finer + j);
+                    onCells += (looks.Rain[at] + looks.Snow[at]) / (Square.Parents * Square.Parents);
+                }
+
+            for (int at = 0; at < Square.Held; at++)
+                onSmall += (looks.Near[0].Rain[at] + looks.Near[0].Snow[at]) / Square.Held;
+        }
 
         /// <summary>The finer squares laid where the camera of an ask is, and nothing else done.</summary>
         internal static void LayNow(Ask ask) { Accompany(ask); }

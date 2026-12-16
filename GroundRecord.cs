@@ -102,6 +102,7 @@ namespace WeatherSurfaces
             public bool Drawn;              // what Asks said in this pass
             public SquareLooks[] Near;      // the same for the finer squares (GroundRecord.Near.cs),
             public long NearKey;            // of this planet;
+            public float[] Keen;            // how warm the planet's cells round them are, for reading between (Keen),
             public Places Asked;            // the places of them that are being asked about,
             public long AskedFor;           // and how many that has been so far (for the check)
         }

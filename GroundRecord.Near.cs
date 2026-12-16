@@ -272,6 +272,26 @@ namespace WeatherSurfaces
             return top + (bottom - top) * seen.Below[j];
         }
 
+        // How warm it is on the planet's cells round a square, to be read between them (Between). A cold one among warm ones is made a
+        // little colder and a warm one among cold ones a little warmer, so that over the whole of a cell it comes to what that cell has.
+        // Read between them as they are, a cold hilltop one cell wide would be degrees warmer as soon as somebody came near it, and lose its snow.
+        private static float[] Keen(Looks looks, Square one)
+        {
+            float[] keen = looks.Keen ?? (looks.Keen = new float[Cells]), warmth = looks.Warmth;
+            for (int y = Math.Max(one.Y / one.Times - 1, 0); y <= Math.Min((one.Y + Square.Side - 1) / one.Times + 1, Tall - 1); y++)
+            {
+                int row = y * Wide, up = Math.Max(y - 1, 0) * Wide, under = Math.Min(y + 1, Tall - 1) * Wide;
+                for (int n = one.X / one.Times - 1; n <= (one.X + Square.Side - 1) / one.Times + 1; n++)
+                {
+                    int x = n & (Wide - 1);
+                    float here = warmth[row + x];
+                    keen[row + x] = here + (4f * here - warmth[row + ((n - 1) & (Wide - 1))] - warmth[row + ((n + 1) & (Wide - 1))] - warmth[up + x] - warmth[under + x]) / 8f;
+                }
+            }
+
+            return keen;
+        }
+
         // How hard it comes down on the cells of the squares: as Look has it for the planet's, one row in so many at a time, each
         // time at another spot of the cell, and what has just come into a square at once. Only where something is coming down on the
         // planet's cells round about, which in fair weather is nowhere.
@@ -300,6 +320,7 @@ namespace WeatherSurfaces
                 Square one = store.Squares[n];
                 SquareLooks seen = near[n];
                 Stand(one, seen);
+                float[] warmth = Keen(looks, one);
                 bool moved = !seen.There || seen.X != one.X || seen.Y != one.Y;
                 float cell = MathHelper.Pi * store.Radius / one.Down;
                 int parts = Parts, round = looks.Round - 1;
@@ -356,7 +377,7 @@ namespace WeatherSurfaces
                         places.Cell[count] = ((one.X + i) / one.Times & (Wide - 1)) + row / one.Times * Wide;
                         places.Into[count] = at;
                         places.Ease[count] = fresh ? 1f : 0.5f;      // (eased over two looks or so, as on the planet's cells)
-                        places.Snowy[count] = Land.Cold(Between(looks.Warmth, seen, i, j));
+                        places.Snowy[count] = Land.Cold(Between(warmth, seen, i, j));
                         places.Steady[count] = steady;
                         places.Drizzle[count] = drizzle;
                         places.Low[count++] = low;
@@ -459,6 +480,7 @@ namespace WeatherSurfaces
             Square one = store.Squares[n], finer = n + 1 < store.Squares.Length && store.Squares[n + 1].There ? store.Squares[n + 1] : null;
             SquareLooks seen = Near(looks)[n];
             Stand(one, seen);
+            float[] warmth = Keen(looks, one);
             // (What comes down is known once the square has been looked at where it lies. Making up for a time away nothing does.)
             bool known = model && !nothingFalls && seen.There && looks.NearKey == store.Key && seen.X == one.X && seen.Y == one.Y;
             Paces alone = paces;
@@ -497,7 +519,7 @@ namespace WeatherSurfaces
                         continue;
                     if (model)
                     {
-                        here.Warmth = Between(looks.Warmth, seen, i, j);
+                        here.Warmth = Between(warmth, seen, i, j);
                         here.Dries = Between(looks.Dries, seen, i, j);
                         here.Blows = Between(looks.Blows, seen, i, j);
                     }
