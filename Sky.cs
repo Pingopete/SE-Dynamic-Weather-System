@@ -87,17 +87,17 @@ cbuffer Sky : register(b0)
     float4 gusty;       // xyz = how far the gusty air near the ground has been carried (metres, brought into 4096), w = how gusty it is (see Gusts.cs)
     float4 herePos;     // xyz = where the camera is (metres, brought into 4096)
     float4 falls;       // rain seen falling close to the camera: xyz = which way the drops are going past the camera (their own fall and the wind, less the camera's own speed), w = how hard it is raining here (0 = none drawn)
-    float4 falls2;      // x = how far the drops have gone along that way (metres, brought into 1024), y = how many there are (a scale), z = how long a drop's streak is (metres), w = how bright
+    float4 falls2;      // x = how far the drops have fallen (metres, brought into 1024), y = how sharply a dull surface mirrors the sky (a scale), z = how long a drop's streak is for one standing still (metres), w = how brightly drops show
     float4 falls3;      // x = how thick a drop's streak is (a scale), y = how strongly the streaks show at all (a scale), z = how much of the sky's light is given to the game to light surfaces with, w = how much of the game's own even light is kept beside it
     float4 fallsSide;   // xyz = which way east is where the camera is, w = how bright the sky is mirrored in glossy surfaces (a scale)
     float4 fallsNorth;  // xyz = which way north is, w = how sharply (1 = by the surface's own gloss)
-    float4 fallsUp;     // (w = how much wider than a pixel's worth a far drop is drawn, a scale: see RainSquares)     // xyz = which way up is
+    float4 fallsUp;     // (w = how wide a far drop is drawn, a scale on about a pixel: see RainDrops.cs)     // xyz = which way up is
     float4 fallsAt;     // xyz = where the camera is, in metres east, north and up, counted from wherever it began and brought into 960: the place the rain is fixed to
     float4 rainWay;     // xyz = which way the rain is going through the world (its fall and the wind), whatever the camera is doing; w = how strongly lamps light the drops (1 = as worked out)
     float4 rooms;       // x = how many grids near by have a map of what is solid in them, y = how many steps the far air is walked in, z = at the camera's height, what share of the wind the rain is being left behind by for each metre it falls (see Trails), w = 1 if the air has been built up over frames and is to be taken from what is kept (see PSKeep)
     float4 roomRow[12]; // for each of up to four: the three rows that turn a place from the camera into a cell of its map
     float4 roomBox[4];  // and its box: xyz = how many cells it is each way, w = where its map starts in the picture of all of them
-    float4 falls4;      // x = how far a falling drop bends the view behind it (a scale; 0 = not at all), y = how many lamps follow, z = 1 when there is a copy of the picture behind to bend
+    float4 falls4;      // x = how far a falling drop bends the view behind it (a scale; 0 = not at all), y = how many lamps follow, w = how far blown snow has drifted on this frame
     float4 lampAt[8];   // lamps near the camera (Lights.cs): xyz = where each is from the camera, w = how far it reaches
     float4 lampHue[8];  // rgb = its colour times its strength, w = cosine of half its beam (-1: shines all round)
     float4 lampAim[8];  // xyz = which way a beam points
@@ -173,7 +173,7 @@ Texture2D<float4> WasRain : register(t25);     // kept, full size: the rain, bui
 Texture2D<float> RainMost : register(t22);     // smaller still: the most rain anywhere near each place of RainMap (see PSRainMost)
 Texture2D<float4> RainMap : register(t15);     // small: how hard it is raining round the camera at the camera's height, as drawn, and the snow blown along the ground under each place of it (see PSRainMap), for the drops seen falling to go by
 Texture2D<float4> ProbeSky : register(t14);    // tiny: the light of the whole sky and the ground by direction (see PSProbe), for adding up into the light that falls on a surface
-Texture2D<float4> BehindRain : register(t13);  // a copy of the finished picture of the world as it was before the cloud and the rain went over it: what a falling drop bends
+Texture2D<float4> BehindRain : register(t13);  // a copy of the finished picture, sky and cloud and all, as it is before the falling drops go over it: what they bend (RainDrops.hlsl)
 Texture3D<float> Rooms : register(t12);     // what is solid, and what is sealed, in the grids near by (the surface effects' own maps, ShelterFeed.cs): one number a cell, side by side for all the grids
 Texture2D<float4> Behind : register(t11);   // small: with our own air, the air beyond the cloud on each line: rgb = its light, a = how much of what is behind it shows
 Texture2D<float4> Air : register(t6);   // small: r = cloud shadow on what is seen, g = shadowed air in front of it, b = lit air in front of it
@@ -4575,9 +4575,9 @@ float RainFull(float4 m)
 }
 
 // The most rain within some ten metres of each place on that map (as a share of how far drops are drawn), 48 by 48: each
-// of its cells is the most over its own eight by eight of the map and the same again all round it. A square of the raindrop
-// field asks this once to know whether it can hold any drops at all; whether each drop is there is still asked of the map
-// itself, at the drop's own place.
+// of its cells is the most over its own eight by eight of the map and the same again all round it. A brick of the field
+// of drops (RainDrops.hlsl) asks this to know whether it can hold any drops at all; whether each drop is there is still asked of the
+// map itself, at the drop's own place.
 float4 PSRainMost(VOut i) : SV_Target
 {
     int2 middle = int2(i.pos.xy) * 8 + 4;
@@ -4875,23 +4875,6 @@ float LampWalled(float3 lamp, float3 place)
     return 0.0;
 }
 
-// Rain seen falling close to the camera: how much of this pixel has a drop's streak across it, 0 to 1.
-//
-// The drops are in the world, not round the camera. The ground about the camera is ruled into
-// squares, and over each square there is one line the drops come down, one after another, each
-// a streak as long as it falls in the time of one look. The squares are fixed to the ground
-// (counted in metres east and north from wherever the camera began, fallsAt), so walking past
-// the rain it stays where it is and goes by like anything else that is standing there: near
-// drops go by fast and far ones slowly, and turning or stopping does nothing to them. The wind
-// leans the lines over (falls.xy: how far a drop is carried sideways for each metre it falls),
-// about the height the camera is at, so a gust slants them without moving them along.
-//
-// A line of sight is followed across the squares one at a time, and in each the line of drops
-// there is looked for: where the sight line passes nearest it, whether a drop is at that height
-// just now, and whether the sight line goes through it. That place is a real place, so the drop
-// is hidden by anything solid nearer, and is left out if a grid's blocks stand in the rain's way
-// there (RainStopped). Small squares, 0.3 m, out to 6 m; larger ones, 1.2 m, from there to 35 m; and 2.4 m ones on to 100 m.
-// (`lens` gathers, for whatever drops are on this line: x = which side of each drop's middle the line passes, -1 to 1; y = how much drop; z = how far off.)
 // How many drops there are for how hard it is raining at a place (0 to 1 of the heaviest), as a share of the most.
 //
 // More than in step with the rain, so that they gather where it is heavy and are few where it is light; and none at all
@@ -4904,214 +4887,6 @@ float DropsFor(float there)
 {
     float over = saturate((there - 0.12) / 0.88);
     return over * sqrt(over);
-}
-
-float RainSquares(float3 dir, float solid, float2 from2, float2 way2, float high, float climbs, float square, float begin, float finish, float salt, inout float3 lens)
-{
-    float run = dot(way2, way2);
-    if (run < 1e-5)
-        return 0.0;         // looking straight along the lines of drops: nothing to draw as a streak
-
-    finish = min(finish, solid);
-    // (How far it is down a line from one drop to the next. Rain: a couple of metres, each drop a streak. Snow: a quarter of
-    // that. A flake is a dot, and falling so slowly there are several times as many of them in the air for the same fall;
-    // at the rain's spacing there was no setting that gave a thick fall of flakes, because however many lines a square
-    // held, each had only one flake every two or three metres of its height.)
-    float period = 960.0 / square, gap = lerp(1.6 + square, 0.4 + 0.45 * square, trust.z), sum = 0.0;
-    float filled = min(max(falls2.z, 0.05) / gap, 0.6);       // how much of the way to the next drop a streak takes up
-    // (A drop is two and a half millimetres across. A snowflake, the clump of crystals that falls as one, is a centimetre or two.)
-    float true1 = lerp(0.0025, 0.009, trust.z) * falls3.x;
-    // One line of drops is drawn to a square, but real rain has as many drops over every 0.3 m square as the nearest squares show:
-    // a line of drops in a larger square stands for all the lines that would be in it, so many times over. Far off a drop is much
-    // thinner than it can be drawn and is drawn fainter to make up; standing for so many, it is that many times less faint (never more than solid).
-    float stands2 = (square / 0.3) * (square / 0.3);
-
-    float2 at = from2 + way2 * begin, here = floor(at / square), turn = sign(way2);
-    float2 each = square / max(abs(way2), 1e-6);
-    float2 next = ((here + max(turn, 0.0)) * square - at) * turn / max(abs(way2), 1e-6);
-    float t = begin;
-    [loop] for (int n = 0; n < 26; n++)
-    {
-        if (t > finish)
-            break;
-
-        // How hard it is raining where the line of sight crosses this square (see PSRainMap), asked once for the square and
-        // before any of its drops is looked for: so a square with no rain in it costs one look at the map and nothing more,
-        // and one in light rain has only as many lots of drops looked for as it can hold. (It used to be asked for each drop
-        // that the line of sight was found to pass through, after all the work of finding it: every square had every lot of
-        // drops worked out, rain or no rain, and nearly all of that was thrown away.)
-        //
-        // By the rain itself there, 0 to 1 of the heaviest: not by how thick it is drawn, which the Amount setting scales.
-        //
-        // Where the place really is, not where its line of drops stands at the camera's height: the lines lean with the
-        // wind, so a drop above the camera is upwind of that and one below is downwind, by the lean times its height. And
-        // the rain itself is not straight up and down either: the curtain trails back from under its cloud as it falls (see
-        // RainIn), by so much of the wind (tall.z), so the same curtain is somewhere else again at that height. Both are
-        // allowed for, and the map, which is of the camera's height, is asked at the place that answers for this one. The
-        // map is read cell by cell, not blended between cells: a curtain has a sharp edge and the drops keep it.
-        //
-        // A shower is drawn out to its edge no fainter than a quarter of the heaviest, so that its edge shows: that floor
-        // is rain too thin to see drops falling in, and none are drawn in it. The drops are in the curtains.
-        // (falls.z: whether the drops go by the rain at all, or are as many as set whatever the weather.)
-        float most = falls.w;
-        if (falls.z > 0.5)
-        {
-            // (Asked at the middle of the square, at the height the line of sight passes it, and blended between the map's
-            // cells. It was asked at the point where the line of sight comes into the square, cell by cell: so two pixels on
-            // the same drop could get different answers at the edge of a curtain, and as the gust sheets moved through the
-            // map the drops there flickered on and off. A square now has one answer, and it changes smoothly as a curtain
-            // moves across it. The curtain is no less sharp: a cell of the map is a metre or two.)
-            //
-            // (This is only to know how many lots of drops the square can need at most, so that an empty one is passed over
-            // cheaply: the most rain found at its middle and its four corners. Whether each drop is there is settled for
-            // that drop, at its own place, below. For a while the square's one answer was used for all its drops, to save
-            // work: but a far square is some metres across, wider than a thin curtain, and its drops then went by the rain
-            // at its middle and not where they were. They came and went as squares, not along the curtain.)
-            float2 middle = (here + 0.5) * square - from2;
-            float reaches = clamp(dot(middle, way2) / run, begin, finish);
-            float2 placed = middle - falls.xy * (climbs * reaches * (1.0 + 0.9 * rooms.z));
-            float2 scale2 = 1.0 / (2.0 * RainReach());
-            // (One look, at a picture made for it of the most rain anywhere within some ten metres: see PSRainMost. It was
-            // five looks at the map itself, at the middle of the square and its corners, for every square a line of sight
-            // crosses: some hundreds of looks for every pixel of the screen before a single drop was drawn.)
-            float there = RainMost.SampleLevel(Exact, saturate(0.5 + placed * scale2), 0);
-            there = saturate(there * 1.15 / max(tall.y, 0.01));
-            most = falls.w * DropsFor(there);
-        }
-
-        [loop] for (int lot = 0; lot < 12; lot++)       // (as many lots of drops to a square as it holds; each costs as much as the first)
-        {
-            float chance = saturate(most - lot);
-            if (chance <= 0.0)
-                break;
-
-            // Where in its square this line of drops stands (not at the middle, or the rain would be in rows).
-            float3 key = float3(here, salt + lot * 9.0);
-            float2 stands = (here + 0.15 + 0.7 * float2(GustHash(key, period), GustHash(key + float3(0.0, 0.0, 3.0), period))) * square;
-            float nearest = dot(stands - from2, way2) / run;
-            // (Flakes do not follow one another down the same line as drops do: each is set off to one side of its line by
-            // its own amount, so they are scattered through the square and not strung out like beads.)
-            float flakeSlot = 0.0;
-            if (trust.z > 0.001)
-            {
-                flakeSlot = floor((high + climbs * nearest + falls2.x) / gap + GustHash(key + float3(0.0, 0.0, 5.0), period) * 37.0);
-                stands += (float2(GustHash(float3(here + 0.37, flakeSlot + salt + lot * 5.0), period), GustHash(float3(here.yx + 0.71, flakeSlot + salt + lot * 3.0), period)) - 0.5) * (0.7 * square * trust.z);
-                nearest = dot(stands - from2, way2) / run;
-            }
-
-            if (nearest <= begin || nearest >= finish)
-                continue;
-
-            float wide = max(true1, 0.0011 * fallsUp.w * nearest);        // a drop is a couple of millimetres across, which further off is far less than a pixel: it is drawn no thinner than can be seen, and fainter for it
-            float2 past = from2 + way2 * nearest - stands;
-            // (A flake does not come straight down its line as a drop does: it is light and flat, and slides a few centimetres
-            // from side to side as it falls, each in its own time.)
-            if (trust.z > 0.001)
-            {
-                float swings = (high + climbs * nearest + falls2.x) * 2.3 + GustHash(key + float3(0.0, 0.0, 11.0), period) * 6.2831853;
-                past += float2(sin(swings), cos(swings * 0.83)) * (0.035 * trust.z);
-            }
-
-            float miss = length(past);
-            if (miss >= wide)
-                continue;
-
-            float z = (high + climbs * nearest + falls2.x) / gap + GustHash(key + float3(0.0, 0.0, 5.0), period) * 37.0;
-            float slot = floor(z), within = frac(z);
-            if (trust.z > 0.001)
-            {
-                // (The flake that was set aside above is the one that is drawn: not its neighbour up or down the line.)
-                slot = flakeSlot;
-                within = z - flakeSlot;
-                if (within < 0.0 || within >= 1.0)
-                    continue;
-            }
-
-            // How hard it is raining where this drop is, at its own place and height (blended between the map's cells, which
-            // are a metre or two: enough to keep a drop at a curtain's very edge from flickering, no more).
-            if (falls.z > 0.5)
-            {
-                // (What is falling is asked where the curtain it belongs to crosses the camera's height. Snow blown along the
-                // ground is asked straight under the flake itself, with how high the flake is: it goes by the ground there.)
-                float2 mine = (stands - from2) - falls.xy * (climbs * nearest * (1.0 + 0.9 * rooms.z));
-                float2 under = (stands - from2) - falls.xy * (climbs * nearest);
-                float4 fallen = RainMap.SampleLevel(Smooth, saturate(0.5 + mine / (2.0 * RainReach())), 0);
-                float4 blown = RainMap.SampleLevel(Smooth, saturate(0.5 + under / (2.0 * RainReach())), 0);
-                float rains = saturate(RainWith(float4(fallen.r, blown.gba), climbs * nearest) / max(tall.y, 0.01));
-                chance = saturate(falls.w * DropsFor(rains) - lot);
-            }
-
-            if (GustHash(float3(here, slot * 7.0 + salt + lot), period) >= chance)
-                continue;
-
-            // (A flake is a soft dot, not a streak: about as long down its path as it is wide, and half as long again for the
-            // little way it falls while it is looked at. Its path leans with the wind far more than a drop's, and the length
-            // here is measured straight up and down: so it is the shorter, the more the path leans.)
-            float spanNow = filled;
-            if (trust.z > 0.001)
-            {
-                spanNow = lerp(filled, min(3.0 * wide / (gap * sqrt(1.0 + dot(falls.xy, falls.xy))), 0.6), trust.z);
-                // (Soft all the way across, and not sharp-edged along its length as a streak is.)
-                float across = 1.0 - miss / wide;
-                float along1 = 1.0 - abs(within / max(spanNow, 1e-5) * 2.0 - 1.0);
-                if (within >= spanNow)
-                    continue;
-                float flake = across * across * saturate(along1 * 2.0) * min(true1 / wide * stands2, 1.0);
-                float streak = across * smoothstep(0.0, filled * 0.2, within) * (1.0 - smoothstep(filled * 0.8, filled, within)) * min(true1 / wide * stands2, 1.0);
-                float one = lerp(streak, flake, trust.z);
-                if (one > 0.001 && rooms.x > 0.5)
-                    one *= 1.0 - RainStopped(dir * nearest);
-                one *= 0.4 + 0.6 * GustHash(float3(here.yx, slot + salt), period);
-                sum += one;
-                lens += float3(dot(past, float2(-way2.y, way2.x)) / (sqrt(run) * wide), 1.0, nearest) * one;
-                continue;
-            }
-
-            float drop = (1.0 - miss / wide) * smoothstep(0.0, filled * 0.2, within) * (1.0 - smoothstep(filled * 0.8, filled, within)) * min(true1 / wide * stands2, 1.0);
-            if (drop > 0.001 && rooms.x > 0.5)
-                drop *= 1.0 - RainStopped(dir * nearest);
-            drop *= 0.4 + 0.6 * GustHash(float3(here.yx, slot + salt), period);
-            sum += drop;
-            lens += float3(dot(past, float2(-way2.y, way2.x)) / (sqrt(run) * wide), 1.0, nearest) * drop;
-        }
-
-        // On to the next square the line of sight crosses.
-        if (next.x < next.y)
-        {
-            t = begin + next.x;
-            next.x += each.x;
-            here.x += turn.x;
-        }
-        else
-        {
-            t = begin + next.y;
-            next.y += each.y;
-            here.y += turn.y;
-        }
-    }
-
-    return sum;
-}
-
-float Streaks(float3 dir, float solid, out float3 lens)
-{
-    lens = 0.0;
-    if (falls.w <= 0.001)
-        return 0.0;
-
-    // The line of sight in metres east, north and up, and then with the lean of the rain taken
-    // out of it, so that the lines of drops stand straight up and only east and north are left to cross.
-    float3 way = float3(dot(dir, fallsSide.xyz), dot(dir, fallsNorth.xyz), dot(dir, fallsUp.xyz));
-    float2 way2 = way.xy + falls.xy * way.z;
-    // (And squares of 2.4 m from 35 m out to about 100 m, for rain seen falling a good way off.)
-    float sum = RainSquares(dir, solid, fallsAt.xy, way2, fallsAt.z, way.z, 0.3, 0.0, 6.0, 3.0, lens)
-        + RainSquares(dir, solid, fallsAt.xy, way2, fallsAt.z, way.z, 1.2, 6.0, 35.0, 41.0, lens)
-        + RainSquares(dir, solid, fallsAt.xy, way2, fallsAt.z, way.z, 2.4, 35.0, min(120.0, fallsAt.w), 83.0, lens);
-
-    // And further still if asked for (fallsAt.w: how far), in squares as large as it takes to get there in the same number of them: the further, the fewer drops to the metre.
-    if (fallsAt.w > 120.0)
-        sum += RainSquares(dir, solid, fallsAt.xy, way2, fallsAt.z, way.z, max((fallsAt.w - 120.0) / 22.0, 4.8), 120.0, fallsAt.w, 127.0, lens);
-    return saturate(sum * falls3.y);
 }
 
 // The kept cloud by blocks. With the walk going through one pixel in many (real.x each way), the kept picture is good
@@ -5536,121 +5311,7 @@ Drawn PSDraw(VOut i)
             }
         }
 
-        // Rain falling close by. A drop is clear water: it has no colour of its own, it gathers
-        // light like a lens. So a streak mostly makes brighter whatever is seen through it (a
-        // lamp, a lit window, a bright sky behind it lights it up; against the dark it hardly
-        // shows), and adds a little of the daylight from all round that it scatters.
-        //
-        // Each drop is lit where it is. The sun's part of the daylight reaches it only if the
-        // sun does: not in the shadow of a ship or a wall (the game's own shadow maps, which
-        // reach a kilometre or so), and less under cloud. A lamp near by lights the drops in
-        // its reach, and only those: rain falling through a spotlight's beam shows the beam.
-        // And what is seen through a drop is not what is straight behind it: a drop bends the
-        // view like a lens, turned over and pulled in from the sides (falls4.x: how far).
         float showsHere = air.a * through * behind.a * shaded;
-        float3 lens;
-        float streaked = Streaks(dir, solid, lens);
-        if (streaked > 0.0)
-        {
-            float away = lens.z / max(lens.y, 1e-4);
-            float3 where = dir * away;
-
-            float3 fromSky, fromGround;
-            AllRound(-planet.xyz, fromSky, fromGround);
-            float shadeHere = Shade(where, 2);
-            float sunOn = (tuneC.w > 0.5 && away < 1500.0 ? SunReaches(where) : 1.0) * Passes(shadeHere);
-            // (What is rain and what is snow, of what is seen falling here.)
-            float white = streaked * trust.z;
-            streaked *= 1.0 - trust.z;
-            float3 daylight = (Sunlight(-planet.xyz) * 0.25 * sunOn + fromSky + fromGround) * ground.y * sunGives.rgb;
-
-            float3 lamps = 0.0;
-            int count = (int)(falls4.y + 0.5);
-            [loop] for (int n = 0; n < count; n++)
-            {
-                float3 to = lampAt[n].xyz - where;
-                float far = length(to);
-                float reach = saturate(1.0 - far / max(lampAt[n].w, 0.01));
-                float beam = lampHue[n].w > -0.5 ? smoothstep(lampHue[n].w, lampHue[n].w + 0.12, dot(-to / max(far, 1e-3), lampAim[n].xyz)) : 1.0;
-                float lights = reach * reach * beam;
-                if (lights > 0.001 && rooms.x > 0.5)
-                    lights *= 1.0 - LampWalled(lampAt[n].xyz, where);
-                lamps += lampHue[n].rgb * lights;
-            }
-
-            // How brightly a drop shows. As set (falls2.w), against anything dark: the ground, a hillside, a ship. But up
-            // in the rain itself, or in cloud, what is behind a drop is the same even grey as what is round it, and a
-            // clear drop over even grey is nothing at all: the drops were there and could not be seen, so rain seemed only
-            // to fall near the ground. There a drop is seen by the light it throws itself, which is a good deal of what
-            // falls on it from all round. So where the air and rain in front of what the game drew are themselves bright
-            // (`veiled`: as bright as half the daylight, or more), a drop shows as if set to 1.6, whatever it is set to;
-            // where they are not, exactly as set.
-            float veiled = saturate(dot(added, float3(0.3, 0.5, 0.2)) / max(dot(daylight, float3(0.3, 0.5, 0.2)) * 0.5, 1e-5));
-            float shown = max(falls2.w, 1.6 * veiled);
-            float gathers = 1.0 + 0.9 * shown * streaked;
-            if (falls4.z > 0.5 && falls4.x > 0.001)
-            {
-                // What the drop shows in place of what is straight behind it.
-                float2 bent = float2(lens.x / max(lens.y, 1e-4) * 0.6, -1.0) * (falls4.x * 0.03 / max(away, 0.6));
-                float3 seenThrough = BehindRain.SampleLevel(Smooth, i.uv + bent, 0).rgb;
-                added = added * gathers + seenThrough * (streaked * showsHere) * tinted * gathers;
-                tinted *= 1.0 - streaked;
-            }
-            else
-            {
-                added *= gathers;
-                tinted *= gathers;
-            }
-
-            // (A lamp's light on a drop counts for a good deal more than the daylight's does, weight
-            // for weight: a drop in a beam is lit from one side against the dark and throws the
-            // light back at the eye, which is why rain shows so plainly in a headlamp. At what it
-            // was given before, the same share as daylight, it could not be seen at all.)
-            // (And it does not go by the setting for how brightly drops show against what is behind them: turned down, that took the lamps down with it.)
-            added += (daylight * 0.06 * shown + lamps * 0.9 * rainWay.w) * streaked;
-            // (And by lightning: the drops between the camera and a flash catch it, each where it is.)
-            added += Flashes(where) * (0.5 * ground.y * streaked);
-
-            // Snow. A flake is not clear water and does nothing a lens does: it is white, it hides what is behind it, and it
-            // is seen by the light that falls on it, from the sun where the sun reaches it and from the sky and the ground
-            // all round (less under cloud), from lamps near by, and from lightning. Lit as the curtain of snow it is part of
-            // is lit, so the flakes close by and the white wall they thicken into further off are one thing.
-            if (white > 0.001)
-            {
-                float under = 1.0 - 0.85 * trust2.y * (1.0 - Passes(shadeHere));
-                float3 flakeLit = (Sunlight(-planet.xyz) * (0.75 * sunOn) + (fromSky + fromGround) * (2.0 * under)) * (tuneG.x * 0.25 / 1.1) * sunGives.rgb
-                    + lamps * (1.4 * rainWay.w) + Flashes(where) * (0.6 * ground.y);
-                // A flake is never darker than what is behind it. It is white, and thin: under the same light as the ground it
-                // is seen against it is the brighter of the two, and against a bright sky or a wall of lit mist the light comes
-                // on through it. Lit only by the sum above, which under a heavy cloud comes to very little, it was drawn as a
-                // dark thing in front of ground and mist that the game and the rest of this lights far more brightly: black
-                // dots. So it is at least a good deal brighter than what is behind it, up to what full daylight would make
-                // it (and no dimmer than that background, however bright).
-                float3 fullLit = (Sunlight(-planet.xyz) * 0.75 + (fromSky + fromGround) * 2.0) * (tuneG.x * 0.25 / 1.1) * sunGives.rgb;
-                float hides = saturate(white);
-                if (falls4.z > 0.5)
-                {
-                    // (And always a clear step brighter than it, the near ones most. It was held to what full daylight would
-                    // make a flake: so against anything brighter than that, which a wall of sunlit falling snow is, and the
-                    // inside of a snow cloud, a flake came out the very colour of what was behind it. In the thick of a
-                    // snowstorm there were no flakes to be seen, and they came and went as the view turned between the
-                    // bright side and the dull.)
-                    float3 behindIt = BehindRain.SampleLevel(Smooth, i.uv, 0).rgb * showsHere * tinted + added;
-                    float step1 = lerp(1.15, 1.5, saturate(1.0 - away / 50.0));
-                    float3 lifted = max(behindIt * step1, min(behindIt * 1.7 + 0.0005, fullLit));
-                    float3 flake = max(flakeLit + added * 0.45, lifted);
-                    added = added * (1.0 - hides) + flake * hides;
-                    tinted *= 1.0 - hides;
-                }
-                else
-                {
-                    // (With no copy of the picture behind to go by: let most of what is behind it through, and add its own light.)
-                    added = added * (1.0 - 0.3 * hides) + (flakeLit + added * 0.45) * hides;
-                    tinted *= 1.0 - 0.3 * hides;
-                }
-            }
-        }
-
         return Lay(added, showsHere, tinted);
     }
 
@@ -6641,7 +6302,6 @@ float4 PSVolumeCopy(VOut i) : SV_Target
                 OverGround = WeatherState.OverGround,
                 WindSteady = WeatherState.WindSpeedSteady,
                 NearLamps = _nearLamps,
-                Seen = _seenNow,
                 KeepShare = 1f,
             };
             WeatherSurfaces.Lightning.Fill(camera, out frame.FlashAt0, out frame.FlashTo0, out frame.FlashHue0, out frame.FlashAt1, out frame.FlashTo1, out frame.FlashHue1);
@@ -7157,46 +6817,9 @@ float4 PSVolumeCopy(VOut i) : SV_Target
                 }
 
                 // 3. Over the world.
-                // A copy of the picture as the game left it, for falling drops to bend (only while there are any).
-                _seenAhead = false;
-                if (_falls.W > 0.001f && WeatherState.RainStreakBend > 0.001f && !_seenFailed)
-                {
-                    try
-                    {
-                        using (Texture2D world = target.ResourceAs<Texture2D>())
-                        {
-                            Texture2DDescription d = world.Description;
-                            if (_seenTexture == null || _seenWide != d.Width || _seenTall != d.Height || _seenFormat != d.Format)
-                            {
-                                _seenView?.Dispose();
-                                _seenTexture?.Dispose();
-                                _seenTexture = new Texture2D(device, new Texture2DDescription
-                                {
-                                    Width = d.Width, Height = d.Height, MipLevels = 1, ArraySize = 1, Format = d.Format,
-                                    SampleDescription = new SampleDescription(1, 0), Usage = ResourceUsage.Default, BindFlags = BindFlags.ShaderResource,
-                                });
-                                _seenView = new ShaderResourceView(device, _seenTexture);
-                                _seenWide = d.Width;
-                                _seenTall = d.Height;
-                                _seenFormat = d.Format;
-                            }
-
-                            if (d.SampleDescription.Count == 1)
-                            {
-                                _context.CopyResource(world, _seenTexture);
-                                _seenAhead = true;
-                            }
-                        }
-                    }
-                    catch (Exception ex)
-                    {
-                        _seenFailed = true;
-                        Plugin.Log("Falling rain: the picture behind could not be copied (" + ex.Message + "); drops will brighten what is behind them but not bend it.");
-                    }
-                }
-
                 // How hard it is raining round the camera, for the drops seen falling (PSRainMap).
-                if (_rainMapShader != null)
+                // (Every frame while there are any. With none, one frame in eight: it is only wanted then for the answer whether it rains anywhere on it, see PSHere.)
+                if (_rainMapShader != null && (_rainMap == null || _falls.W > 0.001f || _frame % 8 == 0))
                 {
                     if (_rainMap == null)
                         Target(device, 384, 384, Format.R16G16B16A16_Float, out _rainMap, out _rainMapTarget, out _rainMapView);
@@ -7213,7 +6836,7 @@ float4 PSVolumeCopy(VOut i) : SV_Target
                     _context.Draw(3, 0);
                     _context.OutputMerger.SetRenderTargets((RenderTargetView)null);
 
-                    // And the most rain near each place of it, for the squares of the raindrop field (PSRainMost).
+                    // And the most rain near each place of it, for the bricks of the field of drops (PSRainMost).
                     if (_rainMostShader != null)
                     {
                         if (_rainMost == null)
@@ -7228,8 +6851,7 @@ float4 PSVolumeCopy(VOut i) : SV_Target
                     }
                 }
 
-                GpuTime.Close(_context, "copy of the scene for drops to bend, and the map of rain round the camera");
-                _seenNow = _seenAhead;
+                GpuTime.Close(_context, "the map of rain round the camera");
                 // (The kept cloud by blocks, for the cloud's outline: only where the walk goes through one pixel in many.)
                 if (cloud && data.Span.W > 0.5f && data.Real.X > 1.5f)
                 {
@@ -7251,10 +6873,6 @@ float4 PSVolumeCopy(VOut i) : SV_Target
                 _context.PixelShader.SetShaderResource(11, _behindView);
                 _context.PixelShader.SetShaderResource(17, _upToView);
                 _context.PixelShader.SetShaderResource(4, _farView);
-                _context.PixelShader.SetShaderResource(12, ShelterFeed.RoomView);
-                _context.PixelShader.SetShaderResource(13, _seenAhead ? _seenView : null);
-                _context.PixelShader.SetShaderResource(15, _rainMapView);
-                _context.PixelShader.SetShaderResource(22, _rainMostView);
                 _context.PixelShader.SetShaderResource(16, KeptFarView[into]);
                 _context.PixelShader.SetShaderResource(18, KeptUpView[into]);
                 _context.PixelShader.SetShaderResource(19, KeptAirView[into]);
@@ -7268,13 +6886,9 @@ float4 PSVolumeCopy(VOut i) : SV_Target
                 _context.PixelShader.SetShaderResource(19, null);
                 _context.PixelShader.SetShaderResource(20, null);
                 _context.PixelShader.SetShaderResource(21, null);
-                _context.PixelShader.SetShaderResource(22, null);
                 _context.PixelShader.SetShaderResource(23, null);
                 _context.PixelShader.SetShaderResource(24, null);
                 _context.PixelShader.SetShaderResource(25, null);
-                _context.PixelShader.SetShaderResource(15, null);
-                _context.PixelShader.SetShaderResource(12, null);
-                _context.PixelShader.SetShaderResource(13, null);
 
                 // Nothing of ours left bound: these are drawn into again next frame.
                 _context.PixelShader.SetShaderResource(6, null);
@@ -7284,13 +6898,15 @@ float4 PSVolumeCopy(VOut i) : SV_Target
                 _context.PixelShader.SetShaderResource(4, null);
                 _context.PixelShader.SetShaderResource(5, null);
 
-                GpuTime.Close(_context, "putting it over the world, with the falling drops and bolts, at full size");
+                GpuTime.Close(_context, "putting it over the world, with the bolts, at full size");
 
-                // A copy of the finished picture, sky and cloud and all, for glossy surfaces to mirror next frame: the game's
+                // A copy of the finished picture, sky and cloud and all. For glossy surfaces to mirror next frame: the game's
                 // lighting looks up in it whatever lies the way a surface mirrors (see ShaderOverride, WS_AmbientSpecular).
                 // It is the picture already drawn, at its full size, so a puddle shows the clouds as sharply as the sky does.
+                // And for the drops seen falling, which are drawn after it, to bend.
+                bool dropping = DropsWanted(device), mirrored = WeatherState.SkyLight > 0.00001f && WeatherState.SkyMirror > 0.001f, copied = false;
                 _shownReady = false;
-                if (WeatherState.SkyLight > 0.00001f && WeatherState.SkyMirror > 0.001f && !_shownFailed)
+                if ((mirrored || dropping) && !_shownFailed)
                 {
                     try
                     {
@@ -7315,27 +6931,35 @@ float4 PSVolumeCopy(VOut i) : SV_Target
 
                             if (d.SampleDescription.Count == 1)
                             {
-                                // (Every other frame: a copy of the whole screen is not free, and what is mirrored in a
-                                // wet floor a frame late cannot be told from what is mirrored on time.)
-                                if (!_shownFilled || (_frame & 1) == 0)
+                                // (For the mirrors alone every other frame: a copy of the whole screen is not free, and what is
+                                // mirrored in a wet floor a frame late cannot be told from what is mirrored on time.)
+                                if (dropping || !_shownFilled || (_frame & 1) == 0)
                                 {
                                     _context.OutputMerger.SetRenderTargets((RenderTargetView)null);
                                     _context.CopyResource(world, _shownTexture);
                                     _shownFilled = true;
                                 }
 
-                                _shownReady = true;
+                                _shownReady = mirrored;
+                                copied = true;
                             }
                         }
                     }
                     catch (Exception ex)
                     {
                         _shownFailed = true;
-                        Plugin.Log("Sky reflections: the finished picture could not be copied (" + ex.Message + "); surfaces will mirror the coarse picture of the sky only.");
+                        Plugin.Log("Sky reflections: the finished picture could not be copied (" + ex.Message + "); surfaces will mirror the coarse picture of the sky only, and no rain or snow is seen falling close by.");
                     }
                 }
 
-                GpuTime.Close(_context, "copy of the finished picture for reflections");
+                GpuTime.Close(_context, "copy of the finished picture, for drops to bend and wet surfaces to mirror");
+
+                // Rain and snow falling close by (RainDrops.cs).
+                if (dropping && copied)
+                {
+                    DropsFall(device, target, ref data, width, height, depth, mapped ? maps : null, mapped ? mapSettings : null, cloud ? into : -1);
+                    GpuTime.Close(_context, "rain and snow falling close by");
+                }
 
                 // The rain where the camera is, as drawn: last frame's answer is read, and this frame's asked for.
                 if (_hereShader != null)
@@ -7615,7 +7239,7 @@ float4 PSVolumeCopy(VOut i) : SV_Target
         // For checking what happens when a part stops on an error (Faults.cs; tools\fault-check.ps1). All off as they stand.
         //   TestFault       which part throws from inside its own work: 1 the light volume, 2 the air grid, 3 the cloud drawing, 4 cloud shadow in the game's sunlight,
         //                   5 the weather model's update, 6 the weather model's stepping thread, 11 the survey of the ground, 12 the new weather's cloud,
-        //                   13 the new weather model's stepping, 14 the record of what lies on the ground.
+        //                   13 the new weather model's stepping, 14 the record of what lies on the ground, 15 the falling drops.
         //   TestFaultTimes  how many times it throws; it counts down by one each time.
         //   TestFaultClock  above 0: the clock the waits before a retry are timed by reads this many seconds and stands still, so a check moves it on by hand.
         public static float TestFault = 0f, TestFaultTimes = 0f, TestFaultClock = 0f;
@@ -8031,11 +7655,6 @@ float4 PSVolumeCopy(VOut i) : SV_Target
         }
 
         // ---- rain seen falling close to the camera ---------------------------------------------------------------
-        private static Texture2D _seenTexture;
-        private static ShaderResourceView _seenView;
-        private static int _seenWide, _seenTall;
-        private static Format _seenFormat;
-        private static bool _seenAhead, _seenFailed, _seenNow;
         private static Texture2D _shownTexture;
         private static ShaderResourceView _shownView;
         private static bool _shownFilled;
@@ -8173,7 +7792,7 @@ float4 PSVolumeCopy(VOut i) : SV_Target
                     // the camera whenever the answer was late or could not be read, which on some machines is always, and then they
                     // were all round the camera as before, curtain or no curtain.)
                     bool any = asked ? _hereAround > 0.002f : true;
-                    scale = falling.SeenFalling && any ? Math.Min(asMany, 12f) : 0f;      // (the setting is the scale: so many drops to a place where the rain is at its heaviest)
+                    scale = falling.SeenFalling && any ? asMany : 0f;      // (the setting is the scale: so many drops to a place where the rain is at its heaviest)
                 }
 
                 WeatherState.RainStreaksAround = scale;
@@ -9002,7 +8621,6 @@ float4 PSVolumeCopy(VOut i) : SV_Target
 
                         TestBehind(device, context, picture, target);
                         context.Draw(3, 0);
-                        context.PixelShader.SetShaderResource(13, null);
                         context.PixelShader.SetShaderResource(12, null);
                         TestDropsRun(device, context, use, picture, target, solidView, roofView, kept, new Vector2(lensX, lensY), new[] { east, north, out_ }, shot);
                         roofView?.Dispose();
@@ -10918,6 +10536,7 @@ private static readonly int[][] PixelOrder = MakeOrders(8);
             CloudMaps.Release();
             CloudCells.Clear();
             ConditionsCard.Release();
+            TestBehindDone();
             RainDrops.Release();
             VolumeRelease();
             CellsRelease();
@@ -11007,6 +10626,7 @@ private static readonly int[][] PixelOrder = MakeOrders(8);
             Faults.Clear(Faults.LightVolume);
             Faults.Clear(Faults.AirGrid);
             Faults.Clear(Faults.NewClouds);
+            Faults.Clear(Faults.Drops);
         }
 
         // Lets go of everything made on the graphics card, and of what is remembered of the weather map, so that the

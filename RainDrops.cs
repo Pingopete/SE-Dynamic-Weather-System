@@ -424,8 +424,81 @@ namespace WeatherSurfaces
 
     internal static unsafe partial class Sky
     {
-        /// <summary>For the menu: what became of the falling drops on the last frame.</summary>
-        public static string DropsStatus = "";
+        // Whether there are drops to be drawn on this frame, and their shaders to hand. (None where nothing falls anywhere near: nothing of all this is run then.)
+        private static bool DropsWanted(Device device)
+        {
+            if (_falls.W <= 0.001f || Faults.Holds(Faults.Drops))
+                return false;
+            if (!RainDrops.MadeFor(device))
+                DropsMake(device);
+            return RainDrops.MadeFor(device);
+        }
+
+        // The drops of this frame of the game, over the finished picture: `_shownView` is the copy of it. `kept`: which of the kept pictures of the cloud, the rain and the air is this frame's, under 0 if there is none.
+        private static void DropsFall(Device device, RenderTargetView target, ref Constants data, int width, int height, ShaderResourceView depth, ShaderResourceView maps, Buffer mapSettings, int kept)
+        {
+            try
+            {
+                Faults.Trip(Faults.Drops);
+                var want = new RainDrops.Wanted
+                {
+                    Many = _falls.W,
+                    Flakes = _flakes,
+                    Size = data.Falls3.X,
+                    Shown = data.Falls3.Y,
+                    Grows = _fallsUp.W,
+                    Far = _fallsAt.W,
+                    Length = Resolved.Now.RainStreakLength,
+                    Lens = new Vector2(data.Lens.X, data.Lens.Y),
+                    Wide = width,
+                    Tall = height,
+                    East = new Vector3(_fallsSide.X, _fallsSide.Y, _fallsSide.Z),
+                    North = new Vector3(_fallsNorth.X, _fallsNorth.Y, _fallsNorth.Z),
+                    Up = new Vector3(_fallsUp.X, _fallsUp.Y, _fallsUp.Z),
+                    Pictures = kept >= 0,
+                };
+                FindTops();
+                want.Tops = _topsView?.Invoke();
+                want.TopsWhere = _topsWhere?.Invoke() ?? Vector4.Zero;
+                DropsRun(device, _context, target, ref want, depth, _shownView, maps, mapSettings, kept < 0 ? null : KeptLines(kept));
+            }
+            catch (Exception ex)
+            {
+                DropsStopped(ex);
+            }
+        }
+
+        // What ground stands over each place of the rain (RainTops.cs: its View and its Where). Asked for by name: it is made beside this, and until the two are put together there is simply none.
+        private static Func<ShaderResourceView> _topsView;
+        private static Func<Vector4> _topsWhere;
+        private static bool _topsSought;
+
+        private static void FindTops()
+        {
+            if (_topsSought)
+                return;
+            _topsSought = true;
+            const System.Reflection.BindingFlags any = System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.NonPublic;
+            Type tops = typeof(Sky).Assembly.GetType("WeatherSurfaces.RainTops");
+            System.Reflection.MethodInfo view = tops?.GetProperty("View", any)?.GetGetMethod(true), where = tops?.GetProperty("Where", any)?.GetGetMethod(true);
+            if (view == null || where == null || view.ReturnType != typeof(ShaderResourceView) || where.ReturnType != typeof(Vector4))
+                return;
+            _topsView = (Func<ShaderResourceView>)Delegate.CreateDelegate(typeof(Func<ShaderResourceView>), view);
+            _topsWhere = (Func<Vector4>)Delegate.CreateDelegate(typeof(Func<Vector4>), where);
+        }
+
+        private static readonly ShaderResourceView[] LinesNow = new ShaderResourceView[5];
+
+        // The kept pictures of the cloud, of the cloud in front of what is solid, of the air before it and beyond it, and of the rain: for how bright what is in front of the world is where a drop is seen.
+        private static ShaderResourceView[] KeptLines(int kept)
+        {
+            LinesNow[0] = KeptView[kept];
+            LinesNow[1] = KeptUpView[kept];
+            LinesNow[2] = KeptAirView[kept];
+            LinesNow[3] = KeptBehindView[kept];
+            LinesNow[4] = KeptRainView[kept];
+            return LinesNow;
+        }
 
         // The falling drops, over the finished picture of the world. `seen`: a copy of that picture as it is without them, for them to bend; `maps`, `mapSettings`: the game's
         // shadow maps, if they are to hand. Everything the sky's own last pass reads is still on the pixel stage, and the sky's constants are this frame's.

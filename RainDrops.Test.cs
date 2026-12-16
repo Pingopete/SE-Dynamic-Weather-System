@@ -12,12 +12,11 @@ namespace WeatherSurfaces
     {
         //   TestDropsTrue 1 (with TestRain, how many): the drops are drawn as the loaded settings have them, size, length, distance, brightness and the bending of what is behind them, and not
         //                 the plain ones a picture has always had. With TestTime the card's time for them is said too.
-        //   TestOldDrops  1: the old way, searched for in every pixel, to compare with.
         //   TestFly       metres a second the camera goes forward through the drops; TestFlyUp, TestFlyAside likewise.  TestFallen  how many metres the drops have fallen: another picture of the same rain.
         //   TestShower    metres: it rains only in a round shower whose middle is so far ahead, TestShowerWide metres from its middle to its side. Under 0: by the card's own map of the rain round the camera, as in the game.
         //   TestLamp      how bright a lamp to the right of the camera is that shines across the view (0: none).
         //   TestDropStep  seconds of rain between one measured frame and the next (TestFlicker).
-        public static float TestDropsTrue = 0f, TestOldDrops = 0f, TestFly = 0f, TestFlyUp = 0f, TestFlyAside = 0f, TestFallen = 0f, TestShower = 0f, TestShowerWide = 15f, TestLamp = 0f, TestDropStep = 0.0166667f;
+        public static float TestDropsTrue = 0f, TestFly = 0f, TestFlyUp = 0f, TestFlyAside = 0f, TestFallen = 0f, TestShower = 0f, TestShowerWide = 15f, TestLamp = 0f, TestDropStep = 0.0166667f;
 
         private static string _fallsSaid = "";
         private static Texture2D _testBehind;
@@ -31,7 +30,6 @@ namespace WeatherSurfaces
             frame.Seen = true;
             frame.Flakes = snow;
             frame.Falls.Z = TestShower != 0f ? 1f : 0f;
-            frame.Falls.W = TestOldDrops > 0.5f ? TestRain : 0f;
             frame.Falls2 = new Vector4(3.7f, 1f, MathHelper.Lerp(Materials.Rain.Length(use, down), Materials.Snow.Length(use, down), snow), use.RainStreakLight);
             frame.FallsUp.W = Materials.Seen(use, snow, m => m.Grows);
             frame.FallsAt.W = Materials.Seen(use, snow, m => m.Far);
@@ -77,14 +75,13 @@ namespace WeatherSurfaces
             Dispose(ref _testBehind);
         }
 
-        // Before the pass that lays all over the world: for the old drops, the picture so far handed to it to bend; and that pass timed (TestTime times over, into a picture of its own).
+        // The pass that lays all over the world timed (TestTime times over, into a picture of its own): the drops used to be searched for in it.
         private static void TestBehind(Device device, DeviceContext context, Texture2D picture, RenderTargetView target)
         {
             _fallsSaid = "";
             if (TestDropsTrue < 0.5f)
                 return;
             TestCopy(device, context, picture);
-            context.PixelShader.SetShaderResource(13, _testBehindView);
             if (TestTime > 0.5f)
             {
                 using (var scrap = new Texture2D(device, _testBehind.Description))
@@ -102,7 +99,7 @@ namespace WeatherSurfaces
         // The drops themselves, over the finished picture, as DrawHeld does it.
         private static void TestDropsRun(Device device, DeviceContext context, Resolved use, Texture2D picture, RenderTargetView target, ShaderResourceView solid, ShaderResourceView roof, int kept, Vector2 lens, Vector3[] axes, int shot)
         {
-            if (TestDropsTrue < 0.5f || TestOldDrops > 0.5f || TestRain <= 0f)
+            if (TestDropsTrue < 0.5f || TestRain <= 0f)
                 return;
 
             float snow = MathHelper.Clamp(TestSnow, 0f, 1f);
@@ -138,7 +135,7 @@ namespace WeatherSurfaces
                 East = axes[0], North = axes[1], Up = axes[2],
                 Pictures = true,
             };
-            var lines = new[] { KeptView[kept], KeptUpView[kept], KeptAirView[kept], KeptBehindView[kept], KeptRainView[kept] };
+            ShaderResourceView[] lines = KeptLines(kept);
             if (TestTime > 0.5f && shot == 0)
             {
                 using (var scrap = new Texture2D(device, _testBehind.Description))
