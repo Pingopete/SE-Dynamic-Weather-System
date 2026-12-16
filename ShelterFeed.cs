@@ -480,10 +480,10 @@ namespace WeatherSurfaces
         // Inside cloud there is water in the air whether or not rain is falling: a windscreen flown through cloud gathers
         // drops. A little, a fifth of what the heaviest rain gives in the thickest cloud, and only where the air is not
         // freezing the rain into snow (the same test as rain itself).
-        private static float CloudWets => Materials.Now.Water || WeatherState.StrengthHere <= 0f ? 0.2f * Sky.CloudHere : 0f;
+        private static float CloudWets => 0.2f * Sky.CloudHere * (WeatherState.StrengthHere <= 0f ? 1f : WeatherState.WaterShare);
 
         /// <summary>How hard it is raining here as the drops on glass and other surfaces are to have it, 0 to 1 (they get there over a few seconds).</summary>
-        internal static float DropsWanted => Math.Max(Materials.Now.Water ? WeatherState.StrengthHere : 0f, CloudWets);
+        internal static float DropsWanted => Math.Max(WeatherState.StrengthHere * WeatherState.WaterShare, CloudWets);
 
         private static long _simGrid;
 

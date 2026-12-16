@@ -67,6 +67,7 @@ namespace WeatherSurfaces
                 Planets.Arrive();
                 Sky.Arrive();
                 GroundRecord.Arrive();
+                Scene.Arrive();
                 ShaderInstaller.Arrive();
 
                 _harmony = new Harmony(HarmonyId);
@@ -275,6 +276,7 @@ namespace WeatherSurfaces
                 Planets.Leave();
                 Sky.Leave();
                 GroundRecord.Leave();
+                Scene.Leave();
                 ShaderInstaller.Leave();
 
                 // Each step is logged as it completes: if an unload ever hangs, the last line names the step.

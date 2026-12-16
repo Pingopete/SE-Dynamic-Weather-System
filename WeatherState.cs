@@ -207,10 +207,12 @@ namespace WeatherSurfaces
         public static float GroundDust = 1f;
 
         /// <summary>
-        /// How much of what is coming down where the camera is is this material, 0 to 1. One of them falls at a time for
-        /// now, so it is all of it or none; what goes by this takes any mixture.
+        /// How much of what is coming down where the camera is is this material, 0 to 1. Near freezing, where what falls is
+        /// left to the temperature, some rain and some snow by the ground's own rule (SnowShare, WeatherState.Mix.cs); otherwise,
+        /// and always for a material picked by hand, all of the material in use and none of the rest.
         /// </summary>
-        public static float ShareOf(Material material) => material == Materials.Now ? 1f : 0f;
+        public static float ShareOf(Material material) => !Mixes ? (material == Materials.Now ? 1f : 0f)
+            : material == Materials.Snow ? SnowShare : material == Materials.Rain ? 1f - SnowShare : 0f;
 
         /// <summary>How fast a material falls here in still air, m/s: as set by hand, or worked out for this planet's gravity and air.</summary>
         public static float FallOf(Material material) => FallSpeedAuto ? AutoFallSpeed(material.Number, Gravity, AirDensity) : Math.Max(0f, FallSpeed);

@@ -7813,8 +7813,10 @@ float4 PSVolumeCopy(VOut i) : SV_Target
                 // carries a flake several times as far sideways as a drop). And each has its own settings for how many there
                 // are, how big, how far off they are drawn and the rest: what is used is the one's or the other's, or between
                 // the two for the few seconds one is turning to the other.
-                bool snowing = falling.Flakes > 0f;
-                _flakes += (falling.Flakes - _flakes) * Math.Min(1f, seconds * 0.7f);
+                // (Near freezing some of each: the flakes' share of what falls, by the same rule as what lands, WeatherState.FlakesWanted.)
+                float flakesWanted = WeatherState.FlakesWanted;
+                bool snowing = flakesWanted > 0f;
+                _flakes += (flakesWanted - _flakes) * Math.Min(1f, seconds * 0.7f);
                 if (_flakes < 0.003f && !snowing)
                     _flakes = 0f;
                 float asMany = Materials.Seen(use, _flakes, m => m.Many);
