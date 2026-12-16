@@ -82,7 +82,7 @@ namespace WeatherSurfaces
             public uint ShotLevel; public float Age; public uint Cut01, Cut23;  // photograph's level; its age (s); 1/S3 and 1/S1 at its four corners, halves (1000/m)
             public uint Cut45, Cut67; public float Ripe, Kind;                // ripe = 1 for a photograph of its own, a child's or an ancestor's, 0 for none; Kind: 0 own, 1 children, 2 ancestor
             public Vector3 LeafP0; public float LeafScale;  // the leaf's own middle from the camera now and its scale (for the net of quads)
-            public float LeafA0, LeafB0, Rp, Spare1;        // the leaf's own tangents; the ball's radius
+            public float LeafA0, LeafB0, Rp, Fine;          // the leaf's own tangents; the ball's radius; width of a place wanted, pixels
             public Vector3 Wind; public float Spare2;       // the photograph's wind (m/s)
         }
 
@@ -694,6 +694,7 @@ namespace WeatherSurfaces
             for (int i = 0; i < _want.Count && Count < MostLeaves; i++)
             {
                 Want w = _want[i];
+                if (w.Net) { if (w.Node.Shot != null) w.Node.Shot.Seen = _frame; continue; }     // the net is photographed and kept, not laid: it stands as an ancestor
                 Shot own = w.Node.Shot;
                 // (What was taken in this frame counts; what counted before is still the same photograph unless it was replaced.)
                 if (own != null && (own == w.Own ? w.Counts : own.Taken == _v.Time)) { Put(w.Key, w.Node, own, 0); continue; }
@@ -750,7 +751,8 @@ namespace WeatherSurfaces
             m.LeafA0 = (float)leaf.A0;
             m.LeafB0 = (float)leaf.B0;
             m.Rp = (float)_rp;
-            m.Spare1 = m.Spare2 = 0;
+            m.Fine = (float)_fine;
+            m.Spare2 = 0;
             if (s == null)
             {
                 m.P0 = m.From = m.Blown = m.Wind = Vector3.Zero;
