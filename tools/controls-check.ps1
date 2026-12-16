@@ -14,6 +14,10 @@
 #      the air. When that has rained out the ground is soaked, and it is cloudier until it has dried, some twelve crossings after.)
 #   3. With controls off 1: the sums done eight at a time and one at a time are the same; a weather copied out and put back goes
 #      on the same; and with all of them at 0, at 3 and at random nothing breaks.
+#   4. At time speed 1, the four that work on the carried state (Moisture, Sun's heat, How many lows, Planet's spin) each moved to 2:
+#      two thirds of what it changes is shown within 5 s of letting go (WeatherMap.Turn.cs brings the weather round to it), the same
+#      cells stand round a stormy place before and after, and the clock that is shown runs at 1 all through. (A step of the model is
+#      taken to be 30 ms there; in the game a hundred quick steps took 2.1 to 2.4 s.)
 #
 # (The model as the design had it was held against the design's own table first, every control at 0, 0.5 and 2, and against the
 # design's own program, bit for bit: both on 15 December 2026, before the tuning.)
@@ -32,7 +36,7 @@ param(
     [string]$PluginDll = (Join-Path $PSScriptRoot "..\bin\Debug\net48\Weather Surfaces.dll"),
     [string]$GameBin = "C:\Program Files (x86)\Steam\steamapps\common\SpaceEngineers\Bin64",
     [string]$Ground = "",
-    [string]$Part = "1,2,3",
+    [string]$Part = "1,2,3,4",
     [string]$Only = "",
     [string]$Values = "0,0.5,2",
     [int]$Steps = 600,
@@ -219,6 +223,11 @@ if ($parts -contains "1") {
 if ($parts -contains "2") {
     Write-Host "a control moved and put back:"
     Show-Lines ([string]$map.GetMethod("ControlsTrace", $all).Invoke($null, @([int]300, [int]200, [int]1000, [string]$Only, $Threads)))
+}
+
+if ($parts -contains "4") {
+    Write-Host "a control moved at time speed 1:"
+    Show-Lines ([string]$map.GetMethod("ControlsAtOnce", $all).Invoke($null, @([string]$Only, [single]2)))
 }
 
 if ($parts -contains "3") {
