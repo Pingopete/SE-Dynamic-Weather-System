@@ -410,7 +410,20 @@ namespace WeatherSurfaces
                 Plain(into);
             }
 
-            // The strongest low there is, the one the sun shines on if two are nearly alike (otherwise the sun is put over it for the picture): from 40 km up, from far with the whole planet, along its two fronts, and under its rain.
+            // How much of the country round a place, up to so far off, lies well under the cloud, 0 to 1: among mountains one sees slopes and no weather.
+            private float Open(Vector3 way, float metres)
+            {
+                float sum = 0f;
+                for (int k = 0; k < 24; k++)
+                {
+                    Vector3 here = Off(way, Toward(way, k * MathHelper.TwoPi / 12f), metres * (k < 12 ? 0.5f : 1f));
+                    sum += MathHelper.Clamp((_view.At(here).Base - Ground(here)) / (0.15f * _depth), 0f, 1f);
+                }
+
+                return sum / 24f;
+            }
+
+            // The strongest low there is, one over open country and one the sun shines on if two are nearly alike (otherwise the sun is put over it for the picture): from 40 km up, from far with the whole planet, along its two fronts, and under its rain.
             private void Lows(List<TourView> into)
             {
                 int best = -1;
@@ -418,7 +431,7 @@ namespace WeatherSurfaces
                 for (int n = 0; n < _air.LowCount; n++)
                 {
                     Low low = _air.Lows[n];
-                    float blows = low.Want * MathHelper.Clamp(low.Grown, 0f, 1f), counts = blows * (Vector3.Dot(low.At, _sun) > 0.35f ? 1f : 0.7f);
+                    float blows = low.Want * MathHelper.Clamp(low.Grown, 0f, 1f), counts = blows * (Vector3.Dot(low.At, _sun) > 0.35f ? 1f : 0.7f) * (0.4f + 0.6f * Open(low.At, 2.5f * low.Size * _air.TourSizes * _low));
                     if (counts > counted) { counted = counts; deepest = blows; best = n; }
                 }
 
