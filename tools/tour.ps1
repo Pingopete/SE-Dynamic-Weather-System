@@ -70,12 +70,17 @@ $sky.GetField("TestNew", $all).SetValue($null, [float]1)
 $sky.GetField("TestTrue", $all).SetValue($null, [float]1)
 $sky.GetField("TestScreen", $all).SetValue($null, [float]1)
 if ($Ground) { $sky.GetField("TestGround", $all).SetValue($null, [string](Resolve-Path $Ground).Path) }
+# (The real card only where card.ps1 has started this and holds the card's turn: that is the one place that knows whether the card may be used at all. Otherwise the processor draws, whatever -Set says.)
+$card = $env:WS_CARD -eq 'held'
 foreach ($pair in (($Set -join ",") -split "," | Where-Object { $_ })) {
     $name, $value = $pair.Split("=")
+    if ($name.Trim() -eq "Sky.TestHardware") { continue }
     if ($name.StartsWith("TourMaps.")) { $plugin.GetType("WeatherSurfaces.TourMaps").GetField($name.Substring(9), $all).SetValue($null, [string]$value) }
     elseif ($name.StartsWith("Sky.")) { $sky.GetField($name.Substring(4), $all).SetValue($null, [float]$value) }
     else { $state.GetField($name, $all).SetValue($null, [float]$value) }
 }
+
+$sky.GetField("TestHardware", $all).SetValue($null, [float]$(if ($card) { 1 } else { 0 }))
 
 if ($Ask) {
     $m = $tour.GetMethod($Ask, $all)
@@ -95,12 +100,15 @@ $Out = (Resolve-Path $Out).Path
 $lines = @{}
 foreach ($line in ($found -split "`r?`n" | Where-Object { $_ })) { $at = $line.IndexOf(":"); $lines[$line.Substring(0, $at)] = $line.Substring($at + 2) }
 $tour.GetField("Rounds", $all).SetValue($null, [int][Math]::Min($Scale * $Scale + 3, 80))
-# (Only two such jobs at a time on one PC, whoever runs them.)
+# (Only two such jobs at a time on one PC, whoever runs them. On the card the turn is card.ps1's.)
 [Threading.WaitHandle[]]$turns = @('WeatherSurfacesCard2', 'WeatherSurfacesCard' | ForEach-Object { New-Object Threading.Mutex($false, $_) })
 $mine = -1
+if (-not $card) {
 try { $mine = [Threading.WaitHandle]::WaitAny($turns, [TimeSpan]::FromMinutes(40)) }
 catch [Threading.AbandonedMutexException] { $e = $_.Exception; while ($e -and $e -isnot [Threading.AbandonedMutexException]) { $e = $e.InnerException }; $mine = [Math]::Max($e.MutexIndex, 0) }
 if ($mine -eq 258) { Write-Output "NOT RUN: no turn for 40 minutes"; exit 9 }
+}
+Write-Output $(if ($card) { "(drawn on the graphics card)" } else { "(drawn by the processor; no timing of this run means anything)" })
 $paths = @(); $says = @()
 foreach ($name in ($Places -split "," | Where-Object { $_ })) {
     if (-not $lines.ContainsKey($name)) { Write-Output "${name}: there is none in this weather"; continue }
