@@ -36,6 +36,7 @@ cbuffer DropFrame : register(b1)
     float4 dropTops;        // the map of what stands over each place (RainTops.cs): xy where its first place is, metres east and north of the camera; z metres to a place; w over 0.5: there is one
     uint4 dropMost;         // how many drops (x) and how many lots (y) there is room for; z: how many levels; w: 1 when the pictures of the cloud, the rain and the air of each line are to hand
     float4 dropCrowd;       // x: how much of a line of sight the drops cover in the heaviest rain, one behind another (1: as much as there is of it); y: nearer than this, metres, a drop is one of the near ones, which are drawn last; z: how many of those there is room for
+    float4 dropFewer;       // what share of the drops (x) and of the flakes (y) is drawn: at speed each is a long line, and fewer of them say as much; z: how much stronger each is for those left out so that the picture is not drawn over too many times; w: the greater of the two shares in use
     int4 dropBrick[12];     // for each level: the brick of the field the camera is in
     float4 dropHere[12];    // xyz: where in that brick the camera is, metres east, north and up; w: the side of a brick, metres
     float4 dropReach[12];   // x: the nearest distance at which a drop of this level is given up, metres (the furthest is twice that); y: as far as any of it is looked for; z: how many places a brick has in the heaviest rain
@@ -158,6 +159,12 @@ float DropsFor(float there)
     return over * sqrt(over);
 }
 
+// What is falling there, by itself: without the snow that is blown along the ground.
+float DropFallen(float3 p)
+{
+    return saturate(RainMap.SampleLevel(Smooth, saturate(0.5 + (p.xy - falls.xy * (p.z * 0.9 * rooms.z)) / (2.0 * RainReach())), 0).r / max(tall.y, 0.01));
+}
+
 // One brick of one level, a thread each.
 [numthreads(64, 1, 1)]
 void CSDropBricks(uint3 id : SV_DispatchThreadID)
@@ -202,7 +209,7 @@ void CSDropBricks(uint3 id : SV_DispatchThreadID)
     }
 
     // (The places are in order of how hard it has to rain for a drop to be there: so only the first so many are looked at.)
-    uint places = (uint)ceil(dropReach[level].z * have);
+    uint places = (uint)ceil(dropReach[level].z * have * dropFewer.w);
     if (places == 0)
         return;
 
@@ -258,18 +265,28 @@ bool DropThere(uint2 lot, uint number, out Drop drop)
 
     // How strongly it shows: less where it is drawn wider than it is, more for each that it stands for.
     float stands = max(away / dropGo.w, 1.0);
-    float shows = min(own1 / wide * stands * stands, 1.0) * (0.4 + 0.6 * vary.w) * dropWide.w * (flake ? dropLong.w : dropLong.z);
+    float shows = min(own1 / wide * stands * stands * dropFewer.z, 1.0) * (0.4 + 0.6 * vary.w) * dropWide.w * (flake ? dropLong.w : dropLong.z);
 
     // Whether it rains hard enough there for this one to be there.
     float rains = 1.0;
     [branch] if (falls.z > 0.5)
         rains = DropRain(p);
-    float places = dropReach[level].z, many = falls.z > 0.5 ? DropsFor(rains) : 1.0;
+    float places = dropReach[level].z * (flake ? dropFewer.y : dropFewer.x), many = falls.z > 0.5 ? DropsFor(rains) : 1.0;
     fades *= saturate((places * many - (number + own.y)) / max(places * 0.1, 1e-3));
+    if (fades * shows <= 0.003)
+        return false;
 
     // How crowded it is there. However many there are, they do not come to a wall: past a point each shows the less for all the
     // others. (It is the far ones that crowd. The few close by hide next to nothing, and are what is looked at: they stay plain.)
-    float crowd = dropCrowd.x * many * saturate((away - 3.0) / 15.0);
+    // That goes by the rain all along the line of sight, looked up near by, half way out and far off: the drops of a shower
+    // that stands across a field with clear air before it are few on any line, and are seen as plainly as any.
+    float crowd = dropCrowd.x * saturate((away - 3.0) / 15.0);
+    [branch] if (falls.z > 0.5 && crowd > 0.4)
+    {
+        float3 toFar = p * (fallsAt.w / away);
+        crowd *= max((DropsFor(DropFallen(toFar * 0.12)) + DropsFor(DropFallen(toFar * 0.3)) + DropsFor(DropFallen(toFar * 0.7))) / 3.0, 0.2 * many);
+    }
+
     shows *= pow(min(1.4 / max(crowd, 1e-3), 1.0), 0.8);
     if (fades * shows <= 0.003)
         return false;

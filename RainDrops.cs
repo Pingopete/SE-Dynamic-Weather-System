@@ -50,12 +50,19 @@ namespace WeatherSurfaces
         // The time of one look, seconds: a drop is seen drawn out over as far as it goes past the eye in it. (A flake is followed by the eye and looks less drawn out.)
         private const float Look = 0.033f, FlakeLook = 0.0167f;
 
+        // However fast one flies, no drop and no flake is drawn out longer than this, metres (before the setting for their length). It is come near to little by little.
+        private const float Longest = 1.8f, FlakeLongest = 0.9f;
+
+        // How many times over the picture may be drawn upon by all the drops together, on the mean. That is what drawing them costs, and it goes up with every setting that makes
+        // them more, longer, thicker or wider far off: past this there are fewer of them, and each shows the more.
+        private const double LaysMost = 22.0;
+
         [StructLayout(LayoutKind.Sequential)]
         private struct Frame
         {
             public Vector4 Go, Long, Wide, Sway, Tops;
             public int Most, Lots, LevelCount, Pictures;
-            public Vector4 Crowd;
+            public Vector4 Crowd, Fewer;
             public fixed int Brick[Levels * 4];
             public fixed float Here[Levels * 4];
             public fixed float Reach[Levels * 4];
@@ -124,12 +131,26 @@ namespace WeatherSurfaces
         private static float DrawnOut(float speed, float setting)
         {
             float least = MathHelper.Clamp(speed * 0.5f, 0f, 1f);
-            return MathHelper.Clamp(MathHelper.Clamp(speed * Look, 0.15f * least, 3f) * setting, 0.05f * least, 5f);
+            return MathHelper.Clamp(Math.Max(HeldBack(speed * Look, Longest), 0.15f * least) * setting, 0.05f * least, 5f);
         }
 
         private static float FlakeDrawnOut(float speed)
         {
-            return Math.Min(speed * FlakeLook * MathHelper.Lerp(0.2f, 1f, MathHelper.Clamp((speed - 3f) / 17f, 0f, 1f)), 2f);
+            return HeldBack(speed * FlakeLook * MathHelper.Lerp(0.2f, 1f, MathHelper.Clamp((speed - 3f) / 17f, 0f, 1f)), FlakeLongest);
+        }
+
+        private static float HeldBack(float length, float most)
+        {
+            return most * (1f - (float)Math.Exp(-length / most));
+        }
+
+        // Drawn out longer than they are for somebody standing still, drops so many times the shorter then (`share`, up to 1) are fewer and fainter: the light of all of them together stays what it
+        // was, for a drop's light is spread along the whole of its line. Most of that by their number, so that each line is still plain to see: all of them, each a little fainter, ran together into
+        // an even blur with no drop in it. (Never under `least` of them, and none fainter than `faintest`, or nobody flying fast would see any.)
+        private static void AtSpeed(float share, float least, float faintest, out float fewer, out float fainter)
+        {
+            fewer = Math.Max((float)Math.Pow(share, 0.7), least);
+            fainter = MathHelper.Clamp(share / fewer, faintest, 1f);
         }
 
         // ---- what is handed to the card each frame --------------------------------------------------------------------------
@@ -162,15 +183,18 @@ namespace WeatherSurfaces
         }
 
         // How much of a line of sight drops so many, so wide, so long and so strong cover between here and as far as they are drawn, one behind another: 1 is as much as there is of it.
+        // And how many times over the picture is drawn upon for them (`lays`): by their strips whole, with the pixel more that the card goes over along their edges, and as long as a line that lies any way is seen on the mean.
         // (Added up in steps that grow with the distance; a drop's shape covers half of its strip.)
-        private static double Covers(double near, double full, double far, double own, double least, double length, double shown)
+        private static double Covers(double near, double full, double far, double own, double least, double pixel, double length, double shown, double stronger, out double lays)
         {
             double sum = 0.0, grows = 1.15;
+            lays = 0.0;
             for (double d = 0.4; d < far; d *= grows)
             {
-                double stands = Math.Max(d / full, 1.0), wide = Math.Max(own, least * d), shows = Math.Min(Math.Min(own / wide * stands * stands, 1.0) * 0.7 * shown, 1.0);
-                double fades = MathHelper.Clamp((float)((1.0 - d / far) / 0.22), 0f, 1f);
-                sum += near / (stands * stands) * wide * (length + wide) * shows * fades * d * (grows - 1.0);
+                double stands = Math.Max(d / full, 1.0), wide = Math.Max(own, least * d), shows = Math.Min(Math.Min(own / wide * stands * stands * stronger, 1.0) * 0.7 * shown, 1.0);
+                double fades = MathHelper.Clamp((float)((1.0 - d / far) / 0.22), 0f, 1f), each = near / (stands * stands) * d * (grows - 1.0), edge = pixel * d;
+                sum += each * wide * (length + wide) * shows * fades;
+                lays += each * (2.0 * wide + edge) * (0.8 * length + 2.0 * wide + edge);
             }
 
             return sum;
@@ -189,10 +213,9 @@ namespace WeatherSurfaces
             float still = _flow.Length(), drop = DrawnOut(speed, want.Length), dropStill = DrawnOut(still, want.Length), flake = FlakeDrawnOut(speed), flakeStill = FlakeDrawnOut(still);
             float dropWide = 0.0025f * want.Size, flakeWide = 0.009f * want.Size;
             frame.Go = new Vector4(go, (float)full);
-            // (Drawn out longer than it is for somebody standing still, a drop is so much the fainter: its light is spread along all of that. Not as much fainter as that comes to, or nobody flying would see any rain.)
-            frame.Long = new Vector4(drop, flake,
-                (float)Math.Pow(Math.Min((dropStill + 2f * dropWide) / (drop + 2f * dropWide), 1f), 0.6),
-                (float)Math.Pow(Math.Min((flakeStill + 2f * flakeWide) / (flake + 2f * flakeWide), 1f), 0.6));
+            AtSpeed(Math.Min((dropStill + 2f * dropWide) / (drop + 2f * dropWide), 1f), 0.2f, 0.3f, out float fewer, out float fainter);
+            AtSpeed(Math.Min((flakeStill + 2f * flakeWide) / (flake + 2f * flakeWide), 1f), 0.25f, 0.4f, out float fewerFlakes, out float fainterFlakes);
+            frame.Long = new Vector4(drop, flake, fainter, fainterFlakes);
             // (The least half width: a whole pixel, so that the parts of a drop that fall in neighbouring pixels always come to as much, and it neither crawls nor sparkles as it goes by.)
             frame.Wide = new Vector4(dropWide, flakeWide, Math.Max(2f * want.Lens.Y / Math.Max(want.Tall, 1), 0.0011f * want.Grows), want.Shown);
             frame.Sway = new Vector4((float)_swayOne, (float)_swayTwo, 1f / Math.Max(want.Wide, 1), 1f / Math.Max(want.Tall, 1));
@@ -200,7 +223,26 @@ namespace WeatherSurfaces
             frame.Most = DropsMost;
             frame.Lots = LotsMost;
             frame.Pictures = want.Pictures ? 1 : 0;
-            double least = frame.Wide.Z, covers = Covers(near * (1.0 - flakes), full, far, dropWide, least, drop, want.Shown * frame.Long.Z) + Covers(near * flakes, full, far, flakeWide, least, flake, want.Shown * frame.Long.W);
+
+            // (Drawn over too many times? Then fewer, and each the stronger for it.)
+            double least = frame.Wide.Z, pixel = 2.0 * want.Lens.Y / Math.Max(want.Tall, 1), rain = near * (1.0 - flakes) * fewer, snow = near * flakes * fewerFlakes, stronger = 1.0;
+            double covers = 0.0;
+            for (int go = 0; go < 2; go++)
+            {
+                covers = Covers(rain, full, far, dropWide, least, pixel, drop, want.Shown * fainter, stronger, out double lays) + Covers(snow, full, far, flakeWide, least, pixel, flake, want.Shown * fainterFlakes, stronger, out double more);
+                _lays = lays + more;
+                double left = Math.Min(LaysMost / Math.Max(_lays, 1e-6), 1.0);
+                if (left > 0.999)
+                    break;
+                rain *= left;
+                snow *= left;
+                fewer *= (float)left;
+                fewerFlakes *= (float)left;
+                stronger /= left;
+            }
+
+            frame.Fewer = new Vector4(fewer, fewerFlakes, (float)stronger, flakes <= 0f ? fewer : flakes >= 1f ? fewerFlakes : Math.Max(fewer, fewerFlakes));
+
             // (The near ones: out to eight metres, or as far as nine tenths of their own room goes.)
             double nearTo = Math.Min(NearIs, Math.Pow(3.0 * 0.88 * NearMost / Math.Max(view * near, 1e-6), 1.0 / 3.0));
             frame.Crowd = new Vector4((float)covers, (float)nearTo, NearMost, 0f);
@@ -246,6 +288,7 @@ namespace WeatherSurfaces
         private static ShaderResourceView _skyView;
         private static BlendState _over;
         private static int _levelsNow;
+        private static double _lays;
         private static Frame _last;
 
         private static string After(string sky) => sky + "\n" + ShaderText.Get("RainDrops.hlsl");
@@ -433,7 +476,7 @@ namespace WeatherSurfaces
         /// <summary>For pictures outside the game: how the levels were set out on the last frame.</summary>
         internal static string Said()
         {
-            return string.Format(CultureInfo.InvariantCulture, "{0} levels, the full number of drops out to {1:0.0} m, each drawn out to {2:0.00} m (a flake {3:0.00}), bricks from {4:0.##} m; they cover {5:0.00} of a line of sight, near ones out to {6:0.0} m", _levelsNow, _last.Go.W, _last.Long.X, _last.Long.Y, _last.Here[3], _last.Crowd.X, _last.Crowd.Y);
+            return string.Format(CultureInfo.InvariantCulture, "{0} levels, the full number of drops out to {1:0.0} m, each drawn out to {2:0.00} m (a flake {3:0.00}), bricks from {4:0.##} m; they cover {5:0.00} of a line of sight, near ones out to {6:0.0} m; {7:0.00} of them drawn (flakes {8:0.00}), the picture drawn over {9:0.0} times", _levelsNow, _last.Go.W, _last.Long.X, _last.Long.Y, _last.Here[3], _last.Crowd.X, _last.Crowd.Y, _last.Fewer.X, _last.Fewer.Y, _lays);
         }
 
         /// <summary>For pictures outside the game: how many lots of places were looked at and how many drops drawn, of the last frame. (Waits for the card.)</summary>

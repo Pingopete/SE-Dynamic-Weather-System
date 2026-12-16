@@ -140,14 +140,24 @@ namespace WeatherSurfaces
             ShaderResourceView[] lines = KeptLines(kept);
             if (TestTime > 0.5f && shot == 0)
             {
-                using (var scrap = new Texture2D(device, _testBehind.Description))
-                using (var into = new RenderTargetView(device, scrap))
+                // (Into pictures of the two kinds the game can have here, by its setting for a fine picture: MyGBuffer.LBufferFormat. The picture being drawn is of neither, and laying over it takes another time.)
+                double found = TestTook(device, context, () => TestFind(device, context, ref want, solid, lines));
+                double map = TestShower < 0f ? TestTook(device, context, () => TestRainMap(device, context, use)) : 0.0;
+                _fallsSaid += string.Format(CultureInfo.InvariantCulture, "\n  the drops: finding and lighting them {0:0.000} ms; the map of the rain round the camera {1:0.000}", found, map);
+                foreach (Format kind in new[] { Format.R11G11B10_Float, Format.R16G16B16A16_Float })
                 {
-                    double copy = TestTook(device, context, () => context.CopyResource(picture, scrap));
-                    double all = TestTook(device, context, () => DropsRun(device, context, into, ref want, solid, _testBehindView, null, null, lines));
-                    double found = TestTook(device, context, () => TestFind(device, context, ref want, solid, lines));
-                    double map = TestShower < 0f ? TestTook(device, context, () => TestRainMap(device, context, use)) : 0.0;
-                    _fallsSaid += string.Format(CultureInfo.InvariantCulture, "\n  the drops: {0:0.000} ms, of which finding and lighting them {1:0.000}; the copy of the picture {2:0.000}; the map of the rain round the camera {3:0.000}", all, found, copy, map);
+                    Texture2DDescription like = _testBehind.Description;
+                    like.Format = kind;
+                    using (var scrap = new Texture2D(device, like))
+                    using (var into = new RenderTargetView(device, scrap))
+                    using (var behind = new Texture2D(device, like))
+                    using (var behindView = new ShaderResourceView(device, behind))
+                    {
+                        context.ClearRenderTargetView(into, new SharpDX.Mathematics.Interop.RawColor4(0.3f, 0.3f, 0.3f, 1f));
+                        double all = TestTook(device, context, () => DropsRun(device, context, into, ref want, solid, behindView, null, null, lines));
+                        double copy = TestTook(device, context, () => context.CopyResource(scrap, behind));
+                        _fallsSaid += string.Format(CultureInfo.InvariantCulture, "\n    all of it in a picture of {0}: {1:0.000} ms, and the copy of the picture {2:0.000}", kind, all, copy);
+                    }
                 }
             }
 
