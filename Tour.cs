@@ -299,7 +299,7 @@ namespace WeatherSurfaces
                         low = view.LowGround;
                     CloudMaps.Release();
                     CloudCells.Clear();
-                    if (!CloudMaps.Run(device, context, foot, low + height, null, 1f, 0.02f, true))
+                    if (!CloudMaps.Run(device, context, foot, low + height, null, 1f, 0.02f, Sky.PuffBlock(), true))
                         return "there are no maps";
                     said.AppendLine(F("({0:0.0} s: the maps)", watch.Elapsed.TotalSeconds));
                     CloudMaps.Bind(context.PixelShader);

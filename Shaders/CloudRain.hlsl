@@ -30,7 +30,7 @@ float RainSetsOut(float3 rel, float t, out float3 from, out float fallen, out fl
     }
 
     float4 air = CloudFloor.SampleLevel(Smooth, float3(uv, s.level * 4.0 + 1.0), 0), dry = CloudFloor.SampleLevel(Smooth, float3(uv, s.level * 4.0 + 3.0), 0);
-    float3 wind = nestE[(uint)s.level].xyz * air.x + nestN[(uint)s.level].xyz * air.y;
+    float3 wind = WindOf(s.w, (uint)s.level, air.xy);
     snow = dry.y;
     float slower = 8.0 / lerp(8.0, max(trust2.w, 0.3), snow);
     from = rel + wind * (Trails(fallen, base - dry.z) * slower);

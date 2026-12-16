@@ -139,23 +139,25 @@ namespace WeatherSurfaces
                         V sunny = If(Vector.GreaterThan(intoAir, new V(0.02f)), (intoAir - new V(0.02f)) * (one + half * Of(crags + i)), none);
                         intoAir = If(Vector.GreaterThan(intoAir, new V(0.12f)), intoAir - new V(0.12f), none);
 
-                        // ---- lift: air that runs together, fronts, slopes
-                        V conv = Of(conv0 + i), lift = If(Vector.GreaterThan(conv, none), conv / (conv + new V(5f)), none), sink = If(Vector.LessThan(conv, none), -conv / (two - conv), none);
-                        V front = Of(front0 + i); front = front / (front + three);
-                        V cold = Of(comes0 + i) * vPerComes; cold = cold * cold / (one + cold * cold);
-                        V line = cold * If(Vector.LessThan(front, new V(0.3333f)), three * front, one), pushes = new V(AirRules.FrontLifts) * line;
-                        V slope = (Of(cloudE + i) * Of(riseE + i) + Of(cloudN + i) * Of(riseN + i)) * new V(1f / 1.5f); slope = Vector.Max(Vector.Min(slope, one), -one);
-                        V climbs = Vector.Max(slope, none);
-                        V broad = one - (one - new V(0.8f) * lift) * (one - new V(0.9f) * front) * (one - new V(0.25f) * climbs);
-                        sink = If(Vector.LessThan(slope, none), sink - half * slope, sink); sink += new V(AirRules.ColdSinks) * cold * (one - front);
-                        V arid = Of(aridA + i); broad *= one - new V(0.7f) * arid; sink = Vector.Max(sink, new V(0.8f) * arid);
-
-                        // ---- how high the air is stirred
+                        // ---- air from elsewhere
                         V hour = Of(sunLag + i) - Of(clime + i); hour = If(Vector.GreaterThan(hour, none), hour / (one + new V(0.35f) * hour), hour);
                         V climate = Of(mass + i) + vDay * hour;
                         V under = (climate - t) * seventh; under = Vector.Max(Vector.Min(under, one), -one);
+
+                        // ---- lift: air that runs together, fronts, slopes
+                        V conv = Of(conv0 + i), lift = If(Vector.GreaterThan(conv, none), conv / (conv + new V(5f)), none), sink = If(Vector.LessThan(conv, none), -conv / (two - conv), none);
+                        V front = Of(front0 + i); front = front / (front + three);
+                        V cold = Vector.Max(Of(comes0 + i), none) * vPerComes; cold *= cold; cold = cold * cold / (one + cold * cold);
+                        V before = Sat8(half - new V(1.5f) * under), line = cold * before, pushes = new V(AirRules.FrontLifts) * line;
+                        V slope = (Of(cloudE + i) * Of(riseE + i) + Of(cloudN + i) * Of(riseN + i)) * new V(1f / 1.5f); slope = Vector.Max(Vector.Min(slope, one), -one);
+                        V climbs = Vector.Max(slope, none);
+                        V broad = one - (one - new V(0.8f) * lift) * (one - new V(0.9f) * front) * (one - new V(0.25f) * climbs);
+                        sink = If(Vector.LessThan(slope, none), sink - half * slope, sink); sink += new V(AirRules.ColdSinks) * cold * (one - before);
+                        V arid = Of(aridA + i); broad *= one - new V(0.7f) * arid; sink = Vector.Max(sink, new V(0.8f) * arid);
+
+                        // ---- how high the air is stirred
                         Which warmed = Vector.GreaterThan(under, none);
-                        V reach = new V(0.06f) + new V(0.40f) * Vector.SquareRoot(intoAir) * (one - new V(0.35f) * water) + If(warmed, new V(0.12f) * under, new V(0.03f) * under) + new V(0.08f) * broad - new V(0.10f) * sink;
+                        V reach = new V(0.06f) + new V(0.40f) * Vector.SquareRoot(intoAir) * (one - new V(0.35f) * water) + If(warmed, new V(0.12f) * under, new V(0.03f) * under) + new V(0.08f) * broad - new V(0.10f) * sink + new V(AirRules.FrontRaises) * line * q * Of(richer + i);
                         reach = vD * Vector.Min(Vector.Max(reach, new V(0.03f)), new V(0.6f));
                         V mixed = Of(mixedA + i);
                         if (moves) { mixed += (reach - mixed) * If(Vector.GreaterThan(reach, mixed), vGrow, vSinks); Into(mixedA + i, mixed); }
@@ -313,7 +315,7 @@ namespace WeatherSurfaces
                     Into(conv + i, -(ux + vy - Of(groundN + i) * vTan) * vTo);
                     V f = -(tx * tx * ux + ty * ty * vy + tx * ty * (vx + uy)) * vTo / (s2 + one);
                     Into(front + i, If(Vector.GreaterThan(f, V.Zero), f * s2 / (s2 + sharp), V.Zero));
-                    Into(comes + i, Vector.Max((Of(groundE + i) * tx + Of(groundN + i) * ty) * vTo, V.Zero));
+                    V brings = (Of(groundE + i) * tx + Of(groundN + i) * ty) * vTo; Into(comes + i, If(Vector.GreaterThan(brings, V.Zero), brings, brings * new V(AirRules.WarmCounts)));
                 }
             }
         }
