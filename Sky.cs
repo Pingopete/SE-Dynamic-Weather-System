@@ -2812,7 +2812,6 @@ float Drift(float3 q, float over, float blows)
 Rained PSRain(VOut i)
 {
     Rained o = RainOnly(i);
-    if (dusty2.w < -1.5) { o.rain = float4(40.0, 0.0, 0.0, 1.0); o.more = float4(0.0, 0.0, 0.0, 10.0); return o; }     // TEMPORARY
 #ifdef NEW_WEATHER
     [branch] if (dusty.x > 0.0)
         DustOn(i, o);
