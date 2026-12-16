@@ -108,6 +108,9 @@ cbuffer WS_Extra : register(b12)
     float4 ws_loose;            // how much there is about of each that is loose, as it falls now: x = rain, y = snow, z = dust (0 to 1); w = 1 when set
     float4 ws_look[4];          // how snow looks lying on a surface, and then how dust does, two vectors each: colour and how glossy; x = how much of a surface a full cover hides, y = how much sooner creases fill, z = how much darker it is when wet
     float4 ws_lies;             // the record of what lies on the planet's ground (WS_Record): x = how many cells it has round the planet, y = how many from pole to pole, z = 1 when what is coming down on the ground is there to be read too (WS_Falling), w = 1 when there is a record of the ground of the planet given above
+    float4 ws_near;             // the finer levels of that record, round the camera (WS_RecordNear): x = how many there are (0 = none), y = of how many of them what is coming down is there to be read too, z = which slice that begins at
+    float4 ws_nearWay;          // where the camera is over the planet: the cosine and the sine of its longitude, and of its latitude
+    float4 ws_nearAt[5];        // and its place in the cells of each level: the whole planet's first (x, y), then the finer ones', from the first cell of each one's square; z, w = which texel that first cell is kept in
 };
 
 // Every sealed-room map side by side along X. One value per grid cell: how much of the
@@ -127,6 +130,16 @@ Texture2D<float4> WS_Record : register(t42);
 // The same for what is coming down on it just now: rain, snow, dust. Read by a ground fault view alone, and bound only
 // while that view is on: at any other time there is nothing in this slot.
 Texture2D<float4> WS_Falling : register(t43);
+
+// The same record in smaller cells, for the country round the camera (GroundRecord.Near.cs): a slice to each level, the coarsest
+// first, a square of 128 by 128 cells, each a quarter as wide as the level above has them. The cells lie on the planet's
+// own lines, and each is kept at its number on them, going round again after 128: so when the square moves on with the camera
+// the cells stay where they are. After the last of them come as many slices again, for what is coming down on them.
+Texture2DArray<float4> WS_RecordNear : register(t44);
+#define WS_NEAR_SIDE 128
+#define WS_NEAR_MOST 4              // as many levels as the constants have room for (there are two: GroundRecord.NearMost)
+#define WS_NEAR_WHOLE 44.0          // so many of its cells from the camera a level still counts whole,
+#define WS_NEAR_ENDS 56.0           // and here it has gone over into the level above it. (GroundRecord.NearWhole and NearEnds: keep them alike.)
 
 // The camera offset the plugin sends is wrapped to this many metres, so every noise
 // lattice below must repeat on a period that divides it (period = 256 * cells per metre).
@@ -232,30 +245,57 @@ float3 WS_UpAt(float3 camRel)
     return WS_UP;
 }
 
-// Where a direction from the planet's middle is in the cells of the record: whole numbers are the edges between them.
-// (The latitude comes of two sides of the triangle and not of one, since an arc sine taken near a pole is hundreds of
-// metres out. Straight over a pole there is no longitude and any will do, but the arc tangent of nothing and nothing is not
-// a number.)
-float2 WS_CellsAt(float3 way)
+// How far a place is from the one under the camera, as angles round the planet's middle: towards the east (x: the difference
+// in longitude) and towards the north (y: in latitude). `from` = the place from the planet's middle, of any length.
+//
+// All the record's cells are found from this. The arc tangent the compiler makes is a short sum that is a hundred-thousandth
+// out, and jumps by twice that where the two sides are alike: taken from the planet's axes that is ten or twenty metres on a planet
+// of a thousand kilometres, which would show in small cells. Taken from the camera's place, the error is in proportion to how
+// far off the ground is: a few thousandths of a cell. (The latitude comes of two sides of the triangle and not of one, since
+// an arc sine taken near a pole is hundreds of metres out. Straight over a pole there is no longitude and any will do, but
+// the arc tangent of nothing and nothing is not a number.)
+float2 WS_Bearing(float3 from)
 {
-    float2 level = max(abs(way.x), abs(way.z)) < 1e-9 ? float2(1e-9, 0.0) : way.xz;
-    return float2((atan2(level.y, level.x) / 6.28318531 + 0.5) * ws_lies.x, (0.5 - atan2(way.y, length(level)) / 3.14159265) * ws_lies.y);
+    float2 level = float2(from.x * ws_nearWay.x + from.z * ws_nearWay.y, from.z * ws_nearWay.x - from.x * ws_nearWay.y);
+    float flat = length(level);
+    if (flat < 1e-9)
+        level = float2(1e-9, 0.0);
+    return float2(atan2(level.y, level.x), atan2(from.y * ws_nearWay.z - flat * ws_nearWay.w, flat * ws_nearWay.z + from.y * ws_nearWay.w));
 }
 
-// The record at a place. The plugin itself reads it by the same formula (GroundRecord.At: keep the two alike;
-// tools/ground-check.ps1 sets one against the other). It is read between the nine cells nearest, each counting for more the
-// nearer it is, along the curve that three evenly spread weights make (a quadratic B-spline), which has no corner and no
-// crease in it anywhere, so that the cells do not show: half a kilometre wide and more, they would. Over a pole the next row
-// is the same row on the far side.
-float3 WS_RecordAt(Texture2D<float4> record, float3 way)
+// The same place in the cells of a level: 0 is the whole planet's, counted from the first of all of them, and the finer ones are
+// counted from the first of their square. Whole numbers are the edges between the cells.
+float2 WS_CellsAt(int level, float2 bearing)
+{
+    return ws_nearAt[level].xy + bearing * float2(ws_lies.x / 6.28318531, ws_lies.y / -3.14159265) * exp2(2.0 * level);
+}
+
+// How much a finer level counts at a place given in its cells: whole round the camera, and less and less where it goes over
+// into the level above it, which holds the mean of the same ground. (It goes by the camera and not by where the square ends,
+// which moves in steps. Only beside a pole, or when the camera has outrun the record, does the square's edge come first.)
+float WS_NearCounts(int level, float2 at)
+{
+    float2 rim = min(at, WS_NEAR_SIDE - at);
+    float part = saturate(min((WS_NEAR_ENDS - distance(at, ws_nearAt[level].xy)) / (WS_NEAR_ENDS - WS_NEAR_WHOLE), (min(rim.x, rim.y) - 1.5) / 8.0));
+    return part * part * (3.0 - 2.0 * part);
+}
+
+// How much each of three cells in a row counts for, at so far through the middle one.
+float3 WS_Three(float part)
+{
+    return float3(0.5 * (1.0 - part) * (1.0 - part), 0.75 - (part - 0.5) * (part - 0.5), 0.5 * part * part);
+}
+
+// The planet's own cells at a place. They are read between the nine nearest, each counting for more the nearer it is, along the
+// curve that three evenly spread weights make (a quadratic B-spline), which has no corner and no crease in it anywhere, so
+// that the cells do not show: half a kilometre wide and more, they would. Over a pole the next row is the same row on the far
+// side.
+float3 WS_RecordWhole(Texture2D<float4> record, float2 at)
 {
     int wide = (int)(ws_lies.x + 0.5);
     int tall = (int)(ws_lies.y + 0.5);
-    float2 at = WS_CellsAt(way);
     int2 cell = (int2)floor(at);
-    float2 f = at - cell;
-    float3 columns = float3(0.5 * (1.0 - f.x) * (1.0 - f.x), 0.75 - (f.x - 0.5) * (f.x - 0.5), 0.5 * f.x * f.x);
-    float3 rows = float3(0.5 * (1.0 - f.y) * (1.0 - f.y), 0.75 - (f.y - 0.5) * (f.y - 0.5), 0.5 * f.y * f.y);
+    float3 columns = WS_Three(at.x - cell.x), rows = WS_Three(at.y - cell.y);
     float3 sum = float3(0.0, 0.0, 0.0);
 
     [unroll]
@@ -271,10 +311,52 @@ float3 WS_RecordAt(Texture2D<float4> record, float3 way)
 
         [unroll]
         for (int i = 0; i < 3; i++)
-            sum += record.Load(int3((cell.x + i - 1 + over + wide) & (wide - 1), row, 0)).rgb * (columns[i] * rows[j]);
+            sum += record.Load(int3((cell.x + i - 1 + over + 2 * wide) & (wide - 1), row, 0)).rgb * (columns[i] * rows[j]);
     }
 
     return sum;
+}
+
+// The same from a finer level's square, which is in slice `slice`.
+float3 WS_RecordSquare(int level, int slice, float2 at)
+{
+    int2 cell = (int2)floor(at), first = (int2)(ws_nearAt[level].zw + 0.5);
+    float3 columns = WS_Three(at.x - cell.x), rows = WS_Three(at.y - cell.y);
+    float3 sum = float3(0.0, 0.0, 0.0);
+    [unroll]
+    for (int n = 0; n < 9; n++)
+        sum += WS_RecordNear.Load(int4((first + cell + int2(n % 3, n / 3) - 1) & (WS_NEAR_SIDE - 1), slice, 0)).rgb * (columns[n % 3] * rows[n / 3]);
+    return sum;
+}
+
+// The record at a place (`from`: from the planet's middle, any length): on the finest level there is of it there, and where that goes over into the one above
+// it, between the two. Nine cells are read nearly everywhere, and eighteen where one level goes over into another.
+// `whole` = the planet's own cells, `levels` = how many finer ones there are, `slice` = where they begin.
+//
+// The plugin itself reads it by the same formula (GroundRecord.At: keep the two alike; tools/ground-check.ps1 sets one against the other).
+float3 WS_RecordAt(Texture2D<float4> whole, int levels, int slice, float3 from)
+{
+    float2 bearing = WS_Bearing(from);
+    float3 found = float3(0.0, 0.0, 0.0);
+    float left = 1.0;
+
+    [loop]
+    for (int level = min(levels, WS_NEAR_MOST); level > 0 && left > 0.0; level--)
+    {
+        float2 at = WS_CellsAt(level, bearing);
+        float counts = WS_NearCounts(level, at) * left;
+        [branch]
+        if (counts > 0.0)
+        {
+            found += WS_RecordSquare(level, slice + level - 1, at) * counts;
+            left -= counts;
+        }
+    }
+
+    [branch]
+    if (left > 0.0)
+        found += WS_RecordWhole(whole, WS_CellsAt(0, bearing)) * left;
+    return found;
 }
 
 // What lies on the ground at a place: x = how wet it is, y = how much snow is on it, z = how much dust, 0 to 1 each. As it
@@ -285,7 +367,7 @@ float3 WS_Landed(float3 camRel)
     float3 landed = float3(0.0, 0.0, 0.0);
     [branch]
     if (ws_lies.w > 0.5 && ws_planet.w > 0.0)
-        landed = WS_RecordAt(WS_Record, normalize(camRel - ws_planet.xyz));
+        landed = WS_RecordAt(WS_Record, (int)(ws_near.x + 0.5), 0, camRel - ws_planet.xyz);
     return landed;
 }
 
@@ -1560,11 +1642,22 @@ void WS_GroundShow(PixelInterface pixel, inout MaterialOutputInterface output, f
         }
         else if (view < 2.5)
         {
-            // 2, which level of the record this ground is read from: orange = the planet level, the only one there is so far,
-            // with the edges of its cells drawn dark. (Blue is kept for the finer ones round the camera.)
-            float tall = 3.14159265 * length(from) / max(ws_lies.y, 1.0);
-            float2 cell = float2(6.28318531 * length(from.xz) / max(ws_lies.x, 1.0), tall);
-            shown = WS_GroundLines(float3(1.0, 0.45, 0.03), WS_CellsAt(normalize(from)), cell, dist);
+            // 2, which level of the record this ground is read from: orange = the whole planet's cells, deep blue = the first of
+            // the finer levels round the camera, light blue = the next, and between two where one goes over into the other; with
+            // the edges of the cells drawn dark, of whichever level counts for most.
+            float2 bearing = WS_Bearing(from);
+            int mostly = 0;
+            shown = float3(1.0, 0.45, 0.03);
+            [loop]
+            for (int level = 1; level <= min((int)(ws_near.x + 0.5), WS_NEAR_MOST); level++)
+            {
+                float counts = WS_NearCounts(level, WS_CellsAt(level, bearing));
+                shown = lerp(shown, level == 1 ? float3(0.03, 0.16, 0.9) : level == 2 ? float3(0.1, 0.65, 1.0) : float3(0.6, 0.9, 1.0), counts);
+                mostly = counts > 0.5 ? level : mostly;
+            }
+
+            float2 cell = float2(6.28318531 * length(from.xz) / max(ws_lies.x, 1.0), 3.14159265 * length(from) / max(ws_lies.y, 1.0)) * exp2(-2.0 * mostly);
+            shown = WS_GroundLines(shown, WS_CellsAt(mostly, bearing), cell, dist);
         }
         else if (view < 3.5)
         {
@@ -1611,7 +1704,7 @@ void WS_GroundShow(PixelInterface pixel, inout MaterialOutputInterface output, f
         }
         else
         {
-            shown = WS_GroundAmounts(WS_RecordAt(WS_Falling, normalize(from)));
+            shown = WS_GroundAmounts(WS_RecordAt(WS_Falling, (int)(ws_near.y + 0.5), (int)(ws_near.z + 0.5), from));
         }
     }
 

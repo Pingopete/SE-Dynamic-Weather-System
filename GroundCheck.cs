@@ -831,6 +831,7 @@ namespace WeatherSurfaces
             context.PixelShader.SetConstantBuffer(ShelterFeed.ConstantSlot, extraBuffer);
             context.PixelShader.SetShaderResource(ShelterFeed.RecordSlot, GroundRecord.View);
             context.PixelShader.SetShaderResource(ShelterFeed.ComingSlot, GroundRecord.ComingKept);
+            context.PixelShader.SetShaderResource(ShelterFeed.NearSlot, GroundRecord.NearView);
         }
 
         // Planets of three sizes with what the weather above left on their ground, from far out, from over a pole and from low
