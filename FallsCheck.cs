@@ -132,25 +132,39 @@ namespace WeatherSurfaces
                 NowHeld();
                 using (ConditionsView view = Conditions.Take())
                 {
-                    CloudShowers.Map map = CloudShowers.Make(view);
-                    double ms = CloudShowers.TookMs;
-                    map = CloudShowers.Make(view);
+                    // (Some fifty cells rain on the whole planet at a time, and by chance a few more or less. So the same weather is looked at twelve times, forty minutes apart: each has other cells.)
+                    const int looks = 12;
                     float[] model = WeatherMap.ShowersNow;
-                    double share = 0.0, mean = 0.0, meant = 0.0, whole = 0.0;
-                    for (int at = 0; at < Conditions.Count; at++)
+                    double share = 0.0, mean = 0.0, meant = 0.0, whole = 0.0, least = 1e9, most = 0.0, ms = 0.0;
+                    int cells = 0;
+                    for (int look = looks - 1; look >= 0; look--)
                     {
-                        double area = Area(at / Conditions.Wide);
-                        whole += area;
-                        share += map.Rain[at] > 0.05f ? area : 0.0;
-                        mean += map.Rain[at] * area;
-                        meant += model[at] * area;
+                        CloudShowers.Map one = CloudShowers.Make(new ConditionsView(view.Old, view.New, view.Share, view.Clock + 2400.0 * look, view.Rate));
+                        ms = look == looks - 1 ? CloudShowers.TookMs : ms;
+                        cells += one.Showers;
+                        double under = 0.0, ground = 0.0;
+                        for (int at = 0; at < Conditions.Count; at++)
+                        {
+                            double area = Area(at / Conditions.Wide);
+                            ground += area;
+                            under += one.Rain[at] > KindLimit.Shower ? area : 0.0;
+                            mean += one.Rain[at] * area / looks;
+                            meant += model[at] * area / looks;
+                        }
+
+                        whole = ground;
+                        share += under / looks;
+                        least = Math.Min(least, under / ground);
+                        most = Math.Max(most, under / ground);
                     }
+
+                    CloudShowers.Map map = CloudShowers.Make(view);
 
                     all += share / whole;
                     allModel += meant / whole;
                     double by = share / Math.Max(meant, 1e-9);
-                    Judge(by > 1 / 1.5 && by < 1.5, "weather " + (n + 1) + ": showers over " + N(100 * share / whole, "0.00") + " % of the ground, the model has " + N(100 * meant / whole, "0.00") + " % (" + N(by, "0.00") + " times); " + map.Showers
-                        + " cells rain; mean rain " + N(mean / whole, "0.0000") + "; made in " + N(CloudShowers.TookMs, "0") + " ms (the first " + N(ms, "0") + ")");
+                    Judge(by > 1 / 1.5 && by < 1.5, "weather " + (n + 1) + ": showers over " + N(100 * share / whole, "0.00") + " % of the ground (one time and another " + N(100 * least, "0.00") + " to " + N(100 * most, "0.00") + "), the model has " + N(100 * meant / whole, "0.00")
+                        + " % (" + N(by, "0.00") + " times); " + cells / looks + " cells rain; mean rain " + N(mean / whole, "0.0000") + "; made in " + N(CloudShowers.TookMs, "0") + " ms (the first " + N(ms, "0") + ")");
 
                     // The same country asked of the drawn cells and of the map: the two are the same showers.
                     Vector3 foot = Vector3.Normalize(new Vector3(0.3f, 0.2f, 0.9f));
