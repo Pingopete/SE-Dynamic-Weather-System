@@ -220,7 +220,7 @@ namespace WeatherSurfaces
             public float LowRadius, MinRadius, MaxRadius;       // of the low ground, and of the lowest and the highest there can be
             public float Under = float.NaN; // how high the ground is that the camera is over, metres over the low ground; not a number: nobody knows
             public Resolved Use;
-            public bool NewCloud = true;    // the weather's cloud rains (off only for the checks that make up rain of their own: GroundFalls.Pretend)
+            public bool NewCloud;           // the weather's cloud rains (off only for the checks that make up rain of their own, after Settle: GroundFalls.Pretend)
             public ByHand Hand;
             public bool ByItself;           // how fast ground dries is left to the weather; or it is HandDries
             public float HandDries;         // the player's seconds for what is wet here to dry, as surfaces at the camera do
@@ -336,6 +336,7 @@ namespace WeatherSurfaces
         {
             Resolved use = Resolved.Now;
             ask.Use = use;
+            ask.NewCloud = true;
             ask.ByItself = WeatherState.FadeAuto;
             ask.HandDries = Math.Max(WeatherState.DryingNow, 1f);
             ask.Paces = new Paces

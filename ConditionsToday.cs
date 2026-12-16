@@ -129,6 +129,11 @@ namespace WeatherSurfaces
         /// </summary>
         private void FillToday(Conditions into, Resolved use)
         {
+            FillNew(into);      // (the model tells them itself)
+        }
+
+        private void FillTodayOld(Conditions into, Resolved use)
+        {
             EvenGround();
             Even(Climb, _climbNear, NearWidth);
             Even(Rise, _riseNear, NearWidth);
