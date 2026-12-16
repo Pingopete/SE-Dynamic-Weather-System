@@ -9090,7 +9090,7 @@ float4 PSVolumeCopy(VOut i) : SV_Target
                         }
                     }
 
-                    nearSaid = _nearRays != null ? _nearRays.Said() : "";
+                    nearSaid = (_nearRays != null ? _nearRays.Said() : "") + (CloudDraw.On ? "\n  " + CloudDraw.Said : "");
                     Release();
                 }
 
