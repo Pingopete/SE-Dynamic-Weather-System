@@ -6914,7 +6914,11 @@ float4 PSVolumeCopy(VOut i) : SV_Target
                 {
                     var wanted = new System.Collections.Generic.List<string[]>();
                     Shaders(wanted);
-                    _shadersMaking = Task.Run(() => ShaderBin.CompileEach(wanted));       // (each on a thread with a deep stack: see there)
+                    _shadersMaking = Task.Run(() =>
+                    {
+                        ShaderBin.CompileEach(wanted);       // (each on a thread with a deep stack: see there)
+                        ShaderBin.Meet(device, wanted);
+                    });
                 }
 
                 if (!_shadersMaking.IsCompleted)
