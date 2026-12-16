@@ -28,13 +28,13 @@ namespace WeatherSurfaces
 
         // ---- the shaders' text ----------------------------------------------------------------------------------------
         //
-        // The text (ShaderSource) still has the old weather's parts in it, between #ifdef NEW_WEATHER (or #ifndef), #else and #endif:
-        // they are left out here (Only), and only the weather's own text is built.
+        // The text (ShaderSource) is the weather's own. (The old weather's parts, between #ifdef NEW_WEATHER, #else and #endif, were
+        // taken out of it on 16 December: removal-plan.md, step 6.)
 
         private static readonly string[] OldOnly = { "PSCells:ps_5_0", "PSCellSeats:ps_5_0", "PSSpan:ps_5_0", "PSSpanDown:ps_5_0" };
         private static string _newText;
 
-        internal static string NewText => _newText ?? (_newText = "#define CLOUD_IN_SKY 1\n" + Files(Only(ShaderSource, true)));
+        internal static string NewText => _newText ?? (_newText = "#define CLOUD_IN_SKY 1\n" + Files(ShaderSource));
         private static string Text => NewText;
 
         // Adds a shader to the list of those to be built.
@@ -43,55 +43,6 @@ namespace WeatherSurfaces
             string[] named = one.Split(':');
             if (Array.IndexOf(OldOnly, one) < 0)
                 into.Add(new[] { NewText, named[0], named[1] });
-        }
-
-        // The text with only one weather's parts in it. (Other #if lines, and what is between them, are left as they are.)
-        private static string Only(string text, bool on)
-        {
-            var kept = new StringBuilder(text.Length);
-            var open = new Stack<int>();        // 0: somebody else's #if; 1: ours, and wanted; 2: ours, and not
-            int off = 0, at = 0;
-            while (at < text.Length)
-            {
-                int end = text.IndexOf('\n', at) + 1, first = at;
-                if (end == 0)
-                    end = text.Length;
-                while (first < end && text[first] == ' ')
-                    first++;
-                bool ours = false;
-                if (first < end && text[first] == '#')
-                {
-                    string line = text.Substring(first, end - first).TrimEnd();
-                    if (line == "#ifdef NEW_WEATHER" || line == "#ifndef NEW_WEATHER")
-                    {
-                        bool wanted = line == "#ifdef NEW_WEATHER" == on;
-                        open.Push(wanted ? 1 : 2);
-                        off += wanted ? 0 : 1;
-                        ours = true;
-                    }
-                    else if (line.StartsWith("#if", StringComparison.Ordinal))
-                        open.Push(0);
-                    else if (line == "#else" && open.Count > 0 && open.Peek() != 0)
-                    {
-                        int was = open.Pop();
-                        open.Push(3 - was);
-                        off += was == 1 ? 1 : -1;
-                        ours = true;
-                    }
-                    else if (line.StartsWith("#endif", StringComparison.Ordinal) && open.Count > 0)
-                    {
-                        int was = open.Pop();
-                        off -= was == 2 ? 1 : 0;
-                        ours = was != 0;
-                    }
-                }
-
-                if (!ours && off == 0)
-                    kept.Append(text, at, end - at);
-                at = end;
-            }
-
-            return kept.ToString();
         }
 
         // Each line //@Name.hlsl gives way to that file.
