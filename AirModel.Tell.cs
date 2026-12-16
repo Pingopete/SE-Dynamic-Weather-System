@@ -110,15 +110,15 @@ namespace WeatherSurfaces
                     float over = OverLand(i), country = Country[i], level = _level[i], floor = Floor[i] + 0.0026f * D, alone = fogs * (1f - _sheet[i]);
                     float lid = level + Math.Max(Mixed[i] * AirRules.LidOver - over, 0.04f * D * (1f + cover)) * perLid; lid += (floor + 0.0374f * D - lid) * alone;
                     Over[i] = over + (0.0026f * D - over) * fogs;
-                    c.Base = level + (floor - level) * fogs;
-                    c.Top = Math.Max(0.5f * country + D * (0.80f + 0.30f * warm), level + 0.35f * D);
-                    c.Lid = Math.Min(lid, c.Top - 0.05f * D);
+                    c.Base = level + (floor - level) * (floor < level ? fogs : alone);      // (a high valley whose floor is over a deck's own level stands in the deck: the deck is not raised to it)
+                    c.Top = Math.Max(0.5f * country + D * (0.80f + 0.30f * warm), Math.Max(level, c.Base) + 0.35f * D);
+                    c.Lid = Math.Max(Math.Min(lid, c.Top - 0.05f * D), c.Base + 0.03f * D);
 
                     // (Quite full only where the sky round about is full too, so that a sheet ends in lumps and gaps over a few kilometres and not in an upright wall.)
                     c.Low = Math.Max(Math.Min(cover, 0.92f + 0.08f * Ease(0.6f, 0.97f, _inner[i])), fog);
                     c.Layered = Math.Max(_sheet[i], 0.2f * Sat((TopFull[i] - 0.9f) * 5f) * (1f - Sat(rises)));
                     float deep = level + Math.Min(D * (0.06f + 0.65f * _deep[i]), 0.8f * (c.Top - level));
-                    c.Deck = deep + (c.Lid - deep) * alone - c.Base;
+                    c.Deck = Math.Max(deep + (c.Lid - deep) * alone - c.Base, 0.03f * D);
 
                     // Cold air over warm wet ground boils in open rings; a wide sheet under sinking air that nothing heats lies in closed ones.
                     float open = Sat(under * 1.5f) * Sat(AirWater[i] * 1.5f) * Sat((wind - 4f) / 6f), closed = Sat((cover - 0.5f) * 2.5f) * Sat(0.3f + Sinks[i] - under) * (1f - Sat(rises * 1.2f));
