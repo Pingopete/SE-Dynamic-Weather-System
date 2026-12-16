@@ -160,8 +160,7 @@
             }
             else
             {
-                // (Thin cloud far off counts too, where a step through it is long: what there is of it in so many metres has to be next to nothing.)
-                if (d <= 0.002 / max(0.008 * ground.w * ordinary, 1.0))
+                if (d <= 0.002)
                 {
                     // Clear here: on, by as far as it is to the nearest cloud.
                     inside = false;
