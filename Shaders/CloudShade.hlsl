@@ -34,14 +34,15 @@ float PSShadeMap(VOut i) : SV_Target
     AskLow = true;
     AskHigh = false;
     float t = 0.0, size = 2.0;
-    // (Where the sun is low the line goes a long way through the cloud, and the shadow is drawn out as long: the steps are as long
-    // in height as with the sun half way up, up to eight times as long along the line. Else the looks ran out halfway through
-    // the cloud, and the shadow at dusk came out a fifth too light.)
-    float longer = clamp(0.5 / high, 1.0, 8.0);
+    // (Where the sun is low the line goes a long way through the cloud: so many more looks, up to four times as many. Else they
+    // ran out halfway through, and the shadow at dusk came out a fifth too light. Longer steps in their place made it a third
+    // too dark: a look is told how much of its stretch is in cloud only as far as the maps can tell, and a long one counted
+    // all of a stretch that only clipped the side of a heap.)
+    int most = (int)(workS.z * clamp(0.5 / high, 1.0, 4.0));
     int looks = 0;
-    [loop] for (int k = 0; k < 160; k++)
+    [loop] for (int k = 0; k < 512; k++)
     {
-        if (t >= leaves || looks >= (int)workS.z)
+        if (t >= leaves || looks >= most)
             break;
         float3 q = rel + sun.xyz * t;
         float within;
@@ -54,7 +55,7 @@ float PSShadeMap(VOut i) : SV_Target
 
         // (Each look stands for a stretch of the line: no more than an eighth of the way it has to go through the cloud of these
         // blocks, so that a small cloud is not stepped over.)
-        float stride = clamp(within / 8.0, workS.x * longer, workS.y * longer);
+        float stride = clamp(within / 8.0, workS.x, workS.y);
         float3 c = q + sun.xyz * (0.5 * stride), pc = c + planet.xyz;
         LookWide = stride;
         LookRise = stride * high;
