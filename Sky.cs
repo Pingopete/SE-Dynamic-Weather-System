@@ -193,16 +193,10 @@ Texture3D<float4> AirFlash : register(t32);    // rgb = lightning's light on tha
 Texture2D<float4> AirPrevLight : register(t33);    // while it is being filled: the sheet in front of the one being worked out
 Texture2D<float4> AirPrevShows : register(t34);
 Texture2D<float4> AirPrevFlash : register(t35);
-Texture2D<float4> CellMain : register(t36);    // the cells that towers grow from, one to a place of a grid laid round the planet (see PSCells): r = how far the rising has got it (0: none there), gb = how far the wind has carried it from where it began, metres east and north, a = how far through its life it is
-Texture2D<float4> CellSmall : register(t37);   // the same for the small ones that gather round them, three to each of those each way
-Texture2D<float4> SeatMain : register(t38);    // with CellMain (see PSCellSeats): rgb = where each cell's tower stands now, from the planet's middle, at the height of the cloud base (metres); a = how wide it is, from its middle to its side (metres)
-Texture2D<float4> SeatSmall : register(t39);   // the same for the small ones
-Texture2D<float4> Span : register(t40);        // where cloud can be, at each place on the map (see PSSpan): r = the lowest it can begin, g = the highest it can reach (both as shares of the weather's depth over the base's own radius; g under 0: no cloud there at all), b = the most cloud the map has there, a = the hardest the air rises there. Its smaller copies each hold the widest of what they cover, and a little round it.
 Texture2D<float4> BlockCloud : register(t43);  // the kept cloud by blocks (see PSBlocks): for each block of pixels the walk goes through one of, the mean of the kept picture over it
 Texture2D<float4> BlockUp : register(t44);     // the same of the cloud in front of what is solid
 Texture2D<float4> BlockFar : register(t45);    // and how far off the nearest (r) and the furthest (g) solid thing in the block is
 Texture3D<float4> Shape : register(t42);       // (only outside the game so far) the cloud's shape kept in a block of the sky, worked out once and read by the walk (see PSShapeFill): r = how much cloud, without its finest bites, g = over 0 wherever there may be any cloud at all, b = how much rain is in it
-Texture2D<float4> SpanUp : register(t41);      // while its smaller copies are made: the copy one size larger than the one being made
 SamplerState Round : register(s0);      // repeats round the planet, stops at the poles
 SamplerState Exact : register(s1);
 SamplerState Tile : register(s2);
@@ -566,99 +560,9 @@ bool Slab(float3 dir, out float from, out float to, out float again, out float u
     return true;
 }
 
-// The stretches of a line that the picture's walk goes over: the slab of cloud, and with it the
-// air under the cloud base, where the rain is. Rain is walked with the cloud, by the same fine
-// steps and built up over frames with it, as one thing: a curtain of rain is as sharp as the
-// cloud it hangs from and joins it without a seam. (It used to be put into the air's walk, a
-// dozen long steps that are not built up over frames: close to, a curtain was grainy and ringed
-// with bands, each a step's shell round the camera, and it did not sit right against the cloud.)
-// From under the base that is from the camera on, up into the slab; from above, where a line
-// goes down through the base, on under it and up into the slab again beyond: one stretch.
-bool Stretches(float3 dir, out float from, out float to, out float again, out float until)
-{
-    bool enters = Slab(dir, from, to, again, until);
-    if (enters && tall.y > 0.001)
-    {
-        if (length(planet.xyz) < planet.w)
-            from = 0.0;
-        else if (until > 0.0)
-        {
-            to = until;
-            again = 0.0;
-            until = 0.0;
-        }
-    }
-
-    return enters;
-}
-
-// (Lightning's own two sums are further down, after the gusts' noise, which the bolt's shape uses.)
-// A place on a map for reading it smoothly. Read the ordinary way, a coarse map is flat between
-// its cells and bends sharply at them, and anything shaped by it has facets and creases. This
-// moves the place so that the reading eases in and out of each cell instead. (`cells`: how many the map has each way at the size it is read at.)
-float2 Eased(float2 place, float2 cells)
-{
-    float2 at = place * cells - 0.5, whole = floor(at), part = at - whole;
-    part = part * part * (3.0 - 2.0 * part);
-    return (whole + part + 0.5) / cells;
-}
-
 float2 MapPlace(float3 spot)
 {
     return float2(atan2(spot.z, spot.x) / 6.2831853 + 0.5, 0.5 - asin(clamp(spot.y, -1.0, 1.0)) / 3.1415927);
-}
-
-// The lumps of cloud from the block of noise: soft noise and rounded billows, in the shares set.
-float Lumps(float4 s, float rounded)
-{
-    return saturate(((s.r * (1.0 - rounded) + s.g * rounded) * 1.15 - 0.5) * 1.9 + 0.5);
-}
-
-// How much of a cut is made, by how thick the cloud is there: only cloud thinner than the reach is
-// cut into, less and less towards it. Short, and only the skin is nibbled and the middle stays
-// solid; at 1 the cut gets to the middle, weakly; from 2 up it goes right through.
-float Reach(float d, float reach)
-{
-    return saturate(1.0 - d / max(reach, 0.05) + max(reach - 1.0, 0.0));
-}
-
-// Two copies of the same noise taking turns (see where the wind carries the shapes): mixed so that
-// the mix is as varied as either alone, about the noise's middle value.
-float Turns(float first, float second, float turn, float middle)
-{
-    return saturate(middle + ((first - middle) * turn + (second - middle) * (1.0 - turn)) / sqrt(turn * turn + (1.0 - turn) * (1.0 - turn)));
-}
-
-// What bites into the side of a tower: one of four kinds of noise, 0 to 1 (1 = a full bite).
-//   (By name: 0 is Worley (cell) noise with a ball-shaped profile, at small sizes, inverted; 1 the
-//   same at larger sizes, not inverted; 2 value noise; 3 the difference of two value noises, ridged.)
-//   0 puffy:   small rounded cells turned inside out, so what is left between the bites is
-//              rounded heads packed together. The cauliflower look.
-//   1 cells:   the same idea from larger, fewer cells: broad rounded lobes.
-//   2 smooth:  soft drifting noise: gentle swells and hollows, no pattern to them.
-//   3 streaks: thin curling cuts along the lines where two soft noises cross: stringy, torn.
-float Bites(float4 s, float kind)
-{
-    if (kind < 0.5)
-        return s.b;
-    if (kind < 1.5)
-        return saturate(1.15 - s.g * 1.25);
-    if (kind < 2.5)
-        return saturate((s.r - 0.2) * 1.5);
-    return saturate(1.0 - abs(s.r - s.a) * 5.0);
-}
-
-// One cut: what the noise takes off, and what is left stretched back to full, so cloud is thinned from its edges inwards and stays solid where it is thick.
-float Cut(float d, float taken)
-{
-    return saturate((d - taken) / max(1.0 - taken, 0.05));
-}
-
-// How much of a size of noise is worked out at a distance: all of it until its lumps get down to
-// a pixel or two across, then less, then none (it could not be seen, and would only flicker).
-float Seen(float away, float width)
-{
-    return saturate(2.0 - away / (width * 40.0));
 }
 
 // Whether the walk's steps are short enough at a distance to find noise of a size (cellFill.y: how strictly; 0: not
@@ -679,73 +583,6 @@ float Seen(float away, float width)
 // it goes by the step taken (scaled3.w); on the stock planet by the step as set, so that what is drawn there stays as it was.)
 static float stepHere = 0.0;
 
-float Found(float away, float width)
-{
-    if (cellFill.y <= 0.001)
-        return 1.0;
-    float pace = scaled3.w > 0.5 && stepHere > 0.0 ? stepHere : more.z + tuneG.z * away;
-    return saturate(2.0 - pace * cellFill.y / (width * 0.2));
-}
-
-// One size of the noise that bites, at a place: its two copies taking turns, by as much of it as the walk's steps can
-// find (`found`, from Found), and its middling value for the rest. Where the steps can find none of it, it is not read
-// at all: the answer is the middling value whatever the noise holds there.
-float Bitten(float3 relOne, float3 relTwo, float width, float3 offOne, float3 offTwo, float kind, float turn, float found)
-{
-    float bite = 0.38;
-    [branch] if (found > 0.0)
-    {
-        float first = Bites(Puff.SampleLevel(Tile, relOne / width + offOne, 0), kind);
-        float second = Bites(Puff.SampleLevel(Tile, relTwo / width + offTwo, 0), kind);
-        bite = lerp(0.38, Turns(first, second, turn, 0.38), found);
-    }
-
-    return bite;
-}
-
-// How much cloud there is at a place (from the camera), 0 to 1. Also how far up the slab it is and how hard it rains there.
-// `away` is how far the place is from the camera: the finest detail is left out where it would be smaller than a step.
-// How much of the rising a convection cell at a place (a direction from the planet's middle) makes
-// use of. Rising air is not shared out evenly among the bubbles in it: most of them get a little
-// way and give out, and now and then one takes off and goes all the way up. So this is low nearly
-// everywhere (about a fifth), and high (up to twice) in a very few places: slow noise, a good deal
-// wider than a cell so that a cell has much the same all across it, raised to the fifth power,
-// which is what makes high values rare.
-//
-// And not for ever. A bubble of rising air has a life: it sets off, the cloud over it builds
-// higher and higher for as long as the air keeps coming up, stands a while at whatever height that
-// got it to, and sinks back when the rising gives out. Then another sets off, with a strength of
-// its own. So each place goes round that again and again (hazy.y rounds to one round of the
-// drifting; none at 0, when every cell keeps the height it has), each a different way through its
-// round from its neighbours, and reads its strength afresh each time round (hazy.z further along
-// the noise, which comes back to where it began when the drifting does). Only a strong one that
-// lasts gets all the way up. The low heaps that most bubbles make are there all the time.
-// `lingers`: 1 for the anvil, which is ice, and stays on a little after the tower that fed it has begun to sink.
-// (`part` is how far through its life the cell there is, 0 to 1; 0.6, standing at its full height, where cells do not change.)
-float VigourAt(float3 spot, float lingers, out float part)
-{
-    float3 at = spot * (planet.w / (form.z * 4.0)) + float3(0.33, 0.77, 0.11);
-    float4 own4 = Puff.SampleLevel(Tile, at, 0);
-    float life = 1.0;
-    part = 0.6;
-    if (hazy.y > 0.0)
-    {
-        float when = sun.w * hazy.y + own4.a * 2.0;
-        part = frac(when);
-        own4 = Puff.SampleLevel(Tile, at + floor(when) * hazy.z, 0);
-        life = smoothstep(0.0, 0.4, part) * (1.0 - smoothstep(lerp(0.75, 0.82, lingers), 1.0, part));
-    }
-
-    float own = own4.r, twice = own * own;
-    return 0.18 + 2.3 * twice * twice * own * life;
-}
-
-float Vigour(float3 spot, float lingers)
-{
-    float part;
-    return VigourAt(spot, lingers, part);
-}
-
 // What a place (from the planet's middle) has to feed an anvil with. An anvil grows from a tower
 // that has got to the top of the weather, and from nothing else: so this is worked out the same
 // way as a tower's height is (the rising the model has there, the share of it the cell there makes
@@ -757,24 +594,6 @@ float Vigour(float3 spot, float lingers)
 // below the very top of the depth of cloud: the room over it is for the dome that the strongest
 // towers push up through their own anvil before the air falls back.
 static const float CeilingAt = 0.93;
-
-float Feeds(float3 at, float3 carried, float one, float two, float turn, float evenly, out float outside)
-{
-    outside = 0.0;
-    float3 way = normalize(at);
-    float2 where = MapPlace(way);
-    float got = Lift.SampleLevel(Round, Eased(where, float2(128.0, 64.0) * mapFine.z), mapFine.x).b * rise.w * tuneB.z * lerp(Vigour(way, 0.0), 1.0, evenly);
-    float spare = saturate((got - 0.15 - tall.x) / tall.x);
-    if (spare <= 0.0)
-        return 0.0;
-
-    spare *= saturate(Map.SampleLevel(Round, where, mapFine.w).r * tuneB.x * 4.0);
-    float4 one4 = Puff.SampleLevel(Tile, normalize(at - carried * (one - 0.5)) * planet.w / form.z + float3(0.47, 0.21, 0.89), 0);
-    float4 two4 = Puff.SampleLevel(Tile, normalize(at - carried * (two - 0.5)) * planet.w / form.z + float3(0.91, 0.63, 0.15), 0);
-    float lean = Turns(lerp(one4.r, one4.g, 0.8), lerp(two4.r, two4.g, 0.8), turn, 0.55) - lerp(1.0, 0.0, form.w);
-    outside = -lean * form.z * 0.28;
-    return spare;
-}
 
 // The gusts (the same pattern as Gusts.cs and the grass shader have): smooth noise, 0 to 1, that
 // repeats every `period` of its cells.
@@ -967,17 +786,6 @@ float Bolt(float3 dir, float3 a, float3 b, float seed, float grown, out float fa
 
 // Three numbers from 0 to 1 that belong to a square of the grid, always the same ones.
 //@CloudSky.hlsl
-
-// Where a place (from the planet's middle) is in the block, each way from 0 to 1; and whether it is inside it, a cell clear of its sides.
-bool ShapeIn(float3 rel, out float3 at)
-{
-    float far = length(rel);
-    float3 way = rel / far;
-    float along = max(dot(way, shapeMid.xyz), 1e-3);
-    at = float3(dot(way, shapeEast.xyz) / along * planet.w / (2.0 * shapeMid.w) + 0.5,
-        dot(way, shapeNorth.xyz) / along * planet.w / (2.0 * shapeMid.w) + 0.5, (far - planet.w) / shapeEast.w);
-    return dot(way, shapeMid.xyz) > 0.2 && all(at > shapeFill.xyz) && all(at < 1.0 - shapeFill.xyz);
-}
 
 // The place (from the camera) of somewhere in the block.
 float3 ShapeSpot(float3 at)
@@ -1848,46 +1656,6 @@ float3 AirShowsTo(float3 dir, float2 uv, float far)
     return shows;
 }
 
-// The air on a line of sight, from the grid: what AirWalk gives, for a line through `uv` on the screen that ends `end`
-// along it and is parted at `split`.
-void AirGrid(float3 dir, float2 uv, float end, float split, out float3 nearLight, out float3 nearShows, out float3 farLight, out float3 farShows, out float3 nearFlash, out float3 farFlash)
-{
-    nearFlash = 0.0; farFlash = 0.0;
-    nearLight = 0.0; farLight = 0.0;
-    nearShows = 1.0; farShows = 1.0;
-    float2 air = Meets(dir, AirTop());
-    if (air.y < air.x || air.y <= 0.0)
-        return;
-    float begin = max(air.x, 0.0), span = air.y - begin;
-    end = min(end, air.y);
-    if (end <= begin + 1.0 || span <= 1.0)
-        return;
-
-    float3 allLight, allShows, allFlash;
-    AirRead(uv, sqrt(saturate((end - begin) / span)), allLight, allShows, allFlash);
-    if (split >= end)
-    {
-        nearLight = allLight; nearShows = allShows; nearFlash = allFlash;
-    }
-    else if (split <= begin)
-    {
-        farLight = allLight; farShows = allShows; farFlash = allFlash;
-    }
-    else
-    {
-        AirRead(uv, sqrt(saturate((split - begin) / span)), nearLight, nearShows, nearFlash);
-        // (The far part is reckoned so that the near part and it put back together, the way they are when the picture
-        // is laid over the world, come to exactly the air of the whole line: there the near part's showing-through is
-        // used as one number for all colours, so it is one number here. Divided colour by colour, the two parts put
-        // back together were a little bluer and brighter than the whole, and every stretch of sky with rain or thin
-        // cloud on its line stood out from the sky beside it as a tinted patch with a hard edge.)
-        float through = max(dot(nearShows, float3(0.3, 0.5, 0.2)), 1e-4);
-        farLight = max(allLight - nearLight, 0.0) / through;
-        farFlash = max(allFlash - nearFlash, 0.0) / through;
-        farShows = saturate(allShows / through);
-    }
-}
-
 struct Rained { float4 rain : SV_Target0; float4 more : SV_Target1; };
 
 float RainStopped(float3 place);        // (further down: whether a grid's blocks stand in the rain's way before it gets to a place)
@@ -2268,39 +2036,6 @@ Rained PSRainDust(VOut i) { return RainAndDrift(i, true); }
 //    upTo:   the cloud and rain as far as what the game drew and no further, for the pixels that have something solid on
 //            them: rgb = their light, a = how much they hide. (`colour` is of the whole line, as if nothing solid were there.)
 struct Walked { float4 colour : SV_Target0; float4 far : SV_Target1; float4 air : SV_Target2; float4 behind : SV_Target3; float4 upTo : SV_Target4; float4 flash : SV_Target5; };
-
-// 1. The walk, on the small picture.
-//    colour: the cloud and (with our own air) the air before and behind it, for lines that reach the cloud or the sky.
-//    far:    r = how far off the cloud is, g = cloud shadow on what the game drew (only used if the game's own
-//            sunlight could not be given it), b = how far off what the game drew is, a = 1 if `air` was worked out here.
-//    air:    the air alone, as far as what the game drew, for lines stopped short of the cloud by something solid.
-// How many steps the walk takes over one or two stretches of a line (the second `again` on from the
-// camera, and none if it has no length), with a step `first` long by the camera that grows by `grow` for each metre further off.
-float StepsFor(float grow, float first, float from, float one, float again, float two)
-{
-    float n = log((first + grow * (from + one)) / (first + grow * from));
-    if (two > 0.0)
-        n += log((first + grow * (again + two)) / (first + grow * again));
-    return n / log(1.0 + grow);
-}
-
-// How long a step of the cloud's walk is, so far along a line: as set, by how far off it is (stepNear at the camera, longer by
-// stepGrow for every metre); but never so long that it could step clean over the shallowest cloud there is.
-//
-// Fair-weather cloud is a thin layer at the bottom of the cloud's depth (tuneB.y of it: six or seven hundred metres as
-// things stand). Looked down on from high up, a step set by distance alone is three or four kilometres: the whole depth of
-// the cloud was crossed in one or two of them, and whether either landed in that thin layer was chance, different in every
-// pixel and every frame. Deep cloud, which fills the depth, was always found and looked as it should; the fair-weather
-// cloud beside it was a field of specks that no building up over frames could settle. So a step is held to six tenths of
-// that layer's thickness as the line crosses it: straight down, a few hundred metres; along the layer, as long as it
-// likes. That is a dozen or so steps through the cloud's depth whatever the slant, and only shortens steps seen from far
-// above or far below.
-float Paced(float3 dir, float t, float stepNear, float stepGrow)
-{
-    float3 rel = dir * t - planet.xyz;
-    float steep = abs(dot(dir, rel)) / max(length(rel), 1.0);
-    return stepNear + stepGrow * t;
-}
 
 // The light of the cloud on a line of sight, from the plain amounts the walk added up (`sums`: x = of the sun's own light,
 // y = of the sky's, z = of the sunlight other cloud throws back, w = of the ground's; `hazed`: of haze in front of it, when
@@ -4241,23 +3976,6 @@ AirSheet PSAirCopy(VOut i)
 // the next, so what it reads lies between the cells round about), and the widest answer is kept: the map must never say
 // clear where there is cloud. Saying cloud where it is clear only costs the walk a few steps.
 // (old weather only)
-
-// And its smaller copies: each place of one holds the widest of the four places it covers in the copy above, and of the
-// ring of places round those four; so its answer holds for its own place and half as far again all round.
-float4 PSSpanDown(VOut i) : SV_Target
-{
-    int2 id = int2(i.pos.xy);
-    uint wide, tall;
-    SpanUp.GetDimensions(wide, tall);
-    float4 widest = float4(1e9, -1e9, 0.0, 0.0);
-    [loop] for (int n = 0; n < 16; n++)
-    {
-        float4 one = SpanUp.Load(int3((id.x * 2 - 1 + (n - (n / 4) * 4) + (int)wide) % (int)wide, clamp(id.y * 2 - 1 + n / 4, 0, (int)tall - 1), 0));
-        widest = float4(min(widest.r, one.r), max(widest.g, one.g), max(widest.b, one.b), max(widest.a, one.a));
-    }
-
-    return widest;
-}
 
 // And a level, once worked out, copied into its place in the volume.
 float4 PSVolumeCopy(VOut i) : SV_Target
