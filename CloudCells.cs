@@ -27,7 +27,7 @@ namespace WeatherSurfaces
         private static Task _work;
         private static CellRule _rule;
         private static Asked _asked;
-        private static readonly CellField From = new CellField(), To = new CellField();
+        private static CellField _from, _to;        // the conditions at both ends of what is being made: fifteen megabytes each
         private static double _took = 0.04;                 // how long the last one took, seconds
         private static long _numbers;
 
@@ -154,17 +154,17 @@ namespace WeatherSurfaces
                     // both ends have the same conditions, and the cells go on living by the clock given here, should it start again.)
                     using (ConditionsView first = Conditions.Take())
                     {
-                        From.Make(first, first.Clock);
+                        (_from ?? (_from = new CellField())).Make(first, first.Clock);
                         if (even != null)
                             MakeEven(rule, first.New, even);
                         double end = first.Clock + length;
                         long ticks = Stopwatch.GetTimestamp() + (long)(length / Math.Max(rate, 1e-3) * Stopwatch.Frequency);
                         using (ConditionsView last = rate > 1e-3 ? Conditions.Take(ticks) : Conditions.Take())
-                            To.Make(last.Weather && last.Key == first.Key ? last : first, end);
+                            (_to ?? (_to = new CellField())).Make(last.Weather && last.Key == first.Key ? last : first, end);
                     }
 
                     into.Rule = rule;
-                    into.Make(rule, From, To, foot, reach, above);
+                    into.Make(rule, _from, _to, foot, reach, above);
                 }
 
                 _took = 0.7 * _took + 0.3 * (Stopwatch.GetTimestamp() - began) / Stopwatch.Frequency;
@@ -246,6 +246,7 @@ namespace WeatherSurfaces
             Volatile.Write(ref _now, null);
             _rule = null;
             _even = _evenSpare = null;
+            _from = _to = null;
             _evenOf = -1;
             _baseHigh = 0f;
             foreach (CloudInterval one in Three)

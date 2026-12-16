@@ -83,6 +83,9 @@ namespace WeatherSurfaces
 
         public static readonly string[] ShareNames = { "clear", "scattered", "broken", "overcast", "fog", "drizzle", "steady rain", "showers", "thunder" };
 
+        // What the list calls desert: dry ground that is loose enough to blow away.
+        private static bool Desert(AirGround land, int at) => land.Water[at] < 0.2f && land.Dust[at] > 0.3f;
+
         /// <summary>
         /// One planet's new weather, begun as the game begins it and run on for so many of the sun's days at time speed 1, step by step, and what share of the time
         /// each kind of weather has. (Dust blows besides: wherever the conditions have more than a tenth of it.) It is counted as in section 12 of docs-research\refactor\build-model.md, so that the two tables can be laid side by side: the first third is
@@ -118,7 +121,7 @@ namespace WeatherSurfaces
                 Conditions told = Conditions.Blank();
                 broken += weather.Broken(told);
                 var share = new double[ShareNames.Length];
-                double cover = 0.0, warm = 0.0, wind = 0.0, snow = 0.0, falls = 0.0, lows = 0.0, high = 0.0, coldest = 1e9, warmest = -1e9, hardest = 0.0, tallest = 0.0, dusty = 0.0, over = 0.0, lids = 0.0, blows = 0.0;
+                double cover = 0.0, warm = 0.0, wind = 0.0, snow = 0.0, falls = 0.0, lows = 0.0, high = 0.0, coldest = 1e9, warmest = -1e9, hardest = 0.0, tallest = 0.0, dusty = 0.0, over = 0.0, lids = 0.0, blows = 0.0, desertWet = 0.0, desertClear = 0.0;
                 double ends = facts.Radius + facts.AirLimit - weather._lowGround;     // how far over the low ground the game's air ends
                 int tellings = 0;
                 var row = new double[FineH][];
@@ -137,7 +140,14 @@ namespace WeatherSurfaces
                             float under = Math.Min(air.Thunder[at], air.Showers[at]), left = 1f - air.Showers[at], steady = air.Steady[at], drizzle = air.Drizzle[at], cloud = air.Cover[at];
                             sum[8] += under;
                             sum[7] += air.Showers[at] - under;
-                            sum[steady > 0.1f ? 6 : air.Fog[at] > 0.5f ? 4 : drizzle > 0.2f ? 5 : cloud > 0.85f ? 3 : cloud > 0.5f ? 2 : cloud > 0.08f ? 1 : 0] += left;
+                            int kind = steady > 0.1f ? 6 : air.Fog[at] > 0.5f ? 4 : drizzle > 0.2f ? 5 : cloud > 0.85f ? 3 : cloud > 0.5f ? 2 : cloud > 0.08f ? 1 : 0;
+                            sum[kind] += left;
+                            if (Desert(weather._land, at))
+                            {
+                                sum[18] += air.Showers[at] + (kind == 5 || kind == 6 ? left : 0f);
+                                sum[19] += kind == 0 ? left : 0f;
+                            }
+
                             sum[9] += cloud;
                             sum[10] += air.Ts[at];
                             float ground = (float)Math.Sqrt(air.GroundE[at] * air.GroundE[at] + air.GroundN[at] * air.GroundN[at]);
@@ -167,6 +177,8 @@ namespace WeatherSurfaces
                         falls += row[y][12] * area;
                         snow += row[y][13] * area;
                         high += row[y][14] * area;
+                        desertWet += row[y][18] * area;
+                        desertClear += row[y][19] * area;
                         hardest = Math.Max(hardest, row[y][15]);
                         coldest = Math.Min(coldest, row[y][16]);
                         warmest = Math.Max(warmest, row[y][17]);
@@ -190,7 +202,7 @@ namespace WeatherSurfaces
                 }
 
                 broken += weather.Broken(told);
-                double per = 1.0 / Math.Max(looks, 1), water = Mean(at => weather._land.Water[at]), dry = Mean(at => weather._land.Water[at] < 0.2f && weather._land.Dust[at] > 0.3f ? 1f : 0f), ice = Mean(at => weather._land.Frozen[at] > 0.5f ? 1f : 0f);
+                double per = 1.0 / Math.Max(looks, 1), water = Mean(at => weather._land.Water[at]), dry = Mean(at => Desert(weather._land, at) ? 1f : 0f), ice = Mean(at => weather._land.Frozen[at] > 0.5f ? 1f : 0f);
                 string P(double value) => (100.0 * value).ToString("0.0", c);
                 said.Append("| " + weather._name + ", " + (weather._radius / 1000f).ToString("0.#", c) + " km | " + air.Air.ToString("0.##", c) + " | " + string.Join(" | ", share.Select(one => P(one * per))) + " | " + (warm * per).ToString("0", c) + " | " + (cover * per).ToString("0.00", c)
                     + " | " + (high * per).ToString("0.00", c) + " | " + P(blows / Math.Max(tellings, 1)) + " | " + (wind * per).ToString("0.0", c) + " | " + (100.0 * snow / Math.Max(falls, 1e-9)).ToString("0", c) + " | " + (lows * per).ToString("0", c) + " |\n");
@@ -205,7 +217,10 @@ namespace WeatherSurfaces
                         said.Append("  FAULT  ").Append(weather._name).Append(": ").Append(what).Append('\n');
                 }
 
-                double rains = (share[5] + share[6] + share[7] + share[8]) * per, thunder = share[8] * per, mean = cover * per, degrees = warm * per;
+                double rains = (share[5] + share[6] + share[7] + share[8]) * per;
+                if (dry > 0.02 && dry < 0.98)
+                    said.Append("  the desert of it is clear for " + P(desertClear * per / dry) + "% of the time, with rain or snow for " + P(desertWet * per / dry) + "%; the rest is clear for " + P((share[0] * per - desertClear * per) / (1.0 - dry)) + "%, with rain or snow for " + P((rains - desertWet * per) / (1.0 - dry)) + "%\n");
+                double thunder = share[8] * per, mean = cover * per, degrees = warm * per;
                 Line(broken == 0, broken + " numbers of the conditions are none");
                 Line((mean > 0.005 || blows > 0.005 * tellings) && mean < 0.85, "cover of " + mean.ToString("0.00", c) + " on the mean: " + (mean < 0.5 ? "no weather to speak of, and no dust either" : "never to be seen through"));
                 Line(rains < 0.35, "it rains or snows for " + P(rains) + "% of the time");
@@ -215,7 +230,8 @@ namespace WeatherSurfaces
                 for (int k = 2; k < share.Length; k++)
                     Line(share[k] * per < 0.5, ShareNames[k] + " for more than half of the time");
                 Line(degrees > -20.0 || snow > 0.95 * falls && thunder < 0.003, "it is frozen, and yet " + (100.0 - 100.0 * snow / Math.Max(falls, 1e-9)).ToString("0", c) + "% of what falls is rain, and there is thunder for " + P(thunder) + "% of the time");
-                Line(dry < 0.6 || share[0] * per > 0.5 && rains < 0.05, "it is desert, and yet clear for only " + P(share[0] * per) + "% of the time, with rain for " + P(rains) + "%");
+                // (The desert itself, not the planet: what falls on the damp land beside it is no fault.)
+                Line(dry < 0.05 || desertClear * per / dry > 0.5 && desertWet * per / dry < 0.05, "its desert is clear for only " + P(desertClear * per / dry) + "% of the time, with rain or snow for " + P(desertWet * per / dry) + "%");
             }
             finally
             {
@@ -368,11 +384,13 @@ namespace WeatherSurfaces
                     string quiet = Play(20.0, out double meanQuiet, out double oneQuiet, out double highQuiet, out double tenQuiet);
                     double before = Mean(cell => weather._air.Cover[cell]);
                     GroundSurvey.Open(stem + ".refining.ground", 0L);
-                    string second = Play(25.0, out double meanSecond, out double oneSecond, out double highSecond, out double tenSecond);
+                    // (Until it is taken up, and the step that did it has been shown to its end.)
+                    double spell = EasedOver + 5.0 + 2.5 * weather._air.Dt / at;
+                    string second = Play(spell, out double meanSecond, out double oneSecond, out double highSecond, out double tenSecond);
                     bool there = !weather._land.Moving;
                     double between = Mean(cell => weather._air.Cover[cell]);
                     GroundSurvey.Open(whole, 0L);
-                    string third = Play(25.0, out double meanThird, out double oneThird, out double highThird, out double tenThird);
+                    string third = Play(spell, out double meanThird, out double oneThird, out double highThird, out double tenThird);
                     there &= !weather._land.Moving;
                     double after = Mean(cell => weather._air.Cover[cell]);
                     Line(there && Math.Max(tenSecond, tenThird) < 0.03 && Math.Max(meanSecond, meanThird) < 2.0 * meanQuiet + 0.002 && Math.Max(oneSecond, oneThird) < 2.0 * oneQuiet + 0.05, weather._name + " at time speed " + at.ToString("0", c) + ": in a tenth of a second the cover that is shown moves by at the most "
