@@ -94,7 +94,12 @@ uint4 MapAsked(DrawEntry ask)
     float2 uv;
     uint seed;
     // (oneLook.w = 1: the map's own MapLine, Shaders/CloudDrawMapLine.hlsl; else the stand-in of proof R1.)
-    bool there = oneLook.w > 0.5 ? MapLine(ask.what, origin, dir, from, to, uv, seed) : MapLineHere(ask.what, origin, dir, from, to, uv, seed);
+    // (Not by ?: which in HLSL calls both, the second's answers overwriting the first's.)
+    bool there;
+    [branch] if (oneLook.w > 0.5)
+        there = MapLine(ask.what, origin, dir, from, to, uv, seed);
+    else
+        there = MapLineHere(ask.what, origin, dir, from, to, uv, seed);
     [branch] if (!there)
     {
         // (Why, for the line under an offline picture: words 6 to 9 of Sums.)
