@@ -8498,7 +8498,9 @@ float4 PSVolumeCopy(VOut i) : SV_Target
                             data.StopRow1 = data.RoomA1;
                             data.StopRow2 = data.RoomA2;
                             data.StopBox0 = data.BoxA;
-                            data.StopWay0 = new Vector4(-0.35f, 1f, 0f, 0f);    // (up the rain of RainWay above)
+                            // (Up the rain of RainWay above; with drops, up the way they go, as the game has it (Sky.NoteFalls: RainDrops.Flow): flakes lean 2.2 across for one down here.)
+                            float roofLean = TestRain > 0f ? frame.Falls.X : 0.35f;
+                            data.StopWay0 = new Vector4(-roofLean, 1f, 0f, 0f) / Math.Max(Math.Abs(roofLean), 1f);
                             // And what only the checks set: how the walk is counted, and the block of sky the cloud's shape is kept in.
                             data.TestWalk = new Vector4(TestFloor, TestStepBy, TestCeil, TestCount > 0.5f ? 1f : 0f);
                             data.ShapeMid = shapeOn ? new Vector4(stormWay, shapeHalf) : Vector4.Zero;

@@ -597,7 +597,17 @@ namespace WeatherSurfaces
 
 
             VRage.Game.Models.MyModel model = block.FatBlock?.Model;
-            var key = new ShapeKey { What = definition, Turned = block.Orientation, Model = model };
+            // (Kept by the way its model is turned, which is not always the block's: the game turns some stages of building at random, block by
+            // block (SquarePlateConstruction_2 and _3 of light and heavy armour), and every armour cube has the same orientation of its own.
+            // Kept by the block's, one cube's stage stood for all of them, open side and all.)
+            MyBlockOrientation turned = block.Orientation;
+            if (model != null)
+            {
+                Matrix local = block.FatBlock.PositionComp.LocalMatrixRef;
+                turned = new MyBlockOrientation(Base6Directions.GetForward(ref local), Base6Directions.GetUp(ref local));
+            }
+
+            var key = new ShapeKey { What = definition, Turned = turned, Model = model };
             if (Shapes.TryGetValue(key, out ulong[] shape))
                 return shape;
 
