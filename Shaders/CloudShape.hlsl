@@ -411,7 +411,10 @@ float CloudAt(float3 p, bool fine, float away, out Place a, out float free, out 
         }
     }
 
-    hard = exp(solid);
+    // (Drawn in coarse cells its face is as soft as a cell is wide, up to a point, and no thicker than that of bare cloud: a hard outline that goes through a cell is there in one frame and gone in the next.)
+    float coarse = saturate(edgeOne[first].y * 4.0);
+    hard = max(exp(solid), coarse * min(1.5 * EdgeCell, 60.0 * nestH.z));
+    opacity = opacity > 1.0 ? lerp(opacity, 1.0, saturate(EdgeCell / 8.0)) : opacity;
     // (Fog, and the thinnest of sheets, can be seen into: a third as thick as cloud where the sheet is only a fiftieth of the weather's depth high.)
     // (With the strength of its look at 0 a sheet is bare cloud, and no thinner than that.)
     opacity *= lerp(1.0, lerp(0.33, 1.0, saturate((a.floor0.y / nestH.x - 0.02) / 0.05)), looks[0] * saturate(edgeOne[0].y * 4.0));
