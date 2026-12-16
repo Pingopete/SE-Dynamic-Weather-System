@@ -132,6 +132,9 @@ namespace WeatherSurfaces
             begun.Inherit(was);
             begun.GroundKnown();
             _now = begun;
+            // (What is shown is the stopped weather's, under the same planet and seed: left standing, the one begun would take it for its
+            // own and wait on a clock that is not its. It shows its own within the second or two of its quick start.)
+            Conditions.Clear();
             int generation = _generation;
             Plugin.Log("Weather model: the weather of \"" + begun._name + "\" is begun again after its error.");
             OnItsOwn(() => begun.Run(generation, begun._seed, false));
