@@ -111,7 +111,8 @@ void CSCheck(uint3 id : SV_DispatchThreadID)
                                     dirs[n] = d;
                                     Vector2D e = DrawContract.Ends(d, went, growth, toMiddle, h, rb, w, slide, fixedM, mapOn);
                                     double s3 = e.X > 0 ? 1.0 / e.X : 1000.0, s1 = e.Y > 0 ? 1.0 / e.Y : 3000.0;
-                                    double[] at = { 0.7 * s3, s3 + 0.3 * (s1 - s3), s3 + 0.7 * (s1 - s3), 1.4 * s1 };
+                                    // (Where S3 and S1 are one, at the ball, the share steps there: it is taken a little either side, not on the step itself.)
+                                    double[] at = s1 - s3 > 1e-3 * s3 ? new[] { 0.7 * s3, s3 + 0.3 * (s1 - s3), s3 + 0.7 * (s1 - s3), 1.4 * s1 } : new[] { 0.7 * s3, 0.98 * s3, 1.02 * s1, 1.4 * s1 };
                                     for (int m = 0; m < 4; m++) ts[n, m] = (float)at[m];
                                     asked[n] = new Asked { Dir = new Vector4(f, 0f), Ts = new Vector4((float)at[0], (float)at[1], (float)at[2], (float)at[3]) };
                                 }

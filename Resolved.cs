@@ -557,6 +557,11 @@ namespace WeatherSurfaces
         // What lies on surfaces and on the ground.
         public float RainWashes, GroundDust;
 
+        // The new drawing of the cloud (CloudDraw.cs).
+        public float DrawDetail, DrawSlide, DrawFixed;
+        public bool CloudDrawNew;
+        public int DrawShow;
+
         // The test controls and amounts of what falls and lands near the camera (WeatherState.Falls.cs).
         public float DropsHand, DropsAmount, FlakesHand, FlakesAmount, GlassHand, GlassAmount, VisorHand;
         public bool DropsAuto, FlakesAuto, GlassAuto, VisorAuto, ShelterView;
