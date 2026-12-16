@@ -730,7 +730,8 @@ namespace WeatherSurfaces
                 Rule("where cells can pass the lid there is room for them over it", c => c.Unstable < 0.05f || c.Top - c.Lid > 0.1f * depth),
                 Rule("the high sheet is over the low cloud and under the highest top", c => c.High < 0.05f || c.HighBase >= c.Base + (c.Layered > 0.3f && c.Low > 0.05f ? c.Deck : 0f) && c.HighBase + c.HighDeep <= c.Top * 1.02f),
                 Rule("steady rain falls from a deep layer that fills the sky", c => c.Steady < 0.05f || smooth && c.Low > 0.02f && c.Steady <= 0.2f || c.Low >= (smooth ? 0.6f : 0.8f) * Wants(c) && c.Layered >= 0.5f * Wants(c) && c.Deck >= 0.15f * depth * Wants(c)),
-                Rule("drizzle falls from a full sheet in damp air", c => c.Drizzle < 0.05f || c.Low >= 0.8f && c.Dry <= 0.4f),
+                // (In the new weather a sheet that is quite full counts as up to 0.45 dry when the air far above it is: it drizzles under such air as well, and best so.)
+                Rule("drizzle falls from a full sheet in damp air", c => c.Drizzle < 0.05f || c.Low >= 0.8f && c.Dry <= (smooth ? 0.451f : 0.4f)),
                 Rule("a sky that is full has damp air under it", c => c.Low < 0.9f || c.Dry <= 0.6f),
                 Rule("rows have a wind to line up along", c => c.Rows < 0.3f || c.WindE * c.WindE + c.WindN * c.WindN >= 25f),
                 Rule("snow falls only where the air is cold enough", c => c.Snow < 0.5f || c.Air < 30f && (c.Freeze < 0.5f * depth || smooth && c.Freeze < c.Base + 0.1f * depth)),

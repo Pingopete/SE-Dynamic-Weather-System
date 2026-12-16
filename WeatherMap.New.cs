@@ -98,8 +98,8 @@ namespace WeatherSurfaces
                 return;
             }
 
+            _generation++;  // (before it is let go: see Stop)
             LetGo();        // (what the world keeps of today's weather is how it stands now, until it goes on)
-            _generation++;
             _died = -1;
             Faults.Clear(Faults.ModelSteps);
             var begun = new WeatherMap { _new = true, _key = was._key, _radius = was._radius, _name = was._name, _seed = was._seed ^ NewMark, _aside = was };
@@ -304,7 +304,9 @@ namespace WeatherSurfaces
             lock (Stepping)
             {
                 _air.Threads = 1;
-                if (ran > 0)
+                // (A weather put by in the middle of its run-in, and taken up before any time has gone by, has no quick steps to go and
+                // no ordinary step yet. One of no length would be doubled for ever: see Paced, which is at it with the lock in its hand.)
+                if (ran > 0 || !(_ordinary > 0f))
                 {
                     _air.Pace(false, 0f);
                     _ordinary = _air.Dt;
@@ -472,15 +474,16 @@ namespace WeatherSurfaces
         // The planet and the owner's settings. True if any of it is another than it was.
         private bool Inputs(Resolved use)
         {
+            bool turned = _air.By.Take(use);        // (the owner's controls)
             PlanetFacts facts = Planets.Now.Sky;
             if (facts == null || _key != 0L && facts.Key != _key)
-                return false;
+                return turned;
 
             // (How much air there is, for the water it can hold and so for cloud, and how readily it lifts dust, are the planet record's
             // to say: PlanetFacts.AirAmount and DustAir. The game's own density is the stock planet's on nearly every planet, also where the sky is black.)
             float depth = NewDepth * use.Planet.AirDepth, air = facts.AirAmount, density = facts.DustAir, gravity = 9.81f * Math.Max(facts.SurfaceGravity, 0.01f), warmer = Warmer(facts.Level);
             if (_air.Depth == depth && _air.Air == air && _air.Density == density && _air.Gravity == gravity && _air.Warmer == warmer)
-                return false;
+                return turned;
             _air.Depth = depth;
             _air.Air = air;
             _air.Density = density;
@@ -568,6 +571,7 @@ namespace WeatherSurfaces
             if (!_fresh)
                 return;
             _fresh = false;
+            _air.By.Take(Resolved.Fresh());     // (they are not in the state: what is told first would be told with every one of them at 1)
             _air.Measure();
             _air.FindOut();
         }
@@ -760,6 +764,7 @@ namespace WeatherSurfaces
                 whole += area * FineW;
             }
 
+            _atWork = Seen();
             float windE = Here(_air.GroundE), windN = Here(_air.GroundN);
             GroundSurvey survey = Surveyed;
             Status = "New weather model: \"" + _name + "\", day " + (_clock / 86400.0).ToString("0.00", c) + ", " + _air.LowCount + " lows, cloud over " + (100.0 * cover / whole).ToString("0", c)

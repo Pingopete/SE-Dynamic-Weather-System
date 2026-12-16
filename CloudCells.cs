@@ -84,6 +84,10 @@ namespace WeatherSurfaces
                 _evenOf = -1;       // (it goes by the size of the cells too)
             }
 
+            // (Other rain is the same cells raining otherwise: the next interval has it, and the sky stays.)
+            if (_rule.Rains != use.ModelRain)
+                _rule = _rule.Raining(use.ModelRain);
+
             Finish(false, true);
             CloudInterval now = _now;
             double clock = view.Clock, length = now == null ? 0.0 : now.To - now.From;
