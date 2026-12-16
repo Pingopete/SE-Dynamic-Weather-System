@@ -826,7 +826,7 @@ namespace WeatherSurfaces
             Paces alone = paces;        // (with no model: snow goes as everything does that is wet here)
             alone.SnowGoes = ask.HandDries;
             float[] wet = store.Wet, snow = store.Snow, dust = store.Dust, foot = store.Foot, line = store.Line;
-            bool lined = model && store.Lined && looks.Surveyed != null;
+            bool lined = model && store.Lined && looks.Surveyed != null, flat = !model && store.Lined;     // (flat: the hand's ground is one amount at every height, Flat)
             for (int y = 0; y < Tall; y++)
             {
                 float up = LatSin[y] * camera.Y, level = LatCos[y];
@@ -858,7 +858,7 @@ namespace WeatherSurfaces
                         Hand(ref here, hand, by, looks.Warmth[at]);
 
                     // (Snow may lie on the heights of a cell that has none where it lies on the whole.)
-                    if (here.Rain < Trace && here.Snow < Trace && here.Dust < Trace && wet[at] <= 0f && snow[at] <= 0f && dust[at] <= 0f && (!lined || line[at] >= Nowhere))
+                    if (here.Rain < Trace && here.Snow < Trace && here.Dust < Trace && wet[at] <= 0f && snow[at] <= 0f && dust[at] <= 0f && (!(lined || flat) || line[at] >= Nowhere))
                         continue;
 
                     if (model)
@@ -882,6 +882,8 @@ namespace WeatherSurfaces
                         here.Warmth = 0f;
                         here.Dries = here.Blows = ask.HandDries;
                         Step(ref wet[at], ref snow[at], ref dust[at], here, alone);
+                        if (flat)
+                            Flat(ref foot[at], ref line[at], snow[at]);
                     }
 
                     if (snow[at] <= 0f && (!lined || line[at] >= Nowhere))

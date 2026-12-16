@@ -211,7 +211,7 @@ namespace WeatherSurfaces
         }
 
         // So many passes, half a second of the player's each.
-        private static void Passes(GroundRecord.Store store, Vector3 camera, double far, GroundRecord.ByHand hand, float seconds, float clock, float dries)
+        private static void Passes(GroundRecord.Store store, Vector3 camera, double far, GroundRecord.ByHand hand, float seconds, float clock, float dries, int near = 0)
         {
             for (int n = 0, passes = (int)(seconds * 2f); n < passes; n++)
             {
@@ -221,6 +221,7 @@ namespace WeatherSurfaces
                 ask.Hand = hand;
                 ask.ByItself = false;
                 ask.HandDries = dries;
+                ask.Near = near;
                 GroundRecord.PassNow(ask);
             }
         }
@@ -308,7 +309,7 @@ namespace WeatherSurfaces
             double far = frame.Sky.Radius + 2.0;
             Conditions.Clear();
             var rain = new GroundRecord.ByHand { On = true, Falls = Materials.Rain, Strength = 0.8f };
-            Passes(store, from, far, rain, 300f, 1f, 120f);
+            Passes(store, from, far, rain, 300f, 1f, 120f, GroundRecord.NearMost);
 
             // (The cells the hand has all of: a little under a third of a radian round the camera.)
             float most = 0f, least = 1f;
@@ -324,7 +325,7 @@ namespace WeatherSurfaces
 
             Judge(cells > 0 && most < 0.02f, "five minutes of rain set by hand take all of the snow off the " + cells + " cells round the camera, the peaks too (the most left on a peak: " + N(most, "0.00") + ")");
 
-            Passes(store, from, far, new GroundRecord.ByHand { On = true, Falls = Materials.Snow, Strength = 1f }, 60f, 1f, 120f);
+            Passes(store, from, far, new GroundRecord.ByHand { On = true, Falls = Materials.Snow, Strength = 1f }, 60f, 1f, 120f, GroundRecord.NearMost);
             for (int at = 0; at < Wide * Tall; at++)
             {
                 Vector3 here = way(at);
