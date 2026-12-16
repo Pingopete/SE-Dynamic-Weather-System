@@ -386,6 +386,7 @@ namespace WeatherSurfaces
 
             _builtType = WeatherState.Type;
             _builtGroup = _group;
+            _builtNew = NewWeather.Wanted;
             if (_group == GroupSurface)
             {
                 SurfacePage(ref y);
@@ -415,6 +416,7 @@ namespace WeatherSurfaces
                 SettingsPage(ref y);
             }
 
+            EndHeadings(ref y);
             float total = Math.Max(y + 0.012f, pageBottom - pageTop);
             foreach (MyGuiControlBase child in content.Controls)
                 child.Position = new Vector2(child.Position.X, child.Position.Y - total * 0.5f);
@@ -711,15 +713,50 @@ namespace WeatherSurfaces
         {
             AddSection(ref y, "New weather system");
             AddToggle(ref y, "New weather system", () => WeatherState.NewWeather, v => WeatherState.NewWeather = v,
-                "The whole of the new weather, or the whole of the old. On: cloud is made of cells of rising air that are born, grow, rain and die by what the air is like where they are, and everything that comes of them goes by the same cells. Off: everything is as it was before, and nothing of the new is worked out or kept. It can be switched at any time; the picture takes a moment to be made again. Its settings are its own: none of the old cloud's count for it.", Faults.NewModel, Faults.NewClouds);
+                "The whole of the new weather, or the whole of the old. On: cloud is made of cells of rising air that are born, grow, rain and die by what the air is like where they are, and everything that comes of them goes by the same cells. Its controls stand below then, and what only the old weather goes by is left out of these pages. Off: everything is as it was before, these pages too, and nothing of the new is worked out or kept. It can be switched at any time; the picture takes a moment to be made again. Its settings are its own: none of the old cloud's count for it.", Faults.NewModel, Faults.NewClouds);
+            AddWeatherNow(ref y);
+
+            // The controls. Each multiplies one thing the weather does by itself, and its help says what is to be seen of it. (The numbers in them are of the game's 60 km planets, measured: tools\controls-check.ps1.)
+            AddSubtitle(ref y, "The weather as a whole");
+            AddSlider(ref y, "Moisture (x)", 0f, 3f, 2, () => WeatherState.ModelMoisture, v => WeatherState.ModelMoisture = v, 1f, null,
+                "How much water there is in the air, and so how much cloud, rain and drizzle. At 1, as it is in truth, about a fifth of one of the game's own planets has a clear sky at any time, and the rest has heaps, sheets and some rain. Lower is fair weather: at 0.5 it is clear nearly everywhere, nearly always, and at 0 there is never a cloud. Higher is grey weather: at 2 the sky is closed nearly everywhere, it drizzles over nearly half of the planet, and rain that goes on for hours is twice as common. Like most of these it does not show at once, since the weather has to come round to it: half of it is there after an hour of the weather's own time, and nearly all of it after four. At Time speed 120 that is two minutes of yours; at Time speed 1 it is four hours, so turn Time speed up for a while to see what it does.");
+            AddSlider(ref y, "Rain and snow (x)", 0f, 3f, 2, () => WeatherState.ModelRain, v => WeatherState.ModelRain = v, 1f, null,
+                "How hard it rains and snows. At 0 the same clouds go over, but nothing falls from them. At 0.5 it falls half as hard, at 2 twice as hard: light rain becomes a downpour. Showers are somewhat fewer when they are heavier, since each one cools the air that would feed the next.");
+            AddSlider(ref y, "Wind (x)", 0f, 3f, 2, () => WeatherState.ModelWind, v => WeatherState.ModelWind = v, 1f, null,
+                "How hard it blows, on the ground and up where the clouds are, and so how fast they go over you. At 1 most places have a light or moderate wind, and the great storms a gale. At 0 the air stands still everywhere, clouds stay where they grow, and hardly anything falls from them. At 2 it all blows twice as hard, there is always a gale somewhere, and rain that goes on for hours is about four times as common, since fronts run together harder.");
+            AddSlider(ref y, "Sun's heat (x)", 0f, 3f, 2, () => WeatherState.ModelHeat, v => WeatherState.ModelHeat = v, 1f, null,
+                "How much the sun warms the planet. At 1 the game's own planets have 12 degrees on the average. At 0.5 it is 3 below freezing: most of what falls is snow, great storms are few, and a shower is hardly ever seen. At 0 it is an ice planet at 18 below, without a single shower or great storm, and clear over a third of it. At 2 it is a hothouse of over 40 degrees, with twice as many great storms, more than three times the steady rain, and many times the showers and the thunder. It is the slowest of all to show: while the planet warms up the sky is clearer for some hours of its time than it will be, and while it cools down it is grey for longer, since the water in the air has to come down first.");
+            AddSlider(ref y, "High cloud (x)", 0f, 3f, 2, () => WeatherState.ModelHigh, v => WeatherState.ModelHigh = v, 1f, null,
+                "The thin white sheets and streaks of ice cloud, high over all the other cloud. At 0 there are none, and the sky between the heaps is always open. At 2 there are twice as many, and the sun is often behind a veil. They change little else.");
+            AddSlider(ref y, "Dust storms (x)", 0f, 3f, 2, () => WeatherState.ModelDust, v => WeatherState.ModelDust = v, 1f, null,
+                "How much dust a strong wind lifts from dry, bare ground. At 0 it lifts none. At 2 it lifts twice as much, a dust storm is twice as thick, and more of it comes to lie on the ground round about. Green and wet country has none at any setting. (Dust in the air is not drawn yet: so far you see what it leaves on the ground, and it is told in the words above and shown on the planet by Show, under Air: dust.)");
+            AddSlider(ref y, "Planet's spin (x)", 0f, 3f, 2, () => WeatherState.ModelSpin, v => WeatherState.ModelSpin = v, 1f, null,
+                "How fast the planet goes round, as the wind feels it: the spin is what bends the wind into belts round the planet and into wheels round the lows. It is the mildest of these: between 0.5 and 2 there is little to see but that the lows are fewer, and blow less hard, when it is higher. At 0 the wind goes straight from the cold country to the warm, half as hard again, and where the two meet there is far more steady rain, and many times the showers and thunderstorms.");
+
+            AddSubtitle(ref y, "Heaps, showers and thunderstorms");
+            AddSlider(ref y, "Rising air (x)", 0f, 3f, 2, () => WeatherState.ModelRising, v => WeatherState.ModelRising = v, 1f, null,
+                "How readily air goes up over warm ground: that is what makes heaps of cloud, and showers out of the tallest. At 0 there are no heaps and no showers at all, and what cloud there is lies in flat sheets. At 0.5 there are about a third of the showers. At 2 there are half as many showers and thunderstorms again.");
+            AddSlider(ref y, "Thunderstorms (x)", 0f, 3f, 2, () => WeatherState.ModelInstability, v => WeatherState.ModelInstability = v, 1f, null,
+                "How readily a heap of cloud grows on into a shower, and a shower into a thunderstorm. At 0 heaps stay heaps: as good as no showers, and no thunder. At 0.5 there are little more than half the showers, and half the thunder. At 2 there are half as many showers again, and nearly twice the thunder.");
+            AddSlider(ref y, "Lid on the heaps (x)", 0f, 3f, 2, () => WeatherState.ModelLid, v => WeatherState.ModelLid = v, 1f, null,
+                "Most days a layer of warm air lies over the heaps like a lid, and keeps them low until the ground is at its warmest, or until a front throws them up: that is why thunderstorms are not seen every day. At 0 there is no lid: heaps shoot up at any hour, and there are some twenty times as many showers and thunderstorms. Nearly all of that comes between 0.5 and 0. Over 1 there is hardly any change, since at 1 it holds nearly all it can.");
             AddSlider(ref y, "Cell size (x)", 0.25f, 3f, 2, () => WeatherState.WxCellSize, v => WeatherState.WxCellSize = v, 1f, null,
-                "New weather only. How far apart the cells of rising air stand, and so how wide clouds can get, as a multiple of what is real for the depth of the planet's weather: at 1 small heaps are about 900 m apart, middling ones 2.5 km and great ones 6 km on a 60 km planet. Moving it puts other cells in the sky at once.");
+                "How far apart the heaps of cloud stand, and so how wide a single cloud can get, as a multiple of what is real for the depth of the planet's weather: at 1 small heaps are about 900 m apart, middling ones 2.5 km and great ones 6 km on a 60 km planet. Moving it puts other clouds in the sky at once.");
             AddSlider(ref y, "Cell life (x)", 0.1f, 4f, 2, () => WeatherState.WxCellLife, v => WeatherState.WxCellLife = v, 1f, null,
-                "New weather only. How long a cell lives, as a multiple of what is real: at 1 a small heap is there for a quarter of an hour, a middling one for half an hour and a great one for an hour of the planet's own time, which the Time speed below makes shorter for you. Moving it puts other cells in the sky at once.");
+                "How long a single cloud lives, as a multiple of what is real: at 1 a small heap is there for a quarter of an hour, a middling one for half an hour and a great one for an hour of the planet's own time, which the Time speed below makes shorter for you. Moving it puts other clouds in the sky at once.");
+
+            AddSubtitle(ref y, "Lows, the great storms");
+            AddSlider(ref y, "How many lows (x)", 0f, 3f, 2, () => WeatherState.ModelLowsLikely, v => WeatherState.ModelLowsLikely = v, 1f, null,
+                "A low is one of the great storms that wander over the planet: a wheel of cloud with rain that goes on for hours, and a strong wind round its middle. At 1 the game's own planets have about 25 at a time, and each lives for some three hours of the planet's time. At 0 there are none, and less than half the steady rain. At 0.5 there are half as many. At 2 there are half as many again, with nearly half as much steady rain again: there is not room for twice as many.");
+            AddSlider(ref y, "How wide lows are (x)", 0f, 3f, 2, () => WeatherState.ModelLowsSize, v => WeatherState.ModelLowsSize = v, 1f, null,
+                "How far round its middle a low reaches. At 1 the wind is strongest about 3 km from the middle of an ordinary one, and its cloud and rain go several times as far out. At 0.5 all of that is half as wide, it is over you and gone in half the time, and there is half the steady rain. At 2 it is twice as wide, with more cloud and more steady rain on the planet, and there is room for fewer: 17 in place of 25. At 0 there are as good as none.");
+            AddSlider(ref y, "How strong lows are (x)", 0f, 3f, 2, () => WeatherState.ModelLowsStrength, v => WeatherState.ModelLowsStrength = v, 1f, null,
+                "How hard it blows in the lows, and how much cloud and rain they gather. At 1 the strongest reach the wind of a storm, 25 to 30 m/s on the ground. At 0.5 they reach about half of that. At 2 the strongest are hurricanes of 50 m/s, there is always a gale somewhere, and somewhat more steady rain. At 0 they go over without anybody noticing, and there is a third of the steady rain.");
 
             AddSection(ref y, "Planet weather model");
-            AddToggle(ref y, "Weather model", () => WeatherState.SkyModel, v => WeatherState.SkyModel = v,
-                "A very simple model of the weather of the planet you are at, on a map of the whole planet about 3 km to a cell: wind in bands by latitude stirred by a few slow pressure systems, water rising off wet ground, cloud forming where humid air is lifted, rain falling from thick cloud. Its map is shown on the planet as one flat layer, to judge the model by; it does not drive the surface effects yet.", Faults.Model, Faults.ModelSteps);
+            AddToggle(ref y, "Weather model", () => WeatherState.SkyModel, v => WeatherState.SkyModel = v, NewWeather.Wanted
+                ? "The weather of the whole planet you are at, worked out on threads of its own. Off: it stands still, and none of our sky is drawn: no cloud, no rain and no air."
+                : "A very simple model of the weather of the planet you are at, on a map of the whole planet about 3 km to a cell: wind in bands by latitude stirred by a few slow pressure systems, water rising off wet ground, cloud forming where humid air is lifted, rain falling from thick cloud. Its map is shown on the planet as one flat layer, to judge the model by; it does not drive the surface effects yet.", Faults.Model, Faults.ModelSteps);
             AddToggle(ref y, "Hide the game's own weather", () => WeatherState.HideStock, v => WeatherState.HideStock = v,
                 "Puts the game's own cloud layers and its weather out of sight, so the model's layer is the only weather showing. The game's clouds are simply not drawn, and its weather is held at no strength: no fog, rain, sound or lightning from it, and it no longer changes what solar panels and wind turbines get. Nothing is deleted; turn this off and it all comes back.");
             AddToggle(ref y, "Model drives the weather here", () => WeatherState.SkyDrive, v => WeatherState.SkyDrive = v,
@@ -741,8 +778,8 @@ namespace WeatherSurfaces
             MyGuiControlLabel model = Label(string.Empty, new Vector2(Left, y), 0.48f, "White");
             model.OriginAlign = MyGuiDrawAlignEnum.HORISONTAL_LEFT_AND_VERTICAL_TOP;
             Add(model);
-            // (First the weather in plain words, where the camera is, or that there is no air for any: WeatherWords.cs. Then what the colours on the planet stand for, if any are shown, and the model's own figures.)
-            _readouts.Add(new ReadoutBinding(model, () => { string legend = ConditionViews.Legend(WeatherState.SkyShow); return WeatherWords.Line() + "\n" + (legend.Length > 0 ? legend + "\n" : legend) + WeatherMap.Status; }));
+            // (First the weather in plain words, where the camera is, or that there is no air for any: WeatherWords.cs. Then what the colours on the planet stand for, if any are shown, and the model's own figures. With the new weather the words are up under its switch.)
+            _readouts.Add(new ReadoutBinding(model, () => { string legend = ConditionViews.Legend(WeatherState.SkyShow); return WeatherFigures(legend.Length > 0 ? legend + "\n" : legend); }));
             y += 0.17f;
         }
 
@@ -1312,8 +1349,8 @@ namespace WeatherSurfaces
                     Step(1);
             }
 
-            // A different page was asked for, or the material was changed from outside (a chat command).
-            if (_rebuild)
+            // A different page was asked for, or the material was changed from outside (a chat command), or the other weather was switched on.
+            if (_rebuild || _builtNew != NewWeather.Wanted)
             {
                 _rebuild = false;
                 WsSlider.LetGo();
@@ -1465,6 +1502,7 @@ namespace WeatherSurfaces
         /// <summary>A heading inside a section, over a group of sliders that belong together: a thin line across, then the name, larger than the names of the settings under it.</summary>
         private void AddSubtitle(ref float y, string title)
         {
+            BeginSubtitle(ref y);
             y += 0.006f;
             float thin = 0.0011f;       // about one pixel
             try
@@ -1487,10 +1525,12 @@ namespace WeatherSurfaces
             y += 0.014f;
             Add(Label(title, new Vector2(Left, y), 0.68f, "Blue"));
             y += 0.024f;
+            _subtitle.To = _target.Count;
         }
 
         private void AddSection(ref float y, string title)
         {
+            BeginSection(ref y);
             y += SectionGap;
             var panel = new MyGuiControlParent(
                 position: new Vector2(0f, y),
@@ -1510,6 +1550,7 @@ namespace WeatherSurfaces
 
             Add(Label(title.ToUpperInvariant(), new Vector2(Left, y), 0.60f, "White"));
             y += 0.029f;
+            _section.To = _target.Count;
         }
 
         /// <summary>The "auto" flag beside a slider: when on, the slider shows the automatic value and is locked.</summary>
@@ -1525,8 +1566,12 @@ namespace WeatherSurfaces
             }
         }
 
+        // (Every row that the settings table knows asks first whether it is one the weather now switched on has no use for: WsMenuOnly.cs.)
         private void AddSlider(ref float y, string label, float min, float max, int decimals, Func<float> get, Action<float> set, float defaultValue, AutoSwitch auto, string tooltip)
         {
+            if (LeftOut(MenuRow.Slider, label, min, max))
+                return;
+
             // A setting that follows the planet (the settings table says which do) is set for the stock planet, and what it
             // comes to on this one is written at the right end of its row, where other rows have their AUTO button.
             SettingDef scaled = auto == null ? Settings.ScaledRow(label, min, max) : null;
@@ -1582,6 +1627,9 @@ namespace WeatherSurfaces
         // `max`. The far left is exactly 0.
         private void AddRatioSlider(ref float y, string label, float max, Func<float> get, Action<float> set, float defaultValue, string tooltip)
         {
+            if (LeftOut(MenuRow.RatioSlider, label, 0f, max))
+                return;
+
             double whole = Math.Log(1.0 + max);
             Func<float, float> along = value => (float)(Math.Log(1.0 + Math.Max(value, 0f)) / whole);
             Func<float, float> valueAt = place =>
@@ -1599,6 +1647,9 @@ namespace WeatherSurfaces
         // stopped the switch stays as the owner set it and reads ON: STOPPED; a click on it starts them again.
         private void AddToggle(ref float y, string label, Func<bool> get, Action<bool> set, string tooltip, params Faults.Part[] parts)
         {
+            if (LeftOut(MenuRow.Toggle, label))
+                return;
+
             MyGuiControlLabel labelControl = Label(label, new Vector2(Left, y), 0.56f, "White");
             SetHint(labelControl, tooltip);
             Add(labelControl);
@@ -1632,6 +1683,9 @@ namespace WeatherSurfaces
         // A drop-down list (same control as the filter lists in RspSettingsMenu). Read back in Update.
         private void AddDropdown(ref float y, string label, string[] options, Func<int> get, Action<int> set, string tooltip)
         {
+            if (LeftOut(MenuRow.Choice, label))
+                return;
+
             y += 0.006f;
             MyGuiControlLabel labelControl = Label(label, new Vector2(Left, y), 0.56f, "White");
             SetHint(labelControl, tooltip);

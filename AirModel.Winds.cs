@@ -184,6 +184,8 @@ namespace WeatherSurfaces
             // Broad lift needs room: what runs together over less than about a third of the weather's depth only stirs.
             Smooth(Conv, W, H, Cos, Math.Max(0.35f * Depth / R, 1f * Step), 1);
             Smooth(Front, W, H, Cos, Math.Max(0.2f * Depth / R, 0.7f * Step), 1);
+            // (What a cold front throws up is the air for some way before it, and what sinks is the air for some way behind.)
+            Smooth(Comes, W, H, Cos, Math.Max(AirRules.FrontWide * Depth / R, Step), 1);
         }
 
         private void MeetRow(int y)
@@ -193,7 +195,7 @@ namespace WeatherSurfaces
             float cos = Math.Max(Cos[y], 0.05f), pe = 1f / (2f * Step * cos), pn = 1f / (2f * Step), tan = Sin[y] / cos;
             float cu = y > 0 ? 1f : -1f, cd = y < H - 1 ? 1f : -1f;     // over a pole east and north point the other way
             float to = Crossing / R;
-            fixed (float* groundE = GroundE, groundN = GroundN, warm = Warm, conv = Conv, front = Front)
+            fixed (float* groundE = GroundE, groundN = GroundN, warm = Warm, conv = Conv, front = Front, comes = Comes)
                 for (int x = 0; x < W; x++)
                 {
                     int i = x + row, l = ((x - 1) & (W - 1)) + row, r = ((x + 1) & (W - 1)) + row, u = ((x + tu) & (W - 1)) + up * W, d = ((x + td) & (W - 1)) + down * W;
@@ -203,6 +205,7 @@ namespace WeatherSurfaces
                     float f = -(tx * tx * ux + ty * ty * vy + tx * ty * (vx + uy)) * to / (s2 + 1f);
                     // Sharp: against a hundred and fifty degrees a radian, four times what the climate has by itself.
                     front[i] = f > 0f ? f * s2 / (s2 + 150f * 150f) : 0f;
+                    float brings = (groundE[i] * tx + groundN[i] * ty) * to; comes[i] = brings > 0f ? brings : brings * AirRules.WarmCounts;
                 }
         }
 

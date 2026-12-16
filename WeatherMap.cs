@@ -182,7 +182,7 @@ namespace WeatherSurfaces
         private int _detail;                        // cells of the fine reading done
         private volatile bool _started;             // the first reading is done: the weather can run
         private volatile int _runIn = RunIn;
-        private double _owed;                       // planet time not yet stepped
+        private double _owed;                       // planet time not yet stepped (of the new weather: from its model's clock to the clock that is shown, which is less than nothing. See WeatherMap.Pace.cs)
         private static long _lastTicks;
         private double _clock;                      // planet time since the model started, seconds
         private volatile SunClock _sunClock;        // the world's clock beside this one, for the step in hand: _sunClock.At(_clock) is the sun as it stood at that step (SunPath.cs). For the model to come; today's goes by _sun.
@@ -316,7 +316,7 @@ namespace WeatherSurfaces
 
         // ---- every game update ------------------------------------------------------------------------------------
 
-        private static bool _inWorld;       // there was a world at the last update (game thread)
+        private static MySession _inWorld;      // the world at the last update, null for none (game thread)
 
         public static void Update()
         {
@@ -326,13 +326,19 @@ namespace WeatherSurfaces
                 // that a part stopped for good there is not found still stopped in the next world. (This comes before
                 // the test below, which would otherwise return first. It is done on leaving and not for as long as
                 // there is no world: the checks outside the game stop parts with no world at all.)
-                bool inWorld = MySession.Static != null;
-                if (_inWorld && !inWorld)
+                // A world can also be loaded over another, or over an earlier save of itself, from the menu in the game. The game
+                // does that within one update, and there is none of ours in between with no world. So the worlds themselves are
+                // compared, and the weather of the one before is let go here: it is not to go on in this one.
+                MySession inWorld = MySession.Static;
+                if (_inWorld != null && !ReferenceEquals(_inWorld, inWorld))
                 {
+                    Stop("Weather model: off.");
+                    Faults.Clear(Faults.Ground);
+                    Faults.Clear(Faults.GroundRecord);
+                    Faults.Clear(Faults.WorldKeeping);
                     Faults.Clear(Faults.Model);
                     Faults.Clear(Faults.ModelSteps);
                     Faults.Clear(Faults.NewModel);
-                    ForgetLeft();
                     Sky.ClearFaults();
                 }
                 _inWorld = inWorld;
@@ -353,7 +359,6 @@ namespace WeatherSurfaces
 
                 if (!WeatherState.SkyModel || MySession.Static == null || MySector.MainCamera == null)
                 {
-                    ForgetLeft();
                     Stop("Weather model: off.");
                     return;
                 }
@@ -368,7 +373,6 @@ namespace WeatherSurfaces
                 MyPlanet planet = sky?.Planet;
                 if (planet == null || planet.Closed)
                 {
-                    PutBy();
                     Stop("Weather model: no planet with air near by.");
                     return;
                 }
@@ -416,8 +420,10 @@ namespace WeatherSurfaces
                 long now = Stopwatch.GetTimestamp();
                 double real = _lastTicks == 0 ? 0.0 : Math.Min((now - _lastTicks) / (double)Stopwatch.Frequency, 0.1);
                 _lastTicks = now;
-                lock (Time)
-                    model._owed = Math.Min(model._owed + real * MathHelper.Clamp(WeatherState.SpeedNow, 0f, 5000f), StepSeconds * 12);     // what it cannot keep up with is not saved up
+                // (Today's. The new one keeps its own time, by the clock that is shown: WeatherMap.Pace.cs.)
+                if (!model._new)
+                    lock (Time)
+                        model._owed = Math.Min(model._owed + real * MathHelper.Clamp(WeatherState.SpeedNow, 0f, 5000f), StepSeconds * 12);     // what it cannot keep up with is not saved up
             }
             catch (Exception ex)
             {
@@ -428,6 +434,14 @@ namespace WeatherSurfaces
                 Status = "Weather model: " + Faults.Says(Faults.Model);
                 Plugin.Log("Weather model stopped. " + then + " " + ex);
             }
+        }
+
+        // The stepping goes on a thread of its own, which is begun from one of the pool's and not from the game's. Whoever begins a thread waits until it runs, and for as
+        // long as the graphics driver is building shaders that are new to it (after a world is loaded, or the weathers are switched) no new thread of the program gets to
+        // run: the game stood still for two to nine seconds.
+        private static void OnItsOwn(Action run)
+        {
+            Task.Run(() => Task.Factory.StartNew(run, TaskCreationOptions.LongRunning));
         }
 
         // Game thread, each update while the weather runs: if the stepping thread has ended on an error, it is started
@@ -447,7 +461,7 @@ namespace WeatherSurfaces
             _died = -1;
             WeatherMap model = _now;
             ulong seed = model._seed;
-            Task.Factory.StartNew(() => model.Run(generation, seed, true), TaskCreationOptions.LongRunning);
+            OnItsOwn(() => model.Run(generation, seed, true));
         }
 
         // (For tools\hotreload-check.ps1, which has no world: the made-up planet's weather it asked to have handed on. See TestHold.)
@@ -463,7 +477,9 @@ namespace WeatherSurfaces
             WeatherMap model = _testHeld ?? _now;
             bool running = model._started || _testHeld != null;
             _testHeld = null;
+            _inWorld = null;        // (nothing of this copy is to hold on to a world that may be left later)
             Stop("Weather model: off.");
+            _now = new WeatherMap();        // (a copy of the plugin that has been unloaded stays in the process for good, and with it all that it still holds on to: some fifty megabytes of weather)
             if (!running)
                 return;
 
@@ -495,10 +511,12 @@ namespace WeatherSurfaces
 
         private static void Stop(string status)
         {
-            LetGo();
+            // (The stepping thread is told to end before the world is given its weather to keep. While a weather is run in, that thread
+            // takes the lock round its steps again as soon as it has let go of it, and the game waited a tenth of a second and more for its turn.)
             WeatherMap model = _now;
             if (_planet != null || model._started)
                 _generation++;
+            LetGo();
             // (A stepping thread that had stopped belonged to the model now let go: there is nothing left of it to retry.)
             Faults.Clear(Faults.ModelSteps);
             Status = status;
@@ -514,34 +532,31 @@ namespace WeatherSurfaces
 
         private static void Begin(MyPlanet planet)
         {
-            PutBy();        // (the new weather of a planet left for this one: WeatherMap.New.cs)
             _generation++;
             _died = -1;
             _planet = planet;
             bool on = NewWeather.On;
-            ulong seed = on ? Identity(planet) ^ NewMark : Identity(planet);
+            ulong seed = on ? SeedNew(Identity(planet)) : Identity(planet);
 
             // After a hot reload: the weather this planet had in the copy of the plugin before, if that left it (see
             // Shutdown). It is taken up as it stood, on a stepping thread that goes on with the chance where it had
             // got to, and whatever of the ground was still to be read in detail is read from where that had got to.
             // Or else what the world has of it, from an earlier visit or from before another planet was gone to (WeatherMap.Keep.cs).
-            // (The new weather comes through a hot reload and is kept for the planets left last, but not with the world yet.)
-            WeatherMap kept = TakeBack(planet.EntityId, seed, planet.AverageRadius);
-            if (on)
-                LetGo();
-            else
-                kept = Keep(planet.EntityId, seed, planet.AverageRadius, kept);
+            WeatherMap kept = Keep(on, planet.EntityId, seed, planet.AverageRadius, TakeBack(planet.EntityId, seed, planet.AverageRadius));
             if (kept != null)
             {
                 kept._name = planet.StorageName;
                 Setup();
                 _now = kept;
                 Conditions.Clear();
-                Planets.Surveyed(planet.EntityId, kept._lowShare, kept._lowGround);
+                if (kept._seen != null)
+                    Planets.SurveyedBefore(planet.EntityId, kept._lowShare, kept._lowGround);
+                else
+                    Planets.Surveyed(planet.EntityId, kept._lowShare, kept._lowGround);
                 // (Said before its thread is started: the line has a number in it that is worked out from the whole state.)
                 Plugin.Log("Weather model: the weather of \"" + kept._name + "\" is taken up where it was left (" + kept.Print() + ").");
                 int generation = _generation;
-                Task.Factory.StartNew(() => kept.Run(generation, seed, true), TaskCreationOptions.LongRunning);
+                OnItsOwn(() => kept.Run(generation, seed, true));
                 return;
             }
 
@@ -551,15 +566,8 @@ namespace WeatherSurfaces
             var begun = new WeatherMap { _key = planet.EntityId, _radius = planet.AverageRadius, _name = planet.StorageName, _seed = seed, _new = on };
             begun.Inherit(_now);
             Setup();
-            bool left = on && begun.TakeLeft();
             _now = begun;
             Conditions.Clear();
-            if (left)
-            {
-                Planets.SurveyedBefore(planet.EntityId, begun._lowShare, begun._lowGround);
-                int generation = _generation;
-                Task.Factory.StartNew(() => begun.Run(generation, seed, false), TaskCreationOptions.LongRunning);
-            }
         }
 
         // What a model begun again has always found still standing from the one before, until its own reading of the
@@ -923,7 +931,7 @@ namespace WeatherSurfaces
             _started = true;
             int generation = _generation;
             ulong seed = _seed;
-            Task.Factory.StartNew(() => Run(generation, seed, false), TaskCreationOptions.LongRunning);
+            OnItsOwn(() => Run(generation, seed, false));
         }
 
         // The ground in detail: one spot to each fine cell, as many each update as fit in about a
@@ -1558,6 +1566,9 @@ namespace WeatherSurfaces
             bool another = !_new || AnotherMap();
             lock (Sync)
             {
+                // (Let go while this was being made: another planet's weather has begun, and is not to be shown with this one's map.)
+                if (!ReferenceEquals(this, _now))
+                    return;
                 System.Buffer.BlockCopy(Work, 0, Shared, 0, Shared.Length);
                 if (another)
                     _sharedVersion++;
@@ -1972,6 +1983,8 @@ namespace WeatherSurfaces
         // This weather in a few words, with a number that stands for the whole of its state.
         private string Print()
         {
+            if (_seen != null)
+                return _seen.Print();       // (still to be put together, on its own thread)
             return "day " + (_clock / 86400.0).ToString("0.000", CultureInfo.InvariantCulture) + ", " + (_new ? _air.LowCount + " lows" : Swirls.Count + " pressure systems") + ", state " + Mark(Pack());
         }
 

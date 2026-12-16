@@ -164,10 +164,12 @@ namespace WeatherSurfaces
             {
                 if (AnvilCount == Anvils.Length)
                     Array.Resize(ref Anvils, Anvils.Length * 2);
-                // (It spreads the longer it has stood: from a little over the tower's own width to three times that.)
-                float ra = a.Radius * (1.1f + 2.2f * Math.Max(a.Age - 0.35f, 0f) / 0.65f), rb = same ? b.Radius * (1.1f + 2.2f * Math.Max(b.Age - 0.35f, 0f) / 0.65f) : 0f;
+                // (It spreads the longer it has stood: from a little over the tower's own width to four times that, and further yet down the wind.)
+                float ra = a.Radius * (1.5f + 2.5f * Math.Max(a.Age - 0.35f, 0f) / 0.65f), rb = same ? b.Radius * (1.5f + 2.5f * Math.Max(b.Age - 0.35f, 0f) / 0.65f) : 0f;
+                float blows = a.Lean.Length();
                 Anvils[AnvilCount++] = new Swell
                 {
+                    Along = blows > 1e-4f ? a.Lean / blows : Conditions.East(a.Way), Core = Math.Max(a.Radius, 50f),
                     At = Vector3.Normalize(a.Way + a.Lean * (a.Height / rule.Radius)), Moves = moves, Radius = ra, RadiusGrows = (rb - ra) / seconds,
                     More = a.Anvil, MoreGrows = ((same ? b.Anvil : 0f) - a.Anvil) / seconds, Top = a.Base + a.Height, Stretch = 1f + 12f * Math.Min(a.Lean.Length(), 0.25f),
                 };

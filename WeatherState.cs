@@ -17,7 +17,7 @@ namespace WeatherSurfaces
     /// particles as seen from the surface.
     ///     flow = wind velocity + fall velocity - the object's own velocity
     /// </summary>
-    internal static class WeatherState
+    internal static partial class WeatherState
     {
         public const int TypeSnow = 0;
         public const int TypeDust = 1;

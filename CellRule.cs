@@ -54,6 +54,17 @@ namespace WeatherSurfaces
             _frameBoxes.Fill(places, frames, radius, 15f * _rowApart);
         }
 
+        /// <summary>How many times as hard as the weather has it rain and snow come out of a cell: the owner's "Rain and snow" (WeatherState.ModelRain).</summary>
+        public float Rains { get; private set; } = 1f;
+
+        /// <summary>The same rule, and so the same cells, with other rain. It is a new one: what was made by this one goes on by this one.</summary>
+        public CellRule Raining(float rains)
+        {
+            var other = (CellRule)MemberwiseClone();
+            other.Rains = rains;
+            return other;
+        }
+
         public int Patches(int kind) => _patches[kind];
 
         // Place n of so many spread evenly over a sphere, with no poles and no seam: each is a golden turn further round than the last and a little lower.
@@ -456,6 +467,7 @@ namespace WeatherSurfaces
             cell.Anvil = isLarge ? Ease(0.75f, 0.9f, cell.Height / Math.Max(room, 1f)) * Ease(0.3f, 0.5f, cell.Age) * (1f - Ease(0.9f, 1f, cell.Age)) : 0f;
             // Rising air takes time to get up, and the wind higher up carries it off on the way: it leans by the shear over how fast it rises, 12 m/s for a cell of strength 1.
             cell.Lean = Conditions.Along(cell.Way, at.ShearE, at.ShearN) * (0.35f / (12f * (float)Math.Sqrt(Math.Max(strength, 0.4f))));
+            cell.Rain = Math.Min(cell.Rain * Rains, 1f);
         }
 
         // ---- from cells to domes ------------------------------------------------------------------------------------
