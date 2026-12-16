@@ -178,7 +178,10 @@ namespace WeatherSurfaces
         // One anvil from what it is at the beginning of the interval to what it is at its end. One that is not there at one end takes its place there from the other, the wind carrying it.
         private void Hang(CellRule rule, CellField air, ref AnvilShape x, ref AnvilShape y, float seconds)
         {
-            bool atX = x.Amount > 1e-3f, atY = y.Amount > 1e-3f;
+            if (x.Amount <= 1e-3f && y.Amount <= 1e-3f)
+                return;
+            // (Its place and size are known at an end where there is none of it yet or no more, if it is in reach there: CellRule.Anvil.)
+            bool atX = x.Radius > 0f, atY = y.Radius > 0f;
             if (!atX && !atY)
                 return;
             if (AnvilCount == Anvils.Length)
@@ -190,7 +193,7 @@ namespace WeatherSurfaces
             {
                 At = atX ? x.Way : Vector3.Normalize(y.Way - moves * seconds), Moves = moves, Along = one.Along, Stretch = one.Stretch,
                 Radius = one.Radius, RadiusGrows = both ? (y.Radius - x.Radius) / seconds : 0f,
-                More = atX ? x.Amount : 0f, MoreGrows = ((atY ? y.Amount : 0f) - (atX ? x.Amount : 0f)) / seconds,
+                More = x.Amount, MoreGrows = (y.Amount - x.Amount) / seconds,
                 Top = one.Top, TopGrows = both ? (y.Top - x.Top) / seconds : 0f,
                 Core = one.Core, CoreGrows = both ? (y.Core - x.Core) / seconds : 0f,
                 Old = one.Old, OldGrows = both ? (y.Old - x.Old) / seconds : 0f,

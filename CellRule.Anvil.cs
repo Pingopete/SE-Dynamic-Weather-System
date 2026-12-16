@@ -68,15 +68,18 @@ namespace WeatherSurfaces
             float widest = 0.45f * Spacing[2], own = Held(Climb(strength, lid, room, at.Unstable), Tallest[2] * widest);
             // The greatest height it has got to by this age: it climbs until nearly half its life, then stands, then falls together; what it got to stays.
             float reached = own * Mixed(0.4f, 1f, keep) * Mixed(Ease(-0.05f, 0.42f, age), (float)Math.Sqrt(Ease(0f, 0.14f, age)), filled);
-            float amount = Ease(0.75f, 0.9f, reached / Math.Max(room, 1f)) * (1f - Ease(1f, 1f + AnvilOutlives, age)) * Ease(0.002f, 0.02f, low);
+            // (It comes as the tower nears the top of the weather, and spreads out over some minutes: by its height alone it came in two and a half.)
+            float amount = Ease(0.75f, 0.9f, reached / Math.Max(room, 1f)) * Ease(0.25f, 0.5f, age) * (1f - Ease(1f, 1f + AnvilOutlives, age)) * Ease(0.002f, 0.02f, low);
             float there = 1f - Ease(0.6f, 1f, (way - set.Foot).Length() * Radius / Math.Max(set.Reach[2], 1f));
-            if (amount < 1e-3f || there <= 0f)
+            // (Where it is and how large are worked out also before there is any of it, so that the interval it comes in knows where it begins: CloudInterval.Hang.)
+            if (there <= 0f)
                 return anvil;
 
-            // It leans by the shear over how fast its tower rose (Shape), and once the tower is gone the wind up there carries it on: the shear over the wind lower down that its tower's foot goes with.
+            // It leans by the shear over how fast its tower rose (Shape), and as the tower falls together the wind up there takes it away: the shear over the wind lower down that the tower's foot goes with.
+            // (Little by little, from three quarters of the tower's life to a little after its end: begun all at once, the turn in its path was cut short by the straight lines of the intervals, a jump of 175 m.)
             Vector3 shear = Conditions.Along(way, at.ShearE, at.ShearN), lean = shear * (0.35f / (12f * (float)Math.Sqrt(Math.Max(strength, 0.4f))));
             float blows = lean.Length();
-            anvil.Way = Vector3.Normalize(way + lean * (reached / Radius) + shear * (float)(Math.Max(age - 1f, 0f) * period / Radius));
+            anvil.Way = Vector3.Normalize(way + lean * (reached / Radius) + shear * (float)(Drifted(age) * period / Radius));
             anvil.Along = blows > 1e-4f ? lean / blows : Conditions.East(way);
             anvil.Amount = amount;
             anvil.Top = at.Base + reached;
@@ -86,6 +89,14 @@ namespace WeatherSurfaces
             anvil.Stretch = 1f + 12f * Math.Min(blows, 0.25f);
             anvil.Old = Ease(0.62f, 1f + AnvilOutlives, age);
             return anvil;
+        }
+
+        // How far the wind up there has taken an anvil from over its tower's foot, in lives at the shear's speed: it takes it at nothing until 0.75 of the life, at the whole of the shear from 1.1, and between those at a speed that rises smoothly (the integral of Ease).
+        private static float Drifted(float age)
+        {
+            const float from = 0.75f, to = 1.1f;
+            float t = Sat((age - from) / (to - from));
+            return (to - from) * (t * t * t - 0.5f * t * t * t * t) + Math.Max(age - to, 0f);
         }
     }
 }
