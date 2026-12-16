@@ -166,23 +166,5 @@ namespace WeatherSurfaces
                 }
             });
         }
-
-        /// <summary>The maps that the old drawing and everything else of today goes by, from the new weather: r, g, b, a of Map and of Lift as WeatherMap.Fill writes them (Kept is the ground's own: it needs Ts and the lying water, snow and dust).</summary>
-        public void TellOld(Condition[] cells, float lowShare, float liftSpan, float relief, byte[] map, byte[] lift)
-        {
-            float dryLift = 2500f * Depth / 5700f;
-            for (int i = 0; i < N; i++)
-            {
-                Condition c = cells[i]; float showers = Sat(Showers[i] * 6f), rains = Math.Max(c.Steady, Math.Max(0.35f * c.Drizzle, showers));
-                // The old drawing multiplies cloud by its own setting (2.25 as the owner has it), closes at 1 and rains from its layer only over 0.88.
-                map[i * 4] = Byte(0.42f * c.Low + 0.58f * Math.Max(c.Steady, 0.5f * c.Drizzle)); map[i * 4 + 1] = Byte(rains * By.Rain);
-                map[i * 4 + 2] = Byte(0.5f + c.WindE / 80f); map[i * 4 + 3] = Byte(0.5f + c.WindN / 80f);
-                lift[i * 4] = Byte(Math.Max(Land.Height[i], 0f) / liftSpan);
-                lift[i * 4 + 1] = Byte(Over[i] / dryLift);
-                lift[i * 4 + 2] = Byte((0.10f * Math.Min(c.Rising, 1.5f) + 0.30f * Math.Min(c.Rising * c.Unstable, 2.5f) * Sat(Showers[i] * 40f)) / 2f);
-                float climb = (CloudE[i] * RiseE[i] + CloudN[i] * RiseN[i]) / 1.5f; lift[i * 4 + 3] = Byte(Sat(climb) * 0.8f / 1.2f);
-            }
-        }
-        private static byte Byte(float v) { return (byte)(Sat(v) * 255f + 0.5f); }
     }
 }

@@ -7445,7 +7445,7 @@ float4 PSVolumeCopy(VOut i) : SV_Target
             return _rainKnown && frame.GroundKnown;
         }
 
-        /// <summary>Whether the sky has been drawn yet, so that RainOnGround can answer. For the ground fault view's words.</summary>
+        /// <summary>Whether the sky has been drawn yet, so that the rain on the ground can be told. For the ground fault view's words.</summary>
         internal static bool RainKnown => _rainKnown;
 
         private static float Sat(float v) { return v < 0f ? 0f : v > 1f ? 1f : v; }
@@ -7762,30 +7762,6 @@ float4 PSVolumeCopy(VOut i) : SV_Target
             blown = (east * ((about.Z - 0.5f) * 80f) + north * ((about.W - 0.5f) * 80f)) * (Trails(use, fallen, baseAt - rainLow - lifted.X * WeatherMap.GroundLift) * Slower(snowShare));
             float dries = Sat((lifted.Y - 0.35f) / 0.65f);
             return RainsHere(maps, puff, rel + blown, planetW, drift, snowShare) * ramp * (float)Math.Exp(-fallen * dries / (400f * use.Planet.RainHeights));
-        }
-
-        /// <summary>
-        /// How hard it is raining on the ground under a place in the world (the place is put down
-        /// onto the ground as the weather model has it there), and how warm that ground is, in
-        /// degrees. False if it cannot be said yet.
-        /// </summary>
-        public static bool RainOnGround(Vector3D place, out float rate, out float warmth)
-        {
-            rate = 0f;
-            warmth = 10f;
-            if (!RainPlanet(out Vector3D rainCentre, out float rainLow))
-                return false;
-
-            Vector3D rel = place - rainCentre;
-            double r = rel.Length();
-            if (r < 1.0)
-                return false;
-
-            Vector3 way = (Vector3)(rel / r);
-            float u = (float)(Math.Atan2(way.Z, way.X) / (Math.PI * 2.0) + 0.5), v = (float)(0.5 - Math.Asin(MathHelper.Clamp(way.Y, -1f, 1f)) / Math.PI);
-            float ground = rainLow + LiftEased(u, v, 4).X * WeatherMap.GroundLift;
-            warmth = WeatherMap.WarmthAt(way);
-            return RainAt(rainCentre + (Vector3D)way * ground, out rate);
         }
 
         // ---- rain seen falling close to the camera ---------------------------------------------------------------

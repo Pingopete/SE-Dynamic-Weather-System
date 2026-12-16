@@ -1541,16 +1541,6 @@ namespace WeatherSurfaces
             return top + (bottom - top) * fy;
         }
 
-        /// <summary>How warm the ground is in a direction from the planet's middle, in degrees, as the sun has left it just now.</summary>
-        public static float WarmthAt(Vector3 way)
-        {
-            float lat = (float)Math.Asin(MathHelper.Clamp(way.Y, -1f, 1f)), lon = (float)Math.Atan2(way.Z, way.X);
-            float fx = (lon + MathHelper.Pi) / MathHelper.TwoPi * FineW - 0.5f, fy = (0.5f - lat / MathHelper.Pi) * FineH - 0.5f;
-            WeatherMap model = _now;
-            return Between(model.Warm, FineW, FineH, fx, fy)
-                + 14f * Swing(Between(model.Heat, FineW, FineH, fx, fy), Resolved.Now.DailyHeating);
-        }
-
         // How dry the air is at a cell, as the drawing is told it: 0 holding all it can, 1 bone dry.
         //
         // By how much water the air has against how much it could hold, cold as it is. Cold air cannot hold much: at ten
