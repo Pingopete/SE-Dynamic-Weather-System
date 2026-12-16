@@ -14,8 +14,8 @@
 # -Coarse: the weather begins on the first, coarse reading of the ground, and the finer ones come in while it runs, at time speed 1 and at 120:
 #         what is shown may not jump.
 #
-# Usage:  powershell -ExecutionPolicy Bypass -File tools\weather-list.ps1 -Ground <folder> [-Only EarthLike,Satreus] [-Days 8] [-Radius <m>] [-Day 7200] [-First] [-Coarse]
-#         -Days: so many times two hours of the weather's. -Day: how long the sun takes to go round, seconds (86400; 0: it stands still). -Radius: every planet at this size instead of its own; several with commas (10000,60000,250000,1000000).
+# Usage:  powershell -ExecutionPolicy Bypass -File tools\weather-list.ps1 -Ground <folder> [-Only EarthLike,Satreus] [-Days 8] [-Radius <m>] [-Day 7200] [-Tilted] [-First] [-Coarse]
+#         -Days: so many times two hours of the weather's. -Day: how long the sun takes to go round, seconds (86400; 0: it stands still). -Tilted: it goes round a line well away from the poles of the map. -Radius: every planet at this size instead of its own; several with commas (10000,60000,250000,1000000).
 # The last line is WEATHER LIST PASSED or WEATHER LIST FAILED.
 param(
     [string]$Ground = "",
@@ -26,6 +26,7 @@ param(
     [double]$Days = 8,
     [string]$Radius = "0",
     [double]$Day = 7200,
+    [switch]$Tilted,
     [switch]$First,
     [switch]$Coarse
 )
@@ -62,6 +63,7 @@ $map = $plugin.GetType("WeatherSurfaces.WeatherMap")
 $sky = $plugin.GetType("WeatherSurfaces.Sky")
 $sky.GetField("TestNew", $static).SetValue($null, [single]1)
 $sky.GetField("TestDay", $static).SetValue($null, [Convert]::ChangeType($Day, $sky.GetField("TestDay", $static).FieldType))
+$sky.GetField("TestTilted", $static).SetValue($null, [bool]$Tilted)
 
 # What a definition says, as text; or what the game takes where it says nothing.
 function Says($node, [string]$path, [string]$none) { $found = $node.SelectSingleNode($path); if ($found -and $found.InnerText.Trim()) { $found.InnerText.Trim() } else { $none } }

@@ -47,6 +47,9 @@ namespace WeatherSurfaces
         // "Cloud depth" is not asked: that one counts from the cloud base, and an old setting is not to mean something new.)
         private const float NewDepth = 5700f;
 
+        // How much of the way from the low ground up to where the game's air ends the tallest storms may reach. (The same as for today's: PlanetFactors.TopsUnder.)
+        private const float TopsUnder = 0.95f;
+
         // The quick start: how many times over the air has time to go one radius of the planet (the model's crossing), and the
         // most steps it may take. On a large planet four crossings are more steps than there is time for: it begins from a
         // first state near what it will settle to, with lows of every age, and goes on settling as it runs. A hundred steps are
@@ -434,6 +437,9 @@ namespace WeatherSurfaces
             into.Radius = _radius;
             into.LowGround = _key == 0L ? Planets.Now.LowGround : _lowGround;       // (a made-up planet's is in its made-up record)
             into.Depth = _air.Depth;
+            PlanetFacts facts = Planets.Now.Sky;
+            if (facts != null && (_key == 0L || facts.Key == _key))
+                _air.Ends = TopsUnder * (facts.Radius + facts.AirLimit - into.LowGround);
 
             // (By a few threads at once, as today's are filled: this is wanted soon, and is the same for any number of them.)
             int threads = _air.Threads;
@@ -472,6 +478,14 @@ namespace WeatherSurfaces
             into.InOrder();
             GivenOut();         // (before they are, and not after: so whatever is seen of them has been noted, whenever a save comes)
             long now = _time.Now;
+            bool there = Conditions.Stands(_key, _seed, now, out double shown, out _);
+            if (!there && double.IsNaN(_shownFrom))
+            {
+                // (What was shown has been let go of since it was last looked at. It begins again at its present: as a step like any other it would be the first one there is, and nobody would tell its clock how to run.)
+                lock (Time)
+                    _shownFrom = _clock + _owed;
+            }
+
             if (!double.IsNaN(_shownFrom))
             {
                 Conditions.Begin(into, _shownFrom, _paceTold, now, _before);
@@ -479,11 +493,7 @@ namespace WeatherSurfaces
                 _shownFrom = double.NaN;
             }
             else
-            {
-                // (What the owner has just set is shown at once, if it would be more than two seconds before the clock that is shown comes to this step.)
-                bool alone = _set && Conditions.Stands(_key, _seed, now, out double shown, out _) && _clock - shown > 2.0 * Speed;
-                Conditions.Publish(into, now, alone);
-            }
+                Conditions.Publish(into, now, _set && _clock - shown > 2.0 * Speed);      // (what the owner has just set is shown at once, if it would be more than two seconds before the clock that is shown comes to this step)
 
             _set = false;
         }
@@ -722,9 +732,16 @@ namespace WeatherSurfaces
 
         // ---- outside the game -----------------------------------------------------------------------------------------
 
-        // The made-up planet's sun for the checks: the owner's worlds' own, or another day (Sky.TestDay).
+        // The made-up planet's sun for the checks: the owner's worlds' own, or another day (Sky.TestDay), or a path that goes round another line than the planet's poles (Sky.TestTilted).
         private static SunPath TestPath()
         {
+            if (Sky.TestTilted)
+            {
+                // (The game's stock direction, which a world made from an empty one keeps, and the line the game makes of it. It leans 45 degrees: see SunPath.)
+                Vector3D from = Vector3D.Normalize(new Vector3D(0.339467, 0.709795, -0.617213));
+                return new SunPath(Vector3D.Cross(Vector3D.Cross(from, Vector3D.Up), from), from, Sky.TestDay);
+            }
+
             return Sky.TestDay == 7200f ? SunPath.MadeUp : new SunPath(Vector3D.Up, Vector3D.Backward, Sky.TestDay);
         }
 
@@ -779,6 +796,9 @@ namespace WeatherSurfaces
     {
         /// <summary>For the checks: the length of the made-up planet's day, seconds (0: its sun stands still), and how much air it has against the stock planet. For the new model only.</summary>
         public static float TestDay = 7200f, TestAir = 1f;
+
+        /// <summary>For the checks: the made-up planet's sun goes round a line well away from the poles of its map.</summary>
+        public static bool TestTilted;
 
         /// <summary>For the checks: a file with a real planet's ground in it (tools\survey-list.ps1 -Save), for the new model to run on in place of the made-up planet's. Its heights go with the radius.</summary>
         public static string TestGround = "";
