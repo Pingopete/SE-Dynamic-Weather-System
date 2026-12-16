@@ -30,6 +30,9 @@ namespace WeatherSurfaces
         // worked out ten seconds ahead: CloudCells.Begin), and of the player's time what the cells look ahead and a bit more.
         private const double AheadLeast = 12.0, AheadReal = 0.6;
 
+        // So far ahead it may stay when the clock is slowed: two minutes of the weather's time on any planet, or two steps if those are longer.
+        private const double AheadStays = 120.0;
+
         /// <summary>The computer's clock and the world's, and a rest from work, for the thread that steps. (The check of the pace puts made-up ones in their place: WeatherMap.PaceCheck.cs.)</summary>
         private class Timepiece
         {
@@ -74,7 +77,13 @@ namespace WeatherSurfaces
         // How far ahead the model is to be at this time speed, in seconds of the weather's.
         private double Ahead(float speed)
         {
-            return Math.Max(AheadLeast, speed * Math.Max(AheadReal, 2.5 * _needs));
+            double ahead = speed * Math.Max(AheadReal, 2.5 * _needs);
+
+            // (On a small planet the steps are short, and at a fast clock there are more of them in a second than hand-overs. What is known then
+            // goes down by a fifth of a second of the player's before it is added to, and the cells want theirs all the same: CloudCells.Begin.)
+            if (speed > 5f * _air.Dt)
+                ahead = Math.Max(ahead, Math.Min(0.5 * speed, 400.0) + 0.3 * speed);
+            return Math.Max(AheadLeast, ahead);
         }
 
         // The weather goes on by the clock, step by step.
@@ -206,7 +215,7 @@ namespace WeatherSurfaces
             // A clock that was very fast has the model a long way ahead: at 2,000, twenty minutes. If it stopped running fast at
             // once it would be twenty minutes of the player's before the model took another step, with the sun and the settings
             // of today. So it runs down to a slower speed within a second or two, over as much of that way as is too much.
-            double over = speed > 0f ? _clock - shown - Ahead(speed) - 2.0 * _ordinary : 0.0;
+            double over = speed > 0f ? _clock - shown - Ahead(speed) - Math.Max(2.0 * _ordinary, AheadStays) : 0.0;
             if (over > 0.0)
                 pace = Math.Max(pace, Math.Min(_paceRan, speed + 40.0 * Math.Sqrt(over)));
 

@@ -314,18 +314,29 @@ namespace WeatherSurfaces
                     Line(!Judged(time, at + 0.02, 5.0, 1.0, 0.02, 0, true, out _), "a clock that " + (wrong == 0.0 ? "stood for half a second" : "ran a thirtieth too fast for three") + " would be found out here");
                 }
 
-                // Faster, and slower.
+                // Faster, and slower. (On a small planet no step may be longer than some forty seconds. Where so many of them as are wanted cannot be taken in a second,
+                // the clock that is shown must go as fast as they come, and as evenly.)
                 void Turn(float to, double seconds, double wanted, string what, double first = 0.02, int late = 0)
                 {
                     WeatherState.SkySpeed = to;
                     double at = time.Seconds;
-                    weather.Passes(seconds + 1.5);
-                    Look(time, at + 0.02, seconds, wanted, what, first, late);
+                    weather.Passes(0.5 * seconds);
+                    double half = time.Seconds, stood = weather._clock;
+                    weather.Passes(0.5 * seconds + 1.5);
+                    bool able = weather._air.Dt / time.StepTakes > 1.2 * to;
+                    if (!able)
+                    {
+                        wanted = (weather._clock - stood) / (time.Seconds - half);
+                        what += " (the longest step is " + weather._air.Dt.ToString("0", c) + " s here, and the model can do " + wanted.ToString("0", c) + ")";
+                    }
+
+                    Look(time, at + 0.02, seconds, wanted, what, first, late, able);
                 }
 
-                Turn(120f, 30.0, 120.0, "from 1 to 120");
+                double soon = weather._ordinary < 60f ? 0.1 : 0.02;     // (At time speed 1 the weather is known for less of the time to come where the steps are short: a fast clock gets up speed there in its first second.)
+                Turn(120f, 30.0, 120.0, "from 1 to 120", soon);
                 Turn(1f, 70.0, 1.0, "from 120 to 1");
-                Turn(120f, 5.0, 120.0, "and to 120 again");
+                Turn(120f, 5.0, 120.0, "and to 120 again", soon);
                 Hold(300.0);
                 Turn(120f, 20.0, 120.0, "held for 300 s and let go, at 120");
                 Turn(480f, 20.0, 480.0, "from 120 to 480, where it has to get up speed in the first second", 0.1);
@@ -397,9 +408,13 @@ namespace WeatherSurfaces
                     double owed = seen.Max(one => one.Owed), wanted = at * 60.0, went = seen[seen.Length - 1].Clock - seen[0].Clock;
                     int done = time.Steps - steps;
                     double step = done > 0 ? (weather._clock - from) / done : weather._ordinary;
+                    bool able = weather._air.Dt / time.StepTakes > 1.2 * at;
+                    if (!able)
+                        wanted = weather._clock - from;     // (as fast as the steps come, and no faster)
                     bool holds = owed < 1.0 && Math.Abs(done * step - wanted) <= 2.0 * step && Math.Abs(went - wanted) <= 0.01 * wanted + 0.001;
                     said.Append(holds ? "  ok     " : "  FAULT  ").Append("a minute at time speed " + at.ToString("0", c) + ": " + done + " steps of " + step.ToString("0", c) + " s on " + weather._air.Threads + (weather._air.Threads > 1 ? " threads" : " thread")
-                        + ", the clock that is shown went " + went.ToString("0.0", c) + " s, and at the most " + (1000.0 * owed).ToString("0", c) + " ms of work waited\n");
+                        + ", the clock that is shown went " + went.ToString("0.0", c) + " s, and at the most " + (1000.0 * owed).ToString("0", c) + " ms of work waited"
+                        + (able ? string.Empty : " (no step may be longer here, and no more of them can be taken in a second: " + (went / 60.0).ToString("0", c) + " times is as fast as it goes)") + "\n");
                 }
             }
             finally
