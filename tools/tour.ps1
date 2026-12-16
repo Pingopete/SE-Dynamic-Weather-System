@@ -128,7 +128,7 @@ foreach ($name in ($Places -split "," | Where-Object { $_ })) {
     $began = Get-Date
     $said = $tour.GetMethod("Draw", $all).Invoke($null, @([string]$name, [string]$path))
     $block.SetValue($null, [float]0)
-    Write-Output ("{0}: {1} ({2:0} s)" -f $name, ($said -split "`n" | Where-Object { $_ -match "^ok|as the game shows|the walk:|^[a-z]" } | ForEach-Object { $_.Trim() }) -join "; ", ((Get-Date) - $began).TotalSeconds)
+    Write-Output ("{0}: {1} ({2:0} s)" -f $name, (($said -split "`n" | Where-Object { $_ -match "^ok|as the game shows|the walk:|^[a-z]" } | ForEach-Object { $_.Trim() }) -join "; "), ((Get-Date) - $began).TotalSeconds)
     $paths += $path; $says += $lines[$name]
     $n = 0
     foreach ($other in ($Vary -split ";" | Where-Object { $_ })) {

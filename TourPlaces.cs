@@ -474,11 +474,14 @@ namespace WeatherSurfaces
                     Put(into, cold == 1 ? "cold" : "warm", cold == 1 ? "Along its cold front, 2 km away at the cloud's height" : "Along its warm front, 2 km away at the cloud's height", stands, height, Pitched(looks, stands, -1f), light, front, lit ? " (The sun was lifted for the picture.)" : "");
                 }
 
-                if (Best((i, way, up, morning) =>
-                    {
-                        float off = (way - at).Length() * _low;
-                        return off < 4.5f * size && _air.Cover[i] > 0.8f && _air.Land.Height[i] < _view.At(way).Base - 500f && _air.Land.Steep[i] < 0.35f ? _air.Steady[i] : 0f;
-                    }, out Vector3 wet))
+                // (Rain and not snow. Round a low far from the equator there may be none: then wherever on the planet it rains hardest.)
+                float Rains(int i, Vector3 way)
+                {
+                    Condition c = _view.At(way);
+                    return _air.Steady[i] > 0.15f && c.Snow < 0.3f && _air.Cover[i] > 0.8f && _air.Land.Height[i] < c.Base - 500f && _air.Land.Steep[i] < 0.35f ? _air.Steady[i] : 0f;
+                }
+
+                if (Best((i, way, up, morning) => (way - at).Length() * _low < 4.5f * size ? Rains(i, way) : 0f, out Vector3 wet) || Best((i, way, up, morning) => Rains(i, way) * (up > 0.3f ? 1f : 0.5f), out wet))
                 {
                     Vector3 light = Lifted(wet, 25f, out bool lit), way = Conditions.North(wet);
                     float least = 1e9f;
