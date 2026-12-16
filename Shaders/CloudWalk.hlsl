@@ -148,16 +148,20 @@
             LookRise = 0.0;
             [branch] if (icy)
             {
-                if (d <= 0.002)
+                // (Left out only where all of the stretch together could not be seen. Ice is thin and the stretches are long: by how thin it is alone, every fibre ended in a hard rim.)
+                if (d * 0.008 * ground.w * stride <= 0.0005)
                     continue;
-                // (Its light is asked for in the middle of what it has of the sheet. From orbit the middle of the stretch itself is kilometres over the sheet or under it, by turns: the sheet had bright rings round the point below the camera.)
-                p += LookWay * IceOff;
-                rel += LookWay * IceOff;
-                t += stride * IceOff * upward;
+                // (Its light is asked for in the middle of what it has of the sheet, or, where the ice is so thick that it is not seen through, half as far in as hides a thing: by the
+                // towers an anvil was dark from above. From orbit the middle of the stretch itself is kilometres over the sheet or under it, by turns: the sheet had bright rings round the point below the camera.)
+                float halfIn = 0.5 * IceLong * stride, seenTo = 0.35 * max(IceLong, 0.01) / (0.008 * ground.w * d), off = IceOff * upward - max(halfIn - seenTo, 0.0) / stride;
+                p += LookWay * (off * upward);
+                rel += LookWay * (off * upward);
+                t += stride * off;
             }
             else
             {
-                if (d <= 0.002)
+                // (Thin cloud far off counts too, where a step through it is long: what there is of it in so many metres has to be next to nothing.)
+                if (d <= 0.002 / max(0.008 * ground.w * ordinary, 1.0))
                 {
                     // Clear here: on, by as far as it is to the nearest cloud.
                     inside = false;

@@ -256,9 +256,9 @@ float EvenAt(Place a)
 // The cloud at a place together with that share. Where the share is the thicker of the two the walk is told that there is no surface to look for; and nobody may go over it because the nearest whole cloud is far off.
 float WithThin(float cloud, float thin, Place a)
 {
-    if (a.even.x > 0.0005)
+    if (a.even.x > 0.00005)
         CloudFree = min(CloudFree, max(max(a.z - a.even.y, -a.z), 0.0));
-    [branch] if (thin > 0.002 && thin > cloud)
+    [branch] if (thin > 0.00002 && thin > cloud)
     {
         CloudIn = 0.0;
         CloudHard = max(0.3 * a.even.y, 1.0);
@@ -466,13 +466,14 @@ float4 HighMap(float3 p)
     return h;
 }
 
-// Where on the asker's stretch the sheet was found by the last HighAt: so much of LookWay on from its middle, -0.5 to 0.5.
-static float IceOff = 0.0;
+// Where on the asker's stretch the sheet was found by the last HighAt: so much of LookWay on from its middle, -0.5 to 0.5; and how much of the stretch lies in it.
+static float IceOff = 0.0, IceLong = 1.0;
 
 // The high sheet and the anvils at a place: how thick, 1 a full sheet. Ice: it is thinner than cloud of drops (nestX.y). One look at a map, where its fibres are drawn already (PSVeil).
 float HighAt(float3 p)
 {
     IceOff = 0.0;
+    IceLong = 1.0;
     float4 h = HighMap(p);
     float high = length(p) - nestG.x, deep = max(h.z, 1.0), y = (high - h.y) / deep, rises = 0.5 * LookRise / deep, from = saturate(y - rises), to = saturate(y + rises);
     [branch] if (rises > 0.01 && to > from)
@@ -490,12 +491,14 @@ float HighAt(float3 p)
             to = saturate(y + rises);
             IceOff = (0.5 * (from + to) - y) / (2.0 * rises);
         }
+
+        IceLong = saturate((to - from) / (2.0 * rises));
     }
 
     // (It is cloud too: no going over it because the nearest low cloud is far off.)
     if (h.w > 0.002)
         CloudFree = min(CloudFree, max(max(high - h.y - deep, h.y - high), 0.0));
-    [branch] if (h.x <= 0.002 || to <= 0.0 || from >= 1.0)
+    [branch] if (h.x <= 0.0001 || to <= 0.0 || from >= 1.0)
         return 0.0;
     // (Coming up over its lowest quarter, going over its upper half: at the place, or the mean over the stretch.)
     return h.x * (rises > 0.01 ? (HighUpTo(to) - HighUpTo(from)) / (2.0 * rises) : saturate(y * 4.0) * saturate((1.0 - y) * 2.0));
