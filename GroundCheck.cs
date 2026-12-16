@@ -33,6 +33,11 @@ namespace WeatherSurfaces
         /// <summary>Only what is drawn: the shader against the processor, and the pictures. (So that the graphics card is not held for what does not need it.)</summary>
         internal static bool OnlyDrawn;
 
+        // The parts to run, by the names of their methods (Rule, ByHand, Reading, Weather, Falls, NearFalls, Nearby, Kept, NoNumbers, Card), or all of them if empty.
+        internal static string Only = string.Empty;
+
+        private static bool Wants(string part) => Only.Length == 0 || ("," + Only.Replace(" ", string.Empty) + ",").IndexOf("," + part + ",", StringComparison.OrdinalIgnoreCase) >= 0;
+
         private static CultureInfo Plain => CultureInfo.InvariantCulture;
 
         private static void Say(string line) { _said.Add(line); }
@@ -58,17 +63,27 @@ namespace WeatherSurfaces
                     }
                     else
                     {
-                        Rule();
-                        ByHand();
-                        Reading();
-                        lies = Weather(folder);
-                        Falls();
-                        NearFalls(folder);
-                        Nearby();
-                        NoNumbers();
+                        if (Wants("Rule"))
+                            Rule();
+                        if (Wants("ByHand"))
+                            ByHand();
+                        if (Wants("Reading"))
+                            Reading();
+                        lies = Wants("Weather") ? Weather(folder) : null;
+                        if (Wants("Falls"))
+                            Falls();
+                        if (Wants("NearFalls"))
+                            NearFalls(folder);
+                        if (Wants("Nearby"))
+                            Nearby();
+                        if (Wants("Kept"))
+                            Kept();
+                        if (Wants("NoNumbers"))
+                            NoNumbers();
                     }
 
-                    Card(stub, overlay, folder, hardware, lies);
+                    if (Wants("Card"))
+                        Card(stub, overlay, folder, hardware, lies ?? HalfADay(120, out _, null, null, out _));
                 }
                 catch (Exception ex)
                 {
@@ -1304,15 +1319,16 @@ namespace WeatherSurfaces
             for (int n = 0; n < store.Squares.Length; n++)
             {
                 GroundRecord.Square one = store.Squares[n], above = n > 0 ? store.Squares[n - 1] : null;
+                // (While the snow lies by height, that of the sixteen is read at the height of the cell over them: the record's own reckoning of it.)
+                float[] means = GroundRecord.TestMeans(store, n);
                 for (int j = 0; j < GroundRecord.Square.Parents; j++)
                 for (int i = 0; i < GroundRecord.Square.Parents; i++)
                 {
-                    double wet = 0.0, snow = 0.0, dust = 0.0;
+                    double wet = 0.0, dust = 0.0, snow = means[(i + j * GroundRecord.Square.Parents) * 3 + 1];
                     for (int c = 0; c < 16; c++)
                     {
                         int from = GroundRecord.Square.At(one.X + i * 4 + c % 4, one.Y + j * 4 + c / 4);
                         wet += one.Wet[from] / 16.0;
-                        snow += one.Snow[from] / 16.0;
                         dust += one.Dust[from] / 16.0;
                     }
 

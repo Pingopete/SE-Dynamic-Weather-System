@@ -261,8 +261,10 @@ namespace WeatherSurfaces
                 low = up = Math.Max(up, rise.Ground + half);
             else
             {
-                low = Math.Min(low, rise.Ground - half);
-                up = Math.Max(up, rise.Ground + half);
+                // (Where the cell's own ground is over the height from which the cover would be whole, and yet it has only some, or under the
+                // foot and has some all the same, it is not by height that it lies in patches there: it lies so at every height.)
+                low = low > rise.Ground - half ? rise.Least : low;
+                up = up < rise.Ground + half ? rise.Most : up;
             }
 
             foot = Out(low, rise);
@@ -360,25 +362,83 @@ namespace WeatherSurfaces
             return rise;
         }
 
-        // What a small cell that has just come into a square begins with: what is read there, at its own height, on the level above (`Nine`, of which the
-        // weights are `Sixteen` from `first` on). The edges of the snow are as high as those round it have them.
+        // What a small cell that has just come into a square begins with: what is read there on the level above (`Nine`, of which the weights are
+        // `Sixteen` from `first` on), at its own height, and at every other height as near as its foot and line can give it (Fit).
         private static void LayLines(Looks looks, Square one, int column, int row, float[] snow, float[] foot, float[] line, int first, int at)
         {
             Rise rise = RiseOf(looks, one, column, row);
-            float edge = Edge * rise.Degree, lies = 0f, low = 0f, up = 0f;
             for (int c = 0; c < 9; c++)
             {
-                float counts = Sixteen[first + c];
                 int from = Nine[c];
-                lies += SnowAt(snow[from], foot[from], line[from], rise.Ground, edge) * counts;
-                low += MathHelper.Clamp(foot[from], rise.Least, rise.Most) * counts;
-                up += MathHelper.Clamp(line[from], rise.Least, rise.Most) * counts;
+                MixSnow[c] = snow[from];
+                MixFoot[c] = foot[from];
+                MixLine[c] = line[from];
+                MixCounts[c] = Sixteen[first + c];
             }
 
-            one.Snow[at] = Whole(lies);
-            one.Foot[at] = low;
-            one.Line[at] = up;
-            Right(ref one.Foot[at], ref one.Line[at], one.Snow[at], rise);
+            _mixed = 9;
+            one.Snow[at] = Whole(Mixed(rise.Ground, Edge * rise.Degree));
+            Fit(rise, one.Snow[at], out one.Foot[at], out one.Line[at]);
+        }
+
+        // ---- one piece of ground as the mean of others -------------------------------------------------------------
+        //
+        // A small cell is begun from the nine cells above it, and a cell above goes by the sixteen under it. Each of those has its own
+        // snow by height, and the one made of them is to have at every height the mean of what they have there. Three numbers cannot
+        // always give that, but they give it at the cell's own height, and the foot and the line where the mean has come half way
+        // up from nothing to it and from it to a whole cover. Their mean edges were not that: the mean of a line at the foot of a
+        // mountain and of one out of all ground over the next one is a line half way up, which none of them has, and it was laying
+        // snow on warm slopes as squares came and went.
+
+        private static readonly float[] MixSnow = new float[16], MixFoot = new float[16], MixLine = new float[16], MixCounts = new float[16];     // (the pass only)
+        private static int _mixed;
+
+        // How much of the ground at a height is under snow, as the mixed ones have it between them. It grows with the height.
+        private static float Mixed(float height, float edge)
+        {
+            float sum = 0f;
+            for (int c = 0; c < _mixed; c++)
+                sum += MixCounts[c] * SnowAt(MixSnow[c], MixFoot[c], MixLine[c], height, edge);
+            return sum;
+        }
+
+        // The height between `low` and `high` at which the mixed snow comes to `share` (to a five-thousandth of the way).
+        private static float Where(float share, float low, float high, float edge)
+        {
+            for (int n = 0; n < 13; n++)
+            {
+                float middle = 0.5f * (low + high);
+                if (Mixed(middle, edge) < share)
+                    low = middle;
+                else
+                    high = middle;
+            }
+
+            return 0.5f * (low + high);
+        }
+
+        // The foot and the line of the mixed snow, for a cell that has `snow` at its own height.
+        private static void Fit(in Rise rise, float snow, out float foot, out float line)
+        {
+            float edge = Edge * rise.Degree, half = 0.5f * edge, least = rise.Least, most = rise.Most, low, up;
+            if (snow >= 1f)
+            {
+                low = up = Mixed(least, edge) >= 0.5f ? least : Where(0.5f, least, Math.Max(rise.Ground - half, least), edge);
+            }
+            else if (snow <= 0f)
+            {
+                low = up = Mixed(most, edge) < 0.5f ? most : Where(0.5f, Math.Min(rise.Ground + half, most), most, edge);
+            }
+            else
+            {
+                float top = 0.5f * (1f + snow);
+                low = Mixed(least, edge) >= 0.5f * snow ? least : Where(0.5f * snow, least, Math.Max(rise.Ground - half, least), edge);
+                up = Mixed(most, edge) < top ? most : Where(top, Math.Min(rise.Ground + half, most), most, edge) - half * snow;
+            }
+
+            foot = low;
+            line = up;
+            Right(ref foot, ref line, snow, rise);
         }
 
         // The mean foot and line of every sixteen cells of a square, for the cell over them.
@@ -405,24 +465,27 @@ namespace WeatherSurfaces
             }
         }
 
-        // The cell over sixteen: its foot and its line go as far as theirs have gone, and come nearer to theirs with it. (`at`: the cell; `from`: which sixteen.)
-        private static void CarryLines(Looks looks, Square one, float[] foot, float[] line, float snow, in Rise rise, int at, int from)
+        // The cell over sixteen, when they have changed: its foot and its line are what theirs give between them (Fit), with its own snow. (`at`: the cell; `i`, `j`: which sixteen.)
+        private static void CarryLines(Square one, float[] foot, float[] line, float snow, in Rise rise, int at, int i, int j)
         {
-            float low = MathHelper.Clamp(foot[at], rise.Least, rise.Most), up = MathHelper.Clamp(line[at], rise.Least, rise.Most);
-            Goes(ref low, one.BeforeLines[from], LinesNow[from], rise);
-            Goes(ref up, one.BeforeLines[from + 1], LinesNow[from + 1], rise);
-            Right(ref low, ref up, snow, rise);
-            foot[at] = low;
-            line[at] = up;
+            for (int b = 0, c = 0; b < Square.Finer; b++)
+            {
+                int from = Square.At(one.X + i * Square.Finer, one.Y + j * Square.Finer + b);
+                for (int a = 0; a < Square.Finer; a++, from++, c++)
+                {
+                    MixSnow[c] = one.Snow[from];
+                    MixFoot[c] = one.Foot[from];
+                    MixLine[c] = one.Line[from];
+                    MixCounts[c] = 1f / 16f;
+                }
+            }
+
+            _mixed = 16;
+            Fit(rise, snow, out foot[at], out line[at]);
         }
 
-        private static void Goes(ref float height, float before, float now, in Rise rise)
-        {
-            if (now == before)
-                return;
-            height += now - before;
-            height += (now - height) * Math.Min(Math.Abs(now - before) / (Edge * rise.Degree), 1f);
-        }
+        // The height of the ground of the cell over sixteen, which the mean of their snow is taken at (Means).
+        private static float GroundOver(Looks looks, Square above, int column, int row) => above == null ? looks.Height[CellOf(null, column, row)] : RiseOf(looks, above, column, row).Ground;
 
         private static readonly float[] LinesNow = new float[Square.Parents * Square.Parents * 2];       // (the pass only)
     }

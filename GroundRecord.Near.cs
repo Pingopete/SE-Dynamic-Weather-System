@@ -462,7 +462,7 @@ namespace WeatherSurfaces
             foreach (Square one in squares)
                 if (one.There)
                 {
-                    Means(one, one.Before);
+                    Means(ask.Store, looks, one, lined, one.Before);
                     if (lined)
                         MeanLines(looks, one, one.BeforeLines);
                 }
@@ -552,19 +552,24 @@ namespace WeatherSurfaces
         }
 
         // The mean of every sixteen cells of a square: what lies on the cell above each. (Added up in double, so that sixteen alike come to exactly what each of them is.)
-        private static void Means(Square of, float[] into)
+        // While the snow lies by height, that of the sixteen is read at the height of the cell above, where its own amount is.
+        private static void Means(Store store, Looks looks, Square of, bool lined, float[] into)
         {
+            int level = Array.IndexOf(store.Squares, of);
+            Square above = level > 0 ? store.Squares[level - 1] : null;
+            float edge = lined ? Edge * looks.Degree : 0f;
             for (int j = 0, to = 0; j < Square.Parents; j++)
             for (int i = 0; i < Square.Parents; i++, to += 3)
             {
                 double wet = 0.0, snow = 0.0, dust = 0.0;
+                float ground = lined ? GroundOver(looks, above, of.X / Square.Finer + i & ((above == null ? Wide : above.Round) - 1), of.Y / Square.Finer + j) : 0f;
                 for (int b = 0; b < Square.Finer; b++)
                 {
                     int from = Square.At(of.X + i * Square.Finer, of.Y + j * Square.Finer + b);
                     for (int a = 0; a < Square.Finer; a++, from++)
                     {
                         wet += of.Wet[from];
-                        snow += of.Snow[from];
+                        snow += lined ? SnowAt(of.Snow[from], of.Foot[from], of.Line[from], ground, edge) : of.Snow[from];
                         dust += of.Dust[from];
                     }
                 }
@@ -581,7 +586,7 @@ namespace WeatherSurfaces
             Square one = store.Squares[n], above = n > 0 ? store.Squares[n - 1] : null;
             float[] wet = above == null ? store.Wet : above.Wet, snow = above == null ? store.Snow : above.Snow, dust = above == null ? store.Dust : above.Dust;
             float[] foot = above == null ? store.Foot : above.Foot, line = above == null ? store.Line : above.Line;
-            Means(one, MeansNow);
+            Means(store, looks, one, lined, MeansNow);
             if (lined)
                 MeanLines(looks, one, LinesNow);
             for (int j = 0, from = 0; j < Square.Parents; j++)
@@ -592,7 +597,7 @@ namespace WeatherSurfaces
                 snow[at] = Follows(snow[at], one.Before[from + 1], MeansNow[from + 1]);
                 dust[at] = Follows(dust[at], one.Before[from + 2], MeansNow[from + 2]);
                 if (lined && (one.Before[from + 1] != MeansNow[from + 1] || one.BeforeLines[lines] != LinesNow[lines] || one.BeforeLines[lines + 1] != LinesNow[lines + 1]))
-                    CarryLines(looks, one, foot, line, snow[at], above == null ? RiseOf(looks, at) : RiseOf(looks, above, column, row), at, lines);
+                    CarryLines(one, foot, line, snow[at], above == null ? RiseOf(looks, at) : RiseOf(looks, above, column, row), at, i, j);
                 // (Where no snow lies any more nobody knows what wind it came in.)
                 if (above == null && snow[at] <= 0f && (!lined || line[at] >= Nowhere))
                     store.FromE[at] = store.FromN[at] = 0f;
@@ -600,6 +605,15 @@ namespace WeatherSurfaces
         }
 
         private static readonly float[] MeansNow = new float[Square.Parents * Square.Parents * 3];       // (the pass only)
+
+        /// <summary>(For the check, between passes.) What the cells over the sixteen of each block of a level's square are to follow (Means): wet, snow and dust, three to a block, row by row.</summary>
+        internal static float[] TestMeans(Store store, int level)
+        {
+            var into = new float[Square.Parents * Square.Parents * 3];
+            Looks looks = _looks;
+            Means(store, looks, store.Squares[level], store.Lined && looks != null && looks.Surveyed != null && looks.Height != null, into);
+            return into;
+        }
 
         /// <summary>
         /// A cell by how the mean of the sixteen it covers has changed. If it was their mean it is their mean again, exactly. If it
