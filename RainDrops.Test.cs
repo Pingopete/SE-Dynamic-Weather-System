@@ -17,6 +17,8 @@ namespace WeatherSurfaces
         //   TestLamp      how bright a lamp to the right of the camera is that shines across the view (0: none).
         //   TestDropStep  seconds of rain between one measured frame and the next (TestFlicker).
         //   TestNoDrops   1: none are drawn, with all else as it is with them (for tools\fault-check.ps1).
+        //   TestShelterView 1: the coloured view of what keeps the drops off (as the setting shelterView), every drop drawn green, red or blue.
+        public static float TestShelterView = 0f;
         public static float TestNoDrops = 0f, TestDropsTrue = 0f, TestFly = 0f, TestFlyUp = 0f, TestFlyAside = 0f, TestFallen = 0f, TestShower = 0f, TestShowerWide = 15f, TestLamp = 0f, TestDropStep = 0.0166667f;
 
         private static string _fallsSaid = "";
@@ -136,7 +138,8 @@ namespace WeatherSurfaces
                 Tall = d.Height,
                 East = axes[0], North = axes[1], Up = axes[2],
                 Pictures = true,
-                ShelterView = WeatherState.ShelterView,
+                ShelterView = WeatherState.ShelterView || TestShelterView > 0.5f,
+
             };
 
             ShaderResourceView[] lines = KeptLines(kept);
