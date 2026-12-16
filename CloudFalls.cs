@@ -93,7 +93,7 @@ namespace WeatherSurfaces
                 if (covers)
                     foot = Math.Max(foot, 0.83666f * dome.Radius - from.Length());
                 if (rains && dome.Rain > 0f)
-                    sum.Shower = Math.Max(sum.Shower, dome.Rain * Sat(1f + Inside(ref dome, from) / (0.25f * dome.Radius + 1f)));
+                    sum.Shower = Math.Max(sum.Shower, dome.Rain * Sat(1f + Inside(ref dome, from) / ShowerRim(dome.Radius, rule.Depth)));
             }
 
             if (!covers)
@@ -115,6 +115,10 @@ namespace WeatherSurfaces
 
             sum.Foot = Math.Max(sum.Foot, foot);
         }
+
+        /// <summary>Over how many metres a shower goes from all of it to none at its side, out from the column it falls from (PSDomes in CloudMaps.hlsl has the same): a quarter of the column's
+        /// width, and not more than 60 m where the weather is 5,700 m deep, so that the track it leaves on the ground has a sharp edge.</summary>
+        public static float ShowerRim(float radius, float depth) => Math.Min(0.25f * radius, 60f * depth / CellRule.StockDepth) + 1f;
 
         // How far inside a column a place is at the height where it is furthest inside, metres (less than nothing: outside at any height): the greatest of what InsideAt in CloudMaps.hlsl gives up the column.
         private static float Inside(ref Dome dome, Vector3 off)
