@@ -10,6 +10,7 @@
 #   tour.ps1 -Ground EarthLike.ground                  an installed planet, by its ground as tools\survey-list.ps1 -Only EarthLike -Save <folder> writes it
 #   tour.ps1 -Places rain,fog -Steps 900 -Tag -b       some of them only, after a longer time
 #   tour.ps1 -List                                     says which places there are and draws nothing
+#   tour.ps1 -Places rain -Vary "RainVolume=0;AirMist=0,Sky.TestScreen=0"     each place once as it is, and once more for each set of settings between the semicolons (by their names as -Set has them)
 #   tour.ps1 -Ask Line -With "600,0"                   one of the questions in Tour.cs in place of the tour: what the model says along a line, what the maps hold, where the walk would go through cloud
 #
 # Every picture has the exposure the game would give it and its way of bringing light down to the screen (Sky.TestScreen; plain light, as the other tools write it, with -Set "Sky.TestScreen=0").
@@ -27,6 +28,7 @@ param(
     [string]$Tag = "",
     [string]$Sheet = "tour",
     [switch]$List,
+    [string]$Vary = "",
     [string]$Ask = "",
     [string]$With = ""
 )
@@ -72,13 +74,21 @@ $sky.GetField("TestScreen", $all).SetValue($null, [float]1)
 if ($Ground) { $sky.GetField("TestGround", $all).SetValue($null, [string](Resolve-Path $Ground).Path) }
 # (The real card only where card.ps1 has started this and holds the card's turn: that is the one place that knows whether the card may be used at all. Otherwise the processor draws, whatever -Set says.)
 $card = $env:WS_CARD -eq 'held'
-foreach ($pair in (($Set -join ",") -split "," | Where-Object { $_ })) {
-    $name, $value = $pair.Split("=")
-    if ($name.Trim() -eq "Sky.TestHardware") { continue }
-    if ($name.StartsWith("TourMaps.")) { $plugin.GetType("WeatherSurfaces.TourMaps").GetField($name.Substring(9), $all).SetValue($null, [string]$value) }
-    elseif ($name.StartsWith("Sky.")) { $sky.GetField($name.Substring(4), $all).SetValue($null, [float]$value) }
-    else { $state.GetField($name, $all).SetValue($null, [float]$value) }
+# Sets what is named, and gives back what it was before, so that it can be put back.
+function Set-Named([string]$list) {
+    foreach ($pair in ($list -split "," | Where-Object { $_ })) {
+        $name, $value = $pair.Trim().Split("=")
+        if ($name -eq "Sky.TestHardware") { continue }
+        if ($name.StartsWith("TourMaps.")) { $field = $plugin.GetType("WeatherSurfaces.TourMaps").GetField($name.Substring(9), $all) }
+        elseif ($name.StartsWith("Sky.")) { $field = $sky.GetField($name.Substring(4), $all) }
+        else { $field = $state.GetField($name, $all) }
+        if (-not $field) { throw "there is nothing called $name" }
+        "{0}={1}" -f $name, [Convert]::ToString($field.GetValue($null), [Globalization.CultureInfo]::InvariantCulture)
+        $kind = $field.FieldType
+        $field.SetValue($null, $(if ($kind -eq [bool]) { [float]$value -gt 0.5 } else { [Convert]::ChangeType($value, $kind, [Globalization.CultureInfo]::InvariantCulture) }))
+    }
 }
+Set-Named ($Set -join ",") | Out-Null
 
 $sky.GetField("TestHardware", $all).SetValue($null, [float]$(if ($card) { 1 } else { 0 }))
 
@@ -118,8 +128,18 @@ foreach ($name in ($Places -split "," | Where-Object { $_ })) {
     $began = Get-Date
     $said = $tour.GetMethod("Draw", $all).Invoke($null, @([string]$name, [string]$path))
     $block.SetValue($null, [float]0)
-    Write-Output ("{0}: {1} ({2:0} s)" -f $name, ($said -split "`n")[0].Trim(), ((Get-Date) - $began).TotalSeconds)
+    Write-Output ("{0}: {1} ({2:0} s)" -f $name, ($said -split "`n" | Where-Object { $_ -match "^ok|as the game shows|the walk:|^[a-z]" } | ForEach-Object { $_.Trim() }) -join "; ", ((Get-Date) - $began).TotalSeconds)
     $paths += $path; $says += $lines[$name]
+    $n = 0
+    foreach ($other in ($Vary -split ";" | Where-Object { $_ })) {
+        $n++
+        $path = Join-Path $Out ("tour-" + $name + $Tag + "-v$n.png")
+        $was = @(Set-Named $other)
+        $said = $tour.GetMethod("Draw", $all).Invoke($null, @([string]$name, [string]$path))
+        Set-Named ($was -join ",") | Out-Null
+        Write-Output ("{0} with {1}: {2}" -f $name, $other, (($said -split "`n" | Where-Object { $_ -match "^ok|as the game shows|the walk:|^[a-z]" } | ForEach-Object { $_.Trim() }) -join "; "))
+        $paths += $path; $says += "The same with $other."
+    }
     if ($name -eq "planet" -or $name -eq "low") {
         $told = Join-Path $Out ("tour-" + $name + "-told" + $Tag + ".png")
         $tour.GetMethod("Told", $all).Invoke($null, @([string]$name, [string]$told)) | Out-Null
