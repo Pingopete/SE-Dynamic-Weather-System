@@ -119,7 +119,7 @@ Must ((Part (Factors (Planet 60000) 0) "AirDepth") -eq [float]0.05) "at 0 there 
 $tallest = [double]$resolved.GetMethod("TallestAsSet", $all).Invoke($null, $null)
 Write-Output ("  (the tallest storm by the built-in settings stands {0} m high on the stock planet)" -f $tallest.ToString("#,0", $inv))
 foreach ($case in @(@(10000, 2400, $null, 1, $false), @(10000, 2400, 118, 1, $false), @(10000, 2400, 118, 2, $true), @(30000, 7200, 350, 1, $false), @(60000, 14400, 710, 1, $false), @(60000, 14400, 710, 2, $false),
-        @(1000000, 240000, 12000, 2, $false), @(30000, 1500, -300, 1, $false), @(30000, 1080, 0, 1, $true), @(30000, 1080, 0, 0.5, $false), @(60000, 2160, 0, 1, $true), @(250000, 8750, 0, 1, $true))) {
+        @(1000000, 240000, 12000, 2, $false), @(30000, 1600, -300, 1, $false), @(30000, 1080, 0, 1, $true), @(30000, 1080, 0, 0.5, $false), @(60000, 2160, 0, 1, $true), @(250000, 8750, 0, 1, $true))) {
     $frame = Planet $case[0] @{ AirLimit = $case[1] }
     if ($case[2] -ne $null) { $frameType.GetField("LowGround", $all).SetValue($frame, [float]($case[0] + $case[2])); $frameType.GetField("GroundKnown", $all).SetValue($frame, $true) }
     $f = Factors $frame $case[3]; $depth = [double](Part $f "AirDepth"); $asked = [double](Part $f "Own") * $case[3]
@@ -128,10 +128,13 @@ foreach ($case in @(@(10000, 2400, $null, 1, $false), @(10000, 2400, 118, 1, $fa
         "{0} km, air to {1} m over the average radius, low ground {2}, Weather depth {3}: storms to {4} m over the average radius, weather x{5}{6}" -f ($case[0] / 1000), $case[1], $(if ($case[2] -ne $null) { "at $($case[2]) m" } else { "not measured yet" }), $case[3],
             $tops.ToString("0", $inv), $depth.ToString("0.000", $inv), $(if ($case[4]) { " and not x" + $asked.ToString("0.000", $inv) } else { "" }))
 }
+# (The old weather's sliders, the lowest cloud base and the depth of cloud, no longer say how tall the tallest storm is: it is the weather model's own depth.)
 $state.GetField("SkyHeight", $all).SetValue($null, [float]12000)
-Must (AllOne (Factors (Planet 60000))) "on the stock planet every factor is exactly 1 with the cloud base set 12 km up too, though the tops are then over the air's end: there the settings are used as they are set"
-Must ((Part (Factors (Planet 60000) 1.5) "AirDepth") -eq [float]1) "and a Weather depth over 1 changes nothing then"
+$state.GetField("SkyDepth", $all).SetValue($null, [float]12000)
+Must ([double]$resolved.GetMethod("TallestAsSet", $all).Invoke($null, $null) -eq $tallest -and (AllOne (Factors (Planet 60000)))) "the old sliders Lowest cloud base and Cloud depth at 12 km change neither the tallest storm nor any factor of the stock planet"
+Must ((Part (Factors (Planet 60000) 1.5) "AirDepth") -eq [float]1.5) "and a Weather depth of 1.5 makes the stock planet's weather 1.5 times as deep, its tops still under the air's end"
 $state.GetField("SkyHeight", $all).SetValue($null, [float]2000)
+$state.GetField("SkyDepth", $all).SetValue($null, [float]3500)
 
 # (How far up the air goes: usually 0.24 of the radius. Believed from half of that to twice it.)
 foreach ($case in @(@(40000, 2256, 4800), @(30000, 237.6, 3600), @(250000, 12600, 30000), @(60000, 144000, 28800), @(60000, 0, 14400), @(60000, [single]::NaN, 14400))) {
