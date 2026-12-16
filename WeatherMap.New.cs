@@ -91,7 +91,7 @@ namespace WeatherSurfaces
                 _now = aside;
                 Keep(false, aside._key, aside._seed, aside._radius, aside);     // (saved with the world again from here on)
                 int old = _generation;
-                Task.Factory.StartNew(() => aside.Run(old, aside._seed, true), TaskCreationOptions.LongRunning);
+                OnItsOwn(() => aside.Run(old, aside._seed, true));
                 Plugin.Log("Weather model: the old weather goes on from where it stood.");
                 return;
             }
@@ -116,7 +116,7 @@ namespace WeatherSurfaces
             begun.GroundKnown();
             _now = begun;
             int generation = _generation;
-            Task.Factory.StartNew(() => begun.Run(generation, begun._seed, false), TaskCreationOptions.LongRunning);
+            OnItsOwn(() => begun.Run(generation, begun._seed, false));
         }
 
         // What the new weather's chance is begun from: the planet's own number, with the mark over it that tells it from today's, and

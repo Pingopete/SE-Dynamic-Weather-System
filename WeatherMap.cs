@@ -436,6 +436,14 @@ namespace WeatherSurfaces
             }
         }
 
+        // The stepping goes on a thread of its own, which is begun from one of the pool's and not from the game's. Whoever begins a thread waits until it runs, and for as
+        // long as the graphics driver is building shaders that are new to it (after a world is loaded, or the weathers are switched) no new thread of the program gets to
+        // run: the game stood still for two to nine seconds.
+        private static void OnItsOwn(Action run)
+        {
+            Task.Run(() => Task.Factory.StartNew(run, TaskCreationOptions.LongRunning));
+        }
+
         // Game thread, each update while the weather runs: if the stepping thread has ended on an error, it is started
         // again once its wait is over. It goes on from the fields as they stand, with the chance where it had got to.
         private static void Watch()
@@ -453,7 +461,7 @@ namespace WeatherSurfaces
             _died = -1;
             WeatherMap model = _now;
             ulong seed = model._seed;
-            Task.Factory.StartNew(() => model.Run(generation, seed, true), TaskCreationOptions.LongRunning);
+            OnItsOwn(() => model.Run(generation, seed, true));
         }
 
         // (For tools\hotreload-check.ps1, which has no world: the made-up planet's weather it asked to have handed on. See TestHold.)
@@ -547,7 +555,7 @@ namespace WeatherSurfaces
                 // (Said before its thread is started: the line has a number in it that is worked out from the whole state.)
                 Plugin.Log("Weather model: the weather of \"" + kept._name + "\" is taken up where it was left (" + kept.Print() + ").");
                 int generation = _generation;
-                Task.Factory.StartNew(() => kept.Run(generation, seed, true), TaskCreationOptions.LongRunning);
+                OnItsOwn(() => kept.Run(generation, seed, true));
                 return;
             }
 
@@ -922,7 +930,7 @@ namespace WeatherSurfaces
             _started = true;
             int generation = _generation;
             ulong seed = _seed;
-            Task.Factory.StartNew(() => Run(generation, seed, false), TaskCreationOptions.LongRunning);
+            OnItsOwn(() => Run(generation, seed, false));
         }
 
         // The ground in detail: one spot to each fine cell, as many each update as fit in about a
