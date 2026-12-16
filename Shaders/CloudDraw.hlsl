@@ -81,13 +81,16 @@ float4 CutAt(float2 px)
 // The map's answer at a place (5.4), packed as CSNear writes it into ShotOut and PSShot reads it.
 //   x = f16(sums.x + 0.14 sums.z saturate(4 noon)) | f16(sums.y) << 16;   y = f16(sums.w) | f16(hides) << 16
 //   z = f16(hides x middle km) | f16(hides x first km) << 16;              w = 1 written and finite, 2 capped at DrawLooksMost, 0 empty
-uint4 PackShot(float4 sums, float noon, float hides, float middleKm, float firstKm, uint how)
+// (Changed by the joiner, 2026-12-16: the light is packed in colour, as the walk's own WalkTint and warmth make it at the line's end, and not as
+// the walk's three sums. The sums alone lost the warmth of low sunlight through the air, which the near cloud has (OneBody): far cloud at dusk
+// came out white beside warm near cloud. The colour belongs to the place on the planet, so it stays right while the photograph is kept.)
+uint4 PackShot(float3 colour, float hides, float middleKm, float firstKm, uint how)
 {
-    return uint4(f32tof16(sums.x + 0.14 * sums.z * saturate(4.0 * noon)) | f32tof16(sums.y) << 16, f32tof16(sums.w) | f32tof16(hides) << 16,
+    return uint4(f32tof16(colour.r) | f32tof16(colour.g) << 16, f32tof16(colour.b) | f32tof16(hides) << 16,
         f32tof16(hides * middleKm) | f32tof16(hides * firstKm) << 16, how);
 }
 
-// light = (sun, sky, ground, hides), each amount as the walk summed it; dist = (hides x middle, hides x first), km. Nothing where w = 0 or not finite.
+// light = (colour as the walk lit it, hides); dist = (hides x middle, hides x first), km. Nothing where w = 0 or not finite.
 void UnpackShot(uint4 s, out float4 light, out float2 dist)
 {
     light = 0.0;

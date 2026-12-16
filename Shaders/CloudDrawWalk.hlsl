@@ -29,12 +29,11 @@ bool MapLineHere(uint what, out float3 origin, out float3 dir, out float from, o
 }
 
 // The map's answer packed as near-far-plan.md 5.4 has it. (Until the joiner's PackShot in Shaders/CloudDraw.hlsl stands.)
+// (The colour as OneBody makes the near cloud's: WalkTint of the walk's sums, times the warmth the sunlight had on the way.)
 uint4 NearPack(float4 sums, float4 where4, float hides, float middle, float first, uint how)
 {
-    float3 rel = where4.w > 1e-6 ? where4.xyz / where4.w : -planet.xyz;
-    float noon = dot(normalize(rel), sun.xyz);
-    return uint4(f32tof16(sums.x + 0.14 * sums.z * saturate(4.0 * noon)) | f32tof16(sums.y) << 16, f32tof16(sums.w) | f32tof16(hides) << 16,
-        f32tof16(hides * middle / 1000.0) | f32tof16(hides * first / 1000.0) << 16, how);
+    float3 colour = WalkTint(sums, NearHazed, where4) * (NearWarm.w > 1e-7 ? NearWarm.rgb / NearWarm.w : 1.0);
+    return PackShot(colour, hides, middle / 1000.0, first / 1000.0, how);
 }
 
 OneAnswers OneAsked(DrawEntry ask, uint2 corner)
