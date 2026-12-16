@@ -15,8 +15,8 @@
 # is also taken up by the first copy's store (WorldStore.cs) with a made-up part in it, and the same
 # part must be given its state back by the new copy's. After the second reload, for which nothing was
 # held, the third copy must have been left no weather and bare ground.
-# Then the new weather (the switch "New weather system") is run and held in the third copy, and the
-# fourth must have it, bit for bit; and a copy in which the switch is the other way must not take it up.
+# The weather is the new one in every copy (the switch "New weather system" is held on, until it is taken out): it is run
+# and held in the third copy, the fourth must have it bit for bit, and the fifth again.
 #
 # Usage:  powershell -ExecutionPolicy Bypass -File tools\hotreload-check.ps1
 
@@ -153,6 +153,9 @@ function Get-WsType($asm, [string]$name) { $asm.GetType("WeatherSurfaces.$name")
 function Get-WsStatic($asm, [string]$type, [string]$field) { (Get-WsType $asm $type).GetField($field, $all).GetValue($null) }
 function Get-WsPart($asm, [string]$name) { Get-WsStatic $asm "Faults" $name }
 function Get-WsOf($thing, [string]$field) { $thing.GetType().GetField($field, $all).GetValue($thing) }
+# (There is one weather, the new one: every copy runs it, whatever its switch says, until the switch is taken out of the plugin.)
+function Set-WsNew($asm, [single]$to) { (Get-WsType $asm "Sky").GetField("TestNew", $all).SetValue($null, $to) }
+Set-WsNew $asm1 1
 $weather1 = [string](Get-WsType $asm1 "WeatherMap").GetMethod("TestHold", $all).Invoke($null, @([int]40))
 Write-Host "  held for the next copy: the made-up planet's weather, $weather1"
 $ground1 = [string](Get-WsType $asm1 "GroundRecord").GetMethod("TestHold", $all).Invoke($null, @())
@@ -194,9 +197,10 @@ $survey2 = Get-WsStatic $asm2 "Planets" "_survey"
 Expect "the planet survey came across (planet 4242, low ground 61750 m)" (($null -ne $survey2) -and (Get-WsOf $survey2 "Key") -eq 4242 -and (Get-WsOf $survey2 "LowGround") -eq 61750 -and (Get-WsOf $survey2 "LowShare") -eq 0.25)
 Expect ("the drift of the cloud's lumps came across (" + (Get-WsStatic $asm2 "Sky" "_drift") + ")") ((Get-WsStatic $asm2 "Sky" "_drift") -eq 7.5)
 Expect "which shader set the game last loaded came across" ((Get-WsStatic $asm2 "ShaderInstaller" "_loaded") -eq "made for the check")
+Set-WsNew $asm2 1
 $weather2 = [string](Get-WsType $asm2 "WeatherMap").GetMethod("TestTaken", $all).Invoke($null, @())
 Write-Host "  taken up by the new copy: $weather2"
-Expect "the weather came across bit for bit: same day, same pressure systems, same state number" (($weather2 -ne "nothing") -and ($weather2 -eq $weather1))
+Expect "the weather came across bit for bit: same day, same lows, same state number" (($weather2 -ne "nothing") -and ($weather2 -eq $weather1))
 Expect "it is given once: asked again, there is none" (([string](Get-WsType $asm2 "WeatherMap").GetMethod("TestTaken", $all).Invoke($null, @())) -eq "nothing")
 $ground2 = [string](Get-WsType $asm2 "GroundRecord").GetMethod("TestTaken", $all).Invoke($null, @())
 Expect "what lies on the ground came across bit for bit ($ground2)" (($ground2 -ne "nothing") -and ($ground2 -eq $ground1))
@@ -222,7 +226,6 @@ $part3 = Get-WsPart $asm3 "LightVolume"
 Expect "the part's count went across again" ((-not (Get-WsOf $part3 "Stopped")) -and (Get-WsOf $part3 "Times") -eq 1)
 
 Write-Host "`n== 5. the new weather through a reload ==" -ForegroundColor Cyan
-function Set-WsNew($asm, [single]$to) { (Get-WsType $asm "Sky").GetField("TestNew", $all).SetValue($null, $to) }
 Set-WsNew $asm3 1
 $new3 = [string](Get-WsType $asm3 "WeatherMap").GetMethod("TestHold", $all).Invoke($null, @([int]40))
 Write-Host "  held for the next copy: $new3"
@@ -232,13 +235,14 @@ $asm4 = $bt.GetField("_coreAssembly", $all).GetValue($boot)
 Set-WsNew $asm4 1
 $new4 = [string](Get-WsType $asm4 "WeatherMap").GetMethod("TestTaken", $all).Invoke($null, @())
 Write-Host "  taken up by the new copy: $new4"
-Expect "it is another weather than today's, with lows of its own" ($new3 -match " lows," -and $weather1 -match " pressure systems,")
+Expect "it is the weather with lows of its own, as before" ($new3 -match " lows," -and $weather1 -match " lows,")
 Expect "the new weather came across bit for bit: same day, same lows, same state number" (($new4 -ne "nothing") -and ($new4 -eq $new3))
 $new4 = [string](Get-WsType $asm4 "WeatherMap").GetMethod("TestHold", $all).Invoke($null, @([int]40))
 $asm4.GetType("WeatherSurfaces.Plugin").GetMethod("RequestHotReload").Invoke($null, @())
 $boot.Update()
 $asm5 = $bt.GetField("_coreAssembly", $all).GetValue($boot)
-Expect "a copy with the switch off does not take the new weather for today's" (([string](Get-WsType $asm5 "WeatherMap").GetMethod("TestTaken", $all).Invoke($null, @())) -eq "nothing")
+Set-WsNew $asm5 1
+Expect "and the fifth copy takes it up again, bit for bit" (([string](Get-WsType $asm5 "WeatherMap").GetMethod("TestTaken", $all).Invoke($null, @())) -eq $new4)
 Expect "the fifth copy owns all $($p1.Count) patches, as the first did" ((Count-In @(Get-WsPatches) $asm5) -eq $p1.Count)
 $boot.Dispose()
 Expect "no patches left after Dispose" (@(Get-WsPatches).Count -eq 0)
