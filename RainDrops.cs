@@ -84,6 +84,8 @@ namespace WeatherSurfaces
             public bool Pictures;           // the pictures of the cloud, the rain and the air on each line are to hand
             public ShaderResourceView Tops; // what stands over each place (RainTops), and how that map lies
             public Vector4 TopsWhere;
+            public Vector2 TopsLean;        // how far east and north a drop goes for each metre it falls, as that map was made with (RainTops.Lean)
+            public bool ShelterView;        // every drop drawn, coloured by what keeps it off (WeatherState.ShelterView)
         }
 
         // ---- the field's motion -----------------------------------------------------------------------------------------
@@ -120,6 +122,9 @@ namespace WeatherSurfaces
             _swayOne = (_swayOne + fell * 2.3) % (2.0 * Math.PI);
             _swayTwo = (_swayTwo + fell * 1.909) % (2.0 * Math.PI);
         }
+
+        /// <summary>How fast the drops go through the world just now, metres a second east, north and up: what the blocks that keep them off are walked through by (Sky.NoteFalls).</summary>
+        internal static Vector3 Flow => _flow;
 
         /// <summary>For pictures outside the game: the camera's place in the field, how fast it and the drops go.</summary>
         internal static void Put(Vector3D at, Vector3 flow, Vector3 speed)
@@ -220,14 +225,14 @@ namespace WeatherSurfaces
             AtSpeed(Math.Min((flakeStill + 2f * flakeWide) / (flake + 2f * flakeWide), 1f), 0.25f, 0.4f, out float fewerFlakes, out float fainterFlakes);
             // (A drop is made fainter for how fast it crosses the picture by itself, in the shader: against how long it is drawn for one standing still, and the share of them drawn for the speed.)
             frame.Long = new Vector4(drop, flake, dropStill, fainterFlakes);
-            frame.Light = new Vector4(fewer, 0.3f, 0f, 0f);
+            frame.Light = new Vector4(fewer, 0.3f, want.TopsLean.X, want.TopsLean.Y);
             // (The least half width: a whole pixel, so that the parts of a drop that fall in neighbouring pixels always come to as much, and it neither crawls nor sparkles as it goes by.)
             frame.Wide = new Vector4(dropWide, flakeWide, Math.Max(2f * want.Lens.Y / Math.Max(want.Tall, 1), 0.0011f * want.Grows), want.Shown);
             frame.Sway = new Vector4((float)_swayOne, (float)_swayTwo, 1f / Math.Max(want.Wide, 1), 1f / Math.Max(want.Tall, 1));
             frame.Tops = want.Tops != null ? want.TopsWhere : Vector4.Zero;
             frame.Most = DropsMost;
             frame.Lots = LotsMost;
-            frame.Pictures = want.Pictures ? 1 : 0;
+            frame.Pictures = (want.Pictures ? 1 : 0) | (want.ShelterView ? 2 : 0);
 
             // (Drawn over too many times? Then fewer, and each the stronger for it.)
             double least = frame.Wide.Z, pixel = 2.0 * want.Lens.Y / Math.Max(want.Tall, 1), rain = near * (1.0 - flakes) * fewer, snow = near * flakes * fewerFlakes, stronger = 1.0;
@@ -595,8 +600,11 @@ namespace WeatherSurfaces
             {
                 if (RainTops.View == null)
                     RainTops.Make(device);
+                // (By the drops' own lean, as they are moved: not the lean the rain map is looked up by, which is held to three across for one down, while snow in a
+                // fresh wind leans further. The map is made again whenever that has changed by more than a little, RainTops.Leant.)
                 RainTops.HandOver(context, camera, new Vector3(data.FallsSide.X, data.FallsSide.Y, data.FallsSide.Z), new Vector3(data.FallsNorth.X, data.FallsNorth.Y, data.FallsNorth.Z),
-                    new Vector3(data.FallsUp.X, data.FallsUp.Y, data.FallsUp.Z), new Vector2(data.Falls.X, data.Falls.Y));
+                    new Vector3(data.FallsUp.X, data.FallsUp.Y, data.FallsUp.Z), RainTops.LeanOf(RainDrops.Flow));
+
             }
             catch (Exception ex)
             {
@@ -636,6 +644,9 @@ namespace WeatherSurfaces
                 Faults.Trip(Faults.Drops);
                 want.Tops = RainTops.View;         // (what ground stands over each place of the rain: none while nothing has been read)
                 want.TopsWhere = RainTops.Where;
+                want.TopsLean = RainTops.Lean;
+                want.ShelterView = WeatherState.ShelterView;
+
                 DropsRun(device, context, target, ref want, depth, seen, maps, mapSettings, lines);
             }
             catch (Exception ex)

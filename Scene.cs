@@ -1601,6 +1601,10 @@ namespace WeatherSurfaces
         {
             // (Not plain "Light": that is also in the name of every light armour block and panel.)
             "Truss", "Railing", "Catwalk", "Grated", "Ladder", "Fence", "Cage", "Scaffold", "Stairs", "Bars", "Antenna",
+            // (The girders of the industrial blocks, LargeGridBeamBlock and the rest, an open frame of steel; a grate in a duct; the open frame a conveyor
+            // runs through; and the words mods use for the same.)
+            "BeamBlock", "Girder", "Grate", "ConveyorFrame", "Lattice",
+
             "InteriorLight", "ReflectorLight", "SmallLight", "Spotlight", "Searchlight", "Lamp", "ConveyorTube", "Pipe", "Neon",
             "ButtonPanel", "LCDPanel", "Wheel", "Suspension", "CameraBlock", "SensorBlock", "SoundBlock",
         };
