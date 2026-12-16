@@ -114,6 +114,7 @@
             // from far off was looked at in its dark middle, a short one at its bright surface, and a level sheet seen from orbit had bright rings where the steps were short.)
             float t = inside ? edge + min(stride, hides) * 0.5 : edge;
             float3 p = Stood(dir, t) * t, rel = p - planet.xyz;       // (where the place stands, put back up where the game lets the far world down; `t` is still how far off it is seen)
+            float upward = 1.0;         // (of a stretch of the ice: 1 if it climbs, -1 if it goes down)
             [branch] if (icy)
             {
                 // A stretch of the ice: what is left of it.
@@ -128,8 +129,9 @@
                 iceTo = until2;
                 p = 0.5 * (first + other);
                 rel = p - planet.xyz;
+                upward = climbs < 0.0 ? -1.0 : 1.0;
                 LookRise = abs(climbs);
-                LookWay = climbs < 0.0 ? first - other : other - first;
+                LookWay = (other - first) * upward;
             }
 
             float h, rainy, open;
@@ -143,10 +145,18 @@
             float d = Cloud(p, through > 0.25 && (inside || icy || hitAt >= 0.0), t, h, rainy, open), deep = CloudIn;
             LookSeeks = false;
             float3 looked = LookTint;
+            LookRise = 0.0;
             [branch] if (icy)
             {
-                if (d <= 0.002)
+                // (Left out only where all of the stretch together could not be seen. Ice is thin and the stretches are long: by how thin it is alone, every fibre ended in a hard rim.)
+                if (d * 0.008 * ground.w * stride <= 0.0005)
                     continue;
+                // (Its light is asked for in the middle of what it has of the sheet, or, where the ice is so thick that it is not seen through, half as far in as hides a thing: by the
+                // towers an anvil was dark from above. From orbit the middle of the stretch itself is kilometres over the sheet or under it, by turns: the sheet had bright rings round the point below the camera.)
+                float halfIn = 0.5 * IceLong * stride, seenTo = 0.35 * max(IceLong, 0.01) / (0.008 * ground.w * d), off = IceOff * upward - max(halfIn - seenTo, 0.0) / stride;
+                p += LookWay * (off * upward);
+                rel += LookWay * (off * upward);
+                t += stride * off;
             }
             else
             {
@@ -208,15 +218,15 @@
                 // How much cloud is between here and the sun: three looks, each standing for a stretch more than twice as long as the last and asking how much of
                 // it is in cloud, not whether one point is; and everything beyond the last of them from the light volume. (Without the volume, eight looks. In the high sheet one long one.)
                 float between = 0.0, reach = (icy ? 290.0 : 60.0) * scaled3.x, gone = 0.0;
-                float climbs = abs(dot(sun.xyz, rel)) / length(rel);
+                float climbs = dot(sun.xyz, rel) / length(rel);
                 int sunLooks = byVolume ? (icy ? 1 : 3) : 8;
                 AskHigh = icy || !byVolume;
                 [loop] for (int j = 0; j < sunLooks; j++)
                 {
                     float h2, r2, o2;
                     LookWide = reach;
-                    LookRise = reach * climbs;
-                    LookWay = sun.xyz * reach;
+                    LookRise = reach * abs(climbs);
+                    LookWay = sun.xyz * (climbs < 0.0 ? -reach : reach);
                     LookPlain = j > 1;
                     between += Cloud(p + sun.xyz * (gone + reach * 0.5), false, t, h2, r2, o2) * reach * (1.0 + 1.2 * r2);
                     gone += reach;
