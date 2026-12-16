@@ -557,6 +557,11 @@ namespace WeatherSurfaces
         // What lies on surfaces and on the ground.
         public float RainWashes, GroundDust;
 
+        // The new drawing of the cloud (CloudDraw.cs).
+        public float DrawDetail, DrawSlide, DrawFixed;
+        public bool CloudDrawNew;
+        public int DrawShow;
+
         // Dust in the air (WeatherState.Dust.cs).
         public float DustInAir, DustHazeHigh, DustSheets, DustSheetDeep, DustSheetFar, DustBright;
 

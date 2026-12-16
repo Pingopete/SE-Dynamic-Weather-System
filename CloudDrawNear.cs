@@ -159,7 +159,7 @@ namespace WeatherSurfaces
             private readonly UnorderedAccessView _sumsTo, _shotsTo;
             private readonly ComputeShader _dummy;
             private readonly List<double>[] _lotMs = { new List<double>(), new List<double>(), new List<double>(), new List<double>() };
-            private readonly long[] _counted = new long[6];
+            private readonly long[] _counted = new long[18];
             private int _countedRuns;
             private readonly ShaderResourceView _listSee, _argsSee;
             private readonly UnorderedAccessView _listTo, _argsTo, _toldTo;
@@ -175,6 +175,11 @@ namespace WeatherSurfaces
             public float Distance;                              // how far off the cloud is that most of the window shows, metres (0: none known)
             public bool Waits;                                  // (the checks: what the card found is waited for, and not read some frames later)
             public Action<string> Mark;                         // told after each part, for the timings
+            // (Set by the joiner's CloudDraw.Frame when the map is on: so many places of the map's photographs at the head of the first lot, walked through the map's
+            // MapLine; where their answers go; and what else the walk is lent besides what the pixel stage has bound: MapShots, Cut, the contract's constants.)
+            public int MapPlaces;
+            public UnorderedAccessView MapShotsTo;
+            public Action<DeviceContext, bool> Lent;
 
             // steps: how wide the squares are, one size after the other, pixels: each a half or a quarter of the one before.
             public NearRays(Device device, int wide, int tall, int[] steps)
@@ -387,7 +392,9 @@ namespace WeatherSurfaces
                     Rain = new Vector4(rains ? _rainWide : 0f, _rainTall, RainCell, 0f),
                     Look = new Vector4(Math.Max(TestNearLooks, 1f), Math.Max(Math.Min(TestNearDummy, 400000f), 0f), TestNearDummyLong, 0f),
                 };
-                int dummies = (int)_n.Look.Y, dummyLot = TestNearDummyLot > 0.5f ? _levels.Length - 1 : 0;
+                if (MapPlaces > 0)
+                    _n.Look = new Vector4(_n.Look.X, MapPlaces, 0f, 1f);
+                int dummies = (int)_n.Look.Y, dummyLot = TestNearDummyLot > 0.5f && MapPlaces <= 0 ? _levels.Length - 1 : 0;
                 c.UpdateSubresource(new int[64], _sums);
                 c.PixelShader.SetConstantBuffer(7, _numbers);
                 c.ComputeShader.SetConstantBuffer(7, _numbers);
@@ -432,6 +439,7 @@ namespace WeatherSurfaces
                 }
 
                 Lend(c);
+                Lent?.Invoke(c, true);
                 var none = new[] { 0, 1, 1, 0, 6, 0, 0, 0 };        // (groups of rays to compute, 1, 1; how many rays; six corners to a row, how many rows to draw, 0, 0)
                 for (int k = 0; k < _levels.Length; k++)
                 {
@@ -477,7 +485,7 @@ namespace WeatherSurfaces
                     c.ComputeShader.SetShaderResource(65, _listSee);
                     To(c, l, false);
                     c.ComputeShader.SetUnorderedAccessView(5, _sumsTo);
-                    c.ComputeShader.SetUnorderedAccessView(6, _shotsTo);
+                    c.ComputeShader.SetUnorderedAccessView(6, MapShotsTo ?? _shotsTo);
                     c.ComputeShader.Set(_walkList);
                     Walk(c, k);
                     To(c, null, false);
@@ -505,6 +513,7 @@ namespace WeatherSurfaces
                 c.ComputeShader.SetShaderResource(76, null);
                 c.ComputeShader.SetShaderResources(0, new ShaderResourceView[64]);
                 c.ComputeShader.SetConstantBuffer(7, null);
+                Lent?.Invoke(c, false);
                 c.ComputeShader.Set(null);
                 _n.Grid = new Vector4(_x, _y, last.Step, 0f);
                 Put(c);
@@ -553,7 +562,7 @@ namespace WeatherSurfaces
                 SharpDX.DataBox box = c.MapSubresource(_sumsRead, 0, MapMode.Read, MapFlags.None);
                 uint* sums = (uint*)box.DataPointer;
                 int times = Math.Max((int)TestNearTimes, 1);
-                for (int n = 0; n < 6; n++)
+                for (int n = 0; n < 18; n++)
                     _counted[n] += sums[n] / times;
                 c.UnmapSubresource(_sumsRead, 0);
                 _countedRuns++;
@@ -570,6 +579,16 @@ namespace WeatherSurfaces
                     double lines = _counted[3 * kind] / (double)_countedRuns, looks = _counted[3 * kind + 1] / (double)_countedRuns, capped = _counted[3 * kind + 2] / (double)_countedRuns;
                     said.AppendFormat(inv, "\n  near rays, {0}: {1:0} lines a frame, {2:0.0} looks a line, {3:0.00} % came to the most looks ({4:0})", kind == 0 ? "near rays (kind 0)" : "map's places (kind 1)", lines, lines > 0 ? looks / lines : 0, lines > 0 ? 100.0 * capped / lines : 0, TestNearLooks);
                 }
+
+                // (Why places of the map's photographs came to nothing, words 6 to 9 of Sums: CloudDrawWalk.hlsl, MapAsked.)
+                if (_counted[6] + _counted[7] + _counted[8] + _counted[9] > 0)
+                    said.AppendFormat(inv, "\n  near rays, map's places with nothing to walk: {0:0} a frame with no record ripe, {1:0} not meeting the weather, {2:0} beginning past their end, {3:0} else",
+                        _counted[6] / (double)_countedRuns, _counted[7] / (double)_countedRuns, _counted[8] / (double)_countedRuns, _counted[9] / (double)_countedRuns);
+
+                if (_counted[10] > 0)
+                    said.AppendFormat(inv, "\n  DEBUG map's places walked with no look: {0:0} a frame; on average from {1:0} to {2:0} m, the slab {3:0} to {4:0} and {5:0} to {6:0} m; {7:0} with ends",
+                        _counted[10] / (double)_countedRuns, _counted[11] / (double)_counted[10], _counted[12] / (double)_counted[10], _counted[13] / (double)_counted[10],
+                        _counted[14] / (double)_counted[10], _counted[15] / (double)_counted[10], _counted[16] / (double)_counted[10], _counted[17] / (double)_countedRuns);
 
                 for (int lot = 0; lot < _lotMs.Length; lot++)
                 {

@@ -1,0 +1,354 @@
+using System;
+using System.Globalization;
+using SharpDX.Direct3D11;
+using SharpDX.DXGI;
+using VRageMath;
+using Buffer = SharpDX.Direct3D11.Buffer;
+using Device = SharpDX.Direct3D11.Device;
+
+namespace WeatherSurfaces
+{
+    internal static unsafe partial class Sky
+    {
+        /// <summary>
+        /// The new drawing of the cloud (near-far-plan.md; owner: the joiner, the whole). Near cloud from rays of this frame alone, put where they are
+        /// needed (CloudDrawNear.cs); far cloud from the planet's map, photographs fixed to the planet and kept for a while (CloudDrawMap.cs); who draws a
+        /// piece of cloud by how fast it slides past the camera (Ends and Over, CloudDraw.Contract.cs and Shaders/CloudDraw.hlsl). Nothing seen is kept
+        /// on the screen from one frame to the next; no edge is softened and nothing is sharpened afterwards.
+        ///
+        /// Behind the setting cloudDrawNew (settings file only until the gate is passed), with the new weather's shaders. Called from DrawHeld and from the
+        /// offline Picture in place of the walk and the keeping; the near rays' PSDraw then lays the cloud over the world, with the far picture behind it
+        /// (LayFar, Shaders/CloudDrawLay.hlsl). Render thread only. Everything made here is let go of in Release (hot reload, device lost).
+        ///
+        /// What this first whole does of section 3's frame: P (the map's plan), 3 (the cut: the map's leaves, then PSCutFill), 4 (the map's places at the
+        /// head of the first lot), 2, 5, 6, 12 (the near rays' own passes, CloudDrawNear.cs, as R1 left them: one lot a spacing), 7 (photographs put
+        /// down), 8 (the far picture), 14 (the lay). Not yet: the rays' judge over the far picture and the two lots of R2 (passes 9 to 11), the governor,
+        /// the plain form and the rungs of section 9 (on a fault of the near rays this frame is drawn the old way).
+        /// </summary>
+        /// <summary>For the checks (offline pictures): so many frames of the new drawing are drawn before the picture's own, the camera standing (the map's store fills
+        /// in that time); and the work the map may spend a frame, in place of its share of the lid (0: its share). A small picture's lid buys less than one photograph.</summary>
+        public static float TestDrawWarm = 0f, TestDrawWork = 0f;
+
+        /// <summary>The map's places are walked so many times finer than the near rays (shorter steps, as many more of them allowed). A photograph is kept
+        /// for many frames and each of its places is one line with nothing beside it to even it out: walked as coarsely as a near ray, far cloud came out
+        /// in flecks and holes, and dark wedges where whole bodies were stepped over (the joiner's pictures, 2026-12-16). Four took them away but for a few flecks.</summary>
+        public static float TestDrawFine = 4f;
+
+        /// <summary>The views of drawShow, for the settings table and the menu.</summary>
+        internal static string[] DrawShowNames => CloudDraw.ShowNames;
+
+        /// <summary>The line under the menu's rows of the new drawing.</summary>
+        internal static string DrawSaid => CloudDraw.Said;
+
+        // (Private to Sky: it hands Sky's own Constants to the near rays.)
+        private static class CloudDraw
+        {
+            /// <summary>The views of drawShow, in the menu's order.</summary>
+            public static readonly string[] ShowNames = { "Off: the cloud", "Near rays blue, map orange", "Far cloud's distances (test)", "Far cloud alone (test)", "Map off", "No new photographs" };
+
+            /// <summary>The line under the menu's rows.</summary>
+            public static string Said = "The new drawing of the cloud is off (cloudDrawNew in the settings file).";
+
+            // The spacings of the near rays, widest first (16, 8, 4 and 2 pixels: section 5.2). (For the checks, Sky.TestNear asks for the near rays' own sets instead, so that the
+            // new drawing with the map off can be held against their own lay: 1 = 8, 2, 1; 2 = 8, 2; 4 = 16, 4.)
+            private static readonly int[] Steps = { 16, 8, 4, 2 };
+            private static int[] _stepsMade;
+
+            private static int[] StepsNow() => TestNear < 0.5f ? Steps : TestNear < 1.5f ? new[] { 8, 2, 1 } : TestNear < 2.5f ? new[] { 8, 2 } : new[] { 16, 4 };
+
+            private static bool Same(int[] a, int[] b)
+            {
+                if (a == null || b == null || a.Length != b.Length) return false;
+                for (int n = 0; n < a.Length; n++) if (a[n] != b[n]) return false;
+                return true;
+            }
+
+            private static CloudDrawMap _map;
+            private static Buffer _numbers;
+            private static DrawConstants _k;
+            private static Texture2D _cutSum, _cut;
+            private static RenderTargetView _cutSumTo, _cutTo;
+            private static ShaderResourceView _cutSumSee, _cutSee;
+            private static PixelShader _cutFill;
+            private static int _cutWide, _cutTall, _wide, _tall;
+            private static double _clock;
+            private static bool _mapOn;
+            private static Constants _laid;
+
+            /// <summary>Whether the cloud is drawn the new way this frame.</summary>
+            public static bool On => WeatherState.CloudDrawNew;
+
+            /// <summary>Its shaders, for the list of those built ahead (besides the near rays' own and the map's).</summary>
+            internal static void Shaders(System.Collections.Generic.List<string[]> into)
+            {
+                into.Add(new[] { NearText, "PSCutFill", "ps_5_0" });
+                NearShaders(into);
+                CloudDrawMap.Shaders(NewText, into);
+            }
+
+            /// <summary>
+            /// The cloud of this frame, the new way, up to the lay: afterwards Lay draws it over the world. `held`: the frame's constants, as on the card at b0
+            /// (put back by the caller after the lay). False: the near rays could not draw (fault 22 stands), and the caller draws this frame the old way.
+            /// </summary>
+            internal static bool Frame(ref DrawFrame f, ref Constants held)
+            {
+                if (Faults.Holds(Faults.NearRays))
+                {
+                    Said = "New drawing: " + Faults.Brief(Faults.NearRays);
+                    return false;
+                }
+
+                DeviceContext c = f.Context;
+                Device device = f.Device;
+                _clock += Math.Min(Math.Max(f.Seconds, 0.0), 0.25);
+                double lid = DrawContract.Lid(Math.Max(WeatherState.DrawDetail, 0.05f), f.Width, f.Height);
+                try
+                {
+                    Faults.Trip(Faults.NearRays);
+                    Common(device, f.Width, f.Height);
+                    int[] steps = StepsNow();
+                    if (_nearRays == null || _nearRays.Wide != f.Width || _nearRays.Tall != f.Height || !Same(steps, _stepsMade))
+                    {
+                        Dispose(ref _nearRays);
+                        _nearRays = new NearRays(device, f.Width, f.Height, steps);
+                        _stepsMade = steps;
+                    }
+                }
+                catch (Exception ex)
+                {
+                    Faults.Stop(Faults.NearRays, ex);
+                    Plugin.Log("New drawing of the cloud: the near rays stopped (" + ex.Message + "); the cloud is drawn the old way.");
+                    Dispose(ref _nearRays);
+                    return false;
+                }
+
+                // P: the map's plan on the processor, within its share of the work (section 6; the near rays' own work is not read back yet, so half the lid).
+                double mapWork = WeatherState.DrawShow == 5 ? 0.0 : TestDrawWork > 0f ? TestDrawWork : Math.Max(lid / 4.0, lid / 2.0);
+                _mapOn = WeatherState.DrawShow != 4 && MapPlan(ref f, mapWork);
+
+                // b8: the cut's numbers for every shader of the new drawing.
+                Numbers(ref f, lid);
+                c.UpdateSubresource(ref _k, _numbers);
+
+                // 3: the cut. The map's leaves into the lattice, adding up; then made whole (PSCutFill).
+                c.ClearRenderTargetView(_cutSumTo, new SharpDX.Mathematics.Interop.RawColor4(0f, 0f, 0f, 0f));
+                if (_mapOn)
+                    MapPass(c, () => _map.Cut(c, _cutSumTo));
+                c.OutputMerger.SetBlendState(null);
+                c.OutputMerger.SetRenderTargets(_cutTo);
+                c.Rasterizer.SetViewport(0, 0, _cutWide, _cutTall);
+                c.PixelShader.Set(_cutFill);
+                c.PixelShader.SetConstantBuffer(DrawContract.ConstantsSlot, _numbers);
+                c.PixelShader.SetShaderResource(79, _cutSumSee);
+                c.Draw(3, 0);
+                c.PixelShader.SetShaderResource(79, null);
+                c.OutputMerger.SetRenderTargets((RenderTargetView)null);
+
+                // 4 to 6 and 12: the near rays, with the map's places at the head of their first lot (written by their CSNearDummy, as kind 1 entries).
+                try
+                {
+                    _nearRays.MapPlaces = _mapOn ? _map.Plan.ShotCount * DrawContract.PlacesInTile : 0;
+                    _nearRays.MapShotsTo = _mapOn ? _map.ShotOut : null;
+                    _nearRays.Lent = Lend;
+                    _nearRays.Waits = TestDrawWarm > 0f;      // (offline: the walk's counts are waited for and said under the picture)
+                    NearRun(c, ref held, f.Depth3D, f.Maps, f.MapSettings, f.Moved, f.WasBack, null);
+                    // (The near rays' PSDraw reads the constants as their own passes left them: the window's own pixels, nothing nudged or built up. The caller puts the frame's back after the lay.)
+                    _laid = held;
+                    _laid.Shift = new Vector4(0f, 0f, 1f / f.Width, 1f / f.Height);
+                    _laid.Real = new Vector4(1f, 0f, 0f, 1f);
+                    _laid.TuneD.Y = 0f;
+                    _laid.TuneD.Z = 0f;
+                    _laid.TuneD.W = 1f;
+                    _laid.Span.W = 0f;
+                }
+                catch (Exception ex)
+                {
+                    Faults.Stop(Faults.NearRays, ex);
+                    Plugin.Log("New drawing of the cloud: the near rays stopped (" + ex.Message + "); the cloud is drawn the old way.");
+                    Dispose(ref _nearRays);
+                    return false;
+                }
+
+                // 7 and 8: this frame's photographs put down, and the far picture laid at full size.
+                if (_mapOn)
+                {
+                    MapPass(c, () =>
+                    {
+                        _map.Put(c);
+                        _map.Lay(c);
+                    });
+                }
+
+                c.Rasterizer.SetViewport(0, 0, f.Width, f.Height);
+                Said = Tell(ref f, lid, mapWork);
+                return true;
+            }
+
+            /// <summary>Pass 14: what the near rays' PSDraw reads besides what the sky's drawing always reads (on), and lets go of it again (off).</summary>
+            internal static void Lay(DeviceContext c, bool on)
+            {
+                if (on)
+                    c.UpdateSubresource(ref _laid, _constants);
+                _nearRays.Show(c, on);
+                c.PixelShader.SetConstantBuffer(DrawContract.ConstantsSlot, on ? _numbers : null);
+                c.PixelShader.SetShaderResource(DrawContract.SlotCut, on ? _cutSee : null);
+                c.PixelShader.SetShaderResource(DrawContract.SlotFarLight, on && _mapOn ? _map.FarLight : null);
+                c.PixelShader.SetShaderResource(DrawContract.SlotFarDistance, on && _mapOn ? _map.FarDistance : null);
+            }
+
+            // What the near rays' compute passes are lent besides the pixel stage's own: the photographs (for MapLine), the cut and b8.
+            private static void Lend(DeviceContext c, bool on)
+            {
+                c.ComputeShader.SetShaderResource(DrawContract.SlotMapShots, on && _mapOn ? _map.ShotsView : null);
+                c.ComputeShader.SetShaderResource(DrawContract.SlotCut, on ? _cutSee : null);
+                c.ComputeShader.SetConstantBuffer(DrawContract.ConstantsSlot, on ? _numbers : null);
+            }
+
+            // A pass of the map's, which sets its own shaders, blend and rasterizer state: the vertex stage is lent the sky's constants (VSLeaf reads the
+            // camera), and the sky's own states are put back after it. A throw stops the map (fault 23); the near rays then draw everything.
+            private static void MapPass(DeviceContext c, Action pass)
+            {
+                try
+                {
+                    Faults.Trip(Faults.CloudMap);
+                    c.VertexShader.SetConstantBuffer(0, _constants);
+                    pass();
+                }
+                catch (Exception ex)
+                {
+                    Faults.Stop(Faults.CloudMap, ex);
+                    Plugin.Log("New drawing of the cloud: the planet's map stopped (" + ex.Message + "); the near rays draw the far cloud too.");
+                    _map?.Release();
+                    _map = null;
+                    _mapOn = false;
+                }
+                finally
+                {
+                    c.OutputMerger.SetRenderTargets((RenderTargetView)null);
+                    c.VertexShader.SetConstantBuffer(0, null);
+                    c.VertexShader.Set(_vs);
+                    c.Rasterizer.State = _raster;
+                    c.OutputMerger.SetBlendState(null);
+                    c.InputAssembler.PrimitiveTopology = SharpDX.Direct3D.PrimitiveTopology.TriangleList;
+                    c.InputAssembler.InputLayout = null;
+                }
+            }
+
+            // P: the map made if it is not, and its plan for this frame. False: no map this frame (it is off, stopped, or has nothing in view).
+            private static bool MapPlan(ref DrawFrame f, double work)
+            {
+                if (Faults.Holds(Faults.CloudMap))
+                    return false;
+                try
+                {
+                    Faults.Trip(Faults.CloudMap);
+                    if (_map == null)
+                    {
+                        _map = new CloudDrawMap();
+                        _map.Create(f.Device, NewText);
+                    }
+
+                    if (!_map.Ready)
+                        return false;
+                    _map.Window(f.Width, f.Height);
+                    _map.Lens(f.TanY);
+                    var view = new MapPlan.View
+                    {
+                        Camera = f.CameraFromMiddle, Ahead = f.Ahead, Right = f.Right, Upward = f.Upward, Sun = f.Sun,
+                        TanX = f.TanX, TanY = f.TanY, Width = f.Width, Height = f.Height, Low = f.Low, Depth = f.Depth,
+                        Time = _clock, Rate = f.Rate, Hidden = 0.0, Fine = 0.0, Wind = null, Tops = null, S3 = null,
+                        Moving = f.Velocity - f.Wind, Slide = WeatherState.DrawSlide, Fixed = WeatherState.DrawFixed * 1000.0, Cut = true,
+                    };
+                    _map.PlanFrame(f.Context, view, work);
+                    return _map.Plan.Count > 0;
+                }
+                catch (Exception ex)
+                {
+                    Faults.Stop(Faults.CloudMap, ex);
+                    Plugin.Log("New drawing of the cloud: the planet's map stopped (" + ex.Message + "); the near rays draw the far cloud too.");
+                    _map?.Release();
+                    _map = null;
+                    return false;
+                }
+            }
+
+            // The contract's constants (b8) for this frame.
+            private static void Numbers(ref DrawFrame f, double lid)
+            {
+                double pace = _mapOn ? _map.Plan.Pace : 0.5, rate = Math.Min(Math.Max(f.Rate, 0.0), 10.0);
+                double rb = f.Low + 0.2 * f.Depth, h = f.CameraFromMiddle.Length() - rb;
+                Vector3D went = (f.Velocity - f.Wind) * pace, toMiddle = -f.CameraFromMiddle;
+                double w = 2.0 * f.TanY / Math.Max(f.Height, 1);
+                _k = new DrawConstants
+                {
+                    CutWent = new Vector4((Vector3)went, (float)(3.0 * pace * rate)),
+                    CutBall = new Vector4((Vector3)toMiddle, (float)h),
+                    CutMore = new Vector4((float)rb, (float)w, WeatherState.DrawSlide, WeatherState.DrawFixed * 1000f),
+                    CutUse = new Vector4(0.15f, 0.22f, _mapOn ? 1f : 0f, WeatherState.DrawShow),
+                    DrawGrid = new Vector4(_cutWide, _cutTall, DrawContract.CutStep, 1f),
+                    DrawWind = new Vector4((Vector3)f.Wind, (float)f.Seconds),
+                    DrawLook = new Vector4(DrawContract.LooksMost, DrawContract.Tolerance, (float)lid, f.Jumped ? 1f : 0f),
+                    DrawPace = new Vector4((float)pace, (float)rate, f.Seconds > 1e-4 ? (float)(1.0 / f.Seconds) : 60f, Math.Max(TestDrawFine, 1f)),
+                };
+            }
+
+            // The line for the menu: the map's own, and where the change stands straight ahead.
+            private static string Tell(ref DrawFrame f, double lid, double mapWork)
+            {
+                var inv = CultureInfo.InvariantCulture;
+                string map = _mapOn ? _map.Tell() : Faults.CloudMap.Stopped ? "map: " + Faults.Brief(Faults.CloudMap) : WeatherState.DrawShow == 4 ? "map: off (Show who draws what)" : "map: nothing in view";
+                Vector2D ends = DrawContract.Ends(f.Ahead, new Vector3D(_k.CutWent.X, _k.CutWent.Y, _k.CutWent.Z), _k.CutWent.W, -f.CameraFromMiddle, _k.CutBall.W, _k.CutMore.X,
+                    _k.CutMore.Y, WeatherState.DrawSlide, WeatherState.DrawFixed * 1000.0, _mapOn);
+                string change = ends.X > 0 ? string.Format(inv, "change straight ahead at {0:0.0} to {1:0.0} km", 0.001 / ends.X, 0.001 / ends.Y) : "near rays draw all of it";
+                return string.Format(inv, "New drawing: near rays 16 to 2 px; {0}; {1}; lid {2:0} work, map's share {3:0}", map, change, lid, mapWork);
+            }
+
+            // What does not belong to either part: b8, the cut's lattice and its shader, at this window's size.
+            private static void Common(Device device, int wide, int tall)
+            {
+                if (_numbers == null)
+                    _numbers = new Buffer(device, System.Runtime.InteropServices.Marshal.SizeOf(typeof(DrawConstants)), ResourceUsage.Default, BindFlags.ConstantBuffer, CpuAccessFlags.None, ResourceOptionFlags.None, 0);
+                if (_cutFill == null)
+                {
+                    using (ShaderBin.Built built = ShaderBin.Compile(NearText, "PSCutFill", "ps_5_0"))
+                        _cutFill = new PixelShader(device, built.Bytecode);
+                }
+
+                if (_cut == null || wide != _wide || tall != _tall)
+                {
+                    ReleaseCut();
+                    _wide = wide;
+                    _tall = tall;
+                    _cutWide = (wide + DrawContract.CutStep - 1) / DrawContract.CutStep + 1;
+                    _cutTall = (tall + DrawContract.CutStep - 1) / DrawContract.CutStep + 1;
+                    Target(device, _cutWide, _cutTall, Format.R16G16B16A16_Float, out _cutSum, out _cutSumTo, out _cutSumSee);
+                    Target(device, _cutWide, _cutTall, Format.R16G16B16A16_Float, out _cut, out _cutTo, out _cutSee);
+                }
+            }
+
+            private static void ReleaseCut()
+            {
+                Dispose(ref _cutSumSee);
+                Dispose(ref _cutSumTo);
+                Dispose(ref _cutSum);
+                Dispose(ref _cutSee);
+                Dispose(ref _cutTo);
+                Dispose(ref _cut);
+                _wide = _tall = 0;
+            }
+
+            /// <summary>Lets go of everything on the card (Sky.Release: hot reload, device lost, the other weather). The near rays are Sky's own (_nearRays).</summary>
+            internal static void Release()
+            {
+                _map?.Release();
+                _map = null;
+                _mapOn = false;
+                ReleaseCut();
+                Dispose(ref _cutFill);
+                Dispose(ref _numbers);
+                _clock = 0.0;
+                Said = "The new drawing of the cloud is off (cloudDrawNew in the settings file).";
+            }
+        }
+    }
+}

@@ -14,7 +14,13 @@
         // camera on every line, each asking what the whole of the stretch meets of it. The two walks take turns: the ice is always seen to
         // as far as the other has come, so that what is in front is in front. (Begun wherever the sheet begins, as the map of what can be
         // passed over has it, the stretches of neighbouring lines fell differently, and the sheet was cut into squares.)
-        float stepNear = more.z, stepGrow = tuneG.z;
+        float stepNear = more.z, stepGrow = tuneG.z, mostLooks = more.y;
+#ifdef NEAR_RAYS
+        // (The map's places are walked finer, with as many more looks allowed: CloudDraw.cs, TestDrawFine.)
+        stepNear /= NearFine;
+        stepGrow /= NearFine;
+        mostLooks *= NearFine;
+#endif
 
         // The air between the camera and the cloud: how much there is out to space along this line, from the camera.
         float airHere = AirOut(-planet.xyz, dir);
@@ -41,7 +47,7 @@
         float3 warms = 1.0, airLit = 0.0, airFlash = 0.0;
         [loop] for (int k = 0; k < 4096; k++)
         {
-            if (through < 0.02 || looks > more.y * 3.0)
+            if (through < 0.02 || looks > mostLooks * 3.0)
                 break;
 
             // Whose turn it is. The ice's: when the other walk has passed the end of its next stretch, has come into cloud, or has come to its own end;

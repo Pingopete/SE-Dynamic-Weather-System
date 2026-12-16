@@ -61,6 +61,9 @@ float2 MapEnds(MapLeaf l, float2 place)
 // the weather; `to`: where the line leaves the weather for good (the gap under the base is jumped by the walk as today).
 // `uv` may lie outside 0..1. `seed` is the place's own, fixed for the leaf, so one photograph has one even grain and the
 // next one the same. False: nothing to walk (an empty answer is written).
+static float2 MapLineEnds = 0.0;        // (set by MapLine) the photograph's 1/S3 and 1/S1 at the place, per metre: the walk shares the density by them (Over)
+static float MapLineBall = 0.0;         // (set by MapLine) a place on the ball: how far off along its line the ball is, m (its distances are kept as in front of it, 5.4); 0: directions
+
 bool MapLine(uint what, out float3 origin, out float3 dir, out float from, out float to, out float2 uv, out uint seed)
 {
     uint slot = (what >> 13) & 63u, place = what & 8191u;
@@ -70,7 +73,9 @@ bool MapLine(uint what, out float3 origin, out float3 dir, out float from, out f
     bool dirs = MapDirs(l);
     float3 q = MapPointOf(l.what & 15u, l.a0, l.b0, l.scale, l.p0, dirs ? 1.0 : l.rp, at);
     origin = 0.0;
-    dir = normalize(dirs ? q : AsDrawn(q));
+    float3 drawnQ = dirs ? q : AsDrawn(q);
+    dir = normalize(drawnQ);
+    MapLineBall = dirs ? 0.0 : length(drawnQ);
     float ahead = -dot(dir, back.xyz);
     uv = ahead > 1e-4 ? float2(0.5 + 0.5 * dot(dir, right.xyz) / (ahead * lens.x), 0.5 - 0.5 * dot(dir, up.xyz) / (ahead * lens.y)) : float2(-1.0, -1.0);
     seed = (l.what * 73856093u) ^ (l.x * 19349663u) ^ (l.y * 83492791u) ^ (place * 2654435761u);
@@ -82,6 +87,7 @@ bool MapLine(uint what, out float3 origin, out float3 dir, out float from, out f
     if (until > 0.0)
         to = until;
     float2 ends = MapEnds(l, at);
+    MapLineEnds = ends * 0.001;
     if (ends.x > 0.0)
         from = max(from, 1000.0 / ends.x);
     return to > from;
