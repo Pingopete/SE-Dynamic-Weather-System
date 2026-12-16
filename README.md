@@ -57,6 +57,10 @@ The last three planets left are kept in memory with their weather. It comes thro
 
 `AirModel.Wide.cs` holds the slow sums a second time, eight at once. They must give the same numbers as the plain ones; `tools\state-check.ps1 -New` says whether they do. So a rule changed in `AirModel.Step.cs` or `AirModel.Winds.cs` is to be changed there too.
 
+Thirteen sliders under the switch are the owner's hand on it: how moist the air is, how hard it rains, how hard it blows, how much the sun heats, how much high cloud there is, how much dust flies and how fast the planet spins; how strongly the air rises, how readily it makes thunderstorms and how firm the lid over the heaps is; and how many lows there are, how wide and how strong. Each is so many times what the planet gives by itself: 1 is realistic, 0 is none of it, 3 is the most. They are ordinary settings (`modelMoisture` and so on, `WeatherState.Model.cs`), not part of the weather that is kept with a world. The thread that steps the weather copies them into the model between two steps (`AirControls.cs`), and the weather goes over to them by itself: nothing begins afresh.
+
+Over the sliders stands what the weather is doing now (`WeatherNow.cs`): the weather where you are, the number of lows with the nearest one's way and distance, the sun's day, and how fast the weather's own time goes.
+
 ### Kept with the world
 
 The weather belongs to the world it is in. Whenever the game saves the world (by itself, by hand, on quitting, under another name) everything the weather has to keep goes into one file of the plugin's own in the world's folder, `WeatherSurfaces.bin`, and when the world is loaded it goes on from there, before its first step. So a world left without saving has the weather of its last save, one of the game's backups brings its own weather back, and a copy of a world has a copy of its weather. The same goes for what lies on the ground. `SETTINGS > Weather is kept with the world` turns it off; the line under it says when the file was last written and how large it is.
@@ -142,6 +146,8 @@ Alt+W opens and closes the menu while you are in a world. It sits to the right w
 AUTO is a stand-in for now: direction is the way the game's current storm is travelling, and speed rises with its strength. Outside any weather the hand-set direction is kept with a light breeze.
 
 `Debug view` paints the sealed-room test instead of the layer: red sealed, green open, blue outside any mapped grid.
+
+A row that only one of the two weathers has is marked in `SettingsTable.cs`, at the end of the setting's line: `.OldOnly()` for what does nothing under the new weather, `.NewOnly()` for what does nothing without it. The menu leaves it out while the other one is chosen, a heading with no row left under it goes with it, and the page is laid out again when the switch is thrown. The setting itself stays in the file either way. Nothing has to be done in `WsMenu.cs` for it, except for a row that is not in the table and for a line of text under a row: those ask `NewWeather.Wanted` themselves.
 
 ## Commands
 
@@ -231,6 +237,10 @@ Both that check and `state-check.ps1` (which shows that a planet's whole weather
 ```powershell
 powershell -ExecutionPolicy Bypass -File "D:\Projects\Space Engineers Stuff\Plugins\Weather Surfaces\tools\climate-check.ps1" -Ground C:\Temp\EarthLike.ground -Days 100 -Out C:\Temp\climate
 ```
+
+`controls-check.ps1 -Ground <EarthLike.ground>` sets each of the new weather's controls to 0, to a half and to 2, runs the planet for ten hours of its time each way, and holds what comes of it against what the design says the control does. Then it moves each one for a while and puts it back, and looks whether the weather has forgotten it ten crossings later (a crossing is the time the wind takes to go a planet's radius: 100 minutes of the weather's time on the stock planet); and it runs the weather with all of them at 0, at 3 and at random, to see that nothing breaks. It takes a quarter of an hour.
+
+`menu-check.ps1` lays out every page of the menu with the plugin's own code and the game's own controls and letters, with the new weather off and on, and says what lies over something else, runs out of the page or has been left standing as a heading over nothing. With `-RefDll <an earlier build>` it also compares the pages with that build's, control by control. `-Picture <folder>` draws the weather page and the cloud page both ways. Nothing of the game is started.
 
 `air-check.ps1` draws the sky of every planet with air, the game's own and every installed Workshop planet's, beside what the game's own sky shader would make of the same view (`AirStock.cs` is that shader worked out line for line). It first checks the figures and says `AIR CHECK PASSED`: the stock planet's exactly 1, every planet's exactly the stock one's with none of its own sky asked for, and 20,000 made-up skies of wild numbers all fit to draw with. `-Planets "Mars,Alien@"` (`@`: the game's own and no other of that name), `-Views day,low,dusk,orbit`, `-Size -1` for each planet's own size, `-Views ""` for the figures alone.
 

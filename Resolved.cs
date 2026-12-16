@@ -550,6 +550,10 @@ namespace WeatherSurfaces
             PrecipSlant, TowerEdge2Far, AnvilStream, CeilingNeeds, CellLife, ConvectionAmount, TowerEdgeSize, TowerEdgeStrength, TowerEdgeReach, TowerEdge2Size,
             TowerEdge2Strength, TowerEdge2Reach, CloudSwirl, CloudDrift, CloudUnderlight;
 
+        // The controls of the new weather (WeatherState.Model.cs).
+        public float ModelMoisture, ModelRising, ModelLid, ModelInstability, ModelWind, ModelSpin, ModelLowsLikely, ModelLowsSize, ModelLowsStrength, ModelHigh, ModelRain, ModelHeat,
+            ModelDust;
+
         // What lies on surfaces and on the ground.
         public float RainWashes, GroundDust;
 

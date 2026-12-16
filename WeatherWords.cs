@@ -474,7 +474,8 @@ namespace WeatherSurfaces
 
         private static bool _failed;
 
-        private static string Wrapped(string text, int wide)
+        /// <summary>The text broken into lines of no more than so many letters, at the blanks between its words.</summary>
+        internal static string Wrapped(string text, int wide)
         {
             var lines = new StringBuilder();
             int length = 0;
