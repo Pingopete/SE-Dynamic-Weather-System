@@ -59,14 +59,17 @@ namespace WeatherSurfaces
 
                 CloudInterval now = CloudCells.Now;
                 if (now == null)
-                    return Over(view, null, way, out here);
+                    return Over(view, null, way, true, out here);
                 lock (now.Gate)
-                    return Over(view, now, way, out here);
+                    return Over(view, now, way, true, out here);
             }
         }
 
-        /// <summary>The same for many places at once: they are all of one moment, and the cells are held only once for all of them.</summary>
-        public static bool Over(Vector3[] ways, CloudHere[] into, int count)
+        /// <summary>
+        /// The same for many places at once: they are all of one moment, and the cells are held only once for all of them. `lumps`: whether the edge of the cloud is told to the metre, with the lumps that
+        /// are drawn on its sides near by: for what lies on the ground it need not be, and that is many times as quick.
+        /// </summary>
+        public static bool Over(Vector3[] ways, CloudHere[] into, int count, bool lumps = true)
         {
             using (ConditionsView view = Conditions.Take())
             {
@@ -75,7 +78,7 @@ namespace WeatherSurfaces
                 {
                     for (int n = 0; n < count; n++)
                         if (view.Weather)
-                            Over(view, null, ways[n], out into[n]);
+                            Over(view, null, ways[n], lumps, out into[n]);
                         else
                             into[n] = new CloudHere();
                     return view.Weather;
@@ -83,13 +86,13 @@ namespace WeatherSurfaces
 
                 lock (now.Gate)
                     for (int n = 0; n < count; n++)
-                        Over(view, now, ways[n], out into[n]);
+                        Over(view, now, ways[n], lumps, out into[n]);
                 return true;
             }
         }
 
         // (`now` is held by whoever calls this.)
-        private static bool Over(ConditionsView view, CloudInterval now, Vector3 way, out CloudHere here)
+        private static bool Over(ConditionsView view, CloudInterval now, Vector3 way, bool lumps, out CloudHere here)
         {
             here = new CloudHere { Air = view.At(way) };
             CellRule rule = now?.Rule;
@@ -106,7 +109,7 @@ namespace WeatherSurfaces
                 off = (now.Foot - way).Length() * rule.Radius;
                 beyond = CellRule.Ease(0.6f, 1f, off / Math.Max(Math.Min(now.A.Reach[1], now.A.Reach[2]), 1f));
                 if (beyond < 1f)
-                    Cells(now, view.Clock, way, steady && !closed, ref sum);
+                    Cells(now, view.Clock, way, steady && !closed, lumps, ref sum);
                 if (!steady && sum.Shower > 0.002f)
                 {
                     // (A shower: now it matters as well how much cloud there is right over the place, the small ones counted.)
@@ -115,7 +118,7 @@ namespace WeatherSurfaces
                     {
                         sum = CloudFalls.None;
                         sum.Wind = Conditions.Along(way, here.Air.WindE, here.Air.WindN);
-                        Cells(now, view.Clock, way, true, ref sum);
+                        Cells(now, view.Clock, way, true, lumps, ref sum);
                     }
                 }
 
@@ -153,7 +156,7 @@ namespace WeatherSurfaces
             return thick;
         }
 
-        private static void Cells(CloudInterval now, double clock, Vector3 way, bool steady, ref CloudFalls.Sum sum)
+        private static void Cells(CloudInterval now, double clock, Vector3 way, bool steady, bool lumps, ref CloudFalls.Sum sum)
         {
             CellRule rule = now.Rule;
             int[] near = _near ?? (_near = new int[512]);
@@ -169,7 +172,7 @@ namespace WeatherSurfaces
                         continue;       // (a place can be in two boxes' list at once)
                     Cell one = now.At(kind, near[i], clock);
                     // (The width under which no lump of a cell is drawn, from where the picture is taken: CloudInterval.Join.)
-                    float least = 2.4f * 0.0018f * (float)Math.Sqrt((one.Way - now.Foot).LengthSquared() * rule.Radius * rule.Radius + now.Above * now.Above);
+                    float least = lumps ? 2.4f * 0.0018f * (float)Math.Sqrt((one.Way - now.Foot).LengthSquared() * rule.Radius * rule.Radius + now.Above * now.Above) : 1e9f;
                     CloudFalls.Add(rule, ref one, way, steady, least, domes, ref sum);
                 }
             }

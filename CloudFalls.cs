@@ -99,7 +99,7 @@ namespace WeatherSurfaces
             if (!covers)
                 return;
             // (The lumps stand out by a quarter of the cell's width at the most, and there are hundreds of them: they are only worked out where they can decide it.)
-            if (foot < 0.4f * soft && foot > -0.25f * wide1 - soft)
+            if (foot < 0.4f * soft && foot > -0.25f * wide1 - soft && least < 0.5f * wide1)
             {
                 made = rule.Domes(ref one, 0f, least, domes);
                 for (int n = 0; n < made; n++)

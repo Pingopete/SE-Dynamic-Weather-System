@@ -29,16 +29,17 @@ namespace WeatherSurfaces
     ///
     /// The planet is cut into 512 by 256 cells by longitude and latitude: the same cells the weather model, the ground
     /// survey and the conditions have. A cell is 1/256 of the way from pole to pole: 740 m on a 60 km planet, 120 m on one
-    /// of 10 km. (Finer levels round the camera are to come; this one is then the mean of what they hold. Until then wet
-    /// ground is no sharper than this.)
+    /// of 10 km. Round the camera there are finer levels of it, squares of cells a quarter and a sixteenth as wide, and what
+    /// changes in those is carried up to these (GroundRecord.Near.cs).
     ///
     /// It has a worker of its own and does not need the weather model: with the model switched off, weather set by hand
     /// wets the ground round the camera like any other. Twice a second the game's own update starts one pass on it:
     ///
     ///   Look   for one row of cells in eight, what is coming down there and how warm and windy it is (all of the planet
     ///          every four seconds, and where something is falling sooner, if the planet's clock runs fast). What comes down
-    ///          is the rain as it is drawn, by a rule that has no camera in it.
+    ///          is the rain as it is drawn, by a rule that has no camera in it. Then the same for the finer squares.
     ///   Go     every cell is moved on by the time that has gone: things build up, melt, dry, blow off and are washed off.
+    ///          Ground that a finer square covers is moved on there, and the planet's cells follow it.
     ///   Show   a copy of it all is given out, and never changed afterwards. Everybody reads that: the terrain's shader as
     ///          a picture, everyone else through At.
     ///
@@ -79,6 +80,9 @@ namespace WeatherSurfaces
             // side it was driven against, long after the storm has gone, without anything having been kept for the thing itself.
             // Nought where no snow lies: the next to fall there has only its own wind.
             public readonly float[] FromE = new float[Cells], FromN = new float[Cells];
+
+            /// <summary>The finer levels round the camera, the coarsest first, as they lay at the last pass (GroundRecord.Near.cs). None on a planet nobody has been to yet.</summary>
+            public Square[] Squares = new Square[0];
         }
 
         // What each cell's weather was when it was last looked at. It is of the planet that was looked at last, and none of it
@@ -96,6 +100,12 @@ namespace WeatherSurfaces
             public CloudShowers.Map Showers;    // the new weather's: where the showers stand all round the planet, for this pass; null: not known
             public GroundSurvey Surveyed;   // the survey of the ground the next was made from
             public readonly float[] Settles = new float[Cells];     // how much of the dust in the air over each cell settles there to be seen, 0 to 1 (Settling)
+            public bool Drawn;              // what Asks said in this pass
+            public SquareLooks[] Near;      // the same for the finer squares (GroundRecord.Near.cs),
+            public long NearKey;            // of this planet;
+            public float[] Snowy;           // how much of what falls on the planet's cells round them is snow, to be read between those (SnowyRound),
+            public Places Asked;            // the places of them that are being asked about,
+            public long AskedFor;           // and how many that has been so far (for the check)
         }
 
         private static readonly Dictionary<long, Store> Stores = new Dictionary<long, Store>();     // (game thread only)
@@ -131,7 +141,7 @@ namespace WeatherSurfaces
             if (by.Player <= 0f)
                 return;
 
-            float lay = snow;
+            float lay = snow, wasWet = wet, wasDust = dust;
             float lasts = by.SnowGoes > 0f ? by.SnowGoes : by.Planet > 0f ? Land.SnowLasts(here.Warmth) * by.Player / by.Planet : float.PositiveInfinity;
             snow = Land.Lands(snow, here.Snow, by.Player, by.BuildSnow, lasts, true);
             float melted = here.Warmth > 0f ? Math.Max(lay - snow, 0f) : 0f;       // (in the cold it goes straight off into the air)
@@ -147,6 +157,14 @@ namespace WeatherSurfaces
             wet = Land.Lands(wet, here.Rain, by.Player, by.BuildRain, melted > 0f ? float.PositiveInfinity : dries);
             if (melted > 0f)
                 wet = Math.Min(wet + melted * by.LeavesWet, 1f);
+
+            // (What is not a number, wherever in the weather it came from, changes nothing here: it would lie on this ground for good, and be saved with the world.)
+            if (float.IsNaN(wet + snow + dust))
+            {
+                wet = wasWet;
+                snow = lay;
+                dust = wasDust;
+            }
         }
 
         /// <summary>
@@ -188,6 +206,7 @@ namespace WeatherSurfaces
             public float HandDries;         // the player's seconds for what is wet here to dry, as surfaces at the camera do
             public Paces Paces;
             public bool Coming;             // the fault view that shows what is coming down is on
+            public int Near;                // how many finer levels there may be round the camera. None: the planet's own cells and nothing else, which the camera has no part in (a check may want that)
         }
 
         // ---- the game's thread -------------------------------------------------------------------------------------
@@ -209,6 +228,8 @@ namespace WeatherSurfaces
             _session = session;
             if (session == null)
                 return;
+            if (_tick % Every == 0)
+                GroundSurvey.LetGoOfGone();
 
             if (!WeatherState.Held)
             {
@@ -251,7 +272,7 @@ namespace WeatherSurfaces
             {
                 Store = store, Player = _player, Planet = _planet, Camera = (Vector3)(off / far), Far = far,
                 LowRadius = frame.GroundKnown ? frame.LowGround : planet.MinRadius, MaxRadius = planet.MaxRadius, Coming = WeatherState.GroundView == 5,
-                Hand = HandNow(frame),
+                Hand = HandNow(frame), Near = NearMost,
             };
             Settle(ask);
             return ask;
@@ -390,25 +411,32 @@ namespace WeatherSurfaces
             {
                 Begin(store, looks, view);
                 store.Begun = true;
+                store.Squares = new Square[0];      // (laid before there was any weather: they are to take up what has just been put on the ground)
                 player = planet = 0.0;
             }
 
             // (A time away from the planet is made up for in one: what was there has had so long to melt and to dry, as warm as
             // the place is now. What fell there meanwhile nobody knows.)
             Paces paces = ask.Paces;
+            float gone = (float)planet;
             if (model && player > 10.0)
             {
                 paces.Player = (float)(player - 1.0);
                 paces.Planet = (float)(planet * (player - 1.0) / player);
-                Go(ask, looks, true, true, paces);
+                GoOn(ask, looks, true, true, paces);
                 planet -= paces.Planet;
                 player = 1.0;
             }
 
+            // The finer squares come with the camera (also while the weather is held), and are looked at where they lie now.
+            Accompany(ask);
+            if (model)
+                LookNear(ask, looks, view, gone);
+
             paces.Player = (float)Math.Min(player, 10.0);
             paces.Planet = (float)planet;
             if (player > 0.0)
-                Go(ask, looks, model, false, paces);
+                GoOn(ask, looks, model, false, paces);
 
             store.Player = ask.Player;
             store.Planet = ask.Planet;
@@ -461,6 +489,7 @@ namespace WeatherSurfaces
                 Settling(looks, survey);
             Condition[] old = view.Old.Cells, next = view.New.Cells;
             float share = view.Share, depth = view.Depth, nearGround = Sky.SurfaceShare(0f), amount = use.PrecipDensity, dusty = use.GroundDust;
+            looks.Drawn = drawn;
             for (int y = 0; y < Tall; y++)
             {
                 bool due = first || y % Parts == round % Parts, soon = parts < Parts && y % parts == round % parts;
@@ -495,10 +524,10 @@ namespace WeatherSurfaces
                         falls *= CloudFalls.Ramp(ref here, 0f, depth, survey.Height[at] - here.Base);
                     }
 
-                    float dust = MathHelper.Clamp((a.Dust + (b.Dust - a.Dust) * share) * looks.Settles[at] * dusty, 0f, 1f);
+                    float dust = Sound((a.Dust + (b.Dust - a.Dust) * share) * looks.Settles[at] * dusty);
 
                     // (What falls is eased over two looks or so, so that the shape of a shower does not flicker as the spot moves.)
-                    float ease = first ? 1f : 0.5f, snows = falls * snowy, rains = falls - snows;
+                    float ease = first ? 1f : 0.5f, snows = Sound(falls * snowy), rains = falls - snows;
                     looks.Rain[at] += (rains - looks.Rain[at]) * ease;
                     looks.Snow[at] += (snows - looks.Snow[at]) * ease;
                     looks.Dust[at] += (dust - looks.Dust[at]) * ease;
@@ -510,7 +539,7 @@ namespace WeatherSurfaces
                     looks.Blows[at] = BlownOff(wind);
 
                     // The snow that lands now remembers the wind it came in, by how much of the snow that lies it is.
-                    if (snows >= Trace)
+                    if (snows >= Trace && wind >= 0f)
                     {
                         float new0 = Math.Min(snows * ((busy ? parts : Parts) * Every / 60f) / ask.Paces.BuildSnow / Math.Max(store.Snow[at], 0.05f), 1f);
                         store.FromE[at] += (east - store.FromE[at]) * new0;
@@ -631,11 +660,14 @@ namespace WeatherSurfaces
             if (ask.NewCloud)
             {
                 float under = CloudFalls.UnderAll(low);
-                return MathHelper.Clamp(CloudFalls.Rate(CloudFalls.SteadyMost * steady * under, looks.Showers != null ? looks.Showers.Rain[at] : 0f, drizzle * under) * amount, 0f, 1f);
+                return Sound(CloudFalls.Rate(CloudFalls.SteadyMost * steady * under, looks.Showers != null ? looks.Showers.Rain[at] : 0f, drizzle * under) * amount);
             }
 
-            return MathHelper.Clamp(Math.Max(drawn ? looks.Falls.On(way) : steady * amount, 0.2f * drizzle * amount), 0f, 1f);
+            return Sound(Math.Max(drawn ? looks.Falls.On(way) : steady * amount, 0.2f * drizzle * amount));
         }
+
+        // 0 to 1, and nothing where it is not a number at all: what comes down is kept from one look to the next, and one such would never go again.
+        private static float Sound(float v) => v > 0f ? Math.Min(v, 1f) : 0f;
 
         // The player's seconds for a cover of dust to go when no more is coming down: two hours in still air, and by the cube of
         // the wind near the ground, as wind moves grain: a quarter of an hour in ten metres a second, a few minutes in a gale.
@@ -655,14 +687,34 @@ namespace WeatherSurfaces
             {
                 ref Condition here = ref old[at];
                 float cold = MathHelper.Clamp((0.5f - looks.Warmth[at]) / 4f, 0f, 1f), damp = MathHelper.Clamp((0.95f - here.Dry) / 0.3f, 0f, 1f);
-                store.Snow[at] = Math.Max(store.Snow[at], cold * damp);
+                store.Snow[at] = Math.Max(store.Snow[at], Sound(cold * damp));
                 store.Wet[at] = Math.Max(store.Wet[at], Land.Reach(looks.Rain[at]));
-                store.FromE[at] = store.Snow[at] > 0f ? here.WindE : 0f;
-                store.FromN[at] = store.Snow[at] > 0f ? here.WindN : 0f;
+                bool known = store.Snow[at] > 0f && !float.IsNaN(here.WindE + here.WindN);
+                store.FromE[at] = known ? here.WindE : 0f;
+                store.FromN[at] = known ? here.WindN : 0f;
             }
         }
 
-        // Every cell moved on. `nothingFalls`: for making up a time away.
+        // How much of what falls at a place is what is set by hand: all of it near the camera. (`along`: the cosine of how far off it is, as an angle at the planet's middle.)
+        private static readonly float HandWithin = (float)Math.Cos(HandReach), HandWithout = (float)Math.Cos(HandReach + HandFades);
+
+        private static float Handed(float along)
+        {
+            if (along <= HandWithout)
+                return 0f;
+            float by = Math.Min((along - HandWithout) / (HandWithin - HandWithout), 1f);
+            return by * by * (3f - 2f * by);
+        }
+
+        private static void Hand(ref Weather here, in ByHand hand, float by, float warmth)
+        {
+            float snows = hand.Falls == null ? Land.Cold(warmth) : hand.Falls == Materials.Snow ? 1f : 0f, dusts = hand.Falls == Materials.Dust ? 1f : 0f;
+            here.Rain += (hand.Strength * (1f - snows) * (1f - dusts) - here.Rain) * by;
+            here.Snow += (hand.Strength * snows - here.Snow) * by;
+            here.Dust += (hand.Strength * dusts - here.Dust) * by;
+        }
+
+        // Every one of the planet's cells moved on, but for those that a finer square covers. `nothingFalls`: for making up a time away.
         private static void Go(Ask ask, Looks looks, bool model, bool nothingFalls, Paces paces)
         {
             Store store = ask.Store;
@@ -672,26 +724,20 @@ namespace WeatherSurfaces
                 return;
 
             Vector3 camera = ask.Camera;
-            float within = (float)Math.Cos(HandReach), without = (float)Math.Cos(HandReach + HandFades);
+            Square finer = store.Squares.Length > 0 && store.Squares[0].There ? store.Squares[0] : null;
+            int firstX = finer != null ? finer.X / Square.Finer : 0, firstY = finer != null ? finer.Y / Square.Finer : 0;
             Paces alone = paces;        // (with no model: snow goes as everything does that is wet here)
             alone.SnowGoes = ask.HandDries;
             float[] wet = store.Wet, snow = store.Snow, dust = store.Dust;
             for (int y = 0; y < Tall; y++)
             {
                 float up = LatSin[y] * camera.Y, level = LatCos[y];
+                bool crossed = finer != null && y >= firstY && y < firstY + Square.Parents;
                 for (int x = 0, at = y * Wide; x < Wide; x++, at++)
                 {
-                    // (How much of what falls here is what is set by hand: all of it near the camera.)
-                    float by = 0f;
-                    if (hand.On)
-                    {
-                        float off = up + level * (LonCos[x] * camera.X + LonSin[x] * camera.Z);
-                        if (off > without)
-                        {
-                            by = Math.Min((off - without) / (within - without), 1f);
-                            by = by * by * (3f - 2f * by);
-                        }
-                    }
+                    if (crossed && ((x - firstX) & (Wide - 1)) < Square.Parents)
+                        continue;
+                    float by = hand.On ? Handed(up + level * (LonCos[x] * camera.X + LonSin[x] * camera.Z)) : 0f;
 
                     // (With no weather model nothing is known of the rest of the planet. Its snow and dust are left as they are,
                     // and what was wet when the camera was there dries as it does here.)
@@ -702,8 +748,7 @@ namespace WeatherSurfaces
                         continue;
                     }
 
-                    Weather here;
-                    here.Rain = here.Snow = here.Dust = 0f;
+                    Weather here = default;
                     if (model && !nothingFalls)
                     {
                         here.Rain = looks.Rain[at];
@@ -712,12 +757,7 @@ namespace WeatherSurfaces
                     }
 
                     if (by > 0f)
-                    {
-                        float snows = hand.Falls == null ? Land.Cold(looks.Warmth[at]) : hand.Falls == Materials.Snow ? 1f : 0f, dusts = hand.Falls == Materials.Dust ? 1f : 0f;
-                        here.Rain += (hand.Strength * (1f - snows) * (1f - dusts) - here.Rain) * by;
-                        here.Snow += (hand.Strength * snows - here.Snow) * by;
-                        here.Dust += (hand.Strength * dusts - here.Dust) * by;
-                    }
+                        Hand(ref here, hand, by, looks.Warmth[at]);
 
                     if (here.Rain < Trace && here.Snow < Trace && here.Dust < Trace && wet[at] <= 0f && snow[at] <= 0f && dust[at] <= 0f)
                         continue;
@@ -781,6 +821,7 @@ namespace WeatherSurfaces
                     w.Write(bytes);
                 }
 
+                PackSquares(store, w);
                 w.Flush();
                 return stream.ToArray();
             }
@@ -807,6 +848,7 @@ namespace WeatherSurfaces
                     {
                         string name = r.ReadString();
                         byte[] bytes = r.ReadBytes(r.ReadInt32());
+                        UnpackSquare(store, name, bytes);
                         foreach (KeyValuePair<string, float[]> field in fields)
                         {
                             if (field.Key != name || bytes.Length != field.Value.Length * 4)

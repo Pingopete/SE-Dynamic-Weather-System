@@ -166,7 +166,9 @@
                     inside = false;
                     outAt = t;
                     outBy = clamp(-deep, 1.0, ordinary);
-                    edge = t + max(clamp(-deep * 0.9, least, ordinary), CloudFree);
+                    // (And not over a thin layer in between. Where there is a tall cloud near by the steps are longer than such a layer is deep: it was passed over there and met beside it, and from orbit
+                    // it stood in square patches.)
+                    edge = t + max(min(clamp(-deep * 0.9, least, ordinary), CloudThin), CloudFree);
                     // (There is cloud a little way on already: between here and there, then.)
                     if (hitAt > t)
                         edge = hitAt - t > 0.15 * pace ? lerp(t, hitAt, clamp(outBy / (outBy + hitBy), 0.1, 0.9)) : hitAt;

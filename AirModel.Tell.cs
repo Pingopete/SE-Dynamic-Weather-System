@@ -94,6 +94,13 @@ namespace WeatherSurfaces
         /// </summary>
         public float Ends = float.MaxValue;
 
+        // Depths that a cold front raises the lid by here: the same as in the step (GroundBand), from what that step found.
+        private float Raises(int i)
+        {
+            float cold = Comes[i] > 0f ? Comes[i] / AirRules.ComesBy : 0f; cold *= cold; cold = cold * cold / (1f + cold * cold);
+            return AirRules.FrontRaises * cold * Sat(0.5f - 1.5f * Under[i]) * Damp[i] * Richer[i];
+        }
+
         /// <summary>The weather as everything else is told of it: every number of every cell, from what the last step found.</summary>
         public void Tell(Condition[] cells)
         {
@@ -122,6 +129,7 @@ namespace WeatherSurfaces
                     c.Lid = Math.Max(Math.Min(lid, c.Top - 0.05f * D), c.Base + 0.03f * D);
                     if (c.Top > Ends)
                         c.Top = Math.Max(Ends, c.Lid + 0.05f * D);
+                    c.Lid = Math.Max(c.Lid, Math.Min(c.Lid + D * Raises(i) * perLid * (1f - fogs), c.Top - 0.15f * D));      // (before a cold front; and what breaks through there still has room over it)
 
                     // (Quite full only where the sky round about is full too, so that a sheet ends in lumps and gaps over a few kilometres and not in an upright wall.)
                     c.Low = Math.Max(Math.Min(cover, 0.92f + 0.08f * Ease(0.6f, 0.97f, _inner[i])), fog);
