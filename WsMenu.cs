@@ -735,11 +735,11 @@ namespace WeatherSurfaces
 
             AddSubtitle(ref y, "Heaps, showers and thunderstorms");
             AddSlider(ref y, "Rising air (x)", 0f, 3f, 2, () => WeatherState.ModelRising, v => WeatherState.ModelRising = v, 1f, null,
-                "How readily air goes up over warm ground: that is what makes heaps of cloud, and showers out of the tallest. At 0 there are no heaps and no showers at all, and what cloud there is lies in flat sheets. At 0.5 there are about a third of the showers. At 2 there are half as many showers and thunderstorms again.");
+                "How readily air goes up over warm ground: that is what makes heaps of cloud, and showers out of the tallest. At 0 there are no heaps and no showers at all, and what cloud there is lies in flat sheets. At 0.5 there are less than half the showers. At 2 there are about half as many showers and thunderstorms again.");
             AddSlider(ref y, "Thunderstorms (x)", 0f, 3f, 2, () => WeatherState.ModelInstability, v => WeatherState.ModelInstability = v, 1f, null,
-                "How readily a heap of cloud grows on into a shower, and a shower into a thunderstorm. At 0 heaps stay heaps: as good as no showers, and no thunder. At 0.5 there are little more than half the showers, and half the thunder. At 2 there are half as many showers again, and nearly twice the thunder.");
+                "How readily a heap of cloud grows on into a shower, and a shower into a thunderstorm. At 0 there is as good as no thunder, and a shower only where a cold front throws the heaps up. At 0.5 there are about half the showers, and half the thunder. At 2 there are more showers, and more of them grow into thunderstorms.");
             AddSlider(ref y, "Lid on the heaps (x)", 0f, 3f, 2, () => WeatherState.ModelLid, v => WeatherState.ModelLid = v, 1f, null,
-                "Most days a layer of warm air lies over the heaps like a lid, and keeps them low until the ground is at its warmest, or until a front throws them up: that is why thunderstorms are not seen every day. At 0 there is no lid: heaps shoot up at any hour, and there are some twenty times as many showers and thunderstorms. Nearly all of that comes between 0.5 and 0. Over 1 there is hardly any change, since at 1 it holds nearly all it can.");
+                "Most days a layer of warm air lies over the heaps like a lid, and keeps them low until the ground is at its warmest, or until a front throws them up: that is why thunderstorms are not seen every day. At 0 there is no lid: heaps shoot up at any hour, and there are ten times as many showers and thunderstorms or more. Nearly all of that comes between 0.5 and 0. Over 1 there are only somewhat fewer showers, since at 1 it holds nearly all it can.");
             AddSlider(ref y, "Cell size (x)", 0.25f, 3f, 2, () => WeatherState.WxCellSize, v => WeatherState.WxCellSize = v, 1f, null,
                 "How far apart the heaps of cloud stand, and so how wide a single cloud can get, as a multiple of what is real for the depth of the planet's weather: at 1 small heaps are about 900 m apart, middling ones 2.5 km and great ones 6 km on a 60 km planet. Moving it puts other clouds in the sky at once.");
             AddSlider(ref y, "Cell life (x)", 0.1f, 4f, 2, () => WeatherState.WxCellLife, v => WeatherState.WxCellLife = v, 1f, null,
@@ -1473,6 +1473,8 @@ namespace WeatherSurfaces
             sb.AppendLine(Sky.FallsStatus);
             sb.AppendLine(Lightning.Status);
             sb.AppendLine(ShelterFeed.RoomStatus);
+            sb.AppendLine(RainStops.Status);
+            sb.AppendLine(RainTops.Status);
             sb.AppendLine(Sky.SkyLightStatus());
             sb.AppendLine(DropStatus());
             sb.AppendLine(Visor.Status);

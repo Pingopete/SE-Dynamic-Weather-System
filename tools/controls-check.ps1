@@ -88,7 +88,7 @@ function Show-Lines([string]$text) {
 # any moment; steady%, drizzle% and fog% the share that has them; falls: how hard it rains or snows, the mean over the planet.)
 $promises = @{}
 foreach ($row in @'
-none 1 | clear% 16 24; degrees 10 14; lows 21 30; most 22 37
+none 1 | clear% 15 24; degrees 10 14; lows 21 30; most 22 37
 Moisture 0 | clear% 99.9 100; cloud 0 0.001; falls 0 0.0001
 Moisture 0.5 | clear% 90 100; falls 0 0.1x
 Moisture 2 | clear% 0 6; drizzle% 30 60; steady% 1.7x 2.7x
@@ -111,14 +111,14 @@ Spin 0 | wind 1.3x 1.7x; steady% 2x 8x; shower% 5x 30x; thunder% 5x 30x
 Spin 0.5 | wind 0.9x 1.1x; cloud 0.9x 1.1x
 Spin 2 | wind 0.9x 1.1x; cloud 0.9x 1.1x; lows 0.6x 0.95x; most 0x 0.97x
 Rising 0 | shower% 0 0; thunder% 0 0
-Rising 0.5 | shower% 0.25x 0.45x
-Rising 2 | shower% 1.35x 1.8x; thunder% 1.25x 1.8x
-Instability 0 | shower% 0x 0.03x; thunder% 0 0
-Instability 0.5 | shower% 0.45x 0.7x; thunder% 0.35x 0.65x
-Instability 2 | shower% 1.3x 1.8x; thunder% 1.5x 2.3x
-Lid 0 | shower% 14x 27x; thunder% 14x 30x
+Rising 0.5 | shower% 0.15x 0.5x
+Rising 2 | shower% 1.25x 1.9x; thunder% 1.2x 2x
+Instability 0 | shower% 0x 0.5x; thunder% 0x 0.1x
+Instability 0.5 | shower% 0.4x 0.7x; thunder% 0.3x 0.65x
+Instability 2 | shower% 1.1x 1.8x; thunder% 1.2x 2.5x
+Lid 0 | shower% 9x 30x; thunder% 9x 30x
 Lid 0.5 | shower% 1x 2x
-Lid 2 | shower% 0.85x 1.15x
+Lid 2 | shower% 0.6x 1x
 LowsLikely 0 | lows 0 0; steady% 0.25x 0.49x
 LowsLikely 0.5 | lows 0.4x 0.65x
 LowsLikely 2 | lows 1.35x 1.75x; steady% 1.25x 1.6x

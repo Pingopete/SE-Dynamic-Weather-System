@@ -83,9 +83,6 @@ namespace WeatherSurfaces
         /// <summary>x, y = how far east and north of the camera the corner of the first place is (for lines counted by where they cross the camera's height), z = metres to a place, w = 1 when there is something to read.</summary>
         public static Vector4 Where => _where;
 
-        /// <summary>How far the rain was taken to lean when the map was made: it is a few tenths of a second behind at most.</summary>
-        public static Vector2 Lean => _sent?.Lean ?? Vector2.Zero;
-
         /// <summary>With the other pictures of the sky (Sky.cs).</summary>
         public static void Make(Device device)
         {
@@ -211,30 +208,36 @@ namespace WeatherSurfaces
                 _dug = true;
             }
 
-            // Worker. The game reads its storages on threads of its own in just this way (the ore detector's MyDepositQuery): a pin holds off the closing of
-            // it, and is not valid once the closing has begun; the reading itself takes the storage's locks, shared with whoever else is reading.
             public override bool Read(int lod, Vector3I first, byte[] into)
             {
-                if (_data == null)
-                {
-                    _data = new MyStorageData(MyStorageDataTypeFlags.Content);
-                    _data.Resize(new Vector3I(Piece.Wide));
-                }
-
-                using (StoragePin pin = Storage.Pin())
-                {
-                    if (!pin.Valid || Storage.Closed)
-                        return false;
-                    Storage.ReadRange(_data, MyStorageDataTypeFlags.Content, lod, first, first + (Piece.Wide - 1));
-                }
-
-                System.Buffer.BlockCopy(_data[MyStorageDataTypeEnum.Content], 0, into, 0, Piece.Count);
-                return true;
+                return ReadStored(Storage, ref _data, lod, first, into);
             }
         }
 
+        // Worker. The game reads its storages on threads of its own in just this way (the ore detector's MyDepositQuery): a pin holds off the closing of
+        // it, and is not valid once the closing has begun; the reading itself takes the storage's locks, shared with whoever else is reading.
+        // (Apart from the ground it is for, so that ShelterCheck.cs can try it on a storage of its own, outside the game.)
+        internal static bool ReadStored(VRage.Game.Voxels.IMyStorage storage, ref MyStorageData data, int lod, Vector3I first, byte[] into)
+        {
+            if (data == null)
+            {
+                data = new MyStorageData(MyStorageDataTypeFlags.Content);
+                data.Resize(new Vector3I(RainGround.Piece.Wide));
+            }
+
+            using (StoragePin pin = storage.Pin())
+            {
+                if (!pin.Valid || storage.Closed)
+                    return false;
+                storage.ReadRange(data, MyStorageDataTypeFlags.Content, lod, first, first + (RainGround.Piece.Wide - 1));
+            }
+
+            System.Buffer.BlockCopy(data[MyStorageDataTypeEnum.Content], 0, into, 0, RainGround.Piece.Count);
+            return true;
+        }
+
         private static readonly List<MyVoxelBase> Near = new List<MyVoxelBase>();
-        private static readonly RainTopsMaker Maker = new RainTopsMaker();
+        private static RainTopsMaker Maker = new RainTopsMaker();
         private static VoxelGround[] _grounds = new VoxelGround[0];
         private static object _session;
         private static Task _work;
@@ -255,8 +258,8 @@ namespace WeatherSurfaces
         /// <summary>For the menu and the log.</summary>
         public static string Status = "Ground over the rain: not looked at yet.";
 
-        /// <summary>For the checks and the log: how long the last whole map took to make, milliseconds, and how many pieces of ground it has read in all.</summary>
-        public static double TookMs;
+        // How long the last go at the last whole map took, milliseconds.
+        private static double _tookMs;
 
         /// <summary>Each game update.</summary>
         public static void Update()
@@ -433,9 +436,9 @@ namespace WeatherSurfaces
                 made.High = high;
                 _last = made;
                 _lastFor = asked;
-                TookMs = (Stopwatch.GetTimestamp() - began) * 1000.0 / Stopwatch.Frequency;
+                _tookMs = (Stopwatch.GetTimestamp() - began) * 1000.0 / Stopwatch.Frequency;
                 Status = "Ground over the rain: read from " + grounds.Length + (grounds.Length == 1 ? " body" : " bodies") + " of ground, " + Maker.Pieces.ToString(CultureInfo.InvariantCulture)
-                    + " pieces, the last look " + TookMs.ToString("0.0", CultureInfo.InvariantCulture) + " ms.";
+                    + " pieces, the last look " + _tookMs.ToString("0.0", CultureInfo.InvariantCulture) + " ms.";
                 Volatile.Write(ref _made, made);
                 _finished = true;
             }
@@ -462,6 +465,7 @@ namespace WeatherSurfaces
             foreach (VoxelGround ground in _grounds)
                 ground.Unhook();
             _grounds = new VoxelGround[0];
+            Maker = new RainTopsMaker();        // (the old one still has hold of the last ground it went through, a whole planet)
             Volatile.Write(ref _made, null);
             _last = null;
             _finished = true;
