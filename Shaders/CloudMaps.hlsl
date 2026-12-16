@@ -352,19 +352,21 @@ Floors PSFloor(float4 at : SV_Position)
         // (What fills half the sky is not half as thick everywhere, it is lumps of the size of its cells with gaps between, and a deck has thin places: the noise here is as fine as those, stands on the planet and
         // goes with the wind. It is as strong as cover that comes in lumps is uneven, and takes no cloud away on the whole.)
         float3 on = way * nestG.x;
-        float uneven = 0.0, size = 6.5 * nestH.x, strong = 0.5;
+        float uneven = 0.0, size = 6.5 * nestH.x, strong = 0.8;
         [unroll] for (uint k = 0; k < 4; k++)
         {
             // (Four sizes, each two and a half times as fine as the last: as large as a patch of the largest cells, down to a single small one. What the spots cannot hold, or could not be told apart from so far, fades by the smaller copies of the noise.)
-            float copy = max(log2(max(2.0 * texel, 2.2 * least) * 128.0 / size), 0.0);
+            float copy = max(log2(max(1.4 * texel, 1.4 * least) * 128.0 / size), 0.0);
             uneven += strong * (lerp(VeilNoise.SampleLevel(Tile, (on - wind * nestV.x) / size + 0.31 * (k + 1), copy).y, VeilNoise.SampleLevel(Tile, (on - wind * nestV.y) / size + float3(0.83, 0.12, 0.57) * (k + 1), copy).y, nestV.z) - 0.5);
             size *= 0.4;
-            strong *= k == 0 ? 1.2 : 0.75;
+            strong *= k == 0 ? 1.5 : 0.8;
         }
 
         float cover = max(cells, deck);
         high *= exp(0.9 * uneven);
         cover = saturate(cover + 2.0 * uneven * sqrt(cover * (1.0 - cover)) + 0.1 * swell * deck);
+        // (A deck is closed, but not equally thick: where its lumps are thin it lets some of the ground through. Where steady rain falls out of it it is thick everywhere.)
+        cover *= 1.0 - 0.6 * deck * smoothstep(0.05, 0.9, -uneven) * (1.0 - 0.7 * air.Steady);
         // (And it is as white as it is deep: thin cloud lets what is under it show. Heaps have sides that lie in the shade, where an even share has none.)
         cover *= lerp(0.75, 1.0, deck / max(max(cells, deck), 1e-3)) * (1.0 - 0.6 * exp(-high * exp(2.4 * uneven) / (0.06 * nestH.x)) * (1.0 - 0.8 * air.Steady));
         fill = -log(1.0 - min(cover, 0.97));
