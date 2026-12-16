@@ -82,7 +82,7 @@ namespace WeatherSurfaces
         {
             WeatherMap model = _now;
             while (model._clock < clock - 0.5)
-                if (!model.Round(_generation))
+                if (!model.Round(_generation) && !model.Turn(_generation))
                     model._time.Rest(8);
         }
 
@@ -92,7 +92,7 @@ namespace WeatherSurfaces
             WeatherMap model = _now;
             long end = model._time.Now + (long)(seconds * Stopwatch.Frequency);
             while (model._time.Now < end)
-                if (!model.Round(_generation))
+                if (!model.Round(_generation) && !model.Turn(_generation))
                     model._time.Rest(8);
         }
 

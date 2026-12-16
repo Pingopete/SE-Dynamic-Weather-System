@@ -114,7 +114,7 @@ namespace WeatherSurfaces
         {
             var time = (MadeUpTime)_time;
             for (double end = time.Seconds + seconds; time.Seconds < end;)
-                if (!Round(_generation))
+                if (!Round(_generation) && !Turn(_generation))
                     time.Rest(8);
         }
 

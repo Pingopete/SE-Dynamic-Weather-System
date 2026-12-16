@@ -408,6 +408,7 @@ namespace WeatherSurfaces
             for (int at = 0; at < FN; at++)
                 Rain[at] = AirModel.Sat(Falls(at));     // (what it leaves on the ground is the ground record's to say: GroundRecord.cs)
             Remember();     // (for the world's file: WeatherMap.KeepNew.cs)
+            Ran();          // (for bringing it round to a moved control: WeatherMap.Turn.cs)
             _stepMilliseconds = _stepMilliseconds * 0.9 + (Stopwatch.GetTimestamp() - began) * 100.0 / Stopwatch.Frequency;
         }
 
@@ -436,21 +437,27 @@ namespace WeatherSurfaces
         private void FillNew(Conditions into)
         {
             Ready();
+            TellNew(into, _air, _clock);
+        }
+
+        // (Also by a model that is not this weather's yet, at its own clock: WeatherMap.Turn.cs.)
+        private void TellNew(Conditions into, AirModel air, double clock)
+        {
             into.Key = _key;
             into.Seed = _seed;
-            into.Clock = _clock;
+            into.Clock = clock;
             into.Radius = _radius;
             into.LowGround = _key == 0L ? Planets.Now.LowGround : _lowGround;       // (a made-up planet's is in its made-up record)
-            into.Depth = _air.Depth;
+            into.Depth = air.Depth;
             PlanetFacts facts = Planets.Now.Sky;
             if (facts != null && (_key == 0L || facts.Key == _key))
-                _air.Ends = TopsUnder * (facts.Radius + facts.AirLimit - into.LowGround);
+                air.Ends = TopsUnder * (facts.Radius + facts.AirLimit - into.LowGround);
 
             // (By a few threads at once, as today's are filled: this is wanted soon, and is the same for any number of them.)
-            int threads = _air.Threads;
-            _air.Threads = QuickThreads;
-            _air.Tell(into.Cells);
-            _air.Threads = threads;
+            int threads = air.Threads;
+            air.Threads = QuickThreads;
+            air.Tell(into.Cells);
+            air.Threads = threads;
 
             // (Over a deep deck on high ground the high sheet would come out over the greatest height there is for cloud: there it is as deep as there is room for.)
             Condition[] cells = into.Cells;
