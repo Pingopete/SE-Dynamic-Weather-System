@@ -158,7 +158,7 @@ namespace WeatherSurfaces
             private readonly UnorderedAccessView _sumsTo, _shotsTo;
             private readonly ComputeShader _dummy;
             private readonly List<double>[] _lotMs = { new List<double>(), new List<double>(), new List<double>(), new List<double>() };
-            private readonly long[] _counted = new long[10];
+            private readonly long[] _counted = new long[17];
             private int _countedRuns;
             private readonly ShaderResourceView _listSee, _argsSee;
             private readonly UnorderedAccessView _listTo, _argsTo, _toldTo;
@@ -561,7 +561,7 @@ namespace WeatherSurfaces
                 SharpDX.DataBox box = c.MapSubresource(_sumsRead, 0, MapMode.Read, MapFlags.None);
                 uint* sums = (uint*)box.DataPointer;
                 int times = Math.Max((int)TestNearTimes, 1);
-                for (int n = 0; n < 10; n++)
+                for (int n = 0; n < 17; n++)
                     _counted[n] += sums[n] / times;
                 c.UnmapSubresource(_sumsRead, 0);
                 _countedRuns++;
@@ -583,6 +583,11 @@ namespace WeatherSurfaces
                 if (_counted[6] + _counted[7] + _counted[8] + _counted[9] > 0)
                     said.AppendFormat(inv, "\n  near rays, map's places with nothing to walk: {0:0} a frame with no record ripe, {1:0} not meeting the weather, {2:0} beginning past their end, {3:0} else",
                         _counted[6] / (double)_countedRuns, _counted[7] / (double)_countedRuns, _counted[8] / (double)_countedRuns, _counted[9] / (double)_countedRuns);
+
+                if (_counted[10] > 0)
+                    said.AppendFormat(inv, "\n  DEBUG map's places walked with no look: {0:0} a frame; on average from {1:0} to {2:0} m, the slab {3:0} to {4:0} and {5:0} to {6:0} m",
+                        _counted[10] / (double)_countedRuns, _counted[11] / (double)_counted[10], _counted[12] / (double)_counted[10], _counted[13] / (double)_counted[10],
+                        _counted[14] / (double)_counted[10], _counted[15] / (double)_counted[10], _counted[16] / (double)_counted[10]);
 
                 for (int lot = 0; lot < _lotMs.Length; lot++)
                 {

@@ -119,6 +119,19 @@ uint4 MapAsked(DrawEntry ask)
     OneReach = 0.0;
     NearLooksMost = oneLook.x;
     Walked o = WalkLine(i);
+    // (DEBUG, the joiner: a place walked with no look at all, and where its line and stretches lie, metres: words 10 to 16 of Sums.)
+    [branch] if (NearLooked < 0.5)
+    {
+        float a, b, c, e;
+        bool met = Slab(dir, a, b, c, e);
+        NearCounts.InterlockedAdd(40, 1);
+        NearCounts.InterlockedAdd(44, (uint)clamp(from, 0.0, 1e6));
+        NearCounts.InterlockedAdd(48, (uint)clamp(to, 0.0, 1e6));
+        NearCounts.InterlockedAdd(52, (uint)clamp(a, 0.0, 1e6));
+        NearCounts.InterlockedAdd(56, (uint)clamp(b, 0.0, 1e6));
+        NearCounts.InterlockedAdd(60, (uint)clamp(c, 0.0, 1e6));
+        NearCounts.InterlockedAdd(64, (uint)clamp(e, 0.0, 1e6));
+    }
     float hides = o.colour.a, middle = OneCounted > 1e-4 ? OneReached / OneCounted : 0.0;
     bool good = all(isfinite(o.colour)) && all(isfinite(NearSums));
     return good ? NearPack(NearSums, NearWhere, hides, middle, max(OneFirstAt, 0.0), NearCapped ? 2 : 1) : 0;
