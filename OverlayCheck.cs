@@ -68,6 +68,7 @@ namespace WeatherSurfaces
             public bool NoBuffer;       // the plugin's buffer is not reaching the shader
             public bool DebugView;
             public Must Must = Must.BeSame;
+            public float SnowLine = float.NaN;      // if set, the record of the ground has its snow by height: none at a cell's own height, and from so many metres over the planet's radius up a whole cover (GroundRecord.Heights.cs)
         }
 
         private static readonly Case[] Cases =
@@ -113,7 +114,16 @@ namespace WeatherSurfaces
             new Case { Name = "turned-12s", Falls = 0.6f, Snowed = 60f, Rained = 12f, NoSquares = true, Must = Must.BeLookedAt },
             new Case { Name = "turned-30s", Falls = 0.6f, Snowed = 60f, Rained = 30f, NoSquares = true, Must = Must.BeLookedAt },
             new Case { Name = "turned-120s", Falls = 0.6f, Snowed = 60f, Rained = 120f, NoSquares = true, Must = Must.BeLookedAt },
+
+            // The hills of the made-up country, up to 1,500 m, at three temperatures: in each the snow is whole over the height of freezing and none
+            // under it, inside every cell of the record. White peaks over bare valleys; steep faces bare by snow's own slope.
+            new Case { Name = "mountain-cold", LandWet = 0.2f, SnowLine = 250f, Must = Must.BeLookedAt },
+            new Case { Name = "mountain-mild", LandWet = 0.3f, SnowLine = 600f, Must = Must.BeLookedAt },
+            new Case { Name = "mountain-warm", LandWet = 0.3f, SnowLine = 1000f, Must = Must.BeLookedAt },
         };
+
+        // How the record of the ground writes heights in the scenes with a snow line: from 300 m under the planet's radius to 2,000 m over it, a degree to 88 m.
+        private static readonly GroundRecord.Heights SceneHeights = new GroundRecord.Heights(PlanetRadius - 300f, PlanetRadius, PlanetRadius - 300f, PlanetRadius + HillsReach, 88f);
 
         // Whether there are drops: while it rains, and for a while after.
         private static bool Drops(Case test)
@@ -407,6 +417,8 @@ namespace WeatherSurfaces
                 // is that there is one. For one from before that, the same amounts are in the two squares round the camera it goes by.
                 // (An overlay from before the record had heights in it is told of it in another place, and has one of its own form: RecordWas.)
                 f[ShelterFeed.LiesIndex + 3] = 1f;
+                if (!float.IsNaN(test.SnowLine))
+                    GroundRecord.FillHeights(f + ShelterFeed.HighIndex, SceneHeights);
                 f[ShelterFeed.FlatIndex + 3] = 1f;
                 Lying land = OnTheLand(test);
                 f[7] = Math.Max(f[7], Math.Max(land.Wet, Math.Max(land.Snow, land.Dust)));
@@ -502,6 +514,8 @@ namespace WeatherSurfaces
                 cells[at] = (isWet * 256f + isDust) / 65535f;
                 cells[at + 2] = 0f;
                 cells[at + 3] = 1f;
+                if (!float.IsNaN(test.SnowLine))
+                    cells[at + 2] = cells[at + 3] = SceneHeights.Number(test.SnowLine + PlanetRadius - SceneHeights.LowRadius) / 65535f;
             }
 
             fixed (float* f = cells, g = was)
