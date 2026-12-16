@@ -416,8 +416,10 @@ namespace WeatherSurfaces
             // (Heaps stand in groups with clear ground between, the largest in the middle and small ones round about, and not one beside the other at even distances: so how much of its ground a patch is asked to fill, how strong its cell is,
             // and which of them have one first, go partly by a number that it shares with its neighbours. Over the whole sky it comes to what it was; and the fuller the sky the less there is of it.)
             float shared = isLarge ? 0f : Shared(ref cell), grouped = 0.95f * (1f - Ease(0.45f, 0.9f, low)) * (1f - rows);
-            float asked = wanted / Math.Max(natural, 0.01f) * (isLarge ? 1f : (float)Math.Exp(grouped * shared - 0.2f * grouped * grouped)), active = 1f - (float)Math.Exp(-1.6f * asked), wider = (float)Math.Sqrt(Math.Max(asked / Math.Max(active, 0.05f), 1f));
-            float filled = Ease(1.35f, 2.6f, wider), swollen = Math.Min(wider, 1.35f), closing = Ease(0.93f, 0.995f, low);
+            float asked = wanted / Math.Max(natural, 0.01f), filled = Ease(1.35f, 2.6f, (float)Math.Sqrt(Math.Max(asked / Math.Max(1f - (float)Math.Exp(-1.6f * asked), 0.05f), 1f)));
+            // (Heaps that only stand close to each other in a group stay heaps: into one sheet they run where the whole sky is as full.)
+            asked *= isLarge ? 1f : (float)Math.Exp(grouped * shared - 0.2f * grouped * grouped);
+            float active = 1f - (float)Math.Exp(-1.6f * asked), wider = (float)Math.Sqrt(Math.Max(asked / Math.Max(active, 0.05f), 1f)), swollen = Math.Min(wider, 1.35f), closing = Ease(0.93f, 0.995f, low);
             filled *= 1f - rows * (1f - closing);       // (rows stay rows: they close only where the whole sky does)
             cell.Filled = filled;
 
