@@ -220,7 +220,7 @@ namespace WeatherSurfaces
         /// <summary>
         /// How large the drops are that come down here, against the setting (RainDropSize): the new weather's drizzle has fine drops,
         /// its showers large ones (CloudFalls.Drops). It changes over a few seconds, and stays as it was when the rain is over, for
-        /// the drops that are still about. 1 with the old weather, whose rain is all of one kind.
+        /// the drops that are still about.
         /// </summary>
         public static float DropKind = 1f;
 

@@ -16,7 +16,7 @@ namespace WeatherSurfaces
     /// <summary>
     /// A weather model as the count runs it (ClimateCheck.cs, tools\climate-check.ps1): outside the game, a step at a time, as
     /// fast as it goes. Whatever is counted is read from the conditions it tells, so any model that fills those can be put in
-    /// here: today's is below, and the new one is in ClimateNew.cs (ClimateCheck.Begin asks for them by name).
+    /// here: the weather's is in ClimateNew.cs (ClimateCheck.Begin asks for it by name).
     /// </summary>
     internal interface ICountedWeather
     {
@@ -57,15 +57,14 @@ namespace WeatherSurfaces
         public bool Real;                   // it is a real planet's
     }
 
-    // Today's model, run for the count.
+    // The ground of a planet of the count's, as the weather is given it (ClimateNew.cs).
     internal sealed partial class WeatherMap
     {
         /// <summary>
-        /// Today's model on a planet of the count's, with its weather at its beginning, as the game begins it: a clear sky, and
-        /// the pressure systems as many as the setting says. (The game then runs it on by RunIn steps before it is shown, and
-        /// so does the count.)
+        /// A weather on a planet of the count's, with its ground made, or read, as in the game, and nothing else yet: the model is
+        /// begun on it by CountedNew.
         /// </summary>
-        internal static ICountedWeather Counted(CountedPlanet planet)
+        private static WeatherMap CountedGround(CountedPlanet planet)
         {
             _generation++;
             _planet = null;
@@ -80,17 +79,15 @@ namespace WeatherSurfaces
             }
             else
             {
-                model.CountedGround(planet);
+                model.ReadGround(planet);
             }
 
-            // (MakeUp keeps seven systems whatever the setting says, for pictures that are always the same. Here it is the setting that is to be counted.)
             _checkSystems = -1;
-            model.Seed(planet.Seed);
             planet.Ground = GroundSurvey.Now;
             Planets.GivenOut(planet.Facts, planet.Sun, planet.LowGround);
             Resolved.Fresh();
             _now = model;
-            return new CountedToday(model, planet);
+            return model;
         }
 
         // The made-up planet with one kind of ground all over: sand, or ice. The wetness and the shift of the warmth are those the model gives such ground (Named).
@@ -112,8 +109,8 @@ namespace WeatherSurfaces
             GroundSurvey.MakeUp(planet.Facts, Wet, High, told);
         }
 
-        // A real planet's ground from a survey that was saved (GroundSurvey.Open): what the model would have read of it in the game, spot by spot (Spot and ReadDetail).
-        private void CountedGround(CountedPlanet planet)
+        // A real planet's ground from a survey that was saved (GroundSurvey.Open): what the model would have read of it in the game, spot by spot (Spot).
+        private void ReadGround(CountedPlanet planet)
         {
             GroundSurvey ground = planet.Ground;
             _key = planet.Facts.Key;
@@ -146,51 +143,8 @@ namespace WeatherSurfaces
             }
 
             _started = true;
-            _runIn = 0;
             _first = N;
             _detail = FN;
-        }
-
-        private sealed class CountedToday : ICountedWeather
-        {
-            private readonly WeatherMap _model;
-            private readonly SunClock _clock;
-
-            public CountedToday(WeatherMap model, CountedPlanet planet)
-            {
-                _model = model;
-                _clock = model._sunClock = new SunClock(planet.Sun, 0.0, 0.0, planet.Speed);
-            }
-
-            public string Name => "today's model";
-            public double Clock => _model._clock;
-            public double StepSeconds => WeatherMap.StepSeconds;
-            public float Depth => Resolved.Now.SkyDepth;
-            public int RunIn => WeatherMap.RunIn;
-
-            public void Step()
-            {
-                // (In the game the sun goes round while the model steps. Here it is put where it stands at the step about to be taken.)
-                lock (Sync)
-                    _sun = (Vector3)_clock.At(_model._clock + WeatherMap.StepSeconds);
-                _model.Step();
-            }
-
-            public void Tell(Conditions into)
-            {
-                _model.FillToday(into, Resolved.Now);
-            }
-
-            public void Lows(List<CountedLow> into)
-            {
-                into.Clear();
-                foreach (Swirl swirl in _model.Swirls)
-                {
-                    // (Its wind is strongest at about half of what is called its radius: see FindWind.)
-                    float grown = (float)Math.Sin(Math.PI * swirl.Age / swirl.Life);
-                    into.Add(new CountedLow { Id = swirl, At = swirl.At, Radius = 0.55f * swirl.Radius, Strength = swirl.Strength * grown });
-                }
-            }
         }
     }
 }

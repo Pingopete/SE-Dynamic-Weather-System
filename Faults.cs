@@ -49,7 +49,7 @@ namespace WeatherSurfaces
         public static readonly Part Clouds = new Part(3, "Cloud drawing", "no cloud, rain or air of ours is drawn");
         public static readonly Part SunShadow = new Part(4, "Cloud shadow in the game's sunlight", "shadow is laid over the finished picture");
         public static readonly Part Model = new Part(5, "Weather model", "there is no weather from the model");
-        public static readonly Part ModelSteps = new Part(6, "Weather model's stepping", "the weather stands still");
+        // (6 was the old weather's stepping, which is no more: the number is not to be given to another part.)
         public static readonly Part Ground = new Part(11, "Ground survey", "what the ground of the planet is like is not known");
         public static readonly Part WorldKeeping = new Part(21, "Weather kept with the world", "saves go by without the weather's newest state");
 
@@ -62,7 +62,7 @@ namespace WeatherSurfaces
         public static readonly Part Drops = new Part(18, "Falling drops", "no rain or snow is seen falling close by");
         public static readonly Part FarPlanets = new Part(25, "Far planets", "other planets are seen without air and cloud, and ours goes out at once at six radii");
 
-        public static readonly Part[] All = { LightVolume, AirGrid, Clouds, SunShadow, Model, ModelSteps, Ground, GroundRecord, Showers, RainTops, RainStops, Drops, WorldKeeping, NewClouds, NewModel, FarPlanets };
+        public static readonly Part[] All = { LightVolume, AirGrid, Clouds, SunShadow, Model, Ground, GroundRecord, Showers, RainTops, RainStops, Drops, WorldKeeping, NewClouds, NewModel, FarPlanets };
 
         // The waits before a part is tried again by itself: after its first stop and after its second.
         private const double FirstWait = 5.0, SecondWait = 30.0;

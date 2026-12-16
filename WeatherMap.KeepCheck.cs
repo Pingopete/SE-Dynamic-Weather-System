@@ -54,7 +54,7 @@ namespace WeatherSurfaces
         {
             Resolved.Fresh();
             ulong seed = SeedNew(TestSeed);
-            WeatherMap come = Keep(true, 0L, seed, Planets.MadeUp().Sky.Radius, null);
+            WeatherMap come = Keep(0L, seed, Planets.MadeUp().Sky.Radius, null);
             bool goesOn = come != null;
             if (asked)
                 return goesOn;

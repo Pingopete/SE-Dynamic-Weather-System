@@ -760,7 +760,7 @@ namespace WeatherSurfaces
 
             AddSection(ref y, "Planet weather model");
             AddToggle(ref y, "Weather model", () => WeatherState.SkyModel, v => WeatherState.SkyModel = v,
-                "The weather of the whole planet you are at, worked out on threads of its own. Off: it stands still, and none of our sky is drawn: no cloud, no rain and no air. If a part of it stops on an error it says so here: the weather's steps (the weather then stands still as it was) or the weather's cloud (no cloud is drawn). Each is tried again after 5 s, then after 30 s, and after that waits for Retry.", Faults.Model, Faults.ModelSteps, Faults.NewModel, Faults.NewClouds);
+                "The weather of the whole planet you are at, worked out on threads of its own. Off: it stands still, and none of our sky is drawn: no cloud, no rain and no air. If a part of it stops on an error it says so here: the weather's steps (the weather then stands still as it was) or the weather's cloud (no cloud is drawn). Each is tried again after 5 s, then after 30 s, and after that waits for Retry.", Faults.Model, Faults.NewModel, Faults.NewClouds);
             AddToggle(ref y, "Hide the game's own weather", () => WeatherState.HideStock, v => WeatherState.HideStock = v,
                 "Puts the game's own cloud layers and its weather out of sight, so the model's layer is the only weather showing. The game's clouds are simply not drawn, and its weather is held at no strength: no fog, rain, sound or lightning from it, and it no longer changes what solar panels and wind turbines get. Nothing is deleted; turn this off and it all comes back.");
             AddToggle(ref y, "Model drives the weather here", () => WeatherState.SkyDrive, v => WeatherState.SkyDrive = v,
@@ -1486,7 +1486,7 @@ namespace WeatherSurfaces
             sb.Append("Wind here: steady ").Append(WeatherState.WindSpeedSteady.ToString("0.0", CultureInfo.InvariantCulture)).Append(" m/s, now ")
                 .Append(WeatherState.WindSpeedNow.ToString("0.0", CultureInfo.InvariantCulture)).Append(" m/s with its gusts; gustiness from the weather ")
                 .Append((Gusts.Natural * 100f).ToString("0", CultureInfo.InvariantCulture)).Append("% (rising ").Append((Sky.NewHere?.Rising ?? WeatherMap.HereRising).ToString("0.00", CultureInfo.InvariantCulture))
-                .Append(Sky.NewHere != null ? ", the edge of a storm's cold air " : ", drawn in or blown out ").Append((Sky.NewHere?.Outflow ?? WeatherMap.HereDrawn).ToString("0.0", CultureInfo.InvariantCulture)).Append(Sky.NewHere != null ? "), times your setting = " : " m/s), times your setting = ")
+                .Append(Sky.NewHere != null ? ", the edge of a storm's cold air " : ", drawn in or blown out ").Append((Sky.NewHere?.Outflow ?? 0f).ToString("0.0", CultureInfo.InvariantCulture)).Append(Sky.NewHere != null ? "), times your setting = " : " m/s), times your setting = ")
                 .Append((Gusts.Strength * 100f).ToString("0", CultureInfo.InvariantCulture)).AppendLine("%.");
             sb.AppendLine(WindSound.Status);
             sb.AppendLine(RainSound.Status);

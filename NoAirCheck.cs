@@ -228,7 +228,6 @@ namespace WeatherSurfaces
             WeatherState.Gustiness = WeatherState.VisorShake = WeatherState.VisorSnow = WeatherState.VisorIce = 1f;
             WeatherMap.HereValid = true;
             WeatherMap.HereRain = WeatherMap.HereCloud = WeatherMap.HereDamp = WeatherMap.HereRising = GroundRecord.HereSnow = GroundRecord.HereWet = 1f;
-            WeatherMap.HereDrawn = 10f;
             WeatherMap.HereWind = new Vector3(0f, 0f, 25f);
             WeatherState.WindDirection = Vector3.Backward;
             WeatherState.Up = Vector3.Up;
