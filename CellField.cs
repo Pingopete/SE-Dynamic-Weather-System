@@ -40,11 +40,11 @@ namespace WeatherSurfaces
         public float Filled;            // 0 a heap of its own, 1 part of a closed sheet
         public float Even;              // -1 to 1: how much thicker or thinner than the rest the sheet is here
         public float Vigour, Ragged;
-        public float Rain, Charge;      // 0 to 1: how hard it rains out of its middle; how much lightning it makes
+        public float Rain, Charge;      // 0 to 1: how hard a shower comes out of its middle; how much lightning it makes
         public float Anvil;             // 0 to 1: how much of it has spread out under the top of the weather
         public float Rim;               // metres to the nearest rim between two large patches
         public float Power;             // organisers: square metres added to its distance squared while it comes and goes
-        public float Pool, PoolRadius;  // large ones: cold air that the patch's last storm left lying on the ground: how much, 0 to 1, and how far it has spread, metres
+        public float Pool, PoolRadius;  // large ones: the cold air that comes down with its rain and runs out over the ground round it: how much, 0 to 1, and how far it has got, metres
         public Vector3 Lean;            // metres sideways for each metre up
         public float Base, Freeze;      // metres over the low ground: the cloud base here, and freezing
     }
@@ -210,6 +210,8 @@ namespace WeatherSurfaces
         public readonly Cell[][] Cells = { new Cell[16384], new Cell[8192], new Cell[2048] };
         public readonly int[] Count = new int[3];
         public readonly float[] Reach = new float[3];
-        public readonly Boxes Large = new Boxes(), Medium = new Boxes();        // to find the large ones near a place by (boxes a spacing and a quarter wide), and the medium ones
+        public readonly Boxes Large = new Boxes(), Medium = new Boxes(), Small = new Boxes();       // to find the ones of each size near a place by: boxes a spacing and a quarter wide, the medium ones' a spacing and a half (the body of a sheet reaches so far)
+
+        public Boxes Of(int kind) => kind == 2 ? Large : kind == 1 ? Medium : Small;
     }
 }

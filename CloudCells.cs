@@ -30,6 +30,7 @@ namespace WeatherSurfaces
         private static CellField _from, _to;        // the conditions at both ends of what is being made: fifteen megabytes each
         private static double _took = 0.04;                 // how long the last one took, seconds
         private static long _numbers;
+        private static long _turned;                        // the last time the weather was brought round to a moved control that is in what was made (WeatherTurned)
 
         // The share of the sky that the cells fill where they are too small or too far off to be drawn one by one (CellRule.Even), and the highest cloud base there is, for the whole planet: worked out with the cells, once for each step of the weather.
         private static Vector4[] _even, _evenSpare, _evenMaking;
@@ -93,7 +94,7 @@ namespace WeatherSurfaces
             double clock = view.Clock, length = now == null ? 0.0 : now.To - now.From;
             float moved = now == null ? float.MaxValue : (now.Foot - foot).Length() * _rule.Radius, reach = Reach(0);
             bool lost = now == null || moved > 0.25f * reach;
-            bool due = lost || now.Rule != _rule || clock < now.From - 1.0 || clock > now.From + 0.6 * length || moved > 0.02f * reach || now.Above > 2f * above + 500f || above > 2f * now.Above + 500f;
+            bool due = lost || now.Rule != _rule || _turned != WeatherTurned.Number || clock < now.From - 1.0 || clock > now.From + 0.6 * length || moved > 0.02f * reach || now.Above > 2f * above + 500f || above > 2f * now.Above + 500f;
             if (lost || wait && due)
             {
                 // First seen, or jumped to: a few hundredths of a second, once, rather than old cloud or none. (Whatever was being made was for somewhere else.)
@@ -135,6 +136,9 @@ namespace WeatherSurfaces
             // How long it is good for: half a second of the player's time, and never under ten seconds of the weather's (over a longer one the straight lines that join its
             // two ends show), nor so short that the next is not ready in time.
             double length = Math.Max(10.0, Math.Min(Math.Max(0.5, 5.0 * _took) * rate, 400.0));
+            // (Where the weather has just been brought round to a moved control and what is shown glides over to it, no longer than to the end of the glide, which is no straight line.)
+            _turned = WeatherTurned.Number;
+            length = WeatherTurned.Within(clock, length);
             into.Number = ++_numbers;
             _making = into;
             Vector4[] even = null;

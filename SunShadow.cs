@@ -51,11 +51,11 @@ namespace WeatherSurfaces
                 Type managers = AccessTools.TypeByName("VRage.Render11.Common.MyManagers");
                 _shadows = managers != null ? AccessTools.Field(managers, "Shadows") : null;
 
-                // The game's own air (the blue of the sky and the haze over far ground) is left out while ours is being drawn.
+                // The game's own air (the blue of the sky and the haze over far ground) of the planet whose sky we draw is left out
+                // by the share ours has; every other planet's is drawn by the game (FarPlanets.cs).
                 Type air = AccessTools.TypeByName("VRageRender.MyAtmosphereRenderer");
-                MethodInfo drawAir = air != null ? AccessTools.Method(air, "RenderGBuffer") : null;
-                if (drawAir != null)
-                    harmony.Patch(drawAir, prefix: new HarmonyMethod(typeof(SunShadow), nameof(DrawGameAir)));
+                if (air != null)
+                    FarPlanets.Apply(harmony, air);
                 else
                     Plugin.Log("Our own air: the game's drawing of its air was not found, so both would show; turn \"Our own air\" off.");
             }
@@ -63,12 +63,6 @@ namespace WeatherSurfaces
             {
                 Plugin.Log("Cloud shadow: could not hook the game's lighting: " + ex.Message);
             }
-        }
-
-        // False leaves the game's air out.
-        private static bool DrawGameAir()
-        {
-            return !(WeatherState.OwnAir && WeatherState.SkyModel && WeatherState.SkyShow == 0 && Sky.Alive);
         }
 
         // A member of one of the game's own objects, by name, whatever its type is called.

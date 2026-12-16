@@ -58,6 +58,7 @@ foreach ($pair in (($Set -join ",") -split "," | Where-Object { $_ })) {
     $name, $value = $pair.Split("=")
     if ($name -eq "Sky.TestGround") { $plugin.GetType("WeatherSurfaces.Sky").GetField("TestGround", $all).SetValue($null, [string]$value) }
     elseif ($name.StartsWith("Sky.")) { $plugin.GetType("WeatherSurfaces.Sky").GetField($name.Substring(4), $all).SetValue($null, [float]$value) }
+    elseif ($name -match "^(\w+)\.(\w+)$") { $plugin.GetType("WeatherSurfaces." + $Matches[1]).GetField($Matches[2], $all).SetValue($null, [float]$value) }     # (another class's test field, as FarPlanets.TestRadii)
     else { $state.GetField($name, $all).SetValue($null, [float]$value) }
 }
 
