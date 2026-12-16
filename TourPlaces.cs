@@ -428,16 +428,16 @@ namespace WeatherSurfaces
             {
                 if (Best((i, way, up, morning) =>
                     {
-                        if (up < 0.4f || _air.Layer[i] > 0.2f)
+                        if (up < 0.4f || _air.Layer[i] > 0.2f || _air.Land.Height[i] > 800f || _air.Land.Steep[i] > 0.3f)
                             return 0f;
                         Condition c = _view.At(way);
-                        if (c.Low > 0.75f || c.Steady > 0.05f || CellOdds.Charged(ref c, _depth) > 0.03f)
+                        if (c.Low > 0.75f || c.Steady > 0.05f || CellOdds.Charged(ref c, _depth) > 0.03f || c.Air < 8f)
                             return 0f;
                         return CellOdds.Of(ref c, _depth).Rain * (1f - c.Low);
                     }, out Vector3 at))
                 {
-                    Vector3 foot = Stand(at, 7000f, _sun, out Vector3 look);
-                    Put(into, "shower", "A shower in sunshine, without thunder", foot, Highest(foot, look, 2000f) + 120f, Pitched(look, foot, 5f), _sun, at);
+                    Vector3 foot = Stand(at, 9000f, _sun, out Vector3 look);
+                    Put(into, "shower", "A shower in sunshine, without thunder", foot, Highest(foot, look, 3000f) + 250f, Pitched(look, foot, 3f), _sun, at);
                 }
 
                 foreach (bool early in new[] { true, false })
