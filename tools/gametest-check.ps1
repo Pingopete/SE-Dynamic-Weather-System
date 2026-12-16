@@ -69,6 +69,7 @@ foreach ($one in "game-test-scenes.txt", "game-test-more.txt") {
 }
 $said | Where-Object { $_ -match "^would start|^Pulsar" } | ForEach-Object { Write-Output "         $_" }
 Must ("$said" -match '-appdata "' + [regex]::Escape((Join-Path $room "data")) + '"' -and "$said" -notmatch [regex]::Escape($env:APPDATA)) "3. the game would be given the test's own data folder, and nothing of %APPDATA%"
+Must ("$said" -match " -skipintro " -and "$said" -notmatch "does not know -skipintro") "3. and the game knows the switch that leaves out its film"
 
 # ---- 4: the script with a stand-in for the game ------------------------------------------------------------------------------
 

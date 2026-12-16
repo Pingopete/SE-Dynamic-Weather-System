@@ -197,10 +197,11 @@ try {
     # ---- the start -----------------------------------------------------------------------------------------------------
 
     $exe = Join-Path $loader "Legacy.exe"
-    $arguments = "-noUpdate -noPrompt -noStats -noDiscord -noSplash -profile `"$profile_`" -bin64 `"$GameBin`" -appdata `"$data`""
+    $arguments = "-noUpdate -noPrompt -noStats -noDiscord -noSplash -skipintro -profile `"$profile_`" -bin64 `"$GameBin`" -appdata `"$data`""
     # The switches we lean on are looked for in the files as they are today. Without the last one the game would take the player's own folder.
     if (-not [WsGameRun]::Holds((Join-Path $GameBin "Sandbox.Game.dll"), "-appdata")) { throw "this version of the game does not know -appdata any more: the test would run in the player's own folder" }
-    $flags = @(& $program pulsar (Join-Path $loader "Libraries\Legacy\Pulsar.Shared.dll") -noUpdate -noPrompt -noStats -noDiscord -noSplash -profile $profile_ -bin64 $GameBin -appdata $data)
+    if (-not [WsGameRun]::Holds((Join-Path $GameBin "Sandbox.Game.dll"), "-skipintro")) { Say "this version of the game does not know -skipintro any more: its film will be shown first" }
+    $flags = @(& $program pulsar (Join-Path $loader "Libraries\Legacy\Pulsar.Shared.dll") -noUpdate -noPrompt -noStats -noDiscord -noSplash -skipintro -profile $profile_ -bin64 $GameBin -appdata $data)
     foreach ($need in "NoUpdate=True", "NoPrompt=True", "NoStats=True", "NoDiscord=True", "Profile=$profile_", "Bin64=$GameBin") { if ($flags -notcontains $need) { throw "Pulsar does not take our switches as we mean them: $need is not among: $($flags -join '; ')" } }
     if ($Prepare) {
         Say ("ready after {0:0} s; the order: {1}" -f ((Get-Date) - $from).TotalSeconds, $reads)
