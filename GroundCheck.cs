@@ -2048,8 +2048,10 @@ namespace WeatherSurfaces
             if (Stores.Count == 0)
                 return "nothing";
             ulong sum = 14695981039346656037UL;
+            // (Packed at each store's own clocks: what lies there, and not how long it has been left since. That time goes on
+            // while the part is stopped, as it should; the checks of saving and resuming look at it on their own.)
             foreach (Store store in Stores.Values)
-                foreach (byte one in Pack(store))
+                foreach (byte one in Pack(store, store.Player, store.Planet))
                     sum = (sum ^ one) * 1099511628211UL;
             return Stores.Count + " planet, state " + sum.ToString("X16");
         }
