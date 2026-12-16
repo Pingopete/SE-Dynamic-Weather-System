@@ -405,7 +405,9 @@ namespace WeatherSurfaces
 
                 // What lies on the ground: for this overlay it is in a picture of the whole planet (MakeRecord), and all the buffer says
                 // is that there is one. For one from before that, the same amounts are in the two squares round the camera it goes by.
+                // (An overlay from before the record had heights in it is told of it in another place, and has one of its own form: RecordWas.)
                 f[ShelterFeed.LiesIndex + 3] = 1f;
+                f[ShelterFeed.FlatIndex + 3] = 1f;
                 Lying land = OnTheLand(test);
                 f[7] = Math.Max(f[7], Math.Max(land.Wet, Math.Max(land.Snow, land.Dust)));
                 if (!test.NoSquares)
@@ -479,26 +481,34 @@ namespace WeatherSurfaces
                 at[12 + n] = Held(land.Wet, land.Snow);
         }
 
-        // The record of the ground, as the overlay reads it: in whole numbers, so that it holds exactly what the squares did.
-        private static ShaderResourceView MakeRecord(Case test)
+        // The record of the ground, as the overlay reads it: in whole numbers, so that it holds exactly what the squares did. The same amount lies at every height.
+        // (In floats, and not in two bytes to a number as the plugin sends it: so that snow is the same to the last bit for both.)
+        private static void MakeRecord(Case test)
         {
             Lying land = OnTheLand(test);
             float held = Held(land.Wet, land.Snow), wet = held - (float)Math.Floor(held), snow = (float)Math.Floor(held) / 1023f;
-            var cells = new float[GroundRecord.Cells * 4];
+            float[] cells = new float[GroundRecord.Cells * 4], was = new float[GroundRecord.Cells * 4];
             for (int y = 0; y < GroundRecord.Tall; y++)
             for (int x = 0; x < GroundRecord.Wide; x++)
             {
                 int at = (x + y * GroundRecord.Wide) * 4;
                 float lumps = 0.5f + 0.25f * (float)(Math.Sin(x * 2.31) + Math.Sin(y * 1.93 + x * 0.72));
-                cells[at] = Even(test) ? wet : MathHelper.Clamp(wet * (0.55f + 0.6f * lumps), 0f, 1f);
-                cells[at + 1] = Even(test) ? snow : MathHelper.Clamp(snow * (0.45f + 0.75f * lumps), 0f, 1f);
-                cells[at + 2] = Even(test) ? land.Dust : MathHelper.Clamp(land.Dust * (0.45f + 0.75f * lumps), 0f, 1f);
+                // (Wet and dust are a byte each in the record as it is now: rounded so for both.)
+                float isWet = (int)((Even(test) ? wet : MathHelper.Clamp(wet * (0.55f + 0.6f * lumps), 0f, 1f)) * 255f + 0.5f), isDust = (int)((Even(test) ? land.Dust : MathHelper.Clamp(land.Dust * (0.45f + 0.75f * lumps), 0f, 1f)) * 255f + 0.5f);
+                was[at] = isWet / 255f;
+                was[at + 1] = cells[at + 1] = Even(test) ? snow : MathHelper.Clamp(snow * (0.45f + 0.75f * lumps), 0f, 1f);
+                was[at + 2] = isDust / 255f;
+                was[at + 3] = 1f;
+                cells[at] = (isWet * 256f + isDust) / 65535f;
+                cells[at + 2] = 0f;
                 cells[at + 3] = 1f;
             }
 
-            fixed (float* f = cells)
+            fixed (float* f = cells, g = was)
+            {
                 _context.UpdateSubresource(new SharpDX.DataBox((IntPtr)f, GroundRecord.Wide * 16, 0), _recordPicture, 0);
-            return _record;
+                _context.UpdateSubresource(new SharpDX.DataBox((IntPtr)g, GroundRecord.Wide * 16, 0), _recordPictureWas, 0);
+            }
         }
 
         private static float[] MakeFrameConstants(Case test, View view)
@@ -647,6 +657,7 @@ namespace WeatherSurfaces
         private sealed class Overlay : IDisposable
         {
             public readonly PixelShader[] Parts = new PixelShader[4];
+            public bool NoHeights;      // it is from before the record of the ground had heights in it
             public float[][] Out;       // what it made of the view last drawn, one picture after another
             public byte[] Shown;        // and how that looks
 
@@ -694,8 +705,8 @@ namespace WeatherSurfaces
         private static Target[] _made, _glass;
         private static Target _lit, _shown;
         private static Texture2D _readFloats, _readBytes;
-        private static ShaderResourceView _map, _record;
-        private static Texture2D _recordPicture;
+        private static ShaderResourceView _map, _record, _recordWas;
+        private static Texture2D _recordPicture, _recordPictureWas;
 
         private static T Keep<T>(List<IDisposable> all, T one) where T : IDisposable
         {
@@ -748,13 +759,13 @@ namespace WeatherSurfaces
         }
 
         // What the overlay reads besides the scene: the plugin's numbers, its map of the rooms, its record of the ground and its water map.
-        private static void Reads(Case test)
+        private static void Reads(Overlay overlay, Case test)
         {
             if (test.NoBuffer)
                 return;
             _context.PixelShader.SetConstantBuffer(ShelterFeed.ConstantSlot, _extraBuffer);
             _context.PixelShader.SetShaderResource(ShelterFeed.TextureSlot, _map);
-            _context.PixelShader.SetShaderResource(ShelterFeed.RecordSlot, _record);
+            _context.PixelShader.SetShaderResource(ShelterFeed.RecordSlot, overlay.NoHeights ? _recordWas : _record);
             ShaderResourceView water = DropSim.View;
             if (water != null)
             {
@@ -789,7 +800,7 @@ namespace WeatherSurfaces
                     _context.PixelShader.SetShaderResource(21, view.Depth.From);
                 }
 
-                Reads(test);
+                Reads(overlay, test);
                 _context.Draw(3, 0);
             }
 
@@ -842,7 +853,7 @@ namespace WeatherSurfaces
                     Pass(overlay.Parts[2], _made);
                     for (int n = 0; n < 6; n++)
                         _context.PixelShader.SetShaderResource(n, view.Surfaces[n].From);
-                    Reads(test);
+                    Reads(overlay, test);
                     _context.Begin(whole);
                     _context.End(before);
                     for (int n = 0; n < Over; n++)
@@ -1104,14 +1115,19 @@ namespace WeatherSurfaces
                     _map = Keep(held, new ShaderResourceView(_device, made));
                 }
 
-                _recordPicture = Keep(held, new Texture2D(_device, new Texture2DDescription
+                var record = new Texture2DDescription
                 {
                     Width = GroundRecord.Wide, Height = GroundRecord.Tall, MipLevels = 1, ArraySize = 1, Format = Format.R32G32B32A32_Float, SampleDescription = new SampleDescription(1, 0),
                     Usage = ResourceUsage.Default, BindFlags = BindFlags.ShaderResource,
-                }));
+                };
+                _recordPicture = Keep(held, new Texture2D(_device, record));
                 _record = Keep(held, new ShaderResourceView(_device, _recordPicture));
+                _recordPictureWas = Keep(held, new Texture2D(_device, record));
+                _recordWas = Keep(held, new ShaderResourceView(_device, _recordPictureWas));
 
                 Overlay one_ = Keep(held, Make(now)), other = against != null ? Keep(held, Make(was)) : null, quiet = against != null ? Keep(held, Make(asWas)) : null;
+                if (other != null)
+                    other.NoHeights = !against.Contains("ws_flat");
                 foreach (View view in Views)
                 {
                     view.Surfaces = new Target[6];

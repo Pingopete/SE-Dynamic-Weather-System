@@ -26,7 +26,7 @@ namespace WeatherSurfaces
     /// several sizes; with how long a pass takes, and pictures of whole planets with the real overlay on their ground.
     /// Nothing here runs in the game.
     /// </summary>
-    internal static unsafe class GroundCheck
+    internal static unsafe partial class GroundCheck
     {
         private static List<string> _said;
 
@@ -181,7 +181,7 @@ namespace WeatherSurfaces
             PlanetFrame frame = Planets.Now;
             var ask = new GroundRecord.Ask
             {
-                Store = store, Player = store.Player, Planet = store.Planet, Camera = camera, Far = far, LowRadius = frame.LowGround, MaxRadius = frame.Sky.MaxRadius,
+                Store = store, Player = store.Player, Planet = store.Planet, Camera = camera, Far = far, LowRadius = frame.LowGround, MinRadius = Math.Min(frame.Sky.MinRadius, frame.LowGround), MaxRadius = frame.Sky.MaxRadius,
             };
             GroundRecord.Settle(ask);
             return ask;
@@ -555,7 +555,7 @@ namespace WeatherSurfaces
             {
                 if (!string.IsNullOrEmpty(folder))
                 {
-                    Save(Map(lies.Bytes), Path.Combine(folder, "ground-map.png"));
+                    Save(Map(lies.Lies), Path.Combine(folder, "ground-map.png"));
                     if (lies.HasComing)
                         Save(Map(lies.Coming), Path.Combine(folder, "ground-map-falling.png"));
                     Say("  pictures: ground-map.png, the whole planet flat (snow white, wet blue, dust orange), and ground-map-falling.png, what is coming down on it");
@@ -597,6 +597,8 @@ namespace WeatherSurfaces
                 stores[n] = GroundRecord.Unpack(lies, out _);
                 foreach (float[] field in new[] { stores[n].Wet, stores[n].Snow, stores[n].Dust, stores[n].FromE, stores[n].FromN })
                     Array.Clear(field, 0, field.Length);
+                for (int at = 0; at < GroundRecord.Cells; at++)
+                    stores[n].Foot[at] = stores[n].Line[at] = GroundRecord.Nowhere;     // (bare on every height)
                 for (int pass = 0; pass < 240; pass++)
                 {
                     GroundRecord.Ask ask = AskOn(stores[n], place, stores[n].Radius + 2.0);
@@ -651,14 +653,14 @@ namespace WeatherSurfaces
         }
 
         // The record laid out flat: snow white, wet blue, dust orange, on dark grey.
-        private static Bitmap Map(byte[] held)
+        private static Bitmap Map(ushort[] held)
         {
             var map = new Bitmap(GroundRecord.Wide * 2, GroundRecord.Tall * 2, PixelFormat.Format32bppRgb);
             for (int y = 0; y < map.Height; y++)
             for (int x = 0; x < map.Width; x++)
             {
                 int at = (x / 2 + y / 2 * GroundRecord.Wide) * 4;
-                float wet = held[at] / 255f, snow = held[at + 1] / 255f, dust = held[at + 2] / 255f;
+                float wet = (held[at] >> 8) / 255f, snow = held[at + 1] / 65535f, dust = (held[at] & 255) / 255f;
                 Vector3 colour = new Vector3(0.18f, 0.2f, 0.18f);
                 colour = Vector3.Lerp(colour, new Vector3(0.1f, 0.35f, 0.9f), wet);
                 colour = Vector3.Lerp(colour, new Vector3(0.9f, 0.55f, 0.2f), dust);
@@ -700,7 +702,7 @@ namespace WeatherSurfaces
                         Condition a = now.Old.Cells[at], b = now.New.Cells[at];
                         float steady = MathHelper.Lerp(a.Steady, b.Steady, now.Share), drizzle = MathHelper.Lerp(a.Drizzle, b.Drizzle, now.Share);
                         double right = MathHelper.Clamp(Math.Max(steady, 0.2f * drizzle) * ask.Use.PrecipDensity, 0f, 1f);
-                        off = Math.Max(off, Math.Abs((lies.Coming[at * 4] + lies.Coming[at * 4 + 1]) / 255.0 - right));
+                        off = Math.Max(off, Math.Abs((lies.Coming[at * 4] >> 8) / 255.0 + lies.Coming[at * 4 + 1] / 65535.0 - right));
                         some += right > 0.02 ? 1 : 0;
                     }
 
@@ -1749,7 +1751,11 @@ namespace WeatherSurfaces
                     float lit = Vector3.Dot(way, sun);
                     if (lit < 0.6f)
                         continue;
-                    Func<int, int, float> held = (i, j) => lies.Bytes[((i + GroundRecord.Wide) % GroundRecord.Wide + j * GroundRecord.Wide) * 4 + kind] / 255f;
+                    Func<int, int, float> held = (i, j) =>
+                    {
+                        int from = ((i + GroundRecord.Wide) % GroundRecord.Wide + j * GroundRecord.Wide) * 4;
+                        return kind == 1 ? lies.Lies[from + 1] / 65535f : (kind == 0 ? lies.Lies[from] >> 8 : lies.Lies[from] & 255) / 255f;
+                    };
                     float east = held(x + Off, y) - held(x - Off, y), north = held(x, y - Off) - held(x, y + Off), much = Math.Abs(east) + Math.Abs(north) + held(x, y) * 0.5f;
                     if (much <= most)
                         continue;
@@ -1854,7 +1860,7 @@ namespace WeatherSurfaces
         }
 
         /// <summary>The finer squares laid where the camera of an ask is, and nothing else done.</summary>
-        internal static void LayNow(Ask ask) { Accompany(ask); }
+        internal static void LayNow(Ask ask) { Accompany(ask, _looks ?? (_looks = new Looks())); }
 
         /// <summary>For tools\fault-check.ps1: a pass as the game's update has one done, but on the made-up planet and at once, with rain set by hand. None if the part is stopped.</summary>
         public static void TestPass()
@@ -1871,7 +1877,7 @@ namespace WeatherSurfaces
             _planet += Every / 60.0;
             Ask ask = TestAsk();
             ask.Hand = new ByHand { On = true, Falls = snows ? Materials.Snow : Materials.Rain, Strength = 0.5f };
-            Pass(ask, _generation);
+            Pass(ask, Conditions.Take(), _generation);
         }
 
         private static Ask TestAsk()
@@ -1894,19 +1900,36 @@ namespace WeatherSurfaces
         /// <summary>For tools\hotreload-check.ps1: puts something on the ground of a made-up planet, for the next copy to take up, and says what it is.</summary>
         public static string TestHold()
         {
-            var store = new Store { Key = 4242L, Radius = 61750f, Begun = true };
+            var store = new Store { Key = 4242L, Radius = 61750f, Begun = true, Lined = true, Player = -0.31, Planet = -3.7 };
+            var looks = new Looks { Key = store.Key, NearKey = store.Key, Round = 5 };
             var dice = new Random(7);
+            Action<float[], float> fill = (field, most) =>
+            {
+                for (int at = 0; at < field.Length; at++)
+                    field[at] = (float)dice.NextDouble() * most;
+            };
             foreach (KeyValuePair<string, float[]> field in Kept(store))
-                for (int at = 0; at < Cells; at++)
-                    field.Value[at] = (float)dice.NextDouble();
+                fill(field.Value, 1f);
+            foreach (KeyValuePair<string, float[]> field in KeptLines(store))
+                fill(field.Value, 3000f);
+            foreach (float[] field in new[] { looks.Rain, looks.Snow, looks.Dust })
+                fill(field, 1f);
             store.Squares = new[] { new Square(1) { X = 1020, Y = 300, There = true }, new Square(2) { X = 4200, Y = 1232, There = true } };
             foreach (Square one in store.Squares)
-                for (int at = 0; at < Square.Held; at++)
-                {
-                    one.Wet[at] = (float)dice.NextDouble();
-                    one.Snow[at] = (float)dice.NextDouble();
-                    one.Dust[at] = (float)dice.NextDouble();
-                }
+            {
+                foreach (float[] field in new[] { one.Wet, one.Snow, one.Dust })
+                    fill(field, 1f);
+                fill(one.Foot, 3000f);
+                fill(one.Line, 3000f);
+                SquareLooks seen = Near(looks)[one.Level - 1];
+                seen.There = true;
+                seen.X = one.X;
+                seen.Y = one.Y;
+                fill(seen.Rain, 1f);
+                fill(seen.Snow, 1f);
+            }
+
+            store.Seen = looks;         // (what was coming down goes with it)
 
             Stores[store.Key] = store;
             _testHeld = true;

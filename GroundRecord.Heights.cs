@@ -230,7 +230,7 @@ namespace WeatherSurfaces
         }
 
         // Weather set by hand to be one thing is that at every height: snow on warm ground too, and rain on the peaks.
-        private static void ByHand(ref Rise rise, in ByHand hand, float by, in Weather here)
+        private static void SameAllUp(ref Rise rise, in ByHand hand, float by, in Weather here)
         {
             if (by > 0.5f && hand.Falls != null && here.Rain + here.Snow >= Trace)
                 rise.Zero = hand.Falls == Materials.Snow ? -Nowhere : Nowhere;

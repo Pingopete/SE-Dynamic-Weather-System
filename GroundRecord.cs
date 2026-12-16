@@ -848,7 +848,7 @@ namespace WeatherSurfaces
                         if (lined)
                         {
                             Rise rise = RiseOf(looks, at);
-                            ByHand(ref rise, hand, by, here);
+                            SameAllUp(ref rise, hand, by, here);
                             Slope(ref foot[at], ref line[at], was, snow[at], here, rise, paces);
                         }
                     }

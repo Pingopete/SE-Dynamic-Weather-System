@@ -544,7 +544,7 @@ namespace WeatherSurfaces
                     if (lined)
                     {
                         Rise rise = RiseOf(looks, seen, one, i, j);
-                        ByHand(ref rise, hand, by, here);
+                        SameAllUp(ref rise, hand, by, here);
                         Slope(ref foot[at], ref line[at], was, snow[at], here, rise, paces);
                     }
                 }
@@ -659,7 +659,7 @@ namespace WeatherSurfaces
             Square one = store.Squares[level - 1];
             System.Buffer.BlockCopy(bytes, 0, one.Foot, 0, Square.Held * 4);
             System.Buffer.BlockCopy(bytes, Square.Held * 4, one.Line, 0, Square.Held * 4);
-            one.Lined = Heights(one.Foot) && Heights(one.Line);
+            one.Lined = AreHeights(one.Foot) && AreHeights(one.Line);
         }
 
         // Squares without heights on a planet that has them are no use: they and the finer ones on them come again from the level above.
@@ -672,7 +672,7 @@ namespace WeatherSurfaces
                 Array.Resize(ref store.Squares, good);
         }
 
-        private static bool Heights(float[] of)
+        private static bool AreHeights(float[] of)
         {
             foreach (float number in of)
                 if (!(number >= -Nowhere && number <= Nowhere))
