@@ -253,13 +253,13 @@ float3 WS_UpAt(float3 camRel)
 // of a thousand kilometres, which would show in small cells. Taken from the camera's place, the error is in proportion to how
 // far off the ground is: a few thousandths of a cell. (The latitude comes of two sides of the triangle and not of one, since
 // an arc sine taken near a pole is hundreds of metres out. Straight over a pole there is no longitude and any will do, but
-// the arc tangent of nothing and nothing is not a number.)
+// the arc tangent of nothing and nothing is not a number: the planet's X axis is taken, as the processor has it.)
 float2 WS_Bearing(float3 from)
 {
     float2 level = float2(from.x * ws_nearWay.x + from.z * ws_nearWay.y, from.z * ws_nearWay.x - from.x * ws_nearWay.y);
     float flat = length(level);
     if (flat < 1e-9)
-        level = float2(1e-9, 0.0);
+        level = float2(ws_nearWay.x, -ws_nearWay.y);
     return float2(atan2(level.y, level.x), atan2(from.y * ws_nearWay.z - flat * ws_nearWay.w, flat * ws_nearWay.z + from.y * ws_nearWay.w));
 }
 
