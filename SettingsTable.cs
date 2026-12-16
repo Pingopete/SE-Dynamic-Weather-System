@@ -556,6 +556,20 @@ namespace WeatherSurfaces
             Number("rainWashes", nameof(WeatherState.RainWashes), () => WeatherState.RainWashes, v => WeatherState.RainWashes = v, 1f, 0f, 5f).Slider(MenuPage.Surface, "Washed off by rain", 0f, 5f, 2);
             Number("groundDust", nameof(WeatherState.GroundDust), () => WeatherState.GroundDust, v => WeatherState.GroundDust = v, 1f, 0f, 4f).Slider(MenuPage.Surface, "Dust left on the ground", 0f, 4f, 2);
 
+            // The test controls of what falls and lands near the camera, and how much of each there is for the same weather (WeatherState.Falls.cs).
+            Switch("dropsAuto", nameof(WeatherState.DropsAuto), () => WeatherState.DropsAuto, v => WeatherState.DropsAuto = v, true);
+            Number("dropsHand", nameof(WeatherState.DropsHand), () => WeatherState.DropsHand, v => WeatherState.DropsHand = v, 1f, 0f, 1f).Slider(MenuPage.Precipitation, "Rain round you", 0f, 1f, 2).AutoBy(nameof(WeatherState.DropsAuto));
+            Number("dropsAmount", nameof(WeatherState.DropsAmount), () => WeatherState.DropsAmount, v => WeatherState.DropsAmount = v, 1f, 0f, 10f).Slider(MenuPage.Precipitation, "Drops in the air (x)", 0f, 10f, 2).In("x");
+            Switch("flakesAuto", nameof(WeatherState.FlakesAuto), () => WeatherState.FlakesAuto, v => WeatherState.FlakesAuto = v, true);
+            Number("flakesHand", nameof(WeatherState.FlakesHand), () => WeatherState.FlakesHand, v => WeatherState.FlakesHand = v, 1f, 0f, 1f).Slider(MenuPage.Precipitation, "Snow round you", 0f, 1f, 2).AutoBy(nameof(WeatherState.FlakesAuto));
+            Number("flakesAmount", nameof(WeatherState.FlakesAmount), () => WeatherState.FlakesAmount, v => WeatherState.FlakesAmount = v, 1f, 0f, 10f).Slider(MenuPage.Precipitation, "Flakes in the air (x)", 0f, 10f, 2).In("x");
+            Switch("glassAuto", nameof(WeatherState.GlassAuto), () => WeatherState.GlassAuto, v => WeatherState.GlassAuto = v, true);
+            Number("glassHand", nameof(WeatherState.GlassHand), () => WeatherState.GlassHand, v => WeatherState.GlassHand = v, 1f, 0f, 1f).Slider(MenuPage.Surface, "Rain on glass", 0f, 1f, 2).AutoBy(nameof(WeatherState.GlassAuto));
+            Number("glassAmount", nameof(WeatherState.GlassAmount), () => WeatherState.GlassAmount, v => WeatherState.GlassAmount = v, 1f, 0f, 10f).Slider(MenuPage.Surface, "Drops on glass (x)", 0f, 10f, 2).In("x");
+            Switch("visorAuto", nameof(WeatherState.VisorAuto), () => WeatherState.VisorAuto, v => WeatherState.VisorAuto = v, true);
+            Number("visorHand", nameof(WeatherState.VisorHand), () => WeatherState.VisorHand, v => WeatherState.VisorHand = v, 1f, 0f, 1f).Slider(MenuPage.Surface, "Rain and snow on the visor", 0f, 1f, 2).AutoBy(nameof(WeatherState.VisorAuto));
+            Switch("shelterView", nameof(WeatherState.ShelterView), () => WeatherState.ShelterView, v => WeatherState.ShelterView = v, false).Toggle(MenuPage.Precipitation, "Show what keeps the drops off");
+
             // Where the menu was left. These are kept in the file and left out of presets and undo.
             // The page is held to the list of pages, so the last page (LIGHTING) is remembered like the rest. It used to be held to 0..5 and came back as ATMOSPHERE.
             Whole("menuGroup", null, () => WsMenu.SavedGroup, v => WsMenu.SavedGroup = v, 0, (float)MenuPage.Lighting).OfTheMenu();

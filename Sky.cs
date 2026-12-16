@@ -7814,8 +7814,11 @@ float4 PSVolumeCopy(VOut i) : SV_Target
                 // the planet's ground far below.)
                 bool bare = !Planets.AirHere, blind = bare || WeatherState.IndoorsHere && (RainStops.View == null || RainStops.Count == 0);
                 Material falling = Materials.Now;
+                // (Set by hand, for trying things out: so much everywhere round the camera, whatever the weather. WeatherState.Falls.cs.)
+                bool byHand = WeatherState.FallingByHand(_flakes);
+                float hand = WeatherState.FallingHand(_flakes);
                 float want = blind ? 0f
-                    : falling.SeenFalling ? MathHelper.Clamp(WeatherState.StormHere, 0f, 1f) * Materials.Seen(use, _flakes, m => m.Many) : 0f;
+                    : falling.SeenFalling ? (byHand ? hand : MathHelper.Clamp(WeatherState.StormHere, 0f, 1f)) * WeatherState.FallingMany(use, _flakes) : 0f;
                 WeatherState.RainStreaksNow = want;
 
                 // Rain or snow: whichever is falling here (by how cold the ground is, or as picked). One figure drives both,
@@ -7830,14 +7833,16 @@ float4 PSVolumeCopy(VOut i) : SV_Target
                 _flakes += (flakesWanted - _flakes) * Math.Min(1f, seconds * 0.7f);
                 if (_flakes < 0.003f && !snowing)
                     _flakes = 0f;
-                float asMany = Materials.Seen(use, _flakes, m => m.Many);
+                float asMany = WeatherState.FallingMany(use, _flakes);
+                byHand = WeatherState.FallingByHand(_flakes);
+                hand = WeatherState.FallingHand(_flakes);
 
                 // On auto, how many drops there are goes by the rain where each drop is, not where the camera is (the card's
                 // map of the rain round the camera, PSRainMap): two to a place in the heaviest rain, as before. So what is
                 // handed over is that scale, for as long as it is raining anywhere on the map; the card does the rest.
                 // (Until the card has answered, by the rain at the camera, as it used to be.)
-                bool follows = !blind;     // (always by the rain where each drop is: there used to be a setting for as many everywhere whatever the weather, which was only ever in the way)
-                float scale = want;
+                bool follows = !blind && !byHand;     // (by the rain where each drop is; only the test control set by hand puts as many everywhere, whatever the weather)
+                float scale = byHand && !blind && falling.SeenFalling ? hand * asMany : want;
                 if (follows)
                 {
                     bool asked = _hereTicks != 0 && System.Diagnostics.Stopwatch.GetTimestamp() - _hereTicks < System.Diagnostics.Stopwatch.Frequency;
@@ -7850,8 +7855,8 @@ float4 PSVolumeCopy(VOut i) : SV_Target
                 }
 
                 WeatherState.RainStreaksAround = scale;
-                FallsNear = !bare && falling.SeenFalling && asMany > 0f
-                    && (_hereTicks == 0 || System.Diagnostics.Stopwatch.GetTimestamp() - _hereTicks >= System.Diagnostics.Stopwatch.Frequency || _hereAround > 0.002f);
+                FallsNear = !bare && falling.SeenFalling && asMany > 0f && (byHand ? hand > 0f : true)
+                    && (byHand || _hereTicks == 0 || System.Diagnostics.Stopwatch.GetTimestamp() - _hereTicks >= System.Diagnostics.Stopwatch.Frequency || _hereAround > 0.002f);
                 _nearLamps = scale > 0f ? Math.Min(Lights.Copy(NearLamps), 8) : 0;
                 _fallsShown += (scale - _fallsShown) * Math.Min(1f, seconds * 3f);
                 if (_fallsShown < 0.003f && scale <= 0f)
@@ -7859,6 +7864,7 @@ float4 PSVolumeCopy(VOut i) : SV_Target
                 _fallsFollow = follows;
                 FallsStatus = bare ? "Falling drops: none, there is no air here."
                     : blind ? "Falling drops: off (indoors, with no map of the grid to go by)."
+                    : byHand ? "Falling drops: set by hand (AUTO off), " + hand.ToString("0.00", System.Globalization.CultureInfo.InvariantCulture) + " of the heaviest rain everywhere round you, whatever the clouds do."
                     : follows ? "Falling drops: each goes by the rain where it is. Rain at the camera " + _hereRain.ToString("0.00", System.Globalization.CultureInfo.InvariantCulture)
                         + ", the most within reach " + _hereAround.ToString("0.00", System.Globalization.CultureInfo.InvariantCulture) + " (each is the rain times Amount)."
                     : "Falling drops: by the rain at the camera only (the graphics card has not answered with its map of the rain).";
@@ -7887,11 +7893,16 @@ float4 PSVolumeCopy(VOut i) : SV_Target
                 if (lean.LengthSquared() > 9f)
                     lean *= 3f / lean.Length();
                 _lean += (lean - _lean) * Math.Min(1f, seconds * 1.5f);     // (a gust leans it over a second, not at once)
-                _fallsGo = (east * (_lean.X + leanWhole.X - lean.X) + north * (_lean.Y + leanWhole.Y - lean.Y) - up) * (down * Materials.Seen(use, _flakes, m => m.Pace));
                 _rainWay = new Vector4(through.LengthSquared() > 0.01f ? Vector3.Normalize(through) : -up,
                     Materials.Seen(use, _flakes, m => m.LampLit));
                 RainDrops.Move(new Vector3(Vector3.Dot(moved, east), Vector3.Dot(moved, north), Vector3.Dot(moved, up)),
                     new Vector3(leanWhole.X, leanWhole.Y, -1f) * (down * Materials.Seen(use, _flakes, m => m.Pace)), seconds);
+                // What the blocks keep off is found by going back up the very way the drops go, as they are moved (RainDrops.Flow, with its own
+                // easing into a gust): so the edge of a dry place slants as the drops at it slant, in a gust too. (It used to be put together
+                // apart from that, from the lean as the rain map has it, and in a gust the two differed for a second or so.)
+                Vector3 drops = RainDrops.Flow;
+                _fallsGo = east * drops.X + north * drops.Y + up * drops.Z;
+
 
                 _falls = new Vector4(_lean.X, _lean.Y, _fallsFollow ? 1f : 0f, _fallsShown);
                 _falls2 = new Vector4(0f, use.SkyMirrorDull, 0f, use.RainStreakLight);

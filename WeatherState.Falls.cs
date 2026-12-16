@@ -1,0 +1,47 @@
+using System;
+using VRageMath;
+
+namespace WeatherSurfaces
+{
+    // The test controls of what falls and lands near the camera (the owner's words of 15 December, 22:55 and 22:58): for each
+    // effect an AUTO switch, on by default, that leaves it to the weather; off, a value set by hand takes the place of the
+    // weather's, so that it rains round you whatever the clouds do. And an Amount (x), 1 by default, that scales how much of
+    // the effect there is for the same weather. With every one of them as it comes, nothing is changed.
+    internal static partial class WeatherState
+    {
+        // Drops in the air: by the rain where each drop is (AUTO), or this share of the heaviest rain everywhere round you.
+        public static bool DropsAuto = true;
+        public static float DropsHand = 1f;
+        public static float DropsAmount = 1f;
+
+        // Flakes in the air: the same for snow.
+        public static bool FlakesAuto = true;
+        public static float FlakesHand = 1f;
+        public static float FlakesAmount = 1f;
+
+        // Drops on glass: how hard it rains on the panes (AUTO: as hard as at the camera), and how many land for that.
+        public static bool GlassAuto = true;
+        public static float GlassHand = 1f;
+        public static float GlassAmount = 1f;
+
+        // What lands on the visor (rain, snow): AUTO as hard as it falls on you, or by hand. (How much of it lands for that is
+        // Visor rain amount and Snowflake build rate.)
+        public static bool VisorAuto = true;
+        public static float VisorHand = 1f;
+
+        // The coloured view of what keeps the drops off: every drop is drawn, green where it falls, red where blocks keep it off and blue where the ground does.
+        public static bool ShelterView;
+
+        /// <summary>How many drops or flakes there are to a place in the heaviest rain (Falling drops, Falling flakes), each times its own Amount: rain's, snow's, or between by `snow` (0 to 1).</summary>
+        internal static float FallingMany(Resolved use, float snow)
+        {
+            return MathHelper.Lerp(Materials.Rain.Many(use) * DropsAmount, Materials.Snow.Many(use) * FlakesAmount, snow);
+        }
+
+        /// <summary>Whether what is seen falling is set by hand (its AUTO off): rain's switch while it is mostly rain, snow's while it is mostly snow.</summary>
+        internal static bool FallingByHand(float snow) => snow < 0.5f ? !DropsAuto : !FlakesAuto;
+
+        /// <summary>How hard it falls everywhere round the camera while it is set by hand, 0 to 1 of the heaviest.</summary>
+        internal static float FallingHand(float snow) => MathHelper.Clamp(snow < 0.5f ? DropsHand : FlakesHand, 0f, 1f);
+    }
+}
