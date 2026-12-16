@@ -42,10 +42,21 @@ namespace WeatherSurfaces
         // From here on what lies on things is kept with the world the game is in. Game's thread, on meeting a world, after Reset.
         private static void Keep(long now)
         {
-            bool inHand = _inHand != null;
-            if (inHand)
-                TakeUp(_inHand, true);
+            byte[] left = _inHand;
             _inHand = null;
+            bool inHand = false;
+            if (left != null)
+            {
+                try
+                {
+                    TakeUp(left, true);
+                    inHand = true;
+                }
+                catch (Exception ex)
+                {
+                    Plugin.Log("Scene: what the copy of the plugin before left on things could not be taken up (" + ex.Message + "); what the world has is taken instead.");
+                }
+            }
 
             WorldStore.Register(KeepName, KeepLayout, () => Pack(false), (state, to) => to.Write((byte[])state), (from, version) =>
             {
