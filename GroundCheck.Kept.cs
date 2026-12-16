@@ -67,61 +67,6 @@ namespace WeatherSurfaces
             Column();
         }
 
-        // (PROBE, to be taken out.)
-        private static void Probe()
-        {
-            WeatherMap.SelfCheck(400, out _);
-            WeatherMap.ConditionsNow();
-            Planet(60000f);
-            Vector3 stands = Vector3.Normalize(new Vector3(-0.5f, 0.3f, 0.65f));
-            GroundRecord.Store coarse = Shower(stands, false, n => stands, 1f, out _);
-            GroundRecord.Store fine = Shower(stands, true, n => stands, 1f, out _);
-            GroundSurvey survey = GroundSurvey.Of(fine.Key);
-            Say("probe: survey " + (survey != null) + " lined " + fine.Lined + " coarse " + N(Soaked(coarse), "0.00") + " fine " + N(Soaked(fine), "0.00"));
-            int shown = 0;
-            for (int at = 0; at < GroundRecord.Cells && shown < 12; at++)
-                if (fine.Wet[at] - coarse.Wet[at] > 0.05f)
-                {
-                    shown++;
-                    Say("  cell " + at % GroundRecord.Wide + "," + at / GroundRecord.Wide + " wet " + N(fine.Wet[at], "0.00") + "/" + N(coarse.Wet[at], "0.00") + " snow " + N(fine.Snow[at], "0.00") + "/" + N(coarse.Snow[at], "0.00")
-                        + " foot " + N(fine.Foot[at], "0") + "/" + N(coarse.Foot[at], "0") + " line " + N(fine.Line[at], "0") + "/" + N(coarse.Line[at], "0") + " height " + N(survey?.Height[at] ?? -1, "0") + " relief " + N(survey?.Relief[at] ?? -1, "0"));
-                }
-            foreach (GroundRecord.Square one in fine.Squares)
-                Say("  square " + one.Level + " snowy " + one.Snow.Count(v => v > 0f) + " wet " + one.Wet.Count(v => v > 0.01f) + " line in range " + one.Line.Count(v => Math.Abs(v) < GroundRecord.Nowhere));
-            byte[] kept = GroundRecord.Pack(fine);
-            GroundRecord.Store before = GroundRecord.Unpack(kept, out _);
-            GroundRecord.Reset();
-            GroundRecord.Store taken = GroundRecord.Unpack(kept, out _);
-            GroundRecord.Ask later = AskOn(taken, stands, taken.Radius + 2.0);
-            later.NewCloud = false;
-            later.Near = GroundRecord.NearMost;
-            later.Player += 7200.0;
-            later.Planet += 7200.0;
-            GroundRecord.PassNow(later);
-            Say("probe 2: soaked before " + N(Soaked(before), "0.00") + " after " + N(Soaked(taken), "0.00"));
-            shown = 0;
-            for (int at = 0; at < GroundRecord.Cells && shown < 12; at++)
-                if (taken.Wet[at] > 0.05f)
-                {
-                    shown++;
-                    Say("  cell " + at % GroundRecord.Wide + "," + at / GroundRecord.Wide + " wet " + N(before.Wet[at], "0.00") + " -> " + N(taken.Wet[at], "0.00") + " snow " + N(before.Snow[at], "0.00") + " -> " + N(taken.Snow[at], "0.00")
-                        + " foot " + N(before.Foot[at], "0") + " -> " + N(taken.Foot[at], "0") + " line " + N(before.Line[at], "0") + " -> " + N(taken.Line[at], "0") + " height " + N(survey?.Height[at] ?? -1, "0"));
-                }
-            foreach (GroundRecord.Square one in taken.Squares)
-                Say("  square " + one.Level + " there " + one.There + " snowy " + one.Snow.Count(v => v > 0f) + " wet " + one.Wet.Count(v => v > 0.01f) + " wettest " + N(one.Wet.Max(), "0.00"));
-            GroundRecord.Square b1 = before.Squares[0], t1 = taken.Squares[0];
-            shown = 0;
-            for (int at = 0; at < GroundRecord.Square.Held && shown < 16; at++)
-                if (t1.Wet[at] > b1.Wet[at] + 0.2f)
-                {
-                    shown++;
-                    int column = b1.X + ((at % GroundRecord.Square.Side - b1.X) & (GroundRecord.Square.Side - 1)), row = b1.Y + ((at / GroundRecord.Square.Side - b1.Y) & (GroundRecord.Square.Side - 1));
-                    int cell = (column / 4 & (GroundRecord.Wide - 1)) + row / 4 * GroundRecord.Wide;
-                    Say("  small " + column + "," + row + " wet " + N(b1.Wet[at], "0.00") + " -> " + N(t1.Wet[at], "0.00") + " snow " + N(b1.Snow[at], "0.00") + " -> " + N(t1.Snow[at], "0.00")
-                        + " foot " + N(b1.Foot[at], "0") + " -> " + N(t1.Foot[at], "0") + " line " + N(b1.Line[at], "0") + " -> " + N(t1.Line[at], "0") + " cell height " + N(survey.Height[cell], "0") + " relief " + N(survey.Relief[cell], "0"));
-                }
-        }
-
         // Steps of the weather from `from` to `to`, a pass on the ground after each (none if there is no store), standing on the ground at `place`.
         private static void RunOn(GroundRecord.Store store, Vector3 place, int from, int to)
         {
