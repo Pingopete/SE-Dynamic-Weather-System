@@ -6119,7 +6119,6 @@ float4 PSVolumeCopy(VOut i) : SV_Target
         /// <summary>For the menu: the share of the wind the foot of a shower is left behind by over its whole fall, as worked out for a cloud base at the usual height.</summary>
         public static float SlantWorkedOut()
         {
-            float high = Resolved.Now.SkyHeight;
             return WindShear / (WindShear + 1f);
         }
 
@@ -6132,11 +6131,9 @@ float4 PSVolumeCopy(VOut i) : SV_Target
         /// </summary>
         public static float SurfaceShare(float overGround)
         {
-            // (The base as it is set and not as it is on this planet. A 10 km planet has its base a fifth as high, and by that the
-            // wind on its ground would be nearly all the wind at the cloud: winds are real, and the same on a planet of any size.)
-            Resolved use = Resolved.Now;
-            float high = use.SkyHeight / use.Planet.AirDepth;
-            return (float)Math.Pow(MathHelper.Clamp(Math.Max(overGround, 10f) / high, 0f, 1f), WindShear);
+            // (One height for every planet, not the planet's base: a 10 km planet has its cloud a fifth as high, and by that the
+            // wind on its ground would be nearly all the wind at the cloud. Winds are real, and the same on a planet of any size.)
+            return (float)Math.Pow(MathHelper.Clamp(Math.Max(overGround, 10f) / Resolved.WindFoot, 0f, 1f), WindShear);
         }
 
         /// <summary>

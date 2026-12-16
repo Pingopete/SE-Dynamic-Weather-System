@@ -45,7 +45,7 @@ namespace WeatherSurfaces
         // The depth of the weather on the stock planet, metres, from the low ground to the top of the greatest storm. Other planets
         // have it times their factor (PlanetFactors.AirDepth), which has the owner's Weather depth in it. (The old cloud's own
         // "Cloud depth" is not asked: that one counts from the cloud base, and an old setting is not to mean something new.)
-        private const float NewDepth = 5700f;
+        internal const float NewDepth = 5700f;
 
         // How much of the way from the low ground up to where the game's air ends the tallest storms may reach. (The same as for today's: PlanetFactors.TopsUnder.)
         private const float TopsUnder = 0.95f;

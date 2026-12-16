@@ -580,7 +580,6 @@ namespace WeatherSurfaces
         private static Resolved _spare;             // worked out into, and kept for the next time if nothing had changed
         private static SettingDef[] _bound;         // the settings that have a field here
         private static SettingDef _wished;          // the one of them the planet's factors are worked out with: the owner's Weather depth
-        private static SettingDef _foot, _deep;     // and the two that say how high the tallest storm stands: the lowest cloud base and the depth of cloud
         private static List<string> _unbound;       // and what could not be matched, for the table's check
 
         /// <summary>The values as last worked out. (Worked out on the spot if they never have been.)</summary>
@@ -637,7 +636,7 @@ namespace WeatherSurfaces
                 into.AirDepth *= into.Air.Depth;
                 into._isNew = isNew;
                 if (isNew)
-                    into.PrecipDensity = WeatherSurfaces.NewWeather.Rains(into.PrecipDensity);
+                    into.PrecipDensity = Rains(into.PrecipDensity);
                 _spare = null;
                 _now = into;
                 return into;
@@ -658,14 +657,35 @@ namespace WeatherSurfaces
             {
                 if (_bound == null)
                     Bind();
-                return AsSet(_foot, WeatherState.SkyHeight) + AsSet(_deep, WeatherState.SkyDepth);
+                return WeatherDepthAsSet;
             }
         }
 
-        private static double AsSet(SettingDef def, float plain)
-        {
-            return Math.Max(def == null ? plain : MathHelper.Clamp(def.GetNumber(), def.Min, def.Max), 1f);
-        }
+        /// <summary>
+        /// How deep the weather is on the stock planet, metres from its low ground to the tallest storm's top: the weather model's
+        /// own depth (WeatherMap.NewDepth). On any planet it is this times Planet.AirDepth (WeatherDepthHere). It used to be worked
+        /// out from the old weather's two sliders, the lowest cloud base and the depth of cloud (the owner had 50 and 5,698 m).
+        /// </summary>
+        internal const float WeatherDepthAsSet = WeatherMap.NewDepth;
+
+        /// <summary>How deep the weather is on this planet, metres from the low ground to the tallest storm's top.</summary>
+        public float WeatherDepthHere => WeatherDepthAsSet * Planet.AirDepth;
+
+        /// <summary>
+        /// The height the wind on the ground is reckoned against, metres (Sky.SurfaceShare): the share of the cloud's wind that blows
+        /// at ten metres is (10 / this) to a small power. It was the old slider Lowest cloud base, as set; the owner's file has 50,
+        /// so the wind he feels, and that dries and blows what lies on the ground, is what it was.
+        /// </summary>
+        internal const float WindFoot = 50f;
+
+        /// <summary>
+        /// What the owner's Amount of rain (PrecipDensity) counts for: up to 1 itself, past 1 its 0.4th power, so 10 is 2.5. The old weather's
+        /// rain was faint in the air, and the slider goes to 10 for that. In this weather it rains as hard as the kind of rain it is, and ten
+        /// times that made a cloudburst out of every drizzle, on the visor and on the ground, and under a steady rain nothing could be seen a
+        /// hundred metres off. So one sees some four kilometres through steady rain and one through the middle of a thunderstorm's, and
+        /// from outside both are as solid as they were.
+        /// </summary>
+        public static float Rains(float amount) => amount > 1f ? (float)Math.Pow(amount, 0.4) : amount;
 
         /// <summary>What the menu writes beside the slider of a setting that follows the planet: the factor, and the value used here in the units the row shows.</summary>
         public string Here(SettingDef def)
@@ -739,10 +759,6 @@ namespace WeatherSurfaces
                     def.Place = bound.Count;
                     if (def.Field == nameof(WeatherState.WeatherDepth))
                         _wished = def;
-                    else if (def.Field == nameof(WeatherState.SkyHeight))
-                        _foot = def;
-                    else if (def.Field == nameof(WeatherState.SkyDepth))
-                        _deep = def;
                     bound.Add(def);
                 }
                 catch (Exception ex)

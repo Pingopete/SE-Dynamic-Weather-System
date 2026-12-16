@@ -260,6 +260,7 @@ namespace WeatherSurfaces
         public static float HereRain;
         public static float HereCloud;
         public static Vector3 HereWind;
+        public static float HereLow;                // how much of the sky low cloud fills where the camera is, by the conditions, 0 to 1
         public static float HereWarmth = 10f;       // how warm the ground is where the camera is, degrees
         public static float HereDamp = 0.5f;        // how damp the air is where the camera is: what it holds against what it could (0 dry, 1 full)
         public static float HereRising;     // how hard the air is rising where the camera is (0 = not at all, 1 = hard)
@@ -1614,7 +1615,10 @@ namespace WeatherSurfaces
             HereWind = new Vector3(-sinLon, 0f, cosLon) * windEast + new Vector3(-sinLat * cosLon, cosLat, -sinLat * sinLon) * windNorth;
             HereRain = MathHelper.Clamp(Between(Rain, FineW, FineH, fx, fy), 0f, 1f);
             HereCloud = Math.Max(Between(_cloud, FineW, FineH, fx, fy), 0f);
-            HereWarmth = Between(Warm, FineW, FineH, fx, fy) + 14f * Swing(Between(Heat, FineW, FineH, fx, fy), Resolved.Now.DailyHeating);
+            // (The new model's own air at the ground. It is what the field Warm is filled with, and Heat stands where Swing adds nothing.)
+            HereWarmth = _new ? Between(_air.Ts, FineW, FineH, fx, fy) : Between(Warm, FineW, FineH, fx, fy) + 14f * Swing(Between(Heat, FineW, FineH, fx, fy), Resolved.Now.DailyHeating);
+            // How much of the sky low cloud fills here, by the conditions: what is overhead before the cells have anything to say (WeatherState.OverheadHere).
+            HereLow = _new ? MathHelper.Clamp(Conditions.At(way).Low, 0f, 1f) : 0f;
             // How damp the air is here: what it holds against what it could hold at this warmth (0 dry, 1 holding all it can).
             HereDamp = _new ? DampNew(fx, fy) : MathHelper.Clamp(Between(_humid, FineW, FineH, fx, fy) / Math.Max(Saturation(HereWarmth), 0.05f), 0f, 1.2f);
             HereValid = true;
