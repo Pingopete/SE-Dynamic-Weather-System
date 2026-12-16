@@ -375,6 +375,7 @@ namespace WeatherSurfaces
                     even = k;
             Nest[37] = new Vector4(even, FineSquares, 0f, 0f);
 
+            Nest[37].W = CloudLooks.Cell;
             fixed (Vector4* p = Nest)
                 context.UpdateSubresource(new DataBox((IntPtr)p), _nest);
         }

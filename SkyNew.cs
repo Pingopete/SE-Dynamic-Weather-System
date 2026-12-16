@@ -127,6 +127,7 @@ namespace WeatherSurfaces
                 try
                 {
                     Faults.Trip(Faults.NewClouds);
+                    CloudLooks.SeenBy(2f * data.Lens.X * data.Shift.Z, data.Real.X, data.Real.W);
                     good = CloudMaps.Run(device, context, middle / (float)-far, far, _liftView, data.Rise.X, (use.PrecipSlantAuto ? SlantWorkedOut() : use.PrecipSlant) / 8f, wait);
                 }
                 catch (Exception ex)

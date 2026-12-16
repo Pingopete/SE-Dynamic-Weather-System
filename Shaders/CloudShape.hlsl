@@ -34,7 +34,7 @@ cbuffer CloudNest : register(b5)
     float4 edgeOne[EdgeLooks];      // sheet, heap, tower, ice, ragged: size (metres to a block of noise), strength, reach (in lumps: a fifth of the size), kind
     float4 edgeTwo[EdgeLooks];
     float4 edgeAll[EdgeLooks];      // x: how hard (metres from nothing to solid); y: how fast its noise goes up, m/s; z: what each look has of its own (sheet: how much of its swells its underside has; ice: stretched along the shear so many times; ragged: so many times as wide as high); w: opacity
-    float4 nestF;                   // x: the first square on which cloud that is too small or too far to be drawn one by one is laid out as an even share; y: how many of the squares have 43 heights; zw free
+    float4 nestF;                   // x: the first square on which cloud that is too small or too far to be drawn one by one is laid out as an even share; y: how many of the squares have 43 heights; z free; w: how wide a cell of the picture is a metre away, metres
 };
 
 // The heights of a square's slices: close together near the base and further apart higher up.
@@ -159,16 +159,23 @@ float EdgeBite(float4 s, float kind)
 
 static const float4 EdgeMean = float4(0.375, 0.384, 0.512, 0.413);      // (measured over the whole block; CloudLooks.Mean is the same)
 
+// How wide a cell of the picture is where the edges are asked about, metres. The noise is read as blurred as that (its smaller copies: Halvings in Sky.cs): heads smaller than a cell
+// are seen by chance, another way in each frame, and far cloud drawn in coarse cells was covered in glittering grains.
+static float EdgeCell = 0.0;
+
 // How far one size of noise moves the surface at a place: more than nothing outwards, less inwards, metres. Nothing on the whole, so edges take no cloud away and add none.
 float EdgeMoves(float3 rel, float3 wind, float3 up, float4 edge, float rise, float seen, float3 off)
 {
     float mean = edge.w < 0.5 ? EdgeMean.x : edge.w < 1.5 ? EdgeMean.y : edge.w < 2.5 ? EdgeMean.z : EdgeMean.w;
     float3 carried = wind + up * rise;
-    float one = 0.0, two = 0.0, t = nestT.z;
+    float one = 0.0, two = 0.0, t = nestT.z, blur = log2(max(EdgeCell * 128.0 / edge.x, 1.0));
     [branch] if (t < 0.999)
-        one = EdgeBite(Puff.SampleLevel(Tile, (rel - carried * nestT.x) / edge.x + off, 0), edge.w) - mean;
+        one = EdgeBite(Puff.SampleLevel(Tile, (rel - carried * nestT.x) / edge.x + off, blur), edge.w) - mean;
     [branch] if (t > 0.001)
-        two = EdgeBite(Puff.SampleLevel(Tile, (rel - carried * nestT.y) / edge.x + off.yzx + 0.37, 0), edge.w) - mean;
+        two = EdgeBite(Puff.SampleLevel(Tile, (rel - carried * nestT.y) / edge.x + off.yzx + 0.37, blur), edge.w) - mean;
+    // (Streaks are where two noises are alike, and blurred ones are alike everywhere: they go as they blur.)
+    if (edge.w > 2.5)
+        seen *= saturate(1.5 - 0.5 * blur);
     float bite = (one * (1.0 - t) + two * t) / sqrt(max((1.0 - t) * (1.0 - t) + t * t, 0.25));
     return -clamp(bite * edge.y, -1.0, 1.0) * edge.z * 0.2 * edge.x * seen;
 }
@@ -280,6 +287,7 @@ float CloudAt(float3 p, bool fine, float away, out Place a, out float free, out 
     float hard = 30.0 * nestH.z;
     CloudHard = hard;
     CloudFull = 1.0;
+    EdgeCell = away * nestF.w;
     [branch] if (nestH.w < 0.5 || LookPlain)
     {
         // Bare.

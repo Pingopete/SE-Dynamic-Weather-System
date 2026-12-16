@@ -115,6 +115,22 @@ namespace WeatherSurfaces
             }
         }
 
+        /// <summary>
+        /// How wide one cell of the cloud's picture is at a metre's distance, metres. The noise of the edges is read as blurred as that: heads smaller than a cell
+        /// came out another way with each frame's lines of sight, and at a coarse draw scale far cloud was covered in glittering grains.
+        /// </summary>
+        public static float Cell { get; private set; }
+
+        /// <summary>What Cell is multiplied by: below 1 sharper and less steady, above 1 the other way.</summary>
+        private static float Blur = 1f;
+
+        /// <summary>From the picture that is about to be drawn: how wide a cell is there, how many pixels it is across (0: not known), and what share of the picture one frame is. (Frames built up see more than one: the cells are as much smaller as there are lines in each.)</summary>
+        public static void SeenBy(float wide, float pixels, float share)
+        {
+            float lines = pixels > 1f && share > 0f ? MathHelper.Clamp(1f / share, 1f, pixels * pixels) : 1f;
+            Cell = wide * Blur / (float)Math.Sqrt(lines);
+        }
+
         /// <summary>The fifteen numbers the shaders want, from `at` on; gives how far an edge can stand out of the bare shape at the most, metres.</summary>
         public static float Put(Vector4[] into, int at, float depth)
         {

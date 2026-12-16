@@ -9757,6 +9757,37 @@ float4 PSVolumeCopy(VOut i) : SV_Target
             return data;
         }
 
+        // A block of noise half as fine, and half as fine again, down to one lump: one after the other.
+        private static byte[] Halvings(byte[] block, int side)
+        {
+            int all = 0;
+            for (int s = side / 2; s > 0; s /= 2)
+                all += s * s * s * 4;
+            var into = new byte[all];
+            byte[] from = block;
+            int fromAt = 0, at = 0;
+            for (int wide = side, s = side / 2; s > 0; wide = s, s /= 2)
+            {
+                byte[] read = from;
+                int readAt = fromAt, writeAt = at, half = s, row = wide * 4, sheet = wide * wide * 4;
+                Parallel.For(0, half, z =>
+                {
+                    for (int y = 0; y < half; y++)
+                    for (int x = 0; x < half; x++)
+                    {
+                        int one = readAt + 2 * (z * sheet + y * row + x * 4), to = writeAt + (x + (y + z * half) * half) * 4;
+                        for (int c = 0; c < 4; c++, one++)
+                            into[to + c] = (byte)((read[one] + read[one + 4] + read[one + row] + read[one + row + 4] + read[one + sheet] + read[one + sheet + 4] + read[one + sheet + row] + read[one + sheet + row + 4] + 4) >> 3);
+                    }
+                });
+                from = into;
+                fromAt = at;
+                at += s * s * s * 4;
+            }
+
+            return into;
+        }
+
         // Blue noise: the numbers 0 to 1 laid out on a square that repeats, so that numbers close in
         // value are far apart on the square. Made by putting them down one at a time, lowest
         // first, each in the emptiest place left (the place furthest, all told, from every one
@@ -10022,18 +10053,24 @@ float4 PSVolumeCopy(VOut i) : SV_Target
             _nearSent = -2;
             _mapStale = true;
 
-            fixed (byte* start = puff)
+            // (With smaller copies of itself, each half the last: the new cloud's edges read it as blurred as the cells of the picture are wide, see EdgeMoves. All else reads it as it is.)
+            byte[] blurred = Halvings(puff, PuffSide);
+            fixed (byte* start = puff, halves = blurred)
             {
+                var boxes = new System.Collections.Generic.List<DataBox> { new DataBox((IntPtr)start, PuffSide * 4, PuffSide * PuffSide * 4) };
+                byte* at = halves;
+                for (int side = PuffSide / 2; side > 0; at += side * side * side * 4, side /= 2)
+                    boxes.Add(new DataBox((IntPtr)at, side * 4, side * side * 4));
                 _puff = new Texture3D(device, new Texture3DDescription
                 {
                     Width = PuffSide,
                     Height = PuffSide,
                     Depth = PuffSide,
-                    MipLevels = 1,
+                    MipLevels = boxes.Count,
                     Format = Format.R8G8B8A8_UNorm,
                     Usage = ResourceUsage.Immutable,
                     BindFlags = BindFlags.ShaderResource,
-                }, new[] { new DataBox((IntPtr)start, PuffSide * 4, PuffSide * PuffSide * 4) });
+                }, boxes.ToArray());
             }
 
             _puffView = new ShaderResourceView(device, _puff);
