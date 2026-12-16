@@ -169,6 +169,7 @@ FallsTold PSFallsCheck(VOut i)
                 Vector3 foot = (Vector3)Vector3D.Normalize(camera);
                 var dice = new Random(11);
                 var raining = new List<Cell>();
+                var rainingAll = new List<Cell>();
                 double clock;
                 using (ConditionsView view = Conditions.Take())
                     clock = view.Clock;
@@ -178,8 +179,12 @@ FallsTold PSFallsCheck(VOut i)
                         for (int n = 0; n < Math.Min(now.A.Count[kind], now.B.Count[kind]); n++)
                         {
                             Cell one = now.At(kind, n, clock);
-                            if (one.Rain > 0.05f && one.Radius > 60f && (one.Way - foot).Length() * low < 14000f)
-                                raining.Add(one);
+                            if (one.Rain > 0.05f && one.Radius > 60f)
+                            {
+                                rainingAll.Add(one);
+                                if ((one.Way - foot).Length() * low < 14000f)
+                                    raining.Add(one);
+                            }
                         }
 
                 // Two hundred places within five kilometres, which is where the processor is asked in the game, and two hundred more out to fourteen. Half of each are under and beside what showers there are.
@@ -261,7 +266,8 @@ FallsTold PSFallsCheck(VOut i)
 
                 // Each shower's middle as it is drawn: a patch of places over it, and the middle of those that have more than half of the most there.
                 // (Only those that stand by themselves: where two run together there is no telling whose rain it is, and a swell of a closed sheet is kilometres wide and has no middle to speak of.)
-                foreach (Cell one in raining.OrderByDescending(cell => cell.Rain * cell.Radius).Where(cell => cell.Filled < 0.5f && raining.All(other => other.Way == cell.Way || (other.Way - cell.Way).Length() * low > 1.6f * cell.Radius + other.Radius)).Take(12))
+                // (Its neighbours are looked for among all the cells that rain, also those past fourteen kilometres: one just past that ring rains into the patch of one just inside it.)
+                foreach (Cell one in raining.OrderByDescending(cell => cell.Rain * cell.Radius).Where(cell => cell.Filled < 0.5f && rainingAll.All(other => other.Way == cell.Way || (other.Way - cell.Way).Length() * low > 1.6f * cell.Radius + other.Radius)).Take(12))
                 {
                     const int side = 40;
                     float half = 1.6f * one.Radius;
