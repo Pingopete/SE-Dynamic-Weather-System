@@ -2,45 +2,60 @@ using VRageMath;
 
 namespace WeatherSurfaces
 {
-    // The sliders of the look that is chosen on the CLOUDS page (CloudLooks.cs): the new weather's cloud edges.
+    // The five blocks of sliders at the top of the CLOUDS page, one for each look that the new cloud's edges can have (CloudLooks.cs).
     internal sealed partial class WsMenu
     {
-        private static readonly string[] LookLabels =
+        // What each slider does that all looks have, said for each look by what will be seen of it; and the fourth, which is the look's own.
+        private static readonly string[][] LookHints =
         {
-            "Edge 1 size (m)", "Edge 1 strength", "Edge 1 reach", "Edge 1 kind", "Edge 2 size (m)", "Edge 2 strength", "Edge 2 reach", "Edge 2 kind",
-            "Softness (m)", "Rises at (m/s)", "Drawn out by the wind (x)", "Density (x)",
+            new[]
+            {
+                "How deep the swells of a closed grey sheet are, above and below. 0: the sheet is quite level, like fog from above and like a ceiling from below. Higher: it heaves more.",
+                "How wide those swells are. Lower gives many small ones close together, higher a few broad ones.",
+                "How softly the sheet begins. Lower gives it a firm surface, higher a hazy one that cloud fades into.",
+                "How much of the swells can be seen from the ground, on the sheet's underside. 0: a smooth grey ceiling. Higher: darker bellies that hang down with lighter lanes between them.",
+            },
+            new[]
+            {
+                "How far the rounded heads stand out on a fair-weather heap, and how deep the folds between them are. 0: a smooth heap. Higher: more like a cauliflower.",
+                "How large those heads are. Lower gives many small ones, higher a few large ones.",
+                "How softly the heap ends. Lower gives it a hard white outline, higher a soft, woolly one.",
+                "How much there is of the small heads that sit on the large ones. They are what is seen of a heap from near. 0: the large heads are smooth.",
+            },
+            new[]
+            {
+                "How far the heads stand out on the sides of a thunderstorm's tower, and how deep the folds between them are. 0: smooth sides. Higher: rougher and more knotted.",
+                "How large those heads are. Lower gives many small ones, higher a few large ones.",
+                "How softly the tower ends. Lower gives it a hard outline, as cut with a knife, higher a soft one.",
+                "How much there is of the small heads that sit on the large ones. They are what makes a tower look crisp and far away. 0: the large heads are smooth.",
+            },
+            new[]
+            {
+                "How strongly the high thin cloud is drawn into fibres, and how uneven the icy top of a tower is. 0: an even veil.",
+                "How wide the fibres are. Lower gives fine hair, higher broad bands.",
+                "How softly ice ends where it is the top of a tower. Lower is firmer, higher fades away over a longer way.",
+                "How long the fibres are along the wind. Lower: short tufts. Higher: long streaks right across the sky.",
+            },
+            new[]
+            {
+                "How badly a cloud is torn as it dies, and as the wind pulls it to pieces. 0: it only sinks and goes, whole to the last. Higher: more holes and more loose shreds.",
+                "How large the shreds are. Lower gives small rags, higher large ones.",
+                "How softly the shreds end. Lower is crisp, higher is smoke.",
+                "How much there is of the finest shreds on the edges of the larger ones. 0: the rags have smooth edges.",
+            },
         };
-
-        private static readonly string[] LookHints =
-        {
-            "How large the noise of the first, coarser edge is: one block of it, whose lumps are about a fifth of that. The real weather's depth scales it, so it is the same for the cloud on any planet.",
-            "How hard the first edge moves the surface of the cloud in and out. 0 is none.",
-            "How far the first edge can move the surface, in lumps of its own.",
-            "What the first edge is made of: 0 rounded heads, 1 broad lobes, 2 soft swells, 3 streaks.",
-            "How large the noise of the second, finer edge is. It is gone where it would be too small to be seen.",
-            "How hard the second edge moves the surface of the cloud in and out. 0 is none.",
-            "How far the second edge can move the surface, in lumps of its own.",
-            "What the second edge is made of: 0 rounded heads, 1 broad lobes, 2 soft swells, 3 streaks.",
-            "How far it is from no cloud to solid cloud at the surface: small is a hard edge, large a soft one.",
-            "How fast the edges go up the side of the cloud, as the air in it does.",
-            "How much longer the edges are along the wind than across it.",
-            "How thick cloud with this look is against the rest.",
-        };
-
-        // (Narrower than what a settings file may say: these are what is of use.)
-        private static readonly float[] LookTo = { 6000f, 4f, 3f, 3f, 1500f, 4f, 3f, 3f, 300f, 10f, 8f, 1f };
-        private static readonly int[] LookDecimals = { 0, 2, 2, 0, 0, 2, 2, 0, 0, 1, 1, 2 };
 
         private void LookRows(ref float y)
         {
-            int look = MathHelper.Clamp(WeatherState.WxLook, 0, CloudLooks.Looks - 1);
-            float[] now = CloudLooks.Now[look], built = CloudLooks.Built[look];
-            AddSubtitle(ref y, CloudLooks.Names[look]);
-            for (int n = 0; n < CloudLooks.Numbers; n++)
+            for (int k = 0; k < CloudLooks.Looks; k++)
             {
-                int at = n;
-                bool whole = n == 3 || n == 7;
-                AddSlider(ref y, LookLabels[n], CloudLooks.Least[n], LookTo[n], LookDecimals[n], () => now[at], v => now[at] = whole ? (float)System.Math.Round(v) : v, built[n], null, "New weather only. " + LookHints[n]);
+                AddSubtitle(ref y, CloudLooks.Names[k] + " (" + CloudLooks.Colours[k] + ")");
+                for (int n = 0; n < CloudLooks.Sliders; n++)
+                {
+                    float[] set = CloudLooks.Set[k];
+                    int at = n;
+                    AddSlider(ref y, CloudLooks.Label(k, n), CloudLooks.Least[n], CloudLooks.Most[n], 2, () => set[at], v => set[at] = v, 1f, null, LookHints[k][n]);
+                }
             }
         }
     }

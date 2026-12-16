@@ -17,6 +17,10 @@ namespace WeatherSurfaces
         private static readonly float[] Tallest = { 1.7f, 2.2f, 2.4f };     // how many times as high as half its widest a cell can get
         public const float StockDepth = 5700f;
 
+        // The weakest rising air that cells are sized by. Where the air hardly rises at all there is cloud too, low flat heaps and sheets of them: with no rising air
+        // to size them by they came out so small that half of the cloud asked for was not there (asked 0.43 of the sky, drawn 0.23).
+        private const float Still = 0.35f;
+
         public readonly float Radius, Depth;                // the low ground's radius and the weather's depth, metres
         public readonly float[] Spacing = new float[3], Life = new float[3];
         private readonly int[] _patches = new int[3];       // how many of each there are round the planet
@@ -157,6 +161,9 @@ namespace WeatherSurfaces
         private static float WidensTo(float age) => (float)Math.Sqrt(Ease(0f, 0.3f, age)) * (1f - Ease(0.78f, 1f, age));
         private static float Ends(float age) => Ease(0f, 0.14f, age) * (1f - Ease(0.86f, 1f, age));
 
+        /// <summary>How far the air is such that what has got through the lid goes on rising by itself, 0 to 1: without it there is no lightning, however hard a cell was thrown up. (CellOdds goes by the same.)</summary>
+        internal static float GoesOn(float unstable) => Sat((unstable - 0.1f) / 0.2f);
+
         /// <summary>How high the even sheet stands over the base where the sky is full: the lid's height, or the layered deck's where that is what there is. (PSFloor in CloudMaps.hlsl works out the same.)</summary>
         public static float SheetTop(ref Condition at, float depth)
         {
@@ -201,8 +208,7 @@ namespace WeatherSurfaces
                     for (int n = (int)((long)count * part / Threads); n < (int)((long)count * (part + 1) / Threads); n++)
                         Put(air, clock, ref cells[n]);
                 });
-                if (kind > 0)
-                    (kind == 2 ? into.Large : into.Medium).Fill(cells, count, Radius, Spacing[kind] * 1.25f);
+                into.Of(kind).Fill(cells, count, Radius, Spacing[kind] * (kind == 1 ? 1.5f : 1.25f));
                 // (The large ones are done first: the rest ask how strong the large ones near them are.)
                 Parallel.For(0, Threads, part =>
                 {
@@ -373,7 +379,7 @@ namespace WeatherSurfaces
             float sum = medium = 0f;
             for (int k = 0; k < 3; k++)
             {
-                float wide = Math.Min(Wide(Held(Climb(Math.Max(at.Rising, 0f) * Middling[k], lid, room, at.Unstable), Tallest[k] * 0.45f * Spacing[k])), 0.45f * Spacing[k]) / Spacing[k], part = 3.1416f * 0.42f * wide * wide;
+                float wide = Math.Min(Wide(Held(Climb(Math.Max(at.Rising, Still) * Middling[k], lid, room, at.Unstable), Tallest[k] * 0.45f * Spacing[k])), 0.45f * Spacing[k]) / Spacing[k], part = 3.1416f * 0.42f * wide * wide;
                 sum += part;
                 if (k == 1)
                     medium = part;
@@ -386,7 +392,7 @@ namespace WeatherSurfaces
         public void Even(ref Condition at, int kind, out float thick, out float high)
         {
             float lid = Math.Max(at.Lid - at.Base, 0.02f * Depth), room = Math.Max(at.Top - at.Base, lid), all = Natural(ref at, lid, room, out _);
-            high = Held(Climb(Math.Max(at.Rising, 0f) * Middling[kind], lid, room, at.Unstable), Tallest[kind] * 0.45f * Spacing[kind]);
+            high = Held(Climb(Math.Max(at.Rising, Still) * Middling[kind], lid, room, at.Unstable), Tallest[kind] * 0.45f * Spacing[kind]);
             float wide = Math.Min(Wide(high), 0.45f * Spacing[kind]) / Spacing[kind];
             thick = 3.1416f * 0.42f * wide * wide / Math.Max(all, 0.01f) * -(float)Math.Log(1f - Math.Min(Sat(at.Low), 0.985f));
             high *= 0.75f;      // (taken over a cell's life and the roundness of its top)
@@ -398,7 +404,7 @@ namespace WeatherSurfaces
             int kind = cell.Kind;
             air.At(cell.Way, out Condition at, out _, out _);
             float lid = Math.Max(at.Lid - at.Base, 0.02f * Depth), room = Math.Max(at.Top - at.Base, lid);
-            float rising = Math.Max(at.Rising, 0f), low = Sat(at.Low);
+            float rising = Math.Max(at.Rising, Still), low = Sat(at.Low);
             cell.Base = at.Base;
             cell.Freeze = at.Freeze;
             if (low <= 0.002f)
@@ -432,21 +438,20 @@ namespace WeatherSurfaces
             keep = Sat(keep);
 
             float strength = rising * Middling[kind] * (float)Math.Exp(Uneven[kind] * (isLarge ? Bell(cell.Draw, 6u) : 0.5f * shared + 0.87f * Bell(cell.Draw, 6u))) * (1f + 0.5f * lifted);
-            if (isLarge)
-            {
-                // What the patch's last cell was like, had it lived under the air as it is now: if it was a storm, its cold air lies here still and is spreading.
-                uint before = Mix(Mix(Mix(_seed + (uint)kind * 0x9E3779B9u) ^ (uint)cell.Patch) ^ (uint)(cell.Round - 1) * 0x85EBCA6Bu);
-                float last = Held(Climb(rising * Middling[2] * (float)Math.Exp(Uneven[2] * Bell(before, 6u)), lid, room, at.Unstable), Tallest[2] * 0.45f * apart);
-                cell.Pool = Ease(0.45f, 0.75f, last / Depth) * (1f - Ease(0.3f, 0.8f, cell.Age)) * Ease(Unit(before, 5u) - 0.12f, Unit(before, 5u) + 0.12f, active * 1.24f - 0.12f);
-                cell.PoolRadius = (0.4f + 0.75f * (float)Math.Sqrt(Sat(cell.Age / 0.6f))) * apart;
-                strength *= 1f - 0.6f * cell.Pool;
-            }
-
             strength *= Mixed(0.5f, 1f, keep);
             cell.Strength = strength * Ends(cell.Age);
             // (No cell gets much higher than its patch lets it be wide: a narrow stream of rising air is mixed away into the air round it before it gets far.)
             float widest = 0.45f * Spacing[kind], height = Held(Climb(strength, lid, room, at.Unstable), Tallest[kind] * widest);
             float radius = Math.Min(Wide(height), widest) * swollen, spread = radius;
+            float own = height;         // (how high its own air gets it, before a sheet it stands in raises it)
+            if (isLarge)
+            {
+                // The cold air that comes down with a storm's rain and runs out over the ground all round it: it begins a little before the rain is at its hardest, spreads for as long as the storm
+                // lasts, and goes where the storm goes. So a place in the storm's way has the gust first, then the rain, then still cold air. (It used to be laid where the patch's last storm had
+                // stood, kilometres behind it in any wind, and met the next one's rain by chance.)
+                cell.Pool = Ease(0.35f, 0.6f, own / Depth) * Ease(0.32f, 0.45f, cell.Age) * (1f - Ease(0.93f, 1f, cell.Age)) * keep;
+                cell.PoolRadius = (0.25f + 0.45f * (float)Math.Sqrt(Sat((cell.Age - 0.32f) / 0.6f))) * apart;
+            }
 
             // A sheet. The medium cells carry it: each has a flat body that spreads until it runs together with its neighbours', as high as the lid (or as the deck of layered cloud, where that is what there is). The cells themselves stand out of it only as its lumps and swells, no higher over it than they are wide.
             float even = Unit(cell.Draw, 7u), firm = filled * (1f - 0.75f * Sat(at.Unstable * Math.Max(rising - 0.6f, 0f)));
@@ -483,9 +488,14 @@ namespace WeatherSurfaces
             cell.Even = (2f * even - 1f) * Ends(cell.Age);
             cell.Vigour = Sat(strength * 0.5f * (1f - Ease(0.55f, 0.9f, cell.Age))) * (1f - 0.7f * firm);
             cell.Ragged = Sat(Ease(0.6f, 0.95f, cell.Age) * (1f - filled) + 0.3f * at.Dry * (1f - filled));
-            float deep = cell.Height / Depth;
-            cell.Rain = Ease(0.26f, 0.6f, deep) * Ease(0.3f, 0.42f, cell.Age) * (1f - Ease(0.8f, 0.97f, cell.Age)) * Sat(cell.Radius / (0.1f * Depth));
-            cell.Charge = Sat((at.Base + cell.Height - at.Freeze) / (0.35f * Depth) - 0.2f) * Sat(cell.Strength - 1f);
+            // A shower and its lightning go by how high the cell's own air has climbed by now, and not by the height that a deck gives whatever stands in it: what falls out of a deck is
+            // its steady rain, and it has no lightning. Lightning wants more: ice high up in it, so a top well over the freezing level; a real climb through the lid; and cloud warm enough low down
+            // for drops to form and be carried up into the frost, so none out of cloud that is frozen from its base. (It went by the height over freezing alone: grey rain flashed more
+            // than summer storms did, and cold low sheets four times as often as the tropics.) And air that goes on rising of itself once it is through the lid: the one heap in a thousand
+            // that is thrown through it on a fair day, where the air above is as good as settled, has none.
+            float up = own * grows * Mixed(0.4f, 1f, keep);
+            cell.Rain = Ease(0.26f, 0.6f, up / Depth) * Ease(0.3f, 0.42f, cell.Age) * (1f - Ease(0.8f, 0.97f, cell.Age)) * Sat(cell.Radius / (0.1f * Depth));
+            cell.Charge = Sat((at.Base + up - Math.Max(at.Base, at.Freeze)) / (0.35f * Depth) - 0.2f) * Sat((up - 1.1f * lid) / (0.25f * Depth)) * Sat(1f + (at.Freeze - at.Base) / (0.3f * Depth)) * GoesOn(at.Unstable);
             cell.Charge *= cell.Charge;
             cell.Anvil = isLarge ? Ease(0.75f, 0.9f, cell.Height / Math.Max(room, 1f)) * Ease(0.3f, 0.5f, cell.Age) * (1f - Ease(0.9f, 1f, cell.Age)) : 0f;
             // Rising air takes time to get up, and the wind higher up carries it off on the way: it leans by the shear over how fast it rises, 12 m/s for a cell of strength 1.

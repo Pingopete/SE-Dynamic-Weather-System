@@ -16,7 +16,9 @@ namespace WeatherSurfaces
     /// both are. A shallow shower, however wet, makes none.
     ///
     /// Places round the camera are asked after a few at a time, and those that could make lightning
-    /// are remembered for half a minute. Each flash is put in one of them. Most stay inside the
+    /// are remembered for half a minute. Each flash is put in one of them. With the new weather
+    /// nothing is looked for by chance: its storms are known one by one (CloudAsk.Storms), each with
+    /// how much lightning it makes, and the flashes are in them. Most stay inside the
     /// cloud and light it from within; about a third come to ground as a bolt. A flash is not one
     /// pulse but several strokes down the same channel, tens of milliseconds apart, each dying away
     /// quickly: that is its flicker. Thunder follows by the distance, at the speed of sound.
@@ -35,15 +37,19 @@ namespace WeatherSurfaces
             public float Stretch;           // how drawn out it is against the usual: its strokes that much further apart and slower to die away
             public int Strokes;
             public bool Bolt, Heard, Across;
+            public bool Known;              // in a storm of the new weather
             public System.Threading.Tasks.Task<ThunderSynth.Made> Sound;       // its thunder, being made or made (null: the game's own is used)
             public Vector3 Hue;             // its own colour at full saturation
         }
 
         private struct Spot
         {
-            public Vector3D Ground, Cloud;
+            public Vector3D Ground, Cloud;      // (a storm of the new weather: both are the middle of its cloud's base)
             public float Strength;
+            public float Often;                 // how much of the lightning is made here: its strength, and for a storm of the new weather less the further off it is
             public long Seen;
+            public float Wide, Tall;            // a storm of the new weather: how wide its tower is from its middle, and how high it stands over the base, metres; 0: of the old
+            public Vector3 Lean, Up;            // how far it leans, metres sideways for each metre up; and which way is up there
         }
 
         private static readonly object Sync = new object();
@@ -71,6 +77,62 @@ namespace WeatherSurfaces
 
         private static bool _atBare;        // at the last update the camera was at a body without air
 
+        // The new weather's: whether the places above are its storms, when they were last asked for, and how fast its clock ran then (seconds of it to one of the player's).
+        private static bool _ofStorms;
+        private static long _asked;
+        private static double _clockRate;
+        private static readonly Storm[] Storms = new Storm[64];
+        private static readonly Vector3D[] StormBases = new Vector3D[64];
+
+        // How much of a storm's lightning is seen so many metres off, 1 close by: from far away only the strongest of its flashes are, the rest is lost in its own cloud, behind others and beyond
+        // the planet's edge. So much fewer are made there. (Half at nine kilometres under the stock planet's sky, a tenth at the edge of what is asked for, which is as far as its top can be seen.)
+        internal static double Seen(double far)
+        {
+            double half = 0.3 * Resolved.Now.Planet.LightningReach, away = far / half;
+            return 1.0 / (1.0 + away * away);
+        }
+
+        // Twice a second: every storm in reach, as strong as it is now. None is remembered from before: they are known, not found.
+        private static void StormsInReach(Vector3D camera, double within, long now)
+        {
+            if (_asked != 0 && Seconds(_asked, now) < 0.5)
+                return;
+            _asked = now;
+            Spots.Clear();
+            int found = Sky.StormsNear(camera, within, Storms, StormBases, out _clockRate);
+            float reach = Resolved.Now.LightningReach;
+            for (int n = 0; n < found; n++)
+            {
+                float strength = MathHelper.Clamp(Storms[n].Charge * reach, 0f, 1f);
+                if (strength >= 0.02f)
+                    Spots.Add(new Spot
+                    {
+                        Ground = StormBases[n], Cloud = StormBases[n], Strength = strength, Seen = now, Wide = Storms[n].Radius, Tall = Storms[n].Height, Lean = Storms[n].Lean, Up = Storms[n].Way,
+                        Often = strength * (float)Seen(Math.Max(Vector3D.Distance(StormBases[n], camera) - Storms[n].Radius, 0.0)),
+                    });
+            }
+        }
+
+        /// <summary>For tools\falls-check.ps1: how strong the storms in reach of a place are in all, as Update adds them up, with how many there are and how fast the weather's clock runs.</summary>
+        internal static float AllInReach(Vector3D camera, out int found, out double clockRate)
+        {
+            _asked = 0;
+            StormsInReach(camera, Resolved.Now.Planet.LightningReach, System.Diagnostics.Stopwatch.GetTimestamp());
+            clockRate = _clockRate;
+            found = Spots.Count;
+            float all = 0f;
+            foreach (Spot spot in Spots)
+                all += spot.Often;
+            return all;
+        }
+
+        // How many flashes in a second there are from storms that strong in all, by the new weather: one ripe storm at the setting 1 flashes every ten seconds, at 2.8 every three or four.
+        // The weather's clock running faster brings more of them, but not as many more: at 120 times the usual pace five times as many, or the sky would do nothing but flash. None while it stands still.
+        internal static double FlashRate(float setting, float all, double clockRate)
+        {
+            return clockRate <= 0.0 ? 0.0 : setting * 0.1 * Math.Min(all, 10f) * MathHelper.Clamp(Math.Pow(clockRate, 0.35), 1.0, 10.0);
+        }
+
         /// <summary>Game thread, as often as it likes: finds where lightning can be, starts flashes, and sounds the thunder.</summary>
         public static void Update(Vector3D camera)
         {
@@ -97,7 +159,17 @@ namespace WeatherSurfaces
                 // (Only while the model runs and has a map of its own: the drawing keeps its last copy of the map when
                 // the model stops on an error or begins again, and thunder is not to be made from that under a sky
                 // with no cloud in it.)
-                if (setting <= 0.001f || !WeatherMap.Live || dt <= 0.0)
+                // (The new weather's storms are the cells that are drawn: there are some as soon as there is cloud of it.)
+                bool storms = NewWeather.On;
+                if (storms != _ofStorms)
+                {
+                    // What was found in the other weather's clouds is none of this one's.
+                    Spots.Clear();
+                    _ofStorms = storms;
+                    _asked = 0;
+                }
+
+                if (setting <= 0.001f || !(storms ? CloudCells.Now != null : WeatherMap.Live) || dt <= 0.0)
                 {
                     if (setting <= 0.001f)
                         Status = "Lightning: off (set to 0).";
@@ -108,7 +180,9 @@ namespace WeatherSurfaces
                 // on another as much further or nearer as its storms are in sight: PlanetFactors.LightningReach.)
                 Vector3 east = WeatherState.East, north = WeatherState.North;
                 double within = Resolved.Now.Planet.LightningReach;
-                for (int n = 0; n < 6; n++)
+                if (storms)
+                    StormsInReach(camera, within, now);
+                for (int n = 0; n < 6 && !storms; n++)
                 {
                     double far = within * Math.Sqrt(Rng.NextDouble()), turn = Rng.NextDouble() * Math.PI * 2.0;
                     Vector3D place = camera + (Vector3D)east * (Math.Cos(turn) * far) + (Vector3D)north * (Math.Sin(turn) * far);
@@ -116,7 +190,7 @@ namespace WeatherSurfaces
                     if (strength < 0.05f)
                         continue;
 
-                    var spot = new Spot { Ground = ground, Cloud = cloud, Strength = strength, Seen = now };
+                    var spot = new Spot { Ground = ground, Cloud = cloud, Strength = strength, Often = strength, Seen = now };
                     if (Spots.Count < 24)
                         Spots.Add(spot);
                     else
@@ -129,7 +203,7 @@ namespace WeatherSurfaces
                     if (Seconds(Spots[i].Seen, now) > 30.0)
                         Spots.RemoveAt(i);
                     else
-                        all += Spots[i].Strength;
+                        all += Spots[i].Often;
                 }
 
                 // How often: one storm at its fiercest flashes every few seconds; a weak one, now and then.
@@ -138,10 +212,20 @@ namespace WeatherSurfaces
                 // flashes in it as it would have had. Counted against the usual time speed (120 times), so at that it is as
                 // above; ten times faster, ten times as often. (Not below a quarter, nor past forty times.)
                 double pace = MathHelper.Clamp(WeatherState.SkySpeed / 120f, 0.25f, 40f);
-                double rate = WeatherState.Held ? 0.0 : setting * Math.Min(all, 6f) / 12.0 * pace;       // (none while the weather is held with the game paused)
+                double rate = WeatherState.Held ? 0.0 : storms ? FlashRate(setting, all, _clockRate) : setting * Math.Min(all, 6f) / 12.0 * pace;       // (none while the weather is held with the game paused)
+                // (No more than a dozen at once. In the new weather that is of those that shine just now: those whose thunder is still on its way were counted with them, for up to a minute, and
+                // a few far storms were enough to keep the one overhead from flashing. There are never more than some dozens of them.)
                 int lit;
                 lock (Sync)
+                {
                     lit = Flashes.Count;
+                    if (storms && lit < 60)
+                    {
+                        lit = 0;
+                        foreach (Flash flash in Flashes)
+                            lit += Seconds(flash.Start, now) < flash.Lasts ? 1 : 0;
+                    }
+                }
 
                 if (all > 0f && lit < 12 && Rng.NextDouble() < rate * dt)
                 {
@@ -150,7 +234,7 @@ namespace WeatherSurfaces
                     foreach (Spot spot in Spots)
                     {
                         chosen = spot;
-                        pick -= spot.Strength;
+                        pick -= spot.Often;
                         if (pick <= 0.0)
                             break;
                     }
@@ -166,6 +250,17 @@ namespace WeatherSurfaces
                     Vector3D aside = (Vector3D)east * (Math.Cos(way) * off) + (Vector3D)north * (Math.Sin(way) * off);
                     bool bolt = Rng.NextDouble() < Resolved.Now.LightningBolts;
 
+                    // In a storm of the new weather, which is known for what it is: anywhere in the middle parts of its tower, where the hail and the ice are, as that leans; and its bolt
+                    // comes down on the ground under that or a little way off, still under the storm. `foot`: where on the ground. (The map of the ground's height is asked there: a storm is wide enough to stand over a hill and a valley.)
+                    Vector3D foot = chosen.Ground, inside = chosen.Cloud;
+                    if (chosen.Wide > 0f)
+                    {
+                        double aloft = chosen.Tall * (0.3 + 0.3 * Rng.NextDouble()), out0 = 0.5 * chosen.Wide * Math.Sqrt(Rng.NextDouble()), out1 = 0.4 * chosen.Wide * Rng.NextDouble(), way1 = Rng.NextDouble() * Math.PI * 2.0;
+                        aside = (Vector3D)east * (Math.Cos(way) * out0) + (Vector3D)north * (Math.Sin(way) * out0);
+                        inside = chosen.Cloud + (Vector3D)(chosen.Up + chosen.Lean) * aloft;
+                        foot = Sky.GroundUnder(inside + aside + (Vector3D)east * (Math.Cos(way1) * out1) + (Vector3D)north * (Math.Sin(way1) * out1));
+                    }
+
                     // Of those that do not come to ground, some are seen all the same: a channel that runs out sideways under
                     // the cloud base, a kilometre or several long, forking as it goes, and ends in the air or in the cloud
                     // further along. It is drawn as a bolt is, growing along its length and then blazing.
@@ -173,12 +268,13 @@ namespace WeatherSurfaces
                     Vector3D acrossFrom = chosen.Cloud, acrossTo = chosen.Cloud;
                     if (across)
                     {
-                        Vector3D up = chosen.Cloud - chosen.Ground;
+                        // (Of a storm of the new weather the Cloud is the middle of its base; of the old a place up in it.)
+                        Vector3D up = chosen.Wide > 0f ? (Vector3D)chosen.Up * 2.0 : chosen.Cloud - chosen.Ground;
                         double tall = up.Length();
                         if (tall > 1.0)
                         {
                             up /= tall;
-                            double depth = Resolved.Now.SkyDepth;
+                            double depth = chosen.Wide > 0f ? 0.0 : Resolved.Now.SkyDepth;
                             double heading = Rng.NextDouble() * Math.PI * 2.0, length = small * (1200.0 + 4000.0 * Rng.NextDouble() * Rng.NextDouble());
                             Vector3D along = (Vector3D)east * Math.Cos(heading) + (Vector3D)north * Math.Sin(heading);
                             acrossFrom = chosen.Cloud + aside - up * (0.4 * depth + small * (40.0 + 80.0 * Rng.NextDouble()));        // just under the base
@@ -206,8 +302,9 @@ namespace WeatherSurfaces
                     bolt = drawn;       // (from here on: whether it has a channel to draw)
                     var flash = new Flash
                     {
-                        At = across ? acrossFrom : chosen.Cloud + aside,
-                        To = bolt ? chosen.Ground + aside * (0.5 + 1.5 * Rng.NextDouble()) : across ? acrossTo : chosen.Cloud + aside,
+                        At = across ? acrossFrom : inside + aside,
+                        To = chosen.Wide > 0f ? (across ? acrossTo : bolt ? foot : inside + aside)
+                            : bolt ? chosen.Ground + aside * (0.5 + 1.5 * Rng.NextDouble()) : across ? acrossTo : chosen.Cloud + aside,
                         Start = now,
                         Power = (0.5f + (float)Rng.NextDouble()) * (bolt ? 1.3f : 1f) * (0.6f + 0.4f * chosen.Strength),
                         Seed = (float)(1.0 + Rng.NextDouble() * 900.0),
@@ -217,6 +314,7 @@ namespace WeatherSurfaces
                         Stretch = stretch,
                         Bolt = bolt,
                         Across = across,
+                        Known = chosen.Wide > 0f,
                         // Its colour. The channel is white-hot air and by itself nearly white, a little to the blue. What is seen
                         // is usually bluer: the blue of the light gets through air and rain best, and glowing nitrogen adds
                         // blue and violet of its own. Most flashes are blue-white; a good many are plainly violet (commonest
@@ -274,7 +372,7 @@ namespace WeatherSurfaces
                 if (!WsMenu.IsOpen)
                     return;
 
-                Status = "Lightning: " + Spots.Count + " place" + (Spots.Count == 1 ? "" : "s") + " in reach that can make it (strength in all "
+                Status = "Lightning: " + Spots.Count + (storms ? " storm" : " place") + (Spots.Count == 1 ? "" : "s") + " in reach that can make it (strength in all "
                     + all.ToString("0.0", System.Globalization.CultureInfo.InvariantCulture) + "), a flash about every "
                     + (rate > 1e-4 ? (1.0 / rate).ToString("0", System.Globalization.CultureInfo.InvariantCulture) + " s" : "never") + "; " + _made + " so far. Thunder: " + (!WeatherState.ThunderMade ? "the game's own" : ThunderVoice.Problem.Length > 0 ? "the game's own (" + ThunderVoice.Problem + ")" : "made from each flash, " + ThunderVoice.Count + " sounding") + ".";
             }
@@ -496,7 +594,8 @@ namespace WeatherSurfaces
         }
 
         /// <summary>
-        /// Drawing thread: the two brightest flashes lit just now, for the shaders. Each as where it is in the cloud from the
+        /// Drawing thread: the two brightest flashes lit just now, for the shaders (in the new weather: the brightest as seen from
+        /// here, so that a far one does not put out one that is near). Each as where it is in the cloud from the
         /// camera with how bright it is, and where its bolt comes to ground with a number of its own for the bolt's shape
         /// (under nought if it has no bolt).
         /// </summary>
@@ -529,14 +628,15 @@ namespace WeatherSurfaces
                         : aged < flash.Leader ? (float)(aged / Math.Max(flash.Leader, 1e-3))
                         : 1f + MathHelper.Clamp(1f - (float)((aged - flash.Leader) / (0.2 * flash.Stretch)), 0f, 1f);
                     var hue = new Vector4(tint, grown);
-                    if (bright > best0)
+                    float shows = flash.Known ? bright * (float)Seen(((Vector3)(flash.At - camera)).Length()) : bright;
+                    if (shows > best0)
                     {
                         at1 = at0; to1 = to0; hue1 = hue0; best1 = best0;
-                        at0 = at; to0 = to; hue0 = hue; best0 = bright;
+                        at0 = at; to0 = to; hue0 = hue; best0 = shows;
                     }
-                    else if (bright > best1)
+                    else if (shows > best1)
                     {
-                        at1 = at; to1 = to; hue1 = hue; best1 = bright;
+                        at1 = at; to1 = to; hue1 = hue; best1 = shows;
                     }
                 }
             }

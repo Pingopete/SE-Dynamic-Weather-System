@@ -786,21 +786,21 @@ namespace WeatherSurfaces
         // Everything under CLOUDS: how the weather model's map is drawn as cloud (Sky.cs).
         private void CloudsPage(ref float y)
         {
-            AddSection(ref y, "New weather system: its cloud");
-            AddSlider(ref y, "Cloud thickness to light (x)", 0.1f, 4f, 2, () => WeatherState.WxCloudSolid, v => WeatherState.WxCloudSolid = v, 1f, null,
-                "New weather only. How soon light is lost in cloud, as a multiple of what is real: higher is harder and darker underneath, lower is thin and glowing.");
-            AddSlider(ref y, "Brightness (x)", 0f, 4f, 2, () => WeatherState.WxCloudBright, v => WeatherState.WxCloudBright = v, 1f, null,
-                "New weather only. How bright the cloud is, as a multiple of what is real: at 1 its sunlit side is as bright as a white wall that faces the same sun.");
-            AddSlider(ref y, "Light from sky and ground (x)", 0f, 2f, 2, () => WeatherState.WxUnderlight, v => WeatherState.WxUnderlight = v, 1f, null,
-                "New weather only. How much light the cloud gets from the sky all round and from the sunlit ground below, as a multiple of what is real. It is what its shaded sides and its underside are lit by.");
-            AddToggle(ref y, "Cloud edges", () => WeatherState.WxEdges, v => WeatherState.WxEdges = v,
-                "New weather only. The fine noise that makes the edges of the cloud. Off: the bare shape is seen, as the cells make it, with no noise on it at all.");
-            AddToggle(ref y, "Colour cloud by its look", () => WeatherState.WxShowLooks, v => WeatherState.WxShowLooks = v,
-                "New weather only. Colours each part of the cloud by which of the five looks its edges have: grey an even sheet, green a heap, orange the side of a tower, blue ice, red scraps of a cloud that is dying. Where two meet the colours run into each other, as the looks do.");
-            AddDropdown(ref y, "Look to set", CloudLooks.Names,
-                () => WeatherState.WxLook, choice => { WeatherState.WxLook = choice; _rebuild = true; },
-                "New weather only. Which of the five looks the sliders below set. Each place in the sky has the look that the weather there gives it: the edges of a look are the same wherever it is found.");
+            // (The rows of the new weather and those of the old: WsMenuOnly.cs leaves out the ones that do nothing.)
+            AddSection(ref y, "Edges of the cloud");
+            AddToggle(ref y, "Edges", () => WeatherState.WxEdges, v => WeatherState.WxEdges = v,
+                "The one switch for everything that is done to the edges of the cloud. Off: you see the bare shape, as the rising air makes it, smooth, with nothing added to it and nothing taken away. Judge the shapes with this off, and then the edges with it on. The sliders below keep what they are set to.");
+            AddToggle(ref y, "Colour each look", () => WeatherState.WxShowLooks, v => WeatherState.WxShowLooks = v,
+                "Paints every part of the cloud in the colour of the look its edges have, so that you can see which of the five blocks below to turn to: yellow a grey sheet, green a fair-weather heap, red a tower, light blue ice, violet a cloud that is dying. Where two looks meet the colours run into each other, as the looks do. It shows them with Edges off as well.");
             LookRows(ref y);
+
+            AddSection(ref y, "Light in the cloud");
+            AddSlider(ref y, "Cloud thickness to light (x)", 0.1f, 4f, 2, () => WeatherState.WxCloudSolid, v => WeatherState.WxCloudSolid = v, 1f, null,
+                "How soon light is lost in cloud, as a multiple of what is real: higher is harder and darker underneath, lower is thin and glowing.");
+            AddSlider(ref y, "Brightness (x)", 0f, 4f, 2, () => WeatherState.WxCloudBright, v => WeatherState.WxCloudBright = v, 1f, null,
+                "How bright the cloud is, as a multiple of what is real: at 1 its sunlit side is as bright as a white wall that faces the same sun.");
+            AddSlider(ref y, "Light from sky and ground (x)", 0f, 2f, 2, () => WeatherState.WxUnderlight, v => WeatherState.WxUnderlight = v, 1f, null,
+                "How much light the cloud gets from the sky all round and from the sunlit ground below, as a multiple of what is real. It is what its shaded sides and its underside are lit by.");
 
             AddSection(ref y, "Where the cloud is");
             AddSlider(ref y, "Lowest cloud base (m)", 50f, 15000f, 0, () => WeatherState.SkyHeight, v => WeatherState.SkyHeight = v, 2000f, null,
@@ -1168,11 +1168,11 @@ namespace WeatherSurfaces
             AddSlider(ref y, "Drop opacity (x)", 0f, 4f, 2, () => WeatherState.RainStreakShow, v => WeatherState.RainStreakShow = v, 1f, null,
                 "A scale on how strongly the streaks show at all: lower, and they are fainter and more see-through; higher, and more solid. (Drop brightness below is how much light a drop gathers; this is how much of a drop there is to see.)");
             AddSlider(ref y, "Drop distortion", 0f, 8f, 2, () => WeatherState.RainStreakBend, v => WeatherState.RainStreakBend = v, 1f, null,
-                "How far a falling drop bends the view behind it. A drop is a lens: what is seen through it is not what is straight behind it but a little of the picture from above and to the sides, pulled in. Higher bends further, so each streak shows a smeared, shifted bit of the lights, the clouds and the sky behind it. At 0 a drop only brightens what is straight behind it. It costs the same whatever it is set to.");
+                "How far a falling drop bends the view straight behind it. A drop is a lens: what is seen through its middle is not what is straight behind it but a little of the picture beside it, turned over and pulled in. Higher bends further, so each streak shows a smeared, shifted bit of the lights, the clouds and the sky behind it. At 0 the middle of a drop shows what is straight behind it unbent. It costs the same whatever it is set to.");
             AddSlider(ref y, "Lamp light on drops", 0f, 4f, 2, () => WeatherState.RainStreakLamp, v => WeatherState.RainStreakLamp = v, 1f, null,
-                "How strongly lamps light the rain falling through their reach: the suit light, and working lights and spotlights on grids near by. This is what shows the drops at night. It is a scale on what the lamps' own strength, reach and beam give; at 0 lamps do not light the rain at all. It is apart from Drop brightness, which is only how drops show against what is behind them and in daylight.");
+                "How strongly lamps light the rain falling through their reach: the suit light, and working lights and spotlights on grids near by. This is what shows the drops at night. It is a scale on what the lamps' own strength, reach and beam give; at 0 lamps do not light the rain at all. It is apart from Drop brightness, which is only the daylight a drop carries. Lightning lights the drops whatever either is set to.");
             AddSlider(ref y, "Drop brightness", 0f, 4f, 2, () => WeatherState.RainStreakLight, v => WeatherState.RainStreakLight = v, 1f, null,
-                "How strongly a falling drop shows. A drop is clear water and has no colour of its own: it makes brighter whatever is seen through it, so a lamp or a bright sky behind it lights it up and against the dark it hardly shows, and it scatters a little of the daylight from all round.");
+                "How much of the light round it a falling drop carries to your eye. A drop is clear water, a small lens with no light of its own: it shows a wide view of the world round it, turned over, so mostly the sky above it, and a little of the sky in its skin as in a mirror. So before an evenly bright cloud or sky a drop is about as bright as the cloud, hard to see as real rain is against grey; before dark ground or a hillside it shows bright, since it carries the sky's light; and with the sun behind it, it glints. 1 is a real drop. Lower, and a drop shows less of that and more of what is straight behind it; at 0 it only bends what is behind it. Higher makes its own share stronger, everywhere alike. Lamps and lightning light the drops apart from this (see Lamp light on drops).");
             AddSlider(ref y, "Rain sound", 0f, 2f, 2, () => WeatherState.RainVolume, v => WeatherState.RainVolume = v, 0.7f, null,
                 "A scale on how loud the rain is. How loud it is comes from how hard it is raining where you are (the same figure as drives the drops and the wetting): the game's own light rain sound from the first of it, its heavy rain sound added as it gets harder, both following each shower as it comes over and passes. Quieter in a sealed room, silent with no air. This multiplies that. 0 turns it off.");
             AddSection(ref y, "Lightning");
@@ -1427,6 +1427,10 @@ namespace WeatherSurfaces
             sb.Append(driving ? "The weather drives it here. " : "The weather is NOT driving it here (model off, or \"Model drives the weather here\" off, or no planet). ");
             sb.Append("Rain falling here ").Append(WeatherState.RainHere.ToString("0.00", c))
                 .Append(" (the model's cell has ").Append(WeatherMap.HereRain.ToString("0.00", c)).Append(")");
+            Sky.HereNew here = Sky.NewHere;
+            if (here != null)
+                sb.Append(": steady ").Append(here.Steady.ToString("0.00", c)).Append(", shower ").Append(here.Shower.ToString("0.00", c)).Append(", drizzle ").Append(here.Drizzle.ToString("0.00", c))
+                    .Append("; drops ").Append(WeatherState.DropKind.ToString("0.00", c)).Append(" of the size you set");
             sb.AppendLine().Append("  -> intensity ").Append(WeatherState.Intensity.ToString("0.00", c)).Append(WeatherState.IntensityAuto ? " (auto)" : " (by hand)")
                 .Append(", in air ").Append(WeatherState.StormHere.ToString("0.00", c))
                 .Append(" -> drops: level ").Append(ShelterFeed.DropLevel.ToString("0.00", c))
@@ -1465,8 +1469,8 @@ namespace WeatherSurfaces
             sb.AppendLine(PrecipStatus());
             sb.Append("Wind here: steady ").Append(WeatherState.WindSpeedSteady.ToString("0.0", CultureInfo.InvariantCulture)).Append(" m/s, now ")
                 .Append(WeatherState.WindSpeedNow.ToString("0.0", CultureInfo.InvariantCulture)).Append(" m/s with its gusts; gustiness from the weather ")
-                .Append((Gusts.Natural * 100f).ToString("0", CultureInfo.InvariantCulture)).Append("% (rising ").Append(WeatherMap.HereRising.ToString("0.00", CultureInfo.InvariantCulture))
-                .Append(", drawn in or blown out ").Append(WeatherMap.HereDrawn.ToString("0.0", CultureInfo.InvariantCulture)).Append(" m/s), times your setting = ")
+                .Append((Gusts.Natural * 100f).ToString("0", CultureInfo.InvariantCulture)).Append("% (rising ").Append((Sky.NewHere?.Rising ?? WeatherMap.HereRising).ToString("0.00", CultureInfo.InvariantCulture))
+                .Append(Sky.NewHere != null ? ", the edge of a storm's cold air " : ", drawn in or blown out ").Append((Sky.NewHere?.Outflow ?? WeatherMap.HereDrawn).ToString("0.0", CultureInfo.InvariantCulture)).Append(Sky.NewHere != null ? "), times your setting = " : " m/s), times your setting = ")
                 .Append((Gusts.Strength * 100f).ToString("0", CultureInfo.InvariantCulture)).AppendLine("%.");
             sb.AppendLine(WindSound.Status);
             sb.AppendLine(RainSound.Status);

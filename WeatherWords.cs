@@ -71,10 +71,9 @@ namespace WeatherSurfaces
         /// The weather at a place by itself. `ground`: how high the place stands over the planet's low ground; `depth`: the weather
         /// depth; both metres. Any thread.
         ///
-        /// THE PLACE FOR THE CELLS. What is said of showers and thunder is what there is of them about (CellOdds), since the
-        /// conditions do not know where the single ones stand. When the cells are there, whoever can ask them says here whether
-        /// one is over the place ("a shower here"), from CloudAsk.Over, and how far off the nearest storm is, from
-        /// CloudAsk.Storms (see WeatherKinds.At).
+        /// What is said of showers and thunder is what there is of them about (CellOdds), since the conditions do not know where the
+        /// single ones stand. Round the camera, where the cells themselves are known, they are asked: whether a shower is over the
+        /// place, and how often it thunders within hearing.
         /// </summary>
         public static string Place(ref Condition c, float ground, float depth, ref WeatherCompass compass)
         {
@@ -82,9 +81,11 @@ namespace WeatherSurfaces
             CellOdds odds = CellOdds.Of(ref c, depth);
             var text = new StringBuilder(Cloud(ref c, ground, depth, out bool below, out bool inCloud));
 
-            string falls = Falling(ref c, ref odds, below);
+            bool known = CloudAsk.Knows(compass.Up);
+            float shower = known && below && CloudAsk.Over(compass.Up, out CloudHere cells) ? cells.Shower : 0f;
+            string falls = Falling(ref c, ref odds, below, shower);
             text.Append(", ").Append(falls.Length > 0 ? falls : "dry");
-            float flashes = odds.Storms * MathHelper.Pi * KindLimit.Hearing * KindLimit.Hearing * odds.Flashes;
+            float flashes = known ? CloudAsk.Flashes(compass.Up, KindLimit.Hearing * depth) : odds.Storms * MathHelper.Pi * KindLimit.Hearing * KindLimit.Hearing * odds.Flashes;
             if (flashes >= KindLimit.Frequent)
                 text.Append(", thunder again and again");
             else if (flashes >= 0.1f)
@@ -150,8 +151,8 @@ namespace WeatherSurfaces
             return tall < 0.15f ? "low heaps" : tall < 0.3f ? "heaps" : tall < 0.55f ? "tall heaps" : "towers";
         }
 
-        // What falls at the place or about it. Empty: nothing.
-        private static string Falling(ref Condition c, ref CellOdds odds, bool below)
+        // What falls at the place or about it. Empty: nothing. `shower`: how hard it rains out of a cell over the very place, where that is known.
+        private static string Falling(ref Condition c, ref CellOdds odds, bool below, float shower)
         {
             bool snow = c.Snow >= KindLimit.Snow, sleet = !snow && c.Snow >= 0.15f;
             string kind = snow ? "snow" : sleet ? "sleet" : "rain", even = string.Empty;
@@ -162,6 +163,8 @@ namespace WeatherSurfaces
 
             string showers = odds.Rain < 0.003f ? string.Empty
                 : (odds.Rain < 0.02f ? "a few " : string.Empty) + (snow ? "snow showers" : sleet ? "sleet showers" : "showers") + (odds.Rain < 0.1f ? " about" : " all round");
+            if (shower >= KindLimit.Shower)
+                showers = (shower >= 0.6f ? "a hard " : "a ") + (snow ? "snow shower" : sleet ? "sleet shower" : "shower") + " here";
             return even.Length == 0 ? showers : showers.Length == 0 ? even : even + " with " + showers;
         }
 
@@ -242,7 +245,9 @@ namespace WeatherSurfaces
             // What stands over ground so high over the place is most often there because of it, and does not go with the wind.
             float hills = survey != null ? ground + 0.12f * depth : float.MaxValue;
             Condition here = spots[Half + Half * Side].Air;
-            if (!Towering(ref here, depth))
+            if (CloudAsk.Knows(compass.Up))
+                StormNear(found, compass.Up, reach, radius);
+            else if (!Towering(ref here, depth))
                 Put(found, spots, Nearest(spots, c => Towering(ref c, depth)), c => "thunderstorms", ref compass, survey, hills);
             Front(found, spots, ref compass, apart);
             if (here.Steady < KindLimit.Steady)
@@ -253,6 +258,28 @@ namespace WeatherSurfaces
             if (found.Count > most)
                 found.RemoveRange(most, found.Count - most);
             return found;
+        }
+
+        // The nearest storm, where the cells themselves are known: how far off its edge is, and how fast it comes nearer. One that has only begun to flash is not told.
+        private static void StormNear(List<Near> into, Vector3 way, float reach, float radius)
+        {
+            var storms = new Storm[64];
+            int nearest = -1, count = CloudAsk.Storms(way, reach, storms);
+            float best = 0f;
+            for (int n = 0; n < count; n++)
+            {
+                float far = Math.Max((storms[n].Way - way).Length() * radius - storms[n].Radius, 0f);
+                if (storms[n].Charge < 0.1f || nearest >= 0 && far >= best)
+                    continue;
+                nearest = n;
+                best = far;
+            }
+
+            if (nearest < 0)
+                return;
+            Vector3 to = storms[nearest].Way - way, along = to - way * Vector3.Dot(to, way);
+            along = along.LengthSquared() > 1e-12f ? Vector3.Normalize(along) : Conditions.North(way);
+            into.Add(new Near { What = best > 0f ? "a thunderstorm" : "a thunderstorm right here", Far = best, Along = along, Coming = -Vector3.Dot(storms[nearest].Moves, along) });
         }
 
         // The nearest of the places where something is so (-1: there is none).
@@ -512,6 +539,13 @@ namespace WeatherSurfaces
                 // (By the middling lot: what it is like here as a rule, with a storm or a shower counted only where there are more with one than without.)
                 var lots = new WeatherLots { Cloud = 0.5f, Shower = 0.5f, Storm = 0.5f };
                 WeatherMoment moment = WeatherKinds.At(ref c, ref odds, ground, now.Depth, ref lots);
+                if (CloudAsk.Knows(way) && CloudAsk.Over(way, out CloudHere cells))
+                {
+                    // (Here the cells themselves are known.)
+                    moment.Shower = cells.Shower >= KindLimit.Shower && ground < WeatherKinds.SheetTop(ref c) + 0.01f * now.Depth;
+                    moment.Flashes = CloudAsk.Flashes(way, KindLimit.Hearing * now.Depth);
+                }
+
                 var hour = new HourTally();
                 hour.Add(ref moment, 3600f);
                 said.Add("Counted as: " + WeatherKinds.Names[(int)hour.Kind()] + ". Cloud hides " + Math.Round(moment.Cover * 100f).ToString("0", Plain) + "% of the sky; "

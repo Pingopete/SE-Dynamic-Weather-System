@@ -1,0 +1,649 @@
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.Globalization;
+using System.Linq;
+using System.Threading;
+using VRageMath;
+
+namespace WeatherSurfaces
+{
+    /// <summary>
+    /// Everything on the processor that goes by the new clouds, tried outside the game (tools\falls-check.ps1): that it finds the
+    /// same rain at a place as the shaders draw there, and the storms where they are drawn; that the showers of the whole planet
+    /// come to what the model has them come to; that what lies on the ground does not go by where the camera is; how often it
+    /// flashes; and in what order a storm's gusts, rain and flashes come to somebody who stands in its way.
+    ///
+    /// It sets what it needs of the plugin's state and does not put it back: it is for a process that does nothing else.
+    /// Nothing here runs in the game.
+    /// </summary>
+    internal static class FallsCheck
+    {
+        private static CultureInfo Plain => CultureInfo.InvariantCulture;
+        private static List<string> _said;
+
+        private static void Say(string line) { _said.Add(line); }
+
+        private static void Judge(bool good, string line) { _said.Add((good ? "  ok     " : "  FAULT  ") + line); }
+
+        private static string N(double value, string form = "0.###") { return value.ToString(form, Plain); }
+
+        /// <summary>The parts asked for, each a word of `parts`: card, map, ground, flashes, often, order, heard, mixed. On a thread of its own with a deep stack.</summary>
+        public static string Run(string parts)
+        {
+            _said = new List<string>();
+            var thread = new Thread(() =>
+            {
+                foreach (string part in parts.Split(new[] { ' ', ',' }, StringSplitOptions.RemoveEmptyEntries))
+                    try
+                    {
+                        Sky.TestNew = 1f;
+                        Sky.TestScene = Sky.TestRainAgree = 0f;
+                        Conditions.Clear();
+                        CloudCells.Clear();
+                        CloudShowers.Clear();
+                        GroundRecord.Reset();
+                        Resolved.Fresh();
+                        long began = Stopwatch.GetTimestamp();
+                        switch (part)
+                        {
+                            case "card": Card(); break;
+                            case "map": TheMap(); break;
+                            case "ground": TheGround(); break;
+                            case "flashes": Flashes(); break;
+                            case "often": Often(); break;
+                            case "order": Order(); break;
+                            case "heard": Heard(); break;
+                            case "mixed": Mixed(); break;
+                            default: Judge(false, "there is no part \"" + part + "\""); break;
+                        }
+
+                        Say("  (" + part + ": " + N((Stopwatch.GetTimestamp() - began) / (double)Stopwatch.Frequency, "0") + " s)");
+                    }
+                    catch (Exception ex)
+                    {
+                        Judge(false, "the check itself stopped in " + part + ": " + ex);
+                    }
+            }, 64 * 1024 * 1024);
+            thread.Start();
+            thread.Join();
+            return string.Join("\n", _said);
+        }
+
+        // ---- the processor beside the shaders ------------------------------------------------------------------------
+
+        private static void Card()
+        {
+            byte[] map = WeatherMap.SelfCheck(1, out _);
+            double off = 0.0, offAir = 0.0;
+            int places = 0;
+            foreach (int scene in new[] { 10, 3, 9, 8, 4, 14 })
+            {
+                Sky.TestScene = scene;
+                Sky.TestRainAgree = 1f;
+                Conditions.Clear();
+                CloudCells.Clear();
+                Say("Scene \"" + ConditionScenes.Names[scene] + "\":");
+                string said = Sky.Picture(map, "", 7);
+                Sky.FallsTold told = Sky.FallsSaid;
+                if (told == null)
+                {
+                    Judge(false, "the shaders were not asked: " + said);
+                    continue;
+                }
+
+                foreach (string line in told.Lines)
+                    Say("         " + line);
+                // (In the game the processor is asked where the camera is. Far off, where a spot of the maps is a hundred metres wide, the edge of a shower or of the cores in it can be told otherwise: there a few may.)
+                Sky.FallsTold.Group near = told.Near, far = told.Far;
+                Judge(near.Mean < 0.03, "out of the cloud over " + near.Places + " places within 5 km: " + N(near.Mean, "0.0000") + " apart on the average, " + N(near.Worst, "0.000") + " at most; it rains at " + near.Wet + " of them");
+                Judge(near.MeanAir < 0.03, "and near the ground there, with its slant and its drying: " + N(near.MeanAir, "0.0000") + " on the average, " + N(near.WorstAir, "0.000") + " at most");
+                // (Rain has an edge: it goes from nothing to a quarter of the hardest within a few metres. A place right on it can be told otherwise, if the edge itself is told within some metres.)
+                Judge(near.Over == 0, near.Edge == 0 && near.Over == 0 ? "none of them is over 0.15 apart" : "over 0.15 apart at " + (near.Edge + near.Over) + " of them: at " + near.Edge + " the edge of the rain is less than " + Sky.FallsTold.EdgeMost.ToString("0", Plain) + " m off (" + N(near.EdgeOff, "0") + " m at most), at " + near.Over + " it is not that");
+                Judge(far.Mean < 0.03 && far.MeanAir < 0.03 && far.Over <= 0.05 * far.Places, "over " + far.Places + " places from there out to 14 km: " + N(far.Mean, "0.0000") + " and " + N(far.MeanAir, "0.0000") + " on the average; over 0.15 apart at " + far.Over + " of them, " + N(Math.Max(far.Worst, far.WorstAir), "0.000") + " at most; it rains at " + far.Wet);
+                if (told.Storms > 0)
+                    Judge(told.StormsOff < 300.0, told.Storms + " showers and storms that stand by themselves, each within " + N(told.StormsOff, "0") + " m of the middle of the rain that is drawn for it");
+                off += near.Mean * near.Places + far.Mean * far.Places;
+                offAir += near.MeanAir * near.Places + far.MeanAir * far.Places;
+                places += near.Places + far.Places;
+            }
+
+            Sky.TestRainAgree = 0f;
+            if (places > 0)
+                Say("In all " + places + " places: " + N(off / places, "0.0000") + " apart on the average out of the cloud, " + N(offAir / places, "0.0000") + " near the ground.");
+        }
+
+        // ---- the showers of the whole planet ---------------------------------------------------------------------------
+
+        private static double Area(int y) => Math.Cos((0.5 - (y + 0.5) / Conditions.Tall) * Math.PI);
+
+        // From here the rain of a shower is seen and wets the ground. (The model has the share of the ground that has a shower on it; as one in the count of the kinds of weather it counts only from KindLimit.Shower on.)
+        private const float Seen = 0.05f;
+
+        // The model's weather as it stands now, given out and held there, so that everybody reads the one moment. (In the game a new step is eased into view by the computer's clock.)
+        private static void NowHeld()
+        {
+            WeatherMap.ConditionsNow();
+            Conditions.HoldClock(WeatherMap.ClockNow, 1.0);
+        }
+
+        private static void TheMap()
+        {
+            Say("The showers of the whole planet beside the model's own sum for them, in three weathers:");
+            WeatherMap.SelfCheck(400, out _);
+            double all = 0.0, allModel = 0.0;
+            for (int n = 0; n < 3; n++)
+            {
+                if (n > 0)
+                    WeatherMap.Later(170);
+                NowHeld();
+                using (ConditionsView view = Conditions.Take())
+                {
+                    // (Some fifty cells rain on the whole planet at a time, and by chance a few more or less. So the same weather is looked at twelve times, forty minutes apart: each has other cells.)
+                    const int looks = 12;
+                    float[] model = WeatherMap.ShowersNow;
+                    double share = 0.0, hard = 0.0, mean = 0.0, meant = 0.0, whole = 0.0, least = 1e9, most = 0.0, ms = 0.0;
+                    int cells = 0;
+                    for (int look = looks - 1; look >= 0; look--)
+                    {
+                        CloudShowers.Map one = CloudShowers.Make(new ConditionsView(view.Old, view.New, view.Share, view.Clock + 2400.0 * look, view.Rate));
+                        ms = look == looks - 1 ? CloudShowers.TookMs : ms;
+                        cells += one.Showers;
+                        double under = 0.0, ground = 0.0;
+                        for (int at = 0; at < Conditions.Count; at++)
+                        {
+                            double area = Area(at / Conditions.Wide);
+                            ground += area;
+                            under += one.Rain[at] > Seen ? area : 0.0;
+                            hard += one.Rain[at] > KindLimit.Shower ? area / looks : 0.0;
+                            mean += one.Rain[at] * area / looks;
+                            meant += model[at] * area / looks;
+                        }
+
+                        whole = ground;
+                        share += under / looks;
+                        least = Math.Min(least, under / ground);
+                        most = Math.Max(most, under / ground);
+                    }
+
+                    CloudShowers.Map map = CloudShowers.Make(view);
+
+                    all += share / whole;
+                    allModel += meant / whole;
+                    double by = share / Math.Max(meant, 1e-9);
+                    Judge(by > 1 / 1.5 && by < 1.5, "weather " + (n + 1) + ": showers over " + N(100 * share / whole, "0.00") + " % of the ground (one time and another " + N(100 * least, "0.00") + " to " + N(100 * most, "0.00") + "), the model has " + N(100 * meant / whole, "0.00")
+                        + " % (" + N(by, "0.00") + " times); rain over " + N(KindLimit.Shower, "0.00") + " over " + N(100 * hard / whole, "0.00") + " %; " + cells / looks + " cells rain; mean rain " + N(mean / whole, "0.0000") + "; made in " + N(CloudShowers.TookMs, "0") + " ms (the first " + N(ms, "0") + ")");
+
+                    // The same country asked of the drawn cells and of the map: the two are the same showers.
+                    Vector3 foot = Vector3.Normalize(new Vector3(0.3f, 0.2f, 0.9f));
+                    CloudCells.Step(view, foot, 500f, 3200f, 5, true);
+                    double drawn = 0.0, laid = 0.0;
+                    int count = 0;
+                    var ways = new Vector3[2048];
+                    var here = new CloudHere[ways.Length];
+                    for (int k = 0; k < 48; k++)
+                    {
+                        for (int i = 0; i < ways.Length; i++)
+                        {
+                            float far = 0.28f * (float)Math.Sqrt((k * ways.Length + i + 0.5) / (48 * ways.Length)), turn = (k * ways.Length + i) * 2.3999632f;
+                            ways[i] = Vector3.Normalize(foot + (Conditions.East(foot) * (float)Math.Cos(turn) + Conditions.North(foot) * (float)Math.Sin(turn)) * far);
+                        }
+
+                        CloudAsk.Over(ways, here, ways.Length);
+                        for (int i = 0; i < ways.Length; i++)
+                        {
+                            drawn += here[i].Shower;
+                            laid += CloudShowers.On(map, ways[i]);
+                            count++;
+                        }
+                    }
+
+                    Say("         within 17 km of one place the drawn showers come to " + N(drawn / count, "0.00000") + " on the average, and on the map to " + N(laid / count, "0.00000"));
+                }
+            }
+
+            Judge(all / allModel > 1 / 1.5 && all / allModel < 1.5, "all three together " + N(all / allModel, "0.00") + " times the model's");
+        }
+
+        // ---- what lies on the ground -------------------------------------------------------------------------------------
+
+        private static void TheGround()
+        {
+            Say("What lies on the ground, with the camera at five places:");
+            CloudShowers.AtOnce = true;
+            var ways = new[] { new Vector3(0f, 1f, 0f), new Vector3(1f, 0.1f, 0f), new Vector3(-0.5f, 0.2f, 0.8f), new Vector3(0.1f, -0.7f, -0.6f), new Vector3(0.3f, 0f, -0.9f) };
+            byte[] first = null;
+            bool same = true;
+            GroundRecord.Store store = null;
+            for (int camera = 0; camera < ways.Length; camera++)
+            {
+                GroundRecord.Reset();
+                CloudCells.Clear();
+                CloudShowers.Clear();
+                WeatherMap.SelfCheck(400, out _);
+                PlanetFrame frame = Planets.Now;
+                store = new GroundRecord.Store { Key = frame.Sky.Key, Radius = frame.Sky.Radius };
+                Vector3 way = Vector3.Normalize(ways[camera]);
+                for (int n = 0; n < 40; n++)
+                {
+                    double more = n > 0 ? WeatherMap.Later(1) : 0.0;
+                    NowHeld();
+                    using (ConditionsView view = Conditions.Take())
+                        CloudCells.Step(view, way, camera * 700f, 3200f, 5, true);
+                    var ask = new GroundRecord.Ask
+                    {
+                        Store = store, Player = store.Player + more / 12.0, Planet = store.Planet + more, Camera = way, Far = frame.Sky.Radius + 100.0 + camera * 4000.0, LowRadius = frame.LowGround, MaxRadius = frame.Sky.MaxRadius,
+                    };
+                    GroundRecord.Settle(ask);
+                    GroundRecord.PassNow(ask);
+                }
+
+                byte[] lies = GroundRecord.Pack(store);
+                if (first == null)
+                    first = lies;
+                else
+                    same &= first.SequenceEqual(lies);
+            }
+
+            Judge(same, "the record is the same at all five, byte for byte (" + N(first.Length / 1e6, "0.0") + " MB, 40 passes)");
+
+            // The showers are where the cells are: a piece of country that is told a hard shower has a raining cell within its own width.
+            using (ConditionsView view = Conditions.Take())
+            {
+                CloudShowers.Map map = CloudShowers.For(view);
+                List<Cell> raining = CloudShowers.RainingNow();
+                float radius = view.LowGround, cell = (float)Math.PI * radius / Conditions.Tall, worst = 0f;
+                int hard = 0, wet = 0;
+                for (int at = 0; at < Conditions.Count; at++)
+                {
+                    if (map.Rain[at] <= 0.5f)
+                        continue;
+                    hard++;
+                    wet += store.Wet[at] > 0.02f || store.Snow[at] > 0.02f ? 1 : 0;
+                    Vector3 way = Conditions.Way(at % Conditions.Wide, at / Conditions.Wide);
+                    float nearest = float.MaxValue;
+                    foreach (Cell one in raining)
+                        nearest = Math.Min(nearest, (one.Way - way).Length() * radius - one.Radius - one.Lean.Length() * one.Height);
+                    worst = Math.Max(worst, nearest);
+                }
+
+                Judge(hard > 0 && worst < cell, "the " + hard + " cells of the map under the hardest showers are all within " + N(Math.Max(worst, 0f), "0") + " m of a raining cell's rim (a cell of the map is " + N(cell, "0") + " m)");
+                Judge(wet > 0.7 * hard, wet + " of them are wet or white");
+            }
+
+            GroundRecord.Reset();
+            CloudShowers.AtOnce = false;
+        }
+
+        // ---- how often it flashes -----------------------------------------------------------------------------------------
+
+        // A made-up scene given out round a place, with the clock held where it is put.
+        private static void Scene(int scene, Vector3 middle, float depth)
+        {
+            Sky.TestScene = scene;
+            PlanetFrame frame = Planets.MadeUp();
+            Resolved.Fresh();
+            CloudCells.Clear();
+            ConditionScenes.ForPicture(middle, Conditions.East(middle), frame.LowGround, depth);
+            Sky.TellRainPlanet();
+        }
+
+        private static Vector3 Middle => Vector3.Normalize(new Vector3(0.55f, 0.31f, 0.77f));
+
+        private static void Flashes()
+        {
+            Say("How often it flashes within reach, over ten minutes of the player's, by the sum the game goes by (Lightning.FlashRate):");
+            Say("  kind of weather                       time speed   storms in reach   strength in all   flashes a minute at setting 1 / 2.83");
+            foreach (int scene in new[] { 2, 5, 4, 8, 3, 6, 11, 10, 9 })
+                foreach (double speed in new[] { 1.0, 120.0 })
+                {
+                    Scene(scene, Middle, CellRule.StockDepth);
+                    Vector3D camera = (Vector3D)Middle * (Planets.Now.LowGround + 100.0);
+                    double step = speed > 1.0 ? 6.0 : 20.0, flashes = 0.0, storms = 0.0, strong = 0.0;
+                    int times = 0;
+                    for (double t = 0.0; t < 600.0; t += step, times++)
+                    {
+                        Conditions.HoldClock(Sky.TestSceneClock + t * speed, speed);
+                        using (ConditionsView view = Conditions.Take())
+                            CloudCells.Step(view, Middle, 0f, 3200f, 5, true);
+                        float all = Lightning.AllInReach(camera, out int found, out double rate);
+                        flashes += Lightning.FlashRate(1f, all, rate) * step;
+                        storms += found;
+                        strong += all;
+                    }
+
+                    double minute = flashes / 10.0;
+                    Say("  " + ConditionScenes.Names[scene].PadRight(36) + "  " + N(speed, "0").PadLeft(6) + "        " + N(storms / times, "0.0").PadLeft(6) + "            " + N(strong / times, "0.00").PadLeft(6) + "            " + N(minute, "0.00").PadLeft(6) + " / " + N(minute * 2.83, "0.00"));
+                    if (scene == 2 || scene == 5)
+                        Judge(flashes == 0.0, "none on a fair day");
+                    if (scene == 4 || scene == 8)
+                        Judge(minute * 2.83 < 0.5, "as good as none out of a grey sheet");
+                    if (scene == 10)
+                        Judge(minute * 2.83 > 1.0, "scattered storms flash");
+                }
+
+            Judge(1.0 / Lightning.FlashRate(2.83f, 1f, 1.0) < 6.0, "one ripe storm near by flashes every " + N(1.0 / Lightning.FlashRate(2.83f, 1f, 1.0), "0.0") + " s at the setting 2.83 and time speed 1, every " + N(1.0 / Lightning.FlashRate(1f, 1f, 1.0), "0.0")
+                + " s at the setting 1; and at time speed 120 every " + N(1.0 / Lightning.FlashRate(2.83f, 1f, 120.0), "0.0") + " s");
+            Judge(Lightning.FlashRate(2.83f, 5f, 0.0) == 0.0, "none while the weather's clock stands still");
+        }
+
+        // And in the model's own weather, at places taken anywhere on the planet: how often the owner would see one.
+        private static void Often()
+        {
+            Say("How often it flashes in the model's own weather, at 80 places taken anywhere, in three weathers (time speed 1):");
+            WeatherMap.SelfCheck(400, out _);
+            Sky.TellRainPlanet();
+            var dice = new Random(5);
+            var rates = new List<double>();
+            int rained = 0, rainedNone = 0;
+            for (int n = 0; n < 3; n++)
+            {
+                if (n > 0)
+                    WeatherMap.Later(170);
+                NowHeld();
+                for (int k = 0; k < 80; k++)
+                {
+                    Vector3 way;
+                    do
+                        way = new Vector3((float)dice.NextDouble() * 2f - 1f, (float)dice.NextDouble() * 2f - 1f, (float)dice.NextDouble() * 2f - 1f);
+                    while (way.LengthSquared() > 1f || way.LengthSquared() < 0.01f);
+                    way.Normalize();
+                    using (ConditionsView view = Conditions.Take())
+                        CloudCells.Step(view, way, 0f, 3200f, 5, true);
+                    float all = Lightning.AllInReach((Vector3D)way * (Planets.Now.LowGround + 100.0), out _, out _);
+                    double minute = Lightning.FlashRate(1f, all, 1.0) * 60.0;
+                    rates.Add(minute);
+                    CloudAsk.Over(way, out CloudHere here);
+                    if (here.Air.Steady > 0.1f)
+                    {
+                        rained++;
+                        rainedNone += minute * 10.0 < 1.0 ? 1 : 0;
+                    }
+                }
+            }
+
+            rates.Sort();
+            int none = rates.Count(rate => rate * 2.83 * 10.0 < 1.0), often = rates.Count(rate => rate * 2.83 > 12.0), strobe = rates.Count(rate => rate * 2.83 > 60.0);
+            Say("  at setting 1 / 2.83, flashes a minute: half the places under " + N(rates[rates.Count / 2], "0.00") + " / " + N(rates[rates.Count / 2] * 2.83, "0.00") + ", three quarters under " + N(rates[rates.Count * 3 / 4], "0.00") + " / " + N(rates[rates.Count * 3 / 4] * 2.83, "0.00")
+                + ", nine tenths under " + N(rates[rates.Count * 9 / 10], "0.00") + " / " + N(rates[rates.Count * 9 / 10] * 2.83, "0.00") + ", the most " + N(rates[rates.Count - 1], "0.0") + " / " + N(rates[rates.Count - 1] * 2.83, "0.0"));
+            Say("  at 2.83: none in ten minutes at " + N(100.0 * none / rates.Count, "0") + " % of the places, oftener than every five seconds at " + N(100.0 * often / rates.Count, "0") + " %, oftener than every second at " + N(100.0 * strobe / rates.Count, "0") + " %");
+            Say("  under steady rain (" + rained + " places): none in ten minutes at the setting 1 at " + rainedNone);
+            Judge(none > 0.25 * rates.Count && strobe < 0.05 * rates.Count, "there is weather without lightning, and hardly anywhere does it never stop");
+        }
+
+        // ---- the order things come in ---------------------------------------------------------------------------------------
+
+        private static void Order()
+        {
+            Say("In what order a storm comes to a place in its way (scattered thunderstorms, a wind of " + N(Math.Sqrt(5 * 5 + 2 * 2), "0.0") + " m/s, time speed 1, 8 hours at 60 places, half a minute at a time):");
+            Vector3 middle = Middle, east = Conditions.East(middle), north = Conditions.North(middle);
+            Scene(10, middle, CellRule.StockDepth);
+            float low = Planets.Now.LowGround;
+            const int places = 60, moments = 960;
+            var ways = new Vector3[places];
+            for (int n = 0; n < places; n++)
+            {
+                float far = 14000f * (float)Math.Sqrt((n + 0.5f) / places) / low, turn = n * 2.3999632f;
+                ways[n] = Vector3.Normalize(middle + (east * (float)Math.Cos(turn) + north * (float)Math.Sin(turn)) * far);
+            }
+
+            float[,] gust = new float[moments, places], rain = new float[moments, places], flash = new float[moments, places];
+            var here = new CloudHere[places];
+            var storms = new Storm[24];
+            for (int t = 0; t < moments; t++)
+            {
+                Conditions.HoldClock(Sky.TestSceneClock + t * 30.0, 1.0);
+                using (ConditionsView view = Conditions.Take())
+                    CloudCells.Step(view, middle, 0f, 3200f, 5, true);
+                CloudAsk.Over(ways, here, places);
+                for (int n = 0; n < places; n++)
+                {
+                    gust[t, n] = here[n].Outflow;
+                    rain[t, n] = here[n].Rain;
+                    int found = CloudAsk.Storms(ways[n], 4000f, storms);
+                    for (int k = 0; k < found; k++)
+                        flash[t, n] += (storms[k].Way - ways[n]).Length() * low < storms[k].Radius + 300f ? storms[k].Charge : 0f;
+                }
+            }
+
+            // Each time that a storm (one that flashes) rains on a place: when the last gust before it came, when the rain began, when it flashed overhead, and what the air did after. And the same
+            // asked at any moment: with a storm every hour and a half at each place there is another's gust about often enough.
+            int showers = 0, gustFirst = 0, flashAfter = 0, still = 0, moment = 0, gustAny = 0, stillAny = 0;
+            List<double> lead = new List<double>(), later = new List<double>();
+            for (int n = 0; n < places; n++)
+                for (int t = 40; t < moments - 20; t += 7)
+                {
+                    bool gusty = false;
+                    float mean = 0f;
+                    for (int k = t - 30; k < t; k++)
+                        gusty |= gust[k, n] > 0.15f;
+                    for (int k = t + 4; k < t + 16; k++)
+                        mean += gust[k, n] / 12f;
+                    moment++;
+                    gustAny += gusty ? 1 : 0;
+                    stillAny += mean < 0.15f ? 1 : 0;
+                }
+
+            for (int n = 0; n < places; n++)
+                for (int t = 40; t < moments - 80; t++)
+                {
+                    if (rain[t, n] < 0.12f || rain[t - 1, n] >= 0.12f)
+                        continue;
+                    int end = t;
+                    while (end < moments - 60 && rain[end, n] >= 0.12f)
+                        end++;
+                    float most = 0f, sum = 0f, when = 0f;
+                    for (int k = t - 20; k < end + 20; k++)
+                    {
+                        most = Math.Max(most, flash[k, n]);
+                        sum += flash[k, n];
+                        when += flash[k, n] * (k - t);
+                    }
+
+                    if (most < 0.2f)
+                    {
+                        t = end;
+                        continue;
+                    }
+
+                    showers++;
+                    int from = t - 1;
+                    while (from > t - 30 && gust[from, n] <= 0.15f)
+                        from--;
+                    if (gust[from, n] > 0.15f)
+                    {
+                        gustFirst++;
+                        lead.Add((t - from) * 0.5);
+                    }
+
+                    flashAfter += when >= 0f ? 1 : 0;
+                    later.Add(when / sum * 0.5);
+                    float after = 0f;
+                    for (int k = end + 4; k < end + 16; k++)
+                        after += gust[k, n] / 12f;
+                    still += after < 0.15f ? 1 : 0;
+                    t = end;
+                }
+
+            lead.Sort();
+            later.Sort();
+            Judge(showers >= 10, "a storm came over a place " + showers + " times");
+            if (showers == 0)
+                return;
+            double byGust = gustFirst / (double)showers, byStill = still / (double)showers, anyGust = gustAny / (double)moment, anyStill = stillAny / (double)moment;
+            Judge(byGust > 0.6 && byGust > 1.2 * anyGust, "a gust went before its rain " + N(100 * byGust, "0") + " % of the times, the last of it " + (lead.Count > 0 ? N(lead[lead.Count / 2], "0.0") + " minutes before as a rule (a tenth of them under " + N(lead[lead.Count / 10], "0.0")
+                + ", a tenth over " + N(lead[lead.Count * 9 / 10], "0.0") + ")" : "") + "; in the quarter of an hour before any moment there was one " + N(100 * anyGust, "0") + " % of the times");
+            Judge(flashAfter >= 0.6 * showers, "it flashed overhead once the rain had begun " + N(100.0 * flashAfter / showers, "0") + " % of the times, " + N(later[later.Count / 2], "0.0") + " minutes after that in the middle of it");
+            Judge(byStill > 0.6, "from two to eight minutes after the rain the air was still " + N(100 * byStill, "0") + " % of the times; at any moment it is " + N(100 * anyStill, "0") + " %");
+
+            // One of them, two minutes at a time.
+            for (int n = 0; n < places; n++)
+                for (int t = 60; t < moments - 80; t++)
+                {
+                    if (rain[t, n] < 0.3f || rain[t - 4, n] >= 0.12f)
+                        continue;
+                    float most = 0f, blew = 0f;
+                    for (int k = t - 30; k < t + 30; k++)
+                    {
+                        most = Math.Max(most, flash[k, n]);
+                        blew = k < t - 4 ? Math.Max(blew, gust[k, n]) : blew;
+                    }
+
+                    if (most < 0.4f || blew < 0.4f)
+                        continue;
+                    Say("  one of them, two minutes at a time (the edge of the cold air, the rain and the lightning overhead, 0 to 1):");
+                    string a = "    minute ", b = "    gust   ", c = "    rain   ", d = "    flash  ";
+                    for (int k = t - 24; k < t + 60; k += 4)
+                    {
+                        a += N((k - t) * 0.5, "0").PadLeft(5);
+                        b += N(gust[k, n], "0.00").PadLeft(5);
+                        c += N(rain[k, n], "0.00").PadLeft(5);
+                        d += N(flash[k, n], "0.00").PadLeft(5);
+                    }
+
+                    Say(a);
+                    Say(b);
+                    Say(c);
+                    Say(d);
+                    return;
+                }
+        }
+
+        // ---- sound and visor ---------------------------------------------------------------------------------------------------
+
+        // What is heard and what runs down the visor, by the kind of rain that comes down at the camera. (How hard it rains there is the one number that all of them take: WeatherState.RainHere, from Sky.RainAt, which the part "card" compares with the drawn rain.)
+        private static void Heard()
+        {
+            Say("What is heard and what lands on the visor, by the kind of rain (the drops' size against the owner's setting; how loud the light and the heavy rain are, 0 to 1):");
+            float before = 0f;
+            var loud = new float[4];
+            var size = new float[4];
+            string[] names = { "drizzle", "steady rain", "a light shower", "a hard shower" };
+            for (int n = 0; n < 4; n++)
+            {
+                float steady = n == 1 ? CloudFalls.SteadyMost * 0.7f : 0f, shower = n == 2 ? 0.42f : n == 3 ? 1f : 0f, drizzle = n == 0 ? 1f : 0f;
+                float rate = CloudFalls.Rate(steady, shower, drizzle);
+                WeatherState.SettleForCheck(new Sky.HereNew { Steady = steady, Shower = shower, Drizzle = drizzle, Drops = CloudFalls.Drops(steady, shower, drizzle) });
+                RainSound.Loudness(rate, WeatherState.DropKind, out float light, out float heavy);
+                size[n] = WeatherState.DropSizeNow / WeatherState.RainDropSize;
+                loud[n] = light + heavy;
+                Say("         " + names[n] + ": " + N(rate, "0.00") + " hard, drops " + N(size[n], "0.00") + ", light " + N(light, "0.00") + ", heavy " + N(heavy, "0.00") + "; " + N(WeatherState.FallOf(Materials.Rain), "0.0") + " m/s down");
+                if (n == 1)
+                    before = heavy;
+                if (n == 2)
+                    Judge(heavy > before, "a shower no harder than steady rain drums more");
+            }
+
+            Judge(size[0] < 0.6f && size[1] > size[0] && size[2] > size[1] && size[3] > size[2] && size[3] <= 1.3f, "drizzle is fine, steady rain coarser, and a shower's drops are the largest, the larger the harder it comes down");
+            Judge(loud[0] < 0.5f * loud[1] && loud[1] < loud[3], "a drizzle is hardly heard, and a hard shower is the loudest");
+            WeatherState.SettleForCheck(new Sky.HereNew());
+            Judge(Math.Abs(WeatherState.DropKind - size[3]) < 0.01f, "when the rain is over the drops that are still about keep their size");
+            Sky.TestNew = -1f;
+            WeatherState.SettleForCheck(null);
+            Judge(WeatherState.DropKind == 1f, "and with the old weather all drops are as the owner has set them");
+            Sky.TestNew = 1f;
+        }
+
+        // ---- either weather by itself ----------------------------------------------------------------------------------------
+
+        // What the menu's line and /ws weather say: right under a shower, and beside it.
+        private static void InWords()
+        {
+            Vector3 wet = Middle, dry = Middle;
+            float most = 0f;
+            bool found = false;
+            using (ConditionsView view = Conditions.Take())
+            {
+                for (int n = 0; n < 900; n++)
+                {
+                    Vector3 way = Vector3.Normalize(Middle + (Conditions.East(Middle) * (n % 30 - 15) + Conditions.North(Middle) * (n / 30 - 15)) * (1000f / view.LowGround));
+                    CloudAsk.Over(way, out CloudHere here);
+                    if (here.Shower > most)
+                    {
+                        most = here.Shower;
+                        wet = way;
+                    }
+                    else if (here.Shower <= 0f && !found)
+                    {
+                        dry = way;
+                        found = true;
+                    }
+                }
+
+                string under = WeatherWords.Say(view, wet, 0f, null, Planets.Now.Path, Vector3.Zero, 2), beside = WeatherWords.Say(view, dry, 0f, null, Planets.Now.Path, Vector3.Zero, 2);
+                Say("         in words, under a shower: " + under);
+                Say("         in words, beside it:      " + beside);
+                Judge(under.Contains("shower here") && !beside.Contains("shower here") && under.Contains("thunderstorm") && beside.Contains("thunderstorm"), "the words know of the shower overhead and of the nearest storm");
+            }
+        }
+
+        private static void Mixed()
+        {
+            Say("Nothing of the one weather while the other runs, and nothing without air:");
+            Scene(10, Middle, CellRule.StockDepth);
+            using (ConditionsView view = Conditions.Take())
+                CloudCells.Step(view, Middle, 0f, 3200f, 5, true);
+            Vector3D camera = (Vector3D)Middle * (Planets.Now.LowGround + 2.0);
+            Sky.NoteNewHere(camera);
+            Judge(Sky.NewHere != null && Planets.AirHere, "with the new weather it is known at the camera what the weather does there");
+            float all = Lightning.AllInReach(camera, out int storms, out _);
+            Judge(storms > 0 && all > 0f, storms + " storms in reach, " + N(all, "0.00") + " strong in all");
+            InWords();
+
+            Sky.TestNew = -1f;
+            Resolved.Fresh();
+            Sky.NoteNewHere(camera);
+            Judge(Sky.NewHere == null, "switched back to the old weather, nothing of the new is known there");
+            CloudShowers.Update();
+            Judge(CloudShowers.Now == null, "and there is no map of its showers");
+            Sky.TestNew = 1f;
+            Resolved.Fresh();
+
+            // The camera on a moon without air beside the planet.
+            Sky.TestMoon = 130f;
+            Planets.MadeUp();
+            Sky.NoteNewHere(Planets.Now.Bare.Centre + new Vector3D(0.0, Planets.Now.Bare.Radius, 0.0));
+            Judge(Sky.NewHere == null && !Planets.AirHere, "on a moon without air, in reach of the planet's storms, nothing of them is known");
+            Sky.TestMoon = 0f;
+            Planets.MadeUp();
+
+            // A storm left over in the caller's array is not given out again (more in reach than there is room for, and the array used at another place before).
+            var old = new Storm[24];
+            for (int n = 0; n < old.Length; n++)
+                old[n] = new Storm { Way = -Middle, Charge = 0.9f };
+            Scene(10, Middle, CellRule.StockDepth);
+            using (ConditionsView view = Conditions.Take())
+                CloudCells.Step(view, Middle, 0f, 3200f, 5, true);
+            int got = CloudAsk.Storms(Middle, 60000f, old);
+            float furthest = 0f;
+            bool falling = true;
+            for (int n = 0; n < got; n++)
+            {
+                furthest = Math.Max(furthest, (old[n].Way - Middle).Length() * Planets.Now.LowGround);
+                falling &= n == 0 || old[n].Charge <= old[n - 1].Charge;
+            }
+
+            Judge(got == old.Length && furthest <= 60000f && falling, got + " storms asked for with an old list in hand, the strongest first: the furthest is " + N(furthest / 1000f, "0") + " km off, and none is left over from before");
+        }
+    }
+
+    internal static partial class WeatherState
+    {
+        /// <summary>For the check of what is heard: has this be what the cells say at the camera, for twenty seconds.</summary>
+        internal static void SettleForCheck(Sky.HereNew here)
+        {
+            Sky.PretendNewHere(here);
+            for (int n = 0; n < 200; n++)
+                FollowNewWeather();
+        }
+    }
+
+    internal sealed partial class WeatherMap
+    {
+        /// <summary>For the check of the showers: the share of the ground that the new model has under showers, cell by cell.</summary>
+        internal static float[] ShowersNow => _now._air.Showers;
+
+        /// <summary>And the moment of its weather that it has come to.</summary>
+        internal static double ClockNow => _now._clock;
+    }
+}

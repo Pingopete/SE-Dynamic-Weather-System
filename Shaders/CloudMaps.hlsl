@@ -196,6 +196,20 @@ Targets PSDomes(Drawn i)
         discard;
     // (Heads that the spots of this square cannot hold are not there, and those that they hardly can come out little by little.)
     float heads = smoothstep(0.8, 1.9, HeadSize * rv / passY.y), bare = 1.0 - HeadsBare * heads;
+    // (A shower comes out of the plain column, as the processor has it (CloudFalls.Inside): not out of its heads or the lumps of its outline, which go by how fine the spots of this square are, and so
+    // by where the camera is. Its rim is sharp: so many metres from all of it to none, CloudFalls.ShowerRim. Worked out before the lumps below move the place.)
+    float rainMost = -1e6, rim = min(0.25 * radius, 60.0 * nestH.z) + 1.0;
+    [branch] if (i.d.z > 0.0 && !ball)
+    {
+        float4 k4 = float4(0, 1, 2, 3);
+        float count4 = 3.0 * SliceLayers(passY.x);
+        [unroll] for (uint r = 0; r < 7; r++)
+        {
+            float4 x4 = (k4 + (r + passY.z) * 3.0) / count4, inRain = InsideAt(last * x4 * (SliceA + (1.0 - SliceA) * x4), off2, offLean, lean2, radius, height, rv, i.c.y, i.c.z);
+            rainMost = max(rainMost, max(max(inRain.x, inRain.y), max(inRain.z, inRain.w)));
+        }
+    }
+
     // (Without them it would be a plain round disc, and from high up heaps and the flat bodies that broken sheets are made of lay there like coins: there its outline goes in and out by lumps half as wide as it is, of its own. And no further
     // out than its own square of the map lets its edges stand.)
     float plain = 1.0 - heads;
@@ -244,11 +258,11 @@ Targets PSDomes(Drawn i)
         top = max(top, max(max(heights.x, heights.y), max(heights.z, heights.w)));
     }
 
-    if (most <= margin)
+    if (most <= margin && rainMost <= -rim)
         discard;
     o.s0 = got[0]; o.s1 = got[1]; o.s2 = got[2]; o.s3 = got[3]; o.s4 = got[4]; o.s5 = got[5]; o.s6 = got[6];
     // (What a cell is like goes on as far outside it as its edges can stand out, or the edge would end in a wall there. The rain is only under the cell itself. Vigour and firmness: the greatest of the cells there.)
-    float there = saturate((most - margin) / (0.3 * -margin)), under = saturate(1.0 + most / (0.25 * radius + 1.0));
+    float there = saturate((most - margin) / (0.3 * -margin)), under = saturate(1.0 + rainMost / rim);
     o.what = float4(min(top, height + passX.z), i.d.x * there, (1.0 - i.d.y) * there, i.d.z * under);
     return o;
 }
@@ -353,7 +367,9 @@ Floors PSFloor(float4 at : SV_Position)
     float2 drawn = 1.0 - smoothstep(passE.xy * 0.6, passE.xy, far), left = 1.0 - drawn * drawn;     // (they get narrower toward the end of their reach: CellRule.Shape)
     float2 out2 = abs(at.xy / passX.w * 2.0 - 1.0);
     left = max(left, smoothstep(0.5, 1.1, SpotHere(max(out2.x, out2.y)) / max(passE.zw, 1.0)));
-    left = max(left, smoothstep(0.45, 1.0, 2.0 * least / max(passE.zw, 1.0)));       // (and those that would look too small from here are left out: CloudInterval.Join)
+    // (And those that look too small from here are left out, CloudInterval.Join and CellRule.Domes: a cell's lobes, a little narrower than the usual width, go between one and one and a half times
+    // that width over `least`, and its middle piece at about twice. Laid out evenly any sooner, they were there twice over, and from orbit the sky looked nearly twice as full as the weather said.)
+    left = max(left, smoothstep(1.2, 3.6, 2.0 * least / max(passE.zw, 1.0)));
     float fill = dot(even.xz, left), high = dot(even.xz * even.yw, left) / max(fill, 1e-4), cells = max(1.0 - exp(-fill), farOn * air.Low), deck = farOn * smoothstep(0.6, 0.97, air.Low) * min(air.Low, 0.985);
     [branch] if (max(cells, deck) > 0.002)
     {

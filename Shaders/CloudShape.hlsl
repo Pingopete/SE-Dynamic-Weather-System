@@ -33,8 +33,8 @@ cbuffer CloudNest : register(b5)
     float4 nestC[NestMost];         // its middle, a direction; w: how far north
     float4 edgeOne[EdgeLooks];      // sheet, heap, tower, ice, ragged: size (metres to a block of noise), strength, reach (in lumps: a fifth of the size), kind
     float4 edgeTwo[EdgeLooks];
-    float4 edgeAll[EdgeLooks];      // x: how hard (metres from nothing to solid); y: how fast its noise goes up, m/s; z: stretched along the shear so many times; w: opacity
-    float4 nestF;                   // x: the first square on which cloud that is too small or too far to be drawn one by one is laid out as an even share; y: how many of the squares have 43 heights; z: how far the fibres of the high sheet are drawn out, metres; w free
+    float4 edgeAll[EdgeLooks];      // x: how hard (metres from nothing to solid); y: how fast its noise goes up, m/s; z: what each look has of its own (sheet: how much of its swells its underside has; ice: stretched along the shear so many times; ragged: so many times as wide as high); w: opacity
+    float4 nestF;                   // x: the first square on which cloud that is too small or too far to be drawn one by one is laid out as an even share; y: how many of the squares have 43 heights; z: how far the fibres of the high sheet are drawn out, metres; w: how wide a cell of the picture is a metre away, metres
     float4 nestU[NestMost];         // for each square: how much further the air of the high sheet has gone than the low cloud's since it was drawn, metres east and north; zw free
     float4 nestV;                   // for the high sheet's fibres: x, y: seconds since each copy of their noise was in its place; z: how much of the second; w: free
 };
@@ -183,22 +183,29 @@ float EdgeBite(float4 s, float kind)
 {
     if (kind < 0.5) return s.b;
     if (kind < 1.5) return saturate(1.15 - s.g * 1.25);
-    if (kind < 2.5) return saturate((s.r - 0.25) * 1.4);
+    if (kind < 2.5) return saturate((s.r - 0.5) * 2.6 + 0.5);
     return saturate(1.0 - abs(s.r - s.a) * 5.0);
 }
 
-static const float4 EdgeMean = float4(0.375, 0.384, 0.358, 0.413);      // (measured over the whole block)
+static const float4 EdgeMean = float4(0.375, 0.384, 0.512, 0.413);      // (measured over the whole block; CloudLooks.Mean is the same)
+
+// How wide a cell of the picture is where the edges are asked about, metres. The noise is read as blurred as that (its smaller copies: Halvings in Sky.cs): heads smaller than a cell
+// are seen by chance, another way in each frame, and far cloud drawn in coarse cells was covered in glittering grains.
+static float EdgeCell = 0.0;
 
 // How far one size of noise moves the surface at a place: more than nothing outwards, less inwards, metres. Nothing on the whole, so edges take no cloud away and add none.
 float EdgeMoves(float3 rel, float3 wind, float3 up, float4 edge, float rise, float seen, float3 off)
 {
     float mean = edge.w < 0.5 ? EdgeMean.x : edge.w < 1.5 ? EdgeMean.y : edge.w < 2.5 ? EdgeMean.z : EdgeMean.w;
     float3 carried = wind + up * rise;
-    float one = 0.0, two = 0.0, t = nestT.z;
+    float one = 0.0, two = 0.0, t = nestT.z, blur = log2(max(EdgeCell * 128.0 / edge.x, 1.0));
     [branch] if (t < 0.999)
-        one = EdgeBite(Puff.SampleLevel(Tile, (rel - carried * nestT.x) / edge.x + off, 0), edge.w) - mean;
+        one = EdgeBite(Puff.SampleLevel(Tile, (rel - carried * nestT.x) / edge.x + off, blur), edge.w) - mean;
     [branch] if (t > 0.001)
-        two = EdgeBite(Puff.SampleLevel(Tile, (rel - carried * nestT.y) / edge.x + off.yzx + 0.37, 0), edge.w) - mean;
+        two = EdgeBite(Puff.SampleLevel(Tile, (rel - carried * nestT.y) / edge.x + off.yzx + 0.37, blur), edge.w) - mean;
+    // (Streaks are where two noises are alike, and blurred ones are alike everywhere: they go as they blur.)
+    if (edge.w > 2.5)
+        seen *= saturate(1.5 - 0.5 * blur);
     float bite = (one * (1.0 - t) + two * t) / sqrt(max((1.0 - t) * (1.0 - t) + t * t, 0.25));
     return -clamp(bite * edge.y, -1.0, 1.0) * edge.z * 0.2 * edge.x * seen;
 }
@@ -217,6 +224,12 @@ void LooksAt(Place a, out float looks[EdgeLooks])
     // (A tower is what is as tall as one, as well as vigorous: a small heap that happens to be vigorous had a tower's broad smooth lobes, and stood like glass beside its neighbours.)
     float tower = left * smoothstep(0.35, 0.75, a.what.y) * smoothstep(0.22, 0.45, a.what.x / nestH.x);
     looks[0] = even; looks[1] = left - tower; looks[2] = tower; looks[3] = ice; looks[4] = ragged;
+}
+
+// The colours of the looks, for the view that shows which is where. (The menu names them: yellow, green, red, light blue, violet.)
+float3 TintOf(float looks[EdgeLooks])
+{
+    return looks[0] * float3(1.0, 0.82, 0.15) + looks[1] * float3(0.25, 1.0, 0.3) + looks[2] * float3(1.0, 0.25, 0.15) + looks[3] * float3(0.25, 0.85, 1.0) + looks[4] * float3(0.85, 0.0, 1.0);
 }
 
 // ---- the density ------------------------------------------------------------------------------------------------------
@@ -319,12 +332,23 @@ float CloudAt(float3 p, bool fine, float away, out Place a, out float free, out 
     float hard = 30.0 * nestH.z;
     CloudHard = hard;
     CloudFull = 1.0;
+    EdgeCell = away * nestF.w;
     [branch] if (nestH.w < 0.5 || LookPlain)
     {
         // Bare.
         hard *= 0.5;
         CloudHard = hard;
         CloudIn = min(a.inside, a.z);
+        [branch] if (nestX.z > 0.5 && !LookPlain)
+        {
+            // (The colours show where each look would be. The place itself is left as it was: the rest of the drawing takes it that bare cloud knows nothing of rain.)
+            Place b = a;
+            MoreOf(s, b);
+            float would[EdgeLooks];
+            LooksAt(b, would);
+            LookTint = TintOf(would);
+        }
+
         CloudFull = max(whole, 0.15);
         return WithThin(saturate((CloudIn + 0.5 * wide) / (hard + wide)) * whole, thin, a, s);
     }
@@ -345,8 +369,12 @@ float CloudAt(float3 p, bool fine, float away, out Place a, out float free, out 
     second = first == 0 ? 1 : 0;
     [unroll] for (int q = 0; q < EdgeLooks; q++)
         if (q != first && looks[q] > looks[second]) second = q;
-    float share = looks[second] / max(looks[first] + looks[second], 1e-4);
-    share = share > 0.02 ? share : 0.0;
+    // (Two of them are drawn. Both count by how much more there is of them than of the third: so when one takes the place of another there is none of either left, and no line shows where that is.)
+    float third = 0.0;
+    [unroll] for (int t = 0; t < EdgeLooks; t++)
+        if (t != first && t != second) third = max(third, looks[t]);
+    float share = (looks[second] - third) / max(looks[first] + looks[second] - 2.0 * third, 1e-4);
+    share = share > 0.01 ? share : 0.0;
 
     float3 up = s.w, wind = a.wind;
     float3 rel = p;
@@ -365,11 +393,30 @@ float CloudAt(float3 p, bool fine, float away, out Place a, out float free, out 
             // (The icy top of a tower is soft: swells in place of the streaks that the high sheet is drawn with.)
             if (look == 3)
                 one.w = two.w = 2.0;
+            // (What is torn off lies flat. It is drawn out by height, which every place has of its own: along the wind there is nothing fixed to measure from, and the shreds would swim as the camera goes.)
+            if (look == 4)
+                at += up * (a.z * (all.z - 1.0));
 
+            // (What is folded in is darker, the more the deeper. On the underside of an even sheet it is the other way about: what hangs down is thicker, and light comes in where the sheet is thin.)
             float m = EdgeMoves(at, wind, up, one, all.y, EdgeSeen(away, one.x), float3(0.13, 0.71, 0.47));
-            crease += part * saturate(-m / max(one.z * 0.2 * one.x * one.y, 1.0));
-            if (fine)
-                m += EdgeMoves(at, wind, up, two, all.y, EdgeSeen(away, two.x), float3(0.83, 0.29, 0.61));
+            // (And more so: there is no sun down there to show a shape by.)
+            float turned = look == 0 ? 1.8 - 2.8 * smoothstep(0.25, 0.65, a.z / max(a.floor0.y, 1.0)) : -1.0;
+            crease += part * 0.7 * saturate(turned * m / max(one.z * 0.2 * one.x, 1.0));
+            [branch] if (fine)
+            {
+                float n2 = EdgeMoves(at, wind, up, two, all.y, EdgeSeen(away, two.x), float3(0.83, 0.29, 0.61));
+                crease += part * (look == 0 ? 0.5 : 0.35) * saturate(turned * n2 / max(two.z * 0.2 * two.x, 1.0));
+                m += n2;
+                // (From near the small heads have smaller ones on them: the same again, four times as small. Gone two kilometres away, where it would be no more than a shimmer.)
+                float near = look == 0 || look == 3 ? 0.0 : saturate(2.0 - away / (2.4 * two.x));
+                [branch] if (near > 0.0)
+                {
+                    float n3 = EdgeMoves(at, wind, up, float4(0.24 * two.x, two.y, 1.4 * two.z, two.w), all.y, near, float3(0.37, 0.59, 0.19));
+                    crease += part * 0.25 * saturate(-n3 / max(1.4 * two.z * 0.2 * 0.24 * two.x, 1.0));
+                    m += n3;
+                }
+            }
+
             // (The even sheet can be thin, and fog is: its edges go no deeper than a third of it.)
             if (look == 0)
                 m *= min(1.0, 0.3 * a.floor0.y / (0.2 * (one.x * one.z + two.x * two.z)));
@@ -379,15 +426,20 @@ float CloudAt(float3 p, bool fine, float away, out Place a, out float free, out 
         }
     }
 
-    hard = exp(solid);
+    // (Drawn in coarse cells its face is as soft as a cell is wide, up to a point, and no thicker than that of bare cloud: a hard outline that goes through a cell is there in one frame and gone in the next.)
+    float coarse = saturate(edgeOne[first].y * 4.0);
+    hard = max(exp(solid), coarse * min(1.5 * EdgeCell, 60.0 * nestH.z));
+    opacity = opacity > 1.0 ? lerp(opacity, 1.0, saturate(EdgeCell / 8.0)) : opacity;
     // (Fog, and the thinnest of sheets, can be seen into: a third as thick as cloud where the sheet is only a fiftieth of the weather's depth high.)
-    opacity *= lerp(1.0, lerp(0.33, 1.0, saturate((a.floor0.y / nestH.x - 0.02) / 0.05)), looks[0]);
+    // (With the strength of its look at 0 a sheet is bare cloud, and no thinner than that.)
+    opacity *= lerp(1.0, lerp(0.33, 1.0, saturate((a.floor0.y / nestH.x - 0.02) / 0.05)), looks[0] * saturate(edgeOne[0].y * 4.0));
+    crease = min(crease, 1.0);
     [branch] if (nestX.z > 0.5)
-        LookTint = looks[0] * float3(0.3, 0.6, 1.0) + looks[1] + looks[2] * float3(1.0, 0.45, 0.25) + looks[3] * float3(0.8, 0.4, 1.0) + looks[4] * float3(0.4, 1.0, 0.4);
+        LookTint = TintOf(looks);
     opacity *= whole;
-    // (The underside is level: edges move it by a quarter of what they move the rest.)
+    // (The underside is level: edges move it by a quarter of what they move the rest; that of an even sheet, which has nothing else to show, by as much as its look says. Never further down than cloud is looked for.)
     moves = min(moves, most);
-    float inside = min(a.inside + moves, a.z + 0.25 * moves);
+    float inside = min(a.inside + moves, a.z + min(lerp(0.25, edgeAll[0].z, looks[0]) * moves, 0.25 * most));
     CloudIn = inside;
     CloudHard = hard;
     CloudFull = max(opacity, 0.15);

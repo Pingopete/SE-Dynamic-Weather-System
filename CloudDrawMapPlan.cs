@@ -1,0 +1,921 @@
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.Globalization;
+using System.Runtime.InteropServices;
+using System.Text;
+using VRageMath;
+
+namespace WeatherSurfaces
+{
+    /// <summary>
+    /// The planet's map of far cloud, the part that runs on the processor (near-far-plan.md, the map builder's M0;
+    /// near-far-1-map.md sections 2 and 5). It owns no graphics and knows nothing of the other parts of the new drawing:
+    /// CloudDrawMap hands it a view of the frame and turns what it gives into the map's buffers.
+    ///
+    /// The ball round the planet (radius Rp = low ground + a fifth of the weather's depth) is a cube blown up to a ball with
+    /// even angles. Each face is a tree of square leaves of 64 x 64 places that never move: a place is the same spot of the
+    /// planet for ever. Lines that meet the ball too flat, pass its rim or look up from under it go to a second cube, one of
+    /// directions fixed in the world, at one level. Each frame this class
+    ///   1. walks down the trees to the leaves the window needs (each as fine as the screen asks, kept until 10 % past the
+    ///      mark either way so that nothing flips to and fro), and the net three levels coarser over all the visible side;
+    ///   2. says for each such leaf which photograph it is drawn with (its own, its four children's, or an ancestor's);
+    ///   3. reckons how wrong each would be in pixels if it were left as it is, sorts them, and takes from the top as many
+    ///      as the work it is given pays for (40 at the most): those are photographed this frame;
+    ///   4. writes a record for each leaf in view and each photograph, worked out in doubles and handed over relative to
+    ///      the camera, so that the card's single floats only ever hold small numbers.
+    /// Nothing is chosen by chance and nothing by frame time: the list is sorted, equals by age and then by number.
+    /// The geometry of a node of the trees is worked out once and kept (it never changes); what changes from frame to
+    /// frame is only where the camera is, so a frame costs one walk down the trees and a few sums a leaf.
+    ///
+    /// Used from the render thread only.
+    /// </summary>
+    internal sealed class MapPlan
+    {
+        public const int Side = 64;                 // places across a leaf
+        public const int Edge = 4;                  // places of edge round a leaf in its tile
+        public const int Tile = 72;                 // Side + 2 Edge
+        public const int TilesAcross = 64, TilesDown = 32, Tiles = TilesAcross * TilesDown;    // the store, 4,608 x 2,304
+        public const int MostShots = 40;            // photographs a frame at the most (MapShots)
+        public const int MostLeaves = 1400;         // leaves in view at the most (MapLeaves)
+        public const int PlacesInTile = Tile * Tile;    // 5,184 rays a photograph
+        public const double Wanted = 0.35;          // a leaf less wrong than this many pixels is left alone
+        public const double ComeIn = 0.12;          // seconds over which a new photograph is laid over the old one
+        public const double MostSlide = 6;          // places a photograph's content may have slid before it no longer counts
+
+        // The six faces of the cube: along (X), across (Y) and out of it (Z).
+        private static readonly Vector3D[] FX = { new Vector3D(0, 1, 0), new Vector3D(0, 0, 1), new Vector3D(0, 0, 1), new Vector3D(1, 0, 0), new Vector3D(1, 0, 0), new Vector3D(0, 1, 0) };
+        private static readonly Vector3D[] FY = { new Vector3D(0, 0, 1), new Vector3D(0, 1, 0), new Vector3D(1, 0, 0), new Vector3D(0, 0, 1), new Vector3D(0, 1, 0), new Vector3D(1, 0, 0) };
+        private static readonly Vector3D[] FZ = { new Vector3D(1, 0, 0), new Vector3D(-1, 0, 0), new Vector3D(0, 1, 0), new Vector3D(0, -1, 0), new Vector3D(0, 0, 1), new Vector3D(0, 0, -1) };
+
+        /// <summary>What the plan is told of the frame. Lengths in metres from the planet's middle, in doubles.</summary>
+        public struct View
+        {
+            public Vector3D Camera;                 // the camera from the planet's middle
+            public Vector3D Ahead, Right, Upward;   // the camera's axes in the world (unit)
+            public Vector3D Sun;                    // towards the sun (unit)
+            public double TanX, TanY;               // tangent of half the field of view across and down
+            public int Width, Height;               // the window, pixels
+            public double Low, Depth;               // the low ground's radius and the weather's depth, metres
+            public double Time;                     // seconds of the drawing's own clock (Sky.TestPace offline): never the wall clock
+            public double Rate;                     // the weather clock's speed against the game's (growth of cloud), 1 at most 10
+            public double Hidden;                   // share of the near rays' first rays that hid everything, three frames late
+            public double Fine;                     // width of a place in pixels wanted; 0: the plan's own (1.4)
+            public Func<Vector3D, Vector3> Wind;    // the weather's wind at a place on the ball (m/s); null: none
+            public Func<Vector3D, double> Tops;     // how far the highest cloud over a place stands off the ball (m); null: a quarter of the depth
+            public Func<Vector3D, double> S3;       // where the map begins along a line from the camera (m); null: at once
+        }
+
+        /// <summary>
+        /// One leaf in view as the card gets it (MapLeaves, t72; 160 bytes). The first part says which pixels are the leaf's
+        /// (its face, level, x and y decide it, nothing else); the rest is of the photograph it is drawn with, which may be
+        /// its own, a child's (then the record is the child) or an ancestor's.
+        /// </summary>
+        [StructLayout(LayoutKind.Sequential, Size = 160)]
+        public struct MapLeaf
+        {
+            public Vector3 P0; public uint What;            // photograph's middle on the ball from the camera now (directions: the direction); face | level << 4 | 1 << 10 for directions (the leaf's)
+            public float A0, B0, Scale, G;                  // photograph's: tangents of its middle, 64 x 2^L x 2/pi, width of a place (m; directions: radians)
+            public uint X, Y; public float LayX, LayY;      // the leaf's x, y on its level; the photograph's lay (places)
+            public Vector3 From; public float Weight;       // the camera now less the photograph's camera (m); weight (coming in, 0 to 1)
+            public Vector3 Blown; public uint TileAt;       // wind since the photograph (m); its tile in the store, 0 .. 2,047
+            public uint ShotLevel; public float Age; public uint Cut01, Cut23;  // photograph's level; its age (s); 1/S3 and 1/S1 at its four corners, halves (1000/m)
+            public uint Cut45, Cut67; public float Ripe, Kind;                // ripe = 1 for a photograph of its own, a child's or an ancestor's, 0 for none; Kind: 0 own, 1 children, 2 ancestor
+            public Vector3 LeafP0; public float LeafScale;  // the leaf's own middle from the camera now and its scale (for the net of quads)
+            public float LeafA0, LeafB0, Rp, Spare1;        // the leaf's own tangents; the ball's radius
+            public Vector3 Wind; public float Spare2;       // the photograph's wind (m/s)
+        }
+
+        /// <summary>A photograph asked for this frame.</summary>
+        public struct ShotAsk
+        {
+            public long Key;            // the leaf
+            public int Slot;            // 0 .. 39, its place in MapShots
+            public MapLeaf Record;      // the photograph's record, from the camera now (the same as a leaf in view of its own)
+            public double Work;         // what it is reckoned to cost
+            public double Wrong;        // how wrong the leaf was, pixels
+        }
+
+        // A node of a tree, worked out once (it never changes).
+        private sealed class Node
+        {
+            public long Key;
+            public Node Parent;
+            public Node[] Kids;                 // made as they are first walked to
+            public Shot Shot;                   // its own photograph in the store, if it has one
+            public Vector3D N;                  // its middle's direction from the planet's middle
+            public Vector3D C0, C1, C2, C3;     // its corners' directions
+            public double Half;                 // the largest chord from its middle to a corner, on the unit ball
+            public double A0, B0, Scale;        // tangents of its middle in the face's axes, 64 x 2^L x 2/pi
+            public double PlaceAngle;           // (pi/2) / (64 x 2^L): a place, in radians of the face's angles
+            public double Angle, CosAngle, SinAngle;    // the angle from its middle to its furthest corner
+        }
+
+        // A photograph kept in the store.
+        private sealed class Shot
+        {
+            public long Key;
+            public Node Node;
+            public int TileAt;
+            public double Taken;                // when (the drawing's clock)
+            public Vector3D Ck;                 // the camera then, from the planet's middle
+            public Vector3D Wind;               // its own wind, m/s
+            public Vector3D Sun;                // the sun then
+            public double WentX, WentY;         // how far the lattice has ridden with the wind, places
+            public float LayX, LayY;
+            public float[] Cut = new float[8];  // 1000/S3, 1000/S1 at the four corners (M4 fills it)
+            public uint[] Halves = new uint[4]; // the same as halves, two to a number, as the records carry them
+            public long Seen;                   // the last frame it was drawn
+            public double G, WindSpeed;         // width of its places (m; directions: radians x the reach), its wind's speed
+            public long SunFrame;               // the frame the sun's angle since was worked out for
+            public double SunDegrees;
+            public Shot Was;                    // the photograph it replaces, while the new one comes in
+        }
+
+        private readonly Dictionary<long, Node> _nodes = new Dictionary<long, Node>();
+        private readonly Dictionary<long, Shot> _shots = new Dictionary<long, Shot>();
+        private readonly Stack<int> _free = new Stack<int>();
+        private HashSet<long> _split = new HashSet<long>(), _splitWas = new HashSet<long>();
+        private readonly List<Want> _want = new List<Want>();
+        private readonly List<Cand> _cands = new List<Cand>();
+        private long[] _sortKeys = new long[4096];
+        private long _frame;
+        private Vector3D _lastAhead;
+        private double _lastTime = double.NaN;
+
+        // This frame.
+        private View _v;
+        private double _rp, _top, _r, _over, _w, _fine, _tx, _ty, _wtx, _wty, _horizonAngle, _cosHorizon, _sinHorizon;
+        private Vector3D _up;
+        private int _dirLevel, _netLevel;
+
+        /// <summary>The leaves in view this frame, records ready for MapLeaves (Count of them).</summary>
+        public readonly MapLeaf[] Leaves = new MapLeaf[MostLeaves];
+        public int Count;
+        /// <summary>The photographs asked for this frame (ShotCount of them).</summary>
+        public readonly ShotAsk[] Shots = new ShotAsk[MostShots];
+        public int ShotCount;
+        /// <summary>Work the map asked for (every leaf over a third of a pixel wrong) and the work it took, in rays + looks / 55.</summary>
+        public double Asked, Took;
+        /// <summary>Share of the leaves in view that have no photograph or only one two levels up or more.</summary>
+        public double Empty;
+        /// <summary>Nodes walked this frame, the level of the directions and of the net (for the menu line and the checks).</summary>
+        public int Walked, DirectionLevel, NetLevel, BallLeaves, DirectionLeaves, NetLeaves;
+        public double Rp => _rp;
+        /// <summary>How long each step of the last plan took (for the checks).</summary>
+        public string Phases = "";
+
+        private struct Want { public long Key; public Node Node; public bool Dirs, Net; public double Share, Dist, C; public Shot Own; public bool Counts; }
+        private struct Cand { public long Key; public Node Node; public bool Dirs; public double Wrong, Order, Dist, Age; }
+
+        public MapPlan()
+        {
+            for (int n = Tiles - 1; n >= 0; n--) _free.Push(n);
+        }
+
+        // ---------------------------------------------------------------- keys and geometry
+
+        /// <summary>A leaf's key: kind (1 = directions), face, level and place on its level.</summary>
+        public static long KeyOf(bool dirs, int face, int level, int x, int y) => (dirs ? 1L << 62 : 0) | (long)face << 58 | (long)level << 52 | (long)x << 26 | (long)y;
+        private static bool DirsOf(long key) => (key >> 62 & 1) != 0;
+        private static int FaceOf(long key) => (int)(key >> 58 & 15);
+        private static int LevelOf(long key) => (int)(key >> 52 & 63);
+        private static int XOf(long key) => (int)(key >> 26 & 0x3FFFFFF);
+        private static int YOf(long key) => (int)(key & 0x3FFFFFF);
+        private static long ParentOf(long key) => KeyOf(DirsOf(key), FaceOf(key), LevelOf(key) - 1, XOf(key) >> 1, YOf(key) >> 1);
+        private static long ChildOf(long key, int k) => KeyOf(DirsOf(key), FaceOf(key), LevelOf(key) + 1, XOf(key) * 2 + (k & 1), YOf(key) * 2 + (k >> 1));
+
+        /// <summary>The direction of a point of a face given in leaves of a level (x, y may be fractions).</summary>
+        public static Vector3D Way(int f, int level, double x, double y)
+        {
+            double a = Math.Tan((x / (1 << level) * 2 - 1) * Math.PI / 4), b = Math.Tan((y / (1 << level) * 2 - 1) * Math.PI / 4);
+            return Vector3D.Normalize(FX[f] * a + FY[f] * b + FZ[f]);
+        }
+
+        /// <summary>Which face and which leaf of a level a direction lies in (the same sum as the shaders' Mine, in doubles).</summary>
+        public static void LeafOf(Vector3D n, int level, out int face, out int x, out int y)
+        {
+            double ax = Math.Abs(n.X), ay = Math.Abs(n.Y), az = Math.Abs(n.Z);
+            face = ax >= ay && ax >= az ? (n.X >= 0 ? 0 : 1) : ay >= az ? (n.Y >= 0 ? 2 : 3) : (n.Z >= 0 ? 4 : 5);
+            double z = Vector3D.Dot(n, FZ[face]), side = 1 << level;
+            double a = Math.Atan(Vector3D.Dot(n, FX[face]) / z) * 4 / Math.PI, b = Math.Atan(Vector3D.Dot(n, FY[face]) / z) * 4 / Math.PI;
+            x = Math.Min((int)(Math.Max(0, Math.Min(1, a * 0.5 + 0.5)) * side), (int)side - 1);
+            y = Math.Min((int)(Math.Max(0, Math.Min(1, b * 0.5 + 0.5)) * side), (int)side - 1);
+        }
+
+        private Node NodeOf(long key)
+        {
+            Node node;
+            if (_nodes.TryGetValue(key, out node)) return node;
+            int f = FaceOf(key), level = LevelOf(key), x = XOf(key), y = YOf(key);
+            node = new Node
+            {
+                Key = key,
+                Shot = _shots.TryGetValue(key, out Shot kept) ? kept : null,
+                N = Way(f, level, x + 0.5, y + 0.5),
+                C0 = Way(f, level, x, y), C1 = Way(f, level, x + 1, y), C2 = Way(f, level, x, y + 1), C3 = Way(f, level, x + 1, y + 1),
+                Scale = Side * (double)(1 << level) * 2 / Math.PI,
+                PlaceAngle = Math.PI / 2 / (Side * (double)(1 << level)),
+            };
+            double z = Vector3D.Dot(node.N, FZ[f]);
+            node.A0 = Vector3D.Dot(node.N, FX[f]) / z;
+            node.B0 = Vector3D.Dot(node.N, FY[f]) / z;
+            node.Half = Math.Max(Math.Max((node.C0 - node.N).Length(), (node.C1 - node.N).Length()), Math.Max((node.C2 - node.N).Length(), (node.C3 - node.N).Length()));
+            node.Angle = 2 * Math.Asin(Math.Min(1, node.Half / 2));
+            node.CosAngle = Math.Cos(node.Angle);
+            node.SinAngle = Math.Sin(node.Angle);
+            _nodes[key] = node;
+            return node;
+        }
+
+        private Node Kid(Node n, int k)
+        {
+            if (n.Kids == null) n.Kids = new Node[4];
+            Node kid = n.Kids[k];
+            if (kid == null) { kid = n.Kids[k] = NodeOf(ChildOf(n.Key, k)); kid.Parent = n; }
+            return kid;
+        }
+
+        // ---------------------------------------------------------------- the sums of 2.3 (doubles; the shaders do the same in floats)
+
+        /// <summary>Place to point: q from p0 (both from the same origin), on a ball of radius r (1 for directions).</summary>
+        public static Vector3D PointOf(int face, double a0, double b0, double scale, Vector3D p0, double r, double px, double py)
+        {
+            Vector3D X = FX[face], Y = FY[face], Z = FZ[face];
+            double ta = Math.Tan((px - 32) / scale), tb = Math.Tan((py - 32) / scale);
+            ta = ta * (1 + a0 * a0) / (1 - a0 * ta);
+            tb = tb * (1 + b0 * b0) / (1 - b0 * tb);
+            Vector3D D = X * ta + Y * tb, m = X * a0 + Y * b0 + Z;
+            double lm2 = m.LengthSquared(), lm = Math.Sqrt(lm2), k = 2 * Vector3D.Dot(m, D) + D.LengthSquared(), ls = Math.Sqrt(lm2 + k);
+            return p0 + (D / ls - m * (k / (lm * ls * (ls + lm)))) * r;
+        }
+
+        /// <summary>And back: the place of a point q.</summary>
+        public static void PlaceOf(int face, double a0, double b0, double scale, Vector3D p0, double r, Vector3D q, out double px, out double py)
+        {
+            Vector3D X = FX[face], Y = FY[face], Z = FZ[face], e = (q - p0) / r;
+            double ex = Vector3D.Dot(e, X), ey = Vector3D.Dot(e, Y), ez = Vector3D.Dot(e, Z), z0 = 1 / Math.Sqrt(1 + a0 * a0 + b0 * b0), x0 = a0 * z0, y0 = b0 * z0;
+            px = 32 + scale * Math.Atan2(ex * z0 - x0 * ez, z0 * (z0 + ez) + x0 * (x0 + ex));
+            py = 32 + scale * Math.Atan2(ey * z0 - y0 * ez, z0 * (z0 + ez) + y0 * (y0 + ey));
+        }
+
+        /// <summary>The same two sums in single floats, step for step as CloudDrawMap.hlsl does them (for the checks).</summary>
+        public static Vector3 PointOfF(int face, float a0, float b0, float scale, Vector3 p0, float r, float px, float py)
+        {
+            Vector3 X = (Vector3)FX[face], Y = (Vector3)FY[face], Z = (Vector3)FZ[face];
+            float ta = (float)Math.Tan((px - 32f) / scale), tb = (float)Math.Tan((py - 32f) / scale);
+            ta = ta * (1f + a0 * a0) / (1f - a0 * ta);
+            tb = tb * (1f + b0 * b0) / (1f - b0 * tb);
+            Vector3 D = X * ta + Y * tb, m = X * a0 + Y * b0 + Z;
+            float lm2 = Vector3.Dot(m, m), lm = (float)Math.Sqrt(lm2), k = 2f * Vector3.Dot(m, D) + Vector3.Dot(D, D), ls = (float)Math.Sqrt(lm2 + k);
+            return p0 + (D / ls - m * (k / (lm * ls * (ls + lm)))) * r;
+        }
+
+        public static Vector2 PlaceOfF(int face, float a0, float b0, float scale, Vector3 p0, float r, Vector3 q)
+        {
+            Vector3 X = (Vector3)FX[face], Y = (Vector3)FY[face], Z = (Vector3)FZ[face], e = (q - p0) / r;
+            float ex = Vector3.Dot(e, X), ey = Vector3.Dot(e, Y), ez = Vector3.Dot(e, Z), z0 = 1f / (float)Math.Sqrt(1f + a0 * a0 + b0 * b0), x0 = a0 * z0, y0 = b0 * z0;
+            return new Vector2(32f + scale * (float)Math.Atan2(ex * z0 - x0 * ez, z0 * (z0 + ez) + x0 * (x0 + ex)),
+                               32f + scale * (float)Math.Atan2(ey * z0 - y0 * ez, z0 * (z0 + ez) + y0 * (y0 + ey)));
+        }
+
+        // ---------------------------------------------------------------- the frame
+
+        /// <summary>
+        /// Plans one frame: the leaves in view, their records, and the photographs to take within `work` (rays + looks / 55).
+        /// </summary>
+        public void Plan(in View v, double work)
+        {
+            long t0 = Stopwatch.GetTimestamp();
+            // (A long flight over many places at fine levels: the shapes of the trees are begun again, like a cut.)
+            if (_nodes.Count > 300000) Forget();
+            _frame++;
+            _v = v;
+            _rp = v.Low + 0.2 * v.Depth;
+            _top = v.Low + v.Depth;
+            _r = v.Camera.Length();
+            _over = _r - _rp;
+            _w = 2 * v.TanY / Math.Max(1, v.Height);
+            _fine = v.Fine > 0 ? v.Fine : 1.4;
+            _tx = v.TanX;
+            _ty = v.TanY;
+            // The window widened on the side the camera turns to by its turning in 0.2 s, at least 2 degrees all round.
+            double dt = double.IsNaN(_lastTime) ? 0 : Math.Max(1e-3, v.Time - _lastTime), turn = 0;
+            if (!double.IsNaN(_lastTime) && _lastAhead.LengthSquared() > 0.5) turn = Math.Acos(Math.Max(-1, Math.Min(1, Vector3D.Dot(_lastAhead, v.Ahead)))) / dt;
+            double widen = Math.Max(2 * Math.PI / 180, Math.Min(0.5, turn * 0.2));
+            _wtx = Math.Tan(Math.Min(1.5, Math.Atan(_tx) + widen));
+            _wty = Math.Tan(Math.Min(1.5, Math.Atan(_ty) + widen));
+            _lastAhead = v.Ahead;
+            _lastTime = v.Time;
+            // Beyond this angle from the point under the camera no cloud can be seen over the rim.
+            _horizonAngle = (_r > _rp ? Math.Acos(_rp / _r) : 0) + Math.Acos(Math.Min(1, _rp / _top));
+            _cosHorizon = Math.Cos(_horizonAngle);
+            _sinHorizon = Math.Sin(_horizonAngle);
+            _up = _v.Camera / _r;
+
+            var swap = _splitWas; _splitWas = _split; _split = swap; _split.Clear();
+            _want.Clear();
+            Walked = 0;
+            int lowest = 99;
+            if (_over > 0)
+                for (int f = 0; f < 6; f++) Ball(NodeOf(KeyOf(false, f, 0, 0, 0)), ref lowest);
+            BallLeaves = _want.Count;
+            // The directions: one level, the coarsest whose places are no wider than a pixel.
+            _dirLevel = Math.Max(0, Math.Min(12, (int)Math.Ceiling(Math.Log(Math.PI / 2 / Side / _w, 2))));
+            DirectionLevel = _dirLevel;
+            for (int f = 0; f < 6; f++) Directions(NodeOf(KeyOf(true, f, 0, 0, 0)));
+            DirectionLeaves = _want.Count - BallLeaves;
+            // The net: three levels coarser than the coarsest wanted, over the whole visible side, also behind the camera.
+            int before = _want.Count;
+            if (_over > 0)
+            {
+                _netLevel = Math.Max(0, (lowest == 99 ? 3 : lowest) - 3);
+                for (int f = 0; f < 6; f++) Net(NodeOf(KeyOf(false, f, 0, 0, 0)));
+            }
+            else _netLevel = Math.Max(0, _dirLevel - 3);
+            int dirNet = Math.Max(0, _dirLevel - 3);
+            for (int f = 0; f < 6; f++) NetDirections(NodeOf(KeyOf(true, f, 0, 0, 0)), dirNet);
+            NetLevel = _netLevel;
+            NetLeaves = _want.Count - before;
+
+            long t1 = Stopwatch.GetTimestamp();
+            Choose(work);
+            long t2 = Stopwatch.GetTimestamp();
+            Lay();
+            long t3 = Stopwatch.GetTimestamp();
+            Phases = string.Format(CultureInfo.InvariantCulture, "walk {0:0.000}, choose {1:0.000}, records {2:0.000} ms", (t1 - t0) * 1000.0 / Stopwatch.Frequency, (t2 - t1) * 1000.0 / Stopwatch.Frequency, (t3 - t2) * 1000.0 / Stopwatch.Frequency) + ChooseSplit;
+        }
+
+        private bool InWindow(Vector3D p, double radius, double tx, double ty)
+        {
+            double z = Vector3D.Dot(p, _v.Ahead), x = Math.Abs(Vector3D.Dot(p, _v.Right)), y = Math.Abs(Vector3D.Dot(p, _v.Upward));
+            return z > -radius && x - z * tx < radius * Math.Sqrt(1 + tx * tx) && y - z * ty < radius * Math.Sqrt(1 + ty * ty);
+        }
+
+        private bool Sees(Vector3D p) => Vector3D.Dot(p, _v.Ahead) > 0 && InWindow(p, 0, _tx, _ty);
+
+        private double ShareIn(Node n, double radius)
+        {
+            // Of five points of the leaf, how many lie inside the window itself (not the widened one).
+            Vector3D c = _v.Camera;
+            int k = (Sees(n.N * radius - c) ? 1 : 0) + (Sees(n.C0 * radius - c) ? 1 : 0) + (Sees(n.C1 * radius - c) ? 1 : 0) + (Sees(n.C2 * radius - c) ? 1 : 0) + (Sees(n.C3 * radius - c) ? 1 : 0);
+            return k / 5.0;
+        }
+
+        private double Steepness(Vector3D dir)
+        {
+            Vector3D p = dir * _rp - _v.Camera;
+            double l = p.Length();
+            return l > 0 ? Math.Max(0, -Vector3D.Dot(p, dir) / l) : 1;
+        }
+
+        private void Ball(Node n, ref int lowest)
+        {
+            Walked++;
+            long key = n.Key;
+            int level = LevelOf(key);
+            // Beyond the horizon (with its own round): cos(from) < cos(horizon + angle), no angle worked out.
+            double cosFrom = Vector3D.Dot(n.N, _up);
+            if (_horizonAngle + n.Angle < Math.PI && cosFrom < _cosHorizon * n.CosAngle - _sinHorizon * n.SinAngle) return;
+            Vector3D p = n.N * _rp - _v.Camera;
+            if (!InWindow(p, n.Half * _rp, _wtx, _wty)) return;
+            double dist = p.Length(), near = Math.Max(dist - n.Half * _rp, Math.Max(_over, 1)), cMid = Steepness(n.N);
+            // The steepest line into a leaf goes to its point nearest the one under the camera: that one itself if the leaf
+            // holds it, else the point of its round that lies towards it (a leaf far bigger than the view must still be divided).
+            double c;
+            if (cosFrom >= n.CosAngle) c = 1;
+            else
+            {
+                Vector3D toward = _up - n.N * cosFrom;
+                double l = toward.Length();
+                c = l > 1e-12 ? Math.Max(cMid, Steepness(n.N * n.CosAngle + toward * (n.SinAngle / l))) : cMid;
+            }
+            double g = Math.PI / 2 * _rp / (Side * (double)(1 << level));
+            double wanted = _fine * _w * near / Math.Sqrt(Math.Max(cMid, 0.45));
+            double mark = _splitWas.Contains(key) ? wanted / 1.1 : wanted * 1.1;
+            if (level < 24 && g > mark && c > 0.15)
+            {
+                _split.Add(key);
+                for (int k = 0; k < 4; k++) Ball(Kid(n, k), ref lowest);
+                return;
+            }
+            if (c + 0.02 < 0.15) return;        // too flat all over: the directions have it
+            if (_v.S3 != null && Far(n) < _v.S3(Vector3D.Normalize(p))) return;     // all of it nearer than where the map begins
+            if (_want.Count >= MostLeaves) return;
+            lowest = Math.Min(lowest, level);
+            _want.Add(new Want { Key = key, Node = n, Share = ShareIn(n, _rp), Dist = dist, C = c });
+        }
+
+        // How far the furthest cloud over a leaf can be from the camera: its corners at the weather's top.
+        private double Far(Node n)
+        {
+            Vector3D c = _v.Camera;
+            return Math.Max(Math.Max((n.C0 * _top - c).Length(), (n.C1 * _top - c).Length()), Math.Max((n.C2 * _top - c).Length(), (n.C3 * _top - c).Length()));
+        }
+
+        private void Net(Node n)
+        {
+            Walked++;
+            long key = n.Key;
+            int level = LevelOf(key);
+            if (_horizonAngle + n.Angle < Math.PI && Vector3D.Dot(n.N, _up) < _cosHorizon * n.CosAngle - _sinHorizon * n.SinAngle) return;
+            if (level < _netLevel) { for (int k = 0; k < 4; k++) Net(Kid(n, k)); return; }
+            if (_want.Count >= MostLeaves) return;
+            Vector3D p = n.N * _rp - _v.Camera;
+            _want.Add(new Want { Key = key, Node = n, Net = true, Share = ShareIn(n, _rp) * 0.5, Dist = p.Length(), C = Steepness(n.N) });
+        }
+
+        // How far a line in a direction runs before it is in the weather, and whether it is in it at all.
+        private bool ThroughWeather(Vector3D d, out double enter)
+        {
+            double b = Vector3D.Dot(_v.Camera, d), q = _r * _r - _top * _top, under = b * b - q;
+            enter = 0;
+            if (_r <= _top) return true;
+            if (under < 0 || b >= 0) return false;
+            enter = -b - Math.Sqrt(under);
+            return true;
+        }
+
+        private void Directions(Node n)
+        {
+            Walked++;
+            long key = n.Key;
+            int level = LevelOf(key);
+            if (!InWindow(n.N, n.Half, _wtx, _wty)) return;
+            // Steeper than the belt all over: the ball has it (only when the camera is over the ball). Over the weather and
+            // looking past it all over: nothing to draw. (The sines of the angle from straight down, plus and less the leaf's
+            // own round, without an angle worked out.)
+            double cd = -Vector3D.Dot(n.N, _up), sd = Math.Sqrt(Math.Max(0, 1 - cd * cd));
+            double sinMost = cd * n.CosAngle - sd * n.SinAngle <= 0 ? 1 : sd * n.CosAngle + cd * n.SinAngle;
+            double sinLeast = cd * n.CosAngle + sd * n.SinAngle >= 1 || sd * n.CosAngle - cd * n.SinAngle <= 0 ? 0 : (cd * n.SinAngle + sd * n.CosAngle <= 0 ? 1 : sd * n.CosAngle - cd * n.SinAngle);
+            if (_over > 0 && sinMost * _r < _rp * Math.Sqrt(1 - 0.22 * 0.22)) return;
+            if (_r > _top && Math.Min(1, sinLeast) * _r > _top) return;
+            if (level < _dirLevel) { for (int k = 0; k < 4; k++) Directions(Kid(n, k)); return; }
+            if (_want.Count >= MostLeaves) return;
+            double enter;
+            ThroughWeather(n.N, out enter);
+            _want.Add(new Want { Key = key, Node = n, Dirs = true, Share = ShareDirs(n), Dist = Math.Max(5000, enter + 0.5 * (_top - _rp) + DirsReach()), C = 0 });
+        }
+
+        private void NetDirections(Node n, int netLevel)
+        {
+            Walked++;
+            long key = n.Key;
+            int level = LevelOf(key);
+            double cd = -Vector3D.Dot(n.N, _up), sd = Math.Sqrt(Math.Max(0, 1 - cd * cd));
+            double sinMost = cd * n.CosAngle - sd * n.SinAngle <= 0 ? 1 : sd * n.CosAngle + cd * n.SinAngle;
+            double sinLeast = cd * n.CosAngle + sd * n.SinAngle >= 1 || sd * n.CosAngle - cd * n.SinAngle <= 0 ? 0 : (cd * n.SinAngle + sd * n.CosAngle <= 0 ? 1 : sd * n.CosAngle - cd * n.SinAngle);
+            if (_over > 0 && sinMost * _r < _rp * Math.Sqrt(1 - 0.22 * 0.22)) return;
+            if (_r > _top && Math.Min(1, sinLeast) * _r > _top) return;
+            if (level < netLevel) { for (int k = 0; k < 4; k++) NetDirections(Kid(n, k), netLevel); return; }
+            if (_want.Count >= MostLeaves) return;
+            _want.Add(new Want { Key = key, Node = n, Dirs = true, Net = true, Share = ShareDirs(n) * 0.5, Dist = Math.Max(5000, DirsReach()), C = 0 });
+        }
+
+        // The distance a direction's cloud is reckoned at for its sliding: as far as the horizon of the ball, 5 km at least.
+        private double DirsReach() => Math.Max(5000, Math.Sqrt(Math.Max(0, _r * _r - _rp * _rp)));
+
+        private double ShareDirs(Node n)
+        {
+            int k = (Sees(n.N) ? 1 : 0) + (Sees(n.C0) ? 1 : 0) + (Sees(n.C1) ? 1 : 0) + (Sees(n.C2) ? 1 : 0) + (Sees(n.C3) ? 1 : 0);
+            return k / 5.0;
+        }
+
+        // ---------------------------------------------------------------- which photograph, how wrong, which are taken
+
+        private bool Counts(Shot s, Node n, bool dirs, double dist)
+        {
+            if (s == null) return false;
+            double slid;
+            Judge(s, n, dirs, dist, out slid);
+            return slid <= MostSlide;
+        }
+
+        private double Tops(Vector3D dir) => _v.Tops != null ? _v.Tops(dir * _rp) : 0.25 * _v.Depth;
+
+        /// <summary>
+        /// How wrong a leaf is in pixels if it is left with this photograph (5.2), and how many places its content has slid
+        /// since (the wind, and the parallax of its highest cloud; for directions the flow past what was laid ahead): past
+        /// six it no longer counts, since beyond its edge it smears into streaks.
+        /// </summary>
+        private double Judge(Shot s, Node n, bool dirs, double dist, out double slid)
+        {
+            double age = _v.Time - s.Taken, u = 1.5 * Math.Max(1, _v.Rate), t = Math.Max(dist, 1);
+            Vector3D moved = _v.Camera - s.Ck;
+            Vector3D line = dirs ? n.N : (n.N * _rp - _v.Camera) / t;
+            double along = Vector3D.Dot(moved, line), across = Math.Sqrt(Math.Max(0, moved.LengthSquared() - along * along));
+            double h = Tops(n.N), wind = s.WindSpeed * age;
+            if (s.SunFrame != _frame)
+            {
+                s.SunFrame = _frame;
+                double d = Vector3D.Dot(s.Sun, _v.Sun);
+                s.SunDegrees = d > 0.9999999 ? 0 : Math.Acos(Math.Max(-1, d)) * 180 / Math.PI;
+            }
+            double wrong = (u * age + 0.4 * h * across / t) / (_w * t) + 0.5 * s.SunDegrees;
+            if (dirs)
+            {
+                double laid = Math.Sqrt(s.LayX * s.LayX + s.LayY * s.LayY), flowed = across / t / n.PlaceAngle;
+                slid = Math.Max(0, flowed - laid) + wind / Math.Max(1, n.PlaceAngle * t);
+                wrong = Math.Max(wrong, 64 * flowed / (2 * (Edge + laid)));
+            }
+            else slid = (h * across / t + wind) / s.G;
+            return wrong;
+        }
+
+
+        private void Choose(double work)
+        {
+            long q0 = Stopwatch.GetTimestamp();
+            _cands.Clear();
+            int empty = 0;
+            Asked = 0;
+            for (int i = 0; i < _want.Count; i++)
+            {
+                Want w = _want[i];
+                double share = w.Share;
+                if (share <= 0) share = 0.25;          // coming into view: in the widened window only (half of the half)
+                Shot own = w.Node.Shot;
+                double wrong;
+                int up = 0;
+                w.Own = own;
+                double slid = 1e9, judged = 0;
+                if (own != null) judged = Judge(own, w.Node, w.Dirs, w.Dist, out slid);
+                w.Counts = slid <= MostSlide;
+                _want[i] = w;
+                if (w.Counts) wrong = judged;
+                else
+                {
+                    wrong = 64;
+                    Node k = w.Node;
+                    while (k.Parent != null)
+                    {
+                        k = k.Parent; up++;
+                        if (Counts(k.Shot, k, w.Dirs, w.Dist)) { wrong = 0.7 * (1 << up); break; }
+                    }
+                    if (wrong >= 64) up = 99;
+                }
+                if (up >= 2) empty++;
+                if (wrong <= Wanted) continue;
+                double age = own != null ? _v.Time - own.Taken : 1e9;
+                Add(w.Key, w.Node, w.Dirs, wrong, share * Math.Min(wrong, 64), w.Dist, age);
+                // While a leaf has nothing near its level, its parent is asked for too: it covers four times as much for the same rays.
+                if (up >= 3 && w.Node.Parent != null)
+                {
+                    Node p = w.Node.Parent;
+                    Add(p.Key, p, w.Dirs, 64, share * 64 * 1.5, w.Dist, p.Shot != null ? _v.Time - p.Shot.Taken : 1e9);
+                }
+            }
+            Empty = _want.Count > 0 ? empty / (double)_want.Count : 0;
+            long q1 = Stopwatch.GetTimestamp();
+            // Sorted: by share x wrongness, then the older, then the lower key. No chance anywhere.
+            // One plain number for each, sorted by the framework's own fast sort of numbers: the order (as a float's bits,
+            // the largest first), then the age (in milliseconds, the oldest first), then the place in the walk.
+            int nc = Math.Min(_cands.Count, 4096);
+            if (_sortKeys.Length < nc) _sortKeys = new long[nc * 2];
+            for (int i = 0; i < nc; i++)
+            {
+                Cand c = _cands[i];
+                uint bits = new Bits { F = (float)Math.Max(0, c.Order) }.U;
+                long young = (1 << 20) - 1 - (long)Math.Min((1 << 20) - 1, Math.Max(0, c.Age * 1000));
+                _sortKeys[i] = (long)(0x7FFFFFFF - bits) << 32 | young << 12 | (long)i;
+                Asked += Cost(c.Dist);
+            }
+            Array.Sort(_sortKeys, 0, nc);
+            long q2 = Stopwatch.GetTimestamp();
+            int most = _v.Hidden > 0.98 ? 1 : MostShots;
+            ShotCount = 0;
+            Took = 0;
+            for (int i = 0; i < nc; i++)
+            {
+                if (ShotCount >= most) break;
+                Cand c = _cands[(int)(_sortKeys[i] & 4095)];
+                double cost = Cost(c.Dist);
+                if (Took + cost > work || Asks(c.Key)) continue;
+                Took += cost;
+                Take(c, cost);
+            }
+            long q3 = Stopwatch.GetTimestamp();
+            ChooseSplit = string.Format(CultureInfo.InvariantCulture, " (judge {0:0.000}, sort {1:0.000}, take {2:0.000}; candidates {3})", (q1 - q0) * 1000.0 / Stopwatch.Frequency, (q2 - q1) * 1000.0 / Stopwatch.Frequency, (q3 - q2) * 1000.0 / Stopwatch.Frequency, nc);
+        }
+        public string ChooseSplit = "";
+
+        // Whether a leaf is already asked for this frame (a parent asked for its children may be wanted itself as well).
+        private bool Asks(long key)
+        {
+            for (int i = 0; i < ShotCount; i++) if (Shots[i].Key == key) return true;
+            return false;
+        }
+
+        private void Add(long key, Node n, bool dirs, double wrong, double order, double dist, double age)
+        {
+            _cands.Add(new Cand { Key = key, Node = n, Dirs = dirs, Wrong = wrong, Order = order, Dist = dist, Age = age });
+        }
+
+        /// <summary>The work of a photograph whose cloud is about t metres off: 5,184 rays of r(t) reads, 6.5 reads a look.</summary>
+        public static double Cost(double t)
+        {
+            double x = Math.Min(1, 10000 / Math.Max(t, 1)), r = Math.Sqrt(x);
+            return PlacesInTile * (1 + 250 * r * Math.Sqrt(r) / 357.5);        // (x to the 0.75)
+        }
+
+        private void Take(Cand c, double cost)
+        {
+            int tile = NewTile();
+            if (tile < 0) return;
+            Shot old = c.Node.Shot;
+            var s = new Shot { Key = c.Key, Node = c.Node, TileAt = tile, Taken = _v.Time, Ck = _v.Camera, Sun = _v.Sun, Seen = _frame };
+            Vector3D at = c.Dirs ? c.Node.N * _rp : c.Node.N * _rp;
+            s.Wind = _v.Wind != null ? (Vector3D)_v.Wind(at) : Vector3D.Zero;
+            s.WindSpeed = s.Wind.Length();
+            s.G = c.Dirs ? c.Node.PlaceAngle * c.Dist : Math.PI / 2 * _rp / (Side * (double)(1 << LevelOf(c.Key)));
+            if (old != null && Counts(old, c.Node, c.Dirs, c.Dist))
+            {
+                // The lattice rides with the wind from photograph to photograph, so the same rays meet the same cloud again.
+                double age = _v.Time - old.Taken, g = c.Dirs ? c.Node.PlaceAngle * c.Dist : Math.PI / 2 * _rp / (Side * (double)(1 << LevelOf(c.Key)));
+                Vector3D ex, ey;
+                Axes(FaceOf(c.Key), c.Node, out ex, out ey);
+                s.WentX = old.WentX + Vector3D.Dot(old.Wind, ex) * age / g;
+                s.WentY = old.WentY + Vector3D.Dot(old.Wind, ey) * age / g;
+                s.Was = old;
+                if (old.Was != null) { Free(old.Was); old.Was = null; }
+            }
+            else if (old != null) { if (old.Was != null) { Free(old.Was); old.Was = null; } Free(old); }
+            s.LayX = (float)(s.WentX - Math.Round(s.WentX));
+            s.LayY = (float)(s.WentY - Math.Round(s.WentY));
+            if (c.Dirs) LayAhead(s, c.Node, c.Dist);
+            _shots[c.Key] = s;
+            c.Node.Shot = s;
+            var ask = new ShotAsk { Key = c.Key, Slot = ShotCount, Work = cost, Wrong = c.Wrong };
+            Record(ref ask.Record, c.Key, c.Node, s, 1f, 0);
+            Shots[ShotCount++] = ask;
+        }
+
+        // Directions are laid ahead by half of what will flow until the next photograph, in whole places, 4 at the most.
+        private void LayAhead(Shot s, Node n, double dist)
+        {
+            Vector3D ex, ey;
+            Axes(FaceOf(s.Key), n, out ex, out ey);
+            Vector3D v = _lastVelocity;
+            double pace = 0.5, flowX = -Vector3D.Dot(v, ex) / dist / n.PlaceAngle * pace * 0.5, flowY = -Vector3D.Dot(v, ey) / dist / n.PlaceAngle * pace * 0.5;
+            s.LayX += (float)Math.Max(-4, Math.Min(4, Math.Round(flowX)));
+            s.LayY += (float)Math.Max(-4, Math.Min(4, Math.Round(flowY)));
+        }
+
+        private Vector3D _lastVelocity;
+
+        // Unit directions along the face's two place axes at a node's middle.
+        private static void Axes(int face, Node n, out Vector3D ex, out Vector3D ey)
+        {
+            ex = Vector3D.Normalize(FX[face] - n.N * Vector3D.Dot(FX[face], n.N));
+            ey = Vector3D.Normalize(FY[face] - n.N * Vector3D.Dot(FY[face], n.N));
+        }
+
+        private int NewTile()
+        {
+            if (_free.Count > 0) return _free.Pop();
+            // The store is full: let go of the photograph drawn longest ago (never one drawn this frame).
+            Shot worst = null;
+            foreach (Shot s in _shots.Values)
+                if (s.Seen < _frame && (worst == null || s.Seen < worst.Seen || s.Seen == worst.Seen && s.Key < worst.Key)) worst = s;
+            if (worst == null) return -1;
+            _shots.Remove(worst.Key);
+            if (worst.Node.Shot == worst) worst.Node.Shot = null;
+            if (worst.Was != null) { Free(worst.Was); worst.Was = null; }
+            return worst.TileAt;
+        }
+
+        private void Free(Shot s) { _free.Push(s.TileAt); }
+
+        // ---------------------------------------------------------------- the records
+
+        private void Lay()
+        {
+            Count = 0;
+            for (int i = 0; i < _want.Count && Count < MostLeaves; i++)
+            {
+                Want w = _want[i];
+                Shot own = w.Node.Shot;
+                // (What was taken in this frame counts; what counted before is still the same photograph unless it was replaced.)
+                if (own != null && (own == w.Own ? w.Counts : own.Taken == _v.Time)) { Put(w.Key, w.Node, own, 0); continue; }
+                // Its four children, if all have one.
+                if (!w.Net && LevelOf(w.Key) < 24)
+                {
+                    bool all = true;
+                    for (int k = 0; k < 4 && all; k++) { Node ch = Kid(w.Node, k); all = Counts(ch.Shot, ch, w.Dirs, w.Dist); }
+                    if (all && Count + 4 <= MostLeaves)
+                    {
+                        for (int k = 0; k < 4; k++) { Node ch = Kid(w.Node, k); Put(ch.Key, ch, ch.Shot, 1); }
+                        continue;
+                    }
+                }
+                // The nearest ancestor that has one.
+                Node a = w.Node;
+                Shot got = null;
+                while (a.Parent != null)
+                {
+                    a = a.Parent;
+                    if (Counts(a.Shot, a, w.Dirs, w.Dist)) { got = a.Shot; break; }
+                }
+                if (got != null) { got.Seen = _frame; Record(ref Leaves[Count++], w.Key, w.Node, got, 1f, 2); }
+                else Record(ref Leaves[Count++], w.Key, w.Node, null, 1f, 3);
+            }
+        }
+
+        private void Put(long key, Node n, Shot s, int kind)
+        {
+            s.Seen = _frame;
+            double since = _v.Time - s.Taken;
+            if (s.Was != null && since < ComeIn && Count + 2 <= MostLeaves)
+            {
+                float w = (float)(since / ComeIn);
+                s.Was.Seen = _frame;
+                Record(ref Leaves[Count++], key, n, s.Was, 1 - w, kind);
+                Record(ref Leaves[Count++], key, n, s, w, kind);
+                return;
+            }
+            if (s.Was != null && since >= ComeIn) { Free(s.Was); s.Was = null; }
+            Record(ref Leaves[Count++], key, n, s, 1f, kind);
+        }
+
+        // A record from the camera now. `s` null: a leaf with nothing yet (weight 0, ripe 0: the near rays draw it).
+        private void Record(ref MapLeaf m, long key, Node leaf, Shot s, float weight, int kind)
+        {
+            bool dirs = DirsOf(key);
+            int face = FaceOf(key), level = LevelOf(key);
+            m.What = (uint)(face | level << 4 | (dirs ? 1 << 10 : 0));
+            m.X = (uint)XOf(key);
+            m.Y = (uint)YOf(key);
+            m.LeafP0 = (Vector3)(dirs ? leaf.N : leaf.N * _rp - _v.Camera);
+            m.LeafScale = (float)leaf.Scale;
+            m.LeafA0 = (float)leaf.A0;
+            m.LeafB0 = (float)leaf.B0;
+            m.Rp = (float)_rp;
+            m.Spare1 = m.Spare2 = 0;
+            if (s == null)
+            {
+                m.P0 = m.From = m.Blown = m.Wind = Vector3.Zero;
+                m.A0 = m.B0 = m.Scale = m.G = m.LayX = m.LayY = m.Age = 0;
+                m.Weight = 0; m.Ripe = 0; m.Kind = 3; m.TileAt = 0xFFFFFFFF; m.ShotLevel = 0; m.Cut01 = m.Cut23 = m.Cut45 = m.Cut67 = 0;
+                return;
+            }
+            Node pn = s.Node;
+            int pl = LevelOf(s.Key);
+            double age = _v.Time - s.Taken;
+            m.P0 = (Vector3)(dirs ? pn.N : pn.N * _rp - _v.Camera);
+            m.A0 = (float)pn.A0;
+            m.B0 = (float)pn.B0;
+            m.Scale = (float)pn.Scale;
+            m.G = (float)(dirs ? pn.PlaceAngle : Math.PI / 2 * _rp / (Side * (double)(1 << pl)));
+            m.LayX = s.LayX;
+            m.LayY = s.LayY;
+            m.From = (Vector3)(_v.Camera - s.Ck);
+            m.Weight = weight;
+            m.Blown = (Vector3)(s.Wind * age);
+            m.TileAt = (uint)s.TileAt;
+            m.ShotLevel = (uint)pl;
+            m.Age = (float)age;
+            m.Cut01 = s.Halves[0];
+            m.Cut23 = s.Halves[1];
+            m.Cut45 = s.Halves[2];
+            m.Cut67 = s.Halves[3];
+            m.Ripe = 1;
+            m.Kind = kind;
+            m.Wind = (Vector3)s.Wind;
+        }
+
+        private static uint Halves(float a, float b) => (uint)HalfOf(a) | (uint)HalfOf(b) << 16;
+
+        /// <summary>A float as a half (round to nearest, no denormals kept), as HLSL's f32tof16 does it for these sizes.</summary>
+        public static ushort HalfOf(float v)
+        {
+            uint bits = new Bits { F = v }.U;
+            uint sign = bits >> 16 & 0x8000;
+            int e = (int)(bits >> 23 & 255) - 127 + 15;
+            uint m = bits & 0x7FFFFF;
+            if (e <= 0) return (ushort)sign;
+            if (e >= 31) return (ushort)(sign | 0x7BFF);
+            uint h = sign | (uint)e << 10 | m >> 13;
+            if ((m & 0x1FFF) > 0x1000 || (m & 0x1FFF) == 0x1000 && (h & 1) != 0) h++;
+            return (ushort)h;
+        }
+
+        [StructLayout(LayoutKind.Explicit)] private struct Bits { [FieldOffset(0)] public float F; [FieldOffset(0)] public uint U; }
+
+        /// <summary>Forgets every photograph (another planet, another depth of weather, a hot reload).</summary>
+        public void Forget()
+        {
+            _shots.Clear();
+            _nodes.Clear();
+            _free.Clear();
+            for (int n = Tiles - 1; n >= 0; n--) _free.Push(n);
+            _split.Clear();
+            _splitWas.Clear();
+            _lastTime = double.NaN;
+        }
+
+        /// <summary>The camera's velocity, for laying directions ahead (m/s, from the planet's middle).</summary>
+        public void Moving(Vector3D velocity) { _lastVelocity = velocity; }
+
+        public int Stored => _shots.Count;
+
+        // ---------------------------------------------------------------- the checks (tools/map-plan-check.ps1)
+
+        /// <summary>
+        /// The M0 proof, on the processor, one thread: (1) place to point and back in single floats against doubles within
+        /// 0.0003 of a place on planets of 10, 60, 1,000 and 6,371 km, from 6, 35 and 200 km up; (2) the plan of a frame in
+        /// 0.3 ms or less at 5, 9 and 34 km over the stock planet, flying at 300 m/s; (3) no leaf twice and every
+        /// photograph's tile its own. Lines of text; the last one says PASSED or FAILED.
+        /// </summary>
+        public static string[] SelfCheck()
+        {
+            var said = new List<string>();
+            int faults = 0;
+            var ci = CultureInfo.InvariantCulture;
+            void Must(bool holds, string what) { if (!holds) faults++; said.Add((holds ? "  ok     " : "  FAULT  ") + what); }
+
+            // (1) The sums.
+            var rnd = new Random(5);
+            foreach (double R in new[] { 10000.0, 61140.0, 1004100.0, 6371000.0 })
+                foreach (double over in new[] { 6000.0, 35000.0, 200000.0 })
+                {
+                    double g0 = Math.PI / 2 * R / 64;
+                    int L = Math.Max(0, (int)Math.Ceiling(Math.Log(g0 / (1.4 * 0.000976 * over), 2)));
+                    double worstThere = 0, worstBack = 0, worstLeaf = 0;
+                    for (int n = 0; n < 3000; n++)
+                    {
+                        int f = rnd.Next(6), k = 1 << L, x = rnd.Next(k), y = rnd.Next(k);
+                        Vector3D mid = Way(f, L, x + 0.5, y + 0.5);
+                        double z = Vector3D.Dot(mid, FZ[f]), a0 = Vector3D.Dot(mid, FX[f]) / z, b0 = Vector3D.Dot(mid, FY[f]) / z, scale = 64.0 * k * 2 / Math.PI;
+                        Vector3D cam = mid * (R + over) + new Vector3D(rnd.NextDouble() * 2 - 1, rnd.NextDouble() * 2 - 1, rnd.NextDouble() * 2 - 1) * over;
+                        Vector3D p0 = mid * R - cam;
+                        double px = rnd.NextDouble() * 72 - 4, py = rnd.NextDouble() * 72 - 4;
+                        Vector3D truth = Way(f, L, x + px / 64, y + py / 64) * R - cam;
+                        double g = Math.PI / 2 * R / (64.0 * k);
+                        Vector3 q = PointOfF(f, (float)a0, (float)b0, (float)scale, (Vector3)p0, (float)R, (float)px, (float)py);
+                        worstThere = Math.Max(worstThere, ((Vector3D)q - truth).Length() / g);
+                        Vector2 back = PlaceOfF(f, (float)a0, (float)b0, (float)scale, (Vector3)p0, (float)R, (Vector3)truth);
+                        worstBack = Math.Max(worstBack, Math.Max(Math.Abs(back.X - px), Math.Abs(back.Y - py)));
+                        // Doubles both ways must be exact.
+                        double dx, dy;
+                        PlaceOf(f, a0, b0, scale, p0, R, PointOf(f, a0, b0, scale, p0, R, px, py), out dx, out dy);
+                        worstLeaf = Math.Max(worstLeaf, Math.Max(Math.Abs(dx - px), Math.Abs(dy - py)));
+                    }
+                    Must(worstBack <= 0.0003 && worstLeaf <= 1e-6, string.Format(ci, "planet {0,7:0} km, {1,5:0} km up, level {2,2}: point to place in floats off {3:0.00000} places, place to point off {4:0.00000}, doubles both ways {5:0.0e0}",
+                        R / 1000, over / 1000, L, worstBack, worstThere, worstLeaf));
+                }
+
+            // (2) and (3) The plan, on the stock planet, flying level-ish at 300 m/s.
+            foreach (var h in new[] { 5000.0, 9000.0, 34000.0 })
+                foreach (double down in new[] { -30.0, -60.0 })
+                {
+                    var plan = new MapPlan();
+                    var v = StockView(h, down, 0);
+                    var times = new List<double>();
+                    var watch = new Stopwatch();
+                    int shots = 0, most = 0;
+                    bool twice = false, shared = false;
+                    for (int frame = 0; frame < 240; frame++)
+                    {
+                        v = StockView(h, down, frame / 120.0);
+                        watch.Restart();
+                        plan.Plan(v, 30000);
+                        watch.Stop();
+                        if (frame >= 120) times.Add(watch.Elapsed.TotalMilliseconds);
+                        shots += plan.ShotCount;
+                        most = Math.Max(most, plan.Count);
+                        var tiles = new HashSet<uint>();
+                        for (int i = 0; i < plan.Count; i++)
+                            if (plan.Leaves[i].Weight >= 1 && plan.Leaves[i].TileAt != 0xFFFFFFFF && plan.Leaves[i].Kind == 0 && !tiles.Add(plan.Leaves[i].TileAt)) shared = true;
+                        var keys = new HashSet<long>();
+                        for (int i = 0; i < plan.ShotCount; i++) if (!keys.Add(plan.Shots[i].Key)) twice = true;
+                    }
+                    times.Sort();
+                    double median = times[times.Count / 2], worst = times[times.Count * 9 / 10];
+                    Must(median <= 0.3, string.Format(ci, "{0,5:0.0} km over the ball, {1:0} deg down, 300 m/s: plan {2:0.000} ms (median, nine in ten under {3:0.000}); leaves in view {4} (ball {5}, directions {6}, net {7}, level of directions {8}, of the net {9}), nodes {10}, photographs {11} in 2 s, stored {12}, empty {13:0.00}",
+                        h / 1000, -down, median, worst, plan.Count, plan.BallLeaves, plan.DirectionLeaves, plan.NetLeaves, plan.DirectionLevel, plan.NetLevel, plan.Walked, shots, plan.Stored, plan.Empty) + "; last: " + plan.Phases);
+                    Must(!twice && !shared, "  no leaf asked twice in a frame, no two leaves of their own on one tile");
+                }
+
+            said.Add(faults == 0 ? "MAP PLAN CHECK PASSED" : "MAP PLAN CHECK FAILED (" + faults + ")");
+            return said.ToArray();
+        }
+
+        // The stock planet (low ground 60 km, weather 5,700 m deep), the owner's window, a camera at a height flying north at 300 m/s.
+        private static View StockView(double height, double downDeg, double time)
+        {
+            double low = 60000, rp = low + 0.2 * 5700;
+            Vector3D up = Vector3D.Normalize(new Vector3D(0.48, 0.31, 0.82)), east = Vector3D.Normalize(Vector3D.Cross(new Vector3D(0, 0, 1), up)), north = Vector3D.Cross(up, east);
+            Vector3D at = up * (rp + height) + north * (300 * time);
+            up = Vector3D.Normalize(at);
+            north = Vector3D.Normalize(Vector3D.Cross(up, east));
+            double a = downDeg * Math.PI / 180;
+            Vector3D ahead = north * Math.Cos(a) + up * Math.Sin(a), upward = up * Math.Cos(a) - north * Math.Sin(a);
+            double tanY = Math.Tan(35 * Math.PI / 180), tanX = tanY * 2740 / 1434.0;
+            return new View
+            {
+                Camera = at, Ahead = ahead, Right = Vector3D.Cross(ahead, upward), Upward = upward, Sun = Vector3D.Normalize(new Vector3D(0.4, 0.7, 0.3)),
+                TanX = tanX, TanY = tanY, Width = 2740, Height = 1434, Low = low, Depth = 5700, Time = time, Rate = 1,
+            };
+        }
+    }
+}

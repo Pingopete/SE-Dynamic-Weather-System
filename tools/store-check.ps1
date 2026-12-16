@@ -24,6 +24,8 @@
 #      in between, and after another planet. Each world has its own. What cannot be used begins afresh with one line in the
 #      log. How long a save holds the game's thread.
 #   4. What lies on the ground (GroundRecord.Keep.cs), on the same planet: the same, with snow and then rain set by hand.
+#      What lies on things (Scene.Keep.cs): ships, the player and the ground round the camera come back to the byte, with no time
+#      gone by; an old file without them loads without a word; a ship that is gone is dropped; a damaged section is set aside.
 #   5. How long it takes with a state of eight million bytes, as large as the weather model's.
 #
 # Nothing is read from or written to the player's own saves or the plugin's own folder: the game's folders are moved to the
@@ -420,6 +422,7 @@ static class StoreCheck
         TheNewWeather();
         TheWeather();
         TheGround();
+        TheThings();
         Costs();
 
         Say(_faults == 0 ? "STORE CHECK PASSED (" + _passed + " things)" : "STORE CHECK FAILED (" + _faults + " faults, " + _passed + " passed)");
@@ -1588,6 +1591,90 @@ static class StoreCheck
         Expect("another world with the same planet in it has nothing of it", GroundRecord.TestMeet() == bare);
         Leave();
         GroundRecord.Reset();
+        Logged();
+    }
+
+    // What lies on things (Scene.Keep.cs): three ships and the player, and the ground round the camera.
+    static void TheThings()
+    {
+        Say("What lies on things, kept with a world:");
+        string folder = World("Things");
+        MySession session = Load(folder, "Things", 1.0);
+        WorldStore.Update();
+        // (A file from a build before this one: something else of ours is kept in it, and nothing of things.)
+        new Thing("other", Text("other 1")).Start();
+        Save(session, "0");
+        Leave();
+        session = Load(folder, "Things", 1.0);
+        WorldStore.Update();
+        Logged();
+        Scene.TestMeet();
+        Expect("a world saved by an older build, whose file has no section for things: bare, and nothing said in the log", FileOf(Ours(folder)) != null && SectionOf(Ours(folder), "things") == null && Scene.TestTaken() == "nothing" && !Logged().Contains("Scene:"));
+        Scene.TestLay(5, 9000L, 9001L, 9002L, 9003L);
+        string saved = Scene.TestTaken();
+        byte[] packed = Scene.TestPacked();
+        Save(session, "1");
+        Scene.TestLay(6, 9000L, 9001L, 9002L, 9003L);
+        string later = Scene.TestTaken();
+        Expect("snow, wet and dust are laid on the ground, the player and three ships, and saved; then more (" + saved + "; " + later + ")", saved != "nothing" && saved.StartsWith("4 things", StringComparison.Ordinal) && later != saved);
+        Leave();
+        Scene.Reset();
+
+        session = Load(folder, "Things", 1.0);
+        WorldStore.Update();
+        Scene.TestMeet();
+        Expect("left without saving and loaded again, everything has on it what it had at the save, to the byte", Scene.TestTaken() == saved && Same(Scene.TestPacked(), packed));
+        string met = Scene.TestMetAgain();
+        Expect("no time has gone by: met again, nothing on any of them is less (" + met + ")", met.Length > 0 && met.Split(';').All(one => one.Length == 0 || one.EndsWith(" same", StringComparison.Ordinal)) && Same(Scene.TestPacked(), packed));
+        Expect("   and the log says so once", Times(Logged(), "Scene: what lay on 4 things") == 1);
+
+        // One of the ships is gone from the world.
+        Func<long, bool> exists = Scene.Exists;
+        Scene.Exists = id => id != 9002L;
+        int dropped = Scene.DropGone();
+        Scene.Exists = exists;
+        Expect("a ship that is no longer in the world is dropped, and only it (" + dropped + ")", dropped == 1 && Scene.TestTaken().StartsWith("3 things", StringComparison.Ordinal));
+        Save(session, "2");
+        Leave();
+        Scene.Reset();
+        session = Load(folder, "Things", 1.0);
+        WorldStore.Update();
+        Scene.TestMeet();
+        string three = Scene.TestTaken();
+        Expect("   and the next visit has three things, not four (" + three + ")", three.StartsWith("3 things", StringComparison.Ordinal));
+        Leave();
+        Scene.Reset();
+
+        // The section is damaged: cut short by ten bytes, the file itself sound.
+        WorldFile whole = FileOf(Ours(folder)), damaged = new WorldFile { World = whole.World, Played = whole.Played, Written = whole.Written, Build = whole.Build, Seed = whole.Seed };
+        foreach (WorldFile.Section section in whole.Sections)
+        {
+            if (section.Name != "things") { damaged.Sections.Add(section); continue; }
+            string why;
+            byte[] plain = section.Unpacked(out why);
+            byte[] cut = new byte[plain.Length - 10];
+            Buffer.BlockCopy(plain, 0, cut, 0, cut.Length);
+            damaged.Sections.Add(WorldFile.Section.Of("things", section.Version, cut).Packed());
+        }
+        File.WriteAllBytes(Ours(folder), damaged.ToBytes());
+        ClearAside();
+        Logged();
+        session = Load(folder, "Things", 1.0);
+        WorldStore.Update();
+        Scene.TestMeet();
+        string log = Logged();
+        Expect("a damaged section: everything begins bare, it is set aside, and the log says so once", Scene.TestTaken() == "nothing" && Aside() == 1 && Times(log, "It begins afresh") == 1 && Times(log, "\"things\"") >= 1);
+        foreach (string line in log.Split('\n').Where(l => l.Contains("It begins afresh"))) Say("         log: " + line.Substring(line.IndexOf("World store", StringComparison.Ordinal)).Trim().Replace(_work, "..."));
+        Leave();
+        Scene.Reset();
+        ClearAside();
+
+        session = Load(World("Things too"), "Things too", 1.0);
+        WorldStore.Update();
+        Scene.TestMeet();
+        Expect("another world has nothing of it", Scene.TestTaken() == "nothing");
+        Leave();
+        Scene.Reset();
         Logged();
     }
 

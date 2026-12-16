@@ -190,7 +190,7 @@ namespace WeatherSurfaces
 
                             // (It must stand well over its base and over the freezing height, tower clear of the lid with the height it has climbed itself,
                             // and have a good part of it in the cold. A freezing height under the base helps it no further than one at the base.)
-                            float charge = Sat((stands + Math.Min(ice, 0f)) / 0.35f - 0.2f) * Sat((stands - 1.1f * lid) / 0.25f) * Sat(1f - ice / 0.3f);
+                            float charge = Sat((stands + Math.Min(ice, 0f)) / 0.35f - 0.2f) * Sat((stands - 1.1f * lid) / 0.25f) * Sat(1f - ice / 0.3f) * CellRule.GoesOn(unstable);
                             charge *= charge;
                             if (charge < LeastCharge)
                                 continue;
@@ -221,7 +221,7 @@ namespace WeatherSurfaces
             if (strength <= 1f)
                 return 0f;
             float lid = Math.Max((c.Lid - c.Base) / depth, 0.02f), room = Math.Max((c.Top - c.Base) / depth, lid), stands = High(2, strength, lid, room, Math.Max(c.Unstable, 0f));
-            float ice = (c.Base - c.Freeze) / depth, charge = Sat((stands + Math.Min(ice, 0f)) / 0.35f - 0.2f) * Sat((stands - 1.1f * lid) / 0.25f) * Sat(1f - ice / 0.3f);
+            float ice = (c.Base - c.Freeze) / depth, charge = Sat((stands + Math.Min(ice, 0f)) / 0.35f - 0.2f) * Sat((stands - 1.1f * lid) / 0.25f) * Sat(1f - ice / 0.3f) * CellRule.GoesOn(c.Unstable);
             return stands < RainsFrom ? 0f : charge * charge;
         }
 
@@ -312,11 +312,9 @@ namespace WeatherSurfaces
         /// What a place has at a moment. `ground`: how high its ground stands over the planet's low ground, metres; `depth`:
         /// the weather depth, metres; `odds`: what the cells give the country round it (CellOdds.Of).
         ///
-        /// THE PLACE FOR THE CELLS THEMSELVES. `odds` and `lots` stand in for them. Once the cells are there (the cloud's own
-        /// track), a shower at a place is no longer chance: CloudAsk.Over(way, out here) says how hard it rains out of the cells
-        /// over it (here.Shower, against KindLimit.Shower), and CloudAsk.Storms(way, KindLimit.Hearing x depth, into) gives the
-        /// storms within hearing, each with its charge: KindLimit.FullStorm flashes a minute times that. Whoever has them sets Shower and Flashes from
-        /// those after this has been asked with lots of 1 (no shower, no storm).
+        /// `odds` and `lots` stand in for the cells themselves, which are only known one by one round the camera. There a shower at a
+        /// place is no chance: CloudAsk.Over(way, out here) says how hard it rains out of the cells over it (here.Shower, against
+        /// KindLimit.Shower), and CloudAsk.Flashes how often it flashes within hearing (WeatherWords.Report sets both).
         /// </summary>
         public static WeatherMoment At(ref Condition c, ref CellOdds odds, float ground, float depth, ref WeatherLots lots)
         {

@@ -2032,6 +2032,9 @@ float RainIn(float3 rel, float t, float pace, float3 along)
     // map alone came down through the gaps as well: in the clear middle of a ring of towers,
     // beside a cloud and not under it. So the cloud itself is asked, as drawn with all its
     // edges, low in it over where the drops set out: no cloud there, no rain from there.
+    // (The new cloud's rain goes by the cells that are drawn, and its rule has that in it already: see Rains in CloudSky.hlsl.
+    // The processor's has it too, so that what is seen falling, heard, and left on the ground is the same rain.)
+#ifndef NEW_WEATHER
     float3 over = normalize(from);
     float base = r + fallen - rainAbove;
     float h1, r1, o1;
@@ -2040,16 +2043,12 @@ float RainIn(float3 rel, float t, float pace, float3 along)
     // speed, and the whole curtain boiled. A drop that falls a kilometre does not land under the wisp it left.)
     // (Always over the place asked about, as well as over the base: a place above the base level has rain only if there
     // is cloud above IT. Without that, rain was drawn in the clear air over the top of a shallow cloud.)
-#ifndef NEW_WEATHER
     float above = Cloud(over * max(base + more.x * tuneB.y * 0.35, r + 60.0 * scaled3.y) + planet.xyz, false, t, h1, r1, o1);
     above = max(above, Cloud(over * max(base + more.x * tuneB.y * 0.9, r + 250.0 * scaled3.y) + planet.xyz, false, t, h1, r1, o1));
-#else
-    float above = Cloud(over * max(base + 0.02 * nestH.x, r + 60.0 * scaled3.y) + planet.xyz, false, t, h1, r1, o1);
-    above = max(above, Cloud(over * max(base + 0.06 * nestH.x, r + 250.0 * scaled3.y) + planet.xyz, false, t, h1, r1, o1));
-#endif
     rate *= saturate(above * 3.0);
     if (rate <= 0.0)
         return 0.0;
+#endif
 
     float ramp = rainRamp;      // (kept here: the looks at the cloud below ask nothing of the rain, but it is as well not to count on that)
     float rain = rate * 1.2e-3 * tall.y * ramp * exp(-fallen * dries / 400.0 * scaled3.z);
@@ -6076,6 +6075,7 @@ float4 PSVolumeCopy(VOut i) : SV_Target
             public Vector4 Falls, Falls2, FallsUp, FallsAt, RainWay;    // what is seen falling close to the camera (NoteFalls)
             public Vector3 FallsSide, FallsNorth;   // east and north where the camera is
             public float Flakes;                // how much of what is seen falling close by is drawn as snow, 0 to 1
+            public float DropKind;              // how large the drops of it are against the setting (WeatherState.DropKind; 0: as set)
             public float TrustSnow;             // the share of snow in what falls, as the keeping is told it
             public Vector4 FlashAt0, FlashAt1, FlashTo0, FlashTo1, FlashHue0, FlashHue1;    // lightning (Lightning.Fill)
             public float Rooms;                 // how many grids near by the rain is kept off by (RainStops)
@@ -6167,7 +6167,7 @@ float4 PSVolumeCopy(VOut i) : SV_Target
                 HerePos = frame.HerePos,
                 Falls = frame.Falls,
                 Falls2 = frame.Falls2,
-                Falls3 = new Vector4(Materials.Seen(use, frame.Flakes, m => m.Size), Materials.Seen(use, frame.Flakes, m => m.Shown),
+                Falls3 = new Vector4(Materials.Seen(use, frame.Flakes, m => m.Size) * MathHelper.Lerp(frame.DropKind > 0f ? frame.DropKind : 1f, 1f, frame.Flakes), Materials.Seen(use, frame.Flakes, m => m.Shown),
                     instead?.SkyLight ?? use.SkyLight, instead?.SkyLightKeeps ?? use.SkyLightKeeps),
                 FallsSide = new Vector4(frame.FallsSide.X, frame.FallsSide.Y, frame.FallsSide.Z, instead?.SkyMirror ?? use.SkyMirror),
                 FallsNorth = new Vector4(frame.FallsNorth.X, frame.FallsNorth.Y, frame.FallsNorth.Z, instead?.SkyMirrorSharp ?? use.SkyMirrorSharp),
@@ -6318,6 +6318,7 @@ float4 PSVolumeCopy(VOut i) : SV_Target
                 FallsAt = _fallsAt,
                 RainWay = _rainWay,
                 Flakes = _flakes,
+                DropKind = WeatherState.DropKind,
                 Rooms = RainStops.View != null ? RainStops.Count : 0,
                 RoomsLit = ShelterFeed.SealedView != null ? ShelterFeed.RoomCount : 0,
                 OverGround = WeatherState.OverGround,
@@ -7813,8 +7814,10 @@ float4 PSVolumeCopy(VOut i) : SV_Target
                 // carries a flake several times as far sideways as a drop). And each has its own settings for how many there
                 // are, how big, how far off they are drawn and the rest: what is used is the one's or the other's, or between
                 // the two for the few seconds one is turning to the other.
-                bool snowing = falling.Flakes > 0f;
-                _flakes += (falling.Flakes - _flakes) * Math.Min(1f, seconds * 0.7f);
+                // (Near freezing some of each: the flakes' share of what falls, by the same rule as what lands, WeatherState.FlakesWanted.)
+                float flakesWanted = WeatherState.FlakesWanted;
+                bool snowing = flakesWanted > 0f;
+                _flakes += (flakesWanted - _flakes) * Math.Min(1f, seconds * 0.7f);
                 if (_flakes < 0.003f && !snowing)
                     _flakes = 0f;
                 float asMany = Materials.Seen(use, _flakes, m => m.Many);
@@ -8453,6 +8456,13 @@ float4 PSVolumeCopy(VOut i) : SV_Target
                                 if (TestClockRate > 0f)
                                     Conditions.HoldClock(TestSceneClock + TestClockRate / 60.0 * (shot + TestStart), TestClockRate);
                                 CloudsRun(device, context, ref data, shot == 0 || !flicker, true);
+                                if (TestRainAgree > 0.5f)
+                                {
+                                    // (The maps are all that this one is for: see FallsCheck.Card.cs.)
+                                    string asked = FallsRun(device, context, out_, low);
+                                    Release();
+                                    return asked;
+                                }
                             }
                             else
                             {
@@ -9411,6 +9421,37 @@ float4 PSVolumeCopy(VOut i) : SV_Target
             return data;
         }
 
+        // A block of noise half as fine, and half as fine again, down to one lump: one after the other.
+        private static byte[] Halvings(byte[] block, int side)
+        {
+            int all = 0;
+            for (int s = side / 2; s > 0; s /= 2)
+                all += s * s * s * 4;
+            var into = new byte[all];
+            byte[] from = block;
+            int fromAt = 0, at = 0;
+            for (int wide = side, s = side / 2; s > 0; wide = s, s /= 2)
+            {
+                byte[] read = from;
+                int readAt = fromAt, writeAt = at, half = s, row = wide * 4, sheet = wide * wide * 4;
+                Parallel.For(0, half, z =>
+                {
+                    for (int y = 0; y < half; y++)
+                    for (int x = 0; x < half; x++)
+                    {
+                        int one = readAt + 2 * (z * sheet + y * row + x * 4), to = writeAt + (x + (y + z * half) * half) * 4;
+                        for (int c = 0; c < 4; c++, one++)
+                            into[to + c] = (byte)((read[one] + read[one + 4] + read[one + row] + read[one + row + 4] + read[one + sheet] + read[one + sheet + 4] + read[one + sheet + row] + read[one + sheet + row + 4] + 4) >> 3);
+                    }
+                });
+                from = into;
+                fromAt = at;
+                at += s * s * s * 4;
+            }
+
+            return into;
+        }
+
         // Blue noise: the numbers 0 to 1 laid out on a square that repeats, so that numbers close in
         // value are far apart on the square. Made by putting them down one at a time, lowest
         // first, each in the emptiest place left (the place furthest, all told, from every one
@@ -9679,18 +9720,24 @@ float4 PSVolumeCopy(VOut i) : SV_Target
             RainTops.Make(device);
             _mapStale = true;
 
-            fixed (byte* start = puff)
+            // (With smaller copies of itself, each half the last: the new cloud's edges read it as blurred as the cells of the picture are wide, see EdgeMoves. All else reads it as it is.)
+            byte[] blurred = Halvings(puff, PuffSide);
+            fixed (byte* start = puff, halves = blurred)
             {
+                var boxes = new System.Collections.Generic.List<DataBox> { new DataBox((IntPtr)start, PuffSide * 4, PuffSide * PuffSide * 4) };
+                byte* at = halves;
+                for (int side = PuffSide / 2; side > 0; at += side * side * side * 4, side /= 2)
+                    boxes.Add(new DataBox((IntPtr)at, side * 4, side * side * 4));
                 _puff = new Texture3D(device, new Texture3DDescription
                 {
                     Width = PuffSide,
                     Height = PuffSide,
                     Depth = PuffSide,
-                    MipLevels = 1,
+                    MipLevels = boxes.Count,
                     Format = Format.R8G8B8A8_UNorm,
                     Usage = ResourceUsage.Immutable,
                     BindFlags = BindFlags.ShaderResource,
-                }, new[] { new DataBox((IntPtr)start, PuffSide * 4, PuffSide * PuffSide * 4) });
+                }, boxes.ToArray());
             }
 
             _puffView = new ShaderResourceView(device, _puff);
