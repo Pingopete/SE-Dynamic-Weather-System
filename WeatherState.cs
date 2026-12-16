@@ -240,8 +240,6 @@ namespace WeatherSurfaces
             if (here == null)
             {
                 _coldAir = Vector3.Zero;
-                if (!WeatherSurfaces.NewWeather.Wanted)
-                    DropKind = 1f;
                 return;
             }
 
@@ -367,7 +365,6 @@ namespace WeatherSurfaces
         public static bool SkipClearAir = true;         // the walk strides over the clear air above the cloud, by a map of where cloud can be (off: it asks the cloud at every step, as it used to)
         public static float DetailBySteps = 0f;         // how strictly a size of noise has to be one the walk's steps can find to be there at all (0: not asked)
         // ---- the new weather system (the whole of it: model, cells, cloud, rain, lightning). New settings all, so that no old value comes in under a new meaning. ----
-        public static bool NewWeather;                 // the one switch: off, everything is as it was before
         public static float WxCellSize = 1f;           // how large the cells of rising air are, against what is real for the depth of the weather
         public static float WxCloudSolid = 1f;         // how thick the cloud is: how soon light is lost in it
         public static float WxCellLife = 1f;           // how long they live, the same
@@ -605,7 +602,7 @@ namespace WeatherSurfaces
                 // (With the new weather: the cloud that is overhead and the rain that falls here, as they are drawn. In the first
                 // seconds of every start, and while the cloud stands stopped, the cells have nothing to say: then the conditions here.)
                 Sky.HereNew here = Sky.NewHere;
-                float cover = here != null ? here.Cover : WeatherSurfaces.NewWeather.Wanted ? WeatherMap.HereLow : MathHelper.Clamp(WeatherMap.HereCloud * CloudCover, 0f, 1f);
+                float cover = here != null ? here.Cover : WeatherMap.HereLow;
                 float overhead = Math.Max(MathHelper.Clamp((cover - 0.3f) / 0.5f, 0f, 1f), MathHelper.Clamp((here != null ? RainHere : WeatherMap.HereRain) * 3f, 0f, 1f));
                 return overhead * MathHelper.Clamp(WeatherAir * 4f, 0f, 1f);
             }
@@ -718,8 +715,8 @@ namespace WeatherSurfaces
             RainDropAmountNow += MathHelper.Clamp(target - RainDropAmountNow, -0.25f, 0.25f);
         }
 
-        // How hard it rains here when the drawn rain cannot be asked: the old model's rain for its whole cell. With the new weather none: its rain comes out of a cloud, and there is none yet.
-        private static float RainUnknown => WeatherSurfaces.NewWeather.On ? 0f : WeatherMap.HereRain;
+        // How hard it rains here when the drawn rain cannot be asked: none. Rain comes out of a cloud, and there is none yet.
+        private const float RainUnknown = 0f;
 
         public static void UpdateFromGame()
         {

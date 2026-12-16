@@ -50,7 +50,7 @@ namespace WeatherSurfaces
             PlanetAir.Test = null;
             Planets.GivenOut(facts, SunPath.MadeUp, low);
             Resolved.Fresh();
-            var made = new WeatherMap { _new = true, _radius = radius, _name = survey.Name, _seed = TestSeed ^ NewMark, _span = facts.Span, _lowGround = low, _lowShare = (low - facts.MinRadius) / Math.Max(facts.Span, 1f), _time = time };
+            var made = new WeatherMap { _radius = radius, _name = survey.Name, _seed = TestSeed ^ NewMark, _span = facts.Span, _lowGround = low, _lowShare = (low - facts.MinRadius) / Math.Max(facts.Span, 1f), _time = time };
             made.GroundKnown();
             time.Weather = made;
             time.Seed = made._seed;

@@ -564,7 +564,7 @@ namespace WeatherSurfaces
         // The switches.
         public bool FallSpeedAuto, WindDirectionAuto, WindSpeedAuto, RainDropAmountAuto, RainDetailedSurfaces, RainVisor, VisorBreathAuto, RoofShelter, SkyModel, KeepWithWorld,
             HideStock, TypeAuto, IntensityAuto, BuildAuto, FadeAuto, SkyBeforeGlass, RunWhilePaused, ThunderMade, ThunderHeadphones, SkyDrive, OwnAir,
-            TintGameSun, CloudSunShadow, NewWeather, WxEdges, WxShowLooks, LightVolume, GroundShadowFromVolume, TrustKeptStill, SteadyJoin, SmoothThinOutlines, SmoothOutlines, SkipClearAir,
+            TintGameSun, CloudSunShadow, WxEdges, WxShowLooks, LightVolume, GroundShadowFromVolume, TrustKeptStill, SteadyJoin, SmoothThinOutlines, SmoothOutlines, SkipClearAir,
             AirGrid, PrecipSlantAuto, StarFade, RainGlassOnly, VanillaIndoors, ShelterEnabled, TerrainEnabled, DebugView;
 
         // The choices: which of a list, counted from 0. (Type is what is falling: WeatherState.TypeSnow and the rest.)
@@ -573,7 +573,6 @@ namespace WeatherSurfaces
 
         // Every value above again as a number, in the table's order: for telling whether anything has changed.
         private float[] _values;
-        private bool _isNew;                        // worked out for the new weather
 
         private static readonly object Gate = new object();
         private static volatile Resolved _now;
@@ -596,7 +595,7 @@ namespace WeatherSurfaces
                 Resolved now = _now, into = _spare ?? (_spare = new Resolved { _values = new float[_bound.Length] });
                 PlanetFactors factors = PlanetFactors.For(Planets.Now, _wished == null ? 1f : MathHelper.Clamp(_wished.GetNumber(), _wished.Min, _wished.Max));
                 PlanetAir air = Planets.Now.Sky?.Air ?? PlanetAir.Stock;
-                bool isNew = WeatherSurfaces.NewWeather.Wanted, changed = now == null || !now.Planet.SameAs(factors) || !ReferenceEquals(now.Air.Of, air) || now._isNew != isNew;
+                bool changed = now == null || !now.Planet.SameAs(factors) || !ReferenceEquals(now.Air.Of, air);
                 into.Planet = factors;
                 for (int n = 0; n < _bound.Length; n++)
                 {
@@ -634,9 +633,7 @@ namespace WeatherSurfaces
 
                 into.Air = AirTint.For(air, into.PlanetSky);
                 into.AirDepth *= into.Air.Depth;
-                into._isNew = isNew;
-                if (isNew)
-                    into.PrecipDensity = Rains(into.PrecipDensity);
+                into.PrecipDensity = Rains(into.PrecipDensity);
                 _spare = null;
                 _now = into;
                 return into;

@@ -101,7 +101,8 @@ public static class WsMenuCheck
         public void Switch(bool on)
         {
             Type state = Sky.Assembly.GetType("WeatherSurfaces.WeatherState");
-            state.GetField("NewWeather", All).SetValue(null, on);
+            FieldInfo theSwitch = state.GetField("NewWeather", All);     // (none since the old weather was taken out)
+            if (theSwitch != null) theSwitch.SetValue(null, on);
             foreach (string name in new[] { "SkyModel", "HideStock", "SkyDrive" })
                 state.GetField(name, All).SetValue(null, true);
         }

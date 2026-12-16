@@ -37,7 +37,6 @@ namespace WeatherSurfaces
                 foreach (string part in parts.Split(new[] { ' ', ',' }, StringSplitOptions.RemoveEmptyEntries))
                     try
                     {
-                        Sky.TestNew = 1f;
                         Sky.TestScene = Sky.TestRainAgree = 0f;
                         Conditions.Clear();
                         CloudCells.Clear();
@@ -538,13 +537,9 @@ namespace WeatherSurfaces
             Judge(loud[0] < 0.5f * loud[1] && loud[1] < loud[3], "a drizzle is hardly heard, and a hard shower is the loudest");
             WeatherState.SettleForCheck(new Sky.HereNew());
             Judge(Math.Abs(WeatherState.DropKind - size[3]) < 0.01f, "when the rain is over the drops that are still about keep their size");
-            Sky.TestNew = -1f;
-            WeatherState.SettleForCheck(null);
-            Judge(WeatherState.DropKind == 1f, "and with the old weather all drops are as the owner has set them");
-            Sky.TestNew = 1f;
         }
 
-        // ---- either weather by itself ----------------------------------------------------------------------------------------
+        // ---- the weather by itself ----------------------------------------------------------------------------------------
 
         // What the menu's line and /ws weather say: right under a shower, and beside it.
         private static void InWords()
@@ -579,7 +574,7 @@ namespace WeatherSurfaces
 
         private static void Mixed()
         {
-            Say("Nothing of the one weather while the other runs, and nothing without air:");
+            Say("The weather is known at the camera, and nothing of it without air:");
             Scene(10, Middle, CellRule.StockDepth);
             using (ConditionsView view = Conditions.Take())
                 CloudCells.Step(view, Middle, 0f, 3200f, 5, true);
@@ -589,15 +584,6 @@ namespace WeatherSurfaces
             float all = Lightning.AllInReach(camera, out int storms, out _);
             Judge(storms > 0 && all > 0f, storms + " storms in reach, " + N(all, "0.00") + " strong in all");
             InWords();
-
-            Sky.TestNew = -1f;
-            Resolved.Fresh();
-            Sky.NoteNewHere(camera);
-            Judge(Sky.NewHere == null, "switched back to the old weather, nothing of the new is known there");
-            CloudShowers.Update();
-            Judge(CloudShowers.Now == null, "and there is no map of its showers");
-            Sky.TestNew = 1f;
-            Resolved.Fresh();
 
             // The camera on a moon without air beside the planet.
             Sky.TestMoon = 130f;

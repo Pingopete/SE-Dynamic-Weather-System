@@ -16,7 +16,7 @@
 # This is the first list: does it run, does it look like the pictures made outside the game, and what does it cost in the dry, above cloud and in the rain, at the draw scale the owner plays at. Some eight minutes with the start of
 # the game and the loading of the world.
 
-settings newWeather:1 cloudScale:8 cloudFrames:1 skyShow:0
+settings cloudScale:8 cloudFrames:1 skyShow:0
 
 dry        place=plain settle=20                             # the ground to the horizon in fair weather
 without    place=same set=skyModel:0,ownAir:0 settle=6       # the same place without our sky: what the game costs by itself
@@ -31,4 +31,3 @@ slope      place=slope settle=8                              # and steep ground
 fog        place=infog|fog
 flight     place=deck|plain fly=150 pictures=3 every=0.5     # in flight
 dry-again  place=plain settle=10                             # the same cost as at the start?
-old        place=same set=newWeather:0 settle=20             # the old weather at that place. (Take this line out together with the old weather.)

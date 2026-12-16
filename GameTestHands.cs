@@ -853,11 +853,9 @@ namespace WeatherSurfaces
                 WeatherMap now = _now;
                 if (!WeatherState.SkyModel)
                     return null;
-                if (now._new != NewWeather.On)
-                    return "the weather to change over";
                 if (!now._started)
                     return "the ground of the planet to be read";
-                if (now._new ? now._air == null || now._runInNew > 0 : now._runIn > 0)
+                if (now._air == null || now._runInNew > 0)
                     return "the planet's first weather";
                 return Conditions.Stands(now._key, now._seed, Stopwatch.GetTimestamp(), out _, out _) ? null : "the weather to be given out";
             }

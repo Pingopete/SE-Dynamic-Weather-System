@@ -60,7 +60,7 @@ namespace WeatherSurfaces
         {
         }
 
-        public override string Settings() => "cloudScale=8\nnewWeather=1\n";
+        public override string Settings() => "cloudScale=8\n";
 
         public override string Settings(string all, List<string> more)
         {

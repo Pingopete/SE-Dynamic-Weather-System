@@ -101,7 +101,7 @@ namespace WeatherSurfaces
             ground.MakeUp();
             if (!string.IsNullOrEmpty(Sky.TestGround))
                 GroundSurvey.Open(Sky.TestGround, Planets.Now.Sky.Key);
-            var made = new WeatherMap { _new = true, _radius = ground._radius, _name = "made up", _seed = TestSeed ^ NewMark, _time = time };
+            var made = new WeatherMap { _radius = ground._radius, _name = "made up", _seed = TestSeed ^ NewMark, _time = time };
             made.Inherit(ground);
             made.GroundKnown();
             time.Weather = made;

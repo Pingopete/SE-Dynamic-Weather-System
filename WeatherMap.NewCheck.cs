@@ -15,7 +15,7 @@ namespace WeatherSurfaces
     {
         private static WeatherMap MadeUpNew()
         {
-            var made = new WeatherMap { _new = true };
+            var made = new WeatherMap ();
             made.MakeUp();
             made._air.Threads = QuickThreads;       // (the result is the same for any number of them, which is checked below)
             return made;
@@ -35,7 +35,7 @@ namespace WeatherSurfaces
         /// The same as StateCheck, for the new weather: it is run `first` steps, copied out, made again as a new object and run `then` steps
         /// more, and has to come out the same, bit for bit, as without the break; then with one thing spoiled each time, which has to show.
         /// Besides: with another number of threads; part of the way to a finer reading of the ground; in the middle of a quick start; pressed as a
-        /// planet that has been left is kept. And a state of today's weather is still read, and is told from the new one's.
+        /// planet that has been left is kept. And a state of the old weather system is refused.
         /// </summary>
         private static string StateCheckNew(int first, int then)
         {
@@ -64,7 +64,7 @@ namespace WeatherSurfaces
                 said.Append("  " + first + " steps, then copied out: " + begun.Print() + ", " + begun._air.SinceKept + " steps after the carried fields were last kept (they are every " + begun._air.Hold + ")\n");
 
                 WeatherMap back = Unpack(middle, out string why);
-                Line(back != null && back._new, "the bytes are made into a new weather again" + (back == null ? " (" + why + ")" : string.Empty));
+                Line(back != null, "the bytes are made into a new weather again" + (back == null ? " (" + why + ")" : string.Empty));
                 if (back == null)
                     return said.ToString();
                 Line(!ReferenceEquals(back._air, begun._air) && !ReferenceEquals(back._air.Warm, begun._air.Warm) && !ReferenceEquals(back._land, begun._land) && !ReferenceEquals(back._sky, begun._sky),
@@ -187,13 +187,19 @@ namespace WeatherSurfaces
                         + quickly + " quick steps, the clock " + off.ToString("0", CultureInfo.InvariantCulture) + " s past the moment, cloud over " + (100.0 * cover).ToString("0", CultureInfo.InvariantCulture) + "% of it");
                 }
 
-                // The two weathers' states beside each other: each is read for what it is, and neither is taken for the other.
-                WeatherMap today = new WeatherMap();
-                today.MakeUp();
-                today.Advance(5);
-                byte[] old = today.Pack();
-                WeatherMap oldBack = Unpack(old, out _);
-                Line(oldBack != null && !oldBack._new && Unlike(old, oldBack.Pack()).Length == 0, "a state of today's weather is still read, as today's weather");
+                // A state of the old weather system, which is no more, is refused with a reason, and not taken for the new one's.
+                byte[] oldLayout;
+                using (var stream = new MemoryStream())
+                using (var w = new BinaryWriter(stream, Encoding.UTF8))
+                {
+                    w.Write(PackMagic);
+                    w.Write(PackLayout);
+                    Block(w, "planet", o => { o.Write(0L); o.Write(TestSeed); o.Write(60000f); o.Write("made up"); });
+                    w.Flush();
+                    oldLayout = stream.ToArray();
+                }
+
+                Line(Unpack(oldLayout, out why) == null && why.IndexOf("old weather", StringComparison.Ordinal) >= 0, "a state of the old weather system is refused (" + why + ")");
                 byte[] other = (byte[])middle.Clone();
                 other[4] ^= 0x40;
                 Line(Unpack(other, out why) == null, "bytes of another layout are refused (" + why + ")");
@@ -211,8 +217,8 @@ namespace WeatherSurfaces
         }
 
         /// <summary>
-        /// The switch thrown while the weather runs on its own thread, as in the game: to the new weather, back, and what comes of an error in the
-        /// new model; and a planet left and come back to. (What the game's thread does in all of this is done here, on the thread that calls.)
+        /// The weather run on its own thread, as in the game: begun, stepped by the clock and told; what comes of an error in the model;
+        /// and a planet left and come back to. (What the game's thread does in all of this is done here, on the thread that calls.)
         /// </summary>
         public static string SwitchCheck()
         {
@@ -226,61 +232,50 @@ namespace WeatherSurfaces
                 return there();
             }
 
-            byte[] Of(WeatherMap model)
-            {
-                lock (model.Stepping)
-                    return model.Pack();
-            }
-
-            void Give(WeatherMap model, double seconds)
-            {
-                lock (Time)
-                    model._owed += seconds;
-            }
-
             bool Told(WeatherMap model)
             {
                 using (ConditionsView now = Conditions.Take())
                     return now.Weather && now.New.Seed == model._seed;
             }
 
+            // Begun as Begin begins a planet's weather that the world has nothing of: on the made-up planet's ground, from a clear sky, by a quick start.
+            WeatherMap Fresh(WeatherMap ground)
+            {
+                _generation++;
+                var begun = new WeatherMap { _key = ground._key, _radius = ground._radius, _seed = TestSeed ^ NewMark, _name = "made up" };
+                begun.Inherit(ground);
+                begun.GroundKnown();
+                _now = begun;
+                Conditions.Clear();
+                int generation = _generation;
+                Task.Factory.StartNew(() => begun.Run(generation, begun._seed, false), TaskCreationOptions.LongRunning);
+                return begun;
+            }
+
             WeatherMap was = _now;
-            float testNew = Sky.TestNew, fault = Sky.TestFault, times = Sky.TestFaultTimes, held = Sky.TestFaultClock, speed = WeatherState.SkySpeed;
+            float fault = Sky.TestFault, times = Sky.TestFaultTimes, held = Sky.TestFaultClock, speed = WeatherState.SkySpeed;
             CultureInfo c = CultureInfo.InvariantCulture;
             try
             {
                 Faults.Clear(Faults.NewModel);
-                Sky.TestNew = -1f;
-                var today = new WeatherMap();
-                today.MakeUp();
-                today.Advance(20);
-                _now = today;
-                Conditions.Clear();
-                int mine = ++_generation;
-                Task.Factory.StartNew(() => today.Run(mine, today._seed, true), TaskCreationOptions.LongRunning);
-                Give(today, 5 * StepSeconds + 1);
-                Line(Until(() => today._clock >= 25 * StepSeconds, 20.0) && Until(() => Told(today), 5.0), "today's weather runs on its own thread, and is told");
-
-                // On.
-                Sky.TestNew = 1f;
+                var ground = new WeatherMap();
+                ground.MakeUp();
+                WeatherState.SkySpeed = 0f;
                 long began = Stopwatch.GetTimestamp();
-                Change(null);
-                WeatherMap fresh = _now;
-                byte[] stood = Of(today);
+                WeatherMap fresh = Fresh(ground);
                 bool there = Until(() => Told(fresh), 60.0);
                 double took = (Stopwatch.GetTimestamp() - began) / (double)Stopwatch.Frequency;
-                Line(there && fresh._new && took < 12.0, "switched on, the new weather is there after " + took.ToString("0.0", c) + " s, of which " + fresh._runInWhole + " quick steps on " + QuickThreads + " threads (with whatever else this PC is doing)");
-                // (The new weather keeps its own time by the computer's clock, at the time speed: WeatherMap.Pace.cs. Its ways are looked at closely by tools\pace-check.ps1.)
+                Line(there && took < 12.0, "begun, the weather is there after " + took.ToString("0.0", c) + " s, of which " + fresh._runInWhole + " quick steps on " + QuickThreads + " threads (with whatever else this PC is doing)");
+                // (The weather keeps its own time by the computer's clock, at the time speed: WeatherMap.Pace.cs. Its ways are looked at closely by tools\pace-check.ps1.)
                 WeatherState.SkySpeed = 120f;
                 double from = fresh._clock;
                 began = Stopwatch.GetTimestamp();
-                Give(today, 3 * StepSeconds);
                 bool went = Until(() => fresh._clock >= from + 3.0 * fresh._ordinary, 20.0);
                 took = (Stopwatch.GetTimestamp() - began) / (double)Stopwatch.Frequency;
                 Line(went && took > 0.5 && Until(() => fresh._air.Threads == 1, 5.0), "and steps by the clock, " + fresh._ordinary.ToString("0", c) + " s at a time, on one thread: three of them in " + took.ToString("0.0", c) + " s at time speed 120");
                 WeatherState.SkySpeed = 0f;
                 Line(Until(() => Conditions.Stands(0L, fresh._seed, Stopwatch.GetTimestamp(), out double shown, out double newest) && newest == fresh._clock && shown < newest, 5.0), "each step is told: the newest of the conditions are those of its clock, ahead of what is shown");
-                // (The map for today's drawing is handed over twice a second, and is only another one after a step.)
+                // (The map for the drawing is handed over twice a second, and is only another one after a step.)
                 int Maps()
                 {
                     lock (Sync)
@@ -299,41 +294,23 @@ namespace WeatherSurfaces
                 int after = Maps() - first - between, steps = (int)Math.Round((fresh._clock - from) / fresh._ordinary);
                 Line(between == 0 && steps > 0 && after == steps, "the drawing is told of another map at each step and not in between (" + between + " in 1.4 s held, and then " + after + " with " + steps + (steps == 1 ? " step)" : " steps)"));
                 WeatherState.SkySpeed = 120f;
-                Line(Same(stood, Of(today)) || Unlike(stood, Of(today)) == "clock", "today's weather does not step meanwhile, though it is given time");
-                lock (Time)
-                    today._owed = 0.0;
-                stood = Of(today);
 
-                // Off.
-                var weak = new WeakReference(fresh._air);
-                Sky.TestNew = -1f;
-                Change(null);
-                Line(ReferenceEquals(_now, today) && Unlike(stood, Of(today)).Length == 0 && Until(() => Told(today), 5.0), "switched off, today's weather goes on from where it stood, and is told again");
-                fresh = null;
-                bool gone = Until(() => { GC.Collect(); GC.WaitForPendingFinalizers(); return !weak.IsAlive; }, 10.0);
-                Line(gone, "and nothing of the new weather's is held in memory");
-                double at = today._clock;
-                Give(today, 2 * StepSeconds + 1);
-                Line(Until(() => today._clock >= at + 2 * StepSeconds, 20.0), "and it steps again");
-
-                // An error in the new model.
-                Sky.TestNew = 1f;
-                Change(null);
-                WeatherMap failing = _now;
+                // An error in the model.
+                WeatherMap failing = Fresh(ground);
                 Until(() => Told(failing), 60.0);
                 Sky.TestFaultClock = 1000f;
                 Sky.TestFaultTimes = 1f;
                 Sky.TestFault = 13f;
                 // (It stands still, and the game thread's watch begins it again: looked at closely by StopCheck, in tools\fault-check.ps1.)
-                Line(Until(() => Faults.NewModel.Stopped && _died == _generation, 10.0) && NewWeather.On && ReferenceEquals(_now, failing), "an error in the new model stops it (" + Faults.NewModel.Message + "), and no other weather takes its place");
+                Line(Until(() => Faults.NewModel.Stopped && _died == _generation, 10.0) && ReferenceEquals(_now, failing), "an error in the model stops it (" + Faults.NewModel.Message + "), and no other weather takes its place");
                 Sky.TestFault = 0f;
                 Sky.TestFaultClock = 1004f;
                 Watch();
-                Line(ReferenceEquals(_now, failing) && Faults.NewModel.Stopped, "4 s on the new model is still stopped");
+                Line(ReferenceEquals(_now, failing) && Faults.NewModel.Stopped, "4 s on the model is still stopped");
                 Sky.TestFaultClock = 1006f;
                 Watch();
                 WeatherMap here = _now;
-                Line(here._new && !ReferenceEquals(here, failing) && Until(() => Told(here), 60.0) && !Faults.NewModel.Stopped, "6 s on the watch begins it again, afresh, and it is told");
+                Line(!ReferenceEquals(here, failing) && Until(() => Told(here), 60.0) && !Faults.NewModel.Stopped, "6 s on the watch begins it again, afresh, and it is told");
 
                 // The planet is left, and come back to, by way of what the world keeps of it. (Held meanwhile, so that the two can be laid
                 // beside each other. This is for the threads: all the rest of the keeping is looked at by tools\store-check.ps1.)
@@ -364,7 +341,6 @@ namespace WeatherSurfaces
             {
                 _generation++;
                 Thread.Sleep(100);
-                Sky.TestNew = testNew;
                 Sky.TestFault = fault;
                 Sky.TestFaultTimes = times;
                 Sky.TestFaultClock = held;

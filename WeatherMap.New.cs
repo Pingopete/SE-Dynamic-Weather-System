@@ -13,20 +13,12 @@ namespace WeatherSurfaces
 {
     // The new weather model (AirModel*.cs), given the life today's has.
     //
-    // A WeatherMap is one planet's weather, and is either today's or the new: never both. The new one is the same kind of object
-    // to everybody who asks (the front answers from the object in hand, whichever it is), with the new model inside it. The
-    // new model tells the conditions itself, all of them. The fields of today's model are then filled from it as well, by the
-    // rules of OldFields below, so that whatever goes by those (today's cloud, rain, sound, the wet and the snow on the
-    // ground, the menu) goes on working under the new weather until it has been given its own new part.
-    //
-    // Which of the two runs is NewWeather.On, asked once an update on the game's thread (Update, in WeatherMap.cs). Switched
-    // on: today's weather stops where it stands and is put aside, and the new begins. Switched off: today's goes on from where
-    // it stood, and how the new one was last seen stays with the world (WeatherMap.KeepNew.cs), to go on from when it is switched
-    // on again. If the new model stops on an error, On says no as well, and today's weather takes its place until the new one is
-    // tried again (Faults.NewModel).
+    // A WeatherMap is one planet's weather, with the model inside it. The model tells the conditions itself, all of them. The
+    // fields of the older kind are still filled from it, by the rules of OldFields below, for what goes by them (the map handed
+    // to the drawing, the menu's views) until each has a source of its own. If the model stops on an error, the weather stands
+    // still as it was, is drawn as ever, and is begun again when its wait is over (Watch, BeginAgain; Faults.NewModel).
     internal sealed partial class WeatherMap
     {
-        private bool _new;                          // this is a planet's new weather
         private AirModel _air;                      // its model: null until its stepping thread has made it
         private AirGround _land;                    // the ground as the model has it,
         private AirSun _sky;                        // and the sun
@@ -35,7 +27,6 @@ namespace WeatherSurfaces
         private int _runInWhole;                    // of so many
         private float _ordinary;                    // seconds in one of its ordinary steps
         private double _toldClock = double.NaN;     // the step that the conditions and the fields of today's kind were last filled from
-        private WeatherMap _aside;                  // today's weather, as it stood when the new was switched on
 
         // The new weather has a chance of its own: the planet's number with this laid over it, and the world's (SeedNew). So the two
         // weathers of one planet are told apart by whoever draws lots for them, and one shown after the other is taken for what it
@@ -66,58 +57,7 @@ namespace WeatherSurfaces
 
         private static int QuickThreads => MathHelper.Clamp(Environment.ProcessorCount / 4, 1, 4);      // (never more than a quarter of what the processor has)
 
-        // ---- which weather runs (game thread) ---------------------------------------------------------------------
-
-        // The other weather from here on, on the same planet: the switch was thrown, or the new model stopped on an error, or it
-        // is to be tried again.
-        private static void Change(MyPlanet planet)
-        {
-            WeatherMap was = _now;
-            if (was._new)
-            {
-                LetGo();            // (what the world keeps of the new weather is how it is seen now: from there it goes on when it is switched on again)
-                WeatherMap aside = was._aside;
-                was._aside = null;
-                if (aside == null)
-                {
-                    Begin(planet);
-                    return;
-                }
-
-                _generation++;
-                _died = -1;
-                Faults.Clear(Faults.ModelSteps);
-                aside._handedUse = null;        // (its conditions are to be given out again, though its clock has not moved)
-                _now = aside;
-                Keep(false, aside._key, aside._seed, aside._radius, aside);     // (saved with the world again from here on)
-                int old = _generation;
-                OnItsOwn(() => aside.Run(old, aside._seed, true));
-                Plugin.Log("Weather model: the old weather goes on from where it stood.");
-                return;
-            }
-
-            if (!was._started)
-            {
-                // (It was still reading the ground: the reading is begun again for the new one.)
-                Begin(planet);
-                return;
-            }
-
-            _generation++;  // (before it is let go: see Stop)
-            LetGo();        // (what the world keeps of today's weather is how it stands now, until it goes on)
-            _died = -1;
-            Faults.Clear(Faults.ModelSteps);
-            // (What the world has of it, from before it was last switched off or from an earlier visit; or else it begins.)
-            ulong seed = SeedNew(was._seed);
-            WeatherMap begun = Keep(true, was._key, seed, was._radius, null) ?? new WeatherMap { _new = true, _key = was._key, _radius = was._radius, _seed = seed };
-            begun._name = was._name;
-            begun._aside = was;
-            begun.Inherit(was);
-            begun.GroundKnown();
-            _now = begun;
-            int generation = _generation;
-            OnItsOwn(() => begun.Run(generation, begun._seed, false));
-        }
+        // ---- beginning again (game thread) ---------------------------------------------------------------------
 
         // The new weather's stepping ended on an error and its wait is over (Watch): it is begun again on the same planet, from what
         // the world has of it (the first time how it was last seen; after that, afresh: Keep), or else from nothing.
@@ -127,7 +67,7 @@ namespace WeatherSurfaces
             _generation++;  // (before it is let go: see Stop)
             LetGo();
             _died = -1;
-            WeatherMap begun = Keep(true, was._key, was._seed, was._radius, null) ?? new WeatherMap { _new = true, _key = was._key, _radius = was._radius, _seed = was._seed };
+            WeatherMap begun = Keep(true, was._key, was._seed, was._radius, null) ?? new WeatherMap { _key = was._key, _radius = was._radius, _seed = was._seed };
             begun._name = was._name;
             begun.Inherit(was);
             begun.GroundKnown();
@@ -719,7 +659,7 @@ namespace WeatherSurfaces
 
         private static WeatherMap UnpackNew(Dictionary<string, byte[]> blocks)
         {
-            var model = new WeatherMap { _new = true, _land = new AirGround(), _sky = new AirSun() };
+            var model = new WeatherMap { _land = new AirGround(), _sky = new AirSun() };
             model._air = new AirModel { Land = model._land, Sun = model._sky };
             using (BinaryReader b = Open(blocks, "planet"))
             {

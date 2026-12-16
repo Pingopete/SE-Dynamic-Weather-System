@@ -1129,9 +1129,8 @@ static class StoreCheck
     static void TheNewWeather()
     {
         Say("The new weather, kept with a world:");
-        float speed = WeatherState.SkySpeed, newWeather = Sky.TestNew;
+        float speed = WeatherState.SkySpeed;
         CultureInfo c = CultureInfo.InvariantCulture;
-        Sky.TestNew = 1f;
         WeatherState.SkySpeed = 240f;
         try
         {
@@ -1319,7 +1318,6 @@ static class StoreCheck
         finally
         {
             WeatherMap.TestLeave();
-            Sky.TestNew = newWeather;
             WeatherState.SkySpeed = speed;
             ClearAside();
             Logged();
@@ -1405,8 +1403,7 @@ static class StoreCheck
     static void OldWorld()
     {
         Say("A world saved with the weather system before this one:");
-        float speed = WeatherState.SkySpeed, newWeather = Sky.TestNew;
-        Sky.TestNew = 1f;
+        float speed = WeatherState.SkySpeed;
         WeatherState.SkySpeed = 240f;
         try
         {
@@ -1439,7 +1436,6 @@ static class StoreCheck
         finally
         {
             WeatherMap.TestLeave();
-            Sky.TestNew = newWeather;
             WeatherState.SkySpeed = speed;
             ClearAside();
             Logged();
