@@ -63,6 +63,7 @@ namespace WeatherSurfaces
                         Reading();
                         lies = Weather(folder);
                         Falls();
+                        NearFalls(folder);
                         Nearby();
                     }
 
@@ -854,6 +855,106 @@ namespace WeatherSurfaces
             return store;
         }
 
+        // The rain as it is drawn (the old cloud's), on the finer squares: where it comes down hardest, two minutes of it on bare ground, with them and without.
+        private static void NearFalls(string folder)
+        {
+            var falls = new Sky.GroundFalls();
+            if (NewWeather.On || !falls.Take(Resolved.Now))
+                return;
+            Vector3 place = Vector3.Up;
+            float hardest = 0f;
+            for (int y = 24; y < GroundRecord.Tall - 24; y++)
+                for (int x = 0; x < GroundRecord.Wide; x += 2)
+                {
+                    Vector3 way = Conditions.Way(x, y);
+                    float here = falls.On(way);
+                    if (here <= hardest)
+                        continue;
+                    hardest = here;
+                    place = way;
+                }
+
+            const int Wide = 360;
+            const double Out = 11000.0;
+            var stores = new GroundRecord.Store[2];
+            var took = new double[2];
+            var maps = new List<KeyValuePair<string, Bitmap>>();
+            Action<string, Func<Vector3, Vector3>> map = (says, what) =>
+            {
+                if (string.IsNullOrEmpty(folder))
+                    return;
+                var made = new Bitmap(Wide, Wide, PixelFormat.Format32bppRgb);
+                for (int y = 0; y < Wide; y++)
+                    for (int x = 0; x < Wide; x++)
+                    {
+                        Vector3 held = what(Beside(place, (x + 0.5 - Wide / 2) * 2.0 * Out / Wide, (Wide / 2 - y - 0.5) * 2.0 * Out / Wide, Planets.Now.Sky.Radius)), colour = new Vector3(0.18f, 0.2f, 0.18f);
+                        colour = Vector3.Lerp(Vector3.Lerp(colour, new Vector3(0.1f, 0.35f, 0.9f), held.X), new Vector3(1f, 1f, 1f), held.Y);
+                        made.SetPixel(x, y, System.Drawing.Color.FromArgb((int)(colour.X * 255f), (int)(colour.Y * 255f), (int)(colour.Z * 255f)));
+                    }
+
+                maps.Add(new KeyValuePair<string, Bitmap>(says, made));
+            };
+            map("the rain as it is drawn coming down", way => new Vector3(Math.Min(falls.On(way) * 1.5f, 1f), 0f, 0f));
+            long asked = 0;
+            for (int n = 0; n < 2; n++)
+            {
+                GroundRecord.Reset();
+                stores[n] = Bare();
+                var passes = new List<double>();
+                for (int pass = 0; pass < 240; pass++)
+                {
+                    GroundRecord.Ask ask = AskOn(stores[n], place, stores[n].Radius + 2.0);
+                    ask.Near = n == 1 ? GroundRecord.NearMost : 0;
+                    ask.Player += 0.5;
+                    ask.Planet += 0.5;
+                    long was = GroundRecord.AskedFor, began = Stopwatch.GetTimestamp();
+                    GroundRecord.PassNow(ask);
+                    passes.Add(Ms(began));
+                    asked = GroundRecord.AskedFor - was;
+                }
+
+                passes.RemoveRange(0, 8);
+                passes.Sort();
+                took[n] = passes[passes.Count / 2];
+                map(n == 0 ? "wet ground after two minutes: the planet's cells alone" : "the same with the finer squares", way =>
+                {
+                    Lying lies = GroundRecord.At(way);
+                    return new Vector3(lies.Wet, lies.Snow, lies.Dust);
+                });
+            }
+
+            GroundRecord.Square outer = stores[1].Squares[0];
+            double with = 0.0, without = 0.0;
+            for (int j = 0; j < GroundRecord.Square.Parents; j++)
+                for (int i = 0; i < GroundRecord.Square.Parents; i++)
+                {
+                    int at = (outer.X / 4 + i) % GroundRecord.Wide + (outer.Y / 4 + j) * GroundRecord.Wide;
+                    with += (stores[1].Wet[at] + stores[1].Snow[at]) / 1024.0;
+                    without += (stores[0].Wet[at] + stores[0].Snow[at]) / 1024.0;
+                }
+
+            float apart = Apart(stores[1]);
+            Judge(without > 0.01 && Math.Abs(with / without - 1.0) < 0.06 && apart < 1e-5f, "where it is drawn coming down hardest (" + N(hardest, "0.00") + ") the finer squares leave as much of it as the planet's cells by themselves: " + N(with, "0.000") + " and " + N(without, "0.000")
+                + " on average after two minutes; every cell above is the mean of its sixteen to " + N(apart, "0.0000000"));
+            Say("  a whole pass there takes " + N(took[1], "0.0") + " ms of one thread, and " + N(took[0], "0.0") + " without the finer squares; " + asked + " places of theirs are asked about in each");
+            if (maps.Count == 0)
+                return;
+            using (var sheet = new Bitmap(Wide * maps.Count, Wide, PixelFormat.Format32bppRgb))
+            using (Graphics graphics = Graphics.FromImage(sheet))
+            using (var font = new Font("Segoe UI", 11f))
+            {
+                for (int n = 0; n < maps.Count; n++)
+                {
+                    graphics.DrawImage(maps[n].Value, n * Wide, 0, Wide, Wide);
+                    graphics.DrawString(maps[n].Key, font, Brushes.White, n * Wide + 6, 4);
+                    maps[n].Value.Dispose();
+                }
+
+                sheet.Save(Path.Combine(folder, "ground-near-rain.png"), ImageFormat.Png);
+                Say("  picture: ground-near-rain.png, the country round that place from above, 22 km across: the rain as it is drawn, and the wet ground it leaves");
+            }
+        }
+
         private static void Nearby()
         {
             float keptRadius = Sky.TestRadius, keptMountains = Sky.TestMountains;
@@ -985,6 +1086,25 @@ namespace WeatherSurfaces
                 byte[] one1 = GroundRecord.Pack(Shower(stands, true, walk, 1f, out _)), two1 = GroundRecord.Pack(Shower(stands, true, walk, 1f, out _));
                 double walked = Soaked(GroundRecord.Unpack(one1, out _));
                 Judge(one1.SequenceEqual(two1), "walked through twice the same way it comes out the same, bit for bit; and as much is soaked as for somebody who stood still (" + N(walked, "0.00") + " square km)");
+
+                // Somebody who stands still and somebody who wanders about, under the same shower: what they both have had under them all along is the same on every small cell.
+                GroundRecord.Store stood = GroundRecord.Unpack(kept, out _), wandered = Shower(stands, true, n => Beside(stands, 700.0 * Math.Sin(n * 0.03), 500.0 * Math.Sin(n * 0.047), 60000f), 1f, out _);
+                GroundRecord.Square mine = stood.Squares[stood.Squares.Length - 1], theirs = wandered.Squares[wandered.Squares.Length - 1];
+                int alike = 0, unlike = 0, wetOnes = 0;
+                for (int j = 24; j < GroundRecord.Square.Side - 24; j++)
+                    for (int i = 24; i < GroundRecord.Square.Side - 24; i++)
+                    {
+                        if (!theirs.Has(mine.X + i, mine.Y + j))
+                            continue;
+                        int at = GroundRecord.Square.At(mine.X + i, mine.Y + j);
+                        if (mine.Wet[at] == theirs.Wet[at])
+                            alike++;
+                        else
+                            unlike++;
+                        wetOnes += mine.Wet[at] > 0f ? 1 : 0;
+                    }
+
+                Judge(unlike == 0 && alike > 2000 && wetOnes > 300, "somebody who stands still and somebody who wanders 700 m to and fro have the same on all " + N(alike + unlike, "#,0") + " of the small cells they share, bit for bit (" + N(wetOnes, "#,0") + " of them wet): what lands does not go by where you are");
                 GroundRecord.Store taken = GroundRecord.Unpack(kept, out string why);
                 Judge(taken != null && taken.Squares.Length == fine.Squares.Length && taken.Squares.All(q => q.There) && GroundRecord.Pack(taken).SequenceEqual(kept), "the squares come back from the record's bytes as they were (" + N(kept.Length / 1e6, "0.0") + " MB in all)" + (why != null ? " (NO: " + why + ")" : string.Empty));
 

@@ -406,9 +406,10 @@ namespace WeatherSurfaces
 
         // How hard it comes down at so many places of one row, 0 to 1 each, into Falls: by the one rule there is (Comes).
         //
-        // (For whoever brings the showers of the new cloud to the ground: the map of them that Comes is to go by is as coarse as the
-        // planet's cells. Here they have to come from the cells of the cloud themselves, with CloudAsk asked for all these places in one,
-        // or a shower's track would be square.)
+        // (For whoever brings the showers of the new cloud to the ground: a map of them for the whole planet, for Comes to go by, is as
+        // coarse as the planet's own cells, and a shower's track would come out as a row of those here. Under the new cloud these places are to be
+        // asked of the cells of the cloud themselves, all of a row in one: CloudAsk.Over(places.Ways, ..., count), and what it says of
+        // steady rain, shower and drizzle put together by CloudFalls.Rate, times `amount`.)
         private static void ComesOn(Ask ask, Looks looks, Places places, int count, float amount)
         {
             for (int n = 0; n < count; n++)
