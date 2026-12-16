@@ -189,6 +189,8 @@ FallsTold PSFallsCheck(VOut i)
                     string about = string.Format(CultureInfo.InvariantCulture,
                         "{0:0.0} km off, square {1:0}: drawn {2:0.000}, processor {3:0.000}; cloud over it {4:0.00} and {5:0.00}, shower {6:0.00} and {7:0.00}, steady {8:0.00} and {9:0.00}, drizzle {10:0.00}; near the ground {11:0.000} and {12:0.000}, having set out as {13:0.000} {14:0} m off",
                         (ways[n] - foot).Length() * low / 1000f, card[n * 8 + 7], drawn, rate, card[n * 8 + 1], over.Under, card[n * 8 + 2], over.Shower, 0.6f * card[n * 8 + 3], CloudFalls.SteadyMost * over.Air.Steady, over.Air.Drizzle, near, falls, card[n * 8 + 5], card[n * 8 + 6]);
+                    if (offAir > 0.15 || off > 0.15)
+                        told.Lines.Add("far apart: " + about);
                     if (off > told.Worst)
                     {
                         told.Worst = off;
@@ -232,8 +234,12 @@ FallsTold PSFallsCheck(VOut i)
                             weight += there[n * 8 + 2];
                         }
 
+                    float apart = (Vector3.Normalize(sum / weight) - one.Way).Length() * low;
+                    if (apart > 300f)
+                        told.Lines.Add(string.Format(CultureInfo.InvariantCulture, "its middle is {0:0} m off: a cell of size {1}, {2:0.0} km away, {3:0} m wide and {4:0} m high, age {5:0.00}, rain {6:0.00} (drawn {7:0.00} at most), leaning {8:0.00}", apart, one.Kind,
+                            (one.Way - foot).Length() * low / 1000f, one.Radius, one.Height, one.Age, one.Rain, most, one.Lean.Length()));
                     told.Storms++;
-                    told.StormsOff = Math.Max(told.StormsOff, (Vector3.Normalize(sum / weight) - one.Way).Length() * low);
+                    told.StormsOff = Math.Max(told.StormsOff, apart);
                 }
             }
 
