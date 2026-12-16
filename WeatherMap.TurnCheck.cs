@@ -27,8 +27,11 @@ namespace WeatherSurfaces
             try
             {
                 // (Any other of the thirteen may be named as well: what it changes is counted as the cloud's.)
-                foreach (string control in only.Length > 0 ? only.Split(',') : new[] { "Moisture", "Heat", "LowsLikely", "Spin" })
+                // (And once more, Moisture in a weather that has just been taken up from the world's save: it has no copy of its state from far back.)
+                foreach (string named in only.Length > 0 ? only.Split(',') : new[] { "Moisture", "Heat", "LowsLikely", "Spin", "Moisture young" })
                 {
+                    string control = named.Split(' ')[0];
+                    bool young = named.EndsWith(" young", StringComparison.Ordinal);
                     TurnBack();
                     WeatherState.SkySpeed = pace;
                     Resolved.Fresh();
@@ -38,6 +41,20 @@ namespace WeatherSurfaces
                     _now = weather;
                     weather.Prepared(_generation);
                     weather.Passes(20.0);
+                    if (young)
+                    {
+                        // (As the world's save has it, and taken up again at once.)
+                        SeenWeather left = weather.AsSeen();
+                        var next = new MadeUpTime { World = time.World };
+                        weather = Unbegun(next);
+                        weather._seen = left;
+                        _now = weather;
+                        Conditions.Clear();
+                        weather.GoThrough(_generation);
+                        weather.Prepared(_generation);
+                        time = next;
+                        weather.Passes(20.0);
+                    }
 
                     Vector3 place = TestStormiest();
                     float[] before = Shown(weather, control);
@@ -68,7 +85,7 @@ namespace WeatherSurfaces
                         steps.Append(" " + at.ToString("0.#", c) + " s " + (100.0 * share).ToString("0", c) + "%,");
                     }
 
-                    Line(weather._turns == turns + 1 && twoThirds < 5.0, control + " to " + to.ToString("0.#", c) + " at time speed " + pace.ToString("0", c) + ": two thirds of the change shown " + twoThirds.ToString("0.0", c) + " s after it was let go of (the weather was brought round to it at "
+                    Line(weather._turns == turns + 1 && twoThirds < 5.0, control + (young ? ", in a weather just taken up from the world's save," : "") + " to " + to.ToString("0.#", c) + " at time speed " + pace.ToString("0", c) + ": two thirds of the change shown " + twoThirds.ToString("0.0", c) + " s after it was let go of (the weather was brought round to it at "
                         + over.ToString("0.0", c) + " s). Of the change after 25 s," + steps.ToString().TrimEnd(',') + ". It is " + whole.ToString("0.000", c) + " " + Unit(control) + ", and what the step in hand showed by itself in the first 0.6 s was "
                         + (100.0 * first / Math.Max(whole, 1e-12)).ToString("0", c) + "% of it");
 

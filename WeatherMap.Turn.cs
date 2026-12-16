@@ -113,10 +113,10 @@ namespace WeatherSurfaces
 
             if (_turning != null)
                 return GoesRound(generation);
-            if (_movedAt == 0L || now - _movedAt < (long)(StillFor * Stopwatch.Frequency))
+            if (_movedAt == 0L || now - _movedAt < (long)(StillFor * Stopwatch.Frequency) || !Begins(now))
                 return false;
             _movedAt = 0L;
-            return Begins(now);
+            return true;
         }
 
         private static void Controls(Resolved use, float[] into)
@@ -133,17 +133,41 @@ namespace WeatherSurfaces
             return true;
         }
 
-        // The run begins, if it can. True if it has.
+        // The run begins, if it can. True if it has. (False: it is tried again at the next look, until it can, or there is nothing to do.)
         private bool Begins(long now)
         {
             CultureInfo c = CultureInfo.InvariantCulture;
-            float speed = Speed;
-            if (speed * 20f >= 4f * _air.Crossing || _land.Moving || _past.Count == 0 || _ran.Count == 0 || !Conditions.Stands(_key, _seed, now, out double shown, out _))
+            if (Speed * 20f >= 4f * _air.Crossing)
+            {
+                _movedAt = 0L;      // (the weather comes round by itself as soon)
                 return false;
+            }
 
-            // From the newest step at or before what is shown (or the first there is), the steps are those of the weather that is shown.
-            int at = Math.Max(_ran.FindLastIndex(step => step.Clock <= shown), 0);
-            double to = _ran[at].Clock;
+            // (Not while a finer reading of the ground is being taken up, nor before the weather has taken a step of its own at or before what is shown: after a hot reload that is the next one.)
+            if (_land.Moving || !Conditions.Stands(_key, _seed, now, out double shown, out _))
+                return false;
+            // (A weather taken up from the world's save was put together from a copy of its state at a step, and has not taken that step itself: the save's own list has it.)
+            int at = _ran.FindLastIndex(step => step.Clock <= shown);
+            double to;
+            if (at >= 0)
+                to = _ran[at].Clock;
+            else
+                lock (_shelf)
+                {
+                    at = _taken.FindLastIndex(step => step.Clock <= shown);
+                    if (at < 0)
+                        return false;
+                    to = _taken[at].Clock;
+                }
+            if (_past.Count == 0)
+            {
+                // (Handed over by a hot reload, or taken up from the world's save, it has not taken a copy of its own yet: the state as it stands is one.)
+                var copy = new AirState();
+                copy.Take(_air);
+                _past.Add(copy);
+            }
+
+            // From the newest step at or before what is shown, the steps are those of the weather that is shown.
 
             var air = new AirModel { Land = _land, Sun = new AirSun(), Threads = QuickThreads };
             air.Sun.Axis = _sky.Axis;
@@ -160,8 +184,6 @@ namespace WeatherSurfaces
             double want = Math.Min(3.0 * air.Crossing, RunInMost * (double)air.Dt);
             AirState from = _past.FindLast(one => one.Clock <= to - want + 1.0) ?? _past[0];
             double back = to - from.Clock, way = back;
-            if (back < _ordinary)
-                return false;       // (nothing to go back to)
 
             // A weather that is young, as one just taken up from the world's save, has no copy so far back; and on a large planet the newest one that is
             // may be further back than there is time for. Its oldest copy (or the one before what is wanted) is taken then for the weather as it was
