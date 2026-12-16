@@ -101,6 +101,9 @@ namespace WeatherSurfaces
         // is next to the middling one (a bell curve, as the cells draw it), over how surely its patch has one, and over its life.
         private const float RainsFrom = 0.26f, Strongest = 2.2f;
 
+        // Cells are sized as if the air rose at least so hard, so that where it is still there is the cloud that was asked for (CellRule.Still).
+        private const float Still = 0.35f;
+
         // The least charge a cell counts as a storm with (CloudAsk.Storms).
         private const float LeastCharge = 0.03f;
         private const int Bells = 11, Ages = 8, Keeps = 5;
@@ -134,8 +137,8 @@ namespace WeatherSurfaces
         public static CellOdds Of(ref Condition c, float depth)
         {
             var odds = new CellOdds();
-            float low = Sat(c.Low), rising = Math.Max(c.Rising, 0f);
-            if (low <= 0.002f || rising <= 0f || !(depth > 0f))
+            float low = Sat(c.Low), rising = Math.Max(c.Rising, Still);
+            if (low <= 0.002f || !(depth > 0f))
                 return odds;
 
             // (From here on every length is a share of the weather depth.)
@@ -208,13 +211,13 @@ namespace WeatherSurfaces
         public static float Ordinary(ref Condition c, float depth)
         {
             float lid = Math.Max((c.Lid - c.Base) / depth, 0.02f), room = Math.Max((c.Top - c.Base) / depth, lid);
-            return High(1, Math.Max(c.Rising, 0f) * Middling[1], lid, room, Math.Max(c.Unstable, 0f));
+            return High(1, Math.Max(c.Rising, Still) * Middling[1], lid, room, Math.Max(c.Unstable, 0f));
         }
 
         /// <summary>How charged the strong ones among the large cells get here, 0 to 1: the one in twenty that is strongest, at its best. A quick question, for many places at once.</summary>
         public static float Charged(ref Condition c, float depth)
         {
-            float strength = Math.Max(c.Rising, 0f) * Middling[2] * 2.7f;       // (the 1.65 steps of a bell curve that one in twenty is over, at 0.6 a step)
+            float strength = Math.Max(c.Rising, Still) * Middling[2] * 2.7f;       // (the 1.65 steps of a bell curve that one in twenty is over, at 0.6 a step)
             if (strength <= 1f)
                 return 0f;
             float lid = Math.Max((c.Lid - c.Base) / depth, 0.02f), room = Math.Max((c.Top - c.Base) / depth, lid), stands = High(2, strength, lid, room, Math.Max(c.Unstable, 0f));
