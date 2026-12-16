@@ -220,7 +220,7 @@ namespace WeatherSurfaces
                             deep = thick < rains ? 1f - thick / rains : 0f;
                             if (k < 4f) showers = 0.42f * cover * virga / (1f + k * k * k * (1f + 0.2f * (k - 1f)));
                             need = thick >= 0.62f ? 0.62f / thick : 1f - Log((room - 0.62f) / (room - thick)) / (1.6f * u); k = need * strong;
-                            if (k < 4f) thunder = 0.11f * cover * virga / (1f + k * k * k * (1f + 0.2f * (k - 1f)));
+                            if (k < 4f) thunder = 0.11f * cover * virga / (1f + k * k * k * (1f + 0.2f * (k - 1f))) * CellRule.GoesOn(breaks);     // (no lightning where nothing goes on rising by itself: the cells' own rule)
                         }
                         float drizzle = cover * Sat((top - AirRules.DrizzleFrom) * 6f) * (1f - steady) * Sat((mixed - 0.6f * baseOver) * perD * 16f) * (1f - Sat(showers * 6f));
 

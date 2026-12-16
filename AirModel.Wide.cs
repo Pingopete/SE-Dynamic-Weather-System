@@ -220,7 +220,7 @@ namespace WeatherSurfaces
                                     d1 = thick1 < rains ? 1f - thick1 / rains : 0f;
                                     if (k < 4f) s1 = 0.42f * aCover[n] * aVirga[n] / (1f + k * k * k * (1f + 0.2f * (k - 1f)));
                                     need = thick1 >= 0.62f ? 0.62f / thick1 : 1f - Log((room - 0.62f) / (room - thick1)) / (1.6f * u); k = need * strong;
-                                    if (k < 4f) t1 = 0.11f * aCover[n] * aVirga[n] / (1f + k * k * k * (1f + 0.2f * (k - 1f)));
+                                    if (k < 4f) t1 = 0.11f * aCover[n] * aVirga[n] / (1f + k * k * k * (1f + 0.2f * (k - 1f))) * CellRule.GoesOn(aBreaks[n]);
                                 }
 
                                 aShowers[n] = s1; aThunder[n] = t1; aDeep[n] = d1;

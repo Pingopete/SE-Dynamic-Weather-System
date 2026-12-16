@@ -104,27 +104,27 @@ Rain 2 | falls 1.4x 2.2x
 Wind 0 | wind 0 0.001; falls 0 0.1x
 Wind 0.5 | wind 0.45x 0.55x
 Wind 2 | wind 1.8x 2.2x; gale% 2 8; steady% 3.3x 4.7x
-Heat 0 | degrees -21 -15; shower% 0 0; lows 0 0.5; clear% 26 42
-Heat 0.5 | degrees -6 0; shower% 0 0.15x; lows 0 0.45x
-Heat 2 | degrees 38 46; lows 1.6x 2.5x; steady% 3x 4.6x; shower% 6x 25x; thunder% 10x 40x
+Heat 0 | degrees -21 -15; shower% 0 0.1x; lows 0 0.5; clear% 26 42
+Heat 0.5 | degrees -6 0; shower% 0 0.3x; lows 0 0.45x
+Heat 2 | degrees 38 46; lows 1.6x 2.5x; steady% 3x 4.6x; shower% 4x 25x; thunder% 10x 40x
 High 0 | high 0 0.001
 High 0.5 | high 0.4x 0.6x
 High 2 | high 1.6x 2.2x
 Dust 0 | dust% 0 0
 Dust 0.5 | dust% 0.3x 0.7x
 Dust 2 | dust% 1.6x 2.6x
-Spin 0 | wind 1.3x 1.7x; steady% 2x 8x; shower% 5x 30x; thunder% 5x 30x
+Spin 0 | wind 1.3x 1.7x; steady% 1.3x 8x; shower% 2.5x 30x; thunder% 5x 30x
 Spin 0.5 | wind 0.9x 1.1x; cloud 0.9x 1.1x
 Spin 2 | wind 0.9x 1.1x; cloud 0.9x 1.1x; lows 0.6x 0.95x; most 0x 0.97x
 Rising 0 | shower% 0 0; thunder% 0 0
 Rising 0.5 | shower% 0.15x 0.5x
-Rising 2 | shower% 1.25x 1.9x; thunder% 1.2x 2x
-Instability 0 | shower% 0x 0.5x; thunder% 0x 0.1x
-Instability 0.5 | shower% 0.4x 0.7x; thunder% 0.3x 0.65x
-Instability 2 | shower% 1.1x 1.8x; thunder% 1.2x 2.5x
-Lid 0 | shower% 9x 30x; thunder% 9x 30x
-Lid 0.5 | shower% 1x 2x
-Lid 2 | shower% 0.6x 1x
+Rising 2 | shower% 1.25x 1.9x; thunder% 1x 2x
+Instability 0 | shower% 0.5x 1x; thunder% 0x 0.1x
+Instability 0.5 | shower% 0.7x 1x; thunder% 0.3x 0.65x
+Instability 2 | shower% 1x 1.8x; thunder% 1.2x 2.5x
+Lid 0 | shower% 3x 30x; thunder% 0.8x 30x
+Lid 0.5 | shower% 1.5x 3x
+Lid 2 | shower% 0.2x 0.7x
 LowsLikely 0 | lows 0 0; steady% 0.25x 0.49x
 LowsLikely 0.5 | lows 0.4x 0.65x
 LowsLikely 2 | lows 1.35x 1.75x; steady% 1.25x 1.6x
