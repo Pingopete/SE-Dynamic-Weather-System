@@ -1498,6 +1498,75 @@ namespace WeatherSurfaces
 
                         Judge(worst < 1f / 255f && worstHolds < 0.01f, "on a planet of " + N(radius / 1000f, "#,0") + " km the overlay finds what the processor finds, at " + Asked + " places near and far, cells each unlike the next: " + N(worst, "0.00000") + " out at most"
                             + (worst >= 1f / 255f ? " (at " + ways[at] + ")" : string.Empty) + ", and the ground's own up " + N(worstHolds, "0.0000"));
+
+                        // Once more with the snow lying by height, every cell with a foot and a line of its own, at places as high and as low as the
+                        // ground goes; and each drawn where the game draws it, which from thirty kilometres off is lower or higher, nearer to the
+                        // planet's average radius (Geometry/VertexTemplateBase.hlsli). The overlay has to take that back (WS_HighAt).
+                        held.Lined = true;
+                        GroundRecord.TestDegree(held, Conditions.FreezeHeight(1f, 6000f));
+                        var high = new Random(5);
+                        float lowest = Math.Min(here.MinRadius, here.LowRadius) - here.LowRadius, highest = here.MaxRadius - here.LowRadius;
+                        Action<float[], float[]> line = (foot, top) =>
+                        {
+                            for (int n = 0; n < foot.Length; n++)
+                            {
+                                foot[n] = lowest + (highest - lowest) * (float)high.NextDouble();
+                                top[n] = foot[n] + (highest - lowest) * 0.1f * (float)high.NextDouble();
+                            }
+                        };
+                        line(held.Foot, held.Line);
+                        foreach (GroundRecord.Square one in held.Squares)
+                            line(one.Foot, one.Line);
+                        GroundRecord.Show(here, GroundRecord.Generation);
+                        GroundRecord.Send(device);
+                        GroundRecord.Picture shown = GroundRecord.Take();
+                        var tall = new float[Asked];
+                        int flattened = 0;
+                        for (int n = 0; n < Asked; n++)
+                        {
+                            // (Near the snow's own edges as often as not: a height between the foot and the line of the cell nearest, or anywhere.)
+                            tall[n] = lowest + (highest - lowest) * (float)high.NextDouble();
+                            Vector3D truly = planet.Sky.Centre + ways[n] * (here.LowRadius + tall[n]);
+                            double flat = MathHelper.Clamp(((truly - camera).Length() - 30000.0) / 50000.0, 0.0, 0.8);
+                            flattened += flat > 0.0 ? 1 : 0;
+                            Vector3D drawn = truly + (planet.Sky.Centre + ways[n] * shown.By.Radius - truly) * flat;
+                            places[n] = new Vector4((Vector3)(drawn - camera), 0f);
+                        }
+
+                        fixed (Vector4* from = places)
+                            context.UpdateSubresource(new SharpDX.DataBox((IntPtr)from, Asked * 16, 0), ask, 0);
+                        context.ClearState();
+                        context.InputAssembler.PrimitiveTopology = PrimitiveTopology.TriangleList;
+                        context.VertexShader.Set(vs);
+                        context.PixelShader.Set(ps);
+                        Bind(context, frameBuffer, extraBuffer);
+                        context.PixelShader.SetShaderResource(0, askView);
+                        context.Rasterizer.SetViewport(0, 0, Asked, 1);
+                        context.OutputMerger.SetRenderTargets(answerTarget);
+                        context.Draw(3, 0);
+                        context.ClearState();
+                        context.CopyResource(answer, copy);
+                        box = context.MapSubresource(copy, 0, MapMode.Read, SharpDX.Direct3D11.MapFlags.None);
+                        Marshal.Copy(box.DataPointer, got, 0, got.Length);
+                        context.UnmapSubresource(copy, 0);
+                        float worstHigh = 0f, snowy = 0f;
+                        int atHigh = 0;
+                        for (int n = 0; n < Asked; n++)
+                        {
+                            Lying right = GroundRecord.At(shown, (Vector3)ways[n], tall[n]);
+                            snowy += right.Snow > 0.02f && right.Snow < 0.98f ? 1f : 0f;
+                            float off = Worst(right, new Vector3(got[n * 4], got[n * 4 + 1], got[n * 4 + 2]));
+                            if (!(off <= worstHigh))
+                            {
+                                worstHigh = float.IsNaN(off) ? 1e9f : off;
+                                atHigh = n;
+                            }
+                        }
+
+                        GroundRecord.Give(shown);
+                        held.Lined = false;
+                        Judge(worstHigh < 2f / 255f, "and with the snow by height, at " + Asked + " places from the lowest ground to the highest (" + N(snowy, "0") + " on an edge of the snow, " + flattened + " drawn flatter, as the game draws far ground): "
+                            + N(worstHigh, "0.00000") + " out at most" + (worstHigh >= 2f / 255f ? " (at " + ways[atHigh] + ", " + N(tall[atHigh], "0") + " m)" : string.Empty));
                     }
 
                     // How long it takes the thread that draws to hand a new copy to the card, as it does after every pass.
@@ -1873,6 +1942,14 @@ namespace WeatherSurfaces
 
             for (int at = 0; at < Square.Held; at++)
                 onSmall += (looks.Near[0].Rain[at] + looks.Near[0].Snow[at]) / Square.Held;
+        }
+
+        /// <summary>How many metres up make it a degree colder, as the last pass found it on the planet of this store: for the check of the shader, which has had no pass.</summary>
+        internal static void TestDegree(Store store, float degree)
+        {
+            Looks looks = _looks ?? (_looks = new Looks());
+            looks.Key = store.Key;
+            looks.Degree = degree;
         }
 
         /// <summary>The finer squares laid where the camera of an ask is, and nothing else done.</summary>

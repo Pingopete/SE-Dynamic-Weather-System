@@ -117,9 +117,9 @@ namespace WeatherSurfaces
 
             // The hills of the made-up country, up to 1,500 m, at three temperatures: in each the snow is whole over the height of freezing and none
             // under it, inside every cell of the record. White peaks over bare valleys; steep faces bare by snow's own slope.
-            new Case { Name = "mountain-cold", LandWet = 0.2f, SnowLine = 250f, Must = Must.BeLookedAt },
-            new Case { Name = "mountain-mild", LandWet = 0.3f, SnowLine = 600f, Must = Must.BeLookedAt },
-            new Case { Name = "mountain-warm", LandWet = 0.3f, SnowLine = 1000f, Must = Must.BeLookedAt },
+            new Case { Name = "mountain-cold", SnowLine = 250f, Must = Must.BeLookedAt },
+            new Case { Name = "mountain-mild", SnowLine = 600f, Must = Must.BeLookedAt },
+            new Case { Name = "mountain-warm", SnowLine = 1000f, Must = Must.BeLookedAt },
         };
 
         // How the record of the ground writes heights in the scenes with a snow line: from 300 m under the planet's radius to 2,000 m over it, a degree to 88 m.
