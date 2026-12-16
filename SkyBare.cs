@@ -56,7 +56,7 @@ namespace WeatherSurfaces
         private static double SkyEnds(Resolved use, PlanetFrame frame)
         {
             PlanetFacts sky = frame.Sky;
-            double cloud = use.SkyHeight + use.SkyDepth + Math.Max(sky.MaxRadius - frame.LowGround, 0f);
+            double cloud = use.WeatherDepthHere + Math.Max(sky.MaxRadius - frame.LowGround, 0f);
             double air = AirGone * Math.Max(use.AirDepth, use.AirMist > 0.01f ? use.AirMistHeight : 0f);
             return Math.Max(frame.LowGround + Math.Max(cloud, air), sky.Radius + sky.AirLimit);
         }

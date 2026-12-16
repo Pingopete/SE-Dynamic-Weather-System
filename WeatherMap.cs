@@ -260,6 +260,7 @@ namespace WeatherSurfaces
         public static float HereRain;
         public static float HereCloud;
         public static Vector3 HereWind;
+        public static float HereLow;                // how much of the sky low cloud fills where the camera is, by the conditions, 0 to 1
         public static float HereWarmth = 10f;       // how warm the ground is where the camera is, degrees
         public static float HereDamp = 0.5f;        // how damp the air is where the camera is: what it holds against what it could (0 dry, 1 full)
         public static float HereRising;     // how hard the air is rising where the camera is (0 = not at all, 1 = hard)
@@ -452,6 +453,16 @@ namespace WeatherSurfaces
             if (_died != generation)
                 return;
 
+            // (The new weather is begun again as a whole: BeginAgain. Asking Holds is what lets it be tried when its wait is over.)
+            if (_now._new)
+            {
+                if (Faults.Holds(Faults.NewModel))
+                    Status = "Weather model: " + Faults.Says(Faults.NewModel);
+                else
+                    BeginAgain();
+                return;
+            }
+
             if (Faults.Holds(Faults.ModelSteps))
             {
                 Status = "Weather model: its stepping has " + Faults.Says(Faults.ModelSteps);
@@ -519,6 +530,7 @@ namespace WeatherSurfaces
             LetGo();
             // (A stepping thread that had stopped belonged to the model now let go: there is nothing left of it to retry.)
             Faults.Clear(Faults.ModelSteps);
+            Faults.Clear(Faults.NewModel);
             Status = status;
             HereValid = false;
             _planet = null;
@@ -532,6 +544,10 @@ namespace WeatherSurfaces
 
         private static void Begin(MyPlanet planet)
         {
+            // (Straight from another planet's weather: a stop belonged to that one. Not after a hot reload, when nothing is in hand yet
+            // and a stop handed over is to be kept; and before Keep, which forgets a kept state that has stopped the weather twice.)
+            if (_planet != null && !ReferenceEquals(_planet, planet))
+                Faults.Clear(Faults.NewModel);
             _generation++;
             _died = -1;
             _planet = planet;
@@ -1525,16 +1541,6 @@ namespace WeatherSurfaces
             return top + (bottom - top) * fy;
         }
 
-        /// <summary>How warm the ground is in a direction from the planet's middle, in degrees, as the sun has left it just now.</summary>
-        public static float WarmthAt(Vector3 way)
-        {
-            float lat = (float)Math.Asin(MathHelper.Clamp(way.Y, -1f, 1f)), lon = (float)Math.Atan2(way.Z, way.X);
-            float fx = (lon + MathHelper.Pi) / MathHelper.TwoPi * FineW - 0.5f, fy = (0.5f - lat / MathHelper.Pi) * FineH - 0.5f;
-            WeatherMap model = _now;
-            return Between(model.Warm, FineW, FineH, fx, fy)
-                + 14f * Swing(Between(model.Heat, FineW, FineH, fx, fy), Resolved.Now.DailyHeating);
-        }
-
         // How dry the air is at a cell, as the drawing is told it: 0 holding all it can, 1 bone dry.
         //
         // By how much water the air has against how much it could hold, cold as it is. Cold air cannot hold much: at ten
@@ -1614,7 +1620,10 @@ namespace WeatherSurfaces
             HereWind = new Vector3(-sinLon, 0f, cosLon) * windEast + new Vector3(-sinLat * cosLon, cosLat, -sinLat * sinLon) * windNorth;
             HereRain = MathHelper.Clamp(Between(Rain, FineW, FineH, fx, fy), 0f, 1f);
             HereCloud = Math.Max(Between(_cloud, FineW, FineH, fx, fy), 0f);
-            HereWarmth = Between(Warm, FineW, FineH, fx, fy) + 14f * Swing(Between(Heat, FineW, FineH, fx, fy), Resolved.Now.DailyHeating);
+            // (The new model's own air at the ground. It is what the field Warm is filled with, and Heat stands where Swing adds nothing.)
+            HereWarmth = _new ? Between(_air.Ts, FineW, FineH, fx, fy) : Between(Warm, FineW, FineH, fx, fy) + 14f * Swing(Between(Heat, FineW, FineH, fx, fy), Resolved.Now.DailyHeating);
+            // How much of the sky low cloud fills here, by the conditions: what is overhead before the cells have anything to say (WeatherState.OverheadHere).
+            HereLow = _new ? MathHelper.Clamp(Conditions.At(way).Low, 0f, 1f) : 0f;
             // How damp the air is here: what it holds against what it could hold at this warmth (0 dry, 1 holding all it can).
             HereDamp = _new ? DampNew(fx, fy) : MathHelper.Clamp(Between(_humid, FineW, FineH, fx, fy) / Math.Max(Saturation(HereWarmth), 0.05f), 0f, 1.2f);
             HereValid = true;

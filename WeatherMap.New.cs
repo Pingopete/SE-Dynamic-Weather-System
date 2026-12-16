@@ -45,7 +45,7 @@ namespace WeatherSurfaces
         // The depth of the weather on the stock planet, metres, from the low ground to the top of the greatest storm. Other planets
         // have it times their factor (PlanetFactors.AirDepth), which has the owner's Weather depth in it. (The old cloud's own
         // "Cloud depth" is not asked: that one counts from the cloud base, and an old setting is not to mean something new.)
-        private const float NewDepth = 5700f;
+        internal const float NewDepth = 5700f;
 
         // How much of the way from the low ground up to where the game's air ends the tallest storms may reach. (The same as for today's: PlanetFactors.TopsUnder.)
         private const float TopsUnder = 0.95f;
@@ -119,6 +119,27 @@ namespace WeatherSurfaces
             OnItsOwn(() => begun.Run(generation, begun._seed, false));
         }
 
+        // The new weather's stepping ended on an error and its wait is over (Watch): it is begun again on the same planet, from what
+        // the world has of it (the first time how it was last seen; after that, afresh: Keep), or else from nothing.
+        private static void BeginAgain()
+        {
+            WeatherMap was = _now;
+            _generation++;  // (before it is let go: see Stop)
+            LetGo();
+            _died = -1;
+            WeatherMap begun = Keep(true, was._key, was._seed, was._radius, null) ?? new WeatherMap { _new = true, _key = was._key, _radius = was._radius, _seed = was._seed };
+            begun._name = was._name;
+            begun.Inherit(was);
+            begun.GroundKnown();
+            _now = begun;
+            // (What is shown is the stopped weather's, under the same planet and seed: left standing, the one begun would take it for its
+            // own and wait on a clock that is not its. It shows its own within the second or two of its quick start.)
+            Conditions.Clear();
+            int generation = _generation;
+            Plugin.Log("Weather model: the weather of \"" + begun._name + "\" is begun again after its error.");
+            OnItsOwn(() => begun.Run(generation, begun._seed, false));
+        }
+
         // What the new weather's chance is begun from: the planet's own number, with the mark over it that tells it from today's, and
         // the number that stands for the world. (Worlds made from one template have the same planets in them, with the same
         // numbers. Without the world's own, every one of them would have the same weather, low for low.)
@@ -148,13 +169,16 @@ namespace WeatherSurfaces
             }
             catch (Exception ex)
             {
-                // The new weather stops, and the old takes its place at the next update (NewWeather.On says no now). It is tried
-                // again when its wait is over: the first time from how it was last seen, and after that from a new beginning,
-                // for what stops it may be in the state it had (see CopySeen).
+                // The weather stands still as it was last handed out, and is drawn as ever (Conditions.Shown never goes past the newest
+                // step). It is begun again when its wait is over (Watch): the first time from how it was last seen, and after that from
+                // a new beginning, for what stops it may be in the state it had (see CopySeen).
                 if (generation == _generation)
                 {
                     string then = Faults.Stop(Faults.NewModel, ex);
-                    Plugin.Log("New weather model stopped; the old weather takes its place. " + then + " " + ex);
+                    Status = "Weather model: " + Faults.Says(Faults.NewModel);
+                    Plugin.Log("Weather model stopped; the weather stands still until it is begun again. " + then + " " + ex);
+                    // (The very last: Watch, on the game's thread, is not to see it before the stop is noted, or it would begin again at once.)
+                    _died = generation;
                 }
                 else
                 {

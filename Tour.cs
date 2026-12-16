@@ -125,7 +125,7 @@ namespace WeatherSurfaces
             Vector3 storm = WayOf(at);
             float round = 13000f / low;
             Vector3 foot = Vector3.Normalize(storm * (float)Math.Cos(round) - Conditions.North(storm) * (float)Math.Sin(round));
-            float a = MathHelper.ToRadians(turn), b = MathHelper.ToRadians(pitch), height = Resolved.Now.SkyHeight + 2500f;
+            float a = MathHelper.ToRadians(turn), b = MathHelper.ToRadians(pitch), height = 2000f * Resolved.Now.Planet.AirDepth + 2500f;     // (2.5 km over what was the usual cloud base, 2 km: where the tour has always looked from)
             Vector3 along = Conditions.North(foot) * (float)Math.Cos(a) - Conditions.East(foot) * (float)Math.Sin(a);     // (on this map east is to the left of north: Globe)
             return F("the camera is {0:0} m over the low ground\n", height) + TourMaps.Ask(foot, height, Vector3.Normalize(along * (float)Math.Cos(b) + foot * (float)Math.Sin(b)), line, every, holes);
         }

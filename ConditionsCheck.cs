@@ -560,7 +560,7 @@ namespace WeatherSurfaces
 
         private static void Content(int scene, int steps, string folder, string tag, bool each)
         {
-            float low = Planets.MadeUp().LowGround, depth = Resolved.Fresh().SkyDepth;
+            float low = Planets.MadeUp().LowGround, depth = Resolved.Fresh().WeatherDepthHere;
             // (The same spot the pictures of the storm are of: see Sky.Picture.)
             double lat = (0.5 - (Conditions.Tall * 2 / 5 + 0.5) / Conditions.Tall) * Math.PI, lon = (Conditions.Wide / 3 + 0.5) / Conditions.Wide * 2.0 * Math.PI - Math.PI;
             _middle = new Vector3((float)(Math.Cos(lat) * Math.Cos(lon)), (float)Math.Sin(lat), (float)(Math.Cos(lat) * Math.Sin(lon)));
