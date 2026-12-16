@@ -13,20 +13,7 @@
 // Every pixel belongs to exactly one leaf: which one is decided by ONE sum that is the same for every leaf (Mine), so leaves
 // are added into the picture without seams, holes or doubled pixels.
 
-// A leaf in view, as MapPlan.MapLeaf (160 bytes): which pixels are its (face, level, x, y), and the photograph it is drawn with.
-struct MapLeaf
-{
-    float3 p0; uint what;               // photograph's middle on the ball from the camera (directions: the direction); face | level << 4 | 1024 for directions (the leaf's)
-    float a0, b0, scale, g;             // photograph's tangents, 64 x 2^L x 2/pi, width of a place (m; directions: radians)
-    uint x, y; float layX, layY;        // the leaf's x and y; the photograph's lay
-    float3 from; float weight;          // the camera now less the photograph's camera (m); weight while coming in
-    float3 blown; uint tile;            // wind since the photograph (m); its tile
-    uint shotLevel; float age; uint cut01, cut23;   // photograph's level and age (s); 1000/S3, 1000/S1 at its corners, halves
-    uint cut45, cut67; float ripe, kind;
-    float3 leafP0; float leafScale;     // the leaf's own middle and scale (the net of quads)
-    float leafA0, leafB0, rp, fine;     // the leaf's own tangents; the ball's radius; width of a place wanted, pixels
-    float3 wind; float spare;
-};
+#include "CloudDrawMapLine.hlsl"
 
 // The map's own small constants (only its own passes read them).
 cbuffer MapPass : register(b9)
@@ -38,7 +25,6 @@ cbuffer MapPass : register(b9)
 #ifndef MAP_SLOTS
 #define MAP_SLOTS
 StructuredBuffer<MapLeaf> MapLeaves : register(t72);    // the leaves in view
-StructuredBuffer<MapLeaf> MapShotLeaves : register(t66); // the photographs of this frame, in the order of their slots
 Texture2D<float4> StoreLight : register(t70);           // 4,608 x 2,304, 4 copies: amounts (sun, sky, ground) and hides, all times hides
 Texture2D<float2> StoreDistance : register(t71);        // hides x middle, hides x first; km
 StructuredBuffer<uint4> ShotIn : register(t78);         // ShotOut as CSNear wrote it, read by PSShot
@@ -69,34 +55,6 @@ void UnpackMapShot(uint4 s, out float4 light, out float2 dist)
         }
     }
 }
-
-static const float3 MapFX[6] = { float3(0,1,0), float3(0,0,1), float3(0,0,1), float3(1,0,0), float3(1,0,0), float3(0,1,0) };
-static const float3 MapFY[6] = { float3(0,0,1), float3(0,1,0), float3(1,0,0), float3(0,0,1), float3(0,1,0), float3(1,0,0) };
-static const float3 MapFZ[6] = { float3(1,0,0), float3(-1,0,0), float3(0,1,0), float3(0,-1,0), float3(0,0,1), float3(0,0,-1) };
-
-bool MapDirs(MapLeaf l) { return (l.what & 1024u) != 0; }
-
-// Place to point (2.3): q from the camera, for a place of the leaf's PHOTOGRAPH (p0, a0, b0, scale are the photograph's).
-float3 MapPointOf(uint face, float a0, float b0, float scale, float3 p0, float r, float2 place)
-{
-    float3 X = MapFX[face], Y = MapFY[face], Z = MapFZ[face];
-    float2 t = tan((place - 32.0) / scale);
-    t = t * (1.0 + float2(a0, b0) * float2(a0, b0)) / (1.0 - float2(a0, b0) * t);
-    float3 D = t.x * X + t.y * Y, m = a0 * X + b0 * Y + Z;
-    float lm2 = dot(m, m), lm = sqrt(lm2), k = 2.0 * dot(m, D) + dot(D, D), ls = sqrt(lm2 + k);
-    return p0 + r * (D / ls - m * (k / (lm * ls * (ls + lm))));
-}
-
-// And back: the place of a point q (from the camera).
-float2 MapPlaceOf(uint face, float a0, float b0, float scale, float3 p0, float r, float3 q)
-{
-    float3 X = MapFX[face], Y = MapFY[face], Z = MapFZ[face];
-    float3 e = (q - p0) / r;
-    float ex = dot(e, X), ey = dot(e, Y), ez = dot(e, Z), z0 = rsqrt(1.0 + a0 * a0 + b0 * b0), x0 = a0 * z0, y0 = b0 * z0;
-    return 32.0 + scale * float2(atan2(ex * z0 - x0 * ez, z0 * (z0 + ez) + x0 * (x0 + ex)), atan2(ey * z0 - y0 * ez, z0 * (z0 + ez) + y0 * (y0 + ey)));
-}
-
-float2 MapPlace(MapLeaf l, float3 q) { return MapPlaceOf(l.what & 15u, l.a0, l.b0, l.scale, l.p0, MapDirs(l) ? 1.0 : l.rp, q); }
 
 // The one sum that is the same for all leaves: is the direction n (from the planet's middle; for directions the line itself) in this leaf?
 bool MapMine(MapLeaf l, float3 n)
@@ -244,11 +202,8 @@ float4 PSCut(MapV i) : SV_Target0
     float4 at = float4((i.at.xy - 0.5) * 16.0, i.at.zw);
     if (!MapPixel(l, at, MapWindow.xy, d, tb, c, w))
         discard;
-    // 1/S3 and 1/S1 at the photograph's four corners, between them by the place (M4 fills them; 0 until then).
-    float2 place = saturate((MapPlace(l, MapDirs(l) ? d : d * tb) - float2(l.layX, l.layY)) / 64.0);
-    float2 c0 = f16tof32(uint2(l.cut01, l.cut01 >> 16)), c1 = f16tof32(uint2(l.cut23, l.cut23 >> 16));
-    float2 c2 = f16tof32(uint2(l.cut45, l.cut45 >> 16)), c3 = f16tof32(uint2(l.cut67, l.cut67 >> 16));
-    float2 ends = lerp(lerp(c0, c1, place.x), lerp(c2, c3, place.x), place.y);
+    // 1/S3 and 1/S1 at the photograph's four corners, between them by the place (as places, carried with the photograph).
+    float2 ends = MapEnds(l, MapPlace(l, MapDirs(l) ? d : d * tb) - float2(l.layX, l.layY));
     return w * float4(ends, l.ripe, 1.0);
 }
 
@@ -259,7 +214,7 @@ struct MapStoreV { float4 at : SV_Position; nointerpolation uint slot : MAPSLOT;
 // A quad over a photographed leaf's tile in copy `MapCopy.x` (0 to 3) of the store.
 MapStoreV VSTile(uint id : SV_VertexID, uint slot : SV_InstanceID)
 {
-    MapLeaf l = MapShotLeaves[slot];
+    MapLeaf l = MapShots[slot];
     uint k = (uint)MapCopy.x, size = 72u >> k;
     float2 corner = float2((id == 1u || id == 2u || id == 4u) ? 1.0 : 0.0, (id == 2u || id == 4u || id == 5u) ? 1.0 : 0.0);
     float2 px = float2(l.tile % 64u, l.tile / 64u) * size + corner * size, whole = float2(4608u >> k, 2304u >> k);
@@ -274,7 +229,7 @@ struct MapStoreOut { float4 light : SV_Target0; float2 dist : SV_Target1; };
 MapStoreOut PSShot(MapStoreV i)
 {
     MapStoreOut o;
-    MapLeaf l = MapShotLeaves[i.slot];
+    MapLeaf l = MapShots[i.slot];
     uint2 p = uint2(i.at.xy) - uint2(l.tile % 64u, l.tile / 64u) * 72u;
     uint4 s = ShotIn[i.slot * 5184u + p.x + 72u * p.y];
     float4 light;
@@ -355,7 +310,7 @@ void CSMapFake(uint3 id : SV_DispatchThreadID)
     uint slot = id.x / 5184u, place = id.x % 5184u;
     if (slot >= (uint)MapCopy.x)
         return;
-    MapLeaf l = MapShotLeaves[slot];
+    MapLeaf l = MapShots[slot];
     float2 at = float2(place % 72u, place / 72u) + 0.5 - 4.0 + float2(l.layX, l.layY);
     bool dirs = MapDirs(l);
     float3 q = MapPointOf(l.what & 15u, l.a0, l.b0, l.scale, l.p0, dirs ? 1.0 : l.rp, at);
