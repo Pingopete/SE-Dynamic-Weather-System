@@ -250,6 +250,9 @@ static bool LookPlain = false;
 float CloudPace() { float takes = 0.008 * max(ground.w, 0.01) * CloudFull; return max(sqrt(CloudHard / takes), 0.5 / takes); }
 #endif
 
+// How much of the cloud that is so far off is an even share and not whole cells any more, 0 to 1: from high over the planet the largest cells are lumps of a few pixels, and ran together to plates with hard rims.
+float FarAll(float away) { return smoothstep(0.028, 0.070, 0.0018 * away / nestH.x); }
+
 // Cloud too small or too far to be drawn one by one: an even share of it from the base to as high as it stands as a rule, less at both ends.
 // Straight through, it hides as much of what is behind it as the cells would.
 float EvenAt(Place a)
@@ -296,7 +299,8 @@ float CloudAt(float3 p, bool fine, float away, out Place a, out float free, out 
         return 0.0;
 
     a = PlaceAt(s, false);
-    float thin = EvenAt(a);
+    // (While the one takes over from the other the cells thin out, each as far as keeps the sky as full as it was: solid ones hide as much as they ever did until there is next to nothing of them left.)
+    float thin = EvenAt(a), gone = FarAll(away), whole = gone > 0.0 ? saturate(-log(max(gone, 1e-4)) / 8.0) : 1.0;
     float most = nestH.w > 0.5 ? nestT.w : 0.0;
     free = min(-a.inside, MarginOf(s.half)) - most;
     // (No wider than the maps can tell: they know how far a surface is only so far outside it.)
@@ -321,13 +325,16 @@ float CloudAt(float3 p, bool fine, float away, out Place a, out float free, out 
         hard *= 0.5;
         CloudHard = hard;
         CloudIn = min(a.inside, a.z);
-        return WithThin(saturate((CloudIn + 0.5 * wide) / (hard + wide)), thin, a, s);
+        CloudFull = max(whole, 0.15);
+        return WithThin(saturate((CloudIn + 0.5 * wide) / (hard + wide)) * whole, thin, a, s);
     }
 
     // (Deep inside nothing at the edge is felt.)
     CloudIn = min(a.inside, a.z) - most;
+    // (Where cells are going over into the even share the walk's steps are no longer than through cloud a seventh as thick as it is: by what is left of it they were longer than the cell is deep.)
+    CloudFull = max(whole, 0.15);
     [branch] if (CloudIn > 4.0 * hard + 0.5 * wide)
-        return 1.0;
+        return WithThin(whole, thin, a, s);
 
     MoreOf(s, a);
     float looks[EdgeLooks];
@@ -377,12 +384,13 @@ float CloudAt(float3 p, bool fine, float away, out Place a, out float free, out 
     opacity *= lerp(1.0, lerp(0.33, 1.0, saturate((a.floor0.y / nestH.x - 0.02) / 0.05)), looks[0]);
     [branch] if (nestX.z > 0.5)
         LookTint = looks[0] * float3(0.3, 0.6, 1.0) + looks[1] + looks[2] * float3(1.0, 0.45, 0.25) + looks[3] * float3(0.8, 0.4, 1.0) + looks[4] * float3(0.4, 1.0, 0.4);
+    opacity *= whole;
     // (The underside is level: edges move it by a quarter of what they move the rest.)
     moves = min(moves, most);
     float inside = min(a.inside + moves, a.z + 0.25 * moves);
     CloudIn = inside;
     CloudHard = hard;
-    CloudFull = opacity;
+    CloudFull = max(opacity, 0.15);
     return WithThin(saturate((inside + 0.5 * wide) / (hard + wide)) * opacity, thin, a, s);
 }
 
