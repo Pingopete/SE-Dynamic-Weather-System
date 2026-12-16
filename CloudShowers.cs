@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Diagnostics;
 using System.Threading;
 using System.Threading.Tasks;
@@ -137,8 +138,12 @@ namespace WeatherSurfaces
         public static float At(ConditionsView view, Vector3 way)
         {
             Map now = Now;
-            if (now == null || !now.SamePlace(view))
-                return 0f;
+            return now == null || !now.SamePlace(view) ? 0f : On(now, way);
+        }
+
+        /// <summary>The same of one map: between the middles of its four nearest spots.</summary>
+        internal static float On(Map now, Vector3 way)
+        {
             double lon = Math.Atan2(way.Z, way.X) / (2.0 * Math.PI) + 0.5, lat = 0.5 - Math.Asin(MathHelper.Clamp(way.Y, -1f, 1f)) / Math.PI;
             float x = (float)(lon * Wide - 0.5), y = (float)(lat * Tall - 0.5);
             int x0 = (int)Math.Floor(x), y0 = (int)Math.Floor(y);
@@ -189,6 +194,18 @@ namespace WeatherSurfaces
                 TookMs = (Stopwatch.GetTimestamp() - began) * 1000.0 / Stopwatch.Frequency;
                 return made;
             }
+        }
+
+        /// <summary>For the checks: the cells that rain, as the last map was made of them.</summary>
+        internal static List<Cell> RainingNow()
+        {
+            var all = new List<Cell>();
+            lock (Making)
+                for (int kind = 1; kind < 3 && _set != null; kind++)
+                    for (int n = 0; n < _set.Count[kind]; n++)
+                        if (_set.Cells[kind][n].Rain > 0.01f)
+                            all.Add(_set.Cells[kind][n]);
+            return all;
         }
 
         // One cell's shower laid on the map: a round patch as large as the ground it rains on, each spot by how much of it lies in that, and in all no more water than falls.

@@ -8761,6 +8761,13 @@ float4 PSVolumeCopy(VOut i) : SV_Target
                                 if (TestClockRate > 0f)
                                     Conditions.HoldClock(TestSceneClock + TestClockRate / 60.0 * (shot + TestStart), TestClockRate);
                                 CloudsRun(device, context, ref data, shot == 0 || !flicker, true);
+                                if (TestFalls > 0.5f)
+                                {
+                                    // (The maps are all that this one is for: see FallsCheck.Card.cs.)
+                                    string asked = FallsRun(device, context, out_, low);
+                                    Release();
+                                    return asked;
+                                }
                             }
                             else
                             {

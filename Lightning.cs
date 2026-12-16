@@ -99,6 +99,19 @@ namespace WeatherSurfaces
             }
         }
 
+        /// <summary>For tools\falls-check.ps1: how strong the storms in reach of a place are in all, as Update adds them up, with how many there are and how fast the weather's clock runs.</summary>
+        internal static float AllInReach(Vector3D camera, out int found, out double clockRate)
+        {
+            _asked = 0;
+            StormsInReach(camera, Resolved.Now.Planet.LightningReach, System.Diagnostics.Stopwatch.GetTimestamp());
+            clockRate = _clockRate;
+            found = Spots.Count;
+            float all = 0f;
+            foreach (Spot spot in Spots)
+                all += spot.Strength;
+            return all;
+        }
+
         // How many flashes in a second there are from storms that strong in all, by the new weather: one ripe storm at the setting 1 flashes every ten seconds, at 2.8 every three or four.
         // The weather's clock running faster brings more of them, but not as many more: at 120 times the usual pace five times as many, or the sky would do nothing but flash. None while it stands still.
         internal static double FlashRate(float setting, float all, double clockRate)
