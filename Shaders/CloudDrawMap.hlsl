@@ -130,10 +130,10 @@ float2 MapHere(MapLeaf l, float3 x)
     return MapPlace(l, k * t - l.from) - float2(l.layX, l.layY) + 4.0;
 }
 
-float MapMiddle(MapLeaf l, float2 place, out bool any)
+float MapMiddle(MapLeaf l, float2 place, float copy, out bool any)
 {
     float2 uv = MapTileUv(l.tile, place);
-    float hides = StoreLight.SampleLevel(Smooth, uv, 0).a, d = StoreDistance.SampleLevel(Smooth, uv, 0).r;
+    float hides = StoreLight.SampleLevel(Smooth, uv, copy).a, d = StoreDistance.SampleLevel(Smooth, uv, copy).r;
     any = hides > 0.004;
     return 1000.0 * d / max(hides, 0.004);
 }
@@ -209,7 +209,11 @@ MapFarOut PSFar(MapV i)
     // at the place that cloud stood when it was taken, carried by the wind since. One round is enough.
     bool any;
     float2 here = dirs ? MapPlace(l, d) - float2(l.layX, l.layY) + 4.0 : MapPlace(l, d * tb) - float2(l.layX, l.layY) + 4.0;
-    float s = MapMiddle(l, here, any);
+    float s = MapMiddle(l, here, 0.0, any);
+    // Where the line meets no cloud at the ball, an outline may still slide over it: the distance of the cloud round about
+    // (the second smaller copy, 4 x 4 places) says how far that outline has slid.
+    [branch] if (!any)
+        s = MapMiddle(l, here, 2.0, any);
     [branch] if (any)
         here = MapHere(l, d * (dirs ? s : tb - s) - l.blown);
     // Which copy: both sides of a border of levels as wide as the coarse side's rays stood apart, never wider (2.4).
@@ -308,29 +312,39 @@ RWStructuredBuffer<uint4> FakeShotOut : register(u6);
 // A shell of spheres at known places: one in the middle of each leaf of level MapCopy.y of the cube, MapCopy.z metres over
 // the ball, MapCopy.w metres across. The line from the camera (at the origin) is followed to the shell, the sphere of the
 // cell it meets there is found by the same sum as a pixel's leaf, and the line is tried against that sphere.
-float3 FakeCentre(float3 n, float rp)
+float3 FakeCentre(float3 n, float rp, float2 step)
 {
     float3 a = abs(n);
     uint f = a.x >= a.y && a.x >= a.z ? (n.x >= 0 ? 0u : 1u) : a.y >= a.z ? (n.y >= 0 ? 2u : 3u) : (n.z >= 0 ? 4u : 5u);
     float z = dot(n, MapFZ[f]), side = float(1u << (uint)MapCopy.y);
     float2 ab = atan(float2(dot(n, MapFX[f]), dot(n, MapFY[f])) / z) * 1.2732395;
-    float2 at = (min(floor(saturate(ab * 0.5 + 0.5) * side), side - 1.0) + 0.5) / side * 2.0 - 1.0;
+    float2 at = (clamp(floor(saturate(ab * 0.5 + 0.5) * side) + step, 0.0, side - 1.0) + 0.5) / side * 2.0 - 1.0;
     float2 t = tan(at * 0.78539816);
     return normalize(MapFX[f] * t.x + MapFY[f] * t.y + MapFZ[f]) * (rp + MapCopy.z) + planet.xyz;     // from the camera
 }
 
-// hides, the first and the middle distance along the line (m).
+// hides, the first and the middle distance along the line (m): the spheres of the cell the line meets the shell in and its
+// eight neighbours on the same face, the nearest that the line touches.
 float3 FakeCloud(float3 dir, float rp)
 {
-    float2 shell = Meets(dir, rp + MapCopy.z);
+    float2 shell = Meets(dir, rp + MapCopy.z + 0.5 * MapCopy.w);
     if (shell.y < shell.x || shell.y <= 0.0)
         return 0.0;
-    float t0 = max(shell.x, 0.0);
-    float3 c = FakeCentre(normalize(dir * t0 - planet.xyz), rp);
-    float along = dot(c, dir), miss = length(c - dir * along), radius = 0.5 * MapCopy.w;
-    float hides = saturate((radius - miss) / (0.25 * radius));
-    float inside = sqrt(max(radius * radius - miss * miss, 0.0));
-    return along > 0.0 ? float3(hides, along - inside, along) : 0.0;
+    float2 inner = Meets(dir, rp + MapCopy.z);
+    float t0 = inner.y >= inner.x && inner.x > 0.0 ? inner.x : max(shell.x, 0.0) + 0.5 * (min(shell.y, 1e9) - max(shell.x, 0.0)) * 0.0;
+    float3 n = normalize(dir * t0 - planet.xyz), best = 0.0;
+    float radius = 0.5 * MapCopy.w;
+    [unroll] for (int j = -1; j <= 1; j++)
+        [unroll] for (int i = -1; i <= 1; i++)
+        {
+            float3 c = FakeCentre(n, rp, float2(i, j));
+            float along = dot(c, dir), miss = length(c - dir * along);
+            float hides = saturate((radius - miss) / (0.25 * radius));
+            float inside = sqrt(max(radius * radius - miss * miss, 0.0));
+            if (along > 0.0 && hides > 0.0 && (best.x <= 0.0 || along < best.z))
+                best = float3(hides, along - inside, along);
+        }
+    return best;
 }
 
 [numthreads(64, 1, 1)]
