@@ -25,7 +25,8 @@ namespace WeatherSurfaces
 
         private static void NoteBare(float seconds)
         {
-            float want = Planets.Now.Bare == null ? 1f : 0f, most = seconds / 2f;
+            // (And from far off as much as the planet's sky is still ours to draw: FarPlanets.Ours.)
+            float want = Planets.Now.Bare == null ? FarPlanets.Ours : 0f, most = seconds / 2f;
             _skyReaches += MathHelper.Clamp(want - _skyReaches, -most, most);
         }
 
