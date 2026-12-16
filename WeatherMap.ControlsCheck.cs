@@ -104,10 +104,12 @@ namespace WeatherSurfaces
         /// <summary>
         /// A control moved and put back. At once, with no step between: the weather goes on the same, bit for bit. And moved for
         /// `moved` steps (to nothing, and to the most the menu has) and put back: so many steps later the planet has as much cloud,
-        /// within two hundredths of the sky, as the weather beside it that was never touched.
+        /// within two hundredths of the sky, as the weather beside it that was never touched. (`only`: these controls for a while, by
+        /// their names with commas between; all of them if it is empty. At once it is always all.)
         /// </summary>
-        public static string ControlsTrace(int first, int moved, int after)
+        public static string ControlsTrace(int first, int moved, int after, string only)
         {
+            string[] asked = only.Length == 0 ? ControlNames : Array.FindAll(ControlNames, name => Array.IndexOf(only.Split(','), name) >= 0);
             var said = new StringBuilder();
             CultureInfo c = CultureInfo.InvariantCulture;
             void Line(bool holds, string what) => said.Append(holds ? "  ok     " : "  FAULT  ").Append(what).Append('\n');
@@ -157,7 +159,7 @@ namespace WeatherSurfaces
                 double Late(List<double> of) { double sum = 0.0; int from = of.Count * 2 / 3; for (int n = from; n < of.Count; n++) sum += of[n]; return sum / (of.Count - from); }
                 double want = Late(usual), worst = 0.0;
                 said.Append("  never touched: cloud over " + want.ToString("0.000", c) + " of the sky, the mean of the last third of " + after + " steps\n");
-                foreach (string control in ControlNames)
+                foreach (string control in asked)
                     foreach (float to in new[] { 0f, 3f })
                     {
                         WeatherMap map = Again(middle);
