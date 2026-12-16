@@ -112,6 +112,21 @@ The description above is of the two-part version: real drops in the water maps f
 
 **Positions on a ship being flown.** An object's place and the camera's place must come from the same moment. The game draws a moving ship where it is at draw time, up to one update later than the plugin recorded it, by a different amount every frame. Pairing the recorded ship with the draw-time camera put everything on the ship in the wrong place by the ship's speed times that gap, which showed as every rain layer jumping about in flight. For an object the camera is riding on, the plugin now uses the camera position recorded together with the object.
 
+### Rain and snow seen falling
+
+The drops and flakes in the air round the camera are made by the graphics card as things (`RainDrops.cs`, `Shaders/RainDrops.hlsl`). They used to be searched for: every pixel of the screen went along its line of sight and looked in each square it crossed for a drop, some hundreds of tries whether or not there was one. That took 6 ms a frame for the number of drops that was usual then (2880 x 1620, an RTX 5080), and no setting changed it. It takes 0.1 ms now, and 0.7 to 0.8 ms for ten times as many.
+
+- All drops are one field that stands still. They share one motion, their fall and the wind, so it is the camera that is taken through the field, the other way: `RainDrops.Move` adds that up from the camera's own steps. The field is cut into bricks, and where a drop is in its brick follows from the brick's number and its own. Nothing is remembered from one frame to the next, and the drops know nothing of the player.
+- Each frame the card looks once at every brick: is it in sight, near enough, and does it rain there? Then it goes over the places of those that are left, throws out the drops that are hidden, sheltered or not there, lights the others and draws a thin strip for each. So the cost goes by the drops that are seen, and where no rain is near there is none.
+- The sheets of rain under the clouds decide where drops are and how many: each drop asks a small map of that same rain at its own place. From outside they are seen falling inside the sheet and nowhere else.
+- What keeps them off is asked for each drop: the blocks of the grids near by (`RainStops.cs`) and the ground over it (`RainTops.cs`).
+- From 5 m out there are fewer the further off, each standing for more, and each has a distance of its own at which it is given up. So there is no edge where they stop and none come or go at once. Nearer than a pixel is wide no drop is drawn thinner, only fainter.
+- A drop is seen drawn out along the way it goes past the camera in a thirtieth of a second. Standing still that is its fall. Flying, the rain comes at you as lines from ahead, held to some two metres, and there are fewer of them, so that each is still seen.
+- A drop is a small lens: it shows what is behind it, turned over and pulled in from the sides, from a copy of the finished picture. It is lit once, where it is, by the sun with its shadows, the sky, the lamps near by and lightning. A flake is white and hides what is behind it.
+- The room for drops is fixed (a million, and 130,000 near ones that are drawn last). With more than fits, the far ones are thinned out evenly. The picture is never drawn over more than 22 times on the mean, whatever the settings: past that there are fewer drops and each shows the more.
+
+For pictures outside the game see the switches at the top of `RainDrops.Test.cs` (`Sky.TestRain` with `Sky.TestDropsTrue`, and `Sky.TestTime` for what it costs the card).
+
 ### Heavy rain baseline
 
 `presets/heavy-rain.txt` holds the settings that were first judged to look right for heavy rain (2 December 2026): small drops at 0.68 size, large drops at 0.4, drop amount 3.07 set by hand, distortion 1.09, peak wind 100 m/s, friction 0.83, mist 0.67, frost 0.13, small drop trails on, warble off. It is the reference point for further tuning, and the likely top end of what AUTO should aim for in the heaviest rain.
