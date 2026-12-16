@@ -96,8 +96,8 @@ namespace WeatherSurfaces
             Vector3 speed = moved / seconds;
 
             // (From one's own eyes to the view from behind, or into a cockpit, the camera jumps some metres in one frame, which is not a speed: the drops would be drawn out into long
-            // lines for a moment. A change that nothing could have made in a frame is left out, unless it is still there two frames later: then it is taken at once.)
-            bool jumped = _going && (speed - _speed).LengthSquared() > 60f * 60f;
+            // lines for a moment. So a step some metres longer than the camera has been going is left out, unless the next two are as long as well: then that is how fast it goes now.)
+            bool jumped = _going && moved.Length() > _speed.Length() * Math.Max(seconds, 1f / 30f) * 1.2f + 2f;
             _jumped = jumped ? _jumped + 1 : 0;
             if (_jumped >= 3)
                 _speed = speed;
