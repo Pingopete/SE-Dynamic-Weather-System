@@ -189,8 +189,12 @@ namespace WeatherSurfaces
         private const int MaxFlat = Maps * (6 + 4 * 4 * 6);
         private const int MaxInstances = Maps * (MaxSitting / Slices + 4000 + MaxMoving);
 
-        private static readonly Instance[] Instances = new Instance[MaxInstances];
-        private static readonly Vertex[] Flat = new Vertex[MaxFlat];
+        // (Made on first use and let go in Reset: a hot reload leaves the old copy of this class loaded for good, and with it whatever its
+        // statics still hold, some 48 MB with the two sets' drops.)
+        private static Instance[] _instances;
+        private static Vertex[] _flat;
+        private static Instance[] Instances => _instances ?? (_instances = new Instance[MaxInstances]);
+        private static Vertex[] Flat => _flat ?? (_flat = new Vertex[MaxFlat]);
         private static readonly int[] FirstFlat = new int[Maps], BandVertices = new int[Maps];
         private static readonly int[] FirstSitting = new int[Maps], SittingDrawn = new int[Maps], FirstMoving = new int[Maps], MovingDrawn = new int[Maps];
 
@@ -326,16 +330,17 @@ namespace WeatherSurfaces
             }
         }
 
-        public static readonly Set Main = new Set("grid", Period, Reach, Resolution, HashSide, Levels, -1);
+        private static Set _main, _visor;
+        public static Set Main => _main ?? (_main = new Set("grid", Period, Reach, Resolution, HashSide, Levels, -1));
 
         /// <summary>
         /// The visor: one map, looking along the view, 1.2 m across at 0.6 mm a pixel (the visor is a
         /// hand's width from the eye, so its drops are seen far larger than those on a window). Only
         /// the middle of it is in view at the usual scale; the rest is there for the scale setting.
         /// </summary>
-        public static readonly Set Visor = new Set("visor", 1.2f, 0.52f, 2048, 64, 1, 2);
+        public static Set Visor => _visor ?? (_visor = new Set("visor", 1.2f, 0.52f, 2048, 64, 1, 2));
 
-        private static Set _set = Main;
+        private static Set _set;
         private static readonly Random Rng = new Random(12345);
 
         private static Device _device;
@@ -352,11 +357,11 @@ namespace WeatherSurfaces
         private static int _drawn;
 
         /// <summary>The main maps, for the shader. Null until the first step.</summary>
-        public static ShaderResourceView View => Main.View;
+        public static ShaderResourceView View => _main?.View;
         public static SamplerState Sampler => _sampler;
 
-        public static int DropCount => Main.DropCount;
-        public static int MovingCount => Main.MovingCount;
+        public static int DropCount => _main?.DropCount ?? 0;
+        public static int MovingCount => _main?.MovingCount ?? 0;
 
         private const string ShaderSource = @"
 cbuffer Shift : register(b0) { float4 shift; };
@@ -1487,8 +1492,10 @@ float4 PSRub(DropOut i) : SV_Target
 
         public static void Release()
         {
-            foreach (Set set in new[] { Main, Visor })
+            foreach (Set set in new[] { _main, _visor })
             {
+                if (set == null)
+                    continue;
                 ShaderResourceView view = set.View;
                 set.View = null;
                 Dispose(ref view);
@@ -1503,7 +1510,7 @@ float4 PSRub(DropOut i) : SV_Target
             }
 
             Dispose(ref _sampler);
-            if (_set.Targets != null)
+            if (_set?.Targets != null)
             {
                 for (int i = 0; i < _set.Targets.Length; i++)
                     Dispose(ref _set.Targets[i]);
@@ -1517,7 +1524,8 @@ float4 PSRub(DropOut i) : SV_Target
                 _shifts = null;
             }
 
-            Dispose(ref _set.Maps);
+            if (_set != null)
+                Dispose(ref _set.Maps);
             Dispose(ref _flatBuffer);
             Dispose(ref _instanceBuffer);
             Dispose(ref _vsFlat);
@@ -1543,6 +1551,11 @@ float4 PSRub(DropOut i) : SV_Target
         {
             Release();
             _failed = false;
+            _main = null;
+            _visor = null;
+            _set = null;
+            _instances = null;
+            _flat = null;
         }
 
         private static void Dispose<T>(ref T thing) where T : class, IDisposable
