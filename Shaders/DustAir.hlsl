@@ -78,7 +78,7 @@ void DustOn(VOut i, inout Rained o)
     [branch] if (dusty2.w < -0.5)
     {
         float2 eye = DustAt(-planet.xyz);
-        o.rain = float4(saturate(4.0 * eye.x), saturate(eye.y / 100.0), shell.y >= shell.x && shell.y > 0.0 ? 1.0 : 0.0, 1.0);
+        o.rain = float4(40.0 * float3(saturate(4.0 * eye.x), saturate(eye.y / 100.0), shell.y >= shell.x && shell.y > 0.0 ? 1.0 : 0.0), 1.0);
         o.more = float4(0.0, 0.0, 0.0, 10.0);
         return;
     }
