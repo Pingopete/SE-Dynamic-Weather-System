@@ -57,7 +57,7 @@ The last three planets left are kept in memory with their weather. It comes thro
 
 Thirteen sliders under the switch are the owner's hand on it: how moist the air is, how hard it rains, how hard it blows, how much the sun heats, how much high cloud there is, how much dust flies and how fast the planet spins; how strongly the air rises, how readily it makes thunderstorms and how firm the lid over the heaps is; and how many lows there are, how wide and how strong. Each is so many times what the planet gives by itself: 1 is realistic, 0 is none of it, 3 is the most. They are ordinary settings (`modelMoisture` and so on, `WeatherState.Model.cs`), not part of the weather that is kept with a world. The thread that steps the weather copies them into the model between two steps (`AirControls.cs`), and the weather goes over to them by itself: nothing begins afresh.
 
-Over the sliders stands what the weather is doing now (`WeatherNow.cs`): the weather where you are, the number of lows with the nearest one's way and distance, the sun's day, and how fast the weather's own time goes.
+Over the sliders stands what the weather is doing now (`WeatherNow.cs`): the weather where you are, the number of lows with the nearest one's way and distance, the sun's day, how fast the weather's own time goes, and how long it takes at that until a control that was moved shows in full. (Nine tenths of what it does is there after 2.4 times as long as air takes to go one radius of the planet, on the stock planet four hours of the weather's time: `controls-check.ps1 -Soon`.)
 
 ### Kept with the world
 

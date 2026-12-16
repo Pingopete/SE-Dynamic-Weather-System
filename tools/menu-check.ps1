@@ -519,12 +519,13 @@ public static class WsMenuCheck
             }
             object at = Activator.CreateInstance(work, true);
             work.GetField("Radius").SetValue(at, n % 7 == 0 ? 1000000f : 60000f);
+            work.GetField("Crossing").SetValue(at, n % 7 == 0 ? 100000f : 6000f);
             work.GetField("Step").SetValue(at, n % 3 == 0 ? 480f : 60f);
             work.GetField("Takes").SetValue(at, (float)(chance.NextDouble() * 400));
             work.GetField("Lows").SetValue(at, lows);
             object sun = Activator.CreateInstance(path, vd(0, 1, 0), n % 11 == 0 ? vd(0.3, 0.9, 0.2) : vd(0, 0, 1), n % 13 == 0 ? 0.0 : n % 5 == 0 ? 86400.0 : 7200.0);
             var said = new List<string> { here };
-            foreach (object line in (IEnumerable)say.Invoke(null, new[] { at, any(), any(), sun, (object)(chance.NextDouble() * 1e6), (object)(n % 17 == 0 ? 0.0 : n % 2 == 0 ? 120.0 : 2000.0) })) said.Add((string)line);
+            foreach (object line in (IEnumerable)say.Invoke(null, new[] { at, any(), any(), sun, (object)(chance.NextDouble() * 1e6), (object)(n % 17 == 0 ? 0.0 : n % 5 == 1 ? 1.0 : n % 2 == 0 ? 120.0 : 2000.0) })) said.Add((string)line);
             string all = (string)whole.Invoke(null, new object[] { said });
             int made = 0;
             foreach (string one in said) made += ((string)build.Words.GetMethod("Wrapped", All).Invoke(null, new object[] { one, build.NowWords.GetField("Wide", All).GetValue(null) })).Split('\n').Length;
