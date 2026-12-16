@@ -1196,6 +1196,11 @@ static class StoreCheck
                 Expect("   the file is as it was", Same(File.ReadAllBytes(Ours(folder)), file));
             }
 
+            // Loaded once more from the menu in the game, over the world that is running: the game goes from the one to the other within one update, and the weather there is now is still in hand.
+            Come(folder, "New weather", out session);
+            WorldAt(world);
+            Expect("loaded over the running world from the game's own menu: it stands as in the save, and not as it had come to stand", WeatherMap.TestCome() && WeatherMap.TestShown() == shown && WeatherMap.TestCells(place, out back) == cells && Same(File.ReadAllBytes(Ours(folder)), file));
+
             // Saved as another world, the moment it has been loaded.
             Leave();
             WeatherMap.TestLeave();
