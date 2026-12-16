@@ -78,6 +78,8 @@ namespace WeatherSurfaces
                             Nearby();
                         if (Wants("Kept"))
                             Kept();
+                        if (Only == "Probe")
+                            Probe();
                         if (Wants("NoNumbers"))
                             NoNumbers();
                     }

@@ -108,6 +108,7 @@ namespace WeatherSurfaces
             // From here on it is all found out anew in every pass, and need not be kept with the world.
             public ConditionsView View;     // the weather this pass goes by, while it runs
             public float Degree;            // metres up that make it a degree colder
+            public bool Frosty;             // the weather says at what height it freezes (Conditions.Frost), so that snow can lie by height
             public float[] Height;          // how high each cell lies (the survey's, or nothing anywhere while there is none)
             public readonly float[] Zero = new float[Cells];        // the height at which the ground freezes, metres over the low ground,
             public readonly float[] Warmth = new float[Cells];      // and so how warm it is at the cell's own height, degrees
@@ -476,7 +477,13 @@ namespace WeatherSurfaces
                 player = planet = 0.0;
             }
 
-            if (model && !store.Lined && looks.Surveyed != null)
+            // (Snow lies by height only under weather that says at what height it freezes, as one even field over hill and valley: the new
+            // weather does. Of weather that only says how warm the ground is where each cell lies, a height of freezing made for each cell
+            // follows its own ground, and lines put up by it would lay snow on the heights of a cell that its finer cells, read between
+            // those, find warm. Under such weather a cell has one amount, as it had before there were heights.)
+            if (model && store.Lined && !looks.Frosty)
+                store.Lined = false;
+            if (model && !store.Lined && looks.Surveyed != null && looks.Frosty)
                 LineUp(store, looks, view);
 
             // (A time away from the planet is made up for in one: what was there has had so long to melt and to dry, as warm as

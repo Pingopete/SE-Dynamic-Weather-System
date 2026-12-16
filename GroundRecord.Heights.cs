@@ -198,6 +198,7 @@ namespace WeatherSurfaces
             float[] zero = looks.Zero, warmth = looks.Warmth, height = survey != null ? survey.Height : NoHeight;
             looks.Degree = degree;
             looks.Height = height;
+            looks.Frosty = view.Old.FrostKnown && view.New.FrostKnown;
             if (view.Old.FrostKnown && view.New.FrostKnown)
             {
                 float[] a = view.Old.Frost, b = view.New.Frost;
@@ -255,14 +256,15 @@ namespace WeatherSurfaces
         {
             float half = 0.5f * Edge * rise.Degree, none = rise.Zero - 0.5f * rise.Degree, whole = 4f * rise.Degree;    // (from where up there is some, and how much higher it is all there can be)
             float low = none + whole * 0.5f * MathHelper.Clamp(snow / Math.Max(damp, 0.01f), 0f, 1f), full = (1f + snow) * 0.5f / Math.Max(damp, 0.01f), up = full <= 1f ? none + whole * full : rise.Most;
+            // (Where the cell's own ground is over the height from which the cover would be whole, and yet it has less, or under the
+            // foot and has some all the same, it is not by height that it lies so there: it lies so at every height. Snow that never
+            // fell is not on the peaks either.)
             if (snow >= 1f)
-                low = up = Math.Min(low, rise.Ground - half);
+                low = up = low > rise.Ground - half ? rise.Least : low;
             else if (snow <= 0f)
-                low = up = Math.Max(up, rise.Ground + half);
+                low = up = up < rise.Ground + half ? rise.Most : up;
             else
             {
-                // (Where the cell's own ground is over the height from which the cover would be whole, and yet it has only some, or under the
-                // foot and has some all the same, it is not by height that it lies in patches there: it lies so at every height.)
                 low = low > rise.Ground - half ? rise.Least : low;
                 up = up < rise.Ground + half ? rise.Most : up;
             }
