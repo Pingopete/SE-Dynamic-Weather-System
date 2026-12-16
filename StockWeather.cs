@@ -13,8 +13,9 @@ namespace WeatherSurfaces
     /// Two things, both undone the moment the setting is turned off or the plugin unloads:
     ///
     /// The cloud layers. The game draws them as textured spheres round each planet
-    /// (MyCloudRenderer.Render); that draw is skipped. Nothing is removed from the game, the layers
-    /// are still there and come straight back.
+    /// (MyCloudRenderer.Render); that draw is skipped for the planet whose sky we draw, by the share
+    /// our own cloud has (FarPlanets.cs), and every other planet keeps its own. Nothing is removed
+    /// from the game, the layers are still there and come straight back.
     ///
     /// The weather where the player is. The game has a setting of its own for how strongly the
     /// current weather applies (MySectorWeatherComponent.WeatherIntensityOverride, which the game's
@@ -38,7 +39,7 @@ namespace WeatherSurfaces
                     return;
                 }
 
-                harmony.Patch(render, prefix: new HarmonyMethod(typeof(StockWeather), nameof(DrawClouds)));
+                harmony.Patch(render, prefix: new HarmonyMethod(typeof(StockWeather), nameof(DrawClouds)), finalizer: new HarmonyMethod(typeof(FarPlanets), nameof(FarPlanets.CloudsEnd)));
             }
             catch (Exception ex)
             {
@@ -46,12 +47,16 @@ namespace WeatherSurfaces
             }
         }
 
-        // Render thread. False skips the game's draw.
-        private static bool DrawClouds(object rc)
+        // Render thread. False skips the game's draw. The game draws each planet's cloud layers with its air, by the number
+        // of the atmosphere, and once more after all of them those that belong to no air (uint.MaxValue). Only the sky planet's
+        // own are hidden, by the share our cloud has; every other planet keeps its cloud (FarPlanets.cs).
+        private static bool DrawClouds(object rc, uint atmosphereID)
         {
-            // (And this is the place in the frame for the plugin's own sky: see Visor.BeforeSeeThrough.)
-            Visor.BeforeSeeThrough(rc);
-            return !WeatherState.HideStock;
+            // (And the last of these calls, after the air of every planet, is the place in the frame for the plugin's own sky:
+            // see Visor.BeforeSeeThrough. Once a frame.)
+            if (atmosphereID == uint.MaxValue)
+                Visor.BeforeSeeThrough(rc);
+            return FarPlanets.CloudsBegin(atmosphereID);
         }
 
         /// <summary>Game thread, every update.</summary>

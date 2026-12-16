@@ -152,7 +152,7 @@ cbuffer Sky : register(b0)
     float4 stopRow[18]; // the three rows that turn a place from the camera into one of its cells
     float4 stopBox[6];  // its box: xyz = how many cells it is each way, w = where it starts in the picture of all of them (Rooms)
     float4 stopWay[6];  // xyz = the way up the rain in its cells, as the rain goes past it (a ship under way meets it from ahead): the longest of the three is 1
-    float4 roomsLit;    // x = how many grids have a map in roomRow and roomBox, for the game's lighting (PSGather)
+    float4 roomsLit;    // x = how many grids have a map in roomRow and roomBox, for the game's lighting (PSGather); y = how much of what we draw of the planet's sky is held back, seen from far off, while the game's own air and cloud come in by as much (FarPlanets.cs): 0 none
 };
 
 Texture2D<float4> Map : register(t0);
@@ -4706,7 +4706,7 @@ float4 PSLay(VOut i) : SV_Target
     float2 cell = shift.zw * 0.5;
     float shade = (Lit.SampleLevel(Smooth, i.uv + cell, 0) + Lit.SampleLevel(Smooth, i.uv - cell, 0)
         + Lit.SampleLevel(Smooth, i.uv + float2(cell.x, -cell.y), 0) + Lit.SampleLevel(Smooth, i.uv + float2(-cell.x, cell.y), 0)) * 0.25;
-    return 1.0 - shade * tuneE.x;
+    return 1.0 - shade * tuneE.x * (1.0 - roomsLit.y);
 }
 
 // Only for the pictures made outside the game (Sky.TestShadow; the game never builds this): the shadow on the ground
@@ -4766,9 +4766,12 @@ struct Drawn
 
 Drawn Lay(float3 light, float shows, float3 tint)
 {
+    // (Seen from far off only so much of it is laid over: the rest of the game's picture shows as it is, the game's own air
+    // and cloud of the planet among it. Written so that with nothing held back it is exactly the whole.)
+    float ours = 1.0 - roomsLit.y;
     Drawn o;
-    o.light = float4(light, 1.0 - shows);
-    o.shows = float4(shows * tint, shows);
+    o.light = float4(light * ours, (1.0 - shows) * ours);
+    o.shows = float4(shows * tint * ours + (1.0 - ours), shows * ours + (1.0 - ours));
     return o;
 }
 
@@ -6175,7 +6178,7 @@ float4 PSVolumeCopy(VOut i) : SV_Target
                 FallsAt = frame.FallsAt,
                 FlashAt0 = frame.FlashAt0, FlashAt1 = frame.FlashAt1, FlashTo0 = frame.FlashTo0, FlashTo1 = frame.FlashTo1, FlashHue0 = frame.FlashHue0, FlashHue1 = frame.FlashHue1,
                 RainWay = frame.RainWay,
-                RoomsLit = new Vector4(frame.RoomsLit, 0f, 0f, 0f),
+                RoomsLit = new Vector4(frame.RoomsLit, FarPlanets.Held, 0f, 0f),
                 Rooms = new Vector4(frame.Rooms, instead?.AirStepsFar ?? use.AirStepsFar,
                     instead?.TrailShare ?? TrailShare(use, underBase, Math.Max(underBase, 0f) + frame.OverGround), frame.CloudShown ? 1f : 0f),
                 Falls4 = new Vector4(instead?.StreakBend ?? use.RainStreakBend, frame.NearLamps, 0f, frame.DriftStep),
@@ -6396,7 +6399,7 @@ float4 PSVolumeCopy(VOut i) : SV_Target
                 return;
             if (!WeatherState.SkyModel || !WeatherState.CloudSunShadow || WeatherState.SkyShow != 0 || WeatherState.CloudGroundShadow <= 0f)
                 return;
-            if (InPlanetsSky(Planets.Now))
+            if (InPlanetsSky(Planets.Now) || FarPlanets.Ours <= 0f)
                 return;
             // (Asked last, when everything else says it is to run: asking is what starts a stopped part again.)
             if (Faults.Holds(Faults.SunShadow))
@@ -6651,6 +6654,13 @@ float4 PSVolumeCopy(VOut i) : SV_Target
                     _keptGood = false;
                     _drawnTicks = now;
                     Status = "Clouds: not drawn. " + Planets.NoAirSays() + " It stands in that planet's own sky, so none of that sky is drawn while you are at it.";
+                    return;
+                }
+
+                // (From six of its radii out the game draws the planet's own air and cloud in place of ours: FarPlanets.cs.)
+                if (FarPlanets.Ours <= 0f)
+                {
+                    Status = "Clouds: not drawn this far out; the game's own air and cloud of the planet are seen.";
                     return;
                 }
 
@@ -8140,6 +8150,8 @@ float4 PSVolumeCopy(VOut i) : SV_Target
                     // just above the tops: as much higher or lower than there as the planet's weather is deeper or shallower, or the view from the
                     // ground of a 10 km planet, whose cloud begins 10 m up, would be from well inside the cloud.)
                     float height = place == 0 ? 1.5f * low : place == 2 ? baseHeight + depthOfCloud + 1200f * use.Planet.AirDepth : 150f * use.Planet.AirDepth;
+                    if (place == 0 && FarPlanets.TestRadii > 0f)
+                        height = FarPlanets.TestRadii * Planets.Now.Sky.MaxRadius - low;
                     // (Under the new weather's thickest cloud one stands on its own ground: 150 m over the low ground was inside the mountains the rain falls on, in the dark.)
                     if (place == 3 && NewWeather.On)
                     {
