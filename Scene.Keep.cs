@@ -4,7 +4,6 @@ using System.Diagnostics;
 using System.IO;
 using System.Text;
 using Sandbox.Game.Entities;
-using Sandbox.Game.Multiplayer;
 using Sandbox.Game.World;
 
 namespace WeatherSurfaces
@@ -38,7 +37,7 @@ namespace WeatherSurfaces
         internal static Func<long, bool> Exists = id => MyEntities.EntityExists(id);
 
         /// <summary>Whether this game holds the whole world, so that an entity it does not have is gone, and not only not sent to it yet.</summary>
-        internal static Func<bool> Whole = () => Sync.IsServer;
+        internal static Func<bool> Whole = () => Sandbox.Game.Multiplayer.Sync.IsServer;
 
         // From here on what lies on things is kept with the world the game is in. Game's thread, on meeting a world, after Reset.
         private static void Keep(long now)
