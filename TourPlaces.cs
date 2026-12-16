@@ -577,10 +577,19 @@ namespace WeatherSurfaces
 
                 if (!Best((i, way, up, morning) => morning && up > 0.04f && up < 0.35f ? Wide(i) - 0.15f : 0f, out Vector3 at) && !Best((i, way, up, morning) => up > 0.04f ? Wide(i) - 0.1f : 0f, out at))
                     return;
-                Vector3 foot = Stand(at, 3500f, _sun, out Vector3 look);
-                float floor = Math.Max(Of(_air.Floor, foot), Of(_air.Floor, at));
-                Put(into, "fog", "Fog in the morning, from over it", foot, Math.Max(floor + 0.04f * _depth + 130f, Ground(foot) + 60f), Pitched(look, foot, -3f), _sun, at);
-                Put(into, "infog", "In the same fog", at, Math.Max(Ground(at) + 10f, floor + 40f), Pitched(look, at, 3f), _sun, at);
+                // From over the fog itself, along it, with no hill between that is as high as its top.
+                Condition lies = _view.At(at);
+                float top = WeatherKinds.SheetTop(ref lies), least = 1e9f;
+                Vector3 foot = at, look = Conditions.North(at);
+                for (int k = 0; k < 24; k++)
+                {
+                    Vector3 back = Toward(at, k * MathHelper.TwoPi / 24f), here = Off(at, back, 2000f), to = Flat(at - here, here);
+                    float costs = 3f * MathHelper.Clamp((Highest(here, to, 5000f) - top + 0.015f * _depth) / (0.02f * _depth), 0f, 2f) - 2f * _view.At(here).Low - _view.At(Off(at, to, 2500f)).Low + Math.Abs(Vector3.Dot(to, Flat(_sun, here)) + 0.2f);
+                    if (costs < least) { least = costs; foot = here; look = to; }
+                }
+
+                Put(into, "fog", "Fog in the morning, from over it", foot, Math.Max(top + 0.05f * _depth, Ground(foot) + 60f), Pitched(look, foot, -8f), _sun, at);
+                Put(into, "infog", "In the same fog", at, Math.Max(Ground(at) + 10f, Of(_air.Floor, at) + 40f), Pitched(look, at, 3f), _sun, at);
             }
 
             private void Plain(List<TourView> into)
