@@ -46,7 +46,8 @@ namespace WeatherSurfaces
         private bool _controlsKnown;
         private long _movedAt;                          // when the controls were last seen to change, and the weather has not been brought round to them since (0: it has)
         private Turning _turning;                       // the run under way
-        private Conditions _glideFrom, _glideTo, _glideBy;     // a glide given out: where it begins and ends, and the step of the new weather that its end was mixed from (see Settles)
+        private Conditions _glideFrom, _glideTo, _glideBy;     // a glide given out: where it begins and ends, and the step of the new weather that its end was mixed from (see Settles),
+        private double _glideFromAt, _glideToAt;                // and the clocks of the first two (once let go of, they are written over for other steps)
         private int _turns;                             // runs that have come to an end (for the checks)
 
         // A run that brings the weather round to the controls as they stand.
@@ -351,6 +352,8 @@ namespace WeatherSurfaces
                                 _glideFrom = line[0];
                                 _glideTo = line[1];
                                 _glideBy = told[after - 1];
+                                _glideFromAt = line[0].Clock;
+                                _glideToAt = line[1].Clock;
                             }
                             else
                                 end = told[0].Clock;
@@ -410,9 +413,9 @@ namespace WeatherSurfaces
                 return;
             if (!Conditions.Stands(_key, _seed, now, out double shown, out _))
                 _glideFrom = _glideTo = _glideBy = null;
-            else if (shown >= _glideTo.Clock)
+            else if (shown >= _glideToAt)
             {
-                Conditions.Settle(_glideFrom, _glideTo, _glideBy);
+                Conditions.Settle(_glideFrom, _glideFromAt, _glideTo, _glideToAt, _glideBy);
                 _glideFrom = _glideTo = _glideBy = null;
             }
         }
@@ -475,15 +478,16 @@ namespace WeatherSurfaces
     internal sealed unsafe partial class Conditions
     {
         /// <summary>
-        /// The end of a glide (WeatherMap.Turn.cs): if `end` is still in the line of steps, with nothing before it but `begin`, the two are put
+        /// The end of a glide (WeatherMap.Turn.cs): if `end` is still in the line of steps, with nothing before it but `begin` (each at the clock it was given out at), the two are put
         /// away for `by`, a step of the weather's own from before `end` that `end` was mixed from. Nothing is done otherwise.
         /// </summary>
-        internal static void Settle(Conditions begin, Conditions end, Conditions by)
+        internal static void Settle(Conditions begin, double beginAt, Conditions end, double endAt, Conditions by)
         {
             lock (Gate)
             {
+                // (Each as it was given out: one that has been let go of since may be in the line again as another step.)
                 int at = Line.IndexOf(end);
-                if (at < 0 || at > 1 || at == 1 && !ReferenceEquals(Line[0], begin) || Line.Count < at + 2 || by._era != _eras || !(by.Clock < Line[at + 1].Clock))
+                if (at < 0 || at > 1 || end.Clock != endAt || at == 1 && (!ReferenceEquals(Line[0], begin) || begin.Clock != beginAt) || Line.Count < at + 2 || by._era != _eras || !(by.Clock < Line[at + 1].Clock))
                     return;
                 for (int n = 0; n <= at; n++)
                     LetGo(Line[n]);
