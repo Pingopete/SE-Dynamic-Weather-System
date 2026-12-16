@@ -607,11 +607,13 @@ namespace WeatherSurfaces
                 }
 
                 // (On ground that lies under the low ground: the planet's lowest tenth.)
-                if (Best((i, way, up, morning) => _air.Land.Height[i] < -150f && up > 0.04f ? Wide(i) - 0.1f : 0f, out at))
+                if (Best((i, way, up, morning) => _air.Land.Height[i] < -150f ? Wide(i) - 0.1f : 0f, out at))
                 {
                     // (From right over it: such ground is often a canyon, and from the side its rim hides what lies in it.)
                     Condition lies = _view.At(at);
-                    Put(into, "hollow", "Fog on ground that lies under the low ground, from right over it", at, WeatherKinds.SheetTop(ref lies) + 0.12f * _depth, Pitched(Conditions.North(at), at, -40f), _sun, at);
+                    bool dark = Vector3.Dot(at, _sun) < 0.1f;
+                    Put(into, "hollow", "Fog on ground that lies under the low ground, from right over it", at, WeatherKinds.SheetTop(ref lies) + 0.12f * _depth, Pitched(Conditions.North(at), at, -40f),
+                        dark ? Vector3.Normalize(at * 0.4f + Conditions.East(at)) : _sun, at, dark ? " (It is night there: the sun was put over it for the picture.)" : "");
                 }
             }
 
