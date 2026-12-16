@@ -272,7 +272,7 @@ public static class WsFaultCheck
         // (The rain seen falling close by, drawn over the same picture. Its setting is a number, so what is looked at is that the settings file would be the same.)
         SetSky("TestRain", 4f);
         SetSky("TestDropsTrue", 1f);
-        Drawn("the falling drops", Part("Drops"), 15, "SkyModel", "TestNoDrops", written, take("drops"), take);
+        Drawn("the falling drops", Part("Drops"), 18, "SkyModel", "TestNoDrops", written, take("drops"), take);
         SetSky("TestDropsTrue", 0f);
         SetSky("TestRain", 0f);
 
@@ -407,6 +407,16 @@ public static class WsFaultCheck
         int apart = Differing(plain, off);
         Must(apart > 0, "the picture uses it (" + apart + " pixels differ with it switched off)");
 
+        // (The falling drops are made by the card all at once, in whatever order it comes to them, and where two overlap the later one lies over the other: so no two pictures
+        // of the same drops are quite alike. How much that is shows from the ordinary picture taken twice, and the ones after a retry may differ by that much and no more.)
+        int loose = 0;
+        if (setting == "SkyModel" && offSwitch == "TestNoDrops")
+        {
+            loose = Differing(plain, take(setting + "-again"));
+            Must(loose < apart / 10, "the same drops twice differ only in which of two that overlap lies over the other (" + loose + " pixels)");
+            loose += loose / 2 + 200;
+        }
+
         // One fault, on the first go at it.
         Fault(number, 1);
         string stopped = take(setting + "-stopped");
@@ -420,14 +430,14 @@ public static class WsFaultCheck
         Wait(2f);
         string back = take(setting + "-back");
         Must(!Stopped(part) && Times(part) == 1, "6 s on it is tried again, and runs");
-        Must(Differing(back, plain) == 0, "and the picture is the ordinary one again, pixel for pixel");
+        Must(Differing(back, plain) <= loose, loose == 0 ? "and the picture is the ordinary one again, pixel for pixel" : "and the picture is the ordinary one again, but for that");
         Must(Setting(setting) && Written() == written, "its setting is still on, and the settings file would be written the same");
 
         // And a part that fails every time. (Three minutes on first: a part that has run that long since it was started
         // again is taken to have been running well, and its next stop counts as a first one.)
         Wait(200f);
         Ladder(name, part, number, setting, written, delegate { take(setting + "-ladder"); });
-        Must(Differing(take(setting + "-retried"), plain) == 0, "after Retry the picture is the ordinary one again, pixel for pixel");
+        Must(Differing(take(setting + "-retried"), plain) <= loose, loose == 0 ? "after Retry the picture is the ordinary one again, pixel for pixel" : "after Retry the picture is the ordinary one again, but for that");
     }
 
     // How many pixels differ between two pictures; -1 if they are not the same size.

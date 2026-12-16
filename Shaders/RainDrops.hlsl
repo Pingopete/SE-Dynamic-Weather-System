@@ -35,7 +35,7 @@ cbuffer DropFrame : register(b1)
     float4 dropSway;        // xy: how far through their swaying the flakes are, as angles; zw: one over the size of the picture in pixels
     float4 dropTops;        // the map of what stands over each place (RainTops.cs): xy where its first place is, metres east and north of the camera; z metres to a place; w over 0.5: there is one
     uint4 dropMost;         // how many drops (x) and how many lots (y) there is room for; z: how many levels; w: 1 when the pictures of the cloud, the rain and the air of each line are to hand
-    float4 dropCrowd;       // x: how much of a line of sight the drops cover in the heaviest rain, one behind another (1: as much as there is of it); y: nearer than this, metres, a drop is one of the near ones, which are drawn last; z: how many of those there is room for
+    float4 dropCrowd;       // x: how much of a line of sight the drops cover in the heaviest rain, one behind another (1: as much as there is of it); y: nearer than this, metres, a drop is one of the near ones, which are drawn last; z: how many of those there is room for; w: how far a flake's line lies across the way they all go, as a share of its length
     float4 dropFewer;       // what share of the drops (x) and of the flakes (y) is drawn: at speed each is a long line, and fewer of them say as much; z: how much stronger each is for those left out so that the picture is not drawn over too many times; w: the greater of the two shares in use
     int4 dropBrick[12];     // for each level: the brick of the field the camera is in
     float4 dropHere[12];    // xyz: where in that brick the camera is, metres east, north and up; w: the side of a brick, metres
@@ -470,9 +470,9 @@ DropSeen VSDrop(uint id : SV_VertexID)
     float3 v = DropInView(drop.at), go = DropInView(dropGo.xyz) * ((flake ? dropLong.y : dropLong.x) * longer * 0.5);
     if (flake)
     {
-        // (Each flake slides a way of its own as it comes down: no two go quite alike.)
+        // (Each flake slides a way of its own as it comes down: no two go quite alike, unless they go past so fast that it does not show.)
         float slides = ((drop.kind >> 17) & 127) * (6.2831853 / 128.0);
-        go += float3(cos(slides), sin(slides), 0.0) * (length(go) * 0.45);
+        go += float3(cos(slides), sin(slides), 0.0) * (length(go) * dropCrowd.w);
     }
 
     float3 a = v - go, b = v + go;

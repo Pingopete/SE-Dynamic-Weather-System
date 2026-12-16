@@ -245,7 +245,10 @@ namespace WeatherSurfaces
 
             // (The near ones: out to eight metres, or as far as nine tenths of their own room goes.)
             double nearTo = Math.Min(NearIs, Math.Pow(3.0 * 0.88 * NearMost / Math.Max(view * near, 1e-6), 1.0 / 3.0));
-            frame.Crowd = new Vector4((float)covers, (float)nearTo, NearMost, 0f);
+            // (And how far a flake's line may lie across the way they all go: its own sliding from side to side is as fast as half its fall, and in a wind no two are carried quite alike. Beside the speed of a
+            // gale or of a flight that comes to little: the flakes come at one as lines from ahead then, side by side.)
+            float slides = MathHelper.Clamp((0.45f * Math.Abs(_flow.Z) + 0.1f * still) / Math.Max(speed, 0.1f), 0f, 0.45f);
+            frame.Crowd = new Vector4((float)covers, (float)nearTo, NearMost, slides);
 
             // The levels. The smallest bricks are a half to a quarter of as far as the full number reaches (and half that size
             // again if there are drops enough to fill them: smaller bricks fit the view better, and fewer places are looked
