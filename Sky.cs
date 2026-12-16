@@ -6887,7 +6887,11 @@ float4 PSVolumeCopy(VOut i) : SV_Target
 
                 // The block of noise takes a moment to work out: done once, off to the side, and nothing is drawn until it is ready.
                 if (_puffMaking == null)
-                    _puffMaking = Task.Run(() => MakePuff(PuffSide));
+                    _puffMaking = Task.Run(() =>
+                    {
+                        _blueMade = _blueMade ?? MakeBlue(64);
+                        return MakePuff(PuffSide);
+                    });
                 if (!_puffMaking.IsCompleted)
                 {
                     Status = "Clouds: working out the noise.";
@@ -9992,7 +9996,7 @@ float4 PSVolumeCopy(VOut i) : SV_Target
 
             _puffView = new ShaderResourceView(device, _puff);
 
-            byte[] blue = _blueMade ?? (_blueMade = MakeBlue(64));      // (worked out once: it takes fifty milliseconds, and all this is made again each time the weathers are switched)
+            byte[] blue = _blueMade ?? (_blueMade = MakeBlue(64));      // (worked out once, off to the side with the block of noise: it takes fifty milliseconds, and all this is made again each time the weathers are switched)
             fixed (byte* pointer = blue)
             {
                 _blue = new Texture2D(device, new Texture2DDescription
