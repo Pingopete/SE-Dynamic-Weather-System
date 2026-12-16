@@ -11,6 +11,7 @@
 #   tour.ps1 -Places rain,fog -Steps 900 -Tag -b       some of them only, after a longer time
 #   tour.ps1 -List                                     says which places there are and draws nothing
 #   tour.ps1 -Places rain -Vary "RainVolume=0;AirMist=0,Sky.TestScreen=0"     each place once as it is, and once more for each set of settings between the semicolons (by their names as -Set has them)
+#   tour.ps1 -Gather -Tag -b                           draws nothing: puts the pictures that are there already, from several runs with the same tag, on one sheet
 #   tour.ps1 -Ask Line -With "600,0"                   one of the questions in Tour.cs in place of the tour: what the model says along a line, what the maps hold, where the walk would go through cloud
 #
 # Every picture has the exposure the game would give it and its way of bringing light down to the screen (Sky.TestScreen; plain light, as the other tools write it, with -Set "Sky.TestScreen=0").
@@ -31,6 +32,7 @@ param(
     [string]$Sheet = "tour",
     [switch]$List,
     [string]$Vary = "",
+    [switch]$Gather,
     [string]$Ask = "",
     [string]$With = ""
 )
@@ -117,16 +119,22 @@ $tour.GetField("Rounds", $all).SetValue($null, [int][Math]::Min($Scale * $Scale 
 # (Only two such jobs at a time on one PC, whoever runs them. On the card the turn is card.ps1's.)
 [Threading.WaitHandle[]]$turns = @('WeatherSurfacesCard2', 'WeatherSurfacesCard' | ForEach-Object { New-Object Threading.Mutex($false, $_) })
 $mine = -1
-if (-not $card) {
+if (-not $card -and -not $Gather) {
 try { $mine = [Threading.WaitHandle]::WaitAny($turns, [TimeSpan]::FromMinutes(40)) }
 catch [Threading.AbandonedMutexException] { $e = $_.Exception; while ($e -and $e -isnot [Threading.AbandonedMutexException]) { $e = $e.InnerException }; $mine = [Math]::Max($e.MutexIndex, 0) }
 if ($mine -eq 258) { Write-Output "NOT RUN: no turn for 40 minutes"; exit 9 }
 }
-Write-Output $(if ($card) { "(drawn on the graphics card)" } else { "(drawn by the processor; no timing of this run means anything)" })
+if ($Gather) { $Big = 3 } else { Write-Output $(if ($card) { "(drawn on the graphics card)" } else { "(drawn by the processor; no timing of this run means anything)" }) }
 $paths = @(); $says = @()
 foreach ($name in ($Places -split "," | Where-Object { $_ })) {
     if (-not $lines.ContainsKey($name)) { Write-Output "${name}: there is none in this weather"; continue }
     $path = Join-Path $Out ("tour-" + $name + $Tag + ".png")
+    $told = Join-Path $Out ("tour-" + $name + "-told" + $Tag + ".png")
+    if ($Gather) {
+        if (Test-Path $path) { $paths += $path; $says += $lines[$name] } else { Write-Output "${name}: there is no picture of it" }
+        if (Test-Path $told) { $paths += $told; $says += "The same as the model tells it: the ground, low cloud white by how much of the sky it fills, blue where steady rain or snow falls, the high sheet a grey veil." }
+        continue
+    }
     $block = $sky.GetField("TestBlock", $all)
     if ($name -eq "planet") { $block.SetValue($null, [float][Math]::Min($Scale, 2)) }      # (from far it is the fine detail that counts, and there it costs little)
     $began = Get-Date
@@ -145,7 +153,6 @@ foreach ($name in ($Places -split "," | Where-Object { $_ })) {
         $paths += $path; $says += "The same with $other."
     }
     if ($name -eq "planet" -or $name -eq "low") {
-        $told = Join-Path $Out ("tour-" + $name + "-told" + $Tag + ".png")
         $tour.GetMethod("Told", $all).Invoke($null, @([string]$name, [string]$told)) | Out-Null
         $paths += $told; $says += "The same as the model tells it: the ground, low cloud white by how much of the sky it fills, blue where steady rain or snow falls, the high sheet a grey veil."
     }
