@@ -123,6 +123,9 @@ namespace WeatherSurfaces
             return (float)Math.Min(Math.Sqrt(more) * Reach(0), 1.5 * _rule.Radius);
         }
 
+        /// <summary>Set while an offline picture is drawn (Sky.CloudsRun): how long an interval is good for does not go by the time the last one took to make.</summary>
+        internal static bool Steady;
+
         // `here`: worked out on this thread, which has nothing to draw before it is there.
         private static void Begin(ConditionsView view, Vector3 foot, float above, bool here)
         {
@@ -135,7 +138,9 @@ namespace WeatherSurfaces
             double rate = view.Rate, clock = view.Clock;
             // How long it is good for: half a second of the player's time, and never under ten seconds of the weather's (over a longer one the straight lines that join its
             // two ends show), nor so short that the next is not ready in time.
-            double length = Math.Max(10.0, Math.Min(Math.Max(0.5, 5.0 * _took) * rate, 400.0));
+            // (In an offline picture not by how long the last one took, which is the processor's load: the same picture must come out the same twice. Steady.)
+            double took = Steady ? 0.0 : _took;
+            double length = Math.Max(10.0, Math.Min(Math.Max(0.5, 5.0 * took) * rate, 400.0));
             // (Where the weather has just been brought round to a moved control and what is shown glides over to it, no longer than to the end of the glide, which is no straight line.)
             _turned = WeatherTurned.Number;
             length = WeatherTurned.Within(clock, length);
