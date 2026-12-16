@@ -149,6 +149,8 @@ namespace WeatherSurfaces
             Perf.Took("game: settings file", t);
             Perf.Report();
             Perf.GameSpent(updateStarted);
+            // Last, so that nothing of it is counted: the test that runs by itself. (One flag, in every game that is not one.)
+            GameTest.Update();
         }
 
         // Alt+W toggles the menu. Only while in a world, and only when the game itself has focus (or the menu is

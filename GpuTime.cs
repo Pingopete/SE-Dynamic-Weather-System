@@ -194,9 +194,13 @@ namespace WeatherSurfaces
                 }
 
                 Sums[name] += ms;
+                if (TestTally.On)
+                    TestTally.Part(name, ms);
             }
 
             _counted++;
+            if (TestTally.On)
+                TestTally.PartFrame();
         }
 
         /// <summary>The start of a run of the plugin's drawing: the time is asked, and nothing is counted up to here.</summary>
