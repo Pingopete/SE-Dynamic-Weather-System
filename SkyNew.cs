@@ -203,12 +203,12 @@ namespace WeatherSurfaces
 
             if (!FallsFrom(use, place, out Falling falls))
                 return false;
-            if (falls.Ramp <= 0f)
-                return true;
+            if (falls.Over > 1.5f * falls.Depth)
+                return true;        // (over any cloud there can be)
             if (!CloudAsk.Over(falls.From, out CloudHere over))
                 return false;
             Condition air = falls.Air;
-            rate = NewRains(use, over, falls.From * falls.Low, falls.Wind, falls.Clock, air.Snow) * falls.Ramp * (float)Math.Exp(-falls.Fallen * Sat((air.Dry - 0.35f) / 0.65f) / (400f * use.Planet.RainHeights));
+            rate = NewRains(use, over, falls.From * falls.Low, falls.Wind, falls.Clock, air.Snow) * CloudFalls.Ramp(ref air, over.Swell, falls.Depth, falls.Over) * (float)Math.Exp(-falls.Fallen * Sat((air.Dry - 0.35f) / 0.65f) / (400f * use.Planet.RainHeights));
 
             // (The gusts' sheets, as the old has them.)
             float ripples = WeatherSurfaces.Gusts.Strength * Materials.Seen(use, air.Snow, m => m.CurtainRipple);
@@ -231,7 +231,8 @@ namespace WeatherSurfaces
             public Condition Air;           // at the place
             public double Clock;
             public float Fallen;            // how far it has fallen, metres
-            public float Ramp;              // less than 1 up in the cloud itself, down to nothing
+            public float Over;              // how far over the cloud's base the place is, metres: nought under it (CloudFalls.Ramp)
+            public float Depth;             // of the weather, metres
             public float Low;               // the radius of the planet's low ground, metres
         }
 
@@ -241,7 +242,7 @@ namespace WeatherSurfaces
             if (!RainPlanet(out Vector3D rainCentre, out falls.Low))
                 return false;
             Vector3 rel = (Vector3)(place - rainCentre);
-            float r = rel.Length(), depth;
+            float r = rel.Length();
             if (r < 1f)
                 return false;
             Vector3 way = falls.Way = falls.From = rel / r;
@@ -251,20 +252,14 @@ namespace WeatherSurfaces
                     return false;
                 falls.Air = view.At(way);
                 falls.Clock = view.Clock;
-                depth = view.Depth;
+                falls.Depth = view.Depth;
             }
 
             float u = (float)(Math.Atan2(way.Z, way.X) / (Math.PI * 2.0) + 0.5), v = (float)(0.5 - Math.Asin(MathHelper.Clamp(way.Y, -1f, 1f)) / Math.PI);
             float ground = LiftEased(u, v).X * WeatherMap.GroundLift;
             falls.Fallen = falls.Low + falls.Air.Base - r;
-            falls.Ramp = 1f;
-            if (falls.Fallen <= 0f)
-            {
-                falls.Ramp = Sat(1f + falls.Fallen / (0.12f * depth));
-                if (falls.Ramp <= 0f)
-                    return true;
-                falls.Fallen = 0f;
-            }
+            falls.Over = Math.Max(-falls.Fallen, 0f);
+            falls.Fallen = Math.Max(falls.Fallen, 0f);
 
             falls.Wind = Conditions.Along(way, falls.Air.WindE, falls.Air.WindN);
             falls.Blown = falls.Wind * (Trails(use, falls.Fallen, falls.Air.Base - ground) * Slower(falls.Air.Snow));
@@ -299,7 +294,7 @@ namespace WeatherSurfaces
                         now = new HereNew
                         {
                             Rising = over.Air.Rising, Cover = over.Cover, Outflow = over.Outflow, OutflowWay = over.OutflowWay,
-                            Steady = comes.Steady, Shower = comes.Shower, Drizzle = comes.Drizzle, Drops = falls.Ramp > 0f && comes.Rain > 0.002f ? comes.Drops : 0f,
+                            Steady = comes.Steady, Shower = comes.Shower, Drizzle = comes.Drizzle, Drops = comes.Rain > 0.002f && CloudFalls.Ramp(ref falls.Air, comes.Swell, falls.Depth, falls.Over) > 0f ? comes.Drops : 0f,
                         };
                 }
                 catch (Exception ex)

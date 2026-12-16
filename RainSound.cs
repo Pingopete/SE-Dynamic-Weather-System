@@ -89,19 +89,23 @@ namespace WeatherSurfaces
         internal static float Heard => WeatherState.RainVolume > 0.001f && Materials.Now.RainLoops
             ? MathHelper.Clamp(WeatherState.StormHere, 0f, 1f) * (WeatherState.IndoorsHere ? 0.45f : 1f) : 0f;
 
+        /// <summary>How loud each of the two is, 0 to 1, for rain so hard whose drops are so large against the setting (WeatherState.DropKind).</summary>
+        internal static void Loudness(float rain, float drops, out float light, out float heavy)
+        {
+            // The light rain's sound is all there by a quarter strength and eases back a
+            // little as the heavy one takes over, which comes in from a quarter strength up.
+            // (The fine drops of a drizzle hardly make a sound; the large ones of a shower drum sooner. With the old weather all drops are as set, and nothing changes here.)
+            float fine = MathHelper.Clamp((0.85f - drops) / 0.4f, 0f, 1f);
+            light = MathHelper.Clamp(rain / 0.25f, 0f, 1f) * (1f - 0.5f * MathHelper.Clamp((rain - 0.4f) / 0.6f, 0f, 1f)) * (1f - 0.6f * fine);
+            heavy = MathHelper.Clamp((rain * Math.Max(drops, 1f) - 0.25f) / 0.55f, 0f, 1f);
+        }
+
         public static void Update()
         {
             try
             {
                 float setting = MathHelper.Clamp(WeatherState.RainVolume, 0f, 2f);
-                float rain = Heard;
-
-                // The light rain's sound is all there by a quarter strength and eases back a
-                // little as the heavy one takes over, which comes in from a quarter strength up.
-                // (The fine drops of a drizzle hardly make a sound; the large ones of a shower drum sooner. With the old weather all drops are as set, and nothing changes here: WeatherState.DropKind.)
-                float drops = WeatherState.DropKind, fine = MathHelper.Clamp((0.85f - drops) / 0.4f, 0f, 1f);
-                float light = MathHelper.Clamp(rain / 0.25f, 0f, 1f) * (1f - 0.5f * MathHelper.Clamp((rain - 0.4f) / 0.6f, 0f, 1f)) * (1f - 0.6f * fine);
-                float heavy = MathHelper.Clamp((rain * Math.Max(drops, 1f) - 0.25f) / 0.55f, 0f, 1f);
+                Loudness(Heard, WeatherState.DropKind, out float light, out float heavy);
                 Light.Follow(light * setting);
                 Heavy.Follow(heavy * setting);
                 // (For the status page alone: put together only while the menu is open, not at every update as it was.)

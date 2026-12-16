@@ -28,7 +28,7 @@ namespace WeatherSurfaces
 
         private static string N(double value, string form = "0.###") { return value.ToString(form, Plain); }
 
-        /// <summary>The parts asked for, each a word of `parts`: card, map, ground, flashes, often, order, mixed. On a thread of its own with a deep stack.</summary>
+        /// <summary>The parts asked for, each a word of `parts`: card, map, ground, flashes, often, order, heard, mixed. On a thread of its own with a deep stack.</summary>
         public static string Run(string parts)
         {
             _said = new List<string>();
@@ -53,6 +53,7 @@ namespace WeatherSurfaces
                             case "flashes": Flashes(); break;
                             case "often": Often(); break;
                             case "order": Order(); break;
+                            case "heard": Heard(); break;
                             case "mixed": Mixed(); break;
                             default: Judge(false, "there is no part \"" + part + "\""); break;
                         }
@@ -502,6 +503,41 @@ namespace WeatherSurfaces
                 }
         }
 
+        // ---- sound and visor ---------------------------------------------------------------------------------------------------
+
+        // What is heard and what runs down the visor, by the kind of rain that comes down at the camera. (How hard it rains there is the one number that all of them take: WeatherState.RainHere, from Sky.RainAt, which the part "card" compares with the drawn rain.)
+        private static void Heard()
+        {
+            Say("What is heard and what lands on the visor, by the kind of rain (the drops' size against the owner's setting; how loud the light and the heavy rain are, 0 to 1):");
+            float before = 0f;
+            var loud = new float[4];
+            var size = new float[4];
+            string[] names = { "drizzle", "steady rain", "a light shower", "a hard shower" };
+            for (int n = 0; n < 4; n++)
+            {
+                float steady = n == 1 ? CloudFalls.SteadyMost * 0.7f : 0f, shower = n == 2 ? 0.42f : n == 3 ? 1f : 0f, drizzle = n == 0 ? 1f : 0f;
+                float rate = CloudFalls.Rate(steady, shower, drizzle);
+                WeatherState.SettleForCheck(new Sky.HereNew { Steady = steady, Shower = shower, Drizzle = drizzle, Drops = CloudFalls.Drops(steady, shower, drizzle) });
+                RainSound.Loudness(rate, WeatherState.DropKind, out float light, out float heavy);
+                size[n] = WeatherState.DropSizeNow / WeatherState.RainDropSize;
+                loud[n] = light + heavy;
+                Say("         " + names[n] + ": " + N(rate, "0.00") + " hard, drops " + N(size[n], "0.00") + ", light " + N(light, "0.00") + ", heavy " + N(heavy, "0.00") + "; " + N(WeatherState.FallOf(Materials.Rain), "0.0") + " m/s down");
+                if (n == 1)
+                    before = heavy;
+                if (n == 2)
+                    Judge(heavy > before, "a shower no harder than steady rain drums more");
+            }
+
+            Judge(size[0] < 0.6f && size[1] > size[0] && size[2] > size[1] && size[3] > size[2] && size[3] <= 1.3f, "drizzle is fine, steady rain coarser, and a shower's drops are the largest, the larger the harder it comes down");
+            Judge(loud[0] < 0.5f * loud[1] && loud[1] < loud[3], "a drizzle is hardly heard, and a hard shower is the loudest");
+            WeatherState.SettleForCheck(new Sky.HereNew());
+            Judge(Math.Abs(WeatherState.DropKind - size[3]) < 0.01f, "when the rain is over the drops that are still about keep their size");
+            Sky.TestNew = -1f;
+            WeatherState.SettleForCheck(null);
+            Judge(WeatherState.DropKind == 1f, "and with the old weather all drops are as the owner has set them");
+            Sky.TestNew = 1f;
+        }
+
         // ---- either weather by itself ----------------------------------------------------------------------------------------
 
         private static void Mixed()
@@ -550,6 +586,17 @@ namespace WeatherSurfaces
             }
 
             Judge(got == old.Length && furthest <= 60000f && falling, got + " storms asked for with an old list in hand, the strongest first: the furthest is " + N(furthest / 1000f, "0") + " km off, and none is left over from before");
+        }
+    }
+
+    internal static partial class WeatherState
+    {
+        /// <summary>For the check of what is heard: has this be what the cells say at the camera, for twenty seconds.</summary>
+        internal static void SettleForCheck(Sky.HereNew here)
+        {
+            Sky.PretendNewHere(here);
+            for (int n = 0; n < 200; n++)
+                FollowNewWeather();
         }
     }
 

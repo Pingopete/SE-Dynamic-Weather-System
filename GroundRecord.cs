@@ -484,6 +484,17 @@ namespace WeatherSurfaces
 
                     var way = new Vector3(SpotLatCos[y] * SpotLonCos[x], SpotLatSin[y], SpotLatCos[y] * SpotLonSin[x]);
                     float falls = Comes(ask, looks, drawn, way, at, a.Steady + (b.Steady - a.Steady) * share, a.Drizzle + (b.Drizzle - a.Drizzle) * share, a.Low + (b.Low - a.Low) * share, amount);
+                    // (Ground that stands up in the cloud has less of it, and what looks out over the sheet has none: as it is drawn.)
+                    if (ask.NewCloud && falls > 0f && survey != null && survey.Height[at] > a.Base + (b.Base - a.Base) * share)
+                    {
+                        var here = new Condition
+                        {
+                            Base = a.Base + (b.Base - a.Base) * share, Lid = a.Lid + (b.Lid - a.Lid) * share, Deck = a.Deck + (b.Deck - a.Deck) * share,
+                            Layered = a.Layered + (b.Layered - a.Layered) * share, Low = a.Low + (b.Low - a.Low) * share,
+                        };
+                        falls *= CloudFalls.Ramp(ref here, 0f, depth, survey.Height[at] - here.Base);
+                    }
+
                     float dust = MathHelper.Clamp((a.Dust + (b.Dust - a.Dust) * share) * looks.Settles[at] * dusty, 0f, 1f);
 
                     // (What falls is eased over two looks or so, so that the shape of a shower does not flicker as the spot moves.)

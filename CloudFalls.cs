@@ -133,6 +133,19 @@ namespace WeatherSurfaces
             return Math.Max(low * (1.35f - 0.4f * low), CellRule.Ease(0.93f, 0.995f, low));
         }
 
+        /// <summary>
+        /// What part of what comes out of the cloud already falls at a place up in it: all of it at the base, nothing at the top of the sheet, as it forms all the way down. Mountains stand in the cloud, and
+        /// have their rain or snow there. (RainSetsOut in CloudRain.hlsl has the same, and the height of the sheet from PSFloor.) `over`: how far over the base the place is, metres; `swell`: CloudHere.Swell.
+        /// </summary>
+        public static float Ramp(ref Condition air, float swell, float depth, float over)
+        {
+            if (over <= 0f)
+                return 1f;
+            float sheet = CellRule.SheetTop(ref air, depth), closing = CellRule.Ease(0.93f, 0.995f, air.Low + 0.035f * swell * Sat(8f * (1f - air.Low)));
+            float rise = swell * Math.Min(0.16f * sheet, 260f * depth / CellRule.StockDepth) * (1f - 0.4f * air.Layered);
+            return Sat(1f - over / Math.Max(0.12f * depth, sheet * (0.55f + 0.45f * closing) + 1.2f * rise));
+        }
+
         /// <summary>The three kinds as one: how hard it rains, 0 to 1, before cores, gusts and drying up.</summary>
         public static float Rate(float steady, float shower, float drizzle) => Math.Max(Math.Max(steady, shower), 0.2f * drizzle);
 
