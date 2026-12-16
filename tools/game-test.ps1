@@ -301,7 +301,12 @@ try {
         # The first thing the game does is to begin its log, in the folder it works in. If that is the player's, it has not taken ours, and is ended before it does more.
         if (-not $logSeen) {
             if (Get-NewLog $data) { $logSeen = $true }
-            elseif (Get-NewLog $GameData) { $ended = "the game did not take the test's own folder but the player's, and was ended at once"; break }
+            elseif (Get-NewLog $GameData) {
+                # (Unless it is the owner's own game that has begun it.)
+                $newcomer = Get-Newcomer
+                if ($newcomer) { $gaveWay = $true; $ended = "the owner has started their own game ($newcomer), and ours was ended to make way for it"; break }
+                $ended = "the game did not take the test's own folder but the player's, and was ended at once"; break
+            }
         }
         if (-not $asked -and (Test-Path $verdictFile)) { $asked = $now }
         if ($asked -and ($now - $asked).TotalSeconds -gt $(if ($StandIn) { 5 } else { 90 })) { $ended = "the game did not go when it was asked to, and was ended"; break }
