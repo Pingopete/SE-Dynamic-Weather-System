@@ -113,7 +113,7 @@ namespace WeatherSurfaces
 
         // ---- the game's thread ----------------------------------------------------------------------------------
 
-        /// <summary>Each game update. Looks at blocks only while drops are drawn somewhere within reach of the camera, whether or not it rains on the camera itself.</summary>
+        /// <summary>Each game update. Looks at blocks only while something falls within reach of the camera (Sky.FallsNear), whether or not it falls on the camera itself.</summary>
         public static void Update()
         {
             try
