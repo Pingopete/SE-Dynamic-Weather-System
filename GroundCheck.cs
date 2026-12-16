@@ -529,6 +529,8 @@ namespace WeatherSurfaces
 
             Judge(frozen > 0 && left == frozen && stillWet <= dryNow / 20, "come back to after two hours away, the snow is still on all " + N(frozen, "#,0") + " cells where it is freezing, and of " + N(dryNow, "#,0") + " wet ones with no rain on them now " + N(stillWet, "#,0") + " are wet");
 
+            UnderWeather(one);
+
             // And back on the planet as it was left, for the pictures.
             GroundRecord.Ask shown = AskOn(store, Vector3.Up, store.Radius * 2.0);
             shown.Coming = true;
@@ -550,6 +552,82 @@ namespace WeatherSurfaces
             }
 
             return one;
+        }
+
+        // The finer squares under the model's own weather: where it is raining hardest at the snow line, so that some of it is snow.
+        // Bare ground there for two minutes of the player's and twenty of the planet's, once with the squares and once without.
+        private static void UnderWeather(byte[] lies)
+        {
+            Vector3 place = Vector3.Up;
+            int middle = 0;
+            using (ConditionsView now = Conditions.Take())
+            {
+                float most = -1f;
+                for (int at = GroundRecord.Wide * 24; at < GroundRecord.Cells - GroundRecord.Wide * 24; at++)
+                {
+                    Condition here = now.New.Cells[at];
+                    float much = here.Steady * (0.05f + here.Snow * (1f - here.Snow));
+                    if (much <= most)
+                        continue;
+                    most = much;
+                    middle = at;
+                }
+
+                place = Conditions.Way(middle % GroundRecord.Wide, middle / GroundRecord.Wide);
+            }
+
+            var stores = new GroundRecord.Store[2];
+            for (int n = 0; n < 2; n++)
+            {
+                stores[n] = GroundRecord.Unpack(lies, out _);
+                foreach (float[] field in new[] { stores[n].Wet, stores[n].Snow, stores[n].Dust, stores[n].FromE, stores[n].FromN })
+                    Array.Clear(field, 0, field.Length);
+                for (int pass = 0; pass < 240; pass++)
+                {
+                    GroundRecord.Ask ask = AskOn(stores[n], place, stores[n].Radius + 2.0);
+                    ask.Near = n == 0 ? GroundRecord.NearMost : 0;
+                    ask.Player += 0.5;
+                    ask.Planet += 5.0;
+                    GroundRecord.PassNow(ask);
+                }
+            }
+
+            GroundRecord.Square outer = stores[0].Squares[0];
+            double[] sums = new double[6], worst = new double[3];
+            for (int j = 0; j < GroundRecord.Square.Parents; j++)
+                for (int i = 0; i < GroundRecord.Square.Parents; i++)
+                {
+                    int at = (outer.X / 4 + i) % GroundRecord.Wide + (outer.Y / 4 + j) * GroundRecord.Wide;
+                    for (int kind = 0; kind < 3; kind++)
+                    {
+                        float a = (kind == 0 ? stores[0].Wet : kind == 1 ? stores[0].Snow : stores[0].Dust)[at], b = (kind == 0 ? stores[1].Wet : kind == 1 ? stores[1].Snow : stores[1].Dust)[at];
+                        sums[kind] += a / 1024.0;
+                        sums[kind + 3] += b / 1024.0;
+                        worst[kind] = Math.Max(worst[kind], Math.Abs(a - b));
+                    }
+                }
+
+            float apart = Apart(stores[0]);
+            Judge(Math.Abs(sums[0] - sums[3]) < 0.02 && Math.Abs(sums[1] - sums[4]) < 0.02 && Math.Abs(sums[2] - sums[5]) < 0.02 && apart < 1e-5f && sums[3] + sums[4] > 0.02,
+                "where it rains at the snow line the finer squares (" + stores[0].Squares.Length + ") leave as much as the planet's cells do by themselves, after twenty minutes of the planet's on bare ground: wet " + N(sums[0], "0.000") + " and " + N(sums[3], "0.000")
+                + " on average, snow " + N(sums[1], "0.000") + " and " + N(sums[4], "0.000") + ", dust " + N(sums[2], "0.000") + " and " + N(sums[5], "0.000") + "; on one cell " + N(worst.Max(), "0.000") + " apart at most; every cell above is the mean of its sixteen to " + N(apart, "0.0000000"));
+
+            // What they add to what is kept with the world, there where the edge of the snow runs through them.
+            GroundRecord.Store whole = GroundRecord.Unpack(lies, out _);
+            int bare = WorldFile.Section.Of("ground", 1, GroundRecord.Pack(whole)).Packed().Bytes.Length;
+            GroundRecord.Ask there = AskOn(whole, place, whole.Radius + 2.0);
+            there.Near = GroundRecord.NearMost;
+            for (int pass = 0; pass < 60; pass++)
+            {
+                there = AskOn(whole, place, whole.Radius + 2.0);
+                there.Near = GroundRecord.NearMost;
+                there.Player += 0.5;
+                there.Planet += 5.0;
+                GroundRecord.PassNow(there);
+            }
+
+            int withThem = WorldFile.Section.Of("ground", 1, GroundRecord.Pack(whole)).Packed().Bytes.Length;
+            Say("  the finer squares add " + N((withThem - bare) / 1024.0, "0") + " KB to the " + N(bare / 1024.0, "0") + " KB that are kept with the world");
         }
 
         // The record laid out flat: snow white, wet blue, dust orange, on dark grey.
@@ -733,22 +811,29 @@ namespace WeatherSurfaces
         private const float ShowerWide = 600f, ShowerOff = 700f;
 
         // A shower that goes by north of the camera from west to east at fifteen metres a second, pouring in its middle.
-        private static GroundRecord.Store Shower(Vector3 place, bool near, Func<int, Vector3> camera, float clock, out int passes)
+        private static GroundRecord.Store Shower(Vector3 place, bool near, Func<int, Vector3> camera, float clock, out int passes, float snow = 0f, double until = 3500.0)
         {
             float radius = Planets.Now.Sky.Radius;
             GroundRecord.Reset();
-            Empty(0f);
+            Empty(snow);
             GroundRecord.Store store = Bare();
             double at = -3500.0;
             passes = 0;
-            for (; at < 3500.0; at += 7.5 * clock, passes++)
+            for (; at < until; at += 7.5 * clock, passes++)
             {
                 Vector3 middle = Beside(place, at, ShowerOff, radius);
                 Sky.GroundFalls.Pretend = way => MathHelper.Clamp((ShowerWide * 0.5f + 40f - (way - middle).Length() * radius) / 80f, 0f, 1f);
                 Pass(store, camera(passes), near, 0.5f, clock);
             }
 
-            Sky.GroundFalls.Pretend = way => 0f;
+            // (What comes down is eased over some looks: until the last of it is on the ground.)
+            if (until >= 3500.0)
+            {
+                Sky.GroundFalls.Pretend = way => 0f;
+                for (int n = 0; n < 80; n++)
+                    Pass(store, camera(passes), near, 0.5f, 1f);
+            }
+
             return store;
         }
 
@@ -868,6 +953,7 @@ namespace WeatherSurfaces
 
                 // Walked away from and come back to: a little way, and then right out of it.
                 byte[] kept = GroundRecord.Pack(fine);
+                all = Soaked(fine);
                 for (int n = 0; n <= 40; n++)
                     Pass(fine, Beside(stands, 250.0 * (20 - Math.Abs(n - 20)), 0.0, 60000f), true, 0.5f);
                 string shortly = Across(stands, 60000f, ShowerOff, out double shortEdge, out double shortMiddle, out _);
@@ -884,6 +970,15 @@ namespace WeatherSurfaces
                 Judge(one1.SequenceEqual(two1), "walked through twice the same way it comes out the same, bit for bit; and as much is soaked as for somebody who stood still (" + N(walked, "0.00") + " square km)");
                 GroundRecord.Store taken = GroundRecord.Unpack(kept, out string why);
                 Judge(taken != null && taken.Squares.Length == fine.Squares.Length && taken.Squares.All(q => q.There) && GroundRecord.Pack(taken).SequenceEqual(kept), "the squares come back from the record's bytes as they were (" + N(kept.Length / 1e6, "0.0") + " MB in all)" + (why != null ? " (NO: " + why + ")" : string.Empty));
+
+                // Two hours away from it, with nothing known of what fell: it has dried, on every level.
+                GroundRecord.Ask later = AskOn(taken, stands, taken.Radius + 2.0);
+                later.NewCloud = false;
+                later.Near = GroundRecord.NearMost;
+                later.Player += 7200.0;
+                later.Planet += 7200.0;
+                GroundRecord.PassNow(later);
+                Judge(Soaked(taken) < all * 0.001 && taken.Squares.All(q => q.Wet.Max() < 0.01f), "come back to after two hours it has dried, on the planet's cells (" + N(Soaked(taken), "0.00") + " square km) and in the squares (the wettest " + N(taken.Squares.Max(q => q.Wet.Max()), "0.00") + ")");
 
                 // With the planet's clock running fast the small cells cannot keep up, and take what the larger ones are getting.
                 var fast = new List<string>();
@@ -1302,7 +1397,71 @@ namespace WeatherSurfaces
 
                 Sheet(sheet, 6, Path.Combine(folder, "ground-views.png"));
                 Say("  pictures: ground-planets.png, three sizes of planet with the same on their ground; ground-views.png, the fault views, from far out and from low down at the edge of the snow and over wet ground");
+                Near_(device, shoot, folder);
             }
+        }
+
+        // The finer squares, seen from over the ground: a snow shower that has gone by, with the planet's cells alone and with them;
+        // the same while it falls; come back to from 40 km off; and snow that lies in patches with hard edges, walked up to.
+        private static void Near_(Device device, Func<Vector3D, Vector3D, float, int, byte[]> shoot, string folder)
+        {
+            Sky.TestRadius = 60000f;
+            Sky.TestMountains = 7200f;
+            Planets.MadeUp();
+            Vector3 stands = Vector3.Normalize(new Vector3(0.5f, 0.22f, 0.7f));
+            Vector3D low = (Vector3D)Beside(stands, 0.0, -700.0, 60000f) * 60900.0, high = (Vector3D)Beside(stands, -2000.0, -9000.0, 60000f) * 67000.0;
+            Vector3D track = (Vector3D)Beside(stands, 250.0, ShowerOff, 60000f) * 60000.0, country = (Vector3D)Beside(stands, 0.0, 1500.0, 60000f) * 60000.0;
+            var sheet = new List<KeyValuePair<string, Bitmap>>();
+            try
+            {
+                GroundRecord.Store store = null;
+                foreach (bool near in new[] { false, true })
+                {
+                    store = Shower(stands, near, n => stands, 1f, out _, 1f);
+                    GroundRecord.Send(device);
+                    sheet.Add(new KeyValuePair<string, Bitmap>(near ? "a snow shower has gone by: with the finer squares" : "a snow shower has gone by: the planet's cells alone", Whole(shoot(low, track, 60f, 0))));
+                    sheet.Add(new KeyValuePair<string, Bitmap>("the same from 7 km up", Whole(shoot(high, country, 60f, 0))));
+                    sheet.Add(new KeyValuePair<string, Bitmap>("2: which level", Whole(shoot(high, country, 60f, 2))));
+                }
+
+                for (int n = 0; n <= 80; n++)
+                    Pass(store, Beside(stands, 0.0, -1000.0 * (40 - Math.Abs(n - 40)), 60000f), true, 0.5f);
+                GroundRecord.Send(device);
+                sheet.Add(new KeyValuePair<string, Bitmap>("gone 40 km off and come back", Whole(shoot(low, track, 60f, 0))));
+                foreach (bool near in new[] { false, true })
+                {
+                    Shower(stands, near, n => stands, 1f, out _, 1f, 0.0);
+                    GroundRecord.Send(device);
+                    int kept = WeatherState.GroundView;
+                    WeatherState.GroundView = 5;
+                    sheet.Add(new KeyValuePair<string, Bitmap>("5: what comes down, in the middle of it: " + (near ? "the finer squares" : "the planet's cells"), Whole(shoot(high, country, 60f, 5))));
+                    WeatherState.GroundView = kept;
+                }
+
+                GroundRecord.Reset();
+                Empty(1f);
+                Sky.GroundFalls.Pretend = way => 0f;
+                store = Bare();
+                for (int y = 0; y < GroundRecord.Tall; y++)
+                    for (int x = 0; x < GroundRecord.Wide; x++)
+                        store.Snow[x + y * GroundRecord.Wide] = Chance(x / 3, y / 2).X < 0.5f ? 0f : 1f;
+                foreach (bool near in new[] { false, true })
+                {
+                    Pass(store, stands, near, 0.5f);
+                    GroundRecord.Send(device);
+                    sheet.Add(new KeyValuePair<string, Bitmap>("snow that ends from one cell to the next: " + (near ? "walked up to" : "as it lies"), Whole(shoot(high, country, 60f, 0))));
+                }
+
+                sheet.Add(new KeyValuePair<string, Bitmap>("2: which level", Whole(shoot(low, track, 60f, 2))));
+            }
+            finally
+            {
+                Sky.GroundFalls.Pretend = null;
+                Conditions.Clear();
+            }
+
+            Sheet(sheet, 3, Path.Combine(folder, "ground-near.png"));
+            Say("  ground-near.png, the finer squares: a snow shower that has gone by, what comes down in the middle of it, and the levels");
         }
 
         // Where to look at something from: from low over the ground beside the place, in the light, where most changes over a
@@ -1456,6 +1615,15 @@ namespace WeatherSurfaces
             foreach (KeyValuePair<string, float[]> field in Kept(store))
                 for (int at = 0; at < Cells; at++)
                     field.Value[at] = (float)dice.NextDouble();
+            store.Squares = new[] { new Square(1) { X = 1020, Y = 300, There = true }, new Square(2) { X = 4200, Y = 1232, There = true } };
+            foreach (Square one in store.Squares)
+                for (int at = 0; at < Square.Held; at++)
+                {
+                    one.Wet[at] = (float)dice.NextDouble();
+                    one.Snow[at] = (float)dice.NextDouble();
+                    one.Dust[at] = (float)dice.NextDouble();
+                }
+
             Stores[store.Key] = store;
             _testHeld = true;
             return TestTaken();

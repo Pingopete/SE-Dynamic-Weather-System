@@ -161,9 +161,12 @@ namespace WeatherSurfaces
                 // (And on the smallest cell there is under it.)
                 Square finest = store.Squares[into.Near - 1];
                 SquareLooks near = looks.Near[into.Near - 1];
-                int at = Square.At((int)(into.CameraU * finest.Times), (int)(into.CameraV * finest.Times));
-                _hereComes.Rain = near.Rain[at];
-                _hereComes.Snow = near.Snow[at];
+                if (near.There && near.X == finest.X && near.Y == finest.Y)
+                {
+                    int at = Square.At((int)(into.CameraU * finest.Times), (int)(into.CameraV * finest.Times));
+                    _hereComes.Rain = near.Rain[at];
+                    _hereComes.Snow = near.Snow[at];
+                }
             }
         }
 
