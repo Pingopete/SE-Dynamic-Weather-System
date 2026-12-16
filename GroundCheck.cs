@@ -80,6 +80,8 @@ namespace WeatherSurfaces
                             Kept();
                         if (Wants("NoNumbers"))
                             NoNumbers();
+                        if (Wants("ModelOff"))
+                            ModelOff();
                     }
 
                     if (Wants("Card"))
@@ -209,7 +211,7 @@ namespace WeatherSurfaces
         }
 
         // So many passes, half a second of the player's each.
-        private static void Passes(GroundRecord.Store store, Vector3 camera, double far, GroundRecord.ByHand hand, float seconds, float clock, float dries)
+        private static void Passes(GroundRecord.Store store, Vector3 camera, double far, GroundRecord.ByHand hand, float seconds, float clock, float dries, int near = 0)
         {
             for (int n = 0, passes = (int)(seconds * 2f); n < passes; n++)
             {
@@ -219,6 +221,7 @@ namespace WeatherSurfaces
                 ask.Hand = hand;
                 ask.ByItself = false;
                 ask.HandDries = dries;
+                ask.Near = near;
                 GroundRecord.PassNow(ask);
             }
         }
@@ -271,6 +274,66 @@ namespace WeatherSurfaces
             Passes(store, camera, far, new GroundRecord.ByHand { On = true, Falls = Materials.Dust, Strength = 0.5f }, 60f, 1f, 1e6f);
             Lying dusted = GroundRecord.At(camera);
             Judge(snowed.Snow > 0.99f && dusted.Dust > 0.45f && dusted.Snow > 0.9f, "snow set by hand lies on it as snow, and dust on that as dust: " + Tell(snowed) + "; then " + Tell(dusted));
+            GroundRecord.Reset();
+        }
+
+        // The weather model switched off after it has laid snow by height. Weather set by hand then falls round the camera, as one
+        // amount at every height, and goes as everything does that is wet here: so where it is handled, nothing may be left on the peaks
+        // when it has gone, and snow laid by hand lies in the valleys too. (Snow lies by height while the model is on: GroundRecord.Heights.cs.)
+        private static void ModelOff()
+        {
+            Say("The weather model switched off after it has laid snow by height:");
+            HalfADay(120, out GroundRecord.Store store, null, null, out _);
+            GroundSurvey survey = GroundSurvey.Of(store.Key);
+            PlanetFrame frame = Planets.Now;
+            const int Wide = GroundRecord.Wide, Tall = GroundRecord.Tall;
+            Func<int, Vector3> way = at =>
+            {
+                double lon = (at % Wide + 0.5) / Wide * Math.PI * 2.0 - Math.PI, lat = (0.5 - (at / Wide + 0.5) / Tall) * Math.PI;
+                return new Vector3((float)(Math.Cos(lat) * Math.Cos(lon)), (float)Math.Sin(lat), (float)(Math.Cos(lat) * Math.Sin(lon)));
+            };
+
+            // (A camera over a cell that is white on its peaks and not where it lies on the whole.)
+            int camera = -1;
+            for (int at = Wide * Tall / 8; at < Wide * Tall * 7 / 8 && camera < 0 && survey != null && store.Lined; at++)
+                if (store.Snow[at] < 0.5f && store.Line[at] < GroundRecord.Nowhere
+                    && GroundRecord.SnowAt(store.Snow[at], store.Foot[at], store.Line[at], survey.Height[at] + survey.Relief[at], 1f) > 0.9f)
+                    camera = at;
+            if (camera < 0)
+            {
+                Judge(false, "there is no cell with snow on its peaks to look at (lined: " + store.Lined + ")");
+                return;
+            }
+
+            Vector3 from = way(camera);
+            double far = frame.Sky.Radius + 2.0;
+            Conditions.Clear();
+            var rain = new GroundRecord.ByHand { On = true, Falls = Materials.Rain, Strength = 0.8f };
+            Passes(store, from, far, rain, 300f, 1f, 120f, GroundRecord.NearMost);
+
+            // (The cells the hand has all of: a little under a third of a radian round the camera.)
+            float most = 0f, least = 1f;
+            int cells = 0;
+            for (int at = 0; at < Wide * Tall; at++)
+            {
+                Vector3 here = way(at);
+                if (Vector3.Dot(here, from) < Math.Cos(0.3))
+                    continue;
+                cells++;
+                most = Math.Max(most, GroundRecord.At(here, survey.Height[at] + survey.Relief[at]).Snow);
+            }
+
+            Judge(cells > 0 && most < 0.02f, "five minutes of rain set by hand take all of the snow off the " + cells + " cells round the camera, the peaks too (the most left on a peak: " + N(most, "0.00") + ")");
+
+            Passes(store, from, far, new GroundRecord.ByHand { On = true, Falls = Materials.Snow, Strength = 1f }, 60f, 1f, 120f, GroundRecord.NearMost);
+            for (int at = 0; at < Wide * Tall; at++)
+            {
+                Vector3 here = way(at);
+                if (Vector3.Dot(here, from) >= Math.Cos(0.3))
+                    least = Math.Min(least, GroundRecord.At(here, survey.Height[at] - survey.Relief[at]).Snow);
+            }
+
+            Judge(least > 0.9f, "and a minute of snow set by hand lies on them, in the valleys too (the least in a valley: " + N(least, "0.00") + ")");
             GroundRecord.Reset();
         }
 
@@ -502,8 +565,10 @@ namespace WeatherSurfaces
                     float warmth = GroundRecord.WarmthOn(here.Freeze, here.Snow, survey.Height[at], now.Depth);
                     hotSnow += warmth > 12f && store.Snow[at] > 0.02f ? 1 : 0;
                     coldWet += warmth < -8f && store.Wet[at] > 0.3f ? 1 : 0;
-                    rainy += here.Steady > 0.15f && warmth > 3f ? 1 : 0;
-                    rainyWet += here.Steady > 0.15f && warmth > 3f && store.Wet[at] > 0.1f ? 1 : 0;
+                    // (Where the ground stands up in the cloud less of it comes down, and over the sheet none: CloudFalls.Ramp.)
+                    float steady = here.Steady * InCloud(here, here, now, survey, at);
+                    rainy += steady > 0.15f && warmth > 3f ? 1 : 0;
+                    rainyWet += steady > 0.15f && warmth > 3f && store.Wet[at] > 0.1f ? 1 : 0;
                     foreach (float held in new[] { store.Wet[at], store.Snow[at], store.Dust[at] })
                         broken += held >= 0f && held <= 1f ? 0 : 1;
                 }
@@ -667,6 +732,20 @@ namespace WeatherSurfaces
             Say("  the finer squares add " + N((withThem - bare) / 1024.0, "0") + " KB to the " + N(bare / 1024.0, "0") + " KB that are kept with the world");
         }
 
+        // How much of what comes out of the cloud reaches the ground of a cell, as GroundRecord.Look has it: all of it under the cloud's base.
+        private static float InCloud(Condition a, Condition b, ConditionsView now, GroundSurvey survey, int at)
+        {
+            float share = now.Share, base_ = a.Base + (b.Base - a.Base) * share;
+            if (survey == null || survey.Height[at] <= base_)
+                return 1f;
+            var here = new Condition
+            {
+                Base = base_, Lid = a.Lid + (b.Lid - a.Lid) * share, Deck = a.Deck + (b.Deck - a.Deck) * share,
+                Layered = a.Layered + (b.Layered - a.Layered) * share, Low = a.Low + (b.Low - a.Low) * share,
+            };
+            return CloudFalls.Ramp(ref here, 0f, now.Depth, survey.Height[at] - here.Base);
+        }
+
         // The record laid out flat: snow white, wet blue, dust orange, on dark grey.
         private static Bitmap Map(ushort[] held)
         {
@@ -710,12 +789,15 @@ namespace WeatherSurfaces
             using (ConditionsView now = Conditions.Take())
             {
                 CloudShowers.Map map = CloudShowers.For(now);
+                GroundSurvey survey = GroundSurvey.Of(store.Key);
                 for (int at = 0; at < GroundRecord.Cells; at++)
                 {
                     Condition a = now.Old.Cells[at], b = now.New.Cells[at];
                     float steady = MathHelper.Lerp(a.Steady, b.Steady, now.Share), drizzle = MathHelper.Lerp(a.Drizzle, b.Drizzle, now.Share), under = CloudFalls.UnderAll(MathHelper.Lerp(a.Low, b.Low, now.Share));
                     float shower = map != null ? map.Rain[at] : 0f;
                     double right = MathHelper.Clamp(Math.Max(Math.Max(0.6f * steady * under, shower), 0.2f * drizzle * under) * told.Use.PrecipDensity, 0f, 1f);
+                    // (Ground that stands up in the cloud has less of it, and what looks out over the sheet has none, as it is drawn: CloudFalls.Ramp.)
+                    right *= InCloud(a, b, now, survey, at);
                     // (What is coming down is kept as a cell of the record is: wet in the first number, snow in the second.)
                     off = Math.Max(off, Math.Abs(GroundRecord.WetOf(lies.Coming, at * 4) + lies.Coming[at * 4 + 1] / 65535.0 - right));
                     some += right > 0.02 ? 1 : 0;

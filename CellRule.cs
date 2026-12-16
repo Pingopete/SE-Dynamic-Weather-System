@@ -164,6 +164,16 @@ namespace WeatherSurfaces
         /// <summary>How far the air is such that what has got through the lid goes on rising by itself, 0 to 1: without it there is no lightning, however hard a cell was thrown up. (CellOdds goes by the same.)</summary>
         internal static float GoesOn(float unstable) => Sat((unstable - 0.1f) / 0.2f);
 
+        /// <summary>
+        /// How high a cell's own air must have climbed over its base before rain falls out of it, as a share of the weather depth, by how dry the air round the cloud is (Condition.Dry).
+        /// In moist air the drops grow fast enough in a heap of a sixth of the depth: the short, sharp shower out of a fair-sized heap. In dry air they need twice that, and much of what does form
+        /// is eaten on its way out. Its rain then comes to full over RainsOver more. The one rule for it: the cells (Shape), the count (CellOdds in WeatherKinds.cs) and the model's own share of showers (AirModel.Step.cs, AirModel.Wide.cs) all ask here.
+        /// </summary>
+        internal static float RainsFrom(float dry) => Mixed(0.15f, 0.30f, Sat((dry - 0.35f) * 4f));
+
+        /// <summary>Over how much more height (a share of the weather depth) a cell's rain comes from nothing to full.</summary>
+        internal const float RainsOver = 0.34f;
+
         /// <summary>How high the even sheet stands over the base where the sky is full: the lid's height, or the layered deck's where that is what there is. (PSFloor in CloudMaps.hlsl works out the same.)</summary>
         public static float SheetTop(ref Condition at, float depth)
         {
@@ -503,7 +513,8 @@ namespace WeatherSurfaces
             // than summer storms did, and cold low sheets four times as often as the tropics.) And air that goes on rising of itself once it is through the lid: the one heap in a thousand
             // that is thrown through it on a fair day, where the air above is as good as settled, has none.
             float up = own * grows * Mixed(0.4f, 1f, keep);
-            cell.Rain = Ease(0.26f, 0.6f, up / Depth) * Ease(0.3f, 0.42f, cell.Age) * (1f - Ease(0.8f, 0.97f, cell.Age)) * Sat(cell.Radius / (0.1f * Depth));
+            float rainsFrom = RainsFrom(at.Dry);
+            cell.Rain = Ease(rainsFrom, rainsFrom + RainsOver, up / Depth) * Ease(0.3f, 0.42f, cell.Age) * (1f - Ease(0.8f, 0.97f, cell.Age)) * Sat(cell.Radius / (0.1f * Depth));
             cell.Charge = Sat((at.Base + up - Math.Max(at.Base, at.Freeze)) / (0.35f * Depth) - 0.2f) * Sat((up - 1.1f * lid) / (0.25f * Depth)) * Sat(1f + (at.Freeze - at.Base) / (0.3f * Depth)) * GoesOn(at.Unstable);
             cell.Charge *= cell.Charge;
             // (A large cell's anvil, and the one its patch's last cell left, go by the greatest height the tower gets to in its life: CellRule.Anvil.cs, after this.)
