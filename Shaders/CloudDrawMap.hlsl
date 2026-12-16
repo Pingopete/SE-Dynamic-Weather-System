@@ -147,6 +147,11 @@ MapV VSLeaf(uint id : SV_VertexID, uint n : SV_InstanceID)
     MapLeaf l = MapLeaves[n];
     uint cell = id / 6u, c = id % 6u;
     float2 corner = float2(c == 1u || c == 2u || c == 4u, c == 2u || c == 4u || c == 5u);
+    // Seen from outside, a leaf of the ball turns one way on the screen, and a leaf of directions, seen from inside, the other:
+    // its corners are taken the other way round so that both turn alike. The draw then leaves out what turns away, so that a
+    // leaf folded over the rim of the ball (its far side behind its near side) is laid once and not twice.
+    if (MapDirs(MapLeaves[n]))
+        corner = corner.yx;
     float2 place = (float2(cell % 4u, cell / 4u) + corner) * 16.0;
     // A little over the leaf, and a place more at levels 0 and 1, where the net bulges less than the ball.
     float over = ((l.what >> 4) & 63u) <= 1u ? 2.5 : 1.5;
