@@ -97,7 +97,7 @@ Rain 0.5 | falls 0.45x 0.75x
 Rain 2 | falls 1.4x 2.2x
 Wind 0 | wind 0 0.001; falls 0 0.1x
 Wind 0.5 | wind 0.45x 0.55x
-Wind 2 | wind 1.8x 2.2x; gale% 2 8; steady% 3x 4.5x
+Wind 2 | wind 1.8x 2.2x; gale% 2 8; steady% 3.3x 4.7x
 Heat 0 | degrees -21 -15; shower% 0 0; lows 0 0.5; clear% 26 42
 Heat 0.5 | degrees -6 0; shower% 0 0.15x; lows 0 0.45x
 Heat 2 | degrees 38 46; lows 1.6x 2.5x; steady% 3x 4.6x; shower% 6x 16x; thunder% 5x 30x
@@ -112,16 +112,16 @@ Spin 0.5 | wind 0.9x 1.1x; cloud 0.9x 1.1x
 Spin 2 | wind 0.9x 1.1x; cloud 0.9x 1.1x; lows 0.6x 0.95x; most 0x 0.97x
 Rising 0 | shower% 0 0; thunder% 0 0
 Rising 0.5 | shower% 0.15x 0.35x
-Rising 2 | shower% 1.6x 2.5x; thunder% 1.5x 3x
+Rising 2 | shower% 1.5x 2.2x; thunder% 1.4x 2.5x
 Instability 0 | shower% 0x 0.03x; thunder% 0 0
 Instability 0.5 | shower% 0.35x 0.6x; thunder% 0.15x 0.5x
 Instability 2 | shower% 1.3x 1.8x; thunder% 1.4x 3x
 Lid 0 | shower% 12x 30x; thunder% 10x 40x
 Lid 0.5 | shower% 1x 2x
 Lid 2 | shower% 0.85x 1.15x
-LowsLikely 0 | lows 0 0; steady% 0.25x 0.45x
+LowsLikely 0 | lows 0 0; steady% 0.25x 0.49x
 LowsLikely 0.5 | lows 0.4x 0.65x
-LowsLikely 2 | lows 1.35x 1.75x; steady% 1.25x 1.7x
+LowsLikely 2 | lows 1.35x 1.75x; steady% 1.25x 1.6x
 LowsSize 0 | lows 0 3; steady% 0.25x 0.45x
 LowsSize 0.5 | steady% 0.35x 0.65x
 LowsSize 2 | lows 14 20; cloud 1.1x 1.3x; steady% 1.2x 1.7x
