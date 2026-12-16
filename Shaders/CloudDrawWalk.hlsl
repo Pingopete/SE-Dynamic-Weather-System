@@ -114,7 +114,10 @@ uint4 MapAsked(DrawEntry ask)
     NearKind = 1;
     NearEnds = oneLook.w > 0.5 ? MapLineEnds : 0.0;
     VOut i;
-    i.pos = float4(32.5, 32.5, 0.0, 1.0);
+    // (The walk's chance numbers go by the place in its photograph (the joiner's, 2026-12-16): with one number for every place, all the
+    // places' steps fell alike, and far cloud at the horizon came out in stripes and dark flecks where the steps stepped over the same parts.)
+    uint place = ask.what & 8191u;
+    i.pos = float4(float(place % 72u) + 0.5, float(place / 72u) + 0.5, 0.0, 1.0);
     i.uv = uv;
     NearOwnDir = true;
     NearDir = dir;
