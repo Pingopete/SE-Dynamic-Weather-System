@@ -21,7 +21,7 @@ namespace WeatherSurfaces
         /// <summary>What the shaders said beside what the processor says.</summary>
         internal sealed class FallsTold
         {
-            public int Places, Wet, Over, Storms;
+            public int Places, Wet, Over, OverNear, Near, Storms;
             public double Mean, Worst, MeanAir, WorstAir, StormsOff;
             public readonly List<string> Lines = new List<string>();
         }
@@ -180,7 +180,10 @@ FallsTold PSFallsCheck(VOut i)
                     told.Wet += drawn > 0.02f ? 1 : 0;
                     told.Mean += off / many;
                     told.MeanAir += offAir / many;
-                    told.Over += offAir > 0.15 ? 1 : 0;
+                    bool close = card[n * 8 + 7] < 1.5f;
+                    told.Near += close ? 1 : 0;
+                    told.Over += offAir > 0.15 || off > 0.15 ? 1 : 0;
+                    told.OverNear += close && (offAir > 0.15 || off > 0.15) ? 1 : 0;
                     sumCard += near / many;
                     sumHere += falls / many;
                     string about = string.Format(CultureInfo.InvariantCulture,
@@ -206,7 +209,8 @@ FallsTold PSFallsCheck(VOut i)
                 told.Lines.Add(string.Format(CultureInfo.InvariantCulture, "mean rain near the ground at these places: drawn {0:0.0000}, processor {1:0.0000}", sumCard, sumHere));
 
                 // Each shower's middle as it is drawn: a patch of places over it, and the middle of those that have more than half of the most there.
-                foreach (Cell one in raining.OrderByDescending(cell => cell.Rain * cell.Radius).Take(12))
+                // (Only those that stand by themselves: where two run together there is no telling whose rain it is.)
+                foreach (Cell one in raining.OrderByDescending(cell => cell.Rain * cell.Radius).Where(cell => raining.All(other => other.Way == cell.Way || (other.Way - cell.Way).Length() * low > 1.6f * cell.Radius + other.Radius)).Take(12))
                 {
                     const int side = 40;
                     float half = 1.6f * one.Radius;

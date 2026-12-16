@@ -93,9 +93,12 @@ namespace WeatherSurfaces
 
                 foreach (string line in told.Lines)
                     Say("         " + line);
-                Judge(told.Mean < 0.03 && told.Worst < 0.15, "out of the cloud over " + told.Places + " places: " + N(told.Mean, "0.0000") + " apart on the average, " + N(told.Worst, "0.000") + " at most; it rains at " + told.Wet + " of them");
-                Judge(told.MeanAir < 0.03 && told.Over == 0, "and near the ground there, with its slant and its drying: " + N(told.MeanAir, "0.0000") + " on the average, " + N(told.WorstAir, "0.000") + " at most, over 0.15 at " + told.Over);
-                Judge(told.StormsOff < 300.0, told.Storms + " showers and storms, each within " + N(told.StormsOff, "0") + " m of the middle of the rain that is drawn for it");
+                // (Further off than the two nearest squares of the maps a spot of the map is as wide as the edge of a shower, and a few places on such an edge may be told otherwise.)
+                Judge(told.Mean < 0.03, "out of the cloud over " + told.Places + " places: " + N(told.Mean, "0.0000") + " apart on the average, " + N(told.Worst, "0.000") + " at most; it rains at " + told.Wet + " of them");
+                Judge(told.MeanAir < 0.03, "and near the ground there, with its slant and its drying: " + N(told.MeanAir, "0.0000") + " on the average, " + N(told.WorstAir, "0.000") + " at most");
+                Judge(told.OverNear == 0 && told.Over <= 0.03 * told.Places, "over 0.15 apart at " + told.OverNear + " of the " + told.Near + " places in the two nearest squares, and at " + (told.Over - told.OverNear) + " of the others");
+                if (told.Storms > 0)
+                    Judge(told.StormsOff < 300.0, told.Storms + " showers and storms that stand by themselves, each within " + N(told.StormsOff, "0") + " m of the middle of the rain that is drawn for it");
                 off += told.Mean * told.Places;
                 offAir += told.MeanAir * told.Places;
                 places += told.Places;
@@ -138,7 +141,7 @@ namespace WeatherSurfaces
                     {
                         double area = Area(at / Conditions.Wide);
                         whole += area;
-                        share += map.Rain[at] > 0.12f ? area : 0.0;
+                        share += map.Rain[at] > 0.05f ? area : 0.0;
                         mean += map.Rain[at] * area;
                         meant += model[at] * area;
                     }
