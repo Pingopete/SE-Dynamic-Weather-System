@@ -262,7 +262,7 @@ namespace WeatherSurfaces
                 // (One square a frame: the innermost every other time, the rest in turn between. What has drifted since a square was drawn is made good where it is read, and nothing grows by more than a hand's breadth in eight frames.)
                 _turn = (_turn + 1) % (2 * (Levels - 1));
                 int due = (_turn & 1) == 0 ? 0 : _turn / 2 + 1;
-                _outward = Resolved.Now.WxEdges ? CloudLooks.Put(Nest, 22, view.Depth) : Bare(view.Depth);
+                _outward = CloudLooks.On ? CloudLooks.Put(Nest, 22, view.Depth) : Bare(view.Depth);
                 uint draw = 0u;
                 for (int level = 0; level < Levels; level++)
                 {
@@ -356,7 +356,7 @@ namespace WeatherSurfaces
             Turns(_clock, out float one, out float two, out float inTwo);
             Resolved use = Resolved.Now;
             Nest[0] = new Vector4(view.LowGround, _half, Levels - 1, Texels);
-            Nest[1] = new Vector4(view.Depth, _baseRef, big, use.WxEdges ? 1f : 0f);
+            Nest[1] = new Vector4(view.Depth, _baseRef, big, CloudLooks.On ? 1f : 0f);
             Nest[2] = new Vector4(one, two, inTwo, _outward);
             Nest[3] = new Vector4(0.025f / big, 0.12f, use.WxShowLooks ? 1f : 0f, (float)MathHelper.Clamp(_clock - before, 0.0, 600.0));
             for (int k = 0; k < SetMost; k++)

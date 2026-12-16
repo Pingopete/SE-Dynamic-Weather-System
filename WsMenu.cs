@@ -786,21 +786,21 @@ namespace WeatherSurfaces
         // Everything under CLOUDS: how the weather model's map is drawn as cloud (Sky.cs).
         private void CloudsPage(ref float y)
         {
-            AddSection(ref y, "New weather system: its cloud");
-            AddSlider(ref y, "Cloud thickness to light (x)", 0.1f, 4f, 2, () => WeatherState.WxCloudSolid, v => WeatherState.WxCloudSolid = v, 1f, null,
-                "New weather only. How soon light is lost in cloud, as a multiple of what is real: higher is harder and darker underneath, lower is thin and glowing.");
-            AddSlider(ref y, "Brightness (x)", 0f, 4f, 2, () => WeatherState.WxCloudBright, v => WeatherState.WxCloudBright = v, 1f, null,
-                "New weather only. How bright the cloud is, as a multiple of what is real: at 1 its sunlit side is as bright as a white wall that faces the same sun.");
-            AddSlider(ref y, "Light from sky and ground (x)", 0f, 2f, 2, () => WeatherState.WxUnderlight, v => WeatherState.WxUnderlight = v, 1f, null,
-                "New weather only. How much light the cloud gets from the sky all round and from the sunlit ground below, as a multiple of what is real. It is what its shaded sides and its underside are lit by.");
-            AddToggle(ref y, "Cloud edges", () => WeatherState.WxEdges, v => WeatherState.WxEdges = v,
-                "New weather only. The fine noise that makes the edges of the cloud. Off: the bare shape is seen, as the cells make it, with no noise on it at all.");
-            AddToggle(ref y, "Colour cloud by its look", () => WeatherState.WxShowLooks, v => WeatherState.WxShowLooks = v,
-                "New weather only. Colours each part of the cloud by which of the five looks its edges have: grey an even sheet, green a heap, orange the side of a tower, blue ice, red scraps of a cloud that is dying. Where two meet the colours run into each other, as the looks do.");
-            AddDropdown(ref y, "Look to set", CloudLooks.Names,
-                () => WeatherState.WxLook, choice => { WeatherState.WxLook = choice; _rebuild = true; },
-                "New weather only. Which of the five looks the sliders below set. Each place in the sky has the look that the weather there gives it: the edges of a look are the same wherever it is found.");
+            // (The rows of the new weather and those of the old: WsMenuOnly.cs leaves out the ones that do nothing.)
+            AddSection(ref y, "Edges of the cloud");
+            AddToggle(ref y, "Edges", () => WeatherState.WxEdges, v => WeatherState.WxEdges = v,
+                "The one switch for everything that is done to the edges of the cloud. Off: you see the bare shape, as the rising air makes it, smooth, with nothing added to it and nothing taken away. Judge the shapes with this off, and then the edges with it on. The sliders below keep what they are set to.");
+            AddToggle(ref y, "Colour each look", () => WeatherState.WxShowLooks, v => WeatherState.WxShowLooks = v,
+                "Paints every part of the cloud in the colour of the look its edges have, so that you can see which of the five blocks below to turn to: yellow a grey sheet, green a fair-weather heap, red a tower, light blue ice, violet a cloud that is dying. Where two looks meet the colours run into each other, as the looks do. It shows them with Edges off as well.");
             LookRows(ref y);
+
+            AddSection(ref y, "Light in the cloud");
+            AddSlider(ref y, "Cloud thickness to light (x)", 0.1f, 4f, 2, () => WeatherState.WxCloudSolid, v => WeatherState.WxCloudSolid = v, 1f, null,
+                "How soon light is lost in cloud, as a multiple of what is real: higher is harder and darker underneath, lower is thin and glowing.");
+            AddSlider(ref y, "Brightness (x)", 0f, 4f, 2, () => WeatherState.WxCloudBright, v => WeatherState.WxCloudBright = v, 1f, null,
+                "How bright the cloud is, as a multiple of what is real: at 1 its sunlit side is as bright as a white wall that faces the same sun.");
+            AddSlider(ref y, "Light from sky and ground (x)", 0f, 2f, 2, () => WeatherState.WxUnderlight, v => WeatherState.WxUnderlight = v, 1f, null,
+                "How much light the cloud gets from the sky all round and from the sunlit ground below, as a multiple of what is real. It is what its shaded sides and its underside are lit by.");
 
             AddSection(ref y, "Where the cloud is");
             AddSlider(ref y, "Lowest cloud base (m)", 50f, 15000f, 0, () => WeatherState.SkyHeight, v => WeatherState.SkyHeight = v, 2000f, null,

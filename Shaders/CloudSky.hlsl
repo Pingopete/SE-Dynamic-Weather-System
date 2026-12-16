@@ -44,7 +44,7 @@ float Cloud(float3 p, bool wisps, float away, out float h, out float rainy, out 
         CloudHard = max(edgeAll[3].x, 1.0);
         CloudFull = max(ice, 0.05);
         if (nestX.z > 0.5)
-            LookTint = float3(0.8, 0.4, 1.0);
+            LookTint = float3(0.25, 0.85, 1.0);     // (the colour of ice: TintOf)
     }
 
     return d + ice * (1.0 - d);

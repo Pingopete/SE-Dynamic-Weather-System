@@ -164,10 +164,11 @@ namespace WeatherSurfaces
 
         // Names that were in the file once, for settings nothing ever read (five keep* switches for finding faults,
         // exactPixels, rainStreaksAuto and rainLargeSize: retired 2026-12-14), and two for how far from the camera lying snow
-        // was drawn (snowPaintFar and snowPaintFade: 2026-12-15, when it came to be kept and drawn the whole planet over). A file that still has them is read as
+        // was drawn (snowPaintFar and snowPaintFade: 2026-12-15, when it came to be kept and drawn the whole planet over), and the sixty numbers of the new cloud's edges with the
+        // choice of which were shown (wxLook...: 2026-12-15, when four sliders a look took their place: CloudLooks). A file that still has them is read as
         // before: a name the table does not have is passed over without complaint, and it is not written again. They
         // are listed so that none is taken for a new setting by mistake (TableFaults looks).
-        internal static readonly string[] Retired = { "rainLargeSize", "keepCloudOff", "keepSolidOff", "keepAirOff", "keepByMotion", "keepCutOnly", "exactPixels", "rainStreaksAuto", "snowPaintFar", "snowPaintFade" };
+        internal static readonly string[] Retired = CloudLooks.Retired("rainLargeSize", "keepCloudOff", "keepSolidOff", "keepAirOff", "keepByMotion", "keepCutOnly", "exactPixels", "rainStreaksAuto", "snowPaintFar", "snowPaintFade");
 
         private static readonly string[] NoiseKinds = { "Puffy (inverted Worley)", "Cells (Worley)", "Smooth (value noise)", "Streaks (ridged value noise)" };
 
@@ -368,10 +369,10 @@ namespace WeatherSurfaces
             Number("weatherDepth", nameof(WeatherState.WeatherDepth), () => WeatherState.WeatherDepth, v => WeatherState.WeatherDepth = v, 1f, 0f, 4f).Slider(MenuPage.Global, "Weather depth (x)", 0f, 2f, 2).In("x");
             Number("skySystems", nameof(WeatherState.SkySystems), () => WeatherState.SkySystems, v => WeatherState.SkySystems = v, 7f, 0f, 10f).Slider(MenuPage.Global, "Pressure systems", 0f, 10f, 0).OldOnly();
             Whole("skyShow", nameof(WeatherState.SkyShow), () => WeatherState.SkyShow, v => WeatherState.SkyShow = v, 0, ConditionViews.Names.Length - 1f).Choice(MenuPage.Global, "Show", ConditionViews.Names);
-            Number("skyHeightGround", nameof(WeatherState.SkyHeight), () => WeatherState.SkyHeight, v => WeatherState.SkyHeight = v, 2000f, 50f, 30000f).Slider(MenuPage.Clouds, "Lowest cloud base (m)", 50f, 15000f, 0).In("m").ByPlanet(PlanetRule.AirDepth);
+            Number("skyHeightGround", nameof(WeatherState.SkyHeight), () => WeatherState.SkyHeight, v => WeatherState.SkyHeight = v, 2000f, 50f, 30000f).Slider(MenuPage.Clouds, "Lowest cloud base (m)", 50f, 15000f, 0).In("m").ByPlanet(PlanetRule.AirDepth).OldOnly();
             Switch("skyDrive", nameof(WeatherState.SkyDrive), () => WeatherState.SkyDrive, v => WeatherState.SkyDrive = v, true).Toggle(MenuPage.Global, "Model drives the weather here");
-            Number("cloudLight", nameof(WeatherState.SkyBright), () => WeatherState.SkyBright, v => WeatherState.SkyBright = v, 1f, 0f, 8f).Slider(MenuPage.Clouds, "Cloud brightness", 0f, 4f, 2);
-            Number("skyDensity", nameof(WeatherState.SkyOpacity), () => WeatherState.SkyOpacity, v => WeatherState.SkyOpacity = v, 1f, 0.05f, 4f).Slider(MenuPage.Clouds, "Cloud density", 0.05f, 4f, 2).ByPlanet(PlanetRule.PerMetre);
+            Number("cloudLight", nameof(WeatherState.SkyBright), () => WeatherState.SkyBright, v => WeatherState.SkyBright = v, 1f, 0f, 8f).Slider(MenuPage.Clouds, "Cloud brightness", 0f, 4f, 2).OldOnly();
+            Number("skyDensity", nameof(WeatherState.SkyOpacity), () => WeatherState.SkyOpacity, v => WeatherState.SkyOpacity = v, 1f, 0.05f, 4f).Slider(MenuPage.Clouds, "Cloud density", 0.05f, 4f, 2).ByPlanet(PlanetRule.PerMetre).OldOnly();
             Number("skyDepth", nameof(WeatherState.SkyDepth), () => WeatherState.SkyDepth, v => WeatherState.SkyDepth = v, 3500f, 300f, 12000f).Slider(MenuPage.Clouds, "Cloud depth (m)", 300f, 12000f, 0).In("m").ByPlanet(PlanetRule.AirDepth).OldOnly();
             Number("skySteps", nameof(WeatherState.SkySteps), () => WeatherState.SkySteps, v => WeatherState.SkySteps = v, 48f, 8f, 128f).Slider(MenuPage.Settings, "Most steps on a line", 16f, 128f, 0).ResetsTo(64f);
             Number("cloudGroundShadow", nameof(WeatherState.CloudGroundShadow), () => WeatherState.CloudGroundShadow, v => WeatherState.CloudGroundShadow = v, 0.6f, 0f, 1f).Slider(MenuPage.Lighting, "Shadows on the ground", 0f, 1f, 2);
@@ -382,13 +383,13 @@ namespace WeatherSurfaces
             Number("airMist", nameof(WeatherState.AirMist), () => WeatherState.AirMist, v => WeatherState.AirMist = v, 2f, 0f, 40f).Slider(MenuPage.Atmosphere, "Haze intensity", 0f, 30f, 1).ByPlanet(PlanetRule.PerMetre);
             Number("airDepth", nameof(WeatherState.AirDepth), () => WeatherState.AirDepth, v => WeatherState.AirDepth = v, 4000f, 1000f, 12000f).Slider(MenuPage.Atmosphere, "Air depth (m)", 1000f, 12000f, 0).In("m").ByPlanet(PlanetRule.AirDepth);
             Number("airHorizon", nameof(WeatherState.AirHorizon), () => WeatherState.AirHorizon, v => WeatherState.AirHorizon = v, 1f, 1f, 20f).Slider(MenuPage.Atmosphere, "Density fall off", 1f, 12f, 1);
-            Number("baseFollow", nameof(WeatherState.BaseFollow), () => WeatherState.BaseFollow, v => WeatherState.BaseFollow = v, 0.6f, 0f, 1f).Slider(MenuPage.Clouds, "Base follows high ground", 0f, 1f, 2);
+            Number("baseFollow", nameof(WeatherState.BaseFollow), () => WeatherState.BaseFollow, v => WeatherState.BaseFollow = v, 0.6f, 0f, 1f).Slider(MenuPage.Clouds, "Base follows high ground", 0f, 1f, 2).OldOnly();
             Number("airMistHeight", nameof(WeatherState.AirMistHeight), () => WeatherState.AirMistHeight, v => WeatherState.AirMistHeight = v, 1200f, 50f, 10000f).Slider(MenuPage.Atmosphere, "Haze height (m)", 100f, 6000f, 0).In("m").ByPlanet(PlanetRule.AirDepth);
             Number("airMistSharp", nameof(WeatherState.AirMistSharp), () => WeatherState.AirMistSharp, v => WeatherState.AirMistSharp = v, 1f, 0.3f, 6f).Slider(MenuPage.Atmosphere, "Haze fall off", 0.3f, 5f, 2);
             Number("airMistContrast", nameof(WeatherState.AirMistContrast), () => WeatherState.AirMistContrast, v => WeatherState.AirMistContrast = v, 1f, 0f, 6f).Slider(MenuPage.Atmosphere, "Haze humidity contrast", 0f, 5f, 2);
             Number("airMistPatchy", nameof(WeatherState.AirMistPatchy), () => WeatherState.AirMistPatchy, v => WeatherState.AirMistPatchy = v, 0f, 0f, 1f).Slider(MenuPage.Atmosphere, "Haze extra patchiness", 0f, 1f, 2);
             Switch("cloudSunShadow", nameof(WeatherState.CloudSunShadow), () => WeatherState.CloudSunShadow, v => WeatherState.CloudSunShadow = v, true).Toggle(MenuPage.Lighting, "Shadows in the game's sunlight");
-            // The new weather system. (The looks' numbers are in CloudLooks and not in WeatherState, so they have no field here; nor do they go by the planet: CloudLooks scales them itself.)
+            // The new weather system.
             Switch("newWeather", nameof(WeatherState.NewWeather), () => WeatherState.NewWeather, v => WeatherState.NewWeather = v, false).Toggle(MenuPage.Global, "New weather system");
             // The controls of the new weather (WeatherState.Model.cs, AirControls.cs): each multiplies what is real. 1 is the planet as it is, 0 none of it.
             Number("modelMoisture", nameof(WeatherState.ModelMoisture), () => WeatherState.ModelMoisture, v => WeatherState.ModelMoisture = v, 1f, 0f, 3f).Slider(MenuPage.Global, "Moisture (x)", 0f, 3f, 2).In("x").NewOnly();
@@ -406,18 +407,18 @@ namespace WeatherSurfaces
             Number("modelLowsStrength", nameof(WeatherState.ModelLowsStrength), () => WeatherState.ModelLowsStrength, v => WeatherState.ModelLowsStrength = v, 1f, 0f, 3f).Slider(MenuPage.Global, "How strong lows are (x)", 0f, 3f, 2).In("x").NewOnly();
             Number("wxCellSize", nameof(WeatherState.WxCellSize), () => WeatherState.WxCellSize, v => WeatherState.WxCellSize = v, 1f, 0.25f, 4f).Slider(MenuPage.Global, "Cell size (x)", 0.25f, 3f, 2).NewOnly();
             Number("wxCellLife", nameof(WeatherState.WxCellLife), () => WeatherState.WxCellLife, v => WeatherState.WxCellLife = v, 1f, 0.1f, 10f).Slider(MenuPage.Global, "Cell life (x)", 0.1f, 4f, 2).NewOnly();
-            Number("wxCloudSolid", nameof(WeatherState.WxCloudSolid), () => WeatherState.WxCloudSolid, v => WeatherState.WxCloudSolid = v, 1f, 0.05f, 10f).Slider(MenuPage.Clouds, "Cloud thickness to light (x)", 0.1f, 4f, 2);
-            Number("wxCloudBright", nameof(WeatherState.WxCloudBright), () => WeatherState.WxCloudBright, v => WeatherState.WxCloudBright = v, 1f, 0f, 8f).Slider(MenuPage.Clouds, "Brightness (x)", 0f, 4f, 2);
-            Number("wxUnderlight", nameof(WeatherState.WxUnderlight), () => WeatherState.WxUnderlight, v => WeatherState.WxUnderlight = v, 1f, 0f, 4f).Slider(MenuPage.Clouds, "Light from sky and ground (x)", 0f, 2f, 2);
-            Switch("wxEdges", nameof(WeatherState.WxEdges), () => WeatherState.WxEdges, v => WeatherState.WxEdges = v, true).Toggle(MenuPage.Clouds, "Cloud edges");
-            Switch("wxShowLooks", nameof(WeatherState.WxShowLooks), () => WeatherState.WxShowLooks, v => WeatherState.WxShowLooks = v, false).Toggle(MenuPage.Clouds, "Colour cloud by its look");
-            Whole("wxLook", nameof(WeatherState.WxLook), () => WeatherState.WxLook, v => WeatherState.WxLook = v, 1, CloudLooks.Looks - 1).Choice(MenuPage.Clouds, "Look to set", CloudLooks.Names);
+            Number("wxCloudSolid", nameof(WeatherState.WxCloudSolid), () => WeatherState.WxCloudSolid, v => WeatherState.WxCloudSolid = v, 1f, 0.05f, 10f).Slider(MenuPage.Clouds, "Cloud thickness to light (x)", 0.1f, 4f, 2).NewOnly();
+            Number("wxCloudBright", nameof(WeatherState.WxCloudBright), () => WeatherState.WxCloudBright, v => WeatherState.WxCloudBright = v, 1f, 0f, 8f).Slider(MenuPage.Clouds, "Brightness (x)", 0f, 4f, 2).NewOnly();
+            Number("wxUnderlight", nameof(WeatherState.WxUnderlight), () => WeatherState.WxUnderlight, v => WeatherState.WxUnderlight = v, 1f, 0f, 4f).Slider(MenuPage.Clouds, "Light from sky and ground (x)", 0f, 2f, 2).NewOnly();
+            Switch("wxEdges", nameof(WeatherState.WxEdges), () => WeatherState.WxEdges, v => WeatherState.WxEdges = v, true).Toggle(MenuPage.Clouds, "Edges").NewOnly();
+            Switch("wxShowLooks", nameof(WeatherState.WxShowLooks), () => WeatherState.WxShowLooks, v => WeatherState.WxShowLooks = v, false).Toggle(MenuPage.Clouds, "Colour each look").NewOnly();
+            // (What the owner sets for each look of the edges. It is kept in CloudLooks and not in WeatherState, so it has no field here; nor does it go by the planet: CloudLooks scales what it multiplies. The menu takes the same labels and ranges from there.)
             for (int k = 0; k < CloudLooks.Looks; k++)
-                for (int n = 0; n < CloudLooks.Numbers; n++)
+                for (int n = 0; n < CloudLooks.Sliders; n++)
                 {
-                    float[] of = CloudLooks.Now[k];
+                    float[] of = CloudLooks.Set[k];
                     int at = n;
-                    Number("wxLook" + CloudLooks.Keys[k] + CloudLooks.NumberKeys[n], null, () => of[at], v => of[at] = v, CloudLooks.Built[k][n], CloudLooks.Least[n], CloudLooks.Most[n]);
+                    Number("wxEdge" + CloudLooks.Keys[k] + CloudLooks.SetKey(k, n), null, () => of[at], v => of[at] = v, 1f, CloudLooks.Least[n], CloudLooks.Most[n]).Slider(MenuPage.Clouds, CloudLooks.Label(k, n), CloudLooks.Least[n], CloudLooks.Most[n], 2).In("x").NewOnly();
                 }
 
             Switch("lightVolume", nameof(WeatherState.LightVolume), () => WeatherState.LightVolume, v => WeatherState.LightVolume = v, true).Toggle(MenuPage.Lighting, "Shared light volume");
@@ -441,47 +442,47 @@ namespace WeatherSurfaces
             Number("cloudHaze", nameof(WeatherState.CloudHaze), () => WeatherState.CloudHaze, v => WeatherState.CloudHaze = v, 1f, 0f, 8f).Slider(MenuPage.Atmosphere, "Density", 0f, 4f, 2);
             Number("sunsetDepth", nameof(WeatherState.CloudSunset), () => WeatherState.CloudSunset, v => WeatherState.CloudSunset = v, 1f, 0f, 4f).Slider(MenuPage.Atmosphere, "Sunset colour", 0f, 4f, 2);
             Number("sunsetWorld", nameof(WeatherState.SunsetWorld), () => WeatherState.SunsetWorld, v => WeatherState.SunsetWorld = v, 1f, 0.01f, 4f).Slider(MenuPage.Atmosphere, "Sunset band (world size)", 0.02f, 2f, 2);
-            Number("cloudSharp", nameof(WeatherState.CloudSharp), () => WeatherState.CloudSharp, v => WeatherState.CloudSharp = v, 2f, 1f, 16f).Slider(MenuPage.Clouds, "Edge hardness", 1f, 12f, 1);
+            Number("cloudSharp", nameof(WeatherState.CloudSharp), () => WeatherState.CloudSharp, v => WeatherState.CloudSharp = v, 2f, 1f, 16f).Slider(MenuPage.Clouds, "Edge hardness", 1f, 12f, 1).OldOnly();
             Number("cloudScale", nameof(WeatherState.CloudScale), () => WeatherState.CloudScale, v => WeatherState.CloudScale = v, 2f, 1f, 8f).Slider(MenuPage.Settings, "Draw scale (1/x)", 1f, 8f, 0);
             Number("cloudFrames", nameof(WeatherState.CloudFrames), () => WeatherState.CloudFrames, v => WeatherState.CloudFrames = v, 12f, 1f, 256f).Slider(MenuPage.Settings, "Build-up (frames)", 1f, 128f, 0);
-            Number("shape1Size", nameof(WeatherState.Shape1Size), () => WeatherState.Shape1Size, v => WeatherState.Shape1Size = v, 6000f, 200f, 20000f).Slider(MenuPage.Clouds, "Size (m)", 500f, 12000f, 0).In("m").ByPlanet(PlanetRule.AirDepth);
-            Number("shape1Strength", nameof(WeatherState.Shape1Strength), () => WeatherState.Shape1Strength, v => WeatherState.Shape1Strength = v, 0.5f, 0f, 1f).Slider(MenuPage.Clouds, "Strength", 0f, 1f, 2);
-            Number("shape2Size", nameof(WeatherState.Shape2Size), () => WeatherState.Shape2Size, v => WeatherState.Shape2Size = v, 1800f, 100f, 8000f).Slider(MenuPage.Clouds, "Size (m)", 200f, 4000f, 0).In("m").ByPlanet(PlanetRule.AirDepth);
-            Number("shape2Strength", nameof(WeatherState.Shape2Strength), () => WeatherState.Shape2Strength, v => WeatherState.Shape2Strength = v, 1f, 0f, 1f).Slider(MenuPage.Clouds, "Strength", 0f, 1f, 2);
-            Number("shape3Size", nameof(WeatherState.Shape3Size), () => WeatherState.Shape3Size, v => WeatherState.Shape3Size = v, 350f, 20f, 2000f).Slider(MenuPage.Clouds, "Size (m)", 50f, 1200f, 0).In("m").ByPlanet(PlanetRule.AirDepth);
-            Number("shape3Strength", nameof(WeatherState.Shape3Strength), () => WeatherState.Shape3Strength, v => WeatherState.Shape3Strength = v, 0.5f, 0f, 1f).Slider(MenuPage.Clouds, "Strength", 0f, 1f, 2);
-            Number("shape4Size", nameof(WeatherState.Shape4Size), () => WeatherState.Shape4Size, v => WeatherState.Shape4Size = v, 80f, 5f, 500f).Slider(MenuPage.Clouds, "Size (m)", 15f, 300f, 0).In("m").ByPlanet(PlanetRule.AirDepthLess);
-            Number("shape4Strength", nameof(WeatherState.Shape4Strength), () => WeatherState.Shape4Strength, v => WeatherState.Shape4Strength = v, 0.3f, 0f, 1f).Slider(MenuPage.Clouds, "Strength", 0f, 1f, 2);
-            Number("cloudCover", nameof(WeatherState.CloudCover), () => WeatherState.CloudCover, v => WeatherState.CloudCover = v, 2.4f, 0.1f, 10f).Slider(MenuPage.Clouds, "Cover from the model", 0.5f, 6f, 1);
-            Number("topSize", nameof(WeatherState.TopSize), () => WeatherState.TopSize, v => WeatherState.TopSize = v, 1500f, 100f, 20000f).Slider(MenuPage.Clouds, "Top height size (m)", 100f, 20000f, 0).In("m").ByPlanet(PlanetRule.AirDepth);
-            Number("topErosion", nameof(WeatherState.TopErosion), () => WeatherState.TopErosion, v => WeatherState.TopErosion = v, 1f, 0f, 4f).Slider(MenuPage.Clouds, "Top erosion", 0f, 4f, 2);
-            Number("cloudAmbientColour", nameof(WeatherState.CloudAmbientColour), () => WeatherState.CloudAmbientColour, v => WeatherState.CloudAmbientColour = v, 1f, 0f, 4f).Slider(MenuPage.Lighting, "Sky and ground colour on cloud", 0f, 4f, 2);
-            Number("driveRising", nameof(WeatherState.DriveRising), () => WeatherState.DriveRising, v => WeatherState.DriveRising = v, 0.6f, 0f, 1f).Slider(MenuPage.Clouds, "Rising air: heaped or flat", 0f, 1f, 2);
-            Number("driveDry", nameof(WeatherState.DriveDry), () => WeatherState.DriveDry, v => WeatherState.DriveDry = v, 0.6f, 0f, 1f).Slider(MenuPage.Clouds, "Dry air: eroded or full", 0f, 1f, 2);
-            Number("driveWind", nameof(WeatherState.DriveWind), () => WeatherState.DriveWind, v => WeatherState.DriveWind = v, 0.5f, 0f, 1f).Slider(MenuPage.Clouds, "Wind: ragged", 0f, 1f, 2);
-            Number("cellSpacing", nameof(WeatherState.CellSpacing), () => WeatherState.CellSpacing, v => WeatherState.CellSpacing = v, 3000f, 800f, 20000f).Slider(MenuPage.Clouds, "Cell spacing (m)", 800f, 20000f, 0).In("m").ByPlanet(PlanetRule.AirDepth);
-            Number("cellWidth", nameof(WeatherState.CellWidth), () => WeatherState.CellWidth, v => WeatherState.CellWidth = v, 0.7f, 0.1f, 1.5f).Slider(MenuPage.Clouds, "Cell width", 0.1f, 1.5f, 2);
-            Number("cellVariety", nameof(WeatherState.CellVariety), () => WeatherState.CellVariety, v => WeatherState.CellVariety = v, 0.5f, 0f, 1f).Slider(MenuPage.Clouds, "Size variety", 0f, 1f, 2);
-            Number("cellTurrets", nameof(WeatherState.CellTurrets), () => WeatherState.CellTurrets, v => WeatherState.CellTurrets = v, 0.5f, 0f, 1f).Slider(MenuPage.Clouds, "Turrets", 0f, 1f, 2);
-            Number("cellHighGround", nameof(WeatherState.CellHighGround), () => WeatherState.CellHighGround, v => WeatherState.CellHighGround = v, 0f, 0f, 2f).Slider(MenuPage.Clouds, "High ground favoured", 0f, 2f, 2);
-            Number("cellDrift", nameof(WeatherState.CellDrift), () => WeatherState.CellDrift, v => WeatherState.CellDrift = v, 1f, 0f, 3f).Slider(MenuPage.Clouds, "Drift with the wind", 0f, 3f, 2);
-            Number("cellLean", nameof(WeatherState.CellLean), () => WeatherState.CellLean, v => WeatherState.CellLean = v, 0.5f, 0f, 2f).Slider(MenuPage.Clouds, "Lean with the wind", 0f, 2f, 2);
-            Number("topPuff", nameof(WeatherState.TopPuff), () => WeatherState.TopPuff, v => WeatherState.TopPuff = v, 1f, 0f, 3f).Slider(MenuPage.Clouds, "Top height variation", 0f, 3f, 2);
-            Number("cloudShallow", nameof(WeatherState.CloudShallow), () => WeatherState.CloudShallow, v => WeatherState.CloudShallow = v, 0.3f, 0.05f, 1f).Slider(MenuPage.Clouds, "Fair-weather height", 0.05f, 1f, 2);
-            Number("liftRise", nameof(WeatherState.CloudRise), () => WeatherState.CloudRise, v => WeatherState.CloudRise = v, 2f, 0f, 8f).Slider(MenuPage.Clouds, "Rise with rising air", 0f, 6f, 1);
-            Number("shape1Reach", nameof(WeatherState.Shape1Reach), () => WeatherState.Shape1Reach, v => WeatherState.Shape1Reach = v, 2f, 0.05f, 2f).Slider(MenuPage.Clouds, "Reach", 0.1f, 2f, 2);
-            Number("shape2Reach", nameof(WeatherState.Shape2Reach), () => WeatherState.Shape2Reach, v => WeatherState.Shape2Reach = v, 2f, 0.05f, 2f).Slider(MenuPage.Clouds, "Reach", 0.1f, 2f, 2);
-            Number("shape3Reach", nameof(WeatherState.Shape3Reach), () => WeatherState.Shape3Reach, v => WeatherState.Shape3Reach = v, 0.7f, 0.05f, 2f).Slider(MenuPage.Clouds, "Reach", 0.1f, 2f, 2);
-            Number("shape4Reach", nameof(WeatherState.Shape4Reach), () => WeatherState.Shape4Reach, v => WeatherState.Shape4Reach = v, 0.7f, 0.05f, 2f).Slider(MenuPage.Clouds, "Reach", 0.1f, 2f, 2);
-            Whole("shape3Kind", nameof(WeatherState.Shape3Kind), () => WeatherState.Shape3Kind, v => WeatherState.Shape3Kind = v, 0, 3f).Choice(MenuPage.Clouds, "Noise", NoiseKinds);
-            Whole("shape4Kind", nameof(WeatherState.Shape4Kind), () => WeatherState.Shape4Kind, v => WeatherState.Shape4Kind = v, 0, 3f).Choice(MenuPage.Clouds, "Noise", NoiseKinds);
-            Number("shape1Round", nameof(WeatherState.Shape1Round), () => WeatherState.Shape1Round, v => WeatherState.Shape1Round = v, 0.48f, 0f, 1f).Slider(MenuPage.Clouds, "Roundness", 0f, 1f, 2);
-            Number("shape2Round", nameof(WeatherState.Shape2Round), () => WeatherState.Shape2Round, v => WeatherState.Shape2Round = v, 0.48f, 0f, 1f).Slider(MenuPage.Clouds, "Roundness", 0f, 1f, 2);
+            Number("shape1Size", nameof(WeatherState.Shape1Size), () => WeatherState.Shape1Size, v => WeatherState.Shape1Size = v, 6000f, 200f, 20000f).Slider(MenuPage.Clouds, "Size (m)", 500f, 12000f, 0).In("m").ByPlanet(PlanetRule.AirDepth).OldOnly();
+            Number("shape1Strength", nameof(WeatherState.Shape1Strength), () => WeatherState.Shape1Strength, v => WeatherState.Shape1Strength = v, 0.5f, 0f, 1f).Slider(MenuPage.Clouds, "Strength", 0f, 1f, 2).OldOnly();
+            Number("shape2Size", nameof(WeatherState.Shape2Size), () => WeatherState.Shape2Size, v => WeatherState.Shape2Size = v, 1800f, 100f, 8000f).Slider(MenuPage.Clouds, "Size (m)", 200f, 4000f, 0).In("m").ByPlanet(PlanetRule.AirDepth).OldOnly();
+            Number("shape2Strength", nameof(WeatherState.Shape2Strength), () => WeatherState.Shape2Strength, v => WeatherState.Shape2Strength = v, 1f, 0f, 1f).Slider(MenuPage.Clouds, "Strength", 0f, 1f, 2).OldOnly();
+            Number("shape3Size", nameof(WeatherState.Shape3Size), () => WeatherState.Shape3Size, v => WeatherState.Shape3Size = v, 350f, 20f, 2000f).Slider(MenuPage.Clouds, "Size (m)", 50f, 1200f, 0).In("m").ByPlanet(PlanetRule.AirDepth).OldOnly();
+            Number("shape3Strength", nameof(WeatherState.Shape3Strength), () => WeatherState.Shape3Strength, v => WeatherState.Shape3Strength = v, 0.5f, 0f, 1f).Slider(MenuPage.Clouds, "Strength", 0f, 1f, 2).OldOnly();
+            Number("shape4Size", nameof(WeatherState.Shape4Size), () => WeatherState.Shape4Size, v => WeatherState.Shape4Size = v, 80f, 5f, 500f).Slider(MenuPage.Clouds, "Size (m)", 15f, 300f, 0).In("m").ByPlanet(PlanetRule.AirDepthLess).OldOnly();
+            Number("shape4Strength", nameof(WeatherState.Shape4Strength), () => WeatherState.Shape4Strength, v => WeatherState.Shape4Strength = v, 0.3f, 0f, 1f).Slider(MenuPage.Clouds, "Strength", 0f, 1f, 2).OldOnly();
+            Number("cloudCover", nameof(WeatherState.CloudCover), () => WeatherState.CloudCover, v => WeatherState.CloudCover = v, 2.4f, 0.1f, 10f).Slider(MenuPage.Clouds, "Cover from the model", 0.5f, 6f, 1).OldOnly();
+            Number("topSize", nameof(WeatherState.TopSize), () => WeatherState.TopSize, v => WeatherState.TopSize = v, 1500f, 100f, 20000f).Slider(MenuPage.Clouds, "Top height size (m)", 100f, 20000f, 0).In("m").ByPlanet(PlanetRule.AirDepth).OldOnly();
+            Number("topErosion", nameof(WeatherState.TopErosion), () => WeatherState.TopErosion, v => WeatherState.TopErosion = v, 1f, 0f, 4f).Slider(MenuPage.Clouds, "Top erosion", 0f, 4f, 2).OldOnly();
+            Number("cloudAmbientColour", nameof(WeatherState.CloudAmbientColour), () => WeatherState.CloudAmbientColour, v => WeatherState.CloudAmbientColour = v, 1f, 0f, 4f).Slider(MenuPage.Lighting, "Sky and ground colour on cloud", 0f, 4f, 2).OldOnly();
+            Number("driveRising", nameof(WeatherState.DriveRising), () => WeatherState.DriveRising, v => WeatherState.DriveRising = v, 0.6f, 0f, 1f).Slider(MenuPage.Clouds, "Rising air: heaped or flat", 0f, 1f, 2).OldOnly();
+            Number("driveDry", nameof(WeatherState.DriveDry), () => WeatherState.DriveDry, v => WeatherState.DriveDry = v, 0.6f, 0f, 1f).Slider(MenuPage.Clouds, "Dry air: eroded or full", 0f, 1f, 2).OldOnly();
+            Number("driveWind", nameof(WeatherState.DriveWind), () => WeatherState.DriveWind, v => WeatherState.DriveWind = v, 0.5f, 0f, 1f).Slider(MenuPage.Clouds, "Wind: ragged", 0f, 1f, 2).OldOnly();
+            Number("cellSpacing", nameof(WeatherState.CellSpacing), () => WeatherState.CellSpacing, v => WeatherState.CellSpacing = v, 3000f, 800f, 20000f).Slider(MenuPage.Clouds, "Cell spacing (m)", 800f, 20000f, 0).In("m").ByPlanet(PlanetRule.AirDepth).OldOnly();
+            Number("cellWidth", nameof(WeatherState.CellWidth), () => WeatherState.CellWidth, v => WeatherState.CellWidth = v, 0.7f, 0.1f, 1.5f).Slider(MenuPage.Clouds, "Cell width", 0.1f, 1.5f, 2).OldOnly();
+            Number("cellVariety", nameof(WeatherState.CellVariety), () => WeatherState.CellVariety, v => WeatherState.CellVariety = v, 0.5f, 0f, 1f).Slider(MenuPage.Clouds, "Size variety", 0f, 1f, 2).OldOnly();
+            Number("cellTurrets", nameof(WeatherState.CellTurrets), () => WeatherState.CellTurrets, v => WeatherState.CellTurrets = v, 0.5f, 0f, 1f).Slider(MenuPage.Clouds, "Turrets", 0f, 1f, 2).OldOnly();
+            Number("cellHighGround", nameof(WeatherState.CellHighGround), () => WeatherState.CellHighGround, v => WeatherState.CellHighGround = v, 0f, 0f, 2f).Slider(MenuPage.Clouds, "High ground favoured", 0f, 2f, 2).OldOnly();
+            Number("cellDrift", nameof(WeatherState.CellDrift), () => WeatherState.CellDrift, v => WeatherState.CellDrift = v, 1f, 0f, 3f).Slider(MenuPage.Clouds, "Drift with the wind", 0f, 3f, 2).OldOnly();
+            Number("cellLean", nameof(WeatherState.CellLean), () => WeatherState.CellLean, v => WeatherState.CellLean = v, 0.5f, 0f, 2f).Slider(MenuPage.Clouds, "Lean with the wind", 0f, 2f, 2).OldOnly();
+            Number("topPuff", nameof(WeatherState.TopPuff), () => WeatherState.TopPuff, v => WeatherState.TopPuff = v, 1f, 0f, 3f).Slider(MenuPage.Clouds, "Top height variation", 0f, 3f, 2).OldOnly();
+            Number("cloudShallow", nameof(WeatherState.CloudShallow), () => WeatherState.CloudShallow, v => WeatherState.CloudShallow = v, 0.3f, 0.05f, 1f).Slider(MenuPage.Clouds, "Fair-weather height", 0.05f, 1f, 2).OldOnly();
+            Number("liftRise", nameof(WeatherState.CloudRise), () => WeatherState.CloudRise, v => WeatherState.CloudRise = v, 2f, 0f, 8f).Slider(MenuPage.Clouds, "Rise with rising air", 0f, 6f, 1).OldOnly();
+            Number("shape1Reach", nameof(WeatherState.Shape1Reach), () => WeatherState.Shape1Reach, v => WeatherState.Shape1Reach = v, 2f, 0.05f, 2f).Slider(MenuPage.Clouds, "Reach", 0.1f, 2f, 2).OldOnly();
+            Number("shape2Reach", nameof(WeatherState.Shape2Reach), () => WeatherState.Shape2Reach, v => WeatherState.Shape2Reach = v, 2f, 0.05f, 2f).Slider(MenuPage.Clouds, "Reach", 0.1f, 2f, 2).OldOnly();
+            Number("shape3Reach", nameof(WeatherState.Shape3Reach), () => WeatherState.Shape3Reach, v => WeatherState.Shape3Reach = v, 0.7f, 0.05f, 2f).Slider(MenuPage.Clouds, "Reach", 0.1f, 2f, 2).OldOnly();
+            Number("shape4Reach", nameof(WeatherState.Shape4Reach), () => WeatherState.Shape4Reach, v => WeatherState.Shape4Reach = v, 0.7f, 0.05f, 2f).Slider(MenuPage.Clouds, "Reach", 0.1f, 2f, 2).OldOnly();
+            Whole("shape3Kind", nameof(WeatherState.Shape3Kind), () => WeatherState.Shape3Kind, v => WeatherState.Shape3Kind = v, 0, 3f).Choice(MenuPage.Clouds, "Noise", NoiseKinds).OldOnly();
+            Whole("shape4Kind", nameof(WeatherState.Shape4Kind), () => WeatherState.Shape4Kind, v => WeatherState.Shape4Kind = v, 0, 3f).Choice(MenuPage.Clouds, "Noise", NoiseKinds).OldOnly();
+            Number("shape1Round", nameof(WeatherState.Shape1Round), () => WeatherState.Shape1Round, v => WeatherState.Shape1Round = v, 0.48f, 0f, 1f).Slider(MenuPage.Clouds, "Roundness", 0f, 1f, 2).OldOnly();
+            Number("shape2Round", nameof(WeatherState.Shape2Round), () => WeatherState.Shape2Round, v => WeatherState.Shape2Round = v, 0.48f, 0f, 1f).Slider(MenuPage.Clouds, "Roundness", 0f, 1f, 2).OldOnly();
             Number("stepNear", nameof(WeatherState.StepNear), () => WeatherState.StepNear, v => WeatherState.StepNear = v, 90f, 20f, 500f).Slider(MenuPage.Settings, "Step at your position (m)", 20f, 300f, 0).In("m").ByPlanet(PlanetRule.AirDepthLess);
             Number("stepFar", nameof(WeatherState.StepFar), () => WeatherState.StepFar, v => WeatherState.StepFar = v, 400f, 20f, 5000f).Slider(MenuPage.Settings, "Step at the far distance (m)", 50f, 3000f, 0).In("m");
             Number("stepFarAt", nameof(WeatherState.StepFarAt), () => WeatherState.StepFarAt, v => WeatherState.StepFarAt = v, 30000f, 1000f, 200000f).Slider(MenuPage.Settings, "Far distance (km)", 2f, 150f, 0).Shown(0.001f).In("km");
             Number("convectionSize", nameof(WeatherState.ConvectionSize), () => WeatherState.ConvectionSize, v => WeatherState.ConvectionSize = v, 2500f, 200f, 20000f).ByPlanet(PlanetRule.AirDepth);
-            Number("towerEdgeRise", nameof(WeatherState.TowerEdgeRise), () => WeatherState.TowerEdgeRise, v => WeatherState.TowerEdgeRise = v, 2f, 1f, 10f).Slider(MenuPage.Clouds, "Edge 1 rises faster (x)", 1f, 10f, 1).In("x");
+            Number("towerEdgeRise", nameof(WeatherState.TowerEdgeRise), () => WeatherState.TowerEdgeRise, v => WeatherState.TowerEdgeRise = v, 2f, 1f, 10f).Slider(MenuPage.Clouds, "Edge 1 rises faster (x)", 1f, 10f, 1).In("x").OldOnly();
             Number("precipDensity", nameof(WeatherState.PrecipDensity), () => WeatherState.PrecipDensity, v => WeatherState.PrecipDensity = v, 1f, 0f, 10f).Slider(MenuPage.Precipitation, "Amount", 0f, 10f, 2);
             Number("precipSharp", nameof(WeatherState.PrecipSharp), () => WeatherState.PrecipSharp, v => WeatherState.PrecipSharp = v, 3f, 0.25f, 20f).Slider(MenuPage.Precipitation, "Edge sharpness", 0.25f, 20f, 2);
             Number("precipRipple", nameof(WeatherState.PrecipRipple), () => WeatherState.PrecipRipple, v => WeatherState.PrecipRipple = v, 1f, 0f, 3f).Slider(MenuPage.Precipitation, "Gust sheets", 0f, 3f, 2);
@@ -531,23 +532,23 @@ namespace WeatherSurfaces
             Number("precipDetail", nameof(WeatherState.PrecipDetail), () => WeatherState.PrecipDetail, v => WeatherState.PrecipDetail = v, 0.8f, 0f, 1f).Slider(MenuPage.Precipitation, "Cores and gaps", 0f, 1f, 2);
             Switch("precipSlantAuto", nameof(WeatherState.PrecipSlantAuto), () => WeatherState.PrecipSlantAuto, v => WeatherState.PrecipSlantAuto = v, true);
             Number("precipSlant", nameof(WeatherState.PrecipSlant), () => WeatherState.PrecipSlant, v => WeatherState.PrecipSlant = v, 0.15f, 0f, 1f).Slider(MenuPage.Precipitation, "Wind slant", 0f, 1f, 2).AutoBy(nameof(WeatherState.PrecipSlantAuto));
-            Number("towerEdge2Far", nameof(WeatherState.TowerEdge2Far), () => WeatherState.TowerEdge2Far, v => WeatherState.TowerEdge2Far = v, 1f, 0.1f, 20f).Slider(MenuPage.Clouds, "Edge 2: kept out to distance (x)", 0.1f, 20f, 1).In("x");
-            Number("anvilStream", nameof(WeatherState.AnvilStream), () => WeatherState.AnvilStream, v => WeatherState.AnvilStream = v, 1f, 0f, 1f).Slider(MenuPage.Clouds, "Anvil spread", 0f, 1f, 2);
-            Number("ceilingNeeds", nameof(WeatherState.CeilingNeeds), () => WeatherState.CeilingNeeds, v => WeatherState.CeilingNeeds = v, 0.6f, 0.2f, 4f).Slider(MenuPage.Clouds, "Rising needed to reach the ceiling", 0.2f, 4f, 2);
-            Number("cellLife", nameof(WeatherState.CellLife), () => WeatherState.CellLife, v => WeatherState.CellLife = v, 40f, 0f, 240f).Slider(MenuPage.Clouds, "Cell life (minutes)", 0f, 240f, 0).In("minutes").ByPlanet(PlanetRule.Same);
+            Number("towerEdge2Far", nameof(WeatherState.TowerEdge2Far), () => WeatherState.TowerEdge2Far, v => WeatherState.TowerEdge2Far = v, 1f, 0.1f, 20f).Slider(MenuPage.Clouds, "Edge 2: kept out to distance (x)", 0.1f, 20f, 1).In("x").OldOnly();
+            Number("anvilStream", nameof(WeatherState.AnvilStream), () => WeatherState.AnvilStream, v => WeatherState.AnvilStream = v, 1f, 0f, 1f).Slider(MenuPage.Clouds, "Anvil spread", 0f, 1f, 2).OldOnly();
+            Number("ceilingNeeds", nameof(WeatherState.CeilingNeeds), () => WeatherState.CeilingNeeds, v => WeatherState.CeilingNeeds = v, 0.6f, 0.2f, 4f).Slider(MenuPage.Clouds, "Rising needed to reach the ceiling", 0.2f, 4f, 2).OldOnly();
+            Number("cellLife", nameof(WeatherState.CellLife), () => WeatherState.CellLife, v => WeatherState.CellLife = v, 40f, 0f, 240f).Slider(MenuPage.Clouds, "Cell life (minutes)", 0f, 240f, 0).In("minutes").ByPlanet(PlanetRule.Same).OldOnly();
             Number("convectionAmount", nameof(WeatherState.ConvectionAmount), () => WeatherState.ConvectionAmount, v => WeatherState.ConvectionAmount = v, 0.55f, 0.05f, 1f).OldOnly();
-            Number("towerEdgeSize", nameof(WeatherState.TowerEdgeSize), () => WeatherState.TowerEdgeSize, v => WeatherState.TowerEdgeSize = v, 700f, 50f, 5000f).Slider(MenuPage.Clouds, "Size (m)", 100f, 3000f, 0).In("m").ByPlanet(PlanetRule.AirDepth);
-            Number("towerEdgeStrength", nameof(WeatherState.TowerEdgeStrength), () => WeatherState.TowerEdgeStrength, v => WeatherState.TowerEdgeStrength = v, 0.8f, 0f, 3f).Slider(MenuPage.Clouds, "Strength", 0f, 3f, 2);
-            Number("towerEdgeReach", nameof(WeatherState.TowerEdgeReach), () => WeatherState.TowerEdgeReach, v => WeatherState.TowerEdgeReach = v, 1f, 0.05f, 3f).Slider(MenuPage.Clouds, "Reach", 0.1f, 3f, 2);
-            Whole("towerEdgeKind", nameof(WeatherState.TowerEdgeKind), () => WeatherState.TowerEdgeKind, v => WeatherState.TowerEdgeKind = v, 0, 3f).Choice(MenuPage.Clouds, "Noise", NoiseKinds);
-            Number("towerEdge2Size", nameof(WeatherState.TowerEdge2Size), () => WeatherState.TowerEdge2Size, v => WeatherState.TowerEdge2Size = v, 220f, 20f, 2000f).Slider(MenuPage.Clouds, "Size (m)", 30f, 1000f, 0).In("m").ByPlanet(PlanetRule.AirDepthLess);
-            Number("towerEdge2Strength", nameof(WeatherState.TowerEdge2Strength), () => WeatherState.TowerEdge2Strength, v => WeatherState.TowerEdge2Strength = v, 0.6f, 0f, 3f).Slider(MenuPage.Clouds, "Strength", 0f, 3f, 2);
-            Number("towerEdge2Reach", nameof(WeatherState.TowerEdge2Reach), () => WeatherState.TowerEdge2Reach, v => WeatherState.TowerEdge2Reach = v, 0.6f, 0.05f, 3f).Slider(MenuPage.Clouds, "Reach", 0.1f, 3f, 2);
-            Whole("towerEdge2Kind", nameof(WeatherState.TowerEdge2Kind), () => WeatherState.TowerEdge2Kind, v => WeatherState.TowerEdge2Kind = v, 0, 3f).Choice(MenuPage.Clouds, "Noise", NoiseKinds);
+            Number("towerEdgeSize", nameof(WeatherState.TowerEdgeSize), () => WeatherState.TowerEdgeSize, v => WeatherState.TowerEdgeSize = v, 700f, 50f, 5000f).Slider(MenuPage.Clouds, "Size (m)", 100f, 3000f, 0).In("m").ByPlanet(PlanetRule.AirDepth).OldOnly();
+            Number("towerEdgeStrength", nameof(WeatherState.TowerEdgeStrength), () => WeatherState.TowerEdgeStrength, v => WeatherState.TowerEdgeStrength = v, 0.8f, 0f, 3f).Slider(MenuPage.Clouds, "Strength", 0f, 3f, 2).OldOnly();
+            Number("towerEdgeReach", nameof(WeatherState.TowerEdgeReach), () => WeatherState.TowerEdgeReach, v => WeatherState.TowerEdgeReach = v, 1f, 0.05f, 3f).Slider(MenuPage.Clouds, "Reach", 0.1f, 3f, 2).OldOnly();
+            Whole("towerEdgeKind", nameof(WeatherState.TowerEdgeKind), () => WeatherState.TowerEdgeKind, v => WeatherState.TowerEdgeKind = v, 0, 3f).Choice(MenuPage.Clouds, "Noise", NoiseKinds).OldOnly();
+            Number("towerEdge2Size", nameof(WeatherState.TowerEdge2Size), () => WeatherState.TowerEdge2Size, v => WeatherState.TowerEdge2Size = v, 220f, 20f, 2000f).Slider(MenuPage.Clouds, "Size (m)", 30f, 1000f, 0).In("m").ByPlanet(PlanetRule.AirDepthLess).OldOnly();
+            Number("towerEdge2Strength", nameof(WeatherState.TowerEdge2Strength), () => WeatherState.TowerEdge2Strength, v => WeatherState.TowerEdge2Strength = v, 0.6f, 0f, 3f).Slider(MenuPage.Clouds, "Strength", 0f, 3f, 2).OldOnly();
+            Number("towerEdge2Reach", nameof(WeatherState.TowerEdge2Reach), () => WeatherState.TowerEdge2Reach, v => WeatherState.TowerEdge2Reach = v, 0.6f, 0.05f, 3f).Slider(MenuPage.Clouds, "Reach", 0.1f, 3f, 2).OldOnly();
+            Whole("towerEdge2Kind", nameof(WeatherState.TowerEdge2Kind), () => WeatherState.TowerEdge2Kind, v => WeatherState.TowerEdge2Kind = v, 0, 3f).Choice(MenuPage.Clouds, "Noise", NoiseKinds).OldOnly();
             Switch("starFade", nameof(WeatherState.StarFade), () => WeatherState.StarFade, v => WeatherState.StarFade = v, true).Toggle(MenuPage.Atmosphere, "Stars fade in bright light");
-            Number("cloudSwirl", nameof(WeatherState.CloudSwirl), () => WeatherState.CloudSwirl, v => WeatherState.CloudSwirl = v, 0.2f, 0f, 3f).Slider(MenuPage.Clouds, "Swirl", 0f, 1.5f, 2);
-            Number("cloudDrift", nameof(WeatherState.CloudDrift), () => WeatherState.CloudDrift, v => WeatherState.CloudDrift = v, 0.16f, 0f, 1f).Slider(MenuPage.Clouds, "Wind drift", 0f, 0.5f, 2).ByPlanet(PlanetRule.Same);
-            Number("lightAllRound", nameof(WeatherState.CloudUnderlight), () => WeatherState.CloudUnderlight, v => WeatherState.CloudUnderlight = v, 1f, 0f, 4f).Slider(MenuPage.Lighting, "Light from sky and ground", 0f, 2f, 2);
+            Number("cloudSwirl", nameof(WeatherState.CloudSwirl), () => WeatherState.CloudSwirl, v => WeatherState.CloudSwirl = v, 0.2f, 0f, 3f).Slider(MenuPage.Clouds, "Swirl", 0f, 1.5f, 2).OldOnly();
+            Number("cloudDrift", nameof(WeatherState.CloudDrift), () => WeatherState.CloudDrift, v => WeatherState.CloudDrift = v, 0.16f, 0f, 1f).Slider(MenuPage.Clouds, "Wind drift", 0f, 0.5f, 2).ByPlanet(PlanetRule.Same).OldOnly();
+            Number("lightAllRound", nameof(WeatherState.CloudUnderlight), () => WeatherState.CloudUnderlight, v => WeatherState.CloudUnderlight = v, 1f, 0f, 4f).Slider(MenuPage.Lighting, "Light from sky and ground", 0f, 2f, 2).OldOnly();
             Switch("rainGlassOnly", nameof(WeatherState.RainGlassOnly), () => WeatherState.RainGlassOnly, v => WeatherState.RainGlassOnly = v, false).Toggle(MenuPage.Surface, "Drops on glass only");
             Switch("vanillaIndoors", nameof(WeatherState.VanillaIndoors), () => WeatherState.VanillaIndoors, v => WeatherState.VanillaIndoors = v, true);
 

@@ -336,9 +336,8 @@ namespace WeatherSurfaces
         public static float WxCellLife = 1f;           // how long they live, the same
         public static float WxCloudBright = 1f;        // how bright the cloud is, against a white thing lit by the same sun (the old cloud's brightness was set for the old cloud, and is not used)
         public static float WxUnderlight = 1f;         // how much of the light from the sky and from the ground reaches it, against what is real
-        public static bool WxEdges = true;             // the noise that makes the edges of the cloud: off, the bare shape is seen
+        public static bool WxEdges = true;             // the noise that makes the edges of the cloud: off, the bare shape is seen (what each kind of edge is like: CloudLooks)
         public static bool WxShowLooks;                // the cloud coloured by which look it has
-        public static int WxLook = 1;                  // which look's sliders the menu shows
 
         public static bool LightVolume = true;          // cloud shadow is worked out once, into a grid all round the camera, and read from there by the cloud, the air and the rain (off: each works out its own, as before)
         public static float LightVolSide = 192f;        // how many cells across that grid is
