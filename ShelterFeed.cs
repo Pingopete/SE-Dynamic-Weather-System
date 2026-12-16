@@ -295,7 +295,7 @@ namespace WeatherSurfaces
                 RunDrops(device, camera, ahead);
                 Perf.Took("draw: window drops", tDrops, 12.0);
                 tDrops = Perf.Now();
-                Visor.Step(device, _dropSeconds, _dropLevel, _frostBuilt * AirHaze);
+                Visor.Step(device, _dropSeconds, _visorLevel, _frostBuilt * AirHaze);
                 Perf.Took("draw: visor drops", tDrops, 3.0);
                 long tGround = Perf.Now();
                 GroundRecord.Send(device);
@@ -452,7 +452,9 @@ namespace WeatherSurfaces
             _simCentre = simCentre;
             _simOrigin = simOrigin;
             _dropLevel = dropLevel;
+            _visorLevel = dropLevel;
             _frostBuilt = frost;
+
             _mistBuilt = mist;
             _loose = loose;
         }
@@ -483,7 +485,12 @@ namespace WeatherSurfaces
         private static float CloudWets => 0.2f * Sky.CloudHere * (WeatherState.StrengthHere <= 0f ? 1f : WeatherState.WaterShare);
 
         /// <summary>How hard it is raining here as the drops on glass and other surfaces are to have it, 0 to 1 (they get there over a few seconds).</summary>
-        internal static float DropsWanted => Math.Max(WeatherState.StrengthHere * WeatherState.WaterShare, CloudWets);
+        internal static float DropsWanted => WeatherState.GlassAuto ? Math.Max(WeatherState.StrengthHere * WeatherState.WaterShare, CloudWets) : MathHelper.Clamp(WeatherState.GlassHand, 0f, 1f);
+
+        // How hard it rains on the visor: as on the glass round you, or by hand (the test control, WeatherState.Falls.cs). Eased as the glass's is.
+        internal static float VisorWanted => WeatherState.VisorAuto ? Math.Max(WeatherState.StrengthHere * WeatherState.WaterShare, CloudWets) : MathHelper.Clamp(WeatherState.VisorHand, 0f, 1f);
+
+        private static float _visorLevel;
 
         private static long _simGrid;
 
@@ -582,6 +589,7 @@ namespace WeatherSurfaces
             // Drops follow how hard it is raining now, eased over a few seconds.
             _inCloud = CloudWets;
             _dropLevel += MathHelper.Clamp(DropsWanted - _dropLevel, -seconds / 3f, seconds / 3f);
+            _visorLevel = WeatherState.VisorAuto && WeatherState.GlassAuto ? _dropLevel : _visorLevel + MathHelper.Clamp(VisorWanted - _visorLevel, -seconds / 3f, seconds / 3f);
 
             // Frost is built up, not switched on. It gathers as rain lands (at a rain rate of 1 in the
             // heaviest rain, about 45 seconds from bare to full), is stripped off by fast air in a
@@ -654,7 +662,7 @@ namespace WeatherSurfaces
                     Air = _easedAir,
                     Seconds = seconds,
                     Level = _dropLevel,
-                    Amount = Math.Max(WeatherState.RainDropAmountNow, 14f * _inCloud * MathHelper.Clamp(WeatherState.WeatherAir, 0f, 1f)),      // (in cloud with no rain there is no amount worked out from the rain: as much as that little rain would give)
+                    Amount = Math.Max(WeatherState.RainDropAmountNow, 14f * _inCloud * MathHelper.Clamp(WeatherState.WeatherAir, 0f, 1f)) * WeatherState.GlassAmount,      // (in cloud with no rain there is no amount worked out from the rain: as much as that little rain would give)
                     Size = WeatherState.DropSizeNow,
                     Wander = WeatherState.RainWander,
                     Vary = WeatherState.RainVary,
@@ -775,7 +783,8 @@ namespace WeatherSurfaces
             Put(f + FlowIndex, frame.GroundFlow, 0f);
             for (int i = 0; i < frame.Count; i++)
                 Put(f + FlowIndex + 4 + i * 4, frame.Entries[i].Flow, 0f);
-            Put(f + RainIndex, new Vector3(WeatherState.DropSizeNow, WeatherState.RainDropAmountNow, WeatherState.RainBend), WeatherState.RainGlassOnly ? 2f : 1f);
+            Put(f + RainIndex, new Vector3(WeatherState.DropSizeNow, WeatherState.RainDropAmountNow * WeatherState.GlassAmount, WeatherState.RainBend), WeatherState.RainGlassOnly ? 2f : 1f);
+
             Put(f + AirIndex, new Vector3(WeatherState.FallSpeedNow, MathHelper.Clamp(WeatherState.WeatherDensity, 0f, 2f), WeatherState.AirScale), 1f);
 
             // Drop travel is added up on the game thread; carry it on to the moment being drawn.

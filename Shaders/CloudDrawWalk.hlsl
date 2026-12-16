@@ -1,0 +1,132 @@
+// The walk of the near rays: one thread for each line of the list (CloudDrawNear.cs gives it out with DispatchIndirect). Each line is today's walk
+// (WalkLine in Sky.cs, which reads CloudWalk.hlsl), from and to where the list says, and writes its answers at its corner of the pictures of
+// CloudDrawNear.hlsl. Sky.cs puts this file after WalkLine where NEAR_RAYS is defined.
+
+// Both kinds of line of the list are walked here, by the same walk (near-far-plan.md, 5.2 to 5.4): kind 0, a near ray, writes its answers at its corner of
+// A, B, C, D and F; kind 1, a place of the map's photograph, goes through the map's MapLine and writes one packed answer into ShotOut. Seven written
+// views (u0 to u6), of the eight that feature level 11.0 allows. A flash of lightning is added into A's light (there is no picture E).
+
+// ---- the walk, along the lines of the list ----
+
+struct OneAnswers { float4 a; float4 b; float4 c; float4 d; float4 f; };
+
+RWByteAddressBuffer NearCounts : register(u5);       // Sums: for each kind, lines, looks and lines that came to the most looks (words 0 to 2 near rays, 3 to 5 the map's places)
+RWStructuredBuffer<uint4> ShotOut : register(u6);    // the map's places' answers, packed: slot x 5,184 + place
+
+// (Until the map's Shaders/CloudDrawMapLine.hlsl stands with MapLine in it: the stub it will have, which finds nothing to walk. For proof R1, oneLook.y over 0
+// asks instead for made-up lines lying level from the camera, oneLook.z metres long, spread round the compass by the place's number: the longest lines there are.)
+bool MapLineHere(uint what, out float3 origin, out float3 dir, out float from, out float to, out float2 uv, out uint seed)
+{
+    origin = 0.0; dir = float3(0.0, 0.0, 1.0); from = 0.0; to = 0.0; uv = 0.5; seed = 0;
+    [branch] if (oneLook.y < 0.5)
+        return false;
+    float3 up = normalize(-planet.xyz), east = normalize(cross(up, abs(up.y) < 0.9 ? float3(0.0, 1.0, 0.0) : float3(1.0, 0.0, 0.0))), north = cross(east, up);
+    float turn = 6.2831853 * ((what & 8191) / (float)DrawPlaces) + 0.37 * ((what >> 13) & 63);
+    dir = east * cos(turn) + north * sin(turn);
+    to = oneLook.z;
+    seed = what;
+    return true;
+}
+
+// The map's answer packed as near-far-plan.md 5.4 has it. (Until the joiner's PackShot in Shaders/CloudDraw.hlsl stands.)
+uint4 NearPack(float4 sums, float4 where4, float hides, float middle, float first, uint how)
+{
+    float3 rel = where4.w > 1e-6 ? where4.xyz / where4.w : -planet.xyz;
+    float noon = dot(normalize(rel), sun.xyz);
+    return uint4(f32tof16(sums.x + 0.14 * sums.z * saturate(4.0 * noon)) | f32tof16(sums.y) << 16, f32tof16(sums.w) | f32tof16(hides) << 16,
+        f32tof16(hides * middle / 1000.0) | f32tof16(hides * first / 1000.0) << 16, how);
+}
+
+OneAnswers OneAsked(DrawEntry ask, uint2 corner)
+{
+    OneAnswers r;
+    VOut i;
+    // (The walk's chance numbers go by the place on the screen. Nothing is built up here that would even them out, so every line has the same.)
+    i.pos = float4(32.5, 32.5, 0.0, 1.0);
+    i.uv = (corner * oneGrid.z - oneGrid.xy) * oneSize.zw;
+    OneFrom = ask.from;
+    OneTo = ask.to;
+    OneReach = oneGrid.z * oneRule.w;
+    NearLooksMost = oneLook.x;
+    Walked o = WalkLine(i);
+    bool some = o.far.a > 2.25;
+    float4 whole = some ? o.colour : 0.0;
+    float share = some ? o.air.a : 0.5, counts = some ? o.behind.a : 0.0;
+    OneBody.a = some ? min(OneBody.a, whole.a) : 0.0;
+    float rest = whole.a - OneBody.a;
+
+    // How bright it is on the screen, with its own air before it: in front of nothing, and in front of something bright. (What the world is like there is not known here; what differs before neither of the two differs before no world.)
+    float stretch;
+    float3 dir = Line(i.uv, stretch), light = 0.0, shows = 1.0, struck = 0.0;
+    float2 airs = Meets(dir, AirTop()), ball = Meets(dir, ground.x);
+    if (airs.y >= airs.x && airs.y > 0.0)
+        AirTo(i.uv, max(airs.x, 0.0), airs.y - max(airs.x, 0.0), ball.y >= ball.x && ball.x > 0.0 ? min(ball.x, airs.y) : airs.y, light, shows, struck);
+    float through = 1.0 - whole.a, lit = dot(whole.rgb + light * (share + (1.0 - share) * through), OneWeigh) * oneLight.x;
+    float2 shown = float2(OneShown(lit), OneShown(lit + through * oneLight.y));
+    float off = 1000.0;
+    [branch] if (oneGrid.w > 0.5)
+    {
+        float2 told = OneD.SampleLevel(Smooth, (corner * (oneGrid.z / oneGrid.w) + 0.5) / oneMany.zw, 0).ba;
+        off = max(abs(told.x - shown.x), abs(told.y - shown.y));
+    }
+
+    r.a = float4(whole.rgb + (oneLight.z > 0.5 ? o.flash.rgb : 0.0), whole.a);
+    r.b = float4(float2(OneFirstAt, OneMid) * OneBody.a, float2(OneSecondAt, OneRest) * rest);
+    r.c = OneBody.a > 0.0 ? OneBody : 0.0;
+    r.d = float4(share * counts, counts, shown);
+    r.f = float4(OneFaceAt > 0.0 ? 1000.0 / OneFaceAt : 0.0, min(OneNearBy / oneRule.w, 1000.0), OneNearFrom > 0.0 ? 1000.0 / max(OneNearFrom, 1.0) : 0.0, off);
+    return r;
+}
+
+// A place of the map's photograph: its line, walked by the same walk, with nothing of the game's depth. (What the plan wants besides for this kind, no ground
+// shadow, no air, no flash, the density times Over: once MapLine and the contract's Over stand, step M2.)
+uint4 MapAsked(DrawEntry ask)
+{
+    float3 origin, dir;
+    float from, to;
+    float2 uv;
+    uint seed;
+    [branch] if (!MapLineHere(ask.what, origin, dir, from, to, uv, seed))
+        return 0;
+    VOut i;
+    i.pos = float4(32.5, 32.5, 0.0, 1.0);
+    i.uv = uv;
+    NearOwnDir = true;
+    NearDir = dir;
+    OneFrom = from;
+    OneTo = to;
+    OneReach = 0.0;
+    NearLooksMost = oneLook.x;
+    Walked o = WalkLine(i);
+    float hides = o.colour.a, middle = OneCounted > 1e-4 ? OneReached / OneCounted : 0.0;
+    bool good = all(isfinite(o.colour)) && all(isfinite(NearSums));
+    return good ? NearPack(NearSums, NearWhere, hides, middle, max(OneFirstAt, 0.0), NearCapped ? 2 : 1) : 0;
+}
+
+[numthreads(64, 1, 1)]
+void CSNear(uint3 id : SV_DispatchThreadID)
+{
+    if (id.x >= min(OneArgs.Load(12), DrawListMost))
+        return;
+    DrawEntry ask = DrawList[id.x];
+    uint kind = ask.what >> 31;
+    [branch] if (kind == 1)
+    {
+        ShotOut[((ask.what >> 13) & 63) * DrawPlaces + (ask.what & 8191)] = MapAsked(ask);
+    }
+    else
+    {
+        uint2 corner = uint2(ask.what & 4095, (ask.what >> 12) & 2047) - 16;
+        OneAnswers r = OneAsked(ask, corner);
+        OneToA[corner] = r.a;
+        OneToB[corner] = r.b;
+        OneToC[corner] = r.c;
+        OneToD[corner] = r.d;
+        OneToF[corner] = r.f;
+    }
+
+    NearCounts.InterlockedAdd(12 * kind, 1);
+    NearCounts.InterlockedAdd(12 * kind + 4, (uint)NearLooked);
+    if (NearCapped)
+        NearCounts.InterlockedAdd(12 * kind + 8, 1);
+}

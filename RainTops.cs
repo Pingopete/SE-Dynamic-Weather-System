@@ -83,6 +83,24 @@ namespace WeatherSurfaces
         /// <summary>x, y = how far east and north of the camera the corner of the first place is (for lines counted by where they cross the camera's height), z = metres to a place, w = 1 when there is something to read.</summary>
         public static Vector4 Where => _where;
 
+        /// <summary>How far east and north a drop goes for each metre it falls, as the map that is sent was made with: a drop is to be put on its line by this, and not by the lean of the moment, or the
+        /// edge of a dry place would be where neither says (up to the change of lean that has the map made again, times the height).</summary>
+        public static Vector2 Lean => _lean;
+
+        private static Vector2 _lean;
+
+        /// <summary>The most a drop is taken to lean for this map, across for one down: past it the edge of a dry place is drawn at this slant. (Snow leans four across in a fresh wind of six metres a second.)</summary>
+        public const float LeanMost = 6f;
+
+        /// <summary>How far east and north a drop goes for each metre it falls, from how fast the drops go (east, north, up, metres a second: RainDrops.Flow), held to LeanMost.</summary>
+        public static Vector2 LeanOf(Vector3 flow)
+        {
+            var lean = new Vector2(flow.X, flow.Y) / Math.Max(-flow.Z, 0.05f);
+            float most = lean.Length();
+            return most > LeanMost ? lean * (LeanMost / most) : lean;
+        }
+
+
         /// <summary>With the other pictures of the sky (Sky.cs).</summary>
         public static void Make(Device device)
         {
@@ -151,6 +169,8 @@ namespace WeatherSurfaces
             }
 
             _where = new Vector4((float)(made.FirstX - (e + made.Lean.X * u)), (float)(made.FirstY - (n + made.Lean.Y * u)), Place, 1f);
+            _lean = made.Lean;
+
         }
 
         // ---- the game's thread ----------------------------------------------------------------------------------
@@ -250,7 +270,8 @@ namespace WeatherSurfaces
         private static Vector3 _east, _north, _up;
         private static long _began;
 
-        private const float Moved = 2f, Leant = 0.03f;          // how far the camera may go, and the rain's lean change, before the map is made again
+        private const float Moved = 2f, Leant = 0.015f;         // how far the camera may go, and the rain's lean change, before the map is made again (the edge of a dry place is then off the drops' own slant by at most this times its height over them)
+
         private const double Again = 2.0, AtMost = 0.15;        // seconds: made again at least so often, and at most
         private const double OneGo = 0.005;                     // seconds of reading to a go
         private const int MostGrounds = 64;

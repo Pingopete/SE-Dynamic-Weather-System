@@ -210,7 +210,7 @@ namespace WeatherSurfaces
             context.UpdateSubresource(ref data, _workData);
             context.PixelShader.SetConstantBuffer(9, _workData);
             context.PixelShader.SetShaderResource(2, puff);
-            context.PixelShader.SetShaderResource(66, null);
+            context.PixelShader.SetShaderResource(67, null);
             context.OutputMerger.SetBlendState(null);
             context.OutputMerger.SetTargets((DepthStencilView)null, _workTarget);
             context.Rasterizer.SetViewport(0, from, Texels, rows);
@@ -254,13 +254,13 @@ namespace WeatherSurfaces
             if (_read == null)
                 return;
             stage.SetConstantBuffer(8, _read);
-            stage.SetShaderResource(66, _shownView);
+            stage.SetShaderResource(67, _shownView);
         }
 
         public static void Unbind(PixelShaderStage stage)
         {
             stage.SetConstantBuffer(8, null);
-            stage.SetShaderResource(66, null);
+            stage.SetShaderResource(67, null);
         }
 
         // ---- making and letting go --------------------------------------------------------------------------------------

@@ -335,7 +335,10 @@ namespace WeatherSurfaces
         {
             _snowOpen += MathHelper.Clamp(_open - _snowOpen, -seconds / 0.4f, seconds / 0.4f);
             bool snowing = WeatherState.WeatherAir > 0.05f && !WeatherState.IndoorsHere;
-            float falls = snowing ? MathHelper.Clamp(WeatherState.StormHere, 0f, 1f) * WeatherState.ShareWhere(FlakesLand) : 0f;
+            // (By hand, for trying things out: as hard as the visor's test control says, whatever the weather. WeatherState.Falls.cs.)
+            float storm = WeatherState.VisorAuto ? MathHelper.Clamp(WeatherState.StormHere, 0f, 1f) : MathHelper.Clamp(WeatherState.VisorHand, 0f, 1f);
+            float falls = snowing ? storm * WeatherState.ShareWhere(FlakesLand) : 0f;
+
             float driven = MathHelper.Clamp(_easedAir.Length() / 10f, 0f, 1f);
             // (And the snow the wind is throwing about along the ground, when you are standing in a gust of it: with no snow
             // falling at all, a ground blizzard still plasters the side of the visor it comes at.)

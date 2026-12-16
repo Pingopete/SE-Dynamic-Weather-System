@@ -17,7 +17,7 @@ cbuffer CloudShadeRead : register(b8)
     float4 shadeK;              // x, y: from how far and out to how far from under the camera (metres along the ground) it takes over from the light volume; z: 1 if there is anything to read; w free
 };
 
-Texture2DArray<float> ShadeMap : register(t66);
+Texture2DArray<float> ShadeMap : register(t67);
 
 // How much of the sun's light reaches the ground at a place (p: from the camera, where it stands), 0 to 1, from the finest of the
 // pictures that has the place. `wide`: how wide a pixel of the asker's is on the ground there, metres: a picture is read in its

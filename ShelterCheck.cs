@@ -147,7 +147,9 @@ namespace WeatherSurfaces
             var random = new Random(7);
             var middle = new Vector3D(1234567.25, -80321.5, 543210.75);
             int worstFar = 0;
-            foreach (Vector2 lean in new[] { Vector2.Zero, new Vector2(0.35f, 0.1f), new Vector2(-0.9f, 0.5f), new Vector2(1.6f, -1.2f) })
+            // (The last two lean as snow does in a fresh wind, and as rain in a gale: a flake falls at a metre and a half a second, so a wind of six leans it four across for one down.)
+            foreach (Vector2 lean in new[] { Vector2.Zero, new Vector2(0.35f, 0.1f), new Vector2(-0.9f, 0.5f), new Vector2(1.6f, -1.2f), new Vector2(3.2f, 2.0f), new Vector2(-5.4f, 1.5f) })
+
             {
                 // (Turned some other way each time: which way is up has nothing to do with the voxels' own axes.)
                 Vector3 up = Vector3.Normalize(new Vector3((float)random.NextDouble() - 0.5f, (float)random.NextDouble() - 0.5f, (float)random.NextDouble() - 0.5f));
