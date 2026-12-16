@@ -531,6 +531,49 @@ namespace WeatherSurfaces
             return RainDrops.MadeFor(device);
         }
 
+        // What keeps the drops off, handed to the card: the blocks near by (RainStops.cs), and the ground that stands over each place (RainTops.cs). An error in either stops that one alone:
+        // the drops then fall through what it would have kept them off, and everything else is drawn as it was. (They are tried again with the rest of their part, on the game's thread.)
+        private static void BlocksOver(Device device, DeviceContext context)
+        {
+            if (!Faults.RainStops.Stopped)
+            {
+                try
+                {
+                    RainStops.HandOver(device, context, _fallsGo);
+                    return;
+                }
+                catch (Exception ex)
+                {
+                    RainStops.Release();
+                    Plugin.Log("The map of the blocks that keep the rain off could not be given to the graphics card: rain is seen falling through roofs meanwhile. " + Faults.Stop(Faults.RainStops, ex) + " " + ex);
+                }
+            }
+
+            RainStops.Count = 0;
+        }
+
+        private static void GroundOver(Device device, DeviceContext context, Vector3D camera, ref Constants data)
+        {
+            if (Faults.RainTops.Stopped)
+            {
+                RainTops.Release();
+                return;
+            }
+
+            try
+            {
+                if (RainTops.View == null)
+                    RainTops.Make(device);
+                RainTops.HandOver(context, camera, new Vector3(data.FallsSide.X, data.FallsSide.Y, data.FallsSide.Z), new Vector3(data.FallsNorth.X, data.FallsNorth.Y, data.FallsNorth.Z),
+                    new Vector3(data.FallsUp.X, data.FallsUp.Y, data.FallsUp.Z), new Vector2(data.Falls.X, data.Falls.Y));
+            }
+            catch (Exception ex)
+            {
+                RainTops.Release();
+                Plugin.Log("The map of the ground that keeps the rain off could not be given to the graphics card: rain is seen falling in caves meanwhile. " + Faults.Stop(Faults.RainTops, ex) + " " + ex);
+            }
+        }
+
         // The drops of this frame of the game, over the finished picture: `_shownView` is the copy of it. `kept`: which of the kept pictures of the cloud, the rain and the air is this frame's, under 0 if there is none.
         private static void DropsFall(Device device, RenderTargetView target, ref Constants data, int width, int height, ShaderResourceView depth, ShaderResourceView maps, Buffer mapSettings, int kept)
         {

@@ -276,6 +276,32 @@ public static class WsFaultCheck
         SetSky("TestDropsTrue", 0f);
         SetSky("TestRain", 0f);
 
+        // What keeps the drops off is given to the card as the sky is drawn. With no card to give it to, each of the two stops by itself, and the sky goes on.
+        Say("what keeps the drops off, given to the card:");
+        RetryAll();
+        object stops = Part("RainStops"), tops = Part("RainTops");
+        Type stopsType = plugin.GetType("WeatherSurfaces.RainStops", true);
+        FieldInfo many = Need(stopsType.GetField("_out", All), "RainStops._out"), held = Need(stopsType.GetField("_packed", All), "RainStops._packed");
+        object packed = Activator.CreateInstance(Need(stopsType.GetNestedType("Packed", All), "RainStops.Packed"), true);
+        foreach (string side in new[] { "X", "Y", "Z" }) Need(packed.GetType().GetField(side, All), "Packed." + side).SetValue(packed, 1);
+        Need(packed.GetType().GetField("Cells", All), "Packed.Cells").SetValue(packed, new ulong[1]);
+        object hadMany = many.GetValue(null), hadPacked = held.GetValue(null);
+        many.SetValue(null, 1);
+        held.SetValue(null, packed);
+        MethodInfo blocksOver = Need(_sky.GetMethod("BlocksOver", All), "Sky.BlocksOver"), groundOver = Need(_sky.GetMethod("GroundOver", All), "Sky.GroundOver");
+        blocksOver.Invoke(null, new object[] { null, null });
+        Must(Stopped(stops) && Times(stops) == 1, "an error in the map of the blocks stops that part (" + Message(stops) + ")");
+        blocksOver.Invoke(null, new object[] { null, null });
+        Must(Stopped(stops) && Times(stops) == 1 && (int)Need(stopsType.GetField("Count", All), "RainStops.Count").GetValue(null) == 0, "while it is stopped it is not entered again, and no blocks are counted");
+        ParameterInfo[] takes = groundOver.GetParameters();
+        groundOver.Invoke(null, new object[] { null, null, Activator.CreateInstance(takes[2].ParameterType), Activator.CreateInstance(takes[3].ParameterType.GetElementType()) });
+        Must(Stopped(tops) && Times(tops) == 1, "an error in the map of the ground stops that part (" + Message(tops) + ")");
+        Must(!Stopped(Part("Clouds")) && !Stopped(Part("NewClouds")) && !Stopped(Part("Drops")), "the clouds and the drops are not stopped by either");
+        Must(Written() == written, "the settings file would be written the same");
+        many.SetValue(null, hadMany);
+        held.SetValue(null, hadPacked);
+        RetryAll();
+
         // ---- the new weather system's cloud, drawn -----------------------------------------------------------------------
         // (Thrown from its maps. The picture in which it is thrown has a sky with no cloud; from the next on the old weather is drawn, until it is tried again.)
         Say("the new weather system's cloud:");

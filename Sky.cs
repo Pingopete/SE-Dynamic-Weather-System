@@ -6641,7 +6641,7 @@ float4 PSVolumeCopy(VOut i) : SV_Target
                 double passed = _lastTicks == 0 ? 0.0 : (now - _lastTicks) / (double)System.Diagnostics.Stopwatch.Frequency;
                 _lastTicks = now;
                 NoteFalls((float)Math.Min(passed, 0.1));
-                RainStops.HandOver(device, _context, _fallsGo);     // (what the blocks keep them off: before the constants are put together, which say where each grid is)
+                BlocksOver(device, _context);     // (what the blocks keep them off: before the constants are put together, which say where each grid is)
                 _driftStep = (float)(Math.Min(passed, 0.1) * MathHelper.Clamp(WeatherState.SpeedNow, 0f, 600f) / 120.0 / 25.0);
                 _drift = (_drift + _driftStep) % 64.0;
                 NoteBare((float)Math.Min(passed, 0.1));
@@ -6700,8 +6700,7 @@ float4 PSVolumeCopy(VOut i) : SV_Target
                     nearKnown, nearMiddle, nearEast, nearNorth, nearLevel);
 
                 // What the ground keeps the drops off, along the way they fall.
-                RainTops.HandOver(_context, camera, new Vector3(data.FallsSide.X, data.FallsSide.Y, data.FallsSide.Z), new Vector3(data.FallsNorth.X, data.FallsNorth.Y, data.FallsNorth.Z),
-                    new Vector3(data.FallsUp.X, data.FallsUp.Y, data.FallsUp.Z), new Vector2(data.Falls.X, data.Falls.Y));
+                GroundOver(device, _context, camera, ref data);
 
                 // (With the timings, what they are timings of: the same view at another size or with other settings costs another amount.)
                 if (Perf.Enabled && (_frame & 63) == 0)
