@@ -40,7 +40,7 @@ cbuffer CloudNest : register(b5)
 };
 
 // The heights of a square's slices: close together near the base and further apart higher up.
-static const float SliceA = 0.22;
+static const float SliceA = 0.45;
 // The nearest squares (nestF.y of them) have 43 heights in fourteen layers, the others 22 in seven, so that what stands out of a tall cloud's side near by is not smoothed away from slice to slice.
 // After them comes the layer with the top, the vigour, the firmness and the rain.
 float SliceLayers(float level) { return level < nestF.y ? 14.0 : 7.0; }
@@ -108,9 +108,14 @@ Place PlaceIn(float3 w, float2 m, float height, float level, float half1, bool a
     a.z = height - a.floor0.x - nestH.y;
     float k = SliceOf(a.z, nestE[(uint)level].w, level), layer = min(floor(k / 3.0), SliceLayers(level) - 1.0), f = k - layer * 3.0;
     float4 s = CloudSlices.SampleLevel(Smooth, float3(uv, SliceFirst(level) + layer), 0);
-    // (A curve through all four of them, so that a round side comes out round and not as a row of flat pieces from slice to slice.)
-    float3 g = f - float3(1, 2, 3);
-    a.inside = dot(s, float4(-g.x * g.y * g.z / 6.0, f * g.y * g.z * 0.5, -f * g.x * g.z * 0.5, f * g.x * g.y / 6.0));
+    // (A curve from slice to slice, so that a round side comes out round and not as a row of flat pieces. Its slope at each slice is between what it is on either side, and none where the one climbs and the other falls:
+    // so it never leaves the two heights it runs between. The plain curve through all four swung out beyond the corner where a small cloud's side ends and its top begins: between those two slices a plate of cloud
+    // stood round each of them, as wide as the slices are far apart, and seen from high up the gaps between small clouds were full.)
+    float3 d = s.yzw - s.xyz;
+    float2 both = d.xy * d.yz, turns = both > 0.0 ? 2.0 * both / (d.xy + d.yz) : 0.0;
+    float part = min(floor(f), 2.0), t = f - part, u = 1.0 - t;
+    float2 ends = part < 0.5 ? s.xy : part < 1.5 ? s.yz : s.zw, slopes = part < 0.5 ? float2(d.x, turns.x) : part < 1.5 ? turns : float2(turns.y, d.z);
+    a.inside = ends.x * (1.0 + 2.0 * t) * u * u + ends.y * t * t * (3.0 - 2.0 * t) + t * u * (slopes.x * u - slopes.y * t);
     // (Where the sky is quite full the sides of the cloud are pushed outwards until no hole is left, below the height of the even sheet. Its shoulder is round, over half of its height:
     // where the sheet ends, its side was a cliff.)
     [branch] if (a.floor0.z > 0.0)
@@ -234,8 +239,6 @@ static float3 LookTint = 1.0;       // (for the view that colours the cloud by i
 // What else the last place asked about was, for the walk (CloudWalk.hlsl): how far inside the surface it is, edges and all, metres (less than nothing: so far outside, or nearly);
 // how far it certainly is to any cloud; how many metres it is from nothing to solid there, and how thick its solid cloud is.
 static float CloudIn = -1e4, CloudFree = 0.0, CloudHard = 30.0, CloudFull = 1.0;
-// How far on a look may go at the most so as not to pass over a layer of cloud that is too thin, too small or too far to be drawn one by one: into it by a quarter of its depth.
-static float CloudThin = 1e9;
 
 // The asker is looking for cloud and not at it: edges that stand out of the bare shape further than they hardly ever do are passed over.
 static bool LookSeeks = false;
@@ -268,15 +271,19 @@ float EvenAt(Place a)
     return saturate(1.25 * a.even.x * saturate(y * 10.0) * saturate((1.0 - y) / 0.3));
 }
 
+// Of that share, at the last place that was asked about: how far it is up to its top and down to its foot, and how wide a spot of the map is there, metres (0: there is none here). (The walk goes through it from end to end.)
+static float3 ThinHas = 0.0;
+
 // The cloud at a place together with that share. Where the share is the thicker of the two the walk is told that there is no surface to look for; and nobody may go over it because the nearest whole cloud is far off.
-float WithThin(float cloud, float thin, Place a)
+// (Nor over what the next spot of the map may have of it, where this one has none: by the nearest whole cloud alone a line that came to a gap went on for several kilometres, through the thin layer and out below
+// it, and every gap in far cloud had the straight sides of the block in which it was first looked at.)
+float WithThin(float cloud, float thin, Place a, Spot s)
 {
-    CloudThin = 1e9;
-    if (a.even.x > 0.00005)
+    if (s.level + (s.blend > 0.0 ? 1.0 : 0.0) >= nestF.x)
     {
-        float off = max(max(a.z - a.even.y, -a.z), 0.0);
-        CloudFree = min(CloudFree, off);
-        CloudThin = off + 0.25 * a.even.y;
+        float spot = 2.0 * s.half / nestG.w;
+        CloudFree = min(CloudFree, a.even.x > 0.00005 ? max(max(a.z - a.even.y, -a.z), 0.0) : spot);
+        ThinHas = float3(a.even.y - a.z, a.z, a.even.x > 0.00005 ? spot : 0.0);
     }
 
     [branch] if (thin > 0.00002 && thin > cloud)
@@ -297,6 +304,7 @@ float CloudAt(float3 p, bool fine, float away, out Place a, out float free, out 
     a = (Place)0;
     free = 1e9;
     crease = 0.0;
+    ThinHas = 0.0;
     [branch] if (!s.on)
         return 0.0;
 
@@ -312,7 +320,7 @@ float CloudAt(float3 p, bool fine, float away, out Place a, out float free, out 
         free = max(free, -a.z - most * 0.25);
         CloudIn = -a.inside > 0.98 * margin ? -1e4 : min(a.inside, a.z) + 0.3 * most;
         CloudFree = max(free, 0.0);
-        return WithThin(0.0, thin, a);
+        return WithThin(0.0, thin, a, s);
     }
 
     free = 0.0;
@@ -337,7 +345,7 @@ float CloudAt(float3 p, bool fine, float away, out Place a, out float free, out 
             LookTint = TintOf(would);
         }
 
-        return WithThin(saturate((CloudIn + 0.5 * wide) / (hard + wide)), thin, a);
+        return WithThin(saturate((CloudIn + 0.5 * wide) / (hard + wide)), thin, a, s);
     }
 
     // (Deep inside nothing at the edge is felt.)
@@ -427,7 +435,7 @@ float CloudAt(float3 p, bool fine, float away, out Place a, out float free, out 
     CloudIn = inside;
     CloudHard = hard;
     CloudFull = opacity;
-    return WithThin(saturate((inside + 0.5 * wide) / (hard + wide)) * opacity, thin, a);
+    return WithThin(saturate((inside + 0.5 * wide) / (hard + wide)) * opacity, thin, a, s);
 }
 
 // How far until a line that climbs so much a metre comes to a layer between two heights (x top, y base): 0 inside it. (The planet falls away under a line, so it comes down to a top later than it would over flat ground, and up to a base sooner.)
