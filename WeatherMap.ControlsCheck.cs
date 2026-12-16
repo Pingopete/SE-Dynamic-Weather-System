@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Globalization;
 using System.Reflection;
 using System.Text;
+using System.Threading.Tasks;
 using VRageMath;
 
 namespace WeatherSurfaces
@@ -103,11 +104,13 @@ namespace WeatherSurfaces
 
         /// <summary>
         /// A control moved and put back. At once, with no step between: the weather goes on the same, bit for bit. And moved for
-        /// `moved` steps (to nothing, and to the most the menu has) and put back: so many steps later the planet has as much cloud,
-        /// within two hundredths of the sky, as the weather beside it that was never touched. (`only`: these controls for a while, by
-        /// their names with commas between; all of them if it is empty. At once it is always all.)
+        /// `moved` steps (to nothing, and to the most the menu has) and put back: `after` steps later the planet has as much cloud,
+        /// within two hundredths of the sky, as the weather beside it that was never touched. One that has not is looked at again half
+        /// as long after that, and has to have it then: what a great heat has soaked dries slowly, and is cloudier until it has.
+        /// (`only`: these controls for a while, by their names with commas between; all of them if it is empty. At once it is always
+        /// all. `over`: so many weathers are followed at a time once their controls are back at 1.)
         /// </summary>
-        public static string ControlsTrace(int first, int moved, int after, string only)
+        public static string ControlsTrace(int first, int moved, int after, string only, int over)
         {
             string[] asked = only.Length == 0 ? ControlNames : Array.FindAll(ControlNames, name => Array.IndexOf(only.Split(','), name) >= 0);
             var said = new StringBuilder();
@@ -144,44 +147,68 @@ namespace WeatherSurfaces
                 Line(noticed, "the model is measured again when a control has moved, and only then");
                 Line(unlike.Length == 0, "every control moved to 0 and to 3 and put back with no step between, then 40 steps: " + (unlike.Length == 0 ? "the same, bit for bit" : "NOT the same in: " + unlike));
 
-                // For a while. (As much cloud as there is is taken over the last third of the time after, since it goes up and down with the sun and the lows.)
+                // For a while. The settings are one for all of them, so the controls are moved for one weather after another; with all of
+                // them back at 1 the weathers can go on side by side. (As much cloud as there is is taken over a third of the time after,
+                // and then over half of it, since it goes up and down with the sun and the lows.)
                 const int Every = 10;
-                var usual = new List<double>();
+                var names = new List<string> { string.Empty };
+                var states = new List<byte[]>();
                 WeatherMap untouched = Again(middle);
                 untouched.Followed(moved, 1);
-                for (int n = 0; n < after; n++)
-                {
-                    untouched.Followed(1, 1);
-                    if (n % Every == 0)
-                        usual.Add(untouched.MeanCover());
-                }
-
-                double Late(List<double> of) { double sum = 0.0; int from = of.Count * 2 / 3; for (int n = from; n < of.Count; n++) sum += of[n]; return sum / (of.Count - from); }
-                double want = Late(usual), worst = 0.0;
-                said.Append("  never touched: cloud over " + want.ToString("0.000", c) + " of the sky, the mean of the last third of " + after + " steps\n");
+                states.Add(untouched.Pack());
                 foreach (string control in asked)
                     foreach (float to in new[] { 0f, 3f })
                     {
                         WeatherMap map = Again(middle);
                         Turn(control, to);
                         map.Followed(moved, 1);
-                        double then = map.MeanCover();
+                        names.Add(control + " at " + to.ToString("0", c) + " for " + moved + " steps (cloud over " + map.MeanCover().ToString("0.00", c) + " at the end of them)");
                         Turn(control, 1f);
-                        var cover = new List<double>();
-                        for (int n = 0; n < after; n++)
-                        {
-                            map.Followed(1, 1);
-                            if (n % Every == 0)
-                                cover.Add(map.MeanCover());
-                        }
-
-                        double late = Late(cover);
-                        worst = Math.Max(worst, Math.Abs(late - want));
-                        Line(Math.Abs(late - want) < 0.02, control + " at " + to.ToString("0", c) + " for " + moved + " steps (cloud over " + then.ToString("0.00", c) + " at the end of them), put back: cloud over " + late.ToString("0.000", c)
-                            + ", " + Math.Abs(late - want).ToString("0.000", c) + " from the weather never touched");
+                        states.Add(map.Pack());
                     }
 
-                said.Append("  the furthest from it: " + worst.ToString("0.000", c) + "\n");
+                Resolved.Fresh();
+                int half = after / 2;
+                var then = new double[states.Count];
+                var later = new double[states.Count];
+                Parallel.For(0, states.Count, new ParallelOptions { MaxDegreeOfParallelism = Math.Max(over, 1) }, n =>
+                {
+                    WeatherMap map = Again(states[n]);
+                    map._air.Threads = 1;               // (it comes out the same on any number of them: tools\state-check.ps1 -New)
+                    int counted = 0, countedLater = 0;
+                    for (int step = 1; step <= after + half; step++)
+                    {
+                        map.Followed(1, 1);
+                        if (step % Every > 0 || step <= after * 2 / 3)
+                            continue;
+                        if (step <= after)
+                        {
+                            then[n] += map.MeanCover();
+                            counted++;
+                        }
+                        else
+                        {
+                            later[n] += map.MeanCover();
+                            countedLater++;
+                        }
+                    }
+
+                    then[n] /= counted;
+                    later[n] /= countedLater;
+                });
+
+                said.Append("  never touched: cloud over " + then[0].ToString("0.000", c) + " of the sky, the mean of the last third of " + after + " steps, and over " + later[0].ToString("0.000", c) + " in the " + half + " after them\n");
+                double worst = 0.0, worstLater = 0.0;
+                for (int n = 1; n < names.Count; n++)
+                {
+                    double off = Math.Abs(then[n] - then[0]), offLater = Math.Abs(later[n] - later[0]);
+                    worst = Math.Max(worst, off);
+                    worstLater = Math.Max(worstLater, offLater);
+                    Line(off < 0.02 || offLater < 0.02, names[n] + ", put back: cloud over " + then[n].ToString("0.000", c) + ", " + off.ToString("0.000", c) + " from the weather never touched"
+                        + (off < 0.02 ? string.Empty : "; in the " + half + " steps after that " + later[n].ToString("0.000", c) + ", " + offLater.ToString("0.000", c) + " from it"));
+                }
+
+                said.Append("  the furthest from it: " + worst.ToString("0.000", c) + ", and " + worstLater.ToString("0.000", c) + " in the " + half + " steps after that\n");
             }
             finally
             {
@@ -408,6 +435,87 @@ namespace WeatherSurfaces
             }
 
             return said.ToString();
+        }
+
+        /// <summary>
+        /// What is left of a control that stood at `to` for `moved` steps and was put back, every so many steps after that: the planet's
+        /// means beside those of the same weather never touched, and of one that was only nudged (a wind a twentieth stronger for
+        /// five steps), which says how far two weathers differ by chance.
+        /// </summary>
+        public static string ControlsLeft(string control, float to, int first, int moved, int after, int every)
+        {
+            WeatherMap was = _now;
+            try
+            {
+                TurnBack();
+                Resolved.Fresh();
+                WeatherMap begun = MadeUpNew();
+                begun.Followed(first, 1);
+                byte[] middle = begun.Pack();
+                CultureInfo c = CultureInfo.InvariantCulture;
+
+                List<double[]> Goes(string name, float at, int steps)
+                {
+                    WeatherMap map = Again(middle);
+                    if (name.Length > 0)
+                        Turn(name, at);
+                    map.Followed(steps, 1);
+                    TurnBack();
+                    map.Followed(moved - steps, 1);
+                    var all = new List<double[]>();
+                    var sum = new double[7];
+                    for (int n = 1; n <= after; n++)
+                    {
+                        map.Followed(1, 1);
+                        double whole = 0.0;
+                        var now = new double[7];
+                        for (int i = 0; i < FN; i++)
+                        {
+                            double area = FineCos[i / FineW];
+                            whole += area;
+                            now[0] += map._air.Cover[i] * area;
+                            now[1] += map._air.Warm[i] * area;
+                            now[2] += map._air.Damp[i] * area;
+                            now[3] += map._air.Soil[i] * area;
+                            now[4] += map._air.HighDampF[i] * area;
+                            now[5] += map._air.HighWarmF[i] * area;
+                        }
+
+                        for (int k = 0; k < 6; k++)
+                            sum[k] += now[k] / whole / every;
+                        sum[6] += (double)map._air.LowCount / every;
+                        if (n % every > 0)
+                            continue;
+                        all.Add(sum);
+                        sum = new double[7];
+                    }
+
+                    return all;
+                }
+
+                List<double[]> never = Goes(string.Empty, 1f, moved), nudged = Goes("Wind", 1.05f, 5), back = Goes(control, to, moved);
+                var said = new StringBuilder(control + " at " + to.ToString("0.#", c) + " for " + moved + " steps and put back. Means of " + every + " steps: never touched / nudged / put back\n");
+                said.Append("  after     cloud                  air, C                 water, g/kg            wet ground             damp higher up         warm higher up         lows\n");
+                for (int n = 0; n < never.Count; n++)
+                {
+                    said.Append("  " + ((n + 1) * every).ToString(c).PadLeft(5) + "  ");
+                    for (int k = 0; k < 7; k++)
+                    {
+                        string f = k == 0 || k == 3 || k == 4 ? "0.000" : "0.00";
+                        said.Append("  " + (never[n][k].ToString(f, c) + " " + nudged[n][k].ToString(f, c) + " " + back[n][k].ToString(f, c)).PadRight(21));
+                    }
+
+                    said.Append('\n');
+                }
+
+                return said.ToString();
+            }
+            finally
+            {
+                TurnBack();
+                _checkSystems = -1;
+                _now = was;
+            }
         }
 
         /// <summary>How soon a control shows: from a weather that has settled, one control moved, how much of the sky has cloud and how warm it is after each so many steps. For the menu's words.</summary>

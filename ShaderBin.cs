@@ -5,6 +5,8 @@ using System.Runtime.CompilerServices;
 using System.Security.Cryptography;
 using System.Text;
 using SharpDX.D3DCompiler;
+using SharpDX.Direct3D;
+using SharpDX.Direct3D11;
 
 namespace WeatherSurfaces
 {
@@ -185,6 +187,73 @@ namespace WeatherSurfaces
 
                     System.Threading.Thread.Sleep(100);
                 }
+            }
+        }
+
+        /// <summary>
+        /// Has the graphics driver build these for the card, beside the game. It does that when a shader is first drawn with, once for every program and every change of the text, and the game's
+        /// picture stands still meanwhile: six seconds were measured at the first frame of the new weather, and eight at the old one's. What it has built it keeps on disc. So each is drawn with
+        /// once here, on a device of our own, where nobody waits for the picture. (Not a pixel of it is worked out: all that is drawn is cut off.) Nothing is lost if this fails: the driver
+        /// does it at the first frame then, as it did before. Returns once the driver is done, and never throws.
+        /// </summary>
+        public static void Meet(Device device, System.Collections.Generic.List<string[]> wanted)
+        {
+            var watch = System.Diagnostics.Stopwatch.StartNew();
+            var held = new System.Collections.Generic.List<IDisposable>();
+            T Hold<T>(T one) where T : IDisposable { held.Add(one); return one; }
+            try
+            {
+                SharpDX.DXGI.Adapter card = Hold(Hold(device.QueryInterface<SharpDX.DXGI.Device>()).Adapter);
+                if (card.Description.VendorId == 0x1414)
+                    return;         // (the processor's stand-in for a card keeps nothing)
+                Device own = Hold(new Device(card, DeviceCreationFlags.None, device.FeatureLevel));
+                DeviceContext context = own.ImmediateContext;
+                var corners = new System.Collections.Generic.List<(string Text, VertexShader Shader)>();
+                var pixels = new System.Collections.Generic.List<(string Text, PixelShader Shader)>();
+                foreach (string[] one in wanted)
+                    using (Built built = Compile(one[0], one[1], one[2]))
+                        if (one[2][0] == 'v')
+                            corners.Add((one[0], Hold(new VertexShader(own, built.Bytecode))));
+                        else
+                            pixels.Add((one[0], Hold(new PixelShader(own, built.Bytecode))));
+
+                Texture2D picture = Hold(new Texture2D(own, new Texture2DDescription
+                {
+                    Width = 4, Height = 4, MipLevels = 1, ArraySize = 1, Format = SharpDX.DXGI.Format.R16G16B16A16_Float, SampleDescription = new SharpDX.DXGI.SampleDescription(1, 0), BindFlags = BindFlags.RenderTarget,
+                }));
+                context.OutputMerger.SetTargets(Hold(new RenderTargetView(own, picture)));
+                context.Rasterizer.State = Hold(new RasterizerState(own, new RasterizerStateDescription { CullMode = CullMode.None, FillMode = FillMode.Solid, IsDepthClipEnabled = true, IsScissorEnabled = true }));
+                context.Rasterizer.SetViewport(0f, 0f, 4f, 4f);
+                context.Rasterizer.SetScissorRectangle(0, 0, 0, 0);
+                context.InputAssembler.PrimitiveTopology = PrimitiveTopology.TriangleList;
+                foreach ((string Text, PixelShader Shader) pixel in pixels)
+                    foreach ((string Text, VertexShader Shader) corner in corners)
+                        if (ReferenceEquals(pixel.Text, corner.Text))
+                        {
+                            context.VertexShader.Set(corner.Shader);
+                            context.PixelShader.Set(pixel.Shader);
+                            context.Draw(3, 0);
+                        }
+
+                Query done = Hold(new Query(own, new QueryDescription { Type = QueryType.Event }));
+                context.End(done);
+                context.Flush();
+                while (!context.IsDataAvailable(done) && watch.ElapsedMilliseconds < 120000)
+                    System.Threading.Thread.Sleep(10);
+                context.ClearState();
+                context.Flush();        // (so that all of it goes with the device)
+                if (watch.ElapsedMilliseconds > 1000)
+                    Plugin.Log("Shaders: the graphics driver built " + (corners.Count + pixels.Count) + " of them for the card, beside the game, in "
+                        + (watch.ElapsedMilliseconds / 1000.0).ToString("0.0", System.Globalization.CultureInfo.InvariantCulture) + " s.");
+            }
+            catch (Exception ex)
+            {
+                Plugin.Log("Shaders: the graphics driver could not be given them ahead of time, so the picture may stand still for some seconds at the first frame of the clouds: " + ex.Message);
+            }
+            finally
+            {
+                for (int n = held.Count - 1; n >= 0; n--)
+                    held[n]?.Dispose();
             }
         }
 
