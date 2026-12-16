@@ -32,6 +32,14 @@ float ShadeFar(float3 p, float wide, out float weight)
     float3 rel = p - planet.xyz;
     float r = length(rel);
     float3 up = rel / r;
+    float high = dot(up, sun.xyz);
+    // (Where the sun is all but down there is no shadow, as ShadeAt has it.)
+    [branch] if (high < 0.02)
+    {
+        weight = 1.0;
+        return 1.0;
+    }
+
     float away = acos(saturate(dot(up, nestC[0].xyz))) * nestG.x;
     float far = smoothstep(shadeK.x, shadeK.y, away);
     [branch] if (far <= 0.0)
@@ -63,8 +71,13 @@ float ShadeFar(float3 p, float wide, out float weight)
             [branch] if (here > 0.0)
             {
                 float lod = clamp(log2(max(wide / shadeN[k].w, 1.0)), 0.0, shadeD[k].w);
-                float take = here * (1.0 - got);
-                sum += take * ShadeMap.SampleLevel(Smooth, float3(0.5 + 0.5 * m / half1, k), lod);
+                float take = here * (1.0 - got), one = ShadeMap.SampleLevel(Smooth, float3(0.5 + 0.5 * m / half1, k), lod);
+                // (The light was taken where the line crosses that radius, nearer the sun than the place. Where the sun is low the
+                // shadow fades out by the height of the sun at the place itself, as ShadeAt has it, and not at the picture's.)
+                float fade = saturate(high * 8.0) / max(saturate(dot(w, sun.xyz) * 8.0), 0.01);
+                [branch] if (fade < 0.999)
+                    one = Passes(Thickness(one) * fade);
+                sum += take * one;
                 got += take;
             }
         }

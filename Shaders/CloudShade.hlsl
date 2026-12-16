@@ -60,18 +60,9 @@ float PSShadeMap(VOut i) : SV_Target
         float takes = 1.0 + 1.2 * rainy;
         sum += d * takes * stride;
         looks++;
-        float onward = stride;
-        // (Clear for some way round the look: on to there. Solid for some way: all of that is as thick as here.)
-        if (d <= 0.0)
-            onward = 0.5 * stride + max(CloudFree, 0.5 * stride);
-        else if (CloudIn > stride)
-        {
-            float more1 = min(CloudIn - 0.5 * stride, 4.0 * workS.y);
-            sum += d * takes * more1;
-            onward = stride + more1;
-        }
-
-        t += onward;
+        // (Clear for some way round the look: on to there. Not so inside: how far a place is inside the cloud is measured across, at
+        // its height, and a line towards a high sun leaves a heap through its top long before it has gone that far.)
+        t += d <= 0.0 ? 0.5 * stride + max(CloudFree, 0.5 * stride) : stride;
     }
 
     // The high sheet and the anvils: where the map says the line goes through them, a few long stretches.
