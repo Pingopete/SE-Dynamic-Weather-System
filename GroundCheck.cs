@@ -29,6 +29,10 @@ namespace WeatherSurfaces
     internal static unsafe class GroundCheck
     {
         private static List<string> _said;
+
+        /// <summary>Only what is drawn: the shader against the processor, and the pictures. (So that the graphics card is not held for what does not need it.)</summary>
+        internal static bool OnlyDrawn;
+
         private static CultureInfo Plain => CultureInfo.InvariantCulture;
 
         private static void Say(string line) { _said.Add(line); }
@@ -47,12 +51,21 @@ namespace WeatherSurfaces
             {
                 try
                 {
-                    Rule();
-                    ByHand();
-                    Reading();
-                    byte[] lies = Weather(folder);
-                    Falls();
-                    Nearby();
+                    byte[] lies;
+                    if (OnlyDrawn)
+                    {
+                        lies = HalfADay(120, out _, null, null, out _);
+                    }
+                    else
+                    {
+                        Rule();
+                        ByHand();
+                        Reading();
+                        lies = Weather(folder);
+                        Falls();
+                        Nearby();
+                    }
+
                     Card(stub, overlay, folder, hardware, lies);
                 }
                 catch (Exception ex)
