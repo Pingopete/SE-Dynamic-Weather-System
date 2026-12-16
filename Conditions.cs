@@ -607,18 +607,28 @@ namespace WeatherSurfaces
         /// The first step of a weather whose model says itself how its clock is to go: given out already put in order, as with
         /// Publish. The clock that is shown stands at `clock` now, which is that step's own or before it (until it comes
         /// there, that step is what is shown), and runs at `pace`, seconds of the weather's to one of the player's, until Pace says
-        /// otherwise. Whatever was shown before is let go.
+        /// otherwise. Whatever was shown before is let go. (`before`: a weather that is taken up as it was seen last has the steps
+        /// before this one as well, the oldest first, and then the clock stands between two of them all.)
         /// </summary>
-        internal static bool Begin(Conditions made, double clock, double pace, long ticks)
+        internal static bool Begin(Conditions made, double clock, double pace, long ticks, List<Conditions> before = null)
         {
             lock (Gate)
             {
                 if (made._era != _eras)
                     return false;
 
-                made.Number = ++_numbers;
-                made._holds = 1;
-                Only(made);
+                foreach (Conditions one in Line)
+                    LetGo(one);
+                Line.Clear();
+                if (before != null)
+                    Line.AddRange(before);
+                Line.Add(made);
+                foreach (Conditions one in Line)
+                {
+                    one.Number = ++_numbers;
+                    one._holds = 1;
+                }
+
                 _from = Math.Min(clock, made.Clock);
                 _to = made.Clock;
                 _pace = Math.Max(pace, 0.0);

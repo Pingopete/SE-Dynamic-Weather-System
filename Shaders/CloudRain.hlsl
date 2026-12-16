@@ -14,13 +14,15 @@ float RainSetsOut(float3 rel, float t, out float3 from, out float fallen, out fl
     [branch] if (!s.on || s.height > more.x + sunGives.w + planet.w - nestG.x)
         return 0.0;
     float2 uv = 0.5 + 0.5 * s.m / s.half;
-    float base = CloudFloor.SampleLevel(Smooth, float3(uv, s.level * 4.0), 0).x + nestH.y;      // over the low ground
+    float2 sheet = CloudFloor.SampleLevel(Smooth, float3(uv, s.level * 4.0), 0).xy;
+    float base = sheet.x + nestH.y;      // over the low ground
     fallen = base - s.height;
     if (fallen <= 0.0)
     {
         if (!rainNearToo)
             return 0.0;
-        rainRamp = saturate(1.0 + fallen / (0.12 * nestH.x));
+        // (Up in the cloud there falls what has formed over the place: all of it at the base, nothing at the top of the sheet. Mountains stand in the cloud, and have their snow there.)
+        rainRamp = saturate(1.0 + fallen / max(0.12 * nestH.x, sheet.y));
         if (rainRamp <= 0.0)
             return 0.0;
         rainAbove = -fallen;
@@ -28,7 +30,7 @@ float RainSetsOut(float3 rel, float t, out float3 from, out float fallen, out fl
     }
 
     float4 air = CloudFloor.SampleLevel(Smooth, float3(uv, s.level * 4.0 + 1.0), 0), dry = CloudFloor.SampleLevel(Smooth, float3(uv, s.level * 4.0 + 3.0), 0);
-    float3 wind = nestE[(uint)s.level].xyz * air.x + nestN[(uint)s.level].xyz * air.y;
+    float3 wind = WindOf(s.w, (uint)s.level, air.xy);
     snow = dry.y;
     float slower = 8.0 / lerp(8.0, max(trust2.w, 0.3), snow);
     from = rel + wind * (Trails(fallen, base - dry.z) * slower);

@@ -19,7 +19,7 @@ namespace WeatherSurfaces
         public void Advance()
         {
             _watch.Restart(); _at = 0;
-            Clock += Dt; Steps++; SinceKept++;
+            Clock += Dt; Steps++; SinceKept++; Looked = false;
             Vector3 sun = Sun.At(Clock);
 
             Pressure(); Mark(0);
@@ -68,7 +68,11 @@ namespace WeatherSurfaces
             Vector3 sun = Sun.At(Clock);
             Bands(cy => GroundBand(cy, sun, false, 0f));
             Array.Copy(show, CShow, CN); Array.Copy(heat, CHeat, CN);
+            Looked = true;
         }
+
+        /// <summary>The findings are FindOut's, and not the last step's own: they are not quite the same numbers, since a step finds things out while it changes them. (Whoever makes the same conditions again has to know which they were told from: WeatherMap.KeepNew.cs.)</summary>
+        public bool Looked;
 
         // The upper air on its own map, carried by the wind up there.
         private readonly float[] _highA = new float[CN], _highB = new float[CN];
@@ -134,24 +138,26 @@ namespace WeatherSurfaces
                         float intoAir = heat * heats * (1f - 0.45f * water) * heatBy; CHeat[ci] += intoAir * 0.0625f;
                         float sunny = intoAir > 0.02f ? (intoAir - 0.02f) * (1f + 0.5f * crags[i]) : 0f; intoAir = intoAir > 0.12f ? intoAir - 0.12f : 0f;
 
-                        // ---- lift: air that runs together, fronts, slopes
-                        float conv = conv0[i], lift = conv > 0f ? conv / (conv + 5f) : 0f, sink = conv < 0f ? -conv / (2f - conv) : 0f;
-                        float front = front0[i]; front = front / (front + 3f);
-                        // A cold front: the cold air that comes on throws up the warm air before it. So what rises on the line is warmer than the air that lies there, and rises
-                        // the harder; and behind the line the cold air sinks and spreads.
-                        float cold = comes0[i] * perComes; cold = cold * cold / (1f + cold * cold);
-                        float line = cold * (front < 0.3333f ? 3f * front : 1f), pushes = AirRules.FrontLifts * line;
-                        float slope = (cloudE[i] * riseE[i] + cloudN[i] * riseN[i]) * (1f / 1.5f); slope = slope > 1f ? 1f : slope < -1f ? -1f : slope;
-                        float climbs = slope > 0f ? slope : 0f;
-                        float broad = 1f - (1f - 0.8f * lift) * (1f - 0.9f * front) * (1f - 0.25f * climbs);
-                        if (slope < 0f) sink -= 0.5f * slope; sink += AirRules.ColdSinks * cold * (1f - front);
-                        float arid = aridA[i]; broad *= 1f - 0.7f * arid; if (sink < 0.8f * arid) sink = 0.8f * arid;
-
-                        // ---- how high the air is stirred
+                        // ---- air from elsewhere: colder or warmer than this ground asks for at this hour
                         float hour = sunLag[i] - clime[i]; if (hour > 0f) hour /= 1f + 0.35f * hour;
                         float climate = mass[i] + day * hour;
                         float under = (climate - t) * (1f / 7f); under = under > 1f ? 1f : under < -1f ? -1f : under;     // +1: cold air over ground that warms it, -1: warm air over cold ground
-                        float reach = 0.06f + 0.40f * Root(intoAir) * (1f - 0.35f * water) + (under > 0f ? 0.12f * under : 0.03f * under) + 0.08f * broad - 0.10f * sink;
+
+                        // ---- lift: air that runs together, fronts, slopes
+                        float conv = conv0[i], lift = conv > 0f ? conv / (conv + 5f) : 0f, sink = conv < 0f ? -conv / (2f - conv) : 0f;
+                        float front = front0[i]; front = front / (front + 3f);
+                        // A cold front: the cold air that comes on throws up the warm air for some way before it, all the more the more water that holds; and behind the line it sinks and spreads.
+                        float cold = comes0[i] > 0f ? comes0[i] * perComes : 0f; cold *= cold; cold = cold * cold / (1f + cold * cold);      // (so steeply that a cool wind off the sea is none)
+                        float before = 0.5f - 1.5f * under; before = before < 0f ? 0f : before > 1f ? 1f : before;      // (which side of it this is)
+                        float line = cold * before, pushes = AirRules.FrontLifts * line;
+                        float slope = (cloudE[i] * riseE[i] + cloudN[i] * riseN[i]) * (1f / 1.5f); slope = slope > 1f ? 1f : slope < -1f ? -1f : slope;
+                        float climbs = slope > 0f ? slope : 0f;
+                        float broad = 1f - (1f - 0.8f * lift) * (1f - 0.9f * front) * (1f - 0.25f * climbs);
+                        if (slope < 0f) sink -= 0.5f * slope; sink += AirRules.ColdSinks * cold * (1f - before);
+                        float arid = aridA[i]; broad *= 1f - 0.7f * arid; if (sink < 0.8f * arid) sink = 0.8f * arid;
+
+                        // ---- how high the air is stirred
+                        float reach = 0.06f + 0.40f * Root(intoAir) * (1f - 0.35f * water) + (under > 0f ? 0.12f * under : 0.03f * under) + 0.08f * broad - 0.10f * sink + AirRules.FrontRaises * line * q * richer[i];
                         reach = D * (reach < 0.03f ? 0.03f : reach > 0.6f ? 0.6f : reach);
                         float mixed = mixedA[i]; if (moves) mixedA[i] = mixed += (reach - mixed) * (reach > mixed ? grow : sinks);
 

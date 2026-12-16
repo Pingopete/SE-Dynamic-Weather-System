@@ -29,6 +29,7 @@ namespace WeatherSurfaces
             public readonly List<Seen> All = new List<Seen>();
             public readonly List<KeyValuePair<double, double>> Suns = new List<KeyValuePair<double, double>>();     // at each step: when, and how far the sun it was made under is from where the world's will be when what is shown comes to it
             public int Steps, Leaves;       // the steps so far, and after which of them the planet is left (0: never)
+            public readonly List<long> Done = new List<long>();     // when each of them was done, by the real clock of the PC this runs on
 
             private long _ticks = Stopwatch.GetTimestamp(), _frame;
             private readonly long _began;
@@ -54,6 +55,7 @@ namespace WeatherSurfaces
 
             public override void Stepped()
             {
+                Done.Add(Stopwatch.GetTimestamp());
                 if (++Steps == Leaves)
                     _generation++;
                 if (Conditions.Stands(0L, Seed, _ticks, out double shown, out _))
@@ -211,6 +213,7 @@ namespace WeatherSurfaces
                 next.Weather = weather;
                 _now = weather;
                 Conditions.Clear();
+                weather.GoThrough(_generation);
                 weather.Prepared(_generation);
                 double back = next.All[0].Clock;
                 weather.Passes(70.0);
@@ -231,16 +234,20 @@ namespace WeatherSurfaces
                 on.Passes(20.0);
                 Look(third, third.All[0].At, 18.0, 1.0, "switched on at time speed 1, after " + on._runInWhole + " quick steps");
 
-                // A planet left, and come back to: at once, after a while, and long after.
+                // A planet left, and come back to: at once, after a while, and long after. (By way of what the world keeps of it: WeatherMap.KeepNew.cs.)
+                _now = weather;
+                Conditions.Clear();
+                weather.Shows(_generation);
+                SeenWeather left = weather.AsSeen();
+                double before = weather._clock + weather._owed;
                 foreach (double away in new[] { 0.0, 3000.0, 400000.0 })
                 {
-                    var left = new Left { Key = 0L, Seed = weather._seed, Radius = weather._radius, World = time.World, Packed = Press(weather.Pack()) };
-                    double before = weather._clock + weather._owed;
                     var after = new MadeUpTime { World = time.World + away };
                     WeatherMap again = Unbegun(after);
-                    again._from = left;
+                    again._seen = left;
                     _now = again;
                     Conditions.Clear();
+                    again.GoThrough(_generation);
                     again.Prepared(_generation);
                     again.Passes(20.0);
                     double seen = after.All[0].Clock, cover = 0.0;
@@ -251,22 +258,23 @@ namespace WeatherSurfaces
                     Look(after, after.All[0].At, 18.0, 1.0, "and at time speed 1");
                 }
 
-                // One left in the middle of its first quick steps, and come back to at once: it goes on with the rest of them.
+                // One left in the middle of its first quick steps, and come back to at once. Nothing had been seen of it, so there is nothing of it to keep: it begins once more.
                 {
                     var first = new MadeUpTime { World = time.World, Leaves = 30 };
                     WeatherMap begun = Unbegun(first);
                     _now = begun;
                     Conditions.Clear();
                     bool done = begun.Prepared(_generation);
-                    var left = new Left { Key = 0L, Seed = begun._seed, Radius = begun._radius, World = first.World, Packed = Press(begun.Pack()) };
+                    SeenWeather kept = begun.AsSeen();
                     var after = new MadeUpTime { World = first.World };
                     WeatherMap again = Unbegun(after);
-                    again._from = left;
+                    again._seen = kept;
                     _now = again;
+                    again.GoThrough(_generation);
                     again.Prepared(_generation);
                     double beside = again._sky.WorldAt(again._clock + again._owed) - after.World;
                     again.Passes(20.0);
-                    Line(!done && first.Steps == 30 && Math.Abs(30 + again._runInWhole - begun._runInWhole) <= 1 && Math.Abs(beside) < 0.05 && again._ordinary > 0f, "left after 30 of its " + begun._runInWhole + " quick steps and come back to at once, it goes on with "
+                    Line(!done && first.Steps == 30 && kept == null && again._runInWhole == begun._runInWhole && Math.Abs(beside) < 0.05 && again._ordinary > 0f, "left after 30 of its " + begun._runInWhole + " quick steps and come back to at once, it begins once more, with "
                         + again._runInWhole + "; the world's clock, laid beside it, is " + beside.ToString("0.000", c) + " s off");
                     Look(after, after.All[0].At, 18.0, 1.0, "and at time speed 1");
                 }

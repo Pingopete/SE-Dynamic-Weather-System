@@ -23,11 +23,13 @@
     <EmbeddedResource Include="Shaders\Conditions.hlsl" LogicalName="Conditions.hlsl" />
     <EmbeddedResource Include="Shaders\CloudShape.hlsl" LogicalName="CloudShape.hlsl" />
     <EmbeddedResource Include="Shaders\CloudMaps.hlsl" LogicalName="CloudMaps.hlsl" />
+    <EmbeddedResource Include="Shaders\CloudVeil.hlsl" LogicalName="CloudVeil.hlsl" />
     <EmbeddedResource Include="Shaders\CloudSky.hlsl" LogicalName="CloudSky.hlsl" />
     <EmbeddedResource Include="Shaders\CloudWalk.hlsl" LogicalName="CloudWalk.hlsl" />
     <EmbeddedResource Include="Shaders\CloudProbe.hlsl" LogicalName="CloudProbe.hlsl" />
     <EmbeddedResource Include="Shaders\CloudRain.hlsl" LogicalName="CloudRain.hlsl" />
     <EmbeddedResource Include="Shaders\RainDrops.hlsl" LogicalName="RainDrops.hlsl" />
+    <EmbeddedResource Include="Shaders\Tour.hlsl" LogicalName="Tour.hlsl" />
   </ItemGroup>
   <ItemGroup>
     <Reference Include="System.Drawing" />

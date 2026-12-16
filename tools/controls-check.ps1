@@ -4,20 +4,29 @@
 # Each control is set where the menu sets it and comes into the model by the game's own way (WeatherMap.ControlsCheck.cs).
 #
 #   1. Each control at 0, at a half and at 2, on the stock planet's ground: 600 steps of a minute from the beginning, the first
-#      240 not counted. What is counted (clear sky, cloud, wind, showers, thunder, steady rain, drizzle, fog, warmth, lows) has to
-#      be what the design says it does (build-model.md, section 9, and the numbers it was taken from, which are below). The design
-#      counted some minutes before its last rules, and the weather is tuned after it: so "what it says" is its number itself, or
-#      so many times what this build has with every control at 1 as the design had, or anything between the two; and within a fifth
-#      of that, or what chance moves it by. How hard it falls and the dust, which the design did not count, have to go with theirs.
+#      240 not counted. What is counted (clear sky, cloud, wind, showers, thunder, steady rain, drizzle, fog, warmth, lows, how hard
+#      it falls, dust) has to be what the menu's help says of the control. The promises stand below in numbers. They are what the
+#      design has each control do (build-model.md, section 9), as much of it as the weather has had since it was tuned (stage M6).
+#      So when it is tuned again, this says which help text (WsMenu.cs) has to be put right with it.
 #   2. A control moved and put back leaves no trace: at once, not a bit; after it stood at 0 or at 3 for two crossings, none
-#      within ten crossings (cloud over the planet within two hundredths of the sky).
+#      within ten crossings (cloud over the planet within two hundredths of the sky, the mean of the last third of them). What is still
+#      there then has to be gone in the five crossings after. (Sun's heat at 3 is such a one: 52 degrees, and seven times the water in
+#      the air. When that has rained out the ground is soaked, and it is cloudier until it has dried, some twelve crossings after.)
 #   3. With controls off 1: the sums done eight at a time and one at a time are the same; a weather copied out and put back goes
 #      on the same; and with all of them at 0, at 3 and at random nothing breaks.
 #
+# (The model as the design had it was held against the design's own table first, every control at 0, 0.5 and 2, and against the
+# design's own program, bit for bit: both on 15 December 2026, before the tuning.)
+#
 # Usage:  powershell -ExecutionPolicy Bypass -File tools\controls-check.ps1 -Ground <EarthLike.ground> [-Part 1,2,3] [-Only Moisture,Wind] [-Values 0,2]
+#         (-Only goes for the first two parts; the whole takes a quarter of an hour and more. -Threads: how many weathers the second part follows at a time.)
 #         (tools\survey-list.ps1 -Save <folder> writes the ground files.)
-#         -Soon: how soon a control shows after it is moved; -Words: the lines under the switch at some places of a real run
-#         (one of them in a file is what menu-check.ps1 -Says wants). Neither is a check.
+#         -From <file>: the first part goes by the numbers in the output of an earlier run and runs nothing: for when only the help
+#         texts, and the promises with them, have been changed.
+#         -Left: what is left of the controls of -Only that stood at -Values for a while and were put back, every hundred steps after it,
+#         beside the same weather never touched: for when the second part finds a trace, to see in what it lies and how long it lasts.
+#         -Soon: how soon some of the controls (or those of them that -Only names) show after they are moved; -Words: the lines under the switch at some places of a real run
+#         (one of them in a file is what menu-check.ps1 -Says wants). None of the three is a check.
 # The last line is CONTROLS CHECK PASSED or CONTROLS CHECK FAILED.
 param(
     [string]$PluginDll = (Join-Path $PSScriptRoot "..\bin\Debug\net48\Weather Surfaces.dll"),
@@ -28,7 +37,10 @@ param(
     [string]$Values = "0,0.5,2",
     [int]$Steps = 600,
     [int]$Skip = 240,
+    [string]$From = "",
+    [int]$Threads = 4,
     [switch]$Soon,
+    [switch]$Left,
     [switch]$Words
 )
 
@@ -71,62 +83,65 @@ function Show-Lines([string]$text) {
     }
 }
 
-# What the design's own runs gave (the same planet, seed and steps): clear % of the planet, cloud, high cloud, wind on the ground
-# m/s, gale %, showers %, thunder %, steady rain %, drizzle %, fog %, degrees, lows, the strongest wind m/s. (Two of them, no wind
-# and lows twice as wide, came out otherwise than in the design's table. Its prototype, with the last rules in it, was run again for
-# these two and gives to the bit what the plugin gives; their numbers are from there.)
-$table = @{}
+# What the menu's help promises of each control, in numbers: at a value, each number named lies between the two that follow it, as
+# it is or (x) as so many times what it is with every control at 1. (shower% and thunder% are the share of the ground they are over at
+# any moment; steady%, drizzle% and fog% the share that has them; falls: how hard it rains or snows, the mean over the planet.)
+$promises = @{}
 foreach ($row in @'
-none 1 28.8 0.33 0.08 4.3 0.5 0.94 0.10 4.0 1.9 0.7 11.7 24.6 27
-Moisture 0 100.0 0.00 0.00 4.4 0.6 0.00 0.00 0.0 0.0 0.0 12.2 22.3 23
-Moisture 0.5 96.6 0.01 0.01 4.4 0.6 0.02 0.00 0.2 0.0 0.0 12.3 22.0 25
-Moisture 2 3.8 0.74 0.21 4.3 0.6 1.49 0.18 10.1 17.4 4.7 11.3 25.5 28
-Rising 0 35.3 0.33 0.03 4.3 0.5 0.00 0.00 3.0 4.2 1.2 11.9 23.7 27
-Rising 0.5 29.9 0.33 0.06 4.3 0.5 0.24 0.02 3.8 2.9 0.8 11.8 24.7 28
-Rising 2 28.0 0.33 0.10 4.3 0.5 1.66 0.19 4.7 1.4 0.6 11.6 24.5 28
-Lid 0 31.5 0.31 0.05 4.3 0.5 3.20 0.35 4.0 0.4 0.8 11.4 25.4 28
-Lid 0.5 28.4 0.34 0.08 4.3 0.4 1.05 0.11 4.3 2.0 0.8 11.7 25.5 27
-Lid 2 28.8 0.33 0.08 4.3 0.5 0.88 0.10 3.9 2.1 0.7 11.7 24.0 28
-Instability 0 27.4 0.36 0.05 4.3 0.4 0.00 0.00 4.4 3.1 0.7 11.8 24.1 28
-Instability 0.5 28.2 0.34 0.07 4.3 0.4 0.63 0.05 4.0 2.4 0.7 11.8 23.9 29
-Instability 2 29.7 0.32 0.09 4.3 0.5 1.20 0.16 4.1 1.7 0.7 11.7 24.0 28
-Wind 0 16.1 0.26 0.00 0.0 0.0 0.62 0.05 0.0 0.0 0.0 11.7 15.7 0
-Wind 0.5 31.1 0.30 0.02 2.2 0.0 0.74 0.07 1.4 1.1 1.4 11.7 22.3 11
-Wind 2 28.2 0.38 0.20 8.4 4.4 1.07 0.13 14.3 3.0 0.5 11.8 20.3 63
-Spin 0 20.1 0.34 0.20 6.5 0.3 1.80 0.28 5.3 0.1 0.2 13.0 19.2 26
-Spin 0.5 29.0 0.33 0.10 4.3 0.4 0.96 0.12 4.9 2.0 0.7 12.1 24.8 27
-Spin 2 29.8 0.34 0.07 4.2 0.4 0.92 0.09 3.9 2.6 0.6 11.6 20.2 21
-LowsLikely 0 30.8 0.31 0.06 3.9 0.0 0.80 0.08 1.4 2.0 0.4 11.7 0.0 10
-LowsLikely 0.5 29.7 0.33 0.07 4.2 0.4 0.88 0.10 3.2 2.0 0.5 11.7 12.4 15
-LowsLikely 2 28.7 0.34 0.10 4.5 1.2 1.03 0.12 5.8 2.1 0.8 11.7 38.3 28
-LowsSize 0 30.8 0.31 0.06 3.9 0.0 0.80 0.08 1.4 2.0 0.4 11.7 1.8 10
-LowsSize 0.5 30.4 0.32 0.06 4.0 0.0 0.82 0.09 1.9 2.0 0.5 11.7 14.9 27
-LowsSize 2 18.8 0.43 0.12 5.0 2.5 1.02 0.12 6.8 5.3 3.2 13.2 16.3 23
-LowsStrength 0 30.3 0.32 0.05 3.8 0.0 0.81 0.09 1.3 1.9 0.6 11.7 20.7 10
-LowsStrength 0.5 29.4 0.33 0.07 4.1 0.0 0.89 0.10 2.6 2.0 0.7 11.7 23.8 14
-LowsStrength 2 28.9 0.35 0.10 4.8 2.3 1.03 0.12 6.2 2.5 0.7 11.9 19.0 50
-High 0 28.8 0.33 0.00 4.3 0.4 0.97 0.11 4.3 2.1 0.7 11.7 24.8 31
-High 0.5 28.8 0.33 0.04 4.3 0.4 0.97 0.11 4.3 2.1 0.7 11.7 24.0 28
-High 2 29.4 0.33 0.16 4.3 0.4 0.92 0.10 4.3 2.1 0.7 11.7 25.2 27
-Rain 0 29.3 0.34 0.09 4.3 0.4 1.23 0.14 4.2 2.5 0.6 11.8 24.4 27
-Rain 0.5 29.2 0.34 0.08 4.3 0.4 1.09 0.12 4.5 2.4 0.6 11.8 24.7 27
-Rain 2 29.3 0.32 0.07 4.3 0.5 0.75 0.08 4.0 1.4 0.8 11.7 25.2 28
-Heat 0 48.2 0.23 0.04 3.8 0.0 0.00 0.00 2.0 2.5 0.0 -17.8 0.0 7
-Heat 0.5 36.1 0.28 0.04 4.0 0.0 0.12 0.01 1.8 2.8 0.2 -3.0 5.0 12
-Heat 2 26.7 0.40 0.23 5.4 2.3 2.10 0.31 15.6 1.6 2.2 41.4 54.3 31
+none 1 | clear% 16 24; degrees 10 14; lows 21 30; most 22 37
+Moisture 0 | clear% 99.9 100; cloud 0 0.001; falls 0 0.0001
+Moisture 0.5 | clear% 90 100; falls 0 0.1x
+Moisture 2 | clear% 0 6; drizzle% 30 60; steady% 1.7x 2.7x
+Rain 0 | falls 0 0; cloud 0.9x 1.1x
+Rain 0.5 | falls 0.45x 0.75x
+Rain 2 | falls 1.4x 2.2x
+Wind 0 | wind 0 0.001; falls 0 0.1x
+Wind 0.5 | wind 0.45x 0.55x
+Wind 2 | wind 1.8x 2.2x; gale% 2 8; steady% 3.3x 4.7x
+Heat 0 | degrees -21 -15; shower% 0 0; lows 0 0.5; clear% 26 42
+Heat 0.5 | degrees -6 0; shower% 0 0.15x; lows 0 0.45x
+Heat 2 | degrees 38 46; lows 1.6x 2.5x; steady% 3x 4.6x; shower% 6x 25x; thunder% 10x 40x
+High 0 | high 0 0.001
+High 0.5 | high 0.4x 0.6x
+High 2 | high 1.6x 2.2x
+Dust 0 | dust% 0 0
+Dust 0.5 | dust% 0.3x 0.7x
+Dust 2 | dust% 1.6x 2.6x
+Spin 0 | wind 1.3x 1.7x; steady% 2x 8x; shower% 5x 30x; thunder% 5x 30x
+Spin 0.5 | wind 0.9x 1.1x; cloud 0.9x 1.1x
+Spin 2 | wind 0.9x 1.1x; cloud 0.9x 1.1x; lows 0.6x 0.95x; most 0x 0.97x
+Rising 0 | shower% 0 0; thunder% 0 0
+Rising 0.5 | shower% 0.25x 0.45x
+Rising 2 | shower% 1.35x 1.8x; thunder% 1.25x 1.8x
+Instability 0 | shower% 0x 0.03x; thunder% 0 0
+Instability 0.5 | shower% 0.45x 0.7x; thunder% 0.35x 0.65x
+Instability 2 | shower% 1.3x 1.8x; thunder% 1.5x 2.3x
+Lid 0 | shower% 14x 27x; thunder% 14x 30x
+Lid 0.5 | shower% 1x 2x
+Lid 2 | shower% 0.85x 1.15x
+LowsLikely 0 | lows 0 0; steady% 0.25x 0.49x
+LowsLikely 0.5 | lows 0.4x 0.65x
+LowsLikely 2 | lows 1.35x 1.75x; steady% 1.25x 1.6x
+LowsSize 0 | lows 0 3; steady% 0.25x 0.45x
+LowsSize 0.5 | steady% 0.35x 0.65x
+LowsSize 2 | lows 14 20; cloud 1.1x 1.3x; steady% 1.2x 1.7x
+LowsStrength 0 | most 0 14; steady% 0.2x 0.45x
+LowsStrength 0.5 | most 0.4x 0.7x
+LowsStrength 2 | most 42 64; gale% 1 5; steady% 1.1x 1.6x
 '@ -split "`r?`n") {
-    $bits = $row -split " "
-    if ($bits.Count -gt 2) { $table["$($bits[0]) $($bits[1])"] = [double[]]($bits[2..($bits.Count - 1)] | ForEach-Object { [double]::Parse($_, [Globalization.CultureInfo]::InvariantCulture) }) }
+    $two = $row -split "\|"
+    if ($two.Count -eq 2) { $promises[$two[0].Trim()] = $two[1].Trim() }
 }
-# How far chance alone moves each of them from one run to another (the runs of controls that have nothing to do with it lie so far apart).
-$chance = @(2.0, 0.02, 0.015, 0.2, 0.5, 0.10, 0.03, 0.7, 0.6, 0.35, 0.5, 4.0, 9.0)
-function Find-Wrong([double[]]$got, [double[]]$want, [double[]]$one, [double[]]$asked) {
-    for ($n = 0; $n -lt 13; $n++) {
-        # (Warmth is so many degrees more or less, everything else so many times as much.)
-        $here = if ($n -eq 10) { $one[$n] + $want[$n] - $asked[$n] } else { $want[$n] * $one[$n] / [Math]::Max($asked[$n], 1e-6) }
-        $least = [Math]::Min($here, $want[$n]); $most = [Math]::Max($here, $want[$n])
-        if ($got[$n] -lt $least - [Math]::Max(0.2 * [Math]::Abs($least), $chance[$n]) -or $got[$n] -gt $most + [Math]::Max(0.2 * [Math]::Abs($most), $chance[$n])) {
-            "$($counted[$n]) is $($got[$n].ToString('0.00', $plain)), and the design has $($want[$n].ToString('0.00', $plain)) (by this build's own weather $($here.ToString('0.00', $plain)))"
+function Find-Wrong([string]$promise, [double[]]$got, [double[]]$one) {
+    foreach ($bit in ($promise -split ";")) {
+        $words = $bit.Trim() -split "\s+"
+        if ($words.Count -ne 3) { "the check cannot read its own promise '$bit'"; continue }
+        $n = [Array]::IndexOf($short, $words[0])
+        if ($n -lt 0) { "the check asks for '$($words[0])', which is not counted"; continue }
+        $ends = @($words[1..2] | ForEach-Object { if ($_.EndsWith("x")) { [double]::Parse($_.TrimEnd("x"), $plain) * $one[$n] } else { [double]::Parse($_, $plain) } })
+        if ($got[$n] -lt $ends[0] - 1e-6 -or $got[$n] -gt $ends[1] + 1e-6) {
+            $times = if ($one[$n] -gt 0) { " ($(($got[$n] / $one[$n]).ToString('0.00', $plain)) times what it is at 1)" } else { "" }
+            "$($words[0]) is $($got[$n].ToString('0.###', $plain))$times, and the menu's help promises $($words[1]) to $($words[2])"
         }
     }
 }
@@ -134,13 +149,23 @@ function Find-Wrong([double[]]$got, [double[]]$want, [double[]]$one, [double[]]$
 $run = $map.GetMethod("ControlsRun", $all)
 $names = @($map.GetField("ControlNames", $all).GetValue($null))
 $counted = @($map.GetField("ControlsCounted", $all).GetValue($null))
+$short = @($counted | ForEach-Object { ($_ -split " ")[0] })
 $plain = [Globalization.CultureInfo]::InvariantCulture
 $began = Get-Date
 
 if ($Words) { Write-Host ([string]$map.GetMethod("ControlsWords", $all).Invoke($null, @([int]400))) }
 if ($Soon) {
     foreach ($pair in @(@("Moisture", 2), @("Moisture", 0), @("Wind", 2), @("Heat", 2), @("Heat", 0), @("LowsLikely", 2), @("LowsLikely", 0), @("Rising", 0))) {
+        if ($Only -and ($Only -split ",") -notcontains $pair[0]) { continue }
         Write-Host ([string]$map.GetMethod("ControlsSoon", $all).Invoke($null, @([string]$pair[0], [single]$pair[1], [int]400, [int]25)))
+    }
+}
+
+if ($Left) {
+    foreach ($name in ($Only -split ",")) {
+        foreach ($at in ($Values -split "," | ForEach-Object { [single]::Parse($_, $plain) })) {
+            Write-Host ([string]$map.GetMethod("ControlsLeft", $all).Invoke($null, @([string]$name, $at, [int]300, [int]200, [int]1600, [int]100)))
+        }
     }
 }
 
@@ -148,28 +173,43 @@ $parts = $Part -split ","
 if ($parts -contains "1") {
     Write-Host ("each control by itself: " + $Steps + " steps, the first " + $Skip + " not counted")
     Write-Host ("control         at   " + (($counted | ForEach-Object { "{0,9}" -f $_ }) -join " "))
-    $one = [single[]]$run.Invoke($null, @([string]"", [single]1, $Steps, $Skip))
-    $write = { param($name, $at, $numbers) Write-Host (("{0,-13} {1,4} " -f $name, $at) + ((0..($numbers.Count - 1) | ForEach-Object { "{0,9}" -f $numbers[$_].ToString($(if ($_ -lt 13) { "0.00" } else { "0.0000" }), $plain) }) -join " ")) }
+    # (A row as it was written: the control, its value, and the numbers.)
+    $written = @{}
+    if ($From) {
+        foreach ($line in (Get-Content $From)) {
+            $bits = $line.Trim() -split "\s+"
+            if ($bits[0] -eq "none" -and $bits.Count -eq $counted.Count + 1) { $written["none 1"] = [double[]]($bits[1..($bits.Count - 1)] | ForEach-Object { [double]::Parse($_, $plain) }) }
+            elseif ($names -contains $bits[0] -and $bits.Count -eq $counted.Count + 2) { $written["$($bits[0]) $($bits[1])"] = [double[]]($bits[2..($bits.Count - 1)] | ForEach-Object { [double]::Parse($_, $plain) }) }
+        }
+        Write-Host "(the numbers are those of $From)"
+    }
+    function Get-Run([string]$name, [single]$at, [string]$row) {
+        if ($From) { return $written[$row] }
+        return [double[]][single[]]$run.Invoke($null, @([string]$name, $at, $Steps, $Skip))
+    }
+    $one = Get-Run "" 1 "none 1"
+    $write = { param($name, $at, $numbers) Write-Host (("{0,-13} {1,4} " -f $name, $at) + ((0..($numbers.Count - 1) | ForEach-Object { "{0,9}" -f $numbers[$_].ToString($(if ($_ -ge 13) { "0.0000" } elseif ($_ -eq 5 -or $_ -eq 6) { "0.0000" } else { "0.00" }), $plain) }) -join " ")) }
     & $write "none" "" $one
-    $asked = $table["none 1"]
-    Write-Host ("the design's       " + (($asked | ForEach-Object { "{0,9}" -f $_.ToString("0.00", $plain) }) -join " "))
+    $wrong = @(Find-Wrong $promises["none 1"] $one $one)
+    Show-Line ($wrong.Count -eq 0) ("with every control at 1" + $(if ($wrong.Count) { ": " + ($wrong -join "; ") } else { ": as the menu's help says" }))
     foreach ($name in $names) {
         if ($Only -and ($Only -split ",") -notcontains $name) { continue }
         $falls = @{}; $dust = @{}
         foreach ($at in ($Values -split "," | ForEach-Object { [single]::Parse($_, $plain) })) {
-            $got = [single[]]$run.Invoke($null, @([string]$name, [single]$at, $Steps, $Skip))
             $text = $at.ToString("0.#", $plain)
+            $got = Get-Run $name $at "$name $text"
+            if ($got -eq $null) { continue }
             & $write $name $text $got
             $falls[$text] = $got[13]; $dust[$text] = $got[14]
-            $want = $table["$name $text"]
-            if ($want -eq $null) { continue }
-            $wrong = @(Find-Wrong $got $want $one $asked)
-            Show-Line ($wrong.Count -eq 0) ("$name at $text" + $(if ($wrong.Count) { ": " + ($wrong -join "; ") } else { ": as the design has it, all thirteen numbers" }))
+            $promise = $promises["$name $text"]
+            if (-not $promise) { continue }
+            $wrong = @(Find-Wrong $promise $got $one)
+            Show-Line ($wrong.Count -eq 0) ("$name at $text" + $(if ($wrong.Count) { ": " + ($wrong -join "; ") } else { ": as the menu's help says ($promise)" }))
         }
         if ($name -eq "Rain" -and $falls.ContainsKey("0") -and $falls.ContainsKey("2")) {
             Show-Line ($falls["0"] -eq 0 -and $falls["2"] -gt 1.3 * $one[13]) ("Rain: what falls is " + $falls["0"].ToString("0.0000", $plain) + " at 0, " + $one[13].ToString("0.0000", $plain) + " at 1 and " + $falls["2"].ToString("0.0000", $plain) + " at 2 (a mean over the planet, 1 = as hard as it can)")
         }
-        if ($name -eq "Rain") { Show-Lines ([string]$map.GetMethod("ControlsCells", $all).Invoke($null, @([int]150))) }
+        if ($name -eq "Rain" -and -not $From) { Show-Lines ([string]$map.GetMethod("ControlsCells", $all).Invoke($null, @([int]150))) }
         if ($name -eq "Dust" -and $dust.ContainsKey("0") -and $dust.ContainsKey("2")) {
             Show-Line ($dust["0"] -eq 0 -and $dust["2"] -gt 1.3 * $one[14] -and $one[14] -gt 0) ("Dust: lifted is " + $dust["0"].ToString("0.0000", $plain) + " at 0, " + $one[14].ToString("0.0000", $plain) + " at 1 and " + $dust["2"].ToString("0.0000", $plain) + " at 2 (a mean over the planet, in hundredths of the thickest)")
         }
@@ -178,7 +218,7 @@ if ($parts -contains "1") {
 
 if ($parts -contains "2") {
     Write-Host "a control moved and put back:"
-    Show-Lines ([string]$map.GetMethod("ControlsTrace", $all).Invoke($null, @([int]300, [int]200, [int]1000)))
+    Show-Lines ([string]$map.GetMethod("ControlsTrace", $all).Invoke($null, @([int]300, [int]200, [int]1000, [string]$Only, $Threads)))
 }
 
 if ($parts -contains "3") {

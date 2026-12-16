@@ -63,10 +63,13 @@ namespace WeatherSurfaces
         public static float SteadyFrom = 0.21f, SteadyBy = 2.2f;    // broad lift where steady rain begins, and how fast it comes to full
         public static float DrizzleFrom = 0.9f;                     // fullness at the top of the stirred air where a sheet begins to drizzle
         // fronts
-        public static float ComesBy = 40f;                          // K a crossing that it gets colder by the wind alone: from about here cold air that comes on counts as a front's
-        public static float ColdSinks = 2f;                         // how hard it sinks and spreads behind the line: that clears the sky there for some two or three depths
-        public static float FrontLifts = 1.8f;                      // rising air along a strong cold front, on top of what any front gives
-        public static float FrontFeeds = 3.5f;                      // K that low air is worth more there for each g/kg it holds: what is lifted is the air of the warm side, warmer and wetter than that on the line
+        public static float ComesBy = 32f;                          // K a crossing that it gets colder by the wind alone: from about here cold air that comes on counts as a front's
+        public static float WarmCounts = 0.35f;                     // warm air that comes on takes so much of its own from that: a warm front throws nothing up
+        public static float FrontWide = 0.6f;                       // depths: over how far round its line a cold front tells. The largest heaps stand 1.1 depths apart, and most would miss a narrower one.
+        public static float ColdSinks = 3f;                         // how hard the cold air sinks and spreads behind the line: that clears the sky there for some two or three depths
+        public static float FrontLifts = 1.8f;                      // rising air before a strong cold front, on top of what any front gives
+        public static float FrontRaises = 0.3f;                     // depths that the lid is raised there for each g/kg the air holds: heaps under it get high enough to rain
+        public static float FrontFeeds = 5f;                        // K that low air is worth more there for each g/kg it holds: the warmest and wettest of it goes first, and here and there breaks through
     }
 
     /// <summary>The owner's hand on the mechanisms: each 1 as the planet gives it, 0 for none of it. (They come in by Take: AirControls.cs.)</summary>
@@ -132,7 +135,7 @@ namespace WeatherSurfaces
         // ---- worked out each step ---------------------------------------------------------------------------------
         public readonly float[] PressLow = new float[N], PressUp = new float[N];
         public readonly float[] GroundE = new float[N], GroundN = new float[N], CloudE = new float[N], CloudN = new float[N], CarryE = new float[N], CarryN = new float[N];
-        public readonly float[] Conv = new float[N], Front = new float[N], Comes = new float[N];       // air that runs together; fronts; and cold air that the wind brings, K a crossing (0 where it brings warmer)
+        public readonly float[] Conv = new float[N], Front = new float[N], Comes = new float[N];       // air that runs together; fronts; and colder air that the wind brings, K a crossing, evened (below nought where it brings warmer)
         public readonly float[] ForceE = new float[N], ForceN = new float[N], Turn = new float[N];
         public readonly float[] HighDampF = new float[N], HighWarmF = new float[N], SunLagF = new float[N];
         public readonly float[] CWarm = new float[CN], CSmooth = new float[CN], CPress = new float[CN], CPressUp = new float[CN], CSteerE = new float[CN], CSteerN = new float[CN], CAlongE = new float[CN], CAlongN = new float[CN], CRate = new float[CN], CLift = new float[CN], CRain = new float[CN];
@@ -140,6 +143,7 @@ namespace WeatherSurfaces
 
         // ---- worked out once for a planet -------------------------------------------------------------------------
         public readonly float[] Region = new float[N], RiseE = new float[N], RiseN = new float[N], Colder = new float[N], Richer = new float[N];     // the land round here: metres, slopes, K colder, how much richer water is worth up there
+        public readonly float[] Country = new float[N], Floor = new float[N];     // the land further round, metres: what the base of cloud keeps its height over; and the floor of the valleys, which fog lies on (AirModel.Tell.cs)
         public readonly float[] Clime = new float[N], Mass = new float[N];                                                                         // the day's mean sun, and the air mass this ground asks for
         public readonly float[] Drag = new float[N], Answers = new float[N], AirHeats = new float[N], AirWater = new float[N], Crags = new float[N], Arid = new float[N];
         private readonly float[] _latC = new float[CN], _climeC = new float[CN], _beltC = new float[CN], _fC = new float[CN], _cRiseE = new float[CN], _cRiseN = new float[CN], _scratchC = new float[CN];
@@ -192,6 +196,9 @@ namespace WeatherSurfaces
             Mean(_scratch, _scratchC);
             Smooth(_scratchC, CW, CH, CCos, 0.06f, 2);
             Spread(_scratchC, Region);
+            Smooth(_scratchC, CW, CH, CCos, LevelReach, 2);
+            Spread(_scratchC, Country);
+            Floors(_scratch);
             // The slope the air feels: of ground evened over a cell and a half.
             Smooth(_scratch, W, H, Cos, 1.5f * Step, 2);
             for (int y = 0; y < H; y++)
