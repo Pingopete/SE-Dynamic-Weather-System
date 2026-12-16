@@ -18,18 +18,24 @@
 #   3. The weather itself (WeatherMap.Keep.cs), on the made-up planet: after a save and a visit later it stands where it
 #      stood at the save, to the bit, and goes on from there exactly as it did the first time; with a number in it that is
 #      none, or after its stepping has stopped twice, the next visit begins afresh.
+#      The new weather (WeatherMap.KeepNew.cs), on the same planet: what comes back is what was seen: the clock that is shown,
+#      the conditions of the steps on either side of it and every cell round one place, to the bit; after a save, after the
+#      game has gone down, after a save as, after the save is loaded over the running world, with the switch thrown either way
+#      in between, and after another planet. Each world has its own. What cannot be used begins afresh with one line in the
+#      log. How long a save holds the game's thread.
 #   4. What lies on the ground (GroundRecord.Keep.cs), on the same planet: the same, with snow and then rain set by hand.
 #   5. How long it takes with a state of eight million bytes, as large as the weather model's.
 #
 # Nothing is read from or written to the player's own saves or the plugin's own folder: the game's folders are moved to the
 # scratch folder first, and that is confirmed before anything else is run.
 #
-# Usage:  powershell -ExecutionPolicy Bypass -File tools\store-check.ps1 [-Keep]
+# Usage:  powershell -ExecutionPolicy Bypass -File tools\store-check.ps1 [-Keep] [-Only TheNewWeather]
 # The last line is STORE CHECK PASSED or STORE CHECK FAILED.
 param(
     [string]$PluginDll = (Join-Path $PSScriptRoot "..\bin\Debug\net48\Weather Surfaces.dll"),
     [string]$GameBin = "C:\Program Files (x86)\Steam\steamapps\common\SpaceEngineers\Bin64",
-    [switch]$Keep                  # leave the scratch folder afterwards
+    [switch]$Keep,                 # leave the scratch folder afterwards
+    [string]$Only = ""             # for working on one part: only this one of the checks below is run, by its name
 )
 
 $ErrorActionPreference = "Stop"
@@ -95,19 +101,19 @@ public static class WsStoreCheck
         int answer = 1;
         var thread = new Thread(delegate ()
         {
-            try { answer = Go(args[1]); }
+            try { answer = Go(args[1], args.Length > 2 ? args[2] : ""); }
             catch (Exception ex) { Console.WriteLine("  FAULT  the check did not finish: " + ex); Console.WriteLine("STORE CHECK FAILED"); }
             Console.Out.Flush();
         }, 64 << 20);
         thread.Start();
-        if (!thread.Join(240000)) { Console.WriteLine("  FAULT  the check hangs: given up after four minutes"); Console.WriteLine("STORE CHECK FAILED"); Console.Out.Flush(); }
+        if (!thread.Join(420000)) { Console.WriteLine("  FAULT  the check hangs: given up after seven minutes"); Console.WriteLine("STORE CHECK FAILED"); Console.Out.Flush(); }
         // (Not by returning: the game's own threads, if any were started, would keep the process.)
         Environment.Exit(answer);
         return answer;
     }
 
     [MethodImpl(MethodImplOptions.NoInlining)]
-    static int Go(string work) { return StoreCheck.Run(work); }
+    static int Go(string work, string only) { return StoreCheck.Run(work, only); }
 }
 
 // What stands in for the parts of the game's save that need a game round them. Everything else of it runs as it is.
@@ -380,12 +386,19 @@ static class StoreCheck
 
     // ---- the checks
 
-    public static int Run(string work)
+    public static int Run(string work, string only)
     {
         _work = work;
         _saves = Path.Combine(work, "Saves");
         Ready();
         _ours = new Harmony("ws.store.check.ours");
+        if (only.Length > 0)
+        {
+            Hooks(true);
+            typeof(StoreCheck).GetMethod(only, All).Invoke(null, null);
+            Say((_faults == 0 ? "STORE CHECK PASSED, that part of it (" : "STORE CHECK FAILED (" + _faults + " faults, ") + _passed + " things)");
+            return _faults == 0 ? 0 : 1;
+        }
 
         FileAlone();
         WithoutUs();
@@ -404,6 +417,7 @@ static class StoreCheck
         SomeoneElses();
         Reloading();
         ManyPlanets();
+        TheNewWeather();
         TheWeather();
         TheGround();
         Costs();
@@ -1091,6 +1105,340 @@ static class StoreCheck
         Logged();
     }
 
+    // ---- the new weather
+
+    static string Air(string folder) { WorldFile file = FileOf(Ours(folder)); return file == null ? null : file.Sections.Select(one => one.Name).FirstOrDefault(one => one.StartsWith("air/", StringComparison.Ordinal)); }
+    static string Holds(string folder) { WorldFile file = FileOf(Ours(folder)); return file == null ? "nothing" : string.Join(", ", file.Sections.Select(one => one.Name.Substring(0, one.Name.IndexOf('/'))).OrderBy(one => one, StringComparer.Ordinal).ToArray()); }
+    static bool Until(Func<bool> there, double seconds) { for (var clock = Stopwatch.StartNew(); clock.Elapsed.TotalSeconds < seconds; Thread.Sleep(3)) if (there()) return true; return there(); }
+    static void Come(string folder, string name, out MySession session) { session = Load(folder, name, 1.0); WorldStore.Update(); }
+    static void AnotherInHand() { string ignored; Sky.TestNew = -1f; WeatherMap.SelfCheck(20, out ignored); Sky.TestNew = 1f; }
+    static void Two(string what, string[] one, string[] other, int lines) { Say("         " + what); for (int n = 0; n < Math.Min(lines, Math.Min(one.Length, other.Length)); n++) { Say("           before: " + one[n]); Say("           after:  " + other[n]); } }
+
+    // (What the world's clock stands at as a planet's weather is come to: what it stood at in the save, where one is loaded.)
+    static void WorldAt(double seconds)
+    {
+        FieldInfo moment = typeof(SunPath).GetField("_moment", All);
+        object now = moment.GetValue(null), then = Activator.CreateInstance(now.GetType(), true);
+        foreach (FieldInfo field in now.GetType().GetFields(All | BindingFlags.Instance)) if (!field.IsStatic) field.SetValue(then, field.Name == "World" ? (object)seconds : field.GetValue(now));
+        moment.SetValue(null, then);
+    }
+
+    static void TheNewWeather()
+    {
+        Say("The new weather, kept with a world:");
+        float speed = WeatherState.SkySpeed, newWeather = Sky.TestNew;
+        CultureInfo c = CultureInfo.InvariantCulture;
+        Sky.TestNew = 1f;
+        WeatherState.SkySpeed = 240f;
+        try
+        {
+            // It is run, saved, and run on without another save: then the game goes down.
+            string folder = World("New weather");
+            MySession session;
+            Come(folder, "New weather", out session);
+            WorldAt(5000.0);
+            bool begins = !WeatherMap.TestCome();
+            string first = WeatherMap.TestState(), lows = WeatherMap.TestLows();
+            Expect("in a new world it begins, and is run in (" + first + ")", begins);
+            WeatherMap.TestPass(6.13);
+            VRageMath.Vector3 place = WeatherMap.TestStormiest();
+            string[] lines, back;
+            string shown = WeatherMap.TestShown(), cells = WeatherMap.TestCells(place, out lines);
+            double world = WeatherMap.TestWorld;
+            Say("         at the save it is shown at " + shown);
+            Say("         round the stormiest place there are " + cells);
+            Save(session, "1");
+            string kept = Logged().Split('\n').Last(l => l.Contains("kept with \"New weather\""));
+            Say("         log: " + kept.Substring(kept.IndexOf("World store", StringComparison.Ordinal)).Trim());
+            WorldFile.Section section = FileOf(Ours(folder)).Sections.FirstOrDefault(one => one.Name == Air(folder));
+            Expect("it is in the world's file, as \"" + Air(folder) + "\"", section != null);
+            Say("         " + section.Length + " bytes, packed to " + section.Bytes.Length);
+            string why;
+            byte[] plain = section.Unpacked(out why), file = File.ReadAllBytes(Ours(folder));
+            Expect("nobody's name is in it, nor a path, nor this PC's name", !new[] { Environment.UserName, Environment.MachineName, _work, "\\Users\\", "AppData", "Made up" }.Any(word => Has(plain, Encoding.UTF8.GetBytes(word)) || Has(plain, Encoding.Unicode.GetBytes(word))));
+            double after = WeatherMap.TestModelClock + 40 * WeatherMap.TestModelStep, between = after - 0.4 * WeatherMap.TestModelStep;
+            WeatherMap.TestPassTo(after);
+            string later = WeatherMap.TestState();
+            WeatherMap.TestPass(0.25);
+            Conditions.HoldClock(between, 240.0);
+            string shownLater = WeatherMap.TestShown(), cellsLater = WeatherMap.TestCells(place, out back);
+            Say("         40 steps on, never saved: " + later);
+
+            for (int visit = 1; visit <= 2; visit++)
+            {
+                Leave();
+                WeatherMap.TestLeave();
+                AnotherInHand();
+                Come(folder, "New weather", out session);
+                WorldAt(world);
+                var clock = Stopwatch.StartNew();
+                WeatherMap.TestCome(true);
+                double read = clock.Elapsed.TotalMilliseconds;
+                clock.Restart();
+                bool goesOn = WeatherMap.TestCome();
+                double took = clock.Elapsed.TotalMilliseconds;
+                string again = WeatherMap.TestShown(), cellsBack = WeatherMap.TestCells(place, out back);
+                string log = Logged();
+                string said = log.Split('\n').FirstOrDefault(l => l.Contains("stands as it was seen last"));
+                string times = visit == 1 ? "the game has gone down, and the world is loaded from that save: " : "loaded from it once more: ";
+                Expect(times + "it goes on from it", goesOn && said != null);
+                if (said != null) Say("         log: " + said.Substring(said.IndexOf("Weather model", StringComparison.Ordinal)).Trim() + " (On the game's thread it is read out of the file in " + read.ToString("0", c) + " ms; it is there to be seen after " + took.ToString("0", c) + ".)");
+                Expect("   what is shown is the same to the bit: the clock, and the conditions of the steps on either side of it", again == shown);
+                if (again != shown) Say("         it is shown at " + again);
+                Expect("   there are the same cells round that place, each of them to the bit (" + cellsBack + ")", cellsBack == cells);
+                if (visit == 1) Two("the cells there that rain hardest:", lines, back, 4);
+                WeatherMap.TestPassTo(after);
+                string state = WeatherMap.TestState();
+                Expect("   40 steps on the model stands where it stood without the break, to the bit (" + state + ")", state == later);
+                WeatherMap.TestPass(0.25);
+                Conditions.HoldClock(between, 240.0);
+                string shownBack = WeatherMap.TestShown(), cellsThen = WeatherMap.TestCells(place, out back);
+                Expect("   and so do what is shown then, and the cells", shownBack == shownLater && cellsThen == cellsLater);
+                Expect("   the file is as it was", Same(File.ReadAllBytes(Ours(folder)), file));
+            }
+
+            // Loaded once more from the menu in the game, over the world that is running: the game goes from the one to the other within one update, and the weather there is now is still in hand.
+            Come(folder, "New weather", out session);
+            WorldAt(world);
+            Expect("loaded over the running world from the game's own menu: it stands as in the save, and not as it had come to stand", WeatherMap.TestCome() && WeatherMap.TestShown() == shown && WeatherMap.TestCells(place, out back) == cells && Same(File.ReadAllBytes(Ours(folder)), file));
+
+            // Saved as another world, the moment it has been loaded.
+            Leave();
+            WeatherMap.TestLeave();
+            Come(folder, "New weather", out session);
+            WeatherMap.TestCome();
+            CopyOf(session, "2", "New weather 2").Save(null, null, null);
+            session.Name = "New weather 2";
+            WorldStore.Update();
+            Expect("there is something to save of it the moment it has been loaded", WeatherMap.TestCopy() >= 0.0);
+            Leave();
+            WeatherMap.TestLeave();
+            Come(Path.Combine(_saves, "New weather 2"), "New weather 2", out session);
+            WorldAt(world);
+            Expect("saved as another world then, the copy stands where the first one did, and has the same cells", WeatherMap.TestCome() && WeatherMap.TestShown() == shown && WeatherMap.TestCells(place, out back) == cells);
+            WeatherMap.TestPassTo(after);
+            Save(session, "3");
+            string third = WeatherMap.TestShown();
+            Leave();
+            WeatherMap.TestLeave();
+            WorldAt(WeatherMap.TestWorld);
+            Come(Path.Combine(_saves, "New weather 2"), "New weather 2", out session);
+            Expect("   saved there again later, it goes on from that, and the first world still has what it had", WeatherMap.TestCome() && WeatherMap.TestShown() == third && Same(File.ReadAllBytes(Ours(folder)), file));
+
+            // The planet is left for another and come back to, in the same visit, just after the time speed has been moved about.
+            WeatherMap.TestPass(1.37);
+            foreach (float fast in new[] { 2000f, 600f, 240f }) { WeatherState.SkySpeed = fast; WeatherMap.TestPass(0.45); }
+            shown = WeatherMap.TestShown();
+            var held = Stopwatch.StartNew();
+            WeatherMap.TestLeave();
+            double letGo = held.Elapsed.TotalMilliseconds;
+            WorldAt(WeatherMap.TestWorld + 4.0);
+            AnotherInHand();
+            Expect("left for another planet just after the time speed was moved about, and come back to at once, it stands as it was seen last", WeatherMap.TestCome() && WeatherMap.TestShown() == shown);
+            Say("         let go in " + letGo.ToString("0.0", c) + " ms on the game's thread");
+            double stood = WeatherMap.TestShownClock;
+            WeatherMap.TestLeave();
+            WorldAt(WeatherMap.TestWorld + 1800.0);
+            bool wentOn = WeatherMap.TestCome();
+            double on = WeatherMap.TestShownClock - stood;
+            Expect("come back to after half an hour of the world's, it has gone on by that at the time speed of 240 (" + (on / 3600.0).ToString("0.00", c) + " hours of 120), and there is something to save of it", wentOn && Math.Abs(on - 1800.0 * 240.0) < 600.0 && WeatherMap.TestCopy() >= 0.0);
+            string gone = Logged().Split('\n').FirstOrDefault(l => l.Contains("have gone by"));
+            if (gone != null) Say("         log: " + gone.Substring(gone.IndexOf("Weather model", StringComparison.Ordinal)).Trim());
+
+            // At a time speed of 1 the next step is a minute away. What has been set in the menu a second before has to be in what is kept all the same.
+            // (One step further each time: every second of them is one after which the state is copied anyhow.)
+            // (And one of the new weather's own controls with it, where the build has them. They are the owner's and not the world's, and so not in the file: the steps taken again have to go by them as they stand.)
+            FieldInfo control = typeof(WeatherState).GetField("ModelRising", BindingFlags.Public | BindingFlags.Static);
+            float deep = WeatherState.WeatherDepth;
+            int same = 0;
+            float[] moved = { 1.15f, 1.3f, 1.1f, 0.9f, 1.2f, 1f };
+            foreach (float by in moved)
+            {
+                WeatherState.SkySpeed = 60f;
+                WeatherMap.TestPassTo(WeatherMap.TestModelClock + WeatherMap.TestModelStep);
+                WeatherState.SkySpeed = 1f;
+                WeatherMap.TestPass(1.5);
+                WeatherState.WeatherDepth = deep * by;
+                if (control != null) control.SetValue(null, 2f - by);
+                WeatherMap.TestPass(1.5);
+                shown = WeatherMap.TestShown();
+                cells = WeatherMap.TestCells(place, out lines);
+                WeatherMap.TestLeave();
+                WorldAt(WeatherMap.TestWorld);
+                AnotherInHand();
+                if (WeatherMap.TestCome() && WeatherMap.TestShown() == shown && WeatherMap.TestCells(place, out back) == cells) same++;
+            }
+            Expect("at a time speed of 1, the weather's depth" + (control != null ? " and how hard air rises" : "") + " moved in the menu and the planet left a second later: it is seen as it was, with the same cells (" + same + " times of " + moved.Length + ")", same == moved.Length);
+            WeatherState.SkySpeed = 240f;
+            Leave();
+            WeatherMap.TestLeave();
+
+            // Each world has its own.
+            string other = World("Another world");
+            Come(other, "Another world", out session);
+            WorldAt(5000.0);
+            WeatherMap.TestCome();
+            string otherFirst = WeatherMap.TestState();
+            Expect("another world, with the same planet in it, has its own weather from the start", otherFirst != first && WeatherMap.TestLows() != lows);
+            Say("         the strongest lows after the run-in, degrees north and east: " + lows + " | there: " + WeatherMap.TestLows());
+            Leave();
+            WeatherMap.TestLeave();
+            Come(other, "Another world", out session);
+            Expect("begun once more it has the same again, to the bit", !WeatherMap.TestCome() && WeatherMap.TestState() == otherFirst);
+            Leave();
+            WeatherMap.TestLeave();
+
+            Unusable(folder, file);
+            Switched();
+        }
+        finally
+        {
+            WeatherMap.TestLeave();
+            Sky.TestNew = newWeather;
+            WeatherState.SkySpeed = speed;
+            ClearAside();
+            Logged();
+        }
+    }
+
+    static bool Has(byte[] all, byte[] part)
+    {
+        for (int at = 0; at + part.Length <= all.Length; at++)
+        {
+            int n = 0;
+            while (n < part.Length && all[at + n] == part[n]) n++;
+            if (n == part.Length) return true;
+        }
+        return false;
+    }
+
+    // A file that the new weather cannot be taken up from: it begins afresh, with one line in the log, and the save is left alone.
+    static void Unusable(string folder, byte[] good)
+    {
+        MySession session;
+        string why;
+        WorldFile whole = WorldFile.Read(good, out why);
+        WorldFile.Section section = whole.Sections.First(one => one.Name.StartsWith("air/", StringComparison.Ordinal));
+        byte[] plain = section.Unpacked(out why), flipped = (byte[])good.Clone(), none = (byte[])plain.Clone();
+        flipped[good.Length / 2] ^= 4;
+        Func<int, byte[], byte[]> with = delegate (int version, byte[] state) { var made = new WorldFile { World = whole.World, Played = whole.Played, Written = whole.Written, Build = whole.Build, Seed = whole.Seed }; made.Sections.Add(WorldFile.Section.Of(section.Name, version, state)); return made.ToBytes(); };
+        var bad = new Dictionary<string, byte[]>
+        {
+            { "damaged", flipped }, { "cut short", good.Take(good.Length / 3).ToArray() }, { "its part cut short", with(section.Version, plain.Take(plain.Length / 2).ToArray()) },
+            { "of a newer build", with(section.Version + 1, plain) }, { "of an older layout", with(section.Version - 1, plain) }, { "of a planet two metres larger", good }
+        };
+        foreach (KeyValuePair<string, byte[]> one in bad)
+        {
+            File.WriteAllBytes(Ours(folder), one.Value);
+            float radius = Sky.TestRadius;
+            if (one.Key.Contains("larger")) Sky.TestRadius = radius + 2f;
+            Logged();
+            Come(folder, "New weather", out session);
+            bool goesOn = WeatherMap.TestCome(true);
+            Sky.TestRadius = radius;
+            string[] log = Logged().Split('\n').Where(l => l.Contains("egins afresh")).ToArray();
+            Expect(one.Key + ": it begins afresh, with one line in the log, and the save is left alone", !goesOn && log.Length == 1 && Same(File.ReadAllBytes(Ours(folder)), one.Value));
+            if (log.Length > 0) Say("         log: " + log[0].Substring(log[0].IndexOf("World store", StringComparison.Ordinal)).Trim().Replace(_work, "..."));
+            WeatherMap.TestLeave();
+            Leave();
+        }
+
+        // A number that is none, and an error that comes a second time.
+        File.WriteAllBytes(Ours(folder), good);
+        Come(folder, "New weather", out session);
+        bool there = WeatherMap.TestCome();
+        WeatherMap.TestSpoilNew();
+        Save(session, "bad");
+        Leave();
+        WeatherMap.TestLeave();
+        Logged();
+        Come(folder, "New weather", out session);
+        Expect("with a number in it that is none it begins afresh", there && !WeatherMap.TestCome(true) && Logged().Contains("there are numbers in it that are none"));
+        Leave();
+
+        File.WriteAllBytes(Ours(folder), good);
+        Come(folder, "New weather", out session);
+        WeatherMap.TestCome();
+        Sky.TestFaultClock = 1000f;
+        Faults.Stop(Faults.NewModel, new InvalidOperationException("made for the check"));
+        Save(session, "4");
+        Expect("stopped once on an error, it is kept, and is tried from there", Air(folder) != null);
+        Sky.TestFaultClock = 1010f;
+        bool waits = Faults.Holds(Faults.NewModel);
+        Faults.Stop(Faults.NewModel, new InvalidOperationException("made for the check"));
+        Save(session, "5");
+        Sky.TestFaultClock = 0f;
+        Expect("stopped twice, it is not", !waits && Air(folder) == null);
+        Faults.Clear(Faults.NewModel);
+        Leave();
+        WeatherMap.TestLeave();
+        Logged();
+    }
+
+    // From the one weather to the other and back, with saves in between, on the threads they have in the game.
+    static void Switched()
+    {
+        Say("The switch between the two weathers, with saves in between:");
+        CultureInfo c = CultureInfo.InvariantCulture;
+        string folder = World("Switched");
+        MySession session;
+        bool goesOn;
+        Come(folder, "Switched", out session);
+        Sky.TestNew = -1f;
+        WeatherMap.TestKeep(60, out goesOn);
+        string old = WeatherMap.TestStep(0);
+        Save(session, "1");
+        Expect("with the old weather a save has that alone (" + Holds(folder) + ")", Holds(folder) == "weather");
+
+        WeatherState.SkySpeed = 5000f;
+        WeatherMap.TestSwitch(true);
+        bool running = Until(() => WeatherMap.TestStepsToGo > 0, 30.0);
+        Save(session, "2");
+        Expect("switched to the new one and saved while that is being run in, it has the old one as it stood (" + WeatherMap.TestStepsToGo + " steps to go: " + Holds(folder) + ")", running && Holds(folder) == "weather");
+        bool seen = Until(() => WeatherMap.TestIsSeen, 60.0);
+        var copied = new List<double>();
+        for (int n = 0; n < 100; n++) { Thread.Sleep(7); double took = WeatherMap.TestCopy(); if (took >= 0.0) copied.Add(took); }
+        double clock = WeatherMap.TestModelClock;
+        Thread.Sleep(300);
+        bool steps = WeatherMap.TestModelClock > clock;
+        copied.Sort();
+        Expect("a hundred copies for a save, taken on this thread while the model steps as fast as it can: " + (copied.Count == 0 ? "none" : copied[copied.Count / 2].ToString("0.000", c) + " ms in the middle, " + copied[copied.Count - 1].ToString("0.000", c) + " at the most")
+            + " (under 3 is wanted)", seen && steps && copied.Count == 100 && copied[99] < 3.0);
+        WeatherState.SkySpeed = 0f;
+        Thread.Sleep(700);
+        string shown = WeatherMap.TestShown();
+        Save(session, "3");
+        Expect("saved with the new one, it has both (" + Holds(folder) + ")", Holds(folder) == "air, weather" && WeatherMap.TestShown() == shown);
+
+        WeatherMap.TestSwitch(false);
+        string now = WeatherMap.TestStep(0);
+        Expect("switched back, the old one goes on from where it stood (" + now + ")", !WeatherMap.TestIsNew && now == old);
+        Save(session, "4");
+        Expect("saved then, it still has both", Holds(folder) == "air, weather");
+        WeatherMap.TestSwitch(true);
+        Expect("switched on again, the new one stands as it was seen last", Until(() => WeatherMap.TestIsSeen, 30.0) && WeatherMap.TestShown() == shown);
+        WeatherMap.TestSwitch(false);
+        Leave();
+        WeatherMap.TestLeave();
+
+        Come(folder, "Switched", out session);
+        now = WeatherMap.TestKeep(1, out goesOn);
+        Expect("loaded with the old weather, that goes on from the save (" + now + ")", goesOn && now == old);
+        Leave();
+        WeatherMap.TestLeave();
+        Sky.TestNew = 1f;
+        Come(folder, "Switched", out session);
+        Expect("loaded with the new one, that stands as it was seen before it was switched off", WeatherMap.TestCome() && WeatherMap.TestShown() == shown);
+        for (int n = 0; n < 12; n++) Save(session, "again");
+        copied.Clear();
+        foreach (string line in Logged().Split('\n').Where(l => l.Contains("copied out in "))) copied.Add(double.Parse(Between(line, "copied out in ", " ms"), CultureInfo.InvariantCulture));
+        copied.Sort();
+        Say("         twelve saves: copied out on the game's thread in " + Show(copied));
+        Leave();
+        WeatherMap.TestLeave();
+        Logged();
+    }
+
     // Today's weather model, on the made-up planet of the checks, in a made-up world.
     static void TheWeather()
     {
@@ -1273,7 +1621,7 @@ Add-Type -OutputType ConsoleApplication -OutputAssembly $program -ReferencedAsse
 # (The player's own folders are only looked at here, to say that nothing in them changed.)
 $own = { @("Saves", "WeatherSurfaces\worlds") | ForEach-Object { $p = Join-Path $env:APPDATA "SpaceEngineers\$_"; if (Test-Path $p) { Get-ChildItem $p -Directory -Recurse -Depth 1 | ForEach-Object { $_.FullName + " " + $_.LastWriteTimeUtc.Ticks } } } }
 $before = (& $own) -join "`n"
-$said = @(& $program $GameBin $work)
+$said = @(& $program $GameBin $work $Only)
 $code = $LASTEXITCODE
 $after = (& $own) -join "`n"
 $said | Select-Object -First ([Math]::Max($said.Count - 1, 0)) | ForEach-Object { Write-Output $_ }

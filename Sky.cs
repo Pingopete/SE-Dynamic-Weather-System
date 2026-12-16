@@ -1578,6 +1578,12 @@ float Ridge(float3 p, int looks)
     // map is too coarse to say just where a far ridge's top is, and a hard edge from it, asked
     // for from a slightly different place in every pixel, came out as a scatter of dark specks.)
     float blocked = 0.0, reach = 200.0, gone = 0.0, allowed = 120.0 * scaled2.y, softest = 300.0 * scaled2.y;
+#ifdef NEW_WEATHER
+    // (Fog lies on the ground, and a valley can be lower than the map has it. So a place low down is asked about from as far over the ground there as the two allowances reach: with the sun
+    // lower than forty-five degrees level ground threw a shadow on everything within 270 m of itself, and in fog by day it was as dark as at dusk.)
+    float from0 = length(rel);
+    q += rel / from0 * max(Lift.SampleLevel(Round, MapPlace(rel / from0), 0.0).r * rise.x + allowed + 0.5 * softest - (from0 - tuneF.y), 0.0);
+#endif
     [loop] for (int j = 0; j < looks; j++)
     {
         gone += reach * (further - 1.0);
@@ -6124,14 +6130,15 @@ float4 PSVolumeCopy(VOut i) : SV_Target
                 return;
 
             _slid = to;
-            int share = (int)(to * 256f + 0.5f);
-            byte[] from = From, latest = Latest, shown = Cells;
-            Parallel.For(0, 64, part =>
+            // (Eight numbers at a time, on this thread. Shared out among many threads it waited for the slowest of them, which on a
+            // busy machine held the picture up for twenty milliseconds and more; this is a third of one, every time.)
+            ulong share = (ulong)(to * 256f + 0.5f), rest = 256UL - share, every = 0x00FF00FF00FF00FFUL;
+            fixed (byte* from = From, latest = Latest, shown = Cells)
             {
-                int begin = (int)((long)shown.Length * part / 64), end = (int)((long)shown.Length * (part + 1) / 64);
-                for (int n = begin; n < end; n++)
-                    shown[n] = (byte)(from[n] + (((latest[n] - from[n]) * share) >> 8));
-            });
+                ulong* a = (ulong*)from, b = (ulong*)latest, c = (ulong*)shown;
+                for (int n = 0, count = Cells.Length / 8; n < count; n++)
+                    c[n] = ((a[n] & every) * rest + (b[n] & every) * share >> 8 & every) | ((a[n] >> 8 & every) * rest + (b[n] >> 8 & every) * share & ~every);
+            }
 
             if (to >= 1f)
                 System.Buffer.BlockCopy(Latest, 0, Cells, 0, Latest.Length);    // exactly the newest at the end, with nothing lost to rounding
@@ -7501,9 +7508,12 @@ float4 PSVolumeCopy(VOut i) : SV_Target
             {
                 // Stopped, and tried again later (see Faults). Everything is let go and what is remembered of the map is
                 // forgotten, as Reset does, so the next try sets itself up from nothing.
-                string then = Faults.Stop(Faults.Clouds, ex);
-                Plugin.Log("Cloud drawing stopped. " + then + " " + ex);
-                Status = "Clouds: " + Faults.Says(Faults.Clouds);
+                // (With the new weather in, it is the one that goes first, and the old takes its place in the next frame. If the fault
+                // was not the new one's, the old stops on it there.)
+                bool ofNew = _newIn && NewWeather.On;
+                string then = Faults.Stop(ofNew ? Faults.NewClouds : Faults.Clouds, ex);
+                Plugin.Log((ofNew ? "The new cloud stopped, and with it the new weather. " : "Cloud drawing stopped. ") + then + " " + ex);
+                Status = "Clouds: " + Faults.Says(ofNew ? Faults.NewClouds : Faults.Clouds);
                 Forget();
             }
         }
@@ -7631,6 +7641,9 @@ float4 PSVolumeCopy(VOut i) : SV_Target
         //   TestSunUp     degrees the sun stands over the horizon where the camera is, if set; TestSunAside  degrees it stands to the right of straight ahead.
         //   TestRaw       1 (with TestGain): the light of the picture is also written as it is, before it is brought down to 255 steps: <name>.raw, three floats a pixel, and the ground
         //                 is lit by the sun as our air leaves it there, by the angle it comes in at, not evenly (tools\air-check.ps1 puts our sky beside the game's own from these).
+        //   TestScreen    1: the picture as the player sees it, with the game's own exposure and its way of bringing light down to what a screen shows (TourScreen.cs). Otherwise it is the plain light, cut off
+        //                 at the top: good for comparing two builds, and for telling how far apart two lights are, but far darker in the dark than the game.
+        public static float TestScreen = 0f;
         public static float TestSunUp = -999f, TestSunAside = 90f, TestRaw = 0f;
         public static float TestTerrain = 0f, TestRelief = 2000f, TestHillWide = 20000f, TestFlatten = 0f, TestAverage = 0f, TestShadow = 0f, TestTruthLooks = 256f, TestFarFrom = 40000f, TestFarTo = 150000f, TestFarWide = 0f, TestFarCover = 0.9f;
         private static double _walkMs;
@@ -8308,6 +8321,8 @@ float4 PSVolumeCopy(VOut i) : SV_Target
                 smallWide = (wide + block - 1) / block;
                 smallTall = (tall + block - 1) / block;
                 rounds = Math.Min(Math.Max(rounds, 2 * block * block + (int)(3f * trueFrames)), 400);
+                if (Tour.Now != null && Tour.Rounds > 0)
+                    rounds = Tour.Rounds;
             }
             float[] lightSum = flicker ? new float[wide * tall] : null, lightSquares = flicker ? new float[wide * tall] : null, lightLast = flicker ? new float[wide * tall] : null, lightMoved = flicker ? new float[wide * tall] : null;
             string flickerSaid = "", partsSaid = "";
@@ -8483,6 +8498,13 @@ float4 PSVolumeCopy(VOut i) : SV_Target
                     // just above the tops: as much higher or lower than there as the planet's weather is deeper or shallower, or the view from the
                     // ground of a 10 km planet, whose cloud begins 10 m up, would be from well inside the cloud.)
                     float height = place == 0 ? 1.5f * low : place == 2 ? baseHeight + depthOfCloud + 1200f * use.Planet.AirDepth : 150f * use.Planet.AirDepth;
+                    // (Under the new weather's thickest cloud one stands on its own ground: 150 m over the low ground was inside the mountains the rain falls on, in the dark.)
+                    if (place == 3 && NewWeather.On)
+                    {
+                        WeatherMap.TourGround(out_, out float stands, out _);
+                        height += Math.Max(stands, 0f);
+                    }
+
                     float pitch = MathHelper.ToRadians(place == 0 ? -90f : place == 2 ? -12f : place == 3 ? 35f : 18f);
                     Vector3 forward = Vector3.Normalize(east * (float)Math.Cos(pitch) + out_ * (float)Math.Sin(pitch));
                     // (How many times narrower than its usual angle the view is.)
@@ -8522,9 +8544,21 @@ float4 PSVolumeCopy(VOut i) : SV_Target
                         forward = Vector3.Normalize(north * (float)Math.Cos(pitch) + out_ * (float)Math.Sin(pitch));
                     }
 
+                    // (A place of the tour: its own camera, the model's ground to stand on and the model's sun. See TourPlaces.cs.)
+                    TourView tour = Tour.Now;
+                    if (tour != null)
+                    {
+                        out_ = tour.Foot;
+                        east = Vector3.Normalize(new Vector3(-out_.Z, 0f, out_.X));
+                        north = Vector3.Cross(east, out_);
+                        height = tour.Height;
+                        forward = tour.Forward;
+                        lensBy = tour.Lens;
+                    }
+
                     // (Looking straight up or down there is no telling right from left by which way is up: north is used.)
                     float upness = Vector3.Dot(forward, out_);
-                    Vector3 right = Vector3.Normalize(Vector3.Cross(forward, place == 0 ? north : Math.Abs(upness) > 0.999999f ? north * -Math.Sign(upness) : out_));
+                    Vector3 right = Vector3.Normalize(Vector3.Cross(forward, tour != null && tour.Up != Vector3.Zero ? tour.Up : place == 0 ? north : Math.Abs(upness) > 0.999999f ? north * -Math.Sign(upness) : out_));
                     Vector3 up = Vector3.Cross(right, forward);
                     // The weather for whatever is drawn from the conditions: a made-up scene round what the picture looks at (TestScene), or today's model.
                     ConditionScenes.ForPicture(stormView ? stormWay : out_, right, low, depthOfCloud);
@@ -8549,7 +8583,10 @@ float4 PSVolumeCopy(VOut i) : SV_Target
                         sun = Vector3.Normalize(out_ * (float)Math.Sin(sunUp) + (right * (float)Math.Sin(aside) + Vector3.Cross(out_, right) * (float)Math.Cos(aside)) * (float)Math.Cos(sunUp));
                     }
 
-                    bool floaty = TestGain > 0f, wall = TestWall > 0f, solid = wall || terrainOn;
+                    if (tour != null)
+                        sun = tour.Sun;
+
+                    bool floaty = TestGain > 0f || TestScreen > 0.5f, wall = TestWall > 0f, solid = wall || terrainOn || tour != null;
                     // The block of sky the cloud's shape is kept in, if one is asked for: over the made-up storm, as tall as the weather.
                     bool shapeOn = stormView && TestShape > 0f;
                     float shapeHalf = Math.Max(TestShapeWide, 500f), shapeHigh = depthOfCloud + WeatherMap.GroundLift + use.DryLift;
@@ -8651,6 +8688,12 @@ float4 PSVolumeCopy(VOut i) : SV_Target
                                 Array.Clear(wallDepths, 0, wallDepths.Length);
                             StandInGround(wide, tall, -middleExact, right, up, forward, lensX, lensY, low, hill, hillSpan, Math.PI * hillSpan / Math.Max(TestHillWide, 100f), TestFlatten > 0.5f, TestAverage,
                                 new Vector3D(out_.X, out_.Y, out_.Z), new Vector3D(north.X, north.Y, north.Z), new Vector3D(east.X, east.Y, east.Z), wallDepths, groundNorth, groundEast, groundArea, groundHigh, groundRaise);
+                            context.UpdateSubresource(wallDepths, wallPicture, 0, wide * 4);
+                        }
+
+                        if (tour != null && shot == 0)
+                        {
+                            tour.Ground(wallDepths, wide, tall, lensX, lensY, low);
                             context.UpdateSubresource(wallDepths, wallPicture, 0, wide * 4);
                         }
 
@@ -8912,9 +8955,13 @@ float4 PSVolumeCopy(VOut i) : SV_Target
                             shadeLaid = StandInShadow(device, context, solidView, wide, tall, shot == shots - 1 ? path : null, farView ? farAt : null, wallDepths, groundNorth, groundEast, groundArea, groundRaise);
 
                         // Something to see the cloud against: black space from orbit, a blue sky otherwise.
-                        var behindAll = TestRaw > 0.5f ? new SharpDX.Mathematics.Interop.RawColor4(0f, 0f, 0f, 1f) : TestNight > 0.5f ? new SharpDX.Mathematics.Interop.RawColor4(0.5f, 0.1f, 0.5f, 1f) : (place == 0 || WeatherState.OwnAir) ? new SharpDX.Mathematics.Interop.RawColor4(0.02f, 0.03f, 0.05f, 1f) : new SharpDX.Mathematics.Interop.RawColor4(0.16f, 0.32f, 0.62f, 1f);
+                        var behindAll = TestRaw > 0.5f || TestScreen > 0.5f ? new SharpDX.Mathematics.Interop.RawColor4(0f, 0f, 0f, 1f) : TestNight > 0.5f ? new SharpDX.Mathematics.Interop.RawColor4(0.5f, 0.1f, 0.5f, 1f) : (place == 0 || WeatherState.OwnAir) ? new SharpDX.Mathematics.Interop.RawColor4(0.02f, 0.03f, 0.05f, 1f) : new SharpDX.Mathematics.Interop.RawColor4(0.16f, 0.32f, 0.62f, 1f);
                         context.OutputMerger.SetRenderTargets(target);
                         context.ClearRenderTargetView(target, behindAll);
+                        if (tour != null && floaty)
+                            context.UpdateSubresource(tour.PaintLight(wide, tall, 0.8f), picture, 0, wide * 16);
+                        else if (tour != null)
+                            context.UpdateSubresource(tour.Paint(wide, tall, new Vector3(0.02f, 0.03f, 0.05f)), picture, 0, wide * 4);
                         if (terrainOn)
                         {
                             // And the made-up ground: plain, a little lighter up its hills, lit by the sun where the laid shadow lets it be. (Written
@@ -9074,7 +9121,10 @@ float4 PSVolumeCopy(VOut i) : SV_Target
                         {
                         if (floaty && TestRaw > 0.5f && shot == shots - 1)
                             RawLight(path, (byte*)box.DataPointer, box.RowPitch, wide, tall, wallDepths);
-                        if (floaty)
+                        if (TestScreen > 0.5f)
+                            flickerSaid += string.Format(System.Globalization.CultureInfo.InvariantCulture, "\n  as the game shows it: the light in view is {0:0.00} on the mean (a white surface in the sun: 16; from 0.5 up every view is shown equally bright)",
+                                TourScreen.Show((byte*)box.DataPointer, box.RowPitch, wide, tall, 0.8f, solid ? wallDepths : null, pixels));
+                        else if (floaty)
                         {
                             // (Light as whole numbers, made brighter and brought down to the 255 steps the rest of this works in.)
                             for (int y = 0; y < tall; y++)
@@ -9711,6 +9761,8 @@ float4 PSVolumeCopy(VOut i) : SV_Target
         // value are far apart on the square. Made by putting them down one at a time, lowest
         // first, each in the emptiest place left (the place furthest, all told, from every one
         // already down).
+        private static byte[] _blueMade;
+
         private static byte[] MakeBlue(int side)
         {
             int count = side * side;
@@ -9986,7 +10038,7 @@ float4 PSVolumeCopy(VOut i) : SV_Target
 
             _puffView = new ShaderResourceView(device, _puff);
 
-            byte[] blue = MakeBlue(64);
+            byte[] blue = _blueMade ?? (_blueMade = MakeBlue(64));      // (worked out once: it takes fifty milliseconds, and all this is made again each time the weathers are switched)
             fixed (byte* pointer = blue)
             {
                 _blue = new Texture2D(device, new Texture2DDescription
@@ -10914,6 +10966,13 @@ private static readonly int[][] PixelOrder = MakeOrders(8);
             Dispose(ref _airCopyShader);
             Dispose(ref _volShader);
             Dispose(ref _volCopyShader);
+            Dispose(ref _softShader);
+            Dispose(ref _rainShader);
+            Dispose(ref _rainMostShader);
+            Dispose(ref _rainMapShader);
+            Dispose(ref _hereShader);
+            Dispose(ref _probeShader);
+            Dispose(ref _gatherShader);
             Dispose(ref _shadeView);
             Dispose(ref _shadeTarget);
             Dispose(ref _shade);

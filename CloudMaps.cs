@@ -240,7 +240,7 @@ namespace WeatherSurfaces
                 float big = view.Depth / CellRule.StockDepth, height = (float)(far - view.LowGround), half = HalfFor(view, far, big);
                 bool other = half != _half;
                 _half = half;
-                CloudInterval now = CloudCells.Step(view, foot, Math.Max(height - view.Floor, 0f), half, Levels, wait);
+                CloudInterval now = CloudCells.Step(view, foot, Math.Max(height - view.Floor, 0f), half, Levels, wait || !_good);
                 if (now == null)
                     return _good = false;
                 SendOn(device, context, now, wait || !_good);
@@ -394,6 +394,8 @@ namespace WeatherSurfaces
                 _next = new Sent();
             if (_next.Number != now.Number)
             {
+                // (One that was overtaken before all of it was there: there are few frames a second, and at four to a sending none would ever arrive.)
+                atOnce |= _next.Done > 0 && !_next.All;
                 _next.Number = now.Number;
                 _next.Of = now;
                 _next.From = now.From;
