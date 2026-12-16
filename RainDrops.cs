@@ -645,7 +645,8 @@ namespace WeatherSurfaces
                 want.Tops = RainTops.View;         // (what ground stands over each place of the rain: none while nothing has been read)
                 want.TopsWhere = RainTops.Where;
                 want.TopsLean = RainTops.Lean;
-                want.ShelterView = WeatherState.ShelterView;
+                want.ShelterView |= WeatherState.ShelterView;   // (or asked for already: Sky.TestShelterView)
+
 
                 DropsRun(device, context, target, ref want, depth, seen, maps, mapSettings, lines);
             }
