@@ -453,6 +453,16 @@ namespace WeatherSurfaces
             if (_died != generation)
                 return;
 
+            // (The new weather is begun again as a whole: BeginAgain. Asking Holds is what lets it be tried when its wait is over.)
+            if (_now._new)
+            {
+                if (Faults.Holds(Faults.NewModel))
+                    Status = "Weather model: " + Faults.Says(Faults.NewModel);
+                else
+                    BeginAgain();
+                return;
+            }
+
             if (Faults.Holds(Faults.ModelSteps))
             {
                 Status = "Weather model: its stepping has " + Faults.Says(Faults.ModelSteps);
@@ -520,6 +530,7 @@ namespace WeatherSurfaces
             LetGo();
             // (A stepping thread that had stopped belonged to the model now let go: there is nothing left of it to retry.)
             Faults.Clear(Faults.ModelSteps);
+            Faults.Clear(Faults.NewModel);
             Status = status;
             HereValid = false;
             _planet = null;
@@ -533,6 +544,10 @@ namespace WeatherSurfaces
 
         private static void Begin(MyPlanet planet)
         {
+            // (Straight from another planet's weather: a stop belonged to that one. Not after a hot reload, when nothing is in hand yet
+            // and a stop handed over is to be kept; and before Keep, which forgets a kept state that has stopped the weather twice.)
+            if (_planet != null && !ReferenceEquals(_planet, planet))
+                Faults.Clear(Faults.NewModel);
             _generation++;
             _died = -1;
             _planet = planet;

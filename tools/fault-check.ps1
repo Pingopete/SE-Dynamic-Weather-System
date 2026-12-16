@@ -10,10 +10,10 @@
 #     until it is told to try again (Faults.RetryAll, which the menu's Retry button and /ws retry call).
 # The light volume, the air grid and the falling drops are drawn for real (the made-up storm, place 5): while stopped the picture must be
 # the one with that part switched off, and after the retry it must be the ordinary picture again, pixel for pixel.
-# The new weather system's cloud is drawn for real as well (with Sky.TestNew, over a made-up scene): while it is stopped
-# the picture must be today's, and after the retry the new one's again, pixel for pixel.
-# The weather model's stepping thread is run for real too: it is made to die, is seen to be started again by the
-# game thread's watch, and is seen to step the weather afterwards. And the record of what lies on the ground: while it is
+# The weather's cloud is drawn for real as well (over a made-up scene): while it is stopped no cloud is drawn and the rest
+# of the sky is (there is no other weather to fall back on), and after the retry the picture is the cloud's again, pixel for pixel.
+# The weather model's stepping thread is run for real too (WeatherMap.StopCheck): it is made to die, the weather is seen to
+# stand still and still be drawn, and the game thread's watch is seen to leave it for five seconds and then begin it again. And the record of what lies on the ground: while it is
 # stopped what lies there must stay as it was.
 # The cloud drawing, cloud shadow in the game's sunlight, the weather model's update and the survey of the ground need the
 # game to do their real work, so for those the check goes as far as the fault and the retry and no further.
@@ -302,79 +302,49 @@ public static class WsFaultCheck
         held.SetValue(null, hadPacked);
         RetryAll();
 
-        // ---- the new weather system's cloud, drawn -----------------------------------------------------------------------
-        // (Thrown from its maps. The picture in which it is thrown has a sky with no cloud; from the next on the old weather is drawn, until it is tried again.)
-        Say("the new weather system's cloud:");
+        // ---- the weather's cloud, drawn ------------------------------------------------------------------------------
+        // (Thrown from its maps. From then on no cloud is drawn, and everything else of the sky is, until it is tried again: there is no other weather to fall back on.)
+        Say("the weather's cloud:");
         object newClouds = Part("NewClouds");
-        SetSky("TestScene", 10f);
-        SetSky("TestNew", -1f);
-        string today = take("new-off");
         SetSky("TestNew", 1f);
+        SetSky("TestScene", 1f);
+        string clear = take("new-clear");
+        SetSky("TestScene", 10f);
         string other = take("new-on");
-        int differs = Differing(today, other);
-        Must(differs > 0, "the picture is another with it switched on (" + differs + " pixels differ)");
-        Must(Differing(other, take("new-again")) == 0, "and it comes out the same twice");
+        int differs = Differing(clear, other);
+        Must(differs > 0, "the made-up storms are drawn (" + differs + " pixels differ from the clear scene)");
+        Must(Differing(other, take("new-again")) == 0, "and they come out the same twice");
         Fault(12, 1);
         take("new-thrown");
         Must(Stopped(newClouds) && Times(newClouds) == 1 && GetSky("TestFaultTimes") == 0f && (Message(newClouds) ?? "").IndexOf("made for the test", StringComparison.Ordinal) >= 0,
             "the fault stops it, with the message (" + Message(newClouds) + ")");
         Must(Written() == written, "the settings file would be written the same");
-        Must(Differing(take("new-stopped"), today) == 0, "while it is stopped the picture is today's, pixel for pixel");
+        string none = take("new-stopped");
+        int gone = Differing(none, other);
+        Must(gone > 0 && !Stopped(Part("Clouds")), "while it is stopped no cloud is drawn, and the sky is (" + gone + " pixels differ from the storms; " + Differing(none, clear) + " from the clear scene, whose air is another)");
         Wait(4f);
-        Must(Differing(take("new-still"), today) == 0 && Stopped(newClouds), "4 s on it is still stopped");
+        Must(Differing(take("new-still"), none) == 0 && Stopped(newClouds), "4 s on it is still stopped, and the picture the same");
         Wait(2f);
-        Must(Differing(take("new-back"), other) == 0 && !Stopped(newClouds) && Times(newClouds) == 1, "6 s on it is tried again and runs, and the picture is the new one, pixel for pixel");
+        Must(Differing(take("new-back"), other) == 0 && !Stopped(newClouds) && Times(newClouds) == 1, "6 s on it is tried again and runs, and the picture is the cloud's again, pixel for pixel");
         Wait(200f);
-        Ladder("New weather system", newClouds, 12, "SkyModel", written, delegate { take("new-ladder"); });
-        Must(Differing(take("new-retried"), other) == 0, "after Retry the picture is the new one again, pixel for pixel");
+        Ladder("The weather's cloud", newClouds, 12, "SkyModel", written, delegate { take("new-ladder"); });
+        Must(Differing(take("new-retried"), other) == 0, "after Retry the picture is the cloud's again, pixel for pixel");
         SetSky("TestNew", 0f);
         SetSky("TestScene", 0f);
-        Must(Differing(take("plain-after"), plain) == 0, "and with it put back as it was, the ordinary picture is the one it was at the start");
+        Must(Differing(take("plain-after"), plain) == 0, "and with the scene put back as it was, the ordinary picture is the one it was at the start");
 
         // ---- the weather model's stepping thread -----------------------------------------------------------------------
+        // (Run inside the plugin, where its fields can be seen: WeatherMap.StopCheck. Each of its lines is one test here.)
         Say("the weather model's stepping thread:");
-        object steps = Part("ModelSteps");
-        FieldInfo generationField = Need(_map.GetField("_generation", All), "WeatherMap._generation");
-        FieldInfo clockField = Need(_map.GetField("_clock", All), "WeatherMap._clock");
-        FieldInfo owedField = Need(_map.GetField("_owed", All), "WeatherMap._owed");
-        FieldInfo diedField = Need(_map.GetField("_died", All), "WeatherMap._died");
-        object timeLock = Need(_map.GetField("Time", All), "WeatherMap.Time").GetValue(null);
-        MethodInfo run = Need(_map.GetMethod("Run", All), "WeatherMap.Run");
-        MethodInfo watch = Need(_map.GetMethod("Watch", All), "WeatherMap.Watch");
-        // (The clock, the time owed and the stepping belong to one planet's weather, which is an object: the one in hand,
-        // the made-up planet's from the start of this check.)
-        object weather = Need(Need(_map.GetField("_now", All), "WeatherMap._now").GetValue(null), "the weather in hand");
-        int generation = (int)generationField.GetValue(null);
-        double planetTime = (double)clockField.GetValue(weather);
-
-        Fault(6, 1);
-        var first = new Thread(delegate () { run.Invoke(weather, new object[] { generation, (ulong)12345, false }); }, 64 * 1024 * 1024);
-        first.IsBackground = true;
-        first.Start();
-        Must(first.Join(20000), "the stepping thread ends when its work throws (it does not take the game down)");
-        Must(Stopped(steps) && Times(steps) == 1 && (Message(steps) ?? "").IndexOf("made for the test", StringComparison.Ordinal) >= 0 && (int)diedField.GetValue(null) == generation,
-            "its death is marked: stopped, with the message (" + Message(steps) + ")");
-        Must(Setting("SkyModel") && Written() == written, "skyModel is still on, and the settings file would be written the same");
-        status = (string)_map.GetField("Status", All).GetValue(null);
-        Must(status != null && status.IndexOf("STOPPED", StringComparison.Ordinal) >= 0, "the model's line in the menu says so (" + status + ")");
-        Wait(4f);
-        watch.Invoke(null, null);
-        Must(Stopped(steps) && (int)diedField.GetValue(null) == generation, "4 s on, the game thread's watch leaves it stopped");
-        Wait(2f);
-        lock (timeLock) owedField.SetValue(weather, 120.0 * 3 + 1);       // three steps of the planet's time are owed
-        watch.Invoke(null, null);
-        Must(!Stopped(steps) && (int)diedField.GetValue(null) == -1, "6 s on, the watch starts another thread");
-        bool stepped = false;
-        for (int n = 0; n < 600 && !stepped; n++)
+        string stepping = (string)Need(_map.GetMethod("StopCheck", All), "WeatherMap.StopCheck").Invoke(null, null);
+        foreach (string line in stepping.Split('\n'))
         {
-            Thread.Sleep(100);
-            stepped = (double)clockField.GetValue(weather) >= planetTime + 359.0;
+            string one = line.Trim();
+            if (one.Length == 0) continue;
+            bool ok = one.StartsWith("ok", StringComparison.Ordinal);
+            Must(ok, one.Substring(ok ? 2 : 5).Trim());
         }
-        Must(stepped, "the new thread steps the weather (planet time went from " + planetTime.ToString("0") + " s to " + ((double)clockField.GetValue(weather)).ToString("0") + " s)");
-        Must(!Stopped(steps) && Times(steps) == 1, "and it is running, not stopped");
-        // (The model is let go, which ends the thread: the generation it belongs to is over.)
-        generationField.SetValue(null, generation + 1);
-        Must(Written() == written, "at the end the settings file would still be written exactly as at the start");
+        Must(Setting("SkyModel") && Written() == written, "at the end skyModel is still on, and the settings file would be written exactly as at the start");
     }
 
     // Arguments for a call that has to get past a test for nothing being there: objects never set up for the graphics

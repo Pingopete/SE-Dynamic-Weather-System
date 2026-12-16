@@ -7260,12 +7260,11 @@ float4 PSVolumeCopy(VOut i) : SV_Target
             {
                 // Stopped, and tried again later (see Faults). Everything is let go and what is remembered of the map is
                 // forgotten, as Reset does, so the next try sets itself up from nothing.
-                // (With the new weather in, it is the one that goes first, and the old takes its place in the next frame. If the fault
-                // was not the new one's, the old stops on it there.)
-                bool ofNew = _newIn && NewWeather.On;
-                string then = Faults.Stop(ofNew ? Faults.NewClouds : Faults.Clouds, ex);
-                Plugin.Log((ofNew ? "The new cloud stopped, and with it the new weather. " : "Cloud drawing stopped. ") + then + " " + ex);
-                Status = "Clouds: " + Faults.Says(ofNew ? Faults.NewClouds : Faults.Clouds);
+                // (Whichever weather is drawn: there is no other drawing to fall back on. The weather's own cloud, its maps and cells, stops
+                // by itself in CloudsRun, and then the sky is drawn without cloud.)
+                string then = Faults.Stop(Faults.Clouds, ex);
+                Plugin.Log("Cloud drawing stopped. " + then + " " + ex);
+                Status = "Clouds: " + Faults.Says(Faults.Clouds);
                 Forget();
             }
         }
