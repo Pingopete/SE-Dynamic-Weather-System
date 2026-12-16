@@ -147,7 +147,8 @@ namespace WeatherSurfaces
                     double copy = TestTook(device, context, () => context.CopyResource(picture, scrap));
                     double all = TestTook(device, context, () => DropsRun(device, context, into, ref want, solid, _testBehindView, null, null, lines));
                     double found = TestTook(device, context, () => TestFind(device, context, ref want, solid, lines));
-                    _fallsSaid += string.Format(CultureInfo.InvariantCulture, "\n  the drops: {0:0.000} ms, of which finding and lighting them {1:0.000}; the copy of the picture {2:0.000}", all, found, copy);
+                    double map = TestShower < 0f ? TestTook(device, context, () => TestRainMap(device, context, use)) : 0.0;
+                    _fallsSaid += string.Format(CultureInfo.InvariantCulture, "\n  the drops: {0:0.000} ms, of which finding and lighting them {1:0.000}; the copy of the picture {2:0.000}; the map of the rain round the camera {3:0.000}", all, found, copy, map);
                 }
             }
 
