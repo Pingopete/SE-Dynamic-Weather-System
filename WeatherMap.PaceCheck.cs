@@ -28,7 +28,7 @@ namespace WeatherSurfaces
             public WeatherMap Weather;
             public readonly List<Seen> All = new List<Seen>();
             public readonly List<KeyValuePair<double, double>> Suns = new List<KeyValuePair<double, double>>();     // at each step: when, and how far the sun it was made under is from where the world's will be when what is shown comes to it
-            public int Steps;
+            public int Steps, Leaves;       // the steps so far, and after which of them the planet is left (0: never)
 
             private long _ticks = Stopwatch.GetTimestamp(), _frame;
             private readonly long _began;
@@ -54,7 +54,8 @@ namespace WeatherSurfaces
 
             public override void Stepped()
             {
-                Steps++;
+                if (++Steps == Leaves)
+                    _generation++;
                 if (Conditions.Stands(0L, Seed, _ticks, out double shown, out _))
                     Suns.Add(new KeyValuePair<double, double>(Seconds, Weather._sky.WorldAt(shown) - World));
                 Go(StepTakes);
@@ -247,6 +248,26 @@ namespace WeatherSurfaces
                         cover += again._air.Cover[at] * FineCos[at / FineW] / (FN * 0.6366);
                     Line(Math.Abs(seen - before - away) < 0.05 && cover > 0.02 && cover < 0.95, "left for " + away.ToString("#,0", c) + " s and come back to, it is " + (seen - before).ToString("#,0", c) + " s later there, after "
                         + again._runInWhole + " quick steps; cloud over " + (100.0 * cover).ToString("0", c) + "% of it");
+                    Look(after, after.All[0].At, 18.0, 1.0, "and at time speed 1");
+                }
+
+                // One left in the middle of its first quick steps, and come back to at once: it goes on with the rest of them.
+                {
+                    var first = new MadeUpTime { World = time.World, Leaves = 30 };
+                    WeatherMap begun = Unbegun(first);
+                    _now = begun;
+                    Conditions.Clear();
+                    bool done = begun.Prepared(_generation);
+                    var left = new Left { Key = 0L, Seed = begun._seed, Radius = begun._radius, World = first.World, Packed = Press(begun.Pack()) };
+                    var after = new MadeUpTime { World = first.World };
+                    WeatherMap again = Unbegun(after);
+                    again._from = left;
+                    _now = again;
+                    again.Prepared(_generation);
+                    double beside = again._sky.WorldAt(again._clock + again._owed) - after.World;
+                    again.Passes(20.0);
+                    Line(!done && first.Steps == 30 && Math.Abs(30 + again._runInWhole - begun._runInWhole) <= 1 && Math.Abs(beside) < 0.05 && again._ordinary > 0f, "left after 30 of its " + begun._runInWhole + " quick steps and come back to at once, it goes on with "
+                        + again._runInWhole + "; the world's clock, laid beside it, is " + beside.ToString("0.000", c) + " s off");
                     Look(after, after.All[0].At, 18.0, 1.0, "and at time speed 1");
                 }
 
