@@ -7465,6 +7465,7 @@ float4 PSVolumeCopy(VOut i) : SV_Target
             return (h & 0x8000) != 0 ? -v : v;
         }
         private static int _walkTimed;
+        private static double _drawNewMs;        // (offline, TestTime: the new drawing's own passes, ms a frame)
         private static double _walkLeast;       // (the quickest of them: the card slows its clock down when it has little to do. TestTime over 1: the walk is drawn so many times over for each reading, which keeps it awake)
 
         // A direction turned about another by an angle.
@@ -8047,6 +8048,7 @@ float4 PSVolumeCopy(VOut i) : SV_Target
             }
             float[] lightSum = flicker ? new float[wide * tall] : null, lightSquares = flicker ? new float[wide * tall] : null, lightLast = flicker ? new float[wide * tall] : null, lightMoved = flicker ? new float[wide * tall] : null;
             string flickerSaid = "", partsSaid = "", nearSaid = "";
+            _drawNewMs = 0.0;
             bool dusk = place == 4;
             if (dusk)
                 place = 2;
@@ -8715,6 +8717,31 @@ float4 PSVolumeCopy(VOut i) : SV_Target
                                 drawing.WasBack = -forward;
                             }
 
+                            // (TestTime: the new drawing's own passes, the lay over the world left out, timed on the card over so many frames after
+                            // the picture's own, each with nothing waited for inside it. The map goes on taking photographs meanwhile, as in the game.)
+                            if (TestTime > 0.5f && shot == shots - 1)
+                            {
+                                int times = Math.Max((int)TestTime, 1);
+                                CloudDraw.Timing = true;
+                                try
+                                {
+                                    using (var done = new Query(device, new QueryDescription { Type = QueryType.Event }))
+                                    {
+                                        for (int lap = 0; lap < 2; lap++)
+                                        {
+                                            context.End(done);
+                                            while (!context.GetData(done, out int before) || before == 0) { device.DeviceRemovedReason.CheckError(); }
+                                            long began = System.Diagnostics.Stopwatch.GetTimestamp();
+                                            for (int again = 0; again < times; again++)
+                                                CloudDraw.Frame(ref drawing, ref _testData);
+                                            context.End(done);
+                                            while (!context.GetData(done, out int after) || after == 0) { device.DeviceRemovedReason.CheckError(); }
+                                            _drawNewMs = (System.Diagnostics.Stopwatch.GetTimestamp() - began) * 1000.0 / System.Diagnostics.Stopwatch.Frequency / times;
+                                        }
+                                    }
+                                }
+                                finally { CloudDraw.Timing = false; }
+                            }
                             drawnNew = CloudDraw.Frame(ref drawing, ref _testData);
                             context.UpdateSubresource(ref _testData, _constants);
                             context.Rasterizer.SetViewport(0, 0, wide, tall);
@@ -9019,7 +9046,8 @@ float4 PSVolumeCopy(VOut i) : SV_Target
                         }
                     }
 
-                    nearSaid = (_nearRays != null ? _nearRays.Said() : "") + (CloudDraw.On ? "\n  " + CloudDraw.Said : "");
+                    nearSaid = (_nearRays != null ? _nearRays.Said() : "") + (CloudDraw.On ? "\n  " + CloudDraw.Said : "")
+                        + (CloudDraw.On && _drawNewMs > 0.0 ? string.Format(System.Globalization.CultureInfo.InvariantCulture, "\n  the new drawing: {0:0.000} ms a frame for {1} x {2} pixels, its own passes without the lay over the world (mean of {3} frames{4})", _drawNewMs, wide, tall, Math.Max((int)TestTime, 1), TestHardware > 0.5f ? ", on the card" : ", on the processor standing in for the card: not the card's time") : "");
                     Release();
                 }
 
