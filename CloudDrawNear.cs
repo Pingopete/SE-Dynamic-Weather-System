@@ -158,7 +158,7 @@ namespace WeatherSurfaces
             private readonly UnorderedAccessView _sumsTo, _shotsTo;
             private readonly ComputeShader _dummy;
             private readonly List<double>[] _lotMs = { new List<double>(), new List<double>(), new List<double>(), new List<double>() };
-            private readonly long[] _counted = new long[6];
+            private readonly long[] _counted = new long[10];
             private int _countedRuns;
             private readonly ShaderResourceView _listSee, _argsSee;
             private readonly UnorderedAccessView _listTo, _argsTo, _toldTo;
@@ -561,7 +561,7 @@ namespace WeatherSurfaces
                 SharpDX.DataBox box = c.MapSubresource(_sumsRead, 0, MapMode.Read, MapFlags.None);
                 uint* sums = (uint*)box.DataPointer;
                 int times = Math.Max((int)TestNearTimes, 1);
-                for (int n = 0; n < 6; n++)
+                for (int n = 0; n < 10; n++)
                     _counted[n] += sums[n] / times;
                 c.UnmapSubresource(_sumsRead, 0);
                 _countedRuns++;
@@ -578,6 +578,11 @@ namespace WeatherSurfaces
                     double lines = _counted[3 * kind] / (double)_countedRuns, looks = _counted[3 * kind + 1] / (double)_countedRuns, capped = _counted[3 * kind + 2] / (double)_countedRuns;
                     said.AppendFormat(inv, "\n  near rays, {0}: {1:0} lines a frame, {2:0.0} looks a line, {3:0.00} % came to the most looks ({4:0})", kind == 0 ? "near rays (kind 0)" : "map's places (kind 1)", lines, lines > 0 ? looks / lines : 0, lines > 0 ? 100.0 * capped / lines : 0, TestNearLooks);
                 }
+
+                // (Why places of the map's photographs came to nothing, words 6 to 9 of Sums: CloudDrawWalk.hlsl, MapAsked.)
+                if (_counted[6] + _counted[7] + _counted[8] + _counted[9] > 0)
+                    said.AppendFormat(inv, "\n  near rays, map's places with nothing to walk: {0:0} a frame with no record ripe, {1:0} not meeting the weather, {2:0} beginning past their end, {3:0} else",
+                        _counted[6] / (double)_countedRuns, _counted[7] / (double)_countedRuns, _counted[8] / (double)_countedRuns, _counted[9] / (double)_countedRuns);
 
                 for (int lot = 0; lot < _lotMs.Length; lot++)
                 {

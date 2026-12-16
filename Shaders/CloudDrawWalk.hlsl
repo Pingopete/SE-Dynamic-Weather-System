@@ -96,7 +96,17 @@ uint4 MapAsked(DrawEntry ask)
     // (oneLook.w = 1: the map's own MapLine, Shaders/CloudDrawMapLine.hlsl; else the stand-in of proof R1.)
     bool there = oneLook.w > 0.5 ? MapLine(ask.what, origin, dir, from, to, uv, seed) : MapLineHere(ask.what, origin, dir, from, to, uv, seed);
     [branch] if (!there)
+    {
+        // (Why, for the line under an offline picture: words 6 to 9 of Sums.)
+        [branch] if (oneLook.w > 0.5)
+        {
+            MapLeaf l = MapShots[(ask.what >> 13) & 63u];
+            float a, b, c, e;
+            uint why = l.ripe <= 0.0 ? 6u : !Slab(dir, a, b, c, e) ? 7u : from >= to ? 8u : 9u;
+            NearCounts.InterlockedAdd(4 * why, 1);
+        }
         return 0;
+    }
     NearKind = 1;
     NearEnds = oneLook.w > 0.5 ? MapLineEnds : 0.0;
     VOut i;
