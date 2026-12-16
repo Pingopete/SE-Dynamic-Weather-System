@@ -306,7 +306,6 @@ public static class WsFaultCheck
         // (Thrown from its maps. From then on no cloud is drawn, and everything else of the sky is, until it is tried again: there is no other weather to fall back on.)
         Say("the weather's cloud:");
         object newClouds = Part("NewClouds");
-        SetSky("TestNew", 1f);
         SetSky("TestScene", 1f);
         string clear = take("new-clear");
         SetSky("TestScene", 10f);
@@ -329,7 +328,6 @@ public static class WsFaultCheck
         Wait(200f);
         Ladder("The weather's cloud", newClouds, 12, "SkyModel", written, delegate { take("new-ladder"); });
         Must(Differing(take("new-retried"), other) == 0, "after Retry the picture is the cloud's again, pixel for pixel");
-        SetSky("TestNew", 0f);
         SetSky("TestScene", 0f);
         Must(Differing(take("plain-after"), plain) == 0, "and with the scene put back as it was, the ordinary picture is the one it was at the start");
 

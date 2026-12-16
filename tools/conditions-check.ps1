@@ -13,7 +13,7 @@
 # it. With -Each, every field as a labelled picture of its own beside them.
 #
 #   -Scene 0        the weather model after as much time as -Steps steps of 120 s (the standard). There is one weather: the check
-#                   always runs it (Sky.TestNew=1, until the switch is taken out of the plugin). With Sky.TestGround=<file> in it on a real planet's ground (tools\survey-list.ps1 -Save), Sky.TestDay=<seconds>
+#                   runs it. With Sky.TestGround=<file> in it on a real planet's ground (tools\survey-list.ps1 -Save), Sky.TestDay=<seconds>
 #                   (0: the sun stands still), Sky.TestAir=<1 is the stock planet's> and Sky.TestRadius=<metres>
 #   -Scene 1 to 14  a made-up scene (ConditionScenes.cs): 1 clear, 2 fair heaps, 3 tall heaps, 4 overcast sheet, 5 closed cells, 6 open cells, 7 rows,
 #                   8 deep rain deck, 9 front with towers in it, 10 scattered thunderstorms, 11 one great storm, 12 high sheet over heaps, 13 fog, 14 mixed
@@ -94,7 +94,6 @@ if ($SettingsFile) {
     Write-Output "Settings: the built-in ones"
 }
 # (One weather: the model that runs is the weather's own, whatever the switch in a settings file says.)
-$plugin.GetType("WeatherSurfaces.Sky").GetField("TestNew", $all).SetValue($null, [float]1)
 foreach ($pair in ($Set -split "," | Where-Object { $_ })) {
     $name, $value = $pair.Split("=")
     if ($name -eq "Sky.TestGround") { $plugin.GetType("WeatherSurfaces.Sky").GetField("TestGround", $all).SetValue($null, [string]$value) }

@@ -5757,8 +5757,7 @@ float4 PSVolumeCopy(VOut i) : SV_Target
         {
             foreach (string one in new[] { "VS:vs_5_0", "PSWalk:ps_5_0", "PSKeep:ps_5_0", "PSDraw:ps_5_0", "PSShade:ps_5_0", "PSLay:ps_5_0", "PSProbe:ps_5_0", "PSGather:ps_5_0", "PSHere:ps_5_0", "PSRainMap:ps_5_0", "PSRainMost:ps_5_0", "PSRain:ps_5_0", "PSSoft:ps_5_0", "PSVolume:ps_5_0", "PSVolumeCopy:ps_5_0", "PSAirFill:ps_5_0", "PSAirCopy:ps_5_0", "PSCells:ps_5_0", "PSCellSeats:ps_5_0", "PSSpan:ps_5_0", "PSSpanDown:ps_5_0", "PSShapeFill:ps_5_0", "PSBlocks:ps_5_0" })
                 ShadersOf(one, into);
-            into.Add(new[] { NewText, "PSRainDust", "ps_5_0" });      // (the new weather's only: DustAir.hlsl)
-            RainDrops.Shaders(OldText, into);
+            into.Add(new[] { NewText, "PSRainDust", "ps_5_0" });      // (the dust in the air: DustAir.hlsl)
             RainDrops.Shaders(NewText, into);
             ConditionsCard.Shaders(into);
             CloudMaps.Shaders(into);
@@ -6562,8 +6561,7 @@ float4 PSVolumeCopy(VOut i) : SV_Target
                     shadeFrame.ShadowOnly = true;
                     Constants data = Pack(Resolved.Fresh(), ref shadeFrame, null);
                     Surroundings(ref data, shadeCamera);
-                    if (_newIn)
-                        NewPack(Resolved.Now, ref data, false);
+                    NewPack(Resolved.Now, ref data, false);
                     // (The light volume, as it was left by the last frame's drawing: the shadow on the ground is read from
                     // it, if that is asked for and there is one.)
                     bool fromVolume = WeatherState.LightVolume && WeatherState.GroundShadowFromVolume && _volGood && VolView[_volNow] != null && TestNoVolume < 0.5f && WeatherState.FarShadowNoVolume < 0.5f;
@@ -6607,18 +6605,12 @@ float4 PSVolumeCopy(VOut i) : SV_Target
                     context.PixelShader.SetShaderResource(37, CellView[1]);
                     context.PixelShader.SetShaderResource(38, CellSeatView[0]);
                     context.PixelShader.SetShaderResource(39, CellSeatView[1]);
-                    if (_newIn)
-                    {
-                        CloudMaps.Bind(context.PixelShader);       // (as the last frame's drawing left them)
-                        CloudShade.Bind(context.PixelShader);
-                    }
+                    CloudMaps.Bind(context.PixelShader);       // (as the last frame's drawing left them)
+                    CloudShade.Bind(context.PixelShader);
                     context.PixelShader.SetShaderResource(28, fromVolume ? VolView[_volNow] : null);
                     context.Draw(3, 0);
-                    if (_newIn)
-                    {
-                        CloudMaps.Unbind(context.PixelShader);
-                        CloudShade.Unbind(context.PixelShader);
-                    }
+                    CloudMaps.Unbind(context.PixelShader);
+                    CloudShade.Unbind(context.PixelShader);
                     context.PixelShader.SetShaderResource(28, null);
                     context.PixelShader.SetShaderResource(36, null);
                     context.PixelShader.SetShaderResource(37, null);
@@ -6733,8 +6725,7 @@ float4 PSVolumeCopy(VOut i) : SV_Target
                     return;
                 }
 
-                // (Made again too when the other weather is switched to: each has shaders of its own, and lets go of everything the other holds.)
-                if (!ReferenceEquals(device, _device) || _newIn != NewWeather.On)
+                if (!ReferenceEquals(device, _device))
                 {
                     Release();
                     Create(device, _puffMaking.Result);
@@ -6867,15 +6858,9 @@ float4 PSVolumeCopy(VOut i) : SV_Target
                 _context.Rasterizer.State = _raster;
                 _context.OutputMerger.SetDepthStencilState(_noDepth);
 
-                // The cells that towers grow from: what each is doing now. (The new weather: the maps of its cloud, drawn from its own cells.)
-                if (_newIn)
-                    CloudsRun(device, _context, ref data, false, false);
-                else
-                {
-                    CellsRun(device, _context, ref data);
-                    SpanRun(device, _context, ref data);
-                }
-                GpuTime.Close(_context, _newIn ? "the maps of the new cloud" : "the cells that towers grow from");
+                // The maps of the weather's cloud, drawn from its own cells.
+                CloudsRun(device, _context, ref data, false, false);
+                GpuTime.Close(_context, "the maps of the new cloud");
                 // The light volume: some more of it worked out, and the one in use handed to everything below.
                 VolumeRun(device, _context, ref data, centre, camera, groundRadius, false);
                 GpuTime.Close(_context, "the light volume: cloud between each place and the sun");
@@ -7294,8 +7279,8 @@ float4 PSVolumeCopy(VOut i) : SV_Target
                 _wasBack = back;
 
                 if (ShelterFeed.MenuOpen())
-                    Status = "Clouds: drawn, base at " + ((_newIn ? CloudMaps.BaseHere : cloudRadius - topRadius) / 1000f).ToString("0.0") + " km over the low ground, you are "
-                    + (((float)(camera - centre).Length() - (_newIn ? topRadius + CloudMaps.BaseHere : cloudRadius)) / 1000f).ToString("0.0") + " km above the base." + (_newIn ? "\n" + CloudMaps.Says() : string.Empty) + "\nWalked at "
+                    Status = "Clouds: drawn, base at " + (CloudMaps.BaseHere / 1000f).ToString("0.0") + " km over the low ground, you are "
+                    + (((float)(camera - centre).Length() - (topRadius + CloudMaps.BaseHere)) / 1000f).ToString("0.0") + " km above the base." + "\n" + CloudMaps.Says() + "\nWalked at "
                     + smallWide + " by " + smallTall + ", shown at " + width + " by " + height + ".\nShadow on the ground: " + ShadowStatus + ".\nBrightness: " + WeatherState.SunStatus;
             }
             catch (Exception ex)
@@ -7595,43 +7580,15 @@ float4 PSVolumeCopy(VOut i) : SV_Target
         [ThreadStatic] private static float _askedRising, _askedLevel;
 
         /// <summary>
-        /// How much lightning a place can make, 0 to 1, with where the ground is under it and a place in the cloud over it.
-        /// Lightning comes of air rising hard through a deep cloud: so it goes by how hard the weather model has the air
-        /// rising there and by how near the top of the weather the tower stands that the rising makes (the same two things
-        /// that give a cloud its anvil), and there has to be rain falling out of it. A shower from a low heap makes none.
+        /// How much lightning a place can make, 0 to 1, with where the ground is under it and the middle of the base of the
+        /// storm over it (the cells, CloudAsk.Storms).
         /// </summary>
         public static float ThunderAt(Vector3D place, out Vector3D ground, out Vector3D cloud)
         {
-            Resolved use = Resolved.Now;
             ground = cloud = place;
             try
             {
-                if (NewWeather.On)
-                    return NewThunderAt(place, out ground, out cloud);
-                Task<byte[]> making = _puffMaking;
-                if (!RainPlanet(out Vector3D rainCentre, out float rainLow) || making == null || making.Status != TaskStatus.RanToCompletion)
-                    return 0f;
-
-                Vector3D rel = place - rainCentre;
-                double r = rel.Length();
-                if (r < 1.0)
-                    return 0f;
-
-                var way = (Vector3)(rel / r);
-                float u = (float)(Math.Atan2(way.Z, way.X) / (Math.PI * 2.0) + 0.5), v = (float)(0.5 - Math.Asin(MathHelper.Clamp(way.Y, -1f, 1f)) / Math.PI);
-                float planetW = rainLow + use.SkyHeight, depth = use.SkyDepth;
-                ground = rainCentre + (Vector3D)way * (rainLow + LiftEased(u, v, 4).X * WeatherMap.GroundLift);
-                cloud = rainCentre + (Vector3D)way * (planetW + depth * 0.4f);
-
-                float rate = RainsHere(default(MapsDrawn), making.Result, way * planetW, planetW, (float)_drift);
-                // (How readily: WeatherState.LightningReach. At 1 a tower has to stand seven tenths of the way to the top of the
-                // weather before it makes any, and the air be rising a quarter as hard as it ever does. Higher, and both of those
-                // come down in proportion, so lower and gentler convection counts and what already counted counts for more: at 2
-                // a tower four tenths of the way up will do. Lower, and only the very tallest and hardest-rising are left.)
-                float readily = use.LightningReach;
-                if (rate <= 0.05f / readily)
-                    return 0f;
-                return Sat((_askedLevel - Math.Max(1f - 0.3f * readily, 0f)) / 0.3f) * Sat((_askedRising - 0.25f / readily) / 0.75f);
+                return NewThunderAt(place, out ground, out cloud);
             }
             catch
             {
@@ -7719,44 +7676,10 @@ float4 PSVolumeCopy(VOut i) : SV_Target
         /// </summary>
         public static bool RainAt(Vector3D place, out float rate)
         {
-            Resolved use = Resolved.Now;
             rate = 0f;
             try
             {
-                if (NewWeather.On)
-                    return NewRainAt(place, out rate);
-                // Near the camera, the graphics card's own answer for the camera's place, if it is fresh: the very rain that is drawn.
-                // (The sum below goes by the weather's map and cannot ask the cloud as it is finally drawn, so it rained in gaps the curtains leave.)
-                long hereTicks = _hereTicks;
-                if (hereTicks != 0 && System.Diagnostics.Stopwatch.GetTimestamp() - hereTicks < System.Diagnostics.Stopwatch.Frequency && Vector3D.DistanceSquared(place, _hereAt) < 60.0 * 60.0)
-                {
-                    rate = Sat(_hereRain);
-                    return true;
-                }
-
-                Task<byte[]> making = _puffMaking;
-                if (!RainPlanet(out Vector3D rainCentre, out float rainLow) || making == null || making.Status != TaskStatus.RanToCompletion)
-                    return false;
-
-                Vector3 rel = (Vector3)(place - rainCentre);
-                if (rel.Length() < 1f)
-                    return false;
-
-                rate = FallsAt(default(MapsDrawn), use, making.Result, rel, rainLow, (float)_drift, out Vector3 blown, out float snowShare);
-
-                // The gusts' sheets, as drawn (the rain part of AirWalk).
-                float ripples = WeatherSurfaces.Gusts.Strength * Materials.Seen(use, snowShare, m => m.CurtainRipple);
-                if (ripples > 0.001f && rate > 0f)
-                {
-                    Vector3 set = WeatherSurfaces.Gusts.Wrapped(place + (Vector3D)blown, 4096.0) - WeatherSurfaces.Gusts.DriftWrapped(4096.0);
-                    float sheets = 0.6f * WeatherSurfaces.Gusts.Noise(set / 128f, 32) + 0.4f * WeatherSurfaces.Gusts.Noise(set / 32f, 128);
-                    rate = Sat(rate * Math.Max(1f + ripples * 1.6f * (sheets * 2f - 1f), 0f));
-                }
-
-                // And the one scale on all the rain there is ("Amount"): as it is drawn thicker or thinner, so it is felt.
-                rate = Sat(rate * use.PrecipDensity);
-
-                return true;
+                return NewRainAt(place, out rate);
             }
             catch
             {
@@ -8108,7 +8031,7 @@ float4 PSVolumeCopy(VOut i) : SV_Target
                 Shaders(wanted);
                 // (The long way of working out ground shadow is built only for a picture that asks for it.)
                 if (TestShadow > 0.5f && TestTerrain > 0.5f)
-                    wanted.Add(new[] { NewWeather.On ? NewText : OldText, "PSTruth", "ps_5_0" });
+                    wanted.Add(new[] { NewText, "PSTruth", "ps_5_0" });
                 string unbuilt = ShaderBin.CompileEach(wanted);
                 if (unbuilt != null)
                     return "failed: the shaders did not build: " + unbuilt;
@@ -8269,8 +8192,8 @@ float4 PSVolumeCopy(VOut i) : SV_Target
                     float height = place == 0 ? 1.5f * low : place == 2 ? baseHeight + depthOfCloud + 1200f * use.Planet.AirDepth : 150f * use.Planet.AirDepth;
                     if (place == 0 && FarPlanets.TestRadii > 0f)
                         height = FarPlanets.TestRadii * Planets.Now.Sky.MaxRadius - low;
-                    // (Under the new weather's thickest cloud one stands on its own ground: 150 m over the low ground was inside the mountains the rain falls on, in the dark.)
-                    if (place == 3 && NewWeather.On)
+                    // (Under the weather's thickest cloud one stands on its own ground: 150 m over the low ground was inside the mountains the rain falls on, in the dark.)
+                    if (place == 3)
                     {
                         WeatherMap.TourGround(out_, out float stands, out _);
                         height += Math.Max(stands, 0f);
@@ -8579,24 +8502,16 @@ float4 PSVolumeCopy(VOut i) : SV_Target
 
                             parts?.Begin();
                             context.UpdateSubresource(ref data, _constants);
-                            if (_newIn)
+                            // (The weather's clock goes on from one measured frame to the next if it is asked to: TestClockRate. While it does, and while the camera moves, the maps are drawn turn by turn, as in the game.)
+                            if (TestClockRate > 0f)
+                                Conditions.HoldClock(TestSceneClock + TestClockRate / 60.0 * (shot + TestStart), TestClockRate);
+                            CloudsRun(device, context, ref data, shot == 0 || !flicker, true);
+                            if (TestRainAgree > 0.5f)
                             {
-                                // (The weather's clock goes on from one measured frame to the next if it is asked to: TestClockRate. While it does, and while the camera moves, the maps are drawn turn by turn, as in the game.)
-                                if (TestClockRate > 0f)
-                                    Conditions.HoldClock(TestSceneClock + TestClockRate / 60.0 * (shot + TestStart), TestClockRate);
-                                CloudsRun(device, context, ref data, shot == 0 || !flicker, true);
-                                if (TestRainAgree > 0.5f)
-                                {
-                                    // (The maps are all that this one is for: see FallsCheck.Card.cs.)
-                                    string asked = FallsRun(device, context, out_, low);
-                                    Release();
-                                    return asked;
-                                }
-                            }
-                            else
-                            {
-                                CellsRun(device, context, ref data);
-                                SpanRun(device, context, ref data);
+                                // (The maps are all that this one is for: see FallsCheck.Card.cs.)
+                                string asked = FallsRun(device, context, out_, low);
+                                Release();
+                                return asked;
                             }
                             parts?.Mark("the cloud's maps");
                             // (The light volume, all of it at once on the first go: there are no frames here to spread it over.)
@@ -8997,7 +8912,7 @@ float4 PSVolumeCopy(VOut i) : SV_Target
                         }
 
                         if (parts != null)
-                            partsSaid = (_newIn ? "\n  " + CloudMaps.Says() : "") + parts.Said();
+                            partsSaid = "\n  " + CloudMaps.Says() + parts.Said();
                         partsSaid += _fallsSaid;
 
                         if (flicker)
@@ -9352,11 +9267,9 @@ float4 PSVolumeCopy(VOut i) : SV_Target
                 context.PixelShader.SetShaderResource(2, _puffView);
                 context.PixelShader.SetShaderResource(10, _blueView);
                 context.PixelShader.SetShaderResource(28, fromVolume ? VolView[_volNow] : null);
-                if (_newIn)
-                    CloudShade.Bind(context.PixelShader);
+                CloudShade.Bind(context.PixelShader);
                 context.Draw(3, 0);
-                if (_newIn)
-                    CloudShade.Unbind(context.PixelShader);
+                CloudShade.Unbind(context.PixelShader);
 
                 // Multiplied into a picture of where the sun reaches: all of it, before this.
                 context.ClearRenderTargetView(maskTarget, new SharpDX.Mathematics.Interop.RawColor4(1f, 1f, 1f, 1f));
@@ -9721,7 +9634,6 @@ float4 PSVolumeCopy(VOut i) : SV_Target
         {
             _device = device;
             _context = new DeviceContext(device);
-            _newIn = NewWeather.On;     // (which weather these shaders are for: DrawHeld makes them again when it is the other's turn)
             string text = Text;
             using (ShaderBin.Built vs = ShaderBin.Compile(text, "VS", "vs_5_0"))
             using (ShaderBin.Built walk = ShaderBin.Compile(text, "PSWalk", "ps_5_0"))
@@ -9735,25 +9647,21 @@ float4 PSVolumeCopy(VOut i) : SV_Target
             using (ShaderBin.Built rainMap = ShaderBin.Compile(text, "PSRainMap", "ps_5_0"))
             using (ShaderBin.Built rainMost = ShaderBin.Compile(text, "PSRainMost", "ps_5_0"))
             using (ShaderBin.Built rain = ShaderBin.Compile(text, "PSRain", "ps_5_0"))
-            using (ShaderBin.Built rainDust = _newIn ? ShaderBin.Compile(text, "PSRainDust", "ps_5_0") : null)
+            using (ShaderBin.Built rainDust = ShaderBin.Compile(text, "PSRainDust", "ps_5_0"))
             using (ShaderBin.Built soft = ShaderBin.Compile(text, "PSSoft", "ps_5_0"))
             using (ShaderBin.Built volume = ShaderBin.Compile(text, "PSVolume", "ps_5_0"))
             using (ShaderBin.Built volumeCopy = ShaderBin.Compile(text, "PSVolumeCopy", "ps_5_0"))
             using (ShaderBin.Built airFill = ShaderBin.Compile(text, "PSAirFill", "ps_5_0"))
             using (ShaderBin.Built airCopy = ShaderBin.Compile(text, "PSAirCopy", "ps_5_0"))
-            using (ShaderBin.Built cellsBuilt = _newIn ? null : ShaderBin.Compile(text, "PSCells", "ps_5_0"))
-            using (ShaderBin.Built seatsBuilt = _newIn ? null : ShaderBin.Compile(text, "PSCellSeats", "ps_5_0"))
-            using (ShaderBin.Built spanBuilt = _newIn ? null : ShaderBin.Compile(text, "PSSpan", "ps_5_0"))
-            using (ShaderBin.Built spanDownBuilt = _newIn ? null : ShaderBin.Compile(text, "PSSpanDown", "ps_5_0"))
             using (ShaderBin.Built shapeBuilt = ShaderBin.Compile(text, "PSShapeFill", "ps_5_0"))
             using (ShaderBin.Built blocksBuilt = ShaderBin.Compile(text, "PSBlocks", "ps_5_0"))
             {
                 _blockShader = new PixelShader(device, blocksBuilt.Bytecode);
                 _shapeShader = new PixelShader(device, shapeBuilt.Bytecode);
-                _spanShader = _newIn ? null : new PixelShader(device, spanBuilt.Bytecode);
-                _spanDownShader = _newIn ? null : new PixelShader(device, spanDownBuilt.Bytecode);
-                _cellShader = _newIn ? null : new PixelShader(device, cellsBuilt.Bytecode);
-                _cellSeatShader = _newIn ? null : new PixelShader(device, seatsBuilt.Bytecode);
+                _spanShader = null;
+                _spanDownShader = null;
+                _cellShader = null;
+                _cellSeatShader = null;
                 _airFillShader = new PixelShader(device, airFill.Bytecode);
                 _airCopyShader = new PixelShader(device, airCopy.Bytecode);
                 _volShader = new PixelShader(device, volume.Bytecode);

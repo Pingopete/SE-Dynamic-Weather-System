@@ -60,7 +60,7 @@ namespace WeatherSurfaces
                 return goesOn;
             if (come == null)
             {
-                come = new WeatherMap { _new = true };
+                come = new WeatherMap ();
                 come.MakeUp();
                 come._air = null;       // (its own thread makes the model in the game)
                 come._seed = seed;
@@ -226,13 +226,6 @@ namespace WeatherSurfaces
                     state.Fields[0][FN / 3] = float.NaN;
         }
 
-        /// <summary>The switch is thrown, on the game's thread, as Update has it.</summary>
-        internal static void TestSwitch(bool on)
-        {
-            Sky.TestNew = on ? 1f : -1f;
-            Resolved.Fresh();
-            Change(null);
-        }
 
         /// <summary>It is run in, and can be seen.</summary>
         internal static bool TestIsSeen
@@ -244,7 +237,7 @@ namespace WeatherSurfaces
             }
         }
 
-        internal static bool TestIsNew => _now._new;
+
         internal static int TestStepsToGo => _now._runInNew;
         internal static int TestTurns => _now._turns;        // (times it was brought round to a moved control: WeatherMap.Turn.cs)
     }

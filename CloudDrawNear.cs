@@ -58,7 +58,7 @@ namespace WeatherSurfaces
         // Whether this frame's cloud is drawn from its own rays alone (a check asks for it: TestOne), and if so, all that is needed for it at this size of window.
         private static bool NearReady(Device device, int wide, int tall)
         {
-            if (TestNear < 0.5f || !_newIn)
+            if (TestNear < 0.5f)
             {
                 Dispose(ref _nearRays);
                 return false;

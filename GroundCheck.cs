@@ -74,8 +74,6 @@ namespace WeatherSurfaces
                         lies = Wants("Weather") ? Weather(folder) : null;
                         if (Wants("Falls"))
                             Falls();
-                        if (Wants("NearFalls"))
-                            NearFalls(folder);
                         if (Wants("Nearby"))
                             Nearby();
                         if (Wants("Kept"))
@@ -485,7 +483,7 @@ namespace WeatherSurfaces
         private static byte[] Weather(string folder)
         {
             const int Steps = 360;
-            Say("Under " + (NewWeather.On ? "the new" : "today's") + " weather model, on its made-up planet, for half a day of the planet's:");
+            Say("Under the weather model, on its made-up planet, for half a day of the planet's:");
             List<double> looks = new List<double>(), passes = new List<double>();
             byte[] one = HalfADay(Steps, out GroundRecord.Store store, looks, passes, out string began);
             Say("  as the planet is first met: " + began);
@@ -700,58 +698,34 @@ namespace WeatherSurfaces
         {
             long began;
             var store = new GroundRecord.Store { Key = Planets.Now.Sky.Key, Radius = Planets.Now.Sky.Radius };
-            if (NewWeather.On)
+            // (It is the cloud's rule: the steady rain and the drizzle of the conditions as far as there is cloud over a cell, and the showers of the whole planet.)
+            Say("What comes down under the weather:");
+            GroundRecord.Reset();
+            GroundRecord.Ask told = AskOn(store, Vector3.Up, store.Radius * 2.0);
+            told.Coming = true;
+            GroundRecord.PassNow(told);
+            GroundRecord.Picture lies = GroundRecord.Take();
+            double off = 0.0;
+            int some = 0, showers = 0;
+            using (ConditionsView now = Conditions.Take())
             {
-                // (The old cloud is not drawn, and is not to be asked though its maps are there. It is the new cloud's rule: the steady rain and the drizzle of the conditions as far as there is cloud over a cell, and the showers of the whole planet.)
-                Say("What comes down under the new weather:");
-                Sky.TryGroundFalls(4000, out _);
-                Judge(new Sky.GroundFalls().Take(Resolved.Now), "the old cloud's maps are there to be asked, were it asked");
-                GroundRecord.Reset();
-                GroundRecord.Ask ask = AskOn(store, Vector3.Up, store.Radius * 2.0);
-                ask.Coming = true;
-                GroundRecord.PassNow(ask);
-                GroundRecord.Picture lies = GroundRecord.Take();
-                double off = 0.0;
-                int some = 0, showers = 0;
-                using (ConditionsView now = Conditions.Take())
+                CloudShowers.Map map = CloudShowers.For(now);
+                for (int at = 0; at < GroundRecord.Cells; at++)
                 {
-                    CloudShowers.Map map = CloudShowers.For(now);
-                    for (int at = 0; at < GroundRecord.Cells; at++)
-                    {
-                        Condition a = now.Old.Cells[at], b = now.New.Cells[at];
-                        float steady = MathHelper.Lerp(a.Steady, b.Steady, now.Share), drizzle = MathHelper.Lerp(a.Drizzle, b.Drizzle, now.Share), under = CloudFalls.UnderAll(MathHelper.Lerp(a.Low, b.Low, now.Share));
-                        float shower = map != null ? map.Rain[at] : 0f;
-                        double right = MathHelper.Clamp(Math.Max(Math.Max(0.6f * steady * under, shower), 0.2f * drizzle * under) * ask.Use.PrecipDensity, 0f, 1f);
-                        // (What is coming down is kept as a cell of the record is: wet in the first number, snow in the second.)
-                        off = Math.Max(off, Math.Abs(GroundRecord.WetOf(lies.Coming, at * 4) + lies.Coming[at * 4 + 1] / 65535.0 - right));
-                        some += right > 0.02 ? 1 : 0;
-                        showers += shower > 0.02f && right > 0.02 ? 1 : 0;
-                    }
+                    Condition a = now.Old.Cells[at], b = now.New.Cells[at];
+                    float steady = MathHelper.Lerp(a.Steady, b.Steady, now.Share), drizzle = MathHelper.Lerp(a.Drizzle, b.Drizzle, now.Share), under = CloudFalls.UnderAll(MathHelper.Lerp(a.Low, b.Low, now.Share));
+                    float shower = map != null ? map.Rain[at] : 0f;
+                    double right = MathHelper.Clamp(Math.Max(Math.Max(0.6f * steady * under, shower), 0.2f * drizzle * under) * told.Use.PrecipDensity, 0f, 1f);
+                    // (What is coming down is kept as a cell of the record is: wet in the first number, snow in the second.)
+                    off = Math.Max(off, Math.Abs(GroundRecord.WetOf(lies.Coming, at * 4) + lies.Coming[at * 4 + 1] / 65535.0 - right));
+                    some += right > 0.02 ? 1 : 0;
+                    showers += shower > 0.02f && right > 0.02 ? 1 : 0;
                 }
-
-                GroundRecord.Give(lies);
-                Judge(some > 0 && showers > 0 && off < 1.1 / 255.0, "it is told the steady rain and the drizzle out of the cloud that is over it, and the showers, on " + N(some, "#,0") + " cells (showers on " + N(showers, "#,0") + "), and nothing anywhere else (furthest off "
-                    + N(off, "0.0000") + ")");
             }
-            else
-            {
-                Say("Rain taken as it is drawn:");
-                string said = Sky.TryGroundFalls(4000, out bool good);
-                Judge(good, said);
 
-                // What that costs, by itself and in whole passes.
-                Sky.GroundFalls falls = new Sky.GroundFalls();
-                began = Stopwatch.GetTimestamp();
-                bool there = falls.Take(Resolved.Now);
-                double takes = Ms(began);
-                began = Stopwatch.GetTimestamp();
-                float sum = 0f;
-                for (int y = 0; y < GroundRecord.Tall; y += 8)
-                for (int x = 0; x < GroundRecord.Wide; x++)
-                    sum += falls.On(Conditions.Way(x, y));
-                Say("  taking up the maps " + N(takes, "0.0") + " ms, asking for an eighth of the planet's cells " + N(Ms(began), "0.0") + " ms (mean " + N(sum / (GroundRecord.Cells / 8), "0.000") + ")");
-                Judge(there, "the sky's maps are there to be asked");
-            }
+            GroundRecord.Give(lies);
+            Judge(some > 0 && showers > 0 && off < 1.1 / 255.0, "it is told the steady rain and the drizzle out of the cloud that is over it, and the showers, on " + N(some, "#,0") + " cells (showers on " + N(showers, "#,0") + "), and nothing anywhere else (furthest off "
+                + N(off, "0.0000") + ")");
 
             foreach (float speed in new[] { 1f, 12f, 120f, 1000f })
             {
@@ -770,7 +744,7 @@ namespace WeatherSurfaces
                 double first = passes[0];
                 passes.RemoveAt(0);
                 passes.Sort();
-                Say("  a whole pass with " + (NewWeather.On ? "the new weather" : "that in it") + ", one each half second, at a time speed of " + N(speed, "0") + ": " + N(passes[passes.Count / 2], "0.0") + " ms of one thread (the longest " + N(passes[passes.Count - 1], "0.0")
+                Say("  a whole pass with the weather, one each half second, at a time speed of " + N(speed, "0") + ": " + N(passes[passes.Count / 2], "0.0") + " ms of one thread (the longest " + N(passes[passes.Count - 1], "0.0")
                     + "); the first on a planet " + N(first, "0.0") + " ms");
             }
         }
@@ -881,115 +855,6 @@ namespace WeatherSurfaces
             }
 
             return store;
-        }
-
-        // The rain as it is drawn (the old cloud's), on the finer squares: where it comes down hardest, two minutes of it on bare ground, with them and without.
-        private static void NearFalls(string folder)
-        {
-            var falls = new Sky.GroundFalls();
-            if (NewWeather.On || !falls.Take(Resolved.Now))
-                return;
-            Vector3 place = Vector3.Up;
-            float hardest = 0f;
-            for (int y = 24; y < GroundRecord.Tall - 24; y++)
-                for (int x = 0; x < GroundRecord.Wide; x += 2)
-                {
-                    Vector3 way = Conditions.Way(x, y);
-                    float here = falls.On(way);
-                    if (here <= hardest)
-                        continue;
-                    hardest = here;
-                    place = way;
-                }
-
-            const int Wide = 360;
-            const double Out = 11000.0;
-            var stores = new GroundRecord.Store[2];
-            var took = new double[2];
-            var maps = new List<KeyValuePair<string, Bitmap>>();
-            Action<string, Func<Vector3, Vector3>> map = (says, what) =>
-            {
-                if (string.IsNullOrEmpty(folder))
-                    return;
-                var made = new Bitmap(Wide, Wide, PixelFormat.Format32bppRgb);
-                for (int y = 0; y < Wide; y++)
-                    for (int x = 0; x < Wide; x++)
-                    {
-                        Vector3 held = what(Beside(place, (x + 0.5 - Wide / 2) * 2.0 * Out / Wide, (Wide / 2 - y - 0.5) * 2.0 * Out / Wide, Planets.Now.Sky.Radius)), colour = new Vector3(0.18f, 0.2f, 0.18f);
-                        colour = Vector3.Lerp(Vector3.Lerp(colour, new Vector3(0.1f, 0.35f, 0.9f), held.X), new Vector3(1f, 1f, 1f), held.Y);
-                        made.SetPixel(x, y, System.Drawing.Color.FromArgb((int)(colour.X * 255f), (int)(colour.Y * 255f), (int)(colour.Z * 255f)));
-                    }
-
-                maps.Add(new KeyValuePair<string, Bitmap>(says, made));
-            };
-            map("the rain as it is drawn coming down", way => new Vector3(Math.Min(falls.On(way) * 1.5f, 1f), 0f, 0f));
-            long asked = 0;
-            double coarse = 0.0, small = 0.0;
-            for (int n = 0; n < 2; n++)
-            {
-                GroundRecord.Reset();
-                stores[n] = Bare();
-                var passes = new List<double>();
-                for (int pass = 0; pass < 240; pass++)
-                {
-                    GroundRecord.Ask ask = AskOn(stores[n], place, stores[n].Radius + 2.0);
-                    ask.Near = n == 1 ? GroundRecord.NearMost : 0;
-                    ask.Player += 0.5;
-                    ask.Planet += 0.5;
-                    long was = GroundRecord.AskedFor, began = Stopwatch.GetTimestamp();
-                    GroundRecord.PassNow(ask);
-                    passes.Add(Ms(began));
-                    asked = GroundRecord.AskedFor - was;
-                    if (n == 1 && pass >= 40)
-                    {
-                        GroundRecord.TestRates(stores[n], out double onCells, out double onSmall);
-                        coarse += onCells / 200.0;
-                        small += onSmall / 200.0;
-                    }
-                }
-
-                passes.RemoveRange(0, 8);
-                passes.Sort();
-                took[n] = passes[passes.Count / 2];
-                map(n == 0 ? "wet after two minutes: the planet's cells alone" : "the same with the finer squares", way =>
-                {
-                    Lying lies = GroundRecord.At(way);
-                    return new Vector3(lies.Wet, lies.Snow, lies.Dust);
-                });
-            }
-
-            GroundRecord.Square outer = stores[1].Squares[0];
-            double with = 0.0, without = 0.0;
-            for (int j = 0; j < GroundRecord.Square.Parents; j++)
-                for (int i = 0; i < GroundRecord.Square.Parents; i++)
-                {
-                    int at = (outer.X / 4 + i) % GroundRecord.Wide + (outer.Y / 4 + j) * GroundRecord.Wide;
-                    with += (stores[1].Wet[at] + stores[1].Snow[at]) / 1024.0;
-                    without += (stores[0].Wet[at] + stores[0].Snow[at]) / 1024.0;
-                }
-
-            // (What comes down is to be the same on every level. What it leaves is less by the small cells: a large one that is half under
-            // the rain is told half of it all over, and the first of it wets the most.)
-            float apart = Apart(stores[1]);
-            Judge(coarse > 0.001 && Math.Abs(small / coarse - 1.0) < 0.08 && with / without > 0.6 && with / without < 1.2 && apart < 1e-5f, "where it is drawn coming down hardest (" + N(hardest, "0.00") + ") the finer squares are told as much of it as the planet's cells: "
-                + N(small, "0.0000") + " and " + N(coarse, "0.0000") + " on average; after two minutes the ground under them is " + N(with, "0.000") + " wet, and " + N(without, "0.000") + " by the planet's cells alone; every cell above is the mean of its sixteen to " + N(apart, "0.0000000"));
-            Say("  a whole pass there takes " + N(took[1], "0.0") + " ms of one thread, and " + N(took[0], "0.0") + " without the finer squares; " + asked + " places of theirs are asked about in each");
-            if (maps.Count == 0)
-                return;
-            using (var sheet = new Bitmap(Wide * maps.Count, Wide, PixelFormat.Format32bppRgb))
-            using (Graphics graphics = Graphics.FromImage(sheet))
-            using (var font = new Font("Segoe UI", 11f))
-            {
-                for (int n = 0; n < maps.Count; n++)
-                {
-                    graphics.DrawImage(maps[n].Value, n * Wide, 0, Wide, Wide);
-                    graphics.DrawString(maps[n].Key, font, Brushes.White, n * Wide + 6, 4);
-                    maps[n].Value.Dispose();
-                }
-
-                sheet.Save(Path.Combine(folder, "ground-near-rain.png"), ImageFormat.Png);
-                Say("  picture: ground-near-rain.png, the country round that place from above, 22 km across: the rain as it is drawn, and the wet ground it leaves");
-            }
         }
 
         private static void Nearby()

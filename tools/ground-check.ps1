@@ -71,7 +71,6 @@ if ($SettingsFile) {
 
 $type.GetField("OnlyDrawn", $all).SetValue($null, [bool]$Drawn)
 $type.GetField("Only", $all).SetValue($null, [string]$Only)
-$plugin.GetType("WeatherSurfaces.Sky").GetField("TestNew", $all).SetValue($null, [single]1)
 
 $folder = ""
 if ($Out) {
