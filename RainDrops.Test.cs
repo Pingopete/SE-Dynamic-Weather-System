@@ -11,7 +11,7 @@ namespace WeatherSurfaces
     internal static unsafe partial class Sky
     {
         //   TestDropsTrue 1 (with TestRain, how many): the drops are drawn as the loaded settings have them, size, length, distance, brightness and the bending of what is behind them, and not
-        //                 the plain ones a picture has always had. With TestTime the card's time for them is said too.
+        //                 plain ones. With TestTime the card's time for laying all over the world is said too. (With TestTime and TestRain the time for the drops is said either way.)
         //   TestFly       metres a second the camera goes forward through the drops; TestFlyUp, TestFlyAside likewise.  TestFallen  how many metres the drops have fallen: another picture of the same rain.
         //   TestShower    metres: it rains only in a round shower whose middle is so far ahead, TestShowerWide metres from its middle to its side. Under 0: by the card's own map of the rain round the camera, as in the game.
         //   TestLamp      how bright a lamp to the right of the camera is that shines across the view (0: none).
@@ -99,7 +99,7 @@ namespace WeatherSurfaces
         // The drops themselves, over the finished picture, as DrawHeld does it.
         private static void TestDropsRun(Device device, DeviceContext context, Resolved use, Texture2D picture, RenderTargetView target, ShaderResourceView solid, ShaderResourceView roof, int kept, Vector2 lens, Vector3[] axes, int shot)
         {
-            if (TestDropsTrue < 0.5f || TestRain <= 0f || TestNoDrops > 0.5f || Faults.Holds(Faults.Drops))
+            if (TestRain <= 0f || TestNoDrops > 0.5f || Faults.Holds(Faults.Drops))
                 return;
 
             float snow = MathHelper.Clamp(TestSnow, 0f, 1f);
