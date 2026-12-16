@@ -371,6 +371,9 @@ namespace WeatherSurfaces
             _shown = null;
             _lastReach = 0f;
             InSight = HereWet = HereSnow = HereDust = 0f;
+            // (What was coming down is of that visit too. Kept, a world loaded again from a save that has none of it for the planet would
+            // go on for some seconds from the rain of the visit before; and it is some megabytes held while no world is open.)
+            _looks = null;
         }
 
         /// <summary>On unload, before Reset: what lies on the ground is left for the next copy of the plugin.</summary>
