@@ -174,7 +174,7 @@ namespace WeatherSurfaces
         private static long _evenOf = -1;
         private static Device _device;
         private static bool _shifts;        // the driver does not do recorded drawing itself (see Sent.Send)
-        private static float _half, _outward, _baseRef;
+        private static float _half, _outward, _baseRef, _above;     // (_above: how high the camera is over the lowest clouds, metres)
         private static double _clock;
         private static int _turn;
         private static bool _good;
@@ -246,7 +246,8 @@ namespace WeatherSurfaces
                 float big = view.Depth / CellRule.StockDepth, height = (float)(far - view.LowGround), half = HalfFor(view, far, big);
                 bool other = half != _half;
                 _half = half;
-                CloudInterval now = CloudCells.Step(view, foot, Math.Max(height - view.Floor, 0f), half, Levels, wait || !_good);
+                _above = Math.Max(height - view.Floor, 0f);
+                CloudInterval now = CloudCells.Step(view, foot, _above, half, Levels, wait || !_good);
                 if (now == null)
                     return _good = false;
                 SendOn(device, context, now, wait || !_good);
@@ -466,7 +467,7 @@ namespace WeatherSurfaces
             lean = lean.LengthSquared() > 1e-4f ? Vector2.Normalize(lean) : new Vector2(1f, 0f);
             var data = new PassData
             {
-                X = new Vector4(since, half, margin, texels), Y = new Vector4(level, texel, from, 0f), S = new Vector4(lean.X, lean.Y, trail, groundLift),
+                X = new Vector4(since, half, margin, texels), Y = new Vector4(level, texel, from, _above), S = new Vector4(lean.X, lean.Y, trail, groundLift),
                 E = new Vector4(_shown.Reach[0], _shown.Reach[1], 0.3f * 0.16f * depth, 0.3f * 0.45f * depth),
             };
             context.UpdateSubresource(ref data, _pass);

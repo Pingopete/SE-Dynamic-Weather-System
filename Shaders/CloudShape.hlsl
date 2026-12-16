@@ -40,7 +40,7 @@ cbuffer CloudNest : register(b5)
 };
 
 // The heights of a square's slices: close together near the base and further apart higher up.
-static const float SliceA = 0.22;
+static const float SliceA = 0.45;
 // The nearest squares (nestF.y of them) have 43 heights in fourteen layers, the others 22 in seven, so that what stands out of a tall cloud's side near by is not smoothed away from slice to slice.
 // After them comes the layer with the top, the vigour, the firmness and the rain.
 float SliceLayers(float level) { return level < nestF.y ? 14.0 : 7.0; }
