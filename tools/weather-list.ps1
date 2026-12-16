@@ -61,7 +61,6 @@ $plugin = [Reflection.Assembly]::Load([IO.File]::ReadAllBytes((Resolve-Path $Plu
 $static = [Reflection.BindingFlags]"Public,NonPublic,Static,Instance"
 $map = $plugin.GetType("WeatherSurfaces.WeatherMap")
 $sky = $plugin.GetType("WeatherSurfaces.Sky")
-$sky.GetField("TestNew", $static).SetValue($null, [single]1)
 $sky.GetField("TestDay", $static).SetValue($null, [Convert]::ChangeType($Day, $sky.GetField("TestDay", $static).FieldType))
 $sky.GetField("TestTilted", $static).SetValue($null, [bool]$Tilted)
 

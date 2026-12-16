@@ -560,13 +560,13 @@ namespace WeatherSurfaces
 
         private static void Content(int scene, int steps, string folder, string tag, bool each)
         {
-            float low = Planets.MadeUp().LowGround, depth = Resolved.Fresh().SkyDepth;
+            float low = Planets.MadeUp().LowGround, depth = Resolved.Fresh().WeatherDepthHere;
             // (The same spot the pictures of the storm are of: see Sky.Picture.)
             double lat = (0.5 - (Conditions.Tall * 2 / 5 + 0.5) / Conditions.Tall) * Math.PI, lon = (Conditions.Wide / 3 + 0.5) / Conditions.Wide * 2.0 * Math.PI - Math.PI;
             _middle = new Vector3((float)(Math.Cos(lat) * Math.Cos(lon)), (float)Math.Sin(lat), (float)(Math.Cos(lat) * Math.Sin(lon)));
             _right = Vector3.Cross(Conditions.North(_middle), _middle);
 
-            string name = scene == 0 ? (NewWeather.On ? "the NEW model after as much time as " + steps + " steps of today's" : "today's model after " + steps + " steps") : "the scene \"" + ConditionScenes.Names[scene] + "\"";
+            string name = scene == 0 ? "the model after as much time as " + steps + " steps of 120 s" : "the scene \"" + ConditionScenes.Names[scene] + "\"";
             Say("What is in it: " + name + (scene == 0 ? string.Empty : ", for weather " + N(depth, "#,0") + " m deep") + ":");
             var fills = new List<double>();
             var orders = new List<double>();
@@ -626,12 +626,9 @@ namespace WeatherSurfaces
                             moved = so;
                     }
                 });
-                // (Today's model tells them from its state alone. The new one tells what it found in the middle of its last step, where the rain was made. That is not
-                // in the state, and after a reload it is found again from the end of that step: not the same to the bit, but less far off than the next step takes it anyway.)
-                if (NewWeather.On)
-                    Judge(off <= moved, "the same weather taken up as after a hot reload gives out the same conditions to " + N(off * 100.0, "0.000") + "% of their ranges on the mean, and the next step moves them by " + N(moved * 100.0, "0.000") + "%");
-                else
-                    Judge(unlike == 0, "the same weather taken up as after a hot reload gives out the same conditions, bit for bit" + (unlike > 0 ? ": NOT in " + unlike + " cells" : string.Empty));
+                // (The model tells what it found in the middle of its last step, where the rain was made. That is not in the state, and after a reload
+                // it is found again from the end of that step: not the same to the bit, but less far off than the next step takes it anyway.)
+                Judge(off <= moved, "the same weather taken up as after a hot reload gives out the same conditions to " + N(off * 100.0, "0.000") + "% of their ranges on the mean, and the next step moves them by " + N(moved * 100.0, "0.000") + "%");
                 Judge(apart.Length == 0, "and giving them out changes nothing of the weather to come: " + More + " steps with it and without it come out the same, bit for bit" + (apart.Length > 0 ? ": NOT " + apart : string.Empty));
                 Conditions.Clear();
                 WeatherMap.ConditionsNow();
@@ -643,8 +640,8 @@ namespace WeatherSurfaces
                 Judge(step.Broken == 0, "every one of " + N(Conditions.Count * (double)Condition.Numbers, "#,0") + " numbers was a number" + (step.Broken > 0 ? ": NOT " + step.Broken + " of them, the first " + step.FirstBroken : string.Empty));
                 Judge(step.Held == 0, step.Held == 0 ? "and inside what it can be" : step.Held + " numbers were outside what they can be");
                 Ranges(step);
-                Together(step, scene == 0 && NewWeather.On);
-                Edges(scene == 0 ? (NewWeather.On ? "the new weather" : "today's weather") : "the scene");
+                Together(step, scene == 0);
+                Edges(scene == 0 ? "the weather" : "the scene");
 
                 if (!string.IsNullOrEmpty(folder))
                 {

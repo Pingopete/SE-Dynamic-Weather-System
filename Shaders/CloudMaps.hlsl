@@ -12,13 +12,14 @@ struct Dome
     float vigour, ragged, rain, reach;
 };
 
-// One swell of the even sheet, or one place where the base hangs lower, or one anvil: 64 bytes.
+// One swell of the even sheet, or one place where the base hangs lower, or one anvil: 80 bytes.
 struct Swell
 {
     float3 at; float radius;
     float3 moves; float radiusGrows;
     float3 along; float core;                   // an anvil: the way the wind up there blows it, one long; half the width of its tower, metres
     float more, moreGrows, top, stretch;        // a swell (stretch 1): how much thicker (1) or thinner (-1) the sheet is here and how fast that changes. stretch 0: the base hangs top metres lower. an anvil: how much there is of it; top: its top over the low ground, metres; stretch: so many times as long along the shear as across
+    float topGrows, coreGrows, old, oldGrows;   // an anvil (0 for the rest): how fast its top rises, m/s; how fast the tower under it widens, m/s; 0 to 1 how far it has gone thin and ragged, and how fast that changes
 };
 
 StructuredBuffer<Dome> Domes : register(t46);
@@ -275,6 +276,7 @@ struct DrawnSwell
     nointerpolation float4 a : A;
     nointerpolation float4 b : B;
     nointerpolation float4 c : C;
+    nointerpolation float4 d : D;
 };
 
 DrawnSwell VSSwells(uint corner : SV_VertexID, uint which : SV_InstanceID)
@@ -285,8 +287,9 @@ DrawnSwell VSSwells(uint corner : SV_VertexID, uint which : SV_InstanceID)
     float3 way = normalize(one.at + one.moves * since);
     float radius = max(one.radius + one.radiusGrows * since, 0.0), reach = radius * max(one.stretch, 1.0);
     o.a = float4(way, radius);
-    o.b = float4(one.more + one.moreGrows * since, one.top, one.stretch, 0);
-    o.c = float4(one.along, one.core);
+    o.b = float4(one.more + one.moreGrows * since, one.top + one.topGrows * since, one.stretch, 0);
+    o.c = float4(one.along, max(one.core + one.coreGrows * since, 0.0));
+    o.d = float4(saturate(one.old + one.oldGrows * since), 0, 0, 0);
     float2 middle = float2(dot(way, passE1.xyz), dot(way, passN1.xyz)) * nestG.x;
     float2 spot = (middle + float2(corner & 1 ? reach : -reach, corner & 2 ? reach : -reach)) / passX.y;
     bool gone = radius < 3.0 || dot(way, passC1.xyz) < 0.02 || any(middle - reach > passX.y) || any(middle + reach < -passX.y);
@@ -305,21 +308,24 @@ float4 PSSwells(DrawnSwell i) : SV_Target
 
 struct AnvilSums { float4 sum : SV_Target0; float4 flow : SV_Target1; };
 
-// An anvil: what a tower that has come up against the top of the weather spreads out into. Its top is level, where the tower's is. Its underside comes down round the tower like a funnel,
-// so that it grows out of it, and rises to the rim, where it is a thin veil. Against the wind up there it does not get far; down the wind it is drawn out several times as long.
+// An anvil: what a tower that has come up against the top of the weather spreads out into. Its top is level, where the tower's got to at its highest. Its underside comes down round the tower like
+// a funnel, so that it grows out of it, and rises to the rim, where it is a thin veil. Against the wind up there it does not get far; down the wind it is drawn out several times as long.
+// The funnel is as wide as what stands of the tower and goes with it; what has spread out stays, with no hole where the tower was, and grows thinner and more ragged as it gets old (i.d.x).
 AnvilSums PSAnvils(DrawnSwell i)
 {
     float2 m;
     float3 off = (WayOf(i.at.xy, m) - i.a.xyz) * nestG.x;
-    float along = dot(off, i.c.xyz), across = sqrt(max(dot(off, off) - along * along, 0.0)), far = length(off), core = max(i.c.w, 1.0);
+    float along = dot(off, i.c.xyz), across = sqrt(max(dot(off, off) - along * along, 0.0)), far = length(off), core = max(i.c.w, 1.0), old = i.d.x;
     // (It gets wider the further down the wind it has gone.)
     float down = saturate(along / (i.a.w * i.b.z)), in1 = saturate(1.0 - length(float2(along / (along > 0.0 ? i.b.z : 0.7), across / (1.0 + 0.5 * down)) / i.a.w));
-    float round1 = far / (1.25 * core), stem = 1.0 / (1.0 + round1 * round1 * round1 * round1);
-    float deep = nestH.x * (0.025 + 0.13 * in1 * smoothstep(0.0, 0.5, in1) + 0.26 * stem), amount = i.b.x * (3.2 * in1 * sqrt(in1) + 1.5 * stem) * smoothstep(0.0, 0.12, in1);
-    float3 blows = normalize(off / (far + 0.5 * core) + 0.9 * i.c.xyz);
+    float standing = saturate(3.0 * i.c.w / max(i.a.w, 1.0)), round1 = far / (1.25 * core), stem = standing / (1.0 + round1 * round1 * round1 * round1);
+    float deep = nestH.x * (0.025 + 0.13 * (1.0 - 0.6 * old) * in1 * smoothstep(0.0, 0.5, in1) + 0.26 * stem), amount = i.b.x * (3.2 * (1.0 - 0.4 * old) * in1 * sqrt(in1) + 1.5 * stem) * smoothstep(0.0, 0.12, in1);
+    // (Its ice streams out from the tower while that stands, and goes down the wind when it is gone: streaming out from nothing it looked like iron filings round a magnet.)
+    float3 blows = normalize(off / (far + 0.5 * core) * standing + 0.9 * i.c.xyz);
     AnvilSums o;
     o.sum = float4(amount, amount * (i.b.y - deep) * 0.001, amount * deep * 0.001, 0.0);
-    o.flow = float4(amount * dot(blows, passE1.xyz), amount * dot(blows, passN1.xyz), amount, amount * saturate(stem + 0.5 * in1));
+    // (How near the tower, for the veil: by it the ice is solid. An old anvil is fibres and gaps all over.)
+    o.flow = float4(amount * dot(blows, passE1.xyz), amount * dot(blows, passN1.xyz), amount, amount * saturate(stem + 0.5 * (1.0 - 0.8 * old) * in1));
     return o;
 }
 

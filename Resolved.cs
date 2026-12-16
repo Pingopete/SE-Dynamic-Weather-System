@@ -562,6 +562,9 @@ namespace WeatherSurfaces
         public bool CloudDrawNew;
         public int DrawShow;
 
+        // Dust in the air (WeatherState.Dust.cs).
+        public float DustInAir, DustHazeHigh, DustSheets, DustSheetDeep, DustSheetFar, DustBright;
+
         // The test controls and amounts of what falls and lands near the camera (WeatherState.Falls.cs).
         public float DropsHand, DropsAmount, FlakesHand, FlakesAmount, GlassHand, GlassAmount, VisorHand;
         public bool DropsAuto, FlakesAuto, GlassAuto, VisorAuto, ShelterView;
@@ -569,7 +572,7 @@ namespace WeatherSurfaces
         // The switches.
         public bool FallSpeedAuto, WindDirectionAuto, WindSpeedAuto, RainDropAmountAuto, RainDetailedSurfaces, RainVisor, VisorBreathAuto, RoofShelter, SkyModel, KeepWithWorld,
             HideStock, TypeAuto, IntensityAuto, BuildAuto, FadeAuto, SkyBeforeGlass, RunWhilePaused, ThunderMade, ThunderHeadphones, SkyDrive, OwnAir,
-            TintGameSun, CloudSunShadow, NewWeather, WxEdges, WxShowLooks, LightVolume, GroundShadowFromVolume, TrustKeptStill, SteadyJoin, SmoothThinOutlines, SmoothOutlines, SkipClearAir,
+            TintGameSun, CloudSunShadow, WxEdges, WxShowLooks, LightVolume, GroundShadowFromVolume, TrustKeptStill, SteadyJoin, SmoothThinOutlines, SmoothOutlines, SkipClearAir,
             AirGrid, PrecipSlantAuto, StarFade, RainGlassOnly, VanillaIndoors, ShelterEnabled, TerrainEnabled, DebugView;
 
         // The choices: which of a list, counted from 0. (Type is what is falling: WeatherState.TypeSnow and the rest.)
@@ -578,14 +581,12 @@ namespace WeatherSurfaces
 
         // Every value above again as a number, in the table's order: for telling whether anything has changed.
         private float[] _values;
-        private bool _isNew;                        // worked out for the new weather
 
         private static readonly object Gate = new object();
         private static volatile Resolved _now;
         private static Resolved _spare;             // worked out into, and kept for the next time if nothing had changed
         private static SettingDef[] _bound;         // the settings that have a field here
         private static SettingDef _wished;          // the one of them the planet's factors are worked out with: the owner's Weather depth
-        private static SettingDef _foot, _deep;     // and the two that say how high the tallest storm stands: the lowest cloud base and the depth of cloud
         private static List<string> _unbound;       // and what could not be matched, for the table's check
 
         /// <summary>The values as last worked out. (Worked out on the spot if they never have been.)</summary>
@@ -602,7 +603,7 @@ namespace WeatherSurfaces
                 Resolved now = _now, into = _spare ?? (_spare = new Resolved { _values = new float[_bound.Length] });
                 PlanetFactors factors = PlanetFactors.For(Planets.Now, _wished == null ? 1f : MathHelper.Clamp(_wished.GetNumber(), _wished.Min, _wished.Max));
                 PlanetAir air = Planets.Now.Sky?.Air ?? PlanetAir.Stock;
-                bool isNew = WeatherSurfaces.NewWeather.Wanted, changed = now == null || !now.Planet.SameAs(factors) || !ReferenceEquals(now.Air.Of, air) || now._isNew != isNew;
+                bool changed = now == null || !now.Planet.SameAs(factors) || !ReferenceEquals(now.Air.Of, air);
                 into.Planet = factors;
                 for (int n = 0; n < _bound.Length; n++)
                 {
@@ -640,9 +641,7 @@ namespace WeatherSurfaces
 
                 into.Air = AirTint.For(air, into.PlanetSky);
                 into.AirDepth *= into.Air.Depth;
-                into._isNew = isNew;
-                if (isNew)
-                    into.PrecipDensity = WeatherSurfaces.NewWeather.Rains(into.PrecipDensity);
+                into.PrecipDensity = Rains(into.PrecipDensity);
                 _spare = null;
                 _now = into;
                 return into;
@@ -663,14 +662,35 @@ namespace WeatherSurfaces
             {
                 if (_bound == null)
                     Bind();
-                return AsSet(_foot, WeatherState.SkyHeight) + AsSet(_deep, WeatherState.SkyDepth);
+                return WeatherDepthAsSet;
             }
         }
 
-        private static double AsSet(SettingDef def, float plain)
-        {
-            return Math.Max(def == null ? plain : MathHelper.Clamp(def.GetNumber(), def.Min, def.Max), 1f);
-        }
+        /// <summary>
+        /// How deep the weather is on the stock planet, metres from its low ground to the tallest storm's top: the weather model's
+        /// own depth (WeatherMap.NewDepth). On any planet it is this times Planet.AirDepth (WeatherDepthHere). It used to be worked
+        /// out from the old weather's two sliders, the lowest cloud base and the depth of cloud (the owner had 50 and 5,698 m).
+        /// </summary>
+        internal const float WeatherDepthAsSet = WeatherMap.NewDepth;
+
+        /// <summary>How deep the weather is on this planet, metres from the low ground to the tallest storm's top.</summary>
+        public float WeatherDepthHere => WeatherDepthAsSet * Planet.AirDepth;
+
+        /// <summary>
+        /// The height the wind on the ground is reckoned against, metres (Sky.SurfaceShare): the share of the cloud's wind that blows
+        /// at ten metres is (10 / this) to a small power. It was the old slider Lowest cloud base, as set; the owner's file has 50,
+        /// so the wind he feels, and that dries and blows what lies on the ground, is what it was.
+        /// </summary>
+        internal const float WindFoot = 50f;
+
+        /// <summary>
+        /// What the owner's Amount of rain (PrecipDensity) counts for: up to 1 itself, past 1 its 0.4th power, so 10 is 2.5. The old weather's
+        /// rain was faint in the air, and the slider goes to 10 for that. In this weather it rains as hard as the kind of rain it is, and ten
+        /// times that made a cloudburst out of every drizzle, on the visor and on the ground, and under a steady rain nothing could be seen a
+        /// hundred metres off. So one sees some four kilometres through steady rain and one through the middle of a thunderstorm's, and
+        /// from outside both are as solid as they were.
+        /// </summary>
+        public static float Rains(float amount) => amount > 1f ? (float)Math.Pow(amount, 0.4) : amount;
 
         /// <summary>What the menu writes beside the slider of a setting that follows the planet: the factor, and the value used here in the units the row shows.</summary>
         public string Here(SettingDef def)
@@ -744,10 +764,6 @@ namespace WeatherSurfaces
                     def.Place = bound.Count;
                     if (def.Field == nameof(WeatherState.WeatherDepth))
                         _wished = def;
-                    else if (def.Field == nameof(WeatherState.SkyHeight))
-                        _foot = def;
-                    else if (def.Field == nameof(WeatherState.SkyDepth))
-                        _deep = def;
                     bound.Add(def);
                 }
                 catch (Exception ex)

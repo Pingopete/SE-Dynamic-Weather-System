@@ -64,16 +64,9 @@ namespace WeatherSurfaces
 
         private static double Moment(double clock) => Math.Floor(clock / Step) * Step;
 
-        /// <summary>Game thread, every update: sees to it that there is a map of about now while the new weather runs, and none otherwise.</summary>
+        /// <summary>Game thread, every update: sees to it that there is a map of about now while the weather runs, and none otherwise.</summary>
         public static void Update()
         {
-            if (!NewWeather.Wanted)
-            {
-                if (_now != null || _rule != null)
-                    Clear();
-                return;
-            }
-
             if (_work != null && !_work.IsCompleted)
                 return;
             double since = (Stopwatch.GetTimestamp() - _began) / (double)Stopwatch.Frequency;
@@ -94,7 +87,7 @@ namespace WeatherSurfaces
                     return;
             }
 
-            if (!NewWeather.On || Faults.Holds(Faults.Showers))
+            if (Faults.Holds(Faults.Showers))
                 return;
             _began = Stopwatch.GetTimestamp();
             int generation = _generation;

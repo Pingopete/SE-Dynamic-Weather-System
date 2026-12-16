@@ -298,7 +298,7 @@ namespace WeatherSurfaces
             Sorting();
 
             PlanetFrame frame = Planets.MadeUp();
-            float low = frame.LowGround, depth = Resolved.Fresh().SkyDepth;
+            float low = frame.LowGround, depth = Resolved.Fresh().WeatherDepthHere;
             var middle = Vector3.Normalize(new Vector3(0.6f, 0.45f, 0.5f));
             Vector3 right = Vector3.Cross(Conditions.North(middle), middle);
             Say("The made-up scenes in words (weather " + N(depth, "#,0") + " m deep, on ground at the low level), and what hours there are counted as:");

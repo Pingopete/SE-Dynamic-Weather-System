@@ -16,14 +16,14 @@
 # finer squares under a made-up snow shower.
 #
 # Usage:  powershell -ExecutionPolicy Bypass -File tools\ground-check.ps1 [-New] [-Drawn] [-Out folder] [-Hardware] [-SettingsFile <file>]
-#         -New: under the new weather model in place of today's.
+#         There is one weather: the check always runs it (-New is still taken, and does nothing more).
 # The last line is GROUND CHECK PASSED or GROUND CHECK FAILED.
 param(
     [string]$PluginDll = (Join-Path $PSScriptRoot "..\bin\Debug\net48\Weather Surfaces.dll"),
     [string]$GameBin = "C:\Program Files (x86)\Steam\steamapps\common\SpaceEngineers\Bin64",
     [string]$Out = "",
     [string]$SettingsFile = "",    # the settings to run with (a copy of settings.txt); the built-in ones if not given. It is only read.
-    [switch]$New,                  # the new weather model in place of today's
+    [switch]$New,                  # (taken for old command lines: the weather's own model is always the one that runs)
     [switch]$Drawn,                # only what is drawn (the shader and the pictures): for -Hardware, so that the card is not held for the rest
     [switch]$Hardware,             # the graphics card itself; without it the processor stands in for one
     [string]$Only = ""             # only these parts, by name, with commas between (Rule, ByHand, Reading, Weather, Falls, NearFalls, Nearby, Kept, NoNumbers, Card); the check then cannot pass as a whole
@@ -71,7 +71,6 @@ if ($SettingsFile) {
 
 $type.GetField("OnlyDrawn", $all).SetValue($null, [bool]$Drawn)
 $type.GetField("Only", $all).SetValue($null, [string]$Only)
-if ($New) { $plugin.GetType("WeatherSurfaces.Sky").GetField("TestNew", $all).SetValue($null, [single]1) }
 
 $folder = ""
 if ($Out) {

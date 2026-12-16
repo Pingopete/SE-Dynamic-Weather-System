@@ -372,10 +372,11 @@ bool DropThere(uint2 lot, uint number, out Drop drop)
             return false;
     }
 
-    // Under a roof, or in a room (the grids' own maps).
+    // Under a roof, or in a room (the grids' own maps). Open work stops a share of the rain: girders what they cover, a grating as much as
+    // it is solid. Which drops get by goes by a number of each drop's own, so they are spread evenly and the same ones stay seen as they fall.
     [branch] if (rooms.x > 0.5)
     {
-        if (RainStopped(at) > 0.5)
+        if (RainStopped(at) > ((more.w & 255) + 0.5) / 256.0)
         {
             if (!view)
                 return false;

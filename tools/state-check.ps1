@@ -13,12 +13,12 @@
 # clock, a pressure system, the ground's heat, one cell's humidity), and each must show as a
 # difference. Last, bytes of another layout and bytes cut short must be refused.
 #
-# -New: the same for the new weather (WeatherMap.New.cs; AirModel*.cs), by WeatherMap.StateCheckNew, and some things only it
+# The weather is the new one (always, now; -New is still taken): the same for it (WeatherMap.New.cs; AirModel*.cs), by WeatherMap.StateCheckNew, and some things only it
 # has: that it comes out the same on one thread and on four, when it is copied out part of the way to a finer reading of
 # the ground or in the middle of its quick start, and pressed as the weather of a planet that has been left is; that a
-# state of today's weather is still read; and that a finer reading of the ground makes nothing jump as it is taken up. And
-# then the switch is thrown while the weather runs on its own thread, as in the game (WeatherMap.SwitchCheck): on, off, an
-# error in the new model, and a planet left and come back to. (How the new weather keeps time is tools\pace-check.ps1's to look at.)
+# state of the old weather system is refused; and that a finer reading of the ground makes nothing jump as it is taken up.
+# And then the weather is run on its own thread, as in the game (WeatherMap.SwitchCheck): begun, stepped by the clock, an
+# error in the model, and a planet left and come back to. (How the new weather keeps time is tools\pace-check.ps1's to look at.)
 #
 # Usage:  powershell -ExecutionPolicy Bypass -File tools\state-check.ps1 [-New] [-First 400 (401 with -New)] [-Then 400] [-SettingsFile <file>]
 #         -Ground <file.ground>: with -New, on a real planet's ground (tools\survey-list.ps1 -Save) in place of the made-up planet's.
@@ -70,20 +70,22 @@ if ($SettingsFile) {
     Write-Output "Settings: the built-in ones"
 }
 
+# (There is one weather: the new one is always the one checked. -New is still taken, and does nothing more.)
+$New = $true
 $wanted = 13
 if ($New) {
     $sky = $plugin.GetType("WeatherSurfaces.Sky")
-    $sky.GetField("TestNew", $all).SetValue($null, [single]1)
     if ($Ground) { $sky.GetField("TestGround", $all).SetValue($null, (Resolve-Path $Ground).Path) }
     # (The new weather keeps its carried fields every second step. Copied out just after that it has nothing put in since, and the check could not see that forgotten: so one step more, if it is not told how many.)
     if (-not $PSBoundParameters.ContainsKey("First")) { $First++ }
-    $wanted = 47
+    # (Five fewer than with the switch: nothing is switched on and off any more, and no old weather takes the place of a stopped one.)
+    $wanted = 40
     Write-Output "The NEW weather."
 }
 
 Write-Output "The made-up planet's weather, $First steps, copied out and put back, then $Then steps more:"
 $said = [string]$check.Invoke($null, @([int]$First, [int]$Then))
-if ($New) { $said += "The switch between the two weathers, thrown while they run on their own threads:`n" + [string]$map.GetMethod("SwitchCheck", $all).Invoke($null, @()) }
+if ($New) { $said += "The weather run on its own thread, stopped by an error and begun again, and a planet left and come back to:`n" + [string]$map.GetMethod("SwitchCheck", $all).Invoke($null, @()) }
 $lines = @($said -split "`n" | Where-Object { $_ })
 $lines | ForEach-Object { Write-Output $_ }
 $faults = @($lines | Where-Object { $_ -match "^\s*FAULT" }).Count

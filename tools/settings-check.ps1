@@ -836,6 +836,50 @@ public static class WsSettingsCheck
                 Fault("menu row '" + label + "' (" + field + "): the table has " + Get(def, "Row") + " '" + Get(def, "Label") + "' on " + Get(def, "Page"));
         }
 
+        // The rows that the menu lays out from the material table (Materials.All, each material's Rows: MaterialRows.cs), not
+        // written out in WsMenu.cs: each against the table's row of the same label, and what it reads and sets against the
+        // table's field. (tools\menu-check.ps1 sees that they are on the page.)
+        int fromMaterials = 0;
+        if (defs.Count > 0)
+        {
+            Assembly plugin = defs[0].GetType().Assembly;
+            Type materials = plugin.GetType("WeatherSurfaces.Materials", false), state = plugin.GetType("WeatherSurfaces.WeatherState", false);
+            FieldInfo all = materials == null ? null : materials.GetField("All", All);
+            var byLabel = new Dictionary<string, object>();
+            foreach (object def in defs) if (Convert.ToString(Get(def, "Row")) != "None") byLabel[(string)Get(def, "Label")] = def;
+            if (all != null)
+                foreach (object material in (System.Collections.IEnumerable)all.GetValue(null))
+                {
+                    FieldInfo rowsField = material.GetType().GetField("Rows", All);
+                    object list = rowsField == null ? null : rowsField.GetValue(material);
+                    if (list == null) continue;
+                    foreach (object row in (System.Collections.IEnumerable)list)
+                    {
+                        string label = (string)Get(row, "Label");
+                        object def;
+                        string what = "material row '" + label + "': ";
+                        if (!byLabel.TryGetValue(label, out def)) { Fault(what + "the table has no row of that label"); continue; }
+                        if (!matched.Add(def)) { Fault(what + "the table's row is also written out in WsMenu.cs, or comes twice"); continue; }
+                        fromMaterials++;
+                        if (Convert.ToString(Get(def, "Row")) != "Slider") Fault(what + "the table has it as " + Get(def, "Row"));
+                        if (Convert.ToString(Get(row, "Page")) != Convert.ToString(Get(def, "Page"))) Fault(what + "on " + Get(row, "Page") + ", the table on " + Get(def, "Page"));
+                        if (!Same(Get(def, "SliderMin"), (float)Get(row, "Min")) || !Same(Get(def, "SliderMax"), (float)Get(row, "Max"))) Fault(what + "range " + Show(Get(row, "Min")) + " to " + Show(Get(row, "Max")) + ", the table's " + Show(Get(def, "SliderMin")) + " to " + Show(Get(def, "SliderMax")));
+                        if ((int)Get(def, "Decimals") != (int)Get(row, "Decimals")) Fault(what + "decimal places " + Get(row, "Decimals") + ", the table's " + Get(def, "Decimals"));
+                        float resets = (bool)Get(def, "HasResetValue") ? (float)Get(def, "ResetValue") : (float)Get(def, "Default");
+                        if (!Near(resets, (float)Get(row, "Default"))) Fault(what + "a right-click puts back " + Show(Get(row, "Default")) + ", by the table " + Show(resets));
+                        // (What it reads and sets is the table's field: set through the row, read from the field, and put back.)
+                        string field = (string)Get(def, "Field");
+                        FieldInfo f = field == null || state == null ? null : state.GetField(field, All);
+                        if (f == null || f.FieldType != typeof(float)) { Fault(what + "the table's field " + Show(field) + " is not a number of WeatherState"); continue; }
+                        float was = (float)f.GetValue(null), probe = was + 0.375f;
+                        ((Action<float>)Get(row, "Set"))(probe);
+                        float got = (float)f.GetValue(null), read = ((Func<float>)Get(row, "Get"))();
+                        f.SetValue(null, was);
+                        if (got != probe || read != probe) Fault(what + "it does not set and read " + field);
+                    }
+                }
+        }
+
         // Drop-down lists are written in more than one way in the menu, so only the label and the page are looked for.
         int shared = 0;
         foreach (object def in defs)
@@ -851,7 +895,7 @@ public static class WsSettingsCheck
             if (pageAt(at) != Convert.ToString(Get(def, "Page"))) Fault("menu row '" + label + "' (" + key + "): the menu has it on " + pageAt(at) + ", the table on " + Get(def, "Page"));
         }
 
-        Say("menu rows: " + rows + " of the table's rows checked against WsMenu.cs; " + (_faults == before ? "no faults" : (_faults - before) + " faults") + (shared > 0 ? "; " + shared + " more are made from the same lists as the table (CloudLooks)" : ""));
+        Say("menu rows: " + rows + " of the table's rows checked against WsMenu.cs; " + (_faults == before ? "no faults" : (_faults - before) + " faults") + (shared > 0 ? "; " + shared + " more are made from the same lists as the table (CloudLooks)" : "") + (fromMaterials > 0 ? "; " + fromMaterials + " laid out from the material table (MaterialRows.cs), checked against it" : ""));
         if (unsaved.Count > 0) Say("menu rows for values that are not saved (not in the table): " + string.Join(", ", unsaved.ToArray()));
     }
 }

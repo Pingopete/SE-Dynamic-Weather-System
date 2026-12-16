@@ -517,36 +517,86 @@ namespace WeatherSurfaces
             Judge(kinds > 30 && uneven == 0 && !filled.ContainsKey(0), "the game's " + kinds + " shapes of armour, each turned 24 ways: " + uneven + " fill more parts one way than another, " + (filled.ContainsKey(0) ? "SOME FILL NONE" : "none fills nothing"));
             Say("         (parts of 64: " + string.Join("; ", list) + ")");
 
-            // A panel a quarter of a metre thick along the top of a cell of 2.5 metres; and a rail.
-            var parts = new float[64];
-            Slab(parts, new Vector3(0f, 3.6f, 0f), new Vector3(4f, 4f, 4f));
+            // A panel a quarter of a metre thick along the top of a cell of 2.5 metres; a rail; a girder; a grating (BlockCover).
+            ulong[] cell = Measured(m => Slab(m, new Vector3(0f, 3.6f, 0f), new Vector3(4f, 4f, 4f), null));
             int top = 0, other = 0;
             for (int n = 0; n < 64; n++)
             {
-                if (parts[n] >= 0.2f)
-                {
-                    top += (n >> 2 & 3) == 3 ? 1 : 0;
-                    other += (n >> 2 & 3) == 3 ? 0 : 1;
-                }
+                int level = BlockCover.Get(cell, 0, n);
+                top += (n >> 2 & 3) == 3 && level == 3 ? 1 : 0;
+                other += (n >> 2 & 3) == 3 ? 0 : level;
             }
 
             Judge(top == 16 && other == 0, "a thin ceiling fills the " + top + " parts along the top of its cell and " + other + " others: no rain is seen more than 0.6 m under it, where it used to be 2.5");
-            parts = new float[64];
-            Slab(parts, new Vector3(0f, 2f, 1.9f), new Vector3(4f, 2.03f, 1.93f));
-            int rail = 0;
-            foreach (float part in parts)
-                rail += part >= 0.2f ? 1 : 0;
-            Judge(rail == 0, "a rail two centimetres thick keeps nothing off (" + rail + " parts)");
+            cell = Measured(m => Slab(m, new Vector3(0f, 2f, 1.9f), new Vector3(4f, 2.03f, 1.93f), null));
+            Judge(Stops(cell) < 0.02, "a rail two centimetres thick stops " + N(100.0 * Stops(cell), "0.0") + "% of the rain through its cell's parts seen from above (its own share: 0.8% of a part's width on its row)");
+
+            // Beams of ten centimetres every 0.6 m along the top of a cell: a sixth of the rain from above.
+            cell = Measured(m =>
+            {
+                for (int k = 0; k < 4; k++)
+                    Slab(m, new Vector3(0f, 3.7f, k + 0.42f), new Vector3(4f, 3.86f, k + 0.58f), null);
+            });
+            double beams = Through(cell);
+            Judge(Math.Abs(beams - 5.0 / 6.0) < 0.08, "a girder roof whose beams cover a sixth lets " + N(100.0 * beams, "0") + "% of the rain from above by (it used to be none: a part with faces of a fifth of its area in it was solid)");
+
+            // A plate of grating whose mask is 40% solid in fine bars, as the game's own Grating mask is: three fifths get by, evenly.
+            var bars = new byte[256 * 256];
+            for (int n = 0; n < bars.Length; n++)
+                bars[n] = (n % 256) % 10 < 4 ? (byte)255 : (byte)0;
+            var grating = new BlockCover.Mask(bars, 256, 256, 1f);
+            cell = Measured(m => Slab(m, new Vector3(0f, 3.8f, 0f), new Vector3(4f, 3.82f, 4f), grating));
+            double through = Through(cell);
+            int lowest = 3, highest = 0;
+            for (int n = 0; n < 64; n++)
+            {
+                if ((n >> 2 & 3) != 3)
+                    continue;
+                lowest = Math.Min(lowest, BlockCover.Get(cell, 0, n));
+                highest = Math.Max(highest, BlockCover.Get(cell, 0, n));
+            }
+
+            Judge(Math.Abs(through - 0.6) < 0.08 && highest < 3, "a grating 40% solid lets " + N(100.0 * through, "0") + "% of the rain from above by, its parts at levels " + lowest + " to " + highest + " (it used to be a plate: none)");
         }
 
-        private static void Slab(float[] parts, Vector3 low, Vector3 high)
+        // A cell measured as BlockCover has it.
+        private static ulong[] Measured(Action<BlockCover.Measure> faces)
+        {
+            var measure = new BlockCover.Measure(Vector3I.One);
+            faces(measure);
+            return measure.Cells();
+        }
+
+        // Of the rain going straight down through a cell's columns of parts, how much gets by, on the whole.
+        private static double Through(ulong[] cell)
+        {
+            double sum = 0.0;
+            for (int z = 0; z < 4; z++)
+                for (int x = 0; x < 4; x++)
+                {
+                    double pass = 1.0;
+                    for (int y = 0; y < 4; y++)
+                        pass *= 1.0 - BlockCover.Levels[BlockCover.Get(cell, 0, x + 4 * y + 16 * z)];
+                    sum += pass;
+                }
+
+            return sum / 16.0;
+        }
+
+        private static double Stops(ulong[] cell) => 1.0 - Through(cell);
+
+        private static void Slab(BlockCover.Measure measure, Vector3 low, Vector3 high, BlockCover.Mask mask)
         {
             var corner = new Vector3[8];
             for (int n = 0; n < 8; n++)
                 corner[n] = new Vector3((n & 1) == 0 ? low.X : high.X, (n & 2) == 0 ? low.Y : high.Y, (n & 4) == 0 ? low.Z : high.Z);
             int[] sides = { 0, 2, 1, 1, 2, 3, 4, 5, 6, 5, 7, 6, 0, 1, 4, 1, 5, 4, 2, 6, 3, 3, 6, 7, 0, 4, 2, 2, 4, 6, 1, 3, 5, 3, 7, 5 };
             for (int n = 0; n < sides.Length; n += 3)
-                RainStops.Cover(parts, Vector3I.One, corner[sides[n]], corner[sides[n + 1]], corner[sides[n + 2]]);
+            {
+                Vector3 a = corner[sides[n]], b = corner[sides[n + 1]], c = corner[sides[n + 2]];
+                // (On a mask, by where the corner is across the slab's top: the bars run one way.)
+                measure.Add(a, b, c, mask, new Vector2(a.X, a.Z) * 0.25f, new Vector2(b.X, b.Z) * 0.25f, new Vector2(c.X, c.Z) * 0.25f);
+            }
         }
 
         // ---- the blocks, as the shader finds them ---------------------------------------------------------------
@@ -559,24 +609,35 @@ namespace WeatherSurfaces
             public double Size;
             public Vector3I Min, Dims;
             public Vector3 Goes;
-            public ulong[] Cells;
+            public ulong[] Cells;       // two words a cell (BlockCover.Put)
             public int AtX;
 
-            public void Fill(Vector3I low, Vector3I high, ulong parts = ulong.MaxValue)
+            // `parts`: which of a cell's parts; `cover`: how much of the rain each of them stops (1: solid; less: by BlockCover.Level, part by part).
+            public void Fill(Vector3I low, Vector3I high, ulong parts = ulong.MaxValue, float cover = 1f)
             {
                 for (int z = low.Z; z <= high.Z; z++)
                     for (int y = low.Y; y <= high.Y; y++)
                         for (int x = low.X; x <= high.X; x++)
-                            Cells[x + Dims.X * (y + Dims.Y * z)] |= parts;
+                        {
+                            int cell = x + Dims.X * (y + Dims.Y * z);
+                            for (int part = 0; part < 64; part++)
+                            {
+                                if ((parts >> part & 1) != 0)
+                                    BlockCover.Put(Cells, cell, part, cover >= 1f ? 3 : BlockCover.Level(cover, cell * 64 + part));
+                            }
+                        }
             }
 
-            // Whether a place in its cells is in something solid.
-            public bool Solid(Vector3D cell)
+            // The level of the part a place in its cells is in, and which part that is (-1: outside).
+            public int Level(Vector3D cell, out int which)
             {
                 int x = (int)Math.Floor(cell.X * 4.0), y = (int)Math.Floor(cell.Y * 4.0), z = (int)Math.Floor(cell.Z * 4.0);
+                which = -1;
                 if (x < 0 || y < 0 || z < 0 || x >= Dims.X * 4 || y >= Dims.Y * 4 || z >= Dims.Z * 4)
-                    return false;
-                return (Cells[(x >> 2) + Dims.X * ((y >> 2) + Dims.Y * (z >> 2))] >> ((x & 3) + ((y & 3) << 2) + ((z & 3) << 4)) & 1) != 0;
+                    return 0;
+                int at = (x >> 2) + Dims.X * ((y >> 2) + Dims.Y * (z >> 2)), part = (x & 3) + ((y & 3) << 2) + ((z & 3) << 4);
+                which = at * 64 + part;
+                return BlockCover.Get(Cells, at, part);
             }
         }
 
@@ -592,7 +653,7 @@ namespace WeatherSurfaces
         {
             MatrixD world = MatrixD.CreateFromYawPitchRoll(turned.X, turned.Y, turned.Z);
             world.Translation = at;
-            return new Made { Name = name, World = world, Size = size, Min = new Vector3I(-dims.X / 2, 0, -dims.Z / 2), Dims = dims, Goes = goes, Cells = new ulong[dims.X * dims.Y * dims.Z] };
+            return new Made { Name = name, World = world, Size = size, Min = new Vector3I(-dims.X / 2, 0, -dims.Z / 2), Dims = dims, Goes = goes, Cells = new ulong[2 * dims.X * dims.Y * dims.Z] };
         }
 
         private static void Blocks(bool hardware)
@@ -618,7 +679,12 @@ namespace WeatherSurfaces
             Made ship = New("ship under way", camera + new Vector3D(10, 22, 30), new Vector3(0.7f, 0f, 0.05f), 2.5, new Vector3I(12, 6, 30), new Vector3(60f, 2f, -80f));
             ship.Fill(new Vector3I(4, 1, 0), new Vector3I(7, 4, 29));
             ship.Fill(new Vector3I(0, 2, 10), new Vector3I(11, 2, 16));
-            var made = new[] { hall, bridge, small, ship };
+            // A roof of grating 40% solid, and one of girders that cover a sixth, each in the top quarter of its cells, side by side over a yard.
+            Made grating = New("grating roof", camera + new Vector3D(-12, 5, -18), new Vector3(0.2f, 0f, 0f), 2.5, new Vector3I(8, 2, 8), Vector3.Zero);
+            grating.Fill(new Vector3I(0, 1, 0), new Vector3I(7, 1, 7), TopLayer(), 0.40f);
+            Made girders = New("girder roof", camera + new Vector3D(14, 6, 16), new Vector3(-0.3f, 0f, 0f), 2.5, new Vector3I(8, 2, 8), Vector3.Zero);
+            girders.Fill(new Vector3I(0, 1, 0), new Vector3I(7, 1, 7), TopLayer(), 1f / 6f);
+            var made = new[] { hall, bridge, small, ship, grating, girders };
 
             int wide = 0, high = 1, deep = 1;
             foreach (Made one in made)
@@ -629,11 +695,11 @@ namespace WeatherSurfaces
                 deep = Math.Max(deep, one.Dims.Z);
             }
 
-            var all = new ulong[wide * high * deep];
+            var all = new ulong[2 * wide * high * deep];
             foreach (Made one in made)
                 for (int z = 0; z < one.Dims.Z; z++)
                     for (int y = 0; y < one.Dims.Y; y++)
-                        Array.Copy(one.Cells, one.Dims.X * (y + one.Dims.Y * z), all, one.AtX + wide * (y + high * z), one.Dims.X);
+                        Array.Copy(one.Cells, 2 * one.Dims.X * (y + one.Dims.Y * z), all, 2 * (one.AtX + wide * (y + high * z)), 2 * one.Dims.X);
 
             var random = new Random(11);
             var places = new Vector4[65536];
@@ -642,7 +708,7 @@ namespace WeatherSurfaces
 
             using (var device = new Device(hardware ? DriverType.Hardware : DriverType.Warp, DeviceCreationFlags.None))
             {
-                // Each by itself, and then all of them at once.
+                // Each by itself, and then all of them at once. (The shader takes six grids at most.)
                 for (int pass = 0; pass <= made.Length; pass++)
                 {
                     Made[] now = pass < made.Length ? new[] { made[pass] } : made;
@@ -650,46 +716,58 @@ namespace WeatherSurfaces
                         RainStops.Lay(n, MatrixD.Invert(now[n].World), now[n].Size, now[n].Min, now[n].Dims, now[n].AtX, camera, falls - now[n].Goes);
                     float[] says = Ask(device, now.Length, all, wide, high, deep, places, 1, out _);
 
-                    int dry = 0, wrong = 0, far = 0;
+                    int dry = 0, wrong = 0, far = 0, under = 0;
+                    double kept = 0.0, said = 0.0;
                     string first = null;
                     for (int n = 0; n < places.Length; n++)
                     {
                         var place = new Vector3D(places[n].X, places[n].Y, places[n].Z);
-                        bool kept = KeptOff(now, camera, place, falls);
-                        dry += kept ? 1 : 0;
-                        if (kept == says[n] > 0.5f)
+                        double truth = KeptOff(now, camera, place, falls);
+                        dry += truth > 0.99 ? 1 : 0;
+                        if (truth > 0.01 && truth < 0.99)
+                        {
+                            under++;
+                            kept += truth;
+                            said += says[n];
+                        }
+
+                        if (Math.Abs(truth - says[n]) < 0.02)
                             continue;
                         wrong++;
 
                         // (At the very edge of a part the steps of the plain way can go past a corner of it: is it otherwise a hand's breadth to one side?)
                         bool edge = false;
                         for (int k = 0; k < 6 && !edge; k++)
-                            edge = KeptOff(now, camera, place + new Vector3D(k == 0 ? 0.05 : k == 1 ? -0.05 : 0, k == 2 ? 0.05 : k == 3 ? -0.05 : 0, k == 4 ? 0.05 : k == 5 ? -0.05 : 0), falls) != kept;
+                            edge = Math.Abs(KeptOff(now, camera, place + new Vector3D(k == 0 ? 0.05 : k == 1 ? -0.05 : 0, k == 2 ? 0.05 : k == 3 ? -0.05 : 0, k == 4 ? 0.05 : k == 5 ? -0.05 : 0), falls) - truth) > 0.02;
                         if (!edge)
                         {
                             far++;
-                            first = first ?? "at " + place;
+                            first = first ?? "at " + place + " " + N(truth) + " against " + N(says[n]);
                         }
                     }
 
-                    Judge(wrong < places.Length / 200 && far == 0 && dry > 50, (pass < made.Length ? made[pass].Name : "all four together") + ": of " + places.Length + " drops " + N(100.0 * dry / places.Length, "0.0") + "% are kept off, "
-                        + N(100.0 * wrong / places.Length, "0.000") + "% taken for the other kind, " + far + " of them not at an edge" + (first != null ? " (" + first + ")" : ""));
+                    string name = pass < made.Length ? made[pass].Name : "all " + made.Length + " together";
+                    Judge(wrong < places.Length / 200 && far == 0 && dry + under > 50, name + ": of " + places.Length + " drops " + N(100.0 * dry / places.Length, "0.0") + "% are kept off wholly, " + N(100.0 * under / places.Length, "0.0") + "% in part, "
+                        + N(100.0 * wrong / places.Length, "0.000") + "% said otherwise, " + far + " of them not at an edge" + (first != null ? " (" + first + ")" : ""));
+                    if (under > 50)
+                        Say("         under open work there " + N(100.0 * (1.0 - kept / under), "0") + "% of the rain gets by (the shader: " + N(100.0 * (1.0 - said / under), "0") + "%)");
                 }
 
-                // What a question costs: the four of them, a hundred thousand drops and some, over and over.
+                // What a question costs: all of them, a hundred thousand drops and some, over and over.
                 for (int n = 0; n < made.Length; n++)
                     RainStops.Lay(n, MatrixD.Invert(made[n].World), made[n].Size, made[n].Min, made[n].Dims, made[n].AtX, camera, falls - made[n].Goes);
                 int rounds = hardware ? 4000 : 100;
                 Ask(device, 0, all, wide, high, deep, places, rounds, out double none);
                 Ask(device, made.Length, all, wide, high, deep, places, rounds, out double took);
-                Say("         a question of a drop with four grids near: " + N((took - none) * 1e6 / rounds / places.Length, "0.00") + " ns on " + (hardware ? "the graphics card" : "the processor standing in for the card")
+                Say("         a question of a drop with " + made.Length + " grids near: " + N((took - none) * 1e6 / rounds / places.Length, "0.00") + " ns on " + (hardware ? "the graphics card" : "the processor standing in for the card")
                     + ", so " + N((took - none) / rounds * 100000.0 / places.Length, "0.0000") + " ms for 100,000 drops (" + N(took, "0.0") + " ms for " + rounds + " rounds of " + places.Length + ", " + N(none, "0.0") + " ms with no grid near)");
             }
         }
 
-        // The plain truth: up the way the rain goes past each grid, a twentieth of a part at a time.
-        private static bool KeptOff(Made[] grids, Vector3D camera, Vector3D place, Vector3 falls)
+        // The plain truth: up the way the rain goes past each grid, a twentieth of a part at a time; each part met lets by what its level does. How much is stopped.
+        private static double KeptOff(Made[] grids, Vector3D camera, Vector3D place, Vector3 falls)
         {
+            double through = 1.0;
             foreach (Made grid in grids)
             {
                 MatrixD inverse = MatrixD.Invert(grid.World);
@@ -713,14 +791,17 @@ namespace WeatherSurfaces
                     to = Math.Min(to, Math.Max(-at / by, (side - at) / by));
                 }
 
+                // (Each step goes through a twentieth of a part's depth along the way: so it lets by that power of what the part does.)
                 for (double t = from; t < to; t += 0.0125)
                 {
-                    if (grid.Solid(cell + up * t))
-                        return true;
+                    int level = grid.Level(cell + up * t, out int which);
+                    if (level == 3)
+                        return 1.0;
+                    through *= Math.Pow(1.0 - BlockCover.Levels[level], 0.05);
                 }
             }
 
-            return false;
+            return 1.0 - through;
         }
 
         private const string Question = @"
@@ -747,8 +828,8 @@ void CSStopCheck(uint3 id : SV_DispatchThreadID)
                 shader = new ComputeShader(device, code.Bytecode);
             Texture3D rooms;
             fixed (ulong* from = cells)
-                rooms = new Texture3D(device, new Texture3DDescription { Width = wide, Height = high, Depth = deep, MipLevels = 1, Format = Format.R32G32_UInt, Usage = ResourceUsage.Immutable, BindFlags = BindFlags.ShaderResource },
-                    new[] { new SharpDX.DataBox((IntPtr)from, wide * 8, wide * high * 8) });
+                rooms = new Texture3D(device, new Texture3DDescription { Width = wide, Height = high, Depth = deep, MipLevels = 1, Format = Format.R32G32B32A32_UInt, Usage = ResourceUsage.Immutable, BindFlags = BindFlags.ShaderResource },
+                    new[] { new SharpDX.DataBox((IntPtr)from, wide * 16, wide * high * 16) });
             Buffer ask, by, says, back;
             fixed (Vector4* from = places)
                 ask = new Buffer(device, (IntPtr)from, new BufferDescription(places.Length * 16, ResourceUsage.Immutable, BindFlags.ShaderResource, CpuAccessFlags.None, ResourceOptionFlags.BufferStructured, 16));

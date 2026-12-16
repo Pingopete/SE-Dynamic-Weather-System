@@ -233,7 +233,7 @@ namespace WeatherSurfaces
             WeatherState.WindDirection = Vector3.Backward;
             WeatherState.Up = Vector3.Up;
             // (And the new weather's, as it would be in the middle of a storm: left over from the planet the camera has just come from.)
-            Sky.PretendNewHere(NewWeather.Wanted ? new Sky.HereNew { Rising = 1f, Cover = 1f, Steady = 1f, Shower = 1f, Drizzle = 1f, Drops = 1f, Outflow = 1f, OutflowWay = Vector3.Backward } : null);
+            Sky.PretendNewHere(new Sky.HereNew { Rising = 1f, Cover = 1f, Steady = 1f, Shower = 1f, Drizzle = 1f, Drops = 1f, Outflow = 1f, OutflowWay = Vector3.Backward });
         }
 
         private static List<Asked> Ask(Vector3D camera)
@@ -305,18 +305,10 @@ namespace WeatherSurfaces
         public static string Run()
         {
             _said = new List<string>();
-            float test = Sky.TestNew;
             try
             {
                 double time = 1000.0;
-                foreach (bool fresh in new[] { false, true })
-                {
-                    Sky.TestNew = fresh ? 1f : -1f;
-                    _said.Add(fresh ? "  Under the new weather:" : "  Under the old weather:");
-                    Table(ref time);
-                }
-
-                Sky.TestNew = test;
+                Table(ref time);
                 Sky.PretendNewHere(null);
                 Amounts();
                 Thinner();
@@ -327,7 +319,6 @@ namespace WeatherSurfaces
             }
             finally
             {
-                Sky.TestNew = test;
                 Sky.PretendNewHere(null);
             }
 
@@ -573,10 +564,8 @@ namespace WeatherSurfaces
         internal static float[] Comes(int first, int then, float air, float density)
         {
             WeatherMap was = _now;
-            float test = Sky.TestNew;
             try
             {
-                Sky.TestNew = 1f;
                 Resolved.Fresh();
                 WeatherMap made = MadeUpNew();
                 AirModel model = made._air;
@@ -613,7 +602,6 @@ namespace WeatherSurfaces
             finally
             {
                 _checkSystems = -1;
-                Sky.TestNew = test;
                 _now = was;
             }
         }

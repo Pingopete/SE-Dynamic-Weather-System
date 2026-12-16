@@ -1,7 +1,7 @@
 # The second list for tools\game-test.ps1: what only the game can show. (The form of a line: see game-test-scenes.txt.) The world is saved and loaded again and the plugin reloaded, both with the same sky afterwards; other planets;
 # the hours of the day; and what finer draw scales cost. Some ten minutes with the start of the game and the two loadings.
 
-settings newWeather:1 cloudScale:8 cloudFrames:1 skyShow:0
+settings cloudScale:8 cloudFrames:1 skyShow:0
 
 storm      place=equator settle=20
 reloaded   place=equator|plain settle=6 do=hot-reload

@@ -44,7 +44,7 @@ namespace WeatherSurfaces
         private static class CloudDraw
         {
             /// <summary>The views of drawShow, in the menu's order.</summary>
-            public static readonly string[] ShowNames = { "Off: the cloud", "Near rays blue, map orange", "Near rays' spacing (not yet)", "Map's photographs by age (not yet)", "Map off", "No new photographs" };
+            public static readonly string[] ShowNames = { "Off: the cloud", "Near rays blue, map orange", "Far cloud's distances (test)", "Far cloud alone (test)", "Map off", "No new photographs" };
 
             /// <summary>The line under the menu's rows.</summary>
             public static string Said = "The new drawing of the cloud is off (cloudDrawNew in the settings file).";
@@ -76,7 +76,7 @@ namespace WeatherSurfaces
             private static Constants _laid;
 
             /// <summary>Whether the cloud is drawn the new way this frame.</summary>
-            public static bool On => WeatherState.CloudDrawNew && _newIn;
+            public static bool On => WeatherState.CloudDrawNew;
 
             /// <summary>Its shaders, for the list of those built ahead (besides the near rays' own and the map's).</summary>
             internal static void Shaders(System.Collections.Generic.List<string[]> into)

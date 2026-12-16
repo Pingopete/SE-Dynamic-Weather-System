@@ -53,8 +53,8 @@ namespace WeatherSurfaces
         public static readonly Part Ground = new Part(11, "Ground survey", "what the ground of the planet is like is not known");
         public static readonly Part WorldKeeping = new Part(21, "Weather kept with the world", "saves go by without the weather's newest state");
 
-        public static readonly Part NewClouds = new Part(12, "New weather's cloud", "the old weather and its cloud are used");
-        public static readonly Part NewModel = new Part(13, "New weather model", "the old weather and its cloud are used");
+        public static readonly Part NewClouds = new Part(12, "The weather's cloud", "no cloud is drawn");
+        public static readonly Part NewModel = new Part(13, "The weather's steps", "the weather stands still");
         public static readonly Part GroundRecord = new Part(14, "Ground record", "what lies on the ground stays as it was");
         public static readonly Part Showers = new Part(15, "Showers round the planet", "showers leave nothing on the ground, and far ones are not known of");
         public static readonly Part RainStops = new Part(17, "Blocks over the rain", "drops are seen falling through roofs");

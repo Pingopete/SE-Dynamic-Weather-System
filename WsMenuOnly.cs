@@ -9,7 +9,6 @@ namespace WeatherSurfaces
     // page laid out afresh when the weather is switched. What is left out is the row: its setting stays what it is.
     internal sealed partial class WsMenu
     {
-        private bool _builtNew;     // the page was laid out for the new weather
 
         // A heading, and whether rows have been left out under it. One that has nothing left under it goes as well.
         private struct Heading
@@ -63,19 +62,15 @@ namespace WeatherSurfaces
         // The foot of the weather page. (The new model's own lines are longer than the page is wide.)
         private static string WeatherFigures(string legend)
         {
-            if (!NewWeather.Wanted)
-                return WeatherWords.Line() + "\n" + legend + WeatherMap.Status;
             string[] lines = WeatherMap.Status.Split('\n');
             for (int n = 0; n < lines.Length; n++)
                 lines[n] = WeatherWords.Wrapped(lines[n], WeatherNow.Wide);
             return legend + string.Join("\n", lines);
         }
 
-        // What the new weather is doing now, under its switch (WeatherNow.cs), with room for as many lines as it can come to.
+        // What the weather is doing now (WeatherNow.cs), with room for as many lines as it can come to.
         private void AddWeatherNow(ref float y)
         {
-            if (!NewWeather.Wanted)
-                return;
             MyGuiControlLabel now = Label(string.Empty, new Vector2(Left, y - 0.009f), 0.48f, "White");
             now.OriginAlign = MyGuiDrawAlignEnum.HORISONTAL_LEFT_AND_VERTICAL_TOP;
             Add(now);

@@ -32,7 +32,7 @@
 param(
     [string]$PluginDll = (Join-Path $PSScriptRoot "..\bin\Debug\net48\Weather Surfaces.dll"),
     [string]$GameBin = "C:\Program Files (x86)\Steam\steamapps\common\SpaceEngineers\Bin64",
-    [string]$Model = "today",      # which weather model (ClimateCheck.Begin)
+    [string]$Model = "new",        # which weather model (ClimateCheck.Begin): the weather's own; new-short by its ordinary steps
     [double]$Days = 100,
     [int]$Seed = 1,
     [string]$Ground = "mixed",

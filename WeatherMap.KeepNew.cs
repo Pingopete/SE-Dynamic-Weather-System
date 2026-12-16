@@ -225,7 +225,7 @@ namespace WeatherSurfaces
                 return WorldStore.Nothing;
 
             WeatherMap model = _now;
-            return model._new && model._key == key && model._seed == seed ? model.AsSeen() : null;
+            return model._key == key && model._seed == seed ? model.AsSeen() : null;
         }
 
         // The world's clock, seconds. (The made-up planet's weather has none beside it, and stands still with whoever asks.)
@@ -270,7 +270,7 @@ namespace WeatherSurfaces
             if (seen.From.Astray() || double.IsNaN(seen.Shown + seen.World) || double.IsInfinity(seen.Shown + seen.World))
                 throw new InvalidDataException("there are numbers in it that are none");
 
-            var kept = new WeatherMap { _new = true, _key = key, _seed = seed, _radius = radius, _span = seen.Span, _lowShare = seen.LowShare, _lowGround = seen.LowGround, _clock = seen.From.Clock, _seen = seen };
+            var kept = new WeatherMap { _key = key, _seed = seed, _radius = radius, _span = seen.Span, _lowShare = seen.LowShare, _lowGround = seen.LowGround, _clock = seen.From.Clock, _seen = seen };
             kept.GroundKnown();
             return kept;
         }

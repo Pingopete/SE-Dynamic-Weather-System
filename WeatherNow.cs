@@ -49,7 +49,7 @@ namespace WeatherSurfaces
 
         private static string Now()
         {
-            // (Looked at and not asked through NewWeather.On: asking is what starts a stopped part again.)
+            // (Looked at, and not asked through Faults.Holds: asking is what starts a stopped part again.)
             foreach (Faults.Part part in new[] { Faults.NewModel, Faults.NewClouds })
                 if (part.Stopped)
                     return Whole(new List<string> { part.Name + ": " + Faults.Says(part) });

@@ -58,11 +58,11 @@ Put (Join-Path $theirs "Saves\123\LastSession.sbl") "the owner's last session"
 Put (Join-Path $theirs "Saves\123\Another world\Sandbox.sbc") "<x/>"
 Put (Join-Path $world "Sandbox.sbc") "<MyObjectBuilder_Checkpoint><Settings><OnlineMode>FRIENDS</OnlineMode><AutoSaveInMinutes>5</AutoSaveInMinutes></Settings></MyObjectBuilder_Checkpoint>"
 Put (Join-Path $world "Backup\old\Sandbox.sbc") "<old/>"
-Put (Join-Path $theirs "WeatherSurfaces\settings.txt") "newWeather=0`r`ncloudScale=3`r`nrainVolume=0.6`r`n"
+Put (Join-Path $theirs "WeatherSurfaces\settings.txt") "lightning=0.5`r`ncloudScale=3`r`nrainVolume=0.6`r`n"
 Put (Join-Path $theirs "WeatherSurfaces\bin\WeatherSurfaces.Logic.dll") "the owner's build"
 Put (Join-Path $theirs "WeatherSurfaces\game-test-order.txt") "an order that somebody has left in the owner's folder"
 $list = Join-Path $Work "scenes.txt"
-Put $list "settings newWeather:1 cloudScale:8   # for all`r`n`r`none   place=plain settle=0.5 measure=0.5 set=skyLight:1`r`ntwo place=deck|low settle=0.2 measure=0.2 fly=50 pictures=2 every=0.1 do=stand # words`r`nthree place=me settle=0.2 measure=0.2 do=save-load`r`nfour place=grid settle=0.2 measure=0.2 do=hot-reload`r`n"
+Put $list "settings lightning:2 cloudScale:8   # for all`r`n`r`none   place=plain settle=0.5 measure=0.5 set=skyLight:1`r`ntwo place=deck|low settle=0.2 measure=0.2 fly=50 pictures=2 every=0.1 do=stand # words`r`nthree place=me settle=0.2 measure=0.2 do=save-load`r`nfour place=grid settle=0.2 measure=0.2 do=hot-reload`r`n"
 $script_ = Join-Path $PSScriptRoot "game-test.ps1"
 $run = @("-NoProfile", "-ExecutionPolicy", "Bypass", "-File", $script_, "-PluginDll", $PluginDll, "-GameBin", $GameBin, "-Pulsar", $Pulsar, "-GameData", $theirs, "-Room", $room, "-Night", $nights)
 
@@ -94,7 +94,7 @@ $there = @("table.txt", "table.csv", "parts.csv", "status.txt", "progress.txt", 
 Must (-not $there) "4.   the table, the log and the pictures are there $there"
 Must ($saidAll -match "the owner's folders are as they were") "4.   and the script says itself that the owner's folders are as they were"
 $settings = [IO.File]::ReadAllText((Join-Path $room "data\WeatherSurfaces\settings.txt"))
-Must ($settings -match "(?m)^newWeather=1\r?$" -and $settings -match "(?m)^cloudScale=8\r?$" -and $settings -match "(?m)^rainVolume=0.6\r?$" -and $settings -notmatch "newWeather=0") "4.   the settings are the owner's with the list's laid over them"
+Must ($settings -match "(?m)^lightning=2\r?$" -and $settings -match "(?m)^cloudScale=8\r?$" -and $settings -match "(?m)^rainVolume=0.6\r?$" -and $settings -notmatch "lightning=0.5") "4.   the settings are the owner's with the list's laid over them"
 $cfg = [xml][IO.File]::ReadAllText((Join-Path $room "data\SpaceEngineers.cfg"))
 $has = @{}; foreach ($one in $cfg.SelectNodes("//item")) { $has[$one.Key] = $one.SelectSingleNode("Value/Value").InnerText }
 Must ($has.GameVolume -eq "0" -and $has.Music_Volume -eq "0" -and $has.VoiceChatVolume -eq "0" -and $has.WindowMode -eq "1" -and $has.ScreenWidth -eq "3840" -and $has.Count -eq 6) "4.   the copied settings of the game are the owner's, but without any sound and in a window that goes on drawing: $(($has.Keys | Sort-Object | ForEach-Object { "$_ $($has[$_])" }) -join ', ')"
