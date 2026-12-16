@@ -208,26 +208,32 @@ namespace WeatherSurfaces
                 _dug = true;
             }
 
-            // Worker. The game reads its storages on threads of its own in just this way (the ore detector's MyDepositQuery): a pin holds off the closing of
-            // it, and is not valid once the closing has begun; the reading itself takes the storage's locks, shared with whoever else is reading.
             public override bool Read(int lod, Vector3I first, byte[] into)
             {
-                if (_data == null)
-                {
-                    _data = new MyStorageData(MyStorageDataTypeFlags.Content);
-                    _data.Resize(new Vector3I(Piece.Wide));
-                }
-
-                using (StoragePin pin = Storage.Pin())
-                {
-                    if (!pin.Valid || Storage.Closed)
-                        return false;
-                    Storage.ReadRange(_data, MyStorageDataTypeFlags.Content, lod, first, first + (Piece.Wide - 1));
-                }
-
-                System.Buffer.BlockCopy(_data[MyStorageDataTypeEnum.Content], 0, into, 0, Piece.Count);
-                return true;
+                return ReadStored(Storage, ref _data, lod, first, into);
             }
+        }
+
+        // Worker. The game reads its storages on threads of its own in just this way (the ore detector's MyDepositQuery): a pin holds off the closing of
+        // it, and is not valid once the closing has begun; the reading itself takes the storage's locks, shared with whoever else is reading.
+        // (Apart from the ground it is for, so that ShelterCheck.cs can try it on a storage of its own, outside the game.)
+        internal static bool ReadStored(VRage.Game.Voxels.IMyStorage storage, ref MyStorageData data, int lod, Vector3I first, byte[] into)
+        {
+            if (data == null)
+            {
+                data = new MyStorageData(MyStorageDataTypeFlags.Content);
+                data.Resize(new Vector3I(RainGround.Piece.Wide));
+            }
+
+            using (StoragePin pin = storage.Pin())
+            {
+                if (!pin.Valid || storage.Closed)
+                    return false;
+                storage.ReadRange(data, MyStorageDataTypeFlags.Content, lod, first, first + (RainGround.Piece.Wide - 1));
+            }
+
+            System.Buffer.BlockCopy(data[MyStorageDataTypeEnum.Content], 0, into, 0, RainGround.Piece.Count);
+            return true;
         }
 
         private static readonly List<MyVoxelBase> Near = new List<MyVoxelBase>();
