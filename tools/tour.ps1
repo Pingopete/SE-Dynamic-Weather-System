@@ -139,7 +139,6 @@ foreach ($name in ($Places -split "," | Where-Object { $_ })) {
     if ($name -eq "planet") { $block.SetValue($null, [float][Math]::Min($Scale, 2)) }      # (from far it is the fine detail that counts, and there it costs little)
     $began = Get-Date
     $said = $tour.GetMethod("Draw", $all).Invoke($null, @([string]$name, [string]$path))
-    $block.SetValue($null, [float]0)
     Write-Output ("{0}: {1} ({2:0} s)" -f $name, (($said -split "`n" | Where-Object { $_ -match "^ok|as the game shows|the walk:|^[a-z]" } | ForEach-Object { $_.Trim() }) -join "; "), ((Get-Date) - $began).TotalSeconds)
     $paths += $path; $says += $lines[$name]
     $n = 0
@@ -152,6 +151,7 @@ foreach ($name in ($Places -split "," | Where-Object { $_ })) {
         Write-Output ("{0} with {1}: {2}" -f $name, $other, (($said -split "`n" | Where-Object { $_ -match "^ok|as the game shows|the walk:|^[a-z]" } | ForEach-Object { $_.Trim() }) -join "; "))
         $paths += $path; $says += "The same with $other."
     }
+    $block.SetValue($null, [float]0)
     if ($name -eq "planet" -or $name -eq "low") {
         $tour.GetMethod("Told", $all).Invoke($null, @([string]$name, [string]$told)) | Out-Null
         $paths += $told; $says += "The same as the model tells it: the ground, low cloud white by how much of the sky it fills, blue where steady rain or snow falls, the high sheet a grey veil."
