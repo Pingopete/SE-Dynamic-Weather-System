@@ -1,0 +1,713 @@
+using System;
+using System.Collections.Generic;
+using System.Globalization;
+using System.Runtime.InteropServices;
+using SharpDX;
+using SharpDX.Direct3D;
+using SharpDX.Direct3D11;
+using SharpDX.DXGI;
+using Buffer = SharpDX.Direct3D11.Buffer;
+using Device = SharpDX.Direct3D11.Device;
+using MathHelper = VRageMath.MathHelper;
+using Vector2 = VRageMath.Vector2;
+using Vector3 = VRageMath.Vector3;
+using Vector3D = VRageMath.Vector3D;
+using Vector4 = VRageMath.Vector4;
+
+namespace WeatherSurfaces
+{
+    /// <summary>
+    /// Rain and snow seen falling close to the camera, made by the graphics card as things (Shaders\RainDrops.hlsl, where
+    /// how it is arranged is told).
+    ///
+    /// They used to be searched for: every pixel of the screen went along its line of sight through the squares the rain
+    /// was ruled into and looked in each for lines of drops, some hundreds of tries, whether or not there was a drop to be
+    /// seen. That cost the same thirty frames a second however little rain there was, and no setting moved it. Now the
+    /// card goes once over the field of drops round the camera, a brick of it at a time and only where it rains and is in
+    /// sight, writes down the drops that are there, and draws those. So the cost goes by the drops that are seen.
+    ///
+    /// The field stands still and the camera goes through it: Move keeps where the camera is in it, in doubles, from its own
+    /// steps and the one motion all drops share. The drops therefore know nothing of the player: fly past and they stay
+    /// behind, fly with them and they hang in the air. What a drop looks like does go by the camera: it is seen drawn out
+    /// along the way it goes past it in the time of one look.
+    /// </summary>
+    internal static unsafe class RainDrops
+    {
+        // (DROP_SIDE, DROP_HALF and DROP_LOT in the shader, and the struct Drop there.)
+        private const int Levels = 12, Side = 33, Half = 16, DropBytes = 28;
+
+        /// <summary>The most drops that are ever drawn at once, and the most lots of places that are looked at for them.</summary>
+        internal const int DropsMost = 1 << 20, LotsMost = 65535;
+
+        // And the most of those so near that they are large enough to be looked at: they are kept apart and drawn last, so that no far speck is seen in front of them.
+        private const int NearMost = 1 << 17;
+        private const double NearIs = 8.0;      // metres
+
+        // How many drops there are to a cubic metre near the camera in the heaviest rain, for each one of the setting; how many times as many flakes; and how far out that
+        // full number goes, metres: from there on there are fewer, by the square of the distance.
+        private const double Near = 5.85, Flakier = 3.2, NearTo = 5.0;
+
+        // The time of one look, seconds: a drop is seen drawn out over as far as it goes past the eye in it. (A flake is followed by the eye and looks less drawn out.)
+        private const float Look = 0.033f, FlakeLook = 0.0167f;
+
+        // However fast one flies, no drop and no flake is drawn out longer than this, metres (before the setting for their length). It is come near to little by little.
+        private const float Longest = 1.8f, FlakeLongest = 0.9f;
+
+        // How many times over the picture may be drawn upon by all the drops together, on the mean. That is what drawing them costs, and it goes up with every setting that makes
+        // them more, longer, thicker or wider far off: past this there are fewer of them, and each shows the more.
+        private const double LaysMost = 22.0;
+
+        [StructLayout(LayoutKind.Sequential)]
+        private struct Frame
+        {
+            public Vector4 Go, Long, Wide, Sway, Tops;
+            public int Most, Lots, LevelCount, Pictures;
+            public Vector4 Crowd, Fewer;
+            public fixed int Brick[Levels * 4];
+            public fixed float Here[Levels * 4];
+            public fixed float Reach[Levels * 4];
+        }
+
+        /// <summary>What the drops are to look like and how many there are, for one frame: from the settings and the game, or made up for a picture outside it.</summary>
+        internal struct Wanted
+        {
+            public float Many;              // how many, in the heaviest rain (the setting, eased)
+            public float Flakes;            // how much of what falls is snow, 0 to 1
+            public float Size, Shown, Grows, Far;   // how thick, how strongly they show, how wide far ones are drawn (1: about a pixel), how far off they are drawn, metres
+            public float Length;            // how long a drop is drawn, as the setting has it
+            public Vector2 Lens;            // the tangent of half the field of view each way
+            public int Wide, Tall;          // the picture, pixels
+            public Vector3 East, North, Up;
+            public bool Pictures;           // the pictures of the cloud, the rain and the air on each line are to hand
+            public ShaderResourceView Tops; // what stands over each place (RainTops), and how that map lies
+            public Vector4 TopsWhere;
+        }
+
+        // ---- the field's motion -----------------------------------------------------------------------------------------
+
+        private static Vector3D _at;        // where the camera is in the field, metres east, north and up of where it began
+        private static Vector3 _flow;       // how fast the drops go, metres a second east, north and up; and the camera
+        private static Vector3 _speed;
+        private static double _swayOne, _swayTwo;
+        private static bool _going;
+        private static int _jumped;
+
+        /// <summary>One frame on. `moved`: how far the camera has gone since the last, metres east, north and up; `flow`: how fast what falls goes, likewise, metres a second.</summary>
+        internal static void Move(Vector3 moved, Vector3 flow, float seconds)
+        {
+            if (seconds <= 0f)
+                return;
+            // (A gust leans the rain over in a second or so, not at once. The camera's own speed is taken over a tenth of one: the game moves it sixty times a second,
+            // and drawn more often than that it stands still on some frames and goes two steps' worth on others.)
+            _flow = _going ? _flow + (flow - _flow) * Math.Min(1f, seconds * 1.5f) : flow;
+            Vector3 speed = moved / seconds;
+
+            // (From one's own eyes to the view from behind, or into a cockpit, the camera jumps some metres in one frame, which is not a speed: the drops would be drawn out into long
+            // lines for a moment. So a step some metres longer than the camera has been going is left out, unless the next two are as long as well: then that is how fast it goes now.)
+            bool jumped = _going && moved.Length() > _speed.Length() * Math.Max(seconds, 1f / 30f) * 1.2f + 2f;
+            _jumped = jumped ? _jumped + 1 : 0;
+            if (_jumped >= 3)
+                _speed = speed;
+            else if (jumped)
+                speed = _speed;
+            _speed = _going ? _speed + (speed - _speed) * (1f - (float)Math.Exp(-seconds / 0.1f)) : speed;
+            _going = true;
+            _at += (Vector3D)moved - (Vector3D)_flow * seconds;
+            double fell = -_flow.Z * seconds;
+            _swayOne = (_swayOne + fell * 2.3) % (2.0 * Math.PI);
+            _swayTwo = (_swayTwo + fell * 1.909) % (2.0 * Math.PI);
+        }
+
+        /// <summary>For pictures outside the game: the camera's place in the field, how fast it and the drops go.</summary>
+        internal static void Put(Vector3D at, Vector3 flow, Vector3 speed)
+        {
+            _at = at;
+            _flow = flow;
+            _speed = speed;
+            _going = true;
+        }
+
+        // How far a drop, and a flake, going past at such a speed is seen drawn out in one look, metres. (A drop never less than a few centimetres, unless it hardly goes past at all.)
+        private static float DrawnOut(float speed, float setting)
+        {
+            float least = MathHelper.Clamp(speed * 0.5f, 0f, 1f);
+            return MathHelper.Clamp(Math.Max(HeldBack(speed * Look, Longest), 0.15f * least) * setting, 0.05f * least, 5f);
+        }
+
+        private static float FlakeDrawnOut(float speed)
+        {
+            return HeldBack(speed * FlakeLook * MathHelper.Lerp(0.2f, 1f, MathHelper.Clamp((speed - 3f) / 17f, 0f, 1f)), FlakeLongest);
+        }
+
+        private static float HeldBack(float length, float most)
+        {
+            return most * (1f - (float)Math.Exp(-length / most));
+        }
+
+        // Drawn out longer than they are for somebody standing still, drops so many times the shorter then (`share`, up to 1) are fewer and fainter: the light of all of them together stays what it
+        // was, for a drop's light is spread along the whole of its line. Most of that by their number, so that each line is still plain to see: all of them, each a little fainter, ran together into
+        // an even blur with no drop in it. (Never under `least` of them, and none fainter than `faintest`, or nobody flying fast would see any.)
+        private static void AtSpeed(float share, float least, float faintest, out float fewer, out float fainter)
+        {
+            fewer = Math.Max((float)Math.Pow(share, 0.7), least);
+            fainter = MathHelper.Clamp(share / fewer, faintest, 1f);
+        }
+
+        // ---- what is handed to the card each frame --------------------------------------------------------------------------
+
+        // Out to how far the full number of drops can be drawn and what is in view still fit in nine tenths of the buffer: NearTo, unless the settings ask for more than that.
+        // (So the buffer is never full, and nothing has to be left out by chance from frame to frame: what gives way is the far drops, all of them a little.)
+        private static double FullTo(double near, double far, double view)
+        {
+            double room = DropsMost * 0.88;
+            double low = 0.05, high = Math.Min(NearTo, far);
+            Func<double, double> seen = d => view * near * (d * d * d / 3.0 + d * d * Math.Max(far * 0.92 - d, 0.0));
+            if (seen(high) <= room)
+                return high;
+            for (int n = 0; n < 24; n++)
+            {
+                double mid = 0.5 * (low + high);
+                if (seen(mid) > room)
+                    high = mid;
+                else
+                    low = mid;
+            }
+
+            return low;
+        }
+
+        // How much of the sphere round the eye is in the picture, as a solid angle (and a little over, for drops that reach into it from the sides).
+        private static double InView(Vector2 lens)
+        {
+            return 4.0 * Math.Asin(Math.Min(lens.X * lens.Y / Math.Sqrt((1.0 + lens.X * lens.X) * (1.0 + lens.Y * lens.Y)), 1.0)) * 1.08;
+        }
+
+        // How much of a line of sight drops so many, so wide, so long and so strong cover between here and as far as they are drawn, one behind another: 1 is as much as there is of it.
+        // And how many times over the picture is drawn upon for them (`lays`): by their strips whole, with the pixel more that the card goes over along their edges, and as long as a line that lies any way is seen on the mean.
+        // (Added up in steps that grow with the distance; a drop's shape covers half of its strip.)
+        private static double Covers(double near, double full, double far, double own, double least, double pixel, double length, double shown, double stronger, out double lays)
+        {
+            double sum = 0.0, grows = 1.15;
+            lays = 0.0;
+            for (double d = 0.4; d < far; d *= grows)
+            {
+                double stands = Math.Max(d / full, 1.0), wide = Math.Max(own, least * d), shows = Math.Min(Math.Min(own / wide * stands * stands * stronger, 1.0) * 0.7 * shown, 1.0);
+                double fades = MathHelper.Clamp((float)((1.0 - d / far) / 0.22), 0f, 1f), each = near / (stands * stands) * d * (grows - 1.0), edge = pixel * d;
+                sum += each * wide * (length + wide) * shows * fades;
+                lays += each * (2.0 * wide + edge) * (0.8 * length + 2.0 * wide + edge);
+            }
+
+            return sum;
+        }
+
+        private static void Fill(ref Wanted want, out Frame frame)
+        {
+            frame = new Frame();
+            float flakes = MathHelper.Clamp(want.Flakes, 0f, 1f), far = Math.Max(want.Far, 10f);
+            double near = Math.Max(want.Many, 0f) * Near * (1.0 + (Flakier - 1.0) * flakes), view = InView(want.Lens), full = FullTo(near, far, view);
+
+            // How a drop goes past the camera: its own way less the camera's.
+            Vector3 past = _flow - _speed;
+            float speed = past.Length();
+            Vector3 go = speed > 0.02f ? (want.East * past.X + want.North * past.Y + want.Up * past.Z) / speed : want.Up;
+            float still = _flow.Length(), drop = DrawnOut(speed, want.Length), dropStill = DrawnOut(still, want.Length), flake = FlakeDrawnOut(speed), flakeStill = FlakeDrawnOut(still);
+            float dropWide = 0.0025f * want.Size, flakeWide = 0.009f * want.Size;
+            frame.Go = new Vector4(go, (float)full);
+            AtSpeed(Math.Min((dropStill + 2f * dropWide) / (drop + 2f * dropWide), 1f), 0.2f, 0.3f, out float fewer, out float fainter);
+            AtSpeed(Math.Min((flakeStill + 2f * flakeWide) / (flake + 2f * flakeWide), 1f), 0.25f, 0.4f, out float fewerFlakes, out float fainterFlakes);
+            frame.Long = new Vector4(drop, flake, fainter, fainterFlakes);
+            // (The least half width: a whole pixel, so that the parts of a drop that fall in neighbouring pixels always come to as much, and it neither crawls nor sparkles as it goes by.)
+            frame.Wide = new Vector4(dropWide, flakeWide, Math.Max(2f * want.Lens.Y / Math.Max(want.Tall, 1), 0.0011f * want.Grows), want.Shown);
+            frame.Sway = new Vector4((float)_swayOne, (float)_swayTwo, 1f / Math.Max(want.Wide, 1), 1f / Math.Max(want.Tall, 1));
+            frame.Tops = want.Tops != null ? want.TopsWhere : Vector4.Zero;
+            frame.Most = DropsMost;
+            frame.Lots = LotsMost;
+            frame.Pictures = want.Pictures ? 1 : 0;
+
+            // (Drawn over too many times? Then fewer, and each the stronger for it.)
+            double least = frame.Wide.Z, pixel = 2.0 * want.Lens.Y / Math.Max(want.Tall, 1), rain = near * (1.0 - flakes) * fewer, snow = near * flakes * fewerFlakes, stronger = 1.0;
+            double covers = 0.0;
+            for (int again = 0; again < 2; again++)
+            {
+                covers = Covers(rain, full, far, dropWide, least, pixel, drop, want.Shown * fainter, stronger, out double lays) + Covers(snow, full, far, flakeWide, least, pixel, flake, want.Shown * fainterFlakes, stronger, out double more);
+                _lays = lays + more;
+                double left = Math.Min(LaysMost / Math.Max(_lays, 1e-6), 1.0);
+                if (left > 0.999)
+                    break;
+                rain *= left;
+                snow *= left;
+                fewer *= (float)left;
+                fewerFlakes *= (float)left;
+                stronger /= left;
+            }
+
+            frame.Fewer = new Vector4(fewer, fewerFlakes, (float)stronger, flakes <= 0f ? fewer : flakes >= 1f ? fewerFlakes : Math.Max(fewer, fewerFlakes));
+
+            // (The near ones: out to eight metres, or as far as nine tenths of their own room goes.)
+            double nearTo = Math.Min(NearIs, Math.Pow(3.0 * 0.88 * NearMost / Math.Max(view * near, 1e-6), 1.0 / 3.0));
+            // (And how far a flake's line may lie across the way they all go: its own sliding from side to side is as fast as half its fall, and in a wind no two are carried quite alike. Beside the speed of a
+            // gale or of a flight that comes to little: the flakes come at one as lines from ahead then, side by side.)
+            float slides = MathHelper.Clamp((0.45f * Math.Abs(_flow.Z) + 0.1f * still) / Math.Max(speed, 0.1f), 0f, 0.45f);
+            frame.Crowd = new Vector4((float)covers, (float)nearTo, NearMost, slides);
+
+            // The levels. The smallest bricks are a half to a quarter of as far as the full number reaches (and half that size
+            // again if there are drops enough to fill them: smaller bricks fit the view better, and fewer places are looked
+            // at in vain). Each level's bricks are twice the last's, but none so large that the rain map's own coarse
+            // places could miss what is in them.
+            double first = Math.Pow(2.0, Math.Floor(Math.Log(full / 2.0, 2.0)));
+            if (0.75 * near * Math.Pow(first * 0.5, 3.0) >= 96.0)
+                first *= 0.5;
+            int levels = MathHelper.Clamp(1 + (int)Math.Ceiling(Math.Log(Math.Max(far / full, 1.0), 2.0)), 1, Levels);
+            frame.LevelCount = _levelsNow = levels;
+            for (int n = 0; n < levels; n++)
+            {
+                double gone = full * Math.Pow(2.0, n), reach = Math.Min(2.0 * gone, far);
+                double side = first * Math.Pow(2.0, Math.Ceiling(Math.Log(reach / (2.0 * full), 2.0) - 1e-6));
+                var brick = new Vector3D(Math.Floor(_at.X / side), Math.Floor(_at.Y / side), Math.Floor(_at.Z / side));
+                frame.Brick[n * 4] = (int)(long)brick.X;
+                frame.Brick[n * 4 + 1] = (int)(long)brick.Y;
+                frame.Brick[n * 4 + 2] = (int)(long)brick.Z;
+                frame.Here[n * 4] = (float)(_at.X - brick.X * side);
+                frame.Here[n * 4 + 1] = (float)(_at.Y - brick.Y * side);
+                frame.Here[n * 4 + 2] = (float)(_at.Z - brick.Z * side);
+                frame.Here[n * 4 + 3] = (float)side;
+                frame.Reach[n * 4] = (float)gone;
+                frame.Reach[n * 4 + 1] = (float)reach;
+                frame.Reach[n * 4 + 2] = (float)(0.75 * near * Math.Pow(0.25, n) * side * side * side);
+            }
+        }
+
+        // ---- the card's side -----------------------------------------------------------------------------------------------
+
+        private static Device _device;
+        private static ComputeShader _bricks, _orders, _places;
+        private static PixelShader _sky, _draw;
+        private static VertexShader _strip;
+        private static Buffer _frame, _counts, _told, _lots, _drops, _dropsNear;
+        private static UnorderedAccessView _countsInto, _toldInto, _lotsInto, _dropsInto, _dropsNearInto;
+        private static ShaderResourceView _lotsView, _dropsView, _dropsNearView;
+        private static Texture2D _skyPicture;
+        private static RenderTargetView _skyTarget;
+        private static ShaderResourceView _skyView;
+        private static BlendState _over;
+        private static int _levelsNow;
+        private static double _lays;
+        private static Frame _last;
+
+        private static string After(string sky) => sky + "\n" + ShaderText.Get("RainDrops.hlsl");
+        private static readonly string[] Names = { "PSDropSky:ps_5_0", "CSDropBricks:cs_5_0", "CSDropOrders:cs_5_0", "CSDropPlaces:cs_5_0", "VSDrop:vs_5_0", "PSDrop:ps_5_0" };
+
+        /// <summary>The shaders' text: the sky's own (of either weather), and the drops' after it. Put together once for each.</summary>
+        private static readonly Dictionary<string, string> Texts = new Dictionary<string, string>();
+
+        private static string TextOf(string sky)
+        {
+            lock (Texts)
+                return Texts.TryGetValue(sky, out string text) ? text : Texts[sky] = After(sky);
+        }
+
+        /// <summary>Adds these shaders to the list of those to be built, for one of the sky's texts.</summary>
+        internal static void Shaders(string sky, List<string[]> into)
+        {
+            foreach (string one in Names)
+            {
+                string[] named = one.Split(':');
+                into.Add(new[] { TextOf(sky), named[0], named[1] });
+            }
+
+            // (The sky's own corners, which the common light is drawn with: named with these so that the two are met by the card together, see ShaderBin.Meet.)
+            into.Add(new[] { TextOf(sky), "VS", "vs_5_0" });
+        }
+
+        private static ShaderBin.Built Built(string sky, int which)
+        {
+            string[] named = Names[which].Split(':');
+            return ShaderBin.Compile(TextOf(sky), named[0], named[1]);
+        }
+
+        /// <summary>Whether the shaders are on this card.</summary>
+        internal static bool MadeFor(Device device) => _device != null && ReferenceEquals(_device, device) && _draw != null;
+
+        /// <summary>Makes the shaders, from the text of the sky they go with.</summary>
+        internal static void Create(Device device, string sky)
+        {
+            Release();
+            _device = device;
+            using (ShaderBin.Built light = Built(sky, 0))
+            using (ShaderBin.Built bricks = Built(sky, 1))
+            using (ShaderBin.Built orders = Built(sky, 2))
+            using (ShaderBin.Built places = Built(sky, 3))
+            using (ShaderBin.Built strip = Built(sky, 4))
+            using (ShaderBin.Built draw = Built(sky, 5))
+            {
+                _sky = new PixelShader(device, light.Bytecode);
+                _bricks = new ComputeShader(device, bricks.Bytecode);
+                _orders = new ComputeShader(device, orders.Bytecode);
+                _places = new ComputeShader(device, places.Bytecode);
+                _strip = new VertexShader(device, strip.Bytecode);
+                _draw = new PixelShader(device, draw.Bytecode);
+            }
+        }
+
+        // What they are written into: made the first time anything falls, since it is some thirty megabytes.
+        private static void Make(Device device)
+        {
+            _frame = new Buffer(device, new BufferDescription(sizeof(Frame), ResourceUsage.Default, BindFlags.ConstantBuffer, CpuAccessFlags.None, ResourceOptionFlags.None, 0));
+            _counts = new Buffer(device, new BufferDescription(16, ResourceUsage.Default, BindFlags.UnorderedAccess, CpuAccessFlags.None, ResourceOptionFlags.BufferAllowRawViews, 0));
+            _told = new Buffer(device, new BufferDescription(48, ResourceUsage.Default, BindFlags.UnorderedAccess, CpuAccessFlags.None, ResourceOptionFlags.BufferAllowRawViews | ResourceOptionFlags.DrawIndirectArguments, 0));
+            _countsInto = new UnorderedAccessView(device, _counts, Raw(4));
+            _toldInto = new UnorderedAccessView(device, _told, Raw(12));
+            _lots = new Buffer(device, new BufferDescription(LotsMost * 8, ResourceUsage.Default, BindFlags.UnorderedAccess | BindFlags.ShaderResource, CpuAccessFlags.None, ResourceOptionFlags.BufferStructured, 8));
+            _lotsInto = new UnorderedAccessView(device, _lots);
+            _lotsView = new ShaderResourceView(device, _lots);
+            _drops = new Buffer(device, new BufferDescription(DropsMost * DropBytes, ResourceUsage.Default, BindFlags.UnorderedAccess | BindFlags.ShaderResource, CpuAccessFlags.None, ResourceOptionFlags.BufferStructured, DropBytes));
+            _dropsInto = new UnorderedAccessView(device, _drops);
+            _dropsView = new ShaderResourceView(device, _drops);
+            _dropsNear = new Buffer(device, new BufferDescription(NearMost * DropBytes, ResourceUsage.Default, BindFlags.UnorderedAccess | BindFlags.ShaderResource, CpuAccessFlags.None, ResourceOptionFlags.BufferStructured, DropBytes));
+            _dropsNearInto = new UnorderedAccessView(device, _dropsNear);
+            _dropsNearView = new ShaderResourceView(device, _dropsNear);
+            _skyPicture = new Texture2D(device, new Texture2DDescription
+            {
+                Width = 16, Height = 17, ArraySize = 1, MipLevels = 1, Format = Format.R16G16B16A16_Float,
+                SampleDescription = new SampleDescription(1, 0), Usage = ResourceUsage.Default, BindFlags = BindFlags.RenderTarget | BindFlags.ShaderResource,
+            });
+            _skyTarget = new RenderTargetView(device, _skyPicture);
+            _skyView = new ShaderResourceView(device, _skyPicture);
+
+            // Each drop is laid over the picture by how much it hides of it.
+            BlendStateDescription blend = BlendStateDescription.Default();
+            blend.RenderTarget[0] = new RenderTargetBlendDescription
+            {
+                IsBlendEnabled = true,
+                SourceBlend = BlendOption.One,
+                DestinationBlend = BlendOption.InverseSourceAlpha,
+                BlendOperation = BlendOperation.Add,
+                SourceAlphaBlend = BlendOption.Zero,
+                DestinationAlphaBlend = BlendOption.One,
+                AlphaBlendOperation = BlendOperation.Add,
+                RenderTargetWriteMask = ColorWriteMaskFlags.Red | ColorWriteMaskFlags.Green | ColorWriteMaskFlags.Blue,
+            };
+            _over = new BlendState(device, blend);
+        }
+
+        private static UnorderedAccessViewDescription Raw(int words)
+        {
+            return new UnorderedAccessViewDescription
+            {
+                Format = Format.R32_Typeless,
+                Dimension = UnorderedAccessViewDimension.Buffer,
+                Buffer = new UnorderedAccessViewDescription.BufferResource { FirstElement = 0, ElementCount = words, Flags = UnorderedAccessViewBufferFlags.Raw },
+            };
+        }
+
+        /// <summary>The frame's own constants put on the card, and the light that is the same for all the drops worked out, with everything the sky's own shaders read still in place.</summary>
+        internal static void Begin(Device device, DeviceContext context, ref Wanted want)
+        {
+            if (_frame == null)
+                Make(device);
+            Fill(ref want, out Frame frame);
+            _last = frame;
+            context.UpdateSubresource(ref frame, _frame);
+            context.OutputMerger.SetBlendState(null);
+            context.OutputMerger.SetRenderTargets(_skyTarget);
+            context.Rasterizer.SetViewport(0, 0, 16, 17);
+            context.PixelShader.Set(_sky);
+            context.Draw(3, 0);
+            context.OutputMerger.SetRenderTargets((RenderTargetView)null);
+        }
+
+        /// <summary>
+        /// The drops found and lit. What the sky has for them (its constants, the maps of the rain, how far off things are, the game's shadow maps, the grids' maps,
+        /// the air) is on the compute stage already: see Sky.DropsRun.
+        /// </summary>
+        internal static void Find(DeviceContext context, ShaderResourceView tops)
+        {
+            ComputeShaderStage card = context.ComputeShader;
+            context.ClearUnorderedAccessView(_countsInto, new SharpDX.Mathematics.Interop.RawInt4(0, 0, 0, 0));
+            card.SetConstantBuffer(1, _frame);
+            card.SetShaderResource(72, _skyView);
+            card.SetShaderResource(73, tops);
+
+            card.SetUnorderedAccessView(0, _countsInto);
+            card.SetUnorderedAccessView(2, _lotsInto);
+            card.Set(_bricks);
+            context.Dispatch((Side * Side * Side + 63) / 64, _levelsNow, 1);
+            card.SetUnorderedAccessView(2, null);
+
+            card.SetUnorderedAccessView(1, _toldInto);
+            card.Set(_orders);
+            context.Dispatch(1, 1, 1);
+            card.SetUnorderedAccessView(1, null);
+
+            card.SetShaderResource(70, _lotsView);
+            card.SetUnorderedAccessView(3, _dropsInto);
+            card.SetUnorderedAccessView(4, _dropsNearInto);
+            card.Set(_places);
+            context.DispatchIndirect(_told, 0);
+            card.SetUnorderedAccessView(3, null);
+            card.SetUnorderedAccessView(4, null);
+            card.SetShaderResource(70, null);
+
+            card.SetUnorderedAccessView(1, _toldInto);
+            card.Set(_orders);
+            context.Dispatch(1, 1, 1);
+            card.SetUnorderedAccessView(1, null);
+            card.SetUnorderedAccessView(0, null);
+            card.SetShaderResource(72, null);
+            card.SetShaderResource(73, null);
+            card.Set(null);
+        }
+
+        /// <summary>The drops drawn, over whatever picture is drawn into. (The sky's constants are on the vertex and pixel stages already, with the picture of how far off things are and the copy of the picture behind.)</summary>
+        internal static void Draw(DeviceContext context)
+        {
+            context.OutputMerger.SetBlendState(_over);
+            context.VertexShader.Set(_strip);
+            context.VertexShader.SetConstantBuffer(1, _frame);
+            context.VertexShader.SetShaderResource(71, _dropsView);
+            context.VertexShader.SetShaderResource(72, _skyView);
+            context.PixelShader.Set(_draw);
+            context.PixelShader.SetConstantBuffer(1, _frame);
+            context.DrawInstancedIndirect(_told, 16);
+            context.VertexShader.SetShaderResource(71, _dropsNearView);
+            context.DrawInstancedIndirect(_told, 32);
+            context.VertexShader.SetShaderResource(71, null);
+            context.VertexShader.SetShaderResource(72, null);
+            context.OutputMerger.SetBlendState(null);
+        }
+
+        /// <summary>For pictures outside the game: how the levels were set out on the last frame.</summary>
+        internal static string Said()
+        {
+            return string.Format(CultureInfo.InvariantCulture, "{0} levels, the full number of drops out to {1:0.0} m, each drawn out to {2:0.00} m (a flake {3:0.00}), bricks from {4:0.##} m; they cover {5:0.00} of a line of sight, near ones out to {6:0.0} m; {7:0.00} of them drawn (flakes {8:0.00}), the picture drawn over {9:0.0} times", _levelsNow, _last.Go.W, _last.Long.X, _last.Long.Y, _last.Here[3], _last.Crowd.X, _last.Crowd.Y, _last.Fewer.X, _last.Fewer.Y, _lays);
+        }
+
+        /// <summary>For pictures outside the game: how many lots of places were looked at and how many drops drawn, of the last frame. (Waits for the card.)</summary>
+        internal static int[] Counted(Device device, DeviceContext context)
+        {
+            using (var read = new Buffer(device, new BufferDescription(16, ResourceUsage.Staging, BindFlags.None, CpuAccessFlags.Read, ResourceOptionFlags.None, 0)))
+            {
+                context.CopyResource(_counts, read);
+                DataBox box = context.MapSubresource(read, 0, MapMode.Read, SharpDX.Direct3D11.MapFlags.None);
+                int* counts = (int*)box.DataPointer;
+                var said = new[] { counts[0], counts[1], counts[2] };
+                context.UnmapSubresource(read, 0);
+                return said;
+            }
+        }
+
+        /// <summary>Lets go of everything on the card. (Where the camera is in the field is kept.)</summary>
+        internal static void Release()
+        {
+            Drop(ref _over);
+            Drop(ref _skyView); Drop(ref _skyTarget); Drop(ref _skyPicture);
+            Drop(ref _dropsNearView); Drop(ref _dropsNearInto); Drop(ref _dropsNear);
+            Drop(ref _dropsView); Drop(ref _dropsInto); Drop(ref _drops);
+            Drop(ref _lotsView); Drop(ref _lotsInto); Drop(ref _lots);
+            Drop(ref _toldInto); Drop(ref _told);
+            Drop(ref _countsInto); Drop(ref _counts);
+            Drop(ref _frame);
+            Drop(ref _draw); Drop(ref _strip); Drop(ref _places); Drop(ref _orders); Drop(ref _bricks); Drop(ref _sky);
+            _device = null;
+        }
+
+        private static void Drop<T>(ref T thing) where T : class, IDisposable
+        {
+            T old = thing;
+            thing = null;
+            try { old?.Dispose(); } catch { }
+        }
+    }
+
+    internal static unsafe partial class Sky
+    {
+        // Whether there are drops to be drawn on this frame, and their shaders to hand. (None where nothing falls anywhere near: nothing of all this is run then.)
+        private static bool DropsWanted(Device device)
+        {
+            if (_falls.W <= 0.001f || Faults.Holds(Faults.Drops))
+                return false;
+            if (!RainDrops.MadeFor(device))
+                DropsMake(device);
+            return RainDrops.MadeFor(device);
+        }
+
+        // What keeps the drops off, handed to the card: the blocks near by (RainStops.cs), and the ground that stands over each place (RainTops.cs). An error in either stops that one alone:
+        // the drops then fall through what it would have kept them off, and everything else is drawn as it was. (They are tried again with the rest of their part, on the game's thread.)
+        private static void BlocksOver(Device device, DeviceContext context)
+        {
+            if (!Faults.RainStops.Stopped)
+            {
+                try
+                {
+                    RainStops.HandOver(device, context, _fallsGo);
+                    return;
+                }
+                catch (Exception ex)
+                {
+                    RainStops.Release();
+                    Plugin.Log("The map of the blocks that keep the rain off could not be given to the graphics card: rain is seen falling through roofs meanwhile. " + Faults.Stop(Faults.RainStops, ex) + " " + ex);
+                }
+            }
+
+            RainStops.Count = 0;
+        }
+
+        private static void GroundOver(Device device, DeviceContext context, Vector3D camera, ref Constants data)
+        {
+            if (Faults.RainTops.Stopped)
+            {
+                RainTops.Release();
+                return;
+            }
+
+            try
+            {
+                if (RainTops.View == null)
+                    RainTops.Make(device);
+                RainTops.HandOver(context, camera, new Vector3(data.FallsSide.X, data.FallsSide.Y, data.FallsSide.Z), new Vector3(data.FallsNorth.X, data.FallsNorth.Y, data.FallsNorth.Z),
+                    new Vector3(data.FallsUp.X, data.FallsUp.Y, data.FallsUp.Z), new Vector2(data.Falls.X, data.Falls.Y));
+            }
+            catch (Exception ex)
+            {
+                RainTops.Release();
+                Plugin.Log("The map of the ground that keeps the rain off could not be given to the graphics card: rain is seen falling in caves meanwhile. " + Faults.Stop(Faults.RainTops, ex) + " " + ex);
+            }
+        }
+
+        // The drops of this frame of the game, over the finished picture: `_shownView` is the copy of it. `kept`: which of the kept pictures of the cloud, the rain and the air is this frame's, under 0 if there is none.
+        private static void DropsFall(Device device, RenderTargetView target, ref Constants data, int width, int height, ShaderResourceView depth, ShaderResourceView maps, Buffer mapSettings, int kept)
+        {
+            var want = new RainDrops.Wanted
+            {
+                Many = _falls.W,
+                Flakes = _flakes,
+                Size = data.Falls3.X,
+                Shown = data.Falls3.Y,
+                Grows = _fallsUp.W,
+                Far = _fallsAt.W,
+                Length = Resolved.Now.RainStreakLength,
+                Lens = new Vector2(data.Lens.X, data.Lens.Y),
+                Wide = width,
+                Tall = height,
+                East = new Vector3(_fallsSide.X, _fallsSide.Y, _fallsSide.Z),
+                North = new Vector3(_fallsNorth.X, _fallsNorth.Y, _fallsNorth.Z),
+                Up = new Vector3(_fallsUp.X, _fallsUp.Y, _fallsUp.Z),
+                Pictures = kept >= 0,
+            };
+            DropsTried(device, _context, target, ref want, depth, _shownView, maps, mapSettings, kept < 0 ? null : KeptLines(kept));
+        }
+
+        // An error in the drops stops the drops, and nothing else: the picture of the world is finished without them.
+        private static void DropsTried(Device device, DeviceContext context, RenderTargetView target, ref RainDrops.Wanted want, ShaderResourceView depth, ShaderResourceView seen, ShaderResourceView maps, Buffer mapSettings, ShaderResourceView[] lines)
+        {
+            try
+            {
+                Faults.Trip(Faults.Drops);
+                want.Tops = RainTops.View;         // (what ground stands over each place of the rain: none while nothing has been read)
+                want.TopsWhere = RainTops.Where;
+                DropsRun(device, context, target, ref want, depth, seen, maps, mapSettings, lines);
+            }
+            catch (Exception ex)
+            {
+                DropsStopped(ex);
+            }
+        }
+
+        private static readonly ShaderResourceView[] LinesNow = new ShaderResourceView[5];
+
+        // The kept pictures of the cloud, of the cloud in front of what is solid, of the air before it and beyond it, and of the rain: for how bright what is in front of the world is where a drop is seen.
+        private static ShaderResourceView[] KeptLines(int kept)
+        {
+            LinesNow[0] = KeptView[kept];
+            LinesNow[1] = KeptUpView[kept];
+            LinesNow[2] = KeptAirView[kept];
+            LinesNow[3] = KeptBehindView[kept];
+            LinesNow[4] = KeptRainView[kept];
+            return LinesNow;
+        }
+
+        // The falling drops, over the finished picture of the world. `seen`: a copy of that picture as it is without them, for them to bend; `maps`, `mapSettings`: the game's
+        // shadow maps, if they are to hand. Everything the sky's own last pass reads is still on the pixel stage, and the sky's constants are this frame's.
+        // Leaves the vertex shader of the sky's own passes in place behind it, and nothing of its own.
+        private static void DropsRun(Device device, DeviceContext context, RenderTargetView target, ref RainDrops.Wanted want, ShaderResourceView depth, ShaderResourceView seen, ShaderResourceView maps, Buffer mapSettings, ShaderResourceView[] lines)
+        {
+            ComputeShaderStage card = context.ComputeShader;
+            try
+            {
+                RainDrops.Begin(device, context, ref want);
+
+                card.SetConstantBuffer(0, _constants);
+                card.SetSampler(0, _round);
+                card.SetSampler(1, _exact);
+                card.SetSampler(2, _tile);
+                card.SetSampler(3, _smooth);
+                card.SetShaderResource(1, depth);
+                card.SetShaderResource(12, RainStops.View ?? _testRoofView);
+                card.SetShaderResource(15, _rainMapView);
+                card.SetShaderResource(22, _rainMostView);
+                for (int n = 0; n < 3; n++)
+                    card.SetShaderResource(30 + n, AirBoxView[n]);
+                if (lines != null)
+                {
+                    card.SetShaderResource(5, lines[0]);
+                    card.SetShaderResource(18, lines[1]);
+                    card.SetShaderResource(19, lines[2]);
+                    card.SetShaderResource(20, lines[3]);
+                    card.SetShaderResource(25, lines[4]);
+                }
+
+                if (maps != null && mapSettings != null)
+                {
+                    card.SetConstantBuffer(4, mapSettings);
+                    card.SetShaderResource(8, maps);
+                }
+
+                RainDrops.Find(context, want.Tops);
+
+                context.OutputMerger.SetRenderTargets(target);
+                context.Rasterizer.SetViewport(0, 0, want.Wide, want.Tall);
+                context.VertexShader.SetConstantBuffer(0, _constants);
+                context.PixelShader.SetShaderResource(1, depth);
+                context.PixelShader.SetShaderResource(13, seen);
+                RainDrops.Draw(context);
+            }
+            finally
+            {
+                foreach (int slot in DropSlots)
+                    card.SetShaderResource(slot, null);
+                for (int n = 0; n < 5; n++)
+                    card.SetUnorderedAccessView(n, null);
+                card.SetConstantBuffer(4, null);
+                card.Set(null);
+                context.PixelShader.SetShaderResource(13, null);
+                context.VertexShader.Set(_vs);
+                context.OutputMerger.SetBlendState(null);
+                context.OutputMerger.SetRenderTargets((RenderTargetView)null);
+            }
+        }
+
+        // The drops' shaders, with the sky's. An error in them leaves the sky as it is, without drops.
+        private static void DropsMake(Device device)
+        {
+            if (Faults.Holds(Faults.Drops))
+                return;
+            try
+            {
+                RainDrops.Create(device, Text);
+            }
+            catch (Exception ex)
+            {
+                DropsStopped(ex);
+            }
+        }
+
+        private static void DropsStopped(Exception ex)
+        {
+            string then = Faults.Stop(Faults.Drops, ex);
+            Plugin.Log("The falling drops stopped (none are drawn meanwhile; all else goes on). " + then + " " + ex);
+            RainDrops.Release();
+        }
+
+        private static readonly int[] DropSlots = { 1, 5, 8, 12, 15, 18, 19, 20, 22, 25, 30, 31, 32, 70, 72, 73 };
+    }
+}

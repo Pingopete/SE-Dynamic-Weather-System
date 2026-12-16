@@ -8,7 +8,7 @@
 #   - it stays stopped until five seconds have gone, and then runs again;
 #   - a part that keeps failing is tried after 5 s and after 30 s more, and then stays stopped however long is waited,
 #     until it is told to try again (Faults.RetryAll, which the menu's Retry button and /ws retry call).
-# The light volume and the air grid are drawn for real (the made-up storm, place 5): while stopped the picture must be
+# The light volume, the air grid and the falling drops are drawn for real (the made-up storm, place 5): while stopped the picture must be
 # the one with that part switched off, and after the retry it must be the ordinary picture again, pixel for pixel.
 # The new weather system's cloud is drawn for real as well (with Sky.TestNew, over a made-up scene): while it is stopped
 # the picture must be today's, and after the retry the new one's again, pixel for pixel.
@@ -269,6 +269,39 @@ public static class WsFaultCheck
         Drawn("the light volume", Part("LightVolume"), 1, "LightVolume", "TestNoVolume", written, plain, take);
         Drawn("the air grid", Part("AirGrid"), 2, "AirGrid", "TestNoAirGrid", written, plain, take);
 
+        // (The rain seen falling close by, drawn over the same picture. Its setting is a number, so what is looked at is that the settings file would be the same.)
+        SetSky("TestRain", 4f);
+        SetSky("TestDropsTrue", 1f);
+        Drawn("the falling drops", Part("Drops"), 18, "SkyModel", "TestNoDrops", written, take("drops"), take);
+        SetSky("TestDropsTrue", 0f);
+        SetSky("TestRain", 0f);
+
+        // What keeps the drops off is given to the card as the sky is drawn. With no card to give it to, each of the two stops by itself, and the sky goes on.
+        Say("what keeps the drops off, given to the card:");
+        RetryAll();
+        object stops = Part("RainStops"), tops = Part("RainTops");
+        Type stopsType = plugin.GetType("WeatherSurfaces.RainStops", true);
+        FieldInfo many = Need(stopsType.GetField("_out", All), "RainStops._out"), held = Need(stopsType.GetField("_packed", All), "RainStops._packed");
+        object packed = Activator.CreateInstance(Need(stopsType.GetNestedType("Packed", All), "RainStops.Packed"), true);
+        foreach (string side in new[] { "X", "Y", "Z" }) Need(packed.GetType().GetField(side, All), "Packed." + side).SetValue(packed, 1);
+        Need(packed.GetType().GetField("Cells", All), "Packed.Cells").SetValue(packed, new ulong[1]);
+        object hadMany = many.GetValue(null), hadPacked = held.GetValue(null);
+        many.SetValue(null, 1);
+        held.SetValue(null, packed);
+        MethodInfo blocksOver = Need(_sky.GetMethod("BlocksOver", All), "Sky.BlocksOver"), groundOver = Need(_sky.GetMethod("GroundOver", All), "Sky.GroundOver");
+        blocksOver.Invoke(null, new object[] { null, null });
+        Must(Stopped(stops) && Times(stops) == 1, "an error in the map of the blocks stops that part (" + Message(stops) + ")");
+        blocksOver.Invoke(null, new object[] { null, null });
+        Must(Stopped(stops) && Times(stops) == 1 && (int)Need(stopsType.GetField("Count", All), "RainStops.Count").GetValue(null) == 0, "while it is stopped it is not entered again, and no blocks are counted");
+        ParameterInfo[] takes = groundOver.GetParameters();
+        groundOver.Invoke(null, new object[] { null, null, Activator.CreateInstance(takes[2].ParameterType), Activator.CreateInstance(takes[3].ParameterType.GetElementType()) });
+        Must(Stopped(tops) && Times(tops) == 1, "an error in the map of the ground stops that part (" + Message(tops) + ")");
+        Must(!Stopped(Part("Clouds")) && !Stopped(Part("NewClouds")) && !Stopped(Part("Drops")), "the clouds and the drops are not stopped by either");
+        Must(Written() == written, "the settings file would be written the same");
+        many.SetValue(null, hadMany);
+        held.SetValue(null, hadPacked);
+        RetryAll();
+
         // ---- the new weather system's cloud, drawn -----------------------------------------------------------------------
         // (Thrown from its maps. The picture in which it is thrown has a sky with no cloud; from the next on the old weather is drawn, until it is tried again.)
         Say("the new weather system's cloud:");
@@ -400,6 +433,16 @@ public static class WsFaultCheck
         int apart = Differing(plain, off);
         Must(apart > 0, "the picture uses it (" + apart + " pixels differ with it switched off)");
 
+        // (The falling drops are made by the card all at once, in whatever order it comes to them, and where two overlap the later one lies over the other: so no two pictures
+        // of the same drops are quite alike. How much that is shows from the ordinary picture taken twice, and the ones after a retry may differ by that much and no more.)
+        int loose = 0;
+        if (setting == "SkyModel" && offSwitch == "TestNoDrops")
+        {
+            loose = Differing(plain, take(setting + "-again"));
+            Must(loose < apart / 10, "the same drops twice differ only in which of two that overlap lies over the other (" + loose + " pixels)");
+            loose += loose / 2 + 200;
+        }
+
         // One fault, on the first go at it.
         Fault(number, 1);
         string stopped = take(setting + "-stopped");
@@ -413,14 +456,14 @@ public static class WsFaultCheck
         Wait(2f);
         string back = take(setting + "-back");
         Must(!Stopped(part) && Times(part) == 1, "6 s on it is tried again, and runs");
-        Must(Differing(back, plain) == 0, "and the picture is the ordinary one again, pixel for pixel");
+        Must(Differing(back, plain) <= loose, loose == 0 ? "and the picture is the ordinary one again, pixel for pixel" : "and the picture is the ordinary one again, but for that");
         Must(Setting(setting) && Written() == written, "its setting is still on, and the settings file would be written the same");
 
         // And a part that fails every time. (Three minutes on first: a part that has run that long since it was started
         // again is taken to have been running well, and its next stop counts as a first one.)
         Wait(200f);
         Ladder(name, part, number, setting, written, delegate { take(setting + "-ladder"); });
-        Must(Differing(take(setting + "-retried"), plain) == 0, "after Retry the picture is the ordinary one again, pixel for pixel");
+        Must(Differing(take(setting + "-retried"), plain) <= loose, loose == 0 ? "after Retry the picture is the ordinary one again, pixel for pixel" : "after Retry the picture is the ordinary one again, but for that");
     }
 
     // How many pixels differ between two pictures; -1 if they are not the same size.

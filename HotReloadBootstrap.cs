@@ -30,8 +30,8 @@ namespace WeatherSurfaces
     {
         private const string CoreTypeName = "WeatherSurfaces.Plugin";
 
-        public static readonly string LogicDirectory = Path.Combine(
-            Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "SpaceEngineers", "WeatherSurfaces", "bin");
+        // (The game's data folder, which is the player's own unless the game was started with another: DataFolder.cs.)
+        public static readonly string LogicDirectory = Path.Combine(DataFolder.Weather, "bin");
 
         public static readonly string LogicPath = Path.Combine(LogicDirectory, "WeatherSurfaces.Logic.dll");
 
@@ -377,7 +377,9 @@ namespace WeatherSurfaces
 
             try
             {
-                string directory = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "SpaceEngineers", "WeatherSurfaces");
+                // (A check outside the game loads a logic of its own from a folder of its own, and its report belongs there: it used to be left in the player's folder.)
+                string logicIn = Path.GetDirectoryName(LogicPath);
+                string directory = string.Equals(logicIn, LogicDirectory, StringComparison.OrdinalIgnoreCase) ? DataFolder.Weather : logicIn;
                 Directory.CreateDirectory(directory);
                 string path = Path.Combine(directory, "hotreload-hang-" + DateTime.Now.ToString("yyyyMMdd-HHmmss", CultureInfo.InvariantCulture) + ".txt");
                 File.WriteAllText(path, report.ToString());

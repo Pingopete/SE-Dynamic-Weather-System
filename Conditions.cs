@@ -87,7 +87,7 @@ namespace WeatherSurfaces
 
         public static readonly ConditionField[] All =
         {
-            new ConditionField("Base", 0f, Highest, true), new ConditionField("Lid", 0f, Highest, true), new ConditionField("Top", 0f, Highest, true), new ConditionField("Freeze", -Highest, Highest, true),
+            new ConditionField("Base", -Highest, Highest, true), new ConditionField("Lid", -Highest, Highest, true), new ConditionField("Top", 0f, Highest, true), new ConditionField("Freeze", -Highest, Highest, true),
             new ConditionField("Low", 0f, 1f), new ConditionField("Layered", 0f, 1f), new ConditionField("Deck", 0f, Highest, true), new ConditionField("Open", -1f, 1f),
             new ConditionField("Rising", 0f, 8f), new ConditionField("Unstable", 0f, 8f), new ConditionField("Rows", 0f, 1f), new ConditionField("Dry", 0f, 1f),
             new ConditionField("High", 0f, 1f), new ConditionField("HighBase", 0f, Highest, true), new ConditionField("HighDeep", 0f, Highest, true), new ConditionField("Dust", 0f, 1f),

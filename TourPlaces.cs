@@ -15,6 +15,18 @@ namespace WeatherSurfaces
         public float Height, Lens = 1f;         // metres over the low ground; so many times narrower than the usual view
         public Vector3 Up;                      // which way is up in the picture (zero: away from the planet)
 
+        /// <summary>The lowest ground of the planet, metres over the low ground (under nought): the picture takes the planet for a ball of that size where it has no ground, as the game does with its lowest ground.</summary>
+        public float Lowest
+        {
+            get
+            {
+                float least = 0f;
+                foreach (float high in WeatherMap.TourAir.Land.Height)
+                    least = Math.Min(least, high);
+                return least;
+            }
+        }
+
         private float[] _seen;                  // of the ground in the picture, for each pixel: red, green, blue as lit (blue under nought: no ground there)
 
         /// <summary>
@@ -279,7 +291,7 @@ namespace WeatherSurfaces
             // ---- asking ---------------------------------------------------------------------------------------------
 
             private float Of(float[] field, Vector3 way) => Globe.At(field, Globe.W, Globe.H, way);
-            private float Ground(Vector3 way) => Math.Max(Of(_air.Land.Height, way), 0f);
+            private float Ground(Vector3 way) => Of(_air.Land.Height, way);      // (under nought on the lowest tenth of the planet)
             private Vector3 Off(Vector3 way, Vector3 along, float metres) => Vector3.Normalize(way * (float)Math.Cos(metres / _low) + along * (float)Math.Sin(metres / _low));
             private static Vector3 Flat(Vector3 along, Vector3 way) => Vector3.Normalize(along - way * Vector3.Dot(along, way));
             private static Vector3 Toward(Vector3 way, float turn) => Conditions.North(way) * (float)Math.Cos(turn) + Conditions.East(way) * (float)Math.Sin(turn);
@@ -588,8 +600,25 @@ namespace WeatherSurfaces
                     return sum / 10f;
                 }
 
-                if (!Best((i, way, up, morning) => morning && up > 0.04f && up < 0.35f ? Wide(i) - 0.15f : 0f, out Vector3 at) && !Best((i, way, up, morning) => up > 0.04f ? Wide(i) - 0.1f : 0f, out at))
-                    return;
+                if (Best((i, way, up, morning) => morning && up > 0.04f && up < 0.35f ? Wide(i) - 0.15f : 0f, out Vector3 at) || Best((i, way, up, morning) => up > 0.04f ? Wide(i) - 0.1f : 0f, out at))
+                {
+                    OverFog(into, at, "fog", "Fog in the morning, from over it");
+                    Put(into, "infog", "In the same fog", at, Math.Max(Ground(at) + 10f, Of(_air.Floor, at) + 40f), Pitched(Conditions.North(at), at, 3f), _sun, at);
+                }
+
+                // (On ground that lies under the low ground: the planet's lowest tenth.)
+                if (Best((i, way, up, morning) => _air.Land.Height[i] < -150f ? Wide(i) - 0.1f : 0f, out at))
+                {
+                    // (From right over it: such ground is often a canyon, and from the side its rim hides what lies in it.)
+                    Condition lies = _view.At(at);
+                    bool dark = Vector3.Dot(at, _sun) < 0.1f;
+                    Put(into, "hollow", "Fog on ground that lies under the low ground, from right over it", at, WeatherKinds.SheetTop(ref lies) + 0.12f * _depth, Pitched(Conditions.North(at), at, -40f),
+                        dark ? Vector3.Normalize(at * 0.4f + Conditions.East(at)) : _sun, at, dark ? " (It is night there: the sun was put over it for the picture.)" : "");
+                }
+            }
+
+            private void OverFog(List<TourView> into, Vector3 at, string name, string title)
+            {
                 // From over the fog itself, along it, with no hill between that is as high as its top.
                 Condition lies = _view.At(at);
                 float top = WeatherKinds.SheetTop(ref lies), least = 1e9f;
@@ -601,8 +630,7 @@ namespace WeatherSurfaces
                     if (costs < least) { least = costs; foot = here; look = to; }
                 }
 
-                Put(into, "fog", "Fog in the morning, from over it", foot, Math.Max(top + 0.05f * _depth, Ground(foot) + 60f), Pitched(look, foot, -8f), _sun, at);
-                Put(into, "infog", "In the same fog", at, Math.Max(Ground(at) + 10f, Of(_air.Floor, at) + 40f), Pitched(look, at, 3f), _sun, at);
+                Put(into, name, title, foot, Math.Max(top + 0.05f * _depth, Ground(foot) + 60f), Pitched(look, foot, -8f), _sun, at);
             }
 
             private void Plain(List<TourView> into)

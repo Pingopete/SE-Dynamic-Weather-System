@@ -48,9 +48,6 @@ namespace WeatherSurfaces
         // (Materials.Seen). Dust has none, being not yet drawn falling.
         public Func<Resolved, float> Many, Size, Shown, Pace, LampLit, Grows, Far;
 
-        /// <summary>How long one of them is drawn, in metres, falling at so many metres a second: a drop is a streak, a flake a soft dot a little drawn out.</summary>
-        public Func<Resolved, float, float> Length;
-
         // The settings that feed the curtains falling from the cloud: how sharp their edges are, their cores and gaps,
         // the gusts' sheets in them, and the fall speed their trail is drawn by. The cloud's map says how much of a
         // curtain is snow, place by place, and what is drawn is between rain's and snow's by that.
@@ -153,8 +150,6 @@ namespace WeatherSurfaces
             LampLit = use => use.RainStreakLamp,
             Grows = use => use.RainStreakGrow,
             Far = use => use.RainStreakFar,
-            // (A drop is seen as a streak as long as it falls while the eye takes one look, about a thirtieth of a second.)
-            Length = (use, down) => MathHelper.Clamp(down * 0.033f, 0.15f, 3f) * use.RainStreakLength,
             CurtainSharp = use => use.PrecipSharp,
             CurtainDetail = use => use.PrecipDetail,
             CurtainRipple = use => use.PrecipRipple,
@@ -198,8 +193,6 @@ namespace WeatherSurfaces
             LampLit = use => use.SnowFlakeLamp,
             Grows = use => use.SnowFlakeGrow,
             Far = use => use.SnowFlakeFar,
-            // (A flake, falling a metre or two a second, goes five centimetres or so in one look. The setting for how long a streak is is the rain's.)
-            Length = (use, down) => MathHelper.Clamp(down * 0.033f, 0.04f, 0.5f),
             CurtainSharp = use => use.SnowSharp,
             CurtainDetail = use => use.SnowDetail,
             CurtainRipple = use => use.SnowRipple,
