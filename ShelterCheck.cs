@@ -753,13 +753,13 @@ namespace WeatherSurfaces
                         Say("         under open work there " + N(100.0 * (1.0 - kept / under), "0") + "% of the rain gets by (the shader: " + N(100.0 * (1.0 - said / under), "0") + "%)");
                 }
 
-                // What a question costs: the four of them, a hundred thousand drops and some, over and over.
+                // What a question costs: all of them, a hundred thousand drops and some, over and over.
                 for (int n = 0; n < made.Length; n++)
                     RainStops.Lay(n, MatrixD.Invert(made[n].World), made[n].Size, made[n].Min, made[n].Dims, made[n].AtX, camera, falls - made[n].Goes);
                 int rounds = hardware ? 4000 : 100;
                 Ask(device, 0, all, wide, high, deep, places, rounds, out double none);
                 Ask(device, made.Length, all, wide, high, deep, places, rounds, out double took);
-                Say("         a question of a drop with four grids near: " + N((took - none) * 1e6 / rounds / places.Length, "0.00") + " ns on " + (hardware ? "the graphics card" : "the processor standing in for the card")
+                Say("         a question of a drop with " + made.Length + " grids near: " + N((took - none) * 1e6 / rounds / places.Length, "0.00") + " ns on " + (hardware ? "the graphics card" : "the processor standing in for the card")
                     + ", so " + N((took - none) / rounds * 100000.0 / places.Length, "0.0000") + " ms for 100,000 drops (" + N(took, "0.0") + " ms for " + rounds + " rounds of " + places.Length + ", " + N(none, "0.0") + " ms with no grid near)");
             }
         }
