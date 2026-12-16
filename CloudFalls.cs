@@ -38,8 +38,11 @@ namespace WeatherSurfaces
 
         private static float Sat(float v) => v < 0f ? 0f : v > 1f ? 1f : v;
 
-        /// <summary>One cell's part in what there is over a place. `steady`: whether it matters that there is cloud right over it, for any rain to come out of. `domes`: room to work in, CellRule.DomesMost of them.</summary>
-        public static void Add(CellRule rule, ref Cell one, Vector3 way, bool steady, Dome[] domes, ref Sum sum)
+        /// <summary>
+        /// One cell's part in what there is over a place. `steady`: whether it matters that there is cloud right over it, for any rain to come out of. `least`: no lump on a cell narrower than this is
+        /// drawn, metres (CloudInterval.Join): those low on its sides are cloud over the place too. `domes`: room to work in, CellRule.DomesMost of them.
+        /// </summary>
+        public static void Add(CellRule rule, ref Cell one, Vector3 way, bool steady, float least, Dome[] domes, ref Sum sum)
         {
             float off = (one.Way - way).Length() * rule.Radius;
             if (one.Kind > 0)
@@ -75,7 +78,8 @@ namespace WeatherSurfaces
             }
 
             // (The highest part of a cell that leans stands well to one side of its foot. What the maps hold is all of it; whoever asks takes only as much as has cloud right over it: Under.)
-            bool rains = one.Rain >= 0.01f && off < 1.5f * one.Radius + one.Lean.Length() * one.Height, covers = steady && sum.Foot < 0f && off < 1.2f * Math.Max(one.Radius, one.Spread) + Soft * rule.Depth / CellRule.StockDepth;
+            float soft = Soft * rule.Depth / CellRule.StockDepth, wide1 = Math.Max(one.Radius, one.Spread), foot = -1e6f;
+            bool rains = one.Rain >= 0.01f && off < 1.5f * one.Radius + one.Lean.Length() * one.Height, covers = steady && sum.Foot < 0.4f * soft && off < 1.3f * wide1 + soft;
             if (!rains && !covers)
                 return;
             int made = rule.Domes(ref one, 0f, 1e9f, domes);
@@ -87,10 +91,29 @@ namespace WeatherSurfaces
                 Vector3 from = (way - dome.At) * rule.Radius;
                 // (InsideAt in CloudMaps.hlsl at the height of the base: a column is tucked in a little at its foot.)
                 if (covers)
-                    sum.Foot = Math.Max(sum.Foot, 0.83666f * dome.Radius - from.Length());
+                    foot = Math.Max(foot, 0.83666f * dome.Radius - from.Length());
                 if (rains && dome.Rain > 0f)
                     sum.Shower = Math.Max(sum.Shower, dome.Rain * Sat(1f + Inside(ref dome, from) / (0.25f * dome.Radius + 1f)));
             }
+
+            if (!covers)
+                return;
+            // (The lumps stand out by a quarter of the cell's width at the most, and there are hundreds of them: they are only worked out where they can decide it.)
+            if (foot < 0.4f * soft && foot > -0.25f * wide1 - soft)
+            {
+                made = rule.Domes(ref one, 0f, least, domes);
+                for (int n = 0; n < made; n++)
+                {
+                    ref Dome ball = ref domes[n];
+                    if (ball.Ball < 0.5f || ball.Radius <= 0f)
+                        continue;
+                    // (As PSDomes has a ball at the height of the base: outside it the distance counts twice.)
+                    float inside = ball.Radius - (float)Math.Sqrt(((way - ball.At) * rule.Radius).LengthSquared() + (ball.Height - ball.Radius) * (ball.Height - ball.Radius));
+                    foot = Math.Max(foot, inside < 0f ? 2f * inside : inside);
+                }
+            }
+
+            sum.Foot = Math.Max(sum.Foot, foot);
         }
 
         // How far inside a column a place is at the height where it is furthest inside, metres (less than nothing: outside at any height): the greatest of what InsideAt in CloudMaps.hlsl gives up the column.
@@ -116,15 +139,17 @@ namespace WeatherSurfaces
         }
 
         /// <summary>
-        /// How much of the rain there is to come down there is at a place, 0 under open sky to 1 under cloud, with a soft edge. `foot`: see Sum. `low`: how much of the sky the
-        /// low cloud is to cover there: where that is nearly all of it one even sheet closes what the cells leave open. `fill`: how thick the cloud is laid there that is too small or too far off
-        /// to be known cell by cell (it hides 1 - exp(-fill) of the sky: PSFloor).
+        /// How much of the rain there is to come down there is at a place, 0 under open sky to 1 under cloud, with a soft edge. `foot`: see Sum. `closing`: how far one even sheet closes there what
+        /// the cells leave open (Closing). `fill`: how thick the cloud is laid there that is too small or too far off to be known cell by cell (it hides 1 - exp(-fill) of the sky: PSFloor).
         /// </summary>
-        public static float Under(float foot, float low, float fill, float depth)
+        public static float Under(float foot, float closing, float fill, float depth)
         {
-            float over = Math.Max(Sat(0.6f + foot * CellRule.StockDepth / (Soft * depth)), Sat(2.5f * CellRule.Ease(0.93f, 0.995f, low)));
+            float over = Math.Max(Sat(0.6f + foot * CellRule.StockDepth / (Soft * depth)), Sat(2.5f * closing));
             return fill > 0f ? 1f - (1f - over) * (float)Math.Exp(-fill) : over;
         }
+
+        /// <summary>How far the even sheet closes the sky, 0 to 1: where low cloud fills nearly all of it, and round the swells, out where the sheet is thick and in where it is thin (PSFloor has the same).</summary>
+        public static float Closing(float low, float swell) => CellRule.Ease(0.93f, 0.995f, low + 0.035f * swell * Sat(8f * (1f - low)));
 
         /// <summary>The same for a piece of country many clouds wide: the share of it that has cloud over it. (Measured over the cells where the model has steady rain. It is a little over what is asked for where the sky is half full, and a little under it toward a full one, where lanes are left open.)</summary>
         public static float UnderAll(float low)
@@ -141,7 +166,7 @@ namespace WeatherSurfaces
         {
             if (over <= 0f)
                 return 1f;
-            float sheet = CellRule.SheetTop(ref air, depth), closing = CellRule.Ease(0.93f, 0.995f, air.Low + 0.035f * swell * Sat(8f * (1f - air.Low)));
+            float sheet = CellRule.SheetTop(ref air, depth), closing = Closing(air.Low, swell);
             float rise = swell * Math.Min(0.16f * sheet, 260f * depth / CellRule.StockDepth) * (1f - 0.4f * air.Layered);
             return Sat(1f - over / Math.Max(0.12f * depth, sheet * (0.55f + 0.45f * closing) + 1.2f * rise));
         }

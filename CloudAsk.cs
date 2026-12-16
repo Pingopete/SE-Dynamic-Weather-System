@@ -96,7 +96,8 @@ namespace WeatherSurfaces
             if (now != null && (now.Foot == Vector3.Zero || rule == null))
                 now = null;
             float air = Math.Max(here.Air.Steady, here.Air.Drizzle), off = 0f, beyond = 1f, fill = 0f;
-            bool steady = air > 0.002f;
+            // (Where the sheet is closed whatever its swells do, nobody needs to look for the cells' own cloud.)
+            bool steady = air > 0.002f, closed = CloudFalls.Closing(here.Air.Low, -1f) >= 0.4f;
             CloudFalls.Sum sum = CloudFalls.None;
             sum.Wind = Conditions.Along(way, here.Air.WindE, here.Air.WindN);
             if (now != null)
@@ -105,14 +106,17 @@ namespace WeatherSurfaces
                 off = (now.Foot - way).Length() * rule.Radius;
                 beyond = CellRule.Ease(0.6f, 1f, off / Math.Max(Math.Min(now.A.Reach[1], now.A.Reach[2]), 1f));
                 if (beyond < 1f)
-                    Cells(now, view.Clock, way, steady, ref sum);
+                    Cells(now, view.Clock, way, steady && !closed, ref sum);
                 if (!steady && sum.Shower > 0.002f)
                 {
                     // (A shower: now it matters as well how much cloud there is right over the place, the small ones counted.)
                     steady = true;
-                    sum = CloudFalls.None;
-                    sum.Wind = Conditions.Along(way, here.Air.WindE, here.Air.WindN);
-                    Cells(now, view.Clock, way, true, ref sum);
+                    if (!closed)
+                    {
+                        sum = CloudFalls.None;
+                        sum.Wind = Conditions.Along(way, here.Air.WindE, here.Air.WindN);
+                        Cells(now, view.Clock, way, true, ref sum);
+                    }
                 }
 
                 if (steady)
@@ -127,7 +131,7 @@ namespace WeatherSurfaces
             here.Swell = sum.Swells / Math.Max(sum.Weight, 0.35f);
             if (!steady)
                 return true;
-            here.Under = now == null ? CloudFalls.UnderAll(here.Air.Low) : CloudFalls.Under(sum.Foot, here.Air.Low, fill, rule.Depth);
+            here.Under = now == null ? CloudFalls.UnderAll(here.Air.Low) : CloudFalls.Under(sum.Foot, CloudFalls.Closing(here.Air.Low, here.Swell), fill, rule.Depth);
             // (None of the three out of open sky. A tower that leans rains out of its base, and not out of what hangs over beside it. What the planet's map gives is that already.)
             here.Shower = Math.Max(here.Shower, sum.Shower * here.Under);
             // (As the maps have them: PSFloor.)
@@ -164,7 +168,9 @@ namespace WeatherSurfaces
                     if (near[i] >= count || Array.IndexOf(near, near[i], 0, i) >= 0)
                         continue;       // (a place can be in two boxes' list at once)
                     Cell one = now.At(kind, near[i], clock);
-                    CloudFalls.Add(rule, ref one, way, steady, domes, ref sum);
+                    // (The width under which no lump of a cell is drawn, from where the picture is taken: CloudInterval.Join.)
+                    float least = 2.4f * 0.0018f * (float)Math.Sqrt((one.Way - now.Foot).LengthSquared() * rule.Radius * rule.Radius + now.Above * now.Above);
+                    CloudFalls.Add(rule, ref one, way, steady, least, domes, ref sum);
                 }
             }
         }

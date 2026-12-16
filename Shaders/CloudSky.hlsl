@@ -56,8 +56,9 @@ float Cloud(float3 p, bool wisps, float away, out float h, out float rainy, out 
 // to be drawn one by one. `even`: that share, how thick and how high. Nothing further outside a cloud than the maps know of can count: MarginOf.
 float CloudOver(float2 uv, float level, float half1, float2 even)
 {
-    float foot = CloudSlices.SampleLevel(Smooth, float3(uv, SliceFirst(level)), 0).x, closes = CloudFloor.SampleLevel(Smooth, float3(uv, level * 4.0), 0).z;
-    float over = max(saturate(0.6 + foot / (150.0 * nestH.z)), saturate(2.5 * closes / (MarginOf(half1) + nestT.w + 400.0 * nestH.z)));
+    float foot = CloudSlices.SampleLevel(Smooth, float3(uv, SliceFirst(level)), 0).x;
+    float2 sheet = CloudFloor.SampleLevel(Smooth, float3(uv, level * 4.0), 0).yz;       // how high it stands, and how far it is closed: PSFloor, where that is so many metres
+    float over = max(saturate(0.6 + foot / (150.0 * nestH.z)), saturate(2.5 * sheet.y / (MarginOf(half1) + nestT.w + 400.0 * nestH.z + 0.6 * sheet.x)));
     [branch] if (level >= nestF.x)
         over = 1.0 - (1.0 - over) * exp(-even.x * even.y * nestX.x);
     return over;
