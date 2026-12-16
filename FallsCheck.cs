@@ -546,6 +546,37 @@ namespace WeatherSurfaces
 
         // ---- either weather by itself ----------------------------------------------------------------------------------------
 
+        // What the menu's line and /ws weather say: right under a shower, and beside it.
+        private static void InWords()
+        {
+            Vector3 wet = Middle, dry = Middle;
+            float most = 0f;
+            bool found = false;
+            using (ConditionsView view = Conditions.Take())
+            {
+                for (int n = 0; n < 900; n++)
+                {
+                    Vector3 way = Vector3.Normalize(Middle + (Conditions.East(Middle) * (n % 30 - 15) + Conditions.North(Middle) * (n / 30 - 15)) * (1000f / view.LowGround));
+                    CloudAsk.Over(way, out CloudHere here);
+                    if (here.Shower > most)
+                    {
+                        most = here.Shower;
+                        wet = way;
+                    }
+                    else if (here.Shower <= 0f && !found)
+                    {
+                        dry = way;
+                        found = true;
+                    }
+                }
+
+                string under = WeatherWords.Say(view, wet, 0f, null, Planets.Now.Path, Vector3.Zero, 2), beside = WeatherWords.Say(view, dry, 0f, null, Planets.Now.Path, Vector3.Zero, 2);
+                Say("         in words, under a shower: " + under);
+                Say("         in words, beside it:      " + beside);
+                Judge(under.Contains("shower here") && !beside.Contains("shower here") && under.Contains("thunderstorm") && beside.Contains("thunderstorm"), "the words know of the shower overhead and of the nearest storm");
+            }
+        }
+
         private static void Mixed()
         {
             Say("Nothing of the one weather while the other runs, and nothing without air:");
@@ -557,6 +588,7 @@ namespace WeatherSurfaces
             Judge(Sky.NewHere != null && Planets.AirHere, "with the new weather it is known at the camera what the weather does there");
             float all = Lightning.AllInReach(camera, out int storms, out _);
             Judge(storms > 0 && all > 0f, storms + " storms in reach, " + N(all, "0.00") + " strong in all");
+            InWords();
 
             Sky.TestNew = -1f;
             Resolved.Fresh();

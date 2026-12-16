@@ -136,6 +136,9 @@ namespace WeatherSurfaces
         private static float WidensTo(float age) => (float)Math.Sqrt(Ease(0f, 0.3f, age)) * (1f - Ease(0.78f, 1f, age));
         private static float Ends(float age) => Ease(0f, 0.14f, age) * (1f - Ease(0.86f, 1f, age));
 
+        /// <summary>How far the air is such that what has got through the lid goes on rising by itself, 0 to 1: without it there is no lightning, however hard a cell was thrown up. (CellOdds goes by the same.)</summary>
+        internal static float GoesOn(float unstable) => Sat((unstable - 0.1f) / 0.2f);
+
         /// <summary>How high the even sheet stands over the base where the sky is full: the lid's height, or the layered deck's where that is what there is. (PSFloor in CloudMaps.hlsl works out the same.)</summary>
         public static float SheetTop(ref Condition at, float depth)
         {
@@ -462,7 +465,7 @@ namespace WeatherSurfaces
             // that is thrown through it on a fair day, where the air above is as good as settled, has none.
             float up = own * grows * Mixed(0.4f, 1f, keep);
             cell.Rain = Ease(0.26f, 0.6f, up / Depth) * Ease(0.3f, 0.42f, cell.Age) * (1f - Ease(0.8f, 0.97f, cell.Age)) * Sat(cell.Radius / (0.1f * Depth));
-            cell.Charge = Sat((at.Base + up - Math.Max(at.Base, at.Freeze)) / (0.35f * Depth) - 0.2f) * Sat((up - 1.1f * lid) / (0.25f * Depth)) * Sat(1f + (at.Freeze - at.Base) / (0.3f * Depth)) * Sat((at.Unstable - 0.1f) / 0.2f);
+            cell.Charge = Sat((at.Base + up - Math.Max(at.Base, at.Freeze)) / (0.35f * Depth) - 0.2f) * Sat((up - 1.1f * lid) / (0.25f * Depth)) * Sat(1f + (at.Freeze - at.Base) / (0.3f * Depth)) * GoesOn(at.Unstable);
             cell.Charge *= cell.Charge;
             cell.Anvil = isLarge ? Ease(0.75f, 0.9f, cell.Height / Math.Max(room, 1f)) * Ease(0.3f, 0.5f, cell.Age) * (1f - Ease(0.9f, 1f, cell.Age)) : 0f;
             // Rising air takes time to get up, and the wind higher up carries it off on the way: it leans by the shear over how fast it rises, 12 m/s for a cell of strength 1.

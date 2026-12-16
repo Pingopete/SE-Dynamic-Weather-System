@@ -230,5 +230,27 @@ namespace WeatherSurfaces
         }
 
         public static int Storms(Vector3 way, float within, Storm[] into) => Storms(way, within, into, out _);
+
+        /// <summary>Whether the cells round a place are known one by one: it lies well within what is drawn. (Further off there is only how many of them there are: CellOdds, CloudShowers.)</summary>
+        public static bool Knows(Vector3 way)
+        {
+            CloudInterval now = CloudCells.Now;
+            if (now == null)
+                return false;
+            lock (now.Gate)
+                return now.Rule != null && now.Foot != Vector3.Zero && (now.Foot - way).Length() * now.Rule.Radius < 0.5f * Math.Min(now.A.Reach[1], now.A.Reach[2]);
+        }
+
+        [ThreadStatic] private static Storm[] _heard;
+
+        /// <summary>How often the storms within so many metres of a place flash, times a minute, at a setting of 1 and a time speed of 1. Only where the cells are known (Knows).</summary>
+        public static float Flashes(Vector3 way, float within)
+        {
+            Storm[] heard = _heard ?? (_heard = new Storm[64]);
+            float sum = 0f;
+            for (int n = Storms(way, within, heard) - 1; n >= 0; n--)
+                sum += heard[n].Charge;
+            return sum * KindLimit.FullStorm;
+        }
     }
 }
