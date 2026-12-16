@@ -1519,13 +1519,17 @@ namespace WeatherSurfaces
                             line(one.Foot, one.Line);
                         GroundRecord.Show(here, GroundRecord.Generation);
                         GroundRecord.Send(device);
+                        Constants(context, frameBuffer, extraBuffer, camera, camera + Vector3D.Cross(stands, Vector3D.Up), 70f, Asked, 1, 0);
                         GroundRecord.Picture shown = GroundRecord.Take();
                         var tall = new float[Asked];
                         int flattened = 0;
+                        // (Ground more than ten kilometres over the average radius the game folds over, 30 to 70 km off: two heights are drawn at one
+                        // place, and nobody can say which it was. These made-up planets have mountains of an eighth of their radius; the places are kept
+                        // to within 8 km of the average radius, where it can be taken back.)
+                        float least = Math.Max(lowest, shown.By.Radius - here.LowRadius - 8000f), most = Math.Min(highest, shown.By.Radius - here.LowRadius + 8000f);
                         for (int n = 0; n < Asked; n++)
                         {
-                            // (Near the snow's own edges as often as not: a height between the foot and the line of the cell nearest, or anywhere.)
-                            tall[n] = lowest + (highest - lowest) * (float)high.NextDouble();
+                            tall[n] = least + (most - least) * (float)high.NextDouble();
                             Vector3D truly = planet.Sky.Centre + ways[n] * (here.LowRadius + tall[n]);
                             double flat = MathHelper.Clamp(((truly - camera).Length() - 30000.0) / 50000.0, 0.0, 0.8);
                             flattened += flat > 0.0 ? 1 : 0;
@@ -1565,7 +1569,7 @@ namespace WeatherSurfaces
 
                         GroundRecord.Give(shown);
                         held.Lined = false;
-                        Judge(worstHigh < 2f / 255f, "and with the snow by height, at " + Asked + " places from the lowest ground to the highest (" + N(snowy, "0") + " on an edge of the snow, " + flattened + " drawn flatter, as the game draws far ground): "
+                        Judge(worstHigh < 2f / 255f, "and with the snow by height, at " + Asked + " places from " + N(least, "0") + " to " + N(most, "0") + " m over the low ground (" + N(snowy, "0") + " on an edge of the snow, " + flattened + " drawn flatter, as the game draws far ground): "
                             + N(worstHigh, "0.00000") + " out at most" + (worstHigh >= 2f / 255f ? " (at " + ways[atHigh] + ", " + N(tall[atHigh], "0") + " m)" : string.Empty));
                     }
 
