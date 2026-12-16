@@ -227,7 +227,7 @@ namespace WeatherSurfaces
             // (Drawn over too many times? Then fewer, and each the stronger for it.)
             double least = frame.Wide.Z, pixel = 2.0 * want.Lens.Y / Math.Max(want.Tall, 1), rain = near * (1.0 - flakes) * fewer, snow = near * flakes * fewerFlakes, stronger = 1.0;
             double covers = 0.0;
-            for (int go = 0; go < 2; go++)
+            for (int again = 0; again < 2; again++)
             {
                 covers = Covers(rain, full, far, dropWide, least, pixel, drop, want.Shown * fainter, stronger, out double lays) + Covers(snow, full, far, flakeWide, least, pixel, flake, want.Shown * fainterFlakes, stronger, out double more);
                 _lays = lays + more;
