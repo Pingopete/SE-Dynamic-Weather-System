@@ -142,7 +142,8 @@ namespace WeatherSurfaces
                     Over[i] = over + (0.0026f * D - over) * fogs;
                     c.Base = level + (floor - level) * (floor < level ? fogs : alone);      // (a high valley whose floor is over a deck's own level stands in the deck: the deck is not raised to it)
                     c.Top = Math.Max(0.5f * country + D * (0.80f + 0.30f * warm), Math.Max(level, c.Base) + 0.35f * D);
-                    c.Lid = Math.Max(Math.Min(lid, c.Top - 0.05f * D), c.Base + 0.03f * D);
+                    // (A lid that moist air has deepened (Deeper) still leaves an eighth of the depth over it, for what gets through to go on into.)
+                    c.Lid = Math.Max(Math.Min(lid, c.Top - 0.12f * D), c.Base + 0.03f * D);
                     if (c.Top > Ends)
                         c.Top = Math.Max(Ends, c.Lid + 0.05f * D);
                     c.Lid = Math.Max(c.Lid, Math.Min(c.Lid + D * Raises(i) * perLid * (1f - fogs), c.Top - 0.15f * D));      // (before a cold front; and what breaks through there still has room over it)
