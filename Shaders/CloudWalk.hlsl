@@ -32,6 +32,7 @@
         float hitAt = -1.0, hitBy = 0.0;            // beyond it, a place that is in cloud, and how far inside (less than nothing: none has been found)
         float pace = stepNear, looks = 0.0;         // in cloud: how long the next step is
         float hides = stepNear;                     // and how long a step there is that hides about half of what is behind it (CloudPace, at the last place in cloud)
+        float fits = 1e9;                           // the longest step that does not go over the cloud of these blocks: a seventh of the way the line has to go through it
         float iceTo = from, iceSize = 2.0;          // how far along the line the high sheet has been seen to; which of the smaller copies of the map was read for it last (see cloudSize)
         float longer = log2(1.0 + 2.0 * stepGrow);  // (the stretches of the ice: each two ordinary steps long)
         bool lit = false;
@@ -107,6 +108,8 @@
                 }
 
                 ordinary = min(ordinary, max(within / 7.0, stepNear));
+                if (!icy)
+                    fits = ordinary;
             }
 
             float least = max(ordinary * 0.3, 6.0 * scaled3.x), stride = min(pace, max(last - edge, 1.0));
@@ -165,23 +168,37 @@
                     // Clear here: on, by as far as it is to the nearest cloud.
                     inside = false;
                     outAt = t;
+                    ordinary = min(ordinary, max(fits, stepNear));
                     outBy = clamp(-deep, 1.0, ordinary);
-                    // (And not over a thin layer in between. Where there is a tall cloud near by the steps are longer than such a layer is deep: it was passed over there and met beside it, and from orbit
-                    // it stood in square patches.)
-                    edge = t + max(min(clamp(-deep * 0.9, least, ordinary), CloudThin), CloudFree);
+                    edge = t + max(clamp(-deep * 0.9, min(least, ordinary), ordinary), CloudFree);
                     // (There is cloud a little way on already: between here and there, then.)
                     if (hitAt > t)
                         edge = hitAt - t > 0.15 * pace ? lerp(t, hitAt, clamp(outBy / (outBy + hitBy), 0.1, 0.9)) : hitAt;
                     else
                         hitAt = -1.0;
+                    // (Where an even share of cloud lies ahead, under here or over here, the next look is in the middle of it, or just before what the line ends at: in steps that fit all the cloud of these blocks a line went over
+                    // a thin sheet in one place and met it in the next, and thin decks seen from far had straight gaps and rows of dots.)
+                    float slope = dot(dir, rel) / length(rel), over = slope < 0.0 ? -ThinHas.x : -ThinHas.y;
+                    if (ThinHas.z > 0.0 && over > 0.0)
+                        edge = max(min(edge, min(t + (over + 0.5 * (ThinHas.x + ThinHas.y)) / max(abs(slope), 0.02), last - 1.0)), t + 1.0);
                     continue;
                 }
 
                 hides = CloudPace();
+                // (An even share of cloud too small or too far to be drawn one by one has no surface. It is gone through from its top to its foot, or from its foot to its top, in three steps, or in as many as eight
+                // where the line goes far along in it. In steps as long as hide a thing, each looked at in its middle, a thin layer counted for three times what it is or for nothing, by where the first of them fell.)
+                bool veil = deep <= 0.0;
+                float across = 1.0;
+                [flatten] if (veil)
+                {
+                    across = 1.0 / max(abs(dot(dir, rel)) / length(rel), 0.02);
+                    float all = (ThinHas.x + ThinHas.y) * across;
+                    pace = max(max(min(all / 3.0, 4.0 * ThinHas.z), all / 8.0), 1.0);
+                }
+
                 if (!inside)
                 {
-                    pace = max(hides, 0.12 * ordinary);
-                    bool veil = deep <= 0.0;
+                    pace = veil ? pace : max(hides, 0.12 * ordinary);
                     if (!veil && deep > 0.15 * pace && edge - outAt > 0.15 * pace)
                     {
                         // Cloud here, and none at the last place.
@@ -194,9 +211,7 @@
                     inside = true;
                     lit = false;
                     hitAt = -1.0;
-                    // (Cloud that thins out to nothing has no surface: the first step through it begins at the last clear place.)
-                    pace = veil ? max(pace, edge - outAt) : pace;
-                    edge = veil ? outAt : max(edge - deep, outAt);
+                    edge = max(edge - (veil ? (dot(dir, rel) < 0.0 ? ThinHas.x : ThinHas.y) * across : deep), outAt);
                     // (And if that is in front of what the game drew, the line has not passed that yet: nothing has been added since it seemed so.)
                     if (edge < really)
                         passed = false;
@@ -204,7 +219,8 @@
                 }
 
                 edge += stride;
-                pace = max(min(pace * 1.6, max(ordinary, pace)), 0.8 * deep);      // (it is at least so far to the cloud's surface, whichever way the line goes)
+                if (!veil)
+                    pace = max(min(pace * 1.6, max(ordinary, pace)), 0.8 * deep);      // (it is at least so far to the cloud's surface, whichever way the line goes)
                 iceTo = max(iceTo, edge);                                          // (in cloud of drops the ice is not asked for)
             }
 
