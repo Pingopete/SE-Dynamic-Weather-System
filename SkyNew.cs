@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Text;
+using System.Threading;
 using System.Threading.Tasks;
 using SharpDX.Direct3D;
 using SharpDX.Direct3D11;
@@ -201,45 +202,20 @@ namespace WeatherSurfaces
                 return true;
             }
 
-            if (!RainPlanet(out Vector3D rainCentre, out float rainLow))
+            if (!FallsFrom(use, place, out Falling falls))
                 return false;
-            Vector3 rel = (Vector3)(place - rainCentre);
-            float r = rel.Length();
-            if (r < 1f)
+            if (falls.Over > 1.5f * falls.Depth)
+                return true;        // (over any cloud there can be)
+            if (!CloudAsk.Over(falls.From, out CloudHere over))
                 return false;
-            Vector3 way = rel / r;
-            Condition air;
-            double clock;
-            float depth;
-            using (ConditionsView view = Conditions.Take())
-            {
-                if (!view.Weather)
-                    return false;
-                air = view.At(way);
-                clock = view.Clock;
-                depth = view.Depth;
-            }
-
-            float u = (float)(Math.Atan2(way.Z, way.X) / (Math.PI * 2.0) + 0.5), v = (float)(0.5 - Math.Asin(MathHelper.Clamp(way.Y, -1f, 1f)) / Math.PI);
-            float ground = LiftEased(u, v).X * WeatherMap.GroundLift, fallen = rainLow + air.Base - r, ramp = 1f;
-            if (fallen <= 0f)
-            {
-                ramp = Sat(1f + fallen / (0.12f * depth));
-                if (ramp <= 0f)
-                    return true;
-                fallen = 0f;
-            }
-
-            Vector3 wind = Conditions.Along(way, air.WindE, air.WindN), blown = wind * (Trails(use, fallen, air.Base - ground) * Slower(air.Snow)), from = Vector3.Normalize(rel + blown);
-            if (!CloudAsk.Over(from, out CloudHere over))
-                return false;
-            rate = NewRains(use, over, from * rainLow, wind, clock, air.Snow) * ramp * (float)Math.Exp(-fallen * Sat((air.Dry - 0.35f) / 0.65f) / (400f * use.Planet.RainHeights));
+            Condition air = falls.Air;
+            rate = NewRains(use, over, falls.From * falls.Low, falls.Wind, falls.Clock, air.Snow) * CloudFalls.Ramp(ref air, over.Swell, falls.Depth, falls.Over) * (float)Math.Exp(-falls.Fallen * Sat((air.Dry - 0.35f) / 0.65f) / (400f * use.Planet.RainHeights));
 
             // (The gusts' sheets, as the old has them.)
             float ripples = WeatherSurfaces.Gusts.Strength * Materials.Seen(use, air.Snow, m => m.CurtainRipple);
             if (ripples > 0.001f && rate > 0f)
             {
-                Vector3 set = WeatherSurfaces.Gusts.Wrapped(place + (Vector3D)blown, 4096.0) - WeatherSurfaces.Gusts.DriftWrapped(4096.0);
+                Vector3 set = WeatherSurfaces.Gusts.Wrapped(place + (Vector3D)falls.Blown, 4096.0) - WeatherSurfaces.Gusts.DriftWrapped(4096.0);
                 float sheets = 0.6f * WeatherSurfaces.Gusts.Noise(set / 128f, 32) + 0.4f * WeatherSurfaces.Gusts.Noise(set / 32f, 128);
                 rate = Sat(rate * Math.Max(1f + ripples * 1.6f * (sheets * 2f - 1f), 0f));
             }
@@ -247,6 +223,91 @@ namespace WeatherSurfaces
             rate = Sat(rate * use.PrecipDensity);
             return true;
         }
+
+        // Where what falls at a place in the world has come from. The wind has carried it along on its way down, so it set out from under another part of the cloud than stands over the place.
+        private struct Falling
+        {
+            public Vector3 Way, From;       // the place, and the one it set out from at the cloud's base: ways from the planet's middle
+            public Vector3 Blown, Wind;     // how far it was carried, metres; the wind at the cloud, m/s
+            public Condition Air;           // at the place
+            public double Clock;
+            public float Fallen;            // how far it has fallen, metres
+            public float Over;              // how far over the cloud's base the place is, metres: nought under it (CloudFalls.Ramp)
+            public float Depth;             // of the weather, metres
+            public float Low;               // the radius of the planet's low ground, metres
+        }
+
+        private static bool FallsFrom(Resolved use, Vector3D place, out Falling falls)
+        {
+            falls = default(Falling);
+            if (!RainPlanet(out Vector3D rainCentre, out falls.Low))
+                return false;
+            Vector3 rel = (Vector3)(place - rainCentre);
+            float r = rel.Length();
+            if (r < 1f)
+                return false;
+            Vector3 way = falls.Way = falls.From = rel / r;
+            using (ConditionsView view = Conditions.Take())
+            {
+                if (!view.Weather)
+                    return false;
+                falls.Air = view.At(way);
+                falls.Clock = view.Clock;
+                falls.Depth = view.Depth;
+            }
+
+            float u = (float)(Math.Atan2(way.Z, way.X) / (Math.PI * 2.0) + 0.5), v = (float)(0.5 - Math.Asin(MathHelper.Clamp(way.Y, -1f, 1f)) / Math.PI);
+            float ground = LiftEased(u, v).X * WeatherMap.GroundLift;
+            falls.Fallen = falls.Low + falls.Air.Base - r;
+            falls.Over = Math.Max(-falls.Fallen, 0f);
+            falls.Fallen = Math.Max(falls.Fallen, 0f);
+
+            falls.Wind = Conditions.Along(way, falls.Air.WindE, falls.Air.WindN);
+            falls.Blown = falls.Wind * (Trails(use, falls.Fallen, falls.Air.Base - ground) * Slower(falls.Air.Snow));
+            falls.From = Vector3.Normalize(rel + falls.Blown);
+            return true;
+        }
+
+        /// <summary>What the new weather is doing where the camera is, for whatever goes by it on the game's thread: how gusty it is, the wind, how overcast, how large the drops are. Never changed after it is given out.</summary>
+        internal sealed class HereNew
+        {
+            public float Rising;                        // how hard the air rises here (Condition.Rising)
+            public float Cover;                         // how much of the sky overhead is low cloud, 0 to 1
+            public float Steady, Shower, Drizzle;       // how hard each kind of rain comes out of the cloud that what falls here has come from, 0 to 1
+            public float Drops;                         // how large its drops are against the owner's setting; 0: nothing comes down
+            public float Outflow;                       // 0 to 1: the edge of a storm's cold air is going over
+            public Vector3 OutflowWay;                  // which way it blows
+        }
+
+        private static HereNew _newHere;
+
+        /// <summary>The newest of them. Null: the old weather runs, there is no air here, or nothing is known yet.</summary>
+        internal static HereNew NewHere => Volatile.Read(ref _newHere);
+
+        /// <summary>Game thread, ten times a second: asks the cells about the camera's place.</summary>
+        internal static void NoteNewHere(Vector3D camera)
+        {
+            HereNew now = null;
+            if (Planets.AirHere && CloudCells.Now != null && NewWeather.On)
+                try
+                {
+                    if (FallsFrom(Resolved.Now, camera, out Falling falls) && CloudAsk.Over(falls.Way, out CloudHere over) && CloudAsk.Over(falls.From, out CloudHere comes))
+                        now = new HereNew
+                        {
+                            Rising = over.Air.Rising, Cover = over.Cover, Outflow = over.Outflow, OutflowWay = over.OutflowWay,
+                            Steady = comes.Steady, Shower = comes.Shower, Drizzle = comes.Drizzle, Drops = comes.Rain > 0.002f && CloudFalls.Ramp(ref falls.Air, comes.Swell, falls.Depth, falls.Over) > 0f ? comes.Drops : 0f,
+                        };
+                }
+                catch (Exception ex)
+                {
+                    Plugin.Log("The new weather could not be asked where the camera is. " + Faults.Stop(Faults.NewClouds, ex) + " " + ex);
+                }
+
+            Volatile.Write(ref _newHere, now);
+        }
+
+        /// <summary>For the checks: has this be what is known at the camera.</summary>
+        internal static void PretendNewHere(HereNew here) => Volatile.Write(ref _newHere, here);
 
         // The cores, the gaps and the edge of what falls out of a cloud: Rains in CloudSky.hlsl, word for word. `on`: the place, from the planet's middle, at its low ground's radius.
         private static float NewRains(Resolved use, CloudHere over, Vector3 on, Vector3 wind, double clock, float snow)
@@ -295,6 +356,31 @@ namespace WeatherSurfaces
             float u = (float)(Math.Atan2(way.Z, way.X) / (Math.PI * 2.0) + 0.5), v = (float)(0.5 - Math.Asin(MathHelper.Clamp(way.Y, -1f, 1f)) / Math.PI);
             ground = rainCentre + (Vector3D)way * (rainLow + LiftEased(u, v, 4).X * WeatherMap.GroundLift);
             cloud = rainCentre + (Vector3D)way * (rainLow + storm.Base + storm.Height * 0.45f);
+        }
+
+        /// <summary>The storms within so many metres of a place in the world, the strongest first, and the middle of each cloud's base. Gives how many. `rate`: how fast the weather's clock is running (CloudAsk.Storms).</summary>
+        internal static int StormsNear(Vector3D place, double within, Storm[] storms, Vector3D[] bases, out double rate)
+        {
+            rate = 0.0;
+            if (!RainPlanet(out Vector3D rainCentre, out float rainLow))
+                return 0;
+            Vector3D rel = place - rainCentre;
+            double r = rel.Length();
+            if (r < 1.0)
+                return 0;
+            int found = CloudAsk.Storms((Vector3)(rel / r), (float)within, storms, out rate);
+            for (int n = 0; n < found; n++)
+                bases[n] = rainCentre + (Vector3D)storms[n].Way * (rainLow + storms[n].Base);
+            return found;
+        }
+
+        /// <summary>The ground under a place in the world, as the map of its height has it.</summary>
+        internal static Vector3D GroundUnder(Vector3D place)
+        {
+            if (!RainPlanet(out Vector3D rainCentre, out float rainLow))
+                return place;
+            NewStormPlaces(default(Storm), rainCentre, rainLow, (Vector3)Vector3D.Normalize(place - rainCentre), out Vector3D ground, out _);
+            return ground;
         }
     }
 }

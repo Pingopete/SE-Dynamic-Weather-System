@@ -16,3 +16,7 @@ other      planet=other place=plain|deck|high                # the nearest other
 other-far  planet=other place=planet over=3r
 alien      planet=Alien place=planet over=3r
 back       place=plain settle=10                             # home again: its own weather, where it was left
+afar5      place=planet over=4r settle=8                     # flying away (planets-from-afar): about five of its radii from its middle, our cloud and air in full
+afar55     place=planet over=4.6r settle=8                   # about five and a half: half ours, half the game's own air and cloud of it; no brighter or darker than the two beside it
+afar6      place=planet over=5.3r settle=8                   # about six: the game's own air and cloud only, and still the planet's
+afar20     place=planet over=19r settle=8                    # twenty: a small planet with the game's air and cloud; other planets in view have theirs too

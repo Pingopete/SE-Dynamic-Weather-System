@@ -90,7 +90,7 @@ namespace WeatherSurfaces
         private void GoOnNew(int generation)
         {
             while (generation == _generation)
-                if (!Round(generation))
+                if (!Round(generation) && !Turn(generation))
                     _time.Rest(8);
         }
 

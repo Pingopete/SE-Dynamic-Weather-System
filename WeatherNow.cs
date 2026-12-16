@@ -168,18 +168,18 @@ namespace WeatherSurfaces
         }
 
         // The weather comes round to a control that was moved by itself, and that takes time. Measured (tools\controls-check.ps1 -Soon): half of what
-        // it does is there after some 0.6 of the time air takes to go one radius of the planet, nine tenths after this many of them.
+        // it does is there after some 0.6 of the time air takes to go one radius of the planet, nine tenths after this many of them. Unless the clock
+        // runs so fast that four of them go by in some twenty seconds, it is brought round to it a few seconds after it is let go of (WeatherMap.Turn.cs).
         private const float ComesRound = 2.4f;
 
         private static string Time(WeatherMap.AtWork work, double rate)
         {
             string step = ": a step of it is " + work.Step.ToString("0", Plain) + " s and takes " + work.Takes.ToString("0", Plain) + " ms. ";
             if (!(rate > 0.0))
-                return "The weather's time is held (Time speed 0)" + step + "What you move below shows when it goes on.";
-            // (At a Time speed of 1 that is hours of the player's own. Somebody who does not know it takes the control for broken.)
+                return "The weather's time is held (Time speed 0)" + step + "What you move below shows a few seconds after you let go of it.";
             double shows = ComesRound * work.Crossing / rate;
             return "The weather's time goes " + (Math.Abs(rate - 1.0) < 0.05 ? "as fast as yours" : (rate < 10.0 ? rate.ToString("0.#", Plain) : rate.ToString("#,0", Plain)) + " times as fast as yours") + step
-                + "What you move below shows in full after about " + Long(shows) + (shows > 900.0 ? "; turn Time speed up to see it sooner." : ".");
+                + "What you move below shows " + (rate * 20.0 < 4.0 * work.Crossing ? "a few seconds after you let go of it." : "in full after about " + Long(shows) + ".");
         }
 
         // So many seconds, as one says them.

@@ -9,7 +9,7 @@
 # used to be reported on by running whichever one had been. -Deployed runs that one, as before.)
 #
 # It also checks the hand-over from one copy to the next (ReloadRecord.cs). In the first copy a
-# made-up planet's weather is run and held, something is laid on a planet's ground, a part is marked
+# made-up planet's weather is run and held, something is laid on a planet's ground and on things, a part is marked
 # as having stopped, and a survey, a drift and a loaded shader set are put in place; after the
 # reload the new copy must have all of them, the weather and the ground bit for bit. A made-up world
 # is also taken up by the first copy's store (WorldStore.cs) with a made-up part in it, and the same
@@ -143,7 +143,7 @@ $pt1 = $asm1.GetType("WeatherSurfaces.Plugin")
 Write-Host ("  HostedByBootstrap={0}  BuildStamp={1}  LoadGeneration={2}" -f $pt1.GetProperty("HostedByBootstrap").GetValue($null), $pt1.GetProperty("BuildStamp").GetValue($null), $pt1.GetProperty("LoadGeneration").GetValue($null))
 $p1 = @(Get-WsPatches)
 $p1 | ForEach-Object { Write-Host ("  patch: {0} [{1}]" -f $_.Target, $_.Kind) }
-Expect "17 game patches applied (frame feed, 3 pass hooks, compiler prefix + postfix, camera hook, 2 visor hooks, stock clouds, lighting hook, game air, 5 on the game's save)" ($p1.Count -eq 17)
+Expect "20 game patches applied (frame feed, 3 pass hooks, compiler prefix + postfix, camera hook, 2 visor hooks, stock clouds and their putting back, lighting hook, game air before and after, each planet's air, 5 on the game's save)" ($p1.Count -eq 20)
 Expect "all of them belong to the running copy, none to plugin.dll" ((Count-In $p1 $asm1) -eq $p1.Count -and (Count-In $p1 $pluginAsm) -eq 0)
 $boot.Update()
 Expect "an Update outside the game does not throw" $true
@@ -157,6 +157,8 @@ $weather1 = [string](Get-WsType $asm1 "WeatherMap").GetMethod("TestHold", $all).
 Write-Host "  held for the next copy: the made-up planet's weather, $weather1"
 $ground1 = [string](Get-WsType $asm1 "GroundRecord").GetMethod("TestHold", $all).Invoke($null, @())
 Write-Host "  and what lies on the ground: $ground1"
+$things1 = [string](Get-WsType $asm1 "Scene").GetMethod("TestHold", $all).Invoke($null, @())
+Write-Host "  and what lies on things (one of them met ten minutes ago): $things1"
 $stop = (Get-WsType $asm1 "Faults").GetMethods($all) | Where-Object { $_.Name -eq "Stop" -and $_.GetParameters()[1].ParameterType -eq [string] } | Select-Object -First 1
 $stop.Invoke($null, @((Get-WsPart $asm1 "LightVolume"), [string]"made for the check")) | Out-Null
 (Get-WsType $asm1 "Planets").GetMethod("Surveyed", $all).Invoke($null, @([long]4242, [float]0.25, [float]61750))
@@ -178,8 +180,8 @@ Expect "a new logic instance from a new assembly copy is running" (($null -ne $c
 $pt2 = $asm2.GetType("WeatherSurfaces.Plugin")
 Expect ("new copy reports load #2 (got #" + $pt2.GetProperty("LoadGeneration").GetValue($null) + ")") ($pt2.GetProperty("LoadGeneration").GetValue($null) -eq 2)
 $p2 = @(Get-WsPatches)
-Expect "still 17 game patches" ($p2.Count -eq 17)
-Expect "all of them moved to the new copy; the old copy holds none" ((Count-In $p2 $asm2) -eq 17 -and (Count-In $p2 $asm1) -eq 0 -and (Count-In $p2 $pluginAsm) -eq 0)
+Expect "still 20 game patches" ($p2.Count -eq 20)
+Expect "all of them moved to the new copy; the old copy holds none" ((Count-In $p2 $asm2) -eq 20 -and (Count-In $p2 $asm1) -eq 0 -and (Count-In $p2 $pluginAsm) -eq 0)
 Expect "the three copies have different module ids" (@($pluginAsm.ManifestModule.ModuleVersionId, $asm1.ManifestModule.ModuleVersionId, $asm2.ManifestModule.ModuleVersionId | Select-Object -Unique).Count -eq 3)
 
 Write-Host "`n== 3b. what the old copy handed to the new ==" -ForegroundColor Cyan
@@ -198,6 +200,11 @@ Expect "the weather came across bit for bit: same day, same pressure systems, sa
 Expect "it is given once: asked again, there is none" (([string](Get-WsType $asm2 "WeatherMap").GetMethod("TestTaken", $all).Invoke($null, @())) -eq "nothing")
 $ground2 = [string](Get-WsType $asm2 "GroundRecord").GetMethod("TestTaken", $all).Invoke($null, @())
 Expect "what lies on the ground came across bit for bit ($ground2)" (($ground2 -ne "nothing") -and ($ground2 -eq $ground1))
+$things2 = [string](Get-WsType $asm2 "Scene").GetMethod("TestTaken", $all).Invoke($null, @())
+Expect "what lies on things came across bit for bit ($things2)" (($things2 -ne "nothing") -and ($things2 -eq $things1))
+$met2 = [string](Get-WsType $asm2 "Scene").GetMethod("TestMetAgain", $all).Invoke($null, @())
+$share2 = @{}; foreach ($one in $met2.Split(";")) { if ($one) { $pair = $one.Split(" "); $share2[$pair[0]] = $(if ($pair[1] -eq "same") { 1.0 } else { [double]::Parse($pair[1], [Globalization.CultureInfo]::InvariantCulture) }) } }
+Expect "met again, the seconds of the reload are made up: the thing met ten minutes before has lost the most, the others little ($met2)" ($share2.Count -eq 3 -and $share2["7003"] -lt 0.5 -and $share2["7001"] -gt 0.9 -and $share2["7002"] -gt 0.9)
 $state2 = [WsTestWorld]::Register($asm2, $state1)
 Expect "the same part, registered in the new copy's store, is given back its state to the byte" (($null -ne $state2) -and (@(Compare-Object $state1 $state2 -SyncWindow 0).Count -eq 0))
 Expect "nothing is left behind in the application's table" ($null -eq [AppDomain]::CurrentDomain.GetData("WeatherSurfaces.Reload"))
@@ -207,8 +214,9 @@ $pt2.GetMethod("RequestHotReload").Invoke($null, @())
 $boot.Update()
 $asm3 = $bt.GetField("_coreAssembly", $all).GetValue($boot)
 $p3 = @(Get-WsPatches)
-Expect "third copy owns all 17 patches" ((Count-In $p3 $asm3) -eq 17 -and $p3.Count -eq 17)
+Expect "third copy owns all 20 patches" ((Count-In $p3 $asm3) -eq 20 -and $p3.Count -eq 20)
 Expect "no weather was held for this reload, and the third copy was left none" (([string](Get-WsType $asm3 "WeatherMap").GetMethod("TestTaken", $all).Invoke($null, @())) -eq "nothing")
+Expect "with no world the second copy let go of what lies on things, and the third has nothing" (([string](Get-WsType $asm3 "Scene").GetMethod("TestTaken", $all).Invoke($null, @())) -eq "nothing")
 Expect "with no world the second copy let go of the ground, and the third has nothing on it" (([string](Get-WsType $asm3 "GroundRecord").GetMethod("TestTaken", $all).Invoke($null, @())) -eq "nothing")
 $part3 = Get-WsPart $asm3 "LightVolume"
 Expect "the part's count went across again" ((-not (Get-WsOf $part3 "Stopped")) -and (Get-WsOf $part3 "Times") -eq 1)
