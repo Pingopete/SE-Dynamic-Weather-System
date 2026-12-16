@@ -12,6 +12,15 @@ using Vector4 = VRageMath.Vector4;
 
 namespace WeatherSurfaces
 {
+    internal static unsafe partial class Sky
+    {
+        /// <summary>For the checks: 1 = no pictures of the light on far ground (CloudShade), the shadow is read from the light volume everywhere, as before.</summary>
+        public static float TestShadeOff = 0f;
+
+        /// <summary>For the checks: the longest step through low cloud in working the pictures out, metres where the weather is as deep as the stock planet's (0: as set, 120); the shortest is a fifth of it.</summary>
+        public static float TestShadeStep = 0f;
+    }
+
     /// <summary>
     /// The cloud's shadow on far ground: for each of the cloud maps' squares but the innermost, a picture as many places across as
     /// the maps of how much sunlight comes down through the cloud at each place (Shaders\CloudShade.hlsl works it out,
@@ -72,7 +81,7 @@ namespace WeatherSurfaces
         /// </summary>
         public static void Run(Device device, DeviceContext context, Vector4 planet, ShaderResourceView puff, bool all)
         {
-            if (!CloudMaps.Ready)
+            if (!CloudMaps.Ready || Sky.TestShadeOff > 0.5f)
                 return;
             using (ConditionsView view = Conditions.Take())
             {
@@ -195,7 +204,7 @@ namespace WeatherSurfaces
                 C = new Vector4(f.Middle, f.Key),
                 D = new Vector4(f.Drift.X, f.Drift.Y, radius, Texels),
                 // (Steps through low cloud of 25 to 120 m where the weather is as deep as the stock planet's; at most 48 looks at it and 4 at the high sheet.)
-                S = new Vector4(25f * big, 120f * big, 48f, 4f),
+                S = Sky.TestShadeStep > 0f ? new Vector4(0.2f * Sky.TestShadeStep * big, Sky.TestShadeStep * big, 400f, 4f) : new Vector4(25f * big, 120f * big, 48f, 4f),
             };
             context.UpdateSubresource(ref data, _workData);
             context.PixelShader.SetConstantBuffer(9, _workData);

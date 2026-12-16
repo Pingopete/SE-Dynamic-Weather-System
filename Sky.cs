@@ -171,7 +171,7 @@ Texture2D<float4> WasFar : register(t16);   // kept with it, full size: x = how 
 Texture2D<float4> Kept : register(t26); // from the weather model, at each place on the map: r = how much of what falls there is snow (0 rain, 1 snow), g = how much snow lies on the ground, b = how wet the ground is
 Texture2D<float> NearGround : register(t27);    // how high the ground really is round the camera (NearGround.cs): metres over a level (nearEast.w), -10000 where not known
 Texture2D<float4> Lift : register(t9);  // from the weather model, at each place on the map: how far the cloud base is raised, r by high ground (a share of rise.x), g by dry air (a share of rise.y); and b = how hard the air is rising (a share of rise.w)
-Texture2D<float> Lit : register(t7);    // small: cloud shadow on what the game drew, for the game's own sunlight
+Texture2D<float2> Lit : register(t7);   // small: cloud shadow on what the game drew, for the game's own sunlight (x: the shadow where there is ground, y: 1 where there is ground)
 Texture2D<float4> RainNow : register(t23);     // small, this frame's: the rain falling under the cloud on each line, as far as whatever is solid (see PSRain): rgb = its light, a = how much it hides
 Texture2D<float4> RainFar : register(t24);     // with it: rgb = lightning's light on that rain (never kept), a = how far off the middle of the rain is (0: none)
 Texture2D<float4> WasRain : register(t25);     // kept, full size: the rain, built up over frames (see PSKeep)
@@ -4676,11 +4676,13 @@ float4 PSGather(VOut i) : SV_Target
 #endif
 
 // Before the game lights the world: cloud shadow on everything it drew, on a small picture...
-float PSShade(VOut i) : SV_Target
+float2 PSShade(VOut i) : SV_Target
 {
     float stretch;
     float3 dir = Line(i.uv, stretch);
     float drawn = Depth.SampleLevel(Exact, i.uv, 0);
+    // (Where nothing was drawn, it says so, and is left out where the shadow is laid: the ground nearest the planet's rim is
+    // seen from so far that a pixel there is a kilometre of it, and mixed with the sky beside it its shadow was lost.)
     if (drawn <= 0.0)
         return 0.0;
 
@@ -4708,10 +4710,10 @@ float PSShade(VOut i) : SV_Target
     float mapped;
     float farLight = ShadeFar(p, wide, mapped);
     [branch] if (mapped > 0.999)
-        return 1.0 - farLight;
-    return 1.0 - lerp(Passes(ShadeAt(p, 10, true, along)), farLight, mapped);
+        return float2(1.0 - farLight, 1.0);
+    return float2(1.0 - lerp(Passes(ShadeAt(p, 10, true, along)), farLight, mapped), 1.0);
 #else
-    return 1.0 - Passes(ShadeAt(p, 10, true, along));
+    return float2(1.0 - Passes(ShadeAt(p, 10, true, along)), 1.0);
 #endif
 }
 
@@ -4722,9 +4724,11 @@ float4 PSLay(VOut i) : SV_Target
 {
     // (Four looks, each between four pixels of the small picture and exactly one pixel of it apart: whatever differs from
     // one pixel to the next in a block of two by two, as the places the shadow was looked for do, comes out as their mean.)
+    // (Of the pixels that have ground in them only.)
     float2 cell = shift.zw * 0.5;
-    float shade = (Lit.SampleLevel(Smooth, i.uv + cell, 0) + Lit.SampleLevel(Smooth, i.uv - cell, 0)
-        + Lit.SampleLevel(Smooth, i.uv + float2(cell.x, -cell.y), 0) + Lit.SampleLevel(Smooth, i.uv + float2(-cell.x, cell.y), 0)) * 0.25;
+    float2 both = Lit.SampleLevel(Smooth, i.uv + cell, 0) + Lit.SampleLevel(Smooth, i.uv - cell, 0)
+        + Lit.SampleLevel(Smooth, i.uv + float2(cell.x, -cell.y), 0) + Lit.SampleLevel(Smooth, i.uv + float2(-cell.x, cell.y), 0);
+    float shade = both.y > 0.001 ? both.x / both.y : 0.0;
     return 1.0 - shade * tuneE.x;
 }
 
@@ -4747,7 +4751,7 @@ float PSTruth(VOut i) : SV_Target
         return 0.0;
 
     float3 p = dir * (abs(lens.w / (drawn + lens.z)) * stretch);
-    p += normalize(p - planet.xyz) * Lit.Load(int3(i.pos.xy, 0));
+    p += normalize(p - planet.xyz) * Lit.Load(int3(i.pos.xy, 0)).x;
     int looks = clamp(int(shift.x + 0.5), 8, 1024);
     // (Where the far world is let down, see Stood, this is the shadow of the cloud as it is SEEN on the ground as it is seen. So
     // the line to the sun goes through the world as drawn, and each place on it is put back up by itself before the cloud is
@@ -6448,7 +6452,7 @@ float4 PSVolumeCopy(VOut i) : SV_Target
                         Dispose(ref _shadeView);
                         Dispose(ref _shadeTarget);
                         Dispose(ref _shade);
-                        Target(device, smallWide, smallTall, Format.R16_Float, out _shade, out _shadeTarget, out _shadeView);
+                        Target(device, smallWide, smallTall, Format.R16G16_Float, out _shade, out _shadeTarget, out _shadeView);
                         _shadeWide = smallWide;
                         _shadeTall = smallTall;
                     }
@@ -9192,7 +9196,7 @@ float4 PSVolumeCopy(VOut i) : SV_Target
             PixelShader truthShader = null;
             try
             {
-                Target(device, smallWide, smallTall, Format.R16_Float, out small, out smallTarget, out smallView);
+                Target(device, smallWide, smallTall, Format.R16G16_Float, out small, out smallTarget, out smallView);
                 Target(device, wide, tall, Format.R32_Float, out mask, out maskTarget, out maskView);
                 Constants data = _testData;
                 bool fromVolume = WeatherState.LightVolume && WeatherState.GroundShadowFromVolume && _volGood && VolView[_volNow] != null && TestNoVolume < 0.5f && WeatherState.FarShadowNoVolume < 0.5f;
