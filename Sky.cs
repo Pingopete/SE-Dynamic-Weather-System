@@ -8716,6 +8716,8 @@ float4 PSVolumeCopy(VOut i) : SV_Target
                                 Stirred = stirredNow,
                                 CloudShown = true,      // (the air and the rain are put together in the keeping, as in the game, and read from there)
                             };
+                            if (TestDropsTrue > 0.5f)
+                                TestFalls(use, ref frame, instead);
                             Constants data = Pack(use, ref frame, instead);
                             // For trying the rain's shadow without the game: a made-up grid of 2.5 m cells round the camera with a roof over one half of it.
                             data.RoomA0 = new Vector4(east / 2.5f, 8f);
@@ -8993,7 +8995,9 @@ float4 PSVolumeCopy(VOut i) : SV_Target
                             context.PixelShader.SetShaderResource(12, roofView);
                         }
 
+                        TestBehind(device, context, picture, target);
                         context.Draw(3, 0);
+                        context.PixelShader.SetShaderResource(13, null);
                         context.PixelShader.SetShaderResource(12, null);
                         roofView?.Dispose();
                         roof?.Dispose();
@@ -9137,6 +9141,7 @@ float4 PSVolumeCopy(VOut i) : SV_Target
 
                         if (parts != null)
                             partsSaid = (_newIn ? "\n  " + CloudMaps.Says() : "") + parts.Said();
+                        partsSaid += _fallsSaid;
 
                         if (flicker)
                         {
