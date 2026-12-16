@@ -106,10 +106,11 @@ namespace WeatherSurfaces
                     return;
                 Vector3 normal = out_ / (2f * area);
 
-                // In pieces no wider than a square, each counted where its middle is. (A hair inwards: a panel that lies on the side of its cell is in that cell, not in the next.)
+                // In pieces of two thirds of a square, each shared out among the four squares nearest its middle, by how near (so that a face
+                // that covers a square covers it all, however its pieces fall). (A hair inwards: a panel that lies on the side of its cell is in that cell, not in the next.)
                 float longest = (float)Math.Sqrt(Math.Max((b - a).LengthSquared(), Math.Max((c - b).LengthSquared(), (a - c).LengthSquared())));
-                int cut = (int)Math.Ceiling(longest * Sub);
-                cut = cut < 1 ? 1 : cut > 400 ? 400 : cut;
+                int cut = (int)Math.Ceiling(longest * Sub * 1.5f);
+                cut = cut < 1 ? 1 : cut > 600 ? 600 : cut;
                 Vector3 u = (b - a) / cut, v = (c - a) / cut, inwards = normal * 0.02f;
                 Vector2 uu = (ub - ua) / cut, uv = (uc - ua) / cut;
                 float each = area / (cut * cut);
@@ -118,6 +119,7 @@ namespace WeatherSurfaces
                 var seen = new Vector3(Math.Abs(normal.X), Math.Abs(normal.Y), Math.Abs(normal.Z)) * (each * Squares);
                 // (Which of the two ways it looks along each side: the first or the second half of a part's squares for that side.)
                 int fx = normal.X < 0f ? Squares : 0, fy = (normal.Y < 0f ? Squares : 0) + 2 * Squares, fz = (normal.Z < 0f ? Squares : 0) + 4 * Squares;
+                // (Squares of a side are numbered by the other two, in turn: along x by y and z, along y by z and x, along z by x and y.)
 
                 for (int j = 0; j < cut; j++)
                     for (int i = 0; i < 2 * (cut - j) - 1; i++)
@@ -147,37 +149,47 @@ namespace WeatherSurfaces
                         int x = (int)MathHelper.Clamp(p.X, 0f, _most.X), y = (int)MathHelper.Clamp(p.Y, 0f, _most.Y), z = (int)MathHelper.Clamp(p.Z, 0f, _most.Z);
                         int cell = (x >> 2) + _dims.X * ((y >> 2) + _dims.Y * (z >> 2));
                         int part = cell * 64 + (x & 3) + ((y & 3) << 2) + ((z & 3) << 4);
-                        // (Where in the part, in squares, each way.)
-                        int sx = Square(p.X - x), sy = Square(p.Y - y), sz = Square(p.Z - z);
-                        int alongX = fx + sy + Sub * sz, alongY = fy + sz + Sub * sx, alongZ = fz + sx + Sub * sy;
-                        if (mask == null)
-                        {
-                            float[] squares = _plain[part] ?? (_plain[part] = new float[6 * Squares]);
-                            squares[alongX] += seen.X;
-                            squares[alongY] += seen.Y;
-                            squares[alongZ] += seen.Z;
-                        }
-                        else
-                        {
-                            float[] squares = _let[part];
-                            if (squares == null)
-                            {
-                                squares = _let[part] = new float[6 * Squares];
-                                for (int n = 0; n < squares.Length; n++)
-                                    squares[n] = 1f;
-                            }
-
-                            squares[alongX] *= 1f - solid * Math.Min(seen.X, 1f);
-                            squares[alongY] *= 1f - solid * Math.Min(seen.Y, 1f);
-                            squares[alongZ] *= 1f - solid * Math.Min(seen.Z, 1f);
-                        }
+                        // A mask solid here counts as a plain face; one partly solid lets by its share, taken to the power of how much of the square
+                        // it covers (a grating in many pieces over a square lets by what it lets by once, two gratings one over the other its share twice).
+                        bool plain = solid >= 0.999f;
+                        float[] squares = plain ? _plain[part] ?? (_plain[part] = new float[6 * Squares]) : _let[part] ?? (_let[part] = Ones());
+                        float lets = plain ? 0f : (float)Math.Log(1f - solid);
+                        Spread(squares, fx, p.Y - y, p.Z - z, seen.X, plain, lets);
+                        Spread(squares, fy, p.Z - z, p.X - x, seen.Y, plain, lets);
+                        Spread(squares, fz, p.X - x, p.Y - y, seen.Z, plain, lets);
                     }
             }
 
-            private static int Square(float within)
+            private static float[] Ones()
             {
-                int n = (int)(within * Sub);
-                return n < 0 ? 0 : n >= Sub ? Sub - 1 : n;
+                var squares = new float[6 * Squares];
+                for (int n = 0; n < squares.Length; n++)
+                    squares[n] = 1f;
+                return squares;
+            }
+
+            // A piece's share of cover laid on the four squares nearest it, of one side and one way (`first`), by where it is across the part (0 to 1 each way).
+            private static void Spread(float[] squares, int first, float across, float down, float seen, bool plain, float lets)
+            {
+                if (seen <= 0f)
+                    return;
+                float u = across * Sub - 0.5f, v = down * Sub - 0.5f;
+                int u0 = (int)Math.Floor(u), v0 = (int)Math.Floor(v);
+                float fu = u - u0, fv = v - v0;
+                for (int k = 0; k < 4; k++)
+                {
+                    int su = u0 + (k & 1), sv = v0 + (k >> 1);
+                    float w = ((k & 1) == 0 ? 1f - fu : fu) * ((k >> 1) == 0 ? 1f - fv : fv);
+                    if (w <= 0f)
+                        continue;
+                    su = su < 0 ? 0 : su >= Sub ? Sub - 1 : su;
+                    sv = sv < 0 ? 0 : sv >= Sub ? Sub - 1 : sv;
+                    int at = first + su + Sub * sv;
+                    if (plain)
+                        squares[at] += seen * w;
+                    else
+                        squares[at] *= (float)Math.Exp(lets * seen * w);
+                }
             }
 
             /// <summary>How much of the rain each part stops, the most of the three ways through it.</summary>

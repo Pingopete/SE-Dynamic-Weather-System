@@ -4892,14 +4892,16 @@ float Stars(float3 dir, float solid, float3 added)
     return lerp(seen, 1.0, saturate((dot(dir, sun.xyz) - 0.995) / 0.004));
 }
 
-// How much of the rain each of the four levels of a part stops (BlockCover.Levels, which must be the same).
-static const float StopLevels[4] = { 0.0, 0.25, 0.6, 1.0 };
+// How much of the rain each of the four levels of a part stops (BlockCover.Levels, which must be the same): as log2 of what it lets by.
+static const float StopLetsLog[4] = { 0.0, -0.4150375, -1.3219281, -100.0 };
 
 // How much of the rain going along a line through the cells of one grid is stopped on the way: from a place in its cells, along `way`
 // (the longest of whose three is 1, so that what is gone along it is counted in cells), between `from` and `to`. 1: all of it.
 // Most lines never touch the grid's box, and are done with after one look at that. The others go from cell to cell as the
 // line crosses them, so that none is missed and an empty one costs one reading; a cell with something in it is gone
-// through in quarters, which is how finely it is known what stops the rain there: each part passes on what its level lets by.
+// through in quarters, which is how finely it is known what stops the rain there: each part passes on what its level lets by,
+// to the power of how much of its depth along the way the line goes through (a slanting line through a grating that goes through
+// two of its parts, a little of each, goes through it once).
 float SolidOnLine(int e, float3 cell, float3 way, float from, float to)
 {
     float3 box = stopBox[e].xyz;
@@ -4925,9 +4927,10 @@ float SolidOnLine(int e, float3 cell, float3 way, float from, float to)
                 uint level = (word >> ((part & 15) * 2)) & 3;
                 if (level == 3)
                     return 1.0;
-                through *= 1.0 - StopLevels[level];
                 edges = (c + (p + ahead) * 0.25 - cell) * per;
-                t = max(min(edges.x, min(edges.y, edges.z)), t + 1e-3);
+                float next = max(min(edges.x, min(edges.y, edges.z)), t + 1e-3);
+                through *= exp2(StopLetsLog[level] * 4.0 * (min(next, end) - t));
+                t = next;
             }
 
             if (through < 0.02)

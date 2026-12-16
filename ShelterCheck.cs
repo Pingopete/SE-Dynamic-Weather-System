@@ -791,16 +791,13 @@ namespace WeatherSurfaces
                     to = Math.Min(to, Math.Max(-at / by, (side - at) / by));
                 }
 
-                int last = -1;
+                // (Each step goes through a twentieth of a part's depth along the way: so it lets by that power of what the part does.)
                 for (double t = from; t < to; t += 0.0125)
                 {
                     int level = grid.Level(cell + up * t, out int which);
-                    if (which == last)
-                        continue;
-                    last = which;
                     if (level == 3)
                         return 1.0;
-                    through *= 1.0 - BlockCover.Levels[level];
+                    through *= Math.Pow(1.0 - BlockCover.Levels[level], 0.05);
                 }
             }
 
