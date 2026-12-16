@@ -8026,7 +8026,7 @@ float4 PSVolumeCopy(VOut i) : SV_Target
                     rounds = Tour.Rounds;
             }
             float[] lightSum = flicker ? new float[wide * tall] : null, lightSquares = flicker ? new float[wide * tall] : null, lightLast = flicker ? new float[wide * tall] : null, lightMoved = flicker ? new float[wide * tall] : null;
-            string flickerSaid = "", partsSaid = "";
+            string flickerSaid = "", partsSaid = "", nearSaid = "";
             bool dusk = place == 4;
             if (dusk)
                 place = 2;
@@ -8956,10 +8956,11 @@ float4 PSVolumeCopy(VOut i) : SV_Target
                         }
                     }
 
+                    nearSaid = _nearRays != null ? _nearRays.Said() : "";
                     Release();
                 }
 
-                return "ok: " + path + _planetSaid + flickerSaid + partsSaid + _shadowSaid + _tallySaid + _shapeSaid + (_nearRays != null ? _nearRays.Said() : "") + (_walkTimed > 0 ? string.Format(System.Globalization.CultureInfo.InvariantCulture, "\n  the walk: {0:0.000} ms a frame for {1} x {2} lines of sight (mean of {3} frames{4}), the quickest {5:0.000}", _walkMs / _walkTimed, smallWide, smallTall, _walkTimed, TestHardware > 0.5f ? ", on the card" : ", on the processor standing in for the card: not the card's time", _walkLeast) : "") + (TestProbe > 0.5f ? TestProbeSaid + "\n  (a white surface in the sun reads " + WeatherState.SunGives + ")" : "");
+                return "ok: " + path + _planetSaid + flickerSaid + partsSaid + _shadowSaid + _tallySaid + _shapeSaid + nearSaid + (_walkTimed > 0 ? string.Format(System.Globalization.CultureInfo.InvariantCulture, "\n  the walk: {0:0.000} ms a frame for {1} x {2} lines of sight (mean of {3} frames{4}), the quickest {5:0.000}", _walkMs / _walkTimed, smallWide, smallTall, _walkTimed, TestHardware > 0.5f ? ", on the card" : ", on the processor standing in for the card: not the card's time", _walkLeast) : "") + (TestProbe > 0.5f ? TestProbeSaid + "\n  (a white surface in the sun reads " + WeatherState.SunGives + ")" : "");
             }
             catch (Exception ex)
             {
