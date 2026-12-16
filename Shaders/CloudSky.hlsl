@@ -63,7 +63,8 @@ float CloudOver(float2 uv, float level, float half1, float2 even)
 }
 
 // How hard it rains out of the cloud over a place (from the planet's middle), 0 to 1, by one rule for the three kinds:
-// steady rain out of a deep sheet, drizzle out of a low one, neither of them out of open sky, and a shower out of one strong cell, which comes down the hardest.
+// steady rain out of a deep sheet, drizzle out of a low one, and a shower out of one strong cell, which comes down the hardest; none of them out of open sky. A tower that leans
+// rains out of its base, not out of what hangs over beside it: the curtain begins at the height of the base, and there it would hang in clear air.
 // The same is worked out on the processor by CloudAsk.Over with CloudFalls, and Sky.NewRains: the two must be kept alike.
 float Rains(float3 at, float snow)
 {
@@ -74,8 +75,13 @@ float Rains(float3 at, float snow)
     float4 falls = CloudFloor.SampleLevel(Smooth, float3(uv, s.level * 4.0 + 2.0), 0);
     float shower = CloudSlices.SampleLevel(Smooth, float3(uv, SliceFirst(s.level) + SliceLayers(s.level)), 0).w;
     falls.z *= 0.6;     // (CloudFalls.SteadyMost)
-    [branch] if (max(falls.z, 0.2 * falls.w) > max(shower, 0.002))
-        falls.zw *= CloudOver(uv, s.level, s.half, falls.xy);
+    [branch] if (max(max(falls.z, shower), 0.2 * falls.w) > 0.002)
+    {
+        float over = CloudOver(uv, s.level, s.half, falls.xy);
+        falls.zw *= over;
+        shower *= over;
+    }
+
     float rate = max(max(falls.z, shower), 0.2 * falls.w);
     [branch] if (rate <= 0.002)
         return 0.0;

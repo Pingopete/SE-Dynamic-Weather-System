@@ -2021,6 +2021,9 @@ float RainIn(float3 rel, float t, float pace, float3 along)
     // map alone came down through the gaps as well: in the clear middle of a ring of towers,
     // beside a cloud and not under it. So the cloud itself is asked, as drawn with all its
     // edges, low in it over where the drops set out: no cloud there, no rain from there.
+    // (The new cloud's rain goes by the cells that are drawn, and its rule has that in it already: see Rains in CloudSky.hlsl.
+    // The processor's has it too, so that what is seen falling, heard, and left on the ground is the same rain.)
+#ifndef NEW_WEATHER
     float3 over = normalize(from);
     float base = r + fallen - rainAbove;
     float h1, r1, o1;
@@ -2029,16 +2032,12 @@ float RainIn(float3 rel, float t, float pace, float3 along)
     // speed, and the whole curtain boiled. A drop that falls a kilometre does not land under the wisp it left.)
     // (Always over the place asked about, as well as over the base: a place above the base level has rain only if there
     // is cloud above IT. Without that, rain was drawn in the clear air over the top of a shallow cloud.)
-#ifndef NEW_WEATHER
     float above = Cloud(over * max(base + more.x * tuneB.y * 0.35, r + 60.0 * scaled3.y) + planet.xyz, false, t, h1, r1, o1);
     above = max(above, Cloud(over * max(base + more.x * tuneB.y * 0.9, r + 250.0 * scaled3.y) + planet.xyz, false, t, h1, r1, o1));
-#else
-    float above = Cloud(over * max(base + 0.02 * nestH.x, r + 60.0 * scaled3.y) + planet.xyz, false, t, h1, r1, o1);
-    above = max(above, Cloud(over * max(base + 0.06 * nestH.x, r + 250.0 * scaled3.y) + planet.xyz, false, t, h1, r1, o1));
-#endif
     rate *= saturate(above * 3.0);
     if (rate <= 0.0)
         return 0.0;
+#endif
 
     float ramp = rainRamp;      // (kept here: the looks at the cloud below ask nothing of the rain, but it is as well not to count on that)
     float rain = rate * 1.2e-3 * tall.y * ramp * exp(-fallen * dries / 400.0 * scaled3.z);

@@ -50,7 +50,8 @@ FallsTold PSFallsCheck(VOut i)
     float2 uv = 0.5 + 0.5 * s.m / s.half;
     float4 falls = CloudFloor.SampleLevel(Smooth, float3(uv, s.level * 4.0 + 2.0), 0);
     float shower = CloudSlices.SampleLevel(Smooth, float3(uv, SliceFirst(s.level) + SliceLayers(s.level)), 0).w;
-    o.one = float4(Rains(at, 0.0), CloudOver(uv, s.level, s.half, falls.xy), shower, falls.z);
+    float over = CloudOver(uv, s.level, s.half, falls.xy);
+    o.one = float4(Rains(at, 0.0), over, shower * over, falls.z);
     rainNearToo = true;
     float3 setOut;
     float fallen, dries, snow;
@@ -208,8 +209,8 @@ FallsTold PSFallsCheck(VOut i)
                 foreach (Cell one in raining.OrderByDescending(cell => cell.Rain * cell.Radius).Take(12))
                 {
                     const int side = 40;
-                    float half = 1.4f * one.Radius + 0.5f * one.Lean.Length() * one.Height;
-                    Vector3 east = Conditions.East(one.Way), north = Conditions.North(one.Way), middle = Vector3.Normalize(one.Way + one.Lean * (0.35f * one.Height / low));
+                    float half = 1.6f * one.Radius;
+                    Vector3 east = Conditions.East(one.Way), north = Conditions.North(one.Way), middle = one.Way;
                     var spots = new Vector3[side * side];
                     for (int n = 0; n < spots.Length; n++)
                         spots[n] = Vector3.Normalize(middle + (east * ((n % side + 0.5f) / side * 2f - 1f) + north * ((n / side + 0.5f) / side * 2f - 1f)) * (half / low)) * low;

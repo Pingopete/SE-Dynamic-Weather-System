@@ -18,7 +18,7 @@ namespace WeatherSurfaces
     {
         public Condition Air;           // the conditions at the place
         public float Shower, Steady, Drizzle;   // how hard each of the three kinds of rain comes out of the cloud over the place, 0 to 1 (before cores, gusts and drying up)
-        public float Under;             // 0 to 1: how much cloud there is over the place for steady rain and drizzle to come out of (worked out only where the air has one of them to give)
+        public float Under;             // 0 to 1: how much cloud there is over the place for rain to come out of (worked out only where there is any to give)
         public float Swell;             // -1 to 1: how much thicker or thinner than elsewhere the even sheet is
         public float Outflow;           // 0 to 1: the edge of a storm's cold air is going over
         public Vector3 OutflowWay;      // which way it blows
@@ -106,20 +106,30 @@ namespace WeatherSurfaces
                 beyond = CellRule.Ease(0.6f, 1f, off / Math.Max(Math.Min(now.A.Reach[1], now.A.Reach[2]), 1f));
                 if (beyond < 1f)
                     Cells(now, view.Clock, way, steady, ref sum);
+                if (!steady && sum.Shower > 0.002f)
+                {
+                    // (A shower: now it matters as well how much cloud there is right over the place, the small ones counted.)
+                    steady = true;
+                    sum = CloudFalls.None;
+                    sum.Wind = Conditions.Along(way, here.Air.WindE, here.Air.WindN);
+                    Cells(now, view.Clock, way, true, ref sum);
+                }
+
                 if (steady)
                     fill = Left(off, now.A.Reach[0]) * Even(rule, ref here.Air, 0) + Left(off, now.A.Reach[1]) * Even(rule, ref here.Air, 1);
             }
 
-            here.Shower = sum.Shower;
             here.Cover = Math.Max(Sat(here.Air.Low), sum.Heap);
             if (beyond > 0f)
-                here.Shower = Math.Max(here.Shower, beyond * CloudShowers.At(view, way));
+                here.Shower = beyond * CloudShowers.At(view, way);
             here.Outflow = sum.Outflow;
             here.OutflowWay = sum.OutflowWay;
             here.Swell = sum.Swells / Math.Max(sum.Weight, 0.35f);
             if (!steady)
                 return true;
             here.Under = now == null ? CloudFalls.UnderAll(here.Air.Low) : CloudFalls.Under(sum.Foot, here.Air.Low, fill, rule.Depth);
+            // (None of the three out of open sky. A tower that leans rains out of its base, and not out of what hangs over beside it. What the planet's map gives is that already.)
+            here.Shower = Math.Max(here.Shower, sum.Shower * here.Under);
             // (As the maps have them: PSFloor.)
             here.Steady = CloudFalls.SteadyMost * here.Under * here.Air.Steady * Sat(1f + 0.9f * here.Swell);
             here.Drizzle = here.Under * here.Air.Drizzle * Sat(1f + 0.5f * here.Swell);

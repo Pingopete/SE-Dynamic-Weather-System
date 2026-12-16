@@ -22,6 +22,9 @@ namespace WeatherSurfaces
         public const int Wide = Conditions.Wide, Tall = Conditions.Tall;
         private const double Step = 30.0;           // seconds of the weather's clock from one map to the next
 
+        // How wide a cell's shower is against the cell (measured against the showers as they are drawn, over the same country).
+        private const float Wet = 0.95f;
+
         // The most cells of one size that are worked out. (Only with cells set very small on a very large planet would there be more, and then the spots of the map are many clouds wide: the large ones alone say where it showers.)
         private const int CellsMost = 1200000;
 
@@ -214,9 +217,9 @@ namespace WeatherSurfaces
             if (one.Rain <= 0.01f || one.Radius < 1f)
                 return;
             into.Showers++;
-            // (A cell that leans rains under all of its length: CloudFalls.)
-            float leans = 0.7f * one.Height * one.Lean.Length(), body = 0.9f * one.Radius, far = (float)Math.Sqrt(body * body + 2f / MathHelper.Pi * body * leans);
-            Vector3 way = Vector3.Normalize(one.Way + one.Lean * (0.35f * one.Height / radius));
+            // (It rains out of its base, as wide as that is: CloudFalls.)
+            float far = Wet * one.Radius;
+            Vector3 way = one.Way;
             float tall = MathHelper.Pi * radius / Tall, reach = far + 0.5f * tall, water = MathHelper.Pi * far * far;
             double lat = Math.Asin(MathHelper.Clamp(way.Y, -1f, 1f)), lon = Math.Atan2(way.Z, way.X);
             float row = (float)((0.5 - lat / Math.PI) * Tall - 0.5), column = (float)((lon / (2.0 * Math.PI) + 0.5) * Wide - 0.5);

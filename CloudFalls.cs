@@ -38,7 +38,7 @@ namespace WeatherSurfaces
 
         private static float Sat(float v) => v < 0f ? 0f : v > 1f ? 1f : v;
 
-        /// <summary>One cell's part in what there is over a place. `steady`: whether it matters that there is cloud over it, for steady rain or drizzle. `domes`: room to work in, CellRule.DomesMost of them.</summary>
+        /// <summary>One cell's part in what there is over a place. `steady`: whether it matters that there is cloud right over it, for any rain to come out of. `domes`: room to work in, CellRule.DomesMost of them.</summary>
         public static void Add(CellRule rule, ref Cell one, Vector3 way, bool steady, Dome[] domes, ref Sum sum)
         {
             float off = (one.Way - way).Length() * rule.Radius;
@@ -74,7 +74,7 @@ namespace WeatherSurfaces
                 }
             }
 
-            // (The highest part of a cell that leans stands well to one side of its foot, and it rains under all of it.)
+            // (The highest part of a cell that leans stands well to one side of its foot. What the maps hold is all of it; whoever asks takes only as much as has cloud right over it: Under.)
             bool rains = one.Rain >= 0.01f && off < 1.5f * one.Radius + one.Lean.Length() * one.Height, covers = steady && sum.Foot < 0f && off < 1.2f * Math.Max(one.Radius, one.Spread) + Soft * rule.Depth / CellRule.StockDepth;
             if (!rains && !covers)
                 return;
@@ -116,7 +116,7 @@ namespace WeatherSurfaces
         }
 
         /// <summary>
-        /// How much of the steady rain and the drizzle round about there is at a place, 0 under open sky to 1 under cloud, with a soft edge. `foot`: see Sum. `low`: how much of the sky the
+        /// How much of the rain there is to come down there is at a place, 0 under open sky to 1 under cloud, with a soft edge. `foot`: see Sum. `low`: how much of the sky the
         /// low cloud is to cover there: where that is nearly all of it one even sheet closes what the cells leave open. `fill`: how thick the cloud is laid there that is too small or too far off
         /// to be known cell by cell (it hides 1 - exp(-fill) of the sky: PSFloor).
         /// </summary>
