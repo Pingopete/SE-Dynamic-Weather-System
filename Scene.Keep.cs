@@ -284,7 +284,7 @@ namespace WeatherSurfaces
             return Records.Count + " things and the ground, " + packed.Length + " bytes, sum " + sum.ToString("x16");
         }
 
-        /// <summary>Each record is met again, as a grid coming into range is: what has gone since it was last met goes. Says what is left on the one most taken.</summary>
+        /// <summary>Each record is met again, as a grid coming into range is: what has gone since it was last met goes. Says of each whether it is the same, or what share of it is left.</summary>
         public static string TestMetAgain()
         {
             long now = Stopwatch.GetTimestamp();
@@ -296,7 +296,7 @@ namespace WeatherSurfaces
                 float before = record.Wet.Max + record.Snow.Max + record.Dust.Max;
                 RecordFor(id, now);
                 float after = record.Wet.Max + record.Snow.Max + record.Dust.Max;
-                said.Append(id).Append(after < before ? " less" : " same").Append(";");
+                said.Append(id).Append(after == before ? " same" : " " + (after / Math.Max(before, 1e-9f)).ToString("0.000", System.Globalization.CultureInfo.InvariantCulture)).Append(";");
             }
 
             return said.ToString();
