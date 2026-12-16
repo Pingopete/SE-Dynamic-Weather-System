@@ -442,10 +442,10 @@ namespace WeatherSurfaces
 
                 foreach (bool early in new[] { true, false })
                 {
-                    if (!Best((i, way, up, morning) => morning == early && up > 0.12f && up < 0.5f ? _air.Land.Steep[i] * MathHelper.Clamp(_air.Land.Height[i] / 1500f, 0f, 1f) * (0.2f + _view.At(way).Rising) * (1f - _air.Layer[i]) : 0f, out Vector3 at))
+                    if (!Best((i, way, up, morning) => morning == early && up > 0.12f && up < 0.5f ? _air.Land.Steep[i] * MathHelper.Clamp(_air.Land.Height[i] / 1500f, 0f, 1f) * (0.2f + _view.At(way).Rising) * (1f - _air.Layer[i]) : 0f, out Vector3 hill))
                         continue;
-                    Vector3 foot = Stand(at, 9000f, _sun, out Vector3 look);
-                    Put(into, early ? "rangeam" : "rangepm", early ? "A range of hills in the morning" : "A range of hills in the evening", foot, Highest(foot, look, 4000f) + 300f, Pitched(look, foot, 4f), _sun, at);
+                    Vector3 foot = Stand(hill, 9000f, _sun, out Vector3 look);
+                    Put(into, early ? "rangeam" : "rangepm", early ? "A range of hills in the morning" : "A range of hills in the evening", foot, Highest(foot, look, 4000f) + 300f, Pitched(look, foot, 4f), _sun, hill);
                 }
             }
 
