@@ -21,6 +21,33 @@ namespace WeatherSurfaces
         public static float TestShelterView = 0f;
         public static float TestNoDrops = 0f, TestDropsTrue = 0f, TestFly = 0f, TestFlyUp = 0f, TestFlyAside = 0f, TestFallen = 0f, TestShower = 0f, TestShowerWide = 15f, TestLamp = 0f, TestDropStep = 0.0166667f;
 
+        // The made-up roof of TestRoof, two cells over the camera over half of the grid, two words a cell (RainStops' picture). TestRoof 1: solid.
+        // TestRoof 2: in three strips across the view, a plate, a grating that lets three fifths of the rain by (the stock Grating mask is 0.40
+        // solid), and a girder roof whose beams cover a sixth of each part; the grating and the beams only in the top quarter of the cell.
+        private static ulong[] TestRoofCells()
+        {
+            var cells = new ulong[2 * 16 * 16 * 16];
+            for (int z = 0; z < 16; z++)
+                for (int x = 0; x < 9; x++)
+                {
+                    int cell = x + 6 * 16 + z * 256;
+                    if (TestRoof < 1.5f || z < 5)
+                    {
+                        cells[2 * cell] = cells[2 * cell + 1] = ulong.MaxValue;
+                        continue;
+                    }
+
+                    float cover = z < 11 ? 0.40f : 1f / 6f;
+                    for (int part = 0; part < 64; part++)
+                    {
+                        if ((part >> 2 & 3) == 3)       // (the top layer of parts: the cell's y is the second of a part's three)
+                            BlockCover.Put(cells, cell, part, BlockCover.Level(cover, cell * 64 + part));
+                    }
+                }
+
+            return cells;
+        }
+
         private static string _fallsSaid = "";
         private static Texture2D _testBehind;
         private static ShaderResourceView _testBehindView, _testRoofView;

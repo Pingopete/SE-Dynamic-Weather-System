@@ -28,8 +28,10 @@ namespace WeatherSurfaces
     /// for solid: 2.5 metres, so rain was seen falling under a ceiling of thin panels, from the panel down to the cell below.)
     ///
     /// Each cell is cut in four each way here, 0.6 m for large blocks: sloped armour by its own shape, other blocks by the
-    /// faces of their models. Blocks that rain falls through or past (railings, trusses, catwalks) are left out by the same
-    /// list as the surface effects have, and doors that stand open.
+    /// faces of their models, and each part has one of four levels: open, a quarter, three fifths or all of the rain stopped
+    /// (BlockCover.cs): a girder or a rail stops what it covers of its part, a grating as much as its mask is solid. The
+    /// shader takes the rain that gets by all the parts on its way, and each drop goes by a number of its own, so a grating
+    /// that lets three fifths by lets every drop by with that chance, evenly, not in stripes. Doors that stand open count for nothing.
     ///
     /// The game says when a block is put up, taken down, built further or ground down; the grid's picture is then made again,
     /// a thousandth of a second at a time. Where the grids are is taken each frame at the moment the camera is sent to the
@@ -43,8 +45,8 @@ namespace WeatherSurfaces
         public const int Parts = 4;                     // parts to a cell, each way: 64 to a cell, one bit each
         private const double Reach = 150.0;             // metres: grids further off than that are not looked at
         private const int MostWide = 2048;
-        private const long MostCells = 4L << 20;        // in the picture of all of them together: 32 megabytes
-        private const long MostCellsEach = 2L << 20;
+        private const long MostCells = 2L << 20;        // in the picture of all of them together: 32 megabytes (16 bytes a cell)
+        private const long MostCellsEach = 1L << 20;
         private static readonly long Slice = Stopwatch.Frequency / 1000;        // a thousandth of a second an update
         private static readonly long Rest = Stopwatch.Frequency / 5;            // between one picture of a grid and the next, while it goes on changing
         private static readonly long Anyway = Stopwatch.Frequency * 60;         // made again after so long, though nothing was said to have changed
@@ -53,7 +55,7 @@ namespace WeatherSurfaces
         private sealed class One
         {
             public MyCubeGrid Grid;
-            public ulong[] Cells;                       // x fastest, then y; null until it has been looked at for the first time. Without its doors.
+            public ulong[] Cells;                       // two words a cell (BlockCover.Put), x fastest, then y; null until it has been looked at for the first time. Without its doors.
             public Vector3I Min, Dims;
             public int AtX = -1;                        // where it starts in the picture of all of them, -1: not in it
             public long Made;
@@ -288,7 +290,7 @@ namespace WeatherSurfaces
                 _making = next;
                 _tookMs = 0.0;
                 Box(next.Grid, camera, out _min, out _dims);
-                _cells = _spare != null && _spare.Length == _dims.X * _dims.Y * _dims.Z ? _spare : new ulong[_dims.X * _dims.Y * _dims.Z];
+                _cells = _spare != null && _spare.Length == 2 * _dims.X * _dims.Y * _dims.Z ? _spare : new ulong[2 * _dims.X * _dims.Y * _dims.Z];
                 if (ReferenceEquals(_cells, _spare))
                     Array.Clear(_cells, 0, _cells.Length);
                 _spare = null;
@@ -388,9 +390,8 @@ namespace WeatherSurfaces
 
         private static void Add(MySlimBlock block)
         {
-            if (!Scene.KeepsWeatherOff(block))
-                return;
-
+            // (Every block is measured, open work too: what it covers of each part is what it keeps off. The surface effects' list of
+            // open blocks, Scene.KeepsWeatherOff, said all or nothing by name: a catwalk kept nothing off and a girder everything.)
             Vector3I min = block.Min, max = block.Max;
             if (block.FatBlock is Sandbox.ModAPI.IMyDoor door)
             {
@@ -409,7 +410,15 @@ namespace WeatherSurfaces
                     {
                         int lx = x - _min.X, ly = y - _min.Y, lz = z - _min.Z;
                         if (lx >= 0 && ly >= 0 && lz >= 0 && lx < _dims.X && ly < _dims.Y && lz < _dims.Z)
-                            _cells[lx + _dims.X * (ly + _dims.Y * lz)] |= shape[n];
+                        {
+                            int at = lx + _dims.X * (ly + _dims.Y * lz);
+                            for (int part = 0; part < 64; part++)
+                            {
+                                int level = BlockCover.Get(shape, n, part);
+                                if (level > 0)
+                                    BlockCover.Put(_cells, at, part, level);
+                            }
+                        }
                     }
         }
 
@@ -462,14 +471,14 @@ namespace WeatherSurfaces
             Packed packed = null;
             if (wide > 0)
             {
-                packed = new Packed { Cells = new ulong[wide * high * deep], X = wide, Y = high, Z = deep };
+                packed = new Packed { Cells = new ulong[2 * wide * high * deep], X = wide, Y = high, Z = deep };
                 foreach (One one in Grids)
                 {
                     if (one.AtX < 0)
                         continue;
                     for (int z = 0; z < one.Dims.Z; z++)
                         for (int y = 0; y < one.Dims.Y; y++)
-                            Array.Copy(one.Cells, one.Dims.X * (y + one.Dims.Y * z), packed.Cells, one.AtX + wide * (y + high * z), one.Dims.X);
+                            Array.Copy(one.Cells, 2 * one.Dims.X * (y + one.Dims.Y * z), packed.Cells, 2 * (one.AtX + wide * (y + high * z)), 2 * one.Dims.X);
                     foreach (Door door in one.Doors)
                     {
                         if (!door.Shut)
@@ -478,7 +487,10 @@ namespace WeatherSurfaces
                         for (int z = a.Z; z <= b.Z; z++)
                             for (int y = a.Y; y <= b.Y; y++)
                                 for (int x = a.X; x <= b.X; x++)
-                                    packed.Cells[one.AtX + x + wide * (y + high * z)] = ulong.MaxValue;
+                                {
+                                    packed.Cells[2 * (one.AtX + x + wide * (y + high * z))] = ulong.MaxValue;
+                                    packed.Cells[2 * (one.AtX + x + wide * (y + high * z)) + 1] = ulong.MaxValue;
+                                }
                     }
                 }
             }
@@ -564,6 +576,8 @@ namespace WeatherSurfaces
         {
             Let();
             Shapes.Clear();
+            Masks.Clear();
+            Unread.Clear();
             _session = null;
         }
 
@@ -582,7 +596,7 @@ namespace WeatherSurfaces
 
         private static readonly Dictionary<ShapeKey, ulong[]> Shapes = new Dictionary<ShapeKey, ulong[]>();
 
-        // The cells of a block, from its own lowest one on, x fastest: the same for every block of the kind that is turned the same way. Null: it keeps nothing off.
+        // The cells of a block, two words each (BlockCover.Put), from its own lowest one on, x fastest: the same for every block of the kind that is turned the same way. Null: it keeps nothing off.
         private static ulong[] Shape(MySlimBlock block)
         {
             MyCubeBlockDefinition definition = block.BlockDefinition;
@@ -614,13 +628,16 @@ namespace WeatherSurfaces
             Vector3I dims = block.Max - block.Min + 1;
             int cells = dims.X * dims.Y * dims.Z;
             if (armour && cells == 1 && definition.CubeDefinition.CubeTopology != MyCubeTopology.Box)
-                shape = new[] { Hull(Corners(definition.CubeDefinition.CubeTopology, block.Orientation)) };
+            {
+                BlockCover.Solid(Hull(Corners(definition.CubeDefinition.CubeTopology, block.Orientation)), out ulong low, out ulong high);
+                shape = new[] { low, high };
+            }
             else if (!armour && model != null && model.GetTrianglesCount() > 0)
                 shape = Faces(model, (Matrix)block.FatBlock.PositionComp.LocalMatrixRef, block.Min, dims, block.CubeGrid.GridSize);
             else
             {
-                shape = new ulong[cells];
-                for (int n = 0; n < cells; n++)
+                shape = new ulong[cells * 2];
+                for (int n = 0; n < shape.Length; n++)
                     shape[n] = ulong.MaxValue;
             }
 
@@ -683,55 +700,117 @@ namespace WeatherSurfaces
             return filled;
         }
 
-        // Which parts of a block's cells its model has faces in. (Only its faces: rain cannot get into it but through one of them.)
+        // What a block's model covers of each part of its cells (BlockCover). A face of a material that is cut out by a mask (grating, lattice,
+        // mesh: the game's alpha-masked kinds, and the cut-out kind its blocks are mostly made of) covers as much as its mask is solid where it lies;
+        // decals laid over other faces, holograms and the like cover nothing. A mask that cannot be read counts as solid, as everything used to.
         private static ulong[] Faces(VRage.Game.Models.MyModel model, Matrix toGrid, Vector3I min, Vector3I dims, float size)
         {
-            var parts = new float[dims.X * dims.Y * dims.Z * 64];
-            Vector3 low = (Vector3)min - 0.5f;
             int count = model.GetTrianglesCount();
+            var masks = new BlockCover.Mask[count];
+            var skip = new bool[count];
+            bool masked = false;
+            foreach (VRageRender.Models.MyMesh mesh in model.GetMeshList())
+            {
+                VRageRender.Import.MyMeshDrawTechnique kind = mesh.Material?.DrawTechnique ?? VRageRender.Import.MyMeshDrawTechnique.MESH;
+                BlockCover.Mask mask = null;
+                bool none = false;
+                switch (kind)
+                {
+                    case VRageRender.Import.MyMeshDrawTechnique.ALPHA_MASKED:
+                    case VRageRender.Import.MyMeshDrawTechnique.ALPHA_MASKED_SINGLE_SIDED:
+                    case VRageRender.Import.MyMeshDrawTechnique.DECAL_CUTOUT:
+                    case VRageRender.Import.MyMeshDrawTechnique.FOLIAGE:
+                    case VRageRender.Import.MyMeshDrawTechnique.MESH_INSTANCED_GENERIC_MASKED:
+                        string path = null;
+                        mesh.Material?.Textures?.TryGetValue("AlphamaskTexture", out path);
+                        mask = MaskOf(path, model.AssetName);
+                        masked |= mask != null;
+                        break;
+                    case VRageRender.Import.MyMeshDrawTechnique.DECAL:
+                    case VRageRender.Import.MyMeshDrawTechnique.DECAL_NOPREMULT:
+                    case VRageRender.Import.MyMeshDrawTechnique.HOLO:
+                    case VRageRender.Import.MyMeshDrawTechnique.SHIELD:
+                    case VRageRender.Import.MyMeshDrawTechnique.SHIELD_LIT:
+                    case VRageRender.Import.MyMeshDrawTechnique.ATMOSPHERE:
+                    case VRageRender.Import.MyMeshDrawTechnique.CLOUD_LAYER:
+                        none = true;
+                        break;
+                }
+
+                for (int t = mesh.TriStart; t < mesh.TriStart + mesh.TriCount && t < count; t++)
+                {
+                    masks[t] = mask;
+                    skip[t] = none;
+                }
+            }
+
+            VRageMath.PackedVector.HalfVector2[] uvs = null;
+            if (masked && model.LoadTexCoordData())
+                uvs = model.TexCoords;
+            var measure = new BlockCover.Measure(dims);
+            Vector3 low = (Vector3)min - 0.5f;
             for (int t = 0; t < count; t++)
             {
+                if (skip[t])
+                    continue;
                 VRage.Game.Models.MyTriangleVertexIndices at = model.GetTriangle(t);
-                Cover(parts, dims, (Vector3.Transform(model.GetVertex(at.I0), toGrid) / size - low) * Parts, (Vector3.Transform(model.GetVertex(at.I1), toGrid) / size - low) * Parts,
-                    (Vector3.Transform(model.GetVertex(at.I2), toGrid) / size - low) * Parts);
+                Vector3 a = (Vector3.Transform(model.GetVertex(at.I0), toGrid) / size - low) * Parts, b = (Vector3.Transform(model.GetVertex(at.I1), toGrid) / size - low) * Parts,
+                    c = (Vector3.Transform(model.GetVertex(at.I2), toGrid) / size - low) * Parts;
+                BlockCover.Mask mask = masks[t];
+                if (mask != null && uvs != null && at.I0 < uvs.Length && at.I1 < uvs.Length && at.I2 < uvs.Length)
+                    measure.Add(a, b, c, mask, uvs[at.I0].ToVector2(), uvs[at.I1].ToVector2(), uvs[at.I2].ToVector2());
+                else
+                    measure.Add(a, b, c, null, default, default, default);
             }
 
-            var shape = new ulong[dims.X * dims.Y * dims.Z];
-            for (int n = 0; n < parts.Length; n++)
-            {
-                // (A fifth of a part's width: a rail or a wire through it does not keep the rain off what is under it.)
-                if (parts[n] >= 0.2f)
-                    shape[n >> 6] |= 1UL << (n & 63);
-            }
-
-            return shape;
+            return measure.Cells();
         }
 
-        /// <summary>Adds a face to how much of one there is in each part: gone over in pieces smaller than a part. The corners are in parts from the block's lowest corner.</summary>
-        internal static void Cover(float[] parts, Vector3I dims, Vector3 a, Vector3 b, Vector3 c)
-        {
-            Vector3 out_ = Vector3.Cross(b - a, c - a);
-            float area = 0.5f * out_.Length();
-            if (area < 1e-5f)
-                return;
+        // The masks read so far, by the path the material gives; and those that could not be (null), so that each is tried once.
+        private static readonly Dictionary<string, BlockCover.Mask> Masks = new Dictionary<string, BlockCover.Mask>(StringComparer.OrdinalIgnoreCase);
+        private static readonly HashSet<string> Unread = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
-            // (A hair inwards: a panel that lies on the side of its cell is in that cell, not in the next.)
-            out_ *= 0.02f / (2f * area);
-            int cut = (int)Math.Ceiling(Math.Sqrt(Math.Max((b - a).LengthSquared(), Math.Max((c - b).LengthSquared(), (a - c).LengthSquared()))) / 0.6);
-            cut = cut < 1 ? 1 : cut > 64 ? 64 : cut;
-            Vector3 u = (b - a) / cut, v = (c - a) / cut;
-            float each = area / (cut * cut);
-            Vector3I most = dims * Parts - 1;
-            for (int j = 0; j < cut; j++)
-                for (int i = 0; i < 2 * (cut - j) - 1; i++)
+        // A mask by the path its material gives: from the game's content, or for a mod's model from the mod's own folder (the path is from its top).
+        private static BlockCover.Mask MaskOf(string path, string model)
+        {
+            if (string.IsNullOrEmpty(path))
+                return null;
+            if (Masks.TryGetValue(path, out BlockCover.Mask mask))
+                return mask;
+            if (Unread.Contains(path))
+                return null;
+            try
+            {
+                var tries = new List<string>();
+                if (System.IO.Path.IsPathRooted(path))
+                    tries.Add(path);
+                else
                 {
-                    // (Pointing the one way and the other, in turn.)
-                    float third = (i & 1) == 0 ? 1f / 3f : 2f / 3f;
-                    Vector3 p = a + u * ((i >> 1) + third) + v * (j + third) - out_;
-                    var at = new Vector3I((int)MathHelper.Clamp(p.X, 0f, most.X), (int)MathHelper.Clamp(p.Y, 0f, most.Y), (int)MathHelper.Clamp(p.Z, 0f, most.Z));
-                    int cell = (at.X >> 2) + dims.X * ((at.Y >> 2) + dims.Y * (at.Z >> 2));
-                    parts[cell * 64 + (at.X & 3) + ((at.Y & 3) << 2) + ((at.Z & 3) << 4)] += each;
+                    for (string folder = System.IO.Path.GetDirectoryName(model ?? string.Empty); !string.IsNullOrEmpty(folder) && System.IO.Path.IsPathRooted(folder); folder = System.IO.Path.GetDirectoryName(folder))
+                        tries.Add(System.IO.Path.Combine(folder, path));
+                    tries.Add(System.IO.Path.Combine(VRage.FileSystem.MyFileSystem.ContentPath, path));
                 }
+
+                foreach (string one in tries)
+                {
+                    if (!VRage.FileSystem.MyFileSystem.FileExists(one))
+                        continue;
+                    using (System.IO.Stream stream = VRage.FileSystem.MyFileSystem.OpenRead(one))
+                        mask = BlockCover.ReadMask(stream);
+                    break;
+                }
+            }
+            catch (Exception ex)
+            {
+                Plugin.Log("Blocks over the rain: the mask " + path + " could not be read, its faces count as solid. " + ex.Message);
+                mask = null;
+            }
+
+            if (mask == null)
+                Unread.Add(path);
+            else
+                Masks[path] = mask;
+            return mask;
         }
 
         // ---- the drawing thread ---------------------------------------------------------------------------------
@@ -747,7 +826,7 @@ namespace WeatherSurfaces
         /// <summary>How many grids there are in those.</summary>
         public static int Count;
 
-        /// <summary>The picture of which parts of their cells are solid (Texture3D&lt;uint2&gt;: 64 to a cell, x fastest, then y). Null: there is none.</summary>
+        /// <summary>The picture of how much of the rain each part of their cells stops (Texture3D&lt;uint4&gt;: 64 to a cell, two bits each, x fastest, then y; BlockCover.Levels). Null: there is none.</summary>
         public static ShaderResourceView View => _view;
 
         /// <summary>Once a frame, before any drop is asked about. `falls`: how the drops go through the world, metres a second, as they are drawn.</summary>
@@ -778,14 +857,14 @@ namespace WeatherSurfaces
                     Release();
                     _texture = new Texture3D(device, new Texture3DDescription
                     {
-                        Width = packed.X, Height = packed.Y, Depth = packed.Z, MipLevels = 1, Format = Format.R32G32_UInt,
+                        Width = packed.X, Height = packed.Y, Depth = packed.Z, MipLevels = 1, Format = Format.R32G32B32A32_UInt,
                         Usage = ResourceUsage.Default, BindFlags = BindFlags.ShaderResource,
                     });
                     _view = new ShaderResourceView(device, _texture);
                 }
 
                 fixed (ulong* cells = packed.Cells)
-                    context.UpdateSubresource(new SharpDX.DataBox((IntPtr)cells, packed.X * 8, packed.X * packed.Y * 8), _texture, 0);
+                    context.UpdateSubresource(new SharpDX.DataBox((IntPtr)cells, packed.X * 16, packed.X * packed.Y * 16), _texture, 0);
                 _sent = packed;
             }
 

@@ -179,7 +179,7 @@ Texture2D<float> RainMost : register(t22);     // smaller still: the most rain a
 Texture2D<float4> RainMap : register(t15);     // small: how hard it is raining round the camera at the camera's height, as drawn, and the snow blown along the ground under each place of it (see PSRainMap), for the drops seen falling to go by
 Texture2D<float4> ProbeSky : register(t14);    // tiny: the light of the whole sky and the ground by direction (see PSProbe), for adding up into the light that falls on a surface
 Texture2D<float4> BehindRain : register(t13);  // a copy of the finished picture, sky and cloud and all, as it is before the falling drops go over it: what they bend (RainDrops.hlsl)
-Texture3D<uint2> Rooms : register(t12);     // which parts of their cells are solid, in the grids near by (RainStops.cs): 64 parts to a cell, four each way, a bit each, the lowest first; side by side for all the grids
+Texture3D<uint4> Rooms : register(t12);     // how much of the rain each part of their cells stops, in the grids near by (RainStops.cs): 64 parts to a cell, four each way, two bits each (StopLevels), the lowest first; side by side for all the grids
 Texture2D<float4> Behind : register(t11);   // small: with our own air, the air beyond the cloud on each line: rgb = its light, a = how much of what is behind it shows
 Texture2D<float4> Air : register(t6);   // small: r = cloud shadow on what is seen, g = shadowed air in front of it, b = lit air in front of it
 Texture3D<float4> LightVol : register(t28);    // the light volume, for each place in the weather: r = how much cloud there is between it and the sun, g = how much straight over it, b = how much the ground stands between it and the sun, 0 to 1, a = how much of the sun's light comes past the cloud, 0 to 1 (see VolShade)
@@ -4892,11 +4892,16 @@ float Stars(float3 dir, float solid, float3 added)
     return lerp(seen, 1.0, saturate((dot(dir, sun.xyz) - 0.995) / 0.004));
 }
 
-// Whether a line through the cells of one grid meets something solid: from a place in its cells, along `way` (the longest of
-// whose three is 1, so that what is gone along it is counted in cells), between `from` and `to`. 1 if so.
+// How much of the rain each of the four levels of a part stops (BlockCover.Levels, which must be the same): as log2 of what it lets by.
+static const float StopLetsLog[4] = { 0.0, -0.4150375, -1.3219281, -100.0 };
+
+// How much of the rain going along a line through the cells of one grid is stopped on the way: from a place in its cells, along `way`
+// (the longest of whose three is 1, so that what is gone along it is counted in cells), between `from` and `to`. 1: all of it.
 // Most lines never touch the grid's box, and are done with after one look at that. The others go from cell to cell as the
 // line crosses them, so that none is missed and an empty one costs one reading; a cell with something in it is gone
-// through in quarters, which is how finely it is known what is solid there.
+// through in quarters, which is how finely it is known what stops the rain there: each part passes on what its level lets by,
+// to the power of how much of its depth along the way the line goes through (a slanting line through a grating that goes through
+// two of its parts, a little of each, goes through it once).
 float SolidOnLine(int e, float3 cell, float3 way, float from, float to)
 {
     float3 box = stopBox[e].xyz;
@@ -4905,29 +4910,37 @@ float SolidOnLine(int e, float3 cell, float3 way, float from, float to)
     float3 ahead = per > 0.0 ? 1.0 : 0.0;       // which side of a cell the line leaves it by
     float3 one = -cell * per, other = (box - cell) * per, goesIn = min(one, other), goesOut = max(one, other);
     float t = max(max(goesIn.x, goesIn.y), max(goesIn.z, from)), end = min(min(goesOut.x, goesOut.y), min(goesOut.z, to));
+    float through = 1.0;
     [loop] for (int n = 0; n < 500 && t < end; n++)
     {
         int3 c = clamp((int3)floor(cell + way * (t + 5e-4)), 0, last);
-        uint2 full = Rooms.Load(int4(c + starts, 0));
+        uint4 full = Rooms.Load(int4(c + starts, 0));
         float3 edges = (c + ahead - cell) * per;
         float leaves = min(edges.x, min(edges.y, edges.z));
-        [branch] if ((full.x | full.y) != 0)
+        [branch] if (any(full != 0))
         {
             [loop] for (int k = 0; k < 12 && t < min(leaves, end); k++)
             {
                 int3 p = clamp((int3)floor((cell + way * (t + 5e-4) - c) * 4.0), 0, 3);
-                int bit = p.x + p.y * 4 + p.z * 16;
-                if (((bit < 32 ? full.x >> bit : full.y >> (bit - 32)) & 1) != 0)
+                int part = p.x + p.y * 4 + p.z * 16;
+                uint word = part < 32 ? (part < 16 ? full.x : full.y) : (part < 48 ? full.z : full.w);
+                uint level = (word >> ((part & 15) * 2)) & 3;
+                if (level == 3)
                     return 1.0;
                 edges = (c + (p + ahead) * 0.25 - cell) * per;
-                t = max(min(edges.x, min(edges.y, edges.z)), t + 1e-3);
+                float next = max(min(edges.x, min(edges.y, edges.z)), t + 1e-3);
+                through *= exp2(StopLetsLog[level] * 4.0 * (min(next, end) - t));
+                t = next;
             }
+
+            if (through < 0.02)
+                return 1.0;
         }
 
         t = max(leaves, t + 1e-3);
     }
 
-    return 0.0;
+    return 1.0 - through;
 }
 
 // A place from the camera, in the cells of one grid.
@@ -4937,7 +4950,8 @@ float3 InCells(int e, float3 place)
     return float3(dot(r0.xyz, place) + r0.w, dot(r1.xyz, place) + r1.w, dot(r2.xyz, place) + r2.w);
 }
 
-// Whether a grid's block stands in the rain's way before it gets to a place (from the camera): 1 if so.
+// How much of the rain is stopped by grids' blocks before it gets to a place (from the camera): 1 all of it, 0 none. (Open work, a
+// girder or a grating, stops a share: a drop asks whether it is past them by a number of its own.)
 // Rain comes down a slant, by the wind: so the dry place behind a wall is not straight under its
 // top but leans downwind of it, rain blows in under the windward side of a roof, and as a gust
 // passes the dry place shifts. It is found by going back from the place the way the rain came, as
@@ -4947,13 +4961,15 @@ float3 InCells(int e, float3 place)
 float RainStopped(float3 place)
 {
     int count = (int)(rooms.x + 0.5);
+    float through = 1.0;
     [loop] for (int e = 0; e < count; e++)
     {
-        if (SolidOnLine(e, InCells(e, place), stopWay[e].xyz, 0.0, 1e5) > 0.5)
+        through *= 1.0 - SolidOnLine(e, InCells(e, place), stopWay[e].xyz, 0.0, 1e5);
+        if (through <= 0.0)
             return 1.0;
     }
 
-    return 0.0;
+    return 1.0 - through;
 }
 
 // The kept cloud by blocks. With the walk going through one pixel in many (real.x each way), the kept picture is good
@@ -8776,15 +8792,12 @@ float4 PSVolumeCopy(VOut i) : SV_Target
                         ShaderResourceView roofView = null;
                         if (TestRoof > 0.5f)
                         {
-                            var cells = new ulong[16 * 16 * 16];
-                            for (int z = 0; z < 16; z++)
-                                for (int x = 0; x < 9; x++)
-                                    cells[x + 6 * 16 + z * 256] = ulong.MaxValue;       // a roof two cells over the camera, over the half of the grid to one side
+                            var cells = TestRoofCells();
                             var handle = System.Runtime.InteropServices.GCHandle.Alloc(cells, System.Runtime.InteropServices.GCHandleType.Pinned);
                             try
                             {
-                                roof = new Texture3D(device, new Texture3DDescription { Width = 16, Height = 16, Depth = 16, MipLevels = 1, Format = Format.R32G32_UInt, Usage = ResourceUsage.Immutable, BindFlags = BindFlags.ShaderResource },
-                                    new[] { new SharpDX.DataBox(handle.AddrOfPinnedObject(), 16 * 8, 256 * 8) });
+                                roof = new Texture3D(device, new Texture3DDescription { Width = 16, Height = 16, Depth = 16, MipLevels = 1, Format = Format.R32G32B32A32_UInt, Usage = ResourceUsage.Immutable, BindFlags = BindFlags.ShaderResource },
+                                    new[] { new SharpDX.DataBox(handle.AddrOfPinnedObject(), 16 * 16, 256 * 16) });
                             }
                             finally
                             {
