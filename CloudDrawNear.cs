@@ -28,6 +28,10 @@ namespace WeatherSurfaces
         /// <summary>For the checks: how far off what was foretold may be before a square is cut, in steps of 255; how wide a square may be at the cloud, metres; whether the squares go along with the cloud.</summary>
         public static float TestNearTol = 8f, TestNearGrain = 400f, TestNearRide = 1f;
 
+        /// <summary>For the checks: the most looks a line may have (the plan's cap, 160); for proof R1, so many made-up lines of the map's kind at the head of the first lot, each
+        /// TestNearDummyLong metres long and lying level from the camera; TestNearTimes over 0: each walk of a lot is timed on the card, done so many times over (keeps the card's clock up).</summary>
+        public static float TestNearLooks = 160f, TestNearDummy = 0f, TestNearDummyLong = 100000f, TestNearTimes = 0f;
+
         // ---- the shaders' text ----------------------------------------------------------------------------------------
 
         private static string _nearText;
@@ -99,7 +103,16 @@ namespace WeatherSurfaces
         [StructLayout(LayoutKind.Sequential)]
         private struct OneNumbers
         {
-            public Vector4 Size, Grid, Many, Rule, Light, Last, Tile, Rain;
+            public Vector4 Size, Grid, Many, Rule, Light, Last, Tile, Rain, Look;
+        }
+
+        // (What the card's clock says of a stretch of work: how fast it ticks, and whether it was steady.)
+        [StructLayout(LayoutKind.Sequential)]
+        private struct NearSpan
+        {
+            public long Frequency;
+            public int Disjoint;
+            public int Spare;
         }
 
         private sealed class NearRays : IDisposable
@@ -140,7 +153,13 @@ namespace WeatherSurfaces
             private readonly PixelShader _tile, _nextTile, _rain, _rainSoft;
             public readonly PixelShader Draw;
             private readonly ComputeShader _cut, _spread, _walkList, _far;
-            private readonly Buffer _numbers, _list, _args, _told;
+            private const int ListMost = 524288;
+            private readonly Buffer _numbers, _list, _args, _told, _sums, _sumsRead, _shots;
+            private readonly UnorderedAccessView _sumsTo, _shotsTo;
+            private readonly ComputeShader _dummy;
+            private readonly List<double>[] _lotMs = { new List<double>(), new List<double>(), new List<double>(), new List<double>() };
+            private readonly long[] _counted = new long[6];
+            private int _countedRuns;
             private readonly ShaderResourceView _listSee, _argsSee;
             private readonly UnorderedAccessView _listTo, _argsTo, _toldTo;
             private readonly Buffer[] _toldRead = new Buffer[Late];
@@ -173,6 +192,8 @@ namespace WeatherSurfaces
                     var l = new Level { Step = steps[k], Across = squaresX * (Widest / steps[k]) + 1, Down = squaresY * (Widest / steps[k]) + 1 };
                     for (int n = 0; n < 6; n++)
                     {
+                        if (n == 4)
+                            continue;       // (no picture E: lightning is in A's light, near-far-plan.md)
                         l.Tex[n] = new Texture2D(device, Of(l.Across, l.Down, n == 1 ? Format.R32G32B32A32_Float : Format.R16G16B16A16_Float, BindFlags.ShaderResource | BindFlags.UnorderedAccess));
                         l.See[n] = new ShaderResourceView(device, l.Tex[n]);
                         l.To[n] = new UnorderedAccessView(device, l.Tex[n]);
@@ -200,7 +221,13 @@ namespace WeatherSurfaces
 
                 Level last = _levels[count - 1];
                 int most = last.Across * last.Down;
-                _list = new Buffer(device, new BufferDescription { SizeInBytes = most * 8, Usage = ResourceUsage.Default, BindFlags = BindFlags.ShaderResource | BindFlags.UnorderedAccess, OptionFlags = ResourceOptionFlags.BufferStructured, StructureByteStride = 8 });
+                // (The list of lines, both kinds, as near-far-plan.md 5.2 has it: 524,288 entries of 16 bytes. The counts of the walk, and the map's packed answers, which CSNear writes.)
+                _list = new Buffer(device, new BufferDescription { SizeInBytes = ListMost * 16, Usage = ResourceUsage.Default, BindFlags = BindFlags.ShaderResource | BindFlags.UnorderedAccess, OptionFlags = ResourceOptionFlags.BufferStructured, StructureByteStride = 16 });
+                _sums = new Buffer(device, new BufferDescription { SizeInBytes = 64 * 4, Usage = ResourceUsage.Default, BindFlags = BindFlags.UnorderedAccess, OptionFlags = ResourceOptionFlags.BufferAllowRawViews });
+                _sumsTo = Raw(device, _sums, 64);
+                _sumsRead = new Buffer(device, new BufferDescription { SizeInBytes = 64 * 4, Usage = ResourceUsage.Staging, CpuAccessFlags = CpuAccessFlags.Read });
+                _shots = new Buffer(device, new BufferDescription { SizeInBytes = 40 * 5184 * 16, Usage = ResourceUsage.Default, BindFlags = BindFlags.ShaderResource | BindFlags.UnorderedAccess, OptionFlags = ResourceOptionFlags.BufferStructured, StructureByteStride = 16 });
+                _shotsTo = new UnorderedAccessView(device, _shots);
                 _listSee = new ShaderResourceView(device, _list);
                 _listTo = new UnorderedAccessView(device, _list);
                 _args = new Buffer(device, new BufferDescription { SizeInBytes = 32, Usage = ResourceUsage.Default, BindFlags = BindFlags.ShaderResource | BindFlags.UnorderedAccess, OptionFlags = ResourceOptionFlags.DrawIndirectArguments | ResourceOptionFlags.BufferAllowRawViews });
@@ -226,6 +253,7 @@ namespace WeatherSurfaces
                 _spread = Compute(device, "CSOneSpread");
                 _walkList = Compute(device, "CSNear");
                 _far = Compute(device, "CSOneFar");
+                _dummy = Compute(device, "CSNearDummy");
             }
 
             private static Texture2DDescription Of(int wide, int tall, Format format, BindFlags binds) => new Texture2DDescription
@@ -254,7 +282,7 @@ namespace WeatherSurfaces
             {
                 foreach (Level l in _levels) l.Dispose();
                 foreach (Tile t in _tiles) t.Dispose();
-                foreach (IDisposable d in new IDisposable[] { _tile, _nextTile, _rain, _rainSoft, Draw, _cut, _spread, _walkList, _far, _numbers, _listSee, _listTo, _argsSee, _argsTo, _toldTo, _list, _args, _told }) d?.Dispose();
+                foreach (IDisposable d in new IDisposable[] { _tile, _nextTile, _rain, _rainSoft, Draw, _cut, _spread, _walkList, _far, _numbers, _listSee, _listTo, _argsSee, _argsTo, _toldTo, _list, _args, _told, _dummy, _sumsTo, _sums, _sumsRead, _shotsTo, _shots }) d?.Dispose();
                 foreach (Buffer b in _toldRead) b.Dispose();
                 _argsRead?.Dispose();
                 for (int n = 0; n < 6; n++) { _rainSee[n].Dispose(); _rainTo[n].Dispose(); _rainTex[n].Dispose(); }
@@ -309,7 +337,9 @@ namespace WeatherSurfaces
 
             private void To(DeviceContext c, Level l, bool lists)
             {
-                for (int n = 0; n < 6; n++) c.ComputeShader.SetUnorderedAccessView(n, l?.To[n]);
+                for (int n = 0; n < 4; n++) c.ComputeShader.SetUnorderedAccessView(n, l?.To[n]);
+                c.ComputeShader.SetUnorderedAccessView(4, l?.To[5]);
+                c.ComputeShader.SetUnorderedAccessView(5, null);
                 c.ComputeShader.SetUnorderedAccessView(6, lists ? _listTo : null);
                 c.ComputeShader.SetUnorderedAccessView(7, lists ? _argsTo : null);
             }
@@ -354,7 +384,10 @@ namespace WeatherSurfaces
                     Light = new Vector4(0.8f / sunny, 0.5f, lightning ? 1f : 0f, solid != null ? 1f : 0f),
                     Last = new Vector4(last.Across, last.Down, last.Step, 0f),
                     Rain = new Vector4(rains ? _rainWide : 0f, _rainTall, RainCell, 0f),
+                    Look = new Vector4(Math.Max(TestNearLooks, 1f), Math.Max(Math.Min(TestNearDummy, 400000f), 0f), TestNearDummyLong, 0f),
                 };
+                int dummies = (int)_n.Look.Y;
+                c.UpdateSubresource(new int[64], _sums);
                 c.PixelShader.SetConstantBuffer(7, _numbers);
                 c.ComputeShader.SetConstantBuffer(7, _numbers);
 
@@ -423,9 +456,16 @@ namespace WeatherSurfaces
                     _n.Many = new Vector4(l.Across, l.Down, before?.Across ?? 1f, before?.Down ?? 1f);
                     Solids(c, TileOf(l.Step * 2));
                     Put(c);
-                    c.UpdateSubresource(none, _args);
+                    // (For proof R1: the first lot begins with the made-up lines of the map's kind; the near rays are put after them.)
+                    c.UpdateSubresource(k == 0 && dummies > 0 ? new[] { (dummies + 63) / 64, 1, 1, dummies, 6, 0, 0, 0 } : none, _args);
                     See(c, before);
                     To(c, l, true);
+                    if (k == 0 && dummies > 0)
+                    {
+                        c.ComputeShader.Set(_dummy);
+                        c.Dispatch((dummies + 63) / 64, 1, 1);
+                    }
+
                     c.ComputeShader.Set(_spread);
                     c.Dispatch((l.Across + 7) / 8, (l.Down + 7) / 8, 1);
                     To(c, null, false);
@@ -433,13 +473,15 @@ namespace WeatherSurfaces
 
                     // Those rays.
                     c.ComputeShader.SetShaderResource(78, _argsSee);
-                    c.ComputeShader.SetShaderResource(79, _listSee);
+                    c.ComputeShader.SetShaderResource(65, _listSee);
                     To(c, l, false);
+                    c.ComputeShader.SetUnorderedAccessView(5, _sumsTo);
+                    c.ComputeShader.SetUnorderedAccessView(6, _shotsTo);
                     c.ComputeShader.Set(_walkList);
-                    c.DispatchIndirect(_args, 0);
+                    Walk(c, k);
                     To(c, null, false);
                     c.ComputeShader.SetShaderResource(78, null);
-                    c.ComputeShader.SetShaderResource(79, null);
+                    c.ComputeShader.SetShaderResource(65, null);
                     c.ComputeShader.SetShaderResource(77, null);
                     Mark?.Invoke("the rays, " + l.Step + " pixels");
                     Tally(c, k);
@@ -467,6 +509,81 @@ namespace WeatherSurfaces
                 Put(c);
                 _runs++;
                 if (Waits && ride) Asked(c);
+                if (Waits)
+                    Counted(c);
+            }
+
+            // One lot of lines (CSNear), timed on the card when a check asks for it: done TestNearTimes times over between two marks of the card's clock, so that the card does not slow its clock for a short job.
+            private void Walk(DeviceContext c, int lot)
+            {
+                int times = Waits ? (int)TestNearTimes : 0;
+                if (times <= 0)
+                {
+                    c.DispatchIndirect(_args, 0);
+                    return;
+                }
+
+                using (var whole = new Query(c.Device, new QueryDescription { Type = QueryType.TimestampDisjoint }))
+                using (var begin = new Query(c.Device, new QueryDescription { Type = QueryType.Timestamp }))
+                using (var end = new Query(c.Device, new QueryDescription { Type = QueryType.Timestamp }))
+                {
+                    c.Begin(whole);
+                    c.End(begin);
+                    for (int n = 0; n < times; n++)
+                        c.DispatchIndirect(_args, 0);
+                    c.End(end);
+                    c.End(whole);
+                    NearSpan span;
+                    long a, b;
+                    while (!c.GetData(whole, AsynchronousFlags.None, out span)) { }
+                    while (!c.GetData(begin, AsynchronousFlags.None, out a)) { }
+                    while (!c.GetData(end, AsynchronousFlags.None, out b)) { }
+                    if (span.Disjoint == 0 && span.Frequency > 0 && lot < _lotMs.Length)
+                        _lotMs[lot].Add((b - a) * 1000.0 / span.Frequency / times);
+                }
+
+                // (Done more than once, the walk counts its lines that many times over: Counted divides by it.)
+            }
+
+            // What the walk counted this frame: lines, looks and capped lines of each kind (the checks wait for it).
+            private void Counted(DeviceContext c)
+            {
+                c.CopyResource(_sums, _sumsRead);
+                SharpDX.DataBox box = c.MapSubresource(_sumsRead, 0, MapMode.Read, MapFlags.None);
+                uint* sums = (uint*)box.DataPointer;
+                int times = Math.Max((int)TestNearTimes, 1);
+                for (int n = 0; n < 6; n++)
+                    _counted[n] += sums[n] / times;
+                c.UnmapSubresource(_sumsRead, 0);
+                _countedRuns++;
+            }
+
+            /// <summary>For the line under an offline picture: what the near rays did, a frame on the average, and what each lot took the card.</summary>
+            public string Said()
+            {
+                if (_countedRuns == 0) return "";
+                var said = new StringBuilder();
+                var inv = System.Globalization.CultureInfo.InvariantCulture;
+                for (int kind = 0; kind < 2; kind++)
+                {
+                    double lines = _counted[3 * kind] / (double)_countedRuns, looks = _counted[3 * kind + 1] / (double)_countedRuns, capped = _counted[3 * kind + 2] / (double)_countedRuns;
+                    said.AppendFormat(inv, "\n  near rays, {0}: {1:0} lines a frame, {2:0.0} looks a line, {3:0.00} % came to the most looks ({4:0})", kind == 0 ? "near rays (kind 0)" : "map's places (kind 1)", lines, lines > 0 ? looks / lines : 0, lines > 0 ? 100.0 * capped / lines : 0, TestNearLooks);
+                }
+
+                for (int lot = 0; lot < _lotMs.Length; lot++)
+                {
+                    List<double> ms = _lotMs[lot];
+                    if (ms.Count == 0) continue;
+                    double least = double.MaxValue, sum = 0;
+                    foreach (double m in ms) { least = Math.Min(least, m); sum += m; }
+                    said.AppendFormat(inv, "\n  near rays, lot {0} ({1} px): {2:0.000} ms on the card (mean of {3}), the quickest {4:0.000}", lot + 1, _levels[Math.Min(lot, _levels.Length - 1)].Step, sum / ms.Count, ms.Count, least);
+                }
+
+                // (Each picture says its own.)
+                foreach (List<double> ms in _lotMs) ms.Clear();
+                Array.Clear(_counted, 0, _counted.Length);
+                _countedRuns = 0;
+                return said.ToString();
             }
 
             /// <summary>The middle one of what the widest squares' rays found, from some frames ago. (On the context that the card's answers are read on.)</summary>

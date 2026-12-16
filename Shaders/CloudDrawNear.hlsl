@@ -25,18 +25,25 @@ cbuffer One : register(b7)
     float4 oneLast;     // x, y: corners across and down at the finest spacing; z: the finest spacing, pixels; w: how many rows of 1,024 the list's own picture has (PSOneWalk)
     float4 oneTile;     // x, y: tiles across and down in OneSolids; z: how many pixels wide one is; w: -
     float4 oneRain;     // x, y: the rain's small picture, across and down (0: no rain); z: pixels to one of its cells; w: -
+    float4 oneLook;     // x: the most looks a line may have (160); y: so many made-up lines of the map's kind at the head of the first lot, for proof R1 (0: none); z: how long each is, metres; w: -
 };
 
 Texture2D<float4> OneA : register(t70);         // the whole line: light, how much it hides
 Texture2D<float4> OneB : register(t71);         // where its cloud is, each times how much that body hides: the first body's beginning and middle, the rest's beginning and middle
 Texture2D<float4> OneC : register(t72);         // the first body by itself: light, how much it hides
 Texture2D<float4> OneD : register(t73);         // r: what share of the air on the line is in front of the cloud, times g, how much that counts for; b, a: how bright it shows on the screen before something dark, before something bright
-Texture2D<float4> OneE : register(t74);         // lightning's light on the line; a: 1000 over how far off the last cloud on it is, or that it went close by; less than nothing: the line ends in that cloud, and what is beyond is not known
 Texture2D<float4> OneF : register(t75);         // r: 1000 over how far off its first cloud is (0: none); g: by how many pixels it missed the nearest cloud it went past; b: 1000 over how far off the first cloud is that it met or went close by (0: none); a: how far off what was foretold was
 Texture2D<float2> OneSolids : register(t76);    // what the game drew, tile by tile, in the game's own numbers (more: nearer; 0: nothing): r the furthest, g the nearest
 Texture2D<uint> OneCuts : register(t77);        // which squares were cut
 ByteAddressBuffer OneArgs : register(t78);      // how many groups of rays there are to walk, 1, 1, and how many rays
-StructuredBuffer<uint2> OneList : register(t79);        // the rays to be walked: which corner, and from where to where (halves, in 8 metres; 0: from the beginning, to the end)
+
+// The list of lines to be walked (near-far-plan.md, 5.2). (Until the joiner's Shaders/CloudDraw.hlsl stands, its form is written out here as the plan gives it; then this goes.)
+//   kind 0, a near ray:     what = (spacing code << 23) | (j << 12) | i, code 0 = 16 px, 1 = 8, 2 = 4, 3 = 2 (4 = 1 px, only for trying); (i, j) the corner in the picture of that spacing, + 16; from, to in metres
+//   kind 1, a map's place:  what = 0x80000000 | (slot << 13) | place, slot 0 to 39, place = i + 72 j; from = to = spare = 0
+struct DrawEntry { uint what; float from; float to; uint spare; };
+static const uint DrawListMost = 524288;
+static const uint DrawPlaces = 5184;
+StructuredBuffer<DrawEntry> DrawList : register(t65);
 Texture2D<float4> OneFall : register(t80);      // the rain: light, how much it hides
 Texture2D<float4> OneFallAt : register(t81);    // r, g: where it begins and where its middle is, each times how much it hides
 Texture2D<float4> OneFallLit : register(t82);   // lightning's light on it
@@ -46,12 +53,14 @@ RWTexture2D<float4> OneToA : register(u0);
 RWTexture2D<float4> OneToB : register(u1);
 RWTexture2D<float4> OneToC : register(u2);
 RWTexture2D<float4> OneToD : register(u3);
-RWTexture2D<float4> OneToE : register(u4);
-RWTexture2D<float4> OneToF : register(u5);
-RWStructuredBuffer<uint2> OneListTo : register(u6);
+RWTexture2D<float4> OneToF : register(u4);
+RWStructuredBuffer<DrawEntry> DrawListTo : register(u6);
 RWByteAddressBuffer OneArgsTo : register(u7);
 
 static const float3 OneWeigh = float3(0.3, 0.5, 0.2);
+
+// The spacing code of a near ray's entry: 0 = 16 px, 1 = 8, 2 = 4, 3 = 2, 4 = 1.
+uint NearCode(float step) { return (uint)clamp(round(log2(16.0 / step)), 0.0, 4.0); }
 
 // How many of this pass's squares go into one of the pass before, each way: two or four.
 uint OneInto() { return max((uint)(oneGrid.w / oneGrid.z + 0.5), 1); }
@@ -208,7 +217,6 @@ void CSOneSpread(uint3 id : SV_DispatchThreadID)
         float4 own = OneF.Load(int3(square, 0));
         if (over.x + over.y == 0)
         {
-            OneToE[id.xy] = OneE.Load(int3(square, 0));
             OneToF[id.xy] = float4(own.rgb, 0.0);
             return;
         }
@@ -217,12 +225,9 @@ void CSOneSpread(uint3 id : SV_DispatchThreadID)
         // (A ray that ended in thick cloud does not know what is behind that. If all four did, the new one goes to the end.)
         float2 four = (square + 1.0) / oneMany.zw;
         float first = max(OneMost(OneF.GatherRed(Exact, four)), OneMost(OneF.GatherBlue(Exact, four)));
-        float4 ends4 = OneE.GatherAlpha(Exact, four);
-        float last = 1000.0 / max(OneLeast(abs(ends4)), 0.001);
-        bool known = any(ends4 > 0.0);
-        OneToE[id.xy] = float4(oneLight.z > 0.5 ? OneE.SampleLevel(Smooth, at, 0).rgb : 0.0, (known ? 1.0 : -1.0) * 1000.0 / last);
         OneToF[id.xy] = float4(OneMost(OneF.GatherRed(Exact, four)), own.g, OneMost(OneF.GatherBlue(Exact, four)), 0.0);
-        goes = float2(first > 0.0 ? 970.0 / first - 10.0 : 0.0, known ? last * 1.05 + 100.0 : 0.0);
+        // (Where the rays round about ended is not handed on any more: the walk's pictures are five, so that it writes no more than seven views. A new ray goes to the end of its line.)
+        goes = float2(first > 0.0 ? 970.0 / first - 10.0 : 0.0, 0.0);
         uint cut = OneCuts.Load(int3(square, 0));
         if (over.x == 0)
             cut |= OneCuts.Load(int3(square - int2(1, 0), 0));
@@ -248,9 +253,29 @@ void CSOneSpread(uint3 id : SV_DispatchThreadID)
 
     uint n, most;
     OneArgsTo.InterlockedAdd(12, 1, n);
+    if (n >= DrawListMost)
+        return;
     OneArgsTo.InterlockedMax(0, n / 64 + 1, most);
-    OneArgsTo.InterlockedMax(20, n / 1024 + 1, most);
-    OneListTo[n] = uint2(id.x | id.y << 16, f32tof16(max(goes.x, 0.0) / 8.0) | f32tof16(goes.y / 8.0) << 16);
+    DrawEntry e;
+    e.what = (NearCode(oneGrid.z) << 23) | ((id.y + 16) << 12) | (id.x + 16);
+    e.from = max(goes.x, 0.0);
+    e.to = goes.y > 0.0 ? goes.y : 1e9;
+    e.spare = 0;
+    DrawListTo[n] = e;
+}
+
+// For proof R1: so many made-up entries of the map's kind at the head of the list, before the near rays of the first lot are put after them.
+[numthreads(64, 1, 1)]
+void CSNearDummy(uint3 id : SV_DispatchThreadID)
+{
+    if (id.x >= (uint)oneLook.y)
+        return;
+    DrawEntry e;
+    e.what = 0x80000000 | ((id.x / DrawPlaces % 40) << 13) | (id.x % DrawPlaces);
+    e.from = 0.0;
+    e.to = 0.0;
+    e.spare = 0;
+    DrawListTo[id.x] = e;
 }
 
 // How far off the first cloud of the widest squares' rays is: so many of them in each quarter of a doubling. (The middle one says how far the squares are to go along with the cloud. It is read back some frames later.)
@@ -373,9 +398,8 @@ void OneTake(float2 pos, float2 uv, float3 dir, float solid, out float4 cloud, o
         // Lightning: what the rays found on the whole line; in front of something solid, its light in the air up to there and on the cloud that is left.
         [branch] if (struck)
         {
-            flash = OneE.SampleLevel(Smooth, at, 0).rgb;
-            if (firm)
-                flash = min(flash, lit + flash * lost);
+            // (The flash on the near cloud itself is in its light already, A: near-far-plan.md, the picture E folded into A. What is left is the flash's light in the air.)
+            flash = lit;
         }
     }
 }
@@ -402,6 +426,10 @@ static float OneMid = 0.0, OneRest = 0.0;                       // how far off t
 static float NearLooksMost = 1e9;                               // a line that has had so many looks gives what it has (the cap of near-far-plan.md, 160 for the list's lines)
 static float NearLooked = 0.0;
 static bool NearCapped = false;
+static bool NearOwnDir = false;                                 // the line goes this way, and not through the pixel its uv says (the map's lines, kind 1)
+static float3 NearDir = float3(0.0, 0.0, 1.0);
+static float4 NearSums = 0.0, NearWhere = 0.0;                  // the walk's own sums at the end of the line, for the map's packed answer
+static float NearHazed = 0.0;
 
 void OneKeeps(float4 where4, float through, float reached, float counted, float4 sums, float hazed, float4 warm4)
 {
@@ -515,6 +543,9 @@ void OneDone(float4 where4, float through, float reached, float counted, float4 
 {
     if (OneSecondAt < 0.0)
         OneKeeps(where4, through, reached, counted, sums, hazed, warm4);
+    NearSums = sums;
+    NearWhere = where4;
+    NearHazed = hazed;
     OneBody = float4(WalkTint(OneSums, OneHazed, OneWhere) * (OneWarm.w > 1e-7 ? OneWarm.rgb / OneWarm.w : 1.0), 1.0 - saturate((OneThrough - 0.02) / 0.98));
     OneMid = OneCounted > 1e-4 ? OneReached / OneCounted : OneFirstAt;
     OneRest = counted - OneCounted > 1e-4 ? (reached - OneReached) / (counted - OneCounted) : OneSecondAt;
