@@ -83,6 +83,7 @@ namespace WeatherSurfaces
         private static Vector3 _speed;
         private static double _swayOne, _swayTwo;
         private static bool _going;
+        private static int _jumped;
 
         /// <summary>One frame on. `moved`: how far the camera has gone since the last, metres east, north and up; `flow`: how fast what falls goes, likewise, metres a second.</summary>
         internal static void Move(Vector3 moved, Vector3 flow, float seconds)
@@ -93,6 +94,15 @@ namespace WeatherSurfaces
             // and drawn more often than that it stands still on some frames and goes two steps' worth on others.)
             _flow = _going ? _flow + (flow - _flow) * Math.Min(1f, seconds * 1.5f) : flow;
             Vector3 speed = moved / seconds;
+
+            // (From one's own eyes to the view from behind, or into a cockpit, the camera jumps some metres in one frame, which is not a speed: the drops would be drawn out into long
+            // lines for a moment. A change that nothing could have made in a frame is left out, unless it is still there two frames later: then it is taken at once.)
+            bool jumped = _going && (speed - _speed).LengthSquared() > 60f * 60f;
+            _jumped = jumped ? _jumped + 1 : 0;
+            if (_jumped >= 3)
+                _speed = speed;
+            else if (jumped)
+                speed = _speed;
             _speed = _going ? _speed + (speed - _speed) * (1f - (float)Math.Exp(-seconds / 0.1f)) : speed;
             _going = true;
             _at += (Vector3D)moved - (Vector3D)_flow * seconds;
