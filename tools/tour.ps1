@@ -14,7 +14,8 @@
 #   tour.ps1 -Ask Line -With "600,0"                   one of the questions in Tour.cs in place of the tour: what the model says along a line, what the maps hold, where the walk would go through cloud
 #
 # Every picture has the exposure the game would give it and its way of bringing light down to the screen (Sky.TestScreen; plain light, as the other tools write it, with -Set "Sky.TestScreen=0").
-# Drawn as the settings say (cloudScale 8, one frame: how the owner plays) unless -Scale says otherwise, 640 x 360 each, on the processor: half a minute or so each.
+# Drawn as the settings say (cloudScale 8, one frame: how the owner plays) unless -Scale says otherwise. On the graphics card (through card.ps1) 1920 x 1080 each, as large as a screen, for with a
+# draw scale of 8 the cloud of a smaller picture is that much coarser; on the processor 640 x 360, half a minute or so each. -Big 1, 2 or 3: so many times 640 x 360.
 param(
     [string]$PluginDll = (Join-Path $PSScriptRoot "..\bin\Debug\net48\Weather Surfaces.dll"),
     [string]$GameBin = "C:\Program Files (x86)\Steam\steamapps\common\SpaceEngineers\Bin64",
@@ -22,6 +23,7 @@ param(
     [int]$Steps = 600,
     [string]$Places = "low,cold,warm,rain,equator,high,fog,plain,planet",
     [int]$Scale = 8,
+    [int]$Big = 0,
     [string]$SettingsFile = "",
     [string[]]$Set = @(),
     [string]$Out = "docs-storm",
@@ -91,6 +93,8 @@ function Set-Named([string]$list) {
 Set-Named ($Set -join ",") | Out-Null
 
 $sky.GetField("TestHardware", $all).SetValue($null, [float]$(if ($card) { 1 } else { 0 }))
+if ($Big -lt 1) { $Big = if ($card) { 3 } else { 1 } }
+$sky.GetField("TestBig", $all).SetValue($null, [float]$Big)
 
 if ($Ask) {
     $m = $tour.GetMethod($Ask, $all)
@@ -150,6 +154,6 @@ if ($mine -ge 0) { $turns[$mine].ReleaseMutex() }
 if ($paths.Count -gt 0) {
     $into = Join-Path $Out ($Sheet + $Tag + ".png")
     $planet = if ($Ground) { [IO.Path]::GetFileNameWithoutExtension($Ground) } else { "the made-up planet" }
-    $tour.GetMethod("Sheet", $all).Invoke($null, @([string[]]$paths, [string[]]$says, "Tour of $planet after $Steps steps, draw scale $Scale (the planet from far: $([Math]::Min($Scale, 2))), $((Get-Date).ToString('yyyy-MM-dd HH:mm'))", [string]$into)) | Out-Null
+    $tour.GetMethod("Sheet", $all).Invoke($null, @([string[]]$paths, [string[]]$says, "Tour of $planet after $Steps steps, draw scale $Scale (the planet from far: $([Math]::Min($Scale, 2))), $((Get-Date).ToString('yyyy-MM-dd HH:mm'))", [string]$into, [int]$(if ($Big -gt 1) { 960 } else { 640 }))) | Out-Null
     Write-Output "the sheet: $into"
 }

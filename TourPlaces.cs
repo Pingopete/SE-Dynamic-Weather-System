@@ -229,10 +229,11 @@ namespace WeatherSurfaces
             }
         }
 
-        /// <summary>Puts pictures on one sheet, two beside each other, each with its line under it.</summary>
-        public static void Sheet(string[] paths, string[] lines, string title, string into)
+        /// <summary>Puts pictures on one sheet, two beside each other, each `wide` across and with its line under it.</summary>
+        public static void Sheet(string[] paths, string[] lines, string title, string into, int wide)
         {
-            const int Wide = 640, Tall = 360, Under = 66, Head = 34, Gap = 8;
+            int Wide = wide, Tall = wide * 9 / 16, Under = wide < 900 ? 66 : 50;
+            const int Head = 34, Gap = 8;
             int rows = (paths.Length + 1) / 2;
             using (var sheet = new System.Drawing.Bitmap(2 * Wide + 3 * Gap, Head + rows * (Tall + Under + Gap) + Gap, System.Drawing.Imaging.PixelFormat.Format24bppRgb))
             using (System.Drawing.Graphics on = System.Drawing.Graphics.FromImage(sheet))
@@ -241,6 +242,7 @@ namespace WeatherSurfaces
             {
                 on.Clear(System.Drawing.Color.FromArgb(24, 24, 28));
                 on.TextRenderingHint = System.Drawing.Text.TextRenderingHint.AntiAlias;
+                on.InterpolationMode = System.Drawing.Drawing2D.InterpolationMode.HighQualityBicubic;
                 on.DrawString(title, big, System.Drawing.Brushes.White, Gap, 7f);
                 for (int n = 0; n < paths.Length; n++)
                 {
