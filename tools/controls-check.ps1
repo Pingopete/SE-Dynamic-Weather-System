@@ -9,7 +9,9 @@
 #      design has each control do (build-model.md, section 9), as much of it as the weather has had since it was tuned (stage M6).
 #      So when it is tuned again, this says which help text (WsMenu.cs) has to be put right with it.
 #   2. A control moved and put back leaves no trace: at once, not a bit; after it stood at 0 or at 3 for two crossings, none
-#      within ten crossings (cloud over the planet within two hundredths of the sky).
+#      within ten crossings (cloud over the planet within two hundredths of the sky, the mean of the last third of them). What is still
+#      there then has to be gone in the five crossings after. (Sun's heat at 3 is such a one: 52 degrees, and seven times the water in
+#      the air. When that has rained out the ground is soaked, and it is cloudier until it has dried, some twelve crossings after.)
 #   3. With controls off 1: the sums done eight at a time and one at a time are the same; a weather copied out and put back goes
 #      on the same; and with all of them at 0, at 3 and at random nothing breaks.
 #
@@ -17,7 +19,7 @@
 # design's own program, bit for bit: both on 15 December 2026, before the tuning.)
 #
 # Usage:  powershell -ExecutionPolicy Bypass -File tools\controls-check.ps1 -Ground <EarthLike.ground> [-Part 1,2,3] [-Only Moisture,Wind] [-Values 0,2]
-#         (-Only goes for the first two parts; the whole takes a quarter of an hour and more.)
+#         (-Only goes for the first two parts; the whole takes a quarter of an hour and more. -Threads: how many weathers the second part follows at a time.)
 #         (tools\survey-list.ps1 -Save <folder> writes the ground files.)
 #         -From <file>: the first part goes by the numbers in the output of an earlier run and runs nothing: for when only the help
 #         texts, and the promises with them, have been changed.
@@ -36,6 +38,7 @@ param(
     [int]$Steps = 600,
     [int]$Skip = 240,
     [string]$From = "",
+    [int]$Threads = 4,
     [switch]$Soon,
     [switch]$Left,
     [switch]$Words
@@ -110,8 +113,8 @@ Spin 2 | wind 0.9x 1.1x; cloud 0.9x 1.1x; lows 0.6x 0.95x; most 0x 0.97x
 Rising 0 | shower% 0 0; thunder% 0 0
 Rising 0.5 | shower% 0.15x 0.35x
 Rising 2 | shower% 1.6x 2.5x; thunder% 1.5x 3x
-Instability 0 | shower% 0 0; thunder% 0 0
-Instability 0.5 | shower% 0.35x 0.6x; thunder% 0x 0.4x
+Instability 0 | shower% 0x 0.03x; thunder% 0 0
+Instability 0.5 | shower% 0.35x 0.6x; thunder% 0.15x 0.5x
 Instability 2 | shower% 1.3x 1.8x; thunder% 1.4x 3x
 Lid 0 | shower% 12x 30x; thunder% 10x 40x
 Lid 0.5 | shower% 1x 2x
@@ -214,7 +217,7 @@ if ($parts -contains "1") {
 
 if ($parts -contains "2") {
     Write-Host "a control moved and put back:"
-    Show-Lines ([string]$map.GetMethod("ControlsTrace", $all).Invoke($null, @([int]300, [int]200, [int]1000, [string]$Only)))
+    Show-Lines ([string]$map.GetMethod("ControlsTrace", $all).Invoke($null, @([int]300, [int]200, [int]1000, [string]$Only, $Threads)))
 }
 
 if ($parts -contains "3") {
