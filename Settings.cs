@@ -199,12 +199,39 @@ namespace WeatherSurfaces
                     return;
 
                 Directory.CreateDirectory(ShaderInstaller.DataDir);
-                File.WriteAllText(FilePath, text);
+                Put(text);
                 _lastWritten = text;
             }
             catch (Exception ex)
             {
                 Plugin.Log("Could not write settings: " + ex.Message);
+            }
+        }
+
+        // Written whole beside the old file and onto the disk, and only then put in its place. If the PC goes down in the middle of it
+        // the settings are as they were a second before, and not an empty file. (It takes some three thousandths of a second.)
+        private static void Put(string text)
+        {
+            // (If this fails, with the disc full for instance, the old one stands.)
+            string beside = FilePath + ".tmp";
+            byte[] bytes = new UTF8Encoding(false).GetBytes(text);
+            using (var to = new FileStream(beside, FileMode.Create, FileAccess.Write, FileShare.None))
+            {
+                to.Write(bytes, 0, bytes.Length);
+                to.Flush(true);
+            }
+
+            try
+            {
+                if (File.Exists(FilePath))
+                    File.Replace(beside, FilePath, null);
+                else
+                    File.Move(beside, FilePath);
+            }
+            catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException)
+            {
+                // (Somebody has the old one open, and it cannot be put away: it is written over, as it always was.)
+                File.WriteAllText(FilePath, text);
             }
         }
 

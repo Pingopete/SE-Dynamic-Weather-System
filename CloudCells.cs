@@ -71,33 +71,38 @@ namespace WeatherSurfaces
             var asked = new Asked { Key = view.Key, Seed = view.Seed, Low = view.LowGround, Depth = view.Depth, Size = use.WxCellSize, Life = use.WxCellLife };
             if (_rule == null || !asked.Equals(_asked))
             {
-                // Another planet, another depth, or a setting moved: other cells altogether.
-                Finish(true, false);
+                // Another planet, another depth, or a setting moved: other cells altogether. (On the same planet what there is stays in the sky until they are
+                // worked out, so that a slider being moved, or the new model taking over, does not hold the picture up.)
+                if (_rule == null || asked.Key != _asked.Key || asked.Low != _asked.Low)
+                {
+                    Finish(true, false);
+                    Volatile.Write(ref _now, null);
+                }
+
                 _rule = new CellRule(asked.Low, asked.Depth, (uint)(asked.Seed ^ (asked.Seed >> 32)), MathHelper.Clamp(asked.Size, 0.25f, 4f), MathHelper.Clamp(asked.Life, 0.1f, 10f));
                 _asked = asked;
                 _evenOf = -1;       // (it goes by the size of the cells too)
-                Volatile.Write(ref _now, null);
             }
+
+            // (Other rain is the same cells raining otherwise: the next interval has it, and the sky stays.)
+            if (_rule.Rains != use.ModelRain)
+                _rule = _rule.Raining(use.ModelRain);
 
             Finish(false, true);
             CloudInterval now = _now;
             double clock = view.Clock, length = now == null ? 0.0 : now.To - now.From;
             float moved = now == null ? float.MaxValue : (now.Foot - foot).Length() * _rule.Radius, reach = Reach(0);
-            bool lost = now == null || moved > 0.25f * reach || clock < now.From - 1.0 || clock > now.To + length;
-            bool due = lost || clock > now.From + 0.6 * length || moved > 0.02f * reach || now.Above > 2f * above + 500f || above > 2f * now.Above + 500f;
-            if (lost)
+            bool lost = now == null || moved > 0.25f * reach;
+            bool due = lost || now.Rule != _rule || clock < now.From - 1.0 || clock > now.From + 0.6 * length || moved > 0.02f * reach || now.Above > 2f * above + 500f || above > 2f * now.Above + 500f;
+            if (lost || wait && due)
             {
                 // First seen, or jumped to: a few hundredths of a second, once, rather than old cloud or none. (Whatever was being made was for somewhere else.)
                 Finish(true, false);
-                Begin(view, foot, above);
+                Begin(view, foot, above, true);
                 Finish(true, true);
             }
             else if (due && _work == null)
-            {
-                Begin(view, foot, above);
-                if (wait)
-                    Finish(true, true);
-            }
+                Begin(view, foot, above, false);
 
             now = _now;
             if (now != null && (now.Half != half || now.Levels != levels))
@@ -117,7 +122,8 @@ namespace WeatherSurfaces
             return (float)Math.Min(Math.Sqrt(more) * Reach(0), 1.5 * _rule.Radius);
         }
 
-        private static void Begin(ConditionsView view, Vector3 foot, float above)
+        // `here`: worked out on this thread, which has nothing to draw before it is there.
+        private static void Begin(ConditionsView view, Vector3 foot, float above, bool here)
         {
             CloudInterval into = null;
             foreach (CloudInterval one in Three)
@@ -139,7 +145,7 @@ namespace WeatherSurfaces
             }
 
             _evenMaking = even;
-            _work = Task.Factory.StartNew(() =>
+            _work = new Task(() =>
             {
                 long began = Stopwatch.GetTimestamp();
                 lock (into.Gate)
@@ -157,11 +163,17 @@ namespace WeatherSurfaces
                             To.Make(last.Weather && last.Key == first.Key ? last : first, end);
                     }
 
+                    into.Rule = rule;
                     into.Make(rule, From, To, foot, reach, above);
                 }
 
                 _took = 0.7 * _took + 0.3 * (Stopwatch.GetTimestamp() - began) / Stopwatch.Frequency;
-            }, CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default);
+            });
+            // (Off to the side on one of the threads that are there already: to make a new one held the drawing thread up, until that ran, for up to a tenth of a second.)
+            if (here)
+                _work.RunSynchronously(TaskScheduler.Default);
+            else
+                _work.Start(TaskScheduler.Default);
         }
 
         private static void MakeEven(CellRule rule, Conditions step, Vector4[] into)
@@ -206,7 +218,9 @@ namespace WeatherSurfaces
                 return;
             }
 
-            if (even != null)
+            if (even != null && made.Rule != _rule)
+                _evenSpare = _evenSpare ?? even;        // (of cells of another size, begun before the setting was moved)
+            else if (even != null)
             {
                 _evenSpare = _even;
                 _even = even;
@@ -214,7 +228,6 @@ namespace WeatherSurfaces
                 _baseHigh = _baseHighMaking;
             }
 
-            made.Rule = _rule;
             Volatile.Write(ref _now, made);
             Made++;
         }
