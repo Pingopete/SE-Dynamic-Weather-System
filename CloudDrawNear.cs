@@ -39,7 +39,7 @@ namespace WeatherSurfaces
         // (What belongs to the near rays stands between #ifdef NEAR_RAYS and #endif in the sky's text: every other shader compiles it out.)
         internal static string NearText => _nearText ?? (_nearText = "#define NEAR_RAYS 1\n" + NewText);
 
-        private static readonly string[] NearEntries = { "PSOneTile:ps_5_0", "PSOneTiles:ps_5_0", "CSOneCut:cs_5_0", "CSOneSpread:cs_5_0", "CSNear:cs_5_0", "CSOneFar:cs_5_0", "PSOneRain:ps_5_0", "PSOneRainSoft:ps_5_0", "PSDraw:ps_5_0" };
+        private static readonly string[] NearEntries = { "PSOneTile:ps_5_0", "PSOneTiles:ps_5_0", "CSOneCut:cs_5_0", "CSOneSpread:cs_5_0", "CSNear:cs_5_0", "CSOneFar:cs_5_0", "CSNearDummy:cs_5_0", "PSOneRain:ps_5_0", "PSOneRainSoft:ps_5_0", "PSDraw:ps_5_0" };
 
         // For the list of those to be built ahead (Shaders).
         internal static void NearShaders(List<string[]> into)
