@@ -29,6 +29,7 @@ namespace WeatherSurfaces
             public readonly List<Seen> All = new List<Seen>();
             public readonly List<KeyValuePair<double, double>> Suns = new List<KeyValuePair<double, double>>();     // at each step: when, and how far the sun it was made under is from where the world's will be when what is shown comes to it
             public int Steps, Leaves;       // the steps so far, and after which of them the planet is left (0: never)
+            public readonly List<long> Done = new List<long>();     // when each of them was done, by the real clock of the PC this runs on
 
             private long _ticks = Stopwatch.GetTimestamp(), _frame;
             private readonly long _began;
@@ -54,6 +55,7 @@ namespace WeatherSurfaces
 
             public override void Stepped()
             {
+                Done.Add(Stopwatch.GetTimestamp());
                 if (++Steps == Leaves)
                     _generation++;
                 if (Conditions.Stands(0L, Seed, _ticks, out double shown, out _))

@@ -101,6 +101,9 @@ namespace WeatherSurfaces
             if (_left <= 0 || _toward == null)
                 return false;
 
+            // (Steps may be further apart by now than when it set out: the clock was slowed. Then it is there after as many as it would take from here on.)
+            _left = Math.Min(_left, Math.Max(steps, 1));
+
             // So much of what is left that the steps are even ones, and the last of them ends on the reading itself, to the bit.
             float[][] from = Of(_toward), to = Fields;
             float share = 1f / _left;
