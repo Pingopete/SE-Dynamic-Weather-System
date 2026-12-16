@@ -493,7 +493,7 @@ namespace WeatherSurfaces
             Vector3D way = Vector3D.Normalize(spot.At - planet.Centre);
             double real = Surface(planet, way), height = Vector3D.Distance(spot.At, planet.Centre);
             if (!double.IsNaN(_scene.Over))
-                height = real + _scene.Over;
+                height = real + _scene.Over * (_scene.OverRadii ? planet.Radius : 1.0);
             else if (spot.Tour != null && spot.Over < 1500f)
                 height = real + Math.Max(spot.Over, 2f);
             else if (spot.Tour != null)
@@ -772,6 +772,8 @@ namespace WeatherSurfaces
             me.PositionComp.SetWorldMatrix(ref standing);
             if (me.Physics != null)
                 me.Physics.LinearVelocity = Vector3.Zero;
+            // (In a creative world the suit's jetpack is on from the start, and whoever wears it hangs in the air where he was put.)
+            session.LocalCharacter.JetpackComp?.TurnOnJetpack(false);
         }
 
         public override string Here()

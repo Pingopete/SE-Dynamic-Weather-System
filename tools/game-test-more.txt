@@ -13,6 +13,6 @@ morning    place=plain time=6.5
 evening    place=same time=17.7
 night      place=same time=0 settle=8
 other      planet=other place=plain|deck|high                # the nearest other planet with air
-other-far  planet=other place=planet
-mars       planet=Mars place=planet
+other-far  planet=other place=planet over=3r
+alien      planet=Alien place=planet over=3r
 back       place=plain settle=10                             # home again: its own weather, where it was left

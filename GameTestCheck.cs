@@ -256,15 +256,15 @@ namespace WeatherSurfaces
             Directory.CreateDirectory(world);
             Directory.CreateDirectory(Path.GetDirectoryName(file));
             DateTime now = DateTime.UtcNow;
-            string good = Order(now, world, into, "12", "plain place=plain settle=5 measure=3 set=cloudScale:8,rainVolume:0", "deck place=deck|low fly=100 pictures=2", "spot place=at at=1.5,-2,3 look=0,1,0 time=13.5 over=20 planet=Mars do=save-load");
+            string good = Order(now, world, into, "12", "plain place=plain settle=5 measure=3 set=cloudScale:8,rainVolume:0", "deck place=deck|low fly=100 pictures=2", "spot place=at at=1.5,-2,3 look=0,1,0 time=13.5 over=20 planet=Mars do=save-load", "far place=planet over=2.5r");
 
             string why;
             Must(TestOrder.Take(file, now, data, out why) == null && why == null, "no file: no test, and nothing to say");
             File.WriteAllText(file, good);
             TestOrder order = TestOrder.Take(file, DateTime.UtcNow, data, out why);
-            Must(order != null && order.Scenes.Count == 3 && order.Minutes == 12.0 && order.World == world, "a good one is read" + (why != null ? ": " + why : ""));
+            Must(order != null && order.Scenes.Count == 4 && order.Minutes == 12.0 && order.World == world, "a good one is read" + (why != null ? ": " + why : ""));
             Must(!File.Exists(file), "and its file is gone");
-            Must(order != null && order.Scenes[0].Set.Count == 2 && order.Scenes[0].Set[0] == "cloudScale=8" && order.Scenes[1].Fly == 100.0 && order.Scenes[1].Pictures == 2 && order.Scenes[2].At[1] == -2.0 && order.Scenes[2].Over == 20.0
+            Must(order != null && order.Scenes[0].Set.Count == 2 && order.Scenes[0].Set[0] == "cloudScale=8" && order.Scenes[1].Fly == 100.0 && order.Scenes[1].Pictures == 2 && order.Scenes[2].At[1] == -2.0 && order.Scenes[2].Over == 20.0 && !order.Scenes[2].OverRadii && order.Scenes[3].Over == 2.5 && order.Scenes[3].OverRadii
                 && order.Scenes[2].Do == "save-load" && order.Scenes[2].Time == "13.5" && order.Scenes[2].Planet == "Mars", "its scenes say what was written");
 
             void Bad(string text, string what, double written = 0.0)
@@ -282,7 +282,7 @@ namespace WeatherSurfaces
             Bad("", "empty");
             Bad(good.Substring(0, good.Length / 2), "cut off in the middle");
             Bad(good.Replace("GAME TEST 1", "GAME TEST 2"), "of another form");
-            Bad(good.Replace("end 10", "end 9"), "with a wrong count of lines");
+            Bad(good.Replace("end 11", "end 10"), "with a wrong count of lines");
             Bad(good.Replace("settle=5", "settle=five"), "with a word for a number");
             Bad(good.Replace("settle=5", "wait=5"), "with a key nobody knows");
             Bad(good.Replace("scene plain", "scen plain"), "with a line that is no scene");

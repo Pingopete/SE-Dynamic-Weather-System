@@ -28,6 +28,7 @@ namespace WeatherSurfaces
         public string Name = "", Place = "start", Planet = "", Time = "", Do = "";
         public double[] At, Look;                                   // a fixed place in the world, and the way to look from it (place=at)
         public double Over = double.NaN;                            // metres over the ground, in place of the height the place comes with
+        public bool OverRadii;                                      // (or, with an r after it, radii of the planet)
         public double Settle = 12.0, Measure = 8.0, Fly, Every = 1.0;   // seconds; seconds; metres a second; seconds between pictures
         public int Pictures = 1;
         public readonly List<string> Set = new List<string>();      // key=value, laid over the settings the test began with
@@ -62,7 +63,10 @@ namespace WeatherSurfaces
                     case "planet": scene.Planet = value.Replace('_', ' '); break;
                     case "at": good = Three(value, out scene.At); break;
                     case "look": good = Three(value, out scene.Look); break;
-                    case "over": good = Number(value, 0.5, 5e6, out scene.Over); break;
+                    case "over":
+                        scene.OverRadii = value.EndsWith("r", StringComparison.Ordinal);
+                        good = Number(value.TrimEnd('r'), scene.OverRadii ? 0.01 : 0.5, 5e6, out scene.Over);
+                        break;
                     case "time": scene.Time = value; good = value == "asis" || Number(value, 0.0, 24.0, out _); break;
                     case "settle": good = Number(value, 0.0, 600.0, out scene.Settle); break;
                     case "measure": good = Number(value, 0.0, 600.0, out scene.Measure); break;
@@ -394,7 +398,7 @@ namespace WeatherSurfaces
         private float[] _sky;                           // the sky before what the scene does,
         private int _generation;                        // and which copy of the plugin it was seen with
         private IEnumerator<string> _work;
-        private string _waits = "", _said = "";
+        private string _waits = "", _said = "", _stopped = "";
         private double _saidAt;
         private bool _over;
 
@@ -690,9 +694,11 @@ namespace WeatherSurfaces
 
         private void Sound(TestScene scene)
         {
-            string stopped = _hands.Stopped();
-            if (stopped != null)
-                Failed("scene " + scene.Name + ": a part of the plugin has stopped: " + stopped.Replace("\r", "").Replace("\n", " "));
+            // (Once for each that stops, not again for every scene after it.)
+            string stopped = _hands.Stopped() ?? "";
+            if (stopped.Length > 0 && stopped != _stopped)
+                Failed("scene " + scene.Name + ": a part of the plugin has stopped: " + stopped);
+            _stopped = stopped;
         }
 
         private void Row(TestScene scene, TestCounts c, string picture)
@@ -793,6 +799,10 @@ namespace WeatherSurfaces
                     _run = TestRun.GoesOn(_hands);
                 if (_run == null)
                 {
+                    // (A message of the game's that stands before its menu would stand there for ever: nobody is there to click it.)
+                    string box = _hands.Box();
+                    if (box != null)
+                        Plugin.Log("Game test: the game said before its menu, and was answered: " + box.Replace("\r", "").Replace("\n", " "));
                     if (!_hands.AtMenu)
                         return true;
                     TestOrder order = TestOrder.Take(Path.Combine(dataFolder, "WeatherSurfaces", OrderFile), DateTime.UtcNow, dataFolder, out string why);

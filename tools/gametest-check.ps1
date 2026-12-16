@@ -94,7 +94,7 @@ Must ([IO.File]::ReadAllText($copied) -match "<AutoSaveInMinutes>0<" -and [IO.Fi
 $hash = (Get-FileHash $PluginDll).Hash
 Must ((Get-FileHash (Join-Path $room "data\WeatherSurfaces\bin\WeatherSurfaces.Logic.dll")).Hash -eq $hash -and (Get-FileHash (Join-Path $room "pulsar\Legacy\Local\WeatherSurfaces\plugin.dll")).Hash -eq $hash) "4.   both copies of the plugin in the test's folder are the build under test"
 Try-It "fails" 5 1 @("^GAME TEST FAILED: ", "a part of the plugin has stopped: Cloud drawing", "1 lines of ours in the game's log are errors") "a part of the plugin stops"
-Try-It "hang" 0.5 1 @("^GAME TEST FAILED: it was not done after 0.5 minutes, and was ended", "ended without a verdict; the last that was heard of the test: .*scene one") "a game that hangs"
+Try-It "hang" 0.5 1 @("^GAME TEST FAILED: it was not done after 0.5 minutes, and was ended", "ended without a verdict; the last that was heard of the test: .*scene (one|two)") "a game that hangs"
 Try-It "crash" 5 1 @("^GAME TEST FAILED: the game ended without a verdict") "a game that falls over"
 Try-It "stays" 5 1 @("^GAME TEST FAILED: the game did not go when it was asked to") "a game that does not go"
 Try-It "deaf" 0.2 1 @("^GAME TEST FAILED: it was not done", "the test never began") "a plugin that does not take the order"
