@@ -86,7 +86,7 @@ function Try-It([string]$how, [double]$minutes, [int]$code, [string[]]$says, [st
     if ($exit -ne $code -or $wrong) { $said | Select-Object -Last 25 | ForEach-Object { Write-Output "         $_" } }
 }
 Try-It "well" 5 0 @("^GAME TEST PASSED$") "a game that does all it is asked"
-$there = @("table.txt", "table.csv", "parts.csv", "progress.txt", "verdict.txt", "game.log", "01-one.png", "02-two-1.png", "02-two-2.png", "03-three.png", "03-three-after.png", "04-four-after.png") | Where-Object { -not (Test-Path (Join-Path $Work "out-well\$_")) }
+$there = @("table.txt", "table.csv", "parts.csv", "status.txt", "progress.txt", "verdict.txt", "game.log", "01-one.png", "02-two-1.png", "02-two-2.png", "03-three.png", "03-three-after.png", "04-four-after.png") | Where-Object { -not (Test-Path (Join-Path $Work "out-well\$_")) }
 Must (-not $there) "4.   the table, the log and the pictures are there $there"
 Must ($saidAll -match "the owner's folders are as they were") "4.   and the script says itself that the owner's folders are as they were"
 $settings = [IO.File]::ReadAllText((Join-Path $room "data\WeatherSurfaces\settings.txt"))

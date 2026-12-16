@@ -11,7 +11,7 @@
 # It does not start the game, says so and ends with code 9, if: the owner's word is not there (the file game-open.txt beside card.ps1, its first line the time until which it holds); Steam is not running; a game is running;
 # the card is closed; somebody has used the mouse or the keyboard in the last ten minutes (-OwnerKnows: they know). It holds the card the whole time by the same lock as card.ps1, so that everybody else's jobs wait.
 #
-# What it leaves in -Out: table.txt and table.csv (a line for each scene), parts.csv (the card's time of each part of our drawing), the pictures, progress.txt, verdict.txt, card-memory.csv, game.log, pulsar.log, and errors.txt (the
+# What it leaves in -Out: table.txt and table.csv (a line for each scene), parts.csv (the card's time of each part of our drawing), status.txt (what the plugin's menu says on its status page in each scene), the pictures, progress.txt, verdict.txt, card-memory.csv, game.log, pulsar.log, and errors.txt (the
 # lines of our log that are errors).
 # -StandIn <well|fails|hang|crash|stays|deaf> runs everything but the game: a small program takes its place (tools\gametest-check.ps1 uses it). It needs none of the permissions above.
 param(
@@ -64,7 +64,7 @@ foreach ($theirs in $GameData, $Pulsar, $GameBin) {
 if (-not $Out) { $Out = Join-Path $Room ("out\{0:yyyy-MM-dd-HHmm}" -f $from) }
 $Out = [IO.Path]::GetFullPath($Out)
 New-Item -ItemType Directory -Force $Out, $Room | Out-Null
-foreach ($old in "verdict.txt", "progress.txt", "table.txt", "table.csv", "parts.csv", "card-memory.csv", "game.log", "pulsar.log", "errors.txt") { Remove-Item (Join-Path $Out $old) -Force -ErrorAction SilentlyContinue }
+foreach ($old in "verdict.txt", "progress.txt", "table.txt", "table.csv", "parts.csv", "status.txt", "card-memory.csv", "game.log", "pulsar.log", "errors.txt") { Remove-Item (Join-Path $Out $old) -Force -ErrorAction SilentlyContinue }
 Get-ChildItem $Out -Filter "??-*.png" | Remove-Item -Force -ErrorAction SilentlyContinue
 
 # ---- what PowerShell cannot do by itself (tools\GameTestRun.cs) ----------------------------------------------------------

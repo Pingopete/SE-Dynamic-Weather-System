@@ -780,6 +780,8 @@ namespace WeatherSurfaces
             session.LocalCharacter.JetpackComp?.TurnOnJetpack(false);
         }
 
+        public override string Status() => WsMenu.StatusNow();
+
         public override string Screen()
         {
             Vector2I size = MySandboxGame.ScreenSize;
@@ -801,6 +803,12 @@ namespace WeatherSurfaces
             double over = Vector3D.Distance(at, planet.Centre) - Surface(planet, up), sun = Math.Asin(MathHelper.Clamp(Vector3D.Dot(up, (Vector3D)MySector.DirectionToSunNormalized), -1.0, 1.0)) * 180.0 / Math.PI;
             return planet.Name + ", " + over.ToString("0", c) + " m up, " + Hour(up, MySector.DirectionToSunNormalized).ToString("0.0", c) + " h (sun " + sun.ToString("0", c) + " deg): " + WeatherWords.Here(150).Replace("\n", " ");
         }
+    }
+
+    internal sealed partial class WsMenu
+    {
+        /// <summary>For the test in the game: the text of the status page, without the menu.</summary>
+        internal static string StatusNow() => StatusText();
     }
 
     internal static partial class Settings

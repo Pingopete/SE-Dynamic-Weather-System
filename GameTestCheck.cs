@@ -122,6 +122,7 @@ namespace WeatherSurfaces
         }
 
         public override TestCounts Counted() => _counts;
+        public override string Status() => "A made-up plugin.\nAll is well with it.";
         public override string Screen() => "The window: 3840 x 2160, on a made-up card.";
         public override string Here() => "made-up planet, 25 m up, 10.5 h: clear";
 
@@ -336,6 +337,7 @@ namespace WeatherSurfaces
             Must(verdict.Contains("not shown: scene mist"), "a place this weather has not is told, and is no fault");
             Must(hands.Ended && hands.Did[hands.Did.Count - 1] == "exit", "the game is asked to end, after the verdict");
             Must(table.Contains("plain ") && table.Contains("deck ") && table.Contains("last ") && table.Contains("(not shown"), "the table has a line for every scene");
+            Must(File.ReadAllText(Path.Combine(work, "out-well", "status.txt")).Contains("==== plain\r\nA made-up plugin.\r\nAll is well with it.\r\n"), "what the menu's status page says is written down for each scene");
             Must(progress.Contains("does not know noSuchSetting"), "a setting nobody knows is told");
             Must(hands.Did.Contains("stand") && hands.Did.IndexOf("stand") > hands.Did.IndexOf("picture 04-deck-2.png"), "the player was put before the camera, after the pictures of the scene that asked for it");
             Must(hands.Did.Contains("save") && hands.Load_ == 2, "the world was saved and loaded again, and the plugin reloaded");

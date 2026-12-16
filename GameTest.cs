@@ -364,6 +364,9 @@ namespace WeatherSurfaces
         /// <summary>In words: where the camera is and what the weather is there.</summary>
         public abstract string Here();
 
+        /// <summary>What the plugin's menu says on its status page.</summary>
+        public abstract string Status();
+
         /// <summary>In words: how large the picture is, and on what it is drawn.</summary>
         public abstract string Screen();
 
@@ -721,6 +724,14 @@ namespace WeatherSurfaces
             Say(F("  {0} frames, {1:0.0} ms a frame, 1 in 100 over {2:0.0}; the card {3:0.0} ms, of it ours {4:0.0}; {5}", c.Frames.Count, mean, dear, card, c.Ours, here));
             if (scene.Measure > 0.0 && c.Frames.Count == 0)
                 Failed("scene " + scene.Name + ": no frame was drawn while it was measured");
+            try
+            {
+                Write("status.txt", "==== " + scene.Name + "\r\n" + _hands.Status().Trim().Replace("\r", "").Replace("\n", "\r\n") + "\r\n");
+            }
+            catch (Exception ex)
+            {
+                Failed("scene " + scene.Name + ": the menu's status page stops on an error: " + ex);
+            }
         }
 
         // The verdict stands on the disk before the game is asked to end: the plugin loader ends it by stopping the program where it is.
