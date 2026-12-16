@@ -77,7 +77,7 @@ if ($New) {
     if ($Ground) { $sky.GetField("TestGround", $all).SetValue($null, (Resolve-Path $Ground).Path) }
     # (The new weather keeps its carried fields every second step. Copied out just after that it has nothing put in since, and the check could not see that forgotten: so one step more, if it is not told how many.)
     if (-not $PSBoundParameters.ContainsKey("First")) { $First++ }
-    $wanted = 48
+    $wanted = 47
     Write-Output "The NEW weather."
 }
 

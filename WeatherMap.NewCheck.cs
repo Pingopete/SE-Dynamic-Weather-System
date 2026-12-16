@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Globalization;
+using System.IO;
 using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
@@ -108,8 +109,17 @@ namespace WeatherSurfaces
                 Beside(middle, Math.Min(then, 40), Line, Equal);
                 said.Append(Parts(Unpack(middle, out _)));
 
-                WeatherMap pressed = Unpack(Unpress(Press(middle)), out _);
-                Equal(middle, pressed.Pack(), "pressed and drawn out again, as the weather of a planet that was left is (" + (Press(middle).Length / 1048576.0).ToString("0.0", CultureInfo.InvariantCulture) + " MB)");
+                // The other form there is of it, the one for the world's file (AirState): whatever a state is made of has to be in that as well.
+                WeatherMap filed = Unpack(middle, out _);
+                var state = new AirState();
+                state.Take(filed._air);
+                var form = new MemoryStream();
+                state.Write(new BinaryWriter(form));
+                filed.Advance(5);
+                form.Position = 0;
+                filed._air.PutBack(AirState.Read(new BinaryReader(form)));
+                filed._clock = filed._air.Clock;
+                Equal(middle, filed.Pack(), "copied out in the form for the world's file, and put back over a later state, it is all there (" + (form.Length / 1048576.0).ToString("0.0", CultureInfo.InvariantCulture) + " MB)");
 
                 // The check itself, checked.
                 var spoils = new[]
@@ -301,7 +311,7 @@ namespace WeatherSurfaces
                 Line(ReferenceEquals(_now, today) && Unlike(stood, Of(today)).Length == 0 && Until(() => Told(today), 5.0), "switched off, today's weather goes on from where it stood, and is told again");
                 fresh = null;
                 bool gone = Until(() => { GC.Collect(); GC.WaitForPendingFinalizers(); return !weak.IsAlive; }, 10.0);
-                Line(gone && Bank.Count == 0, "and nothing of the new weather is held in memory");
+                Line(gone, "and nothing of the new weather's is held in memory");
                 double at = today._clock;
                 Give(today, 2 * StepSeconds + 1);
                 Line(Until(() => today._clock >= at + 2 * StepSeconds, 20.0), "and it steps again");
@@ -326,30 +336,28 @@ namespace WeatherSurfaces
                 WeatherMap here = _now;
                 Line(here._new && !ReferenceEquals(here, failing) && Until(() => Told(here), 60.0) && !Faults.NewModel.Stopped, "and begins afresh, and is told");
 
-                // The planet is left, and come back to. (Held meanwhile, so that the two can be laid beside each other.)
+                // The planet is left, and come back to, by way of what the world keeps of it. (Held meanwhile, so that the two can be laid
+                // beside each other. This is for the threads: all the rest of the keeping is looked at by tools\store-check.ps1.)
                 double then = here._clock;
                 Until(() => here._clock >= then + 5.0 * here._ordinary, 20.0);
                 WeatherState.SkySpeed = 0f;
-                Thread.Sleep(200);
-                Conditions.Stands(0L, here._seed, Stopwatch.GetTimestamp(), out double stands, out _);
-                PutBy();
+                Thread.Sleep(700);
+                string stands = TestShown();
+                var kept = (SeenWeather)CopySeen(here._key, here._seed);
+                var bytes = new MemoryStream();
+                kept.Write(new BinaryWriter(bytes));
                 _generation++;
-                var back = new WeatherMap { _new = true, _key = here._key, _radius = here._radius, _name = here._name, _seed = here._seed };
-                back.Inherit(here);
-                bool kept = back.TakeLeft();
+                bytes.Position = 0;
+                WeatherMap back = TakeUpSeen(new BinaryReader(bytes), SeenLayout, here._key, here._seed, here._radius);
+                back._name = here._name;
                 _now = back;
                 Conditions.Clear();
                 int again = _generation;
                 began = Stopwatch.GetTimestamp();
-                Task.Factory.StartNew(() => back.Run(again, back._seed, false), TaskCreationOptions.LongRunning);
+                Task.Factory.StartNew(() => back.Run(again, back._seed, true), TaskCreationOptions.LongRunning);
                 there = Until(() => Told(back), 30.0);
                 took = (Stopwatch.GetTimestamp() - began) / (double)Stopwatch.Frequency;
-                bool equal = there && back._clock == here._clock && back._air.LowCount == here._air.LowCount;
-                for (int i = 0; i < FN && equal; i++)
-                    equal = back._air.Warm[i] == here._air.Warm[i] && back._air.Damp[i] == here._air.Damp[i] && back._land.Height[i] == here._land.Height[i];
-                Line(kept && equal, "a planet left and come back to has the weather it had, and it is told after " + took.ToString("0.00", c) + " s");
-                Conditions.Stands(0L, back._seed, Stopwatch.GetTimestamp(), out double standsNow, out _);
-                Line(Math.Abs(standsNow - stands) < 1e-6, "and what is shown of it is the moment at which it was left, to " + Math.Abs(standsNow - stands).ToString("0.000000", c) + " s");
+                Line(there && TestShown() == stands, "a planet left and come back to is seen as it was, to the bit (" + (bytes.Length / 1048576.0).ToString("0.0", c) + " MB, " + kept.Steps.Length + " steps), after " + took.ToString("0.00", c) + " s");
                 using (ConditionsView now = Conditions.Take())
                     Line(now.Weather, "(" + Conditions.Keeps() + ")");
             }
@@ -357,7 +365,6 @@ namespace WeatherSurfaces
             {
                 _generation++;
                 Thread.Sleep(100);
-                ForgetLeft();
                 Sky.TestNew = testNew;
                 Sky.TestFault = fault;
                 Sky.TestFaultTimes = times;

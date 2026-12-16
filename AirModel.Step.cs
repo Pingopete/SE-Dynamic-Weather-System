@@ -19,7 +19,7 @@ namespace WeatherSurfaces
         public void Advance()
         {
             _watch.Restart(); _at = 0;
-            Clock += Dt; Steps++; SinceKept++;
+            Clock += Dt; Steps++; SinceKept++; Looked = false;
             Vector3 sun = Sun.At(Clock);
 
             Pressure(); Mark(0);
@@ -68,7 +68,11 @@ namespace WeatherSurfaces
             Vector3 sun = Sun.At(Clock);
             Bands(cy => GroundBand(cy, sun, false, 0f));
             Array.Copy(show, CShow, CN); Array.Copy(heat, CHeat, CN);
+            Looked = true;
         }
+
+        /// <summary>The findings are FindOut's, and not the last step's own: they are not quite the same numbers, since a step finds things out while it changes them. (Whoever makes the same conditions again has to know which they were told from: WeatherMap.KeepNew.cs.)</summary>
+        public bool Looked;
 
         // The upper air on its own map, carried by the wind up there.
         private readonly float[] _highA = new float[CN], _highB = new float[CN];
