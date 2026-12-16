@@ -618,7 +618,10 @@ namespace WeatherSurfaces
 
         // The noise that the high sheet is made of (CloudVeil.hlsl), with smaller copies, so that a look can be as wide as the stretch of a fibre it stands for. Made from the sky's own block:
         // in x the heads, worked out first and averaged then (the mean of the heads is not the head of the mean), in y its even noise as it is.
-        private static void MakeVeil(Device device, byte[] puff)
+        // Worked out once, beside the sky's block and not on the drawing thread: without a device that is all that is done. (The textures are made again each time the weathers are switched.)
+        private static readonly byte[][] VeilMade = new byte[VeilCopies][];
+
+        internal static void MakeVeil(Device device, byte[] puff)
         {
             var boxes = new DataBox[VeilCopies];
             var held = new GCHandle[VeilCopies];
@@ -627,28 +630,13 @@ namespace WeatherSurfaces
             {
                 for (int copy = 0, side = VeilSide; copy < VeilCopies; copy++, side /= 2)
                 {
-                    var next = new byte[side * side * side * 2];
-                    if (copy == 0)
-                        for (int n = 0; n < side * side * side; n++)
-                        {
-                            float head = MathHelper.Clamp((puff[n * 4 + 2] / 255f - 0.36f) * 2.6f, 0f, 1f);
-                            next[n * 2] = (byte)(head * head * MathHelper.Clamp(puff[n * 4] / 255f * 3f - 0.6f, 0f, 1f) * 255f + 0.5f);
-                            next[n * 2 + 1] = puff[n * 4 + 3];
-                        }
-                    else
-                        for (int z = 0; z < side; z++)
-                            for (int y = 0; y < side; y++)
-                                for (int x = 0; x < side * 2; x++)
-                                {
-                                    int row = side * 4, sheet = side * side * 8, at = z * 2 * sheet + y * 2 * row + (x >> 1) * 4 + (x & 1);
-                                    next[(z * side + y) * side * 2 + x] = (byte)((now[at] + now[at + 2] + now[at + row] + now[at + row + 2] + now[at + sheet] + now[at + sheet + 2] + now[at + sheet + row] + now[at + sheet + row + 2] + 4) / 8);
-                                }
-
-                    now = next;
+                    now = VeilMade[copy] ?? (VeilMade[copy] = VeilAt(copy, side, puff, now));
                     held[copy] = GCHandle.Alloc(now, GCHandleType.Pinned);
                     boxes[copy] = new DataBox(held[copy].AddrOfPinnedObject(), side * 2, side * side * 2);
                 }
 
+                if (device == null)
+                    return;
                 _veil = new Texture3D(device, new Texture3DDescription
                 {
                     Width = VeilSide, Height = VeilSide, Depth = VeilSide, MipLevels = VeilCopies, Format = Format.R8G8_UNorm, Usage = ResourceUsage.Immutable, BindFlags = BindFlags.ShaderResource,
@@ -661,6 +649,27 @@ namespace WeatherSurfaces
                     if (one.IsAllocated)
                         one.Free();
             }
+        }
+
+        private static byte[] VeilAt(int copy, int side, byte[] puff, byte[] now)
+        {
+            var next = new byte[side * side * side * 2];
+            if (copy == 0)
+                for (int n = 0; n < side * side * side; n++)
+                {
+                    float head = MathHelper.Clamp((puff[n * 4 + 2] / 255f - 0.36f) * 2.6f, 0f, 1f);
+                    next[n * 2] = (byte)(head * head * MathHelper.Clamp(puff[n * 4] / 255f * 3f - 0.6f, 0f, 1f) * 255f + 0.5f);
+                    next[n * 2 + 1] = puff[n * 4 + 3];
+                }
+            else
+                for (int z = 0; z < side; z++)
+                    for (int y = 0; y < side; y++)
+                        for (int x = 0; x < side * 2; x++)
+                        {
+                            int row = side * 4, sheet = side * side * 8, at = z * 2 * sheet + y * 2 * row + (x >> 1) * 4 + (x & 1);
+                            next[(z * side + y) * side * 2 + x] = (byte)((now[at] + now[at + 2] + now[at + row] + now[at + row + 2] + now[at + sheet] + now[at + sheet + 2] + now[at + sheet + row] + now[at + sheet + row + 2] + 4) / 8);
+                        }
+            return next;
         }
 
         private static void Make(Device device, byte[] puff)
