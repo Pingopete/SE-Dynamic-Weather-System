@@ -203,8 +203,9 @@ namespace WeatherSurfaces
                 N = new Vector4(f.North, 2f * f.Half / Texels),
                 C = new Vector4(f.Middle, f.Key),
                 D = new Vector4(f.Drift.X, f.Drift.Y, radius, Texels),
-                // (Steps through low cloud of 25 to 120 m where the weather is as deep as the stock planet's; at most 48 looks at it and 4 at the high sheet.)
-                S = Sky.TestShadeStep > 0f ? new Vector4(0.2f * Sky.TestShadeStep * big, Sky.TestShadeStep * big, 400f, 4f) : new Vector4(25f * big, 120f * big, 48f, 4f),
+                // (Steps through low cloud of 12 to 60 m where the weather is as deep as the stock planet's; at most 64 looks at it and 4 at the high sheet. With steps
+                // twice as long the shadow from 40 km up came out 5 % too dark, with steps half as long 3 % too light, against the truth worked out from 1,024 looks.)
+                S = Sky.TestShadeStep > 0f ? new Vector4(0.2f * Sky.TestShadeStep * big, Sky.TestShadeStep * big, 400f, 4f) : new Vector4(12f * big, 60f * big, 64f, 4f),
             };
             context.UpdateSubresource(ref data, _workData);
             context.PixelShader.SetConstantBuffer(9, _workData);
