@@ -594,10 +594,12 @@ namespace WeatherSurfaces
 
             GroundRecord.Square outer = stores[0].Squares[0];
             double[] sums = new double[6], worst = new double[3];
+            int unlike = 0;
             for (int j = 0; j < GroundRecord.Square.Parents; j++)
                 for (int i = 0; i < GroundRecord.Square.Parents; i++)
                 {
                     int at = (outer.X / 4 + i) % GroundRecord.Wide + (outer.Y / 4 + j) * GroundRecord.Wide;
+                    unlike += Math.Abs(stores[0].Wet[at] - stores[1].Wet[at]) > 0.2f || Math.Abs(stores[0].Snow[at] - stores[1].Snow[at]) > 0.2f ? 1 : 0;
                     for (int kind = 0; kind < 3; kind++)
                     {
                         float a = (kind == 0 ? stores[0].Wet : kind == 1 ? stores[0].Snow : stores[0].Dust)[at], b = (kind == 0 ? stores[1].Wet : kind == 1 ? stores[1].Snow : stores[1].Dust)[at];
@@ -608,9 +610,11 @@ namespace WeatherSurfaces
                 }
 
             float apart = Apart(stores[0]);
-            Judge(Math.Abs(sums[0] - sums[3]) < 0.02 && Math.Abs(sums[1] - sums[4]) < 0.02 && Math.Abs(sums[2] - sums[5]) < 0.02 && apart < 1e-5f && sums[3] + sums[4] > 0.02,
+            // (On single cells they may come out quite unlike: where one cell lies high and cold beside low and warm ones and the rain is
+            // half snow, it depends on a degree whether snow stays or is washed off, and the finer cells have the warmth eased from one to the next.)
+            Judge(Math.Abs(sums[0] - sums[3]) < 0.02 && Math.Abs(sums[1] - sums[4]) < 0.02 && Math.Abs(sums[2] - sums[5]) < 0.02 && unlike <= 10 && apart < 1e-5f && sums[3] + sums[4] > 0.02,
                 "where it rains at the snow line the finer squares (" + stores[0].Squares.Length + ") leave as much as the planet's cells do by themselves, after twenty minutes of the planet's on bare ground: wet " + N(sums[0], "0.000") + " and " + N(sums[3], "0.000")
-                + " on average, snow " + N(sums[1], "0.000") + " and " + N(sums[4], "0.000") + ", dust " + N(sums[2], "0.000") + " and " + N(sums[5], "0.000") + "; on one cell " + N(worst.Max(), "0.000") + " apart at most; every cell above is the mean of its sixteen to " + N(apart, "0.0000000"));
+                + " on average, snow " + N(sums[1], "0.000") + " and " + N(sums[4], "0.000") + ", dust " + N(sums[2], "0.000") + " and " + N(sums[5], "0.000") + "; " + unlike + " of 1,024 cells are more than 0.2 apart, the worst " + N(worst.Max(), "0.00") + "; every cell above is the mean of its sixteen to " + N(apart, "0.0000000"));
 
             // What they add to what is kept with the world, there where the edge of the snow runs through them.
             GroundRecord.Store whole = GroundRecord.Unpack(lies, out _);
@@ -972,6 +976,8 @@ namespace WeatherSurfaces
                 Judge(taken != null && taken.Squares.Length == fine.Squares.Length && taken.Squares.All(q => q.There) && GroundRecord.Pack(taken).SequenceEqual(kept), "the squares come back from the record's bytes as they were (" + N(kept.Length / 1e6, "0.0") + " MB in all)" + (why != null ? " (NO: " + why + ")" : string.Empty));
 
                 // Two hours away from it, with nothing known of what fell: it has dried, on every level.
+                // (What is known of the weather is let go first: up to here wet was told not to dry.)
+                GroundRecord.Reset();
                 GroundRecord.Ask later = AskOn(taken, stands, taken.Radius + 2.0);
                 later.NewCloud = false;
                 later.Near = GroundRecord.NearMost;
@@ -1278,7 +1284,7 @@ namespace WeatherSurfaces
                     Say("  sending it to the card takes " + N(sends[sends.Count / 2], "0.00") + " ms of the thread that draws, after each pass (the longest " + N(sends[sends.Count - 1], "0.00") + ")");
 
                     if (ball != null)
-                        Planets_(device, context, vs, ball, frameBuffer, extraBuffer, folder, lies);
+                        Planets_(device, context, vs, ball, frameBuffer, extraBuffer, folder, lies, hardware);
                 }
                 finally
                 {
@@ -1301,7 +1307,7 @@ namespace WeatherSurfaces
 
         // Planets of three sizes with what the weather above left on their ground, from far out, from over a pole and from low
         // down at the edge of its snow, its dust and its wet ground; then the ground fault views; and whether each kind shows from orbit.
-        private static void Planets_(Device device, DeviceContext context, VertexShader vs, byte[] ball, Buffer frameBuffer, Buffer extraBuffer, string folder, byte[] lies)
+        private static void Planets_(Device device, DeviceContext context, VertexShader vs, byte[] ball, Buffer frameBuffer, Buffer extraBuffer, string folder, byte[] lies, bool hardware)
         {
             using (var ps = new PixelShader(device, ball))
             using (var shown = new Texture2D(device, Flat(Shot, ShotTall, Format.B8G8R8A8_UNorm, ResourceUsage.Default, BindFlags.RenderTarget)))
@@ -1385,7 +1391,7 @@ namespace WeatherSurfaces
 
                 sheet = new List<KeyValuePair<string, Bitmap>>();
                 Lay(device, 60000f, lies);
-                string[] says = { "as it is drawn", "1: the layer ran here", "2: the planet level, and its cells", "3: what is stored", "4: what took snow away", "5: what is coming down" };
+                string[] says = { "as it is drawn", "1: the layer ran here", "2: which level, and its cells", "3: what is stored", "4: what took snow away", "5: what is coming down" };
                 for (int view = 0; view <= 5; view++)
                     sheet.Add(new KeyValuePair<string, Bitmap>(says[view], Whole(shoot(orbit * 204000.0, Vector3D.Zero, 60f, view))));
                 for (int kind = 1; kind >= 0; kind--)
@@ -1397,20 +1403,64 @@ namespace WeatherSurfaces
 
                 Sheet(sheet, 6, Path.Combine(folder, "ground-views.png"));
                 Say("  pictures: ground-planets.png, three sizes of planet with the same on their ground; ground-views.png, the fault views, from far out and from low down at the edge of the snow and over wet ground");
-                Near_(device, shoot, folder);
+
+                // How long the card takes over a screen full of ground. (The whole picture: the made-up country itself is most of it, so it is the differences that say something.)
+                int wide = hardware ? 1920 : Shot, tall = hardware ? 1080 : ShotTall;
+                using (var big = new Texture2D(device, Flat(wide, tall, Format.B8G8R8A8_UNorm, ResourceUsage.Default, BindFlags.RenderTarget)))
+                using (var bigTarget = new RenderTargetView(device, big))
+                using (var steady = new Query(device, new QueryDescription { Type = QueryType.TimestampDisjoint }))
+                using (var first = new Query(device, new QueryDescription { Type = QueryType.Timestamp }))
+                using (var last = new Query(device, new QueryDescription { Type = QueryType.Timestamp }))
+                {
+                    Func<Vector3D, Vector3D, string> time = (camera, looksAt) =>
+                    {
+                        Constants(context, frameBuffer, extraBuffer, camera, looksAt, 75f, wide, tall, 0);
+                        var took = new List<double>();
+                        for (int n = 0; n < (hardware ? 60 : 5); n++)
+                        {
+                            context.ClearState();
+                            context.InputAssembler.PrimitiveTopology = PrimitiveTopology.TriangleList;
+                            context.VertexShader.Set(vs);
+                            context.PixelShader.Set(ps);
+                            Bind(context, frameBuffer, extraBuffer);
+                            context.Rasterizer.SetViewport(0, 0, wide, tall);
+                            context.OutputMerger.SetRenderTargets(bigTarget);
+                            context.Begin(steady);
+                            context.End(first);
+                            for (int again = 0; again < 8; again++)
+                                context.Draw(3, 0);
+                            context.End(last);
+                            context.End(steady);
+                            context.ClearState();
+                            QueryDataTimestampDisjoint clock;
+                            while (!context.GetData(steady, out clock))
+                                Thread.Sleep(1);
+                            long began, ended;
+                            while (!context.GetData(first, out began) | !context.GetData(last, out ended))
+                                Thread.Sleep(1);
+                            if (!clock.Disjoint)
+                                took.Add((ended - began) * 1000.0 / clock.Frequency / 8.0);
+                        }
+
+                        took.Sort();
+                        return took.Count == 0 ? "no steady clock" : N(took[took.Count / 2], "0.000") + " ms a picture of " + wide + " by " + tall;
+                    };
+                    Near_(device, shoot, time, folder);
+                }
             }
         }
 
         // The finer squares, seen from over the ground: a snow shower that has gone by, with the planet's cells alone and with them;
         // the same while it falls; come back to from 40 km off; and snow that lies in patches with hard edges, walked up to.
-        private static void Near_(Device device, Func<Vector3D, Vector3D, float, int, byte[]> shoot, string folder)
+        private static void Near_(Device device, Func<Vector3D, Vector3D, float, int, byte[]> shoot, Func<Vector3D, Vector3D, string> time, string folder)
         {
+            var cost = new List<string>();
             Sky.TestRadius = 60000f;
             Sky.TestMountains = 7200f;
             Planets.MadeUp();
             Vector3 stands = Vector3.Normalize(new Vector3(0.5f, 0.22f, 0.7f));
-            Vector3D low = (Vector3D)Beside(stands, 0.0, -700.0, 60000f) * 60900.0, high = (Vector3D)Beside(stands, -2000.0, -9000.0, 60000f) * 67000.0;
-            Vector3D track = (Vector3D)Beside(stands, 250.0, ShowerOff, 60000f) * 60000.0, country = (Vector3D)Beside(stands, 0.0, 1500.0, 60000f) * 60000.0;
+            Vector3D low = (Vector3D)Beside(stands, 0.0, -700.0, 60000f) * 60900.0, high = (Vector3D)Beside(stands, -500.0, -2500.0, 60000f) * 63000.0;
+            Vector3D track = (Vector3D)Beside(stands, 250.0, ShowerOff, 60000f) * 60000.0, country = (Vector3D)Beside(stands, 300.0, 1500.0, 60000f) * 60000.0;
             var sheet = new List<KeyValuePair<string, Bitmap>>();
             try
             {
@@ -1420,7 +1470,7 @@ namespace WeatherSurfaces
                     store = Shower(stands, near, n => stands, 1f, out _, 1f);
                     GroundRecord.Send(device);
                     sheet.Add(new KeyValuePair<string, Bitmap>(near ? "a snow shower has gone by: with the finer squares" : "a snow shower has gone by: the planet's cells alone", Whole(shoot(low, track, 60f, 0))));
-                    sheet.Add(new KeyValuePair<string, Bitmap>("the same from 7 km up", Whole(shoot(high, country, 60f, 0))));
+                    sheet.Add(new KeyValuePair<string, Bitmap>("the same from 3 km up", Whole(shoot(high, country, 60f, 0))));
                     sheet.Add(new KeyValuePair<string, Bitmap>("2: which level", Whole(shoot(high, country, 60f, 2))));
                 }
 
@@ -1449,6 +1499,7 @@ namespace WeatherSurfaces
                 {
                     Pass(store, stands, near, 0.5f);
                     GroundRecord.Send(device);
+                    cost.Add("  the ground from two metres up, with what lies on it read " + (near ? "on the finer squares too" : "on the planet's cells alone") + ": " + time((Vector3D)stands * 60002.0, (Vector3D)Beside(stands, 0.0, 60.0, 60000f) * 60000.0));
                     sheet.Add(new KeyValuePair<string, Bitmap>("snow that ends from one cell to the next: " + (near ? "walked up to" : "as it lies"), Whole(shoot(high, country, 60f, 0))));
                 }
 
@@ -1461,6 +1512,8 @@ namespace WeatherSurfaces
             }
 
             Sheet(sheet, 3, Path.Combine(folder, "ground-near.png"));
+            foreach (string line in cost)
+                Say(line);
             Say("  ground-near.png, the finer squares: a snow shower that has gone by, what comes down in the middle of it, and the levels");
         }
 

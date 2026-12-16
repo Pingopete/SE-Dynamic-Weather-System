@@ -7,10 +7,13 @@
 #   Weather        half a day of today's weather model on its made-up planet: what lies where is sensible, the same twice over, the
 #                  same when made into bytes and back, and it dries and keeps as it should over a time away. How long a pass takes.
 #   Rain           the ground is told what is drawn coming down on it
+#   Finer squares  the small cells round the camera: they come and go with it and change nothing by that; a shower leaves a sharp track
+#                  in them, and as much on the planet's cells as it would with nobody there; nothing steps where one level goes over into another
 #   The shader     the real overlay (Shaders\Overlay.hlsli) finds at each place what the processor does, on planets of 10 to 1,000 km
 #
 # With -Out, pictures: ground-map.png and ground-map-falling.png, the planet laid out flat; ground-planets.png, whole planets
-# of three sizes with the real overlay on their ground; ground-views.png, the ground fault views (/ws ground 1 to 5).
+# of three sizes with the real overlay on their ground; ground-views.png, the ground fault views (/ws ground 1 to 5); ground-near.png, the
+# finer squares under a made-up snow shower.
 #
 # Usage:  powershell -ExecutionPolicy Bypass -File tools\ground-check.ps1 [-New] [-Out folder] [-Hardware] [-SettingsFile <file>]
 #         -New: under the new weather model in place of today's.
