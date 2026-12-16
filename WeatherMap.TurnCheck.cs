@@ -14,10 +14,10 @@ namespace WeatherSurfaces
     {
         /// <summary>
         /// For each of the controls that work on the carried state (or those of `only`): a weather run in at time speed 1, the control
-        /// moved to `to` and let go of; how much of what is shown has changed, second by second, and when two thirds of it had; whether
+        /// moved to `to` and let go of, at time speed `pace`; how much of what is shown has changed, second by second, and when two thirds of it had; whether
         /// the same cells stand round a stormy place before and after, each where it was; and how the clock that is shown went meanwhile.
         /// </summary>
-        public static string ControlsAtOnce(string only, float to)
+        public static string ControlsAtOnce(string only, float to, float pace)
         {
             CultureInfo c = CultureInfo.InvariantCulture;
             var said = new StringBuilder();
@@ -30,7 +30,7 @@ namespace WeatherSurfaces
                 foreach (string control in only.Length > 0 ? only.Split(',') : new[] { "Moisture", "Heat", "LowsLikely", "Spin" })
                 {
                     TurnBack();
-                    WeatherState.SkySpeed = 1f;
+                    WeatherState.SkySpeed = pace;
                     Resolved.Fresh();
                     Conditions.Clear();
                     var time = new MadeUpTime();
@@ -68,7 +68,7 @@ namespace WeatherSurfaces
                         steps.Append(" " + at.ToString("0.#", c) + " s " + (100.0 * share).ToString("0", c) + "%,");
                     }
 
-                    Line(weather._turns == turns + 1 && twoThirds < 5.0, control + " to " + to.ToString("0.#", c) + " at time speed 1: two thirds of the change shown " + twoThirds.ToString("0.0", c) + " s after it was let go of (the weather was brought round to it at "
+                    Line(weather._turns == turns + 1 && twoThirds < 5.0, control + " to " + to.ToString("0.#", c) + " at time speed " + pace.ToString("0", c) + ": two thirds of the change shown " + twoThirds.ToString("0.0", c) + " s after it was let go of (the weather was brought round to it at "
                         + over.ToString("0.0", c) + " s). Of the change after 25 s," + steps.ToString().TrimEnd(',') + ". It is " + whole.ToString("0.000", c) + " " + Unit(control) + ", and what the step in hand showed by itself in the first 0.6 s was "
                         + (100.0 * first / Math.Max(whole, 1e-12)).ToString("0", c) + "% of it");
 
@@ -101,8 +101,8 @@ namespace WeatherSurfaces
                     for (int n = 60; n < looks.Length; n += 60)
                         rates.Add((looks[n].Clock - looks[n - 60].Clock) / (looks[n].At - looks[n - 60].At));
                     for (int n = 1; n < looks.Length; n++)
-                        jump = Math.Max(jump, Math.Abs(looks[n].Clock - looks[n - 1].Clock - (looks[n].At - looks[n - 1].At)));
-                    Line(rates.Count > 20 && rates.All(rate => Math.Abs(rate - 1.0) <= 0.02) && jump < 1e-3, "   the clock that is shown went at " + rates.Min().ToString("0.000", c) + " to " + rates.Max().ToString("0.000", c) + " s a second all through, greatest jump "
+                        jump = Math.Max(jump, Math.Abs(looks[n].Clock - looks[n - 1].Clock - pace * (looks[n].At - looks[n - 1].At)));
+                    Line(rates.Count > 20 && rates.All(rate => Math.Abs(rate - pace) <= 0.02 * pace) && jump < 1e-3 * pace, "   the clock that is shown went at " + rates.Min().ToString("0.000", c) + " to " + rates.Max().ToString("0.000", c) + " s a second all through, greatest jump "
                         + jump.ToString("0.0000", c) + " s");
                     TurnBack();
                 }

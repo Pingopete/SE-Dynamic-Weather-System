@@ -29,6 +29,7 @@
 #         texts, and the promises with them, have been changed.
 #         -Left: what is left of the controls of -Only that stood at -Values for a while and were put back, every hundred steps after it,
 #         beside the same weather never touched: for when the second part finds a trace, to see in what it lies and how long it lasts.
+#         -AtSpeed: the time speed of the fourth part (1, the owner's, unless asked).
 #         -Soon: how soon some of the controls (or those of them that -Only names) show after they are moved; -Words: the lines under the switch at some places of a real run
 #         (one of them in a file is what menu-check.ps1 -Says wants). None of the three is a check.
 # The last line is CONTROLS CHECK PASSED or CONTROLS CHECK FAILED.
@@ -43,6 +44,7 @@ param(
     [int]$Skip = 240,
     [string]$From = "",
     [int]$Threads = 4,
+    [single]$AtSpeed = 1,
     [switch]$Soon,
     [switch]$Left,
     [switch]$Words
@@ -227,7 +229,7 @@ if ($parts -contains "2") {
 
 if ($parts -contains "4") {
     Write-Host "a control moved at time speed 1:"
-    Show-Lines ([string]$map.GetMethod("ControlsAtOnce", $all).Invoke($null, @([string]$Only, [single]2)))
+    Show-Lines ([string]$map.GetMethod("ControlsAtOnce", $all).Invoke($null, @([string]$Only, [single]2, [single]$AtSpeed)))
 }
 
 if ($parts -contains "3") {
