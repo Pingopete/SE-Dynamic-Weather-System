@@ -26,12 +26,17 @@ namespace WeatherSurfaces
     /// several sizes; with how long a pass takes, and pictures of whole planets with the real overlay on their ground.
     /// Nothing here runs in the game.
     /// </summary>
-    internal static unsafe class GroundCheck
+    internal static unsafe partial class GroundCheck
     {
         private static List<string> _said;
 
         /// <summary>Only what is drawn: the shader against the processor, and the pictures. (So that the graphics card is not held for what does not need it.)</summary>
         internal static bool OnlyDrawn;
+
+        // The parts to run, by the names of their methods (Rule, ByHand, Reading, Weather, Falls, NearFalls, Nearby, Kept, NoNumbers, Card), or all of them if empty.
+        internal static string Only = string.Empty;
+
+        private static bool Wants(string part) => Only.Length == 0 || ("," + Only.Replace(" ", string.Empty) + ",").IndexOf("," + part + ",", StringComparison.OrdinalIgnoreCase) >= 0;
 
         private static CultureInfo Plain => CultureInfo.InvariantCulture;
 
@@ -60,17 +65,27 @@ namespace WeatherSurfaces
                     }
                     else
                     {
-                        Rule();
-                        ByHand();
-                        Reading();
-                        lies = Weather(folder);
-                        Falls();
-                        NearFalls(folder);
-                        Nearby();
-                        NoNumbers();
+                        if (Wants("Rule"))
+                            Rule();
+                        if (Wants("ByHand"))
+                            ByHand();
+                        if (Wants("Reading"))
+                            Reading();
+                        lies = Wants("Weather") ? Weather(folder) : null;
+                        if (Wants("Falls"))
+                            Falls();
+                        if (Wants("NearFalls"))
+                            NearFalls(folder);
+                        if (Wants("Nearby"))
+                            Nearby();
+                        if (Wants("Kept"))
+                            Kept();
+                        if (Wants("NoNumbers"))
+                            NoNumbers();
                     }
 
-                    Card(stub, overlay, folder, hardware, lies);
+                    if (Wants("Card"))
+                        Card(stub, overlay, folder, hardware, lies ?? HalfADay(120, out _, null, null, out _));
                 }
                 catch (Exception ex)
                 {
@@ -183,7 +198,7 @@ namespace WeatherSurfaces
             PlanetFrame frame = Planets.Now;
             var ask = new GroundRecord.Ask
             {
-                Store = store, Player = store.Player, Planet = store.Planet, Camera = camera, Far = far, LowRadius = frame.LowGround, MaxRadius = frame.Sky.MaxRadius,
+                Store = store, Player = store.Player, Planet = store.Planet, Camera = camera, Far = far, LowRadius = frame.LowGround, MinRadius = Math.Min(frame.Sky.MinRadius, frame.LowGround), MaxRadius = frame.Sky.MaxRadius,
             };
             GroundRecord.Settle(ask);
             return ask;
@@ -557,7 +572,7 @@ namespace WeatherSurfaces
             {
                 if (!string.IsNullOrEmpty(folder))
                 {
-                    Save(Map(lies.Bytes), Path.Combine(folder, "ground-map.png"));
+                    Save(Map(lies.Lies), Path.Combine(folder, "ground-map.png"));
                     if (lies.HasComing)
                         Save(Map(lies.Coming), Path.Combine(folder, "ground-map-falling.png"));
                     Say("  pictures: ground-map.png, the whole planet flat (snow white, wet blue, dust orange), and ground-map-falling.png, what is coming down on it");
@@ -599,6 +614,8 @@ namespace WeatherSurfaces
                 stores[n] = GroundRecord.Unpack(lies, out _);
                 foreach (float[] field in new[] { stores[n].Wet, stores[n].Snow, stores[n].Dust, stores[n].FromE, stores[n].FromN })
                     Array.Clear(field, 0, field.Length);
+                for (int at = 0; at < GroundRecord.Cells; at++)
+                    stores[n].Foot[at] = stores[n].Line[at] = GroundRecord.Nowhere;     // (bare on every height)
                 for (int pass = 0; pass < 240; pass++)
                 {
                     GroundRecord.Ask ask = AskOn(stores[n], place, stores[n].Radius + 2.0);
@@ -653,14 +670,14 @@ namespace WeatherSurfaces
         }
 
         // The record laid out flat: snow white, wet blue, dust orange, on dark grey.
-        private static Bitmap Map(byte[] held)
+        private static Bitmap Map(ushort[] held)
         {
             var map = new Bitmap(GroundRecord.Wide * 2, GroundRecord.Tall * 2, PixelFormat.Format32bppRgb);
             for (int y = 0; y < map.Height; y++)
             for (int x = 0; x < map.Width; x++)
             {
                 int at = (x / 2 + y / 2 * GroundRecord.Wide) * 4;
-                float wet = held[at] / 255f, snow = held[at + 1] / 255f, dust = held[at + 2] / 255f;
+                float wet = GroundRecord.WetOf(held, at), snow = held[at + 1] / 65535f, dust = GroundRecord.DustOf(held, at);
                 Vector3 colour = new Vector3(0.18f, 0.2f, 0.18f);
                 colour = Vector3.Lerp(colour, new Vector3(0.1f, 0.35f, 0.9f), wet);
                 colour = Vector3.Lerp(colour, new Vector3(0.9f, 0.55f, 0.2f), dust);
@@ -705,7 +722,8 @@ namespace WeatherSurfaces
                         float steady = MathHelper.Lerp(a.Steady, b.Steady, now.Share), drizzle = MathHelper.Lerp(a.Drizzle, b.Drizzle, now.Share), under = CloudFalls.UnderAll(MathHelper.Lerp(a.Low, b.Low, now.Share));
                         float shower = map != null ? map.Rain[at] : 0f;
                         double right = MathHelper.Clamp(Math.Max(Math.Max(0.6f * steady * under, shower), 0.2f * drizzle * under) * ask.Use.PrecipDensity, 0f, 1f);
-                        off = Math.Max(off, Math.Abs((lies.Coming[at * 4] + lies.Coming[at * 4 + 1]) / 255.0 - right));
+                        // (What is coming down is kept as a cell of the record is: wet in the first number, snow in the second.)
+                        off = Math.Max(off, Math.Abs(GroundRecord.WetOf(lies.Coming, at * 4) + lies.Coming[at * 4 + 1] / 65535.0 - right));
                         some += right > 0.02 ? 1 : 0;
                         showers += shower > 0.02f && right > 0.02 ? 1 : 0;
                     }
@@ -1310,15 +1328,16 @@ namespace WeatherSurfaces
             for (int n = 0; n < store.Squares.Length; n++)
             {
                 GroundRecord.Square one = store.Squares[n], above = n > 0 ? store.Squares[n - 1] : null;
+                // (While the snow lies by height, that of the sixteen is read at the height of the cell over them: the record's own reckoning of it.)
+                float[] means = GroundRecord.TestMeans(store, n);
                 for (int j = 0; j < GroundRecord.Square.Parents; j++)
                 for (int i = 0; i < GroundRecord.Square.Parents; i++)
                 {
-                    double wet = 0.0, snow = 0.0, dust = 0.0;
+                    double wet = 0.0, dust = 0.0, snow = means[(i + j * GroundRecord.Square.Parents) * 3 + 1];
                     for (int c = 0; c < 16; c++)
                     {
                         int from = GroundRecord.Square.At(one.X + i * 4 + c % 4, one.Y + j * 4 + c / 4);
                         wet += one.Wet[from] / 16.0;
-                        snow += one.Snow[from] / 16.0;
                         dust += one.Dust[from] / 16.0;
                     }
 
@@ -1488,6 +1507,79 @@ namespace WeatherSurfaces
 
                         Judge(worst < 1f / 255f && worstHolds < 0.01f, "on a planet of " + N(radius / 1000f, "#,0") + " km the overlay finds what the processor finds, at " + Asked + " places near and far, cells each unlike the next: " + N(worst, "0.00000") + " out at most"
                             + (worst >= 1f / 255f ? " (at " + ways[at] + ")" : string.Empty) + ", and the ground's own up " + N(worstHolds, "0.0000"));
+
+                        // Once more with the snow lying by height, every cell with a foot and a line of its own, at places as high and as low as the
+                        // ground goes; and each drawn where the game draws it, which from thirty kilometres off is lower or higher, nearer to the
+                        // planet's average radius (Geometry/VertexTemplateBase.hlsli). The overlay has to take that back (WS_HighAt).
+                        held.Lined = true;
+                        GroundRecord.TestDegree(held, Conditions.FreezeHeight(1f, 6000f));
+                        var high = new Random(5);
+                        float lowest = Math.Min(here.MinRadius, here.LowRadius) - here.LowRadius, highest = here.MaxRadius - here.LowRadius;
+                        Action<float[], float[]> line = (foot, top) =>
+                        {
+                            for (int n = 0; n < foot.Length; n++)
+                            {
+                                foot[n] = lowest + (highest - lowest) * (float)high.NextDouble();
+                                top[n] = foot[n] + (highest - lowest) * 0.1f * (float)high.NextDouble();
+                            }
+                        };
+                        line(held.Foot, held.Line);
+                        foreach (GroundRecord.Square one in held.Squares)
+                            line(one.Foot, one.Line);
+                        GroundRecord.Show(here, GroundRecord.Generation);
+                        GroundRecord.Send(device);
+                        Constants(context, frameBuffer, extraBuffer, camera, camera + Vector3D.Cross(stands, Vector3D.Up), 70f, Asked, 1, 0);
+                        GroundRecord.Picture shown = GroundRecord.Take();
+                        var tall = new float[Asked];
+                        int flattened = 0;
+                        // (Ground more than ten kilometres over the average radius the game folds over, 30 to 70 km off: two heights are drawn at one
+                        // place, and nobody can say which it was. These made-up planets have mountains of an eighth of their radius; the places are kept
+                        // to within 8 km of the average radius, where it can be taken back.)
+                        float least = Math.Max(lowest, shown.By.Radius - here.LowRadius - 8000f), most = Math.Min(highest, shown.By.Radius - here.LowRadius + 8000f);
+                        for (int n = 0; n < Asked; n++)
+                        {
+                            tall[n] = least + (most - least) * (float)high.NextDouble();
+                            Vector3D truly = planet.Sky.Centre + ways[n] * (here.LowRadius + tall[n]);
+                            double flat = MathHelper.Clamp(((truly - camera).Length() - 30000.0) / 50000.0, 0.0, 0.8);
+                            flattened += flat > 0.0 ? 1 : 0;
+                            Vector3D drawn = truly + (planet.Sky.Centre + ways[n] * shown.By.Radius - truly) * flat;
+                            places[n] = new Vector4((Vector3)(drawn - camera), 0f);
+                        }
+
+                        fixed (Vector4* from = places)
+                            context.UpdateSubresource(new SharpDX.DataBox((IntPtr)from, Asked * 16, 0), ask, 0);
+                        context.ClearState();
+                        context.InputAssembler.PrimitiveTopology = PrimitiveTopology.TriangleList;
+                        context.VertexShader.Set(vs);
+                        context.PixelShader.Set(ps);
+                        Bind(context, frameBuffer, extraBuffer);
+                        context.PixelShader.SetShaderResource(0, askView);
+                        context.Rasterizer.SetViewport(0, 0, Asked, 1);
+                        context.OutputMerger.SetRenderTargets(answerTarget);
+                        context.Draw(3, 0);
+                        context.ClearState();
+                        context.CopyResource(answer, copy);
+                        box = context.MapSubresource(copy, 0, MapMode.Read, SharpDX.Direct3D11.MapFlags.None);
+                        Marshal.Copy(box.DataPointer, got, 0, got.Length);
+                        context.UnmapSubresource(copy, 0);
+                        float worstHigh = 0f, snowy = 0f;
+                        int atHigh = 0;
+                        for (int n = 0; n < Asked; n++)
+                        {
+                            Lying right = GroundRecord.At(shown, (Vector3)ways[n], tall[n]);
+                            snowy += right.Snow > 0.02f && right.Snow < 0.98f ? 1f : 0f;
+                            float off = Worst(right, new Vector3(got[n * 4], got[n * 4 + 1], got[n * 4 + 2]));
+                            if (!(off <= worstHigh))
+                            {
+                                worstHigh = float.IsNaN(off) ? 1e9f : off;
+                                atHigh = n;
+                            }
+                        }
+
+                        GroundRecord.Give(shown);
+                        held.Lined = false;
+                        Judge(worstHigh < 2f / 255f, "and with the snow by height, at " + Asked + " places from " + N(least, "0") + " to " + N(most, "0") + " m over the low ground (" + N(snowy, "0") + " on an edge of the snow, " + flattened + " drawn flatter, as the game draws far ground): "
+                            + N(worstHigh, "0.00000") + " out at most" + (worstHigh >= 2f / 255f ? " (at " + ways[atHigh] + ", " + N(tall[atHigh], "0") + " m)" : string.Empty));
                     }
 
                     // How long it takes the thread that draws to hand a new copy to the card, as it does after every pass.
@@ -1757,7 +1849,11 @@ namespace WeatherSurfaces
                     float lit = Vector3.Dot(way, sun);
                     if (lit < 0.6f)
                         continue;
-                    Func<int, int, float> held = (i, j) => lies.Bytes[((i + GroundRecord.Wide) % GroundRecord.Wide + j * GroundRecord.Wide) * 4 + kind] / 255f;
+                    Func<int, int, float> held = (i, j) =>
+                    {
+                        int from = ((i + GroundRecord.Wide) % GroundRecord.Wide + j * GroundRecord.Wide) * 4;
+                        return kind == 1 ? lies.Lies[from + 1] / 65535f : kind == 0 ? GroundRecord.WetOf(lies.Lies, from) : GroundRecord.DustOf(lies.Lies, from);
+                    };
                     float east = held(x + Off, y) - held(x - Off, y), north = held(x, y - Off) - held(x, y + Off), much = Math.Abs(east) + Math.Abs(north) + held(x, y) * 0.5f;
                     if (much <= most)
                         continue;
@@ -1861,8 +1957,16 @@ namespace WeatherSurfaces
                 onSmall += (looks.Near[0].Rain[at] + looks.Near[0].Snow[at]) / Square.Held;
         }
 
+        /// <summary>How many metres up make it a degree colder, as the last pass found it on the planet of this store: for the check of the shader, which has had no pass.</summary>
+        internal static void TestDegree(Store store, float degree)
+        {
+            Looks looks = _looks ?? (_looks = new Looks());
+            looks.Key = store.Key;
+            looks.Degree = degree;
+        }
+
         /// <summary>The finer squares laid where the camera of an ask is, and nothing else done.</summary>
-        internal static void LayNow(Ask ask) { Accompany(ask); }
+        internal static void LayNow(Ask ask) { Accompany(ask, _looks ?? (_looks = new Looks())); }
 
         /// <summary>For tools\fault-check.ps1: a pass as the game's update has one done, but on the made-up planet and at once, with rain set by hand. None if the part is stopped.</summary>
         public static void TestPass()
@@ -1879,7 +1983,7 @@ namespace WeatherSurfaces
             _planet += Every / 60.0;
             Ask ask = TestAsk();
             ask.Hand = new ByHand { On = true, Falls = snows ? Materials.Snow : Materials.Rain, Strength = 0.5f };
-            Pass(ask, _generation);
+            Pass(ask, Conditions.Take(), _generation);
         }
 
         private static Ask TestAsk()
@@ -1902,19 +2006,36 @@ namespace WeatherSurfaces
         /// <summary>For tools\hotreload-check.ps1: puts something on the ground of a made-up planet, for the next copy to take up, and says what it is.</summary>
         public static string TestHold()
         {
-            var store = new Store { Key = 4242L, Radius = 61750f, Begun = true };
+            var store = new Store { Key = 4242L, Radius = 61750f, Begun = true, Lined = true, Player = -0.31, Planet = -3.7 };
+            var looks = new Looks { Key = store.Key, NearKey = store.Key, Round = 5 };
             var dice = new Random(7);
+            Action<float[], float> fill = (field, most) =>
+            {
+                for (int at = 0; at < field.Length; at++)
+                    field[at] = (float)dice.NextDouble() * most;
+            };
             foreach (KeyValuePair<string, float[]> field in Kept(store))
-                for (int at = 0; at < Cells; at++)
-                    field.Value[at] = (float)dice.NextDouble();
+                fill(field.Value, 1f);
+            foreach (KeyValuePair<string, float[]> field in KeptLines(store))
+                fill(field.Value, 3000f);
+            foreach (float[] field in new[] { looks.Rain, looks.Snow, looks.Dust })
+                fill(field, 1f);
             store.Squares = new[] { new Square(1) { X = 1020, Y = 300, There = true }, new Square(2) { X = 4200, Y = 1232, There = true } };
             foreach (Square one in store.Squares)
-                for (int at = 0; at < Square.Held; at++)
-                {
-                    one.Wet[at] = (float)dice.NextDouble();
-                    one.Snow[at] = (float)dice.NextDouble();
-                    one.Dust[at] = (float)dice.NextDouble();
-                }
+            {
+                foreach (float[] field in new[] { one.Wet, one.Snow, one.Dust })
+                    fill(field, 1f);
+                fill(one.Foot, 3000f);
+                fill(one.Line, 3000f);
+                SquareLooks seen = Near(looks)[one.Level - 1];
+                seen.There = true;
+                seen.X = one.X;
+                seen.Y = one.Y;
+                fill(seen.Rain, 1f);
+                fill(seen.Snow, 1f);
+            }
+
+            store.Seen = looks;         // (what was coming down goes with it)
 
             Stores[store.Key] = store;
             _testHeld = true;

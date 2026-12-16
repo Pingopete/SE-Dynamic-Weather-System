@@ -107,10 +107,13 @@ cbuffer WS_Extra : register(b12)
     float4 ws_dustOn[18];       // and how much dust
     float4 ws_loose;            // how much there is about of each that is loose, as it falls now: x = rain, y = snow, z = dust (0 to 1); w = 1 when set
     float4 ws_look[4];          // how snow looks lying on a surface, and then how dust does, two vectors each: colour and how glossy; x = how much of a surface a full cover hides, y = how much sooner creases fill, z = how much darker it is when wet
-    float4 ws_lies;             // the record of what lies on the planet's ground (WS_Record): x = how many cells it has round the planet, y = how many from pole to pole, z = 1 when what is coming down on the ground is there to be read too (WS_Falling), w = 1 when there is a record of the ground of the planet given above
+    float4 ws_lies;             // the record of what lies on the planet's ground (WS_Record): x = how many cells it has round the planet, y = how many from pole to pole, z = 1 when what is coming down on the ground is there to be read too (WS_Falling), w = (always 0: it said that there is a record, when that had no heights in it, and a shader from then must not read this one. Now ws_flat.w says so)
     float4 ws_near;             // the finer levels of that record, round the camera (WS_RecordNear): x = how many there are (0 = none), y = of how many of them what is coming down is there to be read too, z = which slice that begins at
     float4 ws_nearWay;          // where the camera is over the planet: the cosine and the sine of its longitude, and of its latitude
     float4 ws_nearAt[5];        // and its place in the cells of each level: the whole planet's first (x, y), then the finer ones', from the first cell of each one's square; z, w = which texel that first cell is kept in
+    float4 ws_high;             // how the record writes heights, as parts of the way from the lowest ground of the planet to the highest: x = the radius where that begins, metres from the planet's middle, y = how much of the way a metre is, z = how many times the height goes into it that an edge of lying snow is spread over, w = how much of the way that height is
+    float4 ws_flat;             // x = the radius that the game flattens far ground towards (WS_HighAt); w = 1 when there is a record of the ground of the planet given above
+    float4 ws_slopes;           // how steep ground can be that snow lies on (x, y) and dust (z, w): the cosine of the slope at which none does any more, and what brings the cosine from there to 1 where all of it does
 };
 
 // Every sealed-room map side by side along X. One value per grid cell: how much of the
@@ -122,12 +125,14 @@ Texture3D<float> WS_SealedMap : register(t40);
 Texture2DArray<float4> WS_Water : register(t41);
 SamplerState WS_WaterSampler : register(s12);
 
-// What lies on the ground, the whole planet over (GroundRecord.cs): red = how wet it is, green = how much snow lies on it,
-// blue = how much dust, 0 to 1 each. A cell to each of so many steps round the planet and from pole to pole; the first row
-// is at the north pole, and the first column where the longitude is half a turn back from the world's X axis.
+// What lies on the ground, the whole planet over (GroundRecord.cs). Four numbers of two bytes to a cell (WS_CellAt takes them
+// apart): red = how wet it is and how much dust is on it, a byte each, green = how much snow lies on ground as high as the cell
+// lies on the whole, blue = the height under which there is none of it, alpha = the height from which up the cover is whole.
+// A cell to each of so many steps round the planet and from pole to pole; the first row is at the north pole, and the first
+// column where the longitude is half a turn back from the world's X axis.
 Texture2D<float4> WS_Record : register(t42);
 
-// The same for what is coming down on it just now: rain, snow, dust. Read by a ground fault view alone, and bound only
+// The same for what is coming down on it just now: rain as wet, snow, dust. Read by a ground fault view alone, and bound only
 // while that view is on: at any other time there is nothing in this slot.
 Texture2D<float4> WS_Falling : register(t43);
 
@@ -286,11 +291,58 @@ float3 WS_Three(float part)
     return float3(0.5 * (1.0 - part) * (1.0 - part), 0.75 - (part - 0.5) * (part - 0.5), 0.5 * part * part);
 }
 
+// How high a place on the ground lies, as a part of the way from the lowest ground to the highest, as the record writes its heights.
+//
+// The game does not draw far ground where it is. From thirty kilometres off it is drawn flatter and flatter, until from seventy on it has
+// a fifth of its height left over the planet's average radius (Geometry/VertexTemplateBase.hlsli): so that has to be taken back here, or a far
+// mountain would be as bare as the plain under it, and its snow line would slide up and down it as the camera came nearer. How much is
+// taken off goes by how far off the ground is before that is done to it, which is not known here. Where it can have been, its true
+// height is between the drawn one and five times that (over the average radius), and it is found by halving that span fourteen times:
+// a fifteen-thousandth of it. (Worked out from the drawn distance once and again, as it was first done, it was out by a kilometre
+// and more on a mountain 30 to 70 km off, where how far off it is counts for most.) Near ground is drawn where it is.
+float WS_HighAt(float3 camRel, float3 from)
+{
+    float out0 = length(from), over = out0 - ws_flat.x, high = over, reach = length(camRel);
+    [branch]
+    if (reach + 4.0 * abs(over) > 30000.0)
+    {
+        // (So far up or down from where it is drawn that it is 4 t times as high as drawn; at t = 0 the game has taken off too little to
+        // have drawn it there, and at t = 1 too much.)
+        float along = dot(camRel, from) / max(out0, 1.0), low = 0.0, up = 1.0;
+        [loop]
+        for (int i = 0; i < 14; i++)
+        {
+            float t = 0.5 * (low + up), moved = 4.0 * over * t;
+            float far = sqrt(max(reach * reach + 2.0 * moved * along + moved * moved, 0.0));
+            if ((1.0 + 4.0 * t) * (1.0 - clamp((far - 30000.0) / 50000.0, 0.0, 0.8)) < 1.0)
+                low = t;
+            else
+                up = t;
+        }
+
+        high = over * (1.0 + 2.0 * (low + up));
+    }
+
+    high += ws_flat.x - ws_high.x;
+    return clamp(high * ws_high.y, ws_high.w, 1.0 - ws_high.w);
+}
+
+// What lies in one cell of the record on ground so high (WS_HighAt): x = how wet, y = how much snow, z = how much dust, 0 to 1 each. Snow lies
+// by height: none under the one of its two heights, as much as the cell says up to the other, and all of it over that.
+// A cell holds wet, snow, the foot of the snow with the dust (a byte each) and the line of the snow (GroundRecord.PutCell).
+// (GroundRecord.AddCell does the same, and GroundRecord.Heights.cs says what it is for.)
+float3 WS_CellAt(float4 cell, float high)
+{
+    float both = floor(cell.z * 65535.0 + 0.5), foot = floor(both / 256.0);
+    float2 over = saturate((high - float2(foot / 255.0, cell.w)) * ws_high.z + 0.5);
+    return float3(cell.x, max(cell.y * over.x, over.y), (both - foot * 256.0) / 255.0);
+}
+
 // The planet's own cells at a place. They are read between the nine nearest, each counting for more the nearer it is, along the
 // curve that three evenly spread weights make (a quadratic B-spline), which has no corner and no crease in it anywhere, so
 // that the cells do not show: half a kilometre wide and more, they would. Over a pole the next row is the same row on the far
-// side.
-float3 WS_RecordWhole(Texture2D<float4> record, float2 at)
+// side. Each of the nine is asked what lies at the height of the place, and not at its own.
+float3 WS_RecordWhole(Texture2D<float4> record, float2 at, float high)
 {
     int wide = (int)(ws_lies.x + 0.5);
     int tall = (int)(ws_lies.y + 0.5);
@@ -311,30 +363,30 @@ float3 WS_RecordWhole(Texture2D<float4> record, float2 at)
 
         [unroll]
         for (int i = 0; i < 3; i++)
-            sum += record.Load(int3((cell.x + i - 1 + over + 2 * wide) & (wide - 1), row, 0)).rgb * (columns[i] * rows[j]);
+            sum += WS_CellAt(record.Load(int3((cell.x + i - 1 + over + 2 * wide) & (wide - 1), row, 0)), high) * (columns[i] * rows[j]);
     }
 
     return sum;
 }
 
 // The same from a finer level's square, which is in slice `slice`.
-float3 WS_RecordSquare(int level, int slice, float2 at)
+float3 WS_RecordSquare(int level, int slice, float2 at, float high)
 {
     int2 cell = (int2)floor(at), first = (int2)(ws_nearAt[level].zw + 0.5);
     float3 columns = WS_Three(at.x - cell.x), rows = WS_Three(at.y - cell.y);
     float3 sum = float3(0.0, 0.0, 0.0);
     [unroll]
     for (int n = 0; n < 9; n++)
-        sum += WS_RecordNear.Load(int4((first + cell + int2(n % 3, n / 3) - 1) & (WS_NEAR_SIDE - 1), slice, 0)).rgb * (columns[n % 3] * rows[n / 3]);
+        sum += WS_CellAt(WS_RecordNear.Load(int4((first + cell + int2(n % 3, n / 3) - 1) & (WS_NEAR_SIDE - 1), slice, 0)), high) * (columns[n % 3] * rows[n / 3]);
     return sum;
 }
 
-// The record at a place (`from`: from the planet's middle, any length): on the finest level there is of it there, and where that goes over into the one above
+// The record at a place (`from`: from the planet's middle, any length; `high`: how high it lies): on the finest level there is of it there, and where that goes over into the one above
 // it, between the two. Nine cells are read nearly everywhere, and eighteen where one level goes over into another.
 // `whole` = the planet's own cells, `levels` = how many finer ones there are, `slice` = where they begin.
 //
 // The plugin itself reads it by the same formula (GroundRecord.At: keep the two alike; tools/ground-check.ps1 sets one against the other).
-float3 WS_RecordAt(Texture2D<float4> whole, int levels, int slice, float3 from)
+float3 WS_RecordAt(Texture2D<float4> whole, int levels, int slice, float3 from, float high)
 {
     float2 bearing = WS_Bearing(from);
     float3 found = float3(0.0, 0.0, 0.0);
@@ -348,14 +400,14 @@ float3 WS_RecordAt(Texture2D<float4> whole, int levels, int slice, float3 from)
         [branch]
         if (counts > 0.0)
         {
-            found += WS_RecordSquare(level, slice + level - 1, at) * counts;
+            found += WS_RecordSquare(level, slice + level - 1, at, high) * counts;
             left -= counts;
         }
     }
 
     [branch]
     if (left > 0.0)
-        found += WS_RecordWhole(whole, WS_CellsAt(0, bearing)) * left;
+        found += WS_RecordWhole(whole, WS_CellsAt(0, bearing), high) * left;
     return found;
 }
 
@@ -366,16 +418,21 @@ float3 WS_Landed(float3 camRel)
 {
     float3 landed = float3(0.0, 0.0, 0.0);
     [branch]
-    if (ws_lies.w > 0.5 && ws_planet.w > 0.0)
-        landed = WS_RecordAt(WS_Record, (int)(ws_near.x + 0.5), 0, camRel - ws_planet.xyz);
+    if (ws_flat.w > 0.5 && ws_planet.w > 0.0)
+    {
+        float3 from = camRel - ws_planet.xyz;
+        landed = WS_RecordAt(WS_Record, (int)(ws_near.x + 0.5), 0, from, WS_HighAt(camRel, from));
+    }
+
     return landed;
 }
 
-// How much of what lies there a piece of ground holds, by how steep it is: all of it up to about forty degrees, less and
-// less from there, none on a face steeper than seventy. So a mountain is white on its shoulders and bare on its cliffs.
-float WS_Holds(float3 camRel, float3 geomN)
+// How much of what lies there a piece of ground holds, by how steep it is, snow (x) and dust (y), each by its own measure (Materials.cs): of snow
+// all of it up to about forty degrees, less and less from there, and none on a face steeper than seventy. So a mountain
+// is white on its shoulders and bare on its cliffs.
+float2 WS_Holds(float3 camRel, float3 geomN)
 {
-    return saturate((dot(geomN, WS_UpAt(camRel)) - 0.3) / 0.45);
+    return saturate((dot(geomN, WS_UpAt(camRel)) - ws_slopes.xz) * ws_slopes.yw);
 }
 
 float3 WS_Lookup(float3 camRel, float3 n, float3 geomN, float probe, bool terrain, bool shelterOn, out float3 shelter, out float3 most)
@@ -1636,7 +1693,7 @@ void WS_GroundShow(PixelInterface pixel, inout MaterialOutputInterface output, f
         float3 held = WS_Landed(camRel);
 
         // (In each of the views below: purple = there is no record of this ground.)
-        if (ws_lies.w < 0.5 || !planet)
+        if (ws_flat.w < 0.5 || !planet)
         {
             shown = float3(0.35, 0.08, 0.55);
         }
@@ -1679,7 +1736,7 @@ void WS_GroundShow(PixelInterface pixel, inout MaterialOutputInterface output, f
             }
             else
             {
-                float slope = WS_Holds(camRel, geomN);
+                float slope = WS_Holds(camRel, geomN).x;
                 float lying = held.y * slope;
 
                 // (The cover is asked of the layer itself, as WS_Apply asks it: once for what is left, once for what was stored.)
@@ -1704,7 +1761,7 @@ void WS_GroundShow(PixelInterface pixel, inout MaterialOutputInterface output, f
         }
         else
         {
-            shown = WS_GroundAmounts(WS_RecordAt(WS_Falling, (int)(ws_near.y + 0.5), (int)(ws_near.z + 0.5), from));
+            shown = WS_GroundAmounts(WS_RecordAt(WS_Falling, (int)(ws_near.y + 0.5), (int)(ws_near.z + 0.5), from, 0.5));
         }
     }
 

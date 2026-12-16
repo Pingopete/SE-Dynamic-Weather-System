@@ -105,6 +105,10 @@ namespace WeatherSurfaces
         public float Crevice;           // how much sooner creases and recesses fill than open faces
         public float WetDarkens;        // how much darker it is when the surface under it is soaked: mud is darker than dust
 
+        // How steep ground can be that it lies on, as the cosine of the slope: from level to SlopeFull it lies as it falls, on steeper ground there is
+        // less and less of it, and on anything steeper than SlopeNone none. Each material has an angle that it slides at.
+        public float SlopeFull, SlopeNone;
+
         /// <summary>Whether snow lying on the ground is blown about by the wind while this is the material. Not in dust, which has its own storms to come.</summary>
         public bool SnowBlows;
 
@@ -210,6 +214,8 @@ namespace WeatherSurfaces
             Opacity = 1f,
             Crevice = 0.3f,
             WetDarkens = 0f,
+            SlopeFull = 0.75f,          // (41 degrees, about where fresh snow begins to slide)
+            SlopeNone = 0.30f,          // (and 73: a little clings to all but a sheer face)
             SnowBlows = true,
             BlownLands = 0.6f,
 
@@ -243,6 +249,8 @@ namespace WeatherSurfaces
             Opacity = 0.85f,
             Crevice = 0.3f,
             WetDarkens = 0.4f,
+            SlopeFull = 0.82f,          // (35 degrees, the slope that a heap of dry sand comes to)
+            SlopeNone = 0.57f,          // (and 55: what is fine enough to cling)
             SnowBlows = false,
             BlownLands = 0f,
 

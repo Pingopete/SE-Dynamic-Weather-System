@@ -72,7 +72,8 @@ namespace WeatherSurfaces
         private const int MaterialVectors = BuiltVectors * 3 + 1 + 4;
         //     and then the ground record: how many cells round the planet it has (x) and from pole to pole (y); whether what is
         //     coming down on the ground is there to be read too (z); w 1 = set, and there is a record of this ground;
-        //     and its finer squares round the camera, seven vectors: GroundRecord.Fill says what is in them.
+        //     and its finer squares round the camera, seven vectors, and three of how it writes heights and how steep ground holds what
+        //     lies on it: GroundRecord.Fill says what is in them.
         //   before all those, after the lamps: two squares of ground round the camera, which what lies on the ground was painted
         //     from before there was a record of the whole planet. Nothing is written in them and nothing reads them now, but
         //     a shader built from an older text does, for the moments after a hot reload: nought in the first one's w tells it
@@ -99,6 +100,7 @@ namespace WeatherSurfaces
         private const int LookIndex = LooseIndex + 4;
         internal const int LiesIndex = LookIndex + 16;
         internal const int NearIndex = LiesIndex + 4;
+        internal const int HighIndex = NearIndex + (GroundRecord.FillVectors - 3) * 4, FlatIndex = HighIndex + 4, SlopesIndex = FlatIndex + 4;      // (written by GroundRecord.Fill with the rest)
         private static readonly Lights.Lamp[] Lamps = new Lights.Lamp[Lights.Max];
         private const int FlowIndex = PlanetIndex + 4;
         private const int RainIndex = FlowIndex + 4 + Scene.MaxEntries * 4;
@@ -118,7 +120,7 @@ namespace WeatherSurfaces
             At("ws_landAt", LandIndex), At("ws_landEast", LandIndex + 4), At("ws_landNorth", LandIndex + 8), At("ws_land", LandIndex + 12), At("ws_wet", WetIndex), At("ws_wet2", WetIndex + 4),
             At("ws_landAt2", Land2Index), At("ws_landEast2", Land2Index + 4), At("ws_landNorth2", Land2Index + 8), At("ws_land2", Land2Index + 12),
             At("ws_wetOn", WetOnIndex), At("ws_snowOn", SnowOnIndex), At("ws_dustOn", DustOnIndex), At("ws_loose", LooseIndex), At("ws_look", LookIndex), At("ws_lies", LiesIndex),
-            At("ws_near", NearIndex), At("ws_nearWay", NearIndex + 4), At("ws_nearAt", NearIndex + 8),
+            At("ws_near", NearIndex), At("ws_nearWay", NearIndex + 4), At("ws_nearAt", NearIndex + 8), At("ws_high", HighIndex), At("ws_flat", FlatIndex), At("ws_slopes", SlopesIndex),
         };
 
         private static KeyValuePair<string, int> At(string name, int index)
@@ -488,7 +490,8 @@ namespace WeatherSurfaces
         internal static float DropsWanted => WeatherState.GlassAuto ? Math.Max(WeatherState.StrengthHere * WeatherState.WaterShare, CloudWets) : MathHelper.Clamp(WeatherState.GlassHand, 0f, 1f);
 
         // How hard it rains on the visor: as on the glass round you, or by hand (the test control, WeatherState.Falls.cs). Eased as the glass's is.
-        internal static float VisorWanted => WeatherState.VisorAuto ? Math.Max(WeatherState.StrengthHere * WeatherState.WaterShare, CloudWets) : MathHelper.Clamp(WeatherState.VisorHand, 0f, 1f);
+        // (By hand too only the share of it that is water: the snow's share lands as flakes, Visor.GrowSnow. Without it the visor ran with water and plastered over with snow at once in a cold place.)
+        internal static float VisorWanted => WeatherState.VisorAuto ? Math.Max(WeatherState.StrengthHere * WeatherState.WaterShare, CloudWets) : MathHelper.Clamp(WeatherState.VisorHand, 0f, 1f) * WeatherState.WaterShare;
 
         private static float _visorLevel;
 
@@ -864,8 +867,9 @@ namespace WeatherSurfaces
             f[LiesIndex] = GroundRecord.Wide;
             f[LiesIndex + 1] = GroundRecord.Tall;
             f[LiesIndex + 2] = GroundRecord.ComingView != null ? 1f : 0f;
-            f[LiesIndex + 3] = lies ? 1f : 0f;
+            f[LiesIndex + 3] = 0f;      // (a shader built from a text before the record had heights would take them for dust: to it there is no record)
             GroundRecord.Fill(f + NearIndex, camera - planetCentre);
+            f[FlatIndex + 3] = lies ? 1f : 0f;
 
             for (int i = 0; i < lamps; i++)
             {
