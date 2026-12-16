@@ -7005,6 +7005,10 @@ float4 PSVolumeCopy(VOut i) : SV_Target
                 Constants data = FrameConstants(centre, camera, groundRadius, topRadius, sun, view, projection, exact, scale, turn, nudgeX, nudgeY, smallWide, smallTall, moved, stirred, shaded, cloud, mapped,
                     nearKnown, nearMiddle, nearEast, nearNorth, nearLevel);
 
+                // What the ground keeps the drops off, along the way they are drawn falling: they lean by more than the wind at the camera alone, being left behind by it (see Trails).
+                RainTops.HandOver(_context, camera, new Vector3(data.FallsSide.X, data.FallsSide.Y, data.FallsSide.Z), new Vector3(data.FallsNorth.X, data.FallsNorth.Y, data.FallsNorth.Z),
+                    new Vector3(data.FallsUp.X, data.FallsUp.Y, data.FallsUp.Z), new Vector2(data.Falls.X, data.Falls.Y) * (1f + 0.9f * data.Rooms.Z));
+
                 // (With the timings, what they are timings of: the same view at another size or with other settings costs another amount.)
                 if (Perf.Enabled && (_frame & 63) == 0)
                     GpuTime.Note = width + "x" + height + ", cloud walked at " + smallWide + "x" + smallTall + " with up to " + ((int)data.More.Y) + " steps, camera "
@@ -9974,6 +9978,7 @@ float4 PSVolumeCopy(VOut i) : SV_Target
             });
             _nearView = new ShaderResourceView(device, _near);
             _nearSent = -2;
+            RainTops.Make(device);
             _mapStale = true;
 
             fixed (byte* start = puff)
@@ -10941,6 +10946,7 @@ private static readonly int[][] PixelOrder = MakeOrders(8);
             Dispose(ref _puff);
             Dispose(ref _nearView);
             Dispose(ref _near);
+            RainTops.Release();
             Dispose(ref _keptView);
             Dispose(ref _kept);
             Dispose(ref _liftView);
