@@ -724,6 +724,9 @@ namespace WeatherSurfaces
             float depth = step.Depth;
             // (And a light rain, up to a fifth of the heaviest, may fall from deep heaps as well: they grow together into a layer where it rains harder.)
             float Wants(Condition c) => smooth ? MathHelper.Clamp((c.Steady - 0.2f) / 0.4f, 0f, 1f) : 1f;
+            // (Snow is what falls at the ground, and in the new weather a mountain can stand high in the cloud, over its base.)
+            float[] ground = smooth ? WeatherMap.TourAir?.Land.Height : null;
+            float high = 0f;
             var rules = new[]
             {
                 Rule("the lid is not under the base, nor over the highest top", c => c.Lid >= c.Base && c.Top >= c.Lid),
@@ -734,7 +737,7 @@ namespace WeatherSurfaces
                 Rule("drizzle falls from a full sheet in damp air", c => c.Drizzle < 0.05f || c.Low >= 0.8f && c.Dry <= (smooth ? 0.451f : 0.4f)),
                 Rule("a sky that is full has damp air under it", c => c.Low < 0.9f || c.Dry <= 0.6f),
                 Rule("rows have a wind to line up along", c => c.Rows < 0.3f || c.WindE * c.WindE + c.WindN * c.WindN >= 25f),
-                Rule("snow falls only where the air is cold enough", c => c.Snow < 0.5f || c.Air < 30f && (c.Freeze < 0.5f * depth || smooth && c.Freeze < c.Base + 0.1f * depth)),
+                Rule("snow falls only where the air is cold enough", c => c.Snow < 0.5f || c.Air < 30f && (c.Freeze < 0.5f * depth || smooth && c.Freeze < Math.Max(c.Base, high) + 0.1f * depth)),
             };
             // Past 60 degrees the cells of a row are averaged (Conditions.Finish), and what is true of each of several kinds of weather
             // need not be true of their average: the edge of a rain deck and the clear sky beside it, in one cell. Those rows are counted
@@ -746,6 +749,7 @@ namespace WeatherSurfaces
             {
                 int polar = Math.Abs((at / Conditions.Wide + 0.5) / Conditions.Tall - 0.5) > 1.0 / 3.0 ? 1 : 0;
                 averaged += polar;
+                high = ground != null ? ground[at] : 0f;
                 for (int n = 0; n < rules.Length; n++)
                 {
                     if (rules[n].Value(step.Cells[at]))

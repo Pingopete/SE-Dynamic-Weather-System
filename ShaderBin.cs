@@ -1,8 +1,12 @@
 using System;
+using System.Collections.Concurrent;
 using System.IO;
+using System.Runtime.CompilerServices;
 using System.Security.Cryptography;
 using System.Text;
 using SharpDX.D3DCompiler;
+using SharpDX.Direct3D;
+using SharpDX.Direct3D11;
 
 namespace WeatherSurfaces
 {
@@ -32,6 +36,46 @@ namespace WeatherSurfaces
         private static string _folder;
         private static int _built, _read;
 
+        // Where each shader is kept, by its text: worked out once. (The name is made from the whole text, which takes longer than to read what is kept under it, and
+        // some thirty shaders are asked for at once, on the drawing thread, each time the weathers are switched.)
+        private static readonly ConditionalWeakTable<string, ConcurrentDictionary<string, string>> Paths = new ConditionalWeakTable<string, ConcurrentDictionary<string, string>>();
+        // What was built and could not be written down (the disc is full, the folder cannot be written to): kept here, or it would be built again on the drawing thread.
+        private static readonly ConcurrentDictionary<string, byte[]> Unkept = new ConcurrentDictionary<string, byte[]>();
+        [ThreadStatic] private static bool _deep;       // this is one of CompileEach's threads
+
+        private static string PathOf(string source, string entry, string profile)
+        {
+            return Paths.GetOrCreateValue(source).GetOrAdd(entry + " " + profile, _ =>
+            {
+                using (SHA1 sha = SHA1.Create())
+                    return Path.Combine(Folder(), BitConverter.ToString(sha.ComputeHash(Encoding.UTF8.GetBytes(profile + "\n" + entry + "\n" + source))).Replace("-", "") + ".bin");
+            });
+        }
+
+        // Whether a file holds a whole shader: it begins with the mark of one, and is as long as it says it is. (When the computer goes down just after a file was written, it may be
+        // cut off, or as long as it should be and full of noughts. Such a one was asked of the graphics card at every start, refused, and never made again.)
+        private static bool IsWhole(string path)
+        {
+            using (FileStream file = File.OpenRead(path))
+            {
+                var head = new byte[28];
+                return file.Read(head, 0, 28) == 28 && BitConverter.ToUInt32(head, 0) == 0x43425844u && BitConverter.ToUInt32(head, 24) == file.Length;
+            }
+        }
+
+        private static bool IsKept(string[] one)
+        {
+            try
+            {
+                string path = PathOf(one[0], one[1], one[2]);
+                return Unkept.ContainsKey(path) || File.Exists(path) && IsWhole(path);
+            }
+            catch
+            {
+                return false;
+            }
+        }
+
         /// <summary>
         /// Builds every shader the plugin has, whichever are not already kept, several at a time.
         /// Run when the plugin is built (tools\warm-shaders.ps1), so that by the time the game
@@ -52,8 +96,15 @@ namespace WeatherSurfaces
             foreach (string[] each in wanted)
             {
                 string[] one = each;
+                if (IsKept(one))
+                {
+                    System.Threading.Interlocked.Increment(ref _read);
+                    continue;       // (nothing to build: no thread is made for it)
+                }
+
                 var thread = new System.Threading.Thread(() =>
                 {
+                    _deep = true;
                     try
                     {
                         Compile(one[0], one[1], one[2]).Dispose();
@@ -139,31 +190,122 @@ namespace WeatherSurfaces
             }
         }
 
+        /// <summary>
+        /// Has the graphics driver build these for the card, beside the game. It does that when a shader is first drawn with, once for every program and every change of the text, and the game's
+        /// picture stands still meanwhile: six seconds were measured at the first frame of the new weather, and eight at the old one's. What it has built it keeps on disc. So each is drawn with
+        /// once here, on a device of our own, where nobody waits for the picture. (Not a pixel of it is worked out: all that is drawn is cut off.) Nothing is lost if this fails: the driver
+        /// does it at the first frame then, as it did before. Returns once the driver is done, and never throws.
+        /// </summary>
+        public static void Meet(Device device, System.Collections.Generic.List<string[]> wanted)
+        {
+            var watch = System.Diagnostics.Stopwatch.StartNew();
+            var held = new System.Collections.Generic.List<IDisposable>();
+            T Hold<T>(T one) where T : IDisposable { held.Add(one); return one; }
+            try
+            {
+                SharpDX.DXGI.Adapter card = Hold(Hold(device.QueryInterface<SharpDX.DXGI.Device>()).Adapter);
+                if (card.Description.VendorId == 0x1414)
+                    return;         // (the processor's stand-in for a card keeps nothing)
+                Device own = Hold(new Device(card, DeviceCreationFlags.None, device.FeatureLevel));
+                DeviceContext context = own.ImmediateContext;
+                var corners = new System.Collections.Generic.List<(string Text, VertexShader Shader)>();
+                var pixels = new System.Collections.Generic.List<(string Text, PixelShader Shader)>();
+                foreach (string[] one in wanted)
+                    using (Built built = Compile(one[0], one[1], one[2]))
+                        if (one[2][0] == 'v')
+                            corners.Add((one[0], Hold(new VertexShader(own, built.Bytecode))));
+                        else
+                            pixels.Add((one[0], Hold(new PixelShader(own, built.Bytecode))));
+
+                Texture2D picture = Hold(new Texture2D(own, new Texture2DDescription
+                {
+                    Width = 4, Height = 4, MipLevels = 1, ArraySize = 1, Format = SharpDX.DXGI.Format.R16G16B16A16_Float, SampleDescription = new SharpDX.DXGI.SampleDescription(1, 0), BindFlags = BindFlags.RenderTarget,
+                }));
+                context.OutputMerger.SetTargets(Hold(new RenderTargetView(own, picture)));
+                context.Rasterizer.State = Hold(new RasterizerState(own, new RasterizerStateDescription { CullMode = CullMode.None, FillMode = FillMode.Solid, IsDepthClipEnabled = true, IsScissorEnabled = true }));
+                context.Rasterizer.SetViewport(0f, 0f, 4f, 4f);
+                context.Rasterizer.SetScissorRectangle(0, 0, 0, 0);
+                context.InputAssembler.PrimitiveTopology = PrimitiveTopology.TriangleList;
+                foreach ((string Text, PixelShader Shader) pixel in pixels)
+                    foreach ((string Text, VertexShader Shader) corner in corners)
+                        if (ReferenceEquals(pixel.Text, corner.Text))
+                        {
+                            context.VertexShader.Set(corner.Shader);
+                            context.PixelShader.Set(pixel.Shader);
+                            context.Draw(3, 0);
+                        }
+
+                Query done = Hold(new Query(own, new QueryDescription { Type = QueryType.Event }));
+                context.End(done);
+                context.Flush();
+                while (!context.IsDataAvailable(done) && watch.ElapsedMilliseconds < 120000)
+                    System.Threading.Thread.Sleep(10);
+                context.ClearState();
+                context.Flush();        // (so that all of it goes with the device)
+                if (watch.ElapsedMilliseconds > 1000)
+                    Plugin.Log("Shaders: the graphics driver built " + (corners.Count + pixels.Count) + " of them for the card, beside the game, in "
+                        + (watch.ElapsedMilliseconds / 1000.0).ToString("0.0", System.Globalization.CultureInfo.InvariantCulture) + " s.");
+            }
+            catch (Exception ex)
+            {
+                Plugin.Log("Shaders: the graphics driver could not be given them ahead of time, so the picture may stand still for some seconds at the first frame of the clouds: " + ex.Message);
+            }
+            finally
+            {
+                for (int n = held.Count - 1; n >= 0; n--)
+                    held[n]?.Dispose();
+            }
+        }
+
         /// <summary>A shader built from this text: read back if it has been built before, built and kept if not. Throws as the compiler does if the text is wrong.</summary>
         public static Built Compile(string source, string entry, string profile)
         {
             string path = null;
             try
             {
-                using (SHA1 sha = SHA1.Create())
-                {
-                    byte[] hash = sha.ComputeHash(Encoding.UTF8.GetBytes(profile + "\n" + entry + "\n" + source));
-                    path = Path.Combine(Folder(), BitConverter.ToString(hash).Replace("-", "") + ".bin");
-                }
-
+                path = PathOf(source, entry, profile);
+                if (Unkept.TryGetValue(path, out byte[] here))
+                    return new Built { Bytecode = new ShaderBytecode(here) };
                 if (File.Exists(path))
                 {
-                    byte[] kept = File.ReadAllBytes(path);
-                    if (kept.Length > 16)
+                    if (IsWhole(path))
                     {
+                        byte[] kept = File.ReadAllBytes(path);
                         System.Threading.Interlocked.Increment(ref _read);
                         return new Built { Bytecode = new ShaderBytecode(kept) };
                     }
+
+                    File.Delete(path);
                 }
             }
             catch
             {
                 path = null;
+            }
+
+            if (!_deep)
+            {
+                // (Not kept, and this is a thread whose stack may be too small for the compiler, such as the game's own drawing thread. Built on one that is deep enough: see CompileEach.)
+                byte[] built = null;
+                Exception failed = null;
+                var thread = new System.Threading.Thread(() =>
+                {
+                    _deep = true;
+                    try
+                    {
+                        using (Built one = Compile(source, entry, profile))
+                            built = one.Bytecode.Data;
+                    }
+                    catch (Exception ex)
+                    {
+                        failed = ex;
+                    }
+                }, 64 * 1024 * 1024) { IsBackground = true, Name = "WS shader " + entry };
+                thread.Start();
+                thread.Join();
+                if (failed != null)
+                    throw new InvalidOperationException(entry + ": " + failed.Message, failed);
+                return new Built { Bytecode = new ShaderBytecode(built) };
             }
 
             using (CompilationResult result = ShaderBytecode.Compile(source, entry, profile))
@@ -174,12 +316,14 @@ namespace WeatherSurfaces
                 {
                     if (path != null)
                     {
+                        Unkept[path] = made;
                         string spare = path + "." + Guid.NewGuid().ToString("N").Substring(0, 6);
                         File.WriteAllBytes(spare, made);
                         if (File.Exists(path))
                             File.Delete(spare);
                         else
                             Keep(spare, path);
+                        Unkept.TryRemove(path, out _);
                     }
                 }
                 catch

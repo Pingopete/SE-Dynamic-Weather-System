@@ -550,6 +550,10 @@ namespace WeatherSurfaces
             PrecipSlant, TowerEdge2Far, AnvilStream, CeilingNeeds, CellLife, ConvectionAmount, TowerEdgeSize, TowerEdgeStrength, TowerEdgeReach, TowerEdge2Size,
             TowerEdge2Strength, TowerEdge2Reach, CloudSwirl, CloudDrift, CloudUnderlight;
 
+        // The controls of the new weather (WeatherState.Model.cs).
+        public float ModelMoisture, ModelRising, ModelLid, ModelInstability, ModelWind, ModelSpin, ModelLowsLikely, ModelLowsSize, ModelLowsStrength, ModelHigh, ModelRain, ModelHeat,
+            ModelDust;
+
         // What lies on surfaces and on the ground.
         public float RainWashes, GroundDust;
 
@@ -565,6 +569,7 @@ namespace WeatherSurfaces
 
         // Every value above again as a number, in the table's order: for telling whether anything has changed.
         private float[] _values;
+        private bool _isNew;                        // worked out for the new weather
 
         private static readonly object Gate = new object();
         private static volatile Resolved _now;
@@ -588,7 +593,7 @@ namespace WeatherSurfaces
                 Resolved now = _now, into = _spare ?? (_spare = new Resolved { _values = new float[_bound.Length] });
                 PlanetFactors factors = PlanetFactors.For(Planets.Now, _wished == null ? 1f : MathHelper.Clamp(_wished.GetNumber(), _wished.Min, _wished.Max));
                 PlanetAir air = Planets.Now.Sky?.Air ?? PlanetAir.Stock;
-                bool changed = now == null || !now.Planet.SameAs(factors) || !ReferenceEquals(now.Air.Of, air);
+                bool isNew = WeatherSurfaces.NewWeather.Wanted, changed = now == null || !now.Planet.SameAs(factors) || !ReferenceEquals(now.Air.Of, air) || now._isNew != isNew;
                 into.Planet = factors;
                 for (int n = 0; n < _bound.Length; n++)
                 {
@@ -626,6 +631,9 @@ namespace WeatherSurfaces
 
                 into.Air = AirTint.For(air, into.PlanetSky);
                 into.AirDepth *= into.Air.Depth;
+                into._isNew = isNew;
+                if (isNew)
+                    into.PrecipDensity = WeatherSurfaces.NewWeather.Rains(into.PrecipDensity);
                 _spare = null;
                 _now = into;
                 return into;

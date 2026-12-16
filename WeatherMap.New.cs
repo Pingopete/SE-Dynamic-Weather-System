@@ -3,7 +3,6 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using System.Globalization;
 using System.IO;
-using System.IO.Compression;
 using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
@@ -22,8 +21,9 @@ namespace WeatherSurfaces
     //
     // Which of the two runs is NewWeather.On, asked once an update on the game's thread (Update, in WeatherMap.cs). Switched
     // on: today's weather stops where it stands and is put aside, and the new begins. Switched off: today's goes on from where
-    // it stood, and nothing of the new is kept. If the new model stops on an error, On says no as well, and today's weather
-    // takes its place until the new one is tried again (Faults.NewModel).
+    // it stood, and how the new one was last seen stays with the world (WeatherMap.KeepNew.cs), to go on from when it is switched
+    // on again. If the new model stops on an error, On says no as well, and today's weather takes its place until the new one is
+    // tried again (Faults.NewModel).
     internal sealed partial class WeatherMap
     {
         private bool _new;                          // this is a planet's new weather
@@ -37,9 +37,9 @@ namespace WeatherSurfaces
         private double _toldClock = double.NaN;     // the step that the conditions and the fields of today's kind were last filled from
         private WeatherMap _aside;                  // today's weather, as it stood when the new was switched on
 
-        // The new weather has a chance of its own: the planet's number with this laid over it. So the two weathers of one
-        // planet are told apart by whoever draws lots for them, and one shown after the other is taken for what it is: another
-        // weather, and not a later step of the same.
+        // The new weather has a chance of its own: the planet's number with this laid over it, and the world's (SeedNew). So the two
+        // weathers of one planet are told apart by whoever draws lots for them, and one shown after the other is taken for what it
+        // is: another weather, and not a later step of the same.
         private const ulong NewMark = 0x4E45575745415448UL;
 
         // The depth of the weather on the stock planet, metres, from the low ground to the top of the greatest storm. Other planets
@@ -47,17 +47,22 @@ namespace WeatherSurfaces
         // "Cloud depth" is not asked: that one counts from the cloud base, and an old setting is not to mean something new.)
         private const float NewDepth = 5700f;
 
+        // How much of the way from the low ground up to where the game's air ends the tallest storms may reach. (The same as for today's: PlanetFactors.TopsUnder.)
+        private const float TopsUnder = 0.95f;
+
         // The quick start: how many times over the air has time to go one radius of the planet (the model's crossing), and the
         // most steps it may take. On a large planet four crossings are more steps than there is time for: it begins from a
-        // first state near what it will settle to, with lows of every age, and goes on settling as it runs.
+        // first state near what it will settle to, with lows of every age, and goes on settling as it runs. A hundred steps are
+        // four crossings on the stock planet and on a small one, and a third of one on a planet of 1,000 km; more of them bring the
+        // cover there no nearer to what it becomes, and only keep the player waiting (tools\weather-list.ps1 -First).
         private const float RunInCrossings = 4f;
-        private const int RunInMost = 160;
+        private const int RunInMost = 100;
 
         // Steps are made longer when the clock runs so fast that there would be more than this many of them a second.
         private const float PaceMost = 4.5f;
 
         // Seconds of the player's time over which a finer reading of the ground is taken up.
-        private const float EasedOver = 20f;
+        private const float EasedOver = 60f;
 
         private static int QuickThreads => MathHelper.Clamp(Environment.ProcessorCount / 4, 1, 4);      // (never more than a quarter of what the processor has)
 
@@ -70,7 +75,7 @@ namespace WeatherSurfaces
             WeatherMap was = _now;
             if (was._new)
             {
-                ForgetLeft();       // (nothing of the new weather is kept while it is off)
+                LetGo();            // (what the world keeps of the new weather is how it is seen now: from there it goes on when it is switched on again)
                 WeatherMap aside = was._aside;
                 was._aside = null;
                 if (aside == null)
@@ -84,9 +89,9 @@ namespace WeatherSurfaces
                 Faults.Clear(Faults.ModelSteps);
                 aside._handedUse = null;        // (its conditions are to be given out again, though its clock has not moved)
                 _now = aside;
-                Keep(aside._key, aside._seed, aside._radius, aside);        // (saved with the world again from here on)
+                Keep(false, aside._key, aside._seed, aside._radius, aside);     // (saved with the world again from here on)
                 int old = _generation;
-                Task.Factory.StartNew(() => aside.Run(old, aside._seed, true), TaskCreationOptions.LongRunning);
+                OnItsOwn(() => aside.Run(old, aside._seed, true));
                 Plugin.Log("Weather model: the old weather goes on from where it stood.");
                 return;
             }
@@ -98,16 +103,28 @@ namespace WeatherSurfaces
                 return;
             }
 
+            _generation++;  // (before it is let go: see Stop)
             LetGo();        // (what the world keeps of today's weather is how it stands now, until it goes on)
-            _generation++;
             _died = -1;
             Faults.Clear(Faults.ModelSteps);
-            var begun = new WeatherMap { _new = true, _key = was._key, _radius = was._radius, _name = was._name, _seed = was._seed ^ NewMark, _aside = was };
+            // (What the world has of it, from before it was last switched off or from an earlier visit; or else it begins.)
+            ulong seed = SeedNew(was._seed);
+            WeatherMap begun = Keep(true, was._key, seed, was._radius, null) ?? new WeatherMap { _new = true, _key = was._key, _radius = was._radius, _seed = seed };
+            begun._name = was._name;
+            begun._aside = was;
             begun.Inherit(was);
             begun.GroundKnown();
             _now = begun;
             int generation = _generation;
-            Task.Factory.StartNew(() => begun.Run(generation, begun._seed, false), TaskCreationOptions.LongRunning);
+            OnItsOwn(() => begun.Run(generation, begun._seed, false));
+        }
+
+        // What the new weather's chance is begun from: the planet's own number, with the mark over it that tells it from today's, and
+        // the number that stands for the world. (Worlds made from one template have the same planets in them, with the same
+        // numbers. Without the world's own, every one of them would have the same weather, low for low.)
+        private static ulong SeedNew(ulong planets)
+        {
+            return planets ^ NewMark ^ WorldStore.Seed;
         }
 
         // The first reading of the ground is there, and the rest is the survey's to read.
@@ -119,101 +136,21 @@ namespace WeatherSurfaces
             _started = true;
         }
 
-        // ---- planets that have been left ---------------------------------------------------------------------------
-
-        // The new weather of the last few planets that were left, as plain bytes: it is taken up again on coming back, and has
-        // gone on meanwhile.
-        private sealed class Left
-        {
-            public long Key;
-            public ulong Seed;
-            public float Radius, Span, LowShare, LowGround;
-            public double World;                // what the world's clock stood at
-            public volatile byte[] Packed;      // null until its stepping thread has put it by, as the last thing it does
-            public volatile bool Lost;          // and it could not
-        }
-
-        private static readonly List<Left> Bank = new List<Left>();
-        private const int BankMost = 3;
-        private volatile Left _left;            // where this weather is to be put when its thread ends
-        private Left _from;                     // where this weather is to be taken from as its thread begins
-
-        // Game thread, when the planet in hand is let go for another or for none, and before _generation goes up.
-        private static void PutBy()
-        {
-            WeatherMap model = _now;
-            if (!model._new || !model._started || _planet == null && model._key != 0L || Faults.NewModel.Stopped)
-                return;
-            var left = new Left { Key = model._key, Seed = model._seed, Radius = model._radius, Span = model._span, LowShare = model._lowShare, LowGround = model._lowGround, World = SunPath.Beside(0.0).World };
-            model._aside = null;
-            model._left = left;
-            lock (Bank)
-            {
-                Bank.RemoveAll(one => one.Key == left.Key);
-                Bank.Add(left);
-                if (Bank.Count > BankMost)
-                    Bank.RemoveAt(0);
-            }
-        }
-
-        private static void ForgetLeft()
-        {
-            lock (Bank)
-                Bank.Clear();
-        }
-
-        // Game thread, as a planet's new weather begins: if it was put by when the planet was last left, it goes on from there.
-        private bool TakeLeft()
-        {
-            lock (Bank)
-            {
-                _from = Bank.Find(one => one.Key == _key && one.Seed == _seed && one.Radius == _radius);
-                if (_from == null)
-                    return false;
-                Bank.Remove(_from);
-            }
-
-            _span = _from.Span;
-            _lowShare = _from.LowShare;
-            _lowGround = _from.LowGround;
-            GroundKnown();
-            return true;
-        }
-
-        private static byte[] Press(byte[] state)
-        {
-            using (var small = new MemoryStream())
-            {
-                using (var z = new DeflateStream(small, CompressionLevel.Fastest, true))
-                    z.Write(state, 0, state.Length);
-                return small.ToArray();
-            }
-        }
-
-        private static byte[] Unpress(byte[] small)
-        {
-            using (var z = new DeflateStream(new MemoryStream(small, false), CompressionMode.Decompress))
-            using (var state = new MemoryStream(small.Length * 2))
-            {
-                z.CopyTo(state);
-                return state.ToArray();
-            }
-        }
-
         // ---- the stepping, on its own thread ------------------------------------------------------------------------
 
         private void RunNew(int generation)
         {
             try
             {
+                GoThrough(generation);
                 if (Prepared(generation))
                     GoOnNew(generation);
-                PutByNow();
             }
             catch (Exception ex)
             {
                 // The new weather stops, and the old takes its place at the next update (NewWeather.On says no now). It is tried
-                // again when its wait is over, from a new beginning: what stopped it may be in the state it had.
+                // again when its wait is over: the first time from how it was last seen, and after that from a new beginning,
+                // for what stops it may be in the state it had (see CopySeen).
                 if (generation == _generation)
                 {
                     string then = Faults.Stop(Faults.NewModel, ex);
@@ -223,34 +160,13 @@ namespace WeatherSurfaces
                 {
                     Plugin.Log("Weather model: the stepping thread of a new weather already let go ended on an error: " + ex);
                 }
-
-                Left left = _left;
-                if (left != null)
-                    left.Lost = true;
             }
         }
 
-        // The planet has been left, if it has: its weather is put by.
-        private void PutByNow()
-        {
-            Left left = _left;
-            if (left == null)
-                return;
-            byte[] state;
-            lock (Stepping)
-                state = Pack();
-            if (state == null)
-                left.Lost = true;
-            else
-                left.Packed = Press(state);
-        }
-
-        // The model is made, or taken up from where it was put by, and its weather is run in. False if it has been let go meanwhile.
+        // The model is made, if it was not put together from what the world had kept (GoThrough), and its weather is run in. False if it has been let go meanwhile.
         private bool Prepared(int generation)
         {
             Faults.Trip(Faults.NewModel);
-            if (_from != null)
-                TakeUpLeft(generation);
             if (_air == null)
             {
                 GroundSurvey survey = AwaitSurvey(generation);
@@ -266,10 +182,12 @@ namespace WeatherSurfaces
                 {
                     Found(land, new AirSun(), Resolved.Fresh());
 
-                    // The run-in ends now, by the world's clock: so the sun has gone over all through it as it does, and stands
-                    // where it stands when the weather is first seen.
+                    // The weather's present, at the end of the run-in, is now by the world's clock (and the model is then as far ahead of
+                    // it as it is to keep): so the sun has gone over all through it as it does, and stands where it stands when the weather is first seen.
                     _runInWhole = (int)Math.Min(Math.Ceiling(RunInCrossings * _air.Crossing / _air.Dt), RunInMost);
-                    if (Beside(_runInWhole * (double)_air.Dt, true))
+                    lock (Time)
+                        _owed = _runInWhole * (double)_air.Dt - Ahead(Speed);
+                    if (Beside(_clock + _owed, true))
                         _air.Measure();
                     _air.Begin(_seed, 0.0);
                     _runInNew = _runInWhole;
@@ -295,7 +213,11 @@ namespace WeatherSurfaces
                     _air.Threads = QuickThreads;
                     Step();
                     _runInNew--;
+                    lock (Time)
+                        _owed -= _air.Dt;       // (its present stands still meanwhile)
                 }
+
+                _time.Stepped();
 
                 if (_runInNew % 10 == 0)
                     Status = "New weather model: the weather of \"" + _name + "\" is building up (" + (100 - 100 * _runInNew / Math.Max(_runInWhole, 1)) + "%).";
@@ -304,82 +226,21 @@ namespace WeatherSurfaces
             lock (Stepping)
             {
                 _air.Threads = 1;
-                if (ran > 0)
+                // (A weather put by in the middle of its run-in, and taken up before any time has gone by, has no quick steps to go and
+                // no ordinary step yet. One of no length would be doubled for ever: see Paced, which is at it with the lock in its hand.)
+                if (ran > 0 || !(_ordinary > 0f))
                 {
                     _air.Pace(false, 0f);
                     _ordinary = _air.Dt;
+                    Beside(_clock + _owed, true);       // (a second or two have gone by in the world meanwhile)
                 }
             }
 
             if (ran > 0)
                 Plugin.Log("Weather model: the new weather is there after " + ran + " quick steps in " + ((Stopwatch.GetTimestamp() - began) / (double)Stopwatch.Frequency).ToString("0.0", CultureInfo.InvariantCulture)
                     + " s. A step is " + _ordinary.ToString("0", CultureInfo.InvariantCulture) + " s from here on.");
-            return true;
-        }
-
-        // The weather goes on by the clock, step by step.
-        private void GoOnNew(int generation)
-        {
-            long handed = 0, looked = 0;
-            while (generation == _generation)
-            {
-                Faults.Trip(Faults.NewModel);
-                int done = 0;
-                float speed = MathHelper.Clamp(WeatherState.SpeedNow, 0f, 5000f);
-                for (; done < 4 && generation == _generation; done++)
-                {
-                    lock (Stepping)
-                    {
-                        Paced(speed);
-                        float step = _air.Dt;
-                        double weatherNow;
-                        lock (Time)
-                        {
-                            if (_owed < step)
-                                break;
-                            weatherNow = _clock + _owed;
-                            _owed -= step;
-                        }
-
-                        Told(weatherNow, (int)MathHelper.Clamp(EasedOver * speed / step, 1f, 60f));
-                        if (_air.Dt != step)
-                        {
-                            // (The sun goes another way than it did, and a step with it: the clock gets what this one takes.)
-                            lock (Time)
-                                _owed += step - _air.Dt;
-                        }
-
-                        Step();
-                    }
-                }
-
-                long now = Stopwatch.GetTimestamp();
-
-                // A step may be a minute away, or the weather held altogether. What is known of the ground, and what the owner
-                // sets, shows all the same: the step in hand is told again by it.
-                if (done == 0 && speed < 0.4f * _air.Dt && now - looked > Stopwatch.Frequency / 2)
-                {
-                    looked = now;
-                    lock (Stepping)
-                    {
-                        if (Told(double.NaN, (int)(EasedOver * 2f)))
-                        {
-                            _air.FindOut();
-                            _toldClock = double.NaN;
-                        }
-                    }
-                }
-
-                // To the drawing as today's goes: a few times a second while the weather is moving, and now and then when it is not.
-                if (generation == _generation && ((done > 0 && now - handed > Stopwatch.Frequency / 5) || now - handed > Stopwatch.Frequency / 2))
-                {
-                    HandOver();
-                    handed = now;
-                }
-
-                if (done == 0)
-                    Thread.Sleep(8);
-            }
+            Shows(generation);
+            return generation == _generation;
         }
 
         private GroundSurvey Surveyed => _key == 0L ? GroundSurvey.Now : GroundSurvey.Of(_key);
@@ -401,57 +262,28 @@ namespace WeatherSurfaces
             return null;
         }
 
-        // The weather that was put by when the planet was left, and the time since made up for.
-        private void TakeUpLeft(int generation)
-        {
-            Left from = _from;
-            _from = null;
-            for (int n = 0; n < 500 && from.Packed == null && !from.Lost && generation == _generation; n++)
-                Thread.Sleep(10);       // (it was left a moment ago, and is still being put by)
-            string why = "it could not be put by";
-            WeatherMap kept = from.Packed == null ? null : Unpack(Unpress(from.Packed), out why);
-            if (kept == null || !kept._new)
-            {
-                Plugin.Log("Weather model: the weather \"" + _name + "\" had when it was left is not taken up (" + why + "). It begins afresh.");
-                return;
-            }
-
-            double away = Math.Max(SunPath.Beside(0.0).World - from.World, 0.0) * MathHelper.Clamp(WeatherState.SpeedNow, 0f, 5000f);
-            lock (Stepping)
-            {
-                Adopt(kept);
-                GoneBy(away);
-                Beside(_clock + _runInWhole * (double)_air.Dt, true);
-            }
-
-            Plugin.Log("Weather model: the new weather of \"" + _name + "\" is taken up where it was left; " + away.ToString("0", CultureInfo.InvariantCulture) + " s of its time have gone by, made up for in " + _runInWhole + " quick steps.");
-        }
-
-        // The weather of another object, which is let go, becomes this one's.
-        private void Adopt(WeatherMap kept)
-        {
-            _air = kept._air;
-            _land = kept._land;
-            _sky = kept._sky;
-            _ordinary = kept._ordinary;
-            _clock = kept._clock;
-            _fresh = true;
-            Array.Copy(kept.Heat, Heat, FN);
-        }
-
-        // So much of the weather's time has gone by with nobody there. The last of it is run through in quick steps, as many as the
-        // run-in of a planet met for the first time has. What is more than that is passed over, and the clock put on by it.
+        // So much of the weather's time has gone by with nobody there, and its present is so much later. The model is brought as far
+        // ahead of that as it is to keep, in quick steps: as many of them at the most as the run-in of a planet met for the first time
+        // has. What is more than that is passed over, and the clock put on by it. (Nothing at all, if it was left only a moment ago.)
         private void GoneBy(double away)
         {
-            _air.Threads = QuickThreads;
-            Inputs(Resolved.Fresh());
-            _air.Quick = true;
-            _air.QuickStep = 0f;
-            _air.Anew();
-            _runInWhole = (int)Math.Min(Math.Ceiling(away / _air.Dt), Math.Min(Math.Ceiling(RunInCrossings * _air.Crossing / _air.Dt), RunInMost));
-            _air.Clock = Math.Max(_air.Clock, _air.Clock + away - _runInWhole * (double)_air.Dt);
-            _clock = _air.Clock;
-            _runInNew = _runInWhole;
+            double present = _clock + _owed + away, wanted = present + Ahead(Speed);
+            _runInWhole = _runInNew = 0;
+            if (Inputs(Resolved.Fresh()))
+                _air.Measure();
+            if (wanted > _clock)
+            {
+                _air.Threads = QuickThreads;
+                _air.Quick = true;
+                _air.QuickStep = 0f;
+                _air.Anew();
+                _runInWhole = _runInNew = (int)Math.Min(Math.Ceiling((wanted - _clock) / _air.Dt), Math.Min(Math.Ceiling(RunInCrossings * _air.Crossing / _air.Dt), RunInMost));
+                _clock = _air.Clock = Math.Max(_clock, wanted - _runInWhole * (double)_air.Dt);
+            }
+
+            lock (Time)
+                _owed = present - _clock;
+            Beside(present, true);
         }
 
         // ---- what the model is told --------------------------------------------------------------------------------
@@ -472,15 +304,16 @@ namespace WeatherSurfaces
         // The planet and the owner's settings. True if any of it is another than it was.
         private bool Inputs(Resolved use)
         {
+            bool turned = _air.By.Take(use);        // (the owner's controls)
             PlanetFacts facts = Planets.Now.Sky;
             if (facts == null || _key != 0L && facts.Key != _key)
-                return false;
+                return turned;
 
             // (How much air there is, for the water it can hold and so for cloud, and how readily it lifts dust, are the planet record's
             // to say: PlanetFacts.AirAmount and DustAir. The game's own density is the stock planet's on nearly every planet, also where the sky is black.)
             float depth = NewDepth * use.Planet.AirDepth, air = facts.AirAmount, density = facts.DustAir, gravity = 9.81f * Math.Max(facts.SurfaceGravity, 0.01f), warmer = Warmer(facts.Level);
             if (_air.Depth == depth && _air.Air == air && _air.Density == density && _air.Gravity == gravity && _air.Warmer == warmer)
-                return false;
+                return turned;
             _air.Depth = depth;
             _air.Air = air;
             _air.Density = density;
@@ -504,13 +337,13 @@ namespace WeatherSurfaces
         }
 
         // Before a step (holding Stepping): the ground goes a step further towards the newest reading of it, if it is on its way
-        // to one (it is there after `steps` of them); the sun's clock is looked at, and what the owner has set. `weatherNow` is
-        // where the weather's clock will stand when all the time it has been given is stepped; NaN when no step is to follow.
-        // True if the model has been measured again.
+        // to one (it is there after `steps` of them; 0: it waits for the next step); the sun's clock is looked at, and what the owner has set. `weatherNow` is
+        // the weather's present, which is what is shown just now; NaN when no step is to follow. True if the model has been measured again.
         private bool Told(double weatherNow, int steps)
         {
-            bool measure = _land.Follow(Surveyed, steps);
-            measure |= Inputs(Resolved.Fresh());
+            bool measure = steps > 0 && _land.Follow(Surveyed, steps);
+            if (Inputs(Resolved.Fresh()))
+                measure = _set = true;
             if (!double.IsNaN(weatherNow))
                 measure |= Beside(weatherNow, false);
             if (measure)
@@ -527,15 +360,17 @@ namespace WeatherSurfaces
         // state. True if the sun goes another way than it did.
         private bool Beside(double weatherNow, bool anew)
         {
-            if (_key == 0L)
-                return false;       // (the made-up planet's sun is laid once: see AdvanceNew)
-            SunClock now = SunPath.Beside(weatherNow);
+            SunClock now = _time.Beside(this, weatherNow);
+            if (now == null)
+                return false;
             bool other = _sky.Go(now.Path);
-            if (anew || other || _sky.Rate != now.Rate || Math.Abs(_sky.WorldAt(weatherNow) - now.World) > (_sky.Day > 0.0 ? _sky.Day : 7200.0) / 720.0)
+            // (A step made while the weather is held is one of the run-in, and has the sun go over as it will when the weather is let go.)
+            double rate = now.Rate > 0.0 ? now.Rate : MathHelper.Clamp(WeatherState.SkySpeed, 0f, 5000f);
+            if (anew || other || _sky.Rate != rate || Math.Abs(_sky.WorldAt(weatherNow) - now.World) > (_sky.Day > 0.0 ? _sky.Day : 7200.0) / 720.0)
             {
                 _sky.Weather = now.Weather;
                 _sky.World = now.World;
-                _sky.Rate = now.Rate;
+                _sky.Rate = rate;
             }
 
             if (other && _ordinary > 0f)
@@ -549,18 +384,6 @@ namespace WeatherSurfaces
             return other;
         }
 
-        // The length of a step: the ordinary one, doubled as often as it takes for there to be no more than a few in a second.
-        private void Paced(float speed)
-        {
-            float want = _ordinary;
-            while (speed > PaceMost * want && want < 600f)
-                want *= 2f;
-            if (want == _ordinary)
-                _air.Pace(false, 0f);
-            else
-                _air.Pace(true, want);
-        }
-
         // After a kept state has been put back: what follows from it is worked out again. (None of it is in the state, and none of
         // it changes the state.)
         private void Ready()
@@ -568,6 +391,7 @@ namespace WeatherSurfaces
             if (!_fresh)
                 return;
             _fresh = false;
+            _air.By.Take(Resolved.Fresh());     // (they are not in the state: what is told first would be told with every one of them at 1)
             _air.Measure();
             _air.FindOut();
         }
@@ -583,6 +407,7 @@ namespace WeatherSurfaces
             Sound();
             for (int at = 0; at < FN; at++)
                 Rain[at] = AirModel.Sat(Falls(at));     // (what it leaves on the ground is the ground record's to say: GroundRecord.cs)
+            Remember();     // (for the world's file: WeatherMap.KeepNew.cs)
             _stepMilliseconds = _stepMilliseconds * 0.9 + (Stopwatch.GetTimestamp() - began) * 100.0 / Stopwatch.Frequency;
         }
 
@@ -617,6 +442,9 @@ namespace WeatherSurfaces
             into.Radius = _radius;
             into.LowGround = _key == 0L ? Planets.Now.LowGround : _lowGround;       // (a made-up planet's is in its made-up record)
             into.Depth = _air.Depth;
+            PlanetFacts facts = Planets.Now.Sky;
+            if (facts != null && (_key == 0L || facts.Key == _key))
+                _air.Ends = TopsUnder * (facts.Radius + facts.AirLimit - into.LowGround);
 
             // (By a few threads at once, as today's are filled: this is wanted soon, and is the same for any number of them.)
             int threads = _air.Threads;
@@ -652,7 +480,27 @@ namespace WeatherSurfaces
             FillNew(into);
             OldFields(into.Cells);
             _toldClock = _clock;
-            Conditions.Publish(into);
+            into.InOrder();
+            GivenOut();         // (before they are, and not after: so whatever is seen of them has been noted, whenever a save comes)
+            long now = _time.Now;
+            bool there = Conditions.Stands(_key, _seed, now, out double shown, out _);
+            if (!there && double.IsNaN(_shownFrom))
+            {
+                // (What was shown has been let go of since it was last looked at. It begins again at its present: as a step like any other it would be the first one there is, and nobody would tell its clock how to run.)
+                lock (Time)
+                    _shownFrom = _clock + _owed;
+            }
+
+            if (!double.IsNaN(_shownFrom))
+            {
+                Conditions.Begin(into, _shownFrom, _paceTold, now, _before);
+                _before = null;
+                _shownFrom = double.NaN;
+            }
+            else
+                Conditions.Publish(into, now, _set && _clock - shown > 2.0 * Speed);      // (what the owner has just set is shown at once, if it would be more than two seconds before the clock that is shown comes to this step)
+
+            _set = false;
         }
 
         // Whether the map in hand (Work) is another than the last one given out. The drawing slides from each map it is told of to the
@@ -716,7 +564,7 @@ namespace WeatherSurfaces
                     Updraft[at] = 0.10f * Math.Min(rises, 1.5f) + 0.30f * Math.Min(rises * air.Breaks[at], 2.5f) * AirModel.Sat(40f * air.Showers[at]);
                     Climb[at] = 0.8f * AirModel.Sat((air.CloudE[at] * air.RiseE[at] + air.CloudN[at] * air.RiseN[at]) / 1.5f);
                     Warm[at] = ts;
-                    float dry = AirModel.Sat((cells[at].Base - Math.Max(air.Region[at], 0f)) * perDry);
+                    float dry = AirModel.Sat(air.Over[at] * perDry);
                     _humid[at] = (1f - dry) * MathHelper.Clamp(Saturation(ts), 0.05f, 1f);
                     High[at] = _lowShare + Math.Max(_land.Height[at], 0f) * perSpan;
                     Wet[at] = air.AirWater[at] + (1f - air.AirWater[at]) * 0.6f * air.Soil[at];
@@ -760,6 +608,7 @@ namespace WeatherSurfaces
                 whole += area * FineW;
             }
 
+            _atWork = Seen();
             float windE = Here(_air.GroundE), windN = Here(_air.GroundN);
             GroundSurvey survey = Surveyed;
             Status = "New weather model: \"" + _name + "\", day " + (_clock / 86400.0).ToString("0.00", c) + ", " + _air.LowCount + " lows, cloud over " + (100.0 * cover / whole).ToString("0", c)
@@ -889,9 +738,16 @@ namespace WeatherSurfaces
 
         // ---- outside the game -----------------------------------------------------------------------------------------
 
-        // The made-up planet's sun for the checks: the owner's worlds' own, or another day (Sky.TestDay).
+        // The made-up planet's sun for the checks: the owner's worlds' own, or another day (Sky.TestDay), or a path that goes round another line than the planet's poles (Sky.TestTilted).
         private static SunPath TestPath()
         {
+            if (Sky.TestTilted)
+            {
+                // (The game's stock direction, which a world made from an empty one keeps, and the line the game makes of it. It leans 45 degrees: see SunPath.)
+                Vector3D from = Vector3D.Normalize(new Vector3D(0.339467, 0.709795, -0.617213));
+                return new SunPath(Vector3D.Cross(Vector3D.Cross(from, Vector3D.Up), from), from, Sky.TestDay);
+            }
+
             return Sky.TestDay == 7200f ? SunPath.MadeUp : new SunPath(Vector3D.Up, Vector3D.Backward, Sky.TestDay);
         }
 
@@ -946,6 +802,9 @@ namespace WeatherSurfaces
     {
         /// <summary>For the checks: the length of the made-up planet's day, seconds (0: its sun stands still), and how much air it has against the stock planet. For the new model only.</summary>
         public static float TestDay = 7200f, TestAir = 1f;
+
+        /// <summary>For the checks: the made-up planet's sun goes round a line well away from the poles of its map.</summary>
+        public static bool TestTilted;
 
         /// <summary>For the checks: a file with a real planet's ground in it (tools\survey-list.ps1 -Save), for the new model to run on in place of the made-up planet's. Its heights go with the radius.</summary>
         public static string TestGround = "";

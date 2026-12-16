@@ -72,8 +72,8 @@ namespace WeatherSurfaces
         public static float FrontFeeds = 5f;                        // K that low air is worth more there for each g/kg it holds: the warmest and wettest of it goes first, and here and there breaks through
     }
 
-    /// <summary>The owner's hand on the mechanisms: each 1 as the planet gives it, 0 for none of it.</summary>
-    internal sealed class AirControls
+    /// <summary>The owner's hand on the mechanisms: each 1 as the planet gives it, 0 for none of it. (They come in by Take: AirControls.cs.)</summary>
+    internal sealed partial class AirControls
     {
         public float Moisture = 1f, Rising = 1f, Lid = 1f, Instability = 1f, Dust = 1f, Wind = 1f, Spin = 1f, LowsLikely = 1f, LowsSize = 1f, LowsStrength = 1f, High = 1f, Rain = 1f, Heat = 1f;
     }
@@ -143,6 +143,7 @@ namespace WeatherSurfaces
 
         // ---- worked out once for a planet -------------------------------------------------------------------------
         public readonly float[] Region = new float[N], RiseE = new float[N], RiseN = new float[N], Colder = new float[N], Richer = new float[N];     // the land round here: metres, slopes, K colder, how much richer water is worth up there
+        public readonly float[] Country = new float[N], Floor = new float[N];     // the land further round, metres: what the base of cloud keeps its height over; and the floor of the valleys, which fog lies on (AirModel.Tell.cs)
         public readonly float[] Clime = new float[N], Mass = new float[N];                                                                         // the day's mean sun, and the air mass this ground asks for
         public readonly float[] Drag = new float[N], Answers = new float[N], AirHeats = new float[N], AirWater = new float[N], Crags = new float[N], Arid = new float[N];
         private readonly float[] _latC = new float[CN], _climeC = new float[CN], _beltC = new float[CN], _fC = new float[CN], _cRiseE = new float[CN], _cRiseN = new float[CN], _scratchC = new float[CN];
@@ -195,6 +196,9 @@ namespace WeatherSurfaces
             Mean(_scratch, _scratchC);
             Smooth(_scratchC, CW, CH, CCos, 0.06f, 2);
             Spread(_scratchC, Region);
+            Smooth(_scratchC, CW, CH, CCos, LevelReach, 2);
+            Spread(_scratchC, Country);
+            Floors(_scratch);
             // The slope the air feels: of ground evened over a cell and a half.
             Smooth(_scratch, W, H, Cos, 1.5f * Step, 2);
             for (int y = 0; y < H; y++)

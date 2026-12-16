@@ -6,47 +6,62 @@ using System.Threading;
 
 namespace WeatherSurfaces
 {
-    // A planet's weather, kept with the world from one visit to the next (WorldStore.cs).
+    // A planet's weather, kept with the world from one visit to the next (WorldStore.cs): today's and the new one, each under a
+    // name of its own, so that the world can have both and the switch between them can be thrown either way at any time.
     //
     // It goes into the world's file whenever the game saves the world, and stays with the world when the planet is left for
     // another or the weather is switched off. When the planet is come to again, in the same visit or in a later one, it goes
-    // on from where it stood, to the bit and with the chance where it had got to, just as it does across a hot reload (Begin,
-    // in WeatherMap.cs). While nobody is at a planet its weather stands still.
+    // on from where it stood, to the bit and with the chance where it had got to (Begin, in WeatherMap.cs). A world that is
+    // loaded has stood still meanwhile, and so has its weather. Where the world went on without its planet, today's weather has
+    // stood still all the same; the new one makes up for the time (GoneBy, in WeatherMap.New.cs).
+    //
+    // What is written of today's weather is below. What is written of the new one is in WeatherMap.KeepNew.cs.
     internal sealed partial class WeatherMap
     {
-        private const string KeepUnder = "weather/";
+        private const string KeepUnder = "weather/", KeepNewUnder = "air/";
         private const int KeepLeft = 2;             // planets left whose weather is kept beside that of the one at hand: each is some megabytes in every save
 
         private static string _keptAs;              // the name the weather in hand is registered under; null: none
 
         /// <summary>
-        /// From here on a planet's weather is kept with the world. Gives what it is to go on from: what the copy of the plugin
-        /// before a hot reload left (`left`), which is newer than anything else, or what the world has of it. Null: it begins.
-        /// Game thread, before the weather takes its first step and while the one before is still in hand.
+        /// From here on a planet's weather is kept with the world, the new one (`isNew`) or today's. Gives what it is to go on from:
+        /// what the copy of the plugin before a hot reload left (`left`), which is newer than anything else, or what the world has of
+        /// it. Null: it begins. Game thread, before the weather takes its first step and while the one before is still in hand.
         /// </summary>
-        private static WeatherMap Keep(long key, ulong seed, float radius, WeatherMap left)
+        private static WeatherMap Keep(bool isNew, long key, ulong seed, float radius, WeatherMap left)
         {
             LetGo();
 
             // (The number that the weather is begun from is part of the name: it is made of the planet's own, so a planet put in the
-            // place of another has a weather of its own, and so would another kind of weather on the same planet.)
-            string name = KeepUnder + key.ToString(CultureInfo.InvariantCulture) + "/" + seed.ToString("X16", CultureInfo.InvariantCulture);
+            // place of another has a weather of its own.)
+            string under = isNew ? KeepNewUnder : KeepUnder, name = under + key.ToString(CultureInfo.InvariantCulture) + "/" + seed.ToString("X16", CultureInfo.InvariantCulture);
 
             // Stopped on an error for the second time: what it was given back the first time may be what stops it.
-            if (Faults.Model.Times > 1)
+            if ((isNew ? Faults.NewModel : Faults.Model).Times > 1)
                 WorldStore.Forget(name);
 
             WeatherMap kept = left;
-            WorldStore.Register(name, PackLayout,
-                () => CopyOut(key, seed),
-                (state, to) => to.Write((byte[])state),
-                (from, version) =>
-                {
-                    if (kept == null)
-                        kept = TakeUp(from, key, seed, radius);
-                    return true;
-                });
-            WorldStore.KeepLast(KeepUnder, KeepLeft);
+            if (isNew)
+                WorldStore.Register(name, SeenLayout,
+                    () => CopySeen(key, seed),
+                    (state, to) => ((SeenWeather)state).Write(to),
+                    (from, version) =>
+                    {
+                        if (kept == null)
+                            kept = TakeUpSeen(from, version, key, seed, radius);
+                        return true;
+                    });
+            else
+                WorldStore.Register(name, PackLayout,
+                    () => CopyOut(key, seed),
+                    (state, to) => to.Write((byte[])state),
+                    (from, version) =>
+                    {
+                        if (kept == null)
+                            kept = TakeUp(from, key, seed, radius);
+                        return true;
+                    });
+            WorldStore.KeepLast(under, KeepLeft);
             _keptAs = name;
             return kept;
         }
@@ -118,7 +133,7 @@ namespace WeatherSurfaces
         /// </summary>
         internal static string TestKeep(int steps, out bool goesOn)
         {
-            WeatherMap kept = Keep(0L, TestSeed, Planets.MadeUpFacts(Sky.TestRadius, Sky.TestMountains).Radius, null);
+            WeatherMap kept = Keep(false, 0L, TestSeed, Planets.MadeUpFacts(Sky.TestRadius, Sky.TestMountains).Radius, null);
             goesOn = kept != null;
             if (kept == null)
             {

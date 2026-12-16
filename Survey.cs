@@ -282,6 +282,17 @@ namespace WeatherSurfaces
             }
         }
 
+        /// <summary>
+        /// Game thread, now and then: a planet that has been taken out of the world is let go of, with all that was being read of it. (It
+        /// used to be held until the next planet was come to. What has been given out of it knows nothing of the planet itself.)
+        /// </summary>
+        public static void LetGoOfGone()
+        {
+            Work work = _work;
+            if (work != null && work.From is PlanetGround on && on.Planet.Closed)
+                _work = null;
+        }
+
         private static void Failed(Exception ex)
         {
             _work = null;
@@ -689,7 +700,7 @@ namespace WeatherSurfaces
             Work work = _work;
             if (work == null || work.First < FirstCells)
                 return;
-            ReloadRecord.Leave("ground", new object[]
+            ReloadRecord.Leave("ground survey", new object[]
             {
                 Form, work.From.Key, work.From.Name, work.From.Radius, work.FirstHeight, work.FirstSteep, work.FirstWhat,
                 work.Done, work.Sum, work.Low, work.High, work.Steeps, work.Whats, work.Keys.ToArray(), work.Ticks, work.Asked
@@ -698,7 +709,7 @@ namespace WeatherSurfaces
 
         private static void TakeUp(Work work)
         {
-            if (!(ReloadRecord.Take("ground", true) is object[] left) || left.Length != 16 || !(left[0] is int form) || form != Form
+            if (!(ReloadRecord.Take("ground survey", true) is object[] left) || left.Length != 16 || !(left[0] is int form) || form != Form
                 || !(left[1] is long key) || key != work.From.Key || !(left[2] is string name) || name != work.From.Name || !(left[3] is float radius) || radius != work.From.Radius
                 || !(left[4] is float[] height) || !(left[5] is float[] steep) || !(left[6] is ushort[] what) || !(left[7] is int done) || !(left[13] is long[] keys)
                 || !(left[14] is long ticks) || !(left[15] is long asked) || height.Length != FirstCells || steep.Length != FirstCells || what.Length != FirstCells)

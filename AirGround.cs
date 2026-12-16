@@ -101,6 +101,9 @@ namespace WeatherSurfaces
             if (_left <= 0 || _toward == null)
                 return false;
 
+            // (Steps may be further apart by now than when it set out: the clock was slowed. Then it is there after as many as it would take from here on.)
+            _left = Math.Min(_left, Math.Max(steps, 1));
+
             // So much of what is left that the steps are even ones, and the last of them ends on the reading itself, to the bit.
             float[][] from = Of(_toward), to = Fields;
             float share = 1f / _left;
@@ -133,8 +136,10 @@ namespace WeatherSurfaces
             return true;
         }
 
+        // After anything has been written to the fields.
         private void Highest()
         {
+            _still = null;
             float most = 0f;
             for (int i = 0; i < N; i++)
                 if (Height[i] > most)
@@ -163,6 +168,32 @@ namespace WeatherSurfaces
         public void PutBack()
         {
             Highest();
+        }
+
+        private float[][] _still;
+
+        /// <summary>The fields as they stand, in a copy that nobody writes to. It is the same one until the ground moves again, which it hardly ever does: so the copies of the model's state have one ground between them.</summary>
+        public float[][] Still()
+        {
+            if (_still == null)
+                _still = Array.ConvertAll(Fields, field => (float[])field.Clone());
+            return _still;
+        }
+
+        /// <summary>Whether they still are as they were in such a copy.</summary>
+        public bool Stands(float[][] still)
+        {
+            return ReferenceEquals(_still, still);
+        }
+
+        /// <summary>The fields as they were in such a copy.</summary>
+        public void Put(float[][] still)
+        {
+            float[][] to = Fields;
+            for (int n = 0; n < to.Length; n++)
+                Array.Copy(still[n], to[n], N);
+            Highest();
+            _still = still;
         }
     }
 
