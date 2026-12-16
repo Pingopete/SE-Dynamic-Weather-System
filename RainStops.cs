@@ -751,6 +751,8 @@ namespace WeatherSurfaces
                 packed = _packed;
                 camera = _cameraThen;
                 Array.Copy(Out, Mine, Most);
+                for (int n = 0; n < Most; n++)
+                    Mine[n].Grid = null;        // (not asked for here, and this list would hold on to the grids of a world that has been left, or for good to those of a copy that is replaced)
             }
 
             Count = 0;
