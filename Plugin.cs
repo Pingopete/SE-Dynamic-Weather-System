@@ -299,6 +299,7 @@ namespace WeatherSurfaces
                 RainTops.Reset();
                 RainStops.Reset();
                 GroundRecord.Reset();
+                DustAir.Reset();
                 CloudShowers.Clear();
                 Planets.Reset();
                 Resolved.Reset();

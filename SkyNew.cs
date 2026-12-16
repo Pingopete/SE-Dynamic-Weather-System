@@ -23,6 +23,9 @@ namespace WeatherSurfaces
         /// <summary>For measuring outside the game: 1 has the card say how long it takes over each pass of a frame, by its own clock.</summary>
         public static float TestParts = 0f;
 
+        /// <summary>For finding faults outside the game: 1 paints the rain's picture with what the dust's walk finds at the camera, 2 with what its haze gathers (DustAir.hlsl).</summary>
+        public static float TestDust = 0f;
+
         // ---- the shaders' text ----------------------------------------------------------------------------------------
         //
         // The text (ShaderSource) still has the old weather's parts in it, between #ifdef NEW_WEATHER (or #ifndef), #else and #endif:

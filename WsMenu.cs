@@ -312,7 +312,7 @@ namespace WeatherSurfaces
                 AddSub(new Vector2(subFirst + subStep, y), subWide, Materials.OnPage(KindSnow).Tab, KindSnow, surface,
                     surface ? "Surface, snow: the layer of snow that builds up on surfaces." : "Precipitation, snow: the curtains of it falling from the cloud, and the flakes round you. Where the ground is freezing, what falls is snow.");
                 AddSub(new Vector2(subFirst + 2f * subStep, y), subWide, Materials.OnPage(KindDust).Tab, KindDust, surface,
-                    surface ? "Surface, dust: the layer of dust that builds up on surfaces." : "Precipitation, dust: dust storms. Not built yet.");
+                    surface ? "Surface, dust: the layer of dust that builds up on surfaces." : "Precipitation, dust: dust in the air, the haze of a dust storm and dust blowing along the ground.");
                 y += 0.031f;
             }
 
@@ -529,11 +529,8 @@ namespace WeatherSurfaces
                     "How bright snow on terrain is: the planet's own snow and ice (the game's, which is a dull light grey) and the snow this lays over the ground, together. 1 is the game's own colour. Up to about 2.2 it goes into the colour of the snow, which by then is pure white. Past that the snow is lit brighter than white: at 4.4, twice as bright as a white surface in the same light, at 8 over three and a half times. Only pale, colourless ground counts as snow: rock, sand and grass are left alone. (Past 2.2 anything else that is pure white with no colour is brightened with it, white-painted blocks among them. And that part needs Sky light on the world above 0, on the Atmosphere page.) Needs the Shaders button (or a restart) once after it was changed.");
             }
 
-            if (kind == KindDust)
-            {
-                AddSlider(ref y, "Dust left on the ground", 0f, 4f, 2, () => WeatherState.GroundDust, v => WeatherState.GroundDust = v, 1f, null,
-                    "How much of the dust that the wind raises off loose, dry ground comes to lie on the ground round about, the planet over. At 1 it is as the weather gives it: none over wet, snowy or overgrown country, and a thin cover at the edges of deserts after a hard wind, which the wind takes off again and rain washes away. Higher leaves more, at 0 none. Dust that you make fall yourself is not scaled by this.");
-            }
+            // (A material's own rows that the table lays out: Materials.cs, MaterialRows.cs.)
+            Rows(ref y, material, MenuPage.Surface);
 
             // The snow page's own: what the cold and the snow put on the visor. Up here, near the top of the page, and not down
             // among the helmet's general settings where they were.
@@ -1147,9 +1144,7 @@ namespace WeatherSurfaces
 
             if (_kind == KindDust)
             {
-                AddSection(ref y, "Dust");
-                Add(Label("Nothing here yet: dust storms are not built.", new Vector2(Left, y), 0.56f, "White"));
-                y += 0.030f;
+                Rows(ref y, Materials.Dust, MenuPage.Precipitation);
                 return;
             }
 
@@ -1225,6 +1220,18 @@ namespace WeatherSurfaces
                 "How high the ground has to be, in metres over the planet's low ground, for the wind over it to be the open high-country one and not the one with grass and leaves in it. It comes in over the 1500 m above this. The STATUS text on the Settings page says how high the ground under you is.");
             AddSlider(ref y, "Grass bend", 0f, 3f, 2, () => WeatherState.GrassBend, v => WeatherState.GrassBend = v, 1.0164f, null,
                 "A scale on how far the wind lays the grass over. How far it lays it comes from the wind where you are: its direction and strength from the weather model, with the gusts on it, so the grass stands in still air, leans in a breeze, and is flattened in bands that roll downwind in a gale. This multiplies that. Needs the Shaders button (or a restart) once after this was added.");
+        }
+
+        // The rows of a material's tab on one page that the material table lays out (MaterialRows), each section under its heading, in the table's order.
+        private void Rows(ref float y, Material material, MenuPage page)
+        {
+            foreach (MaterialRow row in MaterialRows.On(material, page))
+            {
+                if (row.Section != null)
+                    AddSection(ref y, row.Section);
+                MaterialRow one = row;
+                AddSlider(ref y, one.Label, one.Min, one.Max, one.Decimals, one.Get, one.Set, one.Default, null, one.Tip);
+            }
         }
 
         // PRECIPITATION, SNOW: what is snow's own, and then the settings of the curtains that snow goes by as rain does.
