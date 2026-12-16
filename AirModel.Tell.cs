@@ -30,6 +30,13 @@ namespace WeatherSurfaces
             }
         }
 
+        // Depths that a cold front raises the lid by here: the same as in the step (GroundBand), from what that step found.
+        private float Raises(int i)
+        {
+            float cold = Comes[i] > 0f ? Comes[i] / AirRules.ComesBy : 0f; cold *= cold; cold = cold * cold / (1f + cold * cold);
+            return AirRules.FrontRaises * cold * Sat(0.5f - 1.5f * Under[i]) * Damp[i] * Richer[i];
+        }
+
         /// <summary>The weather as everything else is told of it: every number of every cell, from what the last step found.</summary>
         public void Tell(Condition[] cells)
         {
@@ -51,7 +58,7 @@ namespace WeatherSurfaces
 
                     // Heights, from the land round here up: cloud does not follow single hills, their tops stand in it.
                     float over = Math.Max(BaseOver[i] * (1f - 0.45f * layered), 0.03f * D);                     // rain fills the air under a deep deck
-                    float lid = over + Math.Max(Mixed[i] * AirRules.LidOver - over, 0.04f * D * (1f + cover)) * perLid;
+                    float lid = over + Math.Max(Mixed[i] * AirRules.LidOver + D * Raises(i) - over, 0.04f * D * (1f + cover)) * perLid;
                     float baseOver = over + (0.0026f * D - over) * fogs; lid += (0.04f * D - lid) * fogs;
                     c.Base = land + baseOver;
                     c.Top = Math.Max(0.5f * land + D * (0.80f + 0.30f * warm), c.Base + 0.35f * D);

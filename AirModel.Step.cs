@@ -153,7 +153,7 @@ namespace WeatherSurfaces
                         float arid = aridA[i]; broad *= 1f - 0.7f * arid; if (sink < 0.8f * arid) sink = 0.8f * arid;
 
                         // ---- how high the air is stirred
-                        float reach = 0.06f + 0.40f * Root(intoAir) * (1f - 0.35f * water) + (under > 0f ? 0.12f * under : 0.03f * under) + 0.08f * broad - 0.10f * sink + AirRules.FrontRaises * line * q * richer[i];
+                        float reach = 0.06f + 0.40f * Root(intoAir) * (1f - 0.35f * water) + (under > 0f ? 0.12f * under : 0.03f * under) + 0.08f * broad - 0.10f * sink;
                         reach = D * (reach < 0.03f ? 0.03f : reach > 0.6f ? 0.6f : reach);
                         float mixed = mixedA[i]; if (moves) mixedA[i] = mixed += (reach - mixed) * (reach > mixed ? grow : sinks);
 
@@ -188,7 +188,7 @@ namespace WeatherSurfaces
                         float virga = (1f - 0.75f * Sat((baseOver / tall - 800f) * (1f / 1200f))) * (1f - 0.8f * arid);      // (what falls through deep or desert air dries up on the way)
                         float steady = Sat(AirRules.SteadyBy * (broad - AirRules.SteadyFrom)) * moist * virga * showery;
                         // The share of the ground that has a shower on it, as the cells' own rule gives it: see CellShare.
-                        float lidOver = mixed * AirRules.LidOver; lidOver = baseOver + (lidOver > baseOver + 0.04f * D ? lidOver - baseOver : 0.04f * D) * perLid;
+                        float lidOver = mixed * AirRules.LidOver + D * AirRules.FrontRaises * line * q * richer[i]; lidOver = baseOver + (lidOver > baseOver + 0.04f * D ? lidOver - baseOver : 0.04f * D) * perLid;
                         float thick = (lidOver - baseOver) * perD, showers = 0f, thunder = 0f; if (thick > 0.8f) thick = 0.8f;
                         if (rises > 0.35f && cover > 0.02f && breaks + thick > 0.12f)
                         {

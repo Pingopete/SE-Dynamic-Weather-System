@@ -157,7 +157,7 @@ namespace WeatherSurfaces
 
                         // ---- how high the air is stirred
                         Which warmed = Vector.GreaterThan(under, none);
-                        V reach = new V(0.06f) + new V(0.40f) * Vector.SquareRoot(intoAir) * (one - new V(0.35f) * water) + If(warmed, new V(0.12f) * under, new V(0.03f) * under) + new V(0.08f) * broad - new V(0.10f) * sink + new V(AirRules.FrontRaises) * line * q * Of(richer + i);
+                        V reach = new V(0.06f) + new V(0.40f) * Vector.SquareRoot(intoAir) * (one - new V(0.35f) * water) + If(warmed, new V(0.12f) * under, new V(0.03f) * under) + new V(0.08f) * broad - new V(0.10f) * sink;
                         reach = vD * Vector.Min(Vector.Max(reach, new V(0.03f)), new V(0.6f));
                         V mixed = Of(mixedA + i);
                         if (moves) { mixed += (reach - mixed) * If(Vector.GreaterThan(reach, mixed), vGrow, vSinks); Into(mixedA + i, mixed); }
@@ -192,7 +192,7 @@ namespace WeatherSurfaces
                         V layered = Sat8(new V(2.2f) * (broad - new V(0.12f))) * Sat8((top - new V(0.7f)) * new V(4f)) * showery; cover = Vector.Max(cover, layered);
                         V virga = (one - new V(0.75f) * Sat8((baseOver / vTall - new V(800f)) * new V(1f / 1200f))) * (one - new V(0.8f) * arid);
                         V steady = Sat8(new V(AirRules.SteadyBy) * (broad - new V(AirRules.SteadyFrom))) * moist * virga * showery;
-                        V lidOver = mixed * new V(AirRules.LidOver); lidOver = baseOver + If(Vector.GreaterThan(lidOver, baseOver + leastRoom), lidOver - baseOver, leastRoom) * vPerLid;
+                        V lidOver = mixed * new V(AirRules.LidOver) + vD * new V(AirRules.FrontRaises) * line * q * Of(richer + i); lidOver = baseOver + If(Vector.GreaterThan(lidOver, baseOver + leastRoom), lidOver - baseOver, leastRoom) * vPerLid;
                         V thick = Vector.Min((lidOver - baseOver) * vPerD, new V(0.8f)), showers = none, thunder = none;
                         Which may = Vector.BitwiseAnd(Vector.BitwiseAnd(Vector.GreaterThan(rises, new V(0.35f)), Vector.GreaterThan(cover, new V(0.02f))), Vector.GreaterThan(breaks + thick, new V(0.12f)));
                         if (may != Which.Zero)
