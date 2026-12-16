@@ -282,6 +282,17 @@ namespace WeatherSurfaces
             }
         }
 
+        /// <summary>
+        /// Game thread, now and then: a planet that has been taken out of the world is let go of, with all that was being read of it. (It
+        /// used to be held until the next planet was come to. What has been given out of it knows nothing of the planet itself.)
+        /// </summary>
+        public static void LetGoOfGone()
+        {
+            Work work = _work;
+            if (work != null && work.From is PlanetGround on && on.Planet.Closed)
+                _work = null;
+        }
+
         private static void Failed(Exception ex)
         {
             _work = null;

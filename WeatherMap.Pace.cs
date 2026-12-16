@@ -153,14 +153,14 @@ namespace WeatherSurfaces
             if (done == 0)
                 Owe(now);
 
-            // A step may be a minute away, or the weather held altogether. What is known of the ground, and what the owner
-            // sets, shows all the same: the step in hand is told again by it.
+            // A step may be a minute away, or the weather held altogether. What the owner sets shows all the same: the step in hand
+            // is told again by it. (And so does what is known of the ground, if the weather is held. If it runs, that waits for the next step: see Eased.)
             if (done == 0 && speed < LooksUnder * _air.Dt && now - _looked > second / 2)
             {
                 _looked = now;
                 lock (Stepping)
                 {
-                    if (Told(double.NaN, Eased(speed)))
+                    if (Told(double.NaN, speed > 0f ? 0 : Eased(speed)))
                     {
                         _air.FindOut();
                         _toldClock = double.NaN;
@@ -191,10 +191,12 @@ namespace WeatherSurfaces
         // Where steps are further apart than two and a half seconds of the player's, the step in hand is looked at again twice a second in between.
         private const float LooksUnder = 0.4f;
 
-        // A finer reading of the ground is taken up over some twenty seconds of the player's: by so many of the steps, and of the looks between them, as there are in those.
+        // A finer reading of the ground is taken up over a minute of the player's, by as many of the steps as there are in that: at time speed 1 by the next one alone.
+        // What is shown glides from each step to the next through all the time between them, so nothing jumps, however much the ground has changed. (A look at the step
+        // in hand would: it is told afresh there, which is not quite what the step itself had found, and at once.) While the weather is held there are no steps, and the looks do it.
         private int Eased(float speed)
         {
-            return (int)MathHelper.Clamp(EasedOver * (speed / _air.Dt + (speed < LooksUnder * _air.Dt ? 2f : 0f)), 1f, 60f);
+            return (int)MathHelper.Clamp(EasedOver * (speed > 0f ? speed / _air.Dt : 2f), 1f, 120f);
         }
 
         // How fast the clock that is shown is to run now. At the time speed, and at nothing at once when the weather is held, but for two things.

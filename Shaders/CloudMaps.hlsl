@@ -31,7 +31,7 @@ Texture2DArray<float4> HighSum : register(t60);     // what the high sheet's map
 cbuffer CloudPass : register(b6)
 {
     float4 passX;       // x: seconds of the weather's clock since the interval began; y: half this square's width, metres; z: how far outside a dome the maps know of it, metres; w: texels a side of what is drawn into
-    float4 passY;       // x: which square; y: how wide a spot of the maps is, metres; z: the first of the seven layers of slices that are drawn now (0, or 7 in a square with 43 heights); w free
+    float4 passY;       // x: which square; y: how wide a spot of the maps is, metres; z: the first of the seven layers of slices that are drawn now (0, or 7 in a square with 43 heights); w: how high the camera is over the lowest clouds, metres
     float4 passS;       // xy: the shear at the middle, along the maps' axes, one long; z: how far what falls is left behind, metres for each metre it falls and each m/s of wind, as rain; w: the ground's height where the map of it reads 1, metres
     float4 passE;       // how far out the small and the medium cells are drawn one by one, metres (xy), and how wide they usually are (zw)
 };
@@ -39,6 +39,14 @@ cbuffer CloudPass : register(b6)
 #define passE1 nestE[(uint)passY.x]
 #define passN1 nestN[(uint)passY.x]
 #define passC1 nestC[(uint)passY.x]
+
+// How much of the cloud at a place is seen from so far off that not even the largest cells are drawn one by one: from high over the planet their hard round edges ran together to plates.
+// `far`: how far it is from the point below the camera, metres. (0.0018: what looks narrower than that is left out, as in CloudInterval.Join.)
+float LeastSeen(float far) { return 0.0018 * length(float2(far, passY.w)); }
+float FarAll(float least) { return smoothstep(0.014, 0.030, least / nestH.x); }
+// How wide the spots of the maps are as far out on this square as a place is, metres, were they to get wider evenly from square to square: half of this square's own where the finer one ends, and its own at its edge. (What is drawn cell by
+// cell and what is laid out evenly change over by this: by the square's own width alone the change came all at once, at the square's edge, and showed as a straight line.) `out1`: the larger of its two distances from the middle, as a share of the half width.
+float SpotHere(float out1) { return passX.y * 2.0 / passX.w * clamp(out1 / 0.94, 0.5, 1.0); }
 
 struct Drawn
 {
@@ -56,7 +64,11 @@ Drawn VSDomes(uint corner : SV_VertexID, uint which : SV_InstanceID)
     float since = passX.x, R = nestG.x, texel = passY.y;
     float3 way = one.at + one.moves * since, lean = one.leans;
     float radius = max(one.radius + one.radiusGrows * since, 0.0), height = max(one.height + one.heightGrows * since, 0.0), reach = passX.z;
+    radius *= 1.0 - FarAll(LeastSeen(length(way - passC1.xyz) * R));
     bool ball = one.ball > 0.5, small = radius < (ball ? 1.0 : 0.5) * texel;
+    // (A column that the spots can hardly hold goes the same way: as much of it as is taken from it here is laid out evenly in PSFloor, and no more. Both at once, the far cloud was twice as bright as the near.)
+    if (!ball)
+        radius *= 1.0 - smoothstep(0.6, 1.0, SpotHere(max(abs(dot(way, passE1.xyz)), abs(dot(way, passN1.xyz))) * R / passX.y) / max(radius, 1.0));
     if (ball)
     {
         // (A ball is carried out by its cell's lean as one piece. One that is hardly wider than a spot of the map comes in little by little.)
@@ -102,6 +114,78 @@ float4 InsideAt(float4 z, float off2, float offLean, float lean2, float radius, 
     return k0 * (1.0 - k0) / k1;
 }
 
+// Heads on a head. Rising air rolls out into lumps, those into smaller ones, and no dome of any size is smooth: so every one carries heads a third as wide as it is itself, in rings round it from
+// its top down, and the widest of those carry smaller ones again, as far as the spots of this square can hold them. They belong to their dome: they are laid out by its own draw and in its own axes,
+// the same ones in every square, and grow, rise and go with it. (The heads that they make are the cloud's own shape: they are there with every edge switched off.)
+static const float HeadsApart = 0.72, HeadSize = 0.34, HeadsOut = 0.74, HeadsBare = 0.14;      // shares of the dome's half width: from one head to the next; how wide a head is (half); how far out its middle is; and how much narrower the dome itself gets for them
+
+uint HeadMix(uint h) { h ^= h >> 15; h *= 0x2C1B3C6Du; h ^= h >> 12; h *= 0x297A2D39u; return h ^ (h >> 15); }
+float4 HeadDraw(uint h) { return float4(h & 255, (h >> 8) & 255, (h >> 16) & 255, h >> 24) / 255.0; }
+
+// How far a ring has been turned, and the first of the two heads of it that are nearest to a way round it.
+float HeadTurn(uint own, uint ring) { return (HeadMix(own + ring * 0x9E3779B9u + 0x7A87448Bu) & 255) / 255.0; }
+float HeadFirst(float2 at, float turn, float many) { return floor(frac(atan2(at.y, at.x + 1e-5) / 6.2831853 + turn + 1.0) * many - 0.5); }
+
+void HeadOn(float d2, float z1, float r1, float4 zs[7], inout float4 got[7])
+{
+    [unroll] for (uint q = 0; q < 7; q++)
+        got[q] = max(got[q], r1 - sqrt(d2 + (zs[q] - z1) * (zs[q] - z1)));
+}
+
+// The heads of a round one whose middle is so far to the side of here and so high.
+void HeadsOfBall(float2 at, float middle, float radius, float heads, float margin, uint own, float4 zs[7], inout float4 got[7])
+{
+    float size = HeadSize * radius * heads;
+    [loop] for (uint ring = 0; ring < 4; ring++)
+    {
+        float t = (ring + 0.5) * HeadsApart, wide = radius * sin(t), z = middle + HeadsOut * radius * cos(t);
+        float many = max(round(6.2831853 * wide / (HeadsApart * 1.04 * radius)), 3.0), turn = HeadTurn(own, ring), first = HeadFirst(at, turn, many);
+        [loop] for (uint one = 0; one < (many < 5.0 ? 3u : 2u); one++)
+        {
+            float which = first + one;
+            float4 draw = HeadDraw(HeadMix(own + ring * 0x9E3779B9u + ((uint)(which + many) % (uint)many) * 0x632BE59Bu));
+            float angle = ((which + 0.5 + 0.44 * (draw.x - 0.5)) / many - turn) * 6.2831853, r1 = size * (0.74 + 0.52 * draw.y), out1 = HeadsOut * wide + (draw.w - 0.5) * 0.12 * radius;
+            float2 d = at - out1 * float2(cos(angle), sin(angle));
+            float d2 = dot(d, d);
+            [branch] if (r1 - sqrt(d2) > 0.5 * margin)
+                HeadOn(d2, z + (draw.z - 0.5) * 0.4 * size, r1, zs, got);
+        }
+    }
+}
+
+// The heads of a column, the same from its crown down its side: on their own axis where it leans.
+void HeadsOfColumn(float2 at, float2 lean, float radius, float height, float rv, float heads, float texel, float margin, uint own, float4 zs[7], inout float4 got[7])
+{
+    float side = height - rv, apart = HeadsApart * rv / sqrt(0.5 * (radius * radius + rv * rv)), size = HeadSize * rv * heads;
+    uint rings = min((uint)(1.5707963 / apart + max(side, 0.0) / (HeadsApart * rv)) + 1, 20);
+    [loop] for (uint ring = 0; ring < rings; ring++)
+    {
+        float t = (ring + 0.5) * apart, down = max(t - 1.5707963, 0.0) * rv, round1 = min(t, 1.5707963), up = saturate((side - down) / height);
+        float wide = radius * sin(round1) * (1.0 - 0.3 * up * up), z = side + HeadsOut * rv * cos(round1) - down;
+        // (None hangs out at the foot, which is level. And none that is out of reach of the heights drawn now.)
+        if (z < 0.3 * size || z - 1.6 * size + margin > zs[6].w || z + 1.6 * size - margin < zs[0].x)
+            continue;
+        float2 v = at - lean * z;
+        float many = max(round(6.2831853 * wide / (HeadsApart * 1.04 * rv)), 3.0), turn = HeadTurn(own, ring), first = HeadFirst(v, turn, many);
+        [loop] for (uint one = 0; one < (many < 5.0 ? 3u : 2u); one++)
+        {
+            float which = first + one;
+            uint h = HeadMix(own + ring * 0x9E3779B9u + ((uint)(which + many) % (uint)many) * 0x632BE59Bu);
+            float4 draw = HeadDraw(h);
+            float angle = ((which + 0.5 + 0.44 * (draw.x - 0.5)) / many - turn) * 6.2831853, r1 = size * (0.74 + 0.52 * draw.y), out1 = HeadsOut * wide + (draw.w - 0.5) * 0.12 * rv, z1 = z + (draw.z - 0.5) * 0.4 * size;
+            float2 d = v - out1 * float2(cos(angle), sin(angle));
+            float d2 = dot(d, d);
+            [branch] if (1.1 * r1 - sqrt(d2) > 0.5 * margin)
+            {
+                float again = smoothstep(0.8, 1.9, HeadSize * r1 / texel);
+                HeadOn(d2, z1, r1 * (1.0 - HeadsBare * again), zs, got);
+                [branch] if (again > 0.0)
+                    HeadsOfBall(d, z1, r1, again, margin, h, zs, got);
+            }
+        }
+    }
+}
+
 Targets PSDomes(Drawn i)
 {
     float2 m;
@@ -109,22 +193,43 @@ Targets PSDomes(Drawn i)
     bool ball = i.c.x > 0.5;
     float radius = i.a.w, height = i.b.w, rv = max(min(height, radius), 1.0), margin = ball ? -2.0 * i.c.w : -i.c.w, last = passE1.w;
     float off2 = dot(off, off), offLean = dot(off, i.b.xyz), lean2 = dot(i.b.xyz, i.b.xyz);
+    // (The corners of its square, out of its reach at every height.)
+    float far = radius * (1.0 + i.c.y) - margin + height * sqrt(lean2);
+    if (off2 > far * far)
+        discard;
+    // (Heads that the spots of this square cannot hold are not there, and those that they hardly can come out little by little.)
+    float heads = smoothstep(0.8, 1.9, HeadSize * rv / passY.y), bare = 1.0 - HeadsBare * heads;
     Targets o;
-    float4 k = float4(0, 1, 2, 3), got[7];
+    float4 k = float4(0, 1, 2, 3), got[7], zs[7];
     float most = -1e6, top = 0.0, count = 3.0 * SliceLayers(passY.x);
     [unroll] for (uint n = 0; n < 7; n++)
     {
-        float4 x = (k + (n + passY.z) * 3.0) / count, z = last * x * (SliceA + (1.0 - SliceA) * x), inside;
+        float4 x = (k + (n + passY.z) * 3.0) / count, z = last * x * (SliceA + (1.0 - SliceA) * x);
+        zs[n] = z;
         if (ball)
-        {
-            // (Outside a ball the distance is made to grow twice as fast, so that what it stands on has taken over again before its own square ends: it needs no wide one.)
-            inside = radius - sqrt(off2 + (z - height + radius) * (z - height + radius));
-            inside *= inside < 0.0 ? 2.0 : 1.0;
-        }
+            got[n] = radius * bare - sqrt(off2 + (z - height + radius) * (z - height + radius));
         else
-            inside = InsideAt(z, off2, offLean, lean2, radius, height, rv, i.c.y, i.c.z);
-        got[n] = max(inside, -4000.0 * nestH.z);       // (as far outside as it really is: the maps are cleared to this too)
-        float4 heights = inside > margin ? z + last * (SliceA + 1.6 * x) / count : 0.0;
+            got[n] = InsideAt(z, off2, offLean, lean2, radius * bare, height - (1.0 - bare) * rv, rv * bare, i.c.y, i.c.z);
+    }
+
+    [branch] if (heads > 0.0)
+    {
+        float3 way = i.a.xyz, east = normalize(float3(-way.z, 0.0, way.x + 1e-6)), north = cross(east, way);
+        float2 at = float2(dot(off, east), dot(off, north));
+        [branch] if (ball)
+            HeadsOfBall(at, height - radius, radius, heads, margin, asuint(i.c.z), zs, got);
+        else
+            HeadsOfColumn(at, float2(dot(i.b.xyz, east), dot(i.b.xyz, north)), radius, height, rv, heads, passY.y, margin, asuint(i.c.z), zs, got);
+    }
+
+    [unroll] for (uint e = 0; e < 7; e++)
+    {
+        float4 inside = got[e], x = (k + (e + passY.z) * 3.0) / count;
+        // (Outside a ball the distance is made to grow twice as fast, so that what it stands on has taken over again before its own square ends: it needs no wide one.)
+        if (ball)
+            inside *= inside < 0.0 ? 2.0 : 1.0;
+        got[e] = max(inside, -4000.0 * nestH.z);       // (as far outside as it really is: the maps are cleared to this too)
+        float4 heights = inside > margin ? zs[e] + last * (SliceA + 2.0 * (1.0 - SliceA) * x) / count : 0.0;
         most = max(most, max(max(inside.x, inside.y), max(inside.z, inside.w)));
         top = max(top, max(max(heights.x, heights.y), max(heights.z, heights.w)));
     }
@@ -227,16 +332,46 @@ Floors PSFloor(float4 at : SV_Position)
     float rise1 = swell * min(0.16 * sheet, 260.0 * nestH.z) * lerp(1.0, 0.6, air.Layered);
     // (And it rises from its rim inwards, so that the lumps of the cells there stand out of it and its edge is no wall.)
     sheet *= lerp(0.55, 1.0, closing);
-    o.a = float4(air.Base - nestH.y - 0.2 * rise1 * closing - min(sum.z, 0.04 * nestH.x), sheet + 1.2 * rise1, closing * (passX.z + nestT.w + 400.0 * nestH.z + 0.6 * sheet), max(smoothstep(0.86, 0.99, air.Low), air.Layered * smoothstep(0.5, 0.9, air.Low)));
+    // (Far off, and from far above, no sheet is drawn whole or not at all: there its cover is laid out evenly with the small cells', in every degree (below). What is seen as under a hundredth or so of the weather's depth is far.)
+    float far = length(way - passC1.xyz) * nestG.x, texel = passX.y * 2.0 / nestG.w, least = LeastSeen(far);
+    float farOn = smoothstep(0.010, 0.026, least / nestH.x);
+    o.a = float4(air.Base - nestH.y - 0.2 * rise1 * closing - min(sum.z, 0.04 * nestH.x), sheet + 1.2 * rise1, closing * (1.0 - farOn) * (passX.z + nestT.w + 400.0 * nestH.z + 0.6 * sheet), max(smoothstep(0.86, 0.99, air.Low), air.Layered * smoothstep(0.5, 0.9, air.Low)));
     // The wind along the maps' own axes.
     float3 east = flat > 1e-6 ? float3(-way.z, 0.0, way.x) / flat : float3(0, 0, 1), north = cross(east, way), wind = east * air.Wind.x + north * air.Wind.y;
     o.b = float4(dot(wind, passE1.xyz), dot(wind, passN1.xyz), air.Freeze - air.Base, swell);
     // What is too far off or too small to be drawn cell by cell: an even share of cloud that hides as much of the sky on the whole.
     float4 even = Curve(MapEven, place);
-    float far = length(way - passC1.xyz) * nestG.x, texel = passX.y * 2.0 / nestG.w;
     float2 drawn = 1.0 - smoothstep(passE.xy * 0.6, passE.xy, far), left = 1.0 - drawn * drawn;     // (they get narrower toward the end of their reach: CellRule.Shape)
-    left = max(left, smoothstep(0.35, 0.8, texel / max(passE.zw, 1.0)));
-    float fill = dot(even.xz, left), high = dot(even.xz * even.yw, left) / max(fill, 1e-4);
+    float2 out2 = abs(at.xy / passX.w * 2.0 - 1.0);
+    left = max(left, smoothstep(0.5, 1.1, SpotHere(max(out2.x, out2.y)) / max(passE.zw, 1.0)));
+    left = max(left, smoothstep(0.45, 1.0, 2.0 * least / max(passE.zw, 1.0)));       // (and those that would look too small from here are left out: CloudInterval.Join)
+    float fill = dot(even.xz, left), high = dot(even.xz * even.yw, left) / max(fill, 1e-4), cells = max(1.0 - exp(-fill), FarAll(least) * air.Low), deck = farOn * smoothstep(0.6, 0.97, air.Low) * min(air.Low, 0.985);
+    [branch] if (max(cells, deck) > 0.002)
+    {
+        high = max(lerp(high, sheet, saturate(deck / max(cells, 0.01))), 0.04 * nestH.x);      // (no thinner than that: where there is hardly any cloud its height is next to nothing, and between two spots a thick share and a great height came together)
+        // (What fills half the sky is not half as thick everywhere, it is lumps of the size of its cells with gaps between, and a deck has thin places: the noise here is as fine as those, stands on the planet and
+        // goes with the wind. It is as strong as cover that comes in lumps is uneven, and takes no cloud away on the whole.)
+        float3 on = way * nestG.x;
+        float uneven = 0.0, size = 6.5 * nestH.x, strong = 0.8;
+        [unroll] for (uint k = 0; k < 4; k++)
+        {
+            // (Four sizes, each two and a half times as fine as the last: as large as a patch of the largest cells, down to a single small one. What the spots cannot hold, or could not be told apart from so far, fades by the smaller copies of the noise.)
+            float copy = max(log2(max(1.4 * texel, 1.4 * least) * 128.0 / size), 0.0);
+            uneven += strong * (lerp(VeilNoise.SampleLevel(Tile, (on - wind * nestV.x) / size + 0.31 * (k + 1), copy).y, VeilNoise.SampleLevel(Tile, (on - wind * nestV.y) / size + float3(0.83, 0.12, 0.57) * (k + 1), copy).y, nestV.z) - 0.5);
+            size *= 0.4;
+            strong *= k == 0 ? 1.5 : 0.8;
+        }
+
+        float cover = max(cells, deck);
+        high *= exp(0.9 * uneven);
+        cover = saturate(cover + 2.0 * uneven * sqrt(cover * (1.0 - cover)) + 0.1 * swell * deck);
+        // (A deck is closed, but not equally thick: where its lumps are thin it lets some of the ground through. Where steady rain falls out of it it is thick everywhere.)
+        cover *= 1.0 - 0.6 * deck * smoothstep(0.05, 0.9, -uneven) * (1.0 - 0.7 * air.Steady);
+        // (And it is as white as it is deep: thin cloud lets what is under it show. Heaps have sides that lie in the shade, where an even share has none.)
+        cover *= lerp(0.75, 1.0, deck / max(max(cells, deck), 1e-3)) * (1.0 - 0.6 * exp(-high * exp(2.4 * uneven) / (0.06 * nestH.x)) * (1.0 - 0.8 * air.Steady));
+        fill = -log(1.0 - min(cover, 0.97));
+    }
+
     // (Looked through from above it hides 1 - exp(-fill): so it is fill thick over its whole height, whatever that is.)
     o.c = float4(fill / max(high * nestX.x, 1e-3) * step(1e-3, fill), high, air.Steady * saturate(1.0 + 0.9 * swell), air.Drizzle * saturate(1.0 + 0.5 * swell));
     o.d = float4(air.Dry, air.Snow, Ground.SampleLevel(Round, place, 0).r * passS.w, air.Dust);
@@ -265,9 +400,24 @@ float4 PSVeil(float4 at : SV_Position) : SV_Target
     float thick = smoothstep(0.0, 1.0, share);
     [branch] if (nestH.w > 0.5)
     {
+        // (The fibres' way is the wind's as it goes over as much of the sheet as can be seen from one place, a third of the planet's radius: four looks at a smaller copy of the wind, round the place. The wind at each spot
+        // turns about calm points and round storms, and fibres drawn along that looked like iron filings round a magnet. Where even the wide wind has no way, or hardly blows, there are none: small heads stand there by themselves.)
         float4 winds = ConditionWinds(place, 0.0);
-        float3 wind = ConditionAlong(way, winds.xy + winds.zw), blows = passE1.xyz * flow.x + passN1.xyz * flow.y;
-        float3 along = normalize(wind * (1.0 - anvil) / max(length(wind), 1.0) + blows / max(length(blows), 1e-4) * anvil + 1e-5);
+        float3 wind = 0.0;
+        float blown = 0.0;
+        [unroll] for (int k = 0; k < 4; k++)
+        {
+            float3 round1 = normalize(way + (passE1.xyz * (k < 2 ? 1.0 : -1.0) + passN1.xyz * (k == 0 || k == 3 ? 1.0 : -1.0)) * 0.14);
+            float4 there = ConditionWinds(ConditionPlace(round1), 4.0);
+            float3 goes = ConditionAlong(round1, there.xy + there.zw);
+            wind += goes * 0.25;
+            blown += length(goes) * 0.25;
+        }
+
+        wind -= way * dot(wind, way);
+        float drawn = lerp(smoothstep(0.4, 0.8, length(wind) / max(blown, 0.01)) * smoothstep(1.0, 4.0, length(wind)), 1.0, anvil);
+        float3 blows = passE1.xyz * flow.x + passN1.xyz * flow.y;
+        float3 along = normalize(wind * (1.0 - anvil) / max(length(wind), 0.1) + blows / max(length(blows), 1e-4) * anvil + passE1.xyz * 1e-3);
         along = normalize(along - way * dot(along, way));
         float3 rel = way * (nestG.x + o.y);
         // (Ice and nothing but ice is blown along by the wind up there; what an anvil is made of goes with its tower.)
@@ -275,9 +425,9 @@ float4 PSVeil(float4 at : SV_Position) : SV_Target
         float one = edgeOne[3].x, two = edgeTwo[3].x, strong = edgeOne[3].y / 1.2, spot = passX.y * 2.0 / passX.w, filled = min(share, 0.985);
         float a = 0.0, b = 0.0;
         [branch] if (nestV.z < 0.999)
-            a = VeilAt(rel - carried * nestV.x, along, way, filled, spot, one, two, nestF.z, strong, float3(0.13, 0.71, 0.47));
+            a = VeilAt(rel - carried * nestV.x, along, drawn, way, filled, spot, one, two, nestF.z, strong, float3(0.13, 0.71, 0.47));
         [branch] if (nestV.z > 0.001)
-            b = VeilAt(rel - carried * nestV.y, along, way, filled, spot, one, two, nestF.z, strong, float3(0.83, 0.29, 0.61));
+            b = VeilAt(rel - carried * nestV.y, along, drawn, way, filled, spot, one, two, nestF.z, strong, float3(0.83, 0.29, 0.61));
         thick = lerp(a, b, nestV.z);
         // (By its tower an anvil is solid ice, with no gaps.)
         thick = lerp(thick, 1.0, saturate(near * near * 1.3));

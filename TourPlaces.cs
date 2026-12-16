@@ -229,10 +229,11 @@ namespace WeatherSurfaces
             }
         }
 
-        /// <summary>Puts pictures on one sheet, two beside each other, each with its line under it.</summary>
-        public static void Sheet(string[] paths, string[] lines, string title, string into)
+        /// <summary>Puts pictures on one sheet, two beside each other, each `wide` across and with its line under it.</summary>
+        public static void Sheet(string[] paths, string[] lines, string title, string into, int wide)
         {
-            const int Wide = 640, Tall = 360, Under = 66, Head = 34, Gap = 8;
+            int Wide = wide, Tall = wide * 9 / 16, Under = wide < 900 ? 66 : 50;
+            const int Head = 34, Gap = 8;
             int rows = (paths.Length + 1) / 2;
             using (var sheet = new System.Drawing.Bitmap(2 * Wide + 3 * Gap, Head + rows * (Tall + Under + Gap) + Gap, System.Drawing.Imaging.PixelFormat.Format24bppRgb))
             using (System.Drawing.Graphics on = System.Drawing.Graphics.FromImage(sheet))
@@ -241,6 +242,7 @@ namespace WeatherSurfaces
             {
                 on.Clear(System.Drawing.Color.FromArgb(24, 24, 28));
                 on.TextRenderingHint = System.Drawing.Text.TextRenderingHint.AntiAlias;
+                on.InterpolationMode = System.Drawing.Drawing2D.InterpolationMode.HighQualityBicubic;
                 on.DrawString(title, big, System.Drawing.Brushes.White, Gap, 7f);
                 for (int n = 0; n < paths.Length; n++)
                 {
@@ -408,18 +410,30 @@ namespace WeatherSurfaces
                 Plain(into);
             }
 
-            // The deepest low the sun shines on (or the deepest there is, with the sun put over it): from 40 km up, from far with the whole planet, along its two fronts, and under its rain.
+            // How much of the country round a place, up to so far off, lies well under the cloud, 0 to 1: among mountains one sees slopes and no weather.
+            private float Open(Vector3 way, float metres)
+            {
+                float sum = 0f;
+                for (int k = 0; k < 24; k++)
+                {
+                    Vector3 here = Off(way, Toward(way, k * MathHelper.TwoPi / 12f), metres * (k < 12 ? 0.5f : 1f));
+                    sum += MathHelper.Clamp((_view.At(here).Base - Ground(here)) / (0.15f * _depth), 0f, 1f);
+                }
+
+                return sum / 24f;
+            }
+
+            // The strongest low there is, one over open country and one the sun shines on if two are nearly alike (otherwise the sun is put over it for the picture): from 40 km up, from far with the whole planet, along its two fronts, and under its rain.
             private void Lows(List<TourView> into)
             {
                 int best = -1;
-                float deepest = 0f;
-                for (int pass = 0; pass < 2 && best < 0; pass++)
-                    for (int n = 0; n < _air.LowCount; n++)
-                    {
-                        Low low = _air.Lows[n];
-                        float blows = low.Want * MathHelper.Clamp(low.Grown, 0f, 1f);
-                        if (blows > deepest && (pass == 1 || Vector3.Dot(low.At, _sun) > 0.35f)) { deepest = blows; best = n; }
-                    }
+                float deepest = 0f, counted = 0f;
+                for (int n = 0; n < _air.LowCount; n++)
+                {
+                    Low low = _air.Lows[n];
+                    float blows = low.Want * MathHelper.Clamp(low.Grown, 0f, 1f), counts = blows * (Vector3.Dot(low.At, _sun) > 0.35f ? 1f : 0.7f) * (0.4f + 0.6f * Open(low.At, 2.5f * low.Size * _air.TourSizes * _low));
+                    if (counts > counted) { counted = counts; deepest = blows; best = n; }
+                }
 
                 Vector3 sun = _sun, at = _sun;
                 string put = "";
@@ -432,7 +446,7 @@ namespace WeatherSurfaces
                     put = lifted ? " (It is night there: the sun was put over it for the picture.)" : "";
                 }
 
-                string told = best >= 0 ? N(" Its strongest wind {0:0} m/s, {1:0} km from its middle.", deepest, size / 1000f) : "";
+                string told = best >= 0 ? N(" Its strongest wind {0:0} m/s, {1:0} km from its middle; {2} lows on the planet.", deepest, size / 1000f, _air.LowCount) : "";
                 Vector3 look = Flat(Toward(at, 0f) - Flat(sun, at) * 0.6f, at), foot = Off(at, look, -23000f);
                 Vector3 to = Vector3.Normalize(at * _low - foot * (_low + 40000f));
                 Put(into, "low", best >= 0 ? "The deepest low, from 40 km up" : "There is no low: the middle of the day's side, from 40 km up", foot, 40000f, to, sun, at, told + put);
@@ -453,7 +467,8 @@ namespace WeatherSurfaces
                             if (off < 0.5f * size || off > 4f * size || _air.Cover[i] < 0.5f)
                                 return 0f;
                             float brings = Brings(i % Globe.W, i / Globe.W, out _);
-                            return (cold == 1 ? -brings : brings) * _air.Front[i] * _air.Cover[i];
+                            // (Over low land: among mountains one sees a slope and no front.)
+                            return (cold == 1 ? -brings : brings) * _air.Front[i] * _air.Cover[i] * MathHelper.Clamp((_view.At(way).Base - _air.Land.Height[i]) / (0.15f * _depth), 0.02f, 1f);
                         }, out Vector3 front))
                         continue;
                     Globe.Place(front, Globe.W, Globe.H, out float fx, out float fy);
@@ -474,11 +489,14 @@ namespace WeatherSurfaces
                     Put(into, cold == 1 ? "cold" : "warm", cold == 1 ? "Along its cold front, 2 km away at the cloud's height" : "Along its warm front, 2 km away at the cloud's height", stands, height, Pitched(looks, stands, -1f), light, front, lit ? " (The sun was lifted for the picture.)" : "");
                 }
 
-                if (Best((i, way, up, morning) =>
-                    {
-                        float off = (way - at).Length() * _low;
-                        return off < 4.5f * size && _air.Cover[i] > 0.8f && _air.Land.Height[i] < _view.At(way).Base - 500f && _air.Land.Steep[i] < 0.35f ? _air.Steady[i] : 0f;
-                    }, out Vector3 wet))
+                // (Rain and not snow. Round a low far from the equator there may be none: then wherever on the planet it rains hardest.)
+                float Rains(int i, Vector3 way)
+                {
+                    Condition c = _view.At(way);
+                    return _air.Steady[i] > 0.15f && c.Snow < 0.3f && _air.Cover[i] > 0.8f && _air.Land.Height[i] < c.Base - 500f && _air.Land.Steep[i] < 0.35f ? _air.Steady[i] : 0f;
+                }
+
+                if (Best((i, way, up, morning) => (way - at).Length() * _low < 4.5f * size ? Rains(i, way) : 0f, out Vector3 wet) || Best((i, way, up, morning) => Rains(i, way) * (up > 0.3f ? 1f : 0.5f), out wet))
                 {
                     Vector3 light = Lifted(wet, 25f, out bool lit), way = Conditions.North(wet);
                     float least = 1e9f;
@@ -572,10 +590,19 @@ namespace WeatherSurfaces
 
                 if (!Best((i, way, up, morning) => morning && up > 0.04f && up < 0.35f ? Wide(i) - 0.15f : 0f, out Vector3 at) && !Best((i, way, up, morning) => up > 0.04f ? Wide(i) - 0.1f : 0f, out at))
                     return;
-                Vector3 foot = Stand(at, 3500f, _sun, out Vector3 look);
-                float floor = Math.Max(Of(_air.Floor, foot), Of(_air.Floor, at));
-                Put(into, "fog", "Fog in the morning, from over it", foot, Math.Max(floor + 0.04f * _depth + 130f, Ground(foot) + 60f), Pitched(look, foot, -3f), _sun, at);
-                Put(into, "infog", "In the same fog", at, Math.Max(Ground(at) + 10f, floor + 40f), Pitched(look, at, 3f), _sun, at);
+                // From over the fog itself, along it, with no hill between that is as high as its top.
+                Condition lies = _view.At(at);
+                float top = WeatherKinds.SheetTop(ref lies), least = 1e9f;
+                Vector3 foot = at, look = Conditions.North(at);
+                for (int k = 0; k < 24; k++)
+                {
+                    Vector3 back = Toward(at, k * MathHelper.TwoPi / 24f), here = Off(at, back, 2000f), to = Flat(at - here, here);
+                    float costs = 3f * MathHelper.Clamp((Highest(here, to, 5000f) - top + 0.015f * _depth) / (0.02f * _depth), 0f, 2f) - 2f * _view.At(here).Low - _view.At(Off(at, to, 2500f)).Low + Math.Abs(Vector3.Dot(to, Flat(_sun, here)) + 0.2f);
+                    if (costs < least) { least = costs; foot = here; look = to; }
+                }
+
+                Put(into, "fog", "Fog in the morning, from over it", foot, Math.Max(top + 0.05f * _depth, Ground(foot) + 60f), Pitched(look, foot, -8f), _sun, at);
+                Put(into, "infog", "In the same fog", at, Math.Max(Ground(at) + 10f, Of(_air.Floor, at) + 40f), Pitched(look, at, 3f), _sun, at);
             }
 
             private void Plain(List<TourView> into)

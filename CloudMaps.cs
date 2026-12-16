@@ -174,7 +174,7 @@ namespace WeatherSurfaces
         private static long _evenOf = -1;
         private static Device _device;
         private static bool _shifts;        // the driver does not do recorded drawing itself (see Sent.Send)
-        private static float _half, _outward, _baseRef;
+        private static float _half, _outward, _baseRef, _above;     // (_above: how high the camera is over the lowest clouds, metres)
         private static double _clock;
         private static int _turn;
         private static bool _good;
@@ -246,7 +246,8 @@ namespace WeatherSurfaces
                 float big = view.Depth / CellRule.StockDepth, height = (float)(far - view.LowGround), half = HalfFor(view, far, big);
                 bool other = half != _half;
                 _half = half;
-                CloudInterval now = CloudCells.Step(view, foot, Math.Max(height - view.Floor, 0f), half, Levels, wait || !_good);
+                _above = Math.Max(height - view.Floor, 0f);
+                CloudInterval now = CloudCells.Step(view, foot, _above, half, Levels, wait || !_good);
                 if (now == null)
                     return _good = false;
                 SendOn(device, context, now, wait || !_good);
@@ -378,11 +379,15 @@ namespace WeatherSurfaces
                 Nest[38 + k] = new Vector4(q.ShearE * since, q.ShearN * since, 0f, 0f);
             }
 
-            // Which is the first square where small cloud is laid out as an even share (PSFloor): where its spots are too coarse for the small cells, or where those end.
+            // Which is the first square where some of the cloud is laid out as an even share (PSFloor): where its spots are too coarse for the small cells or for the rim of a deck, where the small cells end, or where it is seen from so far that they are left out.
             int even = Levels;
             for (int k = Levels - 1; k >= 0; k--)
-                if (2f * _half * (1 << k) / Texels > 0.35f * 0.3f * 0.16f * view.Depth || _half * (1 << k) * 1.42f > 0.6f * _shown.Reach[0])
+            {
+                double half = _half * (1 << k), far = half * 1.42;
+                if (2.0 * half / Texels > 0.023 * view.Depth || far > 0.6 * _shown.Reach[0] || 0.0018 * Math.Sqrt(far * far + (double)_above * _above) > 0.0095 * view.Depth)
                     even = k;
+            }
+
             // (The fibres of the high sheet are drawn out to some six kilometres where the weather is as deep as the stock planet's: the number is the Ice look's, how many times its streaks are as long as wide.)
             Nest[37] = new Vector4(even, FineSquares, 1750f * Math.Max(CloudLooks.Now[3][10], 0.2f) * big, 0f);
             Turns(_clock, VeilRound, 0.35f, out one, out two, out inTwo);
@@ -466,7 +471,7 @@ namespace WeatherSurfaces
             lean = lean.LengthSquared() > 1e-4f ? Vector2.Normalize(lean) : new Vector2(1f, 0f);
             var data = new PassData
             {
-                X = new Vector4(since, half, margin, texels), Y = new Vector4(level, texel, from, 0f), S = new Vector4(lean.X, lean.Y, trail, groundLift),
+                X = new Vector4(since, half, margin, texels), Y = new Vector4(level, texel, from, _above), S = new Vector4(lean.X, lean.Y, trail, groundLift),
                 E = new Vector4(_shown.Reach[0], _shown.Reach[1], 0.3f * 0.16f * depth, 0.3f * 0.45f * depth),
             };
             context.UpdateSubresource(ref data, _pass);
@@ -618,7 +623,10 @@ namespace WeatherSurfaces
 
         // The noise that the high sheet is made of (CloudVeil.hlsl), with smaller copies, so that a look can be as wide as the stretch of a fibre it stands for. Made from the sky's own block:
         // in x the heads, worked out first and averaged then (the mean of the heads is not the head of the mean), in y its even noise as it is.
-        private static void MakeVeil(Device device, byte[] puff)
+        // Worked out once, beside the sky's block and not on the drawing thread: without a device that is all that is done. (The textures are made again each time the weathers are switched.)
+        private static readonly byte[][] VeilMade = new byte[VeilCopies][];
+
+        internal static void MakeVeil(Device device, byte[] puff)
         {
             var boxes = new DataBox[VeilCopies];
             var held = new GCHandle[VeilCopies];
@@ -627,28 +635,13 @@ namespace WeatherSurfaces
             {
                 for (int copy = 0, side = VeilSide; copy < VeilCopies; copy++, side /= 2)
                 {
-                    var next = new byte[side * side * side * 2];
-                    if (copy == 0)
-                        for (int n = 0; n < side * side * side; n++)
-                        {
-                            float head = MathHelper.Clamp((puff[n * 4 + 2] / 255f - 0.36f) * 2.6f, 0f, 1f);
-                            next[n * 2] = (byte)(head * head * MathHelper.Clamp(puff[n * 4] / 255f * 3f - 0.6f, 0f, 1f) * 255f + 0.5f);
-                            next[n * 2 + 1] = puff[n * 4 + 3];
-                        }
-                    else
-                        for (int z = 0; z < side; z++)
-                            for (int y = 0; y < side; y++)
-                                for (int x = 0; x < side * 2; x++)
-                                {
-                                    int row = side * 4, sheet = side * side * 8, at = z * 2 * sheet + y * 2 * row + (x >> 1) * 4 + (x & 1);
-                                    next[(z * side + y) * side * 2 + x] = (byte)((now[at] + now[at + 2] + now[at + row] + now[at + row + 2] + now[at + sheet] + now[at + sheet + 2] + now[at + sheet + row] + now[at + sheet + row + 2] + 4) / 8);
-                                }
-
-                    now = next;
+                    now = VeilMade[copy] ?? (VeilMade[copy] = VeilAt(copy, side, puff, now));
                     held[copy] = GCHandle.Alloc(now, GCHandleType.Pinned);
                     boxes[copy] = new DataBox(held[copy].AddrOfPinnedObject(), side * 2, side * side * 2);
                 }
 
+                if (device == null)
+                    return;
                 _veil = new Texture3D(device, new Texture3DDescription
                 {
                     Width = VeilSide, Height = VeilSide, Depth = VeilSide, MipLevels = VeilCopies, Format = Format.R8G8_UNorm, Usage = ResourceUsage.Immutable, BindFlags = BindFlags.ShaderResource,
@@ -661,6 +654,27 @@ namespace WeatherSurfaces
                     if (one.IsAllocated)
                         one.Free();
             }
+        }
+
+        private static byte[] VeilAt(int copy, int side, byte[] puff, byte[] now)
+        {
+            var next = new byte[side * side * side * 2];
+            if (copy == 0)
+                for (int n = 0; n < side * side * side; n++)
+                {
+                    float head = MathHelper.Clamp((puff[n * 4 + 2] / 255f - 0.36f) * 2.6f, 0f, 1f);
+                    next[n * 2] = (byte)(head * head * MathHelper.Clamp(puff[n * 4] / 255f * 3f - 0.6f, 0f, 1f) * 255f + 0.5f);
+                    next[n * 2 + 1] = puff[n * 4 + 3];
+                }
+            else
+                for (int z = 0; z < side; z++)
+                    for (int y = 0; y < side; y++)
+                        for (int x = 0; x < side * 2; x++)
+                        {
+                            int row = side * 4, sheet = side * side * 8, at = z * 2 * sheet + y * 2 * row + (x >> 1) * 4 + (x & 1);
+                            next[(z * side + y) * side * 2 + x] = (byte)((now[at] + now[at + 2] + now[at + row] + now[at + row + 2] + now[at + sheet] + now[at + sheet + 2] + now[at + sheet + row] + now[at + sheet + row + 2] + 4) / 8);
+                        }
+            return next;
         }
 
         private static void Make(Device device, byte[] puff)

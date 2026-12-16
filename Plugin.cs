@@ -139,6 +139,12 @@ namespace WeatherSurfaces
             GroundRecord.Update();
             Perf.Took("game: ground record", t);
             t = Perf.Now();
+            RainTops.Update();
+            Perf.Took("game: the ground over the rain", t);
+            t = Perf.Now();
+            RainStops.Update();
+            Perf.Took("game: the blocks over the rain", t);
+            t = Perf.Now();
             Lights.UpdateGame();
             Perf.Took("game: lamps", t);
 
@@ -195,7 +201,7 @@ namespace WeatherSurfaces
                 if (now - _shelterNoted < 10 * System.Diagnostics.Stopwatch.Frequency || MyAPIGateway.Session == null || WeatherState.StrengthHere <= 0f)
                     return;
                 _shelterNoted = now;
-                string said = (Scene.Status() + " | " + ShelterFeed.RoomStatus + " | " + Sky.FallsStatus).Replace('\n', '|');
+                string said = (Scene.Status() + " | " + ShelterFeed.RoomStatus + " | " + RainStops.Status + " | " + RainTops.Status + " | " + Sky.FallsStatus).Replace('\n', '|');
                 if (said == _shelterSaid)
                     return;
                 _shelterSaid = said;
@@ -287,6 +293,8 @@ namespace WeatherSurfaces
                 Log("unload: patches removed; releasing render resources");
                 ShelterFeed.Dispose();
                 Scene.Reset();
+                RainTops.Reset();
+                RainStops.Reset();
                 GroundRecord.Reset();
                 Planets.Reset();
                 Resolved.Reset();

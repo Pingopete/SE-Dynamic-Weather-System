@@ -68,8 +68,8 @@ namespace WeatherSurfaces
         public static float FrontWide = 0.6f;                       // depths: over how far round its line a cold front tells. The largest heaps stand 1.1 depths apart, and most would miss a narrower one.
         public static float ColdSinks = 3f;                         // how hard the cold air sinks and spreads behind the line: that clears the sky there for some two or three depths
         public static float FrontLifts = 1.8f;                      // rising air before a strong cold front, on top of what any front gives
-        public static float FrontRaises = 0.14f;                    // depths that the lid is raised there for each g/kg the air holds: heaps under it get high enough to rain
-        public static float FrontFeeds = 3f;                        // K that low air is worth more there for each g/kg it holds: the warmest and wettest of it goes first, and here and there breaks through
+        public static float FrontRaises = 0.12f;                    // depths that the lid is raised there for each g/kg the air holds: heaps under it get high enough to rain. It is the lid alone that rises, not the stirred layer: that keeps for an hour and more, and left grey drizzle behind every front on a long day
+        public static float FrontFeeds = 5f;                        // K that low air is worth more there for each g/kg it holds: the warmest and wettest of it goes first, and here and there breaks through
     }
 
     /// <summary>The owner's hand on the mechanisms: each 1 as the planet gives it, 0 for none of it. (They come in by Take: AirControls.cs.)</summary>

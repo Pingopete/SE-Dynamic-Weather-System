@@ -34,19 +34,20 @@ float VeilTails(float3 at, float3 along, float3 aside, float size, float tail, f
     return sum / weight;
 }
 
-// How thick the sheet is at a place, 0 to about 1. rel: the place from the planet's middle, at the sheet's height, carried back by the wind already; along: the way its fibres are drawn, one long; up;
+// How thick the sheet is at a place, 0 to about 1. rel: the place from the planet's middle, at the sheet's height, carried back by the wind already; along: the way its fibres are drawn, one long; drawn: 1 where they are, 0 where the air has no way there; up;
 // share: of the sky that is filled there; spot: how wide a spot of the map is, metres (nothing finer is drawn); one, two: metres to a block of the long fibres' heads and of the fine ones'.
-float VeilAt(float3 rel, float3 along, float3 up, float share, float spot, float one, float two, float tail, float strong, float3 off)
+float VeilAt(float3 rel, float3 along, float drawn, float3 up, float share, float spot, float one, float two, float tail, float strong, float3 off)
 {
     float3 aside = cross(up, along);
     // (Great patches: here the fibres are long, there small heads stand by themselves in flocks; here the sheet is thicker, there thinner; and the tails bend one way or the other. All of them
     // from the smaller copies of the noise, so that they change over many kilometres and nowhere quickly. The same two looks push the heads about by up to half a block: a block that comes
     // again and again stands in rows else.)
     float2 wide = VeilNoise.SampleLevel(Tile, rel / (one * 9.0) + off.zxy, 2.5), wider = VeilNoise.SampleLevel(Tile, rel / (one * 14.0) + off.yzx, 3.0);
-    float flocks = smoothstep(0.55, 0.68, wide.y), longer = lerp(1.0, 0.1, flocks), bend = (wider.y - 0.5) * 2.2;
+    float flocks = max(smoothstep(0.55, 0.68, wide.y), 1.0 - drawn), longer = lerp(1.0, 0.1, flocks), bend = (wider.y - 0.5) * 2.2;
     float patches = (VeilNoise.SampleLevel(Tile, rel / (one * 5.0) + off.yzx + 0.4, 1.0).y - 0.5) / 0.14;
     float3 at = rel + (along * (wide.y - 0.5) + aside * (wider.y - 0.5)) * (2.2 * one);
-    float a = (VeilTails(at, along, aside, one, tail, bend, 0.055 * one, spot, off) - VeilLong.x) / VeilLong.y;
+    float2 large = lerp(VeilHeads, VeilLong, drawn * drawn);
+    float a = (VeilTails(at, along, aside, one, tail * lerp(0.1, 1.0, drawn), bend, 0.055 * one, spot, off) - large.x) / large.y;
     float2 fine = lerp(VeilFine, VeilHeads, flocks * flocks);
     float b = (VeilTails(at, along, aside, two, 0.4 * tail * longer, bend, 0.13 * two, spot, off.yzx + 0.21) - fine.x) / fine.y;
     // (The fuller the sky, the more even the sheet: a full one is a veil with faint fibres in it, and no net with holes.)

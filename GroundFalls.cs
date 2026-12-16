@@ -39,9 +39,14 @@ namespace WeatherSurfaces
                 public Vector4 Lift(float u, float v, int block) => block <= 4 ? Of.LiftAt(Of._near, Of._nearBlock, u, v) : Of.LiftAt(Of._far, Of._farBlock, u, v);
             }
 
+            /// <summary>For the check of the ground record: what comes down at a place, in place of what is drawn. Null in the game.</summary>
+            internal static Func<Vector3, float> Pretend;
+
             /// <summary>Takes up the weather as it is being drawn now. False: there is none to go by (the sky has not been drawn yet, or its noise is not made).</summary>
             public bool Take(Resolved use)
             {
+                if (Pretend != null)
+                    return true;
                 Task<byte[]> making = _puffMaking;
                 if (!RainPlanet(out _, out _low) || making == null || making.Status != TaskStatus.RanToCompletion)
                     return false;
@@ -63,6 +68,8 @@ namespace WeatherSurfaces
             /// <summary>How hard it comes down on the ground in a direction from the planet's middle, 0 to 1, rain or snow.</summary>
             public float On(Vector3 way)
             {
+                if (Pretend != null)
+                    return Pretend(way);
                 float u = (float)(Math.Atan2(way.Z, way.X) / (Math.PI * 2.0) + 0.5), v = (float)(0.5 - Math.Asin(MathHelper.Clamp(way.Y, -1f, 1f)) / Math.PI);
                 float ground = _low + LiftAt(_near, _nearBlock, u, v).X * WeatherMap.GroundLift;
                 return Sat(FallsAt(_look, _use, _puff, way * ground, _low, _drift, out _, out _) * _use.PrecipDensity);
@@ -72,7 +79,10 @@ namespace WeatherSurfaces
             private Vector4 MapAt(float u, float v, int plane)
             {
                 int start = plane * Cells4;
-                float x = u * Wide - 0.5f, y = MathHelper.Clamp(v * Tall - 0.5f, 0f, Tall - 1.001f);
+                float x = u * Wide - 0.5f, y = v * Tall - 0.5f;
+                // (Written so that what is not a number comes to nought too: MathHelper.Clamp lets it through, and the bytes are read by
+                // a pointer, where nobody could catch it. Across it does no harm: whatever whole number comes of it is brought into the row.)
+                y = y > 0f ? Math.Min(y, Tall - 1.001f) : 0f;
                 int x0 = (int)Math.Floor(x), y0 = (int)y;
                 float fx = x - x0, fy = y - y0;
                 int xa = ((x0 % Wide) + Wide) % Wide, xb = (xa + 1) % Wide, top = start + y0 * Wide * 4, under = top + Wide * 4;
