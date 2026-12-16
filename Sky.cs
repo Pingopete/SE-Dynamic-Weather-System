@@ -5981,6 +5981,8 @@ float4 PSVolumeCopy(VOut i) : SV_Target
         {
             foreach (string one in new[] { "VS:vs_5_0", "PSWalk:ps_5_0", "PSKeep:ps_5_0", "PSDraw:ps_5_0", "PSShade:ps_5_0", "PSLay:ps_5_0", "PSProbe:ps_5_0", "PSGather:ps_5_0", "PSHere:ps_5_0", "PSRainMap:ps_5_0", "PSRainMost:ps_5_0", "PSRain:ps_5_0", "PSSoft:ps_5_0", "PSVolume:ps_5_0", "PSVolumeCopy:ps_5_0", "PSAirFill:ps_5_0", "PSAirCopy:ps_5_0", "PSCells:ps_5_0", "PSCellSeats:ps_5_0", "PSSpan:ps_5_0", "PSSpanDown:ps_5_0", "PSShapeFill:ps_5_0", "PSBlocks:ps_5_0" })
                 ShadersOf(one, into);
+            RainDrops.Shaders(OldText, into);
+            RainDrops.Shaders(NewText, into);
             ConditionsCard.Shaders(into);
             CloudMaps.Shaders(into);
         }
@@ -8223,6 +8225,8 @@ float4 PSVolumeCopy(VOut i) : SV_Target
                 _fallen = (_fallen + down * Materials.Seen(use, _flakes, m => m.Pace) * seconds) % 1024.0;
                 _rainWay = new Vector4(through.LengthSquared() > 0.01f ? Vector3.Normalize(through) : -up,
                     Materials.Seen(use, _flakes, m => m.LampLit));
+                RainDrops.Move(new Vector3(Vector3.Dot(moved, east), Vector3.Dot(moved, north), Vector3.Dot(moved, up)),
+                    new Vector3(leanWhole.X, leanWhole.Y, -1f) * (down * Materials.Seen(use, _flakes, m => m.Pace)), seconds);
 
                 // A drop is seen as a streak as long as it falls while the eye takes one look: about a thirtieth of a second.
                 // (A flake, falling a metre or two a second, goes five centimetres or so in that time: a soft dot a little drawn out
@@ -8719,6 +8723,7 @@ float4 PSVolumeCopy(VOut i) : SV_Target
                             if (TestDropsTrue > 0.5f)
                                 TestFalls(use, ref frame, instead);
                             Constants data = Pack(use, ref frame, instead);
+                            TestLamps(ref data);
                             // For trying the rain's shadow without the game: a made-up grid of 2.5 m cells round the camera with a roof over one half of it.
                             data.RoomA0 = new Vector4(east / 2.5f, 8f);
                             data.RoomA1 = new Vector4(out_ / 2.5f, 4f);
@@ -8999,6 +9004,7 @@ float4 PSVolumeCopy(VOut i) : SV_Target
                         context.Draw(3, 0);
                         context.PixelShader.SetShaderResource(13, null);
                         context.PixelShader.SetShaderResource(12, null);
+                        TestDropsRun(device, context, use, picture, target, solidView, roofView, kept, new Vector2(lensX, lensY), new[] { east, north, out_ }, shot);
                         roofView?.Dispose();
                         roof?.Dispose();
                         context.PixelShader.SetShaderResource(4, null);
@@ -9878,6 +9884,8 @@ float4 PSVolumeCopy(VOut i) : SV_Target
                 _keep = new PixelShader(device, keep.Bytecode);
                 _draw = new PixelShader(device, draw.Bytecode);
             }
+
+            DropsMake(device);
 
             _constants = new Buffer(device, new BufferDescription(sizeof(Constants), ResourceUsage.Default, BindFlags.ConstantBuffer, CpuAccessFlags.None, ResourceOptionFlags.None, 0));
 
@@ -10910,6 +10918,7 @@ private static readonly int[][] PixelOrder = MakeOrders(8);
             CloudMaps.Release();
             CloudCells.Clear();
             ConditionsCard.Release();
+            RainDrops.Release();
             VolumeRelease();
             CellsRelease();
             SpanRelease();
