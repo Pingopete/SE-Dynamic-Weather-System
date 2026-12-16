@@ -16,7 +16,7 @@ namespace WeatherSurfaces
     internal static class WeatherNow
     {
         /// <summary>How many lines there are at the most, and how many letters a line has at the most. (The menu leaves room for so many.)</summary>
-        public const int Lines = 8, Wide = 118;
+        public const int Lines = 9, Wide = 118;
 
         private static CultureInfo Plain => CultureInfo.InvariantCulture;
 
@@ -167,10 +167,25 @@ namespace WeatherSurfaces
             return day + clock + (up ? "does not set." : "does not rise.");
         }
 
+        // The weather comes round to a control that was moved by itself, and that takes time. Measured (tools\controls-check.ps1 -Soon): half of what
+        // it does is there after some 0.6 of the time air takes to go one radius of the planet, nine tenths after this many of them.
+        private const float ComesRound = 2.4f;
+
         private static string Time(WeatherMap.AtWork work, double rate)
         {
-            string step = "a step of it is " + work.Step.ToString("0", Plain) + " s and takes " + work.Takes.ToString("0", Plain) + " ms";
-            return rate > 0.0 ? "The weather's time goes " + (rate < 10.0 ? rate.ToString("0.#", Plain) : rate.ToString("#,0", Plain)) + " times as fast as yours: " + step + "." : "The weather's time is held (Time speed 0); " + step + ".";
+            string step = ": a step of it is " + work.Step.ToString("0", Plain) + " s and takes " + work.Takes.ToString("0", Plain) + " ms. ";
+            if (!(rate > 0.0))
+                return "The weather's time is held (Time speed 0)" + step + "What you move below shows when it goes on.";
+            // (At a Time speed of 1 that is hours of the player's own. Somebody who does not know it takes the control for broken.)
+            double shows = ComesRound * work.Crossing / rate;
+            return "The weather's time goes " + (Math.Abs(rate - 1.0) < 0.05 ? "as fast as yours" : (rate < 10.0 ? rate.ToString("0.#", Plain) : rate.ToString("#,0", Plain)) + " times as fast as yours") + step
+                + "What you move below shows in full after about " + Long(shows) + (shows > 900.0 ? "; turn Time speed up to see it sooner." : ".");
+        }
+
+        // So many seconds, as one says them.
+        private static string Long(double seconds)
+        {
+            return seconds < 90.0 ? "a minute" : seconds < 5400.0 ? (seconds / 60.0).ToString("0", Plain) + " min" : seconds < 129600.0 ? (seconds / 3600.0).ToString("0", Plain) + " h" : (seconds / 86400.0).ToString("0", Plain) + " days";
         }
     }
 }
