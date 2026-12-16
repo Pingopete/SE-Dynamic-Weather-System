@@ -241,7 +241,7 @@ float4 PSAsk(VOut i) : SV_Target
     public static void Check(Assembly plugin, bool hardware)
     {
         Type sky = plugin.GetType("WeatherSurfaces.Sky", true);
-        string source = (string)sky.GetField("ShaderSource", All).GetValue(null) + Asks;
+        string source = (string)sky.GetProperty("NewText", All).GetValue(null) + Asks;
         _constants = sky.GetNestedType("Constants", All);
         _size = Marshal.SizeOf(_constants);
         _filled = new float[_size / 4];

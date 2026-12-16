@@ -818,7 +818,7 @@ void CSStopCheck(uint3 id : SV_DispatchThreadID)
         private static float[] Ask(Device device, int grids, ulong[] cells, int wide, int high, int deep, Vector4[] places, int rounds, out double ms)
         {
             DeviceContext context = device.ImmediateContext;
-            string text = Sky.TextOfShaders + Question;
+            string text = Sky.NewText + Question;
             string failed = ShaderBin.CompileEach(new[] { new[] { text, "CSStopCheck", "cs_5_0" } });
             if (failed != null)
                 throw new InvalidOperationException(failed);
