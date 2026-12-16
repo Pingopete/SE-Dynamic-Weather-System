@@ -221,6 +221,8 @@ static float3 LookTint = 1.0;       // (for the view that colours the cloud by i
 // What else the last place asked about was, for the walk (CloudWalk.hlsl): how far inside the surface it is, edges and all, metres (less than nothing: so far outside, or nearly);
 // how far it certainly is to any cloud; how many metres it is from nothing to solid there, and how thick its solid cloud is.
 static float CloudIn = -1e4, CloudFree = 0.0, CloudHard = 30.0, CloudFull = 1.0;
+// How far on a look may go at the most so as not to pass over a layer of cloud that is too thin, too small or too far to be drawn one by one: into it by a quarter of its depth.
+static float CloudThin = 1e9;
 
 // The asker is looking for cloud and not at it: edges that stand out of the bare shape further than they hardly ever do are passed over.
 static bool LookSeeks = false;
@@ -256,8 +258,14 @@ float EvenAt(Place a)
 // The cloud at a place together with that share. Where the share is the thicker of the two the walk is told that there is no surface to look for; and nobody may go over it because the nearest whole cloud is far off.
 float WithThin(float cloud, float thin, Place a)
 {
+    CloudThin = 1e9;
     if (a.even.x > 0.00005)
-        CloudFree = min(CloudFree, max(max(a.z - a.even.y, -a.z), 0.0));
+    {
+        float off = max(max(a.z - a.even.y, -a.z), 0.0);
+        CloudFree = min(CloudFree, off);
+        CloudThin = off + 0.25 * a.even.y;
+    }
+
     [branch] if (thin > 0.00002 && thin > cloud)
     {
         CloudIn = 0.0;
