@@ -190,8 +190,10 @@ void DustOn(VOut i, inout Rained o)
     float3 sunThrough = exp(-slant * float3(0.75, 1.0, 1.4));
     // (What comes down through thick dust is not only the sun that got through untouched: dust stops little and sends most of
     // it on, over and over, so a dust storm is bright and not dark. That light is taken as going down a quarter as fast, and
-    // dust keeps back more blue than red each time, so it goes orange, and red with the sun low.)
-    float3 sunSpread = 0.65 * exp(-0.25 * slant * float3(0.6, 1.0, 1.7));
+    // dust keeps back more blue than red each time, so it goes orange, and red with the sun low. With the sun low it also
+    // comes in from the side and through the thinner top of the dust, not only down the long slant: so its slant is
+    // taken as if the sun stood at least fifteen degrees up.)
+    float3 sunSpread = 0.65 * exp(-0.25 * min(above / max(dot(sun.xyz, up), 0.26), 30.0) * float3(0.5, 1.0, 1.9));
     float3 skyOn, groundOn;
     AllRound(relP, skyOn, groundOn);
     float below = min(UnderCloud(relP, 0.0), 1.0 - 0.85 * trust2.y * (1.0 - Passes(shade)));
