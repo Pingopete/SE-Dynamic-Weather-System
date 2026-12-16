@@ -18,7 +18,10 @@ float OneUpTo(float begins, float middle, float hides, float z);        // (Clou
 
 float4 DrawCutOne(int2 at)
 {
-    at = clamp(at, int2(0, 0), int2(drawGrid.xy) - 1);
+    // (The last corner of each row and column lies at or past the window's edge, where the map's Cut pass lays no leaf: its pixel's middle is
+    // outside the viewport. It takes the cut of the corner inside it. Read as it was, it gave no weight, so everything to the near rays, and
+    // the least of 3 x 3 spread that a corner further in: a frame 16 to 32 pixels wide round the right and bottom edges, the joiner's, 16 December.)
+    at = clamp(at, int2(0, 0), int2(drawGrid.xy) - 2);
     float4 s = DrawCutSum.Load(int3(at, 0));
     float lack = saturate(1.0 - s.w);
     // (Weight a little over one where two leaves overlap at a border: taken as it is. What lacks is given to the near rays.)

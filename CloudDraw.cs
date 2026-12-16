@@ -73,6 +73,9 @@ namespace WeatherSurfaces
             private static int _cutWide, _cutTall, _wide, _tall;
             private static double _clock;
             private static bool _mapOn;
+
+            /// <summary>(Offline, TestTime: the frames being timed; nothing is waited for inside them.)</summary>
+            internal static bool Timing;
             private static Constants _laid;
 
             /// <summary>Whether the cloud is drawn the new way this frame.</summary>
@@ -150,7 +153,7 @@ namespace WeatherSurfaces
                     _nearRays.MapPlaces = _mapOn ? _map.Plan.ShotCount * DrawContract.PlacesInTile : 0;
                     _nearRays.MapShotsTo = _mapOn ? _map.ShotOut : null;
                     _nearRays.Lent = Lend;
-                    _nearRays.Waits = TestDrawWarm > 0f;      // (offline: the walk's counts are waited for and said under the picture)
+                    _nearRays.Waits = TestDrawWarm > 0f && !Timing;      // (offline: the walk's counts are waited for and said under the picture; not while it is timed)
                     NearRun(c, ref held, f.Depth3D, f.Maps, f.MapSettings, f.Moved, f.WasBack, null);
                     // (The near rays' PSDraw reads the constants as their own passes left them: the window's own pixels, nothing nudged or built up. The caller puts the frame's back after the lay.)
                     _laid = held;
