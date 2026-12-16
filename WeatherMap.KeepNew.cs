@@ -305,8 +305,6 @@ namespace WeatherSurfaces
                 _clock = air.Clock;
                 lock (Time)
                     _owed = seen.Shown - _clock;
-                for (int i = 0; i < FN; i++)
-                    Heat[i] = HeatMiddle;       // (see OldFields)
                 _fresh = true;
                 _seen = null;
                 foreach (StepTaken step in seen.Steps)

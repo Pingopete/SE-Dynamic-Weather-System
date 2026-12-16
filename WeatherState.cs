@@ -136,10 +136,8 @@ namespace WeatherSurfaces
         public static float WindSpeedSteady;        // the wind here without its gusts, m/s
         public static float Gustiness = 1.5559f;         // how gusty the wind near the camera is (0 = steady)
         public static float GrassBend = 1.0164f;         // how far the wind lays the grass over
-        public static float DailyHeating = 1f;      // how much the sun heating the ground by day counts in setting off rising air (0 = the ground is as warm at night as by day)
         public static float SkySpeed = 1f;        // planet time against the player's (1: the weather goes at its real pace, on a planet of any size)
         public static float WeatherDepth = 1f;      // how many times as deep as suits the planet its weather is (1: the planet's own depth, PlanetFactors.OwnDepth)
-        public static float SkySystems = 7f;        // pressure systems kept going at once
         public static int SkyShow;                  // 0 cloud; 1 ground wetness, 2 warmth, 3 humidity, 4 wind, 5 lift, 6 height; from 7 on the conditions (ConditionViews.All)
         public static float SkyHeight = 2000f;      // the lowest the base of any cloud can be, in metres over the planet's low ground: where it is in damp air over low country. Dry air and high ground only ever put it higher.
         public static bool SkyDrive = true;         // the model sets the storm strength and the wind where the camera is
@@ -220,7 +218,7 @@ namespace WeatherSurfaces
         /// <summary>
         /// How large the drops are that come down here, against the setting (RainDropSize): the new weather's drizzle has fine drops,
         /// its showers large ones (CloudFalls.Drops). It changes over a few seconds, and stays as it was when the rain is over, for
-        /// the drops that are still about. 1 with the old weather, whose rain is all of one kind.
+        /// the drops that are still about.
         /// </summary>
         public static float DropKind = 1f;
 

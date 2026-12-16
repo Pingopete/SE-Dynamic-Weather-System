@@ -51,10 +51,9 @@ namespace WeatherSurfaces
             // How gusty it is comes of the weather here, and the setting only scales it:
             //   a little always (air over ground is never quite steady), the least on a calm settled day;
             //   more where the air is rising (warm ground sending up bubbles of air stirs the wind near it);
-            //   more where air is being drawn towards rising air or blown out from under rain;
-            //   most under rain itself, where the air the rain drags down strikes the ground.
-            // With the new weather the last two are told apart: it is the rain here, and the edge of a storm's cold air where that is
-            // going over, which comes before the rain and is the hardest gust of all.
+            //   more under rain, where the air the rain drags down strikes the ground;
+            //   most at the edge of a storm's cold air where that is going over, which comes before the rain and is the hardest gust of all.
+            // (Until the weather's cloud has said what is here, the model's own map stands in for it, without the edge.)
             Natural = 0.1f;
             Sky.HereNew here = Sky.NewHere;
             if (!Planets.AirHere)
@@ -72,7 +71,6 @@ namespace WeatherSurfaces
             {
                 Natural = MathHelper.Clamp(0.1f
                     + 0.25f * MathHelper.Clamp(WeatherMap.HereRising, 0f, 1f)
-                    + 0.3f * MathHelper.Clamp(WeatherMap.HereDrawn / 8f, 0f, 1f)
                     + 0.5f * MathHelper.Clamp(Math.Max(WeatherMap.HereRain, WeatherState.RainHere) * 3f, 0f, 1f), 0f, 1f);
             }
             else

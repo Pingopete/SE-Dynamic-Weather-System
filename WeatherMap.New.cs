@@ -67,7 +67,7 @@ namespace WeatherSurfaces
             _generation++;  // (before it is let go: see Stop)
             LetGo();
             _died = -1;
-            WeatherMap begun = Keep(true, was._key, was._seed, was._radius, null) ?? new WeatherMap { _key = was._key, _radius = was._radius, _seed = was._seed };
+            WeatherMap begun = Keep(was._key, was._seed, was._radius, null) ?? new WeatherMap { _key = was._key, _radius = was._radius, _seed = was._seed };
             begun._name = was._name;
             begun.Inherit(was);
             begun.GroundKnown();
@@ -93,7 +93,6 @@ namespace WeatherSurfaces
         {
             _first = N;
             _detail = FN;
-            _runIn = 0;
             _started = true;
         }
 
@@ -261,8 +260,6 @@ namespace WeatherSurfaces
             _air = new AirModel { Land = land, Sun = sky, Quick = true, Threads = QuickThreads };
             Inputs(use);
             _air.Measure();
-            for (int i = 0; i < FN; i++)
-                Heat[i] = HeatMiddle;       // (see OldFields)
         }
 
         // The planet and the owner's settings. True if any of it is another than it was.
@@ -521,7 +518,7 @@ namespace WeatherSurfaces
         ///   Updraft   how hard air rises under heaps of cloud, and far harder where they can grow into storms and some do
         ///   Climb     the part of it that is wind climbing the land
         ///   Rise      broad rising less sinking (only looked at)
-        ///   Warm, Heat   how warm the ground is now, all in the one: the sun's part of it is in it already, and Heat stands at the measure that adds nothing
+        ///   Warm      how warm the ground is now: the sun's part of it is in it already
         ///   humid     so much that DryShare gives back how far up dry air puts the base of the cloud
         ///   High, Wet   the ground's height, and how much water it gives the air, wet from rain as it is now
         /// </summary>
@@ -707,8 +704,6 @@ namespace WeatherSurfaces
             if (model._air.Chance == 0UL)
                 throw new InvalidDataException("it was taken before the weather had begun");
             model._land.PutBack();
-            for (int i = 0; i < FN; i++)
-                model.Heat[i] = HeatMiddle;
             model._fresh = true;
             model.GroundKnown();
             return model;

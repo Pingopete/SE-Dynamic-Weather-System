@@ -15,9 +15,8 @@ namespace WeatherSurfaces
         /// </summary>
         internal static ICountedWeather CountedNew(CountedPlanet planet, bool ordinary)
         {
-            // The ground is made, or read, as for today's model, which is begun for it and then given over: the new one goes by the survey of that ground.
-            Counted(planet);
-            WeatherMap model = _now;
+            // The ground is made, or read, as in the game: the model goes by the survey of that ground.
+            WeatherMap model = CountedGround(planet);
             model._seed = planet.Seed ^ NewMark;
 
             var land = new AirGround();

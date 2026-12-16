@@ -81,13 +81,11 @@ namespace WeatherSurfaces
         {
             switch (model)
             {
-                case "today":
-                    return WeatherMap.Counted(planet);
                 case "new":
                 case "new-short":
                     return WeatherMap.CountedNew(planet, model == "new-short");
                 default:
-                    throw new ArgumentException("there is no weather model called \"" + model + "\" to count: today, new, new-short");
+                    throw new ArgumentException("there is no weather model called \"" + model + "\" to count: new, new-short (\"today\", the old weather's, is no more)");
             }
         }
 
@@ -328,7 +326,7 @@ namespace WeatherSurfaces
         {
             CountedPlanet planet = Planet();
             Planets.GivenOut(planet.Facts, planet.Sun, planet.LowGround);
-            ICountedWeather model = Begin(AskedWord("model", "today"), planet);
+            ICountedWeather model = Begin(AskedWord("model", "new"), planet);
             float depth = model.Depth;
 
             // (Under a sun that stands still there is no day to take an hour from: there an hour is what it is on a planet with a day of two hours.)

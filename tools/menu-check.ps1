@@ -7,10 +7,10 @@
 #   2. Every row of the settings table is on its page.
 #   3. With -RefDll: every page has the same controls as in that build (laid out with its switch "New weather system" on, if it
 #      has one), in the same order, with the same texts and sizes, and at the same places, but for rows whose names this build
-#      has retired (Settings.Retired), which may be gone, with what stood below them moved up. What is gone, what is new and
+#      has retired (Settings.Retired) or marks as the old weather's drawing's alone (OldOnly), which may be gone, with what stood below them moved up. What is gone, what is new and
 #      which rows have another help text are named.
-#   4. The rows really are found by what they show: with one row marked that cannot be told from another on its page, the
-#      table's own check says so (Settings.TableFaults).
+#   4. The table's own check (Settings.TableFaults) has nothing to say, and says so of a setting marked as the old weather's
+#      alone (OldOnly, while such marks are there) that has a row in the menu.
 #   5. The lines of "The weather now", for many places, times and lows: never more of them than there is room for, none wider than
 #      the page. (Made-up lows on a made-up planet, through the code that says the real ones.)
 #
@@ -333,27 +333,28 @@ public static class WsMenuCheck
         var defs = ((IEnumerable)now.Settings.GetField("Table", All).GetValue(null)).Cast<object>().ToList();
         Func<object, string, object> get = (of, name) => of.GetType().GetField(name, All).GetValue(of);
 
-        // ---- 4. a row that cannot be told from another (first, while every setting still has its built-in value: the table's check asks for that)
-        Func<object, string> shows = d => get(d, "Page") + "|" + get(d, "Row") + "|" + get(d, "Label") + "|" + get(d, "SliderMin") + "|" + get(d, "SliderMax");
-        List<object> alike = defs.Where(d => Convert.ToString(get(d, "Row")) != "None").GroupBy(shows).Where(g => g.Count() > 1).OrderByDescending(g => g.Count()).Select(g => g.ToList()).FirstOrDefault();
-        if (alike != null)
+        // ---- 4. the table's own check (Settings.TableFaults, while every setting still has its built-in value: it asks for that) has
+        // nothing to say; and with a row marked as the old weather's alone that still has a row in the menu, it says so.
         {
-            FieldInfo mark = now.Def.GetField("ForOld", All), others = now.Def.GetField("ForNew", All);      // (a row that is the new weather's alone is taken for an ordinary one meanwhile: nothing may be marked as both)
             MethodInfo faults = now.Settings.GetMethod("TableFaults", All);
             Func<List<string>> told = () => ((IEnumerable)faults.Invoke(null, null)).Cast<object>().Select(o => o.ToString()).ToList();
-            object[] were = alike.Select(d => mark.GetValue(d)).ToArray(), wereNew = alike.Select(d => others.GetValue(d)).ToArray();
-            int clean = told().Count;
-            foreach (object d in alike) { mark.SetValue(d, false); others.SetValue(d, false); }
-            mark.SetValue(alike[0], true);
-            List<string> one = told();
-            foreach (object d in alike) mark.SetValue(d, true);
-            int every = told().Count;
-            for (int k = 0; k < were.Length; k++) { mark.SetValue(alike[k], were[k]); others.SetValue(alike[k], wereNew[k]); }
-            string names = string.Join(", ", alike.Select(d => (string)get(d, "Key")).ToArray());
-            if (clean != 0 || one.Count != alike.Count - 1 || !one.All(s => s.Contains("cannot tell them apart")) || every != 0)
-                Fault("the table's check of rows that show the same (" + names + "): " + clean + " faults before, " + one.Count + " with one of them marked, " + every + " with all: " + string.Join("; ", one.ToArray()));
+            List<string> clean = told();
+            if (clean.Count != 0)
+                Fault("the table's check: " + string.Join("; ", clean.ToArray()));
+            FieldInfo mark = now.Def.GetField("ForOld", All);
+            object any = defs.FirstOrDefault(d => Convert.ToString(get(d, "Row")) != "None" && (mark == null || !(bool)mark.GetValue(d)));
+            if (mark == null)
+                Say("the table's check has nothing to say, and nothing in the table is marked as the old weather's any more");
             else
-                Say("rows that show the same ('" + get(alike[0], "Label") + "': " + names + "): with one of them marked the table's check says so ('" + one[0] + "'), with all of them it has nothing to say");
+            {
+                mark.SetValue(any, true);
+                List<string> one = told();
+                mark.SetValue(any, false);
+                if (one.Count != 1 || !one[0].Contains("has a row in the menu"))
+                    Fault("the table's check, with " + get(any, "Key") + " marked as the old weather's alone: " + string.Join("; ", one.ToArray()));
+                else
+                    Say("the table's check has nothing to say" + (clean.Count == 0 ? "" : " (but see above)") + "; with " + get(any, "Key") + " marked as the old weather's alone it says: " + one[0]);
+            }
         }
 
         // (There is one weather. A reference from before the old weather was taken out is laid out with its switch on, as the owner had it.)
@@ -456,7 +457,12 @@ public static class WsMenuCheck
                         {
                             string label = a[x].Text;
                             object row = refDefs.FirstOrDefault(d => (string)got(d, "Label") == label && Convert.ToString(got(d, "Row")) != "None" && Convert.ToInt32(got(d, "Page")) == int.Parse(Pages[n, 2]));
-                            bool allowed = row == null || retired.Contains((string)got(row, "Key"));
+                            // (A row may also go whose setting this build marks as read only by the old weather's drawing: OldOnly. The setting
+                            // is still read and written; its row is what has gone, and its name is retired with its readers, removal-plan.md step 7.)
+                            string rowKey = row == null ? null : (string)got(row, "Key");
+                            FieldInfo oldMark = now.Def.GetField("ForOld", All);
+                            bool allowed = row == null || retired.Contains(rowKey)
+                                || oldMark != null && defs.Any(d => (string)got(d, "Key") == rowKey && (bool)oldMark.GetValue(d));
                             gone.Add(on[n].Name + ": " + label + (row == null ? "" : " (" + got(row, "Key") + ")"));
                             if (!allowed) { fine = false; Fault(on[n].Name + ": the row '" + label + "' (" + got(row, "Key") + ") is gone, and its name is not retired"); }
                         }
