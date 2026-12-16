@@ -3222,12 +3222,6 @@ Walked WalkLine(VOut i)
         // every step made longer.
         float steps = more.y, looks = 0.0;
         float stepNear = more.z, stepGrow = tuneG.z;
-#ifdef NEAR_RAYS
-        // (The map's places are walked finer: CloudDraw.cs, TestDrawFine.)
-        steps *= NearFine;
-        stepNear /= NearFine;
-        stepGrow /= NearFine;
-#endif
         float wanted = StepsFor(stepGrow, stepNear, from, wholeNear, again, wholeBeyond);
         if (wanted > steps)
         {
