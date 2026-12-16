@@ -70,7 +70,7 @@ void LayFar(float2 pos, float2 uv, float3 dir, float solid, inout float4 cloud, 
         // (R: ripe; G: the share in front of something solid (1: nothing solid); B: far.a. All 0 where not finite.)
         float2 dd = FarDistance.Load(px) * 1000.0 / max(far.a, 1e-6);
         float upTo = solid < 1e8 ? (dd.x < solid ? OneUpTo(dd.x, max(dd.y, dd.x), far.a, solid) : 0.0) : 1.0;
-        cloud = any(!isfinite(far)) ? 0.0 : float4(CutAt(pos).z, upTo, far.a, 1.0);
+        cloud = any(!isfinite(far)) ? 0.0 : float4(saturate(dd.x / min(solid, 2e5)), saturate(dd.y / min(solid, 2e5)), upTo, 1.0);
         return;
     }
     // (DEBUG, the joiner: drawShow 3, the far cloud's own colour, as if it hid everything, and red where there is none.)
