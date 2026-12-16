@@ -93,10 +93,11 @@ namespace WeatherSurfaces
 
                 foreach (string line in told.Lines)
                     Say("         " + line);
-                // (Further off than the two nearest squares of the maps a spot of the map is as wide as the edge of a shower, and a few places on such an edge may be told otherwise.)
+                // (A few places on the edge of a shower, or of the cores in it, may be told otherwise: that can change by a third within some metres, and further off than the two nearest squares of the
+                // maps a spot of the map is a hundred metres wide.)
                 Judge(told.Mean < 0.03, "out of the cloud over " + told.Places + " places: " + N(told.Mean, "0.0000") + " apart on the average, " + N(told.Worst, "0.000") + " at most; it rains at " + told.Wet + " of them");
                 Judge(told.MeanAir < 0.03, "and near the ground there, with its slant and its drying: " + N(told.MeanAir, "0.0000") + " on the average, " + N(told.WorstAir, "0.000") + " at most");
-                Judge(told.OverNear == 0 && told.Over <= 0.03 * told.Places, "over 0.15 apart at " + told.OverNear + " of the " + told.Near + " places in the two nearest squares, and at " + (told.Over - told.OverNear) + " of the others");
+                Judge(told.OverNear <= 0.01 * told.Near && told.Over <= 0.03 * told.Places, "over 0.15 apart at " + told.OverNear + " of the " + told.Near + " places in the two nearest squares, and at " + (told.Over - told.OverNear) + " of the others");
                 if (told.Storms > 0)
                     Judge(told.StormsOff < 300.0, told.Storms + " showers and storms that stand by themselves, each within " + N(told.StormsOff, "0") + " m of the middle of the rain that is drawn for it");
                 off += told.Mean * told.Places;

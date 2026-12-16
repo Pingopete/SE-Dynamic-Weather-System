@@ -211,8 +211,8 @@ FallsTold PSFallsCheck(VOut i)
                 told.Lines.Add(string.Format(CultureInfo.InvariantCulture, "mean rain near the ground at these places: drawn {0:0.0000}, processor {1:0.0000}", sumCard, sumHere));
 
                 // Each shower's middle as it is drawn: a patch of places over it, and the middle of those that have more than half of the most there.
-                // (Only those that stand by themselves: where two run together there is no telling whose rain it is.)
-                foreach (Cell one in raining.OrderByDescending(cell => cell.Rain * cell.Radius).Where(cell => raining.All(other => other.Way == cell.Way || (other.Way - cell.Way).Length() * low > 1.6f * cell.Radius + other.Radius)).Take(12))
+                // (Only those that stand by themselves: where two run together there is no telling whose rain it is, and a swell of a closed sheet is kilometres wide and has no middle to speak of.)
+                foreach (Cell one in raining.OrderByDescending(cell => cell.Rain * cell.Radius).Where(cell => cell.Filled < 0.5f && raining.All(other => other.Way == cell.Way || (other.Way - cell.Way).Length() * low > 1.6f * cell.Radius + other.Radius)).Take(12))
                 {
                     const int side = 40;
                     float half = 1.6f * one.Radius;
