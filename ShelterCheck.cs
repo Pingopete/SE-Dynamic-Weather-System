@@ -6,6 +6,7 @@ using System.Threading;
 using SharpDX.Direct3D;
 using SharpDX.Direct3D11;
 using SharpDX.DXGI;
+using VRage.Voxels;
 using VRageMath;
 using Buffer = SharpDX.Direct3D11.Buffer;
 using Device = SharpDX.Direct3D11.Device;
@@ -37,6 +38,7 @@ namespace WeatherSurfaces
                 try
                 {
                     Ground();
+                    Storage();
                     Shapes();
                     Blocks(hardware);
                 }
@@ -271,6 +273,197 @@ namespace WeatherSurfaces
             var maker = new RainTopsMaker();
             bool whole = maker.Make(new RainGround[] { planet }, Vector3D.Zero, Vector3.Right, Vector3.Forward, Vector3.Up, Vector2.Zero, -64, -64, 2f, 10.0, high);
             Judge(whole && planet.Gone && planet.Reads == 41, "ground that closes while it is read is left at once and not asked again");
+        }
+
+        // ---- the game's own storage of voxels -------------------------------------------------------------------
+
+        private sealed class Stored : RainGround
+        {
+            private readonly VRage.Game.Voxels.IMyStorage _storage;
+            private MyStorageData _data;
+
+            public Stored(VRage.Game.Voxels.IMyStorage storage, MatrixD into)
+            {
+                _storage = storage;
+                Into = into;
+                Top = storage.Size;
+            }
+
+            public override bool Read(int lod, Vector3I first, byte[] into) { return RainTops.ReadStored(_storage, ref _data, lod, first, into); }
+        }
+
+        private const int Held = 128;
+        private static byte[] _held;
+
+        private static byte HeldAt(int x, int y, int z)
+        {
+            return x < 0 || y < 0 || z < 0 || x >= Held || y >= Held || z >= Held ? (byte)0 : _held[x + Held * (y + Held * z)];
+        }
+
+        // Whether a place is in the ground, as the game itself has it (MyVoxelBase.CountPointsInside): between the eight samples round it, 127 and over.
+        private static bool InHeld(Vector3D at)
+        {
+            Vector3I a = Vector3I.Floor(at);
+            Vector3D f = at - (Vector3D)a;
+            double full = 0.0;
+            for (int c = 0; c < 8; c++)
+                full += HeldAt(a.X + (c & 1), a.Y + (c >> 1 & 1), a.Z + (c >> 2)) * ((c & 1) == 0 ? 1.0 - f.X : f.X) * ((c >> 1 & 1) == 0 ? 1.0 - f.Y : f.Y) * ((c >> 2) == 0 ? 1.0 - f.Z : f.Z);
+            return full >= 127.0;
+        }
+
+        private static bool KeptByHeld(Vector3D at, Vector3D rise)
+        {
+            for (double up = 0.0; up < 90.0; up += 0.1)
+            {
+                if (InHeld(at + rise * up))
+                    return true;
+            }
+
+            return false;
+        }
+
+        // A boulder with a slab leaning out of it, put into a storage of the game's own and read from there as the game's ground is: are the samples where they are taken to be, also past the storage's
+        // end, while another thread digs in it, and once it is closed?
+        private static void Storage()
+        {
+            Say("The ground out of a storage of the game's own (MyOctreeStorage):");
+            _held = new byte[Held * Held * Held];
+            var data = new MyStorageData(MyStorageDataTypeFlags.Content);
+            data.Resize(new Vector3I(Held));
+            for (int z = 0; z < Held; z++)
+                for (int y = 0; y < Held; y++)
+                    for (int x = 0; x < Held; x++)
+                    {
+                        var p = new Vector3D(x, y, z);
+                        double boulder = 17.3 - Vector3D.Distance(p, new Vector3D(50.2, 61.7, 70.4));
+                        double slab = Math.Min(3.1 - Math.Abs(Vector3D.Dot(p - new Vector3D(72, 70, 58), Vector3D.Normalize(new Vector3D(0.3, 1.0, -0.2)))), 24.0 - Vector3D.Distance(p, new Vector3D(72, 70, 58)));
+                        byte full = (byte)MathHelper.Clamp(127.5 + 127.5 * Math.Max(boulder, slab), 0.0, 255.0);
+                        _held[x + Held * (y + Held * z)] = full;
+                        var at = new Vector3I(x, y, z);
+                        data.Set(MyStorageDataTypeEnum.Content, ref at, full);
+                    }
+
+            var storage = new Sandbox.Engine.Voxels.MyOctreeStorage(null, new Vector3I(Held));
+            storage.WriteRange(data, MyStorageDataTypeFlags.Content, Vector3I.Zero, new Vector3I(Held - 1), false);
+
+            // Every piece of it, and those round it: sample by sample.
+            var piece = new byte[RainGround.Piece.Count];
+            MyStorageData kept = null;
+            int wrong = 0, read = 0, refused = 0;
+            long began = Stopwatch.GetTimestamp();
+            for (int z = -1; z <= 8; z++)
+                for (int y = -1; y <= 8; y++)
+                    for (int x = -1; x <= 8; x++)
+                    {
+                        if (!RainTops.ReadStored(storage, ref kept, 0, new Vector3I(x, y, z) * 16, piece))
+                            refused++;
+                        read++;
+                        for (int k = 0; k < piece.Length; k++)
+                            wrong += piece[k] == HeldAt(x * 16 + (k & 15), y * 16 + (k >> 4 & 15), z * 16 + (k >> 8)) ? 0 : 1;
+                    }
+            double ms = (Stopwatch.GetTimestamp() - began) * 1000.0 / Stopwatch.Frequency;
+            Judge(wrong == 0 && refused == 0, "its samples are where they are taken to be, also past its end: " + wrong + " of " + read * piece.Length + " are others (" + N(ms / read * 1000.0, "0") + " us a piece, with this comparing)");
+
+            // And the map made from it, in rain from two sides, the storage turned some way.
+            var random = new Random(11);
+            foreach (Vector2 lean in new[] { Vector2.Zero, new Vector2(0.8f, -0.5f) })
+            {
+                MatrixD placed = MatrixD.CreateFromYawPitchRoll(random.NextDouble() * 3.0, random.NextDouble(), random.NextDouble());
+                MatrixD into = MatrixD.Invert(placed);
+                var middle = new Vector3D(-765432.1, 98765.4, 345678.9);
+                into.Translation = new Vector3D(64.3, 63.8, 64.6) - Vector3D.TransformNormal(middle, into);
+                Vector3 up = Vector3.Normalize(new Vector3(0.4f, 0.7f, -0.3f)), east = Vector3.Normalize(Vector3.Cross(up, new Vector3(0.3f, 0.2f, 0.9f))), north = Vector3.Cross(up, east);
+                var high = new float[RainTops.Side * RainTops.Side];
+                var maker = new RainTopsMaker();
+                var ground = new Stored(storage, into);
+                int firstX = -RainTops.Side / 2, firstY = -RainTops.Side / 2, goes = 1;
+                while (!maker.Make(new RainGround[] { ground }, middle, east, north, up, lean, firstX, firstY, 0f, 0.005, high) && goes < 2000)
+                    goes++;
+                Vector3D rise = Vector3D.TransformNormal((Vector3D)up - (Vector3D)east * lean.X - (Vector3D)north * lean.Y, into);
+                int dry = 0, other = 0, far = 0, beyond = 0;
+                for (int n = 0; n < 6000; n++)
+                {
+                    var p = new Vector3D(random.NextDouble() * 60.0 - 30.0, random.NextDouble() * 60.0 - 30.0, random.NextDouble() * 60.0 - 30.0);
+                    Vector3D at = Vector3D.Transform(middle + (Vector3D)east * p.X + (Vector3D)north * p.Y + (Vector3D)up * p.Z, into);
+                    if (InHeld(at))
+                        continue;
+                    bool keeps = KeptByHeld(at, rise);
+                    dry += keeps ? 1 : 0;
+                    int x = (int)Math.Floor(p.X + lean.X * p.Z) - firstX, y = (int)Math.Floor(p.Y + lean.Y * p.Z) - firstY;
+                    if (x < 0 || y < 0 || x >= RainTops.Side || y >= RainTops.Side)
+                    {
+                        beyond++;
+                        continue;
+                    }
+
+                    if (p.Z < high[y * RainTops.Side + x] == keeps)
+                        continue;
+                    other++;
+                    bool edge = false;
+                    for (int k = 0; k < 125 && !edge; k++)
+                        edge = KeptByHeld(at + Vector3D.TransformNormal((Vector3D)east * ((k % 5 - 2) * 0.5) + (Vector3D)north * ((k / 5 % 5 - 2) * 0.5) + (Vector3D)up * ((k / 25 - 2) * 0.5), into), rise) != keeps;
+                    far += edge ? 0 : 1;
+                }
+
+                Judge(far == 0 && dry > 300 && other < 120, "the map made of it, rain leaning " + N(lean.X) + " east and " + N(lean.Y) + " north: of 6000 drops " + N(dry / 60.0, "0.0") + "% are kept off, " + N(other / 60.0, "0.00")
+                    + "% taken for the other kind, " + far + " of them not at an edge (" + maker.Pieces + " pieces, " + goes + " goes, " + beyond + " beyond the map)");
+            }
+
+            // Dug in by one thread while another reads: no sample may be anything but what was there before or after, and the storage says what was changed.
+            BoundingBoxI told = BoundingBoxI.CreateInvalid();
+            int tellings = 0;
+            storage.RangeChanged += (min, max, what) => { told.Include(min); told.Include(max); tellings++; };
+            var hole = new MyStorageData(MyStorageDataTypeFlags.Content);
+            hole.Resize(new Vector3I(9));
+            hole.ClearContent(0);
+            Exception fell = null;
+            bool digging = true;
+            int reads = 0, odd = 0;
+            var reader = new Thread(() =>
+            {
+                try
+                {
+                    var mine = new byte[RainGround.Piece.Count];
+                    MyStorageData own = null;
+                    while (Volatile.Read(ref digging) || reads < 200)
+                    {
+                        var first = new Vector3I(reads % 4 + 2, reads / 4 % 4 + 2, reads / 16 % 4 + 2) * 16;
+                        if (!RainTops.ReadStored(storage, ref own, 0, first, mine))
+                            throw new InvalidOperationException("refused");
+                        reads++;
+                        for (int k = 0; k < mine.Length; k++)
+                            odd += mine[k] == 0 || mine[k] == HeldAt(first.X + (k & 15), first.Y + (k >> 4 & 15), first.Z + (k >> 8)) ? 0 : 1;
+                    }
+                }
+                catch (Exception ex)
+                {
+                    fell = ex;
+                }
+            });
+            reader.Start();
+            for (int n = 0; n < 300; n++)
+            {
+                var first = new Vector3I(36 + n % 30, 44 + n * 7 % 30, 50 + n * 13 % 30);
+                storage.WriteRange(hole, MyStorageDataTypeFlags.Content, first, first + 8);
+            }
+
+            Volatile.Write(ref digging, false);
+            reader.Join();
+            Judge(fell == null && odd == 0 && tellings == 300 && told.Min == new Vector3I(36, 44, 50) && told.Max == new Vector3I(73, 81, 87),
+                "dug in 300 times while it was read " + reads + " times: " + (fell == null ? "no read fell over" : "a read fell over, " + fell) + ", " + odd + " samples that were neither the old nor the new; it told of " + tellings
+                + " changes, from " + told.Min + " to " + told.Max);
+
+            // Closed: not while it is being read, and not read any more after that.
+            bool during, after;
+            using (VRage.Game.Voxels.StoragePin pin = storage.Pin())
+            {
+                storage.Close();
+                during = !storage.Closed && pin.Valid;
+                during &= !RainTops.ReadStored(storage, ref kept, 0, Vector3I.Zero, piece);
+            }
+
+            after = storage.Closed && !RainTops.ReadStored(storage, ref kept, 0, Vector3I.Zero, piece);
+            Judge(during && after, "closed while it is held: it is not gone before it is let go of, and from then on every read is refused" + (during ? "" : " (NOT so while held)") + (after ? "" : " (NOT so after)"));
         }
 
         // ---- the shapes of blocks -------------------------------------------------------------------------------
