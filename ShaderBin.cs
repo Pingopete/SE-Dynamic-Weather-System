@@ -1,5 +1,7 @@
 using System;
+using System.Collections.Concurrent;
 using System.IO;
+using System.Runtime.CompilerServices;
 using System.Security.Cryptography;
 using System.Text;
 using SharpDX.D3DCompiler;
@@ -32,6 +34,46 @@ namespace WeatherSurfaces
         private static string _folder;
         private static int _built, _read;
 
+        // Where each shader is kept, by its text: worked out once. (The name is made from the whole text, which takes longer than to read what is kept under it, and
+        // some thirty shaders are asked for at once, on the drawing thread, each time the weathers are switched.)
+        private static readonly ConditionalWeakTable<string, ConcurrentDictionary<string, string>> Paths = new ConditionalWeakTable<string, ConcurrentDictionary<string, string>>();
+        // What was built and could not be written down (the disc is full, the folder cannot be written to): kept here, or it would be built again on the drawing thread.
+        private static readonly ConcurrentDictionary<string, byte[]> Unkept = new ConcurrentDictionary<string, byte[]>();
+        [ThreadStatic] private static bool _deep;       // this is one of CompileEach's threads
+
+        private static string PathOf(string source, string entry, string profile)
+        {
+            return Paths.GetOrCreateValue(source).GetOrAdd(entry + " " + profile, _ =>
+            {
+                using (SHA1 sha = SHA1.Create())
+                    return Path.Combine(Folder(), BitConverter.ToString(sha.ComputeHash(Encoding.UTF8.GetBytes(profile + "\n" + entry + "\n" + source))).Replace("-", "") + ".bin");
+            });
+        }
+
+        // Whether a file holds a whole shader: it begins with the mark of one, and is as long as it says it is. (When the computer goes down just after a file was written, it may be
+        // cut off, or as long as it should be and full of noughts. Such a one was asked of the graphics card at every start, refused, and never made again.)
+        private static bool IsWhole(string path)
+        {
+            using (FileStream file = File.OpenRead(path))
+            {
+                var head = new byte[28];
+                return file.Read(head, 0, 28) == 28 && BitConverter.ToUInt32(head, 0) == 0x43425844u && BitConverter.ToUInt32(head, 24) == file.Length;
+            }
+        }
+
+        private static bool IsKept(string[] one)
+        {
+            try
+            {
+                string path = PathOf(one[0], one[1], one[2]);
+                return Unkept.ContainsKey(path) || File.Exists(path) && IsWhole(path);
+            }
+            catch
+            {
+                return false;
+            }
+        }
+
         /// <summary>
         /// Builds every shader the plugin has, whichever are not already kept, several at a time.
         /// Run when the plugin is built (tools\warm-shaders.ps1), so that by the time the game
@@ -52,8 +94,15 @@ namespace WeatherSurfaces
             foreach (string[] each in wanted)
             {
                 string[] one = each;
+                if (IsKept(one))
+                {
+                    System.Threading.Interlocked.Increment(ref _read);
+                    continue;       // (nothing to build: no thread is made for it)
+                }
+
                 var thread = new System.Threading.Thread(() =>
                 {
+                    _deep = true;
                     try
                     {
                         Compile(one[0], one[1], one[2]).Dispose();
@@ -145,25 +194,49 @@ namespace WeatherSurfaces
             string path = null;
             try
             {
-                using (SHA1 sha = SHA1.Create())
-                {
-                    byte[] hash = sha.ComputeHash(Encoding.UTF8.GetBytes(profile + "\n" + entry + "\n" + source));
-                    path = Path.Combine(Folder(), BitConverter.ToString(hash).Replace("-", "") + ".bin");
-                }
-
+                path = PathOf(source, entry, profile);
+                if (Unkept.TryGetValue(path, out byte[] here))
+                    return new Built { Bytecode = new ShaderBytecode(here) };
                 if (File.Exists(path))
                 {
-                    byte[] kept = File.ReadAllBytes(path);
-                    if (kept.Length > 16)
+                    if (IsWhole(path))
                     {
+                        byte[] kept = File.ReadAllBytes(path);
                         System.Threading.Interlocked.Increment(ref _read);
                         return new Built { Bytecode = new ShaderBytecode(kept) };
                     }
+
+                    File.Delete(path);
                 }
             }
             catch
             {
                 path = null;
+            }
+
+            if (!_deep)
+            {
+                // (Not kept, and this is a thread whose stack may be too small for the compiler, such as the game's own drawing thread. Built on one that is deep enough: see CompileEach.)
+                byte[] built = null;
+                Exception failed = null;
+                var thread = new System.Threading.Thread(() =>
+                {
+                    _deep = true;
+                    try
+                    {
+                        using (Built one = Compile(source, entry, profile))
+                            built = one.Bytecode.Data;
+                    }
+                    catch (Exception ex)
+                    {
+                        failed = ex;
+                    }
+                }, 64 * 1024 * 1024) { IsBackground = true, Name = "WS shader " + entry };
+                thread.Start();
+                thread.Join();
+                if (failed != null)
+                    throw new InvalidOperationException(entry + ": " + failed.Message, failed);
+                return new Built { Bytecode = new ShaderBytecode(built) };
             }
 
             using (CompilationResult result = ShaderBytecode.Compile(source, entry, profile))
@@ -174,12 +247,14 @@ namespace WeatherSurfaces
                 {
                     if (path != null)
                     {
+                        Unkept[path] = made;
                         string spare = path + "." + Guid.NewGuid().ToString("N").Substring(0, 6);
                         File.WriteAllBytes(spare, made);
                         if (File.Exists(path))
                             File.Delete(spare);
                         else
                             Keep(spare, path);
+                        Unkept.TryRemove(path, out _);
                     }
                 }
                 catch

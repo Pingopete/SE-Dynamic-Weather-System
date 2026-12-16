@@ -395,11 +395,14 @@ float ClearAhead(float3 p, float3 dir, int which, inout float size, out float wi
     float climb = dot(dir, s.w), flat = sqrt(saturate(1.0 - climb * climb)), got = 0.0;
     float2 uv = 0.5 + 0.5 * s.m / s.half;
     float block = 8.0 * 2.0 * s.half / nestG.w;
+    // (A square's blocks know nothing of what stands past its edge, so no further at a time than to there; only past the outermost is there nothing more. A whole block further than the edge the line went over the next hill of cloud, and what was behind showed as a dark hole with straight sides.)
+    float2 goes = float2(dot(dir, nestE[(uint)s.level].xyz), dot(dir, nestN[(uint)s.level].xyz)), rest = (s.half - s.m * (goes < 0.0 ? -1.0 : 1.0)) / max(abs(goes), 1e-4);
+    float edge = s.level < nestG.z ? min(rest.x, rest.y) : 1e9;
     [loop] for (uint n = 0; n < 2; n++)
     {
         float4 span = CloudSpan.SampleLevel(Exact, float3(uv, s.level), size) + nestH.y;
         // (How far the line stays within the blocks that were taken together; straight up or down for ever.)
-        float wide = block * exp2(size), reach = wide / max(flat, wide / 30000.0);
+        float wide = block * exp2(size), reach = min(wide / max(flat, wide / 30000.0), edge);
         float low = Gap(s.height, climb, span.xy), high = Gap(s.height, climb, span.zw), gap = which == 0 ? low : which == 1 ? high : min(low, high);
         got = min(gap, reach);
         MayLow = low <= 0.0;
