@@ -7666,7 +7666,7 @@ float4 PSVolumeCopy(VOut i) : SV_Target
         // For checking what happens when a part stops on an error (Faults.cs; tools\fault-check.ps1). All off as they stand.
         //   TestFault       which part throws from inside its own work: 1 the light volume, 2 the air grid, 3 the cloud drawing, 4 cloud shadow in the game's sunlight,
         //                   5 the weather model's update, 6 the weather model's stepping thread, 11 the survey of the ground, 12 the new weather's cloud,
-        //                   13 the new weather model's stepping, 14 the record of what lies on the ground.
+        //                   13 the new weather model's stepping, 14 the record of what lies on the ground, 16 the ground over the rain, 17 the blocks over the rain.
         //   TestFaultTimes  how many times it throws; it counts down by one each time.
         //   TestFaultClock  above 0: the clock the waits before a retry are timed by reads this many seconds and stands still, so a check moves it on by hand.
         public static float TestFault = 0f, TestFaultTimes = 0f, TestFaultClock = 0f;
@@ -8174,6 +8174,10 @@ float4 PSVolumeCopy(VOut i) : SV_Target
         private static float _flakes;       // how much of what is seen falling close by is snow, 0 to 1 (it changes over a few seconds as rain turns to snow)
         private static float _fallsShown;
         private static Vector3 _fallsGo;    // how the drops go through the world, metres a second, as they are drawn
+
+        /// <summary>Whether anything would be seen falling within reach of the camera, if nothing kept it off. What finds out what does (RainStops, RainTops) works while this
+        /// is so, and not while drops are drawn: indoors none are drawn until it is known which blocks stand round the camera.</summary>
+        internal static volatile bool FallsNear;
         private static bool _fallsFollow;
 
         /// <summary>For the status page: what the drops seen falling are going by.</summary>
@@ -8229,6 +8233,8 @@ float4 PSVolumeCopy(VOut i) : SV_Target
                 }
 
                 WeatherState.RainStreaksAround = scale;
+                FallsNear = !bare && falling.SeenFalling && asMany > 0f
+                    && (_hereTicks == 0 || System.Diagnostics.Stopwatch.GetTimestamp() - _hereTicks >= System.Diagnostics.Stopwatch.Frequency || _hereAround > 0.002f);
                 _nearLamps = scale > 0f ? Math.Min(Lights.Copy(NearLamps), 8) : 0;
                 _fallsShown += (scale - _fallsShown) * Math.Min(1f, seconds * 3f);
                 if (_fallsShown < 0.003f && scale <= 0f)

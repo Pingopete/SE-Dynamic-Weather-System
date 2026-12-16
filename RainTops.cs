@@ -266,12 +266,14 @@ namespace WeatherSurfaces
                 object session = MySession.Static;
                 if (!ReferenceEquals(session, _session))
                 {
+                    if (_session != null)
+                        Faults.Clear(Faults.RainTops);       // (the world it stopped in has been left)
                     Reset();
                     _session = session;
                 }
 
                 // Only while drops are drawn, or are about to be: that is worked out by the drawing thread, from the rain anywhere within reach of the camera.
-                if (session == null || WeatherState.RainStreaksAround <= 0f)
+                if (session == null || !Sky.FallsNear)
                 {
                     if (_grounds.Length > 0 && ++_idle > 600)
                     {
@@ -423,6 +425,7 @@ namespace WeatherSurfaces
             long began = Stopwatch.GetTimestamp();
             try
             {
+                Faults.Trip(Faults.RainTops);
                 var high = new float[Side * Side];
                 if (!Maker.Make(grounds, made.At, made.East, made.North, made.Up, made.Lean, made.FirstX, made.FirstY, over, OneGo, high))
                     return;         // (not all of it read yet: the next go has what this one read)

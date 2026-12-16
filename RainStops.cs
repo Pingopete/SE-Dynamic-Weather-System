@@ -121,11 +121,13 @@ namespace WeatherSurfaces
                 object session = MySession.Static;
                 if (!ReferenceEquals(session, _session))
                 {
+                    if (_session != null)
+                        Faults.Clear(Faults.RainStops);       // (the world it stopped in has been left)
                     Reset();
                     _session = session;
                 }
 
-                if (session == null || MySector.MainCamera == null || WeatherState.RainStreaksAround <= 0f || !WeatherState.ShelterEnabled)
+                if (session == null || MySector.MainCamera == null || !Sky.FallsNear || !WeatherState.ShelterEnabled)
                 {
                     if (Grids.Count > 0 && (++_idle > 600 || !WeatherState.ShelterEnabled))
                         Let();
@@ -135,6 +137,7 @@ namespace WeatherSurfaces
                 _idle = 0;
                 if (Faults.Holds(Faults.RainStops))
                     return;
+                Faults.Trip(Faults.RainStops);
 
                 Vector3D camera = MySector.MainCamera.Position;
                 long now = Stopwatch.GetTimestamp();
