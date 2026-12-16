@@ -14,6 +14,10 @@
 #      the air. When that has rained out the ground is soaked, and it is cloudier until it has dried, some twelve crossings after.)
 #   3. With controls off 1: the sums done eight at a time and one at a time are the same; a weather copied out and put back goes
 #      on the same; and with all of them at 0, at 3 and at random nothing breaks.
+#   4. At time speed 1, the four that work on the carried state (Moisture, Sun's heat, How many lows, Planet's spin) each moved to 2:
+#      two thirds of what it changes is shown within 5 s of letting go (WeatherMap.Turn.cs brings the weather round to it), the same
+#      cells stand round a stormy place before and after, and the clock that is shown runs at 1 all through. (A step of the model is
+#      taken to be 30 ms there; in the game a hundred quick steps took 2.1 to 2.4 s.)
 #
 # (The model as the design had it was held against the design's own table first, every control at 0, 0.5 and 2, and against the
 # design's own program, bit for bit: both on 15 December 2026, before the tuning.)
@@ -25,6 +29,7 @@
 #         texts, and the promises with them, have been changed.
 #         -Left: what is left of the controls of -Only that stood at -Values for a while and were put back, every hundred steps after it,
 #         beside the same weather never touched: for when the second part finds a trace, to see in what it lies and how long it lasts.
+#         -AtSpeed: the time speed of the fourth part (1, the owner's, unless asked).
 #         -Soon: how soon some of the controls (or those of them that -Only names) show after they are moved; -Words: the lines under the switch at some places of a real run
 #         (one of them in a file is what menu-check.ps1 -Says wants). None of the three is a check.
 # The last line is CONTROLS CHECK PASSED or CONTROLS CHECK FAILED.
@@ -32,13 +37,14 @@ param(
     [string]$PluginDll = (Join-Path $PSScriptRoot "..\bin\Debug\net48\Weather Surfaces.dll"),
     [string]$GameBin = "C:\Program Files (x86)\Steam\steamapps\common\SpaceEngineers\Bin64",
     [string]$Ground = "",
-    [string]$Part = "1,2,3",
+    [string]$Part = "1,2,3,4",
     [string]$Only = "",
     [string]$Values = "0,0.5,2",
     [int]$Steps = 600,
     [int]$Skip = 240,
     [string]$From = "",
     [int]$Threads = 4,
+    [single]$AtSpeed = 1,
     [switch]$Soon,
     [switch]$Left,
     [switch]$Words
@@ -219,6 +225,11 @@ if ($parts -contains "1") {
 if ($parts -contains "2") {
     Write-Host "a control moved and put back:"
     Show-Lines ([string]$map.GetMethod("ControlsTrace", $all).Invoke($null, @([int]300, [int]200, [int]1000, [string]$Only, $Threads)))
+}
+
+if ($parts -contains "4") {
+    Write-Host "a control moved at time speed 1:"
+    Show-Lines ([string]$map.GetMethod("ControlsAtOnce", $all).Invoke($null, @([string]$Only, [single]2, [single]$AtSpeed)))
 }
 
 if ($parts -contains "3") {

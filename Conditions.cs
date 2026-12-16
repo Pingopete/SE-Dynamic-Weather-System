@@ -132,7 +132,7 @@ namespace WeatherSurfaces
     /// a hitch each time; so one that everybody has let go of is written over for a later step. That is all the holding is
     /// for: what is held is never written over. A view that nobody gives back does no harm, its objects are just not used again.
     /// </summary>
-    internal sealed unsafe class Conditions
+    internal sealed unsafe partial class Conditions
     {
         /// <summary>The size of the map: rows from the north pole to the south, and in each row the cells eastwards from the date line.</summary>
         public const int Wide = WeatherMap.FineW, Tall = WeatherMap.FineH, Count = Wide * Tall;
