@@ -8613,7 +8613,10 @@ float4 PSVolumeCopy(VOut i) : SV_Target
                             {
                                 context.OutputMerger.SetRenderTargets((DepthStencilView)null, _rainNowTarget, _rainFarTarget);
                                 context.Rasterizer.SetViewport(0, 0, smallWide, smallTall);
-                                context.PixelShader.Set(_rainShader);
+                                bool dusty = data.Dusty.X > 0f && _rainDustShader != null;     // (the dust in the air with it, as in the game's own frame)
+                                context.PixelShader.Set(dusty ? _rainDustShader : _rainShader);
+                                if (dusty)
+                                    ConditionsCard.Bind(context.PixelShader);
                                 context.PixelShader.SetShaderResource(0, _mapView);
                                 context.PixelShader.SetShaderResource(9, _liftView);
                                 context.PixelShader.SetShaderResource(26, _keptView);
