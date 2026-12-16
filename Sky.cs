@@ -2812,6 +2812,7 @@ float Drift(float3 q, float over, float blows)
 Rained PSRain(VOut i)
 {
     Rained o = RainOnly(i);
+    if (dusty2.w < -1.5) { o.rain = float4(40.0, 0.0, 0.0, 1.0); o.more = float4(0.0, 0.0, 0.0, 10.0); return o; }     // TEMPORARY
 #ifdef NEW_WEATHER
     [branch] if (dusty.x > 0.0)
         DustOn(i, o);
@@ -6889,7 +6890,7 @@ float4 PSVolumeCopy(VOut i) : SV_Target
                         _context.PixelShader.SetShaderResource(1, depth);
                         _context.PixelShader.SetShaderResource(2, _puffView);
                         _context.PixelShader.SetShaderResource(10, _blueView);
-                        ConditionsCard.Bind(_context.PixelShader);      // (the conditions' maps, for the dust in the air, which is there under a clear sky too: DustAir.hlsl)
+                        ConditionsCard.Bind(_context.PixelShader);      // (the conditions' maps, for the dust in the air, which is there under a clear sky too, when the cloud's maps that bind them are not drawn: DustAir.hlsl)
                         if (mapped)
                         {
                             _context.PixelShader.SetConstantBuffer(4, mapSettings);
