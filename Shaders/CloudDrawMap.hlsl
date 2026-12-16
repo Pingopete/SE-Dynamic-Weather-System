@@ -219,7 +219,9 @@ MapFarOut PSFar(MapV i)
     // Which copy: both sides of a border of levels as wide as the coarse side's rays stood apart, never wider (2.4).
     float v = dirs ? l.g / MapWindow.z : l.g * sqrt(max(c, 0.1)) / (MapWindow.z * tb), f = l.fine;
     float copy = v >= f * 0.5 ? saturate((0.6 * f - v) / (0.1 * f)) : 1.0 + log2(f / (2.0 * v));
-    float2 uv = MapTileUv(l.tile, here);
+    // (Held inside the tile by half a texel of the copy read, so that no copy reads its neighbour's tile.)
+    float edge = 0.5 * exp2(ceil(copy));
+    float2 uv = (float2(l.tile % 64u, l.tile / 64u) * 72.0 + clamp(here, edge, 72.0 - edge)) / float2(4608.0, 2304.0);
     float4 A = StoreLight.SampleLevel(Smooth, uv, copy);
     float2 B = StoreDistance.SampleLevel(Smooth, uv, copy) * 1000.0;     // hides x middle, hides x first, metres
     float3 at = d * (dirs ? s : tb - s) - planet.xyz;                        // the cloud's place from the planet's middle

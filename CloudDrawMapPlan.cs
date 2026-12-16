@@ -504,7 +504,10 @@ namespace WeatherSurfaces
             Vector3D moved = _v.Camera - s.Ck;
             Vector3D line = dirs ? n.N : (n.N * _rp - _v.Camera) / t;
             double along = Vector3D.Dot(moved, line), across = Math.Sqrt(Math.Max(0, moved.LengthSquared() - along * along));
-            double h = Tops(n.N), wind = s.WindSpeed * age;
+            // The highest cloud over the leaf, as far in front of the ball along the line as it stands: a flat line meets it
+            // h / c before the ball (c the sine of the line's slope there), and that is what slides.
+            double c = dirs ? 1 : Math.Max(0.15, -Vector3D.Dot(line, n.N));
+            double h = Tops(n.N) / c, wind = s.WindSpeed * age;
             if (s.SunFrame != _frame)
             {
                 s.SunFrame = _frame;
