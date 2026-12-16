@@ -21,10 +21,13 @@ namespace WeatherSurfaces
         /// <summary>What the shaders said beside what the processor says.</summary>
         internal sealed class FallsTold
         {
+            /// <summary>So many metres the edge of the rain may be off near by.</summary>
+            public const float EdgeMost = 40f;
+
             internal sealed class Group
             {
-                public int Places, Wet, Over;
-                public double Mean, Worst, MeanAir, WorstAir;
+                public int Places, Wet, Over, Edge;         // Over: how many are further apart than 0.15; Edge: of those near by, how many stand beside an edge, and are not counted in Over
+                public double Mean, Worst, MeanAir, WorstAir, EdgeOff;
             }
 
             public readonly Group Near = new Group(), Far = new Group();
@@ -126,6 +129,29 @@ FallsTold PSFallsCheck(VOut i)
             return told;
         }
 
+        // How far to one side of a place the processor has what is drawn at it, out of the cloud and near the ground, metres. A thousand million: nowhere within reach.
+        private static float EdgeOff(Resolved use, Vector3 way, float low, double clock, float drawn, float near)
+        {
+            for (float far = 5f; far <= FallsTold.EdgeMost; far += 5f)
+            {
+                bool cloud = false, ground = false;
+                for (int n = 0; n < 16; n++)
+                {
+                    float turn = n * MathHelper.TwoPi / 16f;
+                    Vector3 beside = Vector3.Normalize(way + (Conditions.East(way) * (float)Math.Cos(turn) + Conditions.North(way) * (float)Math.Sin(turn)) * (far / low));
+                    CloudAsk.Over(beside, out CloudHere over);
+                    cloud |= Math.Abs(NewRains(use, over, beside * low, Conditions.Along(beside, over.Air.WindE, over.Air.WindN), clock, 0f) - drawn) <= 0.15f;
+                    NewRainAt((Vector3D)beside * (low + 60.0), out float falls);
+                    ground |= Math.Abs(falls - near) <= 0.15f;
+                }
+
+                if (cloud && ground)
+                    return far;
+            }
+
+            return 1e9f;
+        }
+
         // (Called by Picture once the maps are drawn.) `camera`: from the planet's middle, which is where the world's is here.
         private static string FallsRun(Device device, DeviceContext context, Vector3D camera, float low)
         {
@@ -199,7 +225,14 @@ FallsTold PSFallsCheck(VOut i)
                     group.MeanAir += offAir / each;
                     group.Worst = Math.Max(group.Worst, off);
                     group.WorstAir = Math.Max(group.WorstAir, offAir);
-                    group.Over += offAir > 0.15 || off > 0.15 ? 1 : 0;
+                    float edge = offAir <= 0.15 && off <= 0.15 ? 0f : n < each ? EdgeOff(use, ways[n], low, clock, drawn, near) : 1e9f;
+                    group.Over += edge > FallsTold.EdgeMost ? 1 : 0;
+                    if (edge > 0f && edge <= FallsTold.EdgeMost)
+                    {
+                        group.Edge++;
+                        group.EdgeOff = Math.Max(group.EdgeOff, edge);
+                    }
+
                     sumCard += near / many;
                     sumHere += falls / many;
                     string about = string.Format(CultureInfo.InvariantCulture,

@@ -96,8 +96,10 @@ namespace WeatherSurfaces
                     Say("         " + line);
                 // (In the game the processor is asked where the camera is. Far off, where a spot of the maps is a hundred metres wide, the edge of a shower or of the cores in it can be told otherwise: there a few may.)
                 Sky.FallsTold.Group near = told.Near, far = told.Far;
-                Judge(near.Mean < 0.03 && near.Worst < 0.15, "out of the cloud over " + near.Places + " places within 5 km: " + N(near.Mean, "0.0000") + " apart on the average, " + N(near.Worst, "0.000") + " at most; it rains at " + near.Wet + " of them");
-                Judge(near.MeanAir < 0.03 && near.WorstAir < 0.15, "and near the ground there, with its slant and its drying: " + N(near.MeanAir, "0.0000") + " on the average, " + N(near.WorstAir, "0.000") + " at most");
+                Judge(near.Mean < 0.03, "out of the cloud over " + near.Places + " places within 5 km: " + N(near.Mean, "0.0000") + " apart on the average, " + N(near.Worst, "0.000") + " at most; it rains at " + near.Wet + " of them");
+                Judge(near.MeanAir < 0.03, "and near the ground there, with its slant and its drying: " + N(near.MeanAir, "0.0000") + " on the average, " + N(near.WorstAir, "0.000") + " at most");
+                // (Rain has an edge: it goes from nothing to a quarter of the hardest within a few metres. A place right on it can be told otherwise, if the edge itself is told within some metres.)
+                Judge(near.Over == 0, near.Edge == 0 && near.Over == 0 ? "none of them is over 0.15 apart" : "over 0.15 apart at " + (near.Edge + near.Over) + " of them: at " + near.Edge + " the edge of the rain is less than " + Sky.FallsTold.EdgeMost.ToString("0", Plain) + " m off (" + N(near.EdgeOff, "0") + " m at most), at " + near.Over + " it is not that");
                 Judge(far.Mean < 0.03 && far.MeanAir < 0.03 && far.Over <= 0.05 * far.Places, "over " + far.Places + " places from there out to 14 km: " + N(far.Mean, "0.0000") + " and " + N(far.MeanAir, "0.0000") + " on the average; over 0.15 apart at " + far.Over + " of them, " + N(Math.Max(far.Worst, far.WorstAir), "0.000") + " at most; it rains at " + far.Wet);
                 if (told.Storms > 0)
                     Judge(told.StormsOff < 300.0, told.Storms + " showers and storms that stand by themselves, each within " + N(told.StormsOff, "0") + " m of the middle of the rain that is drawn for it");
@@ -114,6 +116,9 @@ namespace WeatherSurfaces
         // ---- the showers of the whole planet ---------------------------------------------------------------------------
 
         private static double Area(int y) => Math.Cos((0.5 - (y + 0.5) / Conditions.Tall) * Math.PI);
+
+        // From here the rain of a shower is seen and wets the ground. (The model has the share of the ground that has a shower on it; as one in the count of the kinds of weather it counts only from KindLimit.Shower on.)
+        private const float Seen = 0.05f;
 
         // The model's weather as it stands now, given out and held there, so that everybody reads the one moment. (In the game a new step is eased into view by the computer's clock.)
         private static void NowHeld()
@@ -137,7 +142,7 @@ namespace WeatherSurfaces
                     // (Some fifty cells rain on the whole planet at a time, and by chance a few more or less. So the same weather is looked at twelve times, forty minutes apart: each has other cells.)
                     const int looks = 12;
                     float[] model = WeatherMap.ShowersNow;
-                    double share = 0.0, mean = 0.0, meant = 0.0, whole = 0.0, least = 1e9, most = 0.0, ms = 0.0;
+                    double share = 0.0, hard = 0.0, mean = 0.0, meant = 0.0, whole = 0.0, least = 1e9, most = 0.0, ms = 0.0;
                     int cells = 0;
                     for (int look = looks - 1; look >= 0; look--)
                     {
@@ -149,7 +154,8 @@ namespace WeatherSurfaces
                         {
                             double area = Area(at / Conditions.Wide);
                             ground += area;
-                            under += one.Rain[at] > KindLimit.Shower ? area : 0.0;
+                            under += one.Rain[at] > Seen ? area : 0.0;
+                            hard += one.Rain[at] > KindLimit.Shower ? area / looks : 0.0;
                             mean += one.Rain[at] * area / looks;
                             meant += model[at] * area / looks;
                         }
@@ -166,7 +172,7 @@ namespace WeatherSurfaces
                     allModel += meant / whole;
                     double by = share / Math.Max(meant, 1e-9);
                     Judge(by > 1 / 1.5 && by < 1.5, "weather " + (n + 1) + ": showers over " + N(100 * share / whole, "0.00") + " % of the ground (one time and another " + N(100 * least, "0.00") + " to " + N(100 * most, "0.00") + "), the model has " + N(100 * meant / whole, "0.00")
-                        + " % (" + N(by, "0.00") + " times); " + cells / looks + " cells rain; mean rain " + N(mean / whole, "0.0000") + "; made in " + N(CloudShowers.TookMs, "0") + " ms (the first " + N(ms, "0") + ")");
+                        + " % (" + N(by, "0.00") + " times); rain over " + N(KindLimit.Shower, "0.00") + " over " + N(100 * hard / whole, "0.00") + " %; " + cells / looks + " cells rain; mean rain " + N(mean / whole, "0.0000") + "; made in " + N(CloudShowers.TookMs, "0") + " ms (the first " + N(ms, "0") + ")");
 
                     // The same country asked of the drawn cells and of the map: the two are the same showers.
                     Vector3 foot = Vector3.Normalize(new Vector3(0.3f, 0.2f, 0.9f));
