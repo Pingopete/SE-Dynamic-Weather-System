@@ -364,6 +364,9 @@ namespace WeatherSurfaces
         /// <summary>In words: where the camera is and what the weather is there.</summary>
         public abstract string Here();
 
+        /// <summary>In words: how large the picture is, and on what it is drawn.</summary>
+        public abstract string Screen();
+
         /// <summary>Megabytes: the program's own, and the part of it the plugin's world (.NET) has.</summary>
         public abstract void Memory(out double whole, out double managed);
 
@@ -410,7 +413,6 @@ namespace WeatherSurfaces
             Directory.CreateDirectory(order.Out);
             Write("table.csv", "scene,place,set,frames,frame ms mean,frame ms 1 in 100,frame ms worst,card ms whole frame,card ms ours,update ms mean,update ms worst,memory MB,managed MB,here,picture");
             Write("parts.csv", "scene,part,card ms a frame");
-            Write("table.txt", "scene                  frames    ms a frame  1 in 100   worst   card: whole   ours   our update: mean  worst   memory MB  weather there");
             Say("the test " + order.Id + " begins: " + order.Scenes.Count + " scenes, " + F("{0:0.#}", order.Minutes) + " minutes at the most");
         }
 
@@ -546,6 +548,8 @@ namespace WeatherSurfaces
                 yield return waits;
             _first = _hands.Settings();
             Say(F("the world stands after {0:0} s", _hands.Now - from));
+            Write("table.txt", _hands.Screen() + "\r\n\r\nscene                  frames    ms a frame  1 in 100   worst   card: whole   ours   our update: mean  worst   memory MB  weather there");
+            Say(_hands.Screen());
             // (The game goes on fetching ground and textures for some seconds, which is nothing to measure by.)
             foreach (string waits in Rest(6.0, "the game to come to rest"))
                 yield return waits;

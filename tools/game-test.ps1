@@ -45,7 +45,7 @@ function Find-Up([string]$tail) {
     return ""
 }
 if (-not $Night) { $Night = Find-Up "docs-research\tools\night"; if (-not $Night) { $Night = Find-Up "Weather Surfaces\docs-research\tools\night" } }
-if (-not $Room) { $Room = Find-Up "scratch"; $Room = if ($Room) { Join-Path $Room "gametest" } else { Join-Path $env:LOCALAPPDATA "WeatherSurfacesGameTest" } }
+if (-not $Room) { $Room = Find-Up "WS-night\scratch"; $Room = if ($Room) { Join-Path $Room "gametest" } else { Join-Path $env:LOCALAPPDATA "WeatherSurfacesGameTest" } }
 if (-not (Test-Path $PluginDll)) { Refuse "there is no build at $PluginDll" }
 if (-not (Test-Path $Scenes)) { Refuse "there is no list of scenes at $Scenes" }
 $PluginDll = (Resolve-Path $PluginDll).Path
@@ -99,7 +99,7 @@ function Write-CardLog([string]$what) {
     } catch { }
 }
 $turn = $null; $mine = $false
-if ($real) {
+if ($real -and $env:WS_CARD -ne 'held') {       # (held: somebody runs this through card.ps1, which has the lock already)
     $turn = New-Object Threading.Mutex($false, 'WeatherSurfacesGpu')
     Say "waiting for the card"
     try { $mine = $turn.WaitOne([TimeSpan]::FromMinutes(25)) } catch [Threading.AbandonedMutexException] { $mine = $true }

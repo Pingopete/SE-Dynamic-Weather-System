@@ -122,6 +122,7 @@ namespace WeatherSurfaces
         }
 
         public override TestCounts Counted() => _counts;
+        public override string Screen() => "The window: 3840 x 2160, on a made-up card.";
         public override string Here() => "made-up planet, 25 m up, 10.5 h: clear";
 
         public override void Memory(out double whole, out double managed)

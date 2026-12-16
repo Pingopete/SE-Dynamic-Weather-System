@@ -6,6 +6,7 @@ using System.IO;
 using System.Threading.Tasks;
 using Sandbox;
 using Sandbox.Definitions;
+using Sandbox.Engine.Platform.VideoMode;
 using Sandbox.Engine.Utils;
 using Sandbox.Game.Entities;
 using Sandbox.Game.Entities.Planet;
@@ -408,6 +409,9 @@ namespace WeatherSurfaces
             MySession session = MySession.Static;
             if (session == null || _held == null)
                 return;
+            // (The screen for choosing where to begin, if it comes only now: it moves the camera about for its pictures of the places.)
+            if (session.LocalCharacter != null && session.Players.RespawnComponent?.IsInRespawnScreen() == true)
+                session.Players.RespawnComponent.CloseRespawnScreen();
             if (session.CameraController != MySpectatorCameraController.Static || Vector3D.DistanceSquared(MySpectatorCameraController.Static.Position, _held.At) > 1e-4)
                 Put(_held);
             if (MySandboxGame.IsPaused)
@@ -774,6 +778,16 @@ namespace WeatherSurfaces
                 me.Physics.LinearVelocity = Vector3.Zero;
             // (In a creative world the suit's jetpack is on from the start, and whoever wears it hangs in the air where he was put.)
             session.LocalCharacter.JetpackComp?.TurnOnJetpack(false);
+        }
+
+        public override string Screen()
+        {
+            Vector2I size = MySandboxGame.ScreenSize;
+            MyRenderDeviceSettings now = MyVideoSettingsManager.CurrentDeviceSettings;
+            MyAdapterInfo[] cards = MyVideoSettingsManager.Adapters;
+            string card = cards != null && now.AdapterOrdinal >= 0 && now.AdapterOrdinal < cards.Length ? cards[now.AdapterOrdinal].Name : "an unknown card";
+            return "The window: " + size.X + " x " + size.Y + (size.X == now.BackBufferWidth && size.Y == now.BackBufferHeight ? "" : " (its settings say " + now.BackBufferWidth + " x " + now.BackBufferHeight + ")") + ", "
+                + now.WindowMode + ", vertical sync " + (now.VSync > 0 ? "on" : "off") + ", on " + card + ".";
         }
 
         public override string Here()
