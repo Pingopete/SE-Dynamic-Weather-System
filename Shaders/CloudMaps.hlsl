@@ -225,6 +225,8 @@ Floors PSFloor(float4 at : SV_Position)
     Floors o;
     // (Where the sheet is thicker it also hangs lower: a fifth of what it stands higher.)
     float rise1 = swell * min(0.16 * sheet, 260.0 * nestH.z) * lerp(1.0, 0.6, air.Layered);
+    // (And it rises from its rim inwards, so that the lumps of the cells there stand out of it and its edge is no wall.)
+    sheet *= lerp(0.55, 1.0, closing);
     o.a = float4(air.Base - nestH.y - 0.2 * rise1 * closing - min(sum.z, 0.04 * nestH.x), sheet + 1.2 * rise1, closing * (passX.z + nestT.w + 400.0 * nestH.z + 0.6 * sheet), max(smoothstep(0.86, 0.99, air.Low), air.Layered * smoothstep(0.5, 0.9, air.Low)));
     // The wind along the maps' own axes.
     float3 east = flat > 1e-6 ? float3(-way.z, 0.0, way.x) / flat : float3(0, 0, 1), north = cross(east, way), wind = east * air.Wind.x + north * air.Wind.y;
