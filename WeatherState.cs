@@ -394,6 +394,12 @@ namespace WeatherSurfaces
         public static float SunsetWorld = 1f;       // the size of world low sunlight is worked out for, in Earths: sets how wide the band of colour at the edge of night is
 
         public static float CloudSharp = 2f;        // how hard the edge of the cloud is
+        // The new drawing of the cloud (near-far-plan.md section 7; CloudDraw.cs): rays of this frame near by, the planet's map far off.
+        public static bool CloudDrawNew = false;    // on: the cloud is drawn the new way (settings file only, until the gate is passed)
+        public static float DrawDetail = 1f;        // how much work the new way may do, in proportion: 1 = what today's draw scale 8 takes beside a cloud
+        public static float DrawSlide = 1f;         // how near the map comes: 1 = where a piece of cloud would slide a pixel between two photographs; more: nearer
+        public static float DrawFixed = 0f;         // the change at this distance instead, km (0: by itself, by how fast each piece slides)
+        public static int DrawShow = 0;             // 0 the cloud; 1 who draws (near blue, map orange); 2 the near rays' spacing; 3 the photographs' age; 4 the map off; 5 no new photographs
         public static float CloudScale = 2f;        // the walk is done on a picture this many times smaller each way
         public static float CloudFrames = 12f;      // frames the kept picture is built up over
         public static float SkySteps = 48f;         // steps along each line of sight through the cloud

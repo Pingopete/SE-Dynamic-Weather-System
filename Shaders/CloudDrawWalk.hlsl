@@ -46,6 +46,13 @@ OneAnswers OneAsked(DrawEntry ask, uint2 corner)
     i.uv = (corner * oneGrid.z - oneGrid.xy) * oneSize.zw;
     OneFrom = ask.from;
     OneTo = ask.to;
+    // (Its share of the density against the map's: from the cut at its corner. Where the map is ripe the line need go no further than S1.)
+    float4 cut = CutAt(corner * oneGrid.z - oneGrid.xy);
+    NearKind = 0;
+    NearEnds = cut.xy;
+    NearRipe = cut.z;
+    [flatten] if (cut.z >= 0.999 && cut.y > 0.0)
+        OneTo = min(OneTo > 0.0 ? OneTo : 1e9, 1.0 / cut.y);
     OneReach = oneGrid.z * oneRule.w;
     NearLooksMost = oneLook.x;
     Walked o = WalkLine(i);
@@ -86,8 +93,12 @@ uint4 MapAsked(DrawEntry ask)
     float from, to;
     float2 uv;
     uint seed;
-    [branch] if (!MapLineHere(ask.what, origin, dir, from, to, uv, seed))
+    // (oneLook.w = 1: the map's own MapLine, Shaders/CloudDrawMapLine.hlsl; else the stand-in of proof R1.)
+    bool there = oneLook.w > 0.5 ? MapLine(ask.what, origin, dir, from, to, uv, seed) : MapLineHere(ask.what, origin, dir, from, to, uv, seed);
+    [branch] if (!there)
         return 0;
+    NearKind = 1;
+    NearEnds = oneLook.w > 0.5 ? MapLineEnds : 0.0;
     VOut i;
     i.pos = float4(32.5, 32.5, 0.0, 1.0);
     i.uv = uv;

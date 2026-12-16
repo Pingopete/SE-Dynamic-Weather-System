@@ -60,9 +60,11 @@ namespace WeatherSurfaces
         public static readonly Part RainStops = new Part(17, "Blocks over the rain", "drops are seen falling through roofs");
         public static readonly Part RainTops = new Part(16, "Ground over the rain", "drops are seen falling in caves and under overhangs");
         public static readonly Part Drops = new Part(18, "Falling drops", "no rain or snow is seen falling close by");
+        public static readonly Part NearRays = new Part(22, "Rays of the cloud where they are needed", "the cloud is drawn with an even, coarse spacing of rays");
+        public static readonly Part CloudMap = new Part(23, "The planet's map of far cloud", "near rays draw the far cloud too");
         public static readonly Part FarPlanets = new Part(25, "Far planets", "other planets are seen without air and cloud, and ours goes out at once at six radii");
 
-        public static readonly Part[] All = { LightVolume, AirGrid, Clouds, SunShadow, Model, ModelSteps, Ground, GroundRecord, Showers, RainTops, RainStops, Drops, WorldKeeping, NewClouds, NewModel, FarPlanets };
+        public static readonly Part[] All = { LightVolume, AirGrid, Clouds, SunShadow, Model, ModelSteps, Ground, GroundRecord, Showers, RainTops, RainStops, Drops, WorldKeeping, NewClouds, NewModel, NearRays, CloudMap, FarPlanets };
 
         // The waits before a part is tried again by itself: after its first stop and after its second.
         private const double FirstWait = 5.0, SecondWait = 30.0;

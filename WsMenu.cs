@@ -1048,6 +1048,21 @@ namespace WeatherSurfaces
             _readouts.Add(new ReadoutBinding(kept, () => "Kept with the world: " + (Faults.WorldKeeping.Stopped ? Faults.Brief(Faults.WorldKeeping) : WorldStore.Status)));
             y += 0.022f;
 
+            AddSection(ref y, "Drawing of the cloud");
+            AddSlider(ref y, "Detail", 0.25f, 4f, 2, () => WeatherState.DrawDetail, v => WeatherState.DrawDetail = v, 1f, null,
+                "How much work the new drawing of the cloud may do each frame. At 1 it takes about what draw scale 8 took beside a cloud, wherever you are: inside a cloud, beside one or high above. 2 puts twice as many lines of sight where the cloud needs them, and costs about twice as much. (Only used while the new drawing is switched on.)");
+            AddSlider(ref y, "The far map comes nearer", 0.25f, 4f, 2, () => WeatherState.DrawSlide, v => WeatherState.DrawSlide = v, 1f, null,
+                "Far cloud is drawn from a map fixed to the planet, each place of which is looked at now and then and kept for a while; near cloud is looked at afresh every frame. Which of the two draws a piece of cloud goes by how fast it slides past you: what slides less than about a pixel between two looks of the map is drawn from the map. Higher brings the map nearer (cheaper, and near cloud that moves fast may lag a little); lower keeps more of the cloud fresh each frame.");
+            AddSlider(ref y, "Change at a fixed distance (km, 0: by itself)", 0f, 50f, 1, () => WeatherState.DrawFixed, v => WeatherState.DrawFixed = v, 0f, null,
+                "For trying things: the map draws all cloud beyond this many kilometres and the fresh lines of sight all cloud nearer than a third of it, mixing the two between. 0: the change goes by how fast each piece of cloud slides past you, as the slider above sets it.");
+            AddDropdown(ref y, "Show who draws what", Sky.DrawShowNames, () => WeatherState.DrawShow, v => WeatherState.DrawShow = v,
+                "For looking at how the new drawing works. Off: the cloud as it is. The other views colour the cloud by who drew it, show how far apart the fresh lines of sight are, how old the map's looks are, or switch the map off or stop it taking new looks.");
+            MyGuiControlLabel drawn = Label(string.Empty, new Vector2(Left, y), 0.48f, "White");
+            drawn.OriginAlign = MyGuiDrawAlignEnum.HORISONTAL_LEFT_AND_VERTICAL_TOP;
+            Add(drawn);
+            _readouts.Add(new ReadoutBinding(drawn, () => Sky.DrawSaid));
+            y += 0.022f;
+
             AddSection(ref y, "Cost");
             AddSlider(ref y, "Draw scale (1/x)", 1f, 8f, 0, () => WeatherState.CloudScale, v => WeatherState.CloudScale = v, 2f, null,
                 "The cloud is worked out on a picture this many times smaller than the screen each way, and built up to full size over several frames. At 2 a quarter of the pixels are worked out each frame, at 3 a ninth, at 4 a sixteenth. This is the setting that saves the most. 1 works out every pixel every frame.");

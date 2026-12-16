@@ -61,6 +61,8 @@ float2 MapEnds(MapLeaf l, float2 place)
 // the weather; `to`: where the line leaves the weather for good (the gap under the base is jumped by the walk as today).
 // `uv` may lie outside 0..1. `seed` is the place's own, fixed for the leaf, so one photograph has one even grain and the
 // next one the same. False: nothing to walk (an empty answer is written).
+static float2 MapLineEnds = 0.0;        // (set by MapLine) the photograph's 1/S3 and 1/S1 at the place, per metre: the walk shares the density by them (Over)
+
 bool MapLine(uint what, out float3 origin, out float3 dir, out float from, out float to, out float2 uv, out uint seed)
 {
     uint slot = (what >> 13) & 63u, place = what & 8191u;
@@ -82,6 +84,7 @@ bool MapLine(uint what, out float3 origin, out float3 dir, out float from, out f
     if (until > 0.0)
         to = until;
     float2 ends = MapEnds(l, at);
+    MapLineEnds = ends * 0.001;
     if (ends.x > 0.0)
         from = max(from, 1000.0 / ends.x);
     return to > from;

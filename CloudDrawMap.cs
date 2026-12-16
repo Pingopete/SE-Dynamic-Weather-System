@@ -61,6 +61,8 @@ namespace WeatherSurfaces
         public ShaderResourceView FarDistance { get; private set; }
         /// <summary>Where CSNear writes the map's answers (u6).</summary>
         public UnorderedAccessView ShotOut => _shotOutInto;
+        /// <summary>This frame's photographs (t66), for the walk's MapLine.</summary>
+        public ShaderResourceView ShotsView => _shotsView;
         public bool Ready => _device != null && _far != null && _light != null;
 
         // ---------------------------------------------------------------- shaders

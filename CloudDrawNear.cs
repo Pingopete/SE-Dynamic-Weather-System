@@ -174,6 +174,11 @@ namespace WeatherSurfaces
             public float Distance;                              // how far off the cloud is that most of the window shows, metres (0: none known)
             public bool Waits;                                  // (the checks: what the card found is waited for, and not read some frames later)
             public Action<string> Mark;                         // told after each part, for the timings
+            // (Set by the joiner's CloudDraw.Frame when the map is on: so many places of the map's photographs at the head of the first lot, walked through the map's
+            // MapLine; where their answers go; and what else the walk is lent besides what the pixel stage has bound: MapShots, Cut, the contract's constants.)
+            public int MapPlaces;
+            public UnorderedAccessView MapShotsTo;
+            public Action<DeviceContext, bool> Lent;
 
             // steps: how wide the squares are, one size after the other, pixels: each a half or a quarter of the one before.
             public NearRays(Device device, int wide, int tall, int[] steps)
@@ -386,7 +391,9 @@ namespace WeatherSurfaces
                     Rain = new Vector4(rains ? _rainWide : 0f, _rainTall, RainCell, 0f),
                     Look = new Vector4(Math.Max(TestNearLooks, 1f), Math.Max(Math.Min(TestNearDummy, 400000f), 0f), TestNearDummyLong, 0f),
                 };
-                int dummies = (int)_n.Look.Y, dummyLot = TestNearDummyLot > 0.5f ? _levels.Length - 1 : 0;
+                if (MapPlaces > 0)
+                    _n.Look = new Vector4(_n.Look.X, MapPlaces, 0f, 1f);
+                int dummies = (int)_n.Look.Y, dummyLot = TestNearDummyLot > 0.5f && MapPlaces <= 0 ? _levels.Length - 1 : 0;
                 c.UpdateSubresource(new int[64], _sums);
                 c.PixelShader.SetConstantBuffer(7, _numbers);
                 c.ComputeShader.SetConstantBuffer(7, _numbers);
@@ -431,6 +438,7 @@ namespace WeatherSurfaces
                 }
 
                 Lend(c);
+                Lent?.Invoke(c, true);
                 var none = new[] { 0, 1, 1, 0, 6, 0, 0, 0 };        // (groups of rays to compute, 1, 1; how many rays; six corners to a row, how many rows to draw, 0, 0)
                 for (int k = 0; k < _levels.Length; k++)
                 {
@@ -476,7 +484,7 @@ namespace WeatherSurfaces
                     c.ComputeShader.SetShaderResource(65, _listSee);
                     To(c, l, false);
                     c.ComputeShader.SetUnorderedAccessView(5, _sumsTo);
-                    c.ComputeShader.SetUnorderedAccessView(6, _shotsTo);
+                    c.ComputeShader.SetUnorderedAccessView(6, MapShotsTo ?? _shotsTo);
                     c.ComputeShader.Set(_walkList);
                     Walk(c, k);
                     To(c, null, false);
@@ -504,6 +512,7 @@ namespace WeatherSurfaces
                 c.ComputeShader.SetShaderResource(76, null);
                 c.ComputeShader.SetShaderResources(0, new ShaderResourceView[64]);
                 c.ComputeShader.SetConstantBuffer(7, null);
+                Lent?.Invoke(c, false);
                 c.ComputeShader.Set(null);
                 _n.Grid = new Vector4(_x, _y, last.Step, 0f);
                 Put(c);
