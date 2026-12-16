@@ -44,7 +44,7 @@ namespace WeatherSurfaces
             {
                 PlanetFacts planet = Planets.Now.Sky;
                 Resolved use = Resolved.Now;
-                if (planet != null && Planets.AirHere && use.DustInAir > 0f && !WeatherState.IndoorsHere)
+                if (planet != null && Planets.AirHere && use.DustInAir > 0f && !WeatherState.IndoorsHere && NewWeather.On)       // (the dust in the air is the new weather's)
                 {
                     using (ConditionsView view = Conditions.Take())
                     {
@@ -84,7 +84,7 @@ namespace WeatherSurfaces
             dusty = Vector4.Zero;
             dusty2 = Vector4.Zero;
             dusty3 = Vector4.Zero;
-            if (use.DustInAir <= 0f)
+            if (use.DustInAir <= 0f || !NewWeather.On)
                 return;
             float low;
             try
