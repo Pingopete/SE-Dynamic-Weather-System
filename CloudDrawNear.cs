@@ -1,0 +1,522 @@
+using System;
+using System.Collections.Generic;
+using System.Runtime.InteropServices;
+using System.Text;
+using SharpDX.Direct3D;
+using SharpDX.Direct3D11;
+using SharpDX.DXGI;
+using VRageMath;
+using Buffer = SharpDX.Direct3D11.Buffer;
+using Device = SharpDX.Direct3D11.Device;
+using MapFlags = SharpDX.Direct3D11.MapFlags;
+using Vector2 = VRageMath.Vector2;
+using Vector3 = VRageMath.Vector3;
+using Vector4 = VRageMath.Vector4;
+using MathHelper = VRageMath.MathHelper;
+
+namespace WeatherSurfaces
+{
+    // The near rays of the new drawing of the cloud (near-far-plan.md, the rays builder's part): the cloud's picture from the rays of one frame, with nothing kept from
+    // the frame before, what Shaders\CloudDrawNear.hlsl and Shaders\CloudDrawWalk.hlsl say, run. Brought over from the trial OneFrame (branch night-one-frame) as it
+    // stood, step R0. It stands beside the walk, the keeping and the laying on of Sky.cs, and is only used where a test switch asks for it (TestNear), until the
+    // joiner's CloudDraw.Frame calls it behind cloudDrawNew.
+    internal static unsafe partial class Sky
+    {
+        /// <summary>For the checks: 0 = the cloud as always (walked at the draw scale and kept over frames); 1, 2 or 4 = from this frame's near rays alone, the finest so many pixels apart.</summary>
+        public static float TestNear = 0f;
+
+        /// <summary>For the checks: how far off what was foretold may be before a square is cut, in steps of 255; how wide a square may be at the cloud, metres; whether the squares go along with the cloud.</summary>
+        public static float TestNearTol = 8f, TestNearGrain = 400f, TestNearRide = 1f;
+
+        // ---- the shaders' text ----------------------------------------------------------------------------------------
+
+        private static string _nearText;
+
+        // (What belongs to the near rays stands between #ifdef NEAR_RAYS and #endif in the sky's text: every other shader compiles it out.)
+        internal static string NearText => _nearText ?? (_nearText = "#define NEAR_RAYS 1\n" + NewText);
+
+        private static readonly string[] NearEntries = { "PSOneTile:ps_5_0", "PSOneTiles:ps_5_0", "CSOneCut:cs_5_0", "CSOneSpread:cs_5_0", "CSNear:cs_5_0", "CSOneFar:cs_5_0", "PSOneRain:ps_5_0", "PSOneRainSoft:ps_5_0", "PSDraw:ps_5_0" };
+
+        // For the list of those to be built ahead (Shaders).
+        internal static void NearShaders(List<string[]> into)
+        {
+            foreach (string one in NearEntries)
+            {
+                string[] named = one.Split(':');
+                into.Add(new[] { NearText, named[0], named[1] });
+            }
+        }
+
+        // ---- in the game's frame, and in the offline pictures --------------------------------------------------------
+
+        private static NearRays _nearRays;
+
+        // Whether this frame's cloud is drawn from its own rays alone (a check asks for it: TestOne), and if so, all that is needed for it at this size of window.
+        private static bool NearReady(Device device, int wide, int tall)
+        {
+            if (TestNear < 0.5f || !_newIn)
+            {
+                Dispose(ref _nearRays);
+                return false;
+            }
+
+            int finest = TestNear < 1.5f ? 1 : TestNear < 2.5f ? 2 : 4;
+            if (_nearRays == null || _nearRays.Wide != wide || _nearRays.Tall != tall || _nearRays.Finest != finest)
+            {
+                Dispose(ref _nearRays);
+                _nearRays = new NearRays(device, wide, tall, finest == 1 ? new[] { 8, 2, 1 } : finest == 2 ? new[] { 8, 2 } : new[] { 16, 4 });
+            }
+
+            return true;
+        }
+
+        // The cloud of this frame. `moved`: where the camera was a frame ago, from where it is; wasBack: which way its back was then. Afterwards _nearRays.Draw is the shader that lays it over the world, with
+        // _nearRays.Show before and after it; and then the frame's own constants have to be put back, for whatever comes after (held).
+        private static void NearRun(DeviceContext context, ref Constants held, ShaderResourceView depth, ShaderResourceView maps, Buffer mapSettings, Vector3 moved, Vector3 wasBack, Action<string> mark)
+        {
+            context.OutputMerger.SetBlendState(null);
+            context.PixelShader.SetShaderResource(12, ShelterFeed.RoomView);
+            context.PixelShader.SetShaderResource(0, _mapView);
+            context.PixelShader.SetShaderResource(9, _liftView);
+            context.PixelShader.SetShaderResource(26, _keptView);
+            context.PixelShader.SetShaderResource(27, _nearView);
+            context.PixelShader.SetShaderResource(2, _puffView);
+            context.PixelShader.SetShaderResource(10, _blueView);
+            if (maps != null)
+            {
+                context.PixelShader.SetConstantBuffer(4, mapSettings);
+                context.PixelShader.SetShaderResource(8, maps);
+            }
+
+            _nearRays.Mark = mark;
+            _nearRays.Run(context, ref held, depth, held.Ground.X + 3000f, moved, -wasBack, TestNearTol, TestNearGrain, TestNearRide > 0.5f, WeatherSurfaces.Lightning.Active);
+            context.PixelShader.SetShaderResource(8, null);
+            context.PixelShader.SetConstantBuffer(4, null);
+        }
+
+        // ---- the passes -----------------------------------------------------------------------------------------------
+
+        [StructLayout(LayoutKind.Sequential)]
+        private struct OneNumbers
+        {
+            public Vector4 Size, Grid, Many, Rule, Light, Last, Tile, Rain;
+        }
+
+        private sealed class NearRays : IDisposable
+        {
+            private const int Bins = 192, Late = 4, RainCell = 4;
+            private readonly int Widest;                        // how wide the first squares are, pixels
+
+            // One picture of the answers: a place for each corner there can be at one spacing.
+            private sealed class Level : IDisposable
+            {
+                public int Step, Across, Down;
+                public readonly Texture2D[] Tex = new Texture2D[6];
+                public readonly ShaderResourceView[] See = new ShaderResourceView[6];
+                public readonly UnorderedAccessView[] To = new UnorderedAccessView[6];
+                public Texture2D Cut;
+                public ShaderResourceView CutSee;
+                public UnorderedAccessView CutTo;
+
+                public void Dispose()
+                {
+                    for (int n = 0; n < 6; n++) { See[n]?.Dispose(); To[n]?.Dispose(); Tex[n]?.Dispose(); }
+                    CutSee?.Dispose(); CutTo?.Dispose(); Cut?.Dispose();
+                }
+            }
+
+            private sealed class Tile : IDisposable
+            {
+                public int Step, Across, Down;
+                public Texture2D Tex;
+                public RenderTargetView To;
+                public ShaderResourceView See;
+                public void Dispose() { See?.Dispose(); To?.Dispose(); Tex?.Dispose(); }
+            }
+
+            public readonly int Wide, Tall, Finest;
+            private readonly Level[] _levels;
+            private readonly Tile[] _tiles = new Tile[4];       // 4, 8, 16 and 32 pixels wide
+            private readonly PixelShader _tile, _nextTile, _rain, _rainSoft;
+            public readonly PixelShader Draw;
+            private readonly ComputeShader _cut, _spread, _walkList, _far;
+            private readonly Buffer _numbers, _list, _args, _told;
+            private readonly ShaderResourceView _listSee, _argsSee;
+            private readonly UnorderedAccessView _listTo, _argsTo, _toldTo;
+            private readonly Buffer[] _toldRead = new Buffer[Late];
+            private readonly Texture2D[] _rainTex = new Texture2D[6];
+            private readonly RenderTargetView[] _rainTo = new RenderTargetView[6];
+            private readonly ShaderResourceView[] _rainSee = new ShaderResourceView[6];
+            private readonly int _rainWide, _rainTall;
+            private readonly string _text;                      // what the shaders are built from
+            private OneNumbers _n;
+            private int _runs;
+            private float _x, _y;                               // how far left of and above the window the first corner stands, pixels
+            public float Distance;                              // how far off the cloud is that most of the window shows, metres (0: none known)
+            public bool Waits;                                  // (the checks: what the card found is waited for, and not read some frames later)
+            public Action<string> Mark;                         // told after each part, for the timings
+
+            // steps: how wide the squares are, one size after the other, pixels: each a half or a quarter of the one before.
+            public NearRays(Device device, int wide, int tall, int[] steps)
+            {
+                _text = NearText;
+                Wide = wide;
+                Tall = tall;
+                Widest = steps[0];
+                Finest = steps[steps.Length - 1];
+                                int count = steps.Length;
+                // (One square more than the window holds each way: the squares are moved by up to a whole one. And the window need be no whole number of them.)
+                int squaresX = (wide + 2 * Widest - 1) / Widest, squaresY = (tall + 2 * Widest - 1) / Widest;
+                _levels = new Level[count];
+                for (int k = 0; k < count; k++)
+                {
+                    var l = new Level { Step = steps[k], Across = squaresX * (Widest / steps[k]) + 1, Down = squaresY * (Widest / steps[k]) + 1 };
+                    for (int n = 0; n < 6; n++)
+                    {
+                        l.Tex[n] = new Texture2D(device, Of(l.Across, l.Down, n == 1 ? Format.R32G32B32A32_Float : Format.R16G16B16A16_Float, BindFlags.ShaderResource | BindFlags.UnorderedAccess));
+                        l.See[n] = new ShaderResourceView(device, l.Tex[n]);
+                        l.To[n] = new UnorderedAccessView(device, l.Tex[n]);
+                    }
+
+                    if (k < count - 1)
+                    {
+                        l.Cut = new Texture2D(device, Of(l.Across, l.Down, Format.R8_UInt, BindFlags.ShaderResource | BindFlags.UnorderedAccess));
+                        l.CutSee = new ShaderResourceView(device, l.Cut);
+                        l.CutTo = new UnorderedAccessView(device, l.Cut);
+                    }
+
+                    _levels[k] = l;
+                }
+
+                for (int k = 0; k < _tiles.Length; k++)
+                {
+                    int step = 4 << k;
+                    var t = new Tile { Step = step, Across = (wide + step - 1) / step, Down = (tall + step - 1) / step };
+                    t.Tex = new Texture2D(device, Of(t.Across, t.Down, Format.R32G32_Float, BindFlags.ShaderResource | BindFlags.RenderTarget));
+                    t.To = new RenderTargetView(device, t.Tex);
+                    t.See = new ShaderResourceView(device, t.Tex);
+                    _tiles[k] = t;
+                }
+
+                Level last = _levels[count - 1];
+                int most = last.Across * last.Down;
+                _list = new Buffer(device, new BufferDescription { SizeInBytes = most * 8, Usage = ResourceUsage.Default, BindFlags = BindFlags.ShaderResource | BindFlags.UnorderedAccess, OptionFlags = ResourceOptionFlags.BufferStructured, StructureByteStride = 8 });
+                _listSee = new ShaderResourceView(device, _list);
+                _listTo = new UnorderedAccessView(device, _list);
+                _args = new Buffer(device, new BufferDescription { SizeInBytes = 32, Usage = ResourceUsage.Default, BindFlags = BindFlags.ShaderResource | BindFlags.UnorderedAccess, OptionFlags = ResourceOptionFlags.DrawIndirectArguments | ResourceOptionFlags.BufferAllowRawViews });
+                _argsSee = new ShaderResourceView(device, _args, new ShaderResourceViewDescription { Format = Format.R32_Typeless, Dimension = ShaderResourceViewDimension.ExtendedBuffer, BufferEx = new ShaderResourceViewDescription.ExtendedBufferResource { FirstElement = 0, ElementCount = 8, Flags = ShaderResourceViewExtendedBufferFlags.Raw } });
+                _argsTo = Raw(device, _args, 8);
+                _told = new Buffer(device, new BufferDescription { SizeInBytes = Bins * 4, Usage = ResourceUsage.Default, BindFlags = BindFlags.UnorderedAccess, OptionFlags = ResourceOptionFlags.BufferAllowRawViews });
+                _toldTo = Raw(device, _told, Bins);
+                for (int n = 0; n < Late; n++)
+                    _toldRead[n] = new Buffer(device, new BufferDescription { SizeInBytes = Bins * 4, Usage = ResourceUsage.Staging, CpuAccessFlags = CpuAccessFlags.Read });
+                _numbers = new Buffer(device, Marshal.SizeOf(typeof(OneNumbers)), ResourceUsage.Default, BindFlags.ConstantBuffer, CpuAccessFlags.None, ResourceOptionFlags.None, 0);
+
+                _rainWide = (wide + RainCell - 1) / RainCell;
+                _rainTall = (tall + RainCell - 1) / RainCell;
+                for (int n = 0; n < 6; n++)
+                    Target(device, _rainWide, _rainTall, n % 3 == 1 ? Format.R32G32B32A32_Float : Format.R16G16B16A16_Float, out _rainTex[n], out _rainTo[n], out _rainSee[n]);
+
+                _tile = Pixel(device, "PSOneTile");
+                _nextTile = Pixel(device, "PSOneTiles");
+                _rain = Pixel(device, "PSOneRain");
+                _rainSoft = Pixel(device, "PSOneRainSoft");
+                Draw = Pixel(device, "PSDraw");
+                _cut = Compute(device, "CSOneCut");
+                _spread = Compute(device, "CSOneSpread");
+                _walkList = Compute(device, "CSNear");
+                _far = Compute(device, "CSOneFar");
+            }
+
+            private static Texture2DDescription Of(int wide, int tall, Format format, BindFlags binds) => new Texture2DDescription
+            {
+                Width = wide, Height = tall, ArraySize = 1, MipLevels = 1, Format = format, SampleDescription = new SampleDescription(1, 0), Usage = ResourceUsage.Default, BindFlags = binds,
+            };
+
+            private static UnorderedAccessView Raw(Device device, Buffer buffer, int count) => new UnorderedAccessView(device, buffer, new UnorderedAccessViewDescription
+            {
+                Format = Format.R32_Typeless, Dimension = UnorderedAccessViewDimension.Buffer, Buffer = new UnorderedAccessViewDescription.BufferResource { FirstElement = 0, ElementCount = count, Flags = UnorderedAccessViewBufferFlags.Raw },
+            });
+
+            private PixelShader Pixel(Device device, string entry)
+            {
+                using (ShaderBin.Built built = ShaderBin.Compile(_text, entry, "ps_5_0"))
+                    return new PixelShader(device, built.Bytecode);
+            }
+
+            private ComputeShader Compute(Device device, string entry)
+            {
+                using (ShaderBin.Built built = ShaderBin.Compile(_text, entry, "cs_5_0"))
+                    return new ComputeShader(device, built.Bytecode);
+            }
+
+            public void Dispose()
+            {
+                foreach (Level l in _levels) l.Dispose();
+                foreach (Tile t in _tiles) t.Dispose();
+                foreach (IDisposable d in new IDisposable[] { _tile, _nextTile, _rain, _rainSoft, Draw, _cut, _spread, _walkList, _far, _numbers, _listSee, _listTo, _argsSee, _argsTo, _toldTo, _list, _args, _told }) d?.Dispose();
+                foreach (Buffer b in _toldRead) b.Dispose();
+                _argsRead?.Dispose();
+                for (int n = 0; n < 6; n++) { _rainSee[n].Dispose(); _rainTo[n].Dispose(); _rainTex[n].Dispose(); }
+            }
+
+            // How many rays the last frame's passes walked, spacing by spacing (the checks: it waits for the card).
+            public int[] Rays;
+            public bool Counts;
+            private Buffer _argsRead;
+
+            private void Tally(DeviceContext c, int level)
+            {
+                if (!Counts) return;
+                if (_argsRead == null)
+                    _argsRead = new Buffer(c.Device, new BufferDescription { SizeInBytes = 32, Usage = ResourceUsage.Staging, CpuAccessFlags = CpuAccessFlags.Read });
+                if (Rays == null) Rays = new int[_levels.Length];
+                c.CopyResource(_args, _argsRead);
+                SharpDX.DataBox box = c.MapSubresource(_argsRead, 0, MapMode.Read, MapFlags.None);
+                Rays[level] = ((int*)box.DataPointer)[3];
+                c.UnmapSubresource(_argsRead, 0);
+            }
+
+            // The compute stage is handed what the pixel stage reads (the maps of the cloud, the light volume, the air grid, the game's shadows), all but the game's depth: no ray knows of that.
+            private static void Lend(DeviceContext c)
+            {
+                ShaderResourceView[] seen = c.PixelShader.GetShaderResources(0, 64);
+                seen[1]?.Dispose();
+                seen[1] = null;
+                c.ComputeShader.SetShaderResources(0, seen);
+                foreach (ShaderResourceView one in seen) one?.Dispose();
+                SamplerState[] samplers = c.PixelShader.GetSamplers(0, 8);
+                for (int n = 0; n < samplers.Length; n++)
+                {
+                    c.ComputeShader.SetSampler(n, samplers[n]);
+                    samplers[n]?.Dispose();
+                }
+
+                Buffer[] buffers = c.PixelShader.GetConstantBuffers(0, 7);
+                for (int n = 0; n < buffers.Length; n++)
+                {
+                    c.ComputeShader.SetConstantBuffer(n, buffers[n]);
+                    buffers[n]?.Dispose();
+                }
+            }
+
+            private void Put(DeviceContext c) => c.UpdateSubresource(ref _n, _numbers);
+
+            private void See(DeviceContext c, Level l)
+            {
+                for (int n = 0; n < 6; n++) c.ComputeShader.SetShaderResource(70 + n, l?.See[n]);
+            }
+
+            private void To(DeviceContext c, Level l, bool lists)
+            {
+                for (int n = 0; n < 6; n++) c.ComputeShader.SetUnorderedAccessView(n, l?.To[n]);
+                c.ComputeShader.SetUnorderedAccessView(6, lists ? _listTo : null);
+                c.ComputeShader.SetUnorderedAccessView(7, lists ? _argsTo : null);
+            }
+
+            private Tile TileOf(int step)
+            {
+                foreach (Tile t in _tiles) if (t.Step >= step) return t;
+                return _tiles[_tiles.Length - 1];
+            }
+
+            private void Solids(DeviceContext c, Tile t)
+            {
+                c.ComputeShader.SetShaderResource(76, t.See);
+                _n.Tile = new Vector4(t.Across, t.Down, t.Step, 0f);
+            }
+
+            /// <summary>
+            /// The cloud's picture for this frame, ready for Draw. Everything the walk reads but the game's depth must be set for the pixel stage already. `solid`: the game's depth, or null where nothing is drawn;
+            /// `layerTop`: how far from the planet's middle the layer ends that cloud stands in; `moved`: where the camera was a frame ago, from where it is; `wasForward`: which way it looked.
+            /// </summary>
+            public void Run(DeviceContext c, ref Constants held, ShaderResourceView solid, float layerTop, Vector3 moved, Vector3 wasForward, float tolerance, float grain, bool ride, bool lightning)
+            {
+                Constants data = held;
+                data.Shift = new Vector4(0f, 0f, 1f / Wide, 1f / Tall);
+                data.Real = new Vector4(1f, 0f, 0f, 1f);
+                data.TuneD.Y = 0f;
+                data.TuneD.Z = 0f;
+                data.TuneD.W = 1f;
+                data.Span.W = 0f;
+                c.UpdateSubresource(ref data, _constants);
+                float pixel = data.Lens.X * 2f / Wide, sunny = Math.Max(data.SunGives.X * 0.3f + data.SunGives.Y * 0.5f + data.SunGives.Z * 0.2f, 1e-6f);
+                if (ride)
+                    Ride(ref data, moved, wasForward, pixel);
+                else
+                    _x = _y = 0f;
+                bool rains = data.Tall.Y > 0.001f;
+                Level last = _levels[_levels.Length - 1];
+                _n = new OneNumbers
+                {
+                    Size = new Vector4(Wide, Tall, 1f / Wide, 1f / Tall),
+                    Rule = new Vector4(tolerance, grain, layerTop, pixel),
+                    Light = new Vector4(0.8f / sunny, 0.5f, lightning ? 1f : 0f, solid != null ? 1f : 0f),
+                    Last = new Vector4(last.Across, last.Down, last.Step, 0f),
+                    Rain = new Vector4(rains ? _rainWide : 0f, _rainTall, RainCell, 0f),
+                };
+                c.PixelShader.SetConstantBuffer(7, _numbers);
+                c.ComputeShader.SetConstantBuffer(7, _numbers);
+
+                // What the game drew, tile by tile: the furthest and the nearest of it.
+                if (solid != null)
+                {
+                    c.PixelShader.SetShaderResource(1, solid);
+                    for (int k = 0; k < _tiles.Length; k++)
+                    {
+                        Tile t = _tiles[k], before = _tiles[Math.Max(k - 1, 0)];
+                        _n.Tile = new Vector4(before.Across, before.Down, before.Step, 0f);
+                        Put(c);
+                        c.OutputMerger.SetRenderTargets((DepthStencilView)null, t.To);
+                        c.Rasterizer.SetViewport(0, 0, t.Across, t.Down);
+                        c.PixelShader.SetShaderResource(76, k > 0 ? before.See : null);
+                        c.PixelShader.Set(k > 0 ? _nextTile : _tile);
+                        c.Draw(3, 0);
+                    }
+
+                    c.OutputMerger.SetRenderTargets((RenderTargetView)null);
+                    c.PixelShader.SetShaderResource(76, null);
+                    Mark?.Invoke("what is solid, tile by tile");
+                }
+
+                c.PixelShader.SetShaderResource(1, null);
+                if (rains)
+                {
+                    Put(c);
+                    for (int go = 0; go < 2; go++)
+                    {
+                        c.OutputMerger.SetRenderTargets((DepthStencilView)null, _rainTo[go * 3], _rainTo[go * 3 + 1], _rainTo[go * 3 + 2]);
+                        c.Rasterizer.SetViewport(0, 0, _rainWide, _rainTall);
+                        for (int n = 0; n < 3; n++) c.PixelShader.SetShaderResource(80 + n, go == 1 ? _rainSee[n] : null);
+                        c.PixelShader.Set(go == 0 ? _rain : _rainSoft);
+                        c.Draw(3, 0);
+                    }
+
+                    c.OutputMerger.SetRenderTargets((RenderTargetView)null);
+                    for (int n = 0; n < 3; n++) c.PixelShader.SetShaderResource(80 + n, null);
+                    Mark?.Invoke("the rain");
+                }
+
+                Lend(c);
+                var none = new[] { 0, 1, 1, 0, 6, 0, 0, 0 };        // (groups of rays to compute, 1, 1; how many rays; six corners to a row, how many rows to draw, 0, 0)
+                for (int k = 0; k < _levels.Length; k++)
+                {
+                    Level l = _levels[k], before = k > 0 ? _levels[k - 1] : null;
+                    if (before != null)
+                    {
+                        // Which squares are cut.
+                        _n.Grid = new Vector4(_x, _y, before.Step, k > 1 ? _levels[k - 2].Step : 0f);
+                        _n.Many = new Vector4(before.Across, before.Down, k > 1 ? _levels[k - 2].Across : 1f, k > 1 ? _levels[k - 2].Down : 1f);
+                        Solids(c, TileOf(before.Step));
+                        Put(c);
+                        See(c, before);
+                        c.ComputeShader.SetShaderResource(77, k > 1 ? _levels[k - 2].CutSee : null);
+                        c.ComputeShader.SetUnorderedAccessView(0, before.CutTo);
+                        c.ComputeShader.Set(_cut);
+                        c.Dispatch((before.Across + 7) / 8, (before.Down + 7) / 8, 1);
+                        c.ComputeShader.SetUnorderedAccessView(0, null);
+                        c.ComputeShader.SetShaderResource(77, before.CutSee);
+                    }
+
+                    // The next picture filled from the one before, and the rays wanted in it.
+                    _n.Grid = new Vector4(_x, _y, l.Step, before?.Step ?? 0f);
+                    _n.Many = new Vector4(l.Across, l.Down, before?.Across ?? 1f, before?.Down ?? 1f);
+                    Solids(c, TileOf(l.Step * 2));
+                    Put(c);
+                    c.UpdateSubresource(none, _args);
+                    See(c, before);
+                    To(c, l, true);
+                    c.ComputeShader.Set(_spread);
+                    c.Dispatch((l.Across + 7) / 8, (l.Down + 7) / 8, 1);
+                    To(c, null, false);
+                    Mark?.Invoke("which rays, " + l.Step + " pixels");
+
+                    // Those rays.
+                    c.ComputeShader.SetShaderResource(78, _argsSee);
+                    c.ComputeShader.SetShaderResource(79, _listSee);
+                    To(c, l, false);
+                    c.ComputeShader.Set(_walkList);
+                    c.DispatchIndirect(_args, 0);
+                    To(c, null, false);
+                    c.ComputeShader.SetShaderResource(78, null);
+                    c.ComputeShader.SetShaderResource(79, null);
+                    c.ComputeShader.SetShaderResource(77, null);
+                    Mark?.Invoke("the rays, " + l.Step + " pixels");
+                    Tally(c, k);
+
+                    if (k == 0 && ride)
+                    {
+                        // How far off the cloud is, for the squares to go along with it.
+                        See(c, l);
+                        c.UpdateSubresource(new int[Bins], _told);
+                        c.ComputeShader.SetUnorderedAccessView(7, _toldTo);
+                        c.ComputeShader.Set(_far);
+                        c.Dispatch((l.Across + 7) / 8, (l.Down + 7) / 8, 1);
+                        c.ComputeShader.SetUnorderedAccessView(7, null);
+                        c.CopyResource(_told, _toldRead[_runs % Late]);
+                    }
+                }
+
+                // Nothing of ours left bound.
+                See(c, null);
+                c.ComputeShader.SetShaderResource(76, null);
+                c.ComputeShader.SetShaderResources(0, new ShaderResourceView[64]);
+                c.ComputeShader.SetConstantBuffer(7, null);
+                c.ComputeShader.Set(null);
+                _n.Grid = new Vector4(_x, _y, last.Step, 0f);
+                Put(c);
+                _runs++;
+                if (Waits && ride) Asked(c);
+            }
+
+            /// <summary>The middle one of what the widest squares' rays found, from some frames ago. (On the context that the card's answers are read on.)</summary>
+            public void Asked(DeviceContext reads)
+            {
+                int which = Waits ? (_runs - 1) % Late : _runs % Late;
+                if (!Waits && _runs < Late) return;
+                SharpDX.DataBox box = reads.MapSubresource(_toldRead[which], 0, MapMode.Read, Waits ? MapFlags.None : MapFlags.DoNotWait);
+                if (box.DataPointer == IntPtr.Zero) return;
+                int* bins = (int*)box.DataPointer;
+                long all = 0, sum = 0;
+                for (int n = 0; n < Bins; n++) all += bins[n];
+                Distance = 0f;
+                for (int n = 0; n < Bins && all > 0; n++)
+                {
+                    if (sum + bins[n] > all / 2)
+                    {
+                        Distance = (float)Math.Pow(2.0, (n + (all / 2 - sum + 0.5) / bins[n]) / 8.0);
+                        break;
+                    }
+
+                    sum += bins[n];
+                }
+
+                reads.UnmapSubresource(_toldRead[which], 0);
+            }
+
+            // The squares go along with the cloud that most of the window shows: by as much as that has moved over the screen since the last frame. So each ray meets the place of the cloud it met before.
+            private void Ride(ref Constants data, Vector3 moved, Vector3 wasForward, float pixel)
+            {
+                if (Distance <= 0f) return;
+                var right = new Vector3(data.Right.X, data.Right.Y, data.Right.Z);
+                var up = new Vector3(data.Up.X, data.Up.Y, data.Up.Z);
+                var forward = -new Vector3(data.Back.X, data.Back.Y, data.Back.Z);
+                Vector3 at = moved + wasForward * Distance;
+                double ahead = Vector3.Dot(at, forward);
+                if (ahead < 1.0) return;
+                double x = _x - Vector3.Dot(at, right) / ahead / pixel, y = _y + Vector3.Dot(at, up) / ahead / pixel;
+                _x = (float)(x - Math.Floor(x / Widest) * Widest);
+                _y = (float)(y - Math.Floor(y / Widest) * Widest);
+            }
+
+            /// <summary>What Draw reads besides what the sky's drawing always reads; and lets go of it again.</summary>
+            public void Show(DeviceContext c, bool on)
+            {
+                Level last = _levels[_levels.Length - 1];
+                for (int n = 0; n < 5; n++) c.PixelShader.SetShaderResource(70 + n, on ? last.See[n] : null);
+                for (int n = 0; n < 3; n++) c.PixelShader.SetShaderResource(80 + n, on ? _rainSee[3 + n] : null);
+                c.PixelShader.SetConstantBuffer(7, on ? _numbers : null);
+            }
+        }
+    }
+}
