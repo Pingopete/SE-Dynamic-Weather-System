@@ -138,9 +138,7 @@ namespace WeatherSurfaces
         private HashSet<long> _split = new HashSet<long>(), _splitWas = new HashSet<long>();
         private readonly List<Want> _want = new List<Want>();
         private readonly List<Cand> _cands = new List<Cand>();
-        private double[] _order = new double[2048];
-        private int[] _index = new int[2048];
-        private readonly IComparer<int> _equals;
+        private long[] _sortKeys = new long[4096];
         private long _frame;
         private Vector3D _lastAhead;
         private double _lastTime = double.NaN;
@@ -172,7 +170,6 @@ namespace WeatherSurfaces
 
         public MapPlan()
         {
-            _equals = Comparer<int>.Create((a, b) => { Cand x = _cands[a], y = _cands[b]; return x.Age != y.Age ? y.Age.CompareTo(x.Age) : x.Key.CompareTo(y.Key); });
             for (int n = Tiles - 1; n >= 0; n--) _free.Push(n);
         }
 
@@ -346,7 +343,7 @@ namespace WeatherSurfaces
             long t2 = Stopwatch.GetTimestamp();
             Lay();
             long t3 = Stopwatch.GetTimestamp();
-            Phases = string.Format(CultureInfo.InvariantCulture, "walk {0:0.000}, choose {1:0.000}, records {2:0.000} ms", (t1 - t0) * 1000.0 / Stopwatch.Frequency, (t2 - t1) * 1000.0 / Stopwatch.Frequency, (t3 - t2) * 1000.0 / Stopwatch.Frequency);
+            Phases = string.Format(CultureInfo.InvariantCulture, "walk {0:0.000}, choose {1:0.000}, records {2:0.000} ms", (t1 - t0) * 1000.0 / Stopwatch.Frequency, (t2 - t1) * 1000.0 / Stopwatch.Frequency, (t3 - t2) * 1000.0 / Stopwatch.Frequency) + ChooseSplit;
         }
 
         private bool InWindow(Vector3D p, double radius, double tx, double ty)
@@ -528,6 +525,7 @@ namespace WeatherSurfaces
 
         private void Choose(double work)
         {
+            long q0 = Stopwatch.GetTimestamp();
             _cands.Clear();
             int empty = 0;
             Asked = 0;
@@ -568,31 +566,38 @@ namespace WeatherSurfaces
                 }
             }
             Empty = _want.Count > 0 ? empty / (double)_want.Count : 0;
+            long q1 = Stopwatch.GetTimestamp();
             // Sorted: by share x wrongness, then the older, then the lower key. No chance anywhere.
-            int nc = _cands.Count;
-            if (_order.Length < nc) { _order = new double[nc * 2]; _index = new int[nc * 2]; }
-            for (int i = 0; i < nc; i++) { _order[i] = -_cands[i].Order; _index[i] = i; }
-            Array.Sort(_order, _index, 0, nc);
-            for (int i = 0; i < nc;)
+            // One plain number for each, sorted by the framework's own fast sort of numbers: the order (as a float's bits,
+            // the largest first), then the age (in milliseconds, the oldest first), then the place in the walk.
+            int nc = Math.Min(_cands.Count, 4096);
+            if (_sortKeys.Length < nc) _sortKeys = new long[nc * 2];
+            for (int i = 0; i < nc; i++)
             {
-                int j = i + 1;
-                while (j < nc && _order[j] == _order[i]) j++;
-                if (j - i > 1) Array.Sort(_index, i, j - i, _equals);
-                i = j;
+                Cand c = _cands[i];
+                uint bits = new Bits { F = (float)Math.Max(0, c.Order) }.U;
+                long young = (1 << 20) - 1 - (long)Math.Min((1 << 20) - 1, Math.Max(0, c.Age * 1000));
+                _sortKeys[i] = (long)(0x7FFFFFFF - bits) << 32 | young << 12 | (long)i;
+                Asked += Cost(c.Dist);
             }
+            Array.Sort(_sortKeys, 0, nc);
+            long q2 = Stopwatch.GetTimestamp();
             int most = _v.Hidden > 0.98 ? 1 : MostShots;
             ShotCount = 0;
             Took = 0;
             for (int i = 0; i < nc; i++)
             {
-                Cand c = _cands[_index[i]];
+                if (ShotCount >= most) break;
+                Cand c = _cands[(int)(_sortKeys[i] & 4095)];
                 double cost = Cost(c.Dist);
-                Asked += cost;
-                if (ShotCount >= most || Took + cost > work || Asks(c.Key)) continue;
+                if (Took + cost > work || Asks(c.Key)) continue;
                 Took += cost;
                 Take(c, cost);
             }
+            long q3 = Stopwatch.GetTimestamp();
+            ChooseSplit = string.Format(CultureInfo.InvariantCulture, " (judge {0:0.000}, sort {1:0.000}, take {2:0.000}; candidates {3})", (q1 - q0) * 1000.0 / Stopwatch.Frequency, (q2 - q1) * 1000.0 / Stopwatch.Frequency, (q3 - q2) * 1000.0 / Stopwatch.Frequency, nc);
         }
+        public string ChooseSplit = "";
 
         // Whether a leaf is already asked for this frame (a parent asked for its children may be wanted itself as well).
         private bool Asks(long key)
