@@ -26,10 +26,9 @@ namespace WeatherSurfaces
             float speed = WeatherState.SkySpeed;
             try
             {
-                foreach (string control in new[] { "Moisture", "Heat", "LowsLikely", "Spin" })
+                // (Any other of the thirteen may be named as well: what it changes is counted as the cloud's.)
+                foreach (string control in only.Length > 0 ? only.Split(',') : new[] { "Moisture", "Heat", "LowsLikely", "Spin" })
                 {
-                    if (only.Length > 0 && !only.Split(',').Contains(control))
-                        continue;
                     TurnBack();
                     WeatherState.SkySpeed = 1f;
                     Resolved.Fresh();
@@ -91,8 +90,9 @@ namespace WeatherSurfaces
 
                     moved.Sort();
                     float middle = moved.Count > 0 ? moved[moved.Count / 2] : float.NaN, most = moved.Count > 0 ? moved[moved.Count - 1] : float.NaN;
-                    Line(alive > 20 && found >= 0.95 * alive && most < 3000f, "   the same cells round a stormy place: " + found + " of the " + alive + " that were there and still live " + (clockAfter - clockBefore).ToString("0", c) + " s later are there, born when they were; they moved "
-                        + middle.ToString("0", c) + " m in the middle and " + most.ToString("0", c) + " m at the most (with the wind, and the wind of the new weather)");
+                    Line(alive > 20 && found >= 0.95 * alive, "   the same cells round a stormy place: " + found + " of the " + alive + " that were there and still live " + (clockAfter - clockBefore).ToString("0", c) + " s later are there, born when they were, as far on in their lives");
+                    // (Not a check: a cell stands where the wind of the moment has carried it over its life so far (CellRule.Carried), so where the new weather's wind is another, it stands elsewhere.)
+                    said.Append("         they moved " + middle.ToString("0", c) + " m in the middle and " + Most(moved, 0.9f).ToString("0", c) + " m or less nine in ten, " + most.ToString("0", c) + " m at the most: with the wind for that time, and by as much as the new weather's wind is another times how long each has lived\n");
 
                     // The clock that is shown, second by second.
                     MadeUpTime.Seen[] looks = time.All.Where(one => one.At >= time.Seconds - 26.0).ToArray();
@@ -120,12 +120,17 @@ namespace WeatherSurfaces
             return said.ToString();
         }
 
-        private static string Unit(string control)
+        private static float Most(List<float> sorted, float share)
         {
-            return control == "Moisture" ? "of the sky's cover, the mean over the planet of how much it changed" : control == "Heat" ? "degrees, the mean change of the air" : control == "LowsLikely" ? "of the pressure, the mean change" : "m/s, the mean change of the wind at cloud height";
+            return sorted.Count > 0 ? sorted[Math.Min((int)(share * sorted.Count), sorted.Count - 1)] : float.NaN;
         }
 
-        // What is shown now of what the control does most: cloud, warmth, pressure, or the wind (east and north one after the other).
+        private static string Unit(string control)
+        {
+            return control != "Heat" && control != "LowsLikely" && control != "Spin" ? "of the sky's cover, the mean over the planet of how much it changed" : control == "Heat" ? "degrees, the mean change of the air" : control == "LowsLikely" ? "of the pressure, the mean change" : "m/s, the mean change of the wind at cloud height";
+        }
+
+        // What is shown now of what the control does most: warmth, pressure, the wind (east and north one after the other), or else cloud.
         private static float[] Shown(WeatherMap weather, string control)
         {
             using (ConditionsView view = Conditions.Take(weather._time.Now))
@@ -138,10 +143,10 @@ namespace WeatherSurfaces
                     Condition a = view.Old.Cells[at], b = view.New.Cells[at];
                     switch (control)
                     {
-                        case "Moisture": into[at] = a.Low * keep + b.Low * share; break;
+                        default: into[at] = a.Low * keep + b.Low * share; break;
                         case "Heat": into[at] = a.Air * keep + b.Air * share; break;
                         case "LowsLikely": into[at] = a.Press * keep + b.Press * share; break;
-                        default:
+                        case "Spin":
                             into[at] = a.WindE * keep + b.WindE * share;
                             into[FN + at] = a.WindN * keep + b.WindN * share;
                             break;
