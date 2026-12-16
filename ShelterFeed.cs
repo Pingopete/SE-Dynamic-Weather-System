@@ -488,7 +488,8 @@ namespace WeatherSurfaces
         internal static float DropsWanted => WeatherState.GlassAuto ? Math.Max(WeatherState.StrengthHere * WeatherState.WaterShare, CloudWets) : MathHelper.Clamp(WeatherState.GlassHand, 0f, 1f);
 
         // How hard it rains on the visor: as on the glass round you, or by hand (the test control, WeatherState.Falls.cs). Eased as the glass's is.
-        internal static float VisorWanted => WeatherState.VisorAuto ? Math.Max(WeatherState.StrengthHere * WeatherState.WaterShare, CloudWets) : MathHelper.Clamp(WeatherState.VisorHand, 0f, 1f);
+        // (By hand too only the share of it that is water: the snow's share lands as flakes, Visor.GrowSnow. Without it the visor ran with water and plastered over with snow at once in a cold place.)
+        internal static float VisorWanted => WeatherState.VisorAuto ? Math.Max(WeatherState.StrengthHere * WeatherState.WaterShare, CloudWets) : MathHelper.Clamp(WeatherState.VisorHand, 0f, 1f) * WeatherState.WaterShare;
 
         private static float _visorLevel;
 
