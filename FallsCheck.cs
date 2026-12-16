@@ -110,8 +110,12 @@ namespace WeatherSurfaces
 
         private static double Area(int y) => Math.Cos((0.5 - (y + 0.5) / Conditions.Tall) * Math.PI);
 
-        // (The newest step as it stands, and not as it is eased into view by the computer's clock.)
-        private static ConditionsView Newest() => Conditions.Take(Stopwatch.GetTimestamp() + 86400L * Stopwatch.Frequency);
+        // The model's weather as it stands now, given out and held there, so that everybody reads the one moment. (In the game a new step is eased into view by the computer's clock.)
+        private static void NowHeld()
+        {
+            WeatherMap.ConditionsNow();
+            Conditions.HoldClock(WeatherMap.ClockNow, 1.0);
+        }
 
         private static void TheMap()
         {
@@ -122,8 +126,8 @@ namespace WeatherSurfaces
             {
                 if (n > 0)
                     WeatherMap.Later(170);
-                WeatherMap.ConditionsNow();
-                using (ConditionsView view = Newest())
+                NowHeld();
+                using (ConditionsView view = Conditions.Take())
                 {
                     CloudShowers.Map map = CloudShowers.Make(view);
                     double ms = CloudShowers.TookMs;
@@ -192,14 +196,14 @@ namespace WeatherSurfaces
                 CloudCells.Clear();
                 CloudShowers.Clear();
                 WeatherMap.SelfCheck(400, out _);
-                WeatherMap.ConditionsNow();
                 PlanetFrame frame = Planets.Now;
                 store = new GroundRecord.Store { Key = frame.Sky.Key, Radius = frame.Sky.Radius };
                 Vector3 way = Vector3.Normalize(ways[camera]);
                 for (int n = 0; n < 40; n++)
                 {
                     double more = n > 0 ? WeatherMap.Later(1) : 0.0;
-                    using (ConditionsView view = Newest())
+                    NowHeld();
+                    using (ConditionsView view = Conditions.Take())
                         CloudCells.Step(view, way, camera * 700f, 3200f, 5, true);
                     var ask = new GroundRecord.Ask
                     {
@@ -219,7 +223,7 @@ namespace WeatherSurfaces
             Judge(same, "the record is the same at all five, byte for byte (" + N(first.Length / 1e6, "0.0") + " MB, 40 passes)");
 
             // The showers are where the cells are: a piece of country that is told a hard shower has a raining cell within its own width.
-            using (ConditionsView view = Newest())
+            using (ConditionsView view = Conditions.Take())
             {
                 CloudShowers.Map map = CloudShowers.For(view);
                 List<Cell> raining = CloudShowers.RainingNow();
@@ -311,7 +315,7 @@ namespace WeatherSurfaces
             {
                 if (n > 0)
                     WeatherMap.Later(170);
-                WeatherMap.ConditionsNow();
+                NowHeld();
                 for (int k = 0; k < 80; k++)
                 {
                     Vector3 way;
@@ -319,7 +323,7 @@ namespace WeatherSurfaces
                         way = new Vector3((float)dice.NextDouble() * 2f - 1f, (float)dice.NextDouble() * 2f - 1f, (float)dice.NextDouble() * 2f - 1f);
                     while (way.LengthSquared() > 1f || way.LengthSquared() < 0.01f);
                     way.Normalize();
-                    using (ConditionsView view = Newest())
+                    using (ConditionsView view = Conditions.Take())
                         CloudCells.Step(view, way, 0f, 3200f, 5, true);
                     float all = Lightning.AllInReach((Vector3D)way * (Planets.Now.LowGround + 100.0), out _, out _);
                     double minute = Lightning.FlashRate(1f, all, 1.0) * 60.0;
@@ -515,5 +519,8 @@ namespace WeatherSurfaces
     {
         /// <summary>For the check of the showers: the share of the ground that the new model has under showers, cell by cell.</summary>
         internal static float[] ShowersNow => _now._air.Showers;
+
+        /// <summary>And the moment of its weather that it has come to.</summary>
+        internal static double ClockNow => _now._clock;
     }
 }
