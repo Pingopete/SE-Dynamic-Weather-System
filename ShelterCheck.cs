@@ -489,6 +489,32 @@ namespace WeatherSurfaces
             ulong full = RainStops.Hull(new VRage.Collections.ListReader<Vector3>(cube)), sloped = RainStops.Hull(new VRage.Collections.ListReader<Vector3>(slope)), halved = RainStops.Hull(new VRage.Collections.ListReader<Vector3>(half));
             Judge(full == ulong.MaxValue && Bits(halved) == 32 && Bits(sloped) == 40, "a cube fills " + Bits(full) + " of 64 parts, half a cube " + Bits(halved) + ", a slope " + Bits(sloped) + " (those its face goes through with it)");
 
+            // Every shape of armour there is, by the corners that the game itself has for it (they are found by name, which is tried here too): turned any way it fills as many parts.
+            int kinds = 0, uneven = 0;
+            var filled = new SortedDictionary<int, string>();
+            foreach (VRage.Game.MyCubeTopology kind in Enum.GetValues(typeof(VRage.Game.MyCubeTopology)))
+            {
+                int least = 65, most = -1;
+                foreach (Base6Directions.Direction forward in Base6Directions.EnumDirections)
+                    foreach (Base6Directions.Direction up in Base6Directions.EnumDirections)
+                    {
+                        if (forward == up || Base6Directions.GetIntVector(forward) == -Base6Directions.GetIntVector(up))
+                            continue;
+                        int bits = Bits(RainStops.Hull(RainStops.Corners(kind, new MyBlockOrientation(forward, up))));
+                        least = Math.Min(least, bits);
+                        most = Math.Max(most, bits);
+                    }
+                kinds++;
+                uneven += least == most ? 0 : 1;
+                filled[most] = (filled.TryGetValue(most, out string others) ? others + ", " : "") + kind;
+            }
+
+            var list = new List<string>();
+            foreach (KeyValuePair<int, string> one in filled)
+                list.Add(one.Key + ": " + one.Value);
+            Judge(kinds > 30 && uneven == 0 && !filled.ContainsKey(0), "the game's " + kinds + " shapes of armour, each turned 24 ways: " + uneven + " fill more parts one way than another, " + (filled.ContainsKey(0) ? "SOME FILL NONE" : "none fills nothing"));
+            Say("         (parts of 64: " + string.Join("; ", list) + ")");
+
             // A panel a quarter of a metre thick along the top of a cell of 2.5 metres; and a rail.
             var parts = new float[64];
             Slab(parts, new Vector3(0f, 3.6f, 0f), new Vector3(4f, 4f, 4f));
