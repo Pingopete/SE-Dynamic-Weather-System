@@ -475,8 +475,8 @@ public static class WsMenuCheck
             Directory.CreateDirectory(_pictures);
             foreach (bool lit in new[] { false, true })
                 foreach (Page page in lit ? on : off)
-                    if (page.Name == "GLOBAL" || page.Name == "CLOUDS")
-                        Draw(page, Path.Combine(_pictures, "menu-" + page.Name.ToLowerInvariant() + (lit ? "-new" : "-old") + ".png"), now, lit);
+                    if (page.Name == "GLOBAL" || page.Name == "CLOUDS" || page.Name == "PRECIPITATION dust" || page.Name == "SURFACE dust")
+                        Draw(page, Path.Combine(_pictures, "menu-" + page.Name.ToLowerInvariant().Replace(' ', '-') + (lit ? "-new" : "-old") + ".png"), now, lit);
         }
     }
 
