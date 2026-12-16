@@ -11019,6 +11019,7 @@ private static readonly int[][] PixelOrder = MakeOrders(8);
             {
                 Forget();
                 ClearFaults();
+                _puffMaking = null;     // (eight megabytes, which an unloaded copy of the plugin would keep for good)
             }
         }
 
