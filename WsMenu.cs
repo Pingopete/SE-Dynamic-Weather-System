@@ -1096,7 +1096,7 @@ namespace WeatherSurfaces
             AddSlider(ref y, "Ground fault view", 0f, WeatherState.GroundViews, 0, () => WeatherState.GroundView, v => WeatherState.GroundView = (int)Math.Round(v), 0f, null,
                 "Only for finding why snow lying on the ground is not drawn; it is not saved. Paints planet terrain in flat colours (look by daylight). 0: off. "
                 + "1, did the layer run: green = yes and the ground passed the planet test, dark green = passed but nothing is held anywhere, red = failed the planet test, grey = no planet given out, yellow = terrain switched off, magenta = the plugin's buffer is not reaching the shader, the ground's own colours = a shader without the layer. "
-                + "2, which level of the ground record is read: orange = the planet level (the only one so far), the edges of its cells dark. "
+                + "2, which level of the ground record is read: orange = the cells of the whole planet, deep blue = the finer ones round you, light blue = the finest, the edges of the cells dark. "
                 + "3, what the record holds here, with nothing taken off it: red = snow, green = wet, blue = dust, grey = nothing. "
                 + "4, what took stored snow away: red = planet test, blue = slope, cyan = too thin for the cover rule, white = drawn. "
                 + "5, what is coming down on the ground now, as the record takes it: red = snow, green = rain, blue = dust, grey = nothing, brown = not known. "
