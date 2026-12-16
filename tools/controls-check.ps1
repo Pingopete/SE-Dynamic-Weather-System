@@ -21,8 +21,10 @@
 #         (tools\survey-list.ps1 -Save <folder> writes the ground files.)
 #         -From <file>: the first part goes by the numbers in the output of an earlier run and runs nothing: for when only the help
 #         texts, and the promises with them, have been changed.
+#         -Left: what is left of the controls of -Only that stood at -Values for a while and were put back, every hundred steps after it,
+#         beside the same weather never touched: for when the second part finds a trace, to see in what it lies and how long it lasts.
 #         -Soon: how soon a control shows after it is moved; -Words: the lines under the switch at some places of a real run
-#         (one of them in a file is what menu-check.ps1 -Says wants). Neither is a check.
+#         (one of them in a file is what menu-check.ps1 -Says wants). None of the three is a check.
 # The last line is CONTROLS CHECK PASSED or CONTROLS CHECK FAILED.
 param(
     [string]$PluginDll = (Join-Path $PSScriptRoot "..\bin\Debug\net48\Weather Surfaces.dll"),
@@ -35,6 +37,7 @@ param(
     [int]$Skip = 240,
     [string]$From = "",
     [switch]$Soon,
+    [switch]$Left,
     [switch]$Words
 )
 
@@ -151,6 +154,14 @@ if ($Words) { Write-Host ([string]$map.GetMethod("ControlsWords", $all).Invoke($
 if ($Soon) {
     foreach ($pair in @(@("Moisture", 2), @("Moisture", 0), @("Wind", 2), @("Heat", 2), @("Heat", 0), @("LowsLikely", 2), @("LowsLikely", 0), @("Rising", 0))) {
         Write-Host ([string]$map.GetMethod("ControlsSoon", $all).Invoke($null, @([string]$pair[0], [single]$pair[1], [int]400, [int]25)))
+    }
+}
+
+if ($Left) {
+    foreach ($name in ($Only -split ",")) {
+        foreach ($at in ($Values -split "," | ForEach-Object { [single]::Parse($_, $plain) })) {
+            Write-Host ([string]$map.GetMethod("ControlsLeft", $all).Invoke($null, @([string]$name, $at, [int]300, [int]200, [int]1600, [int]100)))
+        }
     }
 }
 

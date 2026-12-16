@@ -410,6 +410,87 @@ namespace WeatherSurfaces
             return said.ToString();
         }
 
+        /// <summary>
+        /// What is left of a control that stood at `to` for `moved` steps and was put back, every so many steps after that: the planet's
+        /// means beside those of the same weather never touched, and of one that was only nudged (a wind a twentieth stronger for
+        /// five steps), which says how far two weathers differ by chance.
+        /// </summary>
+        public static string ControlsLeft(string control, float to, int first, int moved, int after, int every)
+        {
+            WeatherMap was = _now;
+            try
+            {
+                TurnBack();
+                Resolved.Fresh();
+                WeatherMap begun = MadeUpNew();
+                begun.Followed(first, 1);
+                byte[] middle = begun.Pack();
+                CultureInfo c = CultureInfo.InvariantCulture;
+
+                List<double[]> Goes(string name, float at, int steps)
+                {
+                    WeatherMap map = Again(middle);
+                    if (name.Length > 0)
+                        Turn(name, at);
+                    map.Followed(steps, 1);
+                    TurnBack();
+                    map.Followed(moved - steps, 1);
+                    var all = new List<double[]>();
+                    var sum = new double[7];
+                    for (int n = 1; n <= after; n++)
+                    {
+                        map.Followed(1, 1);
+                        double whole = 0.0;
+                        var now = new double[7];
+                        for (int i = 0; i < FN; i++)
+                        {
+                            double area = FineCos[i / FineW];
+                            whole += area;
+                            now[0] += map._air.Cover[i] * area;
+                            now[1] += map._air.Warm[i] * area;
+                            now[2] += map._air.Damp[i] * area;
+                            now[3] += map._air.Soil[i] * area;
+                            now[4] += map._air.HighDampF[i] * area;
+                            now[5] += map._air.HighWarmF[i] * area;
+                        }
+
+                        for (int k = 0; k < 6; k++)
+                            sum[k] += now[k] / whole / every;
+                        sum[6] += (double)map._air.LowCount / every;
+                        if (n % every > 0)
+                            continue;
+                        all.Add(sum);
+                        sum = new double[7];
+                    }
+
+                    return all;
+                }
+
+                List<double[]> never = Goes(string.Empty, 1f, moved), nudged = Goes("Wind", 1.05f, 5), back = Goes(control, to, moved);
+                var said = new StringBuilder(control + " at " + to.ToString("0.#", c) + " for " + moved + " steps and put back. Means of " + every + " steps: never touched / nudged / put back\n");
+                said.Append("  after     cloud                  air, C                 water, g/kg            wet ground             damp higher up         warm higher up         lows\n");
+                for (int n = 0; n < never.Count; n++)
+                {
+                    said.Append("  " + ((n + 1) * every).ToString(c).PadLeft(5) + "  ");
+                    for (int k = 0; k < 7; k++)
+                    {
+                        string f = k == 0 || k == 3 || k == 4 ? "0.000" : "0.00";
+                        said.Append("  " + (never[n][k].ToString(f, c) + " " + nudged[n][k].ToString(f, c) + " " + back[n][k].ToString(f, c)).PadRight(21));
+                    }
+
+                    said.Append('\n');
+                }
+
+                return said.ToString();
+            }
+            finally
+            {
+                TurnBack();
+                _checkSystems = -1;
+                _now = was;
+            }
+        }
+
         /// <summary>How soon a control shows: from a weather that has settled, one control moved, how much of the sky has cloud and how warm it is after each so many steps. For the menu's words.</summary>
         public static string ControlsSoon(string control, float to, int steps, int every)
         {
