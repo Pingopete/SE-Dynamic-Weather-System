@@ -36,6 +36,9 @@ namespace WeatherSurfaces
         // (DROP_SIDE, DROP_HALF and DROP_LOT in the shader, and the struct Drop there.)
         private const int Levels = 12, Side = 33, Half = 16, DropBytes = 28;
 
+        // The picture behind the drops made small, for what each drop shows of the world round it (PSDropWide), pixels.
+        private const int WideX = 64, WideY = 36;
+
         /// <summary>The most drops that are ever drawn at once, and the most lots of places that are looked at for them.</summary>
         internal const int DropsMost = 1 << 20, LotsMost = 65535;
 
@@ -62,7 +65,7 @@ namespace WeatherSurfaces
         {
             public Vector4 Go, Long, Wide, Sway, Tops;
             public int Most, Lots, LevelCount, Pictures;
-            public Vector4 Crowd, Fewer;
+            public Vector4 Crowd, Fewer, Light;
             public fixed int Brick[Levels * 4];
             public fixed float Here[Levels * 4];
             public fixed float Reach[Levels * 4];
@@ -215,7 +218,9 @@ namespace WeatherSurfaces
             frame.Go = new Vector4(go, (float)full);
             AtSpeed(Math.Min((dropStill + 2f * dropWide) / (drop + 2f * dropWide), 1f), 0.2f, 0.3f, out float fewer, out float fainter);
             AtSpeed(Math.Min((flakeStill + 2f * flakeWide) / (flake + 2f * flakeWide), 1f), 0.25f, 0.4f, out float fewerFlakes, out float fainterFlakes);
-            frame.Long = new Vector4(drop, flake, fainter, fainterFlakes);
+            // (A drop is made fainter for how fast it crosses the picture by itself, in the shader: against how long it is drawn for one standing still, and the share of them drawn for the speed.)
+            frame.Long = new Vector4(drop, flake, dropStill, fainterFlakes);
+            frame.Light = new Vector4(fewer, 0.3f, 0f, 0f);
             // (The least half width: a whole pixel, so that the parts of a drop that fall in neighbouring pixels always come to as much, and it neither crawls nor sparkles as it goes by.)
             frame.Wide = new Vector4(dropWide, flakeWide, Math.Max(2f * want.Lens.Y / Math.Max(want.Tall, 1), 0.0011f * want.Grows), want.Shown);
             frame.Sway = new Vector4((float)_swayOne, (float)_swayTwo, 1f / Math.Max(want.Wide, 1), 1f / Math.Max(want.Tall, 1));
@@ -281,7 +286,7 @@ namespace WeatherSurfaces
 
         private static Device _device;
         private static ComputeShader _bricks, _orders, _places;
-        private static PixelShader _sky, _draw;
+        private static PixelShader _sky, _wide, _draw;
         private static VertexShader _strip;
         private static Buffer _frame, _counts, _told, _lots, _drops, _dropsNear;
         private static UnorderedAccessView _countsInto, _toldInto, _lotsInto, _dropsInto, _dropsNearInto;
@@ -289,13 +294,16 @@ namespace WeatherSurfaces
         private static Texture2D _skyPicture;
         private static RenderTargetView _skyTarget;
         private static ShaderResourceView _skyView;
+        private static Texture2D _widePicture;
+        private static RenderTargetView _wideTarget;
+        private static ShaderResourceView _wideView;
         private static BlendState _over;
         private static int _levelsNow;
         private static double _lays;
         private static Frame _last;
 
         private static string After(string sky) => sky + "\n" + ShaderText.Get("RainDrops.hlsl");
-        private static readonly string[] Names = { "PSDropSky:ps_5_0", "CSDropBricks:cs_5_0", "CSDropOrders:cs_5_0", "CSDropPlaces:cs_5_0", "VSDrop:vs_5_0", "PSDrop:ps_5_0" };
+        private static readonly string[] Names = { "PSDropSky:ps_5_0", "CSDropBricks:cs_5_0", "CSDropOrders:cs_5_0", "CSDropPlaces:cs_5_0", "VSDrop:vs_5_0", "PSDrop:ps_5_0", "PSDropWide:ps_5_0" };
 
         /// <summary>The shaders' text: the sky's own (of either weather), and the drops' after it. Put together once for each.</summary>
         private static readonly Dictionary<string, string> Texts = new Dictionary<string, string>();
@@ -339,7 +347,9 @@ namespace WeatherSurfaces
             using (ShaderBin.Built places = Built(sky, 3))
             using (ShaderBin.Built strip = Built(sky, 4))
             using (ShaderBin.Built draw = Built(sky, 5))
+            using (ShaderBin.Built wide = Built(sky, 6))
             {
+                _wide = new PixelShader(device, wide.Bytecode);
                 _sky = new PixelShader(device, light.Bytecode);
                 _bricks = new ComputeShader(device, bricks.Bytecode);
                 _orders = new ComputeShader(device, orders.Bytecode);
@@ -373,6 +383,13 @@ namespace WeatherSurfaces
             });
             _skyTarget = new RenderTargetView(device, _skyPicture);
             _skyView = new ShaderResourceView(device, _skyPicture);
+            _widePicture = new Texture2D(device, new Texture2DDescription
+            {
+                Width = WideX, Height = WideY, ArraySize = 1, MipLevels = 1, Format = Format.R16G16B16A16_Float,
+                SampleDescription = new SampleDescription(1, 0), Usage = ResourceUsage.Default, BindFlags = BindFlags.RenderTarget | BindFlags.ShaderResource,
+            });
+            _wideTarget = new RenderTargetView(device, _widePicture);
+            _wideView = new ShaderResourceView(device, _widePicture);
 
             // Each drop is laid over the picture by how much it hides of it.
             BlendStateDescription blend = BlendStateDescription.Default();
@@ -416,6 +433,17 @@ namespace WeatherSurfaces
             context.OutputMerger.SetRenderTargets((RenderTargetView)null);
         }
 
+        /// <summary>The picture behind the drops made small, for the light each drop gathers from round it. `seen`: the copy of the finished picture. (The sky's corners are on the vertex stage, and its samplers on the pixel stage.)</summary>
+        internal static void Gather(DeviceContext context, ShaderResourceView seen)
+        {
+            context.OutputMerger.SetRenderTargets(_wideTarget);
+            context.Rasterizer.SetViewport(0, 0, WideX, WideY);
+            context.PixelShader.SetShaderResource(13, seen);
+            context.PixelShader.Set(_wide);
+            context.Draw(3, 0);
+            context.OutputMerger.SetRenderTargets((RenderTargetView)null);
+        }
+
         /// <summary>
         /// The drops found and lit. What the sky has for them (its constants, the maps of the rain, how far off things are, the game's shadow maps, the grids' maps,
         /// the air) is on the compute stage already: see Sky.DropsRun.
@@ -427,6 +455,7 @@ namespace WeatherSurfaces
             card.SetConstantBuffer(1, _frame);
             card.SetShaderResource(72, _skyView);
             card.SetShaderResource(73, tops);
+            card.SetShaderResource(74, _wideView);
 
             card.SetUnorderedAccessView(0, _countsInto);
             card.SetUnorderedAccessView(2, _lotsInto);
@@ -455,6 +484,7 @@ namespace WeatherSurfaces
             card.SetUnorderedAccessView(0, null);
             card.SetShaderResource(72, null);
             card.SetShaderResource(73, null);
+            card.SetShaderResource(74, null);
             card.Set(null);
         }
 
@@ -501,13 +531,14 @@ namespace WeatherSurfaces
         {
             Drop(ref _over);
             Drop(ref _skyView); Drop(ref _skyTarget); Drop(ref _skyPicture);
+            Drop(ref _wideView); Drop(ref _wideTarget); Drop(ref _widePicture);
             Drop(ref _dropsNearView); Drop(ref _dropsNearInto); Drop(ref _dropsNear);
             Drop(ref _dropsView); Drop(ref _dropsInto); Drop(ref _drops);
             Drop(ref _lotsView); Drop(ref _lotsInto); Drop(ref _lots);
             Drop(ref _toldInto); Drop(ref _told);
             Drop(ref _countsInto); Drop(ref _counts);
             Drop(ref _frame);
-            Drop(ref _draw); Drop(ref _strip); Drop(ref _places); Drop(ref _orders); Drop(ref _bricks); Drop(ref _sky);
+            Drop(ref _wide); Drop(ref _draw); Drop(ref _strip); Drop(ref _places); Drop(ref _orders); Drop(ref _bricks); Drop(ref _sky);
             _device = null;
         }
 
@@ -635,6 +666,7 @@ namespace WeatherSurfaces
             try
             {
                 RainDrops.Begin(device, context, ref want);
+                RainDrops.Gather(context, seen);
 
                 card.SetConstantBuffer(0, _constants);
                 card.SetSampler(0, _round);
@@ -708,6 +740,6 @@ namespace WeatherSurfaces
             RainDrops.Release();
         }
 
-        private static readonly int[] DropSlots = { 1, 5, 8, 12, 15, 18, 19, 20, 22, 25, 30, 31, 32, 70, 72, 73 };
+        private static readonly int[] DropSlots = { 1, 5, 8, 12, 15, 18, 19, 20, 22, 25, 30, 31, 32, 70, 72, 73, 74 };
     }
 }
