@@ -85,7 +85,7 @@ namespace WeatherSurfaces
             // For each part that has faces in it: for each of the three sides and each way a face may look along it, the squares; how much plain face
             // covers each (added), and how much rain the masked faces let by (taken one after another: grating over grating). The two ways are kept apart
             // and the more covered taken: a beam or a plate is seen once from above, by its top, not once by its top and again by its bottom.
-            private readonly float[][] _plain, _let;
+            private readonly float[][] _plain, _let, _solid;      // (_solid: as _plain, but of faces with no mask only)
             private const int Squares = Sub * Sub;
 
             public Measure(Vector3I dims)
@@ -95,6 +95,7 @@ namespace WeatherSurfaces
                 int parts = dims.X * dims.Y * dims.Z * 64;
                 _plain = new float[parts][];
                 _let = new float[parts][];
+                _solid = new float[parts][];
             }
 
             /// <summary>A face, its corners in parts from the block's lowest corner. `mask` null: solid all over; else its corners' places on the mask.</summary>
@@ -157,6 +158,13 @@ namespace WeatherSurfaces
                         Spread(squares, fx, p.Y - y, p.Z - z, seen.X, plain, lets);
                         Spread(squares, fy, p.Z - z, p.X - x, seen.Y, plain, lets);
                         Spread(squares, fz, p.X - x, p.Y - y, seen.Z, plain, lets);
+                        if (mask == null)
+                        {
+                            float[] solidOnes = _solid[part] ?? (_solid[part] = new float[6 * Squares]);
+                            Spread(solidOnes, fx, p.Y - y, p.Z - z, seen.X, true, 0f);
+                            Spread(solidOnes, fy, p.Z - z, p.X - x, seen.Y, true, 0f);
+                            Spread(solidOnes, fz, p.X - x, p.Y - y, seen.Z, true, 0f);
+                        }
                     }
             }
 
@@ -195,7 +203,7 @@ namespace WeatherSurfaces
             /// <summary>How much of the rain each part stops, the most of the three ways through it.</summary>
             public float Cover(int part)
             {
-                float[] plain = _plain[part], let = _let[part];
+                float[] plain = _plain[part], let = _let[part], solid = _solid[part];
                 if (plain == null && let == null)
                     return 0f;
                 float most = 0f, mostPlain = 0f;
@@ -205,7 +213,8 @@ namespace WeatherSurfaces
                     for (int n = 2 * side * Squares; n < (2 * side + 1) * Squares; n++)
                     {
                         float one = plain == null ? 0f : Math.Min(plain[n], 1f), other = plain == null ? 0f : Math.Min(plain[n + Squares], 1f);
-                        sumPlain += Math.Max(one, other);
+                        if (solid != null)
+                            sumPlain += Math.Max(Math.Min(solid[n], 1f), Math.Min(solid[n + Squares], 1f));
                         sum += Math.Max(1f - (1f - one) * (let == null ? 1f : let[n]), 1f - (1f - other) * (let == null ? 1f : let[n + Squares]));
                     }
 
@@ -213,7 +222,7 @@ namespace WeatherSurfaces
                     mostPlain = Math.Max(mostPlain, sumPlain / Squares);
                 }
 
-                // A part that solid faces cover half of is solid. A sloping plate or pane goes through two or three parts of a column, each with a
+                // A part that solid faces (with no mask: the bars of a grating do not count here) cover half of is solid. A sloping plate or pane goes through two or three parts of a column, each with a
                 // share of it: taken as shares, one after the other, they would let a quarter of the rain through it. Of the parts it goes
                 // through, one has at least half of it. (A beam of ten centimetres covers a sixth of its part, and is a share still.)
                 return mostPlain >= 0.45f ? 1f : most;
