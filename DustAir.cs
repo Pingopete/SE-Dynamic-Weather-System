@@ -53,7 +53,7 @@ namespace WeatherSurfaces
                         {
                             Vector3D off = camera - planet.Centre;
                             float dust = view.At((Vector3)off).Dust;
-                            float high = HazeHigh(use);
+                            float high = HazeHigh(use) * Tall(dust);
                             now = MathHelper.Clamp(dust * use.DustInAir * (float)Math.Exp(-1.1f * Math.Max(overGround, 0f) / high), 0f, 1f);
                         }
                     }
@@ -70,6 +70,9 @@ namespace WeatherSurfaces
         }
 
         /// <summary>How high the haze stands on this planet, metres: the stock planet's, by the depth of its weather and the setting.</summary>
+        /// <summary>How much higher than HazeHigh dust so thick (0 to 1) stands: a thin haze lies low, a storm stands as a wall a kilometre or two high. The same as DustTall in DustAir.hlsl.</summary>
+        internal static float Tall(float dust) => 0.5f + 1.5f * MathHelper.Clamp(dust, 0f, 1f);
+
         internal static float HazeHigh(Resolved use) => HazeHighStock * Math.Max(use.Planet.AirDepth, 0.05f) * Math.Max(use.DustHazeHigh, 0.05f);
 
         /// <summary>

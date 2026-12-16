@@ -251,16 +251,16 @@ namespace WeatherSurfaces
 
                 case 15:
                 {
-                    // A dust storm over a desert: hot, bone-dry clear air and a gale blowing to the right. Over the camera a thin haze of
-                    // blowing dust; to the right it thickens into the storm, 5 km off; to the left, a few kilometres off, the desert ends
-                    // and the air is clean. (How much dust is the model's to say in the game: Condition.Dust. Told here outright.)
+                    // A dust storm over a desert: hot, bone-dry clear air and a gale. Over the camera a thin haze of blowing dust; ahead,
+                    // from a kilometre and a half to three kilometres off, the wall of the storm; to the left, a few kilometres off, the
+                    // desert ends and the air is clean. (How much dust is the model's to say in the game: Condition.Dust. Told here outright.)
                     Condition desert = Clear();
                     desert.Air = 34f; desert.Dry = 1f; desert.Low = 0f; desert.Rising = 1.3f; desert.WindE = 17f; desert.WindN = 2f;
                     return (x, y) =>
                     {
                         Condition here = desert;
-                        float into = MathHelper.Clamp((x + 6000f) / 6000f, 0f, 1f), storm = MathHelper.Clamp((x - 1000f) / 4000f, 0f, 1f);
-                        here.Dust = 0.25f * into * into * (3f - 2f * into) + 0.6f * storm * storm * (3f - 2f * storm);
+                        float into = MathHelper.Clamp((x + 6000f) / 6000f, 0f, 1f), wall = MathHelper.Clamp((y - 1500f) / 1500f, 0f, 1f), side = MathHelper.Clamp((x + 4000f) / 3000f, 0f, 1f);
+                        here.Dust = 0.3f * into * into * (3f - 2f * into) + 0.65f * wall * wall * (3f - 2f * wall) * side * side * (3f - 2f * side);
                         return here;
                     };
                 }

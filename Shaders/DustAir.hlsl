@@ -25,6 +25,10 @@ static const float DustThick = 0.026;
 // And in the sheets, a few metres over the ground, where the wind is carrying grains as well as dust: many times that.
 static const float DustSheetThick = 0.12;
 
+// How much higher than dusty.z dust so thick (0 to 1) stands: a thin haze lies low, a storm stands as a wall a kilometre or two
+// high, as real dust storms do. (DustAir.Tall says the same.)
+float DustTall(float dust) { return 0.5 + 1.5 * saturate(dust); }
+
 // The conditions' dust at a place (x, 0 to 1) and how high the place is over the weather's ground there (y, metres): the ground as the
 // cloud's maps have it (CloudMaps.hlsl, PSFloor), a share of rise.x over the low ground.
 float2 DustAt(float3 rel)
@@ -73,7 +77,7 @@ void DustOn(VOut i, inout Rained o)
 
     // The haze: from where the line comes down under the highest it reaches (six of its heights over the highest ground the
     // weather has) to what is solid, or the planet taken as a smooth ball.
-    float2 shell = Meets(dir, dusty3.x + max(rise.x, 0.0) + 6.0 * high);
+    float2 shell = Meets(dir, dusty3.x + max(rise.x, 0.0) + 6.0 * DustTall(1.0) * high);
     // (For finding faults outside the game, Sky.TestDust: red = the dust where the camera is, four times; green = how high the camera is over the weather's ground, a hundred metres to 1; blue = the line meets the haze.)
     [branch] if (dusty2.w < -0.5 && dusty2.w > -1.5)
     {
@@ -105,7 +109,7 @@ void DustOn(VOut i, inout Rained o)
         if (here.x <= 0.002)
             continue;
         float over = max(t < nearAt.w ? DustOver(q, here.y) : here.y, 0.0);
-        float some = most * DustThick * here.x * exp(-1.1 * over / high);
+        float some = most * DustThick * here.x * exp(-1.1 * over / (high * DustTall(here.x)));
         float took = 1.0 - exp(-some * pace);
         gathered += through * took;
         middle += through * took * t;
@@ -185,7 +189,8 @@ void DustOn(VOut i, inout Rained o)
     float sunOn = exp(-shade);
     if (tuneC.w > 0.5 && where < 1500.0)
         sunOn *= lerp(1.0, SunReaches(p), saturate((1500.0 - where) / 400.0));
-    float above = most * DustThick * dust * high / 1.1 * exp(-1.1 * over / high);      // (how much dust stands over the place, straight up)
+    float tall = high * DustTall(dust);
+    float above = most * DustThick * dust * tall / 1.1 * exp(-1.1 * over / tall);      // (how much dust stands over the place, straight up)
     float slant = min(above / max(dot(sun.xyz, up), 0.05), 30.0);
     float3 sunThrough = exp(-slant * float3(0.75, 1.0, 1.4));
     // (What comes down through thick dust is not only the sun that got through untouched: dust stops little and sends most of
