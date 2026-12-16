@@ -438,7 +438,8 @@ static float NearRipe = 0.0;                                    // (a near ray) 
 float NearShare(float t)
 {
     float over = Over(t, NearEnds);
-    return NearKind == 1 ? over : 1.0 - over * NearRipe;
+    // (A place of the map's with no cut at it has all of the density: Over is 0 where there are no ends, which is right for a near ray only.)
+    return NearKind == 1 ? (NearEnds.x > 0.0 ? over : 1.0) : 1.0 - over * NearRipe;
 }
 
 void OneKeeps(float4 where4, float through, float reached, float counted, float4 sums, float hazed, float4 warm4)

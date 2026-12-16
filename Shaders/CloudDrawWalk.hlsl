@@ -132,6 +132,7 @@ uint4 MapAsked(DrawEntry ask)
         float a, b, c, e;
         bool met = Slab(dir, a, b, c, e);
         NearCounts.InterlockedAdd(40, 1);
+        NearCounts.InterlockedAdd(68, NearEnds.x > 0.0 ? 1u : 0u);
         NearCounts.InterlockedAdd(44, (uint)clamp(from, 0.0, 1e6));
         NearCounts.InterlockedAdd(48, (uint)clamp(to, 0.0, 1e6));
         NearCounts.InterlockedAdd(52, (uint)clamp(a, 0.0, 1e6));
