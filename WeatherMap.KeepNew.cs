@@ -26,7 +26,7 @@ namespace WeatherSurfaces
     //
     // Steps are taken again with the settings and the ground that hold now. So when one of those has just become another, the
     // state is copied as it is first shown with it, and is put together from there: at a time speed of 1 the next copy could be an hour
-    // away. (Only if the save falls into the very step in which a setting was moved on a fast clock, or into the twenty seconds in which
+    // away. (Only if the save falls into the very step in which a setting was moved on a fast clock, or into the minute in which
     // a finer reading of the ground is being taken up, is the sky nearly the same and not to the last bit.)
     internal sealed partial class WeatherMap
     {

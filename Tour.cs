@@ -45,6 +45,37 @@ namespace WeatherSurfaces
             return at;
         }
 
+        /// <summary>Prints what the model says along the line of sight of one of the tour's places, from under the camera forward, every so many metres: what a picture of it ought to show.</summary>
+        public static string Along(int steps, string name, float every, int count)
+        {
+            Find(steps);
+            TourView one = Views.Find(v => v.Name == name);
+            if (one == null)
+                return "there is no such place in this weather: " + name;
+            var text = new StringBuilder();
+            AirModel air = WeatherMap.TourAir;
+            using (ConditionsView view = Conditions.Take())
+            {
+                float low = view.LowGround;
+                Vector3 ahead = Vector3.Normalize(one.Forward - one.Foot * Vector3.Dot(one.Forward, one.Foot)), side = Vector3.Cross(one.Foot, ahead);
+                float down = MathHelper.ToDegrees((float)Math.Asin(MathHelper.Clamp(Vector3.Dot(one.Forward, one.Foot), -1f, 1f)));
+                text.AppendLine(one.Title + ". " + one.Says);
+                text.AppendLine(F("the camera is {0:0} m over the low ground and looks {1:0} degrees up; heights are metres over the low ground", one.Height, down));
+                text.AppendLine("    km  ground  floor |  base  sheettop   deck   top | low    fog layer steady driz rising unst  open high | to the left and right, 2 km off: low fog");
+                for (int k = 0; k < count; k++)
+                {
+                    float a = (k - 1) * every / low;
+                    Vector3 way = one.Foot * (float)Math.Cos(a) + ahead * (float)Math.Sin(a), left = Vector3.Normalize(way + side * (2000f / low)), right = Vector3.Normalize(way - side * (2000f / low));
+                    Condition c = view.At(way);
+                    text.AppendLine(F("{0,6:0.0} {1,7:0} {2,6:0} | {3,5:0} {4,9:0} {5,6:0} {6,5:0} | {7:0.00} {8,6:0.00} {9,5:0.00} {10,6:0.00} {11,4:0.00} {12,6:0.00} {13,4:0.00} {14,5:0.00} {15,4:0.00} | {16:0.00} {17:0.00}   {18:0.00} {19:0.00}",
+                        (k - 1) * every / 1000f, Globe.At(air.Land.Height, Globe.W, Globe.H, way), Globe.At(air.Floor, Globe.W, Globe.H, way), c.Base, WeatherKinds.SheetTop(ref c), c.Deck, c.Top, c.Low, Globe.At(air.Fog, Globe.W, Globe.H, way),
+                        c.Layered, c.Steady, c.Drizzle, c.Rising, c.Unstable, c.Open, c.High, view.At(left).Low, Globe.At(air.Fog, Globe.W, Globe.H, left), view.At(right).Low, Globe.At(air.Fog, Globe.W, Globe.H, right)));
+                }
+            }
+
+            return text.ToString();
+        }
+
         /// <summary>Prints the conditions along a line northwards (turn: so many degrees clockwise from it) from the place the picture storm-model is drawn from, and how steep they are over the planet.</summary>
         public static string Line(int steps, float turn)
         {
@@ -299,7 +330,7 @@ namespace WeatherSurfaces
                         low = view.LowGround;
                     CloudMaps.Release();
                     CloudCells.Clear();
-                    if (!CloudMaps.Run(device, context, foot, low + height, null, 1f, 0.02f, true))
+                    if (!CloudMaps.Run(device, context, foot, low + height, null, 1f, 0.02f, Sky.PuffBlock(), true))
                         return "there are no maps";
                     said.AppendLine(F("({0:0.0} s: the maps)", watch.Elapsed.TotalSeconds));
                     CloudMaps.Bind(context.PixelShader);

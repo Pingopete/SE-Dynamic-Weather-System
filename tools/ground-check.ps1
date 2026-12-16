@@ -7,12 +7,15 @@
 #   Weather        half a day of today's weather model on its made-up planet: what lies where is sensible, the same twice over, the
 #                  same when made into bytes and back, and it dries and keeps as it should over a time away. How long a pass takes.
 #   Rain           the ground is told what is drawn coming down on it
+#   Finer squares  the small cells round the camera: they come and go with it and change nothing by that; a shower leaves a sharp track
+#                  in them, and as much on the planet's cells as it would with nobody there; nothing steps where one level goes over into another
 #   The shader     the real overlay (Shaders\Overlay.hlsli) finds at each place what the processor does, on planets of 10 to 1,000 km
 #
 # With -Out, pictures: ground-map.png and ground-map-falling.png, the planet laid out flat; ground-planets.png, whole planets
-# of three sizes with the real overlay on their ground; ground-views.png, the ground fault views (/ws ground 1 to 5).
+# of three sizes with the real overlay on their ground; ground-views.png, the ground fault views (/ws ground 1 to 5); ground-near.png, the
+# finer squares under a made-up snow shower.
 #
-# Usage:  powershell -ExecutionPolicy Bypass -File tools\ground-check.ps1 [-New] [-Out folder] [-Hardware] [-SettingsFile <file>]
+# Usage:  powershell -ExecutionPolicy Bypass -File tools\ground-check.ps1 [-New] [-Drawn] [-Out folder] [-Hardware] [-SettingsFile <file>]
 #         -New: under the new weather model in place of today's.
 # The last line is GROUND CHECK PASSED or GROUND CHECK FAILED.
 param(
@@ -21,6 +24,7 @@ param(
     [string]$Out = "",
     [string]$SettingsFile = "",    # the settings to run with (a copy of settings.txt); the built-in ones if not given. It is only read.
     [switch]$New,                  # the new weather model in place of today's
+    [switch]$Drawn,                # only what is drawn (the shader and the pictures): for -Hardware, so that the card is not held for the rest
     [switch]$Hardware              # the graphics card itself; without it the processor stands in for one
 )
 
@@ -64,6 +68,7 @@ if ($SettingsFile) {
     Write-Output "Settings: the built-in ones"
 }
 
+$type.GetField("OnlyDrawn", $all).SetValue($null, [bool]$Drawn)
 if ($New) { $plugin.GetType("WeatherSurfaces.Sky").GetField("TestNew", $all).SetValue($null, [single]1) }
 
 $folder = ""
@@ -79,5 +84,6 @@ $lines = @($said -split "`n" | Where-Object { $_ })
 $lines | ForEach-Object { Write-Output $_ }
 $faults = @($lines | Where-Object { $_ -match "^\s*FAULT" }).Count
 $passes = @($lines | Where-Object { $_ -match "^\s*ok" }).Count
-# (Thirty things are looked at. Fewer lines than that means the check stopped part of the way.)
-if ($faults -eq 0 -and $passes -ge 30) { Write-Output "GROUND CHECK PASSED ($passes things looked at)" } else { Write-Output "GROUND CHECK FAILED ($faults faults, $passes passed)"; exit 1 }
+# (Fifty things are looked at, and four where only the drawn is. Fewer lines than that means the check stopped part of the way.)
+$least = if ($Drawn) { 4 } else { 50 }
+if ($faults -eq 0 -and $passes -ge $least) { Write-Output "GROUND CHECK PASSED ($passes things looked at)" } else { Write-Output "GROUND CHECK FAILED ($faults faults, $passes passed)"; exit 1 }

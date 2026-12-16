@@ -16,8 +16,9 @@ float Cloud(float3 p, bool wisps, float away, out float h, out float rainy, out 
     LookTint = 1.0;
     CloudIn = -1e4;
     CloudFree = 0.0;
-    float r = length(rel);
-    [branch] if (r <= planet.w || r >= planet.w + more.x + sunGives.w)
+    // (A stretch is looked at if any of it is in the weather: the long ones that the high sheet is walked in from orbit can have their middle over it or under it.)
+    float r = length(rel), slack = 0.5 * LookRise;
+    [branch] if (r <= planet.w - slack || r >= planet.w + more.x + sunGives.w + slack)
         return 0.0;
 
     Place a = (Place)0;
@@ -34,7 +35,7 @@ float Cloud(float3 p, bool wisps, float away, out float h, out float rainy, out 
 
     // The high sheet and the anvils: ice, thinner to look through.
     [branch] if (AskHigh)
-        ice = HighAt(rel, away, wisps) * nestX.y;
+        ice = HighAt(rel) * nestX.y;
     [branch] if (ice > d)
     {
         h = 1.0;
@@ -70,7 +71,7 @@ float Rains(float3 at, float snow)
     [branch] if (coresNow > 0.001)
     {
         float4 air = CloudFloor.SampleLevel(Smooth, float3(uv, s.level * 4.0 + 1.0), 0);
-        float3 wind = nestE[(uint)s.level].xyz * air.x + nestN[(uint)s.level].xyz * air.y, on = s.w * nestG.x;
+        float3 wind = WindOf(s.w, (uint)s.level, air.xy), on = s.w * nestG.x;
         float3 one = on - wind * nestT.x, two = on - wind * nestT.y;
         float size = scaled3.x;      // (the cores go with the weather's depth)
         float cores = lerp(Puff.SampleLevel(Tile, one / (3200.0 * size) + float3(0.15, 0.55, 0.35), 0).g, Puff.SampleLevel(Tile, two / (3200.0 * size) + float3(0.75, 0.05, 0.65), 0).g, nestT.z);
