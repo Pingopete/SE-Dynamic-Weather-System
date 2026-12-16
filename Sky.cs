@@ -2542,6 +2542,9 @@ struct Rained { float4 rain : SV_Target0; float4 more : SV_Target1; };
 
 float RainStopped(float3 place);        // (further down: whether a grid's blocks stand in the rain's way before it gets to a place)
 
+#ifdef NEAR_RAYS
+static float OneRainAt = -1.0;      // how far off the rain on the line begins (see CloudDrawNear.hlsl)
+#endif
 Rained RainOnly(VOut i)
 {
     Rained o;
@@ -2570,6 +2573,12 @@ Rained RainOnly(VOut i)
 
     float grain = frac(Blue.Load(int3((int2(i.pos.xy) + int2(5, 17)) & 63, 0)) + tuneD.y * 0.61803399);
     float grainToo = frac(Blue.Load(int3((int2(i.pos.xy) + int2(29, 47)) & 63, 0)) + tuneD.y * 0.75487767);
+#ifdef NEAR_RAYS
+    // (Where a step begins goes by the place in a square of four by four cells, and the mean is taken over every such square: CloudDrawNear.hlsl.)
+    int2 cell4 = int2(i.pos.xy) & 3;
+    grain = (((cell4.x ^ cell4.y) & 1) * 8 + (cell4.y & 1) * 4 + (((cell4.x ^ cell4.y) >> 1) & 1) * 2 + ((cell4.y >> 1) & 1) + 0.5) / 16.0;
+    grainToo = 0.5;
+#endif
 
     // (How light is thrown on by drops. Mist throws nearly all of it onwards, so it is bright only looked at towards the
     // sun. A raindrop is a thousand times the size and throws a good share of it out all round as well, off its faces and
@@ -2692,6 +2701,10 @@ Rained RainOnly(VOut i)
             // (And lit by a flash: kept apart, because a flash is over in a few frames and this picture is built up over more.)
             if (flashAt[0].w + flashAt[1].w > 0.0)
                 flashed += through * taken * (tuneG.x * 0.6) * FlashLit(p);
+#ifdef NEAR_RAYS
+            if (OneRainAt < 0.0 && taken > 0.0005)
+                OneRainAt = t;
+#endif
             reached += through * taken * at;
             counted += through * taken;
             through *= 1.0 - taken;
@@ -2965,7 +2978,12 @@ float3 WalkTint(float4 sums, float hazed, float4 where4)
         + fromSky * sums.y + fromGround * sums.w) * ground.y * sunGives.rgb;
 }
 
-Walked PSWalk(VOut i)
+#ifdef NEAR_RAYS
+//@CloudDrawNear.hlsl
+#endif
+// The walk along one line of sight: for PSWalk, one line a pixel, and for the near rays of the new drawing (CloudDrawWalk.hlsl), one line a corner of
+// their squares, from and to where their list says (NEAR_RAYS).
+Walked WalkLine(VOut i)
 {
     Walked o;
     o.colour = 0.0;
@@ -2978,6 +2996,11 @@ Walked PSWalk(VOut i)
     float2 uv = i.uv + shift.xy;
     float stretch;
     float3 dir = Line(uv, stretch);
+#ifdef NEAR_RAYS
+    // (The map's places have lines of their own, which go through no pixel: CloudDrawWalk.hlsl.)
+    [flatten] if (NearOwnDir)
+        dir = NearDir;
+#endif
 
     float from, to, again, until;
     // (The cloud's own slab and nothing under it: the rain under it is walked by itself, in PSRain.)
@@ -3113,6 +3136,15 @@ Walked PSWalk(VOut i)
     float wholeNear = max(min(to, from + longest) - from, 0.0), wholeBeyond = max(min(until, again + longest) - again, 0.0);
     to = min(min(to, solid), from + longest);
     until = min(min(until, solid), again + longest);
+#ifdef NEAR_RAYS
+    from = max(from, OneFrom);
+    again = max(again, OneFrom);
+    [branch] if (OneTo > 0.0)
+    {
+        to = min(to, OneTo);
+        until = min(until, OneTo);
+    }
+#endif
     float near = max(to - from, 0.0), beyond = max(until - again, 0.0);
     o.far.r = from + 0.5 * near;
 
@@ -3780,7 +3812,15 @@ Walked PSWalk(VOut i)
         }
 
 #else
+#ifdef NEAR_RAYS
+// (For the near rays every look of the walk goes past NearLook (CloudDrawNear.hlsl): it notes where the line's first body of cloud and the rest lie, what it went past
+// closely, and ends a line that has had its share of looks. The walk itself is not changed by a letter.)
+#define Cloud(P, W, A, H, R, O) NearLook((P), (W), (A), H, R, O, all((P) == p), icy, inside, edge, stride, looks, where4, through, reached, counted, sums, hazed, warm4)
+#endif
 //@CloudWalk.hlsl
+#ifdef NEAR_RAYS
+#undef Cloud
+#endif
 #endif
         if (counted > 0.001)
             o.far.r = reached / counted;
@@ -3814,6 +3854,9 @@ Walked PSWalk(VOut i)
     if (tuneF.w >= 0.5)
         o.far.g = countedTo > 0.001 ? reachedTo / countedTo : 0.0;
 
+#ifdef NEAR_RAYS
+    OneDone(where4, through, reached, counted, sums, hazed, warm4);
+#endif
     o.upTo = float4(lightTo, 1.0 - saturate((throughTo - 0.02) / 0.98));
     through = saturate((through - 0.02) / 0.98);
     o.colour = float4(light + (ownAir ? 0.0 : flashed), 1.0 - through);       // (without our own air there is nowhere fresh to put a flash, and it goes in with the rest)
@@ -3897,6 +3940,11 @@ Walked PSWalk(VOut i)
         o.colour = shapeNorth.w > 2.5 ? float4(shapeWrong, tally.yzw) : tally;
 
     return o;
+}
+
+Walked PSWalk(VOut i)
+{
+    return WalkLine(i);
 }
 
 // 1b. Far rain made soft: this frame's small picture of the rain, each cell taken with the cells round it, over a wider
@@ -5043,6 +5091,9 @@ float4 Outlined(float2 at, float4 mid, bool up, float solid)
     return mid;
 }
 
+#ifdef NEAR_RAYS
+//@CloudDrawWalk.hlsl
+#endif
 Drawn PSDraw(VOut i)
 {
     float stretch;
@@ -5065,6 +5116,14 @@ Drawn PSDraw(VOut i)
         return Lay(shade * ground.y * sunGives.rgb * (0.25 + lit) * 0.8, 0.2, 1.0);
     }
 
+#ifdef NEAR_RAYS
+    // (All of it from this frame's own rays, with nothing kept: CloudDrawNear.hlsl.)
+    float4 cloud, rain, air, behind;
+    float3 flash, rainFlash;
+    float rainAt, shadow = 0.0, cloudAt, cutBy = 0.0, plains = 0.0, middleAt = 0.0;
+    OneTake(i.pos.xy, i.uv, dir, solid, cloud, rain, rainAt, air, behind, flash, rainFlash, cloudAt);
+    bool clouded = cloud.a > 0.02 || rain.a > 0.02;
+#else
     // The cloud itself, unless something solid is nearer than it.
     float from, to, again, until;
     bool cloudy = Slab(dir, from, to, again, until) && solid >= from;
@@ -5215,6 +5274,7 @@ Drawn PSDraw(VOut i)
             flash *= share;
         }
     }
+#endif
 
     // The rain and the cloud, as one thing to put between the air in front and the air beyond: whichever is nearer on this
     // line in front of the other. Seen from the ground the rain is nearer than the cloud it falls from; from up in the cloud
@@ -7990,7 +8050,7 @@ float4 PSVolumeCopy(VOut i) : SV_Target
                     rounds = Tour.Rounds;
             }
             float[] lightSum = flicker ? new float[wide * tall] : null, lightSquares = flicker ? new float[wide * tall] : null, lightLast = flicker ? new float[wide * tall] : null, lightMoved = flicker ? new float[wide * tall] : null;
-            string flickerSaid = "", partsSaid = "";
+            string flickerSaid = "", partsSaid = "", nearSaid = "";
             bool dusk = place == 4;
             if (dusk)
                 place = 2;
@@ -8316,6 +8376,7 @@ float4 PSVolumeCopy(VOut i) : SV_Target
                         _tallySaid = "";
                         _shapeSaid = "";
                         _walkTimed = 0;
+                        Vector3 oneWas = Vector3.Zero, oneForward = forward;
                         for (int shot = 0; shot < shots; shot++)
                         {
                         // Where the camera has got to by this measured frame, and which way it has turned (it stands still while the picture is first built up).
@@ -8638,6 +8699,17 @@ float4 PSVolumeCopy(VOut i) : SV_Target
                         if (terrainOn && TestShadow > 0.5f)
                             shadeLaid = StandInShadow(device, context, solidView, wide, tall, shot == shots - 1 ? path : null, farView ? farAt : null, wallDepths, groundNorth, groundEast, groundArea, groundRaise);
 
+                        // (For the checks: the cloud from this frame's rays alone, nothing kept. CloudDrawNear.cs.)
+                        bool one = NearReady(device, wide, tall);
+                        if (one)
+                        {
+                            _nearRays.Waits = true;
+                            NearRun(context, ref _testData, solidView, null, null, oneWas - gone, -oneForward, null);
+                            context.Rasterizer.SetViewport(0, 0, wide, tall);
+                            oneWas = gone;
+                            oneForward = forward;
+                        }
+
                         // Something to see the cloud against: black space from orbit, a blue sky otherwise.
                         var behindAll = TestRaw > 0.5f || TestScreen > 0.5f ? new SharpDX.Mathematics.Interop.RawColor4(0f, 0f, 0f, 1f) : TestNight > 0.5f ? new SharpDX.Mathematics.Interop.RawColor4(0.5f, 0.1f, 0.5f, 1f) : (place == 0 || WeatherState.OwnAir) ? new SharpDX.Mathematics.Interop.RawColor4(0.02f, 0.03f, 0.05f, 1f) : new SharpDX.Mathematics.Interop.RawColor4(0.16f, 0.32f, 0.62f, 1f);
                         context.OutputMerger.SetRenderTargets(target);
@@ -8721,7 +8793,19 @@ float4 PSVolumeCopy(VOut i) : SV_Target
                         }
 
                         TestBehind(device, context, picture, target);
+                        if (one)
+                        {
+                            context.PixelShader.Set(_nearRays.Draw);
+                            _nearRays.Show(context, true);
+                        }
+
                         context.Draw(3, 0);
+                        if (one)
+                        {
+                            _nearRays.Show(context, false);
+                            context.UpdateSubresource(ref _testData, _constants);
+                        }
+
                         context.PixelShader.SetShaderResource(12, null);
                         TestDropsRun(device, context, use, picture, target, solidView, roofView, kept, new Vector2(lensX, lensY), new[] { east, north, out_ }, shot);
                         roofView?.Dispose();
@@ -8905,10 +8989,11 @@ float4 PSVolumeCopy(VOut i) : SV_Target
                         }
                     }
 
+                    nearSaid = _nearRays != null ? _nearRays.Said() : "";
                     Release();
                 }
 
-                return "ok: " + path + _planetSaid + flickerSaid + partsSaid + _shadowSaid + _tallySaid + _shapeSaid + (_walkTimed > 0 ? string.Format(System.Globalization.CultureInfo.InvariantCulture, "\n  the walk: {0:0.000} ms a frame for {1} x {2} lines of sight (mean of {3} frames{4}), the quickest {5:0.000}", _walkMs / _walkTimed, smallWide, smallTall, _walkTimed, TestHardware > 0.5f ? ", on the card" : ", on the processor standing in for the card: not the card's time", _walkLeast) : "") + (TestProbe > 0.5f ? TestProbeSaid + "\n  (a white surface in the sun reads " + WeatherState.SunGives + ")" : "");
+                return "ok: " + path + _planetSaid + flickerSaid + partsSaid + _shadowSaid + _tallySaid + _shapeSaid + nearSaid + (_walkTimed > 0 ? string.Format(System.Globalization.CultureInfo.InvariantCulture, "\n  the walk: {0:0.000} ms a frame for {1} x {2} lines of sight (mean of {3} frames{4}), the quickest {5:0.000}", _walkMs / _walkTimed, smallWide, smallTall, _walkTimed, TestHardware > 0.5f ? ", on the card" : ", on the processor standing in for the card: not the card's time", _walkLeast) : "") + (TestProbe > 0.5f ? TestProbeSaid + "\n  (a white surface in the sun reads " + WeatherState.SunGives + ")" : "");
             }
             catch (Exception ex)
             {
@@ -10674,6 +10759,7 @@ private static readonly int[][] PixelOrder = MakeOrders(8);
 
         private static void Release()
         {
+            Dispose(ref _nearRays);
             ReleasePictures();
             CloudMaps.Release();
             CloudCells.Clear();

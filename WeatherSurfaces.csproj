@@ -28,6 +28,8 @@
     <EmbeddedResource Include="Shaders\CloudWalk.hlsl" LogicalName="CloudWalk.hlsl" />
     <EmbeddedResource Include="Shaders\CloudProbe.hlsl" LogicalName="CloudProbe.hlsl" />
     <EmbeddedResource Include="Shaders\CloudRain.hlsl" LogicalName="CloudRain.hlsl" />
+    <EmbeddedResource Include="Shaders\CloudDrawNear.hlsl" LogicalName="CloudDrawNear.hlsl" />
+    <EmbeddedResource Include="Shaders\CloudDrawWalk.hlsl" LogicalName="CloudDrawWalk.hlsl" />
     <EmbeddedResource Include="Shaders\RainDrops.hlsl" LogicalName="RainDrops.hlsl" />
     <EmbeddedResource Include="Shaders\Tour.hlsl" LogicalName="Tour.hlsl" />
   </ItemGroup>
