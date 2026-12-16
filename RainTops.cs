@@ -531,7 +531,7 @@ namespace WeatherSurfaces
         private Vector3I _first, _across;               // which pieces the window holds
         private readonly byte[] _read = new byte[RainGround.Piece.Count];
         private static readonly RainGround.Piece Empty = new RainGround.Piece { Kind = RainGround.Piece.Nothing };
-        private long _now, _until;
+        private long _now, _reading, _readingMost;      // (ticks: what this go has spent on reading, and may)
         private int _again;
         private bool _short;                            // ran out of time
 
@@ -544,14 +544,15 @@ namespace WeatherSurfaces
         private float[] _far = new float[(RainTops.Side / FarEvery) * (RainTops.Side / FarEvery)];
 
         /// <summary>
-        /// The map for these bodies of ground, or false if that took more reading than there was time for (seconds): asked again, it goes on from what
+        /// The map for these bodies of ground, or false if that took more reading than there was time for (seconds of it): asked again, it goes on from what
         /// was read. `at`: what heights and places are counted from; `over`: how high the camera is over that; `firstX`, `firstY`: the corner of the first place.
         /// </summary>
         public bool Make(IReadOnlyList<RainGround> grounds, Vector3D at, Vector3 east, Vector3 north, Vector3 up, Vector2 lean, int firstX, int firstY, float over, double time, float[] into)
         {
             const int side = RainTops.Side, farSide = side / FarEvery;
             _now = Stopwatch.GetTimestamp();
-            _until = _now + (long)(time * Stopwatch.Frequency);
+            _reading = 0;
+            _readingMost = (long)(time * Stopwatch.Frequency);
             _again = 8;
             _short = false;
             for (int k = 0; k < into.Length; k++)
@@ -818,17 +819,19 @@ namespace WeatherSurfaces
                     return known;
                 _again--;
             }
-            else if (Stopwatch.GetTimestamp() > _until)
+            else if (_reading > _readingMost)
             {
                 return null;
             }
 
+            long began = Stopwatch.GetTimestamp();
             if (!_ground.Read(_lod, new Vector3I(x, y, z) * RainGround.Piece.Wide, _read))
             {
                 _ground.Gone = true;
                 return Empty;
             }
 
+            _reading += Stopwatch.GetTimestamp() - began;
             Pieces++;
             int solid = 0, part = 0;
             foreach (byte full in _read)
