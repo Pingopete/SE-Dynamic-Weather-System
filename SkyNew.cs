@@ -14,9 +14,6 @@ namespace WeatherSurfaces
     // old tables of cells, the constants that mean something else now, and rain and lightning asked of the cells.
     internal static unsafe partial class Sky
     {
-        /// <summary>For the checks: 1 the new weather on, -1 off, 0 as the setting says.</summary>
-        public static float TestNew = 0f;
-
         /// <summary>For moving pictures outside the game (TestFlicker): how many seconds the weather's clock goes on in one of the player's, sixty frames to the second (0: it stands). 120 is the game's usual pace.</summary>
         public static float TestClockRate = 0f;
 
@@ -26,27 +23,24 @@ namespace WeatherSurfaces
         /// <summary>For measuring outside the game: 1 has the card say how long it takes over each pass of a frame, by its own clock.</summary>
         public static float TestParts = 0f;
 
-        // Whether the shaders on the card now are the new weather's (set when they are made: Create).
-        private static bool _newIn;
+        /// <summary>For finding faults outside the game: 1 paints the rain's picture with what the dust's walk finds at the camera, 2 with what its haze gathers (DustAir.hlsl).</summary>
+        public static float TestDust = 0f;
 
         // ---- the shaders' text ----------------------------------------------------------------------------------------
         //
-        // Both weathers are in one text (ShaderSource): what belongs to one of them stands between #ifdef NEW_WEATHER (or
-        // #ifndef), #else and #endif. The two are taken apart here and not by the compiler, so that the old weather's text is
-        // letter for letter what it was before there was a new one, and a change to one leaves the other's shaders as they are kept.
+        // The text (ShaderSource) still has the old weather's parts in it, between #ifdef NEW_WEATHER (or #ifndef), #else and #endif:
+        // they are left out here (Only), and only the weather's own text is built.
 
         private static readonly string[] OldOnly = { "PSCells:ps_5_0", "PSCellSeats:ps_5_0", "PSSpan:ps_5_0", "PSSpanDown:ps_5_0" };
-        private static string _oldText, _newText;
+        private static string _newText;
 
-        internal static string OldText => _oldText ?? (_oldText = Only(ShaderSource, false));
         internal static string NewText => _newText ?? (_newText = "#define CLOUD_IN_SKY 1\n" + Files(Only(ShaderSource, true)));
-        private static string Text => _newIn ? NewText : OldText;
+        private static string Text => NewText;
 
-        // Adds a shader to the list of those to be built, in each of the texts that has it.
+        // Adds a shader to the list of those to be built.
         private static void ShadersOf(string one, List<string[]> into)
         {
             string[] named = one.Split(':');
-            into.Add(new[] { OldText, named[0], named[1] });
             if (Array.IndexOf(OldOnly, one) < 0)
                 into.Add(new[] { NewText, named[0], named[1] });
         }
@@ -299,16 +293,16 @@ namespace WeatherSurfaces
 
         private static HereNew _newHere;
 
-        /// <summary>The newest of them. Null: the old weather runs, there is no air here, or nothing is known yet.</summary>
+        /// <summary>The newest of them. Null: there is no air here, or nothing is known yet.</summary>
         internal static HereNew NewHere => Volatile.Read(ref _newHere);
 
         /// <summary>Game thread, ten times a second: asks the cells about the camera's place.</summary>
         internal static void NoteNewHere(Vector3D camera)
         {
             HereNew now = null;
-            // (Not while the cloud stands stopped: NewWeather.On no longer says so, and an ask that failed would fail and be written
-            // to the log ten times a second until CloudsRun tries the cloud again. The flag is read, not Holds: trying again is CloudsRun's.)
-            if (Planets.AirHere && CloudCells.Now != null && NewWeather.On && !Faults.NewClouds.Stopped)
+            // (Not while the cloud stands stopped: an ask that failed would fail and be written to the log ten times a second until
+            // CloudsRun tries the cloud again. The flag is read, not Holds: trying again is CloudsRun's.)
+            if (Planets.AirHere && CloudCells.Now != null && !Faults.NewClouds.Stopped)
                 try
                 {
                     if (FallsFrom(Resolved.Now, camera, out Falling falls) && CloudAsk.Over(falls.Way, out CloudHere over) && CloudAsk.Over(falls.From, out CloudHere comes))

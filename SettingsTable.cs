@@ -168,7 +168,9 @@ namespace WeatherSurfaces
         // choice of which were shown (wxLook...: 2026-12-15, when four sliders a look took their place: CloudLooks). A file that still has them is read as
         // before: a name the table does not have is passed over without complaint, and it is not written again. They
         // are listed so that none is taken for a new setting by mistake (TableFaults looks).
-        internal static readonly string[] Retired = CloudLooks.Retired("rainLargeSize", "keepCloudOff", "keepSolidOff", "keepAirOff", "keepByMotion", "keepCutOnly", "exactPixels", "rainStreaksAuto", "snowPaintFar", "snowPaintFade");
+        internal static readonly string[] Retired = CloudLooks.Retired("rainLargeSize", "keepCloudOff", "keepSolidOff", "keepAirOff", "keepByMotion", "keepCutOnly", "exactPixels", "rainStreaksAuto", "snowPaintFar", "snowPaintFade",
+            // (The switch between the old weather and the new, 15 December: there is only the one weather now.)
+            "newWeather");
 
         private static readonly string[] NoiseKinds = { "Puffy (inverted Worley)", "Cells (Worley)", "Smooth (value noise)", "Streaks (ridged value noise)" };
 
@@ -217,9 +219,8 @@ namespace WeatherSurfaces
         /// </summary>
         internal static bool LeftOut(MenuPage page, MenuRow row, string label, float min, float max)
         {
-            bool now = NewWeather.Wanted;
             foreach (SettingDef def in Table)
-                if ((now ? def.ForOld : def.ForNew) && SameRow(def, page, row, label, min, max))
+                if (def.ForOld && SameRow(def, page, row, label, min, max))
                     return true;
             return false;
         }
@@ -402,7 +403,6 @@ namespace WeatherSurfaces
             Number("airMistPatchy", nameof(WeatherState.AirMistPatchy), () => WeatherState.AirMistPatchy, v => WeatherState.AirMistPatchy = v, 1f, 0f, 1f).Slider(MenuPage.Atmosphere, "Haze extra patchiness", 0f, 1f, 2);
             Switch("cloudSunShadow", nameof(WeatherState.CloudSunShadow), () => WeatherState.CloudSunShadow, v => WeatherState.CloudSunShadow = v, true).Toggle(MenuPage.Lighting, "Shadows in the game's sunlight");
             // The new weather system.
-            Switch("newWeather", nameof(WeatherState.NewWeather), () => WeatherState.NewWeather, v => WeatherState.NewWeather = v, false).Toggle(MenuPage.Global, "New weather system");
             // The controls of the new weather (WeatherState.Model.cs, AirControls.cs): each multiplies what is real. 1 is the planet as it is, 0 none of it.
             Number("modelMoisture", nameof(WeatherState.ModelMoisture), () => WeatherState.ModelMoisture, v => WeatherState.ModelMoisture = v, 1f, 0f, 3f).Slider(MenuPage.Global, "Moisture (x)", 0f, 3f, 2).In("x").NewOnly();
             Number("modelRain", nameof(WeatherState.ModelRain), () => WeatherState.ModelRain, v => WeatherState.ModelRain = v, 1f, 0f, 3f).Slider(MenuPage.Global, "Rain and snow (x)", 0f, 3f, 2).In("x").NewOnly();
@@ -567,6 +567,14 @@ namespace WeatherSurfaces
             // What lies on surfaces and on the ground.
             Number("rainWashes", nameof(WeatherState.RainWashes), () => WeatherState.RainWashes, v => WeatherState.RainWashes = v, 1f, 0f, 5f).Slider(MenuPage.Surface, "Washed off by rain", 0f, 5f, 2);
             Number("groundDust", nameof(WeatherState.GroundDust), () => WeatherState.GroundDust, v => WeatherState.GroundDust = v, 1f, 0f, 4f).Slider(MenuPage.Surface, "Dust left on the ground", 0f, 4f, 2);
+
+            // Dust in the air: the haze of a dust storm and the sheets streaming along the ground (WeatherState.Dust.cs, DustAir.cs). Rows of the DUST tab of PRECIPITATION, from the material table.
+            Number("dustInAir", nameof(WeatherState.DustInAir), () => WeatherState.DustInAir, v => WeatherState.DustInAir = v, 1f, 0f, 4f).Slider(MenuPage.Precipitation, "Dust in the air (x)", 0f, 4f, 2).In("x").NewOnly();      // (the dust in the air is the new weather's: DustAir.cs)
+            Number("dustHazeHigh", nameof(WeatherState.DustHazeHigh), () => WeatherState.DustHazeHigh, v => WeatherState.DustHazeHigh = v, 1f, 0.1f, 5f).Slider(MenuPage.Precipitation, "Dust haze height (x)", 0.1f, 5f, 2).In("x").NewOnly();      // (the dust in the air is the new weather's: DustAir.cs)
+            Number("dustBright", nameof(WeatherState.DustBright), () => WeatherState.DustBright, v => WeatherState.DustBright = v, 1f, 0f, 4f).Slider(MenuPage.Precipitation, "Dust brightness (x)", 0f, 4f, 2).In("x").NewOnly();      // (the dust in the air is the new weather's: DustAir.cs)
+            Number("dustSheets", nameof(WeatherState.DustSheets), () => WeatherState.DustSheets, v => WeatherState.DustSheets = v, 1f, 0f, 5f).Slider(MenuPage.Precipitation, "Blowing dust (x)", 0f, 5f, 2).In("x").NewOnly();      // (the dust in the air is the new weather's: DustAir.cs)
+            Number("dustSheetDeep", nameof(WeatherState.DustSheetDeep), () => WeatherState.DustSheetDeep, v => WeatherState.DustSheetDeep = v, 6f, 0.5f, 40f).Slider(MenuPage.Precipitation, "Blowing dust depth (m)", 0.5f, 40f, 1).NewOnly();      // (the dust in the air is the new weather's: DustAir.cs)
+            Number("dustSheetFar", nameof(WeatherState.DustSheetFar), () => WeatherState.DustSheetFar, v => WeatherState.DustSheetFar = v, 300f, 20f, 570f).Slider(MenuPage.Precipitation, "Blowing dust distance (m)", 20f, 570f, 0).NewOnly();      // (the dust in the air is the new weather's: DustAir.cs)
 
             // The test controls of what falls and lands near the camera, and how much of each there is for the same weather (WeatherState.Falls.cs).
             Switch("dropsAuto", nameof(WeatherState.DropsAuto), () => WeatherState.DropsAuto, v => WeatherState.DropsAuto = v, true);

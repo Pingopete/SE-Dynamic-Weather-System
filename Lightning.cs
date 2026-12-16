@@ -78,7 +78,6 @@ namespace WeatherSurfaces
         private static bool _atBare;        // at the last update the camera was at a body without air
 
         // The new weather's: whether the places above are its storms, when they were last asked for, and how fast its clock ran then (seconds of it to one of the player's).
-        private static bool _ofStorms;
         private static long _asked;
         private static double _clockRate;
         private static readonly Storm[] Storms = new Storm[64];
@@ -159,17 +158,8 @@ namespace WeatherSurfaces
                 // (Only while the model runs and has a map of its own: the drawing keeps its last copy of the map when
                 // the model stops on an error or begins again, and thunder is not to be made from that under a sky
                 // with no cloud in it.)
-                // (The new weather's storms are the cells that are drawn: there are some as soon as there is cloud of it.)
-                bool storms = NewWeather.On;
-                if (storms != _ofStorms)
-                {
-                    // What was found in the other weather's clouds is none of this one's.
-                    Spots.Clear();
-                    _ofStorms = storms;
-                    _asked = 0;
-                }
-
-                if (setting <= 0.001f || !(storms ? CloudCells.Now != null : WeatherMap.Live) || dt <= 0.0)
+                // (The weather's storms are the cells that are drawn: there are some as soon as there is cloud of it.)
+                if (setting <= 0.001f || CloudCells.Now == null || dt <= 0.0)
                 {
                     if (setting <= 0.001f)
                         Status = "Lightning: off (set to 0).";
@@ -180,22 +170,7 @@ namespace WeatherSurfaces
                 // on another as much further or nearer as its storms are in sight: PlanetFactors.LightningReach.)
                 Vector3 east = WeatherState.East, north = WeatherState.North;
                 double within = Resolved.Now.Planet.LightningReach;
-                if (storms)
-                    StormsInReach(camera, within, now);
-                for (int n = 0; n < 6 && !storms; n++)
-                {
-                    double far = within * Math.Sqrt(Rng.NextDouble()), turn = Rng.NextDouble() * Math.PI * 2.0;
-                    Vector3D place = camera + (Vector3D)east * (Math.Cos(turn) * far) + (Vector3D)north * (Math.Sin(turn) * far);
-                    float strength = Sky.ThunderAt(place, out Vector3D ground, out Vector3D cloud);
-                    if (strength < 0.05f)
-                        continue;
-
-                    var spot = new Spot { Ground = ground, Cloud = cloud, Strength = strength, Often = strength, Seen = now };
-                    if (Spots.Count < 24)
-                        Spots.Add(spot);
-                    else
-                        Spots[Rng.Next(Spots.Count)] = spot;
-                }
+                StormsInReach(camera, within, now);
 
                 float all = 0f;
                 for (int i = Spots.Count - 1; i >= 0; i--)
@@ -211,15 +186,14 @@ namespace WeatherSurfaces
                 // And it goes with the planet's time: a storm is seen through in minutes at a fast time speed, and has as many
                 // flashes in it as it would have had. Counted against the usual time speed (120 times), so at that it is as
                 // above; ten times faster, ten times as often. (Not below a quarter, nor past forty times.)
-                double pace = MathHelper.Clamp(WeatherState.SkySpeed / 120f, 0.25f, 40f);
-                double rate = WeatherState.Held ? 0.0 : storms ? FlashRate(setting, all, _clockRate) : setting * Math.Min(all, 6f) / 12.0 * pace;       // (none while the weather is held with the game paused)
+                double rate = WeatherState.Held ? 0.0 : FlashRate(setting, all, _clockRate);       // (none while the weather is held with the game paused)
                 // (No more than a dozen at once. In the new weather that is of those that shine just now: those whose thunder is still on its way were counted with them, for up to a minute, and
                 // a few far storms were enough to keep the one overhead from flashing. There are never more than some dozens of them.)
                 int lit;
                 lock (Sync)
                 {
                     lit = Flashes.Count;
-                    if (storms && lit < 60)
+                    if (lit < 60)
                     {
                         lit = 0;
                         foreach (Flash flash in Flashes)
@@ -268,16 +242,15 @@ namespace WeatherSurfaces
                     Vector3D acrossFrom = chosen.Cloud, acrossTo = chosen.Cloud;
                     if (across)
                     {
-                        // (Of a storm of the new weather the Cloud is the middle of its base; of the old a place up in it.)
-                        Vector3D up = chosen.Wide > 0f ? (Vector3D)chosen.Up * 2.0 : chosen.Cloud - chosen.Ground;
+                        // (Of a storm the Cloud is the middle of its base.)
+                        Vector3D up = (Vector3D)chosen.Up * 2.0;
                         double tall = up.Length();
                         if (tall > 1.0)
                         {
                             up /= tall;
-                            double depth = chosen.Wide > 0f ? 0.0 : Resolved.Now.SkyDepth;
                             double heading = Rng.NextDouble() * Math.PI * 2.0, length = small * (1200.0 + 4000.0 * Rng.NextDouble() * Rng.NextDouble());
                             Vector3D along = (Vector3D)east * Math.Cos(heading) + (Vector3D)north * Math.Sin(heading);
-                            acrossFrom = chosen.Cloud + aside - up * (0.4 * depth + small * (40.0 + 80.0 * Rng.NextDouble()));        // just under the base
+                            acrossFrom = chosen.Cloud + aside - up * (small * (40.0 + 80.0 * Rng.NextDouble()));        // just under the base
                             acrossTo = acrossFrom + along * length + up * ((Rng.NextDouble() - 0.6) * 0.12 * length);
                         }
                         else
@@ -372,7 +345,7 @@ namespace WeatherSurfaces
                 if (!WsMenu.IsOpen)
                     return;
 
-                Status = "Lightning: " + Spots.Count + (storms ? " storm" : " place") + (Spots.Count == 1 ? "" : "s") + " in reach that can make it (strength in all "
+                Status = "Lightning: " + Spots.Count + " storm" + (Spots.Count == 1 ? "" : "s") + " in reach that can make it (strength in all "
                     + all.ToString("0.0", System.Globalization.CultureInfo.InvariantCulture) + "), a flash about every "
                     + (rate > 1e-4 ? (1.0 / rate).ToString("0", System.Globalization.CultureInfo.InvariantCulture) + " s" : "never") + "; " + _made + " so far. Thunder: " + (!WeatherState.ThunderMade ? "the game's own" : ThunderVoice.Problem.Length > 0 ? "the game's own (" + ThunderVoice.Problem + ")" : "made from each flash, " + ThunderVoice.Count + " sounding") + ".";
             }

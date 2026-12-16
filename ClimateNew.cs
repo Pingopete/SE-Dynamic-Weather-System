@@ -18,7 +18,6 @@ namespace WeatherSurfaces
             // The ground is made, or read, as for today's model, which is begun for it and then given over: the new one goes by the survey of that ground.
             Counted(planet);
             WeatherMap model = _now;
-            model._new = true;
             model._seed = planet.Seed ^ NewMark;
 
             var land = new AirGround();

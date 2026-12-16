@@ -154,7 +154,8 @@ function Get-WsStatic($asm, [string]$type, [string]$field) { (Get-WsType $asm $t
 function Get-WsPart($asm, [string]$name) { Get-WsStatic $asm "Faults" $name }
 function Get-WsOf($thing, [string]$field) { $thing.GetType().GetField($field, $all).GetValue($thing) }
 # (There is one weather, the new one: every copy runs it, whatever its switch says, until the switch is taken out of the plugin.)
-function Set-WsNew($asm, [single]$to) { (Get-WsType $asm "Sky").GetField("TestNew", $all).SetValue($null, $to) }
+# (A copy from before the old weather was taken out has the switch: it is held on, as the owner had it. A later one has none.)
+function Set-WsNew($asm, [single]$to) { $f = (Get-WsType $asm "Sky").GetField("TestNew", $all); if ($f) { $f.SetValue($null, $to) } }
 Set-WsNew $asm1 1
 $weather1 = [string](Get-WsType $asm1 "WeatherMap").GetMethod("TestHold", $all).Invoke($null, @([int]40))
 Write-Host "  held for the next copy: the made-up planet's weather, $weather1"

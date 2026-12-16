@@ -101,7 +101,7 @@ namespace WeatherSurfaces
             ground.MakeUp();
             if (!string.IsNullOrEmpty(Sky.TestGround))
                 GroundSurvey.Open(Sky.TestGround, Planets.Now.Sky.Key);
-            var made = new WeatherMap { _new = true, _radius = ground._radius, _name = "made up", _seed = TestSeed ^ NewMark, _time = time };
+            var made = new WeatherMap { _radius = ground._radius, _name = "made up", _seed = TestSeed ^ NewMark, _time = time };
             made.Inherit(ground);
             made.GroundKnown();
             time.Weather = made;
@@ -221,18 +221,14 @@ namespace WeatherSurfaces
                 Line(Math.Abs(back - shown) < 0.05, "and what is shown goes on from where it was: " + (back - shown).ToString("0.000", c) + " s from it");
                 time = next;
 
-                // Switched on while today's weather is shown: that one's clock is nothing to this one's.
+                // Begun afresh at time speed 1, where nothing was shown before.
                 var third = new MadeUpTime { World = time.World };
-                var old = new WeatherMap();
-                old.MakeUp();
-                old.Advance(3);
-                _now = old;
-                ConditionsNow();
+                Conditions.Clear();
                 WeatherMap on = Unbegun(third);
                 _now = on;
                 on.Prepared(_generation);
                 on.Passes(20.0);
-                Look(third, third.All[0].At, 18.0, 1.0, "switched on at time speed 1, after " + on._runInWhole + " quick steps");
+                Look(third, third.All[0].At, 18.0, 1.0, "begun at time speed 1, after " + on._runInWhole + " quick steps");
 
                 // A planet left, and come back to: at once, after a while, and long after. (By way of what the world keeps of it: WeatherMap.KeepNew.cs.)
                 _now = weather;

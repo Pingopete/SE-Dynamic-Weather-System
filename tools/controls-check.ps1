@@ -75,7 +75,6 @@ $plugin = [Reflection.Assembly]::Load([IO.File]::ReadAllBytes((Resolve-Path $Plu
 $all = [Reflection.BindingFlags]"Public,NonPublic,Static,Instance"
 $map = $plugin.GetType("WeatherSurfaces.WeatherMap")
 $sky = $plugin.GetType("WeatherSurfaces.Sky")
-$sky.GetField("TestNew", $all).SetValue($null, [single]1)
 $sky.GetField("TestGround", $all).SetValue($null, (Resolve-Path $Ground).Path)
 
 $script:faults = 0

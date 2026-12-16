@@ -1115,7 +1115,7 @@ namespace WeatherSurfaces
             {
                 Rain = ComingHere(Materials.Rain),
                 Snow = ComingHere(Materials.Snow),
-                Dust = ComingHere(Materials.Dust),
+                Dust = DustAir.OnThings(ComingHere(Materials.Dust)),
                 WashesSnow = Materials.Snow.WashedBy * washes,
                 WashesDust = Materials.Dust.WashedBy * washes,
                 LeavesWet = Materials.Snow.LeavesWet * thaws,

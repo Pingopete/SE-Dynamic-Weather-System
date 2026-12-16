@@ -31,13 +31,12 @@ namespace WeatherSurfaces
             }
 
             WeatherMap was = _now;
-            float testNew = Sky.TestNew, fault = Sky.TestFault, times = Sky.TestFaultTimes, held = Sky.TestFaultClock, speed = WeatherState.SkySpeed;
+            float fault = Sky.TestFault, times = Sky.TestFaultTimes, held = Sky.TestFaultClock, speed = WeatherState.SkySpeed;
             try
             {
                 Faults.Clear(Faults.NewModel);
-                Sky.TestNew = 1f;
                 WeatherState.SkySpeed = 120f;
-                var made = new WeatherMap { _new = true };
+                var made = new WeatherMap ();
                 made.MakeUp();
                 made._air = null;       // (its own thread makes the model, as in the game)
                 made._seed = SeedNew(TestSeed);
@@ -56,7 +55,7 @@ namespace WeatherSurfaces
                 Sky.TestFault = 13f;
                 bool stopped = Until(() => Faults.NewModel.Stopped && _died == generation, 20.0);
                 Sky.TestFault = 0f;
-                Line(stopped && NewWeather.On && ReferenceEquals(_now, made) && (Faults.NewModel.Message ?? string.Empty).IndexOf("made for the test", StringComparison.Ordinal) >= 0,
+                Line(stopped && ReferenceEquals(_now, made) && (Faults.NewModel.Message ?? string.Empty).IndexOf("made for the test", StringComparison.Ordinal) >= 0,
                     "an error in its steps stops it (" + Faults.NewModel.Message + "); the weather is still on, and no other weather takes its place");
                 string status = Status ?? string.Empty;
                 Line(status.IndexOf("STOPPED", StringComparison.Ordinal) >= 0, "the model's line in the menu says so (" + status.Replace('\n', ' ') + ")");
@@ -72,7 +71,7 @@ namespace WeatherSurfaces
                 Sky.TestFaultClock = 1006f;
                 Watch();
                 WeatherMap again = _now;
-                Line(!ReferenceEquals(again, made) && again._new && _died == -1 && Until(() => Told(again), 60.0) && !Faults.NewModel.Stopped && Faults.NewModel.Times == 1,
+                Line(!ReferenceEquals(again, made) && _died == -1 && Until(() => Told(again), 60.0) && !Faults.NewModel.Stopped && Faults.NewModel.Times == 1,
                     "6 s on, the watch begins it again on a thread of its own, afresh, and it is told");
                 double from = again._clock;
                 Line(Until(() => again._clock > from, 20.0), "and it steps (its clock went from " + from.ToString("0") + " s to " + again._clock.ToString("0") + " s)");
@@ -82,7 +81,6 @@ namespace WeatherSurfaces
                 _generation++;
                 Thread.Sleep(100);
                 _died = -1;
-                Sky.TestNew = testNew;
                 Sky.TestFault = fault;
                 Sky.TestFaultTimes = times;
                 Sky.TestFaultClock = held;

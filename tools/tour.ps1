@@ -72,7 +72,6 @@ if ($SettingsFile) {
 }
 $apply.Invoke($null, @("cloudScale", "$Scale")) | Out-Null
 $apply.Invoke($null, @("cloudFrames", "1")) | Out-Null
-$sky.GetField("TestNew", $all).SetValue($null, [float]1)
 $sky.GetField("TestTrue", $all).SetValue($null, [float]1)
 $sky.GetField("TestScreen", $all).SetValue($null, [float]1)
 if ($Ground) { $sky.GetField("TestGround", $all).SetValue($null, [string](Resolve-Path $Ground).Path) }

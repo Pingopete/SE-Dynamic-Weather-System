@@ -2,16 +2,16 @@
 # game's own controls and the game's own font, and what came of it is looked at. Run after building; the game is not needed,
 # and nothing is drawn on the graphics card.
 #
-#   1. With the new weather off and with it on: no two controls of a page lie over each other, no text runs on over its
-#      slider or out of the page, and no heading stands over nothing.
-#   2. The rows of one weather only (OldOnly and NewOnly in SettingsTable.cs) are there under that weather and not under the
-#      other; every other row is there under both.
-#   3. With -RefDll: with the switch off, every page has the same controls as in that build, in the same order, with the same
-#      texts and sizes, and at the same places, but for the rows that only the new weather has and that build showed all the
-#      same. Those are named, and so are rows with another help text than there.
+#   1. No two controls of a page lie over each other, no text runs on over its slider or out of the page, and no heading
+#      stands over nothing.
+#   2. Every row of the settings table is on its page.
+#   3. With -RefDll: every page has the same controls as in that build (laid out with its switch "New weather system" on, if it
+#      has one), in the same order, with the same texts and sizes, and at the same places, but for rows whose names this build
+#      has retired (Settings.Retired), which may be gone, with what stood below them moved up. What is gone, what is new and
+#      which rows have another help text are named.
 #   4. The rows really are found by what they show: with one row marked that cannot be told from another on its page, the
 #      table's own check says so (Settings.TableFaults).
-#   5. The lines under the switch, for many places, times and lows: never more of them than there is room for, none wider than
+#   5. The lines of "The weather now", for many places, times and lows: never more of them than there is room for, none wider than
 #      the page. (Made-up lows on a made-up planet, through the code that says the real ones.)
 #
 # -Picture <folder>: each page as a picture as well (drawn by the processor, with a font of Windows' own set to the width the
@@ -101,7 +101,8 @@ public static class WsMenuCheck
         public void Switch(bool on)
         {
             Type state = Sky.Assembly.GetType("WeatherSurfaces.WeatherState");
-            state.GetField("NewWeather", All).SetValue(null, on);
+            FieldInfo theSwitch = state.GetField("NewWeather", All);     // (none since the old weather was taken out)
+            if (theSwitch != null) theSwitch.SetValue(null, on);
             foreach (string name in new[] { "SkyModel", "HideStock", "SkyDrive" })
                 state.GetField(name, All).SetValue(null, true);
         }
@@ -355,30 +356,29 @@ public static class WsMenuCheck
                 Say("rows that show the same ('" + get(alike[0], "Label") + "': " + names + "): with one of them marked the table's check says so ('" + one[0] + "'), with all of them it has nothing to say");
         }
 
-        List<Page> off = AllOf(now, false), on = AllOf(now, true);
-        List<Page> was = null, wasOn = null;
+        // (There is one weather. A reference from before the old weather was taken out is laid out with its switch on, as the owner had it.)
+        List<Page> on = AllOf(now, true);
+        List<Page> wasOn = null;
         Build old = null;
         if (reference != null)
         {
             old = new Build("the reference", reference);
-            was = AllOf(old, false);
             wasOn = AllOf(old, true);
         }
 
         // ---- 1. nothing lies over anything else, nothing runs out of the page
-        foreach (bool lit in new[] { false, true })
         {
-            List<Page> pages = lit ? on : off;
+            List<Page> pages = on;
             int controls = 0, over = 0, wide = 0, empty = 0, known = 0;
             for (int n = 0; n < pages.Count; n++)
             {
                 Page page = pages[n];
                 controls += page.Items.Count;
                 var told = new List<string>();
-                HashSet<string> before = was == null ? new HashSet<string>() : Overlaps((lit ? wasOn : was)[n], null), here = Overlaps(page, told);
+                HashSet<string> before = wasOn == null ? new HashSet<string>() : Overlaps(wasOn[n], null), here = Overlaps(page, told);
                 foreach (string one in here) if (before.Contains(one)) known++;
                 int k = 0;
-                foreach (string one in here) { if (!before.Contains(one)) { over++; Fault(page.Name + (lit ? ", new weather" : ", old weather") + ": over each other: " + told[k]); } k++; }
+                foreach (string one in here) { if (!before.Contains(one)) { over++; Fault(page.Name + ": over each other: " + told[k]); } k++; }
                 foreach (Item i in page.Items)
                     if (i.Kind != "panel" && i.Kind != "label" && (i.X0 < -0.2455f || i.X1 > 0.2455f) || i.Kind == "label" && (i.X1 > 0.2455f || i.X0 < -0.2455f)) { wide++; Fault(page.Name + ": out of the page: " + i); }
                 // A heading with another heading (or the end of the page) right after it.
@@ -391,80 +391,87 @@ public static class WsMenuCheck
                         if (none) { empty++; Fault(page.Name + ": nothing under the heading " + heads[i + Length(heads, i) - 1]); }
                     }
             }
-            Say((lit ? "new weather on: " : "new weather off: ") + pages.Count + " pages, " + controls + " controls; over each other " + over + (known > 0 ? " (and " + known + " that were so in the reference)" : "") + ", out of the page " + wide + ", headings over nothing " + empty);
+            Say(pages.Count + " pages, " + controls + " controls; over each other " + over + (known > 0 ? " (and " + known + " that were so in the reference)" : "") + ", out of the page " + wide + ", headings over nothing " + empty);
         }
 
-        // ---- 2. the rows of one weather only
-        int oldRows = 0, newRows = 0, both = 0;
-        var gone = new List<string>();
-        var shown = new List<string>();
+        // ---- 2. every row of the table is on its page (but for one marked as the old weather's alone, while such marks are still there)
+        int rows = 0;
+        var hidden = new List<string>();
         foreach (object def in defs)
         {
             if (Convert.ToString(get(def, "Row")) == "None") continue;
             string label = (string)get(def, "Label");
             int group = Convert.ToInt32(get(def, "Page"));
-            bool forOld = (bool)get(def, "ForOld"), forNew = (bool)get(def, "ForNew");
+            FieldInfo oldOnly = def.GetType().GetField("ForOld", All);
+            bool forOld = oldOnly != null && (bool)oldOnly.GetValue(def);
             Func<List<Page>, bool> has = pages => pages.Where((p, n) => int.Parse(Pages[n, 2]) == group).Any(p => p.Items.Any(i => i.Kind == "label" && i.Text == label));
-            bool there = has(off), thereNew = has(on);
-            if (forOld) { oldRows++; gone.Add(label); } else if (forNew) { newRows++; shown.Add(label); } else both++;
-            if (!forNew && !there) Fault("the row '" + label + "' is not on its page with the new weather off");
-            if (!forOld && !thereNew) Fault("the row '" + label + "' is not on its page with the new weather on");
-            if (forNew && there) Fault("the row '" + label + "' is the new weather's alone, and is there with it off");
-            if (forOld && thereNew && defs.Count(d => Convert.ToString(get(d, "Row")) != "None" && Convert.ToInt32(get(d, "Page")) == group && (string)get(d, "Label") == label) == 1) Fault("the row '" + label + "' is the old weather's alone, and is there with the new one on");
+            bool there = has(on);
+            rows++;
+            if (forOld) { hidden.Add(label); if (there && defs.Count(d => Convert.ToString(get(d, "Row")) != "None" && Convert.ToInt32(get(d, "Page")) == group && (string)get(d, "Label") == label) == 1) Fault("the row '" + label + "' is the old weather's alone, and is there"); }
+            else if (!there) Fault("the row '" + label + "' is not on its page");
         }
-        Say("rows of the old weather alone: " + oldRows + " (" + string.Join(", ", gone.ToArray()) + "); of the new alone: " + newRows + " (" + string.Join(", ", shown.ToArray()) + "); of both: " + both);
+        Say(rows + " rows of the table looked for on their pages" + (hidden.Count > 0 ? "; left out as the old weather's alone: " + string.Join(", ", hidden.ToArray()) : ""));
 
-        // ---- 3. with the switch off, the reference's pages
-        if (was != null)
+        // ---- 3. with -RefDll: each page against the reference's, with its switch on. Only rows whose names this build has retired may be gone;
+        // what stands below a row that is gone may have moved up by it, and nowhere else may anything have moved.
+        if (wasOn != null)
         {
-            int same = 0, differ = 0;
-            var only = new SortedSet<string>();
+            var retired = new HashSet<string>(((IEnumerable)now.Settings.GetField("Retired", All).GetValue(null)).Cast<string>());
+            var refDefs = ((IEnumerable)old.Settings.GetField("Table", All).GetValue(null)).Cast<object>().ToList();
+            Func<object, string, object> got = (of, name) => of.GetType().GetField(name, All).GetValue(of);
+            int same = 0;
+            var gone = new SortedSet<string>();
+            var added = new SortedSet<string>();
             var helps = new SortedSet<string>();
-            for (int n = 0; n < off.Count; n++)
+            for (int n = 0; n < on.Count; n++)
             {
-                // (What stands under a row that is gone has moved up by it; so each control is held against its like at the place that the rows above it leave it.)
-                List<Item> a = was[n].Items, b = off[n].Items;
-                int j = 0;
+                List<Item> a = wasOn[n].Items, b = on[n].Items;
+                // The longest run of controls the two have in the same order, by what they are and say and where they stand across.
+                Func<Item, string> key = i => i.Kind + "|" + i.Text + "|" + i.Font + "|" + Math.Round(i.X0, 3) + "|" + Math.Round(i.X1, 3);
+                var L = new int[a.Count + 1, b.Count + 1];
+                for (int i = a.Count - 1; i >= 0; i--)
+                    for (int j = b.Count - 1; j >= 0; j--)
+                        L[i, j] = key(a[i]) == key(b[j]) ? L[i + 1, j + 1] + 1 : Math.Max(L[i + 1, j], L[i, j + 1]);
+                int x = 0, y = 0;
+                bool fine = true, gap = true;
                 float down = 0f;
-                bool fine = true;
-                for (int i = 0; i < a.Count; i++)
+                while (x < a.Count || y < b.Count)
                 {
-                    if (Heading(a, i) == 1 && a[i + 2].Text == NewCloud && !b.Any(x => x.Text == NewCloud))
+                    if (x < a.Count && y < b.Count && key(a[x]) == key(b[y]))
                     {
-                        // The builds before the fifteenth showed the new cloud's section with the old weather on as well: all of it is gone, and what stood below it has moved up.
-                        int next = i + 1;
-                        while (next < a.Count && Heading(a, next) != 1) next++;
-                        if (next < a.Count)
+                        float shift = a[x].Y0 - b[y].Y0;
+                        if (!gap && (Math.Abs(shift - down) > 1.5e-4f || Math.Abs((a[x].Y1 - a[x].Y0) - (b[y].Y1 - b[y].Y0)) > 1.5e-4f))
                         {
-                            only.Add("all of '" + NewCloud + "'");
-                            down += a[next].Y0 - a[i].Y0;
-                            i = next - 1;
-                            continue;
+                            fine = false;
+                            Fault(on[n].Name + ": the reference has " + a[x] + " and this build " + b[y]);
                         }
+                        down = shift;
+                        gap = false;
+                        if (a[x].Help != b[y].Help && a[x].Kind == "label") helps.Add(a[x].Text);
+                        x++; y++;
                     }
-                    if (a[i].Kind == "label" && shown.Contains(a[i].Text) && int.Parse(Pages[n, 2]) == 1 && (j >= b.Count || b[j].Text != a[i].Text))
+                    else if (y >= b.Count || x < a.Count && L[x + 1, y] >= L[x, y + 1])
                     {
-                        // A row that only the new weather has: its name, its value and its slider.
-                        only.Add(a[i].Text);
-                        down += 0.023f;
-                        i += 2;
-                        continue;
+                        if (a[x].Kind == "label" && !string.IsNullOrEmpty(a[x].Text))
+                        {
+                            string label = a[x].Text;
+                            object row = refDefs.FirstOrDefault(d => (string)got(d, "Label") == label && Convert.ToString(got(d, "Row")) != "None" && Convert.ToInt32(got(d, "Page")) == int.Parse(Pages[n, 2]));
+                            bool allowed = row == null || retired.Contains((string)got(row, "Key"));
+                            gone.Add(on[n].Name + ": " + label + (row == null ? "" : " (" + got(row, "Key") + ")"));
+                            if (!allowed) { fine = false; Fault(on[n].Name + ": the row '" + label + "' (" + got(row, "Key") + ") is gone, and its name is not retired"); }
+                        }
+                        x++; gap = true;
                     }
-                    if (j >= b.Count) { fine = false; Fault(off[n].Name + ", new weather off: missing " + a[i]); break; }
-                    if (a[i].Help != b[j].Help) helps.Add(b.Take(j + 1).Last(x => x.Kind == "label" && x.X0 < -0.23f).Text);
-                    if (!Close(a[i], b[j], down))
+                    else
                     {
-                        fine = false;
-                        Fault(off[n].Name + ", new weather off, the reference has " + a[i] + " and this build " + b[j]);
-                        if (++differ > 12) break;
+                        if (b[y].Kind == "label" && !string.IsNullOrEmpty(b[y].Text)) added.Add(on[n].Name + ": " + b[y].Text);
+                        y++; gap = true;
                     }
-                    j++;
                 }
-                if (fine && j != b.Count) { fine = false; Fault(off[n].Name + ", new weather off: " + (b.Count - j) + " controls the reference does not have, the first " + b[j]); }
                 if (fine) same++;
             }
-            Say("with the switch off: " + same + " of " + off.Count + " pages as in the reference, control by control" + (only.Count > 0 ? ", but for rows that only the new weather has and that were shown all the same: " + string.Join(", ", only.ToArray()) : "")
-                + (helps.Count > 0 ? "; another help text: " + string.Join(", ", helps.ToArray()) : ""));
+            Say("against the reference: " + same + " of " + on.Count + " pages as there, but for what is gone and new; gone: " + (gone.Count > 0 ? string.Join("; ", gone.ToArray()) : "nothing")
+                + "; new: " + (added.Count > 0 ? string.Join("; ", added.ToArray()) : "nothing") + (helps.Count > 0 ? "; another help text: " + string.Join(", ", helps.ToArray()) : ""));
         }
 
         // ---- 5. the lines under the switch
@@ -473,10 +480,9 @@ public static class WsMenuCheck
         if (_pictures != null)
         {
             Directory.CreateDirectory(_pictures);
-            foreach (bool lit in new[] { false, true })
-                foreach (Page page in lit ? on : off)
-                    if (page.Name == "GLOBAL" || page.Name == "CLOUDS")
-                        Draw(page, Path.Combine(_pictures, "menu-" + page.Name.ToLowerInvariant() + (lit ? "-new" : "-old") + ".png"), now, lit);
+            foreach (Page page in on)
+                if (page.Name == "GLOBAL" || page.Name == "CLOUDS" || page.Name == "PRECIPITATION dust" || page.Name == "SURFACE dust")
+                    Draw(page, Path.Combine(_pictures, "menu-" + page.Name.ToLowerInvariant().Replace(' ', '-') + ".png"), now, true);
         }
     }
 

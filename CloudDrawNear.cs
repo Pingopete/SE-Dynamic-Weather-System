@@ -58,7 +58,7 @@ namespace WeatherSurfaces
         // Whether this frame's cloud is drawn from its own rays alone (a check asks for it: TestOne), and if so, all that is needed for it at this size of window.
         private static bool NearReady(Device device, int wide, int tall)
         {
-            if (TestNear < 0.5f || !_newIn)
+            if (TestNear < 0.5f)
             {
                 Dispose(ref _nearRays);
                 return false;
@@ -86,6 +86,7 @@ namespace WeatherSurfaces
             context.PixelShader.SetShaderResource(27, _nearView);
             context.PixelShader.SetShaderResource(2, _puffView);
             context.PixelShader.SetShaderResource(10, _blueView);
+            ConditionsCard.Bind(context.PixelShader);       // (the conditions' maps, for the dust in the air, which is there under a clear sky too, when the cloud's maps that bind them are not drawn: DustAir.hlsl)
             if (maps != null)
             {
                 context.PixelShader.SetConstantBuffer(4, mapSettings);
@@ -375,7 +376,7 @@ namespace WeatherSurfaces
                     Ride(ref data, moved, wasForward, pixel);
                 else
                     _x = _y = 0f;
-                bool rains = data.Tall.Y > 0.001f;
+                bool rains = data.Tall.Y > 0.001f || data.Dusty.X > 0f;      // (the rain's picture has the dust in the air in it too: DustAir.hlsl)
                 Level last = _levels[_levels.Length - 1];
                 _n = new OneNumbers
                 {

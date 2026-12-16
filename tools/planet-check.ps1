@@ -165,7 +165,10 @@ foreach ($radius in 10000, 60000, 250000, 1000000) {
         $set = [Math]::Min([Math]::Max([float]$read.GetValue($def).Invoke(), $def.GetType().GetField("Min", $all).GetValue($def)), $def.GetType().GetField("Max", $all).GetValue($def))
         $factor = [float]$factorsOf.GetMethod("Of", $all).Invoke($f, @($rule))
         $looked++
-        if ([float]$field.GetValue($use) -ne [float]([float]$set * $factor)) { $wrong += $name }
+        $want = [float]([float]$set * $factor)
+        # (The amount of rain counts over 1 as its 0.4th power, after the factor: Resolved.Rains.)
+        if ($name -eq "PrecipDensity") { $rains = $resolved.GetMethod("Rains", $all); $want = [float]$rains.Invoke($null, @([float]$want)); $set = [float]$rains.Invoke($null, @([float]$set)) }
+        if ([float]$field.GetValue($use) -ne $want) { $wrong += $name }
         if ($radius -eq 60000 -and [float]$field.GetValue($use) -ne [float]$set) { $wrong += "$name (not as set)" }
         if ([bool]$factorsOf.GetMethod("Scales", $all).Invoke($null, @($rule))) { $shown += ("{0} {1}" -f $name, ([float]$field.GetValue($use)).ToString("#,0.##", $inv)); if ($radius -eq 10000) { $scaledNames += $name } }
     }
