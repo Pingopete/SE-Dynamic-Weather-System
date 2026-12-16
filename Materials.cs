@@ -259,7 +259,7 @@ namespace WeatherSurfaces
             SlopeNone = 0.57f,          // (and 55: what is fine enough to cling)
             // (Fine mineral dust sends on nine tenths of the red light it stops and takes more of the blue: a storm is tan by day, and
             // goes orange and red where the sun comes through much of it. The lying cover's Colour is darker: that is lit from one side only.)
-            AirColour = new Vector3(0.95f, 0.78f, 0.56f),
+            AirColour = new Vector3(0.92f, 0.72f, 0.48f),
             Rows = MaterialRows.Dust(),
             SnowBlows = false,
             BlownLands = 0f,
