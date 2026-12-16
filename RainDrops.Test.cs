@@ -136,7 +136,9 @@ namespace WeatherSurfaces
                 Tall = d.Height,
                 East = axes[0], North = axes[1], Up = axes[2],
                 Pictures = true,
+                ShelterView = WeatherState.ShelterView,
             };
+
             ShaderResourceView[] lines = KeptLines(kept);
             if (TestTime > 0.5f && shot == 0)
             {
