@@ -91,7 +91,7 @@ namespace WeatherSurfaces
                 _now = aside;
                 Keep(aside._key, aside._seed, aside._radius, aside);        // (saved with the world again from here on)
                 int old = _generation;
-                Task.Factory.StartNew(() => aside.Run(old, aside._seed, true), TaskCreationOptions.LongRunning);
+                OnItsOwn(() => aside.Run(old, aside._seed, true));
                 Plugin.Log("Weather model: the old weather goes on from where it stood.");
                 return;
             }
@@ -112,7 +112,7 @@ namespace WeatherSurfaces
             begun.GroundKnown();
             _now = begun;
             int generation = _generation;
-            Task.Factory.StartNew(() => begun.Run(generation, begun._seed, false), TaskCreationOptions.LongRunning);
+            OnItsOwn(() => begun.Run(generation, begun._seed, false));
         }
 
         // The first reading of the ground is there, and the rest is the survey's to read.
