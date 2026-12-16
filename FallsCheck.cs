@@ -94,16 +94,16 @@ namespace WeatherSurfaces
 
                 foreach (string line in told.Lines)
                     Say("         " + line);
-                // (A few places on the edge of a shower, or of the cores in it, may be told otherwise: that can change by a third within some metres, and further off than the two nearest squares of the
-                // maps a spot of the map is a hundred metres wide.)
-                Judge(told.Mean < 0.03, "out of the cloud over " + told.Places + " places: " + N(told.Mean, "0.0000") + " apart on the average, " + N(told.Worst, "0.000") + " at most; it rains at " + told.Wet + " of them");
-                Judge(told.MeanAir < 0.03, "and near the ground there, with its slant and its drying: " + N(told.MeanAir, "0.0000") + " on the average, " + N(told.WorstAir, "0.000") + " at most");
-                Judge(told.OverNear <= 0.01 * told.Near && told.Over <= 0.03 * told.Places, "over 0.15 apart at " + told.OverNear + " of the " + told.Near + " places in the two nearest squares, and at " + (told.Over - told.OverNear) + " of the others");
+                // (In the game the processor is asked where the camera is. Far off, where a spot of the maps is a hundred metres wide, the edge of a shower or of the cores in it can be told otherwise: there a few may.)
+                Sky.FallsTold.Group near = told.Near, far = told.Far;
+                Judge(near.Mean < 0.03 && near.Worst < 0.15, "out of the cloud over " + near.Places + " places within 5 km: " + N(near.Mean, "0.0000") + " apart on the average, " + N(near.Worst, "0.000") + " at most; it rains at " + near.Wet + " of them");
+                Judge(near.MeanAir < 0.03 && near.WorstAir < 0.15, "and near the ground there, with its slant and its drying: " + N(near.MeanAir, "0.0000") + " on the average, " + N(near.WorstAir, "0.000") + " at most");
+                Judge(far.Mean < 0.03 && far.MeanAir < 0.03 && far.Over <= 0.05 * far.Places, "over " + far.Places + " places from there out to 14 km: " + N(far.Mean, "0.0000") + " and " + N(far.MeanAir, "0.0000") + " on the average; over 0.15 apart at " + far.Over + " of them, " + N(Math.Max(far.Worst, far.WorstAir), "0.000") + " at most; it rains at " + far.Wet);
                 if (told.Storms > 0)
                     Judge(told.StormsOff < 300.0, told.Storms + " showers and storms that stand by themselves, each within " + N(told.StormsOff, "0") + " m of the middle of the rain that is drawn for it");
-                off += told.Mean * told.Places;
-                offAir += told.MeanAir * told.Places;
-                places += told.Places;
+                off += near.Mean * near.Places + far.Mean * far.Places;
+                offAir += near.MeanAir * near.Places + far.MeanAir * far.Places;
+                places += near.Places + far.Places;
             }
 
             Sky.TestFalls = 0f;

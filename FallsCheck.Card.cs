@@ -21,8 +21,15 @@ namespace WeatherSurfaces
         /// <summary>What the shaders said beside what the processor says.</summary>
         internal sealed class FallsTold
         {
-            public int Places, Wet, Over, OverNear, Near, Storms;
-            public double Mean, Worst, MeanAir, WorstAir, StormsOff;
+            internal sealed class Group
+            {
+                public int Places, Wet, Over;
+                public double Mean, Worst, MeanAir, WorstAir;
+            }
+
+            public readonly Group Near = new Group(), Far = new Group();
+            public int Storms;
+            public double StormsOff;
             public readonly List<string> Lines = new List<string>();
         }
 
@@ -149,26 +156,35 @@ FallsTold PSFallsCheck(VOut i)
                                 raining.Add(one);
                         }
 
-                // Two hundred places: half of them under and beside what showers there are, and the rest anywhere within twelve kilometres.
-                const int many = 200;
+                // Two hundred places within five kilometres, which is where the processor is asked in the game, and two hundred more out to fourteen. Half of each are under and beside what showers there are.
+                const int each = 200, many = 2 * each;
+                const float near5 = 5000f, far14 = 14000f;
                 var ways = new Vector3[many];
                 for (int n = 0; n < many; n++)
                 {
-                    Vector3 middle = foot;
-                    float far = 12000f * (float)Math.Sqrt(dice.NextDouble()), turn = (float)(dice.NextDouble() * Math.PI * 2.0);
-                    if (n % 2 == 0 && raining.Count > 0)
+                    float from = n < each ? 0f : near5, to = n < each ? near5 : far14;
+                    List<Cell> here = raining.Where(cell => Math.Abs((cell.Way - foot).Length() * low - 0.5f * (from + to)) < 0.5f * (to - from) + cell.Radius).ToList();
+                    for (int tries = 0; tries < 200; tries++)
                     {
-                        Cell one = raining[n / 2 % raining.Count];
-                        middle = one.Way;
-                        far = 1.6f * one.Radius * (float)Math.Sqrt(dice.NextDouble());
-                    }
+                        Vector3 middle = foot;
+                        float far = to * (float)Math.Sqrt(dice.NextDouble()), turn = (float)(dice.NextDouble() * Math.PI * 2.0);
+                        if (n % 2 == 0 && here.Count > 0)
+                        {
+                            Cell one = here[(n / 2 + tries) % here.Count];
+                            middle = one.Way;
+                            far = 1.6f * one.Radius * (float)Math.Sqrt(dice.NextDouble());
+                        }
 
-                    ways[n] = Vector3.Normalize(middle + (Conditions.East(middle) * (float)Math.Cos(turn) + Conditions.North(middle) * (float)Math.Sin(turn)) * (far / low));
+                        ways[n] = Vector3.Normalize(middle + (Conditions.East(middle) * (float)Math.Cos(turn) + Conditions.North(middle) * (float)Math.Sin(turn)) * (far / low));
+                        float off = (ways[n] - foot).Length() * low;
+                        if (off >= from && off < to)
+                            break;
+                    }
                 }
 
                 float[] card = AskShaders(device, context, shader, ways.Select(way => way * (low + 60f)).ToArray());
                 string worst = "", worstAir = "";
-                double sumCard = 0.0, sumHere = 0.0;
+                double sumCard = 0.0, sumHere = 0.0, worstBy = 0.0, worstAirBy = 0.0;
                 for (int n = 0; n < many; n++)
                 {
                     CloudAsk.Over(ways[n], out CloudHere over);
@@ -176,14 +192,14 @@ FallsTold PSFallsCheck(VOut i)
                     NewRainAt((Vector3D)ways[n] * (low + 60.0), out float falls);
                     float drawn = card[n * 8], near = Sat(card[n * 8 + 4]);
                     double off = Math.Abs(rate - drawn), offAir = Math.Abs(falls - near);
-                    told.Places++;
-                    told.Wet += drawn > 0.02f ? 1 : 0;
-                    told.Mean += off / many;
-                    told.MeanAir += offAir / many;
-                    bool close = card[n * 8 + 7] < 1.5f;
-                    told.Near += close ? 1 : 0;
-                    told.Over += offAir > 0.15 || off > 0.15 ? 1 : 0;
-                    told.OverNear += close && (offAir > 0.15 || off > 0.15) ? 1 : 0;
+                    FallsTold.Group group = n < each ? told.Near : told.Far;
+                    group.Places++;
+                    group.Wet += drawn > 0.02f ? 1 : 0;
+                    group.Mean += off / each;
+                    group.MeanAir += offAir / each;
+                    group.Worst = Math.Max(group.Worst, off);
+                    group.WorstAir = Math.Max(group.WorstAir, offAir);
+                    group.Over += offAir > 0.15 || off > 0.15 ? 1 : 0;
                     sumCard += near / many;
                     sumHere += falls / many;
                     string about = string.Format(CultureInfo.InvariantCulture,
@@ -191,23 +207,23 @@ FallsTold PSFallsCheck(VOut i)
                         (ways[n] - foot).Length() * low / 1000f, card[n * 8 + 7], drawn, rate, card[n * 8 + 1], over.Under, card[n * 8 + 2], over.Shower, 0.6f * card[n * 8 + 3], CloudFalls.SteadyMost * over.Air.Steady, over.Air.Drizzle, near, falls, card[n * 8 + 5], card[n * 8 + 6]);
                     if (offAir > 0.15 || off > 0.15)
                         told.Lines.Add("far apart: " + about);
-                    if (off > told.Worst)
+                    if (n < each && off > worstBy)
                     {
-                        told.Worst = off;
+                        worstBy = off;
                         worst = about;
                     }
 
-                    if (offAir > told.WorstAir)
+                    if (n < each && offAir > worstAirBy)
                     {
-                        told.WorstAir = offAir;
+                        worstAirBy = offAir;
                         worstAir = about;
                     }
                 }
 
                 if (worst.Length > 0)
-                    told.Lines.Add("worst out of the cloud: " + worst);
+                    told.Lines.Add("worst near by, out of the cloud: " + worst);
                 if (worstAir.Length > 0)
-                    told.Lines.Add("worst near the ground:  " + worstAir);
+                    told.Lines.Add("worst near by, at the ground:    " + worstAir);
                 told.Lines.Add(string.Format(CultureInfo.InvariantCulture, "mean rain near the ground at these places: drawn {0:0.0000}, processor {1:0.0000}", sumCard, sumHere));
 
                 // Each shower's middle as it is drawn: a patch of places over it, and the middle of those that have more than half of the most there.
