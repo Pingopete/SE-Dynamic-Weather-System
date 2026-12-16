@@ -83,7 +83,7 @@ namespace WeatherSurfaces
         /// <summary>x, y = how far east and north of the camera the corner of the first place is (for lines counted by where they cross the camera's height), z = metres to a place, w = 1 when there is something to read.</summary>
         public static Vector4 Where => _where;
 
-        /// <summary>How far the rain was taken to lean when the map was made: it is never more than a tenth of a second or so behind.</summary>
+        /// <summary>How far the rain was taken to lean when the map was made: it is a few tenths of a second behind at most.</summary>
         public static Vector2 Lean => _sent?.Lean ?? Vector2.Zero;
 
         /// <summary>With the other pictures of the sky (Sky.cs).</summary>
@@ -248,7 +248,7 @@ namespace WeatherSurfaces
         private static long _began;
 
         private const float Moved = 2f, Leant = 0.03f;          // how far the camera may go, and the rain's lean change, before the map is made again
-        private const double Again = 2.0, AtMost = 0.1;         // seconds: made again at least so often, and at most
+        private const double Again = 2.0, AtMost = 0.15;        // seconds: made again at least so often, and at most
         private const double OneGo = 0.005;                     // seconds of reading to a go
         private const int MostGrounds = 64;
 

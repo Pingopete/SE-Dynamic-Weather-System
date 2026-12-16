@@ -173,10 +173,12 @@ namespace WeatherSurfaces
                     continue;
 
                 // Those that take up most of what is over and about the camera: the one it is in, then by how large each is for how far off. (A ship
-                // hanging over the camera keeps more rain off than the cart beside it.)
+                // hanging over the camera keeps more rain off than the cart beside it. One that is being gone by already is kept to while it is nearly as good
+                // as another: two that were much the same would take each other's place with every step, and each would be looked at from the start again.)
                 BoundingBox box = grid.PositionComp.LocalAABB;
                 double away = box.Distance((Vector3)Vector3D.Transform(camera, grid.PositionComp.WorldMatrixNormalizedInv));
-                Order.Add(new KeyValuePair<double, MyCubeGrid>(away <= 0.0 ? -box.Size.Length() : away / Math.Max(box.Size.Length(), 1f), grid));
+                bool had = Grids.Exists(g => ReferenceEquals(g.Grid, grid));
+                Order.Add(new KeyValuePair<double, MyCubeGrid>(away <= 0.0 ? -box.Size.Length() * (had ? 1.3 : 1.0) : away / Math.Max(box.Size.Length(), 1f) * (had ? 0.7 : 1.0), grid));
             }
 
             Near.Clear();
@@ -251,7 +253,7 @@ namespace WeatherSurfaces
         private static One _making;
         private static readonly List<MySlimBlock> Blocks = new List<MySlimBlock>();
         private static readonly List<Door> Doors = new List<Door>();
-        private static ulong[] _cells;
+        private static ulong[] _cells, _spare;      // (the spare: of the last picture that was no different or has been replaced, to work the next one out in. What is handed over is a copy.)
         private static Vector3I _min, _dims;
         private static int _block;
         private static double _tookMs;
@@ -283,7 +285,10 @@ namespace WeatherSurfaces
                 _making = next;
                 _tookMs = 0.0;
                 Box(next.Grid, camera, out _min, out _dims);
-                _cells = new ulong[_dims.X * _dims.Y * _dims.Z];
+                _cells = _spare != null && _spare.Length == _dims.X * _dims.Y * _dims.Z ? _spare : new ulong[_dims.X * _dims.Y * _dims.Z];
+                if (ReferenceEquals(_cells, _spare))
+                    Array.Clear(_cells, 0, _cells.Length);
+                _spare = null;
                 _block = 0;
                 Doors.Clear();
                 Blocks.Clear();
@@ -314,6 +319,7 @@ namespace WeatherSurfaces
             Blocks.Clear();
             done.Made = now;
             bool same = done.Cells != null && done.Min == _min && done.Dims == _dims && Same(done.Cells, _cells) && Same(done.Doors, Doors);
+            _spare = same ? _cells : done.Cells;
             if (!same)
             {
                 done.Cells = _cells;
@@ -411,7 +417,18 @@ namespace WeatherSurfaces
                 for (int n = 0; n < one.Doors.Count; n++)
                 {
                     Door door = one.Doors[n];
-                    bool shut = door.What.OpenRatio < 0.5f;
+                    bool shut;
+                    try
+                    {
+                        shut = door.What.OpenRatio < 0.5f;
+                    }
+                    catch
+                    {
+                        // (A door that has just gone: the grid is looked at again in any case.)
+                        one.Changed = true;
+                        continue;
+                    }
+
                     if (shut == door.Shut)
                         continue;
                     door.Shut = shut;
@@ -523,7 +540,7 @@ namespace WeatherSurfaces
             for (int n = Grids.Count - 1; n >= 0; n--)
                 Drop(n);
             _making = null;
-            _cells = null;
+            _cells = _spare = null;
             Blocks.Clear();
             Doors.Clear();
             _tick = _idle = 0;
