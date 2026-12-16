@@ -97,9 +97,9 @@ namespace WeatherSurfaces
         // middling one is and how much they differ, and how many times as high as half its widest one can get.
         private static readonly float[] Spacing = { 0.16f, 0.45f, 1.1f }, Middling = { 0.55f, 0.85f, 0.95f }, Uneven = { 0.45f, 0.45f, 0.6f }, Tallest = { 1.7f, 2.2f, 2.4f };
 
-        // The least height a cell rains from (a share of the depth), and the steps the sums are taken in: over how strong a cell
-        // is next to the middling one (a bell curve, as the cells draw it), over how surely its patch has one, and over its life.
-        private const float RainsFrom = 0.26f, Strongest = 2.2f;
+        // The steps the sums are taken in: over how strong a cell is next to the middling one (a bell curve, as the cells draw it),
+        // over how surely its patch has one, and over its life. (The least height a cell rains from is CellRule.RainsFrom, by how dry the air is.)
+        private const float Strongest = 2.2f;
 
         // Cells are sized as if the air rose at least so hard, so that where it is still there is the cloud that was asked for (CellRule.Still).
         private const float Still = 0.35f;
@@ -142,9 +142,9 @@ namespace WeatherSurfaces
                 return odds;
 
             // (From here on every length is a share of the weather depth.)
-            float lid = Math.Max((c.Lid - c.Base) / depth, 0.02f), room = Math.Max((c.Top - c.Base) / depth, lid), unstable = Math.Max(c.Unstable, 0f);
+            float lid = Math.Max((c.Lid - c.Base) / depth, 0.02f), room = Math.Max((c.Top - c.Base) / depth, lid), unstable = Math.Max(c.Unstable, 0f), rainsFrom = CellRule.RainsFrom(c.Dry);
             // Where the strongest cell there can be does not get high enough to rain there is nothing to add up. That is most places at most times.
-            if (High(2, rising * Middling[2] * (float)Math.Exp(Uneven[2] * Strongest), lid, room, unstable) < RainsFrom)
+            if (High(2, rising * Middling[2] * (float)Math.Exp(Uneven[2] * Strongest), lid, room, unstable) < rainsFrom)
                 return odds;
 
             // How many of the patches have a cell, and how much wider than they would be by themselves the cells are, for the sky to be as full as it is.
@@ -176,7 +176,7 @@ namespace WeatherSurfaces
 
                         float keep = Keep[s], strength = drawn * (0.5f + 0.5f * keep), high = High(k, strength, lid, room, unstable);
                         float tall = high * (0.4f + 0.6f * keep);
-                        if (tall < RainsFrom)
+                        if (tall < rainsFrom)
                             continue;
 
                         float radius = Math.Min(Wide(high), widest) * swollen * (float)Math.Sqrt(keep);
@@ -184,7 +184,7 @@ namespace WeatherSurfaces
                         for (int a = 0; a < Ages; a++)
                         {
                             float stands = tall * Grown[a], across = radius * Widened[a];
-                            float falls = Ease(RainsFrom, 0.6f, stands) * Raining[a] * Sat(across / 0.1f);
+                            float falls = Ease(rainsFrom, rainsFrom + CellRule.RainsOver, stands) * Raining[a] * Sat(across / 0.1f);
                             // (Counted in part about the limit, so that a little more cloud gives a little more rain and not a step.)
                             rain += counts * Sat((falls - KindLimit.Shower) / (0.5f * KindLimit.Shower) + 0.5f) * Math.PI * 0.5625 * across * across;
 
@@ -222,7 +222,7 @@ namespace WeatherSurfaces
                 return 0f;
             float lid = Math.Max((c.Lid - c.Base) / depth, 0.02f), room = Math.Max((c.Top - c.Base) / depth, lid), stands = High(2, strength, lid, room, Math.Max(c.Unstable, 0f));
             float ice = (c.Base - c.Freeze) / depth, charge = Sat((stands + Math.Min(ice, 0f)) / 0.35f - 0.2f) * Sat((stands - 1.1f * lid) / 0.25f) * Sat(1f - ice / 0.3f) * CellRule.GoesOn(c.Unstable);
-            return stands < RainsFrom ? 0f : charge * charge;
+            return stands < CellRule.RainsFrom(c.Dry) ? 0f : charge * charge;
         }
 
         // How high a cell of a strength gets over its base, and half its width for that height: as the cells have it.
