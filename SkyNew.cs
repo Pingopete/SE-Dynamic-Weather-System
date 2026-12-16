@@ -26,6 +26,9 @@ namespace WeatherSurfaces
         /// <summary>For measuring outside the game: 1 has the card say how long it takes over each pass of a frame, by its own clock.</summary>
         public static float TestParts = 0f;
 
+        /// <summary>For finding faults outside the game: 1 paints the rain's picture with what the dust's walk finds at the camera (DustAir.hlsl).</summary>
+        public static float TestDust = 0f;
+
         // Whether the shaders on the card now are the new weather's (set when they are made: Create).
         private static bool _newIn;
 

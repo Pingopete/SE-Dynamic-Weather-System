@@ -96,7 +96,7 @@ namespace WeatherSurfaces
                 return;
             Vector3 colour = Materials.Dust.AirColour * Math.Max(use.DustBright, 0f);
             dusty = new Vector4(use.DustInAir, Math.Max(use.DustSheetDeep, 0.5f), HazeHigh(use), MathHelper.Clamp(use.DustSheetFar, 20f, 570f));
-            dusty2 = new Vector4(colour, Math.Max(use.DustSheets, 0f));
+            dusty2 = new Vector4(colour, Sky.TestDust > 0.5f ? -1f : Math.Max(use.DustSheets, 0f));
         }
 
         // The most dust in either step of a view, found once for each step.

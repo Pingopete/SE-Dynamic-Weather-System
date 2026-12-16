@@ -73,6 +73,13 @@ void DustOn(VOut i, inout Rained o)
     // The haze: from where the line comes down under the highest it reaches (six of its heights over the highest ground the
     // weather has) to what is solid, or the planet taken as a smooth ball.
     float2 shell = Meets(dir, nestG.x + nestH.x + 6.0 * high);
+    [branch] if (dusty2.w < -0.5)
+    {
+        Spot s0 = SpotOf(-planet.xyz);
+        o.rain = float4(saturate(4.0 * DustAt(-planet.xyz).x), s0.on ? 1.0 : 0.0, shell.y >= shell.x && shell.y > 0.0 ? 1.0 : 0.0, 1.0);
+        o.more = float4(0.0, 0.0, 0.0, 10.0);
+        return;
+    }
     if (shell.y < shell.x || shell.y <= 0.0)
         return;
     float from = max(shell.x, 0.0), to = min(shell.y, solid);
