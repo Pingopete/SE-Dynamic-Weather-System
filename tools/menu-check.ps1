@@ -337,17 +337,17 @@ public static class WsMenuCheck
         List<object> alike = defs.Where(d => Convert.ToString(get(d, "Row")) != "None").GroupBy(shows).Where(g => g.Count() > 1).OrderByDescending(g => g.Count()).Select(g => g.ToList()).FirstOrDefault();
         if (alike != null)
         {
-            FieldInfo mark = now.Def.GetField("ForOld", All);
+            FieldInfo mark = now.Def.GetField("ForOld", All), others = now.Def.GetField("ForNew", All);      // (a row that is the new weather's alone is taken for an ordinary one meanwhile: nothing may be marked as both)
             MethodInfo faults = now.Settings.GetMethod("TableFaults", All);
             Func<List<string>> told = () => ((IEnumerable)faults.Invoke(null, null)).Cast<object>().Select(o => o.ToString()).ToList();
-            object[] were = alike.Select(d => mark.GetValue(d)).ToArray();
+            object[] were = alike.Select(d => mark.GetValue(d)).ToArray(), wereNew = alike.Select(d => others.GetValue(d)).ToArray();
             int clean = told().Count;
-            foreach (object d in alike) mark.SetValue(d, false);
+            foreach (object d in alike) { mark.SetValue(d, false); others.SetValue(d, false); }
             mark.SetValue(alike[0], true);
             List<string> one = told();
             foreach (object d in alike) mark.SetValue(d, true);
             int every = told().Count;
-            for (int k = 0; k < were.Length; k++) mark.SetValue(alike[k], were[k]);
+            for (int k = 0; k < were.Length; k++) { mark.SetValue(alike[k], were[k]); others.SetValue(alike[k], wereNew[k]); }
             string names = string.Join(", ", alike.Select(d => (string)get(d, "Key")).ToArray());
             if (clean != 0 || one.Count != alike.Count - 1 || !one.All(s => s.Contains("cannot tell them apart")) || every != 0)
                 Fault("the table's check of rows that show the same (" + names + "): " + clean + " faults before, " + one.Count + " with one of them marked, " + every + " with all: " + string.Join("; ", one.ToArray()));
@@ -429,6 +429,19 @@ public static class WsMenuCheck
                 bool fine = true;
                 for (int i = 0; i < a.Count; i++)
                 {
+                    if (Heading(a, i) == 1 && a[i + 2].Text == NewCloud && !b.Any(x => x.Text == NewCloud))
+                    {
+                        // The builds before the fifteenth showed the new cloud's section with the old weather on as well: all of it is gone, and what stood below it has moved up.
+                        int next = i + 1;
+                        while (next < a.Count && Heading(a, next) != 1) next++;
+                        if (next < a.Count)
+                        {
+                            only.Add("all of '" + NewCloud + "'");
+                            down += a[next].Y0 - a[i].Y0;
+                            i = next - 1;
+                            continue;
+                        }
+                    }
                     if (a[i].Kind == "label" && shown.Contains(a[i].Text) && int.Parse(Pages[n, 2]) == 1 && (j >= b.Count || b[j].Text != a[i].Text))
                     {
                         // A row that only the new weather has: its name, its value and its slider.
@@ -466,6 +479,8 @@ public static class WsMenuCheck
                         Draw(page, Path.Combine(_pictures, "menu-" + page.Name.ToLowerInvariant() + (lit ? "-new" : "-old") + ".png"), now, lit);
         }
     }
+
+    const string NewCloud = "NEW WEATHER SYSTEM: ITS CLOUD";
 
     // (Places are sums of thousandths: they come out a hair apart when what is above them is another sum.)
     static bool Close(Item a, Item b, float down)
