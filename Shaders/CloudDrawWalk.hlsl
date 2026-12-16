@@ -140,9 +140,16 @@ uint4 MapAsked(DrawEntry ask)
         NearCounts.InterlockedAdd(60, (uint)clamp(c, 0.0, 1e6));
         NearCounts.InterlockedAdd(64, (uint)clamp(e, 0.0, 1e6));
     }
-    float hides = o.colour.a, middle = OneCounted > 1e-4 ? OneReached / OneCounted : 0.0;
+    float hides = o.colour.a, middle = OneCounted > 1e-4 ? OneReached / OneCounted : 0.0, first = max(OneFirstAt, 0.0);
+    // (A place on the ball keeps its distances as in front of the ball along its line, near-far-plan.md 5.4; the walk's are from the camera.
+    // The joiner's, 2026-12-16: without it the map put far cloud where the walk's middle, taken as in front of the ball, said, at the horizon far off.)
+    [flatten] if (oneLook.w > 0.5 && MapLineBall > 0.0)
+    {
+        middle = MapLineBall - middle;
+        first = MapLineBall - first;
+    }
     bool good = all(isfinite(o.colour)) && all(isfinite(NearSums));
-    return good ? NearPack(NearSums, NearWhere, hides, middle, max(OneFirstAt, 0.0), NearCapped ? 2 : 1) : 0;
+    return good ? NearPack(NearSums, NearWhere, hides, middle, first, NearCapped ? 2 : 1) : 0;
 }
 
 [numthreads(64, 1, 1)]
