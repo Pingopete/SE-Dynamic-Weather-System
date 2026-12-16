@@ -925,7 +925,7 @@ namespace WeatherSurfaces
                 passes.RemoveRange(0, 8);
                 passes.Sort();
                 took[n] = passes[passes.Count / 2];
-                map(n == 0 ? "wet ground after two minutes: the planet's cells alone" : "the same with the finer squares", way =>
+                map(n == 0 ? "wet after two minutes: the planet's cells alone" : "the same with the finer squares", way =>
                 {
                     Lying lies = GroundRecord.At(way);
                     return new Vector3(lies.Wet, lies.Snow, lies.Dust);
