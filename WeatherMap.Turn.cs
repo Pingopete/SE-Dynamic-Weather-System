@@ -43,6 +43,8 @@ namespace WeatherSurfaces
         private bool _controlsKnown;
         private long _movedAt;                          // when the controls were last seen to change, and the weather has not been brought round to them since (0: it has)
         private Turning _turning;                       // the run under way
+        private Conditions _glideFrom, _glideTo, _glideBy;     // a glide given out: where it begins and ends, and the step of the new weather that its end was mixed from (see Settles)
+        private int _turns;                             // runs that have come to an end (for the checks)
 
         // A run that brings the weather round to the controls as they stand.
         private sealed class Turning
@@ -87,9 +89,10 @@ namespace WeatherSurfaces
         {
             if (_air == null || generation != _generation || _runInNew > 0)
                 return false;
-            Controls(Resolved.Now, _controlsNow);
             long now = _time.Now;
-            if (!_controlsKnown || !Same(_controlsNow, _controls))
+            Settles(now);
+            Controls(Resolved.Now, _controlsNow);
+            if (!_controlsKnown || !Alike(_controlsNow, _controls))
             {
                 // (The first look: what stands is what the weather has. After that, a move.)
                 if (_controlsKnown)
@@ -119,7 +122,7 @@ namespace WeatherSurfaces
             into[7] = use.ModelLowsSize; into[8] = use.ModelLowsStrength; into[9] = use.ModelHigh; into[10] = use.ModelRain; into[11] = use.ModelHeat; into[12] = use.ModelDust;
         }
 
-        private static bool Same(float[] one, float[] other)
+        private static bool Alike(float[] one, float[] other)
         {
             for (int n = 0; n < one.Length; n++)
                 if (one[n] != other[n])
@@ -265,9 +268,11 @@ namespace WeatherSurfaces
             lock (Stepping)
             {
                 _turning = null;
+                _glideFrom = _glideTo = _glideBy = null;
                 Controls(Resolved.Now, _controlsNow);
-                if (!Same(_controlsNow, t.Controls))
+                if (!Alike(_controlsNow, t.Controls))
                     return;         // (moved again in the last moment: begun again on the next look)
+                _turns++;
 
                 long now = _time.Now;
                 var line = new List<Conditions>();
@@ -302,7 +307,12 @@ namespace WeatherSurfaces
                         else
                         {
                             if (after > 0)
+                            {
                                 line.Add(Mix(told[after - 1], told[after], (float)((end - told[after - 1].Clock) / (told[after].Clock - told[after - 1].Clock)), end));
+                                _glideFrom = line[0];
+                                _glideTo = line[1];
+                                _glideBy = told[after - 1];
+                            }
                             else
                                 end = told[0].Clock;
                             line.AddRange(told.GetRange(after, told.Count - after));
@@ -349,6 +359,22 @@ namespace WeatherSurfaces
 
                 Plugin.Log("Weather model: the weather is brought round to the moved control, " + (t.Back / 3600.0).ToString("0.0", c) + " hours of its time in " + t.Steps + " steps in "
                     + ((Stopwatch.GetTimestamp() - t.Began) / (double)Stopwatch.Frequency).ToString("0.0", c) + " s; " + _air.LowCount + " lows. What is shown goes over to it" + (double.IsNaN(end) ? " at once." : " in " + GlideFor.ToString("0", c) + " s."));
+            }
+        }
+
+        // Once the clock that is shown has come to the end of a glide, its two ends are put away for the step the end was mixed from, which goes
+        // on to the next step as the end did. What is shown is the same but for the last bit; and it is now just what the world's save
+        // gives back, which knows nothing of glides.
+        private void Settles(long now)
+        {
+            if (_glideTo == null)
+                return;
+            if (!Conditions.Stands(_key, _seed, now, out double shown, out _))
+                _glideFrom = _glideTo = _glideBy = null;
+            else if (shown >= _glideTo.Clock)
+            {
+                Conditions.Settle(_glideFrom, _glideTo, _glideBy);
+                _glideFrom = _glideTo = _glideBy = null;
             }
         }
 
@@ -404,6 +430,29 @@ namespace WeatherSurfaces
 
             if (!state.Whole)
                 Keep();
+        }
+    }
+
+    internal sealed unsafe partial class Conditions
+    {
+        /// <summary>
+        /// The end of a glide (WeatherMap.Turn.cs): if `end` is still in the line of steps, with nothing before it but `begin`, the two are put
+        /// away for `by`, a step of the weather's own from before `end` that `end` was mixed from. Nothing is done otherwise.
+        /// </summary>
+        internal static void Settle(Conditions begin, Conditions end, Conditions by)
+        {
+            lock (Gate)
+            {
+                int at = Line.IndexOf(end);
+                if (at < 0 || at > 1 || at == 1 && !ReferenceEquals(Line[0], begin) || Line.Count < at + 2 || by._era != _eras || !(by.Clock < Line[at + 1].Clock))
+                    return;
+                for (int n = 0; n <= at; n++)
+                    LetGo(Line[n]);
+                Line.RemoveRange(0, at + 1);
+                by.Number = ++_numbers;
+                by._holds = 1;
+                Line.Insert(0, by);
+            }
         }
     }
 
