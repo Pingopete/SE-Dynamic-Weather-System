@@ -25,6 +25,7 @@ namespace WeatherSurfaces
         /// <summary>What the cells over a place come to, added up one after another (Add).</summary>
         internal struct Sum
         {
+            public Vector3 Wind;            // to be filled in before: the wind that carries the cells there, m/s
             public float Swells, Weight;    // the even sheet's swells
             public float Foot;              // how far inside the foot of the nearest cloud the place is, metres; less than nothing: so far outside
             public float Shower;            // 0 to 1
@@ -60,8 +61,16 @@ namespace WeatherSurfaces
                 float rim = off / one.PoolRadius, blows = one.Pool * CellRule.Ease(0.5f, 1f, rim) * (1f - CellRule.Ease(1.05f, 1.35f, rim));
                 if (blows > sum.Outflow)
                 {
-                    sum.Outflow = blows;
-                    sum.OutflowWay = Vector3.Normalize(way - one.Way + new Vector3(1e-6f, 0f, 0f));
+                    // (The storm goes with the wind and takes its cold air along. In front of it the two add up, and the edge comes over with a blow; behind it they are against each other and little is
+                    // felt of the edge that goes by there: once the rain has passed the air is cold and still.)
+                    Vector3 outward = Vector3.Normalize(way - one.Way + new Vector3(1e-6f, 0f, 0f));
+                    float wind = sum.Wind.Length(), behind = wind > 0.01f ? 0.5f - 0.5f * Vector3.Dot(outward, sum.Wind) / wind : 0f;
+                    blows *= 1f - 0.85f * Sat(wind / 3f) * behind;
+                    if (blows > sum.Outflow)
+                    {
+                        sum.Outflow = blows;
+                        sum.OutflowWay = outward;
+                    }
                 }
             }
 

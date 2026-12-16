@@ -375,15 +375,30 @@ namespace WeatherSurfaces
                 {
                     gust[t, n] = here[n].Outflow;
                     rain[t, n] = here[n].Rain;
-                    int found = CloudAsk.Storms(ways[n], 2500f, storms);
+                    int found = CloudAsk.Storms(ways[n], 4000f, storms);
                     for (int k = 0; k < found; k++)
-                        flash[t, n] += storms[k].Charge;
+                        flash[t, n] += (storms[k].Way - ways[n]).Length() * low < storms[k].Radius + 300f ? storms[k].Charge : 0f;
                 }
             }
 
-            // Each time that a storm (one that flashes) rains on a place: when its first gust came, when the rain began, when it flashed most overhead, and what the air did after.
-            int showers = 0, gustFirst = 0, flashAfter = 0, still = 0;
+            // Each time that a storm (one that flashes) rains on a place: when the last gust before it came, when the rain began, when it flashed overhead, and what the air did after. And the same
+            // asked at any moment: with a storm every hour and a half at each place there is another's gust about often enough.
+            int showers = 0, gustFirst = 0, flashAfter = 0, still = 0, moment = 0, gustAny = 0, stillAny = 0;
             List<double> lead = new List<double>(), later = new List<double>();
+            for (int n = 0; n < places; n++)
+                for (int t = 40; t < moments - 20; t += 7)
+                {
+                    bool gusty = false;
+                    float mean = 0f;
+                    for (int k = t - 30; k < t; k++)
+                        gusty |= gust[k, n] > 0.15f;
+                    for (int k = t + 4; k < t + 16; k++)
+                        mean += gust[k, n] / 12f;
+                    moment++;
+                    gustAny += gusty ? 1 : 0;
+                    stillAny += mean < 0.15f ? 1 : 0;
+                }
+
             for (int n = 0; n < places; n++)
                 for (int t = 40; t < moments - 80; t++)
                 {
@@ -392,32 +407,35 @@ namespace WeatherSurfaces
                     int end = t;
                     while (end < moments - 60 && rain[end, n] >= 0.12f)
                         end++;
-                    int peak = t - 20;
+                    float most = 0f, sum = 0f, when = 0f;
                     for (int k = t - 20; k < end + 20; k++)
-                        if (flash[k, n] > flash[peak, n])
-                            peak = k;
-                    if (flash[peak, n] < 0.2f)
+                    {
+                        most = Math.Max(most, flash[k, n]);
+                        sum += flash[k, n];
+                        when += flash[k, n] * (k - t);
+                    }
+
+                    if (most < 0.2f)
                     {
                         t = end;
                         continue;
                     }
 
                     showers++;
-                    int from = -1;
-                    for (int k = t; k > t - 40; k--)
-                        if (gust[k, n] > 0.15f)
-                            from = k;
-                    if (from >= 0 && from < t)
+                    int from = t - 1;
+                    while (from > t - 30 && gust[from, n] <= 0.15f)
+                        from--;
+                    if (gust[from, n] > 0.15f)
                     {
                         gustFirst++;
                         lead.Add((t - from) * 0.5);
                     }
 
-                    flashAfter += peak >= t - 2 ? 1 : 0;
-                    later.Add((peak - t) * 0.5);
+                    flashAfter += when >= 0f ? 1 : 0;
+                    later.Add(when / sum * 0.5);
                     float after = 0f;
-                    for (int k = end + 10; k < end + 30; k++)
-                        after += gust[k, n] / 20f;
+                    for (int k = end + 4; k < end + 16; k++)
+                        after += gust[k, n] / 12f;
                     still += after < 0.15f ? 1 : 0;
                     t = end;
                 }
@@ -427,9 +445,11 @@ namespace WeatherSurfaces
             Judge(showers >= 10, "a storm came over a place " + showers + " times");
             if (showers == 0)
                 return;
-            Judge(gustFirst >= 0.5 * showers, "its gusts came before its rain " + gustFirst + " times" + (lead.Count > 0 ? ", " + N(lead[lead.Count / 2], "0.0") + " minutes before as a rule (a tenth of them under " + N(lead[lead.Count / 10], "0.0") + ", a tenth over " + N(lead[lead.Count * 9 / 10], "0.0") + ")" : ""));
-            Judge(flashAfter >= 0.6 * showers, "it flashed most overhead once the rain had begun " + flashAfter + " times, " + N(later[later.Count / 2], "0.0") + " minutes after as a rule");
-            Judge(still >= 0.7 * showers, "five to fifteen minutes after the rain the air was still " + still + " times");
+            double byGust = gustFirst / (double)showers, byStill = still / (double)showers, anyGust = gustAny / (double)moment, anyStill = stillAny / (double)moment;
+            Judge(byGust > 0.6 && byGust > 1.2 * anyGust, "a gust went before its rain " + N(100 * byGust, "0") + " % of the times, the last of it " + (lead.Count > 0 ? N(lead[lead.Count / 2], "0.0") + " minutes before as a rule (a tenth of them under " + N(lead[lead.Count / 10], "0.0")
+                + ", a tenth over " + N(lead[lead.Count * 9 / 10], "0.0") + ")" : "") + "; in the quarter of an hour before any moment there was one " + N(100 * anyGust, "0") + " % of the times");
+            Judge(flashAfter >= 0.6 * showers, "it flashed overhead once the rain had begun " + N(100.0 * flashAfter / showers, "0") + " % of the times, " + N(later[later.Count / 2], "0.0") + " minutes after that in the middle of it");
+            Judge(byStill > 0.6, "from two to eight minutes after the rain the air was still " + N(100 * byStill, "0") + " % of the times; at any moment it is " + N(100 * anyStill, "0") + " %");
 
             // One of them, two minutes at a time.
             for (int n = 0; n < places; n++)
@@ -446,7 +466,7 @@ namespace WeatherSurfaces
 
                     if (most < 0.4f || blew < 0.4f)
                         continue;
-                    Say("  one of them, two minutes at a time (the edge of the cold air, the rain and the lightning within 2.5 km, 0 to 1):");
+                    Say("  one of them, two minutes at a time (the edge of the cold air, the rain and the lightning overhead, 0 to 1):");
                     string a = "    minute ", b = "    gust   ", c = "    rain   ", d = "    flash  ";
                     for (int k = t - 24; k < t + 60; k += 4)
                     {

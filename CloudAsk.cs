@@ -98,6 +98,7 @@ namespace WeatherSurfaces
             float air = Math.Max(here.Air.Steady, here.Air.Drizzle), off = 0f, beyond = 1f, fill = 0f;
             bool steady = air > 0.002f;
             CloudFalls.Sum sum = CloudFalls.None;
+            sum.Wind = Conditions.Along(way, here.Air.WindE, here.Air.WindN);
             if (now != null)
             {
                 // (From six tenths of their reach on the cells get narrower, to nothing at its end: CellRule.Shape. What they no longer tell there comes from what is known of the whole planet.)
