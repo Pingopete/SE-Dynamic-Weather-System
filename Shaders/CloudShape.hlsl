@@ -192,7 +192,7 @@ void LooksAt(Place a, out float looks[EdgeLooks])
 // The colours of the looks, for the view that shows which is where. (The menu names them: yellow, green, red, light blue, violet.)
 float3 TintOf(float looks[EdgeLooks])
 {
-    return looks[0] * float3(1.0, 0.82, 0.15) + looks[1] * float3(0.25, 1.0, 0.3) + looks[2] * float3(1.0, 0.25, 0.15) + looks[3] * float3(0.25, 0.85, 1.0) + looks[4] * float3(0.75, 0.35, 1.0);
+    return looks[0] * float3(1.0, 0.82, 0.15) + looks[1] * float3(0.25, 1.0, 0.3) + looks[2] * float3(1.0, 0.25, 0.15) + looks[3] * float3(0.25, 0.85, 1.0) + looks[4] * float3(0.85, 0.0, 1.0);
 }
 
 // ---- the density ------------------------------------------------------------------------------------------------------
@@ -354,7 +354,11 @@ float CloudAt(float3 p, bool fine, float away, out Place a, out float free, out 
                 // (From near the small heads have smaller ones on them: the same again, four times as small. Gone two kilometres away, where it would be no more than a shimmer.)
                 float near = look == 0 || look == 3 ? 0.0 : saturate(2.0 - away / (2.4 * two.x));
                 [branch] if (near > 0.0)
-                    m += EdgeMoves(at, wind, up, float4(0.24 * two.x, two.yzw), all.y, near, float3(0.37, 0.59, 0.19));
+                {
+                    float n3 = EdgeMoves(at, wind, up, float4(0.24 * two.x, two.y, 1.4 * two.z, two.w), all.y, near, float3(0.37, 0.59, 0.19));
+                    crease += part * 0.25 * saturate(-n3 / max(1.4 * two.z * 0.2 * 0.24 * two.x, 1.0));
+                    m += n3;
+                }
             }
 
             // (The even sheet can be thin, and fog is: its edges go no deeper than a third of it.)

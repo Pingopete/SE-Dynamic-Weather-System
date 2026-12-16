@@ -279,8 +279,9 @@
                 float evenly = (1.0 - 0.3 * rainy) * (0.3 + 0.7 * open) * tuneC.y;
                 float fromOver = skyOpen * 2.2 * lerp(0.4, 1.0, h) * evenly;
                 // (And the sunlight that has found its way down through all the cloud overhead, thrown about so often that it comes from everywhere: it fails with how much cloud that is, not with its square.
-                // It is what there is to see by under a closed sky, and the reason that a fair heap has a light grey foot, a deck a darker one, and a storm the darkest. `over` is half of what light loses.)
-                sunlight += sunShows * saturate(dot(normalize(rel), sun.xyz) * 2.0) * 0.3 * (1.0 - exp(-0.3 * over)) / (1.0 + 0.22 * over);
+                // It is what there is to see by under a closed sky, and the reason that a fair heap has a light grey foot, a deck a darker one, and a storm the darkest. `over` is half of what light loses.
+                // `open` too: there is more cloud over what hangs down from a deck, and without it a deck's underside was one even grey, whatever its shape.)
+                sunlight += sunShows * saturate(dot(normalize(rel), sun.xyz) * 2.0) * 0.3 * (1.0 - exp(-0.3 * over)) / (1.0 + 0.22 * over) * (0.4 + 0.6 * open);
                 if (icy)
                     sunlight *= 0.8;
                 float groundLit = 1.0;
