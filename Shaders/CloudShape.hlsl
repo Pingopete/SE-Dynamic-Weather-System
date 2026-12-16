@@ -343,13 +343,18 @@ float CloudAt(float3 p, bool fine, float away, out Place a, out float free, out 
 
             // (What is folded in is darker, the more the deeper. On the underside of an even sheet it is the other way about: what hangs down is thicker, and light comes in where the sheet is thin.)
             float m = EdgeMoves(at, wind, up, one, all.y, EdgeSeen(away, one.x), float3(0.13, 0.71, 0.47));
-            float folded = look == 0 ? m * (1.0 - 2.0 * smoothstep(0.25, 0.65, a.z / max(a.floor0.y, 1.0))) : -m;
-            crease += part * 0.7 * saturate(folded / max(one.z * 0.2 * one.x, 1.0));
-            if (fine)
+            // (And more so: there is no sun down there to show a shape by.)
+            float turned = look == 0 ? 1.8 - 2.8 * smoothstep(0.25, 0.65, a.z / max(a.floor0.y, 1.0)) : -1.0;
+            crease += part * 0.7 * saturate(turned * m / max(one.z * 0.2 * one.x, 1.0));
+            [branch] if (fine)
             {
                 float n2 = EdgeMoves(at, wind, up, two, all.y, EdgeSeen(away, two.x), float3(0.83, 0.29, 0.61));
-                crease += part * 0.35 * saturate(-n2 / max(two.z * 0.2 * two.x, 1.0));
+                crease += part * (look == 0 ? 0.5 : 0.35) * saturate(turned * n2 / max(two.z * 0.2 * two.x, 1.0));
                 m += n2;
+                // (From near the small heads have smaller ones on them: the same again, four times as small. Gone two kilometres away, where it would be no more than a shimmer.)
+                float near = look == 0 || look == 3 ? 0.0 : saturate(2.0 - away / (2.4 * two.x));
+                [branch] if (near > 0.0)
+                    m += EdgeMoves(at, wind, up, float4(0.24 * two.x, two.yzw), all.y, near, float3(0.37, 0.59, 0.19));
             }
 
             // (The even sheet can be thin, and fog is: its edges go no deeper than a third of it.)

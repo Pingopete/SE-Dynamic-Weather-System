@@ -25,11 +25,11 @@ namespace WeatherSurfaces
         // metres from nothing to solid; m/s the noise goes up; what the look has of its own (the sheet: how much of its swells its underside has; ice: drawn out along the wind so many times; scraps: so many times as wide as high); opacity
         public static readonly float[][] Built =
         {
-            new[] { 2600f, 1.1f, 0.35f, 2f, 700f, 1.0f, 0.30f, 2f, 90f, 0f, 0.8f, 1f },
-            new[] { 1000f, 1.5f, 0.75f, 0f, 260f, 1.4f, 0.8f, 0f, 22f, 1.5f, 1f, 1f },
-            new[] { 1900f, 1.6f, 0.9f, 1f, 520f, 1.5f, 0.9f, 0f, 16f, 4f, 1f, 1f },
+            new[] { 1300f, 2.0f, 0.5f, 2f, 420f, 1.8f, 0.4f, 2f, 40f, 0f, 1f, 1f },
+            new[] { 1200f, 1.5f, 0.6f, 1f, 340f, 1.8f, 1.0f, 0f, 10f, 1.5f, 1f, 1f },
+            new[] { 1900f, 1.5f, 0.6f, 1f, 420f, 1.8f, 1.0f, 0f, 10f, 4f, 1f, 1f },
             new[] { 2400f, 1.2f, 0.7f, 3f, 600f, 1.0f, 0.6f, 3f, 220f, 0f, 4f, 0.35f },
-            new[] { 700f, 1.8f, 1.5f, 0f, 240f, 1.6f, 1.2f, 3f, 70f, -0.5f, 1f, 0.6f },
+            new[] { 600f, 2.4f, 1.8f, 2f, 200f, 1.6f, 1.0f, 3f, 60f, -0.5f, 2.5f, 0.35f },
         };
 
         // ---- the owner's sliders: each multiplies what is built in. 1 is as built, 0 none of it.
@@ -128,8 +128,10 @@ namespace WeatherSurfaces
                 // (And as hard as bare cloud, which is 15 m from nothing to solid: CloudAt.)
                 float soft = Math.Max(v[8] * root, 1f), bare = 15f * big;
                 into[at + 2 * Looks + k] = new Vector4(bare * (float)Math.Pow(soft / bare, Math.Min(Set[k][0], 1f)), v[9], v[10], v[11]);
-                if (k != 3)     // (ice is bitten inside its own sheet and never stands out of it)
-                    most = Math.Max(most, Outward(into[at + k]) + Outward(into[at + Looks + k]));
+                // (Ice is bitten inside its own sheet and never stands out of it; what is torn off a dying cloud stands out no further than the heads of the others, or everything would have to be looked for that far off.
+                // 1.24: from near there is a third size, of the second one's making: CloudAt.)
+                if (k < 3)
+                    most = Math.Max(most, Outward(into[at + k]) + 1.24f * Outward(into[at + Looks + k]));
             }
 
             return most;
