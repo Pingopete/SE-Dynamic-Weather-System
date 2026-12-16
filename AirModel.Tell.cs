@@ -125,7 +125,9 @@ namespace WeatherSurfaces
 
                     // (Quite full only where the sky round about is full too, so that a sheet ends in lumps and gaps over a few kilometres and not in an upright wall.)
                     c.Low = Math.Max(Math.Min(cover, 0.92f + 0.08f * Ease(0.6f, 0.97f, _inner[i])), fog);
-                    c.Layered = Math.Max(_sheet[i], 0.2f * Sat((TopFull[i] - 0.9f) * 5f) * (1f - Sat(rises)));
+                    c.Steady = Sat(Steady[i] * By.Rain);
+                    // (Where steady rain falls the cloud is at least as much of one piece as it rains hard: a band of rain can be narrower than what `_sheet` is evened out over.)
+                    c.Layered = Math.Max(Math.Max(_sheet[i], c.Steady), 0.2f * Sat((TopFull[i] - 0.9f) * 5f) * (1f - Sat(rises)));
                     float deep = level + Math.Min(D * (0.06f + 0.65f * _deep[i]), 0.8f * (c.Top - level));
                     c.Deck = Math.Max(deep + (c.Lid - deep) * alone - c.Base, 0.03f * D);
 
@@ -136,7 +138,7 @@ namespace WeatherSurfaces
                     c.Rising = rises;
                     c.Unstable = Breaks[i];
                     c.Rows = Ease(5f, 10f, wind) * (1f - Ease(24f, 36f, wind)) * Sat(rises * 1.5f) * (1f - Sat((rises - 1.6f) / 0.8f)) * (1f - c.Layered);
-                    c.Dry = Math.Max(Math.Min(1f - Sat(0.55f * rh + 0.45f * HighDampF[i]), 1f - 0.55f * c.Low), 0.8f * Arid[i] * (1f - fogs));      // (a desert's air is dry, but not under fog: on a small planet its nights are long enough for some)
+                    c.Dry = Math.Max(Math.Min(1f - Sat(0.55f * rh + 0.45f * HighDampF[i]), 1f - 0.55f * Math.Max(cover, fog)), 0.8f * Arid[i] * (1f - fogs));      // (a desert's air is dry, but not under fog: on a small planet its nights are long enough for some)
 
                     c.High = high;
                     c.HighDeep = D * (0.04f + 0.16f * high);
@@ -146,7 +148,6 @@ namespace WeatherSurfaces
                           loose = Land.Dust[i] * (1f - Sat(3f * Soil[i])) * (1f - Land.Frozen[i]);
                     c.Dust = r > 1f ? Sat(loose * (r * r * r - r) / 12f * By.Dust) : 0f;
 
-                    c.Steady = Sat(Steady[i] * By.Rain);
                     c.Drizzle = Sat(Drizzle[i] * By.Rain);
                     c.Snow = Sat((1.5f - Ts[i]) * 0.5f);                            // (Land.Cold)
 
