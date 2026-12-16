@@ -95,7 +95,10 @@ namespace WeatherSurfaces
             if (!Enabled)
                 return;
 
-            _gameSpent += Stopwatch.GetTimestamp() - started;
+            long spent = Stopwatch.GetTimestamp() - started;
+            _gameSpent += spent;
+            if (TestTally.On)
+                TestTally.Update(spent * 1000.0 / Stopwatch.Frequency);
         }
 
         private static bool MayLogGap(long now)
@@ -133,6 +136,8 @@ namespace WeatherSurfaces
                 return;
 
             double ms = (now - last) * 1000.0 / Stopwatch.Frequency;
+            if (TestTally.On)
+                TestTally.Frame(ms, VRageRender.MyRenderProxy.GPUTimeSmooth);
             if (ms > 25.0 && ms > _usualFrame * 2.5 && ms < 5000.0)
             {
                 if (MayLogGap(now))

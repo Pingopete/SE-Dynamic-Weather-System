@@ -210,10 +210,13 @@ namespace WeatherSurfaces
                 DeviceContext context = own.ImmediateContext;
                 var corners = new System.Collections.Generic.List<(string Text, VertexShader Shader)>();
                 var pixels = new System.Collections.Generic.List<(string Text, PixelShader Shader)>();
+                var sums = new System.Collections.Generic.List<ComputeShader>();
                 foreach (string[] one in wanted)
                     using (Built built = Compile(one[0], one[1], one[2]))
                         if (one[2][0] == 'v')
                             corners.Add((one[0], Hold(new VertexShader(own, built.Bytecode))));
+                        else if (one[2][0] == 'c')
+                            sums.Add(Hold(new ComputeShader(own, built.Bytecode)));
                         else
                             pixels.Add((one[0], Hold(new PixelShader(own, built.Bytecode))));
 
@@ -235,6 +238,13 @@ namespace WeatherSurfaces
                             context.Draw(3, 0);
                         }
 
+                // (Those that draw nothing but do sums, run once with nothing to read and nowhere to write: they find that there is nothing to be done.)
+                foreach (ComputeShader sum in sums)
+                {
+                    context.ComputeShader.Set(sum);
+                    context.Dispatch(1, 1, 1);
+                }
+
                 Query done = Hold(new Query(own, new QueryDescription { Type = QueryType.Event }));
                 context.End(done);
                 context.Flush();
@@ -243,7 +253,7 @@ namespace WeatherSurfaces
                 context.ClearState();
                 context.Flush();        // (so that all of it goes with the device)
                 if (watch.ElapsedMilliseconds > 1000)
-                    Plugin.Log("Shaders: the graphics driver built " + (corners.Count + pixels.Count) + " of them for the card, beside the game, in "
+                    Plugin.Log("Shaders: the graphics driver built " + (corners.Count + pixels.Count + sums.Count) + " of them for the card, beside the game, in "
                         + (watch.ElapsedMilliseconds / 1000.0).ToString("0.0", System.Globalization.CultureInfo.InvariantCulture) + " s.");
             }
             catch (Exception ex)

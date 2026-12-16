@@ -161,6 +161,40 @@ namespace WeatherSurfaces
             return text.ToString();
         }
 
+        /// <summary>
+        /// What the weather does over ground that lies under the low ground (a planet's lowest tenth): how much of the planet that is, how often there is fog over it and over the rest, and how far
+        /// the fog's floor hangs over the ground it should lie on. Counted `times` times, the model run in for `every` steps longer each time.
+        /// </summary>
+        public static string Hollows(int steps, int times, int every)
+        {
+            var text = new StringBuilder();
+            double all = 0, under = 0, fogUnder = 0, fogElse = 0, hangs = 0, worst = 0;
+            for (int n = 0; n < times; n++)
+            {
+                WeatherMap.SelfCheck(steps + n * every, out string _);
+                AirModel air = WeatherMap.TourAir;
+                for (int i = 0; i < Globe.W * Globe.H; i++)
+                {
+                    double share = Math.Sin((i / Globe.W + 0.5) / Globe.H * Math.PI), ground = air.Land.Height[i], fog = air.Fog[i];
+                    all += share;
+                    if (ground < -30.0)
+                    {
+                        under += share;
+                        fogUnder += share * fog;
+                        hangs += share * fog * Math.Max(air.Floor[i] - ground, 0.0);
+                        if (fog > 0.3)
+                            worst = Math.Max(worst, air.Floor[i] - ground);
+                    }
+                    else
+                        fogElse += share * fog;
+                }
+            }
+
+            text.AppendLine(F("{0:0.0}% of the planet lies more than 30 m under the low ground; fog over {1:0.00}% of that and over {2:0.00}% of the rest; its floor is {3:0} m over the ground there on the mean, {4:0} m at the most",
+                100.0 * under / all, 100.0 * fogUnder / Math.Max(under, 1e-9), 100.0 * fogElse / Math.Max(all - under, 1e-9), hangs / Math.Max(fogUnder, 1e-9), worst));
+            return text.ToString();
+        }
+
         /// <summary>The cells of one size round a place: so many metres out from the camera of the picture storm-model, so many degrees to the right of north, within so many metres.</summary>
         public static string Cells(int steps, float turn, float off, float within, int kind)
         {

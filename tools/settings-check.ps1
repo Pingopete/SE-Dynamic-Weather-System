@@ -10,11 +10,14 @@
 #      WeatherState, what the menu keeps, and the text and the files written must be the same, byte for byte.
 #      Each file is taken four ways in turn: read as the settings file from the built-in values; put in place as a
 #      preset; read on top of whatever the file before left; read on top of fields set to anything at all.
-#      Two things are allowed to differ. Names this build has retired (Settings.Retired: settings nothing ever
+#      Three things are allowed to differ. Names this build has retired (Settings.Retired: settings nothing ever
 #      read): the reference's lines for them are left out of the comparison, this build must write none of them, and
 #      the known files, which still have them, must read without complaint. And names this build has added, which the
 #      reference does not write: they are listed, this build's lines for them are left out of the comparison, and
-#      each is set by a file of its own and must come back the same from what is then written.
+#      each is set by a file of its own and must come back the same from what is then written. And names whose range this
+#      build has made wider than the reference's (seen from the two tables): they are listed and left out of the comparison,
+#      and each is looked at by itself: inside the reference's range both builds must read and write the same, and past
+#      it this build must go on to its own limits and stop there.
 #      Two values mean more here than in an older build, and are checked by themselves: the menu's last page
 #      (menuGroup past 5) and the views of the conditions (skyShow past 6).
 #
@@ -337,11 +340,23 @@ public static class WsSettingsCheck
         foreach (string line in old.Text().Split('\n')) if (line.IndexOf('=') > 0) written.Add(line.Substring(0, line.IndexOf('=')));
         foreach (string line in now.Text().Split('\n')) if (line.IndexOf('=') > 0 && !written.Contains(line.Substring(0, line.IndexOf('=')))) _added.Add(line.Substring(0, line.IndexOf('=')));
         if (_added.Count > 0) Say("added names (this build's lines for them are not compared): " + string.Join(", ", new List<string>(_added).ToArray()));
+        // (And names whose range this build has made wider: a file that asks for more than the reference allows is held there by it and not by this build. They are looked at by themselves at the end.)
+        var ranges = new Dictionary<string, float[]>(StringComparer.Ordinal);
+        foreach (object def in Table(old)) ranges[(string)Get(def, "Key")] = new[] { (float)Get(def, "Min"), (float)Get(def, "Max") };
+        var wider = new List<object>();
+        foreach (object def in Table(now))
+        {
+            float[] was;
+            float min = (float)Get(def, "Min"), max = (float)Get(def, "Max");
+            if (ranges.TryGetValue((string)Get(def, "Key"), out was) && min <= was[0] && max >= was[1] && (min < was[0] || max > was[1])) { wider.Add(def); _wider.Add((string)Get(def, "Key")); }
+        }
+        if (_wider.Count > 0) Say("names with a wider range (not compared; see the end): " + string.Join(", ", new List<string>(_wider).ToArray()));
         var common = new List<string>();
         var onlyNow = new List<string>();
         var onlyOld = new List<string>();
         foreach (string name in fresh.Keys) { if (freshOld.ContainsKey(name)) common.Add(name); else onlyNow.Add(name); }
         foreach (string name in freshOld.Keys) if (!fresh.ContainsKey(name)) onlyOld.Add(name);
+        foreach (object def in wider) common.Remove((string)Get(def, "Field"));
         common.Sort(StringComparer.Ordinal);
         if (onlyNow.Count > 0) Say("fields only this build has (not compared): " + string.Join(", ", onlyNow.ToArray()));
         if (onlyOld.Count > 0) Say("fields only the reference has (not compared): " + string.Join(", ", onlyOld.ToArray()));
@@ -422,6 +437,32 @@ public static class WsSettingsCheck
         Say("skyShow=12 (a view of the conditions): the reference shows view " + oldShow + ", this build view " + nowShow + (oldShow == nowShow ? "" : "  (a difference that is meant; made-up files never ask for a view past 6)"));
         if (nowShow != 12 || now.Text().IndexOf("skyShow=12\r\n", StringComparison.Ordinal) < 0) Fault("this build does not remember the views of the conditions");
 
+        // Each name with a wider range by itself.
+        foreach (object def in wider)
+        {
+            string key = (string)Get(def, "Key");
+            float[] was = ranges[key];
+            float min = (float)Get(def, "Min"), max = (float)Get(def, "Max");
+            old.Put(freshOld); now.Put(fresh);
+            if (LineOf(old.Text(), key) != LineOf(now.Text(), key)) Fault("built-in value of " + key + ": reference " + LineOf(old.Text(), key) + ", this build " + LineOf(now.Text(), key));
+            for (int n = 0; n <= 20; n++)
+            {
+                File.WriteAllText(file, key + "=" + (was[0] + (was[1] - was[0]) * n / 20f).ToString("R", CultureInfo.InvariantCulture) + "\r\n");
+                old.Load.Invoke(null, null); now.Load.Invoke(null, null);
+                if (LineOf(old.Text(), key) != LineOf(now.Text(), key)) Fault(key + " inside the reference's range: reference " + LineOf(old.Text(), key) + ", this build " + LineOf(now.Text(), key));
+            }
+
+            foreach (float[] ask in new[] { new[] { was[1] + (max - was[1]) * 0.5f, was[1] + (max - was[1]) * 0.5f }, new[] { max, max }, new[] { max * 10f + 1f, max }, new[] { min - 1f, min } })
+            {
+                File.WriteAllText(file, key + "=" + ask[0].ToString("R", CultureInfo.InvariantCulture) + "\r\n");
+                now.Load.Invoke(null, null);
+                string wrote = LineOf(now.Text(), key), must = key + "=" + ask[1].ToString("0.####", CultureInfo.InvariantCulture);
+                if (wrote != must) Fault("a file with " + key + "=" + ask[0].ToString("R", CultureInfo.InvariantCulture) + " is written as " + wrote + " and not " + must);
+            }
+
+            Say("wider range, by itself: " + key + " was " + was[0] + " to " + was[1] + ", is " + min + " to " + max + "; the same as the reference inside its range, and held at its own limits past it");
+        }
+
         // Each added name by itself: a file that sets it changes what is written for it, and what is written reads back.
         foreach (string key in _added)
         {
@@ -491,7 +532,7 @@ public static class WsSettingsCheck
         // The file each writes, as it lands on the disk.
         if (mode != 1)
         {
-            byte[] a = Without(_retired, Written(old, file)), b = Without(_added, Written(now, file));
+            byte[] a = Without(_wider, Without(_retired, Written(old, file))), b = Without(_wider, Without(_added, Written(now, file)));
             if (a == null || b == null || !Equal(a, b)) { Fault(name + ", " + way + ": the settings file written is not the same"); Keep(name, text); }
         }
 
@@ -522,14 +563,14 @@ public static class WsSettingsCheck
         bool bad = false;
         foreach (string key in common)
             if (!Same(a[key], b[key])) { Fault(where + ": " + key + " is " + Show(a[key]) + " in the reference and " + Show(b[key]) + " in this build"); bad = true; }
-        string wroteOld = Without(_retired, old.Text()), wroteNow = Without(_added, now.Text());
+        string wroteOld = Without(_wider, Without(_retired, old.Text())), wroteNow = Without(_wider, Without(_added, now.Text()));
         if (wroteOld != wroteNow) { Fault(where + ": the text of the settings file differs" + FirstDifference(wroteOld, wroteNow)); bad = true; }
-        string snapOld = Without(_retired, old.Snap()), snapNow = Without(_added, now.Snap());
+        string snapOld = Without(_wider, Without(_retired, old.Snap())), snapNow = Without(_wider, Without(_added, now.Snap()));
         if (snapOld != snapNow) { Fault(where + ": the text kept for presets and undo differs" + FirstDifference(snapOld, snapNow)); bad = true; }
         if (bad && text != null) Keep(where, text);
     }
 
-    static readonly HashSet<string> _retired = new HashSet<string>(StringComparer.Ordinal), _added = new HashSet<string>(StringComparer.Ordinal);
+    static readonly HashSet<string> _retired = new HashSet<string>(StringComparer.Ordinal), _added = new HashSet<string>(StringComparer.Ordinal), _wider = new HashSet<string>(StringComparer.Ordinal);
 
     // The text without the lines of some names: of what the reference wrote the retired ones are left out, and of what
     // this build wrote the added ones.
@@ -590,8 +631,8 @@ public static class WsSettingsCheck
             said[i] = (string)sides[i].SavePreset.Invoke(null, new object[] { "check" });
             saved[i] = File.Exists(path) ? File.ReadAllBytes(path) : null;
         }
-        saved[0] = Without(_retired, saved[0]);
-        saved[1] = Without(_added, saved[1]);
+        saved[0] = Without(_wider, Without(_retired, saved[0]));
+        saved[1] = Without(_wider, Without(_added, saved[1]));
         if (saved[0] == null || saved[1] == null || !Equal(saved[0], saved[1]) || said[0] != said[1]) Fault(name + ": the preset saved is not the same file (" + said[0] + " / " + said[1] + ")");
         old.Put(freshOld); now.Put(fresh);
         string a = (string)old.LoadPreset.Invoke(null, new object[] { "check" }), b = (string)now.LoadPreset.Invoke(null, new object[] { "check" });
@@ -703,6 +744,13 @@ public static class WsSettingsCheck
     // ---- the table's copy of the menu's rows, against the menu's own text
 
     static object Get(object def, string name) { return def.GetType().GetField(name).GetValue(def); }
+
+    // The settings table of a build (none: nothing).
+    static System.Collections.IEnumerable Table(Side side)
+    {
+        FieldInfo table = side.Settings.GetField("Table", All);
+        return table == null ? new object[0] : (System.Collections.IEnumerable)table.GetValue(null);
+    }
 
     static float Num(string text) { return float.Parse(text.TrimEnd('f'), CultureInfo.InvariantCulture); }
 
