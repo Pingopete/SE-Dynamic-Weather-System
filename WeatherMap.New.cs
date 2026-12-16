@@ -62,7 +62,7 @@ namespace WeatherSurfaces
         private const float PaceMost = 4.5f;
 
         // Seconds of the player's time over which a finer reading of the ground is taken up.
-        private const float EasedOver = 20f;
+        private const float EasedOver = 60f;
 
         private static int QuickThreads => MathHelper.Clamp(Environment.ProcessorCount / 4, 1, 4);      // (never more than a quarter of what the processor has)
 
@@ -337,11 +337,11 @@ namespace WeatherSurfaces
         }
 
         // Before a step (holding Stepping): the ground goes a step further towards the newest reading of it, if it is on its way
-        // to one (it is there after `steps` of them); the sun's clock is looked at, and what the owner has set. `weatherNow` is
+        // to one (it is there after `steps` of them; 0: it waits for the next step); the sun's clock is looked at, and what the owner has set. `weatherNow` is
         // the weather's present, which is what is shown just now; NaN when no step is to follow. True if the model has been measured again.
         private bool Told(double weatherNow, int steps)
         {
-            bool measure = _land.Follow(Surveyed, steps);
+            bool measure = steps > 0 && _land.Follow(Surveyed, steps);
             if (Inputs(Resolved.Fresh()))
                 measure = _set = true;
             if (!double.IsNaN(weatherNow))
