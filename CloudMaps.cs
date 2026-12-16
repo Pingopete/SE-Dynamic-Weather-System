@@ -379,11 +379,15 @@ namespace WeatherSurfaces
                 Nest[38 + k] = new Vector4(q.ShearE * since, q.ShearN * since, 0f, 0f);
             }
 
-            // Which is the first square where small cloud is laid out as an even share (PSFloor): where its spots are too coarse for the small cells, or where those end.
+            // Which is the first square where some of the cloud is laid out as an even share (PSFloor): where its spots are too coarse for the small cells or for the rim of a deck, where the small cells end, or where it is seen from so far that they are left out.
             int even = Levels;
             for (int k = Levels - 1; k >= 0; k--)
-                if (2f * _half * (1 << k) / Texels > 0.35f * 0.3f * 0.16f * view.Depth || _half * (1 << k) * 1.42f > 0.6f * _shown.Reach[0])
+            {
+                double half = _half * (1 << k), far = half * 1.42;
+                if (2.0 * half / Texels > 0.0135 * view.Depth || far > 0.6 * _shown.Reach[0] || 0.0018 * Math.Sqrt(far * far + (double)_above * _above) > 0.0095 * view.Depth)
                     even = k;
+            }
+
             // (The fibres of the high sheet are drawn out to some six kilometres where the weather is as deep as the stock planet's: the number is the Ice look's, how many times its streaks are as long as wide.)
             Nest[37] = new Vector4(even, FineSquares, 1750f * Math.Max(CloudLooks.Now[3][10], 0.2f) * big, 0f);
             Turns(_clock, VeilRound, 0.35f, out one, out two, out inTwo);

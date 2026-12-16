@@ -40,6 +40,11 @@ cbuffer CloudPass : register(b6)
 #define passN1 nestN[(uint)passY.x]
 #define passC1 nestC[(uint)passY.x]
 
+// How much of the cloud at a place is seen from so far off that not even the largest cells are drawn one by one: from high over the planet their hard round edges ran together to plates.
+// `far`: how far it is from the point below the camera, metres. (0.0018: what looks narrower than that is left out, as in CloudInterval.Join.)
+float LeastSeen(float far) { return 0.0018 * length(float2(far, passY.w)); }
+float FarAll(float least) { return smoothstep(0.014, 0.030, least / nestH.x); }
+
 struct Drawn
 {
     float4 at : SV_Position;
@@ -56,7 +61,11 @@ Drawn VSDomes(uint corner : SV_VertexID, uint which : SV_InstanceID)
     float since = passX.x, R = nestG.x, texel = passY.y;
     float3 way = one.at + one.moves * since, lean = one.leans;
     float radius = max(one.radius + one.radiusGrows * since, 0.0), height = max(one.height + one.heightGrows * since, 0.0), reach = passX.z;
+    radius *= 1.0 - FarAll(LeastSeen(length(way - passC1.xyz) * R));
     bool ball = one.ball > 0.5, small = radius < (ball ? 1.0 : 0.5) * texel;
+    // (A column that the spots can hardly hold goes the same way: as much of it as is taken from it here is laid out evenly in PSFloor, and no more. Both at once, the far cloud was twice as bright as the near.)
+    if (!ball)
+        radius *= 1.0 - smoothstep(0.7, 1.1, 0.5 * texel / max(radius, 1.0));
     if (ball)
     {
         // (A ball is carried out by its cell's lean as one piece. One that is hardly wider than a spot of the map comes in little by little.)
@@ -321,8 +330,8 @@ Floors PSFloor(float4 at : SV_Position)
     // (And it rises from its rim inwards, so that the lumps of the cells there stand out of it and its edge is no wall.)
     sheet *= lerp(0.55, 1.0, closing);
     // (Far off, and from far above, no sheet is drawn whole or not at all: there its cover is laid out evenly with the small cells', in every degree (below). What is seen as under a hundredth or so of the weather's depth is far.)
-    float far = length(way - passC1.xyz) * nestG.x, texel = passX.y * 2.0 / nestG.w, least = 0.0018 * length(float2(far, passY.w));
-    float farOn = max(smoothstep(0.010, 0.026, least / nestH.x), smoothstep(0.014, 0.032, texel / nestH.x));
+    float far = length(way - passC1.xyz) * nestG.x, texel = passX.y * 2.0 / nestG.w, least = LeastSeen(far);
+    float farOn = smoothstep(0.010, 0.026, least / nestH.x);
     o.a = float4(air.Base - nestH.y - 0.2 * rise1 * closing - min(sum.z, 0.04 * nestH.x), sheet + 1.2 * rise1, closing * (1.0 - farOn) * (passX.z + nestT.w + 400.0 * nestH.z + 0.6 * sheet), max(smoothstep(0.86, 0.99, air.Low), air.Layered * smoothstep(0.5, 0.9, air.Low)));
     // The wind along the maps' own axes.
     float3 east = flat > 1e-6 ? float3(-way.z, 0.0, way.x) / flat : float3(0, 0, 1), north = cross(east, way), wind = east * air.Wind.x + north * air.Wind.y;
@@ -330,21 +339,30 @@ Floors PSFloor(float4 at : SV_Position)
     // What is too far off or too small to be drawn cell by cell: an even share of cloud that hides as much of the sky on the whole.
     float4 even = Curve(MapEven, place);
     float2 drawn = 1.0 - smoothstep(passE.xy * 0.6, passE.xy, far), left = 1.0 - drawn * drawn;     // (they get narrower toward the end of their reach: CellRule.Shape)
-    left = max(left, smoothstep(0.35, 0.8, texel / max(passE.zw, 1.0)));
-    left = max(left, smoothstep(0.4, 0.9, 2.0 * least / max(passE.zw, 1.0)));       // (and those that would look too small from here are left out: CloudInterval.Join)
-    float fill = dot(even.xz, left), high = dot(even.xz * even.yw, left) / max(fill, 1e-4), cells = 1.0 - exp(-fill), deck = farOn * smoothstep(0.6, 0.97, air.Low) * min(air.Low, 0.985);
+    left = max(left, smoothstep(0.7, 1.1, texel / max(passE.zw, 1.0)));
+    left = max(left, smoothstep(0.45, 1.0, 2.0 * least / max(passE.zw, 1.0)));       // (and those that would look too small from here are left out: CloudInterval.Join)
+    float fill = dot(even.xz, left), high = dot(even.xz * even.yw, left) / max(fill, 1e-4), cells = max(1.0 - exp(-fill), FarAll(least) * air.Low), deck = farOn * smoothstep(0.6, 0.97, air.Low) * min(air.Low, 0.985);
     [branch] if (max(cells, deck) > 0.002)
     {
-        high = lerp(high, sheet, saturate(deck / max(cells, 0.01)));
+        high = max(lerp(high, sheet, saturate(deck / max(cells, 0.01))), 0.04 * nestH.x);      // (no thinner than that: where there is hardly any cloud its height is next to nothing, and between two spots a thick share and a great height came together)
         // (What fills half the sky is not half as thick everywhere, it is lumps of the size of its cells with gaps between, and a deck has thin places: the noise here is as fine as those, stands on the planet and
         // goes with the wind. It is as strong as cover that comes in lumps is uneven, and takes no cloud away on the whole.)
         float3 on = way * nestG.x;
-        float size = 2.4 * nestH.x, copy = max(log2(2.0 * texel * 128.0 / size), 0.0);
-        float lumps = lerp(VeilNoise.SampleLevel(Tile, (on - wind * nestV.x) / size + 0.31, copy).y, VeilNoise.SampleLevel(Tile, (on - wind * nestV.y) / size + float3(0.83, 0.12, 0.57), copy).y, nestV.z) - 0.5;
+        float uneven = 0.0, size = 6.5 * nestH.x, strong = 0.5;
+        [unroll] for (uint k = 0; k < 4; k++)
+        {
+            // (Four sizes, each two and a half times as fine as the last: as large as a patch of the largest cells, down to a single small one. What the spots cannot hold, or could not be told apart from so far, fades by the smaller copies of the noise.)
+            float copy = max(log2(max(2.0 * texel, 2.2 * least) * 128.0 / size), 0.0);
+            uneven += strong * (lerp(VeilNoise.SampleLevel(Tile, (on - wind * nestV.x) / size + 0.31 * (k + 1), copy).y, VeilNoise.SampleLevel(Tile, (on - wind * nestV.y) / size + float3(0.83, 0.12, 0.57) * (k + 1), copy).y, nestV.z) - 0.5);
+            size *= 0.4;
+            strong *= k == 0 ? 1.2 : 0.75;
+        }
+
         float cover = max(cells, deck);
-        cover = saturate(cover + 2.0 * lumps * sqrt(cover * (1.0 - cover)) + 0.1 * swell * deck);
+        high *= exp(0.9 * uneven);
+        cover = saturate(cover + 2.0 * uneven * sqrt(cover * (1.0 - cover)) + 0.1 * swell * deck);
         // (And it is as white as it is deep: thin cloud lets what is under it show. Heaps have sides that lie in the shade, where an even share has none.)
-        cover *= lerp(0.7, 1.0, deck / max(max(cells, deck), 1e-3)) * (1.0 - 0.5 * exp(-high / (0.05 * nestH.x)) * (1.0 - air.Steady));
+        cover *= lerp(0.75, 1.0, deck / max(max(cells, deck), 1e-3)) * (1.0 - 0.6 * exp(-high * exp(2.4 * uneven) / (0.06 * nestH.x)) * (1.0 - 0.8 * air.Steady));
         fill = -log(1.0 - min(cover, 0.97));
     }
 
