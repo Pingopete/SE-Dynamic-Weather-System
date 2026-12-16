@@ -50,12 +50,23 @@ namespace WeatherSurfaces
             });
         }
 
+        // Whether a file holds a whole shader: it begins with the mark of one, and is as long as it says it is. (When the computer goes down just after a file was written, it may be
+        // cut off, or as long as it should be and full of noughts. Such a one was asked of the graphics card at every start, refused, and never made again.)
+        private static bool IsWhole(string path)
+        {
+            using (FileStream file = File.OpenRead(path))
+            {
+                var head = new byte[28];
+                return file.Read(head, 0, 28) == 28 && BitConverter.ToUInt32(head, 0) == 0x43425844u && BitConverter.ToUInt32(head, 24) == file.Length;
+            }
+        }
+
         private static bool IsKept(string[] one)
         {
             try
             {
-                var file = new FileInfo(PathOf(one[0], one[1], one[2]));
-                return file.Exists && file.Length > 16;
+                string path = PathOf(one[0], one[1], one[2]);
+                return Unkept.ContainsKey(path) || File.Exists(path) && IsWhole(path);
             }
             catch
             {
@@ -188,12 +199,14 @@ namespace WeatherSurfaces
                     return new Built { Bytecode = new ShaderBytecode(here) };
                 if (File.Exists(path))
                 {
-                    byte[] kept = File.ReadAllBytes(path);
-                    if (kept.Length > 16)
+                    if (IsWhole(path))
                     {
+                        byte[] kept = File.ReadAllBytes(path);
                         System.Threading.Interlocked.Increment(ref _read);
                         return new Built { Bytecode = new ShaderBytecode(kept) };
                     }
+
+                    File.Delete(path);
                 }
             }
             catch
@@ -201,13 +214,29 @@ namespace WeatherSurfaces
                 path = null;
             }
 
-            if (!_deep && path != null)
+            if (!_deep)
             {
-                // (Not kept, and this is a thread whose stack may be too small for the compiler: the game's own drawing thread. Built on one that is deep enough, and read back.)
-                string failed = CompileEach(new[] { new[] { source, entry, profile } });
+                // (Not kept, and this is a thread whose stack may be too small for the compiler, such as the game's own drawing thread. Built on one that is deep enough: see CompileEach.)
+                byte[] built = null;
+                Exception failed = null;
+                var thread = new System.Threading.Thread(() =>
+                {
+                    _deep = true;
+                    try
+                    {
+                        using (Built one = Compile(source, entry, profile))
+                            built = one.Bytecode.Data;
+                    }
+                    catch (Exception ex)
+                    {
+                        failed = ex;
+                    }
+                }, 64 * 1024 * 1024) { IsBackground = true, Name = "WS shader " + entry };
+                thread.Start();
+                thread.Join();
                 if (failed != null)
-                    throw new InvalidOperationException(failed);
-                return Compile(source, entry, profile);
+                    throw new InvalidOperationException(entry + ": " + failed.Message, failed);
+                return new Built { Bytecode = new ShaderBytecode(built) };
             }
 
             using (CompilationResult result = ShaderBytecode.Compile(source, entry, profile))
