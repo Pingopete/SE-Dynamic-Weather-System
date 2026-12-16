@@ -20,8 +20,9 @@
 #      none, or after its stepping has stopped twice, the next visit begins afresh.
 #      The new weather (WeatherMap.KeepNew.cs), on the same planet: what comes back is what was seen: the clock that is shown,
 #      the conditions of the steps on either side of it and every cell round one place, to the bit; after a save, after the
-#      game has gone down, after a save as, with the switch thrown either way in between, and after another planet. Each
-#      world has its own. What cannot be used begins afresh with one line in the log. How long a save holds the game's thread.
+#      game has gone down, after a save as, after the save is loaded over the running world, with the switch thrown either way
+#      in between, and after another planet. Each world has its own. What cannot be used begins afresh with one line in the
+#      log. How long a save holds the game's thread.
 #   4. What lies on the ground (GroundRecord.Keep.cs), on the same planet: the same, with snow and then rain set by hand.
 #   5. How long it takes with a state of eight million bytes, as large as the weather model's.
 #
