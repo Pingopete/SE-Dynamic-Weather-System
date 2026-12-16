@@ -3,7 +3,7 @@
 #   cold     along its cold front, 2 km away at the cloud's height      high     high land with cloud about it
 #   warm     along its warm front, the same                             fog      fog in the morning, from over it
 #   rain     under its rain                                             plain    a fair day on a plain, from the ground
-#   planet   the whole planet from far, with the low in the middle      desert, pole, infog   (only when asked for by name)
+#   planet   the whole planet from far, with the low in the middle      desert, pole, infog, hollow   (only when asked for by name)
 # A place that this weather has not got is left out, and the list says so. The ground is the model's own, in plain colours.
 #
 #   tour.ps1                                           the made-up planet after 600 steps of the old model's length (two and a half days of the stock planet)

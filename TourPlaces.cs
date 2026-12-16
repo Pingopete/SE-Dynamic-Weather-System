@@ -600,8 +600,19 @@ namespace WeatherSurfaces
                     return sum / 10f;
                 }
 
-                if (!Best((i, way, up, morning) => morning && up > 0.04f && up < 0.35f ? Wide(i) - 0.15f : 0f, out Vector3 at) && !Best((i, way, up, morning) => up > 0.04f ? Wide(i) - 0.1f : 0f, out at))
-                    return;
+                if (Best((i, way, up, morning) => morning && up > 0.04f && up < 0.35f ? Wide(i) - 0.15f : 0f, out Vector3 at) || Best((i, way, up, morning) => up > 0.04f ? Wide(i) - 0.1f : 0f, out at))
+                {
+                    OverFog(into, at, "fog", "Fog in the morning, from over it");
+                    Put(into, "infog", "In the same fog", at, Math.Max(Ground(at) + 10f, Of(_air.Floor, at) + 40f), Pitched(Conditions.North(at), at, 3f), _sun, at);
+                }
+
+                // (On ground that lies under the low ground: the planet's lowest tenth.)
+                if (Best((i, way, up, morning) => _air.Land.Height[i] < -150f && up > 0.04f ? Wide(i) - 0.1f : 0f, out at))
+                    OverFog(into, at, "hollow", "Fog on ground that lies under the low ground, from over it");
+            }
+
+            private void OverFog(List<TourView> into, Vector3 at, string name, string title)
+            {
                 // From over the fog itself, along it, with no hill between that is as high as its top.
                 Condition lies = _view.At(at);
                 float top = WeatherKinds.SheetTop(ref lies), least = 1e9f;
@@ -613,8 +624,7 @@ namespace WeatherSurfaces
                     if (costs < least) { least = costs; foot = here; look = to; }
                 }
 
-                Put(into, "fog", "Fog in the morning, from over it", foot, Math.Max(top + 0.05f * _depth, Ground(foot) + 60f), Pitched(look, foot, -8f), _sun, at);
-                Put(into, "infog", "In the same fog", at, Math.Max(Ground(at) + 10f, Of(_air.Floor, at) + 40f), Pitched(look, at, 3f), _sun, at);
+                Put(into, name, title, foot, Math.Max(top + 0.05f * _depth, Ground(foot) + 60f), Pitched(look, foot, -8f), _sun, at);
             }
 
             private void Plain(List<TourView> into)
