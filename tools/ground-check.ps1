@@ -26,7 +26,7 @@ param(
     [switch]$New,                  # (taken for old command lines: the weather's own model is always the one that runs)
     [switch]$Drawn,                # only what is drawn (the shader and the pictures): for -Hardware, so that the card is not held for the rest
     [switch]$Hardware,             # the graphics card itself; without it the processor stands in for one
-    [string]$Only = ""             # only these parts, by name, with commas between (Rule, ByHand, Reading, Weather, Falls, NearFalls, Nearby, Kept, NoNumbers, Card); the check then cannot pass as a whole
+    [string]$Only = ""             # only these parts, by name, with commas between (Rule, ByHand, Reading, Weather, Falls, NearFalls, Nearby, Kept, NoNumbers, ModelOff, Card); the check then cannot pass as a whole
 )
 
 $ErrorActionPreference = "Stop"

@@ -148,9 +148,11 @@ namespace WeatherSurfaces
 
             // How far round the planet the camera can see ground: to its horizon, and beyond that the mountains that stand over
             // it. (And a cell more. From far out it comes to the half of the planet that is turned this way.)
-            bool lined = store.Lined, surveyed = lined && _looks != null && _looks.Key == store.Key && _looks.Surveyed != null;
-            Heights by = into.By = new Heights(ask.LowRadius, store.Radius, Math.Min(ask.MinRadius, ask.LowRadius), ask.MaxRadius, lined && _looks != null && _looks.Key == store.Key && _looks.Degree > 0f ? _looks.Degree : 1f);
-            float[] height = surveyed ? _looks.Surveyed.Height : null, relief = surveyed ? _looks.Surveyed.Relief : null;
+            // (Read once: when the world is left it is let go of on the game's thread, whatever pass is still running.)
+            Looks looks = _looks;
+            bool lined = store.Lined, surveyed = lined && looks != null && looks.Key == store.Key && looks.Surveyed != null;
+            Heights by = into.By = new Heights(ask.LowRadius, store.Radius, Math.Min(ask.MinRadius, ask.LowRadius), ask.MaxRadius, lined && looks != null && looks.Key == store.Key && looks.Degree > 0f ? looks.Degree : 1f);
+            float[] height = surveyed ? looks.Surveyed.Height : null, relief = surveyed ? looks.Surveyed.Relief : null;
             double low = Math.Max(ask.LowRadius, 1f), sight = Math.Acos(Math.Min(low / Math.Max(ask.Far, low), 1.0)) + Math.Acos(Math.Min(low / Math.Max(ask.MaxRadius, low), 1.0)) + Math.PI / Tall * 1.5;
             float seen = (float)Math.Cos(Math.Min(sight, Math.PI)), inSight = 0f, snowy = 0f, wetted = 0f, dusty = 0f, whole = 0f;
             Vector3 camera = ask.Camera;
@@ -178,7 +180,6 @@ namespace WeatherSurfaces
                 }
             }
 
-            Looks looks = _looks;
             bool looked = looks != null && looks.Key == store.Key && looks.Round > 0;
             into.HasComing = ask.Coming && looked;
             inSight = Math.Max(inSight, ShowSquares(ask, looks, into));

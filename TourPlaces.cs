@@ -420,6 +420,33 @@ namespace WeatherSurfaces
                 HighLand(into);
                 Fog(into);
                 Plain(into);
+                Showers(into);
+            }
+
+            // (Only when asked for by name.) A shower out of a heap with the sun about it and no lightning; and a range of hills in the morning and another in the evening, to see on which side the heaps stand.
+            private void Showers(List<TourView> into)
+            {
+                if (Best((i, way, up, morning) =>
+                    {
+                        if (up < 0.4f || _air.Layer[i] > 0.2f || _air.Land.Height[i] > 800f || _air.Land.Steep[i] > 0.3f)
+                            return 0f;
+                        Condition c = _view.At(way);
+                        if (c.Low > 0.75f || c.Steady > 0.05f || CellOdds.Charged(ref c, _depth) > 0.03f || c.Air < 8f)
+                            return 0f;
+                        return CellOdds.Of(ref c, _depth).Rain * (1f - c.Low);
+                    }, out Vector3 at))
+                {
+                    Vector3 foot = Stand(at, 9000f, _sun, out Vector3 look);
+                    Put(into, "shower", "A shower in sunshine, without thunder", foot, Highest(foot, look, 3000f) + 250f, Pitched(look, foot, 3f), _sun, at);
+                }
+
+                foreach (bool early in new[] { true, false })
+                {
+                    if (!Best((i, way, up, morning) => morning == early && up > 0.12f && up < 0.5f ? _air.Land.Steep[i] * MathHelper.Clamp(_air.Land.Height[i] / 1500f, 0f, 1f) * (0.2f + _view.At(way).Rising) * (1f - _air.Layer[i]) : 0f, out Vector3 hill))
+                        continue;
+                    Vector3 foot = Stand(hill, 9000f, _sun, out Vector3 look);
+                    Put(into, early ? "rangeam" : "rangepm", early ? "A range of hills in the morning" : "A range of hills in the evening", foot, Highest(foot, look, 4000f) + 300f, Pitched(look, foot, 4f), _sun, hill);
+                }
             }
 
             // How much of the country round a place, up to so far off, lies well under the cloud, 0 to 1: among mountains one sees slopes and no weather.

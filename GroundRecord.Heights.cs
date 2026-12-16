@@ -137,6 +137,16 @@ namespace WeatherSurfaces
             line = Out(up, rise);
         }
 
+        // With the weather model switched off nobody knows how warm it is at any height: what weather set by hand lays, and what goes as
+        // everything does that is wet there, is one amount at every height. So a piece of ground it has moved on keeps no foot and no line
+        // (none under all the ground, and the line over it, or under it where the cover is whole). Left as they were, the peaks stayed
+        // white when all of it had gone, and what the hand laid did not lie under the old foot.
+        private static void Flat(ref float foot, ref float line, float snow)
+        {
+            foot = -Nowhere;
+            line = snow >= 1f ? -Nowhere : Nowhere;
+        }
+
         // Out of all the ground round here it is Nowhere, so that most of the planet's are one of two numbers (which take no room in a file).
         private static float Out(float height, in Rise rise) => height <= rise.Least ? -Nowhere : height >= rise.Most ? Nowhere : height;
 

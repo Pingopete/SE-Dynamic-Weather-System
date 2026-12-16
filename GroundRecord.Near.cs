@@ -486,7 +486,7 @@ namespace WeatherSurfaces
                     GoNear(ask, looks, n, model, nothingFalls, paces);
             for (int n = squares.Length - 1; n >= 0; n--)
                 if (squares[n].There)
-                    Carry(ask.Store, looks, n, lined);
+                    Carry(ask.Store, looks, n, lined, !model && ask.Hand.On && ask.Store.Lined);
         }
 
         private static void GoNear(Ask ask, Looks looks, int n, bool model, bool nothingFalls, in Paces paces)
@@ -507,7 +507,7 @@ namespace WeatherSurfaces
             alone.SnowGoes = ask.HandDries;
             Vector3 camera = ask.Camera;
             float[] wet = one.Wet, snow = one.Snow, dust = one.Dust, foot = one.Foot, line = one.Line;
-            bool lined = model && store.Lined && looks.Surveyed != null;
+            bool lined = model && store.Lined && looks.Surveyed != null, flat = !model && store.Lined;     // (as in Go)
             for (int j = 0; j < Square.Side; j++)
             {
                 int row = one.Y + j;
@@ -536,7 +536,7 @@ namespace WeatherSurfaces
                         here.Dust = Between(looks.Dust, seen, i, j);
                     }
 
-                    if (by <= 0f && here.Rain < Trace && here.Snow < Trace && here.Dust < Trace && wet[at] <= 0f && snow[at] <= 0f && dust[at] <= 0f && (!lined || line[at] >= Nowhere))
+                    if (by <= 0f && here.Rain < Trace && here.Snow < Trace && here.Dust < Trace && wet[at] <= 0f && snow[at] <= 0f && dust[at] <= 0f && (!(lined || flat) || line[at] >= Nowhere))
                         continue;
                     if (model)
                     {
@@ -554,6 +554,8 @@ namespace WeatherSurfaces
                         Step(ref wet[at], ref snow[at], ref dust[at], here, paces);
                     else
                         Step(ref wet[at], ref snow[at], ref dust[at], here, alone);
+                    if (flat)
+                        Flat(ref foot[at], ref line[at], snow[at]);
                     if (lined)
                     {
                         Rise rise = RiseOf(looks, seen, one, i, j);
@@ -593,8 +595,9 @@ namespace WeatherSurfaces
             }
         }
 
-        // What has changed in a square is carried to the cells it covers, on the level above.
-        private static void Carry(Store store, Looks looks, int n, bool lined)
+        // What has changed in a square is carried to the cells it covers, on the level above. (`flat`: with no weather model, where the hand moves
+        // the ground on, which is all of every square: they are of one amount at every height, as the square's own are: Flat.)
+        private static void Carry(Store store, Looks looks, int n, bool lined, bool flat)
         {
             Square one = store.Squares[n], above = n > 0 ? store.Squares[n - 1] : null;
             float[] wet = above == null ? store.Wet : above.Wet, snow = above == null ? store.Snow : above.Snow, dust = above == null ? store.Dust : above.Dust;
@@ -611,6 +614,8 @@ namespace WeatherSurfaces
                 dust[at] = Follows(dust[at], one.Before[from + 2], MeansNow[from + 2]);
                 if (lined && (one.Before[from + 1] != MeansNow[from + 1] || one.BeforeLines[lines] != LinesNow[lines] || one.BeforeLines[lines + 1] != LinesNow[lines + 1]))
                     CarryLines(one, foot, line, snow[at], above == null ? RiseOf(looks, at) : RiseOf(looks, above, column, row), at, i, j);
+                else if (flat)
+                    Flat(ref foot[at], ref line[at], snow[at]);
                 // (Where no snow lies any more nobody knows what wind it came in.)
                 if (above == null && snow[at] <= 0f && (!lined || line[at] >= Nowhere))
                     store.FromE[at] = store.FromN[at] = 0f;
