@@ -80,6 +80,8 @@ namespace WeatherSurfaces
                             Kept();
                         if (Wants("NoNumbers"))
                             NoNumbers();
+                        if (Wants("ModelOff"))
+                            ModelOff();
                     }
 
                     if (Wants("Card"))
@@ -271,6 +273,66 @@ namespace WeatherSurfaces
             Passes(store, camera, far, new GroundRecord.ByHand { On = true, Falls = Materials.Dust, Strength = 0.5f }, 60f, 1f, 1e6f);
             Lying dusted = GroundRecord.At(camera);
             Judge(snowed.Snow > 0.99f && dusted.Dust > 0.45f && dusted.Snow > 0.9f, "snow set by hand lies on it as snow, and dust on that as dust: " + Tell(snowed) + "; then " + Tell(dusted));
+            GroundRecord.Reset();
+        }
+
+        // The weather model switched off after it has laid snow by height. Weather set by hand then falls round the camera, as one
+        // amount at every height, and goes as everything does that is wet here: so where it is handled, nothing may be left on the peaks
+        // when it has gone, and snow laid by hand lies in the valleys too. (Snow lies by height while the model is on: GroundRecord.Heights.cs.)
+        private static void ModelOff()
+        {
+            Say("The weather model switched off after it has laid snow by height:");
+            HalfADay(120, out GroundRecord.Store store, null, null, out _);
+            GroundSurvey survey = GroundSurvey.Of(store.Key);
+            PlanetFrame frame = Planets.Now;
+            const int Wide = GroundRecord.Wide, Tall = GroundRecord.Tall;
+            Func<int, Vector3> way = at =>
+            {
+                double lon = (at % Wide + 0.5) / Wide * Math.PI * 2.0 - Math.PI, lat = (0.5 - (at / Wide + 0.5) / Tall) * Math.PI;
+                return new Vector3((float)(Math.Cos(lat) * Math.Cos(lon)), (float)Math.Sin(lat), (float)(Math.Cos(lat) * Math.Sin(lon)));
+            };
+
+            // (A camera over a cell that is white on its peaks and not where it lies on the whole.)
+            int camera = -1;
+            for (int at = Wide * Tall / 8; at < Wide * Tall * 7 / 8 && camera < 0 && survey != null && store.Lined; at++)
+                if (store.Snow[at] < 0.5f && store.Line[at] < GroundRecord.Nowhere
+                    && GroundRecord.SnowAt(store.Snow[at], store.Foot[at], store.Line[at], survey.Height[at] + survey.Relief[at], 1f) > 0.9f)
+                    camera = at;
+            if (camera < 0)
+            {
+                Judge(false, "there is no cell with snow on its peaks to look at (lined: " + store.Lined + ")");
+                return;
+            }
+
+            Vector3 from = way(camera);
+            double far = frame.Sky.Radius + 2.0;
+            Conditions.Clear();
+            var rain = new GroundRecord.ByHand { On = true, Falls = Materials.Rain, Strength = 0.8f };
+            Passes(store, from, far, rain, 300f, 1f, 120f);
+
+            // (The cells the hand has all of: a little under a third of a radian round the camera.)
+            float most = 0f, least = 1f;
+            int cells = 0;
+            for (int at = 0; at < Wide * Tall; at++)
+            {
+                Vector3 here = way(at);
+                if (Vector3.Dot(here, from) < Math.Cos(0.3))
+                    continue;
+                cells++;
+                most = Math.Max(most, GroundRecord.At(here, survey.Height[at] + survey.Relief[at]).Snow);
+            }
+
+            Judge(cells > 0 && most < 0.02f, "five minutes of rain set by hand take all of the snow off the " + cells + " cells round the camera, the peaks too (the most left on a peak: " + N(most, "0.00") + ")");
+
+            Passes(store, from, far, new GroundRecord.ByHand { On = true, Falls = Materials.Snow, Strength = 1f }, 60f, 1f, 120f);
+            for (int at = 0; at < Wide * Tall; at++)
+            {
+                Vector3 here = way(at);
+                if (Vector3.Dot(here, from) >= Math.Cos(0.3))
+                    least = Math.Min(least, GroundRecord.At(here, survey.Height[at] - survey.Relief[at]).Snow);
+            }
+
+            Judge(least > 0.9f, "and a minute of snow set by hand lies on them, in the valleys too (the least in a valley: " + N(least, "0.00") + ")");
             GroundRecord.Reset();
         }
 
