@@ -193,7 +193,7 @@ namespace WeatherSurfaces
             float cos = Math.Max(Cos[y], 0.05f), pe = 1f / (2f * Step * cos), pn = 1f / (2f * Step), tan = Sin[y] / cos;
             float cu = y > 0 ? 1f : -1f, cd = y < H - 1 ? 1f : -1f;     // over a pole east and north point the other way
             float to = Crossing / R;
-            fixed (float* groundE = GroundE, groundN = GroundN, warm = Warm, conv = Conv, front = Front)
+            fixed (float* groundE = GroundE, groundN = GroundN, warm = Warm, conv = Conv, front = Front, comes = Comes)
                 for (int x = 0; x < W; x++)
                 {
                     int i = x + row, l = ((x - 1) & (W - 1)) + row, r = ((x + 1) & (W - 1)) + row, u = ((x + tu) & (W - 1)) + up * W, d = ((x + td) & (W - 1)) + down * W;
@@ -203,6 +203,7 @@ namespace WeatherSurfaces
                     float f = -(tx * tx * ux + ty * ty * vy + tx * ty * (vx + uy)) * to / (s2 + 1f);
                     // Sharp: against a hundred and fifty degrees a radian, four times what the climate has by itself.
                     front[i] = f > 0f ? f * s2 / (s2 + 150f * 150f) : 0f;
+                    float cold = (groundE[i] * tx + groundN[i] * ty) * to; comes[i] = cold > 0f ? cold : 0f;
                 }
         }
 
