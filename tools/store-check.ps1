@@ -1241,6 +1241,8 @@ static class StoreCheck
 
             // At a time speed of 1 the next step is a minute away. What has been set in the menu a second before has to be in what is kept all the same.
             // (One step further each time: every second of them is one after which the state is copied anyhow.)
+            // (And one of the new weather's own controls with it, where the build has them. They are the owner's and not the world's, and so not in the file: the steps taken again have to go by them as they stand.)
+            FieldInfo control = typeof(WeatherState).GetField("ModelRising", BindingFlags.Public | BindingFlags.Static);
             float deep = WeatherState.WeatherDepth;
             int same = 0;
             float[] moved = { 1.15f, 1.3f, 1.1f, 0.9f, 1.2f, 1f };
@@ -1251,6 +1253,7 @@ static class StoreCheck
                 WeatherState.SkySpeed = 1f;
                 WeatherMap.TestPass(1.5);
                 WeatherState.WeatherDepth = deep * by;
+                if (control != null) control.SetValue(null, 2f - by);
                 WeatherMap.TestPass(1.5);
                 shown = WeatherMap.TestShown();
                 cells = WeatherMap.TestCells(place, out lines);
@@ -1259,7 +1262,7 @@ static class StoreCheck
                 AnotherInHand();
                 if (WeatherMap.TestCome() && WeatherMap.TestShown() == shown && WeatherMap.TestCells(place, out back) == cells) same++;
             }
-            Expect("at a time speed of 1, the weather's depth moved in the menu and the planet left a second later: it is seen as it was, with the same cells (" + same + " times of " + moved.Length + ")", same == moved.Length);
+            Expect("at a time speed of 1, the weather's depth" + (control != null ? " and how hard air rises" : "") + " moved in the menu and the planet left a second later: it is seen as it was, with the same cells (" + same + " times of " + moved.Length + ")", same == moved.Length);
             WeatherState.SkySpeed = 240f;
             Leave();
             WeatherMap.TestLeave();
