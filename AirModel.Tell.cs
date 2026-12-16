@@ -93,7 +93,7 @@ namespace WeatherSurfaces
 
                     c.WindE = east; c.WindN = north;
                     c.ShearE = _upE[i] - 0.75f * east; c.ShearN = _upN[i] - 0.75f * north;
-                    c.Press = (PressLow[i] + _dips[i]) * 1000f;
+                    c.Press = Math.Max(Math.Min((PressLow[i] + _dips[i]) * 1000f, 100f), -100f);       // (held to its range: with every control at its most a low went a little past it)
                     cells[i] = c;
                 }
             });

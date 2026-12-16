@@ -59,8 +59,8 @@ namespace WeatherSurfaces
         public static float SteadyFrom = 0.18f, SteadyBy = 2.2f;    // broad lift where steady rain begins, and how fast it comes to full
     }
 
-    /// <summary>The owner's hand on the mechanisms: each 1 as the planet gives it, 0 for none of it.</summary>
-    internal sealed class AirControls
+    /// <summary>The owner's hand on the mechanisms: each 1 as the planet gives it, 0 for none of it. (They come in by Take: AirControls.cs.)</summary>
+    internal sealed partial class AirControls
     {
         public float Moisture = 1f, Rising = 1f, Lid = 1f, Instability = 1f, Dust = 1f, Wind = 1f, Spin = 1f, LowsLikely = 1f, LowsSize = 1f, LowsStrength = 1f, High = 1f, Rain = 1f, Heat = 1f;
     }
