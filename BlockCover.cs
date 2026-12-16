@@ -198,21 +198,25 @@ namespace WeatherSurfaces
                 float[] plain = _plain[part], let = _let[part];
                 if (plain == null && let == null)
                     return 0f;
-                float most = 0f;
+                float most = 0f, mostPlain = 0f;
                 for (int side = 0; side < 3; side++)
                 {
-                    float sum = 0f;
+                    float sum = 0f, sumPlain = 0f;
                     for (int n = 2 * side * Squares; n < (2 * side + 1) * Squares; n++)
                     {
-                        float one = 1f - (plain == null ? 1f : 1f - Math.Min(plain[n], 1f)) * (let == null ? 1f : let[n]);
-                        float other = 1f - (plain == null ? 1f : 1f - Math.Min(plain[n + Squares], 1f)) * (let == null ? 1f : let[n + Squares]);
-                        sum += Math.Max(one, other);
+                        float one = plain == null ? 0f : Math.Min(plain[n], 1f), other = plain == null ? 0f : Math.Min(plain[n + Squares], 1f);
+                        sumPlain += Math.Max(one, other);
+                        sum += Math.Max(1f - (1f - one) * (let == null ? 1f : let[n]), 1f - (1f - other) * (let == null ? 1f : let[n + Squares]));
                     }
 
                     most = Math.Max(most, sum / Squares);
+                    mostPlain = Math.Max(mostPlain, sumPlain / Squares);
                 }
 
-                return most;
+                // A part that solid faces cover half of is solid. A sloping plate or pane goes through two or three parts of a column, each with a
+                // share of it: taken as shares, one after the other, they would let a quarter of the rain through it. Of the parts it goes
+                // through, one has at least half of it. (A beam of ten centimetres covers a sixth of its part, and is a share still.)
+                return mostPlain >= 0.45f ? 1f : most;
             }
 
             /// <summary>The block's cells, two words each, from its lowest one on, x fastest.</summary>
