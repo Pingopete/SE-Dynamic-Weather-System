@@ -5,6 +5,7 @@ using System.Globalization;
 using System.IO;
 using System.Threading.Tasks;
 using Sandbox;
+using Sandbox.Definitions;
 using Sandbox.Engine.Utils;
 using Sandbox.Game.Entities;
 using Sandbox.Game.Entities.Planet;
@@ -14,8 +15,11 @@ using Sandbox.Game.Screens;
 using Sandbox.Game.Screens.Helpers;
 using Sandbox.Game.World;
 using Sandbox.Graphics.GUI;
+using VRage;
 using VRage.Game;
 using VRage.Game.Entity;
+using VRage.ObjectBuilders;
+using VRage.ObjectBuilders.Private;
 using VRageMath;
 using VRageRender;
 
@@ -76,6 +80,7 @@ namespace WeatherSurfaces
         {
             _left = MySession.Static;
             _stoodSince = -1.0;
+            _held = null;
             // (The game's own switch for a tool that tests it. All it does: no fading in from black for five seconds after a world is loaded, and no note on the screen about each picture.)
             MyFakes.TESTING_TOOL_PLUGIN = true;
             MySandboxGame.Static.Invoke(() => MySessionLoader.LoadSingleplayerSession(world), "WeatherSurfaces.GameTest");
@@ -117,10 +122,35 @@ namespace WeatherSurfaces
             session.AdminSettings |= Safe;
             session.RemoteAdminSettings.TryGetValue(Sync.MyId, out AdminSettingsEnum had);
             session.RemoteAdminSettings[Sync.MyId] = had | Safe;
+            Wake(session);
             if (MySandboxGame.IsPaused)
                 MySandboxGame.IsPaused = false;
             Perf.Enabled = true;        // (the plugin's own timers, which are off in an ordinary game)
         }
+
+        // Gives the player a body, if there is none. (A world nobody has begun in has none: the game then shows its screen for choosing where to begin, and pauses behind it.)
+        private static void Wake(MySession session)
+        {
+            MyPlayer player = session.LocalHumanPlayer;
+            if (player == null || session.LocalCharacter != null && !session.LocalCharacter.IsDead)
+                return;
+            MyPlanet home = null;
+            List<MyPlanet> all = MyPlanets.GetPlanets();
+            if (all != null)
+                foreach (MyPlanet planet in all)
+                    if (planet.HasAtmosphere && (home == null || Homely(planet) > Homely(home)))
+                        home = planet;
+            if (home == null)
+                throw new TestFailure("there is no planet with air in this world to put the player on");
+            Vector3D centre = home.PositionComp.GetPosition(), sun = MySector.DirectionToSunNormalized, across = Vector3D.CalculatePerpendicularVector(sun), way = Vector3D.Normalize(sun + across * 0.6), over = centre + way * (home.MaximumRadius + 10.0);
+            Vector3D ground = home.GetClosestSurfacePointGlobal(ref over);
+            player.SpawnAt(MatrixD.CreateWorld(ground + way * 0.5, Vector3D.CalculatePerpendicularVector(way), way), Vector3.Zero, null, null);
+            session.Players.RespawnComponent?.CloseRespawnScreen();
+            Plugin.Log("Game test: nobody stood in this world; the player was put on " + home.StorageName + ".");
+        }
+
+        // (The planet most like home: the one made after the earth, else the biggest.)
+        private static double Homely(MyPlanet planet) => planet.AverageRadius + (planet.StorageName.StartsWith("EarthLike", StringComparison.OrdinalIgnoreCase) ? 1e9 : 0.0);
 
         public override void Save()
         {
@@ -247,6 +277,7 @@ namespace WeatherSurfaces
 
         private static readonly string[] AtHome = { "start", "me", "grid", "slope" };
 
+        private Spot _held;                 // where the camera was last put, and is to stay
         private TestScene _scene;
         private int _stage;
         private bool _sent;
@@ -372,8 +403,20 @@ namespace WeatherSurfaces
             return best ?? throw new TestSkipped("there is no planet \"" + _scene.Planet + "\" in this world");
         }
 
-        private static void Put(Spot spot)
+        public override void Hold()
         {
+            MySession session = MySession.Static;
+            if (session == null || _held == null)
+                return;
+            if (session.CameraController != MySpectatorCameraController.Static || Vector3D.DistanceSquared(MySpectatorCameraController.Static.Position, _held.At) > 1e-4)
+                Put(_held);
+            if (MySandboxGame.IsPaused)
+                MySandboxGame.IsPaused = false;
+        }
+
+        private void Put(Spot spot)
+        {
+            _held = spot;
             MySpectatorCameraController camera = MySpectatorCameraController.Static;
             // (Fixed: what the mouse and the keys do does not move it.)
             MySession.Static.SetCameraController(MyCameraControllerEnum.SpectatorFixed, null, spot.At);
@@ -621,6 +664,114 @@ namespace WeatherSurfaces
             if (Vector3D.Dot(from - under, up) < 2.0)
                 from = under + up * 2.0;
             return new Spot { At = from, Look = Vector3D.Normalize(best + up * 1.0 - from), Up = up };
+        }
+
+        // ---- something for the rain to fall on ----------------------------------------------------------------------
+
+        // Blocks of the game itself, each one cell big. What stands on the floor is in rows from the back (away from the camera) to the front.
+        private const string Plain = "MyObjectBuilder_CubeBlock/LargeBlockArmorBlock", Heavy = "MyObjectBuilder_CubeBlock/LargeHeavyBlockArmorBlock", Sloped = "MyObjectBuilder_CubeBlock/LargeBlockArmorSlope", Corner = "MyObjectBuilder_CubeBlock/LargeBlockArmorCorner",
+            Crate = "MyObjectBuilder_CargoContainer/LargeBlockSmallContainer", Seat = "MyObjectBuilder_Cockpit/LargeBlockCockpitSeat", Glass = "MyObjectBuilder_CubeBlock/LargeWindowSquare", Walk = "MyObjectBuilder_CubeBlock/LargeSteelCatwalk";
+
+        public override void Stand()
+        {
+            PlanetFacts planet = Planets.Now.Sky;
+            MySession session = MySession.Static;
+            if (planet == null || session.LocalCharacter == null)
+                throw new TestSkipped("there is no ground here to stand on, or nobody to stand on it");
+            Spot eye = Here_();
+            Vector3D up = Vector3D.Normalize(eye.At - planet.Centre);
+            Vector3D Flat(Vector3D v, Vector3D by)
+            {
+                Vector3D flat = v - by * Vector3D.Dot(v, by);
+                return flat.LengthSquared() > 1e-6 ? Vector3D.Normalize(flat) : Vector3D.CalculatePerpendicularVector(by);
+            }
+
+            Vector3D Ground(Vector3D place)
+            {
+                Vector3D way = Vector3D.Normalize(place - planet.Centre);
+                return planet.Centre + way * Surface(planet, way);
+            }
+
+            // The levelest place before the camera.
+            Vector3D ahead = Flat(eye.Look, up), side = Vector3D.Cross(ahead, up), best = Vector3D.Zero;
+            double least = double.MaxValue, highest = 0.0;
+            foreach (double off in new[] { 16.0, 24.0, 34.0, 48.0, 70.0, 100.0 })
+                for (int k = -3; k <= 3; k++)
+                {
+                    Vector3D there = Ground(eye.At + (ahead * Math.Cos(k * 0.25) + side * Math.Sin(k * 0.25)) * off);
+                    double middle = Vector3D.Distance(there, planet.Centre), low = middle, high = middle;
+                    for (int c = 0; c < 8; c++)
+                    {
+                        double ground = Vector3D.Distance(Ground(there + (ahead * Math.Cos(c * Math.PI / 4.0) + side * Math.Sin(c * Math.PI / 4.0)) * 8.0), planet.Centre);
+                        low = Math.Min(low, ground);
+                        high = Math.Max(high, ground);
+                    }
+
+                    if (high - low + off * 0.02 >= least)
+                        continue;
+                    least = high - low + off * 0.02;
+                    best = there;
+                    highest = high;
+                }
+
+            Vector3D stands = Vector3D.Normalize(best - planet.Centre), away = Flat(best - eye.At, stands);
+            const double Cell = 2.5;
+            var grid = MyObjectBuilderSerializerKeen.CreateNewObject<MyObjectBuilder_CubeGrid>();
+            // (The floor's upper side is a hand over the highest ground under it.)
+            grid.PositionAndOrientation = new MyPositionAndOrientation(planet.Centre + stands * (highest + 0.1 - Cell / 2.0), (Vector3)away, (Vector3)stands);
+            grid.GridSizeEnum = MyCubeSize.Large;
+            grid.IsStatic = true;
+            grid.CreatePhysics = true;
+            grid.PersistentFlags |= MyPersistentEntityFlags2.Enabled | MyPersistentEntityFlags2.InScene;
+            grid.EntityId = MyEntityIdentifier.AllocateId();
+            grid.DisplayName = "Weather Surfaces test";
+            long owner = session.LocalHumanPlayer?.Identity?.IdentityId ?? 0L;
+            string missing = "";
+            void Block(string what, int x, int y, int z, Color paint)
+            {
+                if (!MyDefinitionId.TryParse(what, out MyDefinitionId id) || MyDefinitionManager.Static.GetCubeBlockDefinition(id) == null || !(MyObjectBuilderSerializerKeen.CreateNewObject(id) is MyObjectBuilder_CubeBlock block))
+                {
+                    missing += " " + what;
+                    return;
+                }
+
+                block.EntityId = MyEntityIdentifier.AllocateId();
+                block.Min = new Vector3I(x, y, z);
+                block.ColorMaskHSV = paint.ColorToHSVDX11();
+                block.BuiltBy = owner;
+                block.Owner = owner;
+                grid.CubeBlocks.Add(block);
+            }
+
+            Color[] paints = { Color.White, new Color(140, 140, 140), new Color(150, 30, 25), new Color(35, 60, 130), new Color(200, 165, 40), new Color(25, 25, 25), new Color(60, 100, 50) };
+            for (int x = -3; x <= 3; x++)
+                for (int z = -2; z <= 1; z++)
+                    Block(Plain, x, 0, z, paints[x + 3]);
+            string[] back = { Plain, Sloped, Heavy, Glass }, middle_ = { Corner, Crate, Walk, Seat };
+            for (int n = 0; n < 4; n++)
+            {
+                Block(back[n], n - 3, 1, -2, paints[n]);
+                Block(middle_[n], n - 3, 1, 0, paints[(n + 2) % 7]);
+            }
+
+            // A roof on three legs over the rest: under it no rain falls.
+            foreach (Vector3I leg in new[] { new Vector3I(1, 1, -2), new Vector3I(3, 1, -2), new Vector3I(3, 1, 0) })
+                Block(Plain, leg.X, leg.Y, leg.Z, paints[1]);
+            for (int x = 1; x <= 3; x++)
+                for (int z = -2; z <= 0; z++)
+                    Block(Plain, x, 2, z, paints[1]);
+            if (MyEntities.CreateFromObjectBuilderAndAdd(grid, false) == null)
+                throw new TestFailure("the blocks could not be put up");
+            if (missing.Length > 0)
+                Plugin.Log("Game test: this game has not these blocks:" + missing + ".");
+
+            // The player before them, looking at the camera.
+            MyEntity me = session.LocalCharacter;
+            Vector3D feet = Ground(best - away * (Cell * 2.0 + 2.5));
+            MatrixD standing = MatrixD.CreateWorld(feet + Vector3D.Normalize(feet - planet.Centre) * 0.3, Flat(eye.At - feet, Vector3D.Normalize(feet - planet.Centre)), Vector3D.Normalize(feet - planet.Centre));
+            me.PositionComp.SetWorldMatrix(ref standing);
+            if (me.Physics != null)
+                me.Physics.LinearVelocity = Vector3.Zero;
         }
 
         public override string Here()

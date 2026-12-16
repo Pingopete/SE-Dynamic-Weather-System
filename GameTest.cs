@@ -33,7 +33,8 @@ namespace WeatherSurfaces
         public readonly List<string> Set = new List<string>();      // key=value, laid over the settings the test began with
         public string Line = "";                                    // as it was written
 
-        private static readonly string[] Doings = { "", "save-load", "hot-reload" };
+        // After the scene's pictures. stand: the player and a few blocks are put on the ground before the camera, for the scenes after it to look at.
+        private static readonly string[] Doings = { "", "stand", "save-load", "hot-reload" };
 
         /// <summary>Reads what stands after the word "scene". Null, and what is wrong, if any of it is not of the form.</summary>
         public static TestScene Read(string line, out string wrong)
@@ -330,8 +331,14 @@ namespace WeatherSurfaces
         /// <summary>The plugin's own part: its shaders are checked, the weather of the planet is there.</summary>
         public abstract string WeatherStands();
 
-        /// <summary>No autosave, no damage, not paused.</summary>
+        /// <summary>No autosave, no damage, not paused; and somebody stands in the world.</summary>
         public abstract void MakeSafe();
+
+        /// <summary>At every update of a scene: the camera stays where the scene has put it, whatever the game does with it.</summary>
+        public abstract void Hold();
+
+        /// <summary>Puts the player, and a few blocks, on the ground before the camera.</summary>
+        public abstract void Stand();
 
         public abstract string Settings();
 
@@ -460,6 +467,8 @@ namespace WeatherSurfaces
                 string box = _hands.Box();
                 if (box != null)
                     throw new TestFailure("the game says: " + box.Replace("\r", "").Replace("\n", " "));
+                if (_at > 0)
+                    _hands.Hold();
                 goes = _work.MoveNext();
                 if (goes)
                     _waits = _work.Current ?? "";
@@ -559,6 +568,17 @@ namespace WeatherSurfaces
             return Until(() => _hands.PictureThere(file), PictureMost);
         }
 
+        // The same wait, with the camera flying on meanwhile if the scene says so. (The game makes sixty updates in a second of its own time.)
+        private IEnumerable<string> InFlight(TestScene scene, IEnumerable<string> waiting)
+        {
+            foreach (string waits in waiting)
+            {
+                if (scene.Fly > 0.0)
+                    _hands.Fly(scene.Fly / 60.0);
+                yield return waits;
+            }
+        }
+
         private IEnumerator<string> Shows(TestScene scene)
         {
             Say(F("scene {0} of {1}: {2}", _at, _order.Scenes.Count, scene.Line));
@@ -575,38 +595,32 @@ namespace WeatherSurfaces
                 yield return waits;
 
             _hands.Count(true);
-            double until = _hands.Now + scene.Measure;
-            while (_hands.Now < until)
-            {
-                // (The game makes sixty updates a second of its own time.)
-                if (scene.Fly > 0.0)
-                    _hands.Fly(scene.Fly / 60.0);
-                yield return "the measuring";
-            }
-
+            foreach (string waits in InFlight(scene, Rest(scene.Measure, "the measuring")))
+                yield return waits;
             _hands.Count(false);
             string first = "";
             for (int n = 0; n < scene.Pictures; n++)
             {
                 string file = File(scene, scene.Pictures > 1 ? "-" + (n + 1) : "");
                 first = first.Length > 0 ? first : Path.GetFileName(file);
-                // (In flight the picture is of a moment of the flight.)
-                foreach (string waits in Pictured(file))
-                {
-                    if (scene.Fly > 0.0)
-                        _hands.Fly(scene.Fly / 60.0);
+                foreach (string waits in InFlight(scene, Pictured(file)))
                     yield return waits;
-                }
-
                 if (n + 1 < scene.Pictures)
-                    foreach (string waits in Rest(scene.Every, "the next picture"))
+                    foreach (string waits in InFlight(scene, Rest(scene.Every, "the next picture")))
                         yield return waits;
             }
 
             Row(scene, _hands.Counted(), first);
             Sound(scene);
 
-            if (scene.Do == "save-load")
+            if (scene.Do == "stand")
+            {
+                _hands.Stand();
+                foreach (string waits in Rest(4.0, "the player to stand"))
+                    yield return waits;
+                Sound(scene);
+            }
+            else if (scene.Do == "save-load")
             {
                 _sky = _hands.Sky();
                 Say("  saving the world, and loading it again");

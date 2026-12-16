@@ -14,7 +14,7 @@ namespace WeatherSurfaces
     internal sealed class MadeUpHands : TestHands
     {
         public double Clock;
-        public bool RealTime;                                   // the stand-in for the game runs by the computer's clock
+        public double Speed;                                    // 0: the check turns the clock. Otherwise (the stand-in for the game) the computer does, and it goes so many times as fast
         public string Goes = "well";                            // well, box, noworld, error, othersky, noreload, nopicture, unsafe
         public readonly List<string> Did = new List<string>();
         public bool Ended, ReloadAsked;
@@ -25,12 +25,12 @@ namespace WeatherSurfaces
         private string _place = "0,0,0;0,0,-1;0,1,0";
         private string _settings = "";
 
-        public override double Now => RealTime ? Stopwatch.GetTimestamp() / (double)Stopwatch.Frequency : Clock;
+        public override double Now => Speed > 0.0 ? Stopwatch.GetTimestamp() / (double)Stopwatch.Frequency * Speed : Clock;
         public override bool AtMenu => Now >= MenuAt;
         public double MenuAt;
 
         private string Busy(string what) => Now < _busyUntil ? what : null;
-        private void Takes(double seconds) => _busyUntil = Now + (RealTime ? seconds / 20.0 : seconds);
+        private void Takes(double seconds) => _busyUntil = Now + seconds;
 
         public override string Box()
         {
@@ -43,12 +43,18 @@ namespace WeatherSurfaces
         public override void Load(string world)
         {
             Did.Add("load " + Path.GetFileName(world));
-            Takes(Goes == "noworld" ? 1e9 : 80.0);
+            Takes(Goes == "noworld" ? 1e9 : Speed > 0.0 ? 2.0 : 80.0);
         }
 
         public override string WorldStands() => Busy("the world to be loaded");
         public override string WeatherStands() => Busy("the weather");
         public override void MakeSafe() => Did.Add("safe");
+        public override void Stand() => Did.Add("stand");
+
+        public override void Hold()
+        {
+        }
+
         public override string Settings() => "cloudScale=8\nnewWeather=1\n";
 
         public override string Settings(string all, List<string> more)
@@ -83,7 +89,7 @@ namespace WeatherSurfaces
             Flown += metres;
         }
 
-        public double Flown, FlownBefore;       // metres: in all, and up to the end of the measuring
+        public double Flown;        // metres
 
         public override void Picture(string file)
         {
@@ -318,7 +324,7 @@ namespace WeatherSurfaces
 
         private static readonly string[] Scenes =
         {
-            "plain place=plain settle=5 measure=3 set=cloudScale:8", "odd place=same set=noSuchSetting:1", "mist place=fog", "deck place=deck fly=100 measure=4 pictures=2", "again place=start do=save-load", "reload place=start do=hot-reload", "last place=low pictures=0"
+            "plain place=plain settle=5 measure=3 set=cloudScale:8", "odd place=same set=noSuchSetting:1", "mist place=fog", "deck place=deck fly=100 measure=4 pictures=2 do=stand", "again place=start do=save-load", "reload place=start do=hot-reload", "last place=low pictures=0"
         };
 
         private static void Runs(string work)
@@ -330,12 +336,13 @@ namespace WeatherSurfaces
             Must(hands.Ended && hands.Did[hands.Did.Count - 1] == "exit", "the game is asked to end, after the verdict");
             Must(table.Contains("plain ") && table.Contains("deck ") && table.Contains("last ") && table.Contains("(not shown"), "the table has a line for every scene");
             Must(progress.Contains("does not know noSuchSetting"), "a setting nobody knows is told");
+            Must(hands.Did.Contains("stand") && hands.Did.IndexOf("stand") > hands.Did.IndexOf("picture 04-deck-2.png"), "the player was put before the camera, after the pictures of the scene that asked for it");
             Must(hands.Did.Contains("save") && hands.Load_ == 2, "the world was saved and loaded again, and the plugin reloaded");
             Must(hands.Did.FindAll(d => d == "load A world").Count == 2, "the world was loaded twice in all");
             string folder = Path.Combine(work, "out-well");
             string[] pictures = Directory.GetFiles(folder, "*.png");
             Must(pictures.Length == 8 && File.Exists(Path.Combine(folder, "04-deck-2.png")) && File.Exists(Path.Combine(folder, "05-again-after.png")) && File.Exists(Path.Combine(folder, "06-reload-after.png")), "eight pictures, by the scenes' names");
-            Must(hands.Flown > 100.0 && Math.Abs(hands.FlownBefore - 400.0) < 40.0, "a flight of 4 s at 100 m/s goes 400 m (" + hands.FlownBefore.ToString("0", CultureInfo.InvariantCulture) + ")");
+            Must(Math.Abs(hands.Flown - 600.0) < 15.0, "a flight at 100 m/s through 4 s of measuring, two pictures of half a second and the second between them goes 600 m (" + hands.Flown.ToString("0", CultureInfo.InvariantCulture) + ")");
             string[] rows = File.ReadAllLines(Path.Combine(folder, "table.csv"));
             Must(rows.Length == 7 && rows[1].Contains(",400,10.375,40.000,40.000,9.000,4.000,0.500,0.500,"), "the numbers in it are the ones that were put in: " + (rows.Length > 1 ? rows[1] : "no line"));
             Must(File.ReadAllText(Path.Combine(folder, "parts.csv")).Contains("plain,clouds,3.0000"), "and so are the parts of our own drawing");
@@ -374,8 +381,6 @@ namespace WeatherSurfaces
             while (GameTest.Goes(data, () => hands) && !hands.Ended && updates++ < 200000)
             {
                 hands.Clock += 1.0 / 60.0;
-                if (hands.Flown > 0.0 && hands.FlownBefore == 0.0 && hands.Did[hands.Did.Count - 1] == "counted")
-                    hands.FlownBefore = hands.Flown;
                 if (!hands.ReloadAsked)
                     continue;
                 // (As the bootstrap does it: the copy that asked is not called again, and another one is.)
@@ -395,12 +400,12 @@ namespace WeatherSurfaces
 
         /// <summary>
         /// Stands in for the game when the script itself is tried: a program that is started with the game's own arguments, finds the order the
-        /// script has written and runs the test by the computer's clock in the made-up game, quickly. `how`: well; hang (it stops answering in the middle); crash (it
+        /// script has written and runs the test in the made-up game, on a clock that goes five times as fast. `how`: well; fails (a part of the plugin stops); hang (it stops answering in the middle); crash (it
         /// falls over in the middle); stays (it does not go when it is asked to); deaf (the plugin never takes the order). The program ends by being stopped, as the real one does.
         /// </summary>
         public static void StandIn(string how, string dataFolder)
         {
-            var hands = new MadeUpHands { RealTime = true, Goes = how == "fails" ? "error" : "well" };
+            var hands = new MadeUpHands { Speed = 5.0, Goes = how == "fails" ? "error" : "well" };
             hands.MenuAt = hands.Now + 1.0;
             int updates = 0;
             if (how != "deaf")

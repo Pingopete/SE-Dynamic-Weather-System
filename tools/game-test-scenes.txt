@@ -1,0 +1,34 @@
+# What tools\game-test.ps1 shows in the real game, one scene a line: a name, and then what it is, as key=value. What stands after a # is for people.
+#
+#   place=    where the camera goes: start (where the player stands), me (the player), grid (the nearest blocks), slope (the nearest steep ground), same (it stays where the scene before was), at (with at=x,y,z and look=x,y,z);
+#             or a place that is looked for in the weather of that moment, by the names that tools\tour.ps1 uses: plain low planet equator rain fog infog high desert pole cold warm, and two more: deck (over a closed deck of cloud)
+#             and wettest (where it rains the most). Several, with a | between them: the first that there is.
+#   planet=   a part of a planet's name (_ for a blank), or other: the nearest other one that has air. If not given: the planet the player is on.
+#   over=     metres over the ground, in place of the height the place comes with.
+#   time=     the hour by the sun at that place (0 to 24), or asis. If not given: the light the place wants to be seen in.
+#   set=      settings for this scene alone, key:value,key:value (the names are those of settings.txt).
+#   settle=   seconds before the measuring (12).   measure=  seconds of measuring (8).   fly=  metres a second, at the same height, while it measures and takes pictures.
+#   pictures= how many (1).   every=  seconds between them (1).
+#   do=       after the pictures. stand: puts the player and a few blocks on the ground before the camera, for the scenes after this one to look at. save-load: saves the world, loads it again and looks whether the sky is
+#             the same. hot-reload: the same with the plugin reloaded.
+# A line that begins with "settings" holds for the whole test. (The rest of the settings are the player's own, as they are at the start.)
+#
+# This is the first list: does it run, does it look like the pictures made outside the game, and what does it cost in the dry, above cloud and in the rain, at the draw scale the owner plays at. Some eight minutes with the start of
+# the game and the loading of the world.
+
+settings newWeather:1 cloudScale:8 cloudFrames:1 skyShow:0
+
+dry        place=plain settle=20                             # the ground to the horizon in fair weather
+without    place=same set=skyModel:0,ownAir:0 settle=6       # the same place without our sky: what the game costs by itself
+deck       place=deck                                        # over a closed deck
+low        place=low                                         # the planet from forty kilometres
+orbit      place=planet                                      # and from orbit
+storm      place=equator                                     # a storm at the equator, from the side
+rain       place=rain|wettest do=stand                       # under the rain; then the player and some blocks are put there
+blocks     place=grid settle=25                              # blocks in that rain,
+player     place=me settle=5                                 # the player in it,
+slope      place=slope settle=8                              # and steep ground
+fog        place=infog|fog
+flight     place=deck|plain fly=150 pictures=3 every=0.5     # in flight
+dry-again  place=plain settle=10                             # the same cost as at the start?
+old        place=same set=newWeather:0 settle=20             # the old weather at that place. (Take this line out together with the old weather.)
