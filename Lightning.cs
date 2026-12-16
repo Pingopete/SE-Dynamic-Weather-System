@@ -37,6 +37,7 @@ namespace WeatherSurfaces
             public float Stretch;           // how drawn out it is against the usual: its strokes that much further apart and slower to die away
             public int Strokes;
             public bool Bolt, Heard, Across;
+            public bool Known;              // in a storm of the new weather
             public System.Threading.Tasks.Task<ThunderSynth.Made> Sound;       // its thunder, being made or made (null: the game's own is used)
             public Vector3 Hue;             // its own colour at full saturation
         }
@@ -45,6 +46,7 @@ namespace WeatherSurfaces
         {
             public Vector3D Ground, Cloud;      // (a storm of the new weather: both are the middle of its cloud's base)
             public float Strength;
+            public float Often;                 // how much of the lightning is made here: its strength, and for a storm of the new weather less the further off it is
             public long Seen;
             public float Wide, Tall;            // a storm of the new weather: how wide its tower is from its middle, and how high it stands over the base, metres; 0: of the old
             public Vector3 Lean, Up;            // how far it leans, metres sideways for each metre up; and which way is up there
@@ -79,8 +81,16 @@ namespace WeatherSurfaces
         private static bool _ofStorms;
         private static long _asked;
         private static double _clockRate;
-        private static readonly Storm[] Storms = new Storm[24];
-        private static readonly Vector3D[] StormBases = new Vector3D[24];
+        private static readonly Storm[] Storms = new Storm[64];
+        private static readonly Vector3D[] StormBases = new Vector3D[64];
+
+        // How much of a storm's lightning is seen so many metres off, 1 close by: from far away only the strongest of its flashes are, the rest is lost in its own cloud, behind others and beyond
+        // the planet's edge. So much fewer are made there. (Half at nine kilometres under the stock planet's sky, a tenth at the edge of what is asked for, which is as far as its top can be seen.)
+        internal static double Seen(double far)
+        {
+            double half = 0.3 * Resolved.Now.Planet.LightningReach, away = far / half;
+            return 1.0 / (1.0 + away * away);
+        }
 
         // Twice a second: every storm in reach, as strong as it is now. None is remembered from before: they are known, not found.
         private static void StormsInReach(Vector3D camera, double within, long now)
@@ -95,7 +105,11 @@ namespace WeatherSurfaces
             {
                 float strength = MathHelper.Clamp(Storms[n].Charge * reach, 0f, 1f);
                 if (strength >= 0.02f)
-                    Spots.Add(new Spot { Ground = StormBases[n], Cloud = StormBases[n], Strength = strength, Seen = now, Wide = Storms[n].Radius, Tall = Storms[n].Height, Lean = Storms[n].Lean, Up = Storms[n].Way });
+                    Spots.Add(new Spot
+                    {
+                        Ground = StormBases[n], Cloud = StormBases[n], Strength = strength, Seen = now, Wide = Storms[n].Radius, Tall = Storms[n].Height, Lean = Storms[n].Lean, Up = Storms[n].Way,
+                        Often = strength * (float)Seen(Math.Max(Vector3D.Distance(StormBases[n], camera) - Storms[n].Radius, 0.0)),
+                    });
             }
         }
 
@@ -108,7 +122,7 @@ namespace WeatherSurfaces
             found = Spots.Count;
             float all = 0f;
             foreach (Spot spot in Spots)
-                all += spot.Strength;
+                all += spot.Often;
             return all;
         }
 
@@ -176,7 +190,7 @@ namespace WeatherSurfaces
                     if (strength < 0.05f)
                         continue;
 
-                    var spot = new Spot { Ground = ground, Cloud = cloud, Strength = strength, Seen = now };
+                    var spot = new Spot { Ground = ground, Cloud = cloud, Strength = strength, Often = strength, Seen = now };
                     if (Spots.Count < 24)
                         Spots.Add(spot);
                     else
@@ -189,7 +203,7 @@ namespace WeatherSurfaces
                     if (Seconds(Spots[i].Seen, now) > 30.0)
                         Spots.RemoveAt(i);
                     else
-                        all += Spots[i].Strength;
+                        all += Spots[i].Often;
                 }
 
                 // How often: one storm at its fiercest flashes every few seconds; a weak one, now and then.
@@ -199,9 +213,19 @@ namespace WeatherSurfaces
                 // above; ten times faster, ten times as often. (Not below a quarter, nor past forty times.)
                 double pace = MathHelper.Clamp(WeatherState.SkySpeed / 120f, 0.25f, 40f);
                 double rate = WeatherState.Held ? 0.0 : storms ? FlashRate(setting, all, _clockRate) : setting * Math.Min(all, 6f) / 12.0 * pace;       // (none while the weather is held with the game paused)
+                // (No more than a dozen at once. In the new weather that is of those that shine just now: those whose thunder is still on its way were counted with them, for up to a minute, and
+                // a few far storms were enough to keep the one overhead from flashing. There are never more than some dozens of them.)
                 int lit;
                 lock (Sync)
+                {
                     lit = Flashes.Count;
+                    if (storms && lit < 60)
+                    {
+                        lit = 0;
+                        foreach (Flash flash in Flashes)
+                            lit += Seconds(flash.Start, now) < flash.Lasts ? 1 : 0;
+                    }
+                }
 
                 if (all > 0f && lit < 12 && Rng.NextDouble() < rate * dt)
                 {
@@ -210,7 +234,7 @@ namespace WeatherSurfaces
                     foreach (Spot spot in Spots)
                     {
                         chosen = spot;
-                        pick -= spot.Strength;
+                        pick -= spot.Often;
                         if (pick <= 0.0)
                             break;
                     }
@@ -290,6 +314,7 @@ namespace WeatherSurfaces
                         Stretch = stretch,
                         Bolt = bolt,
                         Across = across,
+                        Known = chosen.Wide > 0f,
                         // Its colour. The channel is white-hot air and by itself nearly white, a little to the blue. What is seen
                         // is usually bluer: the blue of the light gets through air and rain best, and glowing nitrogen adds
                         // blue and violet of its own. Most flashes are blue-white; a good many are plainly violet (commonest
@@ -569,7 +594,8 @@ namespace WeatherSurfaces
         }
 
         /// <summary>
-        /// Drawing thread: the two brightest flashes lit just now, for the shaders. Each as where it is in the cloud from the
+        /// Drawing thread: the two brightest flashes lit just now, for the shaders (in the new weather: the brightest as seen from
+        /// here, so that a far one does not put out one that is near). Each as where it is in the cloud from the
         /// camera with how bright it is, and where its bolt comes to ground with a number of its own for the bolt's shape
         /// (under nought if it has no bolt).
         /// </summary>
@@ -602,14 +628,15 @@ namespace WeatherSurfaces
                         : aged < flash.Leader ? (float)(aged / Math.Max(flash.Leader, 1e-3))
                         : 1f + MathHelper.Clamp(1f - (float)((aged - flash.Leader) / (0.2 * flash.Stretch)), 0f, 1f);
                     var hue = new Vector4(tint, grown);
-                    if (bright > best0)
+                    float shows = flash.Known ? bright * (float)Seen(((Vector3)(flash.At - camera)).Length()) : bright;
+                    if (shows > best0)
                     {
                         at1 = at0; to1 = to0; hue1 = hue0; best1 = best0;
-                        at0 = at; to0 = to; hue0 = hue; best0 = bright;
+                        at0 = at; to0 = to; hue0 = hue; best0 = shows;
                     }
-                    else if (bright > best1)
+                    else if (shows > best1)
                     {
-                        at1 = at; to1 = to; hue1 = hue; best1 = bright;
+                        at1 = at; to1 = to; hue1 = hue; best1 = shows;
                     }
                 }
             }

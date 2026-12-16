@@ -447,10 +447,11 @@ namespace WeatherSurfaces
             // A shower and its lightning go by how high the cell's own air has climbed by now, and not by the height that a deck gives whatever stands in it: what falls out of a deck is
             // its steady rain, and it has no lightning. Lightning wants more: ice high up in it, so a top well over the freezing level; a real climb through the lid; and cloud warm enough low down
             // for drops to form and be carried up into the frost, so none out of cloud that is frozen from its base. (It went by the height over freezing alone: grey rain flashed more
-            // than summer storms did, and cold low sheets four times as often as the tropics.)
+            // than summer storms did, and cold low sheets four times as often as the tropics.) And air that goes on rising of itself once it is through the lid: the one heap in a thousand
+            // that is thrown through it on a fair day, where the air above is as good as settled, has none.
             float up = own * grows * Mixed(0.4f, 1f, keep);
             cell.Rain = Ease(0.26f, 0.6f, up / Depth) * Ease(0.3f, 0.42f, cell.Age) * (1f - Ease(0.8f, 0.97f, cell.Age)) * Sat(cell.Radius / (0.1f * Depth));
-            cell.Charge = Sat((at.Base + up - Math.Max(at.Base, at.Freeze)) / (0.35f * Depth) - 0.2f) * Sat((up - 1.1f * lid) / (0.25f * Depth)) * Sat(1f + (at.Freeze - at.Base) / (0.3f * Depth));
+            cell.Charge = Sat((at.Base + up - Math.Max(at.Base, at.Freeze)) / (0.35f * Depth) - 0.2f) * Sat((up - 1.1f * lid) / (0.25f * Depth)) * Sat(1f + (at.Freeze - at.Base) / (0.3f * Depth)) * Sat((at.Unstable - 0.1f) / 0.2f);
             cell.Charge *= cell.Charge;
             cell.Anvil = isLarge ? Ease(0.75f, 0.9f, cell.Height / Math.Max(room, 1f)) * Ease(0.3f, 0.5f, cell.Age) * (1f - Ease(0.9f, 1f, cell.Age)) : 0f;
             // Rising air takes time to get up, and the wind higher up carries it off on the way: it leans by the shear over how fast it rises, 12 m/s for a cell of strength 1.

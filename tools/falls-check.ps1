@@ -6,6 +6,7 @@
 #   map       the showers of the whole planet come to what the weather model has them come to, in three weathers
 #   ground    what lies on the ground is the same to the byte wherever the camera is, and wet where the showers are
 #   flashes   how often it flashes in nine kinds of weather at time speed 1 and 120
+#   often     and how often at places taken anywhere under the model's own weather
 #   order     what comes first at a place in a storm's way: the gusts, the rain, the flashes overhead, the still air behind
 #   mixed     nothing of the new weather while the old one runs, nothing without air, no storm that is not there
 #
@@ -15,7 +16,7 @@
 param(
     [string]$PluginDll = (Join-Path $PSScriptRoot "..\bin\Debug\net48\Weather Surfaces.dll"),
     [string]$GameBin = "C:\Program Files (x86)\Steam\steamapps\common\SpaceEngineers\Bin64",
-    [string]$Parts = "map,ground,flashes,order,mixed,card",
+    [string]$Parts = "map,ground,flashes,often,order,mixed,card",
     [string]$SettingsFile = "",     # the settings to run with (a copy of settings.txt); the built-in ones if not given. It is only read.
     [switch]$Hardware
 )

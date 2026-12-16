@@ -28,7 +28,7 @@ namespace WeatherSurfaces
 
         private static string N(double value, string form = "0.###") { return value.ToString(form, Plain); }
 
-        /// <summary>The parts asked for, each a word of `parts`: card, map, ground, flashes, order, mixed. On a thread of its own with a deep stack.</summary>
+        /// <summary>The parts asked for, each a word of `parts`: card, map, ground, flashes, often, order, mixed. On a thread of its own with a deep stack.</summary>
         public static string Run(string parts)
         {
             _said = new List<string>();
@@ -51,6 +51,7 @@ namespace WeatherSurfaces
                             case "map": TheMap(); break;
                             case "ground": TheGround(); break;
                             case "flashes": Flashes(); break;
+                            case "often": Often(); break;
                             case "order": Order(); break;
                             case "mixed": Mixed(); break;
                             default: Judge(false, "there is no part \"" + part + "\""); break;
@@ -269,7 +270,7 @@ namespace WeatherSurfaces
                 {
                     Scene(scene, Middle, CellRule.StockDepth);
                     Vector3D camera = (Vector3D)Middle * (Planets.Now.LowGround + 100.0);
-                    double step = speed > 1.0 ? 2.0 : 5.0, flashes = 0.0, storms = 0.0, strong = 0.0;
+                    double step = speed > 1.0 ? 6.0 : 20.0, flashes = 0.0, storms = 0.0, strong = 0.0;
                     int times = 0;
                     for (double t = 0.0; t < 600.0; t += step, times++)
                     {
@@ -295,6 +296,50 @@ namespace WeatherSurfaces
             Judge(1.0 / Lightning.FlashRate(2.83f, 1f, 1.0) < 6.0, "one ripe storm near by flashes every " + N(1.0 / Lightning.FlashRate(2.83f, 1f, 1.0), "0.0") + " s at the setting 2.83 and time speed 1, every " + N(1.0 / Lightning.FlashRate(1f, 1f, 1.0), "0.0")
                 + " s at the setting 1; and at time speed 120 every " + N(1.0 / Lightning.FlashRate(2.83f, 1f, 120.0), "0.0") + " s");
             Judge(Lightning.FlashRate(2.83f, 5f, 0.0) == 0.0, "none while the weather's clock stands still");
+        }
+
+        // And in the model's own weather, at places taken anywhere on the planet: how often the owner would see one.
+        private static void Often()
+        {
+            Say("How often it flashes in the model's own weather, at 80 places taken anywhere, in three weathers (time speed 1):");
+            WeatherMap.SelfCheck(400, out _);
+            Sky.TellRainPlanet();
+            var dice = new Random(5);
+            var rates = new List<double>();
+            int rained = 0, rainedNone = 0;
+            for (int n = 0; n < 3; n++)
+            {
+                if (n > 0)
+                    WeatherMap.Later(170);
+                WeatherMap.ConditionsNow();
+                for (int k = 0; k < 80; k++)
+                {
+                    Vector3 way;
+                    do
+                        way = new Vector3((float)dice.NextDouble() * 2f - 1f, (float)dice.NextDouble() * 2f - 1f, (float)dice.NextDouble() * 2f - 1f);
+                    while (way.LengthSquared() > 1f || way.LengthSquared() < 0.01f);
+                    way.Normalize();
+                    using (ConditionsView view = Newest())
+                        CloudCells.Step(view, way, 0f, 3200f, 5, true);
+                    float all = Lightning.AllInReach((Vector3D)way * (Planets.Now.LowGround + 100.0), out _, out _);
+                    double minute = Lightning.FlashRate(1f, all, 1.0) * 60.0;
+                    rates.Add(minute);
+                    CloudAsk.Over(way, out CloudHere here);
+                    if (here.Air.Steady > 0.1f)
+                    {
+                        rained++;
+                        rainedNone += minute * 10.0 < 1.0 ? 1 : 0;
+                    }
+                }
+            }
+
+            rates.Sort();
+            int none = rates.Count(rate => rate * 2.83 * 10.0 < 1.0), often = rates.Count(rate => rate * 2.83 > 12.0), strobe = rates.Count(rate => rate * 2.83 > 60.0);
+            Say("  at setting 1 / 2.83, flashes a minute: half the places under " + N(rates[rates.Count / 2], "0.00") + " / " + N(rates[rates.Count / 2] * 2.83, "0.00") + ", three quarters under " + N(rates[rates.Count * 3 / 4], "0.00") + " / " + N(rates[rates.Count * 3 / 4] * 2.83, "0.00")
+                + ", nine tenths under " + N(rates[rates.Count * 9 / 10], "0.00") + " / " + N(rates[rates.Count * 9 / 10] * 2.83, "0.00") + ", the most " + N(rates[rates.Count - 1], "0.0") + " / " + N(rates[rates.Count - 1] * 2.83, "0.0"));
+            Say("  at 2.83: none in ten minutes at " + N(100.0 * none / rates.Count, "0") + " % of the places, oftener than every five seconds at " + N(100.0 * often / rates.Count, "0") + " %, oftener than every second at " + N(100.0 * strobe / rates.Count, "0") + " %");
+            Say("  under steady rain (" + rained + " places): none in ten minutes at the setting 1 at " + rainedNone);
+            Judge(none > 0.25 * rates.Count && strobe < 0.05 * rates.Count, "there is weather without lightning, and hardly anywhere does it never stop");
         }
 
         // ---- the order things come in ---------------------------------------------------------------------------------------
