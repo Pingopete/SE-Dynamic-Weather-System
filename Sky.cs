@@ -155,6 +155,7 @@ cbuffer Sky : register(b0)
     float4 roomsLit;    // x = how many grids have a map in roomRow and roomBox, for the game's lighting (PSGather); y = how much of what we draw of the planet's sky is held back, seen from far off, while the game's own air and cloud come in by as much (FarPlanets.cs): 0 none
     float4 dusty;       // dust in the air (DustAir.hlsl, DustAir.cs): x = how much of it is drawn (0 = none, and nothing of it is worked out), y = how deep the sheets blowing along the ground are, metres, z = how high the haze goes, metres, w = how far off the sheets are drawn, metres
     float4 dusty2;      // rgb = the colour dust sends light on in, times how bright it is set, w = how thick the sheets are (a scale)
+    float4 dusty3;      // x = the radius of the planet's low ground, metres, which the weather's heights are over
 };
 
 Texture2D<float4> Map : register(t0);
@@ -5731,7 +5732,7 @@ float4 PSVolumeCopy(VOut i) : SV_Target
         [StructLayout(LayoutKind.Sequential)]
         private struct Constants
         {
-            public Vector4 Planet, Ground, Sun, Lens, Right, Up, Back, More, TuneA, TuneB, TuneC, TuneD, Shift, WasRight, WasUp, WasBack, WasAt, TuneE, TuneF, TuneG, TuneH, SunGives, Rise, Reach, Form, Stormy, Stormy2, Airy, SunHere, Eyes, Hazy, Tall, Lasts, Gusty, HerePos, Falls, Falls2, Falls3, FallsSide, FallsNorth, FallsUp, FallsAt, RainWay, Rooms, RoomA0, RoomA1, RoomA2, RoomB0, RoomB1, RoomB2, RoomC0, RoomC1, RoomC2, RoomD0, RoomD1, RoomD2, BoxA, BoxB, BoxC, BoxD, Falls4, LampAt0, LampAt1, LampAt2, LampAt3, LampAt4, LampAt5, LampAt6, LampAt7, LampHue0, LampHue1, LampHue2, LampHue3, LampHue4, LampHue5, LampHue6, LampHue7, LampAim0, LampAim1, LampAim2, LampAim3, LampAim4, LampAim5, LampAim6, LampAim7, FlashAt0, FlashAt1, FlashTo0, FlashTo1, FlashHue0, FlashHue1, Trust, Trust2, Drifty, DriftMore, NearAt, NearEast, NearNorth, SnowLook, Snowy, VolUp, VolEast, VolNorth, Real, VolFill, Shape2, Drive, Cells, Cells2, CellFill, AirCells, TestWalk, Span, Mend, ShapeMid, ShapeEast, ShapeNorth, ShapeFill, Scaled, MapFine, Scaled2, Scaled3, HereUp, FarOff, AirStops, AirTakes, AirOver, AirAlbedo, AirGives, AirMore, AirDust, AirMist, AirGlow, AirFar, StopRow0, StopRow1, StopRow2, StopRow3, StopRow4, StopRow5, StopRow6, StopRow7, StopRow8, StopRow9, StopRow10, StopRow11, StopRow12, StopRow13, StopRow14, StopRow15, StopRow16, StopRow17, StopBox0, StopBox1, StopBox2, StopBox3, StopBox4, StopBox5, StopWay0, StopWay1, StopWay2, StopWay3, StopWay4, StopWay5, RoomsLit, Dusty, Dusty2;
+            public Vector4 Planet, Ground, Sun, Lens, Right, Up, Back, More, TuneA, TuneB, TuneC, TuneD, Shift, WasRight, WasUp, WasBack, WasAt, TuneE, TuneF, TuneG, TuneH, SunGives, Rise, Reach, Form, Stormy, Stormy2, Airy, SunHere, Eyes, Hazy, Tall, Lasts, Gusty, HerePos, Falls, Falls2, Falls3, FallsSide, FallsNorth, FallsUp, FallsAt, RainWay, Rooms, RoomA0, RoomA1, RoomA2, RoomB0, RoomB1, RoomB2, RoomC0, RoomC1, RoomC2, RoomD0, RoomD1, RoomD2, BoxA, BoxB, BoxC, BoxD, Falls4, LampAt0, LampAt1, LampAt2, LampAt3, LampAt4, LampAt5, LampAt6, LampAt7, LampHue0, LampHue1, LampHue2, LampHue3, LampHue4, LampHue5, LampHue6, LampHue7, LampAim0, LampAim1, LampAim2, LampAim3, LampAim4, LampAim5, LampAim6, LampAim7, FlashAt0, FlashAt1, FlashTo0, FlashTo1, FlashHue0, FlashHue1, Trust, Trust2, Drifty, DriftMore, NearAt, NearEast, NearNorth, SnowLook, Snowy, VolUp, VolEast, VolNorth, Real, VolFill, Shape2, Drive, Cells, Cells2, CellFill, AirCells, TestWalk, Span, Mend, ShapeMid, ShapeEast, ShapeNorth, ShapeFill, Scaled, MapFine, Scaled2, Scaled3, HereUp, FarOff, AirStops, AirTakes, AirOver, AirAlbedo, AirGives, AirMore, AirDust, AirMist, AirGlow, AirFar, StopRow0, StopRow1, StopRow2, StopRow3, StopRow4, StopRow5, StopRow6, StopRow7, StopRow8, StopRow9, StopRow10, StopRow11, StopRow12, StopRow13, StopRow14, StopRow15, StopRow16, StopRow17, StopBox0, StopBox1, StopBox2, StopBox3, StopBox4, StopBox5, StopWay0, StopWay1, StopWay2, StopWay3, StopWay4, StopWay5, RoomsLit, Dusty, Dusty2, Dusty3;
         }
 
         private const int PuffSide = 128;
@@ -6328,7 +6329,7 @@ float4 PSVolumeCopy(VOut i) : SV_Target
             data.NearNorth = new Vector4(frame.NearNorth, instead?.DriftBright ?? use.SnowDriftBright);
             // (How bright snow on the ground is: up to 2.2 times goes into its colour, in the ground's own shader; the rest is lit brighter.)
             data.SnowLook = new Vector4(instead?.SnowLit ?? Math.Max(use.SnowBright / 2.2f, 1f), 0f, 0f, 0f);
-            DustAir.Pack(use, ref data.Dusty, ref data.Dusty2);
+            DustAir.Pack(use, ref data.Dusty, ref data.Dusty2, ref data.Dusty3);
             data.Snowy = new Vector4(Materials.Snow.CurtainSharp(use), Materials.Snow.CurtainDetail(use), Materials.Snow.CurtainRipple(use), use.FarRedden);
             data.Trust2 = new Vector4(use.SnowDensity, use.CloudOvercast, instead?.RainSoften ?? use.RainSoften, Materials.Snow.CurtainFall(use));         // the air is built up over frames in the keeping, and taken from there
             return data;
@@ -6888,6 +6889,7 @@ float4 PSVolumeCopy(VOut i) : SV_Target
                         _context.PixelShader.SetShaderResource(1, depth);
                         _context.PixelShader.SetShaderResource(2, _puffView);
                         _context.PixelShader.SetShaderResource(10, _blueView);
+                        ConditionsCard.Bind(_context.PixelShader);      // (the conditions' maps, for the dust in the air, which is there under a clear sky too: DustAir.hlsl)
                         if (mapped)
                         {
                             _context.PixelShader.SetConstantBuffer(4, mapSettings);

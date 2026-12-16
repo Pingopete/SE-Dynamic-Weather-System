@@ -4,8 +4,8 @@
 //
 //   the haze: dust hanging in the air, thick at the ground and thinning upwards (dusty.z metres thins it to a third), lying over
 //   all the dusty country. From inside it hides what is a few hundred metres off; from far off and from above it is a low brown
-//   layer over the desert. It goes by the floor of the cloud's maps, which carries the conditions' dust and the weather's ground
-//   (CloudMaps.hlsl, the fourth layer), so it costs one read a step and is there as far as the maps reach.
+//   layer over the desert. It goes by the conditions' own map of dust (Conditions.hlsl) and the weather's map of the ground (Lift),
+//   two reads a step, and not by the cloud's maps: those are not there under a clear sky, which is when most dust flies.
 //   the sheets: near the camera, dust streaming along the ground in the gusts, a few metres deep (dusty.y), dense on the ground
 //   and in billows above, as blown snow is (Drift). On the real ground where the game has said how high it is (NearGround).
 //
@@ -17,6 +17,7 @@
 //                            are in a middling gust, metres, z = how high the haze goes (thinned to a third), metres, w = how far
 //                            off the sheets are drawn, metres
 //                    dusty2 rgb = the colour dust sends light on in, times how bright it is set, w = how thick the sheets are (a scale)
+//                    dusty3 x = the radius of the planet's low ground, metres, which the weather's heights are over
 
 // How much dust a metre of air takes out of the light at the ground, with the conditions' dust at 1: a severe dust storm, in
 // which one sees some 150 metres (3.9 / 150). Thinner dust in proportion.
@@ -24,15 +25,15 @@ static const float DustThick = 0.026;
 // And in the sheets, a few metres over the ground, where the wind is carrying grains as well as dust: many times that.
 static const float DustSheetThick = 0.12;
 
-// The conditions' dust at a place (x, 0 to 1) and how high the place is over the weather's ground there (y, metres). None off the maps.
+// The conditions' dust at a place (x, 0 to 1) and how high the place is over the weather's ground there (y, metres): the ground as the
+// cloud's maps have it (CloudMaps.hlsl, PSFloor), a share of rise.x over the low ground.
 float2 DustAt(float3 rel)
 {
-    Spot s = SpotOf(rel);
-    [branch] if (!s.on)
-        return float2(0.0, 1e6);
-    float2 uv = 0.5 + 0.5 * s.m / s.half;
-    float4 d = CloudFloor.SampleLevel(Smooth, float3(uv, s.level * 4.0 + 3.0), 0);
-    return float2(d.w, s.height - d.z);
+    float r = length(rel);
+    float2 place = ConditionPlace(rel / r);
+    float dust = CondHigh.SampleLevel(CondRound, place, 0.0).w;
+    float high = Lift.SampleLevel(Round, place, 0.0).r * rise.x;
+    return float2(dust, r - dusty3.x - high);
 }
 
 // How high a place (from the camera) is over the ground: the real ground near by, where the game has said; else the weather's.
@@ -72,11 +73,12 @@ void DustOn(VOut i, inout Rained o)
 
     // The haze: from where the line comes down under the highest it reaches (six of its heights over the highest ground the
     // weather has) to what is solid, or the planet taken as a smooth ball.
-    float2 shell = Meets(dir, nestG.x + nestH.x + 6.0 * high);
+    float2 shell = Meets(dir, dusty3.x + max(rise.x, 0.0) + 6.0 * high);
+    // (For finding faults outside the game, Sky.TestDust: red = the dust where the camera is, four times; green = how high the camera is over the weather's ground, a hundred metres to 1; blue = the line meets the haze.)
     [branch] if (dusty2.w < -0.5)
     {
-        Spot s0 = SpotOf(-planet.xyz);
-        o.rain = float4(saturate(4.0 * DustAt(-planet.xyz).x), s0.on ? 1.0 : 0.0, shell.y >= shell.x && shell.y > 0.0 ? 1.0 : 0.0, 1.0);
+        float2 eye = DustAt(-planet.xyz);
+        o.rain = float4(saturate(4.0 * eye.x), saturate(eye.y / 100.0), shell.y >= shell.x && shell.y > 0.0 ? 1.0 : 0.0, 1.0);
         o.more = float4(0.0, 0.0, 0.0, 10.0);
         return;
     }

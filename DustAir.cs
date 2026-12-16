@@ -76,27 +76,33 @@ namespace WeatherSurfaces
         /// Render thread: the sky's two constants for dust. Both all 0 when nothing is to be drawn (the setting at 0, or no dust in
         /// the weather anywhere), which keeps the sky's shader from working any of it out.
         /// </summary>
-        internal static void Pack(Resolved use, ref Vector4 dusty, ref Vector4 dusty2)
+        internal static void Pack(Resolved use, ref Vector4 dusty, ref Vector4 dusty2, ref Vector4 dusty3)
         {
             dusty = Vector4.Zero;
             dusty2 = Vector4.Zero;
+            dusty3 = Vector4.Zero;
             if (use.DustInAir <= 0f)
                 return;
+            float low;
             try
             {
                 using (ConditionsView view = Conditions.Take())
+                {
                     Look(view);
+                    low = view.LowGround;
+                }
             }
             catch
             {
                 return;
             }
 
-            if (!(_most > Least))
+            if (!(_most > Least) || !(low > 0f))
                 return;
             Vector3 colour = Materials.Dust.AirColour * Math.Max(use.DustBright, 0f);
             dusty = new Vector4(use.DustInAir, Math.Max(use.DustSheetDeep, 0.5f), HazeHigh(use), MathHelper.Clamp(use.DustSheetFar, 20f, 570f));
             dusty2 = new Vector4(colour, Sky.TestDust > 0.5f ? -1f : Math.Max(use.DustSheets, 0f));
+            dusty3 = new Vector4(low, 0f, 0f, 0f);
         }
 
         // The most dust in either step of a view, found once for each step.
