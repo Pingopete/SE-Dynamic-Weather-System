@@ -1578,6 +1578,12 @@ float Ridge(float3 p, int looks)
     // map is too coarse to say just where a far ridge's top is, and a hard edge from it, asked
     // for from a slightly different place in every pixel, came out as a scatter of dark specks.)
     float blocked = 0.0, reach = 200.0, gone = 0.0, allowed = 120.0 * scaled2.y, softest = 300.0 * scaled2.y;
+#ifdef NEW_WEATHER
+    // (Fog lies on the ground, and a valley can be lower than the map has it. So a place low down is asked about from as far over the ground there as the two allowances reach: with the sun
+    // lower than forty-five degrees level ground threw a shadow on everything within 270 m of itself, and in fog by day it was as dark as at dusk.)
+    float from0 = length(rel);
+    q += rel / from0 * max(Lift.SampleLevel(Round, MapPlace(rel / from0), 0.0).r * rise.x + allowed + 0.5 * softest - (from0 - tuneF.y), 0.0);
+#endif
     [loop] for (int j = 0; j < looks; j++)
     {
         gone += reach * (further - 1.0);
@@ -7631,6 +7637,9 @@ float4 PSVolumeCopy(VOut i) : SV_Target
         //   TestSunUp     degrees the sun stands over the horizon where the camera is, if set; TestSunAside  degrees it stands to the right of straight ahead.
         //   TestRaw       1 (with TestGain): the light of the picture is also written as it is, before it is brought down to 255 steps: <name>.raw, three floats a pixel, and the ground
         //                 is lit by the sun as our air leaves it there, by the angle it comes in at, not evenly (tools\air-check.ps1 puts our sky beside the game's own from these).
+        //   TestScreen    1: the picture as the player sees it, with the game's own exposure and its way of bringing light down to what a screen shows (TourScreen.cs). Otherwise it is the plain light, cut off
+        //                 at the top: good for comparing two builds, and for telling how far apart two lights are, but far darker in the dark than the game.
+        public static float TestScreen = 0f;
         public static float TestSunUp = -999f, TestSunAside = 90f, TestRaw = 0f;
         public static float TestTerrain = 0f, TestRelief = 2000f, TestHillWide = 20000f, TestFlatten = 0f, TestAverage = 0f, TestShadow = 0f, TestTruthLooks = 256f, TestFarFrom = 40000f, TestFarTo = 150000f, TestFarWide = 0f, TestFarCover = 0.9f;
         private static double _walkMs;
@@ -8485,6 +8494,13 @@ float4 PSVolumeCopy(VOut i) : SV_Target
                     // just above the tops: as much higher or lower than there as the planet's weather is deeper or shallower, or the view from the
                     // ground of a 10 km planet, whose cloud begins 10 m up, would be from well inside the cloud.)
                     float height = place == 0 ? 1.5f * low : place == 2 ? baseHeight + depthOfCloud + 1200f * use.Planet.AirDepth : 150f * use.Planet.AirDepth;
+                    // (Under the new weather's thickest cloud one stands on its own ground: 150 m over the low ground was inside the mountains the rain falls on, in the dark.)
+                    if (place == 3 && NewWeather.On)
+                    {
+                        WeatherMap.TourGround(out_, out float stands, out _);
+                        height += Math.Max(stands, 0f);
+                    }
+
                     float pitch = MathHelper.ToRadians(place == 0 ? -90f : place == 2 ? -12f : place == 3 ? 35f : 18f);
                     Vector3 forward = Vector3.Normalize(east * (float)Math.Cos(pitch) + out_ * (float)Math.Sin(pitch));
                     // (How many times narrower than its usual angle the view is.)
@@ -8566,7 +8582,7 @@ float4 PSVolumeCopy(VOut i) : SV_Target
                     if (tour != null)
                         sun = tour.Sun;
 
-                    bool floaty = TestGain > 0f, wall = TestWall > 0f, solid = wall || terrainOn || tour != null;
+                    bool floaty = TestGain > 0f || TestScreen > 0.5f, wall = TestWall > 0f, solid = wall || terrainOn || tour != null;
                     // The block of sky the cloud's shape is kept in, if one is asked for: over the made-up storm, as tall as the weather.
                     bool shapeOn = stormView && TestShape > 0f;
                     float shapeHalf = Math.Max(TestShapeWide, 500f), shapeHigh = depthOfCloud + WeatherMap.GroundLift + use.DryLift;
@@ -8935,10 +8951,12 @@ float4 PSVolumeCopy(VOut i) : SV_Target
                             shadeLaid = StandInShadow(device, context, solidView, wide, tall, shot == shots - 1 ? path : null, farView ? farAt : null, wallDepths, groundNorth, groundEast, groundArea, groundRaise);
 
                         // Something to see the cloud against: black space from orbit, a blue sky otherwise.
-                        var behindAll = TestRaw > 0.5f ? new SharpDX.Mathematics.Interop.RawColor4(0f, 0f, 0f, 1f) : TestNight > 0.5f ? new SharpDX.Mathematics.Interop.RawColor4(0.5f, 0.1f, 0.5f, 1f) : (place == 0 || WeatherState.OwnAir) ? new SharpDX.Mathematics.Interop.RawColor4(0.02f, 0.03f, 0.05f, 1f) : new SharpDX.Mathematics.Interop.RawColor4(0.16f, 0.32f, 0.62f, 1f);
+                        var behindAll = TestRaw > 0.5f || TestScreen > 0.5f ? new SharpDX.Mathematics.Interop.RawColor4(0f, 0f, 0f, 1f) : TestNight > 0.5f ? new SharpDX.Mathematics.Interop.RawColor4(0.5f, 0.1f, 0.5f, 1f) : (place == 0 || WeatherState.OwnAir) ? new SharpDX.Mathematics.Interop.RawColor4(0.02f, 0.03f, 0.05f, 1f) : new SharpDX.Mathematics.Interop.RawColor4(0.16f, 0.32f, 0.62f, 1f);
                         context.OutputMerger.SetRenderTargets(target);
                         context.ClearRenderTargetView(target, behindAll);
-                        if (tour != null && !floaty)
+                        if (tour != null && floaty)
+                            context.UpdateSubresource(tour.PaintLight(wide, tall, 0.8f), picture, 0, wide * 16);
+                        else if (tour != null)
                             context.UpdateSubresource(tour.Paint(wide, tall, new Vector3(0.02f, 0.03f, 0.05f)), picture, 0, wide * 4);
                         if (terrainOn)
                         {
@@ -9099,7 +9117,10 @@ float4 PSVolumeCopy(VOut i) : SV_Target
                         {
                         if (floaty && TestRaw > 0.5f && shot == shots - 1)
                             RawLight(path, (byte*)box.DataPointer, box.RowPitch, wide, tall, wallDepths);
-                        if (floaty)
+                        if (TestScreen > 0.5f)
+                            flickerSaid += string.Format(System.Globalization.CultureInfo.InvariantCulture, "\n  as the game shows it: the light in view is {0:0.00} on the mean (a white surface in the sun: 16; from 0.5 up every view is shown equally bright)",
+                                TourScreen.Show((byte*)box.DataPointer, box.RowPitch, wide, tall, 0.8f, solid ? wallDepths : null, pixels));
+                        else if (floaty)
                         {
                             // (Light as whole numbers, made brighter and brought down to the 255 steps the rest of this works in.)
                             for (int y = 0; y < tall; y++)

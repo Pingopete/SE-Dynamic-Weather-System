@@ -107,6 +107,20 @@ namespace WeatherSurfaces
             return bytes;
         }
 
+        /// <summary>The same as light, four floats a pixel, nothing where there is no ground. `gives`: what a white surface square on to the sun reads.</summary>
+        public float[] PaintLight(int wide, int tall, float gives)
+        {
+            var light = new float[wide * tall * 4];
+            for (int n = 0; n < wide * tall; n++)
+            {
+                bool there = _seen != null && _seen[n * 3 + 2] >= 0f;
+                for (int c = 0; c < 4; c++)
+                    light[n * 4 + c] = c == 3 ? 1f : there ? _seen[n * 3 + c] * gives : 0f;
+            }
+
+            return light;
+        }
+
         /// <summary>The same view as the weather model tells it, with no drawing of cloud in it: the ground, and over it how much of the sky low cloud, rain cloud and the high sheet hide there. To lay beside the picture.</summary>
         public void Told(string path, int wide, int tall)
         {

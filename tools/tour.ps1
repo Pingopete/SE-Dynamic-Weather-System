@@ -12,6 +12,7 @@
 #   tour.ps1 -List                                     says which places there are and draws nothing
 #   tour.ps1 -Ask Line -With "600,0"                   one of the questions in Tour.cs in place of the tour: what the model says along a line, what the maps hold, where the walk would go through cloud
 #
+# Every picture has the exposure the game would give it and its way of bringing light down to the screen (Sky.TestScreen; plain light, as the other tools write it, with -Set "Sky.TestScreen=0").
 # Drawn as the settings say (cloudScale 8, one frame: how the owner plays) unless -Scale says otherwise, 640 x 360 each, on the processor: half a minute or so each.
 param(
     [string]$PluginDll = (Join-Path $PSScriptRoot "..\bin\Debug\net48\Weather Surfaces.dll"),
@@ -67,6 +68,7 @@ $apply.Invoke($null, @("cloudScale", "$Scale")) | Out-Null
 $apply.Invoke($null, @("cloudFrames", "1")) | Out-Null
 $sky.GetField("TestNew", $all).SetValue($null, [float]1)
 $sky.GetField("TestTrue", $all).SetValue($null, [float]1)
+$sky.GetField("TestScreen", $all).SetValue($null, [float]1)
 if ($Ground) { $sky.GetField("TestGround", $all).SetValue($null, [string](Resolve-Path $Ground).Path) }
 foreach ($pair in (($Set -join ",") -split "," | Where-Object { $_ })) {
     $name, $value = $pair.Split("=")
