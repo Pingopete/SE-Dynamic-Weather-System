@@ -7,7 +7,7 @@
 #   2. Every row of the settings table is on its page.
 #   3. With -RefDll: every page has the same controls as in that build (laid out with its switch "New weather system" on, if it
 #      has one), in the same order, with the same texts and sizes, and at the same places, but for rows whose names this build
-#      has retired (Settings.Retired), which may be gone, with what stood below them moved up. What is gone, what is new and
+#      has retired (Settings.Retired) or marks as the old weather's drawing's alone (OldOnly), which may be gone, with what stood below them moved up. What is gone, what is new and
 #      which rows have another help text are named.
 #   4. The table's own check (Settings.TableFaults) has nothing to say, and says so of a setting marked as the old weather's
 #      alone (OldOnly, while such marks are there) that has a row in the menu.
@@ -457,7 +457,12 @@ public static class WsMenuCheck
                         {
                             string label = a[x].Text;
                             object row = refDefs.FirstOrDefault(d => (string)got(d, "Label") == label && Convert.ToString(got(d, "Row")) != "None" && Convert.ToInt32(got(d, "Page")) == int.Parse(Pages[n, 2]));
-                            bool allowed = row == null || retired.Contains((string)got(row, "Key"));
+                            // (A row may also go whose setting this build marks as read only by the old weather's drawing: OldOnly. The setting
+                            // is still read and written; its row is what has gone, and its name is retired with its readers, removal-plan.md step 7.)
+                            string rowKey = row == null ? null : (string)got(row, "Key");
+                            FieldInfo oldMark = now.Def.GetField("ForOld", All);
+                            bool allowed = row == null || retired.Contains(rowKey)
+                                || oldMark != null && defs.Any(d => (string)got(d, "Key") == rowKey && (bool)oldMark.GetValue(d));
                             gone.Add(on[n].Name + ": " + label + (row == null ? "" : " (" + got(row, "Key") + ")"));
                             if (!allowed) { fine = false; Fault(on[n].Name + ": the row '" + label + "' (" + got(row, "Key") + ") is gone, and its name is not retired"); }
                         }
