@@ -98,8 +98,8 @@ namespace WeatherSurfaces
                 return;
             }
 
+            _generation++;  // (before it is let go: see Stop)
             LetGo();        // (what the world keeps of today's weather is how it stands now, until it goes on)
-            _generation++;
             _died = -1;
             Faults.Clear(Faults.ModelSteps);
             var begun = new WeatherMap { _new = true, _key = was._key, _radius = was._radius, _name = was._name, _seed = was._seed ^ NewMark, _aside = was };
