@@ -149,7 +149,8 @@ namespace WeatherSurfaces
             catch (Exception ex)
             {
                 // The new weather stops, and the old takes its place at the next update (NewWeather.On says no now). It is tried
-                // again when its wait is over, from a new beginning: what stopped it may be in the state it had.
+                // again when its wait is over: the first time from how it was last seen, and after that from a new beginning,
+                // for what stops it may be in the state it had (see CopySeen).
                 if (generation == _generation)
                 {
                     string then = Faults.Stop(Faults.NewModel, ex);
