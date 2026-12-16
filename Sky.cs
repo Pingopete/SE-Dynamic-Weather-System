@@ -6124,14 +6124,15 @@ float4 PSVolumeCopy(VOut i) : SV_Target
                 return;
 
             _slid = to;
-            int share = (int)(to * 256f + 0.5f);
-            byte[] from = From, latest = Latest, shown = Cells;
-            Parallel.For(0, 64, part =>
+            // (Eight numbers at a time, on this thread. Shared out among many threads it waited for the slowest of them, which on a
+            // busy machine held the picture up for twenty milliseconds and more; this is a third of one, every time.)
+            ulong share = (ulong)(to * 256f + 0.5f), rest = 256UL - share, every = 0x00FF00FF00FF00FFUL;
+            fixed (byte* from = From, latest = Latest, shown = Cells)
             {
-                int begin = (int)((long)shown.Length * part / 64), end = (int)((long)shown.Length * (part + 1) / 64);
-                for (int n = begin; n < end; n++)
-                    shown[n] = (byte)(from[n] + (((latest[n] - from[n]) * share) >> 8));
-            });
+                ulong* a = (ulong*)from, b = (ulong*)latest, c = (ulong*)shown;
+                for (int n = 0, count = Cells.Length / 8; n < count; n++)
+                    c[n] = ((a[n] & every) * rest + (b[n] & every) * share >> 8 & every) | ((a[n] >> 8 & every) * rest + (b[n] >> 8 & every) * share & ~every);
+            }
 
             if (to >= 1f)
                 System.Buffer.BlockCopy(Latest, 0, Cells, 0, Latest.Length);    // exactly the newest at the end, with nothing lost to rounding
@@ -7501,9 +7502,12 @@ float4 PSVolumeCopy(VOut i) : SV_Target
             {
                 // Stopped, and tried again later (see Faults). Everything is let go and what is remembered of the map is
                 // forgotten, as Reset does, so the next try sets itself up from nothing.
-                string then = Faults.Stop(Faults.Clouds, ex);
-                Plugin.Log("Cloud drawing stopped. " + then + " " + ex);
-                Status = "Clouds: " + Faults.Says(Faults.Clouds);
+                // (With the new weather in, it is the one that goes first, and the old takes its place in the next frame. If the fault
+                // was not the new one's, the old stops on it there.)
+                bool ofNew = _newIn && NewWeather.On;
+                string then = Faults.Stop(ofNew ? Faults.NewClouds : Faults.Clouds, ex);
+                Plugin.Log((ofNew ? "The new cloud stopped, and with it the new weather. " : "Cloud drawing stopped. ") + then + " " + ex);
+                Status = "Clouds: " + Faults.Says(ofNew ? Faults.NewClouds : Faults.Clouds);
                 Forget();
             }
         }
@@ -9711,6 +9715,8 @@ float4 PSVolumeCopy(VOut i) : SV_Target
         // value are far apart on the square. Made by putting them down one at a time, lowest
         // first, each in the emptiest place left (the place furthest, all told, from every one
         // already down).
+        private static byte[] _blueMade;
+
         private static byte[] MakeBlue(int side)
         {
             int count = side * side;
@@ -9986,7 +9992,7 @@ float4 PSVolumeCopy(VOut i) : SV_Target
 
             _puffView = new ShaderResourceView(device, _puff);
 
-            byte[] blue = MakeBlue(64);
+            byte[] blue = _blueMade ?? (_blueMade = MakeBlue(64));      // (worked out once: it takes fifty milliseconds, and all this is made again each time the weathers are switched)
             fixed (byte* pointer = blue)
             {
                 _blue = new Texture2D(device, new Texture2DDescription
@@ -10914,6 +10920,13 @@ private static readonly int[][] PixelOrder = MakeOrders(8);
             Dispose(ref _airCopyShader);
             Dispose(ref _volShader);
             Dispose(ref _volCopyShader);
+            Dispose(ref _softShader);
+            Dispose(ref _rainShader);
+            Dispose(ref _rainMostShader);
+            Dispose(ref _rainMapShader);
+            Dispose(ref _hereShader);
+            Dispose(ref _probeShader);
+            Dispose(ref _gatherShader);
             Dispose(ref _shadeView);
             Dispose(ref _shadeTarget);
             Dispose(ref _shade);

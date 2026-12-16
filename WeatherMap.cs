@@ -316,7 +316,7 @@ namespace WeatherSurfaces
 
         // ---- every game update ------------------------------------------------------------------------------------
 
-        private static bool _inWorld;       // there was a world at the last update (game thread)
+        private static MySession _inWorld;      // the world at the last update, null for none (game thread)
 
         public static void Update()
         {
@@ -326,9 +326,16 @@ namespace WeatherSurfaces
                 // that a part stopped for good there is not found still stopped in the next world. (This comes before
                 // the test below, which would otherwise return first. It is done on leaving and not for as long as
                 // there is no world: the checks outside the game stop parts with no world at all.)
-                bool inWorld = MySession.Static != null;
-                if (_inWorld && !inWorld)
+                // A world can also be loaded over another, or over an earlier save of itself, from the menu in the game. The game
+                // does that within one update, and there is none of ours in between with no world. So the worlds themselves are
+                // compared, and the weather of the one before is let go here: it is not to go on in this one.
+                MySession inWorld = MySession.Static;
+                if (_inWorld != null && !ReferenceEquals(_inWorld, inWorld))
                 {
+                    Stop("Weather model: off.");
+                    Faults.Clear(Faults.Ground);
+                    Faults.Clear(Faults.GroundRecord);
+                    Faults.Clear(Faults.WorldKeeping);
                     Faults.Clear(Faults.Model);
                     Faults.Clear(Faults.ModelSteps);
                     Faults.Clear(Faults.NewModel);
@@ -462,6 +469,7 @@ namespace WeatherSurfaces
             WeatherMap model = _testHeld ?? _now;
             bool running = model._started || _testHeld != null;
             _testHeld = null;
+            _inWorld = null;        // (nothing of this copy is to hold on to a world that may be left later)
             Stop("Weather model: off.");
             if (!running)
                 return;
@@ -494,10 +502,12 @@ namespace WeatherSurfaces
 
         private static void Stop(string status)
         {
-            LetGo();
+            // (The stepping thread is told to end before the world is given its weather to keep. While a weather is run in, that thread
+            // takes the lock round its steps again as soon as it has let go of it, and the game waited a tenth of a second and more for its turn.)
             WeatherMap model = _now;
             if (_planet != null || model._started)
                 _generation++;
+            LetGo();
             // (A stepping thread that had stopped belonged to the model now let go: there is nothing left of it to retry.)
             Faults.Clear(Faults.ModelSteps);
             Status = status;
@@ -1547,6 +1557,9 @@ namespace WeatherSurfaces
             bool another = !_new || AnotherMap();
             lock (Sync)
             {
+                // (Let go while this was being made: another planet's weather has begun, and is not to be shown with this one's map.)
+                if (!ReferenceEquals(this, _now))
+                    return;
                 System.Buffer.BlockCopy(Work, 0, Shared, 0, Shared.Length);
                 if (another)
                     _sharedVersion++;
