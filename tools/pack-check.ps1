@@ -2,10 +2,10 @@
 # For each settings file it writes, as bytes, the constants of one fixed made-up frame as the game's own drawing puts
 # them together (Sky.DumpGame) and as a picture drawn outside the game does (Sky.Picture with Sky.TestDump), the picture
 # both with its own fixed cloud and as the settings say (Sky.TestTrue), for the made-up storm and for the model's planet.
-# With -Against, every file written is then compared byte for byte with the file of the same name in that folder, and
-# the first constant that differs is named. If this build has constants at the end that the other has not (a stage that
-# adds some), those are named with their values and are not a difference: all the other's constants, and the answers
-# after them, must still be the same.
+# With -Against, every file written is then compared with the file of the same name in that folder, constant by constant
+# by name (slots.txt beside each), and the constants that differ are named. Constants only this build has (a stage that
+# adds some) are named with their values, and those only the other has (a stage that takes some out) are named as taken
+# out: neither is a difference. Every constant both have, and the answers after the constants, must be the same.
 #
 # Usage:  first, with the build to compare against:
 #           powershell -ExecutionPolicy Bypass -File tools\pack-check.ps1 -PluginDll <old dll> -Out <folder A>
@@ -114,39 +114,55 @@ if (-not $Against) { Write-Host "PACK DUMPS WRITTEN" -ForegroundColor Green; exi
 
 $slots = @(Get-Content (Join-Path $Out "slots.txt"))
 $parts = "x", "y", "z", "w"
-# (The constants this build has added at the end, if the other build's are the same list but for those.)
-$added = 0
+# The constants are compared BY NAME: a constant only this build has is named with its values (a stage that adds some), one
+# only the other build has is named as taken out (a stage that takes some away), and neither is a difference. Every constant
+# both have, wherever it stands, and the answers after the constants, must be the same to the byte.
 $otherSlots = Join-Path $Against "slots.txt"
-if (Test-Path $otherSlots) {
-    $theirs = @(Get-Content $otherSlots)
-    if ($theirs.Count -lt $slots.Count -and (($slots | Select-Object -First $theirs.Count) -join ",") -eq ($theirs -join ",")) { $added = $slots.Count - $theirs.Count }
-}
+$theirs = if (Test-Path $otherSlots) { @(Get-Content $otherSlots) } else { $slots }
+$theirAt = @{}
+for ($k = 0; $k -lt $theirs.Count; $k++) { $theirAt[$theirs[$k]] = $k }
+$mineAt = @{}
+for ($k = 0; $k -lt $slots.Count; $k++) { $mineAt[$slots[$k]] = $k }
+$gone = @($theirs | Where-Object { -not $mineAt.ContainsKey($_) })
+if ($gone.Count -gt 0) { Write-Host ("taken out since the other build: " + ($gone -join ", ")) }
+function Get-Number([byte[]]$bytes, [int]$at) { [BitConverter]::ToSingle($bytes, $at) }
 foreach ($dump in Get-ChildItem $Out -Filter "*.constants" | Sort-Object Name) {
     $other = Join-Path $Against $dump.Name
     if (-not (Test-Path $other)) { $failed = $true; Write-Host ("{0}: nothing to compare with" -f $dump.Name) -ForegroundColor Red; continue }
     $a = [IO.File]::ReadAllBytes($dump.FullName)
     $b = [IO.File]::ReadAllBytes($other)
-    if ($added -gt 0 -and $a.Length -eq $b.Length + 16 * $added) {
-        # (The added constants are taken out of this build's bytes, said, and the rest compared as ever.)
-        $from = 16 * ($slots.Count - $added)
-        $new = New-Object Collections.Generic.List[string]
-        for ($n = $from; $n -lt $from + 16 * $added; $n += 4) { $new.Add(("{0}.{1}={2:R}" -f $slots[[int][Math]::Floor($n / 16)], $parts[($n % 16) / 4], [BitConverter]::ToSingle($a, $n))) }
-        Write-Host ("{0}: added {1}" -f $dump.Name, ($new -join " "))
-        $kept = New-Object byte[] $b.Length
-        [Array]::Copy($a, 0, $kept, 0, $from)
-        [Array]::Copy($a, $from + 16 * $added, $kept, $from, $a.Length - $from - 16 * $added)
-        $a = $kept
-    }
-    if ($a.Length -eq $b.Length -and [Linq.Enumerable]::SequenceEqual([byte[]]$a, [byte[]]$b)) { Write-Host ("{0}: the same, {1} bytes" -f $dump.Name, $a.Length); continue }
-    $failed = $true
+    $tailA = $a.Length - 16 * $slots.Count
+    $tailB = $b.Length - 16 * $theirs.Count
     $differ = New-Object Collections.Generic.List[string]
-    for ($n = 0; $n + 3 -lt [Math]::Min($a.Length, $b.Length); $n += 4) {
-        if ($a[$n] -ne $b[$n] -or $a[$n + 1] -ne $b[$n + 1] -or $a[$n + 2] -ne $b[$n + 2] -or $a[$n + 3] -ne $b[$n + 3]) {
-            $slot = [int][Math]::Floor($n / 16)
-            $where = if ($slot -lt $slots.Count) { $slots[$slot] + "." + $parts[($n % 16) / 4] } else { "number " + (($n - 16 * $slots.Count) / 4) + " after the constants" }
-            $differ.Add(("{0} ({1:R} against {2:R})" -f $where, [BitConverter]::ToSingle($a, $n), [BitConverter]::ToSingle($b, $n)))
+    $new = New-Object Collections.Generic.List[string]
+    if ($tailA -lt 0 -or $tailB -lt 0) { $differ.Add("fewer bytes than constants") }
+    else {
+        for ($k = 0; $k -lt $slots.Count; $k++) {
+            if (-not $theirAt.ContainsKey($slots[$k])) {
+                for ($q = 0; $q -lt 4; $q++) { $new.Add(("{0}.{1}={2:R}" -f $slots[$k], $parts[$q], (Get-Number $a (16 * $k + 4 * $q)))) }
+                continue
+            }
+            $t = $theirAt[$slots[$k]]
+            for ($q = 0; $q -lt 4; $q++) {
+                $m = 16 * $k + 4 * $q; $o = 16 * $t + 4 * $q
+                if ($a[$m] -ne $b[$o] -or $a[$m + 1] -ne $b[$o + 1] -or $a[$m + 2] -ne $b[$o + 2] -or $a[$m + 3] -ne $b[$o + 3]) {
+                    $differ.Add(("{0}.{1} ({2:R} against {3:R})" -f $slots[$k], $parts[$q], (Get-Number $a $m), (Get-Number $b $o)))
+                }
+            }
+        }
+        if ($tailA -ne $tailB) { $differ.Add(("the answers after the constants: {0} bytes against {1}" -f $tailA, $tailB)) }
+        else {
+            for ($n = 0; $n + 3 -lt $tailA; $n += 4) {
+                $m = 16 * $slots.Count + $n; $o = 16 * $theirs.Count + $n
+                if ($a[$m] -ne $b[$o] -or $a[$m + 1] -ne $b[$o + 1] -or $a[$m + 2] -ne $b[$o + 2] -or $a[$m + 3] -ne $b[$o + 3]) {
+                    $differ.Add(("number {0} after the constants ({1:R} against {2:R})" -f ($n / 4), (Get-Number $a $m), (Get-Number $b $o)))
+                }
+            }
         }
     }
+    if ($new.Count -gt 0) { Write-Host ("{0}: added {1}" -f $dump.Name, ($new -join " ")) }
+    if ($differ.Count -eq 0) { Write-Host ("{0}: the same, {1} bytes against {2}, by name" -f $dump.Name, $a.Length, $b.Length); continue }
+    $failed = $true
     Write-Host ("{0}: DIFFERS ({1} bytes against {2}) in {3}" -f $dump.Name, $a.Length, $b.Length, (($differ | Select-Object -First 12) -join ", ")) -ForegroundColor Red
 }
 

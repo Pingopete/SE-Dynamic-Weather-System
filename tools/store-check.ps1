@@ -420,7 +420,7 @@ static class StoreCheck
         Reloading();
         ManyPlanets();
         TheNewWeather();
-        TheWeather();
+        OldWorld();
         TheGround();
         TheThings();
         Costs();
@@ -1114,7 +1114,7 @@ static class StoreCheck
     static string Holds(string folder) { WorldFile file = FileOf(Ours(folder)); return file == null ? "nothing" : string.Join(", ", file.Sections.Select(one => one.Name.Substring(0, one.Name.IndexOf('/'))).OrderBy(one => one, StringComparer.Ordinal).ToArray()); }
     static bool Until(Func<bool> there, double seconds) { for (var clock = Stopwatch.StartNew(); clock.Elapsed.TotalSeconds < seconds; Thread.Sleep(3)) if (there()) return true; return there(); }
     static void Come(string folder, string name, out MySession session) { session = Load(folder, name, 1.0); WorldStore.Update(); }
-    static void AnotherInHand() { string ignored; Sky.TestNew = -1f; WeatherMap.SelfCheck(20, out ignored); Sky.TestNew = 1f; }
+    static void AnotherInHand() { string ignored; WeatherMap.SelfCheck(20, out ignored); }
     static void Two(string what, string[] one, string[] other, int lines) { Say("         " + what); for (int n = 0; n < Math.Min(lines, Math.Min(one.Length, other.Length)); n++) { Say("           before: " + one[n]); Say("           after:  " + other[n]); } }
 
     // (What the world's clock stands at as a planet's weather is come to: what it stood at in the save, where one is loaded.)
@@ -1315,7 +1315,6 @@ static class StoreCheck
             WeatherMap.TestLeave();
 
             Unusable(folder, file);
-            Switched();
         }
         finally
         {
@@ -1401,147 +1400,50 @@ static class StoreCheck
         Logged();
     }
 
-    // From the one weather to the other and back, with saves in between, on the threads they have in the game.
-    static void Switched()
+    // A world saved while the weather system before this one ran has its weather under "weather/...". Nobody asks for that any more:
+    // the weather there begins afresh, and at the next save those sections are gone, while every other part's is kept to the byte.
+    static void OldWorld()
     {
-        Say("The switch between the two weathers, with saves in between:");
-        CultureInfo c = CultureInfo.InvariantCulture;
-        string folder = World("Switched");
-        MySession session;
-        bool goesOn;
-        Come(folder, "Switched", out session);
-        Sky.TestNew = -1f;
-        WeatherMap.TestKeep(60, out goesOn);
-        string old = WeatherMap.TestStep(0);
-        Save(session, "1");
-        Expect("with the old weather a save has that alone (" + Holds(folder) + ")", Holds(folder) == "weather");
-
-        WeatherState.SkySpeed = 5000f;
-        WeatherMap.TestSwitch(true);
-        bool running = Until(() => WeatherMap.TestStepsToGo > 0, 30.0);
-        Save(session, "2");
-        Expect("switched to the new one and saved while that is being run in, it has the old one as it stood (" + WeatherMap.TestStepsToGo + " steps to go: " + Holds(folder) + ")", running && Holds(folder) == "weather");
-        bool seen = Until(() => WeatherMap.TestIsSeen, 60.0);
-        var copied = new List<double>();
-        for (int n = 0; n < 100; n++) { Thread.Sleep(7); double took = WeatherMap.TestCopy(); if (took >= 0.0) copied.Add(took); }
-        double clock = WeatherMap.TestModelClock;
-        Thread.Sleep(300);
-        bool steps = WeatherMap.TestModelClock > clock;
-        copied.Sort();
-        Expect("a hundred copies for a save, taken on this thread while the model steps as fast as it can: " + (copied.Count == 0 ? "none" : copied[copied.Count / 2].ToString("0.000", c) + " ms in the middle, " + copied[copied.Count - 1].ToString("0.000", c) + " at the most")
-            + " (under 3 is wanted)", seen && steps && copied.Count == 100 && copied[99] < 3.0);
-        WeatherState.SkySpeed = 0f;
-        Thread.Sleep(700);
-        string shown = WeatherMap.TestShown();
-        Save(session, "3");
-        Expect("saved with the new one, it has both (" + Holds(folder) + ")", Holds(folder) == "air, weather" && WeatherMap.TestShown() == shown);
-
-        WeatherMap.TestSwitch(false);
-        string now = WeatherMap.TestStep(0);
-        Expect("switched back, the old one goes on from where it stood (" + now + ")", !WeatherMap.TestIsNew && now == old);
-        Save(session, "4");
-        Expect("saved then, it still has both", Holds(folder) == "air, weather");
-        WeatherMap.TestSwitch(true);
-        Expect("switched on again, the new one stands as it was seen last", Until(() => WeatherMap.TestIsSeen, 30.0) && WeatherMap.TestShown() == shown);
-        WeatherMap.TestSwitch(false);
-        Leave();
-        WeatherMap.TestLeave();
-
-        Come(folder, "Switched", out session);
-        now = WeatherMap.TestKeep(1, out goesOn);
-        Expect("loaded with the old weather, that goes on from the save (" + now + ")", goesOn && now == old);
-        Leave();
-        WeatherMap.TestLeave();
+        Say("A world saved with the weather system before this one:");
+        float speed = WeatherState.SkySpeed, newWeather = Sky.TestNew;
         Sky.TestNew = 1f;
-        Come(folder, "Switched", out session);
-        Expect("loaded with the new one, that stands as it was seen before it was switched off", WeatherMap.TestCome() && WeatherMap.TestShown() == shown);
-        for (int n = 0; n < 12; n++) Save(session, "again");
-        copied.Clear();
-        foreach (string line in Logged().Split('\n').Where(l => l.Contains("copied out in "))) copied.Add(double.Parse(Between(line, "copied out in ", " ms"), CultureInfo.InvariantCulture));
-        copied.Sort();
-        Say("         twelve saves: copied out on the game's thread in " + Show(copied));
-        Leave();
-        WeatherMap.TestLeave();
-        Logged();
-    }
+        WeatherState.SkySpeed = 240f;
+        try
+        {
+            string folder = World("Old weather");
+            MySession session = Load(folder, "Old weather", 1.0);
+            WorldStore.Update();
+            new Thing("another/1", Text("another part's")).Start();
+            for (int planet = 1; planet <= 3; planet++)
+            {
+                new Thing("weather/" + planet + "/0000000000000000", Text("the old weather of planet " + planet)).Start();
+                WorldStore.Release("weather/" + planet + "/0000000000000000");
+            }
+            Save(session, "1");
+            Func<string> held = delegate () { WorldFile file = FileOf(Ours(folder)); return file == null ? "nothing" : string.Join(", ", file.Sections.Select(one => one.Name).OrderBy(one => one, StringComparer.Ordinal).ToArray()); };
+            byte[] another = FileOf(Ours(folder)).Sections.First(one => one.Name == "another/1").Bytes;
+            Expect("saved as the weather before this one left it (" + held() + ")", held() == "another/1, weather/1/0000000000000000, weather/2/0000000000000000, weather/3/0000000000000000");
+            Leave();
+            WeatherMap.TestLeave();
 
-    // Today's weather model, on the made-up planet of the checks, in a made-up world.
-    static void TheWeather()
-    {
-        Say("The weather itself, kept with a world:");
-        string folder = World("Weather");
-        MySession session = Load(folder, "Weather", 1.0);
-        WorldStore.Update();
-        bool goesOn;
-        WeatherMap.TestKeep(300, out goesOn);
-        Expect("in a new world it begins", !goesOn);
-        string saved = WeatherMap.TestStep(0);
-        Say("         at the save: " + saved);
-        Save(session, "1");
-        string kept = Logged().Split('\n').Last(l => l.Contains("kept with \"Weather\""));
-        Say("         log: " + kept.Substring(kept.IndexOf("World store", StringComparison.Ordinal)).Trim());
-        string later = WeatherMap.TestStep(150);
-        Say("         150 steps on, not saved: " + later);
-        Leave();
-        WeatherMap.TestLeave();
-
-        // (Another weather is in hand meanwhile, so that nothing can be left standing from the first.)
-        string ignored;
-        WeatherMap.SelfCheck(20, out ignored);
-        session = Load(folder, "Weather", 1.0);
-        WorldStore.Update();
-        var clock = Stopwatch.StartNew();
-        string back = WeatherMap.TestKeep(1, out goesOn);
-        double took = clock.Elapsed.TotalMilliseconds;
-        Expect("in the next visit it stands where it stood at the save, to the bit (" + back + ")", goesOn && back == saved);
-        string again = WeatherMap.TestStep(150);
-        Expect("and goes on as it did the first time, to the bit (" + again + ")", again == later);
-
-        // Another planet is gone to and come back from: it stands as it was left, with no save between.
-        clock.Restart();
-        WeatherMap.TestLeave();
-        double left = clock.Elapsed.TotalMilliseconds;
-        WeatherMap.SelfCheck(20, out ignored);
-        clock.Restart();
-        back = WeatherMap.TestKeep(1, out goesOn);
-        Expect("left for another planet and come back to, it stands as it was left", goesOn && back == later);
-        Say("         on the game's thread: taken up out of the file in " + took.ToString("0", CultureInfo.InvariantCulture) + " ms, let go in " + left.ToString("0", CultureInfo.InvariantCulture)
-            + " ms, taken up again in " + clock.Elapsed.TotalMilliseconds.ToString("0", CultureInfo.InvariantCulture) + " ms (with the number in the log that stands for it)");
-
-        WeatherMap.TestSpoil();
-        Save(session, "2");
-        Leave();
-        WeatherMap.TestLeave();
-        Logged();
-        session = Load(folder, "Weather", 1.0);
-        WorldStore.Update();
-        WeatherMap.TestKeep(30, out goesOn);
-        string log = Logged();
-        Expect("with a number in it that is none, it begins afresh", !goesOn && log.Contains("there are numbers in it that are none"));
-
-        // (What a save costs the game's own thread: the weather is copied between two of its steps.)
-        for (int i = 0; i < 12; i++) Save(session, "again");
-        var copied = new List<double>();
-        foreach (string line in Logged().Split('\n').Where(l => l.Contains("kept with \"Weather\""))) copied.Add(double.Parse(Between(line, "copied out in ", " ms"), CultureInfo.InvariantCulture));
-        copied.Sort();
-        Say("         twelve saves: copied out on the game's thread in " + Show(copied));
-
-        // Its stepping has stopped twice on an error. (The clock of the waits is held by the check.)
-        Sky.TestFaultClock = 1000f;
-        Faults.Stop(Faults.ModelSteps, new InvalidOperationException("made for the check"));
-        Save(session, "4");
-        Expect("stopped once on an error, its stepping may go on: it is kept", FileOf(Ours(folder)) != null && FileOf(Ours(folder)).Sections.Count == 1);
-        Sky.TestFaultClock = 1010f;
-        bool waits = Faults.Holds(Faults.ModelSteps);
-        Faults.Stop(Faults.ModelSteps, new InvalidOperationException("made for the check"));
-        Save(session, "5");
-        Sky.TestFaultClock = 0f;
-        Expect("stopped twice, it is not: the next visit begins afresh", !waits && !File.Exists(Ours(folder)));
-        Leave();
-        WeatherMap.TestLeave();
-        Faults.Clear(Faults.ModelSteps);
-        ClearAside();
-        Logged();
+            Come(folder, "Old weather", out session);
+            Thing again = new Thing("another/1", Text("another part's")).Start();
+            Expect("loaded again, the other part is given its state back", again.GoesOn && again.Got != null && again.Got.SequenceEqual(Text("another part's")));
+            Expect("and the weather begins afresh, without a word", !WeatherMap.TestCome());
+            Save(session, "2");
+            Expect("at the next save the old weather's sections are gone, and the weather's own is there (" + held() + ")", !held().Contains("weather/") && Air(folder) != null && held().Contains("another/1"));
+            Expect("and the other part's is kept to the byte", FileOf(Ours(folder)).Sections.First(one => one.Name == "another/1").Bytes.SequenceEqual(another));
+            Leave();
+            WeatherMap.TestLeave();
+        }
+        finally
+        {
+            WeatherMap.TestLeave();
+            Sky.TestNew = newWeather;
+            WeatherState.SkySpeed = speed;
+            ClearAside();
+            Logged();
+        }
     }
 
     // What lies on the ground, on the same made-up planet, with snow and then rain set by hand round the camera.

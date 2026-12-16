@@ -9,7 +9,7 @@ namespace WeatherSurfaces
     /// the weather's clock and the conditions, and from nothing else: nothing is remembered from one time to the next, so
     /// there is nothing to save, and a world loaded again has the cells it had.
     /// </summary>
-    internal sealed unsafe class CellRule
+    internal sealed unsafe partial class CellRule
     {
         // The three sizes of patch: small, medium, large. Shares of the weather's depth, and seconds at the stock planet's depth.
         private static readonly float[] SpacingShare = { 0.16f, 0.45f, 1.1f }, LifeStock = { 900f, 1800f, 3600f };
@@ -224,7 +224,11 @@ namespace WeatherSurfaces
                 {
                     var near = new int[512];
                     for (int n = (int)((long)count * part / Threads); n < (int)((long)count * (part + 1) / Threads); n++)
+                    {
                         Shape(air, into, ref cells[n], k == 2, foot, near);
+                        if (k == 2)
+                            Anvils(air, into, ref cells[n], near);
+                    }
                 });
             }
         }
@@ -296,10 +300,16 @@ namespace WeatherSurfaces
             cell.Born = (cell.Round - phase) * period;
             cell.Ends = cell.Born + period;
             cell.Draw = Mix(key ^ (uint)cell.Round * 0x85EBCA6Bu);
+            cell.Way = PlaceOf(air, kind, cell.Way, cell.Draw, period, cell.Age);
+            cell.Power = (1f - Ends(cell.Age)) * 0.5f * Spacing[2] * Spacing[2];
+        }
 
+        // Where the cell of a draw is at an age: its own spot in the patch (`way`, the patch's place), the wind carrying it from there. (An age over 1: where its tower would be had it gone on; its anvil is left there.)
+        private Vector3 PlaceOf(CellField air, int kind, Vector3 way, uint draw, double period, float age)
+        {
             float spacing = Spacing[kind];
-            Vector3 way = cell.Way, east = Conditions.East(way), north = Vector3.Cross(east, way);
-            way = Vector3.Normalize(way + (east * (Unit(cell.Draw, 3u) - 0.5f) + north * (Unit(cell.Draw, 4u) - 0.5f)) * (0.9f * spacing / Radius));
+            Vector3 east = Conditions.East(way), north = Vector3.Cross(east, way);
+            way = Vector3.Normalize(way + (east * (Unit(draw, 3u) - 0.5f) + north * (Unit(draw, 4u) - 0.5f)) * (0.9f * spacing / Radius));
             if (kind > 0)
             {
                 // Toward better ground: up the slope of rising air, by at most half the patch.
@@ -309,8 +319,7 @@ namespace WeatherSurfaces
                     way = Vector3.Normalize(way + (east * pullE + north * pullN) * (0.45f * spacing * spacing / Radius / (1f + pull)));
             }
 
-            cell.Way = Carried(air, way, (cell.Age - 0.5f) * (float)period, kind == 0 ? 2 : 3);
-            cell.Power = (1f - Ends(cell.Age)) * 0.5f * Spacing[2] * Spacing[2];
+            return Carried(air, way, (age - 0.5f) * (float)period, kind == 0 ? 2 : 3);
         }
 
         // How far a place is from the nearest rim between two large patches' own ground, metres, and how much the strong large cells near it hold it down.
@@ -508,7 +517,7 @@ namespace WeatherSurfaces
             cell.Rain = Ease(rainsFrom, rainsFrom + RainsOver, up / Depth) * Ease(0.3f, 0.42f, cell.Age) * (1f - Ease(0.8f, 0.97f, cell.Age)) * Sat(cell.Radius / (0.1f * Depth));
             cell.Charge = Sat((at.Base + up - Math.Max(at.Base, at.Freeze)) / (0.35f * Depth) - 0.2f) * Sat((up - 1.1f * lid) / (0.25f * Depth)) * Sat(1f + (at.Freeze - at.Base) / (0.3f * Depth)) * GoesOn(at.Unstable);
             cell.Charge *= cell.Charge;
-            cell.Anvil = isLarge ? Ease(0.75f, 0.9f, cell.Height / Math.Max(room, 1f)) * Ease(0.3f, 0.5f, cell.Age) * (1f - Ease(0.9f, 1f, cell.Age)) : 0f;
+            // (A large cell's anvil, and the one its patch's last cell left, go by the greatest height the tower gets to in its life: CellRule.Anvil.cs, after this.)
             // Rising air takes time to get up, and the wind higher up carries it off on the way: it leans by the shear over how fast it rises, 12 m/s for a cell of strength 1.
             cell.Lean = Conditions.Along(cell.Way, at.ShearE, at.ShearN) * (0.35f / (12f * (float)Math.Sqrt(Math.Max(strength, 0.4f))));
             cell.Rain = Math.Min(cell.Rain * Rains, 1f);

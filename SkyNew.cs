@@ -306,7 +306,9 @@ namespace WeatherSurfaces
         internal static void NoteNewHere(Vector3D camera)
         {
             HereNew now = null;
-            if (Planets.AirHere && CloudCells.Now != null && NewWeather.On)
+            // (Not while the cloud stands stopped: NewWeather.On no longer says so, and an ask that failed would fail and be written
+            // to the log ten times a second until CloudsRun tries the cloud again. The flag is read, not Holds: trying again is CloudsRun's.)
+            if (Planets.AirHere && CloudCells.Now != null && NewWeather.On && !Faults.NewClouds.Stopped)
                 try
                 {
                     if (FallsFrom(Resolved.Now, camera, out Falling falls) && CloudAsk.Over(falls.Way, out CloudHere over) && CloudAsk.Over(falls.From, out CloudHere comes))

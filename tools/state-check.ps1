@@ -13,7 +13,7 @@
 # clock, a pressure system, the ground's heat, one cell's humidity), and each must show as a
 # difference. Last, bytes of another layout and bytes cut short must be refused.
 #
-# -New: the same for the new weather (WeatherMap.New.cs; AirModel*.cs), by WeatherMap.StateCheckNew, and some things only it
+# The weather is the new one (always, now; -New is still taken): the same for it (WeatherMap.New.cs; AirModel*.cs), by WeatherMap.StateCheckNew, and some things only it
 # has: that it comes out the same on one thread and on four, when it is copied out part of the way to a finer reading of
 # the ground or in the middle of its quick start, and pressed as the weather of a planet that has been left is; that a
 # state of today's weather is still read; and that a finer reading of the ground makes nothing jump as it is taken up. And
@@ -70,6 +70,8 @@ if ($SettingsFile) {
     Write-Output "Settings: the built-in ones"
 }
 
+# (There is one weather: the new one is always the one checked. -New is still taken, and does nothing more.)
+$New = $true
 $wanted = 13
 if ($New) {
     $sky = $plugin.GetType("WeatherSurfaces.Sky")
