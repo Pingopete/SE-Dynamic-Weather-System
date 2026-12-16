@@ -312,7 +312,7 @@ namespace WeatherSurfaces
                 AddSub(new Vector2(subFirst + subStep, y), subWide, Materials.OnPage(KindSnow).Tab, KindSnow, surface,
                     surface ? "Surface, snow: the layer of snow that builds up on surfaces." : "Precipitation, snow: the curtains of it falling from the cloud, and the flakes round you. Where the ground is freezing, what falls is snow.");
                 AddSub(new Vector2(subFirst + 2f * subStep, y), subWide, Materials.OnPage(KindDust).Tab, KindDust, surface,
-                    surface ? "Surface, dust: the layer of dust that builds up on surfaces." : "Precipitation, dust: dust in the air, the haze of a dust storm and dust blowing along the ground.");
+                    surface ? "Surface, dust: the layer of dust that builds up on surfaces." : NewWeather.On ? "Precipitation, dust: dust in the air, the haze of a dust storm and dust blowing along the ground." : "Precipitation, dust: dust storms. Not built yet.");
                 y += 0.031f;
             }
 
@@ -1148,7 +1148,16 @@ namespace WeatherSurfaces
 
             if (_kind == KindDust)
             {
-                Rows(ref y, Materials.Dust, MenuPage.Precipitation);
+                // (The dust in the air is the new weather's: under the old there is none, and the page says so as it did.)
+                if (NewWeather.On)
+                    Rows(ref y, Materials.Dust, MenuPage.Precipitation);
+                else
+                {
+                    AddSection(ref y, "Dust");
+                    Add(Label("Nothing here yet: dust storms are not built.", new Vector2(Left, y), 0.56f, "White"));
+                    y += 0.030f;
+                }
+
                 return;
             }
 
@@ -1226,7 +1235,6 @@ namespace WeatherSurfaces
                 "A scale on how far the wind lays the grass over. How far it lays it comes from the wind where you are: its direction and strength from the weather model, with the gusts on it, so the grass stands in still air, leans in a breeze, and is flattened in bands that roll downwind in a gale. This multiplies that. Needs the Shaders button (or a restart) once after this was added.");
         }
 
-        // PRECIPITATION, SNOW: what is snow's own, and then the settings of the curtains that snow goes by as rain does.
         // The rows of a material's tab on one page that the material table lays out (MaterialRows), each section under its heading, in the table's order.
         private void Rows(ref float y, Material material, MenuPage page)
         {
@@ -1239,6 +1247,7 @@ namespace WeatherSurfaces
             }
         }
 
+        // PRECIPITATION, SNOW: what is snow's own, and then the settings of the curtains that snow goes by as rain does.
         private void SnowPage(ref float y)
         {
             AddSection(ref y, "Snow volumes");
