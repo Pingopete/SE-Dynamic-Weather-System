@@ -326,6 +326,20 @@ namespace WeatherSurfaces
                 WeatherState.WeatherDepth = deep;
                 weather.Passes(5.0);
 
+                // One of the controls that work on what the model carries from step to step, moved and put back at time speed 1: each time the weather is brought round
+                // to it in quick steps between its own (WeatherMap.Turn.cs), and what is shown glides over to it. The clock that is shown goes on as before.
+                foreach (float moist in new[] { 1.6f, 1f })
+                {
+                    int turns = weather._turns;
+                    began = time.Seconds;
+                    WeatherState.ModelMoisture = moist;
+                    Resolved.Fresh();
+                    weather.Passes(12.0);
+                    Look(time, began + 0.02, 10.0, 1.0, "Moisture moved to " + moist.ToString("0.0", c) + " at time speed 1, and the weather brought round to it " + (weather._turns - turns) + " time" + (weather._turns - turns == 1 ? "" : "s"));
+                    if (weather._turns != turns + 1)
+                        Line(false, "(it was not brought round to it)");
+                }
+
                 // The check itself, checked: a clock that stands for half a second, and one that runs a thirtieth too fast, are seen.
                 foreach (double wrong in new[] { 0.0, 1.0 + 1.0 / 30.0 })
                 {
@@ -397,6 +411,7 @@ namespace WeatherSurfaces
             {
                 WeatherState.SkySpeed = speed;
                 WeatherState.WeatherDepth = deep;
+                WeatherState.ModelMoisture = 1f;
                 _generation++;
                 _now = was;
                 Conditions.Clear();
