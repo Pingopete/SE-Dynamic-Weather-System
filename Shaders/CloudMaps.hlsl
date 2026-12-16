@@ -196,6 +196,19 @@ Targets PSDomes(Drawn i)
         discard;
     // (Heads that the spots of this square cannot hold are not there, and those that they hardly can come out little by little.)
     float heads = smoothstep(0.8, 1.9, HeadSize * rv / passY.y), bare = 1.0 - HeadsBare * heads;
+    // (Without them it would be a plain round disc, and from high up heaps and the flat bodies that broken sheets are made of lay there like coins: there its outline goes in and out by lumps half as wide as it is, of its own. And no further
+    // out than its own square of the map lets its edges stand.)
+    float plain = 1.0 - heads;
+    [branch] if (plain > 0.01)
+    {
+        float3 own = frac(i.c.z * float3(1.0, 3.7, 7.3));
+        float lump = VeilNoise.SampleLevel(Tile, off / (2.6 * radius) + own, max(log2(passY.y * 128.0 / (2.6 * radius)), 0.0)).y - 0.47;
+        lump += 0.5 * (VeilNoise.SampleLevel(Tile, off / (1.1 * radius) + own.zxy, max(log2(passY.y * 128.0 / (1.1 * radius)), 0.0)).y - 0.5);
+        off *= 1.0 - clamp(2.6 * plain * lump, -0.5, min(0.45, max(i.c.w - nestT.w, 0.0) / radius));
+        off2 = dot(off, off);
+        offLean = dot(off, i.b.xyz);
+    }
+
     Targets o;
     float4 k = float4(0, 1, 2, 3), got[7], zs[7];
     float most = -1e6, top = 0.0, count = 3.0 * SliceLayers(passY.x);
