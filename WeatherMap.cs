@@ -578,7 +578,7 @@ namespace WeatherSurfaces
             {
                 Planets.SurveyedBefore(planet.EntityId, begun._lowShare, begun._lowGround);
                 int generation = _generation;
-                OnItsOwn(() => begun.Run(generation, seed, false));
+                Task.Factory.StartNew(() => begun.Run(generation, seed, false), TaskCreationOptions.LongRunning);
             }
         }
 
