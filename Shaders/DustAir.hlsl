@@ -75,7 +75,7 @@ void DustOn(VOut i, inout Rained o)
     // weather has) to what is solid, or the planet taken as a smooth ball.
     float2 shell = Meets(dir, dusty3.x + max(rise.x, 0.0) + 6.0 * high);
     // (For finding faults outside the game, Sky.TestDust: red = the dust where the camera is, four times; green = how high the camera is over the weather's ground, a hundred metres to 1; blue = the line meets the haze.)
-    [branch] if (dusty2.w < -0.5)
+    [branch] if (dusty2.w < -0.5 && dusty2.w > -1.5)
     {
         float2 eye = DustAt(-planet.xyz);
         o.rain = float4(40.0 * float3(saturate(4.0 * eye.x), saturate(eye.y / 100.0), shell.y >= shell.x && shell.y > 0.0 ? 1.0 : 0.0), 1.0);
@@ -112,6 +112,13 @@ void DustOn(VOut i, inout Rained o)
         found += through * took * here.x;
         overAt += through * took * over;
         through *= 1.0 - took;
+    }
+    // (Sky.TestDust 2: red = how much the haze hides, green = how far the walk went, a kilometre to 1, blue = how far off what is solid is, a kilometre to 1.)
+    [branch] if (dusty2.w < -1.5)
+    {
+        o.rain = float4(12.0 * float3(gathered, saturate(to / 1000.0), saturate(solid / 1000.0)), 1.0);
+        o.more = float4(0.0, 0.0, 0.0, 10.0);
+        return;
     }
 
     // The sheets: only where the camera is in dust, near the ground, out to dusty.w.
