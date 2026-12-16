@@ -65,6 +65,7 @@ namespace WeatherSurfaces
                         Falls();
                         NearFalls(folder);
                         Nearby();
+                        NoNumbers();
                     }
 
                     Card(stub, overlay, folder, hardware, lies);
@@ -624,9 +625,9 @@ namespace WeatherSurfaces
                 }
 
             float apart = Apart(stores[0]);
-            // (On single cells they may come out quite unlike: where one cell lies high and cold beside low and warm ones and the rain is
-            // half snow, it depends on a degree whether snow stays or is washed off, and the finer cells have the warmth eased from one to the next.)
-            Judge(Math.Abs(sums[0] - sums[3]) < 0.02 && Math.Abs(sums[1] - sums[4]) < 0.02 && Math.Abs(sums[2] - sums[5]) < 0.02 && unlike <= 10 && apart < 1e-5f && sums[3] + sums[4] > 0.02,
+            // (Single cells may come out unlike, those the snow line runs through: in half snow and half rain it goes by a hair whether snow
+            // stays or is washed off, and a planet's cell is covered or bare as a whole where the finer ones have a line through it, which covers some part of it.)
+            Judge(Math.Abs(sums[0] - sums[3]) < 0.01 && Math.Abs(sums[1] - sums[4]) < 0.01 && Math.Abs(sums[2] - sums[5]) < 0.01 && unlike <= 30 && worst.Max() < 0.7 && apart < 1e-5f && sums[3] + sums[4] > 0.02,
                 "where it rains at the snow line the finer squares (" + stores[0].Squares.Length + ") leave as much as the planet's cells do by themselves, after twenty minutes of the planet's on bare ground: wet " + N(sums[0], "0.000") + " and " + N(sums[3], "0.000")
                 + " on average, snow " + N(sums[1], "0.000") + " and " + N(sums[4], "0.000") + ", dust " + N(sums[2], "0.000") + " and " + N(sums[5], "0.000") + "; " + unlike + " of 1,024 cells are more than 0.2 apart, the worst " + N(worst.Max(), "0.00") + "; every cell above is the mean of its sixteen to " + N(apart, "0.0000000"));
 
@@ -1213,6 +1214,76 @@ namespace WeatherSurfaces
 
                     Say("  " + (rains ? "raining on all of them" : "nothing falling") + ", a pass takes " + N(took[1][took[1].Count / 2], "0.0") + " ms, and " + N(took[0][took[0].Count / 2], "0.0") + " without them; " + asked + " places of theirs are asked about in each");
                 }
+            }
+            finally
+            {
+                Sky.GroundFalls.Pretend = null;
+                Sky.TestRadius = keptRadius;
+                Sky.TestMountains = keptMountains;
+                GroundRecord.Reset();
+                Conditions.Clear();
+            }
+        }
+
+        // What is not a number, as a way to ask about or in the weather: it reads as a number all the same (the cells are read by a pointer, and
+        // past the end of them nobody could catch it), and leaves nothing behind in what lies on the ground.
+        private static void NoNumbers()
+        {
+            const float None = float.NaN;
+            var ways = new[]
+            {
+                new Vector3(None, None, None), new Vector3(0f, None, 0f), new Vector3(1f, 0f, None), Vector3.Zero, Vector3.Up, Vector3.Down, new Vector3(-1f, 0f, 0f), new Vector3(-1f, 0f, -0f),
+                new Vector3(float.PositiveInfinity, float.NegativeInfinity, float.PositiveInfinity), new Vector3(float.MaxValue, float.MaxValue, float.MaxValue), new Vector3(0f, float.PositiveInfinity, 0f)
+            };
+            float keptRadius = Sky.TestRadius, keptMountains = Sky.TestMountains;
+            try
+            {
+                // (The old cloud's maps, if they are there, are those of the planet before this one: here it is only how they are read.)
+                var falls = new Sky.GroundFalls();
+                bool sound = true, drawn = falls.Take(Resolved.Now);
+                Func<float, bool> number = v => v >= 0f && v <= 1f;
+                if (drawn)
+                    foreach (Vector3 way in ways)
+                        falls.On(way);
+
+                Planet(60000f);
+                Empty(0f);
+                GroundRecord.Reset();
+                GroundRecord.Store store = Bare();
+                int asked = 0;
+                Sky.GroundFalls.Pretend = way => asked++ % 3 == 0 ? None : 0.5f;
+                for (int n = 0; n < 20; n++)
+                    Pass(store, n < 10 ? Vector3.Up : ways[n - 10], true, 0.5f);
+                foreach (Vector3 way in ways)
+                {
+                    Lying lies = GroundRecord.At(way);
+                    sound &= number(lies.Wet) && number(lies.Snow) && number(lies.Dust);
+                }
+
+                int wet = 0;
+                foreach (float[] field in new[] { store.Wet, store.Snow, store.Dust, store.FromE, store.FromN }.Concat(store.Squares.SelectMany(one => new[] { one.Wet, one.Snow, one.Dust })))
+                    foreach (float held in field)
+                    {
+                        sound &= !float.IsNaN(held) && !float.IsInfinity(held);
+                        wet += held > 0f ? 1 : 0;
+                    }
+
+                // (And one place, with each thing in its weather none in turn.)
+                GroundRecord.Paces paces = Paces(0.5f, 1f);
+                for (int n = 0; n < 6; n++)
+                {
+                    var here = new GroundRecord.Weather
+                    {
+                        Rain = n == 0 ? None : 0.3f, Snow = n == 1 ? None : 0.2f, Dust = n == 2 ? None : 0.1f, Warmth = n == 3 ? None : 0.5f, Dries = n == 4 ? None : 900f, Blows = n == 5 ? None : 7200f
+                    };
+                    float isWet = 0.3f, isSnow = 0.4f, isDust = 0.5f;
+                    for (int m = 0; m < 4; m++)
+                        GroundRecord.Step(ref isWet, ref isSnow, ref isDust, here, paces);
+                    sound &= number(isWet) && number(isSnow) && number(isDust);
+                }
+
+                Judge(sound && wet > 1000, "what is not a number, as a way asked about, as where the camera is, or in the weather, is read as one and leaves none on the ground (" + ways.Length + " ways" + (drawn ? ", of the rain that is drawn too" : "") + "; "
+                    + N(asked, "#,0") + " places told of, every third with none; " + N(wet, "#,0") + " cells with something on them)");
             }
             finally
             {

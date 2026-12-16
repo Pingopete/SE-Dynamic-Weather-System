@@ -102,7 +102,7 @@ namespace WeatherSurfaces
             public bool Drawn;              // what Asks said in this pass
             public SquareLooks[] Near;      // the same for the finer squares (GroundRecord.Near.cs),
             public long NearKey;            // of this planet;
-            public float[] Keen;            // how warm the planet's cells round them are, for reading between (Keen),
+            public float[] Snowy;           // how much of what falls on the planet's cells round them is snow, to be read between those (SnowyRound),
             public Places Asked;            // the places of them that are being asked about,
             public long AskedFor;           // and how many that has been so far (for the check)
         }
@@ -140,7 +140,7 @@ namespace WeatherSurfaces
             if (by.Player <= 0f)
                 return;
 
-            float lay = snow;
+            float lay = snow, wasWet = wet, wasDust = dust;
             float lasts = by.SnowGoes > 0f ? by.SnowGoes : by.Planet > 0f ? Land.SnowLasts(here.Warmth) * by.Player / by.Planet : float.PositiveInfinity;
             snow = Land.Lands(snow, here.Snow, by.Player, by.BuildSnow, lasts, true);
             float melted = here.Warmth > 0f ? Math.Max(lay - snow, 0f) : 0f;       // (in the cold it goes straight off into the air)
@@ -156,6 +156,14 @@ namespace WeatherSurfaces
             wet = Land.Lands(wet, here.Rain, by.Player, by.BuildRain, melted > 0f ? float.PositiveInfinity : dries);
             if (melted > 0f)
                 wet = Math.Min(wet + melted * by.LeavesWet, 1f);
+
+            // (What is not a number, wherever in the weather it came from, changes nothing here: it would lie on this ground for good, and be saved with the world.)
+            if (float.IsNaN(wet + snow + dust))
+            {
+                wet = wasWet;
+                snow = lay;
+                dust = wasDust;
+            }
         }
 
         /// <summary>
@@ -219,6 +227,8 @@ namespace WeatherSurfaces
             _session = session;
             if (session == null)
                 return;
+            if (_tick % Every == 0)
+                GroundSurvey.LetGoOfGone();
 
             if (!WeatherState.Held)
             {
@@ -502,10 +512,10 @@ namespace WeatherSurfaces
 
                     var way = new Vector3(SpotLatCos[y] * SpotLonCos[x], SpotLatSin[y], SpotLatCos[y] * SpotLonSin[x]);
                     float falls = Comes(looks, drawn, way, at, a.Steady + (b.Steady - a.Steady) * share, a.Drizzle + (b.Drizzle - a.Drizzle) * share, amount);
-                    float dust = MathHelper.Clamp((a.Dust + (b.Dust - a.Dust) * share) * looks.Settles[at] * dusty, 0f, 1f);
+                    float dust = Sound((a.Dust + (b.Dust - a.Dust) * share) * looks.Settles[at] * dusty);
 
                     // (What falls is eased over two looks or so, so that the shape of a shower does not flicker as the spot moves.)
-                    float ease = first ? 1f : 0.5f, snows = falls * snowy, rains = falls - snows;
+                    float ease = first ? 1f : 0.5f, snows = Sound(falls * snowy), rains = falls - snows;
                     looks.Rain[at] += (rains - looks.Rain[at]) * ease;
                     looks.Snow[at] += (snows - looks.Snow[at]) * ease;
                     looks.Dust[at] += (dust - looks.Dust[at]) * ease;
@@ -517,7 +527,7 @@ namespace WeatherSurfaces
                     looks.Blows[at] = BlownOff(wind);
 
                     // The snow that lands now remembers the wind it came in, by how much of the snow that lies it is.
-                    if (snows >= Trace)
+                    if (snows >= Trace && wind >= 0f)
                     {
                         float new0 = Math.Min(snows * ((busy ? parts : Parts) * Every / 60f) / ask.Paces.BuildSnow / Math.Max(store.Snow[at], 0.05f), 1f);
                         store.FromE[at] += (east - store.FromE[at]) * new0;
@@ -635,8 +645,11 @@ namespace WeatherSurfaces
         // the drizzle are that cell's conditions, 0 to 1 each, and `amount` the one scale on all the rain there is.
         private static float Comes(Looks looks, bool drawn, Vector3 way, int at, float steady, float drizzle, float amount)
         {
-            return MathHelper.Clamp(Math.Max(drawn ? looks.Falls.On(way) : steady * amount, 0.2f * drizzle * amount), 0f, 1f);
+            return Sound(Math.Max(drawn ? looks.Falls.On(way) : steady * amount, 0.2f * drizzle * amount));
         }
+
+        // 0 to 1, and nothing where it is not a number at all: what comes down is kept from one look to the next, and one such would never go again.
+        private static float Sound(float v) => v > 0f ? Math.Min(v, 1f) : 0f;
 
         // The player's seconds for a cover of dust to go when no more is coming down: two hours in still air, and by the cube of
         // the wind near the ground, as wind moves grain: a quarter of an hour in ten metres a second, a few minutes in a gale.
@@ -656,10 +669,11 @@ namespace WeatherSurfaces
             {
                 ref Condition here = ref old[at];
                 float cold = MathHelper.Clamp((0.5f - looks.Warmth[at]) / 4f, 0f, 1f), damp = MathHelper.Clamp((0.95f - here.Dry) / 0.3f, 0f, 1f);
-                store.Snow[at] = Math.Max(store.Snow[at], cold * damp);
+                store.Snow[at] = Math.Max(store.Snow[at], Sound(cold * damp));
                 store.Wet[at] = Math.Max(store.Wet[at], Land.Reach(looks.Rain[at]));
-                store.FromE[at] = store.Snow[at] > 0f ? here.WindE : 0f;
-                store.FromN[at] = store.Snow[at] > 0f ? here.WindN : 0f;
+                bool known = store.Snow[at] > 0f && !float.IsNaN(here.WindE + here.WindN);
+                store.FromE[at] = known ? here.WindE : 0f;
+                store.FromN[at] = known ? here.WindN : 0f;
             }
         }
 

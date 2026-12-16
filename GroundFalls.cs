@@ -79,7 +79,10 @@ namespace WeatherSurfaces
             private Vector4 MapAt(float u, float v, int plane)
             {
                 int start = plane * Cells4;
-                float x = u * Wide - 0.5f, y = MathHelper.Clamp(v * Tall - 0.5f, 0f, Tall - 1.001f);
+                float x = u * Wide - 0.5f, y = v * Tall - 0.5f;
+                // (Written so that what is not a number comes to nought too: MathHelper.Clamp lets it through, and the bytes are read by
+                // a pointer, where nobody could catch it. Across it does no harm: whatever whole number comes of it is brought into the row.)
+                y = y > 0f ? Math.Min(y, Tall - 1.001f) : 0f;
                 int x0 = (int)Math.Floor(x), y0 = (int)y;
                 float fx = x - x0, fy = y - y0;
                 int xa = ((x0 % Wide) + Wide) % Wide, xb = (xa + 1) % Wide, top = start + y0 * Wide * 4, under = top + Wide * 4;

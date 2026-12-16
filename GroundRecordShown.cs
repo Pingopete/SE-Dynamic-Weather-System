@@ -260,9 +260,12 @@ namespace WeatherSurfaces
         // Where a direction is, in the planet's cells: whole numbers are the edges between them.
         private static void Around(Vector3 way, out double u, out double v)
         {
-            u = (Math.Atan2(way.Z, way.X) / (Math.PI * 2.0) + 0.5) * Wide;
-            v = (0.5 - Math.Atan2(way.Y, Math.Sqrt((double)way.X * way.X + (double)way.Z * way.Z)) / Math.PI) * Tall;
+            u = Within((Math.Atan2(way.Z, way.X) / (Math.PI * 2.0) + 0.5) * Wide, Wide);
+            v = Within((0.5 - Math.Atan2(way.Y, Math.Sqrt((double)way.X * way.X + (double)way.Z * way.Z)) / Math.PI) * Tall, Tall);
         }
+
+        // (What is not a number comes to nought. The cells are read by a pointer that goes by these, and reading past the end of them could not be caught.)
+        private static double Within(double v, double most) => v > 0.0 ? Math.Min(v, most) : 0.0;
 
         private static void Around(Vector3 way, out int x, out int y, out float across, out float down)
         {
