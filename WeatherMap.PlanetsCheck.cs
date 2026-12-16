@@ -368,11 +368,13 @@ namespace WeatherSurfaces
                     string quiet = Play(20.0, out double meanQuiet, out double oneQuiet, out double highQuiet, out double tenQuiet);
                     double before = Mean(cell => weather._air.Cover[cell]);
                     GroundSurvey.Open(stem + ".refining.ground", 0L);
-                    string second = Play(25.0, out double meanSecond, out double oneSecond, out double highSecond, out double tenSecond);
+                    // (Until it is taken up, and the step that did it has been shown to its end.)
+                    double spell = EasedOver + 5.0 + 2.5 * weather._air.Dt / at;
+                    string second = Play(spell, out double meanSecond, out double oneSecond, out double highSecond, out double tenSecond);
                     bool there = !weather._land.Moving;
                     double between = Mean(cell => weather._air.Cover[cell]);
                     GroundSurvey.Open(whole, 0L);
-                    string third = Play(25.0, out double meanThird, out double oneThird, out double highThird, out double tenThird);
+                    string third = Play(spell, out double meanThird, out double oneThird, out double highThird, out double tenThird);
                     there &= !weather._land.Moving;
                     double after = Mean(cell => weather._air.Cover[cell]);
                     Line(there && Math.Max(tenSecond, tenThird) < 0.03 && Math.Max(meanSecond, meanThird) < 2.0 * meanQuiet + 0.002 && Math.Max(oneSecond, oneThird) < 2.0 * oneQuiet + 0.05, weather._name + " at time speed " + at.ToString("0", c) + ": in a tenth of a second the cover that is shown moves by at the most "
