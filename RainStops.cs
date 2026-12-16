@@ -621,7 +621,7 @@ namespace WeatherSurfaces
         private static CornersOf _corners;
 
         // The corners of a shape of armour, -1 to 1 across its cell, as the game has them for its physics. (Its class is not open to others: found by name once. Without it, the cell counts as full.)
-        private static ListReader<Vector3> Corners(MyCubeTopology topology, MyBlockOrientation turned)
+        internal static ListReader<Vector3> Corners(MyCubeTopology topology, MyBlockOrientation turned)
         {
             if (_corners == null)
                 _corners = (CornersOf)Delegate.CreateDelegate(typeof(CornersOf), AccessTools.Method(typeof(MySlimBlock).Assembly.GetType("Sandbox.Game.Entities.Cube.MyBlockVerticesCache"), "GetBlockVertices"));
@@ -751,6 +751,8 @@ namespace WeatherSurfaces
                 packed = _packed;
                 camera = _cameraThen;
                 Array.Copy(Out, Mine, Most);
+                for (int n = 0; n < Most; n++)
+                    Mine[n].Grid = null;        // (not asked for here, and this list would hold on to the grids of a world that has been left, or for good to those of a copy that is replaced)
             }
 
             Count = 0;

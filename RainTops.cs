@@ -237,7 +237,7 @@ namespace WeatherSurfaces
         }
 
         private static readonly List<MyVoxelBase> Near = new List<MyVoxelBase>();
-        private static readonly RainTopsMaker Maker = new RainTopsMaker();
+        private static RainTopsMaker Maker = new RainTopsMaker();
         private static VoxelGround[] _grounds = new VoxelGround[0];
         private static object _session;
         private static Task _work;
@@ -465,6 +465,7 @@ namespace WeatherSurfaces
             foreach (VoxelGround ground in _grounds)
                 ground.Unhook();
             _grounds = new VoxelGround[0];
+            Maker = new RainTopsMaker();        // (the old one still has hold of the last ground it went through, a whole planet)
             Volatile.Write(ref _made, null);
             _last = null;
             _finished = true;

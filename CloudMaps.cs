@@ -174,7 +174,7 @@ namespace WeatherSurfaces
         private static long _evenOf = -1;
         private static Device _device;
         private static bool _shifts;        // the driver does not do recorded drawing itself (see Sent.Send)
-        private static float _half, _outward, _baseRef;
+        private static float _half, _outward, _baseRef, _above;     // (_above: how high the camera is over the lowest clouds, metres)
         private static double _clock;
         private static int _turn;
         private static bool _good;
@@ -246,7 +246,8 @@ namespace WeatherSurfaces
                 float big = view.Depth / CellRule.StockDepth, height = (float)(far - view.LowGround), half = HalfFor(view, far, big);
                 bool other = half != _half;
                 _half = half;
-                CloudInterval now = CloudCells.Step(view, foot, Math.Max(height - view.Floor, 0f), half, Levels, wait || !_good);
+                _above = Math.Max(height - view.Floor, 0f);
+                CloudInterval now = CloudCells.Step(view, foot, _above, half, Levels, wait || !_good);
                 if (now == null)
                     return _good = false;
                 SendOn(device, context, now, wait || !_good);
@@ -378,11 +379,15 @@ namespace WeatherSurfaces
                 Nest[38 + k] = new Vector4(q.ShearE * since, q.ShearN * since, 0f, 0f);
             }
 
-            // Which is the first square where small cloud is laid out as an even share (PSFloor): where its spots are too coarse for the small cells, or where those end.
+            // Which is the first square where some of the cloud is laid out as an even share (PSFloor): where its spots are too coarse for the small cells or for the rim of a deck, where the small cells end, or where it is seen from so far that they are left out.
             int even = Levels;
             for (int k = Levels - 1; k >= 0; k--)
-                if (2f * _half * (1 << k) / Texels > 0.35f * 0.3f * 0.16f * view.Depth || _half * (1 << k) * 1.42f > 0.6f * _shown.Reach[0])
+            {
+                double half = _half * (1 << k), far = half * 1.42;
+                if (2.0 * half / Texels > 0.023 * view.Depth || far > 0.6 * _shown.Reach[0] || 0.0018 * Math.Sqrt(far * far + (double)_above * _above) > 0.0095 * view.Depth)
                     even = k;
+            }
+
             // (The fibres of the high sheet are drawn out to some six kilometres where the weather is as deep as the stock planet's: the number is the Ice look's, how many times its streaks are as long as wide.)
             Nest[37] = new Vector4(even, FineSquares, 1750f * Math.Max(CloudLooks.Now[3][10], 0.2f) * big, 0f);
             Turns(_clock, VeilRound, 0.35f, out one, out two, out inTwo);
@@ -466,7 +471,7 @@ namespace WeatherSurfaces
             lean = lean.LengthSquared() > 1e-4f ? Vector2.Normalize(lean) : new Vector2(1f, 0f);
             var data = new PassData
             {
-                X = new Vector4(since, half, margin, texels), Y = new Vector4(level, texel, from, 0f), S = new Vector4(lean.X, lean.Y, trail, groundLift),
+                X = new Vector4(since, half, margin, texels), Y = new Vector4(level, texel, from, _above), S = new Vector4(lean.X, lean.Y, trail, groundLift),
                 E = new Vector4(_shown.Reach[0], _shown.Reach[1], 0.3f * 0.16f * depth, 0.3f * 0.45f * depth),
             };
             context.UpdateSubresource(ref data, _pass);
