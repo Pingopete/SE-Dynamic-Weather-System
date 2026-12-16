@@ -265,9 +265,24 @@ float4 PSVeil(float4 at : SV_Position) : SV_Target
     float thick = smoothstep(0.0, 1.0, share);
     [branch] if (nestH.w > 0.5)
     {
+        // (The fibres' way is the wind's as it goes over as much of the sheet as can be seen from one place, a third of the planet's radius: four looks at a smaller copy of the wind, round the place. The wind at each spot
+        // turns about calm points and round storms, and fibres drawn along that looked like iron filings round a magnet. Where even the wide wind has no way, or hardly blows, there are none: small heads stand there by themselves.)
         float4 winds = ConditionWinds(place, 0.0);
-        float3 wind = ConditionAlong(way, winds.xy + winds.zw), blows = passE1.xyz * flow.x + passN1.xyz * flow.y;
-        float3 along = normalize(wind * (1.0 - anvil) / max(length(wind), 1.0) + blows / max(length(blows), 1e-4) * anvil + 1e-5);
+        float3 wind = 0.0;
+        float blown = 0.0;
+        [unroll] for (int k = 0; k < 4; k++)
+        {
+            float3 round1 = normalize(way + (passE1.xyz * (k < 2 ? 1.0 : -1.0) + passN1.xyz * (k == 0 || k == 3 ? 1.0 : -1.0)) * 0.14);
+            float4 there = ConditionWinds(ConditionPlace(round1), 4.0);
+            float3 goes = ConditionAlong(round1, there.xy + there.zw);
+            wind += goes * 0.25;
+            blown += length(goes) * 0.25;
+        }
+
+        wind -= way * dot(wind, way);
+        float drawn = lerp(smoothstep(0.4, 0.8, length(wind) / max(blown, 0.01)) * smoothstep(1.0, 4.0, length(wind)), 1.0, anvil);
+        float3 blows = passE1.xyz * flow.x + passN1.xyz * flow.y;
+        float3 along = normalize(wind * (1.0 - anvil) / max(length(wind), 0.1) + blows / max(length(blows), 1e-4) * anvil + passE1.xyz * 1e-3);
         along = normalize(along - way * dot(along, way));
         float3 rel = way * (nestG.x + o.y);
         // (Ice and nothing but ice is blown along by the wind up there; what an anvil is made of goes with its tower.)
@@ -275,9 +290,9 @@ float4 PSVeil(float4 at : SV_Position) : SV_Target
         float one = edgeOne[3].x, two = edgeTwo[3].x, strong = edgeOne[3].y / 1.2, spot = passX.y * 2.0 / passX.w, filled = min(share, 0.985);
         float a = 0.0, b = 0.0;
         [branch] if (nestV.z < 0.999)
-            a = VeilAt(rel - carried * nestV.x, along, way, filled, spot, one, two, nestF.z, strong, float3(0.13, 0.71, 0.47));
+            a = VeilAt(rel - carried * nestV.x, along, drawn, way, filled, spot, one, two, nestF.z, strong, float3(0.13, 0.71, 0.47));
         [branch] if (nestV.z > 0.001)
-            b = VeilAt(rel - carried * nestV.y, along, way, filled, spot, one, two, nestF.z, strong, float3(0.83, 0.29, 0.61));
+            b = VeilAt(rel - carried * nestV.y, along, drawn, way, filled, spot, one, two, nestF.z, strong, float3(0.83, 0.29, 0.61));
         thick = lerp(a, b, nestV.z);
         // (By its tower an anvil is solid ice, with no gaps.)
         thick = lerp(thick, 1.0, saturate(near * near * 1.3));
