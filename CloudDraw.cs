@@ -40,8 +40,19 @@ namespace WeatherSurfaces
             /// <summary>The line under the menu's rows.</summary>
             public static string Said = "The new drawing of the cloud is off (cloudDrawNew in the settings file).";
 
-            // The spacings of the near rays, widest first (16, 8, 4 and 2 pixels: section 5.2).
+            // The spacings of the near rays, widest first (16, 8, 4 and 2 pixels: section 5.2). (For the checks, Sky.TestNear asks for the near rays' own sets instead, so that the
+            // new drawing with the map off can be held against their own lay: 1 = 8, 2, 1; 2 = 8, 2; 4 = 16, 4.)
             private static readonly int[] Steps = { 16, 8, 4, 2 };
+            private static int[] _stepsMade;
+
+            private static int[] StepsNow() => TestNear < 0.5f ? Steps : TestNear < 1.5f ? new[] { 8, 2, 1 } : TestNear < 2.5f ? new[] { 8, 2 } : new[] { 16, 4 };
+
+            private static bool Same(int[] a, int[] b)
+            {
+                if (a == null || b == null || a.Length != b.Length) return false;
+                for (int n = 0; n < a.Length; n++) if (a[n] != b[n]) return false;
+                return true;
+            }
 
             private static CloudDrawMap _map;
             private static Buffer _numbers;
@@ -86,10 +97,12 @@ namespace WeatherSurfaces
                 {
                     Faults.Trip(Faults.NearRays);
                     Common(device, f.Width, f.Height);
-                    if (_nearRays == null || _nearRays.Wide != f.Width || _nearRays.Tall != f.Height || _nearRays.Finest != Steps[Steps.Length - 1])
+                    int[] steps = StepsNow();
+                    if (_nearRays == null || _nearRays.Wide != f.Width || _nearRays.Tall != f.Height || !Same(steps, _stepsMade))
                     {
                         Dispose(ref _nearRays);
-                        _nearRays = new NearRays(device, f.Width, f.Height, Steps);
+                        _nearRays = new NearRays(device, f.Width, f.Height, steps);
+                        _stepsMade = steps;
                     }
                 }
                 catch (Exception ex)
