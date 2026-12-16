@@ -324,17 +324,16 @@ namespace WeatherSurfaces
                 Sky.TestFaultClock = 1000f;
                 Sky.TestFaultTimes = 1f;
                 Sky.TestFault = 13f;
-                Line(Until(() => Faults.NewModel.Stopped, 10.0) && !NewWeather.On && NewWeather.Wanted, "an error in the new model stops it (" + Faults.NewModel.Message + "), and the switch, still on, says no");
+                // (It stands still, and the game thread's watch begins it again: looked at closely by StopCheck, in tools\fault-check.ps1.)
+                Line(Until(() => Faults.NewModel.Stopped && _died == _generation, 10.0) && NewWeather.On && ReferenceEquals(_now, failing), "an error in the new model stops it (" + Faults.NewModel.Message + "), and no other weather takes its place");
                 Sky.TestFault = 0f;
-                Change(null);
-                Line(ReferenceEquals(_now, today) && Until(() => Told(today), 5.0), "today's weather takes its place from where it stood");
                 Sky.TestFaultClock = 1004f;
-                Line(!NewWeather.On, "4 s on the new model is still stopped");
+                Watch();
+                Line(ReferenceEquals(_now, failing) && Faults.NewModel.Stopped, "4 s on the new model is still stopped");
                 Sky.TestFaultClock = 1006f;
-                Line(NewWeather.On, "6 s on it is to be tried again");
-                Change(null);
+                Watch();
                 WeatherMap here = _now;
-                Line(here._new && !ReferenceEquals(here, failing) && Until(() => Told(here), 60.0) && !Faults.NewModel.Stopped, "and begins afresh, and is told");
+                Line(here._new && !ReferenceEquals(here, failing) && Until(() => Told(here), 60.0) && !Faults.NewModel.Stopped, "6 s on the watch begins it again, afresh, and it is told");
 
                 // The planet is left, and come back to, by way of what the world keeps of it. (Held meanwhile, so that the two can be laid
                 // beside each other. This is for the threads: all the rest of the keeping is looked at by tools\store-check.ps1.)
