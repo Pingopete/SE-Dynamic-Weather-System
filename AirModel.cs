@@ -135,7 +135,7 @@ namespace WeatherSurfaces
         // ---- worked out each step ---------------------------------------------------------------------------------
         public readonly float[] PressLow = new float[N], PressUp = new float[N];
         public readonly float[] GroundE = new float[N], GroundN = new float[N], CloudE = new float[N], CloudN = new float[N], CarryE = new float[N], CarryN = new float[N];
-        public readonly float[] Conv = new float[N], Front = new float[N], Comes = new float[N];       // air that runs together; fronts; and cold air that the wind brings, K a crossing (0 where it brings warmer)
+        public readonly float[] Conv = new float[N], Front = new float[N], Comes = new float[N];       // air that runs together; fronts; and colder air that the wind brings, K a crossing, evened (below nought where it brings warmer)
         public readonly float[] ForceE = new float[N], ForceN = new float[N], Turn = new float[N];
         public readonly float[] HighDampF = new float[N], HighWarmF = new float[N], SunLagF = new float[N];
         public readonly float[] CWarm = new float[CN], CSmooth = new float[CN], CPress = new float[CN], CPressUp = new float[CN], CSteerE = new float[CN], CSteerN = new float[CN], CAlongE = new float[CN], CAlongN = new float[CN], CRate = new float[CN], CLift = new float[CN], CRain = new float[CN];
