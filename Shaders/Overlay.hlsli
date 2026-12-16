@@ -329,12 +329,13 @@ float WS_HighAt(float3 camRel, float3 from)
 
 // What lies in one cell of the record on ground so high (WS_HighAt): x = how wet, y = how much snow, z = how much dust, 0 to 1 each. Snow lies
 // by height: none under the one of its two heights, as much as the cell says up to the other, and all of it over that.
+// A cell holds wet, snow, the foot of the snow with the dust (a byte each) and the line of the snow (GroundRecord.PutCell).
 // (GroundRecord.AddCell does the same, and GroundRecord.Heights.cs says what it is for.)
 float3 WS_CellAt(float4 cell, float high)
 {
-    float both = floor(cell.x * 65535.0 + 0.5), wet = floor(both / 256.0);
-    float2 over = saturate((high - cell.zw) * ws_high.z + 0.5);
-    return float3(wet / 255.0, max(cell.y * over.x, over.y), (both - wet * 256.0) / 255.0);
+    float both = floor(cell.z * 65535.0 + 0.5), foot = floor(both / 256.0);
+    float2 over = saturate((high - float2(foot / 255.0, cell.w)) * ws_high.z + 0.5);
+    return float3(cell.x, max(cell.y * over.x, over.y), (both - foot * 256.0) / 255.0);
 }
 
 // The planet's own cells at a place. They are read between the nine nearest, each counting for more the nearer it is, along the
@@ -648,16 +649,14 @@ float WS_DustShare(float2 both)
 // Step 2 of 2, for what lies on a surface and hides it: turn the amounts of snow and dust into how covered this spot is
 // (0 to 1), and what the cover looks like there. The two lie mixed, by how much there is of each: one layer, one pattern.
 //   lies     = how much snow (x) and dust (y) lies here
-//   holds    = and how much of each of them ground as steep as this holds (1 = all of it)
 //   loose    = how much of each there is about that is loose, for the specks
 //   wet      = how wet the surface under it is (dust goes to mud)
 //   crevice  = 0 to 1, how recessed the spot is (fills first)
 //   snowFace = x = how many times as bright the snow is as its own colour, y = how light its face is here, z = how glossy;
 //              x = 0: as the table has it (for snow lying on the ground, which is given the face of the ground's own snow)
-float WS_Layer(float3 camRel, float3 n, float2 lies, float2 holds, float2 loose, float wet, float3 shelter, float crevice, float3 snowFace, out float3 layerColor, out float layerGloss)
+float WS_Layer(float3 camRel, float3 n, float2 lies, float2 loose, float wet, float3 shelter, float crevice, float3 snowFace, out float3 layerColor, out float layerGloss)
 {
     float depth = saturate(lies.x + lies.y);
-    float hold = holds.x < 1.0 || holds.y < 1.0 ? dot(lies, holds) / max(lies.x + lies.y, 1e-6) : 1.0;
     float around = saturate(loose.x + loose.y);
     bool fed = ws_tune.w > 0.5;
     bool debugView = fed && ws_misc.x > 0.5;
@@ -701,17 +700,13 @@ float WS_Layer(float3 camRel, float3 n, float2 lies, float2 holds, float2 loose,
     bool told = ws_loose.w > 0.5;
     float4 snowLook = told ? ws_look[0] : float4(0.80, 0.84, 0.90, 0.35), dustLook = told ? ws_look[2] : float4(0.42, 0.30, 0.19, 0.08);
     float3 snowHow = told ? ws_look[1].xyz : float3(1.0, 0.3, 0.0), dustHow = told ? ws_look[3].xyz : float3(0.85, 0.3, 0.4);
-    float isDust = WS_DustShare(lies * holds);
+    float isDust = WS_DustShare(lies);
     float sooner = lerp(snowHow.y, dustHow.y, isDust);
 
     // Patches appear where the pattern is strongest and spread until the surface is covered.
-    //
-    // How steep the ground is does not make the cover thinner, it breaks it up: the steeper, the stronger the pattern has to be to keep
-    // any, so that a slope goes from white through patches to bare rock, with about as much of it white as the slope holds. (On ground that holds all of it this
-    // changes nothing: nowhere is the pattern as weak as 0.36.)
     float value = saturate(0.8 + crevice * sooner) * lerp(0.45, 1.0, saturate(noise + detail));
-    float threshold = max(lerp(1.0, 0.03, saturate(depth)), lerp(0.78, 0.24, hold));
-    float cover = smoothstep(threshold, threshold + 0.12, value) * step(0.002, depth) * saturate(hold * 8.0);
+    float threshold = lerp(1.0, 0.03, saturate(depth));
+    float cover = smoothstep(threshold, threshold + 0.12, value) * step(0.002, depth);
 
     // Far off, where the lumps of the pattern are smaller than a pixel and have been faded to their average, the sum above
     // has one value for a whole hillside, and the layer was there or not there at a single depth: a line across the ground,
@@ -719,12 +714,8 @@ float WS_Layer(float3 camRel, float3 n, float2 lies, float2 holds, float2 loose,
     // is given the share of the ground the patches would have covered at this depth: nothing below a fifth, all of it from
     // about six tenths, and evenly more between. So the edge of a fall of snow seen on a far mountain is as soft as the edge
     // of the curtain that laid it.
-    //
-    // And of that the share that the slope holds, as it is. (It was taken off the depth, before the rule above, which took a little more or less
-    // steepness for all or nothing. Far ground is drawn in ever coarser pieces, each a little steeper or flatter than the one before it,
-    // and at every change of them whole faces went from white to bare.)
     float lumps = saturate(1.0 - (dist - 400.0) / 1200.0);
-    cover = lerp(smoothstep(0.2, 0.62, depth) * hold * saturate(0.8 + crevice * sooner) / 0.8, cover, lumps);
+    cover = lerp(smoothstep(0.2, 0.62, depth) * saturate(0.8 + crevice * sooner) / 0.8, cover, lumps);
     cover = saturate(cover);
 
     // Loose scatter on the sides that are not collecting: sparse specks that thicken as the storm does, and are gone soon
@@ -1597,13 +1588,9 @@ void WS_Apply(PixelInterface pixel, inout MaterialOutputInterface output, float3
         // The second part: the snow and dust lying over that, hiding it. On the ground they lie where they have fallen, where
         // it is not too steep for them. (The specks there go by how much lies, being the ragged edge of a cover and not flakes
         // blown against a wall.)
-        float2 lies = laid.yz, holds = float2(1.0, 1.0);
+        float2 lies = laid.yz;
         if (mapped)
-        {
-            lies = WS_landNow.yz;
-            holds = WS_Holds(camRel, geomN);
-            loose = lies * holds;
-        }
+            lies = loose = WS_landNow.yz * WS_Holds(camRel, geomN);
 
         [branch]
         if (max(lies.x + lies.y, loose.x + loose.y) > 0.002 || (WS_DebugView() && !mapped))
@@ -1618,7 +1605,7 @@ void WS_Apply(PixelInterface pixel, inout MaterialOutputInterface output, float3
 
             float3 layerColor;
             float layerGloss;
-            float opacity = WS_Layer(camRel, n, lies, holds, loose, wet, shelter, crevice, snowFace, layerColor, layerGloss);
+            float opacity = WS_Layer(camRel, n, lies, loose, wet, shelter, crevice, snowFace, layerColor, layerGloss);
 
             output.base_color = lerp(output.base_color, layerColor, opacity);
             output.metalness = lerp(output.metalness, 0.0, opacity);
@@ -1760,8 +1747,8 @@ void WS_GroundShow(PixelInterface pixel, inout MaterialOutputInterface output, f
                 float layerGloss;
                 float drawn = 0.0;
                 if (lying > 0.002)
-                    drawn = WS_Layer(camRel, n, float2(held.y, 0.0), slope, float2(lying, 0.0), 0.0, none, crevice, none, layerColor, layerGloss);
-                float alone = WS_Layer(camRel, n, float2(held.y, 0.0), 1.0, float2(held.y, 0.0), 0.0, none, crevice, none, layerColor, layerGloss);
+                    drawn = WS_Layer(camRel, n, float2(lying, 0.0), float2(lying, 0.0), 0.0, none, crevice, none, layerColor, layerGloss);
+                float alone = WS_Layer(camRel, n, float2(held.y, 0.0), float2(held.y, 0.0), 0.0, none, crevice, none, layerColor, layerGloss);
 
                 float3 blame = alone >= 0.05 && slope <= 0.98 ? float3(0.05, 0.15, 1.0) : float3(0.0, 0.9, 0.9);
                 shown = lerp(blame, float3(1.0, 1.0, 1.0), saturate(drawn));
@@ -2108,7 +2095,7 @@ void WS_ApplyGlass(PixelInterface pixel, inout float4 color, out float weight)
 
         [branch]
         if (max(lies.x + lies.y, loose.x + loose.y) > 0.002 || WS_DebugView())
-            opacity = WS_Layer(camRel, coverSide, lies, 1.0, loose, saturate((farCover ? laidFar.x : laidNear.x) * 1.25), farCover ? shelterFar : shelterNear, 0.0, float3(0, 0, 0), layerColor, layerGloss);
+            opacity = WS_Layer(camRel, coverSide, lies, loose, saturate((farCover ? laidFar.x : laidNear.x) * 1.25), farCover ? shelterFar : shelterNear, 0.0, float3(0, 0, 0), layerColor, layerGloss);
 
         [branch]
         if (opacity > 0.001)

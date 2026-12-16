@@ -19,8 +19,9 @@ namespace WeatherSurfaces
         // ---- a moment of it, whole ---------------------------------------------------------------------------------
 
         /// <summary>
-        /// The record at one moment: four numbers of two bytes to every cell, row by row from the north pole (PutCell): how wet it is
-        /// and how dusty, in one; how much snow; and the two heights the snow lies by, its foot and its line. It is never changed
+        /// The record at one moment: four numbers of two bytes to every cell, row by row from the north pole (PutCell): how wet it is;
+        /// how much snow; the foot of the snow and how dusty, in one; and the snow's line.
+        /// (Wet keeps both bytes: light rain is drawn from fine steps of it, and the owner judged that look as it is.) It is never changed
         /// while anyone can read it. Any thread; to be given back (Give) when done.
         /// </summary>
         internal sealed class Picture
@@ -71,24 +72,28 @@ namespace WeatherSurfaces
             public float Part(float height) => MathHelper.Clamp((height - From) / Span, Edge / Span, 1f - Edge / Span);
         }
 
-        // One cell of it: wet in the upper half of the first number and dust in the lower, snow, and the two heights.
+        // One cell of it: wet, snow, the snow's foot in the upper half of the third number and dust in the lower, and the snow's line.
+        // (The foot to a 255th of the heights: it only says where the snow of a cell that is partly covered begins.)
         private static void PutCell(ushort* cell, float wet, float snow, float dust, ushort foot, ushort line)
         {
-            cell[0] = (ushort)((uint)(wet * 255f + 0.5f) << 8 | (uint)(dust * 255f + 0.5f));
+            cell[0] = (ushort)(wet * 65535f + 0.5f);
             cell[1] = (ushort)(snow * 65535f + 0.5f);
-            cell[2] = foot;
+            cell[2] = (ushort)((uint)(foot + 128) / 257u << 8 | (uint)(dust * 255f + 0.5f));
             cell[3] = line;
         }
+
+        internal static float WetOf(ushort[] cells, int at) => cells[at] / 65535f;
+        internal static float DustOf(ushort[] cells, int at) => (cells[at + 2] & 255) / 255f;
 
         // And read again: wet, snow and dust at a height (`part`, as Heights.Part has it; less than nothing: at the cell's own height), by so much of `into`. The shader does the same: WS_CellAt.
         private static void AddCell(ushort* cell, float part, float perEdge, float counts, ref Vector3 into)
         {
             float snow = cell[1] / 65535f;
             if (part >= 0f)
-                snow = Math.Max(snow * MathHelper.Clamp((part - cell[2] / 65535f) * perEdge + 0.5f, 0f, 1f), MathHelper.Clamp((part - cell[3] / 65535f) * perEdge + 0.5f, 0f, 1f));
-            into.X += (cell[0] >> 8) / 255f * counts;
+                snow = Math.Max(snow * MathHelper.Clamp((part - (cell[2] >> 8) / 255f) * perEdge + 0.5f, 0f, 1f), MathHelper.Clamp((part - cell[3] / 65535f) * perEdge + 0.5f, 0f, 1f));
+            into.X += cell[0] / 65535f * counts;
             into.Y += snow * counts;
-            into.Z += (cell[0] & 255) / 255f * counts;
+            into.Z += (cell[2] & 255) / 255f * counts;
         }
 
         private static readonly List<Picture> Pool = new List<Picture>();       // used again and again: a megabyte each
@@ -431,7 +436,7 @@ namespace WeatherSurfaces
                 for (int at = 0; at < Cells; at++)
                 {
                     into[start + at * 4 + 1] = known ? (byte)((now.Lies[at * 4 + 1] + 128) / 257) : (byte)0;
-                    into[start + at * 4 + 2] = known ? (byte)(now.Lies[at * 4] >> 8) : (byte)0;
+                    into[start + at * 4 + 2] = known ? (byte)((now.Lies[at * 4] + 128) / 257) : (byte)0;
                 }
             }
             finally

@@ -117,6 +117,7 @@ namespace WeatherSurfaces
             public readonly float[] Blows = new float[Cells];       // and for a cover of dust to be blown off it
             public readonly bool[] Busy = new bool[Wide / Block * (Tall / Block)];     // for each block of cells: something is coming down there, or may be by the next look (Hurry)
             public readonly Sky.GroundFalls Falls = new Sky.GroundFalls();
+            public CloudShowers.Map Showers;    // the new weather's: where the showers stand all round the planet, for this pass; null: not known
             public GroundSurvey Surveyed;   // the survey of the ground the next was made from
             public readonly float[] Settles = new float[Cells];     // how much of the dust in the air over each cell settles there to be seen, 0 to 1 (Settling)
             public bool Drawn;              // what Asks said in this pass
@@ -562,7 +563,7 @@ namespace WeatherSurfaces
             int parts = first ? 1 : Hurry(looks, store.Radius, gone), round = looks.Round, turn = first ? 0 : round / parts + 1;
             looks.Round++;
             Resolved use = ask.Use;
-            bool drawn = Asks(ask, looks);
+            bool drawn = Asks(ask, looks, view);
             Ways((float)((0.5 + turn * 0.7548776662) % 1.0 - 0.5), (float)((0.5 + turn * 0.5698402910) % 1.0 - 0.5), SpotLonCos, SpotLonSin, SpotLatCos, SpotLatSin);
 
             GroundSurvey survey = GroundSurvey.Of(store.Key);
@@ -577,7 +578,7 @@ namespace WeatherSurfaces
             if (surveyed && survey != null && store.Lined)
                 Resettle(store, looks);
             Condition[] old = view.Old.Cells, next = view.New.Cells;
-            float share = view.Share, nearGround = Sky.SurfaceShare(0f), amount = use.PrecipDensity, dusty = use.GroundDust;
+            float share = view.Share, depth = view.Depth, nearGround = Sky.SurfaceShare(0f), amount = use.PrecipDensity, dusty = use.GroundDust;
             looks.Drawn = drawn;
             for (int y = 0; y < Tall; y++)
             {
@@ -599,7 +600,18 @@ namespace WeatherSurfaces
                     float wind = (float)Math.Sqrt(east * east + north * north) * nearGround;
 
                     var way = new Vector3(SpotLatCos[y] * SpotLonCos[x], SpotLatSin[y], SpotLatCos[y] * SpotLonSin[x]);
-                    float falls = Comes(looks, drawn, way, at, a.Steady + (b.Steady - a.Steady) * share, a.Drizzle + (b.Drizzle - a.Drizzle) * share, amount);
+                    float falls = Comes(ask, looks, drawn, way, at, a.Steady + (b.Steady - a.Steady) * share, a.Drizzle + (b.Drizzle - a.Drizzle) * share, a.Low + (b.Low - a.Low) * share, amount);
+                    // (Ground that stands up in the cloud has less of it, and what looks out over the sheet has none: as it is drawn.)
+                    if (ask.NewCloud && falls > 0f && survey != null && survey.Height[at] > a.Base + (b.Base - a.Base) * share)
+                    {
+                        var here = new Condition
+                        {
+                            Base = a.Base + (b.Base - a.Base) * share, Lid = a.Lid + (b.Lid - a.Lid) * share, Deck = a.Deck + (b.Deck - a.Deck) * share,
+                            Layered = a.Layered + (b.Layered - a.Layered) * share, Low = a.Low + (b.Low - a.Low) * share,
+                        };
+                        falls *= CloudFalls.Ramp(ref here, 0f, depth, survey.Height[at] - here.Base);
+                    }
+
                     float dust = Sound((a.Dust + (b.Dust - a.Dust) * share) * looks.Settles[at] * dusty);
 
                     // (What falls is eased over two looks or so, so that the shape of a shower does not flicker as the spot moves.)
@@ -725,24 +737,30 @@ namespace WeatherSurfaces
         // Comes then says it for each spot.
         //
         // It is to be what is seen falling. The old cloud can be asked: its curtains, and the showers under its towers. Until it
-        // has been drawn it is the steady rain of the conditions, and that is what it is under the new weather, whose cloud
-        // draws its steady rain from the same number. In both, a low grey sheet in damp air leaves the ground damp under it, a
+        // has been drawn it is the steady rain of the conditions. A low grey sheet in damp air leaves the ground damp under it, a
         // fifth as hard as its drizzle says.
         //
-        // NOT THERE YET: the showers under the cells of the new cloud leave nothing on the ground. CloudAsk knows them near the
-        // camera alone, and what lies on the ground must not go by where the camera is. It takes a map of them for the whole
-        // planet: taken up in Asks, and its number one more to choose from in Comes.
+        // The new cloud's rain goes by the new cloud's rule (CloudFalls): steady rain and drizzle of the conditions for the share
+        // of a cell that has cloud over it, and the showers from a map of the whole planet's (CloudShowers), which is the same
+        // wherever the camera is.
 
         // True: the old cloud's drawn rain can be asked in this pass.
-        private static bool Asks(Ask ask, Looks looks)
+        private static bool Asks(Ask ask, Looks looks, ConditionsView view)
         {
+            looks.Showers = ask.NewCloud ? CloudShowers.For(view) : null;
             return !ask.NewCloud && looks.Falls.Take(ask.Use);
         }
 
-        // 0 to 1, whether as rain or as snow, at a spot (`way`, from the planet's middle) in a cell (`at`). The steady rain and
-        // the drizzle are that cell's conditions, 0 to 1 each, and `amount` the one scale on all the rain there is.
-        private static float Comes(Looks looks, bool drawn, Vector3 way, int at, float steady, float drizzle, float amount)
+        // 0 to 1, whether as rain or as snow, at a spot (`way`, from the planet's middle) in a cell (`at`). The steady rain, the
+        // drizzle and the low cloud are that cell's conditions, 0 to 1 each, and `amount` the one scale on all the rain there is.
+        private static float Comes(Ask ask, Looks looks, bool drawn, Vector3 way, int at, float steady, float drizzle, float low, float amount)
         {
+            if (ask.NewCloud)
+            {
+                float under = CloudFalls.UnderAll(low);
+                return Sound(CloudFalls.Rate(CloudFalls.SteadyMost * steady * under, looks.Showers != null ? looks.Showers.Rain[at] : 0f, drizzle * under) * amount);
+            }
+
             return Sound(Math.Max(drawn ? looks.Falls.On(way) : steady * amount, 0.2f * drizzle * amount));
         }
 

@@ -111,7 +111,11 @@ namespace WeatherSurfaces
         /// </summary>
         public PlanetFacts Bare;
 
-        /// <summary>How much of the sky planet's weather is to be seen from here: 1 out to five of its radii, falling to 0 at six. (Given out, and not yet used by the drawing.)</summary>
+        /// <summary>
+        /// How much of the sky planet's weather is to be seen from here: 1 out to five of its radii, falling to 0 at six, and
+        /// going out and coming in over two seconds when another planet takes the sky's place (Planets.Shown). Our cloud, air,
+        /// rain and shadow are drawn by this share, and the game's own air and cloud of that planet by the rest (FarPlanets.cs).
+        /// </summary>
         public float Presence;
 
         /// <summary>Metres from the camera to the sky planet's centre (0 with no sky planet), and to the ground body's.</summary>
@@ -221,7 +225,7 @@ namespace WeatherSurfaces
                 _number++;
                 if (MySession.Static == null || MySector.MainCamera == null)
                 {
-                    SkyRole.Held = SkyRole.Rival = GroundRole.Held = GroundRole.Rival = _bareHeld = null;
+                    SkyRole.Held = SkyRole.Rival = GroundRole.Held = GroundRole.Rival = _bareHeld = _shownSky = null;
                     Known.Clear();
                     GroundSurvey.Reset();
                     SunPath.Reset();
@@ -259,7 +263,7 @@ namespace WeatherSurfaces
         /// <summary>On unload: lets go of the game's planets.</summary>
         public static void Reset()
         {
-            SkyRole.Held = SkyRole.Rival = GroundRole.Held = GroundRole.Rival = _bareHeld = null;
+            SkyRole.Held = SkyRole.Rival = GroundRole.Held = GroundRole.Rival = _bareHeld = _shownSky = null;
             Known.Clear();
             Here.Clear();
             _survey = null;
@@ -578,7 +582,7 @@ namespace WeatherSurfaces
                 // another planet that has air of its own the answer is no: the weather that is modelled is not that planet's.)
                 bool another = frame.Ground != null && frame.Ground.HasAir && !ReferenceEquals(frame.Ground, frame.Sky);
                 frame.OnSkyPlanet = frame.Bare == null && !another && frame.SkyDistance < frame.Sky.Radius + frame.Sky.AirLimit;
-                frame.Presence = (float)MathHelper.Clamp((HoldRadii - frame.SkyDistance / Math.Max(frame.Sky.MaxRadius, 1f)) / (HoldRadii - FadeRadii), 0.0, 1.0);
+                frame.Presence = Shown(frame.Sky, frame.SkyDistance, time);
                 frame.LowGround = frame.Sky.MinRadius;
                 Survey survey = _survey;
                 if (survey != null && survey.Key == frame.Sky.Key)
@@ -589,7 +593,49 @@ namespace WeatherSurfaces
                 }
             }
 
+            if (frame.Sky == null)
+                _shownSky = null;
             return frame;
+        }
+
+        // ---- how much of the sky planet's weather is seen (FarPlanets.cs draws by it) ------------------------------------
+
+        // The planet it was last worked out for, then, and what it came to.
+        private static PlanetFacts _shownSky;
+        private static double _shownAt;
+        private static float _shown;
+
+        /// <summary>
+        /// How much of the sky planet's weather is to be seen from this far, by distance alone: 1 out to FadeRadii, 0 from
+        /// HoldRadii on, eased between.
+        /// </summary>
+        internal static float SeenAt(double radii)
+        {
+            double t = MathHelper.Clamp((HoldRadii - radii) / (HoldRadii - FadeRadii), 0.0, 1.0);
+            return (float)(t * t * (3.0 - 2.0 * t));
+        }
+
+        // How much of the sky planet's weather is seen (Presence). By distance (SeenAt), and never faster than all of it in
+        // BetterFor seconds: so it goes out over the two seconds in which another planet waits to take its place, and is
+        // gone when that one does; and a planet taken from another comes in over the same time, while the game's own air and
+        // cloud of it go out by the same share (FarPlanets). A planet taken up from none (a world loaded, a reload, coming in
+        // from deep space) or with the camera already inside its air is seen as it should be at once: there is nothing on
+        // the screen for it to come from.
+        private static float Shown(PlanetFacts sky, double far, double time)
+        {
+            bool inAir = far < sky.Radius + sky.AirLimit;
+            float want = SkyRole.Rival != null && !inAir ? 0f : SeenAt(far / Math.Max(sky.MaxRadius, 1f));
+            if (!ReferenceEquals(sky, _shownSky))
+                _shown = _shownSky != null && !inAir ? 0f : want;
+            else
+            {
+                float most = (float)(Math.Max(time - _shownAt, 0.0) / BetterFor);
+                _shown += MathHelper.Clamp(want - _shown, -most, most);
+            }
+
+            _shownSky = sky;
+            _shownAt = time;
+            return _shown;
         }
 
         // How high the camera is over a planet's average radius, for the planet's size.
@@ -769,7 +815,7 @@ namespace WeatherSurfaces
         internal static PlanetFrame Pretend(List<PlanetFacts> planets, Vector3D camera, double time, bool goesOn)
         {
             if (!goesOn)
-                SkyRole.Held = SkyRole.Rival = GroundRole.Held = GroundRole.Rival = _bareHeld = null;
+                SkyRole.Held = SkyRole.Rival = GroundRole.Held = GroundRole.Rival = _bareHeld = _shownSky = null;
             PlanetFrame frame = Decide(planets, camera, time);
             frame.Number = ++_number;
             _now = frame;
@@ -801,8 +847,10 @@ namespace WeatherSurfaces
             };
 
             Role keptSky = new Role { Held = SkyRole.Held, Rival = SkyRole.Rival, Since = SkyRole.Since }, keptGround = new Role { Held = GroundRole.Held, Rival = GroundRole.Rival, Since = GroundRole.Since };
-            PlanetFacts keptBare = _bareHeld;
-            SkyRole.Held = SkyRole.Rival = GroundRole.Held = GroundRole.Rival = _bareHeld = null;
+            PlanetFacts keptBare = _bareHeld, keptShown = _shownSky;
+            double keptShownAt = _shownAt;
+            float keptShownAs = _shown;
+            SkyRole.Held = SkyRole.Rival = GroundRole.Held = GroundRole.Rival = _bareHeld = _shownSky = null;
             var sb = new StringBuilder();
             CultureInfo c = CultureInfo.InvariantCulture;
             double time = 0.0;
@@ -826,6 +874,9 @@ namespace WeatherSurfaces
             SkyRole.Held = keptSky.Held; SkyRole.Rival = keptSky.Rival; SkyRole.Since = keptSky.Since;
             GroundRole.Held = keptGround.Held; GroundRole.Rival = keptGround.Rival; GroundRole.Since = keptGround.Since;
             _bareHeld = keptBare;
+            _shownSky = keptShown;
+            _shownAt = keptShownAt;
+            _shown = keptShownAs;
             return sb.ToString();
         }
 

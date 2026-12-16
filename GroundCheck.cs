@@ -56,6 +56,8 @@ namespace WeatherSurfaces
             {
                 try
                 {
+                    // (The new weather's showers: the map of them is made the moment a pass asks for it, not when there is time for it as in the game. So a run comes out the same every time.)
+                    CloudShowers.AtOnce = true;
                     byte[] lies;
                     if (OnlyDrawn)
                     {
@@ -675,7 +677,7 @@ namespace WeatherSurfaces
             for (int x = 0; x < map.Width; x++)
             {
                 int at = (x / 2 + y / 2 * GroundRecord.Wide) * 4;
-                float wet = (held[at] >> 8) / 255f, snow = held[at + 1] / 65535f, dust = (held[at] & 255) / 255f;
+                float wet = GroundRecord.WetOf(held, at), snow = held[at + 1] / 65535f, dust = GroundRecord.DustOf(held, at);
                 Vector3 colour = new Vector3(0.18f, 0.2f, 0.18f);
                 colour = Vector3.Lerp(colour, new Vector3(0.1f, 0.35f, 0.9f), wet);
                 colour = Vector3.Lerp(colour, new Vector3(0.9f, 0.55f, 0.2f), dust);
@@ -700,7 +702,7 @@ namespace WeatherSurfaces
             var store = new GroundRecord.Store { Key = Planets.Now.Sky.Key, Radius = Planets.Now.Sky.Radius };
             if (NewWeather.On)
             {
-                // (The old cloud is not drawn, and is not to be asked though its maps are there: it is the steady rain and the drizzle of the conditions.)
+                // (The old cloud is not drawn, and is not to be asked though its maps are there. It is the new cloud's rule: the steady rain and the drizzle of the conditions as far as there is cloud over a cell, and the showers of the whole planet.)
                 Say("What comes down under the new weather:");
                 Sky.TryGroundFalls(4000, out _);
                 Judge(new Sky.GroundFalls().Take(Resolved.Now), "the old cloud's maps are there to be asked, were it asked");
@@ -710,19 +712,26 @@ namespace WeatherSurfaces
                 GroundRecord.PassNow(ask);
                 GroundRecord.Picture lies = GroundRecord.Take();
                 double off = 0.0;
-                int some = 0;
+                int some = 0, showers = 0;
                 using (ConditionsView now = Conditions.Take())
+                {
+                    CloudShowers.Map map = CloudShowers.For(now);
                     for (int at = 0; at < GroundRecord.Cells; at++)
                     {
                         Condition a = now.Old.Cells[at], b = now.New.Cells[at];
-                        float steady = MathHelper.Lerp(a.Steady, b.Steady, now.Share), drizzle = MathHelper.Lerp(a.Drizzle, b.Drizzle, now.Share);
-                        double right = MathHelper.Clamp(Math.Max(steady, 0.2f * drizzle) * ask.Use.PrecipDensity, 0f, 1f);
-                        off = Math.Max(off, Math.Abs((lies.Coming[at * 4] >> 8) / 255.0 + lies.Coming[at * 4 + 1] / 65535.0 - right));
+                        float steady = MathHelper.Lerp(a.Steady, b.Steady, now.Share), drizzle = MathHelper.Lerp(a.Drizzle, b.Drizzle, now.Share), under = CloudFalls.UnderAll(MathHelper.Lerp(a.Low, b.Low, now.Share));
+                        float shower = map != null ? map.Rain[at] : 0f;
+                        double right = MathHelper.Clamp(Math.Max(Math.Max(0.6f * steady * under, shower), 0.2f * drizzle * under) * ask.Use.PrecipDensity, 0f, 1f);
+                        // (What is coming down is kept as a cell of the record is: wet in the first number, snow in the second.)
+                        off = Math.Max(off, Math.Abs(GroundRecord.WetOf(lies.Coming, at * 4) + lies.Coming[at * 4 + 1] / 65535.0 - right));
                         some += right > 0.02 ? 1 : 0;
+                        showers += shower > 0.02f && right > 0.02 ? 1 : 0;
                     }
+                }
 
                 GroundRecord.Give(lies);
-                Judge(some > 0 && off < 1.1 / 255.0, "it is told the steady rain and the drizzle of the conditions, on " + N(some, "#,0") + " cells, and nothing anywhere else (furthest off " + N(off, "0.0000") + ")");
+                Judge(some > 0 && showers > 0 && off < 1.1 / 255.0, "it is told the steady rain and the drizzle out of the cloud that is over it, and the showers, on " + N(some, "#,0") + " cells (showers on " + N(showers, "#,0") + "), and nothing anywhere else (furthest off "
+                    + N(off, "0.0000") + ")");
             }
             else
             {
@@ -1843,7 +1852,7 @@ namespace WeatherSurfaces
                     Func<int, int, float> held = (i, j) =>
                     {
                         int from = ((i + GroundRecord.Wide) % GroundRecord.Wide + j * GroundRecord.Wide) * 4;
-                        return kind == 1 ? lies.Lies[from + 1] / 65535f : (kind == 0 ? lies.Lies[from] >> 8 : lies.Lies[from] & 255) / 255f;
+                        return kind == 1 ? lies.Lies[from + 1] / 65535f : kind == 0 ? GroundRecord.WetOf(lies.Lies, from) : GroundRecord.DustOf(lies.Lies, from);
                     };
                     float east = held(x + Off, y) - held(x - Off, y), north = held(x, y - Off) - held(x, y + Off), much = Math.Abs(east) + Math.Abs(north) + held(x, y) * 0.5f;
                     if (much <= most)

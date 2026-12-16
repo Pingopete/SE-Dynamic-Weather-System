@@ -17,6 +17,9 @@
 #     airless moon at several distances, a moon with air of its own, Triton, planets whose definitions leave fields out, deep
 #     space - and at every one of them what each part that lets something fall, land, lie, blow, flash or sound makes of the
 #     hardest weather set by hand; and how much air there is over a planet's ground against the stock planet;
+#   - planets seen from far off (FarPlanetsCheck.cs): how much of the sky planet's air and cloud is ours and how much the game's
+#     at 4 to 20 radii; flights out and from one planet to another, a frame at a time, with no jump in either share; which of the
+#     game's atmospheres is the sky planet's with two in view; the game's cloud layers thinned and put back; a fault in the part;
 #   - that nothing in the sources has gone back to asking the game's own air, or the strength as it is set, where it should
 #     be asking whether there is air here for weather.
 #
@@ -226,6 +229,16 @@ else {
 # The one answer is Planets.AirHere, and what falls, lands, blows or sounds goes by StrengthHere, StormHere, WeatherAir and
 # WeatherDensity, which have it in them. The raw three (the strength as it is set, and the air as the game has it) are for
 # the places that set them, work them out or say them, which are these.
+Write-Output "Planets seen from far off (FarPlanetsCheck.cs):"
+$far = $plugin.GetType("WeatherSurfaces.FarPlanetsCheck")
+if ($far -eq $null) { Must $false "this build has no FarPlanetsCheck" }
+else {
+    $lines = @(([string]$far.GetMethod("Run", $all).Invoke($null, $null)) -split "`n")
+    $lines | ForEach-Object { Write-Output $_ }
+    $faults += @($lines | Where-Object { $_ -match "^  FAULT" }).Count
+    Must (@($lines | Where-Object { $_ -match "^  ok" }).Count -ge 30) "the far planets were gone through to the end"
+}
+
 Write-Output "Who reads the strength as it is set and the air as the game has it:"
 $may = @{
     "WeatherState.cs" = "works them out"; "Commands.cs" = "sets the strength, and says it"; "WsMenu.cs" = "its sliders, and what it says"

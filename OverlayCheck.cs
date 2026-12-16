@@ -69,6 +69,12 @@ namespace WeatherSurfaces
             public bool DebugView;
             public Must Must = Must.BeSame;
             public float SnowLine = float.NaN;      // if set, the record of the ground has its snow by height: none at a cell's own height, and from so many metres over the planet's radius up a whole cover (GroundRecord.Heights.cs)
+
+            // For what lies on things as the weather leaves it (Scene.OnThing): `Snowed` seconds of it falling at `FellAt` degrees (NaN:
+            // at `Warmth`), with what falls left to the temperature; then `Later` seconds with nothing falling at `Warmth` (NaN: none of
+            // this), out in the weather or in a sealed room (`Sealed`), at time speed 1.
+            public float Warmth = float.NaN, FellAt = float.NaN, Later;
+            public bool Sealed;
         }
 
         private static readonly Case[] Cases =
@@ -114,6 +120,18 @@ namespace WeatherSurfaces
             new Case { Name = "turned-12s", Falls = 0.6f, Snowed = 60f, Rained = 12f, NoSquares = true, Must = Must.BeLookedAt },
             new Case { Name = "turned-30s", Falls = 0.6f, Snowed = 60f, Rained = 30f, NoSquares = true, Must = Must.BeLookedAt },
             new Case { Name = "turned-120s", Falls = 0.6f, Snowed = 60f, Rained = 120f, NoSquares = true, Must = Must.BeLookedAt },
+
+            // What lies on things: two minutes of snow, and then half an hour with nothing falling, in hard frost, at freezing and at two
+            // degrees; two and five minutes in a sealed, heated room, the frost outside; and a minute of what falls at freezing, where three
+            // parts of it are snow and one is rain.
+            new Case { Name = "things-snow-at-minus10", Falling = Materials.Snow, Falls = 0.7f, Snowed = 120f, Warmth = -10f, LandSnow = 0.6f, Must = Must.BeLookedAt },
+            new Case { Name = "things-snow-at-minus10-30min-later", Falling = Materials.Snow, Snowed = 120f, Warmth = -10f, Later = 1800f, LandSnow = 0.6f, Must = Must.BeLookedAt },
+            new Case { Name = "things-snow-at-0-30min-later", Falling = Materials.Snow, Snowed = 120f, Warmth = 0f, FellAt = -1f, Later = 1800f, LandSnow = 0.6f, Must = Must.BeLookedAt },
+            new Case { Name = "things-snow-at-plus2-30min-later", Falling = Materials.Snow, Snowed = 120f, Warmth = 2f, FellAt = -1f, Later = 1800f, LandSnow = 0.6f, Must = Must.BeLookedAt },
+            new Case { Name = "things-snow-at-plus2-90min-later", Falling = Materials.Snow, Snowed = 120f, Warmth = 2f, FellAt = -1f, Later = 5400f, LandSnow = 0.6f, Must = Must.BeLookedAt },
+            new Case { Name = "things-snow-in-hangar-2min-later", Falling = Materials.Snow, Snowed = 120f, Warmth = -10f, Later = 120f, Sealed = true, LandSnow = 0.6f, Must = Must.BeLookedAt },
+            new Case { Name = "things-snow-in-hangar-5min-later", Falling = Materials.Snow, Snowed = 120f, Warmth = -10f, Later = 300f, Sealed = true, LandSnow = 0.6f, Must = Must.BeLookedAt },
+            new Case { Name = "things-mixed-at-freezing", Falls = 0.7f, Snowed = 60f, Warmth = 0f, LandSnow = 0.5f, LandWet = 0.4f, Must = Must.BeLookedAt },
 
             // The hills of the made-up country, up to 1,500 m, at three temperatures: in each the snow is whole over the height of freezing and none
             // under it, inside every cell of the record. White peaks over bare valleys; steep faces bare by snow's own slope.
@@ -258,6 +276,32 @@ namespace WeatherSurfaces
         // What lies on one thing, whose sides face these ways and which is moving so fast.
         private static BuiltUp Lay(Vector3 x, Vector3 y, Vector3 z, Vector3 velocity, Case test)
         {
+            if (!float.IsNaN(test.Warmth))
+            {
+                // (As the game side does it: what falls by the warmth, the thing's own fades, Scene.OnThing; the falls set for it first.)
+                var record = new DepositRecord();
+                MatrixD inverse = MatrixD.Invert(new MatrixD(x.X, x.Y, x.Z, 0, y.X, y.Y, y.Z, 0, z.X, z.Y, z.Z, 0, 0, 0, 0, 1));
+                bool valid = WeatherMap.HereValid, auto = WeatherState.TypeAuto;
+                float warmth = WeatherMap.HereWarmth, speed = WeatherState.SkySpeed, intensity = WeatherState.Intensity;
+                WeatherMap.HereWarmth = float.IsNaN(test.FellAt) ? test.Warmth : test.FellAt;
+                WeatherMap.HereValid = true;
+                WeatherState.TypeAuto = true;
+                WeatherState.SkySpeed = 1f;
+                WeatherState.Intensity = 0.7f;
+                Weathering meets = Scene.Meets(Scene.WeatherHere(), velocity, inverse, false);
+                for (int n = 0; n < (int)(test.Snowed * 10f + 0.5f); n++)
+                    record.Step(meets, 0.1f);
+                WeatherMap.HereWarmth = test.Warmth;
+                if (test.Later > 0f)
+                    record.Away(Scene.Meets(Scene.WeatherHere(), velocity, inverse, test.Sealed), test.Later);
+                WeatherMap.HereWarmth = warmth;
+                WeatherMap.HereValid = valid;
+                WeatherState.TypeAuto = auto;
+                WeatherState.SkySpeed = speed;
+                WeatherState.Intensity = intensity;
+                return record.Handed();
+            }
+
             if (test.Snowed > 0f || test.Rained > 0f)
             {
                 // (The weather is put to each in turn and the record is taken through it in tenths of a second, as the game side does it.
@@ -417,11 +461,15 @@ namespace WeatherSurfaces
                 // is that there is one. For one from before that, the same amounts are in the two squares round the camera it goes by.
                 // (An overlay from before the record had heights in it is told of it in another place, and has one of its own form: RecordWas.)
                 f[ShelterFeed.LiesIndex + 3] = 1f;
-                if (!float.IsNaN(test.SnowLine))
-                    GroundRecord.FillHeights(f + ShelterFeed.HighIndex, SceneHeights);
+                // (The plugin always tells how it writes heights, as it does here; where there is no snow line, every cell has its foot at the
+                // bottom and its line at the top, which leaves its snow as it is at every height.)
+                GroundRecord.FillHeights(f + ShelterFeed.HighIndex, SceneHeights);
                 f[ShelterFeed.FlatIndex + 3] = 1f;
                 Lying land = OnTheLand(test);
                 f[7] = Math.Max(f[7], Math.Max(land.Wet, Math.Max(land.Snow, land.Dust)));
+                // (The deepest in sight counts the snow on the heights of a cell too, as GroundRecord.Show has it: here a whole cover over the snow line.)
+                if (!float.IsNaN(test.SnowLine))
+                    f[7] = 1f;
                 if (!test.NoSquares)
                 {
                     Square(f + ShelterFeed.LandIndex, view, test, 24f, 12000f);
@@ -505,17 +553,21 @@ namespace WeatherSurfaces
             {
                 int at = (x + y * GroundRecord.Wide) * 4;
                 float lumps = 0.5f + 0.25f * (float)(Math.Sin(x * 2.31) + Math.Sin(y * 1.93 + x * 0.72));
-                // (Wet and dust are a byte each in the record as it is now: rounded so for both.)
-                float isWet = (int)((Even(test) ? wet : MathHelper.Clamp(wet * (0.55f + 0.6f * lumps), 0f, 1f)) * 255f + 0.5f), isDust = (int)((Even(test) ? land.Dust : MathHelper.Clamp(land.Dust * (0.45f + 0.75f * lumps), 0f, 1f)) * 255f + 0.5f);
-                was[at] = isWet / 255f;
+                // (Dust is a byte in the record as it is now, beside the snow's foot: rounded so for both.)
+                float isDust = (int)((Even(test) ? land.Dust : MathHelper.Clamp(land.Dust * (0.45f + 0.75f * lumps), 0f, 1f)) * 255f + 0.5f), foot = 0f;
+                was[at] = cells[at] = Even(test) ? wet : MathHelper.Clamp(wet * (0.55f + 0.6f * lumps), 0f, 1f);
                 was[at + 1] = cells[at + 1] = Even(test) ? snow : MathHelper.Clamp(snow * (0.45f + 0.75f * lumps), 0f, 1f);
                 was[at + 2] = isDust / 255f;
                 was[at + 3] = 1f;
-                cells[at] = (isWet * 256f + isDust) / 65535f;
-                cells[at + 2] = 0f;
                 cells[at + 3] = 1f;
                 if (!float.IsNaN(test.SnowLine))
-                    cells[at + 2] = cells[at + 3] = SceneHeights.Number(test.SnowLine + PlanetRadius - SceneHeights.LowRadius) / 65535f;
+                {
+                    ushort line = SceneHeights.Number(test.SnowLine + PlanetRadius - SceneHeights.LowRadius);
+                    foot = (line + 128) / 257;
+                    cells[at + 3] = line / 65535f;
+                }
+
+                cells[at + 2] = (foot * 256f + isDust) / 65535f;
             }
 
             fixed (float* f = cells, g = was)
@@ -1014,7 +1066,7 @@ namespace WeatherSurfaces
                     Seconds = 1f / 60f,
                     Level = level,
                     Amount = WeatherState.RainDropAmountNow,
-                    Size = WeatherState.RainDropSize,
+                    Size = WeatherState.DropSizeNow,
                     Wander = WeatherState.RainWander,
                     Vary = WeatherState.RainVary,
                     Spread = WeatherState.RainSpread,

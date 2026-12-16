@@ -86,7 +86,8 @@ public static class WsSettingsCheck
         public Type Settings, State, Menu;
         public MethodInfo Load, Apply, Serialize, Snapshot, Restore, SaveNow, SavePreset, LoadPreset;
         public FieldInfo Snow, LastWritten, Group, Kind, SurfaceKind, ScrollAt;
-        public float[][] Looks;     // what the edges of the new cloud look like (CloudLooks.Now): numbers that are kept beside WeatherState's fields and not among them. None in a build without them.
+        public float[][] Looks;     // what is set for the edges of the new cloud (CloudLooks.Set; in the builds that had a slider for each of the sixty numbers, CloudLooks.Now): numbers that are kept beside WeatherState's fields and not among them. None in a build without them.
+        public string LooksAre = "(looks)";     // (the two are not the same numbers, and are not compared)
         public Dictionary<string, FieldInfo> Fields = new Dictionary<string, FieldInfo>();
 
         public Side(string name, Assembly plugin)
@@ -110,7 +111,9 @@ public static class WsSettingsCheck
             SurfaceKind = Need(Menu.GetField("_surfaceKind", All), "WsMenu._surfaceKind");
             ScrollAt = Need(Menu.GetField("ScrollAt", All), "WsMenu.ScrollAt");
             Type looks = plugin.GetType("WeatherSurfaces.CloudLooks", false);
-            Looks = looks == null ? new float[0][] : (float[][])Need(looks.GetField("Now", All), "CloudLooks.Now").GetValue(null);
+            FieldInfo set = looks == null ? null : looks.GetField("Set", All);
+            if (set != null) LooksAre = "(looks, sliders)";
+            Looks = looks == null ? new float[0][] : (float[][])Need(set ?? looks.GetField("Now", All), "CloudLooks.Now").GetValue(null);
             foreach (FieldInfo f in State.GetFields(BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static))
             {
                 if (f.IsLiteral || f.IsInitOnly) continue;
@@ -142,7 +145,7 @@ public static class WsSettingsCheck
             float[] scroll = (float[])ScrollAt.GetValue(null);
             for (int i = 0; i < scroll.Length; i++) all["(menu) scroll " + i] = scroll[i];
             for (int k = 0; k < Looks.Length; k++)
-                for (int n = 0; n < Looks[k].Length; n++) all["(looks) " + k + " " + n] = Looks[k][n];
+                for (int n = 0; n < Looks[k].Length; n++) all[LooksAre + " " + k + " " + n] = Looks[k][n];
             return all;
         }
 
@@ -160,7 +163,7 @@ public static class WsSettingsCheck
             float[] scroll = (float[])ScrollAt.GetValue(null);
             for (int i = 0; i < scroll.Length; i++) scroll[i] = (float)all["(menu) scroll " + i];
             for (int k = 0; k < Looks.Length; k++)
-                for (int n = 0; n < Looks[k].Length; n++) Looks[k][n] = (float)all["(looks) " + k + " " + n];
+                for (int n = 0; n < Looks[k].Length; n++) Looks[k][n] = (float)all[LooksAre + " " + k + " " + n];
             LastWritten.SetValue(null, null);
         }
     }
@@ -834,10 +837,13 @@ public static class WsSettingsCheck
         }
 
         // Drop-down lists are written in more than one way in the menu, so only the label and the page are looked for.
+        int shared = 0;
         foreach (object def in defs)
         {
             string row = Convert.ToString(Get(def, "Row"));
             if (row == "None" || matched.Contains(def)) continue;
+            // (The sliders of the cloud's looks: the menu makes them from the same lists as the table, CloudLooks, so there is no second text to compare. tools\menu-check.ps1 sees that they are on the page.)
+            if (Get(def, "Field") == null && ((string)Get(def, "Key")).StartsWith("wxEdge", StringComparison.Ordinal)) { shared++; continue; }
             string label = (string)Get(def, "Label"), key = (string)Get(def, "Key");
             int at = row == "Choice" ? source.IndexOf("AddDropdown(ref y, \"" + label + "\"", StringComparison.Ordinal) : -1;
             if (at < 0) { Fault("table: " + key + " has a row '" + label + "' that the menu does not"); continue; }
@@ -845,7 +851,7 @@ public static class WsSettingsCheck
             if (pageAt(at) != Convert.ToString(Get(def, "Page"))) Fault("menu row '" + label + "' (" + key + "): the menu has it on " + pageAt(at) + ", the table on " + Get(def, "Page"));
         }
 
-        Say("menu rows: " + rows + " of the table's rows checked against WsMenu.cs; " + (_faults == before ? "no faults" : (_faults - before) + " faults"));
+        Say("menu rows: " + rows + " of the table's rows checked against WsMenu.cs; " + (_faults == before ? "no faults" : (_faults - before) + " faults") + (shared > 0 ? "; " + shared + " more are made from the same lists as the table (CloudLooks)" : ""));
         if (unsaved.Count > 0) Say("menu rows for values that are not saved (not in the table): " + string.Join(", ", unsaved.ToArray()));
     }
 }

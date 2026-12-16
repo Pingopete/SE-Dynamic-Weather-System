@@ -99,6 +99,7 @@ namespace WeatherSurfaces
             public readonly int[] Into = new int[Square.Side];      // and where its own is kept
             public readonly float[] Ease = new float[Square.Side];  // how much of what is found counts against what was known
             public readonly float[] Snowy = new float[Square.Side], Steady = new float[Square.Side], Drizzle = new float[Square.Side], Low = new float[Square.Side], Falls = new float[Square.Side];
+            public readonly CloudHere[] Here = new CloudHere[Square.Side];      // what the new cloud's cells say of each
         }
 
         /// <summary>How many finer levels a planet of this size has.</summary>
@@ -386,7 +387,7 @@ namespace WeatherSurfaces
 
                     if (count == 0)
                         continue;
-                    ComesOn(ask, looks, places, count, amount);
+                    ComesOn(ask, looks, places, count, amount, view.Depth);
                     looks.AskedFor += count;
                     for (int c = 0; c < count; c++)
                     {
@@ -428,14 +429,26 @@ namespace WeatherSurfaces
 
         // How hard it comes down at so many places of one row, 0 to 1 each, into Falls: by the one rule there is (Comes).
         //
-        // (For whoever brings the showers of the new cloud to the ground: a map of them for the whole planet, for Comes to go by, is as
-        // coarse as the planet's own cells, and a shower's track would come out as a row of those here. Under the new cloud these places are to be
-        // asked of the cells of the cloud themselves, all of a row in one: CloudAsk.Over(places.Ways, ..., count), and what it says of
-        // steady rain, shower and drizzle put together by CloudFalls.Rate, times `amount`.)
-        private static void ComesOn(Ask ask, Looks looks, Places places, int count, float amount)
+        // (The map of the new cloud's showers for the whole planet, which Comes goes by, is as coarse as the planet's own cells, and a
+        // shower's track would come out as a row of those here. So under the new cloud these places are asked of the cells of the cloud
+        // themselves, all of a row in one: CloudAsk. `depth`: of the weather, metres.)
+        private static void ComesOn(Ask ask, Looks looks, Places places, int count, float amount, float depth)
         {
+            if (ask.NewCloud && CloudAsk.Over(places.Ways, places.Here, count, false))
+            {
+                GroundSurvey survey = looks.Surveyed;
+                for (int n = 0; n < count; n++)
+                {
+                    ref CloudHere here = ref places.Here[n];
+                    float over = survey != null ? survey.Height[places.Cell[n]] - here.Air.Base : 0f;
+                    places.Falls[n] = Sound(here.Rain * amount * CloudFalls.Ramp(ref here.Air, here.Swell, depth, over));
+                }
+
+                return;
+            }
+
             for (int n = 0; n < count; n++)
-                places.Falls[n] = Comes(looks, looks.Drawn, places.Ways[n], places.Cell[n], places.Steady[n], places.Drizzle[n], amount);
+                places.Falls[n] = Comes(ask, looks, looks.Drawn, places.Ways[n], places.Cell[n], places.Steady[n], places.Drizzle[n], places.Low[n], amount);
         }
 
         // Whether something is coming down on one of the planet's cells or on one of the eight round it: no shower crosses one between two looks (2.5 of the cells that look for themselves).
