@@ -87,7 +87,7 @@ function Set-Named([string]$list) {
         if (-not $field) { throw "there is nothing called $name" }
         "{0}={1}" -f $name, [Convert]::ToString($field.GetValue($null), [Globalization.CultureInfo]::InvariantCulture)
         $kind = $field.FieldType
-        $field.SetValue($null, $(if ($kind -eq [bool]) { [float]$value -gt 0.5 } else { [Convert]::ChangeType($value, $kind, [Globalization.CultureInfo]::InvariantCulture) }))
+        $field.SetValue($null, $(if ($kind -eq [bool]) { $value -eq "True" -or $value -match "^[0-9.]+$" -and [float]$value -gt 0.5 } else { [Convert]::ChangeType($value, $kind, [Globalization.CultureInfo]::InvariantCulture) }))
     }
 }
 Set-Named ($Set -join ",") | Out-Null
