@@ -29,6 +29,11 @@ namespace WeatherSurfaces
         /// in that time); and the work the map may spend a frame, in place of its share of the lid (0: its share). A small picture's lid buys less than one photograph.</summary>
         public static float TestDrawWarm = 0f, TestDrawWork = 0f;
 
+        /// <summary>The map's places are walked so many times finer than the near rays (shorter steps, as many more of them allowed). A photograph is kept
+        /// for many frames and each of its places is one line with nothing beside it to even it out: walked as coarsely as a near ray, far cloud came out
+        /// in flecks and holes, and dark wedges where whole bodies were stepped over (the joiner's pictures, 2026-12-16). Four took them away but for a few flecks.</summary>
+        public static float TestDrawFine = 4f;
+
         /// <summary>The views of drawShow, for the settings table and the menu.</summary>
         internal static string[] DrawShowNames => CloudDraw.ShowNames;
 
@@ -283,7 +288,7 @@ namespace WeatherSurfaces
                     DrawGrid = new Vector4(_cutWide, _cutTall, DrawContract.CutStep, 1f),
                     DrawWind = new Vector4((Vector3)f.Wind, (float)f.Seconds),
                     DrawLook = new Vector4(DrawContract.LooksMost, DrawContract.Tolerance, (float)lid, f.Jumped ? 1f : 0f),
-                    DrawPace = new Vector4((float)pace, (float)rate, f.Seconds > 1e-4 ? (float)(1.0 / f.Seconds) : 60f, 0f),
+                    DrawPace = new Vector4((float)pace, (float)rate, f.Seconds > 1e-4 ? (float)(1.0 / f.Seconds) : 60f, Math.Max(TestDrawFine, 1f)),
                 };
             }
 

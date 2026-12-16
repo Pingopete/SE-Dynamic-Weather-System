@@ -17,7 +17,7 @@ cbuffer DrawConstants : register(b8)
     float4 drawGrid;    // x, y: corners of Cut across and down; z: 16, pixels from one corner to the next; w: g, the governor's factor
     float4 drawWind;    // xyz: the wind used for Vrel (m/s); w: seconds since the last frame
     float4 drawLook;    // x: DrawLooksMost (160); y: the tolerance at g = 1 (8); z: the near rays' lid, in work; w: 1 after a jump
-    float4 drawPace;    // x: T, the time between photographs (s); y: rate, the weather clock's speed; z: frames a second as taken; w: -
+    float4 drawPace;    // x: T, the time between photographs (s); y: rate, the weather clock's speed; z: frames a second as taken; w: the map's places are walked so many times finer (4)
 };
 
 // One line to be walked (16 bytes; 5.2). Kind 0, a near ray: what = (spacing code << 23) | (j << 12) | i, code 0 = 16 px, 1 = 8, 2 = 4, 3 = 2,

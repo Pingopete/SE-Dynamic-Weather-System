@@ -430,6 +430,7 @@ static float3 NearDir = float3(0.0, 0.0, 1.0);
 static float4 NearSums = 0.0, NearWhere = 0.0;                  // the walk's own sums at the end of the line, for the map's packed answer
 static float NearHazed = 0.0;
 static float4 NearWarm = 0.0;
+static float NearFine = 1.0;                                    // the walk's steps made so many times shorter on this line (the map's places: drawPace.w)
 static uint NearKind = 0;                                       // which kind of line this is: 0 a near ray, 1 a place of the map's photograph (near-far-plan.md 2.2)
 static float2 NearEnds = 0.0;                                   // its 1/S3 and 1/S1 (per metre; 0: no map, the near ray has all of the density)
 static float NearRipe = 0.0;                                    // (a near ray) the share of the map's photographs that is there to draw with

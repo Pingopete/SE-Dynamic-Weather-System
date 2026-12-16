@@ -48,6 +48,7 @@ OneAnswers OneAsked(DrawEntry ask, uint2 corner)
     // (Its share of the density against the map's: from the cut at its corner. Where the map is ripe the line need go no further than S1.)
     float4 cut = CutAt(corner * oneGrid.z - oneGrid.xy);
     NearKind = 0;
+    NearFine = 1.0;
     NearEnds = cut.xy;
     NearRipe = cut.z;
     [flatten] if (cut.z >= 0.999 && cut.y > 0.0)
@@ -112,6 +113,7 @@ uint4 MapAsked(DrawEntry ask)
         return 0;
     }
     NearKind = 1;
+    NearFine = oneLook.w > 0.5 ? max(drawPace.w, 1.0) : 1.0;
     NearEnds = oneLook.w > 0.5 ? MapLineEnds : 0.0;
     VOut i;
     // (The walk's chance numbers go by the place in its photograph (the joiner's, 2026-12-16): with one number for every place, all the
