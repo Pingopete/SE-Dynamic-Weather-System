@@ -353,7 +353,9 @@ Floors PSFloor(float4 at : SV_Position)
     float2 drawn = 1.0 - smoothstep(passE.xy * 0.6, passE.xy, far), left = 1.0 - drawn * drawn;     // (they get narrower toward the end of their reach: CellRule.Shape)
     float2 out2 = abs(at.xy / passX.w * 2.0 - 1.0);
     left = max(left, smoothstep(0.5, 1.1, SpotHere(max(out2.x, out2.y)) / max(passE.zw, 1.0)));
-    left = max(left, smoothstep(0.45, 1.0, 2.0 * least / max(passE.zw, 1.0)));       // (and those that would look too small from here are left out: CloudInterval.Join)
+    // (And those that look too small from here are left out, CloudInterval.Join and CellRule.Domes: a cell's lobes, a little narrower than the usual width, go between one and one and a half times
+    // that width over `least`, and its middle piece at about twice. Laid out evenly any sooner, they were there twice over, and from orbit the sky looked nearly twice as full as the weather said.)
+    left = max(left, smoothstep(1.2, 3.6, 2.0 * least / max(passE.zw, 1.0)));
     float fill = dot(even.xz, left), high = dot(even.xz * even.yw, left) / max(fill, 1e-4), cells = max(1.0 - exp(-fill), farOn * air.Low), deck = farOn * smoothstep(0.6, 0.97, air.Low) * min(air.Low, 0.985);
     [branch] if (max(cells, deck) > 0.002)
     {
