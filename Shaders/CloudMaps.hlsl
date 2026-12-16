@@ -318,9 +318,10 @@ AnvilSums PSAnvils(DrawnSwell i)
     float along = dot(off, i.c.xyz), across = sqrt(max(dot(off, off) - along * along, 0.0)), far = length(off), core = max(i.c.w, 1.0), old = i.d.x;
     // (It gets wider the further down the wind it has gone.)
     float down = saturate(along / (i.a.w * i.b.z)), in1 = saturate(1.0 - length(float2(along / (along > 0.0 ? i.b.z : 0.7), across / (1.0 + 0.5 * down)) / i.a.w));
-    float round1 = far / (1.25 * core), stem = saturate(3.0 * i.c.w / max(i.a.w, 1.0)) / (1.0 + round1 * round1 * round1 * round1);
+    float standing = saturate(3.0 * i.c.w / max(i.a.w, 1.0)), round1 = far / (1.25 * core), stem = standing / (1.0 + round1 * round1 * round1 * round1);
     float deep = nestH.x * (0.025 + 0.13 * (1.0 - 0.6 * old) * in1 * smoothstep(0.0, 0.5, in1) + 0.26 * stem), amount = i.b.x * (3.2 * (1.0 - 0.4 * old) * in1 * sqrt(in1) + 1.5 * stem) * smoothstep(0.0, 0.12, in1);
-    float3 blows = normalize(off / (far + 0.5 * core) + 0.9 * i.c.xyz);
+    // (Its ice streams out from the tower while that stands, and goes down the wind when it is gone: streaming out from nothing it looked like iron filings round a magnet.)
+    float3 blows = normalize(off / (far + 0.5 * core) * standing + 0.9 * i.c.xyz);
     AnvilSums o;
     o.sum = float4(amount, amount * (i.b.y - deep) * 0.001, amount * deep * 0.001, 0.0);
     // (How near the tower, for the veil: by it the ice is solid. An old anvil is fibres and gaps all over.)
