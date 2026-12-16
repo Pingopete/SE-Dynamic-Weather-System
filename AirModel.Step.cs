@@ -188,7 +188,7 @@ namespace WeatherSurfaces
                         float virga = (1f - 0.75f * Sat((baseOver / tall - 800f) * (1f / 1200f))) * (1f - 0.8f * arid);      // (what falls through deep or desert air dries up on the way)
                         float steady = Sat(AirRules.SteadyBy * (broad - AirRules.SteadyFrom)) * moist * virga * showery;
                         // The share of the ground that has a shower on it, as the cells' own rule gives it: see CellShare.
-                        float lidOver = mixed * AirRules.LidOver + D * AirRules.FrontRaises * line * q * richer[i]; lidOver = baseOver + (lidOver > baseOver + 0.04f * D ? lidOver - baseOver : 0.04f * D) * perLid;
+                        float lidOver = mixed * AirRules.LidOver; lidOver = baseOver + ((lidOver > baseOver + 0.04f * D ? lidOver - baseOver : 0.04f * D) + D * AirRules.FrontRaises * line * q * richer[i]) * perLid;
                         float thick = (lidOver - baseOver) * perD, showers = 0f, thunder = 0f; if (thick > 0.8f) thick = 0.8f;
                         if (rises > 0.35f && cover > 0.02f && breaks + thick > 0.12f)
                         {

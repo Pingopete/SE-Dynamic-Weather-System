@@ -58,11 +58,12 @@ namespace WeatherSurfaces
 
                     // Heights, from the land round here up: cloud does not follow single hills, their tops stand in it.
                     float over = Math.Max(BaseOver[i] * (1f - 0.45f * layered), 0.03f * D);                     // rain fills the air under a deep deck
-                    float lid = over + Math.Max(Mixed[i] * AirRules.LidOver + D * Raises(i) - over, 0.04f * D * (1f + cover)) * perLid;
+                    float lid = over + Math.Max(Mixed[i] * AirRules.LidOver - over, 0.04f * D * (1f + cover)) * perLid;
                     float baseOver = over + (0.0026f * D - over) * fogs; lid += (0.04f * D - lid) * fogs;
                     c.Base = land + baseOver;
                     c.Top = Math.Max(0.5f * land + D * (0.80f + 0.30f * warm), c.Base + 0.35f * D);
                     c.Lid = Math.Min(land + lid, c.Top - 0.05f * D);
+                    c.Lid = Math.Max(c.Lid, Math.Min(c.Lid + D * Raises(i) * perLid * (1f - fogs), c.Top - 0.15f * D));      // (and what breaks through a raised one still has room over it)
 
                     c.Low = Math.Max(cover, fog);
                     c.Layered = Math.Max(cover > 0.02f ? layered / cover * Ease(0.05f, 0.4f, layered) : 0f, 0.2f * Sat((TopFull[i] - 0.9f) * 5f) * (1f - Sat(rises)));
