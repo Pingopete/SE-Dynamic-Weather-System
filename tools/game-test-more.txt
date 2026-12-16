@@ -1,0 +1,18 @@
+# The second list for tools\game-test.ps1: what only the game can show. (The form of a line: see game-test-scenes.txt.) The world is saved and loaded again and the plugin reloaded, both with the same sky afterwards; other planets;
+# the hours of the day; and what finer draw scales cost. Some ten minutes with the start of the game and the two loadings.
+
+settings newWeather:1 cloudScale:8 cloudFrames:1 skyShow:0
+
+storm      place=equator settle=20
+reloaded   place=equator|plain settle=6 do=hot-reload
+saved      place=equator|plain settle=6 do=save-load
+scale8     place=deck|plain settle=10                        # the same view at three draw scales
+scale4     place=same set=cloudScale:4
+scale2     place=same set=cloudScale:2
+morning    place=plain time=6.5
+evening    place=same time=17.7
+night      place=same time=0 settle=8
+other      planet=other place=plain|deck|high                # the nearest other planet with air
+other-far  planet=other place=planet over=3r
+alien      planet=Alien place=planet over=3r
+back       place=plain settle=10                             # home again: its own weather, where it was left

@@ -1,0 +1,249 @@
+using System;
+using System.Globalization;
+using SharpDX.Direct3D11;
+using SharpDX.DXGI;
+using VRageMath;
+using Device = SharpDX.Direct3D11.Device;
+
+namespace WeatherSurfaces
+{
+    /// <summary>The falling drops in a picture drawn outside the game (Sky.Picture): what the game would say of them, made up, and how long the card takes over them.</summary>
+    internal static unsafe partial class Sky
+    {
+        //   TestDropsTrue 1 (with TestRain, how many): the drops are drawn as the loaded settings have them, size, length, distance, brightness and the bending of what is behind them, and not
+        //                 plain ones. With TestTime the card's time for laying all over the world is said too. (With TestTime and TestRain the time for the drops is said either way.)
+        //   TestFly       metres a second the camera goes forward through the drops; TestFlyUp, TestFlyAside likewise.  TestFallen  how many metres the drops have fallen: another picture of the same rain.
+        //   TestShower    metres: it rains only in a round shower whose middle is so far ahead, TestShowerWide metres from its middle to its side. Under 0: by the card's own map of the rain round the camera, as in the game.
+        //   TestLamp      how bright a lamp to the right of the camera is that shines across the view (0: none).
+        //   TestDropStep  seconds of rain between one measured frame and the next (TestFlicker).
+        //   TestNoDrops   1: none are drawn, with all else as it is with them (for tools\fault-check.ps1).
+        public static float TestNoDrops = 0f, TestDropsTrue = 0f, TestFly = 0f, TestFlyUp = 0f, TestFlyAside = 0f, TestFallen = 0f, TestShower = 0f, TestShowerWide = 15f, TestLamp = 0f, TestDropStep = 0.0166667f;
+
+        private static string _fallsSaid = "";
+        private static Texture2D _testBehind;
+        private static ShaderResourceView _testBehindView, _testRoofView;
+
+        // What the game's frame would say of the drops (NoteFalls), from the settings.
+        private static void TestFalls(Resolved use, ref Frame frame, Instead instead)
+        {
+            float snow = MathHelper.Clamp(TestSnow, 0f, 1f);
+            instead.StreakBend = null;
+            frame.Flakes = snow;
+            frame.Falls.Z = TestShower != 0f ? 1f : 0f;
+            frame.Falls2 = new Vector4(0f, 1f, 0f, use.RainStreakLight);
+            frame.FallsUp.W = Materials.Seen(use, snow, m => m.Grows);
+            frame.FallsAt.W = Materials.Seen(use, snow, m => m.Far);
+            frame.RainWay.W = Materials.Seen(use, snow, m => m.LampLit);
+            frame.NearLamps = TestLamp > 0f ? 2f : 0f;
+        }
+
+        // Two lamps near the camera: one that shines across the view from the right, and a bare one to the left further on.
+        private static void TestLamps(ref Constants data)
+        {
+            if (TestLamp <= 0f)
+                return;
+            var right = new Vector3(data.Right.X, data.Right.Y, data.Right.Z);
+            var up = new Vector3(data.Up.X, data.Up.Y, data.Up.Z);
+            var ahead = -new Vector3(data.Back.X, data.Back.Y, data.Back.Z);
+            data.LampAt0 = new Vector4(right * 4f + up * 1.5f + ahead * 5f, 40f);
+            data.LampHue0 = new Vector4(new Vector3(1f, 0.95f, 0.85f) * TestLamp, 0.8f);
+            data.LampAim0 = new Vector4(Vector3.Normalize(right * -1f + ahead * 0.6f - up * 0.1f), 0f);
+            data.LampAt1 = new Vector4(right * -5f + up * 1f + ahead * 12f, 12f);
+            data.LampHue1 = new Vector4(new Vector3(1f, 0.7f, 0.4f) * TestLamp, -1f);
+            data.LampAim1 = new Vector4(0f, 1f, 0f, 0f);
+        }
+
+        // A copy of the picture so far, for the drops to bend.
+        private static void TestCopy(Device device, DeviceContext context, Texture2D picture)
+        {
+            Texture2DDescription d = picture.Description;
+            d.BindFlags = BindFlags.ShaderResource | BindFlags.RenderTarget;
+            if (_testBehind == null || _testBehind.Device.NativePointer != device.NativePointer)
+            {
+                TestBehindDone();
+                _testBehind = new Texture2D(device, d);
+                _testBehindView = new ShaderResourceView(device, _testBehind);
+            }
+
+            context.OutputMerger.SetRenderTargets((RenderTargetView)null);
+            context.CopyResource(picture, _testBehind);
+        }
+
+        private static void TestBehindDone()
+        {
+            Dispose(ref _testBehindView);
+            Dispose(ref _testBehind);
+        }
+
+        // The pass that lays all over the world timed (TestTime times over, into a picture of its own): the drops used to be searched for in it.
+        private static void TestBehind(Device device, DeviceContext context, Texture2D picture, RenderTargetView target)
+        {
+            _fallsSaid = "";
+            if (TestDropsTrue < 0.5f)
+                return;
+            TestCopy(device, context, picture);
+            if (TestTime > 0.5f)
+            {
+                using (var scrap = new Texture2D(device, _testBehind.Description))
+                using (var into = new RenderTargetView(device, scrap))
+                {
+                    context.OutputMerger.SetRenderTargets(into);
+                    double ms = TestTook(device, context, () => context.Draw(3, 0));
+                    _fallsSaid = string.Format(CultureInfo.InvariantCulture, "\n  laying all over the world: {0:0.000} ms for {1} x {2}", ms, scrap.Description.Width, scrap.Description.Height);
+                }
+            }
+
+            context.OutputMerger.SetRenderTargets(target);
+        }
+
+        // The drops themselves, over the finished picture, as DrawHeld does it.
+        private static void TestDropsRun(Device device, DeviceContext context, Resolved use, Texture2D picture, RenderTargetView target, ShaderResourceView solid, ShaderResourceView roof, int kept, Vector2 lens, Vector3[] axes, int shot)
+        {
+            if (TestRain <= 0f || TestNoDrops > 0.5f || Faults.Holds(Faults.Drops))
+                return;
+
+            float snow = MathHelper.Clamp(TestSnow, 0f, 1f);
+            Vector3 forward = -new Vector3(_testData.Back.X, _testData.Back.Y, _testData.Back.Z), right = new Vector3(_testData.Right.X, _testData.Right.Y, _testData.Right.Z);
+            Vector3 fly = forward * TestFly + right * TestFlyAside + axes[2] * TestFlyUp;
+            var speed = new Vector3(Vector3.Dot(fly, axes[0]), Vector3.Dot(fly, axes[1]), Vector3.Dot(fly, axes[2]));
+            Vector3 flow = new Vector3(_testData.Falls.X, _testData.Falls.Y, -1f) * (MathHelper.Lerp(7.5f, 1.5f, snow) * Materials.Seen(use, snow, m => m.Pace));
+            RainDrops.Put(new Vector3D(1013.3, 407.1, 4.9) - (Vector3D)flow * (TestFallen / 7.5) + (Vector3D)(speed - flow) * (shot * TestDropStep), flow, speed);
+
+            _testRoofView = roof;
+            if (TestShower != 0f)
+                TestRainMap(device, context, use);
+            TestCopy(device, context, picture);
+            if (!RainDrops.MadeFor(device))
+                DropsMake(device);
+            if (!RainDrops.MadeFor(device))
+            {
+                _fallsSaid += "\n  THE DROPS WERE NOT MADE: " + Faults.Drops.Message;
+                return;
+            }
+
+            Texture2DDescription d = picture.Description;
+            var want = new RainDrops.Wanted
+            {
+                Many = TestRain,
+                Flakes = snow,
+                Size = _testData.Falls3.X,
+                Shown = _testData.Falls3.Y,
+                Grows = _testData.FallsUp.W,
+                Far = _testData.FallsAt.W,
+                Length = use.RainStreakLength,
+                Lens = lens,
+                Wide = d.Width,
+                Tall = d.Height,
+                East = axes[0], North = axes[1], Up = axes[2],
+                Pictures = true,
+            };
+            ShaderResourceView[] lines = KeptLines(kept);
+            if (TestTime > 0.5f && shot == 0)
+            {
+                // (Into pictures of the two kinds the game can have here, by its setting for a fine picture: MyGBuffer.LBufferFormat. The picture being drawn is of neither, and laying over it takes another time.)
+                double found = TestTook(device, context, () => TestFind(device, context, ref want, solid, lines));
+                double map = TestShower < 0f ? TestTook(device, context, () => TestRainMap(device, context, use)) : 0.0;
+                _fallsSaid += string.Format(CultureInfo.InvariantCulture, "\n  the drops: finding and lighting them {0:0.000} ms; the map of the rain round the camera {1:0.000}", found, map);
+                foreach (Format kind in new[] { Format.R11G11B10_Float, Format.R16G16B16A16_Float })
+                {
+                    Texture2DDescription like = _testBehind.Description;
+                    like.Format = kind;
+                    using (var scrap = new Texture2D(device, like))
+                    using (var into = new RenderTargetView(device, scrap))
+                    using (var behind = new Texture2D(device, like))
+                    using (var behindView = new ShaderResourceView(device, behind))
+                    {
+                        context.ClearRenderTargetView(into, new SharpDX.Mathematics.Interop.RawColor4(0.3f, 0.3f, 0.3f, 1f));
+                        double all = TestTook(device, context, () => DropsRun(device, context, into, ref want, solid, behindView, null, null, lines));
+                        double copy = TestTook(device, context, () => context.CopyResource(scrap, behind));
+                        _fallsSaid += string.Format(CultureInfo.InvariantCulture, "\n    all of it in a picture of {0}: {1:0.000} ms, and the copy of the picture {2:0.000}", kind, all, copy);
+                    }
+                }
+            }
+
+            DropsTried(device, context, target, ref want, solid, _testBehindView, null, null, lines);
+            if (Faults.Drops.Stopped)
+                return;
+            int[] counted = RainDrops.Counted(device, context);
+            _fallsSaid += string.Format(CultureInfo.InvariantCulture, "\n  {0:N0} drops drawn (room for {1:N0}) and {5:N0} near ones, from {2:N0} lots of 128 places (room for {3:N0}); {4}", counted[1], RainDrops.DropsMost, counted[0], RainDrops.LotsMost, RainDrops.Said(), counted[2]);
+            context.OutputMerger.SetRenderTargets(target);
+        }
+
+        // (Only the finding of them, for its own time: drawn into a picture of one pixel.)
+        private static void TestFind(Device device, DeviceContext context, ref RainDrops.Wanted want, ShaderResourceView solid, ShaderResourceView[] lines)
+        {
+            DropsRun(device, context, null, ref want, solid, _testBehindView, null, null, lines);
+        }
+
+        // The card's map of the rain round the camera: the real one, or a made-up round shower.
+        private static void TestRainMap(Device device, DeviceContext context, Resolved use)
+        {
+            const int side = 384;
+            if (_rainMap != null && _rainMap.Device.NativePointer != device.NativePointer)
+            {
+                Dispose(ref _rainMapView); Dispose(ref _rainMapTarget); Dispose(ref _rainMap);
+                Dispose(ref _rainMostView); Dispose(ref _rainMostTarget); Dispose(ref _rainMost);
+            }
+
+            if (_rainMap == null)
+                Target(device, side, side, Format.R32G32B32A32_Float, out _rainMap, out _rainMapTarget, out _rainMapView);
+            if (_rainMost == null)
+                Target(device, 48, 48, Format.R16_Float, out _rainMost, out _rainMostTarget, out _rainMostView);
+            context.OutputMerger.SetBlendState(null);
+            if (TestShower > 0f)
+            {
+                float reach = Math.Max(_testData.FallsAt.W, 100f) * 2.5f;
+                var map = new float[side * side * 4];
+                for (int y = 0; y < side; y++)
+                {
+                    for (int x = 0; x < side; x++)
+                    {
+                        float east = ((x + 0.5f) / side * 2f - 1f) * reach, north = ((y + 0.5f) / side * 2f - 1f) * reach - TestShower;
+                        map[(x + y * side) * 4] = MathHelper.Clamp((TestShowerWide - (float)Math.Sqrt(east * east + north * north)) / 3f, 0f, 1f) * use.PrecipDensity;
+                        map[(x + y * side) * 4 + 2] = 2f;
+                    }
+                }
+
+                context.UpdateSubresource(map, _rainMap, 0, side * 16);
+            }
+            else
+            {
+                context.OutputMerger.SetRenderTargets(_rainMapTarget);
+                context.Rasterizer.SetViewport(0, 0, side, side);
+                context.PixelShader.Set(_rainMapShader);
+                context.Draw(3, 0);
+            }
+
+            context.OutputMerger.SetRenderTargets(_rainMostTarget);
+            context.Rasterizer.SetViewport(0, 0, 48, 48);
+            context.PixelShader.Set(_rainMostShader);
+            context.PixelShader.SetShaderResource(15, _rainMapView);
+            context.Draw(3, 0);
+            context.PixelShader.SetShaderResource(15, null);
+            context.OutputMerger.SetRenderTargets((RenderTargetView)null);
+        }
+
+        // How long the card takes over something, in milliseconds: done TestTime times over, so that the card's clock is up, with the card waited for before and after; the quickest of five such goes.
+        private static double TestTook(Device device, DeviceContext context, Action what)
+        {
+            int times = Math.Max((int)TestTime, 1);
+            double least = double.MaxValue;
+            using (var done = new Query(device, new QueryDescription { Type = QueryType.Event }))
+            {
+                for (int go = 0; go < 5; go++)
+                {
+                    context.End(done);
+                    while (!context.GetData(done, out int before) || before == 0) { device.DeviceRemovedReason.CheckError(); }
+                    long began = System.Diagnostics.Stopwatch.GetTimestamp();
+                    for (int again = 0; again < times; again++)
+                        what();
+                    context.End(done);
+                    while (!context.GetData(done, out int after) || after == 0) { device.DeviceRemovedReason.CheckError(); }
+                    least = Math.Min(least, (System.Diagnostics.Stopwatch.GetTimestamp() - began) * 1000.0 / System.Diagnostics.Stopwatch.Frequency / times);
+                }
+            }
+
+            return least;
+        }
+    }
+}

@@ -16,7 +16,7 @@ namespace WeatherSurfaces
     internal static unsafe partial class Sky
     {
         /// <summary>For tools\falls-check.ps1: over 0, a picture outside the game goes no further than the maps of the new cloud, and the shaders are asked there how hard it rains at many places (FallsSaid).</summary>
-        public static float TestFalls = 0f;
+        public static float TestRainAgree = 0f;
 
         /// <summary>What the shaders said beside what the processor says.</summary>
         internal sealed class FallsTold

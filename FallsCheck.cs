@@ -38,7 +38,7 @@ namespace WeatherSurfaces
                     try
                     {
                         Sky.TestNew = 1f;
-                        Sky.TestScene = Sky.TestFalls = 0f;
+                        Sky.TestScene = Sky.TestRainAgree = 0f;
                         Conditions.Clear();
                         CloudCells.Clear();
                         CloudShowers.Clear();
@@ -80,7 +80,7 @@ namespace WeatherSurfaces
             foreach (int scene in new[] { 10, 3, 9, 8, 4, 14 })
             {
                 Sky.TestScene = scene;
-                Sky.TestFalls = 1f;
+                Sky.TestRainAgree = 1f;
                 Conditions.Clear();
                 CloudCells.Clear();
                 Say("Scene \"" + ConditionScenes.Names[scene] + "\":");
@@ -108,7 +108,7 @@ namespace WeatherSurfaces
                 places += near.Places + far.Places;
             }
 
-            Sky.TestFalls = 0f;
+            Sky.TestRainAgree = 0f;
             if (places > 0)
                 Say("In all " + places + " places: " + N(off / places, "0.0000") + " apart on the average out of the cloud, " + N(offAir / places, "0.0000") + " near the ground.");
         }
