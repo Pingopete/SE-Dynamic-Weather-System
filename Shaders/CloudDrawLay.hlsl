@@ -71,6 +71,12 @@ void LayFar(float2 pos, float2 uv, float3 dir, float solid, inout float4 cloud, 
         cloud = any(!isfinite(far)) ? float4(1, 1, 1, 1) : far.a <= 0.002 ? float4(1, 0, 0, 1) : (solid < 1e8 && dd.x >= solid) ? float4(0, 1, 0, 1) : float4(0, 0, far.a, 1);
         return;
     }
+    // (DEBUG, the joiner: drawShow 3, the far cloud's own colour, as if it hid everything, and red where there is none.)
+    [branch] if (cutUse.w > 2.5 && cutUse.w < 3.5)
+    {
+        cloud = far.a <= 0.002 ? float4(0.05, 0, 0, 1) : float4(far.rgb / far.a, 1.0);
+        return;
+    }
     [branch] if (far.a <= 0.002 || any(!isfinite(far)))
         return;
     float2 at = FarDistance.Load(px) * 1000.0 / far.a;      // first, middle (m)
