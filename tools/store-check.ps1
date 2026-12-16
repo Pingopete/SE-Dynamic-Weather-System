@@ -1269,6 +1269,29 @@ static class StoreCheck
                 if (WeatherMap.TestCome() && WeatherMap.TestShown() == shown && WeatherMap.TestCells(place, out back) == cells) same++;
             }
             Expect("at a time speed of 1, the weather's depth" + (control != null ? " and how hard air rises" : "") + " moved in the menu and the planet left a second later: it is seen as it was, with the same cells (" + same + " times of " + moved.Length + ")", same == moved.Length);
+            if (control != null) control.SetValue(null, 1f);
+            WeatherState.WeatherDepth = deep;
+
+            // At a time speed of 1, Moisture moved: within seconds the weather is brought round to it from a copy of its state some
+            // crossings back (WeatherMap.Turn.cs), and what is shown glides over to it. Saved right after that, it comes back as it was seen.
+            FieldInfo moisture = typeof(WeatherState).GetField("ModelMoisture", BindingFlags.Public | BindingFlags.Static);
+            WeatherState.SkySpeed = 240f;
+            WeatherMap.TestPass(60.0);
+            WeatherState.SkySpeed = 1f;
+            WeatherMap.TestPass(1.5);
+            int turns = WeatherMap.TestTurns;
+            moisture.SetValue(null, 1.6f);
+            WeatherMap.TestPass(8.0);
+            bool turned = WeatherMap.TestTurns == turns + 1;
+            shown = WeatherMap.TestShown();
+            cells = WeatherMap.TestCells(place, out lines);
+            WeatherMap.TestLeave();
+            WorldAt(WeatherMap.TestWorld);
+            AnotherInHand();
+            bool cameBack = WeatherMap.TestCome(), sameShown = WeatherMap.TestShown() == shown, sameCells = WeatherMap.TestCells(place, out back) == cells;
+            Expect("at a time speed of 1, Moisture moved: the weather is brought round to it within 8 s (" + (turned ? "it was" : "IT WAS NOT") + "), and the planet left at once: it is seen as it was, with the same cells", turned && cameBack && sameShown && sameCells);
+            if (!sameShown || !sameCells) Say("         " + (sameShown ? "" : "what is shown is another; ") + (sameCells ? "" : "the cells are others"));
+            moisture.SetValue(null, 1f);
             WeatherState.SkySpeed = 240f;
             Leave();
             WeatherMap.TestLeave();

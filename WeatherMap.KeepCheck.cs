@@ -246,5 +246,6 @@ namespace WeatherSurfaces
 
         internal static bool TestIsNew => _now._new;
         internal static int TestStepsToGo => _now._runInNew;
+        internal static int TestTurns => _now._turns;        // (times it was brought round to a moved control: WeatherMap.Turn.cs)
     }
 }
