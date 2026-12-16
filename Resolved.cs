@@ -557,6 +557,10 @@ namespace WeatherSurfaces
         // What lies on surfaces and on the ground.
         public float RainWashes, GroundDust;
 
+        // The test controls and amounts of what falls and lands near the camera (WeatherState.Falls.cs).
+        public float DropsHand, DropsAmount, FlakesHand, FlakesAmount, GlassHand, GlassAmount, VisorHand;
+        public bool DropsAuto, FlakesAuto, GlassAuto, VisorAuto, ShelterView;
+
         // The switches.
         public bool FallSpeedAuto, WindDirectionAuto, WindSpeedAuto, RainDropAmountAuto, RainDetailedSurfaces, RainVisor, VisorBreathAuto, RoofShelter, SkyModel, KeepWithWorld,
             HideStock, TypeAuto, IntensityAuto, BuildAuto, FadeAuto, SkyBeforeGlass, RunWhilePaused, ThunderMade, ThunderHeadphones, SkyDrive, OwnAir,

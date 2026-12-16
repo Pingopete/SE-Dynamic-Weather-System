@@ -63,7 +63,11 @@ namespace WeatherSurfaces
             public double Fine;                     // width of a place in pixels wanted; 0: the plan's own (1.4)
             public Func<Vector3D, Vector3> Wind;    // the weather's wind at a place on the ball (m/s); null: none
             public Func<Vector3D, double> Tops;     // how far the highest cloud over a place stands off the ball (m); null: a quarter of the depth
-            public Func<Vector3D, double> S3;       // where the map begins along a line from the camera (m); null: at once
+            public Func<Vector3D, double> S3;       // (checks) where the map begins along a line, instead of the plan's own cut; null: the plan's own
+            public Vector3D Moving;                 // the camera's velocity less the wind of the weather in the middle of the view (m/s): Vrel
+            public double Slide;                    // drawSlide: 1 = the change where a piece slides a pixel on the ball (0.25 to 4); 0 taken as 1
+            public double Fixed;                    // drawFixed in metres (0: by itself)
+            public bool Cut;                        // the cut is in force (the near rays draw what is nearer than S3); false: the map draws all
         }
 
         /// <summary>
@@ -82,7 +86,7 @@ namespace WeatherSurfaces
             public uint ShotLevel; public float Age; public uint Cut01, Cut23;  // photograph's level; its age (s); 1/S3 and 1/S1 at its four corners, halves (1000/m)
             public uint Cut45, Cut67; public float Ripe, Kind;                // ripe = 1 for a photograph of its own, a child's or an ancestor's, 0 for none; Kind: 0 own, 1 children, 2 ancestor
             public Vector3 LeafP0; public float LeafScale;  // the leaf's own middle from the camera now and its scale (for the net of quads)
-            public float LeafA0, LeafB0, Rp, Spare1;        // the leaf's own tangents; the ball's radius
+            public float LeafA0, LeafB0, Rp, Fine;          // the leaf's own tangents; the ball's radius; width of a place wanted, pixels
             public Vector3 Wind; public float Spare2;       // the photograph's wind (m/s)
         }
 
@@ -130,6 +134,8 @@ namespace WeatherSurfaces
             public long SunFrame;               // the frame the sun's angle since was worked out for
             public double SunDegrees;
             public Shot Was;                    // the photograph it replaces, while the new one comes in
+            public double Interval;             // the time since the photograph before it of the same leaf (s; 0: none)
+            public Vector3D[] Ends = new Vector3D[8];   // S3 and S1 at its four corners as PLACES (from the planet's middle): they ride with the photograph
         }
 
         private readonly Dictionary<long, Node> _nodes = new Dictionary<long, Node>();
@@ -279,6 +285,45 @@ namespace WeatherSurfaces
                                32f + scale * (float)Math.Atan2(ey * z0 - y0 * ez, z0 * (z0 + ez) + y0 * (y0 + ey)));
         }
 
+        // ---------------------------------------------------------------- who draws a piece: S1 and S3 (near-far-plan.md 2.2)
+
+        /// <summary>
+        /// Where along a line from the camera the map's share begins (S3) and where it is whole (S1), metres, in doubles: the
+        /// plan's own copy of the contract's Ends (CloudDraw.hlsl / CloudDraw.Contract.cs), to be compared with it by
+        /// cloud-draw-check. `camera` from the planet's middle, `d` unit, `rb` the ball, `w` the angle of a pixel, `moving` Vrel,
+        /// `pace` T, `rate` the weather clock's, `slide` drawSlide, `fixedAt` drawFixed (m, 0: by itself).
+        /// </summary>
+        public static void Ends(Vector3D camera, Vector3D d, double rb, double w, Vector3D moving, double pace, double rate, double slide, double fixedAt, out double s3, out double s1)
+        {
+            if (fixedAt > 0) { s1 = fixedAt; s3 = fixedAt / 3; return; }
+            Vector3D went = moving * pace;
+            Vector3D cross = went - d * Vector3D.Dot(went, d);
+            double side = Math.Sqrt(cross.LengthSquared() + 0.09 * went.LengthSquared());
+            double h = camera.Length() - rb, q = h * (2 * rb + h), b = Vector3D.Dot(camera, d), o = 0, P = double.PositiveInfinity;
+            if (h > 0 && b < 0 && b * b >= q)
+            {
+                double root = Math.Sqrt(b * b - q), sinE = root / rb;
+                P = q / (root - b);
+                double u = Math.Max(0, Math.Min(1, (sinE - 0.15) / 0.07));
+                o = u * u * (3 - 2 * u);
+            }
+            double k = (2 - o) * (slide > 0 ? slide : 1), grow = 3 * pace * Math.Max(1, rate);
+            double near = o > 0 ? side * o / P : 0;
+            s1 = (side + grow) / (k * w + near);
+            s3 = (side + grow) / (3 * k * w + near);
+            if (o > 0) { s1 += (Math.Min(s1, P) - s1) * o; s3 += (Math.Min(s3, P) - s3) * o; }
+        }
+
+        private void EndsAt(Vector3D d, out double s3, out double s1)
+        {
+            if (!_v.Cut) { s3 = s1 = 0; return; }
+            Ends(_v.Camera, d, _rp, _w, _v.Moving, Pace, _v.Rate, _v.Slide, _v.Fixed, out s3, out s1);
+        }
+
+        /// <summary>T (mapPace): the middle time between the last two photographs of the leaves in view, 0.25 to 1 s, moving by a tenth a second at most; 0.5 at first.</summary>
+        public double Pace = 0.5;
+        private readonly List<double> _intervals = new List<double>();
+
         // ---------------------------------------------------------------- the frame
 
         /// <summary>
@@ -296,7 +341,7 @@ namespace WeatherSurfaces
             _r = v.Camera.Length();
             _over = _r - _rp;
             _w = 2 * v.TanY / Math.Max(1, v.Height);
-            _fine = v.Fine > 0 ? v.Fine : 1.4;
+            _fine = v.Fine > 0 ? v.Fine : _fineAuto;
             _tx = v.TanX;
             _ty = v.TanY;
             // The window widened on the side the camera turns to by its turning in 0.2 s, at least 2 degrees all round.
@@ -340,11 +385,42 @@ namespace WeatherSurfaces
 
             long t1 = Stopwatch.GetTimestamp();
             Choose(work);
+            Steer(dt, work);
             long t2 = Stopwatch.GetTimestamp();
             Lay();
             long t3 = Stopwatch.GetTimestamp();
             Phases = string.Format(CultureInfo.InvariantCulture, "walk {0:0.000}, choose {1:0.000}, records {2:0.000} ms", (t1 - t0) * 1000.0 / Stopwatch.Frequency, (t2 - t1) * 1000.0 / Stopwatch.Frequency, (t3 - t2) * 1000.0 / Stopwatch.Frequency) + ChooseSplit;
         }
+
+        // T and `fine` follow what the photographs do, slowly: T by the middle time between photographs of the leaves in view,
+        // `fine` (when not given) the smallest between 0.35 and 1.4 with which no more than 900 leaves are in view and the work
+        // renews them all within 0.4 s. Both move by a tenth a second at most, so the levels walk and nothing jumps.
+        private void Steer(double dt, double work)
+        {
+            if (dt <= 0) return;
+            _intervals.Clear();
+            for (int i = 0; i < _want.Count; i++)
+            {
+                Shot s = _want[i].Node.Shot;
+                if (s != null && s.Interval > 0) _intervals.Add(s.Interval);
+            }
+            double step = 0.1 * dt;
+            if (_intervals.Count >= 8)
+            {
+                _intervals.Sort();
+                double t = Math.Max(0.25, Math.Min(1.0, _intervals[_intervals.Count / 2]));
+                Pace += Math.Max(-step, Math.Min(step, t - Pace));
+            }
+            if (_v.Fine > 0) return;
+            int leaves = BallLeaves + DirectionLeaves;
+            double perSecond = work / dt, renew = perSecond > 0 ? _allCost / perSecond : 1e9;
+            double want = _fineAuto * Math.Sqrt(Math.Max(leaves / 900.0, renew / 0.4));
+            want = Math.Max(0.35, Math.Min(1.4, want));
+            _fineAuto += Math.Max(-step, Math.Min(step, want - _fineAuto));
+        }
+
+        private double _fineAuto = 1.4, _allCost;
+        public double FineNow => _fine;
 
         private bool InWindow(Vector3D p, double radius, double tx, double ty)
         {
@@ -400,7 +476,14 @@ namespace WeatherSurfaces
                 return;
             }
             if (c + 0.02 < 0.15) return;        // too flat all over: the directions have it
-            if (_v.S3 != null && Far(n) < _v.S3(Vector3D.Normalize(p))) return;     // all of it nearer than where the map begins
+            if (_v.S3 != null || _v.Cut)
+            {
+                // All of it nearer than where the map begins at its middle's line: the near rays have it.
+                Vector3D dir = p / dist;
+                double s3, s1;
+                if (_v.S3 != null) s3 = _v.S3(dir); else EndsAt(dir, out s3, out s1);
+                if (Far(n) < s3) return;
+            }
             if (_want.Count >= MostLeaves) return;
             lowest = Math.Min(lowest, level);
             _want.Add(new Want { Key = key, Node = n, Share = ShareIn(n, _rp), Dist = dist, C = c });
@@ -504,7 +587,10 @@ namespace WeatherSurfaces
             Vector3D moved = _v.Camera - s.Ck;
             Vector3D line = dirs ? n.N : (n.N * _rp - _v.Camera) / t;
             double along = Vector3D.Dot(moved, line), across = Math.Sqrt(Math.Max(0, moved.LengthSquared() - along * along));
-            double h = Tops(n.N), wind = s.WindSpeed * age;
+            // The highest cloud over the leaf, as far in front of the ball along the line as it stands: a flat line meets it
+            // h / c before the ball (c the sine of the line's slope there), and that is what slides.
+            double c = dirs ? 1 : Math.Max(0.15, -Vector3D.Dot(line, n.N));
+            double h = Tops(n.N) / c, wind = s.WindSpeed * age;
             if (s.SunFrame != _frame)
             {
                 s.SunFrame = _frame;
@@ -566,6 +652,8 @@ namespace WeatherSurfaces
                 }
             }
             Empty = _want.Count > 0 ? empty / (double)_want.Count : 0;
+            _allCost = 0;
+            for (int i = 0; i < _want.Count; i++) if (!_want[i].Net) _allCost += Cost(_want[i].Dist);
             long q1 = Stopwatch.GetTimestamp();
             // Sorted: by share x wrongness, then the older, then the lower key. No chance anywhere.
             // One plain number for each, sorted by the framework's own fast sort of numbers: the order (as a float's bits,
@@ -640,6 +728,8 @@ namespace WeatherSurfaces
                 if (old.Was != null) { Free(old.Was); old.Was = null; }
             }
             else if (old != null) { if (old.Was != null) { Free(old.Was); old.Was = null; } Free(old); }
+            if (old != null) s.Interval = _v.Time - old.Taken;
+            Corners(s, c.Node, c.Dirs);
             s.LayX = (float)(s.WentX - Math.Round(s.WentX));
             s.LayY = (float)(s.WentY - Math.Round(s.WentY));
             if (c.Dirs) LayAhead(s, c.Node, c.Dist);
@@ -650,18 +740,31 @@ namespace WeatherSurfaces
             Shots[ShotCount++] = ask;
         }
 
+        // S3 and S1 at a photograph's four corners, kept as places: the point S along the corner's line from the camera then.
+        private void Corners(Shot s, Node n, bool dirs)
+        {
+            for (int k = 0; k < 4; k++)
+            {
+                Vector3D corner = k == 0 ? n.C0 : k == 1 ? n.C1 : k == 2 ? n.C2 : n.C3;
+                Vector3D d = dirs ? corner : Vector3D.Normalize(corner * _rp - _v.Camera);
+                double s3, s1;
+                EndsAt(d, out s3, out s1);
+                s.Ends[2 * k] = _v.Camera + d * s3;
+                s.Ends[2 * k + 1] = _v.Camera + d * s1;
+            }
+        }
+
         // Directions are laid ahead by half of what will flow until the next photograph, in whole places, 4 at the most.
         private void LayAhead(Shot s, Node n, double dist)
         {
             Vector3D ex, ey;
             Axes(FaceOf(s.Key), n, out ex, out ey);
-            Vector3D v = _lastVelocity;
+            Vector3D v = _v.Moving;
             double pace = 0.5, flowX = -Vector3D.Dot(v, ex) / dist / n.PlaceAngle * pace * 0.5, flowY = -Vector3D.Dot(v, ey) / dist / n.PlaceAngle * pace * 0.5;
             s.LayX += (float)Math.Max(-4, Math.Min(4, Math.Round(flowX)));
             s.LayY += (float)Math.Max(-4, Math.Min(4, Math.Round(flowY)));
         }
 
-        private Vector3D _lastVelocity;
 
         // Unit directions along the face's two place axes at a node's middle.
         private static void Axes(int face, Node n, out Vector3D ex, out Vector3D ey)
@@ -694,6 +797,7 @@ namespace WeatherSurfaces
             for (int i = 0; i < _want.Count && Count < MostLeaves; i++)
             {
                 Want w = _want[i];
+                if (w.Net) { if (w.Node.Shot != null) w.Node.Shot.Seen = _frame; continue; }     // the net is photographed and kept, not laid: it stands as an ancestor
                 Shot own = w.Node.Shot;
                 // (What was taken in this frame counts; what counted before is still the same photograph unless it was replaced.)
                 if (own != null && (own == w.Own ? w.Counts : own.Taken == _v.Time)) { Put(w.Key, w.Node, own, 0); continue; }
@@ -750,7 +854,8 @@ namespace WeatherSurfaces
             m.LeafA0 = (float)leaf.A0;
             m.LeafB0 = (float)leaf.B0;
             m.Rp = (float)_rp;
-            m.Spare1 = m.Spare2 = 0;
+            m.Fine = (float)_fine;
+            m.Spare2 = 0;
             if (s == null)
             {
                 m.P0 = m.From = m.Blown = m.Wind = Vector3.Zero;
@@ -774,10 +879,17 @@ namespace WeatherSurfaces
             m.TileAt = (uint)s.TileAt;
             m.ShotLevel = (uint)pl;
             m.Age = (float)age;
-            m.Cut01 = s.Halves[0];
-            m.Cut23 = s.Halves[1];
-            m.Cut45 = s.Halves[2];
-            m.Cut67 = s.Halves[3];
+            // The cut as places, seen from the camera now (the photograph's own wind carried along): 1000/S, as halves.
+            if (_v.Cut)
+            {
+                Vector3D blown = s.Wind * age;
+                float Inv(int i) { double l = (s.Ends[i] + blown - _v.Camera).Length(); return (float)(1000 / Math.Max(l, 1)); }
+                m.Cut01 = Halves(Inv(0), Inv(1));
+                m.Cut23 = Halves(Inv(2), Inv(3));
+                m.Cut45 = Halves(Inv(4), Inv(5));
+                m.Cut67 = Halves(Inv(6), Inv(7));
+            }
+            else m.Cut01 = m.Cut23 = m.Cut45 = m.Cut67 = 0;
             m.Ripe = 1;
             m.Kind = kind;
             m.Wind = (Vector3)s.Wind;
@@ -813,8 +925,6 @@ namespace WeatherSurfaces
             _lastTime = double.NaN;
         }
 
-        /// <summary>The camera's velocity, for laying directions ahead (m/s, from the planet's middle).</summary>
-        public void Moving(Vector3D velocity) { _lastVelocity = velocity; }
 
         public int Stored => _shots.Count;
 
@@ -865,18 +975,19 @@ namespace WeatherSurfaces
                 }
 
             // (2) and (3) The plan, on the stock planet, flying level-ish at 300 m/s.
+            foreach (bool cut in new[] { false, true })
             foreach (var h in new[] { 5000.0, 9000.0, 34000.0 })
                 foreach (double down in new[] { -30.0, -60.0 })
                 {
                     var plan = new MapPlan();
-                    var v = StockView(h, down, 0);
+                    var v = StockView(h, down, 0, cut);
                     var times = new List<double>();
                     var watch = new Stopwatch();
                     int shots = 0, most = 0;
                     bool twice = false, shared = false;
                     for (int frame = 0; frame < 240; frame++)
                     {
-                        v = StockView(h, down, frame / 120.0);
+                        v = StockView(h, down, frame / 120.0, cut);
                         watch.Restart();
                         plan.Plan(v, 30000);
                         watch.Stop();
@@ -891,8 +1002,8 @@ namespace WeatherSurfaces
                     }
                     times.Sort();
                     double median = times[times.Count / 2], worst = times[times.Count * 9 / 10];
-                    Must(median <= 0.3, string.Format(ci, "{0,5:0.0} km over the ball, {1:0} deg down, 300 m/s: plan {2:0.000} ms (median, nine in ten under {3:0.000}); leaves in view {4} (ball {5}, directions {6}, net {7}, level of directions {8}, of the net {9}), nodes {10}, photographs {11} in 2 s, stored {12}, empty {13:0.00}",
-                        h / 1000, -down, median, worst, plan.Count, plan.BallLeaves, plan.DirectionLeaves, plan.NetLeaves, plan.DirectionLevel, plan.NetLevel, plan.Walked, shots, plan.Stored, plan.Empty) + "; last: " + plan.Phases);
+                    Must(median <= 0.3, (cut ? "cut: " : "all: ") + string.Format(ci, "{0,5:0.0} km over the ball, {1:0} deg down, 300 m/s: plan {2:0.000} ms (median, nine in ten under {3:0.000}); leaves in view {4} (ball {5}, directions {6}, net {7}, level of directions {8}, of the net {9}), nodes {10}, photographs {11} in 2 s, stored {12}, empty {13:0.00}",
+                        h / 1000, -down, median, worst, plan.Count, plan.BallLeaves, plan.DirectionLeaves, plan.NetLeaves, plan.DirectionLevel, plan.NetLevel, plan.Walked, shots, plan.Stored, plan.Empty) + string.Format(ci, ", fine {0:0.00}, T {1:0.00} s; last: ", plan.FineNow, plan.Pace) + plan.Phases);
                     Must(!twice && !shared, "  no leaf asked twice in a frame, no two leaves of their own on one tile");
                 }
 
@@ -901,7 +1012,7 @@ namespace WeatherSurfaces
         }
 
         // The stock planet (low ground 60 km, weather 5,700 m deep), the owner's window, a camera at a height flying north at 300 m/s.
-        private static View StockView(double height, double downDeg, double time)
+        private static View StockView(double height, double downDeg, double time, bool cut = false)
         {
             double low = 60000, rp = low + 0.2 * 5700;
             Vector3D up = Vector3D.Normalize(new Vector3D(0.48, 0.31, 0.82)), east = Vector3D.Normalize(Vector3D.Cross(new Vector3D(0, 0, 1), up)), north = Vector3D.Cross(up, east);
@@ -914,7 +1025,7 @@ namespace WeatherSurfaces
             return new View
             {
                 Camera = at, Ahead = ahead, Right = Vector3D.Cross(ahead, upward), Upward = upward, Sun = Vector3D.Normalize(new Vector3D(0.4, 0.7, 0.3)),
-                TanX = tanX, TanY = tanY, Width = 2740, Height = 1434, Low = low, Depth = 5700, Time = time, Rate = 1,
+                TanX = tanX, TanY = tanY, Width = 2740, Height = 1434, Low = low, Depth = 5700, Time = time, Rate = 1, Moving = north * 300, Slide = 1, Cut = cut,
             };
         }
     }
