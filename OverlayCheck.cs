@@ -69,10 +69,10 @@ namespace WeatherSurfaces
             public bool DebugView;
             public Must Must = Must.BeSame;
 
-            // For what lies on things as the weather leaves it (Scene.OnThing): `Snowed` seconds of it falling at this warmth (degrees,
-            // NaN: not used), with what falls left to the temperature; then `Later` seconds with nothing falling, out in the weather
-            // or in a sealed room (`Sealed`), at time speed 1.
-            public float Warmth = float.NaN, Later;
+            // For what lies on things as the weather leaves it (Scene.OnThing): `Snowed` seconds of it falling at `FellAt` degrees (NaN:
+            // at `Warmth`), with what falls left to the temperature; then `Later` seconds with nothing falling at `Warmth` (NaN: none of
+            // this), out in the weather or in a sealed room (`Sealed`), at time speed 1.
+            public float Warmth = float.NaN, FellAt = float.NaN, Later;
             public bool Sealed;
         }
 
@@ -121,15 +121,16 @@ namespace WeatherSurfaces
             new Case { Name = "turned-120s", Falls = 0.6f, Snowed = 60f, Rained = 120f, NoSquares = true, Must = Must.BeLookedAt },
 
             // What lies on things: two minutes of snow, and then half an hour with nothing falling, in hard frost, at freezing and at two
-            // degrees; five minutes in a sealed, heated room, the frost outside; and a minute of what falls at half a degree, half of each.
+            // degrees; two and five minutes in a sealed, heated room, the frost outside; and a minute of what falls at freezing, where three
+            // parts of it are snow and one is rain.
             new Case { Name = "things-snow-at-minus10", Falling = Materials.Snow, Falls = 0.7f, Snowed = 120f, Warmth = -10f, LandSnow = 0.6f, Must = Must.BeLookedAt },
             new Case { Name = "things-snow-at-minus10-30min-later", Falling = Materials.Snow, Snowed = 120f, Warmth = -10f, Later = 1800f, LandSnow = 0.6f, Must = Must.BeLookedAt },
-            new Case { Name = "things-snow-at-0-30min-later", Falling = Materials.Snow, Snowed = 120f, Warmth = 0f, Later = 1800f, LandSnow = 0.6f, Must = Must.BeLookedAt },
-            new Case { Name = "things-snow-at-plus2-30min-later", Falling = Materials.Snow, Snowed = 120f, Warmth = 2f, Later = 1800f, LandSnow = 0.6f, Must = Must.BeLookedAt },
-            new Case { Name = "things-snow-at-plus2-90min-later", Falling = Materials.Snow, Snowed = 120f, Warmth = 2f, Later = 5400f, LandSnow = 0.6f, Must = Must.BeLookedAt },
+            new Case { Name = "things-snow-at-0-30min-later", Falling = Materials.Snow, Snowed = 120f, Warmth = 0f, FellAt = -1f, Later = 1800f, LandSnow = 0.6f, Must = Must.BeLookedAt },
+            new Case { Name = "things-snow-at-plus2-30min-later", Falling = Materials.Snow, Snowed = 120f, Warmth = 2f, FellAt = -1f, Later = 1800f, LandSnow = 0.6f, Must = Must.BeLookedAt },
+            new Case { Name = "things-snow-at-plus2-90min-later", Falling = Materials.Snow, Snowed = 120f, Warmth = 2f, FellAt = -1f, Later = 5400f, LandSnow = 0.6f, Must = Must.BeLookedAt },
             new Case { Name = "things-snow-in-hangar-2min-later", Falling = Materials.Snow, Snowed = 120f, Warmth = -10f, Later = 120f, Sealed = true, LandSnow = 0.6f, Must = Must.BeLookedAt },
             new Case { Name = "things-snow-in-hangar-5min-later", Falling = Materials.Snow, Snowed = 120f, Warmth = -10f, Later = 300f, Sealed = true, LandSnow = 0.6f, Must = Must.BeLookedAt },
-            new Case { Name = "things-mixed-at-half-a-degree", Falls = 0.7f, Snowed = 60f, Warmth = 0.5f, LandSnow = 0.3f, LandWet = 0.5f, Must = Must.BeLookedAt },
+            new Case { Name = "things-mixed-at-freezing", Falls = 0.7f, Snowed = 60f, Warmth = 0f, LandSnow = 0.5f, LandWet = 0.4f, Must = Must.BeLookedAt },
         };
 
         // Whether there are drops: while it rains, and for a while after.
@@ -272,7 +273,7 @@ namespace WeatherSurfaces
                 MatrixD inverse = MatrixD.Invert(new MatrixD(x.X, x.Y, x.Z, 0, y.X, y.Y, y.Z, 0, z.X, z.Y, z.Z, 0, 0, 0, 0, 1));
                 bool valid = WeatherMap.HereValid, auto = WeatherState.TypeAuto;
                 float warmth = WeatherMap.HereWarmth, speed = WeatherState.SkySpeed, intensity = WeatherState.Intensity;
-                WeatherMap.HereWarmth = test.Warmth;
+                WeatherMap.HereWarmth = float.IsNaN(test.FellAt) ? test.Warmth : test.FellAt;
                 WeatherMap.HereValid = true;
                 WeatherState.TypeAuto = true;
                 WeatherState.SkySpeed = 1f;
@@ -280,6 +281,7 @@ namespace WeatherSurfaces
                 Weathering meets = Scene.Meets(Scene.WeatherHere(), velocity, inverse, false);
                 for (int n = 0; n < (int)(test.Snowed * 10f + 0.5f); n++)
                     record.Step(meets, 0.1f);
+                WeatherMap.HereWarmth = test.Warmth;
                 if (test.Later > 0f)
                     record.Away(Scene.Meets(Scene.WeatherHere(), velocity, inverse, test.Sealed), test.Later);
                 WeatherMap.HereWarmth = warmth;

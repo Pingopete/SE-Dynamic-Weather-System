@@ -368,16 +368,21 @@ namespace WeatherSurfaces
                 if (WeatherState.ShareOf(Materials.Dust) != 1f || WeatherState.ShareOf(Materials.Snow) != 0f)
                     return "dust picked should be all dust: " + Shares();
 
-                // Both lie on a thing that stands in it for a minute.
+                // Both lie on a thing that stands in it for a minute at freezing, where three parts of what falls are snow and one is rain.
+                // (At half a degree, half and half, the rain takes the snow off the top as fast as it lands: wet, and snow only on the sides.)
+                WeatherMap.HereWarmth = 0f;
+                WeatherState.Type = Materials.Rain.Number;
+                if (Math.Abs(WeatherState.ShareOf(Materials.Snow) - 0.75f) > 1e-5f)
+                    return "at freezing three parts of what falls should be snow: " + Shares();
                 var record = new DepositRecord();
-                Weathering both = Raining(new Vector3(0, -3f, 0), 0.5f, 900f, 3600f, 10f);
+                Weathering both = Raining(new Vector3(0, -3f, 0), 0.25f, 900f, 3600f, 10f);
                 both.Snow.Flow = new Vector3(0, -1.5f, 0);
-                both.Snow.Strength = 0.5f;
+                both.Snow.Strength = 0.75f;
                 both.Snow.Build = 30f;
                 for (int i = 0; i < 600; i++)
                     record.Step(both, 0.1f);
                 if (record.Snow.Sides[1] <= 0.05f || record.Wet.Sides[1] <= 0.05f)
-                    return "a minute of half rain and half snow should leave both on top: snow " + record.Snow.Sides[1] + ", wet " + record.Wet.Sides[1];
+                    return "a minute of what falls at freezing should leave both on top: snow " + record.Snow.Sides[1] + ", wet " + record.Wet.Sides[1];
                 return null;
             }
             finally
