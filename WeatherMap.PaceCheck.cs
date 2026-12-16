@@ -235,7 +235,7 @@ namespace WeatherSurfaces
                 _now = weather;
                 Conditions.Clear();
                 weather.Shows(_generation);
-                Seen left = weather.AsSeen();
+                SeenWeather left = weather.AsSeen();
                 double before = weather._clock + weather._owed;
                 foreach (double away in new[] { 0.0, 3000.0, 400000.0 })
                 {

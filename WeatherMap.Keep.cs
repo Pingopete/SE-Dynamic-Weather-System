@@ -44,7 +44,7 @@ namespace WeatherSurfaces
             if (isNew)
                 WorldStore.Register(name, SeenLayout,
                     () => CopySeen(key, seed),
-                    (state, to) => ((Seen)state).Write(to),
+                    (state, to) => ((SeenWeather)state).Write(to),
                     (from, version) =>
                     {
                         if (kept == null)

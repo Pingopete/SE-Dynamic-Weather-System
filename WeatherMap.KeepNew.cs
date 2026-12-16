@@ -50,7 +50,7 @@ namespace WeatherSurfaces
         }
 
         // A planet's new weather as it was seen at one moment. Nothing writes to it once it is made.
-        private sealed class Seen
+        private sealed class SeenWeather
         {
             public long Key;
             public ulong Seed;
@@ -75,9 +75,9 @@ namespace WeatherSurfaces
                 From.Write(to);
             }
 
-            public static Seen Read(BinaryReader from)
+            public static SeenWeather Read(BinaryReader from)
             {
-                var seen = new Seen
+                var seen = new SeenWeather
                 {
                     Key = from.ReadInt64(), Seed = from.ReadUInt64(),
                     Radius = from.ReadSingle(), Span = from.ReadSingle(), LowShare = from.ReadSingle(), LowGround = from.ReadSingle(), Ordinary = from.ReadSingle(),
@@ -104,7 +104,7 @@ namespace WeatherSurfaces
             }
         }
 
-        private Seen _seen;                         // what this weather is to be put together from, before its first step
+        private SeenWeather _seen;                  // what this weather is to be put together from, before its first step
         private List<Conditions> _before;           // the conditions of the steps before the newest, when it has been: they are given out with that one
 
         // The copies of the state and the steps since the oldest of them. The thread that steps adds to them and lets go of
@@ -231,7 +231,7 @@ namespace WeatherSurfaces
         // The world's clock, seconds. (The made-up planet's weather has none beside it, and stands still with whoever asks.)
         private double WorldNow => _time.Beside(this, 0.0)?.World ?? 0.0;
 
-        private Seen AsSeen()
+        private SeenWeather AsSeen()
         {
             lock (_shelf)
             using (ConditionsView view = Conditions.Take(_time.Now))
@@ -247,7 +247,7 @@ namespace WeatherSurfaces
                 StepTaken[] steps = first < 0 || last < first ? new StepTaken[0] : _taken.GetRange(first, last - first + 1).ToArray();
                 for (int n = 0; n < steps.Length; n++)
                     steps[n].Told = steps[n].Clock >= old && (steps[n].Told || steps[n].Clock == next);     // (what is past is not to be given out again)
-                return new Seen
+                return new SeenWeather
                 {
                     Key = _key, Seed = _seed, Radius = _radius, Span = _span, LowShare = _lowShare, LowGround = _lowGround, Ordinary = _ordinary,
                     Shown = view.Clock, World = WorldNow, From = from, Steps = steps
@@ -262,7 +262,7 @@ namespace WeatherSurfaces
         {
             if (version != SeenLayout)
                 throw new InvalidDataException("it was written by an older build (version " + version + ")");
-            Seen seen = Seen.Read(from);
+            SeenWeather seen = SeenWeather.Read(from);
             if (seen.Key != key || seen.Seed != seed || !(Math.Abs(seen.Radius - radius) <= 1f))
                 throw new InvalidDataException("it is the weather of another planet");
             if (!seen.From.Fits())
@@ -278,7 +278,7 @@ namespace WeatherSurfaces
         // The weather's own thread, before anything else: if the world had kept it, it is put together again, and then stands as it was seen.
         private void GoThrough(int generation)
         {
-            Seen seen = _seen;
+            SeenWeather seen = _seen;
             if (seen == null)
             {
                 // (After a hot reload it has the whole of its state already. A save may come before the next copy is due.)

@@ -343,7 +343,7 @@ namespace WeatherSurfaces
                 WeatherState.SkySpeed = 0f;
                 Thread.Sleep(700);
                 string stands = TestShown();
-                var kept = (Seen)CopySeen(here._key, here._seed);
+                var kept = (SeenWeather)CopySeen(here._key, here._seed);
                 var bytes = new MemoryStream();
                 kept.Write(new BinaryWriter(bytes));
                 _generation++;

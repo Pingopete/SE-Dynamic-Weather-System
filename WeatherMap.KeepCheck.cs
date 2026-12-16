@@ -215,7 +215,7 @@ namespace WeatherSurfaces
             long began = Stopwatch.GetTimestamp();
             object state = CopySeen(_now._key, _now._seed);
             double took = (Stopwatch.GetTimestamp() - began) * 1000.0 / Stopwatch.Frequency;
-            return state is Seen ? took : -1.0;
+            return state is SeenWeather ? took : -1.0;
         }
 
         /// <summary>One number of the state that the next save would take is none.</summary>
