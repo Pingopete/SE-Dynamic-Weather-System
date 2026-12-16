@@ -479,6 +479,7 @@ namespace WeatherSurfaces
             _testHeld = null;
             _inWorld = null;        // (nothing of this copy is to hold on to a world that may be left later)
             Stop("Weather model: off.");
+            _now = new WeatherMap();        // (a copy of the plugin that has been unloaded stays in the process for good, and with it all that it still holds on to: some fifty megabytes of weather)
             if (!running)
                 return;
 

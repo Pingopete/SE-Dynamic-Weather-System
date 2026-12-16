@@ -6896,7 +6896,9 @@ float4 PSVolumeCopy(VOut i) : SV_Target
                     _puffMaking = Task.Run(() =>
                     {
                         _blueMade = _blueMade ?? MakeBlue(64);
-                        return MakePuff(PuffSide);
+                        byte[] puff = MakePuff(PuffSide);
+                        CloudMaps.MakeVeil(null, puff);
+                        return puff;
                     });
                 if (!_puffMaking.IsCompleted)
                 {
@@ -11019,6 +11021,7 @@ private static readonly int[][] PixelOrder = MakeOrders(8);
             {
                 Forget();
                 ClearFaults();
+                _puffMaking = null;     // (eight megabytes, which an unloaded copy of the plugin would keep for good)
             }
         }
 
