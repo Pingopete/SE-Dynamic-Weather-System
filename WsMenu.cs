@@ -1045,7 +1045,7 @@ namespace WeatherSurfaces
             MyGuiControlLabel kept = Label(string.Empty, new Vector2(Left, y), 0.48f, "White");
             kept.OriginAlign = MyGuiDrawAlignEnum.HORISONTAL_LEFT_AND_VERTICAL_TOP;
             Add(kept);
-            _readouts.Add(new ReadoutBinding(kept, () => "Kept with the world: " + (Faults.WorldKeeping.Stopped ? Faults.Brief(Faults.WorldKeeping) : WorldStore.Status)));
+            _readouts.Add(new ReadoutBinding(kept, () => "Kept with the world: " + (Faults.WorldKeeping.Stopped ? Faults.Brief(Faults.WorldKeeping) : WorldStore.Status), wide: WideSmall));
             y += 0.022f;
 
             AddSection(ref y, "Cost");
@@ -1093,7 +1093,7 @@ namespace WeatherSurfaces
             MyGuiControlLabel clouds = Label(string.Empty, new Vector2(Left, y), 0.48f, "White");
             clouds.OriginAlign = MyGuiDrawAlignEnum.HORISONTAL_LEFT_AND_VERTICAL_TOP;
             Add(clouds);
-            _readouts.Add(new ReadoutBinding(clouds, () => Sky.Status + "\nReal pixels: " + Sky.PixelStatus + "\n" + WeatherState.OvercastStatus));
+            _readouts.Add(new ReadoutBinding(clouds, () => Sky.Status + "\nReal pixels: " + Sky.PixelStatus + "\n" + WeatherState.OvercastStatus, wide: WideSmall));
             y += 0.13f;
 
             AddSection(ref y, "Finding faults");
@@ -1112,7 +1112,7 @@ namespace WeatherSurfaces
             MyGuiControlLabel ground = Label(string.Empty, new Vector2(Left, y - 0.006f), 0.48f, "White");
             ground.OriginAlign = MyGuiDrawAlignEnum.HORISONTAL_LEFT_AND_VERTICAL_TOP;
             Add(ground);
-            _readouts.Add(new ReadoutBinding(ground, ShelterFeed.GroundStatus));
+            _readouts.Add(new ReadoutBinding(ground, ShelterFeed.GroundStatus, wide: WideSmall));
             y += 0.066f;
             AddToggle(ref y, "Far shadow test: no light volume", () => WeatherState.FarShadowNoVolume > 0.5f, v => WeatherState.FarShadowNoVolume = v ? 1f : 0f,
                 "Only for finding why far cloud shadows drop below the ground on a very large planet; it is not saved. On: cloud shadow on the ground is worked out for itself at every pixel, by ten looks at the cloud along the sun's line, and is not read from the light volume (whose cells are kilometres wide far out on a large planet). The volume still lights the cloud, the air and the rain. Dearer while on. If the far shadows now lie on the ground under their clouds, the light volume is the cause. With only ten looks a small cloud's shadow may flicker or go missing: that is this test's own limit, not the fault. Also /ws farshadow volume on|off.");
@@ -1136,7 +1136,7 @@ namespace WeatherSurfaces
             MyGuiControlLabel status = Label(string.Empty, new Vector2(Left, y - 0.008f), 0.50f, "White");
             status.OriginAlign = MyGuiDrawAlignEnum.HORISONTAL_LEFT_AND_VERTICAL_TOP;
             Add(status);
-            _readouts.Add(new ReadoutBinding(status, StatusText));
+            _readouts.Add(new ReadoutBinding(status, StatusText, wide: WideStatus));
             y += 0.33f;
         }
 
@@ -1594,6 +1594,9 @@ namespace WeatherSurfaces
             if (LeftOut(MenuRow.Slider, label, min, max))
                 return;
 
+            // (What a right-click puts back is the table's built-in value, the owner's own of 14 December: see SettingsTable.cs.)
+            defaultValue = Settings.RowDefault((MenuPage)_group, label, min, max, defaultValue);
+
             // A setting that follows the planet (the settings table says which do) is set for the stock planet, and what it
             // comes to on this one is written at the right end of its row, where other rows have their AUTO button.
             SettingDef scaled = auto == null ? Settings.ScaledRow(label, min, max) : null;
@@ -1811,19 +1814,25 @@ namespace WeatherSurfaces
 
         // ---- bindings ------------------------------------------------------------------------------------------
 
+        // How many letters a line of a readout has at the most, at its size, before it is wrapped onto the next (WeatherNow.Wide is
+        // what fits the page at 0.48: the menu check measures it). The long lines of the SETTINGS page ran out of the page.
+        private const int WideSmall = WeatherNow.Wide, WideStatus = WeatherNow.Wide * 48 / 50;
+
         private sealed class ReadoutBinding
         {
             private readonly MyGuiControlLabel _label;
             private readonly Func<string> _getText;
             private readonly Func<string> _getFont;     // which font (they differ by colour), where that changes with what is said
+            private readonly int _wide;                 // letters to a line at the most, wrapped at a space; 0: as it comes
             private string _lastText;
             private string _lastFont;
 
-            public ReadoutBinding(MyGuiControlLabel label, Func<string> getText, Func<string> getFont = null)
+            public ReadoutBinding(MyGuiControlLabel label, Func<string> getText, Func<string> getFont = null, int wide = 0)
             {
                 _label = label;
                 _getText = getText;
                 _getFont = getFont;
+                _wide = wide;
             }
 
             public void Refresh()
@@ -1843,7 +1852,17 @@ namespace WeatherSurfaces
                     return;
 
                 _lastText = text;
-                _label.Text = text;
+                _label.Text = _wide > 0 ? Wrap(text, _wide) : text;
+            }
+
+            // Each line that is too long is broken at spaces (WeatherWords.Wrapped), and what it was broken into stands one under the other.
+            private static string Wrap(string text, int wide)
+            {
+                string[] lines = text.Split('\n');
+                for (int n = 0; n < lines.Length; n++)
+                    if (lines[n].Length > wide)
+                        lines[n] = WeatherWords.Wrapped(lines[n].TrimEnd('\r'), wide);
+                return string.Join("\n", lines);
             }
         }
 
