@@ -186,14 +186,19 @@ void DustOn(VOut i, inout Rained o)
     if (tuneC.w > 0.5 && where < 1500.0)
         sunOn *= lerp(1.0, SunReaches(p), saturate((1500.0 - where) / 400.0));
     float above = most * DustThick * dust * high / 1.1 * exp(-1.1 * over / high);      // (how much dust stands over the place, straight up)
-    float3 sunThrough = exp(-min(above / max(dot(sun.xyz, up), 0.03), 30.0) * float3(0.75, 1.0, 1.4));
+    float slant = min(above / max(dot(sun.xyz, up), 0.05), 30.0);
+    float3 sunThrough = exp(-slant * float3(0.75, 1.0, 1.4));
+    // (What comes down through thick dust is not only the sun that got through untouched: dust stops little and sends most of
+    // it on, over and over, so a dust storm is bright and not dark. That light is taken as going down a quarter as fast, and
+    // dust keeps back more blue than red each time, so it goes orange, and red with the sun low.)
+    float3 sunSpread = 0.65 * exp(-0.25 * slant * float3(0.6, 1.0, 1.7));
     float3 skyOn, groundOn;
     AllRound(relP, skyOn, groundOn);
     float below = min(UnderCloud(relP, 0.0), 1.0 - 0.85 * trust2.y * (1.0 - Passes(shade)));
     // (Dust sends most of what it stops on forwards, as mist does: bright looking towards the sun, dull with it behind.)
     float way = 0.45 + 0.55 * min(0.4224 / pow(max(1.5776 - 1.52 * dot(dir, sun.xyz), 0.002), 1.5), 12.0);
     float spread = max(Passes(shade) - exp(-shade), 0.0);
-    float3 lights = (Sunlight(relP) * sunThrough * (sunOn * way + spread) + (skyOn + groundOn) * (2.0 * below * exp(-0.5 * above))) * (tuneG.x * 0.25 / 1.1) * sunGives.rgb;
+    float3 lights = (Sunlight(relP) * (sunThrough * (sunOn * way + spread) + sunSpread * Passes(shade)) + (skyOn + groundOn) * (2.0 * below * exp(-0.5 * above))) * (tuneG.x * 0.25 / 1.1) * sunGives.rgb;
     lights *= dusty2.rgb;
 
     // Behind whatever rain or snow is falling on the line, as the blown snow is.
