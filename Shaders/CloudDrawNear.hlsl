@@ -430,6 +430,7 @@ static float3 NearDir = float3(0.0, 0.0, 1.0);
 static float4 NearSums = 0.0, NearWhere = 0.0;                  // the walk's own sums at the end of the line, for the map's packed answer
 static float NearHazed = 0.0;
 static float4 NearWarm = 0.0;
+static float NearMiddle = 0.0;                                  // the middle of all the cloud on the line, metres from the camera (0: none)
 static float NearFine = 1.0;                                    // the walk's steps made so many times shorter on this line (the map's places: drawPace.w)
 static uint NearKind = 0;                                       // which kind of line this is: 0 a near ray, 1 a place of the map's photograph (near-far-plan.md 2.2)
 static float2 NearEnds = 0.0;                                   // its 1/S3 and 1/S1 (per metre; 0: no map, the near ray has all of the density)
@@ -560,6 +561,7 @@ void OneDone(float4 where4, float through, float reached, float counted, float4 
     NearWhere = where4;
     NearHazed = hazed;
     NearWarm = warm4;
+    NearMiddle = counted > 1e-4 ? reached / counted : 0.0;
     OneBody = float4(WalkTint(OneSums, OneHazed, OneWhere) * (OneWarm.w > 1e-7 ? OneWarm.rgb / OneWarm.w : 1.0), 1.0 - saturate((OneThrough - 0.02) / 0.98));
     OneMid = OneCounted > 1e-4 ? OneReached / OneCounted : OneFirstAt;
     OneRest = counted - OneCounted > 1e-4 ? (reached - OneReached) / (counted - OneCounted) : OneSecondAt;

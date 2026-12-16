@@ -142,7 +142,9 @@ uint4 MapAsked(DrawEntry ask)
         NearCounts.InterlockedAdd(60, (uint)clamp(c, 0.0, 1e6));
         NearCounts.InterlockedAdd(64, (uint)clamp(e, 0.0, 1e6));
     }
-    float hides = o.colour.a, middle = OneCounted > 1e-4 ? OneReached / OneCounted : 0.0, first = max(OneFirstAt, 0.0);
+    // (The middle of ALL the cloud on the line, not of its first body: the far cloud's air is reckoned from it (DrawAirShare). By the first body's,
+    // a wisp in front of a bank took the bank's middle to the wisp, and the bank had too little air in front of it there: dark flecks, the joiner's, 2026-12-16.)
+    float hides = o.colour.a, middle = NearMiddle, first = max(OneFirstAt, 0.0);
     // (A place on the ball keeps its distances as in front of the ball along its line, near-far-plan.md 5.4; the walk's are from the camera.
     // The joiner's, 2026-12-16: without it the map put far cloud where the walk's middle, taken as in front of the ball, said, at the horizon far off.)
     [flatten] if (oneLook.w > 0.5 && MapLineBall > 0.0)
