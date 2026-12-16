@@ -56,6 +56,8 @@ if ($Live) {
 }
 foreach ($pair in (($Set -join ",") -split "," | Where-Object { $_ })) {
     $name, $value = $pair.Split("=")
+    # (The switch between the old weather and the new is gone: there is only the one weather, and command lines that still hold it on run as before.)
+    if ($name -eq "Sky.TestNew" -or $name -eq "NewWeather") { Write-Host "$($name): passed over, there is only the one weather now"; continue }
     if ($name -eq "Sky.TestGround") { $plugin.GetType("WeatherSurfaces.Sky").GetField("TestGround", $all).SetValue($null, [string]$value) }
     elseif ($name.StartsWith("Sky.")) { $plugin.GetType("WeatherSurfaces.Sky").GetField($name.Substring(4), $all).SetValue($null, [float]$value) }
     elseif ($name -match "^(\w+)\.(\w+)$") { $plugin.GetType("WeatherSurfaces." + $Matches[1]).GetField($Matches[2], $all).SetValue($null, [float]$value) }     # (another class's test field, as FarPlanets.TestRadii)
