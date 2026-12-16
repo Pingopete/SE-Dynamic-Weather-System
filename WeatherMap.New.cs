@@ -605,17 +605,21 @@ namespace WeatherSurfaces
             _toldClock = _clock;
             into.InOrder();
             long now = _time.Now;
+            bool there = Conditions.Stands(_key, _seed, now, out double shown, out _);
+            if (!there && double.IsNaN(_shownFrom))
+            {
+                // (What was shown has been let go of since it was last looked at. It begins again at its present: as a step like any other it would be the first one there is, and nobody would tell its clock how to run.)
+                lock (Time)
+                    _shownFrom = _clock + _owed;
+            }
+
             if (!double.IsNaN(_shownFrom))
             {
                 Conditions.Begin(into, _shownFrom, _paceTold, now);
                 _shownFrom = double.NaN;
             }
             else
-            {
-                // (What the owner has just set is shown at once, if it would be more than two seconds before the clock that is shown comes to this step.)
-                bool alone = _set && Conditions.Stands(_key, _seed, now, out double shown, out _) && _clock - shown > 2.0 * Speed;
-                Conditions.Publish(into, now, alone);
-            }
+                Conditions.Publish(into, now, _set && _clock - shown > 2.0 * Speed);      // (what the owner has just set is shown at once, if it would be more than two seconds before the clock that is shown comes to this step)
 
             _set = false;
         }

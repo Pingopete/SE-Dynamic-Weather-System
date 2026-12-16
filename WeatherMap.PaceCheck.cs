@@ -254,6 +254,14 @@ namespace WeatherSurfaces
                 Conditions.Clear();
                 weather.Shows(_generation);
 
+                // Somebody lets go of what is shown, at the worst moment: after the model has looked whether it is there, and before it hands its step on.
+                began = time.Seconds;
+                weather._toldClock = double.NaN;
+                Conditions.Clear();
+                weather.HandOver();
+                weather.Passes(20.0);
+                Look(time, began + 0.02, 18.0, 1.0, "let go of by somebody else and given out again, at time speed 1");
+
                 // Held, and let go.
                 void Hold(double seconds)
                 {
