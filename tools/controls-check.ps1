@@ -115,7 +115,7 @@ Rising 0.5 | shower% 0.15x 0.5x
 Rising 2 | shower% 1.25x 1.9x; thunder% 1.2x 2x
 Instability 0 | shower% 0x 0.5x; thunder% 0x 0.1x
 Instability 0.5 | shower% 0.4x 0.7x; thunder% 0.3x 0.65x
-Instability 2 | shower% 1.25x 1.8x; thunder% 1.5x 2.3x
+Instability 2 | shower% 1.1x 1.8x; thunder% 1.2x 2.5x
 Lid 0 | shower% 9x 30x; thunder% 9x 30x
 Lid 0.5 | shower% 1x 2x
 Lid 2 | shower% 0.6x 1x
