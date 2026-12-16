@@ -12,12 +12,12 @@ namespace WeatherSurfaces
         private static void Kept()
         {
             Say("Kept with the world, and gone on from (the new weather, the finer squares where the snow ends):");
-            PlanetFrame frame = Planets.Now;
 
             // Never left: two hours of the planet's, saved at half time, and on to the end.
             GroundRecord.Reset();
             WeatherMap.SelfCheck(400, out _);
             WeatherMap.ConditionsNow();
+            PlanetFrame frame = Planets.Now;
             Vector3 place = SnowEdge();
             var never = new GroundRecord.Store { Key = frame.Sky.Key, Radius = frame.Sky.Radius };
             RunOn(never, place, 0, KeptBefore);
