@@ -54,8 +54,11 @@ namespace WeatherSurfaces
 
             // The cell in column x and row y is kept at x mod 128 + (y mod 128) * 128, wherever the square lies.
             public readonly float[] Wet = new float[Held], Snow = new float[Held], Dust = new float[Held];
+            public readonly float[] Foot = new float[Held], Line = new float[Held];     // (as on the planet's cells, and as there nothing until the planet is Lined)
+            internal bool Lined;                // (while bytes are taken up: they were among them)
 
             internal readonly float[] Before = new float[Parents * Parents * 3];    // the mean of each sixteen, wet, snow and dust, as it was before they were moved on
+            internal readonly float[] BeforeLines = new float[Parents * Parents * 2];    // and of the foot and the line of their snow
 
             public Square(int level)
             {
@@ -111,7 +114,7 @@ namespace WeatherSurfaces
         // ---- where the squares lie ---------------------------------------------------------------------------------
 
         /// <summary>The squares brought to where the camera is. Where nothing falls it changes nothing that lies anywhere.</summary>
-        private static void Accompany(Ask ask)
+        private static void Accompany(Ask ask, Looks looks)
         {
             Store store = ask.Store;
             int levels = Math.Min(LevelsFor(store.Radius), ask.Near);
@@ -134,7 +137,7 @@ namespace WeatherSurfaces
                 if (one.There && Math.Abs(Off(x - one.X, one.Round)) <= Slack && (Math.Abs(y - one.Y - Square.Side / 2) <= Slack || row == one.Y))
                     continue;
                 if (!one.There || column != one.X || row != one.Y)
-                    Lay(store, n, column, row);
+                    Lay(store, looks, n, column, row);
             }
         }
 
@@ -146,10 +149,12 @@ namespace WeatherSurfaces
         }
 
         // The square of one level laid at another place. What was in it and still is stays as it is; the rest is given what is read there on the level above.
-        private static void Lay(Store store, int n, int column, int row)
+        private static void Lay(Store store, Looks looks, int n, int column, int row)
         {
             Square one = store.Squares[n], above = n > 0 ? store.Squares[n - 1] : null;
             float[] wet = above == null ? store.Wet : above.Wet, snow = above == null ? store.Snow : above.Snow, dust = above == null ? store.Dust : above.Dust;
+            float[] foot = above == null ? store.Foot : above.Foot, line = above == null ? store.Line : above.Line;
+            bool lined = store.Lined && looks.Surveyed != null;
             for (int j = 0; j < Square.Parents; j++)
             for (int i = 0; i < Square.Parents; i++)
             {
@@ -177,6 +182,8 @@ namespace WeatherSurfaces
                     one.Wet[at] = Whole(isWet);
                     one.Snow[at] = Whole(isSnow);
                     one.Dust[at] = Whole(isDust);
+                    if (lined)
+                        LayLines(looks, one, (x + a) & (one.Round - 1), y + b, snow, foot, line, (a + b * Square.Finer) * 9, at);
                 }
             }
 
@@ -272,40 +279,19 @@ namespace WeatherSurfaces
             return top + (bottom - top) * seen.Below[j];
         }
 
-        // How much of what falls is snow on the planet's cells round a square, to be read between them (Between), where 0 and less is
-        // none of it and 1 and more all of it. A cell that has more of it than those round it is given a little more still, and one that has less a little less,
-        // so that over the whole of a cell it comes to what that cell has. It is this that the snow line is drawn by, and not the
-        // warmth: between a cell a degree below freezing and one ten degrees above, the warmth would be thawing nearly all the way,
-        // and a cold hilltop one cell wide would lose most of its snow as soon as somebody came near it.
-        //
-        // (Where rain and snow fall mixed, snow lies or does not by a hair, so one of the planet's cells is covered or bare as a whole, and
-        // the edge of the snow a staircase of them. Here it is a line. Of the cells that it runs through it covers a part, so there the
-        // two do not agree; over all of them they do.)
-        private static float[] SnowyRound(Looks looks, Square one)
+        // How warm the ground is on a cell of a square: the height of freezing is one even field over hill and valley, and it is as much
+        // colder or warmer than that as the land goes up or down from one of the planet's cells to the next.
+        private static float WarmthOn(Looks looks, SquareLooks seen, int i, int j)
         {
-            float[] snowy = looks.Snowy ?? (looks.Snowy = new float[Cells]), warmth = looks.Warmth;
-            for (int y = Math.Max(one.Y / one.Times - 1, 0); y <= Math.Min((one.Y + Square.Side - 1) / one.Times + 1, Tall - 1); y++)
-            {
-                int row = y * Wide, up = Math.Max(y - 1, 0) * Wide, under = Math.Min(y + 1, Tall - 1) * Wide;
-                for (int n = one.X / one.Times - 1; n <= (one.X + Square.Side - 1) / one.Times + 1; n++)
-                {
-                    int x = n & (Wide - 1);
-                    float here = Land.Cold(warmth[row + x]), round = Land.Cold(warmth[row + ((n - 1) & (Wide - 1))]) + Land.Cold(warmth[row + ((n + 1) & (Wide - 1))]) + Land.Cold(warmth[up + x]) + Land.Cold(warmth[under + x]);
-                    snowy[row + x] = here + (4f * here - round) / 8f;
-                }
-            }
-
-            return snowy;
+            return (Between(looks.Zero, seen, i, j) - Between(looks.Height, seen, i, j)) / looks.Degree;
         }
 
-        // How warm the ground is on a cell of a square: by how much of what falls there is snow, as on the planet's cells (the other WarmthOn).
-        private static float WarmthOn(Looks looks, float[] snowy, SquareLooks seen, int i, int j)
+        // How fast things dry and blow off on the planet's cells round a square, to be read between them.
+        private static void AirsRound(Ask ask, Looks looks, Square one)
         {
-            float snow = Between(snowy, seen, i, j);
-            if (snow > 0.001f && snow < 0.999f)
-                return 1.5f - 2f * snow;
-            float air = Between(looks.Warmth, seen, i, j);
-            return snow > 0.5f ? Math.Min(air, -0.5f) : Math.Max(air, 1.5f);
+            for (int y = Math.Max(one.Y / one.Times - 1, 0); y <= Math.Min((one.Y + Square.Side - 1) / one.Times + 1, Tall - 1); y++)
+                for (int n = one.X / one.Times - 1; n <= (one.X + Square.Side - 1) / one.Times + 1; n++)
+                    Airs(ask, looks, (n & (Wide - 1)) + y * Wide);
         }
 
         // How hard it comes down on the cells of the squares: as Look has it for the planet's, one row in so many at a time, each
@@ -336,7 +322,6 @@ namespace WeatherSurfaces
                 Square one = store.Squares[n];
                 SquareLooks seen = near[n];
                 Stand(one, seen);
-                float[] snowy = SnowyRound(looks, one);
                 bool moved = !seen.There || seen.X != one.X || seen.Y != one.Y;
                 float cell = MathHelper.Pi * store.Radius / one.Down;
                 int parts = Parts, round = looks.Round - 1;
@@ -393,7 +378,7 @@ namespace WeatherSurfaces
                         places.Cell[count] = ((one.X + i) / one.Times & (Wide - 1)) + row / one.Times * Wide;
                         places.Into[count] = at;
                         places.Ease[count] = fresh ? 1f : 0.5f;      // (eased over two looks or so, as on the planet's cells)
-                        places.Snowy[count] = Sound(Between(snowy, seen, i, j));
+                        places.Snowy[count] = Land.Cold(WarmthOn(looks, seen, i, j));
                         places.Steady[count] = steady;
                         places.Drizzle[count] = drizzle;
                         places.Low[count++] = low;
@@ -473,9 +458,14 @@ namespace WeatherSurfaces
         private static void GoOn(Ask ask, Looks looks, bool model, bool nothingFalls, Paces paces)
         {
             Square[] squares = ask.Store.Squares;
+            bool lined = model && ask.Store.Lined && looks.Surveyed != null;
             foreach (Square one in squares)
                 if (one.There)
+                {
                     Means(one, one.Before);
+                    if (lined)
+                        MeanLines(looks, one, one.BeforeLines);
+                }
 
             Go(ask, looks, model, nothingFalls, paces);
             for (int n = 0; n < squares.Length; n++)
@@ -483,7 +473,7 @@ namespace WeatherSurfaces
                     GoNear(ask, looks, n, model, nothingFalls, paces);
             for (int n = squares.Length - 1; n >= 0; n--)
                 if (squares[n].There)
-                    Carry(ask.Store, n);
+                    Carry(ask.Store, looks, n, lined);
         }
 
         private static void GoNear(Ask ask, Looks looks, int n, bool model, bool nothingFalls, in Paces paces)
@@ -496,13 +486,15 @@ namespace WeatherSurfaces
             Square one = store.Squares[n], finer = n + 1 < store.Squares.Length && store.Squares[n + 1].There ? store.Squares[n + 1] : null;
             SquareLooks seen = Near(looks)[n];
             Stand(one, seen);
-            float[] snowy = SnowyRound(looks, one);
+            if (model)
+                AirsRound(ask, looks, one);
             // (What comes down is known once the square has been looked at where it lies. Making up for a time away nothing does.)
             bool known = model && !nothingFalls && seen.There && looks.NearKey == store.Key && seen.X == one.X && seen.Y == one.Y;
             Paces alone = paces;
             alone.SnowGoes = ask.HandDries;
             Vector3 camera = ask.Camera;
-            float[] wet = one.Wet, snow = one.Snow, dust = one.Dust;
+            float[] wet = one.Wet, snow = one.Snow, dust = one.Dust, foot = one.Foot, line = one.Line;
+            bool lined = model && store.Lined && looks.Surveyed != null;
             for (int j = 0; j < Square.Side; j++)
             {
                 int row = one.Y + j;
@@ -531,11 +523,11 @@ namespace WeatherSurfaces
                         here.Dust = Between(looks.Dust, seen, i, j);
                     }
 
-                    if (by <= 0f && here.Rain < Trace && here.Snow < Trace && here.Dust < Trace && wet[at] <= 0f && snow[at] <= 0f && dust[at] <= 0f)
+                    if (by <= 0f && here.Rain < Trace && here.Snow < Trace && here.Dust < Trace && wet[at] <= 0f && snow[at] <= 0f && dust[at] <= 0f && (!lined || line[at] >= Nowhere))
                         continue;
                     if (model)
                     {
-                        here.Warmth = WarmthOn(looks, snowy, seen, i, j);
+                        here.Warmth = WarmthOn(looks, seen, i, j);
                         here.Dries = Between(looks.Dries, seen, i, j);
                         here.Blows = Between(looks.Blows, seen, i, j);
                     }
@@ -544,10 +536,17 @@ namespace WeatherSurfaces
                         Hand(ref here, hand, by, here.Warmth);
                     if (!model)
                         here.Dries = here.Blows = ask.HandDries;
+                    float was = snow[at];
                     if (model)
                         Step(ref wet[at], ref snow[at], ref dust[at], here, paces);
                     else
                         Step(ref wet[at], ref snow[at], ref dust[at], here, alone);
+                    if (lined)
+                    {
+                        Rise rise = RiseOf(looks, seen, one, i, j);
+                        ByHand(ref rise, hand, by, here);
+                        Slope(ref foot[at], ref line[at], was, snow[at], here, rise, paces);
+                    }
                 }
             }
         }
@@ -577,20 +576,25 @@ namespace WeatherSurfaces
         }
 
         // What has changed in a square is carried to the cells it covers, on the level above.
-        private static void Carry(Store store, int n)
+        private static void Carry(Store store, Looks looks, int n, bool lined)
         {
             Square one = store.Squares[n], above = n > 0 ? store.Squares[n - 1] : null;
             float[] wet = above == null ? store.Wet : above.Wet, snow = above == null ? store.Snow : above.Snow, dust = above == null ? store.Dust : above.Dust;
+            float[] foot = above == null ? store.Foot : above.Foot, line = above == null ? store.Line : above.Line;
             Means(one, MeansNow);
+            if (lined)
+                MeanLines(looks, one, LinesNow);
             for (int j = 0, from = 0; j < Square.Parents; j++)
             for (int i = 0; i < Square.Parents; i++, from += 3)
             {
-                int at = CellOf(above, one.X / Square.Finer + i, one.Y / Square.Finer + j);
+                int column = one.X / Square.Finer + i & ((above == null ? Wide : above.Round) - 1), row = one.Y / Square.Finer + j, at = CellOf(above, column, row), lines = from / 3 * 2;
                 wet[at] = Follows(wet[at], one.Before[from], MeansNow[from]);
                 snow[at] = Follows(snow[at], one.Before[from + 1], MeansNow[from + 1]);
                 dust[at] = Follows(dust[at], one.Before[from + 2], MeansNow[from + 2]);
+                if (lined && (one.Before[from + 1] != MeansNow[from + 1] || one.BeforeLines[lines] != LinesNow[lines] || one.BeforeLines[lines + 1] != LinesNow[lines + 1]))
+                    CarryLines(looks, one, foot, line, snow[at], above == null ? RiseOf(looks, at) : RiseOf(looks, above, column, row), at, lines);
                 // (Where no snow lies any more nobody knows what wind it came in.)
-                if (above == null && snow[at] <= 0f)
+                if (above == null && snow[at] <= 0f && (!lined || line[at] >= Nowhere))
                     store.FromE[at] = store.FromN[at] = 0f;
             }
         }
@@ -616,7 +620,8 @@ namespace WeatherSurfaces
 
         // A square as one block of the record's bytes (Pack): where it lies, and then its cells as they are kept. Whoever does not know of
         // squares passes over it. One that does not fit its planet is left out, and comes again from the planet's own cells.
-        private const string SquareName = "square.";
+        // The heights its snow lies by are a block of their own after it.
+        private const string SquareName = "square.", LinesName = "lines.";
 
         private static void PackSquares(Store store, BinaryWriter to)
         {
@@ -634,11 +639,52 @@ namespace WeatherSurfaces
                     System.Buffer.BlockCopy(field, 0, bytes, 0, bytes.Length);
                     to.Write(bytes);
                 }
+
+                if (!store.Lined)
+                    continue;
+                to.Write(LinesName + one.Level);
+                to.Write(Square.Held * 4 * 2);
+                foreach (float[] field in new[] { one.Foot, one.Line })
+                {
+                    System.Buffer.BlockCopy(field, 0, bytes, 0, bytes.Length);
+                    to.Write(bytes);
+                }
             }
+        }
+
+        private static void UnpackLines(Store store, string name, byte[] bytes)
+        {
+            if (!int.TryParse(name.Substring(LinesName.Length), out int level) || level < 1 || level > store.Squares.Length || bytes.Length != Square.Held * 4 * 2)
+                return;
+            Square one = store.Squares[level - 1];
+            System.Buffer.BlockCopy(bytes, 0, one.Foot, 0, Square.Held * 4);
+            System.Buffer.BlockCopy(bytes, Square.Held * 4, one.Line, 0, Square.Held * 4);
+            one.Lined = Heights(one.Foot) && Heights(one.Line);
+        }
+
+        // Squares without heights on a planet that has them are no use: they and the finer ones on them come again from the level above.
+        private static void KeepLined(Store store)
+        {
+            int good = 0;
+            while (good < store.Squares.Length && (store.Squares[good].Lined || !store.Lined))
+                good++;
+            if (good < store.Squares.Length)
+                Array.Resize(ref store.Squares, good);
+        }
+
+        private static bool Heights(float[] of)
+        {
+            foreach (float number in of)
+                if (!(number >= -Nowhere && number <= Nowhere))
+                    return false;
+            return true;
         }
 
         private static void UnpackSquare(Store store, string name, byte[] bytes)
         {
+            if (name.StartsWith(LinesName, StringComparison.Ordinal))
+                UnpackLines(store, name, bytes);
+
             // (They are written from the coarsest on: one whose level above is not there has nothing to stand on.)
             if (!name.StartsWith(SquareName, StringComparison.Ordinal) || !int.TryParse(name.Substring(SquareName.Length), out int level) || level != store.Squares.Length + 1
                 || level > LevelsFor(store.Radius) || bytes.Length != 8 + Square.Held * 4 * 3)

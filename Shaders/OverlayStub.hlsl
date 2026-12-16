@@ -279,7 +279,7 @@ float4 PSRecord(float4 at : SV_Position) : SV_Target
 {
     StubBegin();
     float3 place = StubPlace.Load(int3((int2)at.xy, 0)).xyz;
-    return float4(WS_Landed(place), WS_Holds(place, stub_up.xyz));
+    return float4(WS_Landed(place), WS_Holds(place, stub_up.xyz).x);
 }
 
 // And a whole planet seen from anywhere, with the overlay on its ground: a ball with hilly country drawn on it (only in

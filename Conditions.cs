@@ -147,6 +147,16 @@ namespace WeatherSurfaces
         public float LowGround;         // metres from the planet's middle to its low ground, where all the heights are measured from
         public float Depth;             // metres: the weather depth, from the cloud base to the top of the tallest cloud. It carries the planet's factor and the owner's setting: sizes of things in the weather are shares of it
 
+        /// <summary>
+        /// The height at which the ground freezes, over each cell: metres over the low ground. Freeze and Snow are of the land as high
+        /// as it lies round about; this runs on evenly over hills and valleys, and from it anybody can say how warm a piece of
+        /// ground is that lies higher or lower than the land round it: a degree colder for every FreezeHeight(1, Depth) metres.
+        /// It is no part of Condition, since hardly anybody asks for it. Whoever makes a step and knows it writes it and says
+        /// so (FrostKnown); of one that does not say so, it is not to be read.
+        /// </summary>
+        public readonly float[] Frost;
+        public bool FrostKnown;
+
         /// <summary>The lowest cloud base and the highest top of anything, over the whole planet (metres over the low ground). Worked out by Publish.</summary>
         public float Floor, Ceiling;
 
@@ -166,6 +176,7 @@ namespace WeatherSurfaces
         private Conditions(Condition[] cells)
         {
             Cells = cells;
+            Frost = cells != null ? new float[Count] : null;
         }
 
         /// <summary>What a planet with no weather has.</summary>
@@ -504,6 +515,7 @@ namespace WeatherSurfaces
             blank._era = era;
             blank._holds = 0;
             blank._packedGood = false;
+            blank.FrostKnown = false;
             blank.Number = 0L;
             return blank;
         }
@@ -822,6 +834,31 @@ namespace WeatherSurfaces
 
             for (int x = 0; x < Wide; x++)
                 row[x] = spare[x];
+        }
+
+        /// <summary>One plain number to a cell made even towards the poles, as Finish does it with the conditions: each row averaged along itself over the width of a cell at the equator, and the last before each pole all the way round.</summary>
+        internal static void Even(float[] field)
+        {
+            var spare = new float[Wide];
+            for (int y = 0; y < Tall; y++)
+            {
+                bool last = y == 0 || y == Tall - 1;
+                int reach = last ? Wide / 2 - 1 : Math.Min((int)(0.5f / Math.Max(CosLat[y], 0.002f)), Wide / 2 - 1), start = y * Wide;
+                if (reach < 1)
+                    continue;
+
+                double sum = 0.0;
+                for (int n = last ? 0 : -reach; n <= (last ? Wide - 1 : reach); n++)
+                    sum += field[start + (n & (Wide - 1))];
+                for (int x = 0; x < Wide; x++)
+                {
+                    spare[x] = (float)(sum / (last ? Wide : 2 * reach + 1));
+                    if (!last)
+                        sum += (double)field[start + ((x + reach + 1) & (Wide - 1))] - field[start + ((x - reach) & (Wide - 1))];
+                }
+
+                Array.Copy(spare, 0, field, start, Wide);
+            }
         }
 
         // One cell added to the sums of EvenRow (or taken off them).

@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
 using System.Threading;
@@ -9,8 +10,11 @@ namespace WeatherSurfaces
     //
     // It goes into the world's file whenever the game saves the world, and is given back when the planet is first come to in
     // a later visit, before its first pass: the snow that was there is there, down to the last number. No time counts as
-    // having gone between two visits. (How hard it was coming down on each cell is not kept: the first pass looks at the
-    // whole planet anew.)
+    // having gone between two visits.
+    //
+    // And it goes on from there as it would have if the world had never been left, to the last bit. For that two more things are kept,
+    // which lie on no ground: how much time had gone since the last pass, and how hard it was known to be coming down on each cell,
+    // which is eased from one look to the next and looked at in turns. (Everything else a pass goes by is the weather's, which keeps itself.)
     internal static partial class GroundRecord
     {
         private const string KeepUnder = "ground/";
@@ -59,6 +63,137 @@ namespace WeatherSurfaces
                 if (held)
                     Monitor.Exit(store);
             }
+        }
+
+        // ---- the blocks of its bytes that are no ground ------------------------------------------------------------
+
+        private static void PackBlock(BinaryWriter to, string name, float[] field)
+        {
+            to.Write(name);
+            to.Write(field.Length * 4);
+            Put(to, field);
+        }
+
+        private static void Put(BinaryWriter to, float[] field)
+        {
+            var bytes = new byte[field.Length * 4];
+            Buffer.BlockCopy(field, 0, bytes, 0, bytes.Length);
+            to.Write(bytes);
+        }
+
+        // Gives 1 if it was one of these.
+        private static int UnpackBlock(string name, byte[] bytes, KeyValuePair<string, float[]>[] fields)
+        {
+            foreach (KeyValuePair<string, float[]> field in fields)
+            {
+                if (field.Key != name || bytes.Length != field.Value.Length * 4)
+                    continue;
+                Buffer.BlockCopy(bytes, 0, field.Value, 0, bytes.Length);
+                foreach (float number in field.Value)
+                    if (float.IsNaN(number) || float.IsInfinity(number))
+                        throw new InvalidDataException("\"" + name + "\" has something in it that is not a number");
+                return 1;
+            }
+
+            return 0;
+        }
+
+        private const string OwedName = "owed", LooksName = "looks";
+
+        private static void PackOwed(Store store, double player, double planet, BinaryWriter to)
+        {
+            to.Write(OwedName);
+            to.Write(16);
+            to.Write(Math.Max(player - store.Player, 0.0));
+            to.Write(Math.Max(planet - store.Planet, 0.0));
+        }
+
+        private static void UnpackOwed(Store store, string name, byte[] bytes)
+        {
+            if (name != OwedName || bytes.Length != 16)
+                return;
+            double player = BitConverter.ToDouble(bytes, 0), planet = BitConverter.ToDouble(bytes, 8);
+            if (!(player >= 0.0 && player < 1e9 && planet >= 0.0 && planet < 1e12))
+                return;
+            store.Player -= player;
+            store.Planet -= planet;
+        }
+
+        // What was known to be coming down, if this is the planet that was looked at last. (Of one left behind nothing is known: it is looked at anew when somebody comes back.)
+        private static void PackLooks(Store store, BinaryWriter to)
+        {
+            Looks looks = store.Seen ?? Volatile.Read(ref _looks);
+            if (looks == null || looks.Key != store.Key || looks.Round <= 0)
+                return;
+
+            using (var stream = new MemoryStream(Cells * 4 * 3 + Square.Held * 4 * 2 * NearMost + 64))
+            using (var w = new BinaryWriter(stream))
+            {
+                int round = looks.Round;
+                w.Write(round);
+                Put(w, looks.Rain);
+                Put(w, looks.Snow);
+                Put(w, looks.Dust);
+                SquareLooks[] near = looks.NearKey == store.Key ? looks.Near : null;
+                foreach (Square one in store.Squares)
+                {
+                    SquareLooks seen = near?[one.Level - 1];
+                    if (seen == null || !seen.There)
+                        break;
+                    w.Write(one.Level);
+                    w.Write(seen.X);
+                    w.Write(seen.Y);
+                    Put(w, seen.Rain);
+                    Put(w, seen.Snow);
+                }
+
+                // (Had a pass on another planet begun meanwhile, this would be partly of that one: then it is left out.)
+                Thread.MemoryBarrier();
+                if (looks.Key != store.Key || looks.Round != round)
+                    return;
+                w.Flush();
+                to.Write(LooksName);
+                to.Write((int)stream.Length);
+                to.Write(stream.GetBuffer(), 0, (int)stream.Length);
+            }
+        }
+
+        private static void UnpackLooks(Store store, string name, byte[] bytes)
+        {
+            const int Whole = 4 + Cells * 4 * 3, EachNear = 12 + Square.Held * 4 * 2;
+            if (name != LooksName || bytes.Length < Whole || (bytes.Length - Whole) % EachNear != 0)
+                return;
+            var looks = new Looks { Key = store.Key, NearKey = store.Key, Round = BitConverter.ToInt32(bytes, 0) };
+            if (looks.Round <= 0)
+                return;
+            int from = 4;
+            bool good = Take(bytes, ref from, looks.Rain) & Take(bytes, ref from, looks.Snow) & Take(bytes, ref from, looks.Dust);
+            SquareLooks[] near = Near(looks);
+            while (good && from < bytes.Length)
+            {
+                int level = BitConverter.ToInt32(bytes, from);
+                if (level < 1 || level > near.Length)
+                    break;
+                SquareLooks seen = near[level - 1];
+                seen.X = BitConverter.ToInt32(bytes, from + 4);
+                seen.Y = BitConverter.ToInt32(bytes, from + 8);
+                from += 12;
+                good = Take(bytes, ref from, seen.Rain) & Take(bytes, ref from, seen.Snow);
+                seen.There = good;
+            }
+
+            if (good)
+                store.Seen = looks;
+        }
+
+        private static bool Take(byte[] bytes, ref int from, float[] field)
+        {
+            Buffer.BlockCopy(bytes, from, field, 0, field.Length * 4);
+            from += field.Length * 4;
+            foreach (float number in field)
+                if (!(number >= 0f && number <= 1f))
+                    return false;
+            return true;
         }
 
         private static Store TakeUp(BinaryReader from, PlanetFacts planet)
