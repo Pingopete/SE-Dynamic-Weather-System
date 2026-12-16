@@ -8,7 +8,7 @@
 #   - it stays stopped until five seconds have gone, and then runs again;
 #   - a part that keeps failing is tried after 5 s and after 30 s more, and then stays stopped however long is waited,
 #     until it is told to try again (Faults.RetryAll, which the menu's Retry button and /ws retry call).
-# The light volume and the air grid are drawn for real (the made-up storm, place 5): while stopped the picture must be
+# The light volume, the air grid and the falling drops are drawn for real (the made-up storm, place 5): while stopped the picture must be
 # the one with that part switched off, and after the retry it must be the ordinary picture again, pixel for pixel.
 # The new weather system's cloud is drawn for real as well (with Sky.TestNew, over a made-up scene): while it is stopped
 # the picture must be today's, and after the retry the new one's again, pixel for pixel.
@@ -268,6 +268,13 @@ public static class WsFaultCheck
 
         Drawn("the light volume", Part("LightVolume"), 1, "LightVolume", "TestNoVolume", written, plain, take);
         Drawn("the air grid", Part("AirGrid"), 2, "AirGrid", "TestNoAirGrid", written, plain, take);
+
+        // (The rain seen falling close by, drawn over the same picture. Its setting is a number, so what is looked at is that the settings file would be the same.)
+        SetSky("TestRain", 4f);
+        SetSky("TestDropsTrue", 1f);
+        Drawn("the falling drops", Part("Drops"), 15, "SkyModel", "TestNoDrops", written, take("drops"), take);
+        SetSky("TestDropsTrue", 0f);
+        SetSky("TestRain", 0f);
 
         // ---- the new weather system's cloud, drawn -----------------------------------------------------------------------
         // (Thrown from its maps. The picture in which it is thrown has a sky with no cloud; from the next on the old weather is drawn, until it is tried again.)

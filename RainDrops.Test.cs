@@ -16,7 +16,8 @@ namespace WeatherSurfaces
         //   TestShower    metres: it rains only in a round shower whose middle is so far ahead, TestShowerWide metres from its middle to its side. Under 0: by the card's own map of the rain round the camera, as in the game.
         //   TestLamp      how bright a lamp to the right of the camera is that shines across the view (0: none).
         //   TestDropStep  seconds of rain between one measured frame and the next (TestFlicker).
-        public static float TestDropsTrue = 0f, TestFly = 0f, TestFlyUp = 0f, TestFlyAside = 0f, TestFallen = 0f, TestShower = 0f, TestShowerWide = 15f, TestLamp = 0f, TestDropStep = 0.0166667f;
+        //   TestNoDrops   1: none are drawn, with all else as it is with them (for tools\fault-check.ps1).
+        public static float TestNoDrops = 0f, TestDropsTrue = 0f, TestFly = 0f, TestFlyUp = 0f, TestFlyAside = 0f, TestFallen = 0f, TestShower = 0f, TestShowerWide = 15f, TestLamp = 0f, TestDropStep = 0.0166667f;
 
         private static string _fallsSaid = "";
         private static Texture2D _testBehind;
@@ -99,7 +100,7 @@ namespace WeatherSurfaces
         // The drops themselves, over the finished picture, as DrawHeld does it.
         private static void TestDropsRun(Device device, DeviceContext context, Resolved use, Texture2D picture, RenderTargetView target, ShaderResourceView solid, ShaderResourceView roof, int kept, Vector2 lens, Vector3[] axes, int shot)
         {
-            if (TestDropsTrue < 0.5f || TestRain <= 0f)
+            if (TestDropsTrue < 0.5f || TestRain <= 0f || TestNoDrops > 0.5f || Faults.Holds(Faults.Drops))
                 return;
 
             float snow = MathHelper.Clamp(TestSnow, 0f, 1f);
@@ -113,6 +114,8 @@ namespace WeatherSurfaces
             if (TestShower != 0f)
                 TestRainMap(device, context, use);
             TestCopy(device, context, picture);
+            if (!RainDrops.MadeFor(device))
+                DropsMake(device);
             if (!RainDrops.MadeFor(device))
             {
                 _fallsSaid += "\n  THE DROPS WERE NOT MADE: " + Faults.Drops.Message;
@@ -148,9 +151,11 @@ namespace WeatherSurfaces
                 }
             }
 
-            DropsRun(device, context, target, ref want, solid, _testBehindView, null, null, lines);
+            DropsTried(device, context, target, ref want, solid, _testBehindView, null, null, lines);
+            if (Faults.Drops.Stopped)
+                return;
             int[] counted = RainDrops.Counted(device, context);
-            _fallsSaid += string.Format(CultureInfo.InvariantCulture, "\n  {0:N0} drops drawn (room for {1:N0}), from {2:N0} lots of 128 places (room for {3:N0}); {4}", counted[1], RainDrops.DropsMost, counted[0], RainDrops.LotsMost, RainDrops.Said());
+            _fallsSaid += string.Format(CultureInfo.InvariantCulture, "\n  {0:N0} drops drawn (room for {1:N0}) and {5:N0} near ones, from {2:N0} lots of 128 places (room for {3:N0}); {4}", counted[1], RainDrops.DropsMost, counted[0], RainDrops.LotsMost, RainDrops.Said(), counted[2]);
             context.OutputMerger.SetRenderTargets(target);
         }
 

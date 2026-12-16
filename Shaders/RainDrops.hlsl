@@ -35,6 +35,7 @@ cbuffer DropFrame : register(b1)
     float4 dropSway;        // xy: how far through their swaying the flakes are, as angles; zw: one over the size of the picture in pixels
     float4 dropTops;        // the map of what stands over each place (RainTops.cs): xy where its first place is, metres east and north of the camera; z metres to a place; w over 0.5: there is one
     uint4 dropMost;         // how many drops (x) and how many lots (y) there is room for; z: how many levels; w: 1 when the pictures of the cloud, the rain and the air of each line are to hand
+    float4 dropCrowd;       // x: how much of a line of sight the drops cover in the heaviest rain, one behind another (1: as much as there is of it); y: nearer than this, metres, a drop is one of the near ones, which are drawn last; z: how many of those there is room for
     int4 dropBrick[12];     // for each level: the brick of the field the camera is in
     float4 dropHere[12];    // xyz: where in that brick the camera is, metres east, north and up; w: the side of a brick, metres
     float4 dropReach[12];   // x: the nearest distance at which a drop of this level is given up, metres (the furthest is twice that); y: as far as any of it is looked for; z: how many places a brick has in the heaviest rain
@@ -50,10 +51,11 @@ struct Drop
     uint kind;              // how long it is against the others, a half; and 1 for a flake
 };
 
-RWByteAddressBuffer DropCounts : register(u0);      // at 0 how many lots there are, at 4 how many drops
-RWByteAddressBuffer DropOrders : register(u1);      // what the card is told to do, written by itself: from 0 the groups of the second pass, from 16 the drawing
+RWByteAddressBuffer DropCounts : register(u0);      // at 0 how many lots there are, at 4 how many drops, at 8 how many near ones
+RWByteAddressBuffer DropOrders : register(u1);      // what the card is told to do, written by itself: from 0 the groups of the second pass, from 16 the drawing, from 32 the drawing of the near ones
 RWStructuredBuffer<uint2> DropLotsOut : register(u2);
 RWStructuredBuffer<Drop> DropsOut : register(u3);
+RWStructuredBuffer<Drop> DropsNearOut : register(u4);   // (apart, because they are the ones large enough to be looked at: drawn after all the others, no far speck is seen in front of them)
 StructuredBuffer<uint2> DropLots : register(t70);
 StructuredBuffer<Drop> DropsIn : register(t71);
 Texture2D<float4> DropSky : register(t72);          // see PSDropSky
@@ -179,6 +181,7 @@ void CSDropOrders()
 {
     DropOrders.Store3(0, uint3(min(DropCounts.Load(0), dropMost.y), 1, 1));
     DropOrders.Store4(16, uint4(min(DropCounts.Load(4), dropMost.x) * 6, 1, 0, 0));
+    DropOrders.Store4(32, uint4(min(DropCounts.Load(8), (uint)dropCrowd.z) * 6, 1, 0, 0));
 }
 
 // The drop at one place of the field, if there is one to be seen. The tests are in order of what they cost.
@@ -222,8 +225,12 @@ bool DropThere(uint2 lot, uint number, out Drop drop)
     float rains = 1.0;
     [branch] if (falls.z > 0.5)
         rains = DropRain(p);
-    float places = dropReach[level].z;
-    fades *= saturate((places * (falls.z > 0.5 ? DropsFor(rains) : 1.0) - (number + own.y)) / max(places * 0.1, 1e-3));
+    float places = dropReach[level].z, many = falls.z > 0.5 ? DropsFor(rains) : 1.0;
+    fades *= saturate((places * many - (number + own.y)) / max(places * 0.1, 1e-3));
+
+    // How crowded it is there. However many there are, they do not come to a wall: past a point each shows the less for all the others.
+    float crowd = dropCrowd.x * many;
+    shows *= pow(min(1.4 / max(crowd, 1e-3), 1.0), 0.8);
     if (fades * shows <= 0.003)
         return false;
 
@@ -323,9 +330,12 @@ bool DropThere(uint2 lot, uint number, out Drop drop)
         // a drop counts for a good deal more than the daylight's does, weight for weight: a drop in a beam is lit from one
         // side against the dark and throws the light back at the eye, which is why rain shows so plainly in a headlamp.
         // And it does not go by the setting for how brightly drops show against what is behind them: turned down, that took the lamps down with it.)
-        float shown = max(falls2.w, 1.6 * veiled);
-        gathers = 0.9 * shown;
-        light = daylight * (0.06 * shown) + lamps * (0.9 * rainWay.w) + flashes * 0.5;
+        // And so a few drops here and there are all brighter than what is behind them. But where they are so many that they cover
+        // most of it, that would make the whole picture brighter the harder it rains. There some gather light and others, which
+        // have something darker in them, take it away: the rain is as plain to see, and no brighter on the whole.
+        float shown = max(falls2.w, 1.6 * veiled), each = lerp(1.0, vary.w * 1.8 - 0.9, crowd / (crowd + 0.8));
+        gathers = max(0.9 * shown * each, -0.45);
+        light = daylight * (0.06 * shown * max(each, 0.0)) + lamps * (0.9 * rainWay.w) + flashes * 0.5;
     }
 
     drop.at = at;
@@ -336,13 +346,17 @@ bool DropThere(uint2 lot, uint number, out Drop drop)
     return true;
 }
 
-groupshared uint DropKept, DropFrom;
+groupshared uint DropKept, DropFrom, DropKeptNear, DropFromNear;
 
 [numthreads(DROP_LOT, 1, 1)]
 void CSDropPlaces(uint3 group : SV_GroupID, uint one : SV_GroupIndex)
 {
     if (one == 0)
+    {
         DropKept = 0;
+        DropKeptNear = 0;
+    }
+
     GroupMemoryBarrierWithGroupSync();
 
     uint2 lot = DropLots[group.x];
@@ -353,13 +367,25 @@ void CSDropPlaces(uint3 group : SV_GroupID, uint one : SV_GroupIndex)
 
     // (The drops of a group are counted among themselves first, and the group asks for room once: thousands of groups asking once each, not a million drops.)
     uint mine = 0;
-    if (there)
+    bool near = there && dot(drop.at, drop.at) < dropCrowd.y * dropCrowd.y;
+    if (near)
+        InterlockedAdd(DropKeptNear, 1, mine);
+    else if (there)
         InterlockedAdd(DropKept, 1, mine);
     GroupMemoryBarrierWithGroupSync();
     if (one == 0)
+    {
         DropCounts.InterlockedAdd(4, DropKept, DropFrom);
+        DropCounts.InterlockedAdd(8, DropKeptNear, DropFromNear);
+    }
+
     GroupMemoryBarrierWithGroupSync();
-    if (there && DropFrom + mine < dropMost.x)
+    if (near)
+    {
+        if (DropFromNear + mine < (uint)dropCrowd.z)
+            DropsNearOut[DropFromNear + mine] = drop;
+    }
+    else if (there && DropFrom + mine < dropMost.x)
         DropsOut[DropFrom + mine] = drop;
 }
 
