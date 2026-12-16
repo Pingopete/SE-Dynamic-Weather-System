@@ -655,7 +655,7 @@ namespace WeatherSurfaces
                     Seconds = seconds,
                     Level = _dropLevel,
                     Amount = Math.Max(WeatherState.RainDropAmountNow, 14f * _inCloud * MathHelper.Clamp(WeatherState.WeatherAir, 0f, 1f)),      // (in cloud with no rain there is no amount worked out from the rain: as much as that little rain would give)
-                    Size = WeatherState.RainDropSize,
+                    Size = WeatherState.DropSizeNow,
                     Wander = WeatherState.RainWander,
                     Vary = WeatherState.RainVary,
                     Spread = WeatherState.RainSpread,
@@ -775,7 +775,7 @@ namespace WeatherSurfaces
             Put(f + FlowIndex, frame.GroundFlow, 0f);
             for (int i = 0; i < frame.Count; i++)
                 Put(f + FlowIndex + 4 + i * 4, frame.Entries[i].Flow, 0f);
-            Put(f + RainIndex, new Vector3(WeatherState.RainDropSize, WeatherState.RainDropAmountNow, WeatherState.RainBend), WeatherState.RainGlassOnly ? 2f : 1f);
+            Put(f + RainIndex, new Vector3(WeatherState.DropSizeNow, WeatherState.RainDropAmountNow, WeatherState.RainBend), WeatherState.RainGlassOnly ? 2f : 1f);
             Put(f + AirIndex, new Vector3(WeatherState.FallSpeedNow, MathHelper.Clamp(WeatherState.WeatherDensity, 0f, 2f), WeatherState.AirScale), 1f);
 
             // Drop travel is added up on the game thread; carry it on to the moment being drawn.

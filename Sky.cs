@@ -2032,6 +2032,9 @@ float RainIn(float3 rel, float t, float pace, float3 along)
     // map alone came down through the gaps as well: in the clear middle of a ring of towers,
     // beside a cloud and not under it. So the cloud itself is asked, as drawn with all its
     // edges, low in it over where the drops set out: no cloud there, no rain from there.
+    // (The new cloud's rain goes by the cells that are drawn, and its rule has that in it already: see Rains in CloudSky.hlsl.
+    // The processor's has it too, so that what is seen falling, heard, and left on the ground is the same rain.)
+#ifndef NEW_WEATHER
     float3 over = normalize(from);
     float base = r + fallen - rainAbove;
     float h1, r1, o1;
@@ -2040,16 +2043,12 @@ float RainIn(float3 rel, float t, float pace, float3 along)
     // speed, and the whole curtain boiled. A drop that falls a kilometre does not land under the wisp it left.)
     // (Always over the place asked about, as well as over the base: a place above the base level has rain only if there
     // is cloud above IT. Without that, rain was drawn in the clear air over the top of a shallow cloud.)
-#ifndef NEW_WEATHER
     float above = Cloud(over * max(base + more.x * tuneB.y * 0.35, r + 60.0 * scaled3.y) + planet.xyz, false, t, h1, r1, o1);
     above = max(above, Cloud(over * max(base + more.x * tuneB.y * 0.9, r + 250.0 * scaled3.y) + planet.xyz, false, t, h1, r1, o1));
-#else
-    float above = Cloud(over * max(base + 0.02 * nestH.x, r + 60.0 * scaled3.y) + planet.xyz, false, t, h1, r1, o1);
-    above = max(above, Cloud(over * max(base + 0.06 * nestH.x, r + 250.0 * scaled3.y) + planet.xyz, false, t, h1, r1, o1));
-#endif
     rate *= saturate(above * 3.0);
     if (rate <= 0.0)
         return 0.0;
+#endif
 
     float ramp = rainRamp;      // (kept here: the looks at the cloud below ask nothing of the rain, but it is as well not to count on that)
     float rain = rate * 1.2e-3 * tall.y * ramp * exp(-fallen * dries / 400.0 * scaled3.z);
@@ -6076,6 +6075,7 @@ float4 PSVolumeCopy(VOut i) : SV_Target
             public Vector4 Falls, Falls2, FallsUp, FallsAt, RainWay;    // what is seen falling close to the camera (NoteFalls)
             public Vector3 FallsSide, FallsNorth;   // east and north where the camera is
             public float Flakes;                // how much of what is seen falling close by is drawn as snow, 0 to 1
+            public float DropKind;              // how large the drops of it are against the setting (WeatherState.DropKind; 0: as set)
             public float TrustSnow;             // the share of snow in what falls, as the keeping is told it
             public Vector4 FlashAt0, FlashAt1, FlashTo0, FlashTo1, FlashHue0, FlashHue1;    // lightning (Lightning.Fill)
             public float Rooms;                 // how many grids near by the rain is kept off by (RainStops)
@@ -6167,7 +6167,7 @@ float4 PSVolumeCopy(VOut i) : SV_Target
                 HerePos = frame.HerePos,
                 Falls = frame.Falls,
                 Falls2 = frame.Falls2,
-                Falls3 = new Vector4(Materials.Seen(use, frame.Flakes, m => m.Size), Materials.Seen(use, frame.Flakes, m => m.Shown),
+                Falls3 = new Vector4(Materials.Seen(use, frame.Flakes, m => m.Size) * MathHelper.Lerp(frame.DropKind > 0f ? frame.DropKind : 1f, 1f, frame.Flakes), Materials.Seen(use, frame.Flakes, m => m.Shown),
                     instead?.SkyLight ?? use.SkyLight, instead?.SkyLightKeeps ?? use.SkyLightKeeps),
                 FallsSide = new Vector4(frame.FallsSide.X, frame.FallsSide.Y, frame.FallsSide.Z, instead?.SkyMirror ?? use.SkyMirror),
                 FallsNorth = new Vector4(frame.FallsNorth.X, frame.FallsNorth.Y, frame.FallsNorth.Z, instead?.SkyMirrorSharp ?? use.SkyMirrorSharp),
@@ -6318,6 +6318,7 @@ float4 PSVolumeCopy(VOut i) : SV_Target
                 FallsAt = _fallsAt,
                 RainWay = _rainWay,
                 Flakes = _flakes,
+                DropKind = WeatherState.DropKind,
                 Rooms = RainStops.View != null ? RainStops.Count : 0,
                 RoomsLit = ShelterFeed.SealedView != null ? ShelterFeed.RoomCount : 0,
                 OverGround = WeatherState.OverGround,
@@ -8455,6 +8456,13 @@ float4 PSVolumeCopy(VOut i) : SV_Target
                                 if (TestClockRate > 0f)
                                     Conditions.HoldClock(TestSceneClock + TestClockRate / 60.0 * (shot + TestStart), TestClockRate);
                                 CloudsRun(device, context, ref data, shot == 0 || !flicker, true);
+                                if (TestRainAgree > 0.5f)
+                                {
+                                    // (The maps are all that this one is for: see FallsCheck.Card.cs.)
+                                    string asked = FallsRun(device, context, out_, low);
+                                    Release();
+                                    return asked;
+                                }
                             }
                             else
                             {
