@@ -109,6 +109,12 @@ namespace WeatherSurfaces
         // less and less of it, and on anything steeper than SlopeNone none. Each material has an angle that it slides at.
         public float SlopeFull, SlopeNone;
 
+        /// <summary>The colour it sends light on in, hanging in the air: how much of each colour of what it stops it gives out again (dust in a storm; DustAir).</summary>
+        public Vector3 AirColour;
+
+        /// <summary>The rows of its tabs in the menu that are laid out from the table (MaterialRows), in order. Null: its tabs are written out by hand.</summary>
+        public MaterialRow[] Rows;
+
         /// <summary>Whether snow lying on the ground is blown about by the wind while this is the material. Not in dust, which has its own storms to come.</summary>
         public bool SnowBlows;
 
@@ -251,6 +257,10 @@ namespace WeatherSurfaces
             WetDarkens = 0.4f,
             SlopeFull = 0.82f,          // (35 degrees, the slope that a heap of dry sand comes to)
             SlopeNone = 0.57f,          // (and 55: what is fine enough to cling)
+            // (Fine mineral dust sends on nine tenths of the red light it stops and takes more of the blue: a storm is tan by day, and
+            // goes orange and red where the sun comes through much of it. The lying cover's Colour is darker: that is lit from one side only.)
+            AirColour = new Vector3(0.95f, 0.78f, 0.56f),
+            Rows = MaterialRows.Dust(),
             SnowBlows = false,
             BlownLands = 0f,
 

@@ -849,6 +849,7 @@ namespace WeatherSurfaces
             WindSpeedNow = WindSpeedSteady * Math.Max(0.1f, 1f + Gusts.Strength * Gusts.Here);
             WindDirection = DirectionFromAngle(angle);
             GroundFlow = WindDirection * WindSpeedNow - Up * FallSpeedNow;
+            DustAir.Update(position, OverGround, 6f / 60f);     // (every sixth update of the game)
         }
 
         /// <summary>

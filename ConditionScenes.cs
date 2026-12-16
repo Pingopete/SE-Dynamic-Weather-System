@@ -27,7 +27,7 @@ namespace WeatherSurfaces
         public static readonly string[] Names =
         {
             "today's model", "clear", "fair heaps", "tall heaps", "overcast sheet", "closed cells", "open cells", "rows", "deep rain deck", "front with towers in it",
-            "scattered thunderstorms", "one great storm", "high sheet over heaps", "fog", "mixed",
+            "scattered thunderstorms", "one great storm", "high sheet over heaps", "fog", "mixed", "dust storm",
         };
 
         private const float Told = 9000f;       // the depth of the weather the heights here are told for
@@ -247,6 +247,22 @@ namespace WeatherSurfaces
                     clear.Air = 19f;
                     var stretches = new[] { Here(-18f, clear), Here(-9f, Heaps()), Here(1f, WithHigh(closed, 0.3f, 6600f, 400f)), Here(9f, FrontLine()), Here(11f, FrontLine()), Here(20f, deck) };
                     return (x, y) => Along(stretches, x);
+                }
+
+                case 15:
+                {
+                    // A dust storm over a desert: hot, bone-dry clear air and a gale blowing to the right. Over the camera a thin haze of
+                    // blowing dust; to the right it thickens into the storm, 5 km off; to the left, a few kilometres off, the desert ends
+                    // and the air is clean. (How much dust is the model's to say in the game: Condition.Dust. Told here outright.)
+                    Condition desert = Clear();
+                    desert.Air = 34f; desert.Dry = 1f; desert.Low = 0f; desert.Rising = 1.3f; desert.WindE = 17f; desert.WindN = 2f;
+                    return (x, y) =>
+                    {
+                        Condition here = desert;
+                        float into = MathHelper.Clamp((x + 6000f) / 6000f, 0f, 1f), storm = MathHelper.Clamp((x - 1000f) / 4000f, 0f, 1f);
+                        here.Dust = 0.25f * into * into * (3f - 2f * into) + 0.6f * storm * storm * (3f - 2f * storm);
+                        return here;
+                    };
                 }
 
                 default:
