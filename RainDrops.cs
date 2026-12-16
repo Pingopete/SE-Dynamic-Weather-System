@@ -258,6 +258,9 @@ namespace WeatherSurfaces
                 string[] named = one.Split(':');
                 into.Add(new[] { TextOf(sky), named[0], named[1] });
             }
+
+            // (The sky's own corners, which the common light is drawn with: named with these so that the two are met by the card together, see ShaderBin.Meet.)
+            into.Add(new[] { TextOf(sky), "VS", "vs_5_0" });
         }
 
         private static ShaderBin.Built Built(string sky, int which)
