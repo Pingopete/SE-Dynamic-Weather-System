@@ -76,6 +76,8 @@ namespace WeatherSurfaces
 
         private static float[] Ones() => new[] { 1f, 1f, 1f, 1f };
 
+        private static readonly float[] Unset = Ones();
+
         private static float[][] Copy(float[][] of)
         {
             var copy = new float[of.Length][];
@@ -92,11 +94,12 @@ namespace WeatherSurfaces
             return Math.Min(Mean[MathHelper.Clamp((int)(edge.W + 0.5f), 0, 3)] * edge.Y, 1f) * edge.Z * 0.2f * edge.X;
         }
 
-        private static void Work()
+        private static void Work(bool on)
         {
             for (int k = 0; k < Looks; k++)
             {
-                float[] built = Built[k], set = Set[k], now = Now[k];
+                // (Without edges the numbers are the built-in ones, whatever the sliders say: the high sheet's ice takes its softness from them, and with the switch off and with every strength at 0 it must be one and the same bare picture.)
+                float[] built = Built[k], set = on ? Set[k] : Unset, now = Now[k];
                 // (Up to 1 the strength is how hard the noise bites, and past that how far it goes: past 1 a bite cannot get harder, only flat-topped.)
                 float bites = Math.Min(set[0], 1f), goes = Math.Max(set[0], 1f), small = k == 1 || k == 2 || k == 4 ? set[3] : 1f;
                 now[0] = built[0] * set[1];
@@ -134,7 +137,8 @@ namespace WeatherSurfaces
         /// <summary>The fifteen numbers the shaders want, from `at` on; gives how far an edge can stand out of the bare shape at the most, metres.</summary>
         public static float Put(Vector4[] into, int at, float depth)
         {
-            Work();
+            bool on = On;
+            Work(on);
             float big = depth / CellRule.StockDepth, root = (float)Math.Sqrt(big), fine = Math.Min(root, 1f), most = 0f;
             for (int k = 0; k < Looks; k++)
             {
@@ -143,7 +147,7 @@ namespace WeatherSurfaces
                 into[at + Looks + k] = new Vector4(v[4] * fine, v[5], v[6], v[7]);
                 // (And as hard as bare cloud, which is 15 m from nothing to solid: CloudAt.)
                 float soft = Math.Max(v[8] * root, 1f), bare = 15f * big;
-                into[at + 2 * Looks + k] = new Vector4(bare * (float)Math.Pow(soft / bare, Math.Min(Set[k][0], 1f)), v[9], v[10], v[11]);
+                into[at + 2 * Looks + k] = new Vector4(bare * (float)Math.Pow(soft / bare, Math.Min(on ? Set[k][0] : 1f, 1f)), v[9], v[10], v[11]);
                 // (Ice is bitten inside its own sheet and never stands out of it; what is torn off a dying cloud stands out no further than the heads of the others, or everything would have to be looked for that far off.
                 // 1.34: from near there is a third size, of the second one's making: CloudAt.)
                 if (k < 3)
