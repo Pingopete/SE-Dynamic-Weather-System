@@ -514,34 +514,14 @@ namespace WeatherSurfaces
             try
             {
                 Faults.Trip(Faults.Drops);
-                FindTops();
-                want.Tops = _topsView?.Invoke();
-                want.TopsWhere = _topsWhere?.Invoke() ?? Vector4.Zero;
+                want.Tops = RainTops.View;         // (what ground stands over each place of the rain: none while nothing has been read)
+                want.TopsWhere = RainTops.Where;
                 DropsRun(device, context, target, ref want, depth, seen, maps, mapSettings, lines);
             }
             catch (Exception ex)
             {
                 DropsStopped(ex);
             }
-        }
-
-        // What ground stands over each place of the rain (RainTops.cs: its View and its Where). Asked for by name: it is made beside this, and until the two are put together there is simply none.
-        private static Func<ShaderResourceView> _topsView;
-        private static Func<Vector4> _topsWhere;
-        private static bool _topsSought;
-
-        private static void FindTops()
-        {
-            if (_topsSought)
-                return;
-            _topsSought = true;
-            const System.Reflection.BindingFlags any = System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.NonPublic;
-            Type tops = typeof(Sky).Assembly.GetType("WeatherSurfaces.RainTops");
-            System.Reflection.MethodInfo view = tops?.GetProperty("View", any)?.GetGetMethod(true), where = tops?.GetProperty("Where", any)?.GetGetMethod(true);
-            if (view == null || where == null || view.ReturnType != typeof(ShaderResourceView) || where.ReturnType != typeof(Vector4))
-                return;
-            _topsView = (Func<ShaderResourceView>)Delegate.CreateDelegate(typeof(Func<ShaderResourceView>), view);
-            _topsWhere = (Func<Vector4>)Delegate.CreateDelegate(typeof(Func<Vector4>), where);
         }
 
         private static readonly ShaderResourceView[] LinesNow = new ShaderResourceView[5];
@@ -573,7 +553,7 @@ namespace WeatherSurfaces
                 card.SetSampler(2, _tile);
                 card.SetSampler(3, _smooth);
                 card.SetShaderResource(1, depth);
-                card.SetShaderResource(12, ShelterFeed.RoomView ?? _testRoofView);
+                card.SetShaderResource(12, RainStops.View ?? _testRoofView);
                 card.SetShaderResource(15, _rainMapView);
                 card.SetShaderResource(22, _rainMostView);
                 for (int n = 0; n < 3; n++)

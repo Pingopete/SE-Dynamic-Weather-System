@@ -126,6 +126,38 @@ float DropRain(float3 p)
     return saturate(RainWith(float4(fallen.r, blown.gba), p.z) / max(tall.y, 0.01));
 }
 
+// Whether a grid's blocks stand between a lamp and a place its light would fall (both from the
+// camera): 1 if so. A lamp shut in a building lights the room it is in, not the rain outside.
+// Looked for from the lamp towards the place for up to 24 cells (the walls round a lamp are near
+// the lamp), beginning a cell and a half out from the lamp: the lamp is a block itself and its own cell is solid.
+float LampWalled(float3 lamp, float3 place)
+{
+    int count = (int)(rooms.x + 0.5);
+    [loop] for (int e = 0; e < count; e++)
+    {
+        float3 cell = InCells(e, lamp), along = InCells(e, place) - cell;
+        float cells = max(abs(along.x), max(abs(along.y), abs(along.z)));
+        if (cells > 1.5 && SolidOnLine(e, cell, along / cells, 1.5, min(cells, 25.5)) > 0.5)
+            return 1.0;
+    }
+
+    return 0.0;
+}
+
+// How many drops there are for how hard it is raining at a place (0 to 1 of the heaviest), as a share of the most.
+//
+// More than in step with the rain, so that they gather where it is heavy and are few where it is light; and none at all
+// below a little rain, an eighth of the heaviest. Everything that can be seen as a column or a curtain of rain has drops
+// in it, thinly in the faint parts and thickly in the dense: the faint even rain a shower is drawn with out to its edge
+// has about one drop for every twenty a downpour has, and the gaps the gusts leave between the sheets have none.
+// (The cut used to be at three tenths. That is above what most of a light or middling shower ever reaches: its columns
+// were plain to see and had no drops in them at all, and drops appeared only in the few cores that got over the cut.)
+float DropsFor(float there)
+{
+    float over = saturate((there - 0.12) / 0.88);
+    return over * sqrt(over);
+}
+
 // One brick of one level, a thread each.
 [numthreads(64, 1, 1)]
 void CSDropBricks(uint3 id : SV_DispatchThreadID)

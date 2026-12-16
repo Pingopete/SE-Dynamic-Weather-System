@@ -26,12 +26,11 @@ namespace WeatherSurfaces
         // What the game's frame would say of the drops (NoteFalls), from the settings.
         private static void TestFalls(Resolved use, ref Frame frame, Instead instead)
         {
-            float snow = MathHelper.Clamp(TestSnow, 0f, 1f), down = MathHelper.Lerp(7.5f, 1.5f, snow);
+            float snow = MathHelper.Clamp(TestSnow, 0f, 1f);
             instead.StreakBend = null;
-            frame.Seen = true;
             frame.Flakes = snow;
             frame.Falls.Z = TestShower != 0f ? 1f : 0f;
-            frame.Falls2 = new Vector4(3.7f, 1f, MathHelper.Lerp(Materials.Rain.Length(use, down), Materials.Snow.Length(use, down), snow), use.RainStreakLight);
+            frame.Falls2 = new Vector4(0f, 1f, 0f, use.RainStreakLight);
             frame.FallsUp.W = Materials.Seen(use, snow, m => m.Grows);
             frame.FallsAt.W = Materials.Seen(use, snow, m => m.Far);
             frame.RainWay.W = Materials.Seen(use, snow, m => m.LampLit);
