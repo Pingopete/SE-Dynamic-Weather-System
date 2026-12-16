@@ -86,7 +86,7 @@ function Try-It([string]$how, [double]$minutes, [int]$code, [string[]]$says, [st
     if ($exit -ne $code -or $wrong) { $said | Select-Object -Last 25 | ForEach-Object { Write-Output "         $_" } }
 }
 Try-It "well" 5 0 @("^GAME TEST PASSED$") "a game that does all it is asked"
-$there = @("table.txt", "table.csv", "parts.csv", "status.txt", "progress.txt", "verdict.txt", "game.log", "01-one.png", "02-two-1.png", "02-two-2.png", "03-three.png", "03-three-after.png", "04-four-after.png") | Where-Object { -not (Test-Path (Join-Path $Work "out-well\$_")) }
+$there = @("table.txt", "table.csv", "parts.csv", "status.txt", "progress.txt", "verdict.txt", "machine.csv", "game.log", "01-one.png", "02-two-1.png", "02-two-2.png", "03-three.png", "03-three-after.png", "04-four-after.png") | Where-Object { -not (Test-Path (Join-Path $Work "out-well\$_")) }
 Must (-not $there) "4.   the table, the log and the pictures are there $there"
 Must ($saidAll -match "the owner's folders are as they were") "4.   and the script says itself that the owner's folders are as they were"
 $settings = [IO.File]::ReadAllText((Join-Path $room "data\WeatherSurfaces\settings.txt"))
@@ -106,6 +106,8 @@ function Quoted([string[]]$words) { ($words | ForEach-Object { if ($_ -match '\s
 $p = Start-Process powershell.exe -ArgumentList (Quoted ($run + @("-World", "A world", "-Scenes", $list, "-Out", (Join-Path $Work "out-cut"), "-Minutes", "5", "-StandIn", "hang"))) -WindowStyle Hidden -PassThru
 $stand = $null; for ($n = 0; $n -lt 120 -and -not $stand; $n++) { Start-Sleep -Milliseconds 250; $stand = Get-Process WsGameTest -ErrorAction SilentlyContinue | Where-Object { $_.Path -like "$Work*" -and $_.MainModule } | Where-Object { Test-Path (Join-Path $Work "out-cut\progress.txt") } }
 $ran = [bool]$stand
+$all = [long][Math]::Pow(2, [int]$env:NUMBER_OF_PROCESSORS) - 1
+Must ($ran -and [long]$stand.ProcessorAffinity -eq $all -and "$($stand.PriorityClass)" -eq "AboveNormal") "5. what stands in for the game has every processor, and goes before other work"
 Stop-Process -Id $p.Id -Force; $p.WaitForExit(); Start-Sleep -Seconds 1
 $left = @(Get-Process WsGameTest -ErrorAction SilentlyContinue | Where-Object { $_.Path -like "$Work*" })
 Must ($ran -and -not $left) "5. the script was ended in the middle of a test: what it had started is gone with it"

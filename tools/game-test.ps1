@@ -11,7 +11,7 @@
 # It does not start the game, says so and ends with code 9, if: the owner's word is not there (the file game-open.txt beside card.ps1, its first line the time until which it holds); Steam is not running; a game is running;
 # the card is closed; somebody has used the mouse or the keyboard in the last ten minutes (-OwnerKnows: they know). It holds the card the whole time by the same lock as card.ps1, so that everybody else's jobs wait.
 #
-# What it leaves in -Out: table.txt and table.csv (a line for each scene), parts.csv (the card's time of each part of our drawing), status.txt (what the plugin's menu says on its status page in each scene), the pictures, progress.txt, verdict.txt, card-memory.csv, game.log, pulsar.log, and errors.txt (the
+# What it leaves in -Out: table.txt and table.csv (a line for each scene), parts.csv (the card's time of each part of our drawing), status.txt (what the plugin's menu says on its status page in each scene), the pictures, progress.txt, verdict.txt, machine.csv (the card's memory and how busy the processor was), game.log, pulsar.log, and errors.txt (the
 # lines of our log that are errors).
 # -StandIn <well|fails|hang|crash|stays|deaf> runs everything but the game: a small program takes its place (tools\gametest-check.ps1 uses it). It needs none of the permissions above.
 param(
@@ -64,7 +64,7 @@ foreach ($theirs in $GameData, $Pulsar, $GameBin) {
 if (-not $Out) { $Out = Join-Path $Room ("out\{0:yyyy-MM-dd-HHmm}" -f $from) }
 $Out = [IO.Path]::GetFullPath($Out)
 New-Item -ItemType Directory -Force $Out, $Room | Out-Null
-foreach ($old in "verdict.txt", "progress.txt", "table.txt", "table.csv", "parts.csv", "status.txt", "card-memory.csv", "game.log", "pulsar.log", "errors.txt") { Remove-Item (Join-Path $Out $old) -Force -ErrorAction SilentlyContinue }
+foreach ($old in "verdict.txt", "progress.txt", "table.txt", "table.csv", "parts.csv", "status.txt", "machine.csv", "game.log", "pulsar.log", "errors.txt") { Remove-Item (Join-Path $Out $old) -Force -ErrorAction SilentlyContinue }
 Get-ChildItem $Out -Filter "??-*.png" | Remove-Item -Force -ErrorAction SilentlyContinue
 
 # ---- what PowerShell cannot do by itself (tools\GameTestRun.cs) ----------------------------------------------------------
@@ -221,7 +221,7 @@ try {
 
     # ---- while it runs ---------------------------------------------------------------------------------------------------
 
-    $verdictFile = Join-Path $Out "verdict.txt"; $progress = Join-Path $Out "progress.txt"; $asked = $null; $nextLook = $begun.AddSeconds(30); $touched = $false; $ended = ""
+    $verdictFile = Join-Path $Out "verdict.txt"; $progress = Join-Path $Out "progress.txt"; $asked = $null; $nextLook = $begun.AddSeconds($(if ($StandIn) { 2 } else { 30 })); $touched = $false; $ended = ""
     function Show-Progress { $more = [WsGameRun]::More($progress); if ($more) { $more.TrimEnd() -split "`r?`n" | ForEach-Object { Write-Output "    $_" } } }
     while ($true) {
         Start-Sleep -Milliseconds 500
@@ -232,15 +232,19 @@ try {
         if ($asked -and ($now - $asked).TotalSeconds -gt $(if ($StandIn) { 5 } else { 90 })) { $ended = "the game did not go when it was asked to, and was ended"; break }
         if (($now - $begun).TotalMinutes -gt $Minutes) { $ended = "it was not done after $Minutes minutes, and was ended"; break }
         if (($now - $begun).TotalMinutes -gt 6 -and (Test-Path $order)) { $ended = "the game has not come to its main menu in six minutes, or the plugin does not run in it; it was ended"; break }
-        if ($real -and $now -gt $nextLook) {
-            # (How much of the card's own memory the game has, and all programs together.)
-            $nextLook = $now.AddSeconds(15)
-            try {
-                $its = (Get-Counter "\GPU Process Memory(pid_${number}_*)\Dedicated Usage" -ErrorAction Stop).CounterSamples | Measure-Object CookedValue -Sum
-                $whole = (Get-Counter "\GPU Adapter Memory(*)\Dedicated Usage" -ErrorAction Stop).CounterSamples | Measure-Object CookedValue -Maximum
-                Add-Content (Join-Path $Out "card-memory.csv") ("{0:HH:mm:ss},{1:0},{2:0}" -f $now, ($its.Sum / 1MB), ($whole.Maximum / 1MB)) -Encoding ascii
-            } catch { }
-            if (-not $touched -and [WsGameRun]::Idle() -lt 10) { $touched = $true; Say "somebody is using the mouse or the keyboard: the times from here on are not to be trusted" }
+        if ($now -gt $nextLook) {
+            # (How much of the card's own memory the game has, and all programs together; and how busy the processor was, in hundredths, with the game and with everything.)
+            $nextLook = $now.AddSeconds($(if ($StandIn) { 2 } else { 15 }))
+            $its = @{ Sum = 0 }; $whole = @{ Maximum = 0 }
+            if ($real) {
+                try {
+                    $its = (Get-Counter "\GPU Process Memory(pid_${number}_*)\Dedicated Usage" -ErrorAction Stop).CounterSamples | Measure-Object CookedValue -Sum
+                    $whole = (Get-Counter "\GPU Adapter Memory(*)\Dedicated Usage" -ErrorAction Stop).CounterSamples | Measure-Object CookedValue -Maximum
+                } catch { }
+            }
+            $busy = [WsGameRun]::Busy()
+            Add-Content (Join-Path $Out "machine.csv") ("{0:HH:mm:ss},{1:0},{2:0},{3:0},{4:0}" -f $now, ($its.Sum / 1MB), ($whole.Maximum / 1MB), $busy[1], $busy[0]) -Encoding ascii
+            if ($real -and -not $touched -and [WsGameRun]::Idle() -lt 10) { $touched = $true; Say "somebody is using the mouse or the keyboard: the times from here on are not to be trusted" }
         }
     }
     if ($ended) { $failures.Add($ended); [WsGameRun]::End() }
@@ -291,7 +295,11 @@ if ($started) {
     else { Say ("the owner's folders are as they were: $many files, by name, size and time" + $(if ($kept) { " ($($kept.Count) shaders were put there meanwhile by somebody's build)" })) }
 
     if (Test-Path (Join-Path $Out "table.txt")) { Write-Output ""; [IO.File]::ReadAllLines((Join-Path $Out "table.txt")); Write-Output "" }
-    if (Test-Path (Join-Path $Out "card-memory.csv")) { Say ("the most card memory the game had: {0} MB" -f (Get-Content (Join-Path $Out "card-memory.csv") | ForEach-Object { [int](($_ -split ',')[1]) } | Measure-Object -Maximum).Maximum) }
+    if (Test-Path (Join-Path $Out "machine.csv")) {
+        $seen = @(Get-Content (Join-Path $Out "machine.csv") | ForEach-Object { , [double[]](($_ -split ',')[1..4]) })
+        $others = ($seen | ForEach-Object { $_[3] - $_[2] } | Measure-Object -Average).Average
+        Say ("the most card memory the game had: {0:0} MB; the processor was {1:0} in 100 busy with other work meanwhile{2}" -f ($seen | ForEach-Object { $_[0] } | Measure-Object -Maximum).Maximum, $others, $(if ($others -gt 25) { ": the frames may have taken longer for it (the card's times hardly)" }))
+    }
     [regex]::Matches($text, "(?m)^not shown: (.+?)\r?$") | ForEach-Object { Say "not shown: $($_.Groups[1].Value)" }
     Say ("pictures: {0}; all of it is in {1}; {2:0.0} minutes in all" -f @(Get-ChildItem $Out -Filter "??-*.png").Count, $Out, ((Get-Date) - $from).TotalMinutes)
 }

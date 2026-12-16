@@ -74,13 +74,19 @@ public static class WsGameRun
     [DllImport("kernel32.dll")] private static extern uint GetTickCount();
     [DllImport("user32.dll")] private static extern bool GetLastInputInfo(ref LastInput info);
 
-    private const uint Suspended = 0x00000004, NoWindow = 0x08000000, KillOnClose = 0x2000;
+    [DllImport("kernel32.dll")] private static extern bool GetProcessAffinityMask(IntPtr process, out UIntPtr its, out UIntPtr all);
+    [DllImport("kernel32.dll")] private static extern bool SetProcessAffinityMask(IntPtr process, UIntPtr mask);
+    [DllImport("kernel32.dll")] private static extern bool GetSystemTimes(out long idle, out long kernel, out long user);
+    [DllImport("kernel32.dll")] private static extern bool GetProcessTimes(IntPtr process, out long made, out long ended, out long kernel, out long user);
+
+    private const uint Suspended = 0x00000004, NoWindow = 0x08000000, AboveNormal = 0x00008000, KillOnClose = 0x2000;
     private static IntPtr _job, _process;
 
     /// <summary>
     /// Starts a program in a job of its own, and gives its process number. It is put into the job before its first instruction, so whatever it starts is in there too;
     /// and the job ends with the last hold on it, which is this script's: should the script die, the game does not stay behind.
     /// (The error mode goes over to it: no box from Windows if it falls over, which would wait on the screen to be clicked.)
+    /// It gets every processor, whatever this script was given, and goes before other work that keeps the PC busy meanwhile: the owner's game has the PC to itself.
     /// </summary>
     public static int Start(string program, string arguments, string folder)
     {
@@ -93,7 +99,7 @@ public static class WsGameRun
         var how = new Startup();
         how.Size = Marshal.SizeOf(typeof(Startup));
         Started made;
-        if (!CreateProcess(program, new StringBuilder("\"" + program + "\" " + arguments), IntPtr.Zero, IntPtr.Zero, false, Suspended | NoWindow, IntPtr.Zero, folder, ref how, out made))
+        if (!CreateProcess(program, new StringBuilder("\"" + program + "\" " + arguments), IntPtr.Zero, IntPtr.Zero, false, Suspended | NoWindow | AboveNormal, IntPtr.Zero, folder, ref how, out made))
             throw new Win32Exception();
         if (!AssignProcessToJobObject(_job, made.Process))
         {
@@ -103,6 +109,11 @@ public static class WsGameRun
         }
 
         _process = made.Process;
+        UIntPtr its, all;
+        if (GetProcessAffinityMask(_process, out its, out all))
+            SetProcessAffinityMask(_process, all);
+        _idle = _whole = _its = 0;
+        Busy();
         ResumeThread(made.Thread);
         CloseHandle(made.Thread);
         return made.Id;
@@ -134,6 +145,24 @@ public static class WsGameRun
             return;
         TerminateJobObject(_job, 1);
         WaitForSingleObject(_process, 20000);
+    }
+
+    private static long _idle, _whole, _its;
+
+    /// <summary>How busy the processor was since this was last asked, in hundredths: with everything, and with the program that was started.</summary>
+    public static double[] Busy()
+    {
+        long idle, kernel, user, made, ended, itsKernel = 0, itsUser = 0;
+        GetSystemTimes(out idle, out kernel, out user);     // (the kernel's time has the idle time in it)
+        if (_process != IntPtr.Zero)
+            GetProcessTimes(_process, out made, out ended, out itsKernel, out itsUser);
+        long whole = kernel + user, its = itsKernel + itsUser;
+        double span = Math.Max(whole - _whole, 1);
+        var busy = new[] { 100.0 * (1.0 - (idle - _idle) / span), 100.0 * (its - _its) / span };
+        _idle = idle;
+        _whole = whole;
+        _its = its;
+        return busy;
     }
 
     /// <summary>Seconds since somebody last used the mouse or the keyboard.</summary>
