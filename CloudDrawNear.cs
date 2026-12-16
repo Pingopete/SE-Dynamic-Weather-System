@@ -29,8 +29,8 @@ namespace WeatherSurfaces
         public static float TestNearTol = 8f, TestNearGrain = 400f, TestNearRide = 1f;
 
         /// <summary>For the checks: the most looks a line may have (the plan's cap, 160); for proof R1, so many made-up lines of the map's kind at the head of the first lot, each
-        /// TestNearDummyLong metres long and lying level from the camera; TestNearTimes over 0: each walk of a lot is timed on the card, done so many times over (keeps the card's clock up).</summary>
-        public static float TestNearLooks = 160f, TestNearDummy = 0f, TestNearDummyLong = 100000f, TestNearTimes = 0f;
+        /// TestNearDummyLong metres long and lying level from the camera; TestNearTimes over 0: each walk of a lot is timed on the card, done so many times over (keeps the card's clock up); TestNearDummyLot 1: the made-up lines go at the head of the last lot instead.</summary>
+        public static float TestNearLooks = 160f, TestNearDummy = 0f, TestNearDummyLong = 100000f, TestNearTimes = 0f, TestNearDummyLot = 0f;
 
         // ---- the shaders' text ----------------------------------------------------------------------------------------
 
@@ -386,7 +386,7 @@ namespace WeatherSurfaces
                     Rain = new Vector4(rains ? _rainWide : 0f, _rainTall, RainCell, 0f),
                     Look = new Vector4(Math.Max(TestNearLooks, 1f), Math.Max(Math.Min(TestNearDummy, 400000f), 0f), TestNearDummyLong, 0f),
                 };
-                int dummies = (int)_n.Look.Y;
+                int dummies = (int)_n.Look.Y, dummyLot = TestNearDummyLot > 0.5f ? _levels.Length - 1 : 0;
                 c.UpdateSubresource(new int[64], _sums);
                 c.PixelShader.SetConstantBuffer(7, _numbers);
                 c.ComputeShader.SetConstantBuffer(7, _numbers);
@@ -457,10 +457,10 @@ namespace WeatherSurfaces
                     Solids(c, TileOf(l.Step * 2));
                     Put(c);
                     // (For proof R1: the first lot begins with the made-up lines of the map's kind; the near rays are put after them.)
-                    c.UpdateSubresource(k == 0 && dummies > 0 ? new[] { (dummies + 63) / 64, 1, 1, dummies, 6, 0, 0, 0 } : none, _args);
+                    c.UpdateSubresource(k == dummyLot && dummies > 0 ? new[] { (dummies + 63) / 64, 1, 1, dummies, 6, 0, 0, 0 } : none, _args);
                     See(c, before);
                     To(c, l, true);
-                    if (k == 0 && dummies > 0)
+                    if (k == dummyLot && dummies > 0)
                     {
                         c.ComputeShader.Set(_dummy);
                         c.Dispatch((dummies + 63) / 64, 1, 1);
