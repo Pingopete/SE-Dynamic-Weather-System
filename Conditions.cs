@@ -329,13 +329,21 @@ namespace WeatherSurfaces
 
         // ---- the steps, and how one goes over into the next ---------------------------------------------------------
         //
-        // The model moves on in steps of two minutes of the planet's time. What is shown does not: it goes by a clock of
-        // its own, which runs evenly after the newest step and is never ahead of it. Each time a step arrives the clock
-        // goes on from wherever it has got to, at the pace that brings it to the new step a little after the one after that
-        // is due. So it is about a step behind the model, it never stands still between two steps that come on time, and it
-        // never jumps. What is read is what the two steps on either side of that clock have, by how far it is from one to
-        // the other. (Like the old map's slide, Sky.SlideMap. That one goes by shares of the way and not by a clock: what
-        // lives and dies by the weather's clock, as the cells do, needs the clock itself to run evenly.)
+        // The model moves on in steps of a minute or two of the planet's time. What is shown does not: it goes by a clock of
+        // its own, which runs evenly and is never ahead of the newest step. What is read is what the two steps on either side of
+        // that clock have, by how far it is from one to the other. (Like the old map's slide, Sky.SlideMap. That one goes by
+        // shares of the way and not by a clock: what lives and dies by the weather's clock, as the cells do, needs the clock
+        // itself to run evenly.) How fast it runs is found in one of two ways.
+        //
+        // Told (the new model): the model says where the clock begins (Begin) and how fast it is to run (Pace), and sees to it
+        // that the steps are there before the clock comes to them (WeatherMap.Pace.cs). So at any time speed the clock runs at
+        // just that speed, from the first moment there is weather. It stands when it is told to, and otherwise only if
+        // the model has come to a stop.
+        //
+        // Not told (today's model): by how the steps come. Each time a step arrives the clock goes on from wherever it has got
+        // to, at the pace that brings it to the new step a little after the one after that is due. So it is about a step behind
+        // the model, and it never stands still between two steps that come on time. (But a step that comes a minute after the one
+        // before it, at a slow time speed, finds the clock standing: nothing was known of it.)
 
         private static readonly object Gate = new object();     // held for a moment at a time: never while anything is worked out
         private static readonly List<Conditions> Line = new List<Conditions>();     // the last few steps, the oldest first
@@ -345,6 +353,7 @@ namespace WeatherSurfaces
         private static long _began;             // beginning at this tick of the computer's clock,
         private static double _takes;           // in so many seconds (0: it stands at the second)
         private static long _came;              // when the newest step arrived
+        private static double _pace = -1.0;     // how fast it runs if it has been told: seconds of the weather's to one of the player's. Under 0: nobody has told, and the two lines above hold
 
         // How much longer than the time between the last two steps the clock takes over the next stretch, so that a step
         // that comes a little late does not find it standing; the most steps kept; and the most objects kept for later.
@@ -375,6 +384,15 @@ namespace WeatherSurfaces
         private static double Shown(long ticks, out double rate)
         {
             rate = 0.0;
+            if (_pace >= 0.0)
+            {
+                double at = _from + _pace * Math.Max((ticks - _began) / (double)Stopwatch.Frequency, 0.0);
+                if (at >= _to)
+                    return _to;
+                rate = _pace;
+                return at;
+            }
+
             if (_takes <= 0.0)
                 return _to;
             double gone = (ticks - _began) / (double)Stopwatch.Frequency / _takes;
@@ -382,6 +400,34 @@ namespace WeatherSurfaces
                 return _to;
             rate = (_to - _from) / _takes;
             return _from + (_to - _from) * Math.Max(gone, 0.0);
+        }
+
+        /// <summary>The model says how fast the clock that is shown is to run from this moment: seconds of the weather's to one of the player's, 0 to stand. It goes on from where it has got to. Nothing happens if what is shown is another weather, or one that was not begun with Begin.</summary>
+        internal static void Pace(long key, ulong seed, double pace, long ticks)
+        {
+            lock (Gate)
+            {
+                if (_pace < 0.0 || Line.Count == 0 || Line[Line.Count - 1].Key != key || Line[Line.Count - 1].Seed != seed)
+                    return;
+                _from = Shown(ticks, out _);
+                _began = ticks;
+                _pace = Math.Max(pace, 0.0);
+            }
+        }
+
+        /// <summary>For the model that keeps ahead of it: where the clock that is shown stands at a moment, and the clock of the newest step given out. False if nothing of this weather has been.</summary>
+        internal static bool Stands(long key, ulong seed, long ticks, out double clock, out double newest)
+        {
+            lock (Gate)
+            {
+                clock = newest = 0.0;
+                Conditions last = Line.Count > 0 ? Line[Line.Count - 1] : null;
+                if (last == null || last.Key != key || last.Seed != seed)
+                    return false;
+                clock = Shown(ticks, out _);
+                newest = last.Clock;
+                return true;
+            }
         }
 
         // Where things stand at a moment. (Holding Gate.) False if there is no weather.
@@ -468,15 +514,22 @@ namespace WeatherSurfaces
         /// </summary>
         public static bool Publish(Conditions made)
         {
-            made.Finish();
-            // (Made ready for the graphics card here, on the model's thread, if the drawing has lately asked for it. See Packed.)
-            if (_packedAsked != 0L && Stopwatch.GetTimestamp() - _packedAsked < 10L * Stopwatch.Frequency)
-                made.Packed();
+            made.InOrder();
             return Publish(made, Stopwatch.GetTimestamp());
         }
 
-        // (For the checks, which keep their own time: already put in order.)
-        internal static bool Publish(Conditions made, long ticks)
+        // What is done to one before it is given out.
+        internal void InOrder()
+        {
+            Finish();
+            // (Made ready for the graphics card here, on the model's thread, if the drawing has lately asked for it. See Packed.)
+            if (_packedAsked != 0L && Stopwatch.GetTimestamp() - _packedAsked < 10L * Stopwatch.Frequency)
+                Packed();
+        }
+
+        // Already put in order, and given out at this moment. (For the new model and the checks, which keep their own time.) `alone`:
+        // it takes the place of all the steps there are, so that what is shown is this one, at once. The clock runs on as it does.
+        internal static bool Publish(Conditions made, long ticks, bool alone = false)
         {
             lock (Gate)
             {
@@ -489,13 +542,25 @@ namespace WeatherSurfaces
                 if (newest == null || newest.Key != made.Key || newest.Seed != made.Seed || made.Clock < newest.Clock)
                 {
                     // The first step of this weather: there is nothing to go over from.
-                    foreach (Conditions one in Line)
-                        LetGo(one);
-                    Line.Clear();
-                    Line.Add(made);
+                    Only(made);
                     _from = _to = made.Clock;
+                    _pace = -1.0;
                     _takes = 0.0;
                     _came = ticks;
+                    return true;
+                }
+
+                if (_pace >= 0.0)
+                {
+                    // (The clock goes on from where it has got to. Had it come to the last step and stood there, it goes on from there, and not from where it would be by now.)
+                    _from = Shown(ticks, out _);
+                    _to = made.Clock;
+                    _began = ticks;
+                }
+
+                if (alone)
+                {
+                    Only(made);
                     return true;
                 }
 
@@ -509,10 +574,15 @@ namespace WeatherSurfaces
                 }
 
                 double shown = Shown(ticks, out _), apart = (ticks - _came) / (double)Stopwatch.Frequency;
-                _from = shown;
-                _to = made.Clock;
-                _began = _came = ticks;
-                _takes = MathHelper.Clamp(apart, 0.03, 300.0) * Slack;
+                _came = ticks;
+                if (_pace < 0.0)
+                {
+                    _from = shown;
+                    _to = made.Clock;
+                    _began = ticks;
+                    _takes = MathHelper.Clamp(apart, 0.03, 300.0) * Slack;
+                }
+
                 Line.Add(made);
 
                 // A step the clock is already past is needed no longer. (If steps come so fast that there are too many still
@@ -534,6 +604,40 @@ namespace WeatherSurfaces
         }
 
         /// <summary>
+        /// The first step of a weather whose model says itself how its clock is to go: given out already put in order, as with
+        /// Publish. The clock that is shown stands at `clock` now, which is that step's own or before it (until it comes
+        /// there, that step is what is shown), and runs at `pace`, seconds of the weather's to one of the player's, until Pace says
+        /// otherwise. Whatever was shown before is let go.
+        /// </summary>
+        internal static bool Begin(Conditions made, double clock, double pace, long ticks)
+        {
+            lock (Gate)
+            {
+                if (made._era != _eras)
+                    return false;
+
+                made.Number = ++_numbers;
+                made._holds = 1;
+                Only(made);
+                _from = Math.Min(clock, made.Clock);
+                _to = made.Clock;
+                _pace = Math.Max(pace, 0.0);
+                _takes = 0.0;
+                _began = _came = ticks;
+                return true;
+            }
+        }
+
+        // (Holding Gate.) This one takes the place of all the steps there are.
+        private static void Only(Conditions made)
+        {
+            foreach (Conditions one in Line)
+                LetGo(one);
+            Line.Clear();
+            Line.Add(made);
+        }
+
+        /// <summary>
         /// The weather has stopped, or is to be another's: from here on there is none, until the next is given out. One still
         /// being filled for the weather that has gone is refused when it comes.
         /// </summary>
@@ -548,6 +652,7 @@ namespace WeatherSurfaces
                 Line.Clear();
                 Spare.Clear();
                 _takes = 0.0;
+                _pace = -1.0;
             }
 
             while (Rows.TryTake(out _))
@@ -824,9 +929,10 @@ namespace WeatherSurfaces
         public readonly bool Weather;
 
         /// <summary>
-        /// The weather's clock at this moment, in seconds of the planet's time. It runs evenly, about a step behind the model,
-        /// and never back; whatever lives by the weather's clock goes by this one. And how fast it is running: so many
-        /// seconds of it to one of the player's (0 while the weather stands still), for carrying things on until the next look.
+        /// The weather's clock at this moment, in seconds of the planet's time. It runs evenly, some way behind the model (which
+        /// sees to it that the weather is known about half a second of the player's time ahead, and ten seconds of its own at
+        /// least: Take at a later moment has it), and never back; whatever lives by the weather's clock goes by this one. And how
+        /// fast it is running: so many seconds of it to one of the player's (0 while the weather stands still), for carrying things on until the next look.
         /// </summary>
         public readonly double Clock, Rate;
 
