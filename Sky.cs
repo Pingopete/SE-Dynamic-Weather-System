@@ -6119,7 +6119,6 @@ float4 PSVolumeCopy(VOut i) : SV_Target
         /// <summary>For the menu: the share of the wind the foot of a shower is left behind by over its whole fall, as worked out for a cloud base at the usual height.</summary>
         public static float SlantWorkedOut()
         {
-            float high = Resolved.Now.SkyHeight;
             return WindShear / (WindShear + 1f);
         }
 
@@ -6132,11 +6131,9 @@ float4 PSVolumeCopy(VOut i) : SV_Target
         /// </summary>
         public static float SurfaceShare(float overGround)
         {
-            // (The base as it is set and not as it is on this planet. A 10 km planet has its base a fifth as high, and by that the
-            // wind on its ground would be nearly all the wind at the cloud: winds are real, and the same on a planet of any size.)
-            Resolved use = Resolved.Now;
-            float high = use.SkyHeight / use.Planet.AirDepth;
-            return (float)Math.Pow(MathHelper.Clamp(Math.Max(overGround, 10f) / high, 0f, 1f), WindShear);
+            // (One height for every planet, not the planet's base: a 10 km planet has its cloud a fifth as high, and by that the
+            // wind on its ground would be nearly all the wind at the cloud. Winds are real, and the same on a planet of any size.)
+            return (float)Math.Pow(MathHelper.Clamp(Math.Max(overGround, 10f) / Resolved.WindFoot, 0f, 1f), WindShear);
         }
 
         /// <summary>
@@ -7263,12 +7260,11 @@ float4 PSVolumeCopy(VOut i) : SV_Target
             {
                 // Stopped, and tried again later (see Faults). Everything is let go and what is remembered of the map is
                 // forgotten, as Reset does, so the next try sets itself up from nothing.
-                // (With the new weather in, it is the one that goes first, and the old takes its place in the next frame. If the fault
-                // was not the new one's, the old stops on it there.)
-                bool ofNew = _newIn && NewWeather.On;
-                string then = Faults.Stop(ofNew ? Faults.NewClouds : Faults.Clouds, ex);
-                Plugin.Log((ofNew ? "The new cloud stopped, and with it the new weather. " : "Cloud drawing stopped. ") + then + " " + ex);
-                Status = "Clouds: " + Faults.Says(ofNew ? Faults.NewClouds : Faults.Clouds);
+                // (Whichever weather is drawn: there is no other drawing to fall back on. The weather's own cloud, its maps and cells, stops
+                // by itself in CloudsRun, and then the sky is drawn without cloud.)
+                string then = Faults.Stop(Faults.Clouds, ex);
+                Plugin.Log("Cloud drawing stopped. " + then + " " + ex);
+                Status = "Clouds: " + Faults.Says(Faults.Clouds);
                 Forget();
             }
         }
@@ -7449,7 +7445,7 @@ float4 PSVolumeCopy(VOut i) : SV_Target
             return _rainKnown && frame.GroundKnown;
         }
 
-        /// <summary>Whether the sky has been drawn yet, so that RainOnGround can answer. For the ground fault view's words.</summary>
+        /// <summary>Whether the sky has been drawn yet, so that the rain on the ground can be told. For the ground fault view's words.</summary>
         internal static bool RainKnown => _rainKnown;
 
         private static float Sat(float v) { return v < 0f ? 0f : v > 1f ? 1f : v; }
@@ -7766,30 +7762,6 @@ float4 PSVolumeCopy(VOut i) : SV_Target
             blown = (east * ((about.Z - 0.5f) * 80f) + north * ((about.W - 0.5f) * 80f)) * (Trails(use, fallen, baseAt - rainLow - lifted.X * WeatherMap.GroundLift) * Slower(snowShare));
             float dries = Sat((lifted.Y - 0.35f) / 0.65f);
             return RainsHere(maps, puff, rel + blown, planetW, drift, snowShare) * ramp * (float)Math.Exp(-fallen * dries / (400f * use.Planet.RainHeights));
-        }
-
-        /// <summary>
-        /// How hard it is raining on the ground under a place in the world (the place is put down
-        /// onto the ground as the weather model has it there), and how warm that ground is, in
-        /// degrees. False if it cannot be said yet.
-        /// </summary>
-        public static bool RainOnGround(Vector3D place, out float rate, out float warmth)
-        {
-            rate = 0f;
-            warmth = 10f;
-            if (!RainPlanet(out Vector3D rainCentre, out float rainLow))
-                return false;
-
-            Vector3D rel = place - rainCentre;
-            double r = rel.Length();
-            if (r < 1.0)
-                return false;
-
-            Vector3 way = (Vector3)(rel / r);
-            float u = (float)(Math.Atan2(way.Z, way.X) / (Math.PI * 2.0) + 0.5), v = (float)(0.5 - Math.Asin(MathHelper.Clamp(way.Y, -1f, 1f)) / Math.PI);
-            float ground = rainLow + LiftEased(u, v, 4).X * WeatherMap.GroundLift;
-            warmth = WeatherMap.WarmthAt(way);
-            return RainAt(rainCentre + (Vector3D)way * ground, out rate);
         }
 
         // ---- rain seen falling close to the camera ---------------------------------------------------------------

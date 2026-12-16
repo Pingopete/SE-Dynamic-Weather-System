@@ -137,7 +137,7 @@ namespace WeatherSurfaces
                 catch (Exception ex)
                 {
                     string then = Faults.Stop(Faults.NewClouds, ex);
-                    Plugin.Log("The new cloud stopped, and with it the new weather. " + then + " " + ex);
+                    Plugin.Log("The weather's cloud stopped: no cloud is drawn until it is tried again. " + then + " " + ex);
                     CloudMaps.Release();
                     CloudCells.Clear();
                 }

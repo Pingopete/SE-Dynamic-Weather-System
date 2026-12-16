@@ -154,7 +154,7 @@ namespace WeatherSurfaces
             if (show <= 0 || show >= All.Length)
                 return string.Empty;
 
-            float depth = Resolved.Now.SkyDepth;
+            float depth = Resolved.Now.WeatherDepthHere;
             if (All[show].OfDepth)
             {
                 using (ConditionsView now = Conditions.Take())

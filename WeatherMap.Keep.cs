@@ -62,6 +62,9 @@ namespace WeatherSurfaces
                         return true;
                     });
             WorldStore.KeepLast(under, KeepLeft);
+            // (What the old weather system kept, in a world saved while it ran, nobody asks for any more: it goes at the next save.)
+            if (isNew)
+                WorldStore.KeepLast(KeepUnder, 0);
             _keptAs = name;
             return kept;
         }

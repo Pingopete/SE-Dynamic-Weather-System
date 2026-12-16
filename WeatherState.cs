@@ -602,9 +602,10 @@ namespace WeatherSurfaces
                 if (!SkyModel || !WeatherMap.HereValid)
                     return 0f;
 
-                // (With the new weather: the cloud that is overhead and the rain that falls here, as they are drawn.)
+                // (With the new weather: the cloud that is overhead and the rain that falls here, as they are drawn. In the first
+                // seconds of every start, and while the cloud stands stopped, the cells have nothing to say: then the conditions here.)
                 Sky.HereNew here = Sky.NewHere;
-                float cover = here != null ? here.Cover : MathHelper.Clamp(WeatherMap.HereCloud * CloudCover, 0f, 1f);
+                float cover = here != null ? here.Cover : WeatherSurfaces.NewWeather.Wanted ? WeatherMap.HereLow : MathHelper.Clamp(WeatherMap.HereCloud * CloudCover, 0f, 1f);
                 float overhead = Math.Max(MathHelper.Clamp((cover - 0.3f) / 0.5f, 0f, 1f), MathHelper.Clamp((here != null ? RainHere : WeatherMap.HereRain) * 3f, 0f, 1f));
                 return overhead * MathHelper.Clamp(WeatherAir * 4f, 0f, 1f);
             }

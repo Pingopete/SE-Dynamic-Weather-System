@@ -224,6 +224,18 @@ namespace WeatherSurfaces
             return false;
         }
 
+        /// <summary>
+        /// For the menu: what a right-click on a slider puts back, in the units the row shows. The table's own built-in value (or its
+        /// ResetValue) where the table knows the row, so that one number says it; `given` (the menu's own) for a row it does not know.
+        /// </summary>
+        internal static float RowDefault(MenuPage page, string label, float min, float max, float given)
+        {
+            foreach (SettingDef def in Table)
+                if (def.Kind == SettingKind.Number && SameRow(def, page, MenuRow.Slider, label, min, max))
+                    return def.HasResetValue ? def.ResetValue : def.Default * def.ShownTimes;
+            return given;
+        }
+
         private static bool SameRow(SettingDef def, MenuPage page, MenuRow row, string label, float min, float max)
         {
             return def.Row == row && def.Page == page && def.Label == label && def.SliderMin == min && def.SliderMax == max;
@@ -575,8 +587,8 @@ namespace WeatherSurfaces
             Whole("menuGroup", null, () => WsMenu.SavedGroup, v => WsMenu.SavedGroup = v, 0, (float)MenuPage.Lighting).OfTheMenu();
             Whole("menuSurfaceKind", null, () => WsMenu.SavedSurfaceKind, v => WsMenu.SavedSurfaceKind = v, 0, 2f).OfTheMenu();
             Whole("menuPrecipKind", null, () => WsMenu.SavedKind, v => WsMenu.SavedKind = v, 0, 2f).OfTheMenu();
-            // (How far down each page was scrolled. Six are kept though there are seven pages: a line for the seventh would be a new line in the file.)
-            for (int page = 0; page < 6; page++)
+            // (How far down each page was scrolled, every page's: the seventh, LIGHTING, was left out once, and opened at its top every time.)
+            for (int page = 0; page <= (int)MenuPage.Lighting; page++)
             {
                 int at = page;
                 Number("menuScroll" + at.ToString(CultureInfo.InvariantCulture), null, () => WsMenu.GetSavedScroll(at), v => WsMenu.SetSavedScroll(at, v), 0f, 0f, 100f).Unread(0f).OfTheMenu();
