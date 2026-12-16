@@ -27,7 +27,7 @@
 #
 # It runs on several threads but on no graphics card. 100 days of two hours on a planet of 60 km take some two minutes.
 #
-# Usage:  powershell -ExecutionPolicy Bypass -File tools\climate-check.ps1 [-Days 100] [-Seed 1] [-Radius 60000] [-DayHours 2] [-Ground mixed] [-SettingsFile <file>] [-Set "SkySystems=7"] [-Out docs-storm] [-Tag _b] [-Against docs-storm\climate.tsv] [-NoPictures]
+# Usage:  powershell -ExecutionPolicy Bypass -File tools\climate-check.ps1 [-Days 100] [-Seed 1] [-Radius 60000] [-DayHours 2] [-Ground mixed] [-SettingsFile <file>] [-Set "ModelWind=1.5"] [-Out docs-storm] [-Tag _b] [-Against docs-storm\climate.tsv] [-NoPictures]
 # The last line is CLIMATE COUNTED (with how many of the figures are inside what is wanted) or CLIMATE CHECK FAILED.
 param(
     [string]$PluginDll = (Join-Path $PSScriptRoot "..\bin\Debug\net48\Weather Surfaces.dll"),
