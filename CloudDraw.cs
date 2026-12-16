@@ -25,6 +25,10 @@ namespace WeatherSurfaces
         /// down), 8 (the far picture), 14 (the lay). Not yet: the rays' judge over the far picture and the two lots of R2 (passes 9 to 11), the governor,
         /// the plain form and the rungs of section 9 (on a fault of the near rays this frame is drawn the old way).
         /// </summary>
+        /// <summary>For the checks (offline pictures): so many frames of the new drawing are drawn before the picture's own, the camera standing (the map's store fills
+        /// in that time); and the work the map may spend a frame, in place of its share of the lid (0: its share). A small picture's lid buys less than one photograph.</summary>
+        public static float TestDrawWarm = 0f, TestDrawWork = 0f;
+
         /// <summary>The views of drawShow, for the settings table and the menu.</summary>
         internal static string[] DrawShowNames => CloudDraw.ShowNames;
 
@@ -114,7 +118,7 @@ namespace WeatherSurfaces
                 }
 
                 // P: the map's plan on the processor, within its share of the work (section 6; the near rays' own work is not read back yet, so half the lid).
-                double mapWork = WeatherState.DrawShow == 5 ? 0.0 : Math.Max(lid / 4.0, lid / 2.0);
+                double mapWork = WeatherState.DrawShow == 5 ? 0.0 : TestDrawWork > 0f ? TestDrawWork : Math.Max(lid / 4.0, lid / 2.0);
                 _mapOn = WeatherState.DrawShow != 4 && MapPlan(ref f, mapWork);
 
                 // b8: the cut's numbers for every shader of the new drawing.

@@ -8773,6 +8773,16 @@ float4 PSVolumeCopy(VOut i) : SV_Target
                                 Velocity = (Vector3D)(gone - oneWas) * 60.0, Wind = Vector3D.Zero, Jumped = shot == 0,
                                 Depth3D = solidView, Maps = null, MapSettings = null, Moved = oneWas - gone, WasBack = -oneForward,
                             };
+                            // (TestDrawWarm: frames before the first, standing, for the map to fill its store.)
+                            for (int warm = shot == 0 ? (int)TestDrawWarm : 0; warm > 0; warm--)
+                            {
+                                CloudDraw.Frame(ref drawing, ref _testData);
+                                drawing.Jumped = false;
+                                drawing.Velocity = Vector3D.Zero;
+                                drawing.Moved = Vector3.Zero;
+                                drawing.WasBack = -forward;
+                            }
+
                             drawnNew = CloudDraw.Frame(ref drawing, ref _testData);
                             context.UpdateSubresource(ref _testData, _constants);
                             context.Rasterizer.SetViewport(0, 0, wide, tall);
