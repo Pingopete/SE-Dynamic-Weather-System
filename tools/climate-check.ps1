@@ -13,7 +13,7 @@
 #
 # What is wanted is a yardstick and no setting: no rule of the weather may read it. A figure outside it shows which rule to look at.
 #
-#   -Model    which weather model is counted: today, or new (the new weather system's, by the long steps it takes when its clock runs fast; new-short: by its ordinary ones)
+#   -Model    which weather model is counted: new (the weather system's, by the long steps it takes when its clock runs fast; new-short: by its ordinary ones)
 #   -Ground   mixed (a made-up planet with wet and dry country, the standard), desert (sand all over), ice (ice all over), or a
 #             file with the ground of a real planet as it was surveyed (tools\survey-list.ps1 -Save <folder> writes one for each)
 #   -Days     how many of the planet's days; -Seed: what chance begins from
@@ -27,7 +27,7 @@
 #
 # It runs on several threads but on no graphics card. 100 days of two hours on a planet of 60 km take some two minutes.
 #
-# Usage:  powershell -ExecutionPolicy Bypass -File tools\climate-check.ps1 [-Days 100] [-Seed 1] [-Radius 60000] [-DayHours 2] [-Ground mixed] [-SettingsFile <file>] [-Set "SkySystems=7"] [-Out docs-storm] [-Tag _b] [-Against docs-storm\climate.tsv] [-NoPictures]
+# Usage:  powershell -ExecutionPolicy Bypass -File tools\climate-check.ps1 [-Days 100] [-Seed 1] [-Radius 60000] [-DayHours 2] [-Ground mixed] [-SettingsFile <file>] [-Set "ModelWind=1.5"] [-Out docs-storm] [-Tag _b] [-Against docs-storm\climate.tsv] [-NoPictures]
 # The last line is CLIMATE COUNTED (with how many of the figures are inside what is wanted) or CLIMATE CHECK FAILED.
 param(
     [string]$PluginDll = (Join-Path $PSScriptRoot "..\bin\Debug\net48\Weather Surfaces.dll"),

@@ -739,15 +739,14 @@ namespace WeatherSurfaces
         // else. Asks, once for a pass, takes up whatever the rule goes by, so that the whole pass goes by one moment of it;
         // Comes then says it for each spot.
         //
-        // It is to be what is seen falling. The old cloud can be asked: its curtains, and the showers under its towers. Until it
-        // has been drawn it is the steady rain of the conditions. A low grey sheet in damp air leaves the ground damp under it, a
-        // fifth as hard as its drizzle says.
+        // It is to be what is seen falling, and goes by the cloud's rule (CloudFalls): steady rain and drizzle of the conditions
+        // for the share of a cell that has cloud over it, and the showers from a map of the whole planet's (CloudShowers), which
+        // is the same wherever the camera is.
         //
-        // The new cloud's rain goes by the new cloud's rule (CloudFalls): steady rain and drizzle of the conditions for the share
-        // of a cell that has cloud over it, and the showers from a map of the whole planet's (CloudShowers), which is the same
-        // wherever the camera is.
+        // (A check can make up rain of its own instead, NewCloud off: Sky.GroundFalls.Pretend. Without that it is the steady rain
+        // of the conditions, and a low grey sheet in damp air leaves the ground damp under it, a fifth as hard as its drizzle says.)
 
-        // True: the old cloud's drawn rain can be asked in this pass.
+        // True: a check's made-up rain can be asked in this pass.
         private static bool Asks(Ask ask, Looks looks, ConditionsView view)
         {
             looks.Showers = ask.NewCloud ? CloudShowers.For(view) : null;

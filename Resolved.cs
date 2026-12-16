@@ -536,7 +536,7 @@ namespace WeatherSurfaces
             SkyMirror, SkyMirrorSharp, SkyLightIndoors, SkyLightKeeps, RainStreakGrow, RainStreakFar, VisorBreath, VisorFrame, RainVisorBob, RainVisorScale,
             RainVisorBend, RainVisorAmount, RainGlint, RainLee, Lightning, LightningColour, LightningGround, LightningReach, LightningLength, LightningAcross,
             LightningBolts, LightningLight, WindHighGround, ThunderCrack, ThunderPeals, ThunderWidth, ThunderVolume, AirStepsFar, RainVolume, WindVolume,
-            Gustiness, GrassBend, DailyHeating, SkySpeed, WeatherDepth, SkySystems, SkyHeight, SkyBright, SkyOpacity, SkyDepth, WxCellSize, WxCellLife, WxCloudSolid, WxCloudBright, WxUnderlight, SkySteps, CloudGroundShadow, CloudRays,
+            Gustiness, GrassBend, SkySpeed, WeatherDepth, SkyHeight, SkyBright, SkyOpacity, SkyDepth, WxCellSize, WxCellLife, WxCloudSolid, WxCloudBright, WxUnderlight, SkySteps, CloudGroundShadow, CloudRays,
             AirBright, AirMist, AirDepth, AirHorizon, BaseFollow, AirMistHeight, AirMistSharp, AirMistContrast, AirMistPatchy, OutlineSoftness, OutlineSharpness,
             PixelShare, DetailBySteps, AirGridWide, AirGridSheets, LightVolSide, LightVolLevels, LightVolFrames, CloudOvercast, CloudHaze, CloudSunset,
             SunsetWorld, CloudSharp, CloudScale, CloudFrames, Shape1Size, Shape1Strength, Shape2Size, Shape2Strength, Shape3Size, Shape3Strength, Shape4Size,
@@ -556,6 +556,11 @@ namespace WeatherSurfaces
 
         // What lies on surfaces and on the ground.
         public float RainWashes, GroundDust;
+
+        // The new drawing of the cloud (CloudDraw.cs).
+        public float DrawDetail, DrawSlide, DrawFixed;
+        public bool CloudDrawNew;
+        public int DrawShow;
 
         // Dust in the air (WeatherState.Dust.cs).
         public float DustInAir, DustHazeHigh, DustSheets, DustSheetDeep, DustSheetFar, DustBright;

@@ -469,7 +469,7 @@ namespace WeatherSurfaces
             double gone = 0.0;
             for (int n = 0; gone < steps * 120.0; n++)
             {
-                // (A step of today's weather is two minutes of the planet's, and here as long a pass: ten seconds of the player's, with the planet's clock twelve times as fast.)
+                // (A step of the checks' measure (StepSeconds) is two minutes of the planet's, and here as long a pass: ten seconds of the player's, with the planet's clock twelve times as fast.)
                 double more = n > 0 ? WeatherMap.Later(1) : 0.0;
                 gone += more;
                 GroundRecord.Ask ask = AskOn(store, Vector3.Up, frame.Sky.Radius * 2.0);
@@ -1211,7 +1211,6 @@ namespace WeatherSurfaces
             float keptRadius = Sky.TestRadius, keptMountains = Sky.TestMountains;
             try
             {
-                // (The old cloud's maps, if they are there, are those of the planet before this one: here it is only how they are read.)
                 var falls = new Sky.GroundFalls();
                 bool sound = true, drawn = falls.Take(Resolved.Now);
                 Func<float, bool> number = v => v >= 0f && v <= 1f;
@@ -2001,48 +2000,6 @@ namespace WeatherSurfaces
                 foreach (byte one in Pack(store, store.Player, store.Planet))
                     sum = (sum ^ one) * 1099511628211UL;
             return Stores.Count + " planet, state " + sum.ToString("X16");
-        }
-    }
-
-    internal static unsafe partial class Sky
-    {
-        /// <summary>
-        /// For the check: the sum the ground record asks (GroundFalls) against the one the rest of the plugin asks (FallsAt on
-        /// the maps that are drawn), at places all over the made-up planet with the weather model's own maps. They are the same
-        /// sum, and must give the same.
-        /// </summary>
-        internal static string TryGroundFalls(int places, out bool good)
-        {
-            good = false;
-            WeatherMap.BuildNow(Cells);
-            _rainKnown = true;
-            if (_puffMaking == null)
-                _puffMaking = Task.Run(() => MakePuff(PuffSide));
-            byte[] puff = _puffMaking.Result;
-            Resolved use = Resolved.Now;
-            var falls = new GroundFalls();
-            if (!falls.Take(use))
-                return "the sky's maps could not be taken up";
-
-            RainPlanet(out _, out float low);
-            var dice = new Random(17);
-            float worst = 0f, most = 0f;
-            int raining = 0;
-            for (int n = 0; n < places; n++)
-            {
-                double up = dice.NextDouble() * 2.0 - 1.0, round = dice.NextDouble() * Math.PI * 2.0, flat = Math.Sqrt(1.0 - up * up);
-                var way = new Vector3((float)(flat * Math.Cos(round)), (float)up, (float)(flat * Math.Sin(round)));
-                float u = (float)(Math.Atan2(way.Z, way.X) / (Math.PI * 2.0) + 0.5), v = (float)(0.5 - Math.Asin(MathHelper.Clamp(way.Y, -1f, 1f)) / Math.PI);
-                float ground = low + LiftEased(u, v, 4).X * WeatherMap.GroundLift;
-                float right = Sat(FallsAt(default(MapsDrawn), use, puff, way * ground, low, (float)_drift, out _, out _) * use.PrecipDensity), got = falls.On(way);
-                worst = Math.Max(worst, Math.Abs(right - got));
-                most = Math.Max(most, right);
-                raining += right > 0.01f ? 1 : 0;
-            }
-
-            good = worst < 1e-3f && raining > 0;
-            return "at " + places + " places the ground record is told what is drawn coming down there: " + worst.ToString("0.000000", System.Globalization.CultureInfo.InvariantCulture) + " out at most (it falls on "
-                + (100f * raining / places).ToString("0.0", System.Globalization.CultureInfo.InvariantCulture) + "% of them, " + most.ToString("0.00", System.Globalization.CultureInfo.InvariantCulture) + " at the hardest)";
         }
     }
 }

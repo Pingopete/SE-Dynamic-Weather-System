@@ -37,12 +37,8 @@ Texture2D<float2> OneSolids : register(t76);    // what the game drew, tile by t
 Texture2D<uint> OneCuts : register(t77);        // which squares were cut
 ByteAddressBuffer OneArgs : register(t78);      // how many groups of rays there are to walk, 1, 1, and how many rays
 
-// The list of lines to be walked (near-far-plan.md, 5.2). (Until the joiner's Shaders/CloudDraw.hlsl stands, its form is written out here as the plan gives it; then this goes.)
-//   kind 0, a near ray:     what = (spacing code << 23) | (j << 12) | i, code 0 = 16 px, 1 = 8, 2 = 4, 3 = 2 (4 = 1 px, only for trying); (i, j) the corner in the picture of that spacing, + 16; from, to in metres
-//   kind 1, a map's place:  what = 0x80000000 | (slot << 13) | place, slot 0 to 39, place = i + 72 j; from = to = spare = 0
-struct DrawEntry { uint what; float from; float to; uint spare; };
-static const uint DrawListMost = 524288;
-static const uint DrawPlaces = 5184;
+// The list of lines to be walked (near-far-plan.md, 5.2): DrawEntry, DrawListMost and DrawPlaces are the contract's (Shaders/CloudDraw.hlsl, before this file).
+//   (4 = 1 px is a spacing code of the near rays' own, only for trying.)
 StructuredBuffer<DrawEntry> DrawList : register(t65);
 Texture2D<float4> OneFall : register(t80);      // the rain: light, how much it hides
 Texture2D<float4> OneFallAt : register(t81);    // r, g: where it begins and where its middle is, each times how much it hides
@@ -348,6 +344,9 @@ void OneTake(float2 pos, float2 uv, float3 dir, float solid, out float4 cloud, o
         }
     }
 
+    // The map's far cloud behind the near one (the joiner's, Shaders/CloudDrawLay.hlsl; nothing while the map is off).
+    LayFar(pos, uv, dir, solid, cloud, share, cloudAt);
+
     [branch] if (oneRain.x > 0.5)
     {
         float2 to = (pos / oneRain.z - 0.5) / oneRain.xy;
@@ -433,6 +432,20 @@ static bool NearOwnDir = false;                                 // the line goes
 static float3 NearDir = float3(0.0, 0.0, 1.0);
 static float4 NearSums = 0.0, NearWhere = 0.0;                  // the walk's own sums at the end of the line, for the map's packed answer
 static float NearHazed = 0.0;
+static float4 NearWarm = 0.0;
+static float NearMiddle = 0.0;                                  // the middle of all the cloud on the line, metres from the camera (0: none)
+static float NearFine = 1.0;                                    // the walk's steps made so many times shorter on this line (the map's places: drawPace.w)
+static uint NearKind = 0;                                       // which kind of line this is: 0 a near ray, 1 a place of the map's photograph (near-far-plan.md 2.2)
+static float2 NearEnds = 0.0;                                   // its 1/S3 and 1/S1 (per metre; 0: no map, the near ray has all of the density)
+static float NearRipe = 0.0;                                    // (a near ray) the share of the map's photographs that is there to draw with
+
+// The share of the density a line of this kind takes at t (metres from the camera): the map's Over(t) for its places, the rest for a near ray where the map is ripe.
+float NearShare(float t)
+{
+    float over = Over(t, NearEnds);
+    // (A place of the map's with no cut at it has all of the density: Over is 0 where there are no ends, which is right for a near ray only.)
+    return NearKind == 1 ? (NearEnds.x > 0.0 ? over : 1.0) : 1.0 - over * NearRipe;
+}
 
 void OneKeeps(float4 where4, float through, float reached, float counted, float4 sums, float hazed, float4 warm4)
 {
@@ -502,6 +515,7 @@ float NearLook(float3 p, bool wisps, float t, out float h, out float rainy, out 
     float d = Cloud(p, wisps, t, h, rainy, open);
     [branch] if (main)
     {
+        d *= NearShare(t);
         float deep = CloudIn;
         [branch] if (icy)
         {
@@ -549,6 +563,8 @@ void OneDone(float4 where4, float through, float reached, float counted, float4 
     NearSums = sums;
     NearWhere = where4;
     NearHazed = hazed;
+    NearWarm = warm4;
+    NearMiddle = counted > 1e-4 ? reached / counted : 0.0;
     OneBody = float4(WalkTint(OneSums, OneHazed, OneWhere) * (OneWarm.w > 1e-7 ? OneWarm.rgb / OneWarm.w : 1.0), 1.0 - saturate((OneThrough - 0.02) / 0.98));
     OneMid = OneCounted > 1e-4 ? OneReached / OneCounted : OneFirstAt;
     OneRest = counted - OneCounted > 1e-4 ? (reached - OneReached) / (counted - OneCounted) : OneSecondAt;

@@ -29,12 +29,11 @@ bool MapLineHere(uint what, out float3 origin, out float3 dir, out float from, o
 }
 
 // The map's answer packed as near-far-plan.md 5.4 has it. (Until the joiner's PackShot in Shaders/CloudDraw.hlsl stands.)
+// (The colour as OneBody makes the near cloud's: WalkTint of the walk's sums, times the warmth the sunlight had on the way.)
 uint4 NearPack(float4 sums, float4 where4, float hides, float middle, float first, uint how)
 {
-    float3 rel = where4.w > 1e-6 ? where4.xyz / where4.w : -planet.xyz;
-    float noon = dot(normalize(rel), sun.xyz);
-    return uint4(f32tof16(sums.x + 0.14 * sums.z * saturate(4.0 * noon)) | f32tof16(sums.y) << 16, f32tof16(sums.w) | f32tof16(hides) << 16,
-        f32tof16(hides * middle / 1000.0) | f32tof16(hides * first / 1000.0) << 16, how);
+    float3 colour = WalkTint(sums, NearHazed, where4) * (NearWarm.w > 1e-7 ? NearWarm.rgb / NearWarm.w : 1.0);
+    return PackShot(colour, hides, middle / 1000.0, first / 1000.0, how);
 }
 
 OneAnswers OneAsked(DrawEntry ask, uint2 corner)
@@ -46,6 +45,14 @@ OneAnswers OneAsked(DrawEntry ask, uint2 corner)
     i.uv = (corner * oneGrid.z - oneGrid.xy) * oneSize.zw;
     OneFrom = ask.from;
     OneTo = ask.to;
+    // (Its share of the density against the map's: from the cut at its corner. Where the map is ripe the line need go no further than S1.)
+    float4 cut = CutAt(corner * oneGrid.z - oneGrid.xy);
+    NearKind = 0;
+    NearFine = 1.0;
+    NearEnds = cut.xy;
+    NearRipe = cut.z;
+    [flatten] if (cut.z >= 0.999 && cut.y > 0.0)
+        OneTo = min(OneTo > 0.0 ? OneTo : 1e9, 1.0 / cut.y);
     OneReach = oneGrid.z * oneRule.w;
     NearLooksMost = oneLook.x;
     Walked o = WalkLine(i);
@@ -86,10 +93,33 @@ uint4 MapAsked(DrawEntry ask)
     float from, to;
     float2 uv;
     uint seed;
-    [branch] if (!MapLineHere(ask.what, origin, dir, from, to, uv, seed))
+    // (oneLook.w = 1: the map's own MapLine, Shaders/CloudDrawMapLine.hlsl; else the stand-in of proof R1.)
+    // (Not by ?: which in HLSL calls both, the second's answers overwriting the first's.)
+    bool there;
+    [branch] if (oneLook.w > 0.5)
+        there = MapLine(ask.what, origin, dir, from, to, uv, seed);
+    else
+        there = MapLineHere(ask.what, origin, dir, from, to, uv, seed);
+    [branch] if (!there)
+    {
+        // (Why, for the line under an offline picture: words 6 to 9 of Sums.)
+        [branch] if (oneLook.w > 0.5)
+        {
+            MapLeaf l = MapShots[(ask.what >> 13) & 63u];
+            float a, b, c, e;
+            uint why = l.ripe <= 0.0 ? 6u : !Slab(dir, a, b, c, e) ? 7u : from >= to ? 8u : 9u;
+            NearCounts.InterlockedAdd(4 * why, 1);
+        }
         return 0;
+    }
+    NearKind = 1;
+    NearFine = oneLook.w > 0.5 ? max(drawPace.w, 1.0) : 1.0;
+    NearEnds = oneLook.w > 0.5 ? MapLineEnds : 0.0;
     VOut i;
-    i.pos = float4(32.5, 32.5, 0.0, 1.0);
+    // (The walk's chance numbers go by the place in its photograph (the joiner's, 2026-12-16): with one number for every place, all the
+    // places' steps fell alike, and far cloud at the horizon came out in stripes and dark flecks where the steps stepped over the same parts.)
+    uint place = ask.what & 8191u;
+    i.pos = float4(float(place % 72u) + 0.5, float(place / 72u) + 0.5, 0.0, 1.0);
     i.uv = uv;
     NearOwnDir = true;
     NearDir = dir;
@@ -98,9 +128,32 @@ uint4 MapAsked(DrawEntry ask)
     OneReach = 0.0;
     NearLooksMost = oneLook.x;
     Walked o = WalkLine(i);
-    float hides = o.colour.a, middle = OneCounted > 1e-4 ? OneReached / OneCounted : 0.0;
+    // (DEBUG, the joiner: a place walked with no look at all, and where its line and stretches lie, metres: words 10 to 16 of Sums.)
+    [branch] if (NearLooked < 0.5)
+    {
+        float a, b, c, e;
+        bool met = Slab(dir, a, b, c, e);
+        NearCounts.InterlockedAdd(40, 1);
+        NearCounts.InterlockedAdd(68, NearEnds.x > 0.0 ? 1u : 0u);
+        NearCounts.InterlockedAdd(44, (uint)clamp(from, 0.0, 1e6));
+        NearCounts.InterlockedAdd(48, (uint)clamp(to, 0.0, 1e6));
+        NearCounts.InterlockedAdd(52, (uint)clamp(a, 0.0, 1e6));
+        NearCounts.InterlockedAdd(56, (uint)clamp(b, 0.0, 1e6));
+        NearCounts.InterlockedAdd(60, (uint)clamp(c, 0.0, 1e6));
+        NearCounts.InterlockedAdd(64, (uint)clamp(e, 0.0, 1e6));
+    }
+    // (The middle of ALL the cloud on the line, not of its first body: the far cloud's air is reckoned from it (DrawAirShare). By the first body's,
+    // a wisp in front of a bank took the bank's middle to the wisp, and the bank had too little air in front of it there: dark flecks, the joiner's, 2026-12-16.)
+    float hides = o.colour.a, middle = NearMiddle, first = max(OneFirstAt, 0.0);
+    // (A place on the ball keeps its distances as in front of the ball along its line, near-far-plan.md 5.4; the walk's are from the camera.
+    // The joiner's, 2026-12-16: without it the map put far cloud where the walk's middle, taken as in front of the ball, said, at the horizon far off.)
+    [flatten] if (oneLook.w > 0.5 && MapLineBall > 0.0)
+    {
+        middle = MapLineBall - middle;
+        first = MapLineBall - first;
+    }
     bool good = all(isfinite(o.colour)) && all(isfinite(NearSums));
-    return good ? NearPack(NearSums, NearWhere, hides, middle, max(OneFirstAt, 0.0), NearCapped ? 2 : 1) : 0;
+    return good ? NearPack(NearSums, NearWhere, hides, middle, first, NearCapped ? 2 : 1) : 0;
 }
 
 [numthreads(64, 1, 1)]

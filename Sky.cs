@@ -3002,6 +3002,8 @@ float3 WalkTint(float4 sums, float hazed, float4 where4)
 }
 
 #ifdef NEAR_RAYS
+//@CloudDraw.hlsl
+//@CloudDrawLay.hlsl
 //@CloudDrawNear.hlsl
 #endif
 // The walk along one line of sight: for PSWalk, one line a pixel, and for the near rays of the new drawing (CloudDrawWalk.hlsl), one line a corner of
@@ -5152,6 +5154,7 @@ float4 Outlined(float2 at, float4 mid, bool up, float solid)
 }
 
 #ifdef NEAR_RAYS
+//@CloudDrawMapLine.hlsl
 //@CloudDrawWalk.hlsl
 #endif
 Drawn PSDraw(VOut i)
@@ -5762,6 +5765,7 @@ float4 PSVolumeCopy(VOut i) : SV_Target
             ConditionsCard.Shaders(into);
             CloudMaps.Shaders(into);
             CloudShade.Shaders(into);
+            CloudDraw.Shaders(into);        // (the new drawing of the cloud: the near rays, the map and the cut, CloudDraw.cs)
         }
         private static PixelShader _walk, _keep, _draw, _shadeShader, _lay, _probeShader, _gatherShader, _rainShader, _rainDustShader;
         // The rain's own small picture and what goes with it (PSRain), and the two full-size pictures that take turns keeping it.
@@ -6868,7 +6872,25 @@ float4 PSVolumeCopy(VOut i) : SV_Target
                 GpuTime.Close(_context, "the air grid: the air in view, worked out once");
 
                 int into = 1 - _keptNow;
-                if (cloud)
+                // The new drawing of the cloud (cloudDrawNew; CloudDraw.cs): near rays of this frame and the planet's map, in place of the walk and the keeping.
+                bool drawnNew = false;
+                if (cloud && CloudDraw.On)
+                {
+                    var drawing = new DrawFrame
+                    {
+                        Device = device, Context = _context, Width = width, Height = height, CameraFromMiddle = camera - centre,
+                        Ahead = -back, Right = right, Upward = up, Sun = sun, TanX = 1.0 / Math.Abs(projection.M11), TanY = 1.0 / Math.Abs(projection.M22),
+                        Low = data.Planet.W, Depth = Math.Max(CloudMaps.SlabHigh - CloudMaps.SlabLow, 1000f), Seconds = Math.Min(passed, 0.25), Rate = MathHelper.Clamp(WeatherState.SpeedNow / 120f, 0f, 10f),
+                        Velocity = passed > 1e-4 && passed < 0.5 ? -moved / passed : Vector3D.Zero, Wind = Vector3D.Zero, Jumped = passed > 0.5 || moved.LengthSquared() > 2000.0 * 2000.0,
+                        Depth3D = depth, Maps = mapped ? maps : null, MapSettings = mapped ? mapSettings : null, Moved = (Vector3)moved, WasBack = _wasBack,
+                    };
+                    drawnNew = CloudDraw.Frame(ref drawing, ref data);
+                    _context.UpdateSubresource(ref data, _constants);
+                    _context.Rasterizer.SetViewport(0, 0, width, height);
+                    GpuTime.Close(_context, "the new drawing of the cloud: near rays and the planet's map");
+                }
+
+                if (cloud && !drawnNew)
                 {
                     // 0. The rain, by itself (PSRain).
                     if (_rainShader != null)
@@ -7012,7 +7034,7 @@ float4 PSVolumeCopy(VOut i) : SV_Target
 
                 GpuTime.Close(_context, "the map of rain round the camera");
                 // (The kept cloud by blocks, for the cloud's outline: only where the walk goes through one pixel in many.)
-                if (cloud && data.Span.W > 0.5f && data.Real.X > 1.5f)
+                if (cloud && !drawnNew && data.Span.W > 0.5f && data.Real.X > 1.5f)
                 {
                     BlocksRun(_context, KeptView[into], KeptFarView[into], KeptUpView[into], smallWide, smallTall);
                     GpuTime.Close(_context, "the kept cloud by blocks, for the cloud's outline");
@@ -7021,7 +7043,9 @@ float4 PSVolumeCopy(VOut i) : SV_Target
                 _context.OutputMerger.SetRenderTargets(target);
                 _context.OutputMerger.SetBlendState(_blend);
                 _context.Rasterizer.SetViewport(0, 0, width, height);
-                _context.PixelShader.Set(_draw);
+                _context.PixelShader.Set(drawnNew ? _nearRays.Draw : _draw);
+                if (drawnNew)
+                    CloudDraw.Lay(_context, true);
                 _context.PixelShader.SetShaderResource(0, _mapView);
                     _context.PixelShader.SetShaderResource(9, _liftView);
                     _context.PixelShader.SetShaderResource(26, _keptView);
@@ -7040,6 +7064,11 @@ float4 PSVolumeCopy(VOut i) : SV_Target
                 _context.PixelShader.SetShaderResource(24, _rainFarView);
                 _context.PixelShader.SetShaderResource(25, KeptRainView[into]);
                 _context.Draw(3, 0);
+                if (drawnNew)
+                {
+                    CloudDraw.Lay(_context, false);
+                    _context.UpdateSubresource(ref data, _constants);
+                }
                 _context.PixelShader.SetShaderResource(16, null);
                 _context.PixelShader.SetShaderResource(18, null);
                 _context.PixelShader.SetShaderResource(19, null);
@@ -7116,7 +7145,7 @@ float4 PSVolumeCopy(VOut i) : SV_Target
                 // Rain and snow falling close by (RainDrops.cs).
                 if (dropping && copied)
                 {
-                    DropsFall(device, target, ref data, width, height, depth, mapped ? maps : null, mapped ? mapSettings : null, cloud ? into : -1);
+                    DropsFall(device, target, ref data, width, height, depth, mapped ? maps : null, mapped ? mapSettings : null, cloud && !drawnNew ? into : -1);
                     GpuTime.Close(_context, "rain and snow falling close by");
                 }
 
@@ -7269,7 +7298,7 @@ float4 PSVolumeCopy(VOut i) : SV_Target
                 if (cloud)
                 {
                     _keptNow = into;
-                    _keptGood = true;
+                    _keptGood = !drawnNew;      // (the kept pictures were not drawn into: the old way begins again from nothing)
                     _drawnTicks = now;
                 }
 
@@ -7397,7 +7426,8 @@ float4 PSVolumeCopy(VOut i) : SV_Target
         // For checking what happens when a part stops on an error (Faults.cs; tools\fault-check.ps1). All off as they stand.
         //   TestFault       which part throws from inside its own work: 1 the light volume, 2 the air grid, 3 the cloud drawing, 4 cloud shadow in the game's sunlight,
         //                   5 the weather model's update, 6 the weather model's stepping thread, 11 the survey of the ground, 12 the new weather's cloud,
-        //                   13 the new weather model's stepping, 14 the record of what lies on the ground, 16 the ground over the rain, 17 the blocks over the rain, 18 the falling drops.
+        //                   13 the new weather model's stepping, 14 the record of what lies on the ground, 16 the ground over the rain, 17 the blocks over the rain, 18 the falling drops,
+        //                   22 the new drawing's near rays, 23 the new drawing's map of far cloud (with cloudDrawNew on; CloudDraw.cs).
         //   TestFaultTimes  how many times it throws; it counts down by one each time.
         //   TestFaultClock  above 0: the clock the waits before a retry are timed by reads this many seconds and stands still, so a check moves it on by hand.
         public static float TestFault = 0f, TestFaultTimes = 0f, TestFaultClock = 0f;
@@ -8662,8 +8692,38 @@ float4 PSVolumeCopy(VOut i) : SV_Target
                         if (terrainOn && TestShadow > 0.5f)
                             shadeLaid = StandInShadow(device, context, solidView, wide, tall, shot == shots - 1 ? path : null, farView ? farAt : null, wallDepths, groundNorth, groundEast, groundArea, groundRaise);
 
+                        // The new drawing of the cloud (cloudDrawNew; CloudDraw.cs): near rays of this frame and the planet's map, as in the game.
+                        bool drawnNew = false;
+                        if (CloudDraw.On)
+                        {
+                            Vector3 sunNow = new Vector3(_testData.Sun.X, _testData.Sun.Y, _testData.Sun.Z);
+                            var drawing = new DrawFrame
+                            {
+                                Device = device, Context = context, Width = wide, Height = tall, CameraFromMiddle = -middleExact,
+                                Ahead = forward, Right = right, Upward = up, Sun = sunNow, TanX = lensX, TanY = lensY,
+                                Low = _testData.Planet.W, Depth = Math.Max(CloudMaps.SlabHigh - CloudMaps.SlabLow, 1000f), Seconds = 1.0 / 60.0, Rate = 1.0,
+                                Velocity = (Vector3D)(gone - oneWas) * 60.0, Wind = Vector3D.Zero, Jumped = shot == 0,
+                                Depth3D = solidView, Maps = null, MapSettings = null, Moved = oneWas - gone, WasBack = -oneForward,
+                            };
+                            // (TestDrawWarm: frames before the first, standing, for the map to fill its store.)
+                            for (int warm = shot == 0 ? (int)TestDrawWarm : 0; warm > 0; warm--)
+                            {
+                                CloudDraw.Frame(ref drawing, ref _testData);
+                                drawing.Jumped = false;
+                                drawing.Velocity = Vector3D.Zero;
+                                drawing.Moved = Vector3.Zero;
+                                drawing.WasBack = -forward;
+                            }
+
+                            drawnNew = CloudDraw.Frame(ref drawing, ref _testData);
+                            context.UpdateSubresource(ref _testData, _constants);
+                            context.Rasterizer.SetViewport(0, 0, wide, tall);
+                            oneWas = gone;
+                            oneForward = forward;
+                        }
+
                         // (For the checks: the cloud from this frame's rays alone, nothing kept. CloudDrawNear.cs.)
-                        bool one = NearReady(device, wide, tall);
+                        bool one = !drawnNew && NearReady(device, wide, tall);
                         if (one)
                         {
                             _nearRays.Waits = true;
@@ -8758,11 +8818,21 @@ float4 PSVolumeCopy(VOut i) : SV_Target
                             context.PixelShader.Set(_nearRays.Draw);
                             _nearRays.Show(context, true);
                         }
+                        else if (drawnNew)
+                        {
+                            context.PixelShader.Set(_nearRays.Draw);
+                            CloudDraw.Lay(context, true);
+                        }
 
                         context.Draw(3, 0);
                         if (one)
                         {
                             _nearRays.Show(context, false);
+                            context.UpdateSubresource(ref _testData, _constants);
+                        }
+                        else if (drawnNew)
+                        {
+                            CloudDraw.Lay(context, false);
                             context.UpdateSubresource(ref _testData, _constants);
                         }
 
@@ -8949,7 +9019,7 @@ float4 PSVolumeCopy(VOut i) : SV_Target
                         }
                     }
 
-                    nearSaid = _nearRays != null ? _nearRays.Said() : "";
+                    nearSaid = (_nearRays != null ? _nearRays.Said() : "") + (CloudDraw.On ? "\n  " + CloudDraw.Said : "");
                     Release();
                 }
 
@@ -10718,6 +10788,7 @@ private static readonly int[][] PixelOrder = MakeOrders(8);
 
         private static void Release()
         {
+            CloudDraw.Release();
             Dispose(ref _nearRays);
             ReleasePictures();
             CloudMaps.Release();
@@ -10819,6 +10890,8 @@ private static readonly int[][] PixelOrder = MakeOrders(8);
             Faults.Clear(Faults.AirGrid);
             Faults.Clear(Faults.NewClouds);
             Faults.Clear(Faults.Drops);
+            Faults.Clear(Faults.NearRays);
+            Faults.Clear(Faults.CloudMap);
         }
 
         // Lets go of everything made on the graphics card, and of what is remembered of the weather map, so that the

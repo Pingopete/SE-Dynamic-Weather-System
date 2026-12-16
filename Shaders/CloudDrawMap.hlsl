@@ -182,8 +182,7 @@ MapFarOut PSFar(MapV i)
     float2 uv = (float2(l.tile % 64u, l.tile / 64u) * 72.0 + clamp(here, edge, 72.0 - edge)) / float2(4608.0, 2304.0);
     float4 A = StoreLight.SampleLevel(Smooth, uv, copy);
     float2 B = StoreDistance.SampleLevel(Smooth, uv, copy) * 1000.0;     // hides x middle, hides x first, metres
-    float3 at = d * (dirs ? s : tb - s) - planet.xyz;                        // the cloud's place from the planet's middle
-    float3 colour = A.a > 1e-4 ? WalkTint(float4(A.r, A.g, 0.0, A.b), 0.0, float4(at, 1.0)) : 0.0;
+    float3 colour = A.a > 1e-4 ? A.rgb : 0.0;      // (lit in colour already by the walk: the contract's PackShot)
     o.light = float4(colour, A.a) * w;
     // Kilometres from the camera now: ball distances are in front of the ball along the line, directions from the camera.
     float2 fromNow = dirs ? B.yx : tb * A.a - B.yx;

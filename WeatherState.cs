@@ -136,10 +136,8 @@ namespace WeatherSurfaces
         public static float WindSpeedSteady;        // the wind here without its gusts, m/s
         public static float Gustiness = 1.5559f;         // how gusty the wind near the camera is (0 = steady)
         public static float GrassBend = 1.0164f;         // how far the wind lays the grass over
-        public static float DailyHeating = 1f;      // how much the sun heating the ground by day counts in setting off rising air (0 = the ground is as warm at night as by day)
         public static float SkySpeed = 1f;        // planet time against the player's (1: the weather goes at its real pace, on a planet of any size)
         public static float WeatherDepth = 1f;      // how many times as deep as suits the planet its weather is (1: the planet's own depth, PlanetFactors.OwnDepth)
-        public static float SkySystems = 7f;        // pressure systems kept going at once
         public static int SkyShow;                  // 0 cloud; 1 ground wetness, 2 warmth, 3 humidity, 4 wind, 5 lift, 6 height; from 7 on the conditions (ConditionViews.All)
         public static float SkyHeight = 2000f;      // the lowest the base of any cloud can be, in metres over the planet's low ground: where it is in damp air over low country. Dry air and high ground only ever put it higher.
         public static bool SkyDrive = true;         // the model sets the storm strength and the wind where the camera is
@@ -220,7 +218,7 @@ namespace WeatherSurfaces
         /// <summary>
         /// How large the drops are that come down here, against the setting (RainDropSize): the new weather's drizzle has fine drops,
         /// its showers large ones (CloudFalls.Drops). It changes over a few seconds, and stays as it was when the rain is over, for
-        /// the drops that are still about. 1 with the old weather, whose rain is all of one kind.
+        /// the drops that are still about.
         /// </summary>
         public static float DropKind = 1f;
 
@@ -391,6 +389,12 @@ namespace WeatherSurfaces
         public static float SunsetWorld = 0.02f;       // the size of world low sunlight is worked out for, in Earths: sets how wide the band of colour at the edge of night is
 
         public static float CloudSharp = 2f;        // how hard the edge of the cloud is
+        // The new drawing of the cloud (near-far-plan.md section 7; CloudDraw.cs): rays of this frame near by, the planet's map far off.
+        public static bool CloudDrawNew = false;    // on: the cloud is drawn the new way (settings file only, until the gate is passed)
+        public static float DrawDetail = 1f;        // how much work the new way may do, in proportion: 1 = what today's draw scale 8 takes beside a cloud
+        public static float DrawSlide = 1f;         // how near the map comes: 1 = where a piece of cloud would slide a pixel between two photographs; more: nearer
+        public static float DrawFixed = 0f;         // the change at this distance instead, km (0: by itself, by how fast each piece slides)
+        public static int DrawShow = 0;             // 0 the cloud; 1 who draws (near blue, map orange); 2 the far cloud's distances against what is solid (red first, green middle, blue the share left); 3 the far cloud alone; 4 the map off; 5 no new photographs
         public static float CloudScale = 5.7879f;        // the walk is done on a picture this many times smaller each way
         public static float CloudFrames = 1f;      // frames the kept picture is built up over
         public static float SkySteps = 128f;         // steps along each line of sight through the cloud

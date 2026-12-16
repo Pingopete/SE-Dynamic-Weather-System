@@ -167,6 +167,12 @@ namespace WeatherSurfaces
 
                     CloudShowers.Map map = CloudShowers.Make(view);
 
+                    // What the day count reckons the cells give here (CellOdds, rain over the shower's limit), beside what the cells give over that limit: the two are to be the same rule.
+                    double odds = 0.0;
+                    for (int at = 0; at < Conditions.Count; at++)
+                        odds += CellOdds.Of(ref view.New.Cells[at], view.Depth).Rain * Area(at / Conditions.Wide);
+                    Say("         the day count reckons rain over " + N(KindLimit.Shower, "0.00") + " over " + N(100 * odds / whole, "0.00") + " % (the cells " + N(100 * hard / whole, "0.00") + " %)");
+
                     all += share / whole;
                     allModel += meant / whole;
                     double by = share / Math.Max(meant, 1e-9);

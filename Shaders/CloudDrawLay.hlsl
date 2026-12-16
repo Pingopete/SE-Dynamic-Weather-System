@@ -1,0 +1,103 @@
+// The new drawing of the cloud: laying the two halves together (near-far-plan.md 2.3, 2.4 and pass 14). Owner: the joiner (the whole).
+// Put into the near rays' text (Sky.NearText) after Shaders/CloudDraw.hlsl and before Shaders/CloudDrawNear.hlsl, through the sky's //@ lines.
+//
+//   PSCutFill   the cut's lattice made whole: what the map's leaves added up into DrawCutSum, divided by its weight; where they lack weight,
+//               a cut that gives everything to the near rays (ripe 0); ripe is the least of the 3 x 3 corners round about
+//   LayFar      at one pixel: the map's far picture laid behind the near rays' cloud, as part 3 3.1 has it; called by OneTake (CloudDrawNear.hlsl)
+//
+// (In this first whole there is no PSLayNew of its own: the near rays' PSDraw, with OneTake calling LayFar, is the pass over the world.
+// It ends in PSDraw's own tail, so the rain, the air and the drops are laid as they always were.)
+
+Texture2D<float4> FarLight : register(t68);         // the map's far picture: light (amounts already through WalkTint) and hides, both times hides; added up by leaf weight
+Texture2D<float2> FarDistance : register(t69);      // hides x first, hides x middle, km from the camera now
+Texture2D<float4> DrawCutSum : register(t79);       // (PSCutFill alone) the leaves as the map added them up into the lattice
+
+float OneUpTo(float begins, float middle, float hides, float z);        // (CloudDrawNear.hlsl)
+
+// ---- the cut, made whole ----
+
+float4 DrawCutOne(int2 at)
+{
+    at = clamp(at, int2(0, 0), int2(drawGrid.xy) - 1);
+    float4 s = DrawCutSum.Load(int3(at, 0));
+    float lack = saturate(1.0 - s.w);
+    // (Weight a little over one where two leaves overlap at a border: taken as it is. What lacks is given to the near rays.)
+    float w = max(s.w, 1.0);
+    return float4((s.xy + lack * 2.2) / w, s.z / w, 1.0);
+}
+
+float4 PSCutFill(VOut i) : SV_Target0
+{
+    int2 at = int2(i.pos.xy);
+    float4 c = DrawCutOne(at);
+    float ripe = 1.0;
+    [unroll] for (int n = 0; n < 9; n++)
+        ripe = min(ripe, DrawCutOne(at + int2(n % 3 - 1, n / 3 - 1)).z);
+    return float4(c.xy, ripe, 1.0);
+}
+
+// ---- the far picture behind the near one ----
+
+// The share of the air on this line that lies in front of distance t (from the air grid; 0.5 where there is none).
+float DrawAirShare(float2 uv, float3 dir, float t)
+{
+    [branch] if (airGrid.y < 0.5)
+        return 0.5;
+    float2 airs = Meets(dir, AirTop());
+    [branch] if (!(airs.y >= airs.x && airs.y > 0.0))
+        return 0.5;
+    float begin = max(airs.x, 0.0), span = max(airs.y - begin, 1.0);
+    float2 ball = Meets(dir, ground.x);
+    float end = min(ball.y >= ball.x && ball.x > 0.0 ? ball.x : 1e9, airs.y);
+    float3 upTo = AirLight.SampleLevel(Smooth, float3(uv, (max(sqrt(saturate((t - begin) / span)) * airGrid.z, 1.0) - 0.5) / airGrid.z), 0).rgb;
+    float3 whole = AirLight.SampleLevel(Smooth, float3(uv, (max(sqrt(saturate((end - begin) / span)) * airGrid.z, 1.0) - 0.5) / airGrid.z), 0).rgb;
+    float3 weigh = float3(0.3, 0.5, 0.2);
+    return saturate(dot(upTo, weigh) / max(dot(whole, weigh), 1e-9));
+}
+
+// `cloud`: the near rays' cloud at this pixel, in front of what is solid there (light, hides); `share`: the share of the air in front of it;
+// `cloudAt`: how far off its middle is (m). The map's far cloud is put behind it: what it hides of the far one is hidden, ripe takes the
+// far one in only where the map has photographs to draw with (the near rays drew the rest), and what is solid in front of it cuts it.
+void LayFar(float2 pos, float2 uv, float3 dir, float solid, inout float4 cloud, inout float share, inout float cloudAt)
+{
+    [branch] if (cutUse.z < 0.5)
+        return;
+    int3 px = int3(pos, 0);
+    float4 far = FarLight.Load(px);
+    // (DEBUG, the joiner: drawShow 2 says why: red, no far cloud here; green, all of it behind something solid; blue, laid; white, not finite.)
+    [branch] if (cutUse.w > 1.5 && cutUse.w < 2.5)
+    {
+        // (R: ripe; G: the share in front of something solid (1: nothing solid); B: far.a. All 0 where not finite.)
+        float2 dd = FarDistance.Load(px) * 1000.0 / max(far.a, 1e-6);
+        float upTo = solid < 1e8 ? (dd.x < solid ? OneUpTo(dd.x, max(dd.y, dd.x), far.a, solid) : 0.0) : 1.0;
+        cloud = any(!isfinite(far)) ? 0.0 : float4(saturate(dd.x / min(solid, 2e5)), saturate(dd.y / min(solid, 2e5)), upTo, 1.0);
+        return;
+    }
+    // (DEBUG, the joiner: drawShow 3, the far cloud's own colour, as if it hid everything, and red where there is none.)
+    [branch] if (cutUse.w > 2.5 && cutUse.w < 3.5)
+    {
+        cloud = far.a <= 0.002 ? float4(0.05, 0, 0, 1) : float4(far.rgb / far.a, 1.0);
+        return;
+    }
+    [branch] if (far.a <= 0.002 || any(!isfinite(far)))
+        return;
+    float2 at = FarDistance.Load(px) * 1000.0 / far.a;      // first, middle (m)
+    float ripe = CutAt(pos).z;
+    float hides = 1.0 - pow(saturate(1.0 - far.a), ripe);
+    float4 f = float4(far.rgb * (hides / max(far.a, 1e-4)), hides);
+    [branch] if (solid < 1e8)
+        f *= at.x < solid ? OneUpTo(at.x, max(at.y, at.x), f.a, solid) : 0.0;
+    [branch] if (f.a <= 0.0005)
+        return;
+    float nearW = cloud.a, farW = (1.0 - cloud.a) * f.a;
+    share = (share * nearW + DrawAirShare(uv, dir, at.y) * farW) / max(nearW + farW, 1e-6);
+    cloudAt = (cloudAt * nearW + at.y * farW) / max(nearW + farW, 1e-6);
+    // (drawShow 1: the near rays' part blue and the map's orange, each as bright as it is.)
+    [branch] if (cutUse.w > 0.5 && cutUse.w < 1.5)
+    {
+        float nearLit = dot(cloud.rgb, float3(0.3, 0.5, 0.2)), farLit = dot(f.rgb, float3(0.3, 0.5, 0.2));
+        cloud.rgb = nearLit * float3(0.25, 0.45, 1.0);
+        f.rgb = farLit * float3(1.0, 0.55, 0.15);
+    }
+    cloud = float4(cloud.rgb + (1.0 - cloud.a) * f.rgb, 1.0 - (1.0 - cloud.a) * (1.0 - f.a));
+}
