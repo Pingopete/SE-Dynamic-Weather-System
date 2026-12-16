@@ -64,6 +64,13 @@ void LayFar(float2 pos, float2 uv, float3 dir, float solid, inout float4 cloud, 
         return;
     int3 px = int3(pos, 0);
     float4 far = FarLight.Load(px);
+    // (DEBUG, the joiner: drawShow 2 says why: red, no far cloud here; green, all of it behind something solid; blue, laid; white, not finite.)
+    [branch] if (cutUse.w > 1.5 && cutUse.w < 2.5)
+    {
+        float2 dd = FarDistance.Load(px) * 1000.0 / max(far.a, 1e-6);
+        cloud = any(!isfinite(far)) ? float4(1, 1, 1, 1) : far.a <= 0.002 ? float4(1, 0, 0, 1) : (solid < 1e8 && dd.x >= solid) ? float4(0, 1, 0, 1) : float4(0, 0, far.a, 1);
+        return;
+    }
     [branch] if (far.a <= 0.002 || any(!isfinite(far)))
         return;
     float2 at = FarDistance.Load(px) * 1000.0 / far.a;      // first, middle (m)
