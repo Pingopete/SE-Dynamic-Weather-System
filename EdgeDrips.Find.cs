@@ -24,7 +24,7 @@ namespace WeatherSurfaces
         public const float FloorNone = 1000f;
         internal const float Reach = 60f;                       // metres round the camera that edges are looked for in
         internal const float FallsFree = 1.1f;                  // an edge with something closer under it than this drips on nothing worth seeing
-        private const float Apart = 0.9f;                       // metres of edge to one that drips, with the setting at 1
+        private const float Apart = 0.6f;                       // metres of edge to one that drips, with the setting at 1
         private const float Along = 0.09f;                      // an edge that looks uphill by more than this (a sine) has its water go the other way
         internal const int EdgesMost = 1500;
 

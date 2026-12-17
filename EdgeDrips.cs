@@ -408,7 +408,7 @@ namespace WeatherSurfaces
 
                 PointsNow++;
                 float fades = MathHelper.Clamp((1f - away / Reach) * 4f, 0f, 1f);
-                float every = 0.7f + 1.6f * Share(Chance(edge.Seed, 12u, 0u, 0u));
+                float every = 0.4f + 1f * Share(Chance(edge.Seed, 12u, 0u, 0u));
                 double turns = _clock / every + Share(Chance(edge.Seed, 13u, 0u, 0u));
                 long from = (long)Math.Floor(turns - lands / every) - 1, to = (long)Math.Floor(turns + HangsFor / every);
                 for (long k = from; k <= to && LivesNow < LiveMost; k++)
