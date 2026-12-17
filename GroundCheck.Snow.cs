@@ -1,4 +1,7 @@
 using System;
+using System.Collections.Generic;
+using System.Drawing;
+using System.IO;
 using System.Linq;
 using VRageMath;
 
@@ -114,28 +117,14 @@ namespace WeatherSurfaces
             Judge(floorMild <= 0f && hillsMild >= 0.999f, "and where it freezes only from 300 m over the floor the same fall leaves the floor bare and the hills white: " + N(floorMild, "0.00") + " and " + N(hillsMild, "0.00"));
         }
 
+        // The lowest ground there can be in a cell. (Relief is from its lowest to its highest, and no ground lies under the planet's own low ground, which is 0.)
+        private static float FloorOf(GroundSurvey survey, int at) => Math.Max(survey.Height[at] - survey.Relief[at], 0f);
+
         // The whole made-up planet under a weak sun (Sun's heat at 0.4: it has no frost in its low country otherwise), after hours of weather from ground
         // that was bare at its beginning: how much of what is white is low country, and how low it goes.
         private static void Lowlands()
         {
-            float heat = WeatherState.ModelHeat;
-            GroundRecord.Store store;
-            try
-            {
-                WeatherState.ModelHeat = 0.4f;
-                Resolved.Fresh();
-                GroundRecord.Reset();
-                WeatherMap.SelfCheck(400, out _);
-                WeatherMap.ConditionsNow();
-                store = new GroundRecord.Store { Key = Planets.Now.Sky.Key, Radius = Planets.Now.Sky.Radius };
-                RunOn(store, Vector3.Up, 0, KeptBefore);
-            }
-            finally
-            {
-                WeatherState.ModelHeat = heat;
-                Resolved.Fresh();
-            }
-
+            GroundRecord.Store store = UnderSun(0.4f, Vector3.Up);
             GroundSurvey survey = GroundSurvey.Of(store.Key);
             GroundRecord.Picture shown = GroundRecord.Take();
             int white = 0, low = 0, cold = 0, bare = 0;
@@ -149,7 +138,7 @@ namespace WeatherSurfaces
                     {
                         int at = x + y * GroundRecord.Wide;
                         Vector3 way = Conditions.Way(x, y);
-                        float floor = survey.Height[at] - survey.Relief[at];
+                        float floor = FloorOf(survey, at);
                         least = Math.Min(least, floor);
                         if (GroundRecord.At(shown, way, floor).Snow < 0.9f)
                             continue;
@@ -164,7 +153,7 @@ namespace WeatherSurfaces
                     {
                         int at = x + y * GroundRecord.Wide;
                         Vector3 way = Conditions.Way(x, y);
-                        float floor = survey.Height[at] - survey.Relief[at];
+                        float floor = FloorOf(survey, at);
                         if (survey.Height[at] > median || !Conditions.WarmthAt(way, floor, out float warmth) || warmth > -4f || Conditions.At(way).Steady < 0.2f)
                             continue;
                         cold++;
@@ -179,6 +168,85 @@ namespace WeatherSurfaces
             {
                 GroundRecord.Give(shown);
             }
+        }
+
+        // Two hours of the planet's weather over ground that was bare, with Sun's heat at so much, standing at `place`.
+        private static GroundRecord.Store UnderSun(float heat, Vector3 place)
+        {
+            float kept = WeatherState.ModelHeat;
+            try
+            {
+                WeatherState.ModelHeat = heat;
+                Resolved.Fresh();
+                GroundRecord.Reset();
+                WeatherMap.SelfCheck(400, out _);
+                WeatherMap.ConditionsNow();
+                var store = new GroundRecord.Store { Key = Planets.Now.Sky.Key, Radius = Planets.Now.Sky.Radius };
+                RunOn(store, place, 0, KeptBefore);
+                return store;
+            }
+            finally
+            {
+                WeatherState.ModelHeat = kept;
+                Resolved.Fresh();
+            }
+        }
+
+        // How far over the planet's own radius the ground of the pictures lies (their ball has no heights of its own, only slopes).
+        private static float _standsAt;
+
+        // A piece of the planet's lowest country, drawn by the real overlay at the height it has: under the sun as it is, and under a weak one.
+        private static void Lowland_(SharpDX.Direct3D11.Device device, Func<Vector3D, Vector3D, float, int, byte[]> shoot, string folder)
+        {
+            var sun = Vector3.Normalize(new Vector3(0.55f, 0.35f, 0.62f));
+            var sheet = new List<KeyValuePair<string, Bitmap>>();
+            try
+            {
+                GroundRecord.Store store = UnderSun(0.4f, Vector3.Up);
+                GroundSurvey survey = GroundSurvey.Of(store.Key);
+                GroundRecord.Picture shown = GroundRecord.Take();
+                Vector3 place = Vector3.Zero;
+                float lowest = float.MaxValue;
+                for (int y = 0; y < GroundRecord.Tall; y++)
+                    for (int x = 0; x < GroundRecord.Wide; x++)
+                    {
+                        int at = x + y * GroundRecord.Wide;
+                        Vector3 way = Conditions.Way(x, y);
+                        float floor = FloorOf(survey, at);
+                        if (Vector3.Dot(way, sun) < 0.5f || floor > lowest || survey.Height[at] > 300f || GroundRecord.At(shown, way, floor).Snow < 0.95f
+                            || !Conditions.WarmthAt(way, floor, out float frost) || frost > -3f || Vector3.Dot(way, sun) <= Vector3.Dot(place, sun) && floor >= lowest)
+                            continue;
+                        lowest = floor;
+                        place = way;
+                    }
+
+                GroundRecord.Give(shown);
+                if (lowest == float.MaxValue)
+                {
+                    Judge(false, "there is no white low country in the light to draw");
+                    return;
+                }
+
+                double radius = store.Radius + lowest;
+                Vector3D from = (Vector3D)Beside(place, 0.0, -1500.0, (float)radius) * (radius + 350.0), to = (Vector3D)Beside(place, 0.0, 2500.0, (float)radius) * radius;
+                foreach (float heat in new[] { 1f, 0.4f })
+                {
+                    UnderSun(heat, place);
+                    GroundRecord.Send(device);
+                    Conditions.WarmthAt(place, lowest, out float warmth);
+                    _standsAt = lowest;
+                    sheet.Add(new KeyValuePair<string, Bitmap>("low country, Sun's heat " + N(heat) + ": " + N(warmth, "0") + " degrees on it", Whole(shoot(from, to, 65f, 0))));
+                    _standsAt = 0f;
+                }
+            }
+            finally
+            {
+                _standsAt = 0f;
+                Conditions.Clear();
+            }
+
+            Sheet(sheet, 2, Path.Combine(folder, "ground-lowland.png"));
+            Say("  ground-lowland.png: a piece of the lowest country, on its valley floor, under the sun as it is and under a weak one");
         }
 
         // The warmth that a thing is told of is the ground record's for that height.

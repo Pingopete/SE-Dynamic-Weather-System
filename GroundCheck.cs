@@ -1351,7 +1351,7 @@ namespace WeatherSurfaces
             put(1, right, 10f);
             put(2, above, 0f);
             put(3, ahead, 1f);
-            put(4, up, planet.Sky.Radius);
+            put(4, up, planet.Sky.Radius + _standsAt);
             put(5, Conditions.East(up), 0f);
             put(6, Conditions.North(up), 2f);
             put(7, sun, 1f);
@@ -1706,6 +1706,7 @@ namespace WeatherSurfaces
                         return took.Count == 0 ? "no steady clock" : N(took[took.Count / 2], "0.000") + " ms a picture of " + wide + " by " + tall;
                     };
                     Near_(device, shoot, time, folder);
+                    Lowland_(device, shoot, folder);
                 }
             }
         }

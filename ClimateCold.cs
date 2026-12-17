@@ -47,7 +47,7 @@ namespace WeatherSurfaces
                         double latitude = Math.Abs(Math.Asin(Math.Max(Math.Min(VRageMath.Vector3.Dot(Globe.Way(at % Globe.W, at / Globe.W), air.Sun.Axis), 1f), -1f))) * 180.0 / Math.PI;
                         if ((int)Math.Min(latitude / 10.0, 8.0) != band || (height[at] < low ? 0 : height[at] < high ? 1 : 2) != third)
                             continue;
-                        double area = Globe.Cos[at / Globe.W], floor = (told.Frost[at] - (height[at] - relief[at])) / degree;
+                        double area = Globe.Cos[at / Globe.W], floor = (told.Frost[at] - Math.Max(height[at] - relief[at], 0f)) / degree;
                         whole += area;
                         frost += floor < -0.5 ? area : 0.0;
                         warm += floor * area;
