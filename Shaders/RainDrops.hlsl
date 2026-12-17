@@ -292,6 +292,87 @@ float DropFar(float away, float own, out float least)
     return longer;
 }
 
+// What shines on a place `at` from the camera (`p`: the same, metres east, north and up of it).
+struct DropShone
+{
+    float3 sunlight, fromSky, fromGround, lamps;
+    float passes, sunOn;        // how much of the sun's light comes past the cloud there, and past everything
+};
+
+DropShone DropLitAt(float3 at, float3 p)
+{
+    float3 sunlight = DropSky.Load(int3(0, 16, 0)).rgb, fromSky = DropSky.Load(int3(1, 16, 0)).rgb, fromGround = DropSky.Load(int3(2, 16, 0)).rgb;
+    float passes = DropSky.SampleLevel(Smooth, clamp(8.0 + p.xy / fallsAt.w * 8.0, 0.5, 15.5) / float2(16.0, 17.0), 0).r;
+    float sunOn = passes;
+    [branch] if (tuneC.w > 0.5)
+        sunOn *= SunReaches(at);
+
+    float3 lamps = 0.0;
+    int count = (int)(falls4.y + 0.5);
+    [loop] for (int n = 0; n < count; n++)
+    {
+        float3 to = lampAt[n].xyz - at;
+        float far = length(to), reach = saturate(1.0 - far / max(lampAt[n].w, 0.01));
+        [branch] if (reach > 0.0)
+        {
+            float lights = reach * reach * (lampHue[n].w > -0.5 ? smoothstep(lampHue[n].w, lampHue[n].w + 0.12, dot(-to / max(far, 1e-3), lampAim[n].xyz)) : 1.0);
+            [branch] if (lights > 0.001 && fallHead.x > 0.5)
+                lights *= 1.0 - LampWalled(lampAt[n].xyz, at);
+            lamps += lampHue[n].rgb * lights;
+        }
+    }
+
+    DropShone on;
+    on.sunlight = sunlight;
+    on.fromSky = fromSky;
+    on.fromGround = fromGround;
+    on.lamps = lamps;
+    on.passes = passes;
+    on.sunOn = sunOn;
+    return on;
+}
+
+// How much of what is seen at a place is left of it by the rain and the air between it and the eye. `rains`: how hard it rains there.
+float DropLeft(float3 dir, float2 uv, float away, float rains)
+{
+    float thick = 0.0;
+    [branch] if (falls.z > 0.5)
+        thick = 0.5 * (rains + saturate(RainMap.SampleLevel(Smooth, 0.5, 0).r / max(tall.y, 0.01))) * tall.y * 1.2e-3 * 1.1 * lerp(1.0, trust2.x, trust.z);
+    float left = exp(-thick * away);
+    [branch] if (airGrid.y > 0.5)
+        left *= dot(AirShowsTo(dir, saturate(uv), away), float3(0.3, 0.5, 0.2));
+    return left;
+}
+
+// The light a drop of clear water sends to the eye. `turn`: a number of its own, 0 to 1; `gathers`: how much of what is straight behind it is seen through it.
+float3 DropWater(DropShone on, float3 dir, float away, float turn, float3 flashes, out float gathers)
+{
+    // A drop is clear water, with no colour or light of its own: what it shows is the world round it, through itself as
+    // through a lens (DropLens), and a little of it in its skin as in a mirror. Nearly all the light that comes to it goes
+    // on, none is made: so before an evenly bright cloud or sky a drop is as bright as what is round it, a little darker
+    // as often as a little brighter, and hard to see, which is how rain looks against grey. Before dark ground it shows
+    // bright, for it carries the sky's light down to the eye; and with the sun behind it, it glints.
+    //
+    // Of what comes through, some 88 parts in a hundred, a third is what is straight behind the drop (PSDrop reads that
+    // itself, bent and turned over) and the rest is the wide cone round it. Some 7 parts are the mirror in its skin,
+    // which shows the sky and what is round about. What the sun lights in it besides is small, unless one looks nearly
+    // towards the sun.
+    //
+    // The setting for how brightly drops show (falls2.w) goes between the view straight behind (0: the drop only bends
+    // what is seen through it) and all of this (1: a real drop), and past 1 makes the drop's own share stronger. Lamps and
+    // lightning are apart from it: a drop in a beam is lit from one side against the dark and throws the light back at the eye.
+    float under = 1.0 - 0.85 * trust2.y * (1.0 - on.passes);
+    float3 sky = on.fromSky * sunGives.rgb * (tuneG.x * under * 0.6);
+    float3 gathered = DropLens(dir, turn * 6.2831853, sky);
+    float3 sunDir = normalize(sun.xyz), glint = on.sunlight * sunGives.rgb * (on.sunOn * (0.015 + 0.25 * pow(saturate(dot(dir, sunDir)), 12.0)));
+    // (Drops close to are seen by what they bend, and how much light they carry is set low for them: falls2.w. Past eight metres the bending moves what is
+    // behind a drop by next to nothing, and with so little light of its own it was the very colour of what it fell before: there it carries two fifths of what a drop
+    // really does, all of that from twenty metres on, as much as far drops are to be seen: dropLight.w.)
+    float s = max(max(falls2.w, 0.0), 0.4 * dropLight.w * saturate((away - 8.0) / 12.0));
+    gathers = saturate(1.0 - s * (1.0 - 0.88 * 0.3));
+    return (gathered * (0.88 * 0.7) + lerp(gathered, sky, 0.5) * 0.07 + glint) * s + on.lamps * (0.9 * rainWay.w) + flashes * 0.5;
+}
+
 // The drop at one place of the field, if there is one to be seen. The tests are in order of what they cost.
 bool DropThere(uint2 lot, uint number, out Drop drop)
 {
@@ -394,36 +475,11 @@ bool DropThere(uint2 lot, uint number, out Drop drop)
 
     // ---- its light, worked out where it is ----
 
-    float3 sunlight = DropSky.Load(int3(0, 16, 0)).rgb, fromSky = DropSky.Load(int3(1, 16, 0)).rgb, fromGround = DropSky.Load(int3(2, 16, 0)).rgb;
-    float passes = DropSky.SampleLevel(Smooth, clamp(8.0 + p.xy / fallsAt.w * 8.0, 0.5, 15.5) / float2(16.0, 17.0), 0).r;
-    float sunOn = passes;
-    [branch] if (tuneC.w > 0.5)
-        sunOn *= SunReaches(at);
-
-    float3 lamps = 0.0;
-    int count = (int)(falls4.y + 0.5);
-    [loop] for (int n = 0; n < count; n++)
-    {
-        float3 to = lampAt[n].xyz - at;
-        float far = length(to), reach = saturate(1.0 - far / max(lampAt[n].w, 0.01));
-        [branch] if (reach > 0.0)
-        {
-            float lights = reach * reach * (lampHue[n].w > -0.5 ? smoothstep(lampHue[n].w, lampHue[n].w + 0.12, dot(-to / max(far, 1e-3), lampAim[n].xyz)) : 1.0);
-            [branch] if (lights > 0.001 && fallHead.x > 0.5)
-                lights *= 1.0 - LampWalled(lampAt[n].xyz, at);
-            lamps += lampHue[n].rgb * lights;
-        }
-    }
+    DropShone on = DropLitAt(at, p);
 
     // What is between the drop and the eye: the rain itself (evenly, by how hard it falls here and there), and the air.
     float3 dir = at / away;
-    float thick = 0.0;
-    [branch] if (falls.z > 0.5)
-        thick = 0.5 * (rains + saturate(RainMap.SampleLevel(Smooth, 0.5, 0).r / max(tall.y, 0.01))) * tall.y * 1.2e-3 * 1.1 * lerp(1.0, trust2.x, trust.z);
-    float left = exp(-thick * away);
-    [branch] if (airGrid.y > 0.5)
-        left *= dot(AirShowsTo(dir, saturate(uv), away), float3(0.3, 0.5, 0.2));
-    fades *= left;
+    fades *= DropLeft(dir, saturate(uv), away, rains);
 
     float3 flashes = Flashes(at) * ground.y, light;
     float gathers = 0.0;
@@ -433,35 +489,12 @@ bool DropThere(uint2 lot, uint number, out Drop drop)
         // the light that falls on it, from the sun where the sun reaches it and from the sky and the ground all round (less
         // under cloud), from lamps near by, and from lightning. Lit as the curtain of snow it is part of is lit, so the
         // flakes close by and the white wall they thicken into further off are one thing.
-        float under = 1.0 - 0.85 * trust2.y * (1.0 - passes);
-        light = (sunlight * (0.75 * sunOn) + (fromSky + fromGround) * (2.0 * under)) * (tuneG.x * 0.25 / 1.1) * sunGives.rgb + lamps * (1.4 * rainWay.w) + flashes * 0.6;
+        float under = 1.0 - 0.85 * trust2.y * (1.0 - on.passes);
+        light = (on.sunlight * (0.75 * on.sunOn) + (on.fromSky + on.fromGround) * (2.0 * under)) * (tuneG.x * 0.25 / 1.1) * sunGives.rgb + on.lamps * (1.4 * rainWay.w) + flashes * 0.6;
     }
     else
     {
-        // A drop is clear water, with no colour or light of its own: what it shows is the world round it, through itself as
-        // through a lens (DropLens), and a little of it in its skin as in a mirror. Nearly all the light that comes to it goes
-        // on, none is made: so before an evenly bright cloud or sky a drop is as bright as what is round it, a little darker
-        // as often as a little brighter, and hard to see, which is how rain looks against grey. Before dark ground it shows
-        // bright, for it carries the sky's light down to the eye; and with the sun behind it, it glints.
-        //
-        // Of what comes through, some 88 parts in a hundred, a third is what is straight behind the drop (PSDrop reads that
-        // itself, bent and turned over) and the rest is the wide cone round it. Some 7 parts are the mirror in its skin,
-        // which shows the sky and what is round about. What the sun lights in it besides is small, unless one looks nearly
-        // towards the sun.
-        //
-        // The setting for how brightly drops show (falls2.w) goes between the view straight behind (0: the drop only bends
-        // what is seen through it) and all of this (1: a real drop), and past 1 makes the drop's own share stronger. Lamps and
-        // lightning are apart from it: a drop in a beam is lit from one side against the dark and throws the light back at the eye.
-        float under = 1.0 - 0.85 * trust2.y * (1.0 - passes);
-        float3 sky = fromSky * sunGives.rgb * (tuneG.x * under * 0.6);
-        float3 gathered = DropLens(dir, vary.w * 6.2831853, sky);
-        float3 sunDir = normalize(sun.xyz), glint = sunlight * sunGives.rgb * (sunOn * (0.015 + 0.25 * pow(saturate(dot(dir, sunDir)), 12.0)));
-        // (Drops close to are seen by what they bend, and how much light they carry is set low for them: falls2.w. Past eight metres the bending moves what is
-        // behind a drop by next to nothing, and with so little light of its own it was the very colour of what it fell before: there it carries two fifths of what a drop
-        // really does, all of that from twenty metres on, as much as far drops are to be seen: dropLight.w.)
-        float s = max(max(falls2.w, 0.0), 0.4 * dropLight.w * saturate((away - 8.0) / 12.0));
-        gathers = saturate(1.0 - s * (1.0 - 0.88 * 0.3));
-        light = (gathered * (0.88 * 0.7) + lerp(gathered, sky, 0.5) * 0.07 + glint) * s + lamps * (0.9 * rainWay.w) + flashes * 0.5;
+        light = DropWater(on, dir, away, vary.w, flashes, gathers);
     }
 
     // The coloured view: green where it falls, red where blocks keep it off, blue where the ground does (magenta: both). Plainly seen against

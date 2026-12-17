@@ -1055,6 +1055,8 @@ namespace WeatherSurfaces
                 "For trying things out: where the drops seen falling are. With AUTO on (as it should be for play) each drop goes by the rain where it is, the volumes of rain falling from the clouds: none outside them. With AUTO off it rains everywhere round you, this much (0 to 1 of the heaviest rain), whatever the clouds are doing: set it to 1 for a downpour under a clear sky, to look at how roofs, rooms, caves and overhangs keep the drops off. Nothing else is changed by it: not the glass, the visor or the ground.");
             AddToggle(ref y, "Show what keeps the drops off", () => WeatherState.ShelterView, v => WeatherState.ShelterView = v,
                 "For trying things out: every drop and flake is drawn in a strong colour, and none is left out for being sheltered. Green: it falls there. Red: the blocks of a grid keep it off (a roof, a wall it has to come through, a ship over you). Blue: the ground keeps it off (a cave, an overhang, the lee of a cliff). So the dry places are seen in the world as red and blue, slanting the way the drops slant, and a gap in a roof shows as green inside the red. Best with Rain round you by hand at 1. Turn it off to play.");
+            AddSlider(ref y, "Drips from edges (x)", 0f, 4f, 2, () => WeatherState.EdgeDrips, v => WeatherState.EdgeDrips = v, 1f, null,
+                "How many drops fall from the lower edges of roofs, bridges, ships and overhanging rock, where the dry place under them ends. Each spot on an edge drips in its own time, always from the same place; more of them drip in heavy rain, and when the rain is over they go on for some minutes, fewer and fewer. 1 is about one spot to each metre of edge, 0 is none, 4 is about four to a metre. They are seen within sixty metres of you, look like the falling drops and lean with the wind. They cost next to nothing.");
             AddSlider(ref y, "Drop size with distance", 0.1f, 6f, 2, () => WeatherState.RainStreakGrow, v => WeatherState.RainStreakGrow = v, 2.2315f, null,
                 "How wide drops are drawn as they get further off. A real drop is a couple of millimetres across, which a few metres away is already less than a pixel: so a drop is never drawn thinner than about a pixel for its distance, and is drawn fainter by as much, so that far rain is a fine even veil and does not sparkle. This scales that least width. Higher, and far rain is made of thicker streaks, plainer to see; lower, and it is finer. Drops close to are their true size either way (see Drop thickness).");
             AddSlider(ref y, "Dense rain distance (m)", 5f, 40f, 0, () => WeatherState.RainStreakClose, v => WeatherState.RainStreakClose = v, 5f, null,
@@ -1400,6 +1402,7 @@ namespace WeatherSurfaces
             sb.AppendLine(WindSound.Status);
             sb.AppendLine(RainSound.Status);
             sb.AppendLine(Sky.FallsStatus);
+            sb.AppendLine(EdgeDrips.Status);
             sb.AppendLine(Lightning.Status);
             sb.AppendLine(ShelterFeed.RoomStatus);
             sb.AppendLine(RainStops.Status);

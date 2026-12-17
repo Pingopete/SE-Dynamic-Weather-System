@@ -576,6 +576,7 @@ namespace WeatherSurfaces
             Number("dropsHand", nameof(WeatherState.DropsHand), () => WeatherState.DropsHand, v => WeatherState.DropsHand = v, 1f, 0f, 1f).Slider(MenuPage.Precipitation, "Rain round you", 0f, 1f, 2).AutoBy(nameof(WeatherState.DropsAuto));
             Number("dropsAmount", nameof(WeatherState.DropsAmount), () => WeatherState.DropsAmount, v => WeatherState.DropsAmount = v, 1f, 0f, 10f).Slider(MenuPage.Precipitation, "Drops in the air (x)", 0f, 10f, 2).In("x");
             Number("dropsFarLong", nameof(WeatherState.DropsFarLong), () => WeatherState.DropsFarLong, v => WeatherState.DropsFarLong = v, 1f, 0f, 3f).Slider(MenuPage.Precipitation, "Far drops plainer (x)", 0f, 3f, 2).In("x");
+            Number("edgeDrips", nameof(WeatherState.EdgeDrips), () => WeatherState.EdgeDrips, v => WeatherState.EdgeDrips = v, 1f, 0f, 4f).Slider(MenuPage.Precipitation, "Drips from edges (x)", 0f, 4f, 2).In("x");
             Number("rainFill", nameof(WeatherState.RainFill), () => WeatherState.RainFill, v => WeatherState.RainFill = v, 1.3f, 0f, 5f).Slider(MenuPage.Precipitation, "Rain past the drops (x)", 0f, 5f, 2).In("x");
             Switch("flakesAuto", nameof(WeatherState.FlakesAuto), () => WeatherState.FlakesAuto, v => WeatherState.FlakesAuto = v, true);
             Number("flakesHand", nameof(WeatherState.FlakesHand), () => WeatherState.FlakesHand, v => WeatherState.FlakesHand = v, 1f, 0f, 1f).Slider(MenuPage.Precipitation, "Snow round you", 0f, 1f, 2).AutoBy(nameof(WeatherState.FlakesAuto));

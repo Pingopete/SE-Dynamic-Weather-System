@@ -19,6 +19,8 @@ namespace WeatherSurfaces
         //   TestDropStep  seconds of rain between one measured frame and the next (TestFlicker).
         //   TestNoDrops   1: none are drawn, with all else as it is with them (for tools\fault-check.ps1).
         //   TestShelterView 1: the coloured view of what keeps the drops off (as the setting shelterView), every drop drawn green, red or blue.
+        //   TestDrips     how wet the edges of the roof of TestRoof are, 0 to 1: drops fall from them (EdgeDrips.cs), with or without TestRain.  TestDripsAt  seconds: another moment of it.
+        public static float TestDrips = 0f, TestDripsAt = 0f;
         public static float TestShelterView = 0f;
         public static float TestNoDrops = 0f, TestDropsTrue = 0f, TestFly = 0f, TestFlyUp = 0f, TestFlyAside = 0f, TestFallen = 0f, TestShower = 0f, TestShowerWide = 15f, TestLamp = 0f, TestDropStep = 0.0166667f;
 
@@ -107,6 +109,30 @@ namespace WeatherSurfaces
 
             FallShadow.Send(device, context, state);
             FallShadow.Bind(context.PixelShader);
+            _testState = state;
+        }
+
+        private static FallShadow.State _testState;
+
+        // The drips of the made-up roof: the edges found as in the game, at a moment of the clock. (Of rock there is no body here to be read, only its map: shelter-check has that.)
+        private static bool TestDripsFind(Vector3[] axes, Vector3 flow, Vector2 lens, float seconds)
+        {
+            if (TestDrips <= 0f || _testState == null)
+                return false;
+            List<EdgeDrips.Edge> edges = EdgeDrips.Find(_testState, null, axes[2], Math.Max(WeatherState.EdgeDrips, 0f));
+            for (int n = 0; n < edges.Count; n++)
+            {
+                EdgeDrips.Edge edge = edges[n];
+                edge.Sure = true;       // (the made-up blocks have no model to be asked)
+                edges[n] = edge;
+            }
+
+            Vector3 goes = axes[0] * flow.X + axes[1] * flow.Y + axes[2] * flow.Z;
+            EdgeDrips.Put(EdgeDrips.Made(edges, _testState, goes), TestDrips, flow, 1000.0 + TestDripsAt + seconds);
+            int live = EdgeDrips.Drop(_testState, axes[0], axes[1], axes[2], new Vector3(_testData.Right.X, _testData.Right.Y, _testData.Right.Z), new Vector3(_testData.Up.X, _testData.Up.Y, _testData.Up.Z),
+                -new Vector3(_testData.Back.X, _testData.Back.Y, _testData.Back.Z), lens);
+            _fallsSaid += string.Format(CultureInfo.InvariantCulture, "\n  drips from edges: {0} places, {1} in sight, {2} drops", edges.Count, EdgeDrips.PointsNow, live);
+            return live > 0;
         }
 
 
@@ -227,7 +253,7 @@ namespace WeatherSurfaces
         // The drops themselves, over the finished picture, as DrawHeld does it.
         private static void TestDropsRun(Device device, DeviceContext context, Resolved use, Texture2D picture, RenderTargetView target, ShaderResourceView solid, int kept, Vector2 lens, Vector3[] axes, int shot)
         {
-            if (TestRain <= 0f || TestNoDrops > 0.5f || Faults.Holds(Faults.Drops))
+            if (TestRain <= 0f && TestDrips <= 0f || TestNoDrops > 0.5f || Faults.Holds(Faults.Drops))
                 return;
 
             float snow = MathHelper.Clamp(TestSnow, 0f, 1f);
@@ -267,8 +293,11 @@ namespace WeatherSurfaces
                 East = axes[0], North = axes[1], Up = axes[2],
                 Pictures = true,
                 ShelterView = WeatherState.ShelterView || TestShelterView > 0.5f,
-
+                Drips = TestDripsFind(axes, flow, lens, shot * TestDropStep),
             };
+            _dripsCamera = fly;
+            if (want.Drips && !EdgeDrips.MadeFor(device))
+                EdgeDrips.Create(device, Text);
 
             ShaderResourceView[] lines = KeptLines(kept);
             if (TestTime > 0.5f && shot == 0)
@@ -290,6 +319,16 @@ namespace WeatherSurfaces
                         double all = TestTook(device, context, () => DropsRun(device, context, into, ref want, solid, behindView, null, null, lines));
                         double copy = TestTook(device, context, () => context.CopyResource(scrap, behind));
                         _fallsSaid += string.Format(CultureInfo.InvariantCulture, "\n    all of it in a picture of {0}: {1:0.000} ms, and the copy of the picture {2:0.000}", kind, all, copy);
+                        if (want.Drips)
+                        {
+                            RainDrops.Wanted without = want;
+                            without.Drips = false;
+                            double less = TestTook(device, context, () => DropsRun(device, context, into, ref without, solid, behindView, null, null, lines));
+                            RainDrops.Wanted only = want;
+                            only.Many = 0f;
+                            double alone = TestTook(device, context, () => DropsRun(device, context, into, ref only, solid, behindView, null, null, lines));
+                            _fallsSaid += string.Format(CultureInfo.InvariantCulture, "; without the drips from edges {0:0.000}, so they take {1:0.000}; only they, with no rain falling, {2:0.000}", less, all - less, alone);
+                        }
                     }
                 }
             }

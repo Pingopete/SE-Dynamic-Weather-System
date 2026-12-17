@@ -61,6 +61,7 @@ namespace WeatherSurfaces
         public static readonly Part RainTops = new Part(16, "Ground over the rain", "drops are seen falling in caves and under overhangs");
         public static readonly Part Shadow = new Part(31, "What keeps the rain off", "rain goes through roofs and into caves");
         public static readonly Part Drops = new Part(18, "Falling drops", "no rain or snow is seen falling close by");
+        public static readonly Part EdgeDrips = new Part(35, "Drips from edges", "no water drips from the edges of roofs and rocks");
         public static readonly Part NearRays = new Part(22, "Rays of the cloud where they are needed", "the cloud is drawn with an even, coarse spacing of rays");
         public static readonly Part CloudMap = new Part(23, "The planet's map of far cloud", "near rays draw the far cloud too");
         public static readonly Part FarPlanets = new Part(25, "Far planets", "other planets are seen without air and cloud, and ours goes out at once at six radii");
@@ -69,7 +70,7 @@ namespace WeatherSurfaces
         public static readonly Part VisorDrops = new Part(27, "Drops on the visor", "no drops are seen on the visor");
         public static readonly Part OverPicture = new Part(28, "What is laid over the finished picture", "no visor, and no cloud or rain of ours, is drawn");
 
-        public static readonly Part[] All = { LightVolume, AirGrid, Clouds, SunShadow, Model, Ground, GroundRecord, Showers, RainTops, RainStops, Shadow, Drops, WorldKeeping, NewClouds, NewModel, NearRays, CloudMap, FarPlanets, GlassDrops, VisorDrops, OverPicture };
+        public static readonly Part[] All = { LightVolume, AirGrid, Clouds, SunShadow, Model, Ground, GroundRecord, Showers, RainTops, RainStops, Shadow, Drops, EdgeDrips, WorldKeeping, NewClouds, NewModel, NearRays, CloudMap, FarPlanets, GlassDrops, VisorDrops, OverPicture };
 
         // The waits before a part is tried again by itself: after its first stop and after its second.
         private const double FirstWait = 5.0, SecondWait = 30.0;

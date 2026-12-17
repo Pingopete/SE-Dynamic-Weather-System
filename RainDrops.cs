@@ -89,6 +89,7 @@ namespace WeatherSurfaces
             public int Wide, Tall;          // the picture, pixels
             public Vector3 East, North, Up;
             public bool Pictures;           // the pictures of the cloud, the rain and the air on each line are to hand
+            public bool Drips;              // there are drops from edges to be drawn besides (EdgeDrips.Lives)
             public bool ShelterView;        // every drop drawn, coloured by what keeps it off (WeatherState.ShelterView)
         }
 
@@ -130,6 +131,9 @@ namespace WeatherSurfaces
         /// <summary>How fast the drops go through the world just now, metres a second east, north and up: what the blocks that keep them off are walked through by (Sky.NoteFalls).</summary>
         internal static Vector3 Flow => _flow;
 
+        /// <summary>And how fast the camera goes, likewise.</summary>
+        internal static Vector3 Speed => _speed;
+
         /// <summary>For pictures outside the game: the camera's place in the field, how fast it and the drops go.</summary>
         internal static void Put(Vector3D at, Vector3 flow, Vector3 speed)
         {
@@ -140,11 +144,17 @@ namespace WeatherSurfaces
         }
 
         // How far a drop, and a flake, going past at such a speed is seen drawn out in one look, metres. (A drop never less than a few centimetres, unless it hardly goes past at all.)
-        private static float DrawnOut(float speed, float setting)
+        internal static float DrawnOut(float speed, float setting)
         {
             float least = MathHelper.Clamp(speed * 0.5f, 0f, 1f);
             return MathHelper.Clamp(Math.Max(HeldBack(speed * Look, Longest), 0.15f * least) * setting, 0.05f * least, 5f);
         }
+
+        /// <summary>How far a drop going past so fast is really seen drawn out in one look, metres.</summary>
+        internal static float InOneLook(float speed) => HeldBack(speed * Look, Longest);
+
+        /// <summary>The least half width anything falling is drawn with, for each metre it is off.</summary>
+        internal static float LeastWide(in Wanted want) => Math.Max(2f * want.Lens.Y / Math.Max(want.Tall, 1), 0.0011f * want.Grows);
 
         private static float FlakeDrawnOut(float speed)
         {
@@ -284,7 +294,7 @@ namespace WeatherSurfaces
             float longest = Math.Max(drop, HeldBack(speed * Look, Longest) * want.FarLong);
             frame.Light = new Vector4(fewer, 0.3f, longest, Math.Min(want.FarLong, 2f));
             // (The least half width: a whole pixel, so that the parts of a drop that fall in neighbouring pixels always come to as much, and it neither crawls nor sparkles as it goes by.)
-            frame.Wide = new Vector4(dropWide, flakeWide, Math.Max(2f * want.Lens.Y / Math.Max(want.Tall, 1), 0.0011f * want.Grows), want.Shown);
+            frame.Wide = new Vector4(dropWide, flakeWide, LeastWide(want), want.Shown);
             frame.Sway = new Vector4((float)_swayOne, (float)_swayTwo, 1f / Math.Max(want.Wide, 1), 1f / Math.Max(want.Tall, 1));
             frame.Most = DropsMost;
             frame.Lots = LotsMost;
@@ -372,7 +382,7 @@ namespace WeatherSurfaces
         /// <summary>The shaders' text: the sky's own (of either weather), and the drops' after it. Put together once for each.</summary>
         private static readonly Dictionary<string, string> Texts = new Dictionary<string, string>();
 
-        private static string TextOf(string sky)
+        internal static string TextOf(string sky)
         {
             lock (Texts)
                 return Texts.TryGetValue(sky, out string text) ? text : Texts[sky] = After(sky);
@@ -568,6 +578,23 @@ namespace WeatherSurfaces
             context.OutputMerger.SetBlendState(null);
         }
 
+        /// <summary>What the light of a drop goes by, on the compute stage for the drops from edges (EdgeDrips.Light), and off it again. After Begin and Gather.</summary>
+        internal static void Lend(ComputeShaderStage card, bool on)
+        {
+            card.SetConstantBuffer(1, on ? _frame : null);
+            card.SetShaderResource(72, on ? _skyView : null);
+            card.SetShaderResource(74, on ? _wideView : null);
+        }
+
+        /// <summary>The drawing of a drop, with other strips than the rain's own.</summary>
+        internal static void DrawWith(DeviceContext context, VertexShader strip)
+        {
+            context.OutputMerger.SetBlendState(_over);
+            context.VertexShader.Set(strip);
+            context.PixelShader.Set(_draw);
+            context.PixelShader.SetConstantBuffer(1, _frame);
+        }
+
         /// <summary>For pictures outside the game: how the levels were set out on the last frame.</summary>
         internal static string Said()
         {
@@ -625,7 +652,7 @@ namespace WeatherSurfaces
         }
 
         // The drops of this frame of the game, over the finished picture: `_shownView` is the copy of it. `kept`: which of the kept pictures of the cloud, the rain and the air is this frame's, under 0 if there is none.
-        private static void DropsFall(Device device, RenderTargetView target, ref Constants data, int width, int height, ShaderResourceView depth, ShaderResourceView maps, Buffer mapSettings, int kept)
+        private static void DropsFall(Device device, RenderTargetView target, ref Constants data, int width, int height, ShaderResourceView depth, ShaderResourceView maps, Buffer mapSettings, int kept, bool drips)
         {
             var want = new RainDrops.Wanted
             {
@@ -646,6 +673,7 @@ namespace WeatherSurfaces
                 North = new Vector3(_fallsNorth.X, _fallsNorth.Y, _fallsNorth.Z),
                 Up = new Vector3(_fallsUp.X, _fallsUp.Y, _fallsUp.Z),
                 Pictures = kept >= 0,
+                Drips = drips,
             };
             DropsTried(device, _context, target, ref want, depth, _shownView, maps, mapSettings, kept < 0 ? null : KeptLines(kept));
         }
@@ -715,14 +743,19 @@ namespace WeatherSurfaces
                     card.SetShaderResource(8, maps);
                 }
 
-                RainDrops.Find(context);
+                bool rain = want.Many > 0.001f, drips = want.Drips && DripsLight(context, want);
+                if (rain)
+                    RainDrops.Find(context);
 
                 context.OutputMerger.SetRenderTargets(target);
                 context.Rasterizer.SetViewport(0, 0, want.Wide, want.Tall);
                 context.VertexShader.SetConstantBuffer(0, _constants);
                 context.PixelShader.SetShaderResource(1, depth);
                 context.PixelShader.SetShaderResource(13, seen);
-                RainDrops.Draw(context);
+                if (rain)
+                    RainDrops.Draw(context);
+                if (drips)
+                    EdgeDrips.Draw(context);
             }
             finally
             {
@@ -762,6 +795,6 @@ namespace WeatherSurfaces
             RainDrops.Release();
         }
 
-        private static readonly int[] DropSlots = { 1, 5, 8, 15, 18, 19, 20, 22, 25, 30, 31, 32, 70, 72, 74 };
+        private static readonly int[] DropSlots = { 1, 5, 8, 15, 18, 19, 20, 22, 25, 30, 31, 32, 70, 72, 74, 75 };
     }
 }

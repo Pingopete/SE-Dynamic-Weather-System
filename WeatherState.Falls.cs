@@ -20,6 +20,9 @@ namespace WeatherSurfaces
         // How many times its own thickness is added to the drawn rain just past where the drops end (Filled in Sky.cs).
         public static float RainFill = 1.3f;
 
+        // Drops that fall from the edges of roofs and rocks (EdgeDrips.cs): how many of the edges' points drip, 1: about one to a metre. 0: none.
+        public static float EdgeDrips = 1f;
+
         // Flakes in the air: the same for snow.
         public static bool FlakesAuto = true;
         public static float FlakesHand = 1f;

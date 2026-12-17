@@ -18,6 +18,7 @@ namespace WeatherSurfaces
             public float Part;          // how large a piece of the edge it stands for, metres: the true edge is no further from At than that
             public float Floor;         // metres straight down to the ground under it, or FloorNone if that is not known
             public uint Seed;           // its own number, the same each time it is found
+            public bool Sure;           // the very face of it is known (EdgeDrips.Face.cs), or looking for that came to nothing
         }
 
         public const float FloorNone = 1000f;
@@ -65,9 +66,16 @@ namespace WeatherSurfaces
                 {
                     var from = (Vector3)(lip.At - state.CameraThen);
                     float away = from.Length();
-                    if (away > Reach || Share(lip.Seed) > Keeps(lip.Part, many, away) || over.Solid(from) || over.PastBlocks(from + lip.Out * 0.3f) < 0.5f)
+                    float keeps = Keeps(lip.Part, many, away);
+                    if (away > Reach || Share(Own(lip.Seed, 0)) > keeps || over.Solid(from) || over.PastBlocks(from + lip.Out * 0.3f) < 0.5f)
                         continue;
-                    found.Add(new Edge { At = lip.At, Out = lip.Out, Part = 0f, Floor = lip.Floor, Seed = Chance(lip.Seed, 77u, 0u, 0u) });
+                    Vector3 along = Vector3.Cross(lip.Out, up);
+                    for (int more = 0; more < PartMost; more++)
+                    {
+                        uint seed = Own(lip.Seed, more);
+                        if (Share(seed) <= keeps - more)
+                            found.Add(new Edge { At = lip.At + (Vector3D)along * ((Share(Chance(seed, 3u, 1u, 4u)) - 0.5) * lip.Part), Out = lip.Out, Floor = lip.Floor, Seed = seed, Sure = true });
+                    }
                 }
             }
 
@@ -85,7 +93,15 @@ namespace WeatherSurfaces
             return found;
         }
 
-        // The parts of one grid: six hundredths of a large cell each way, or an eighth of a metre of a small one.
+        // The numbers of the points of one piece of an edge: as a rule there is one at the most, and with the setting high there are some.
+        private const int PartMost = 5;
+
+        private static uint Own(uint seed, int more)
+        {
+            return Chance(seed, (uint)more, 77u, 5u);
+        }
+
+        // The parts of one grid: six tenths of a metre each way of a large one, or an eighth of a metre of a small one.
         private static void OfGrid(FallShadow.State state, int which, FallShadow.Asker over, Vector3 up, float many, List<Edge> found)
         {
             FallShadow.Grid grid = state.Grids[which];
@@ -150,11 +166,19 @@ namespace WeatherSurfaces
                         if (level(p + side) != 0 || level(p + side + falls) != 0 || level(p - side + falls) != 0)
                             continue;
 
-                        uint seed = Chance(seedOf, (uint)p.X | (uint)p.Y << 16, (uint)p.Z | (uint)(side.X * 9 + side.Y * 3 + side.Z + 16) << 16, 5u);
+                        // Nor where the next part along the edge is lower: the water runs on along it, down the side of a sloping roof to its foot.
+                        Vector3I next = new Vector3I(side.Y * falls.Z - side.Z * falls.Y, side.Z * falls.X - side.X * falls.Z, side.X * falls.Y - side.Y * falls.X);
+                        if (level(p + next + falls) >= 2 || level(p - next + falls) >= 2)
+                            continue;
+
+                        // (Its number goes by its place in the grid, not in the piece of it that is known just now.)
+                        Vector3I its = p + grid.Min * 4;
+                        uint seed = Chance(seedOf, (uint)its.X, (uint)its.Y, (uint)its.Z ^ (uint)(side.X * 9 + side.Y * 3 + side.Z + 16) << 24);
                         Vector3 local = (((Vector3)p + 0.5f) * 0.25f - 0.5f + (Vector3)grid.Min) * size;
                         var from = (Vector3)(Vector3D.Transform((Vector3D)local, world) - state.CameraThen);
                         float away = from.Length();
-                        if (away > reach || Share(seed) > Keeps(part, many, away))
+                        float keeps = Keeps(part, many, away);
+                        if (away > reach || Share(Own(seed, 0)) > keeps)
                             continue;
 
                         bool clear = true;
@@ -172,13 +196,20 @@ namespace WeatherSurfaces
                             continue;
 
                         // Somewhere along its own piece of the edge, at the foot of its outer side.
-                        Vector3 along = Vector3.Cross((Vector3)side, (Vector3)falls);
-                        Vector3 at = local + (Vector3)side * (part * 0.5f) + (Vector3)falls * (part * 0.5f) + along * ((Share(Chance(seed, 3u, 1u, 4u)) - 0.5f) * part);
-                        found.Add(new Edge
+                        Vector3 along = (Vector3)next;
+                        Vector3 at = local + (Vector3)side * (part * 0.5f) + (Vector3)falls * (part * 0.5f);
+
+                        // (A wall that stands on the ground has an edge at its foot, with nothing solid of a block under it.)
+                        float floor = over.OverGround((Vector3)(Vector3D.Transform((Vector3D)at, world) - state.CameraThen));
+                        if (floor < FallsFree)
+                            continue;
+                        for (int more = 0; more < PartMost; more++)
                         {
-                            Grid = grid.Id, At = at, Out = (Vector3)side, Part = part, Seed = seed,
-                            Floor = over.OverGround((Vector3)(Vector3D.Transform((Vector3D)at, world) - state.CameraThen)),
-                        });
+                            uint own = Own(seed, more);
+                            if (Share(own) <= keeps - more)
+                                found.Add(new Edge { Grid = grid.Id, At = at + along * ((Share(Chance(own, 3u, 1u, 4u)) - 0.5f) * part), Out = (Vector3)side, Part = part, Seed = own, Floor = floor });
+                        }
+
                         break;      // (a corner drips once)
                     }
                 }

@@ -3944,6 +3944,7 @@ float4 PSVolumeCopy(VOut i) : SV_Target
                 ShadersOf(one, into);
             into.Add(new[] { NewText, "PSRainDust", "ps_5_0" });      // (the dust in the air: DustAir.hlsl)
             RainDrops.Shaders(NewText, into);
+            EdgeDrips.Shaders(NewText, into);
             ConditionsCard.Shaders(into);
             CloudMaps.Shaders(into);
             CloudShade.Shaders(into);
@@ -5244,7 +5245,7 @@ float4 PSVolumeCopy(VOut i) : SV_Target
                 // lighting looks up in it whatever lies the way a surface mirrors (see ShaderOverride, WS_AmbientSpecular).
                 // It is the picture already drawn, at its full size, so a puddle shows the clouds as sharply as the sky does.
                 // And for the drops seen falling, which are drawn after it, to bend.
-                bool dropping = DropsWanted(device), mirrored = WeatherState.SkyLight > 0.00001f && WeatherState.SkyMirror > 0.001f, copied = false;
+                bool drips = DripsWanted(device, data), dropping = DropsWanted(device) | drips, mirrored = WeatherState.SkyLight > 0.00001f && WeatherState.SkyMirror > 0.001f, copied = false;
                 _shownReady = false;
                 if ((mirrored || dropping) && !_shownFailed)
                 {
@@ -5297,7 +5298,7 @@ float4 PSVolumeCopy(VOut i) : SV_Target
                 // Rain and snow falling close by (RainDrops.cs).
                 if (dropping && copied)
                 {
-                    DropsFall(device, target, ref data, width, height, depth, mapped ? maps : null, mapped ? mapSettings : null, cloud && !drawnNew ? into : -1);
+                    DropsFall(device, target, ref data, width, height, depth, mapped ? maps : null, mapped ? mapSettings : null, cloud && !drawnNew ? into : -1, drips);
                     GpuTime.Close(_context, "rain and snow falling close by");
                 }
 
@@ -6069,7 +6070,7 @@ float4 PSVolumeCopy(VOut i) : SV_Target
                 WeatherState.RainStreaksAround = scale;
                 FallsNear = !bare && asMany > 0f && (byHand ? hand > 0f : falling.SeenFalling)
                     && (byHand || _hereTicks == 0 || System.Diagnostics.Stopwatch.GetTimestamp() - _hereTicks >= System.Diagnostics.Stopwatch.Frequency || _hereAround > 0.002f);
-                _nearLamps = scale > 0f ? Math.Min(Lights.Copy(NearLamps), 8) : 0;
+                _nearLamps = scale > 0f || EdgeDrips.LivesNow > 0 ? Math.Min(Lights.Copy(NearLamps), 8) : 0;
                 _fallsShown += (scale - _fallsShown) * Math.Min(1f, seconds * 3f);
                 if (_fallsShown < 0.003f && scale <= 0f)
                     _fallsShown = 0f;
@@ -6114,6 +6115,7 @@ float4 PSVolumeCopy(VOut i) : SV_Target
                 // easing into a gust): so the edge of a dry place slants as the drops at it slant, in a gust too. (It used to be put together
                 // apart from that, from the lean as the rain map has it, and in a gust the two differed for a second or so.)
                 FallShadow.Give(RainDrops.Flow);
+                DripsWeather(bare, RainDrops.Flow, RainDrops.Speed, east, north, up, seconds);
 
 
                 _falls = new Vector4(_lean.X, _lean.Y, _fallsFollow ? 1f : 0f, _fallsShown);
@@ -8779,6 +8781,7 @@ private static readonly int[][] PixelOrder = MakeOrders(8);
             ConditionsCard.Release();
             TestBehindDone();
             RainDrops.Release();
+            EdgeDrips.Release();
             VolumeRelease();
             ShapeRelease();
             Dispose(ref _shapeShader);
@@ -8865,6 +8868,7 @@ private static readonly int[][] PixelOrder = MakeOrders(8);
             Faults.Clear(Faults.AirGrid);
             Faults.Clear(Faults.NewClouds);
             Faults.Clear(Faults.Drops);
+            Faults.Clear(Faults.EdgeDrips);
             Faults.Clear(Faults.NearRays);
             Faults.Clear(Faults.CloudMap);
         }
