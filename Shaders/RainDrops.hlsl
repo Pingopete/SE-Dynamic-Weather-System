@@ -25,11 +25,11 @@
 
 #define DROP_SIDE 33        // bricks to a level each way, the camera's own in the middle of them
 #define DROP_HALF 16
-#define DROP_LOT 128        // how many places one group of the second pass goes over
+#define DROP_LOT 256        // how many places one group of the second pass goes over (a power of two, 1024 at the most: CSDropBricks writes it in ten bits)
 
 cbuffer DropFrame : register(b1)
 {
-    float4 dropGo;          // xyz: the way a drop goes past the camera, along the world's axes, length 1; w: how far off the full number of drops reaches, metres
+    float4 dropGo;          // xyz: the way a drop goes past the camera, along the world's axes, length 1; w: how far off the full number of drops reaches, metres (as the far ones are reckoned; every drop close by is there out to dropReach[0].x, which can be more)
     float4 dropLong;        // how far a drop (x) and a flake (y) goes in one look, metres; how far a drop goes in one look for one who stands still (z), metres; how much fainter a flake (w) is for being drawn out so far
     float4 dropWide;        // half as wide as a drop (x) and a flake (y) is, metres; the least half width either is drawn with, for each metre it is off (z); how strongly they are drawn (w)
     float4 dropSway;        // xy: how far through their swaying the flakes are, as angles; zw: one over the size of the picture in pixels
@@ -39,7 +39,7 @@ cbuffer DropFrame : register(b1)
     float4 dropLight;       // x: what share of the drops is drawn for the speed alone (as dropFewer.x, before what is left out for the picture's sake); y: the faintest a drop drawn out long is made; z: how long at the most one further off is drawn, metres; w: how much of the light of a real drop it is given, 1 for two fifths of it
     int4 dropBrick[12];     // for each level: the brick of the field the camera is in
     float4 dropHere[12];    // xyz: where in that brick the camera is, metres east, north and up; w: the side of a brick, metres
-    float4 dropReach[12];   // x: the nearest distance at which a drop of this level is given up, metres (the furthest is twice that); y: as far as any of it is looked for; z: how many places a brick has in the heaviest rain
+    float4 dropReach[12];   // x: the nearest distance at which a drop of this level is given up, metres (the furthest is twice that); y: as far as any of it is looked for; z: how many places a brick has in the heaviest rain; w: how steeply they are given up with the distance (1: by its square. More in the first level, where every drop is there further out than that comes to)
 };
 
 // A drop to be drawn.
@@ -303,7 +303,7 @@ bool DropThere(uint2 lot, uint number, out Drop drop)
     float2 own = float2(chance.w & 0xFFFF, chance.w >> 16) * (1.0 / 65536.0);
 
     // Near enough: by this drop's own distance, and by how far off drops are drawn at all.
-    float away = length(p), gone = dropReach[level].x / sqrt(1.0 - 0.75 * own.x);
+    float away = length(p), steep = dropReach[level].w, gone = dropReach[level].x * pow(1.0 - (1.0 - exp2(-2.0 * steep)) * own.x, -0.5 / steep);
     float fades = saturate((1.0 - away / gone) / 0.15) * saturate((1.0 - away / fallsAt.w) / 0.22);
     if (fades <= 0.0 || away < 0.15)
         return false;
@@ -331,6 +331,7 @@ bool DropThere(uint2 lot, uint number, out Drop drop)
         return false;
 
     // How strongly it shows: less where it is drawn wider than it is, more for each that it stands for.
+    // (That goes by how many there are without the dense rain close by: what that puts on top shows as plainly as the rest. It is asked for to see more rain.)
     float stands = max(away / dropGo.w, 1.0);
     float shows = min(own1 / wide * stands * stands * dropFewer.z, 1.0) / sqrt(stretched) * (0.4 + 0.6 * vary.w) * dropWide.w * (flake ? dropLong.w : 1.0);
 
@@ -500,7 +501,7 @@ void CSDropPlaces(uint3 group : SV_GroupID, uint one : SV_GroupIndex)
     uint2 lot = DropLots[group.x];
     Drop drop = (Drop)0;
     bool there = false;
-    [branch] if (one <= ((lot.x >> 22) & 127))
+    [branch] if (one <= ((lot.x >> 22) & (DROP_LOT - 1)))
         there = DropThere(lot, lot.y + one, drop);
 
     // (The drops of a group are counted among themselves first, and the group asks for room once: thousands of groups asking once each, not a million drops.)
