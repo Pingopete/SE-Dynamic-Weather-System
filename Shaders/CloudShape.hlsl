@@ -289,7 +289,9 @@ float CloudPace() { float takes = 0.008 * max(ground.w, 0.01) * CloudFull; retur
 #endif
 
 // How much of the cloud that is so far off is an even share and not whole cells any more, 0 to 1: from high over the planet the largest cells are lumps of a few pixels, and ran together to plates with hard rims.
-float FarAll(float away) { return smoothstep(0.028, 0.070, 0.0018 * away / nestH.x); }
+// (Over the stock planet from 50 to 115 km off. With a first try, 45 to 95 km, the owner found far cloud from orbit steadier than it had ever been; moved out to 90 to 220 km the cells were drawn one by one again from there, a pixel or two wide
+// each, and the picture changed from frame to frame more than twice as much: Sky.TestFlicker from 90 km.)
+float FarAll(float away) { return smoothstep(0.016, 0.036, 0.0018 * away / nestH.x); }
 
 // Cloud too small or too far to be drawn one by one: an even share of it from the base to as high as it stands as a rule, less at both ends.
 // Straight through, it hides as much of what is behind it as the cells would.
