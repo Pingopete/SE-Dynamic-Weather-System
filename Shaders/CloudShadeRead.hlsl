@@ -8,6 +8,7 @@
 // line to the sun crosses that radius. The pictures go with the wind between one renewal and the next, as the cloud does.
 
 #define ShadeMaps 4
+static const float ShadeEases = 0.70;       // (from this share of a picture's half width the next wider one takes over, round as the cloud maps' squares do: CloudShape.hlsl, NestEnds)
 cbuffer CloudShadeRead : register(b8)
 {
     float4 shadeE[ShadeMaps];   // each picture's east, a way in the world; w: half its width, metres (0: there is none to read)
@@ -65,9 +66,11 @@ float ShadeFar(float3 p, float wide, out float weight)
             float3 w = normalize(q);
             float half1 = shadeE[k].w;
             float2 m = float2(dot(w, shadeE[k].xyz), dot(w, shadeN[k].xyz)) * shadeD[k].z - shadeD[k].xy;
-            float edge = max(abs(m.x), abs(m.y)) / half1;
-            // (Over the last tenth of a picture the next wider one takes over, as the cloud maps' squares do.)
-            float here = dot(w, shadeC[k].xyz) > 0.0 ? saturate((0.94 - edge) / 0.1) : 0.0;
+            // (Round, and over a wide belt: with straight sides and over the last tenth alone the line between two pictures could be seen on the ground as a square round the camera.)
+            // (Not the widest: there is none after it, and it is read to its edge as it lies.)
+            bool last = k == ShadeMaps - 1;
+            float edge = (last ? max(abs(m.x), abs(m.y)) : length(m)) / half1;
+            float here = dot(w, shadeC[k].xyz) > 0.0 ? 1.0 - smoothstep(last ? 0.84 : ShadeEases, NestEnds, edge) : 0.0;
             [branch] if (here > 0.0)
             {
                 float lod = clamp(log2(max(wide / shadeN[k].w, 1.0)), 0.0, shadeD[k].w);

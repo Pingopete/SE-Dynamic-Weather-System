@@ -2541,9 +2541,9 @@ bool WasPlace(float3 at, out float2 before)
 float3 Drifted(float3 nowAt)
 {
     float3 relNow = nowAt - planet.xyz;
-    float4 airNow = FloorAt(relNow, 1.0);
-    float levelNow = SpotOf(relNow).level;
-    return nowAt - (nestE[(uint)levelNow].xyz * airNow.x + nestN[(uint)levelNow].xyz * airNow.y) * nestX.w;
+    Spot spotNow = SpotOf(relNow);
+    spotNow.m = clamp(spotNow.m, -spotNow.half, spotNow.half);
+    return nowAt - WindAt(spotNow) * nestX.w;
 }
 
 // 2. The rebuild: the full picture made from this frame's walk and what was kept.
@@ -3948,6 +3948,7 @@ float4 PSVolumeCopy(VOut i) : SV_Target
             ConditionsCard.Shaders(into);
             CloudMaps.Shaders(into);
             CloudShade.Shaders(into);
+            Borders.Shaders(into);          // (the view of where one way of drawing ends and the next begins: Borders.cs)
             CloudDraw.Shaders(into);        // (the new drawing of the cloud: the near rays, the map and the cut, CloudDraw.cs)
         }
         private static PixelShader _walk, _keep, _draw, _shadeShader, _lay, _probeShader, _gatherShader, _rainShader, _rainDustShader;
@@ -5301,6 +5302,8 @@ float4 PSVolumeCopy(VOut i) : SV_Target
                     DropsFall(device, target, ref data, width, height, depth, mapped ? maps : null, mapped ? mapSettings : null, cloud && !drawnNew ? into : -1, drips);
                     GpuTime.Close(_context, "rain and snow falling close by");
                 }
+
+                BordersOver(device, _context, target, depth, data.SunGives);
 
                 // The rain where the camera is, as drawn: last frame's answer is read, and this frame's asked for.
                 if (_hereShader != null)
@@ -7055,6 +7058,7 @@ float4 PSVolumeCopy(VOut i) : SV_Target
                         }
 
                         TestDropsRun(device, context, use, picture, target, solidView, kept, new Vector2(lensX, lensY), new[] { east, north, out_ }, shot);
+                        BordersOver(device, context, target, solidView, _testData.SunGives);
                         context.PixelShader.SetShaderResource(4, null);
                         context.PixelShader.SetShaderResource(5, null);
                         context.PixelShader.SetShaderResource(6, null);
@@ -8838,6 +8842,7 @@ private static readonly int[][] PixelOrder = MakeOrders(8);
             ReleasePictures();
             CloudMaps.Release();
             CloudShade.Release();
+            Borders.Release();
             CloudCells.Clear();
             ConditionsCard.Release();
             TestBehindDone();

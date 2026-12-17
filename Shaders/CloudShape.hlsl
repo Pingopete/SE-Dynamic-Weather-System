@@ -52,6 +52,7 @@ struct Spot
     float3 w;           // its direction from the planet's middle
     float2 m;           // metres east and north on its square of the maps
     float level, half, blend;       // which square, half its width, how much of the next
+    float evenly;       // half the width of a square were they to widen evenly from one to the next: the inner one's where that ends, its own at its rim. (For what goes by how wide the spots are, and must not change all at once at the line between two.)
     float height;       // over the low ground
     bool on;
 };
@@ -62,6 +63,10 @@ float2 OnMap(float3 w, float level)
     return float2(dot(w, nestE[n].xyz), dot(w, nestN[n].xyz)) * nestG.x - float2(nestN[n].w, nestC[n].w);
 }
 
+// Where one square of the maps ends and the next takes over, as shares of its half width, measured from the middle the same every way: so the line between two of them is a circle and no square. (What they hold is
+// drawn to be alike there: CloudMaps.hlsl, SpotHere and SpotHolds.) A place further out than the second is read from the next square alone.
+static const float NestEases = 0.74, NestEnds = 0.94;
+
 Spot SpotOf(float3 p)
 {
     Spot s;
@@ -69,10 +74,11 @@ Spot SpotOf(float3 p)
     s.w = p / r;
     s.height = r - nestG.x;
     float2 m = OnMap(s.w, 0.0);
-    float far = max(abs(m.x), abs(m.y));
-    s.level = clamp(ceil(log2(max(far, 1.0) / (nestG.y * 0.94))), 0.0, nestG.z);
+    float far = length(m);
+    s.level = clamp(ceil(log2(max(far, 1.0) / (nestG.y * NestEnds))), 0.0, nestG.z);
     s.half = nestG.y * exp2(s.level);
-    s.blend = s.level < nestG.z ? saturate((far / s.half - 0.82) / 0.12) : 0.0;
+    s.blend = s.level < nestG.z ? smoothstep(NestEases, NestEnds, far / s.half) : 0.0;
+    s.evenly = s.half * clamp(far / (s.half * NestEnds), 0.5, 1.0);
     s.m = OnMap(s.w, s.level);
     s.on = dot(s.w, nestC[0].xyz) > 0.02 && max(abs(s.m.x), abs(s.m.y)) < s.half;
     return s;
@@ -84,6 +90,25 @@ float3 WindOf(float3 w, uint n, float2 along)
 {
     float3 wind = nestE[n].xyz * along.x + nestN[n].xyz * along.y;
     return wind - nestC[n].xyz * (dot(w, wind) / max(dot(w, nestC[n].xyz), 0.05));
+}
+
+// One of the four things the floor of the maps holds (CloudFloor's layers), at a place: where one square goes over into the next, from both. (What falls was read from the one square alone, and at the line between two of them
+// the rain, its wind and the height it begins at all changed from one step to the next: a straight edge in the curtains, in the shape of a square.) Not for the wind: WindAt.
+float4 FloorIn(Spot s, float which)
+{
+    float4 a = CloudFloor.SampleLevel(Smooth, float3(0.5 + 0.5 * s.m / s.half, s.level * 4.0 + which), 0);
+    [branch] if (s.blend > 0.0)
+        a = lerp(a, CloudFloor.SampleLevel(Smooth, float3(0.5 + 0.25 * OnMap(s.w, s.level + 1.0) / s.half, s.level * 4.0 + 4.0 + which), 0), s.blend);
+    return a;
+}
+
+// The wind that the cloud at a place goes with, as a way in the world, m/s. (Each square has axes of its own, so the two are mixed as ways and not number by number.)
+float3 WindAt(Spot s)
+{
+    float3 wind = WindOf(s.w, (uint)s.level, CloudFloor.SampleLevel(Smooth, float3(0.5 + 0.5 * s.m / s.half, s.level * 4.0 + 1.0), 0).xy);
+    [branch] if (s.blend > 0.0)
+        wind = lerp(wind, WindOf(s.w, (uint)s.level + 1, CloudFloor.SampleLevel(Smooth, float3(0.5 + 0.25 * OnMap(s.w, s.level + 1.0) / s.half, s.level * 4.0 + 5.0), 0).xy), s.blend);
+    return wind;
 }
 
 struct Place
@@ -264,7 +289,9 @@ float CloudPace() { float takes = 0.008 * max(ground.w, 0.01) * CloudFull; retur
 #endif
 
 // How much of the cloud that is so far off is an even share and not whole cells any more, 0 to 1: from high over the planet the largest cells are lumps of a few pixels, and ran together to plates with hard rims.
-float FarAll(float away) { return smoothstep(0.028, 0.070, 0.0018 * away / nestH.x); }
+// (Over the stock planet from 50 to 115 km off. With a first try, 45 to 95 km, the owner found far cloud from orbit steadier than it had ever been; moved out to 90 to 220 km the cells were drawn one by one again from there, a pixel or two wide
+// each, and the picture changed from frame to frame more than twice as much: Sky.TestFlicker from 90 km.)
+float FarAll(float away) { return smoothstep(0.016, 0.036, 0.0018 * away / nestH.x); }
 
 // Cloud too small or too far to be drawn one by one: an even share of it from the base to as high as it stands as a rule, less at both ends.
 // Straight through, it hides as much of what is behind it as the cells would.
@@ -317,7 +344,8 @@ float CloudAt(float3 p, bool fine, float away, out Place a, out float free, out 
     float most = nestH.w > 0.5 ? nestT.w : 0.0;
     free = min(-a.inside, MarginOf(s.half)) - most;
     // (No wider than the maps can tell: they know how far a surface is only so far outside it.)
-    float margin = MarginOf(s.half), wide = min(LookWide, 2.0 * (margin - most));
+    // (How soft that lets a surface be goes by the evenly widening spots: by the square's own a deck beyond the line had deeper hollows and was darker, and the line could be seen.)
+    float margin = MarginOf(s.half), wide = min(LookWide, 2.0 * (MarginOf(s.evenly) - most));
     [branch] if (free > 0.5 * wide || a.z < -most * 0.25 - 0.5 * wide || LookSeeks && -a.inside > 0.6 * most)
     {
         // (Further outside than the margin the maps know of no cloud, and not how far it is.)
