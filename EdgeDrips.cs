@@ -289,7 +289,7 @@ namespace WeatherSurfaces
         {
             public Vector3 At;          // from the camera, world axes
             public Vector3 Goes;        // through the world
-            public float Size;          // against a drop of rain
+            public float Size;          // against a drop of rain: what comes off an edge has run together there first, and is larger
             public float Shows;         // 0 to 1
         }
 
@@ -421,7 +421,7 @@ namespace WeatherSurfaces
                     float wet = WetAgo(ago);
                     if (rank >= wet || Share(Chance(its, 15u, 0u, 0u)) > 0.35f + 0.65f * wet)
                         continue;
-                    var live = new Live { Size = 1f + 0.35f * Share(Chance(its, 16u, 0u, 0u)), Shows = fades };
+                    var live = new Live { Size = 1.5f + 0.7f * Share(Chance(its, 16u, 0u, 0u)), Shows = fades };
                     if (ago < 0f)
                     {
                         // Still on the edge, growing.

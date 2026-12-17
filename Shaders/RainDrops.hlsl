@@ -344,8 +344,8 @@ float DropLeft(float3 dir, float2 uv, float away, float rains)
     return left;
 }
 
-// The light a drop of clear water sends to the eye. `turn`: a number of its own, 0 to 1; `gathers`: how much of what is straight behind it is seen through it.
-float3 DropWater(DropShone on, float3 dir, float away, float turn, float3 flashes, out float gathers)
+// The light a drop of clear water sends to the eye. `turn`: a number of its own, 0 to 1; `plain`: how much of the light a drop so far off is given of its own (see below); `gathers`: how much of what is straight behind it is seen through it.
+float3 DropWater(DropShone on, float3 dir, float turn, float plain, float3 flashes, out float gathers)
 {
     // A drop is clear water, with no colour or light of its own: what it shows is the world round it, through itself as
     // through a lens (DropLens), and a little of it in its skin as in a mirror. Nearly all the light that comes to it goes
@@ -368,7 +368,7 @@ float3 DropWater(DropShone on, float3 dir, float away, float turn, float3 flashe
     // (Drops close to are seen by what they bend, and how much light they carry is set low for them: falls2.w. Past eight metres the bending moves what is
     // behind a drop by next to nothing, and with so little light of its own it was the very colour of what it fell before: there it carries two fifths of what a drop
     // really does, all of that from twenty metres on, as much as far drops are to be seen: dropLight.w.)
-    float s = max(max(falls2.w, 0.0), 0.4 * dropLight.w * saturate((away - 8.0) / 12.0));
+    float s = max(max(falls2.w, 0.0), 0.4 * dropLight.w * plain);
     gathers = saturate(1.0 - s * (1.0 - 0.88 * 0.3));
     return (gathered * (0.88 * 0.7) + lerp(gathered, sky, 0.5) * 0.07 + glint) * s + on.lamps * (0.9 * rainWay.w) + flashes * 0.5;
 }
@@ -494,7 +494,7 @@ bool DropThere(uint2 lot, uint number, out Drop drop)
     }
     else
     {
-        light = DropWater(on, dir, away, vary.w, flashes, gathers);
+        light = DropWater(on, dir, vary.w, saturate((away - 8.0) / 12.0), flashes, gathers);
     }
 
     // The coloured view: green where it falls, red where blocks keep it off, blue where the ground does (magenta: both). Plainly seen against

@@ -6656,7 +6656,7 @@ float4 PSVolumeCopy(VOut i) : SV_Target
                             data.RoomA1 = new Vector4(out_ / 2.5f, 4f);
                             data.RoomA2 = new Vector4(north / 2.5f, 8f);
                             data.BoxA = new Vector4(16f, 16f, 16f, 0f);
-                            TestKeeps(device, context, east, out_, north, TestRain > 0f ? frame.Falls.X : 0.35f);
+                            TestKeeps(device, context, east, out_, north, TestRain > 0f ? frame.Falls.X : 0.35f, forward);
                             // And what only the checks set: how the walk is counted, and the block of sky the cloud's shape is kept in.
                             data.TestWalk = new Vector4(TestFloor, TestStepBy, TestCeil, TestCount > 0.5f ? 1f : 0f);
                             data.ShapeMid = shapeOn ? new Vector4(stormWay, shapeHalf) : Vector4.Zero;
@@ -6926,6 +6926,8 @@ float4 PSVolumeCopy(VOut i) : SV_Target
                             context.UpdateSubresource(tour.PaintLight(wide, tall, 0.8f), picture, 0, wide * 16);
                         else if (tour != null)
                             context.UpdateSubresource(tour.Paint(wide, tall, new Vector3(0.02f, 0.03f, 0.05f)), picture, 0, wide * 4);
+                        if (TestGain > 0f && TestRoof > 2.5f && !terrainOn && tour == null)
+                            context.UpdateSubresource(TestRoofPaint(behindAll.R, behindAll.G, behindAll.B), picture, 0, wide * 16);
                         if (terrainOn)
                         {
                             // And the made-up ground: plain, a little lighter up its hills, lit by the sun where the laid shadow lets it be. (Written

@@ -53,14 +53,18 @@ namespace WeatherSurfaces
 
         // The shelter of TestRoof 3 and 4: forty metres a side, open all round, its underside twenty metres over the camera, which stands under its middle; 3 of blocks, on a post
         // at each corner, 4 of ground. It is there for what falls and in what is solid in the picture (black, if no ground is drawn with it).
+        // And 5 a gazebo of blocks: ten metres a side on four posts, its underside five metres over a deck, its middle eleven metres ahead of the camera, which is two and a half over the deck.
         private const int ShelterCells = 24;        // the box of it: cells of 2.5 m
+        private static Vector3 _testRoofOff;        // how far its middle is from the camera, east, up and north
+        private static bool Gazebo => TestRoof > 4.5f;
         private static FallShadow.Blocks _testBlocks;
         private static FallShadow.Ground _testGround;
         private static float _testRoofFor = -1f;    // which of them those two are of
 
         // What keeps the rain off in a picture: nothing, or what TestRoof says. `lean`: how far the rain goes east for each metre it falls.
-        private static void TestKeeps(Device device, DeviceContext context, Vector3 east, Vector3 up, Vector3 north, float lean)
+        private static void TestKeeps(Device device, DeviceContext context, Vector3 east, Vector3 up, Vector3 north, float lean, Vector3 ahead)
         {
+            _testRoofOff = Gazebo ? Vector3.Normalize(new Vector3(Vector3.Dot(ahead, east), 0f, Vector3.Dot(ahead, north))) * 11f : Vector3.Zero;
             var state = new FallShadow.State();
             for (int way = 0; way < FallShadow.Ways; way++)
                 state.Goes[way] = (east * lean - up) * 8f;
@@ -71,7 +75,7 @@ namespace WeatherSurfaces
                 _testRoofFor = TestRoof;
             }
 
-            if (TestRoof > 3.5f)
+            if (TestRoof > 3.5f && !Gazebo)
             {
                 if (_testGround == null || _testGround.Lean.X != lean)
                 {
@@ -97,11 +101,11 @@ namespace WeatherSurfaces
                 if (_testBlocks == null)
                     _testBlocks = new FallShadow.Blocks { Cells = shelter ? TestShelterCells() : TestRoofCells(), X = side, Y = 16, Z = side };
                 // (The camera is at the middle of the box across, and four cells up in it, or at half a cell over the foot of the shelter's posts.)
-                float foot = shelter ? 1f : 4f;
+                float foot = Gazebo ? 2f : shelter ? 1f : 4f;
                 MatrixD into = MatrixD.Identity;
-                into.M11 = east.X; into.M21 = east.Y; into.M31 = east.Z; into.M41 = (side / 2 - 0.5) * 2.5;
+                into.M11 = east.X; into.M21 = east.Y; into.M31 = east.Z; into.M41 = (side / 2 - 0.5) * 2.5 - _testRoofOff.X;
                 into.M12 = up.X; into.M22 = up.Y; into.M32 = up.Z; into.M42 = (foot - 0.5) * 2.5;
-                into.M13 = north.X; into.M23 = north.Y; into.M33 = north.Z; into.M43 = (side / 2 - 0.5) * 2.5;
+                into.M13 = north.X; into.M23 = north.Y; into.M33 = north.Z; into.M43 = (side / 2 - 0.5) * 2.5 - _testRoofOff.Z;
                 state.Blocks = _testBlocks;
                 state.Count = 1;
                 state.Grids[0] = new FallShadow.Grid { Id = 1, WorldInv = into, Size = 2.5, Dims = new Vector3I(side, 16, side) };
@@ -139,6 +143,23 @@ namespace WeatherSurfaces
         private static ulong[] TestShelterCells()
         {
             var cells = new ulong[2 * ShelterCells * 16 * ShelterCells];
+            if (Gazebo)
+            {
+                for (int n = 0; n < cells.Length / 2; n++)
+                {
+                    int x = n % ShelterCells, y = n / ShelterCells % 16, z = n / (ShelterCells * 16);
+                    bool deck = y == 0 && x >= 6 && x < 18 && z >= 6 && z < 18, over = x >= 10 && x < 14 && z >= 10 && z < 14, post = (x == 10 || x == 13) && (z == 10 || z == 13);
+                    // (The roof is the lowest quarter of its cells, and a post is one part wide.)
+                    for (int part = 0; part < 64; part++)
+                    {
+                        if (deck || over && (y == 3 && (part >> 2 & 3) == 0 || post && y > 0 && y < 3 && (part & 3) == (x == 10 ? 0 : 3) && part >> 4 == (z == 10 ? 0 : 3)))
+                            BlockCover.Put(cells, n, part, 3);
+                    }
+                }
+
+                return cells;
+            }
+
             for (int z = 4; z < 20; z++)
                 for (int x = 4; x < 20; x++)
                     for (int y = 0; y < 10; y++)
@@ -158,7 +179,18 @@ namespace WeatherSurfaces
                         boxes.Add(new BoundingBox(new Vector3(x, -2.5f, z), new Vector3(x + 2.5f, 20f, z + 2.5f)));
             }
 
-            var from = new Vector3(Vector3.Dot(gone, east), Vector3.Dot(gone, out_), Vector3.Dot(gone, north));
+            if (Gazebo)
+            {
+                boxes.Clear();
+                boxes.Add(new BoundingBox(new Vector3(-5f, 2.5f, -5f), new Vector3(5f, 3.125f, 5f)));
+                boxes.Add(new BoundingBox(new Vector3(-15f, -5f, -15f), new Vector3(15f, -2.5f, 15f)));
+                foreach (float x in new[] { -5f, 4.375f })
+                    foreach (float z in new[] { -5f, 4.375f })
+                        boxes.Add(new BoundingBox(new Vector3(x, -2.5f, z), new Vector3(x + 0.625f, 2.5f, z + 0.625f)));
+            }
+
+            _testRoofLit = new float[wide * tall];
+            var from = new Vector3(Vector3.Dot(gone, east), Vector3.Dot(gone, out_), Vector3.Dot(gone, north)) - (Gazebo ? Vector3.Normalize(new Vector3(Vector3.Dot(forward, east), 0f, Vector3.Dot(forward, north))) * 11f : Vector3.Zero);
             for (int y = 0; y < tall; y++)
                 for (int x = 0; x < wide; x++)
                 {
@@ -167,10 +199,43 @@ namespace WeatherSurfaces
                     foreach (BoundingBox box in boxes)
                     {
                         float? at = box.Intersects(ray);
-                        if (at > 0.05f)
-                            depths[x + y * wide] = Math.Max(depths[x + y * wide], 1f / at.Value);
+                        if (!(at > 0.05f) || 1f / at.Value <= depths[x + y * wide])
+                            continue;
+                        depths[x + y * wide] = 1f / at.Value;
+
+                        // (As bright as its side is turned to the sky, with the seams of its blocks and some patches, for the drops to have something behind them.)
+                        Vector3 on = ray.Position + ray.Direction * at.Value;
+                        float face = Math.Abs(on.Y - box.Max.Y) < 0.01f ? 1f : Math.Abs(on.Y - box.Min.Y) < 0.01f ? 0.18f : 0.55f;
+                        float seam = Math.Min(Math.Min(Seam(on.X), Seam(on.Y)), Seam(on.Z)), patch = 0.85f + 0.15f * (float)(Math.Sin(on.X * 3.1 + on.Z * 1.7 + on.Y * 2.3) * Math.Sin(on.Z * 4.3 - on.X * 1.1 + on.Y));
+                        _testRoofLit[x + y * wide] = face * patch * (seam < 0.02f ? 0.5f : 1f);
                     }
                 }
+        }
+
+        private static float[] _testRoofLit;        // how bright each pixel of it is in the picture, 0 where it is not
+
+        // The picture before the sky is laid over it: the shelter, and what is behind all.
+        private static float[] TestRoofPaint(float red, float green, float blue)
+        {
+            var light = new float[_testRoofLit.Length * 4];
+            for (int n = 0; n < _testRoofLit.Length; n++)
+            {
+                float lit = _testRoofLit[n] * 2.5f / TestGain;
+                light[n * 4] = lit > 0f ? lit : red;
+                light[n * 4 + 1] = lit > 0f ? lit : green;
+                light[n * 4 + 2] = lit > 0f ? lit * 1.05f : blue;
+                light[n * 4 + 3] = 1f;
+            }
+
+            return light;
+        }
+
+        // (How far from the nearest seam, for a place on a face; one that lies along the seam itself is not on it.)
+        private static float Seam(float at)
+        {
+            float off = at / 2.5f - (float)Math.Floor(at / 2.5f);
+            off = Math.Min(off, 1f - off) * 2.5f;
+            return off < 0.002f ? 1f : off;
         }
 
         private static string _fallsSaid = "";

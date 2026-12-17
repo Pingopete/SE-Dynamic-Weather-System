@@ -84,11 +84,16 @@ namespace WeatherSurfaces
         // As DropThere and VSDrop in RainDrops.hlsl have it for a drop of the rain: drawn out over as far as it goes past the eye in one look; never thinner than can be seen, and
         // then longer by as much; the fainter for how much wider it is drawn than it is, and for how fast it crosses the picture. (It stands for nothing but itself, so a far one is faint:
         // it is held up by the root of that, or the edge of a roof thirty metres off would drip unseen.)
+        //
+        // And no shorter than half of how far it really goes in that look, whatever the setting for the length of the rain's drops says: the owner has those at a tenth, short specks that make
+        // a rain by being thousands; one drop by itself as short as that was not seen at all.
+        private const float LengthLeast = 0.5f;
+
         private static From Seen(in Live live, in RainDrops.Wanted want, Vector3 camera)
         {
             Vector3 past = live.Goes - camera;
             float away = live.At.Length(), speed = past.Length(), own = 0.0025f * want.Size * live.Size, least = RainDrops.LeastWide(want) * away;
-            float length = RainDrops.DrawnOut(speed, want.Length), still = RainDrops.DrawnOut(live.Goes.Length(), want.Length);
+            float length = RainDrops.DrawnOut(speed, Math.Max(want.Length, LengthLeast)), still = RainDrops.DrawnOut(live.Goes.Length(), Math.Max(want.Length, LengthLeast));
             float longer = MathHelper.Clamp(Math.Min(least / own, Math.Max(length, RainDrops.InOneLook(speed) * want.FarLong) / Math.Max(length, 1e-4f)), 1f, 100f);
             float wide = Math.Max(own, least * (float)Math.Pow(longer, -0.3));
             float shows = (float)Math.Sqrt(own / wide) / (float)Math.Sqrt(longer) * 0.85f * want.Shown * live.Shows;
@@ -127,7 +132,7 @@ namespace WeatherSurfaces
             Drop(ref _fromView); Drop(ref _from);
             Drop(ref _strip); Drop(ref _light);
             _device = null;
-            LivesNow = _handed = 0;
+            _handed = 0;
         }
 
         private static void Drop<T>(ref T thing) where T : class, IDisposable
