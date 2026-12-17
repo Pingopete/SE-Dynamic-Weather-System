@@ -744,7 +744,7 @@ float4 PSRub(DropOut i) : SV_Target
         /// <summary>The same, with the inputs spelled out. For running it outside the game.</summary>
         public static bool StepFor(Device device, long grid, Vector3 camera, Vector3 up, Vector3 air, float seconds, float level, float amount)
         {
-            var input = new Inputs { Grid = grid, Camera = camera, Up = up, Air = air, Seconds = seconds, Level = level, Amount = amount, Size = 1f, Slip = 1f, Wander = 1f, Vary = 1f, Spread = 0.6f, SmallGrip = 1f, Jag = 1f, Soaked = SoakedFor };
+            var input = new Inputs { Grid = grid, Camera = camera, Up = up, Air = air, Seconds = seconds, Level = level, Amount = amount, Size = 1f, Slip = 1f, Wander = 1f, Vary = 1f, Spread = 0.6f, SmallGrip = 1f, Jag = 1f, Even = true, Soaked = SoakedFor };
             long started = System.Diagnostics.Stopwatch.GetTimestamp();
             bool ok = Step(Main, device, ref input);
             LastStepTicks = System.Diagnostics.Stopwatch.GetTimestamp() - started;

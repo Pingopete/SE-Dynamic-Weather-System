@@ -153,17 +153,20 @@ if ($Out) {
 
 # Going over to another grid, whose "up" is another axis: its maps must begin as wet as the rain so far has made things (DropSim.Soak.cs), on every level.
 $sim.GetField("SoakedFor", $all).SetValue($null, [float]2000)
-for ($n = 0; $n -lt 40; $n++) {
+function Step-Once([long]$grid) {
     $call = New-Object object[] 8
     $call[0] = $device.PSObject.BaseObject
-    $call[1] = [long]77
+    $call[1] = $grid
     $call[2] = (New-Object VRageMath.Vector3 10.3, 5.1, -2.7).PSObject.BaseObject
     $call[3] = (New-Object VRageMath.Vector3 1, 0, 0).PSObject.BaseObject
     $call[4] = (New-Object VRageMath.Vector3 0, 0, 0).PSObject.BaseObject
     $call[5] = [float](1 / 60.0)
     $call[6] = [float]1      # raining, so nothing dries...
     $call[7] = [float]0      # ...but at a rate of nothing, so nothing lands either
-    if (-not $step.Invoke($null, $call)) { Write-Host "SIMULATION FAILED on going over to another grid" -ForegroundColor Red; exit 1 }
+    return $step.Invoke($null, $call)
+}
+for ($n = 0; $n -lt 40; $n++) {
+    if (-not (Step-Once 77)) { Write-Host "SIMULATION FAILED on going over to another grid" -ForegroundColor Red; exit 1 }
 }
 
 function Get-Wet([int]$slice) {
@@ -180,6 +183,22 @@ $wall1 = Get-Wet 4
 $wall2 = Get-Wet 7
 Write-Host ("over to a grid with another axis up: {0} drops; wall maps under water, by level: {1}, {2}, {3} pixels" -f $onGrid, $wall0, $wall1, $wall2)
 if ($onGrid -lt 20000 -or $wall0 -lt 1000 -or $wall1 -lt 1000 -or $wall2 -lt 1000) { Write-Host "SIMULATION CHECK FAILED: a grid coming within reach did not start wet on every level" -ForegroundColor Red; exit 1 }
+
+# An error in the drops stops them alone (Faults.cs), and they come back by themselves, as wet as they were.
+$faults = $sim.Assembly.GetType("WeatherSurfaces.Faults")
+$skyType = $sim.Assembly.GetType("WeatherSurfaces.Sky")
+$glass = $faults.GetField("GlassDrops", $all).GetValue($null)
+$skyType.GetField("TestFaultClock", $all).SetValue($null, [float]1000)
+$skyType.GetField("TestFault", $all).SetValue($null, [float]$glass.GetType().GetField("Number", $all).GetValue($glass))
+$skyType.GetField("TestFaultTimes", $all).SetValue($null, [float]1)
+$first = Step-Once 77
+$waits = Step-Once 77
+$skyType.GetField("TestFaultClock", $all).SetValue($null, [float]1006)
+$again = $true
+for ($n = 0; $n -lt 40; $n++) { $again = (Step-Once 77) -and $again }
+$back = $sim.GetProperty("DropCount", $all).GetValue($null)
+Write-Host ("an error in the drops: the step with it {0}, the next {1}, those 6 s on {2}, with {3} drops" -f $first, $waits, $again, $back)
+if ($first -or $waits -or -not $again -or $back -lt 20000) { Write-Host "SIMULATION CHECK FAILED: an error in the drops does not stop them for a while and no longer" -ForegroundColor Red; exit 1 }
 
 Write-Host "SIMULATION CHECK PASSED" -ForegroundColor Green
 
