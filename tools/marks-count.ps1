@@ -15,7 +15,8 @@ param(
     [int]$Seeds = 1,
     [int]$Threads = 3,
     [string]$Ground = "mixed",
-    [string]$Out = ""
+    [string]$Out = "",
+    [switch]$Cold                  # instead: where on the planet it freezes, low country against high, after -Hours of weather (ClimateCold.cs)
 )
 
 $ErrorActionPreference = "Stop"
@@ -49,6 +50,10 @@ if ($Ground -notin "mixed", "desert", "ice") {
     $asked += "hills=EarthLike:-0.01:0.12:1:1:Cozy"
 }
 $asked += "ground=$Ground", "speed=1"
+if ($Cold) {
+    Write-Output ([string]$plugin.GetType("WeatherSurfaces.ClimateCheck").GetMethod("Cold", $all).Invoke($null, @([string]($asked -join "`n"), [double]$Hours)))
+    exit 0
+}
 $said = [string]$plugin.GetType("WeatherSurfaces.ClimateCheck").GetMethod("Marks", $all).Invoke($null, @([string]($asked -join "`n"), [string]$Control, [string]$Values, [double]$Hours, [int]$Seeds, [int]$Threads))
 $head = "control`tvalue`toutcome`tcounted`tmean`tp2.5`tp25`tp50`tp75`tp97.5"
 Write-Output $head

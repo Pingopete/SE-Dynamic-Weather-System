@@ -20,21 +20,21 @@ namespace WeatherSurfaces
         }
 
         /// <summary>
-        /// How much of the snow that lands on a surface this warm stays lying on it, 0 to 1: all of it at two and a half degrees
-        /// of frost and under, about half at half a degree of frost, a third at freezing, and nothing at a degree and a half
-        /// over, smoothly between. Snow that falls near freezing is wet, and lands on ground that still has some warmth in it:
+        /// How much of the snow that lands on a surface this warm stays lying on it, 0 to 1: all of it at three degrees of frost
+        /// and under, half at a degree and a quarter, a fifth at half a degree, next to none at freezing and none at half a degree
+        /// over it, smoothly between. Snow that falls near freezing is wet, and lands on ground that still has some warmth in it:
         /// much of it is gone as it comes, so a cover builds slowly there and fast in the cold. It goes by the warmth of the
         /// surface and by nothing else: no height, no slope and no latitude. Ground and things both go by it, as they do by Cold
         /// and by the melting. (Not where snow is set by hand: that lies wherever it is asked for.)
         /// </summary>
         public static float Stays(float warmth)
         {
-            float by = MathHelper.Clamp((1.5f - warmth) / (1.5f - StaysWhole), 0f, 1f);
+            float by = MathHelper.Clamp((StaysNone - warmth) / (StaysNone - StaysWhole), 0f, 1f);
             return by * by * (3f - 2f * by);
         }
 
-        /// <summary>The warmth, degrees, at which all the snow that lands stays.</summary>
-        public const float StaysWhole = -2.5f;
+        /// <summary>The warmth, degrees, at which all the snow that lands stays, and at which none does.</summary>
+        public const float StaysWhole = -3f, StaysNone = 0.5f;
 
         /// <summary>
         /// The warmth at which as much snow comes to lie as the rain that falls with it takes off: on warmer ground none builds up.
@@ -42,7 +42,7 @@ namespace WeatherSurfaces
         /// </summary>
         public static float LiesUnder(float washes)
         {
-            float cold = StaysWhole, warm = 1.5f;
+            float cold = StaysWhole, warm = StaysNone;
             for (int n = 0; n < 16; n++)
             {
                 float middle = 0.5f * (cold + warm), snow = Cold(middle);
