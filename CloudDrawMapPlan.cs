@@ -776,6 +776,10 @@ namespace WeatherSurfaces
             else if (old != null) { if (old.Was != null) { Free(old.Was); old.Was = null; } Free(old); }
             if (old != null) s.Interval = _v.Time - old.Taken;
             Corners(s, c.Node, c.Dirs);
+            // A new photograph comes in over the old one (Put) only while both begin at much the same distance. Where the camera's speed has changed between the two, one of them
+            // may hold a cloud that the other leaves to the near rays; the near rays can stand only for one distance at a time, and for the 0.12 s of the change
+            // neither had that cloud: whole leaves of it went pale and see-through, one after another (found 16 December, a start from standing to 300 m/s).
+            if (s.Was != null && !SameEnds(s, s.Was)) { Free(s.Was); s.Was = null; }
             s.LayX = (float)(s.WentX - Math.Round(s.WentX));
             s.LayY = (float)(s.WentY - Math.Round(s.WentY));
             if (c.Dirs) LayAhead(s, c.Node, c.Dist);
@@ -784,6 +788,17 @@ namespace WeatherSurfaces
             var ask = new ShotAsk { Key = c.Key, Slot = ShotCount, Work = cost, Wrong = c.Wrong };
             Record(ref ask.Record, c.Key, c.Node, s, 1f, 0);
             Shots[ShotCount++] = ask;
+        }
+
+        private bool SameEnds(Shot a, Shot b)
+        {
+            Vector3D blown = b.Wind * (_v.Time - b.Taken);
+            for (int i = 0; i < 8; i++)
+            {
+                double now = (a.Ends[i] - _v.Camera).Length(), was = (b.Ends[i] + blown - _v.Camera).Length();
+                if (now > 1.25 * was || was > 1.25 * now) return false;
+            }
+            return true;
         }
 
         // S3 and S1 at a photograph's four corners, kept as places: the point S along the corner's line from the camera then.

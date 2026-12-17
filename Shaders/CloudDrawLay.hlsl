@@ -37,12 +37,21 @@ float4 PSCutFill(VOut i) : SV_Target0
     // Ripe is nought at a corner that has one not ripe right beside it, half with one two corners off, and whole further in: so wherever the near rays begin to
     // leave anything to the map, between two corners too, the map has a photograph laid and a cut of its own, and the change goes over 32 pixels.
     float ripe = 1.0;
+    // Two photographs side by side may have been taken at different speeds, and so begin at different distances. The line between them is as sharp as a pixel and the cut is
+    // not: over the 16 pixels between two corners the near rays left out what the map did not have yet, and along the border stood a row of dark dashes (loose ends 109).
+    // So round such a border the near rays go as far as the further of the two, and what the map brings besides is taken back where both have the same cloud (LayFar).
+    float2 furthest = c.xy;
     [unroll] for (int n = 0; n < 25; n++)
     {
         int2 off = int2(n % 5, n / 5) - 2;
         float far = max(abs(off.x), abs(off.y));
-        ripe = min(ripe, max(DrawCutOne(at + off).z, saturate(0.5 * far - 0.5)));
+        float4 other = DrawCutOne(at + off);
+        ripe = min(ripe, max(other.z, saturate(0.5 * far - 0.5)));
+        [flatten] if (far < 1.5)
+            furthest = min(furthest, other.xy);
     }
+    // (Not where it only changes as it does from one line to the next: from a tenth apart, whole at a quarter.)
+    c.xy = lerp(c.xy, furthest, saturate((c.xy / max(furthest, 1e-6) - 1.1) / 0.15));
     return float4(c.xy, smoothstep(0.0, 1.0, ripe), 1.0);
 }
 
@@ -98,6 +107,8 @@ void LayFar(float2 pos, float2 uv, float3 dir, float solid, float past, inout fl
     float4 f = float4(far.rgb * (min(far.a, 1.0) / far.a), min(far.a, 1.0)) * saturate(past);
     [branch] if (solid < 1e8)
         f *= at.x < solid ? OneUpTo(at.x, max(at.y, at.x), min(far.a, 1.0), solid) : 0.0;
+    // (The two shares never add up to more than one cloud: near a border of two photographs both may have the same piece, PSCutFill.)
+    f *= saturate((1.0 - cloud.a) / max(f.a, 1e-4));
     [branch] if (f.a <= 0.0005)
         return;
     float nearW = cloud.a, farW = f.a;

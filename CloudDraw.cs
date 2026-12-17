@@ -221,7 +221,7 @@ namespace WeatherSurfaces
                     if (took > 0.0 && map > 0.0)
                         _mapDearer += (Math.Min(Math.Max(map / took, 0.5), 2.5) - _mapDearer) * 0.1;
                     double over = _nearWork / Math.Max(lid - (_mapOn ? _mapWork : 0.0), lid / 4.0);
-                    NearEase = (float)Math.Min(Math.Max(NearEase * Math.Min(Math.Max(Math.Sqrt(over), 0.99), 1.04), 0.35), 8.0);
+                    NearEase = (float)Math.Min(Math.Max(NearEase * Math.Min(Math.Max(Math.Sqrt(over), over < 0.8 ? 0.975 : 0.99), 1.04), 0.35), 8.0);
                 }
 
                 bool filling = _mapOn && _map != null && _map.Plan.Empty > 0.1;
