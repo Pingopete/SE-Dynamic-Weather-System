@@ -143,7 +143,7 @@ namespace WeatherSurfaces
             new Case { Name = "mountain-mild", SnowLine = 600f, Must = Must.BeLookedAt },
             new Case { Name = "mountain-warm", SnowLine = 1000f, Must = Must.BeLookedAt },
 
-            // The rain shadow on the base's windows: nothing over them (which must be as it is without it), and a roof that goes out over half of the one of the room, in wind and without.
+            // The rain shadow on the base's windows: nothing at all in the way, not the base itself (which must be as it is without it), and a roof that goes out over half of the one of the room, in wind and without.
             new Case { Name = "window-shadow-nothing-over", Falls = 0.8f, Wet = 0.8f, LandWet = 0.5f, Net = true, Must = Must.BeLookedAt },
             new Case { Name = "window-shadow-roof-wind", Falls = 0.8f, Wet = 0.8f, LandWet = 0.5f, Net = true, Roof = true, Must = Must.BeLookedAt },
             new Case { Name = "window-shadow-roof-still", Falls = 0.8f, Wet = 0.8f, LandWet = 0.5f, Net = true, Roof = true, Still = true, Must = Must.BeLookedAt },
@@ -1114,7 +1114,7 @@ namespace WeatherSurfaces
                 int x = cell % MapSize.X + MapLow.X, y = cell / MapSize.X % MapSize.Y + MapLow.Y, z = cell / MapSize.X / MapSize.Y + MapLow.Z;
                 bool over = roof && y == 2 && x >= 0 && x <= 1 && z >= -2 && z <= -1;       // (over the half of the window at -Z)
                 for (int part = 0; part < 64; part++)
-                    if (map[cell] == 255 || map[cell] == 254 && x == 2 && (part & 3) == 0 || over && (part >> 2 & 3) == 0)
+                    if (roof && (map[cell] == 255 || map[cell] == 254 && x == 2 && (part & 3) == 0 || over && (part >> 2 & 3) == 0))
                         BlockCover.Put(blocks.Cells, cell, part, 3);
             }
 
