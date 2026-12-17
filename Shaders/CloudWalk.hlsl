@@ -346,7 +346,9 @@
 
                     float shape = (1.0 - 0.3 * rainy) * (0.3 + 0.7 * open);
                     shade.y = shape * 1.2 * (0.5 + 0.2 * below) / (0.5 + 0.2 * (below + 0.3 * above));
-                    shade.z = 0.0;
+                    // (Deep under cloud the sky's light has been thrown about so often that it has no colour of its own left, only its brightness: kept apart for WalkTint.)
+                    shade.z = shade.y * (recOn.w * recGrey.x * (1.0 - exp(-0.12 * above)));
+                    shade.y -= shade.z;
                     shade.w = shape * 1.2 * (0.5 + 0.2 * above) / (0.5 + 0.2 * (above + recCloud.w * below)) * groundLit;
                 }
 

@@ -66,15 +66,17 @@ namespace WeatherSurfaces
             Target(device, 8, 4, Format.R32G32B32A32_Float, out Texture2D lightTex, out RenderTargetView lightTarget, out ShaderResourceView lightView);
             Constants around = _testData;
             around.TuneC = new Vector4(_testData.TuneC.X, _testData.TuneC.Y, _testData.TuneC.Z, 0f);
-            around.Falls3 = new Vector4(_testData.Falls3.X, _testData.Falls3.Y, 1f, 0f);
+            around.Falls3 = new Vector4(_testData.Falls3.X, _testData.Falls3.Y, TestBenchSky, 0f);
+            bool bare = Planets.Now.Bare != null;
             float high = middle.Length(), most = low + 1500f * Resolved.Now.Planet.AirDepth;
-            if (high > most)
+            if (high > most && !bare)
             {
                 Vector3 m = middle / high * most;
                 around.Planet = new Vector4(m, _testData.Planet.W);
                 FromHere(ref around, -(Vector3D)m);
                 around.Falls4 = new Vector4(m - middle, 0f);
             }
+            BodiesSet(device, context, -(Vector3D)middle, bare ? 0f : 1f);
             around.FarOff.Z = 0f;
             context.UpdateSubresource(ref around, _constants);
             context.OutputMerger.SetBlendState(null);
@@ -133,7 +135,7 @@ namespace WeatherSurfaces
                     Vector3 share;
                     if (table != null && TestBenchShare > 0.5f) { Vector3 here = RecLightAt(table, q, low, depth, sun, 2); share = new Vector3(here.X / Math.Max(probeSky.X, 1e-7f), here.Y / Math.Max(probeSky.Y, 1e-7f), here.Z / Math.Max(probeSky.Z, 1e-7f)); share = Vector3.Min(share, new Vector3(30f)); }
                     else share = new Vector3(Math.Min((BenchDaylight(Vector3D.Dot(q / q.Length(), (Vector3D)sun)) + 0.02f) / (BenchDaylight(Vector3.Dot(upHere, sun)) + 0.02f), 3f));
-                    Vector3 sky = BenchLightAt(probe, way) * share * TestBenchSky;
+                    Vector3 sky = BenchLightAt(probe, way) * share;
                     Vector3 lit = white * (s * gives * noon + sky);
                     to[n * 4] = lit.X; to[n * 4 + 1] = lit.Y; to[n * 4 + 2] = lit.Z;
                 }

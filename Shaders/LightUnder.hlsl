@@ -90,9 +90,7 @@ void RecUnder(float3 rel, out float3 down, out float3 up, out float3 mean)
         float high = max(at.y, 0.0);
         float3 sunOn = RecSun(rel) * high, open = sunOn + down, under = sunOn * lets.g + down * lets.r;
         float covered = 1.0 - (lets.b * (0.2 + high) + lets.r * 0.2) / (0.4 + high);
-        // (White by day. Towards dusk it keeps some of the sky's blue, as an overcast evening does: the sun's light on the cloud is then orange and the sky's
-        // is blue, and the two together, by far the most of it the sky's, are a blue grey.)
-        float3 blue = down / max(dot(down, RecSeen), 1e-9), tint = lerp(1.0, blue, 0.35 * (1.0 - smoothstep(0.0, 0.35, at.y)));
+        float3 tint = GreyedTint(down, at.y);
         float white = recGrey.x * covered, much = lerp(1.0, recGrey.y, covered);
         under = lerp(under, dot(under, RecSeen) * tint, white) * much;
         float3 part = (under + sunOn * lets.b) / max(open, 1e-9), thrown = up * part;

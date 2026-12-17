@@ -209,7 +209,7 @@ namespace WeatherSurfaces
                         data.Sun = new Vector4((Vector3)(-to), 0f);
                         Vector3 full = Lit(Ball(wide, to), stood, out Vector3 back);
                         double sine = Math.Sin(wide * Math.PI / 180.0), should = 0.45 * 2.0 / 3.0 * sine * sine;
-                        double most = wide > 20.0 ? 0.15 : 0.08;
+                        double most = wide > 20.0 ? 0.15 : wide > 2.0 ? 0.08 : 0.35;     // (one point of the picture is 2.8 degrees wide: a small moon is caught by one or two of them)
                         Judge(Math.Abs(full.X / should - 1.0) < most, "a full one " + N(wide, "0") + " degrees from middle to edge sends " + N(full.X, "0.00000") + " of the sun's light in red, where " + N(should, "0.00000") + " is right; its colour " + N(full.Y / full.X, "0.00") + " and " + N(full.Z / full.X, "0.00") + " of that (0.33, 0.10); on what is turned away from it " + N(back.X, "0.00000"));
                     }
 

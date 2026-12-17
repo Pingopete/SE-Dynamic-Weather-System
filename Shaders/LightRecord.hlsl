@@ -97,9 +97,17 @@ float3 SunOnBlue(float3 rel)
 float CloudBeam(float thick) { return exp(-0.53 * thick); }
 float CloudAll(float thick, float high)
 {
-    return ((0.6667 + high) + (0.6667 - high) * CloudBeam(thick)) / (1.3333 + 0.115 * thick * high);
+    return min(((0.6667 + high) + (0.6667 - high) * CloudBeam(thick)) / (1.3333 + 0.115 * thick * high), 1.0);
 }
 float CloudSkyPart(float straightUp) { return 1.0 / (1.0 + 0.11 * straightUp); }
+
+// What colour light has that has been thrown about in thick cloud, as bright as `down`, the light of the sky on it: white by day. Towards dusk it keeps some of
+// the sky's blue, as an overcast evening does: the sun's light on the cloud is then orange and the sky's is blue, and the two together, by far the most of it
+// the sky's, are a blue grey.
+float3 GreyedTint(float3 down, float sunUp)
+{
+    return lerp(1.0, down / max(dot(down, RecSeen), 1e-9), 0.35 * (1.0 - smoothstep(0.0, 0.35, sunUp)));
+}
 
 float Passes(float thick);      // (further on in the sky's text)
 

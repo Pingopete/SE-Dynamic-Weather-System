@@ -2091,9 +2091,11 @@ float3 WalkTint(float4 sums, float hazed, float4 where4)
     {
         // (The record: the sky's light and the ground's, each with a strength of its own, and the sky's with one for its colour. How much of each there is at
         // a place in the cloud goes by how much cloud stands over it and how much under it: see the walk.)
-        fromSky = RecColoured(RecLight(rel, 2), recCloud.y) * (recCloud.x * airGives.rgb);
+        fromSky = RecLight(rel, 2);
+        float3 greyed = GreyedTint(fromSky, dot(normalize(rel), sun.xyz)) * (dot(fromSky, RecSeen) * recCloud.x);
+        fromSky = RecColoured(fromSky, recCloud.y) * (recCloud.x * airGives.rgb);
         fromGround = RecLight(rel, 3) * (recCloud.z * airGives.rgb);
-        return (sunColour * (sums.x + airFar.rgb * (0.55 * hazed)) + fromSky * sums.y + fromGround * sums.w) * ground.y * sunGives.rgb;
+        return (sunColour * (sums.x + airFar.rgb * (0.55 * hazed)) + fromSky * sums.y + greyed * sums.z + fromGround * sums.w) * ground.y * sunGives.rgb;
     }
 
     AllRound(rel, fromSky, fromGround);
