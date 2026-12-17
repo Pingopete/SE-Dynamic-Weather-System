@@ -580,6 +580,7 @@ namespace WeatherSurfaces
             Switch("glassAuto", nameof(WeatherState.GlassAuto), () => WeatherState.GlassAuto, v => WeatherState.GlassAuto = v, true);
             Number("glassHand", nameof(WeatherState.GlassHand), () => WeatherState.GlassHand, v => WeatherState.GlassHand = v, 1f, 0f, 1f).Slider(MenuPage.Surface, "Rain on glass", 0f, 1f, 2).AutoBy(nameof(WeatherState.GlassAuto));
             Number("glassAmount", nameof(WeatherState.GlassAmount), () => WeatherState.GlassAmount, v => WeatherState.GlassAmount = v, 1f, 0f, 10f).Slider(MenuPage.Surface, "Drops on glass (x)", 0f, 10f, 2).In("x");
+            Switch("glassShadow", nameof(WeatherState.GlassShadow), () => WeatherState.GlassShadow, v => WeatherState.GlassShadow = v, true).Toggle(MenuPage.Surface, "Rain shadow on windows");
             Switch("visorAuto", nameof(WeatherState.VisorAuto), () => WeatherState.VisorAuto, v => WeatherState.VisorAuto = v, true);
             Number("visorHand", nameof(WeatherState.VisorHand), () => WeatherState.VisorHand, v => WeatherState.VisorHand = v, 1f, 0f, 1f).Slider(MenuPage.Surface, "Rain and snow on the visor", 0f, 1f, 2).AutoBy(nameof(WeatherState.VisorAuto));
             Switch("shelterView", nameof(WeatherState.ShelterView), () => WeatherState.ShelterView, v => WeatherState.ShelterView = v, false).Toggle(MenuPage.Precipitation, "Show what keeps the drops off");

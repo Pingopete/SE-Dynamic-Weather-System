@@ -30,6 +30,9 @@ namespace WeatherSurfaces
         public static float GlassHand = 1f;
         public static float GlassAmount = 1f;
 
+        // Whether what stands over glass, in the way the rain really comes, keeps the drops, the mist and the frost off it (PaneShadow.cs). Off: any roof straight above does, and nothing else.
+        public static bool GlassShadow = true;
+
         // What lands on the visor (rain, snow): AUTO as hard as it falls on you, or by hand. (How much of it lands for that is
         // Visor rain amount and Snowflake build rate.)
         public static bool VisorAuto = true;

@@ -1,7 +1,8 @@
 # Offline check of the rain on windows. Run after building; the game is not needed, and no graphics card.
 #
-# Usage:  powershell -ExecutionPolicy Bypass -File tools\window-check.ps1 [-What measure|blocks]
+# Usage:  powershell -ExecutionPolicy Bypass -File tools\window-check.ps1 [-What measure|blocks|shadow]
 #         measure: rain run through beside rain only added up, in figures.   blocks: every block of the game with glass, and whether it counts as a pane.
+#         shadow: the rain shadow on windows alone (it is in the whole check too).
 # The last line is WINDOW CHECK PASSED or WINDOW CHECK FAILED.
 param(
     [string]$PluginDll = (Join-Path $PSScriptRoot "..\bin\Debug\net48\Weather Surfaces.dll"),

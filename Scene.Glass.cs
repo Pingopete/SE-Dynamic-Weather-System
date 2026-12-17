@@ -26,6 +26,14 @@ namespace WeatherSurfaces
             public Vector3 Centre;
             public float Radius;
             public Vector3[] Faces;     // unit; one of each pair of opposite ways is enough
+            public GlassPlace[] Places; // places spread over its panes, in the frame of the model (all blocks of a kind share them)
+            public Matrix At;           // and where that model stands on the grid
+        }
+
+        /// <summary>A place on a pane: what is asked whether the rain reaches it (PaneShadow.cs).</summary>
+        internal struct GlassPlace
+        {
+            public Vector3 At, Normal;  // (the normal is out of one of its two faces, whichever)
         }
 
         /// <summary>All the glass of one grid. Made whole by the game's thread and never changed afterwards.</summary>
@@ -43,6 +51,7 @@ namespace WeatherSurfaces
             public float Radius;
             public Vector3[] Faces;
             public ModelTriangle[] Triangles;       // the glass alone
+            public GlassPlace[] Places;
         }
 
         private static readonly Dictionary<MyModel, ModelGlass> GlassOfModels = new Dictionary<MyModel, ModelGlass>();
@@ -115,7 +124,61 @@ namespace WeatherSurfaces
                     faces.Add(normal);
             }
 
-            return new ModelGlass { Centre = box.Center, Radius = box.HalfExtents.Length(), Faces = faces.ToArray(), Triangles = triangles.ToArray() };
+            return new ModelGlass { Centre = box.Center, Radius = box.HalfExtents.Length(), Faces = faces.ToArray(), Triangles = triangles.ToArray(), Places = PlacesOn(triangles) };
+        }
+
+        private const float PlacesApart = 0.35f;
+
+        /// <summary>Places spread over some panes, some 0.35 m from one another: both faces of a pane, and all that faces nearly the same way in so small a piece of it, are one place.</summary>
+        internal static GlassPlace[] PlacesOn(List<ModelTriangle> triangles)
+        {
+            var found = new Dictionary<Vector4I, Vector4[]>();      // by which piece, and which axis it faces most: the places in it by their share of the glass, and the ways they face
+            foreach (ModelTriangle t in triangles)
+            {
+                Vector3 normal = Vector3.Cross(t.B - t.A, t.C - t.A);
+                float area = normal.Length() * 0.5f;
+                if (area < 1e-8f)
+                    continue;
+
+                normal /= area * 2f;
+                int axis = AxisOf(normal), cuts = Math.Min((int)(t.Size / (PlacesApart * 0.7f)) + 1, 60);
+                if (normal.GetDim(axis) < 0f)
+                    normal = -normal;
+                float share = area / (cuts * cuts);
+                Vector3 u = (t.B - t.A) / cuts, v = (t.C - t.A) / cuts;
+                for (int i = 0; i < cuts; i++)
+                for (int j = 0; j < 2 * (cuts - i) - 1; j++)
+                {
+                    // (The middles of the small triangles it is cut into: the upright ones, and between them those on their heads.)
+                    float across = (j >> 1) + ((j & 1) == 0 ? 1f / 3f : 2f / 3f), along = i + ((j & 1) == 0 ? 1f / 3f : 2f / 3f);
+                    Vector3 at = t.A + u * along + v * across;
+                    var key = new Vector4I((int)Math.Floor(at.X / PlacesApart + 0.5f), (int)Math.Floor(at.Y / PlacesApart + 0.5f), (int)Math.Floor(at.Z / PlacesApart + 0.5f), axis);
+                    if (!found.TryGetValue(key, out Vector4[] sum))
+                        found[key] = sum = new Vector4[2];
+                    sum[0] += new Vector4(at * share, share);
+                    sum[1] += new Vector4(normal * share, 0f);
+                }
+            }
+
+            // (The rims of a pane are glass too, and nobody looks at those.)
+            var places = new List<GlassPlace>(found.Count);
+            foreach (bool all in new[] { false, true })
+            {
+                foreach (Vector4[] sum in found.Values)
+                    if (all || sum[0].W > 0.012f)
+                        places.Add(new GlassPlace { At = new Vector3(sum[0].X, sum[0].Y, sum[0].Z) / sum[0].W, Normal = Vector3.Normalize(new Vector3(sum[1].X, sum[1].Y, sum[1].Z)) });
+                if (places.Count > 0)
+                    break;
+            }
+
+            return places.ToArray();
+        }
+
+        /// <summary>Which axis a face looks along most, with the slight preference that the shader picks the map of drops with: 0 X, 1 Y, 2 Z.</summary>
+        internal static int AxisOf(Vector3 normal)
+        {
+            float x = Math.Abs(normal.X), y = Math.Abs(normal.Y) * 1.03f, z = Math.Abs(normal.Z) * 1.06f;
+            return x >= y && x >= z ? 0 : y >= z ? 1 : 2;
         }
 
         // ---- the lists, one for each grid that is followed ----------------------------------------------------------
@@ -238,7 +301,7 @@ namespace WeatherSurfaces
                 var faces = new Vector3[glass.Faces.Length];
                 for (int i = 0; i < faces.Length; i++)
                     faces[i] = Vector3.TransformNormal(glass.Faces[i], at);
-                GlassFound.Add(new GlassItem { Centre = Vector3.Transform(glass.Centre, at), Radius = glass.Radius, Faces = faces });
+                GlassFound.Add(new GlassItem { Centre = Vector3.Transform(glass.Centre, at), Radius = glass.Radius, Faces = faces, Places = glass.Places, At = at });
             }
 
             // (A door's panes are in its moving parts, models of their own hung in the door's.)

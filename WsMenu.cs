@@ -624,6 +624,8 @@ namespace WeatherSurfaces
                     "For trying things out: how hard it rains on the glass of windows and canopies. With AUTO on (as it should be for play) it is as hard as it rains where you are: the rain drawn falling from the cloud, worked out for your own place, the same that wets the ground round you. It does not go by the drops seen falling in the air. With AUTO off it is this, 0 to 1 of the heaviest rain, whatever the clouds are doing: set it to 1 to have the glass running with water in a dry sky. A roof still keeps it off. The visor has its own switch.");
                 AddSlider(ref y, "Drops on glass (x)", 0f, 10f, 2, () => WeatherState.GlassAmount, v => WeatherState.GlassAmount = v, 1f, null,
                     "How many drops land on glass for the same rain: a scale on what the rain gives. 1 is as it always was; 2 is twice as many drops landing in the same shower, 0 none. It works on top of Rain rate and of Rain on glass above, by hand or on AUTO.");
+                AddToggle(ref y, "Rain shadow on windows", () => WeatherState.GlassShadow, v => WeatherState.GlassShadow = v,
+                    "Glass gets only the rain that really comes to it, past roofs, hulls, rocks and whatever else stands in its way, along the slant the rain has there with the wind and your ship's speed. Under an overhang a pane is dry down to a slanting edge that shifts with the wind; under open work it gets fewer drops; indoors none. Mist, frost and film on the glass go by the same. Where the rain is cut off the glass dries as it does after rain. Off: any roof straight above keeps all of it off, however hard it is blown in, and nothing else does. Needs 'Keep sealed rooms clear' on.");
 
                 AddSlider(ref y, "Spray share", 0f, 1f, 2, () => WeatherState.RainLee, v => WeatherState.RainLee = v, 0.1856f, null,
                     "Rain lands on a surface by its angle to the rain's own direction (wind and fall together): all of it square on, none where the rain runs parallel to the surface or it faces away. This is the share that gets round anyway as fine spray: most to surfaces side-on to the rain, least to ones facing straight away. It lands as small drops that gather and run by the same rules, only later and less often. 0 leaves sheltered faces dry.");
@@ -1404,6 +1406,8 @@ namespace WeatherSurfaces
             sb.AppendLine(Lights.Status);
             if (Scene.GlassStatus.Length > 0)
                 sb.AppendLine(Scene.GlassStatus);
+            if (PaneShadow.Status.Length > 0)
+                sb.AppendLine(PaneShadow.Status);
             sb.AppendLine(Scene.SurfaceStatus);
             sb.Append(Scene.Status());
             return sb.ToString();
