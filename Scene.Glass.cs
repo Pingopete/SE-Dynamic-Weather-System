@@ -362,7 +362,7 @@ namespace WeatherSurfaces
         private static bool SeenThrough(MySlimBlock block)
         {
             MyCubeBlock fat = block.FatBlock;
-            if (fat == null || fat.Model == null)
+            if (fat == null || fat.Model == null || !HasGlass(fat, 0))
                 return false;
 
             PaneSolid.Clear();
@@ -370,7 +370,22 @@ namespace WeatherSurfaces
             MatrixD toBlock = fat.PositionComp.WorldMatrixNormalizedInv;
             Gather(fat, ref toBlock, 0);
             float size = block.CubeGrid.GridSize;
-            return ClearGlass(PaneGlass, PaneSolid) > PaneShare * size * size;
+            float enough = PaneShare * size * size;
+            bool seen = ClearGlass(PaneGlass, PaneSolid, enough) > enough;
+            PaneSolid.Clear();
+            PaneGlass.Clear();
+            return seen;
+        }
+
+        private static bool HasGlass(MyEntity entity, int deep)
+        {
+            if (GlassOf(entity.Model) != null)
+                return true;
+            if (deep < 3 && entity.Subparts != null)
+                foreach (KeyValuePair<string, MyEntitySubpart> part in entity.Subparts)
+                    if (part.Value != null && HasGlass(part.Value, deep + 1))
+                        return true;
+            return false;
         }
 
         private static void Gather(MyEntity entity, ref MatrixD toBlock, int deep)
@@ -389,8 +404,8 @@ namespace WeatherSurfaces
                         Gather(part.Value, ref toBlock, deep + 1);
         }
 
-        /// <summary>How many square metres of this glass can be seen through, with that round it. (Both faces of a pane count half.)</summary>
-        internal static float ClearGlass(List<ModelTriangle> glass, List<ModelTriangle> solid)
+        /// <summary>How many square metres of this glass can be seen through, with that round it. (Both faces of a pane count half. It stops looking once it has more than `enough`.)</summary>
+        internal static float ClearGlass(List<ModelTriangle> glass, List<ModelTriangle> solid, float enough = float.MaxValue)
         {
             if (glass.Count == 0)
                 return 0f;
@@ -398,13 +413,13 @@ namespace WeatherSurfaces
             float all = 0f;
             foreach (ModelTriangle triangle in glass)
                 all += Vector3.Cross(triangle.B - triangle.A, triangle.C - triangle.A).Length() * 0.5f;
-            if (all <= 0f)
+            if (all <= 0f || enough < float.MaxValue && all * 0.5f <= enough)
                 return 0f;
 
-            // Sixty-four places spread evenly over the glass by its area, and from each a line both ways.
-            const int places = 64;
+            // Thirty-two places spread evenly over the glass by its area, and from each a line both ways.
+            const int places = 32;
             float step = all / places, next = step * 0.5f, passed = 0f;
-            int clear = 0;
+            int clear = 0, tried = 0;
             foreach (ModelTriangle triangle in glass)
             {
                 Vector3 normal = Vector3.Cross(triangle.B - triangle.A, triangle.C - triangle.A);
@@ -420,8 +435,11 @@ namespace WeatherSurfaces
                     bool blocked = false;
                     foreach (ModelTriangle other in solid)
                         if (Crosses(other, place, normal)) { blocked = true; break; }
-                    if (!blocked)
-                        clear++;
+                    if (!blocked && all * 0.5f * ++clear / places > enough)
+                        return all * 0.5f * clear / places;
+                    tried++;
+                    if (enough < float.MaxValue && all * 0.5f * (clear + places - tried) / places <= enough)
+                        return 0f;      // (with all that is left it would not be enough)
                 }
 
                 passed += area;

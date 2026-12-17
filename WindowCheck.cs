@@ -419,6 +419,8 @@ namespace WeatherSurfaces
 
             VRage.FileSystem.MyFileSystem.Init(content, System.IO.Path.Combine(System.IO.Path.GetTempPath(), "ws-window-check"), "Mods", null, null);
 
+            double longest = 0;
+            string at = "";
             int withGlass = 0, byName = 0, byLook = 0, unread = 0;
             var found = new Dictionary<string, bool>();
             foreach (string file in System.IO.Directory.GetFiles(System.IO.Path.Combine(content, "Data", "CubeBlocks"), "CubeBlocks_*.sbc"))
@@ -441,7 +443,15 @@ namespace WeatherSurfaces
                     withGlass++;
                     bool named = Scene.NamedPane(name);
                     float metres = size == "Small" ? 0.5f : 2.5f;
-                    bool seen = named || Scene.ClearGlass(glass, solid) > Scene.PaneShare * metres * metres;
+                    float enough = Scene.PaneShare * metres * metres;
+                    var watch = Stopwatch.StartNew();
+                    bool seen = named || Scene.ClearGlass(glass, solid, enough) > enough;
+                    if (watch.Elapsed.TotalMilliseconds > longest)
+                    {
+                        longest = watch.Elapsed.TotalMilliseconds;
+                        at = name;
+                    }
+
                     if (named) byName++;
                     else if (seen) byLook++;
                     found[name] = seen;
@@ -450,7 +460,7 @@ namespace WeatherSurfaces
                 }
             }
 
-            Say("The game's own blocks: " + withGlass + " with glass; " + byName + " are known as panes by name, " + byLook + " more because one sees through them, " + (withGlass - byName - byLook) + " are not panes; " + unread + " not read.");
+            Say("The game's own blocks: " + withGlass + " with glass; " + byName + " are known as panes by name, " + byLook + " more because one sees through them, " + (withGlass - byName - byLook) + " are not panes; " + unread + " not read. The longest to tell: " + N(longest) + " ms, once (" + at + ").");
             foreach (string one in new[] { "LargeBlockNarrowViewport1", "BulletproofGlassHalf" })
                 if (found.ContainsKey(one))
                     Judge(found[one], one + " is a pane");
