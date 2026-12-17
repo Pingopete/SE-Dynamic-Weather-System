@@ -399,7 +399,7 @@ float4 PSLight(F i) : SV_Target
                     if (shade == null)
                         throw new InvalidOperationException("no picture of the moon's shade came");
                     if (file == null)
-                        Time(device, context, () => work(), name + ", " + wide + " by " + tall);
+                        _said.Add("  card time, " + name + ", " + wide + " by " + tall + ": " + Time(device, context, () => work()));
                 }
 
                 if (file == null)
@@ -439,7 +439,7 @@ float4 PSLight(F i) : SV_Target
             }
         }
 
-        private static void Time(Device device, DeviceContext context, Action work, string name)
+        internal static string Time(Device device, DeviceContext context, Action work)
         {
             var took = new List<double>();
             for (int n = 0; n < 24; n++)
@@ -465,7 +465,7 @@ float4 PSLight(F i) : SV_Target
             }
 
             took.Sort();
-            _said.Add("  card time, " + name + ": " + (took.Count > 0 ? N(took[took.Count / 2], "0.000") + " ms" : "no reading"));
+            return took.Count > 0 ? N(took[took.Count / 2], "0.000") + " ms" : "no reading";
         }
     }
 }

@@ -16,7 +16,9 @@ float4 PSMoonCloud(VOut i) : SV_Target
     // (Each pixel of a block of two by two looks at its own places along the line, and the four are joined: PSShade says why.)
     int2 pixel = int2(i.pos.xy);
     float along = (pixel.x & 1) != 0 ? ((pixel.y & 1) != 0 ? 0.375 : 0.625) : ((pixel.y & 1) != 0 ? 0.875 : 0.125);
-    float cloud = Passes(ShadeAt(p, 8, true, along));
+    // (Sixteen looks, where the sun's shadow takes ten near by and reads the rest from its pictures: with eight, a moon 12 degrees up had 0.72 of its
+    // light come through where the cloud looked at closely lets 0.56 through; with sixteen 0.62.)
+    float cloud = Passes(ShadeAt(p, 16, true, along));
     float hills = 1.0;
     [branch] if (shift.x > 0.5)
         hills -= Ridge(p, 6);

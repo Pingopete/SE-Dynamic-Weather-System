@@ -152,6 +152,7 @@ namespace WeatherSurfaces
         /// </summary>
         private static string MoonCloudBeside(Device device, DeviceContext context, ShaderResourceView depth, Constants data, float[] shade, int smallWide, int smallTall)
         {
+            Constants timed = data;
             MoonCloudLaid(device, context, depth, ref data, true, smallWide, smallTall);
             Texture2DDescription d = _moonCloud.Description;
             d.Usage = ResourceUsage.Staging;
@@ -203,7 +204,8 @@ namespace WeatherSurfaces
                 count = Math.Max(count, 1);
                 return string.Format(System.Globalization.CultureInfo.InvariantCulture,
                     "\n  cloud before the moon, with the sun for the moon, over {0} blocks of ground: it lets {1:0.000} through where the sun's own pass lets {2:0.000}, {3:0.0000} apart on average; hills let {4:0.000} by; {5} blocks where the two do not agree what is ground",
-                    count, moons / count, suns / count, apart / count, hill / count, ground);
+                    count, moons / count, suns / count, apart / count, hill / count, ground)
+                    + (TestHardware > 0.5f ? "; card time " + MoonCheck.Time(device, context, () => MoonCloudLaid(device, context, depth, ref timed, true, smallWide, smallTall)) + " for " + smallWide + " by " + smallTall : "");
             }
         }
 
