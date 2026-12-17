@@ -138,6 +138,7 @@ namespace WeatherSurfaces
             public float Rain, Snow, Dust;  // how hard each comes down, 0 to 1
             public float Warmth;            // degrees, at the ground
             public float Dries, Blows;      // the player's seconds for soaked ground to dry, and for a cover of dust to be blown off
+            public bool AsSet;              // it is snow because it was set by hand to be: it lies however warm the ground is (Land.Stays is not asked)
         }
 
         /// <summary>How much time has gone, and how fast things go: the same for the whole planet.</summary>
@@ -162,7 +163,7 @@ namespace WeatherSurfaces
 
             float lay = snow, wasWet = wet, wasDust = dust;
             float lasts = by.SnowGoes > 0f ? by.SnowGoes : by.Planet > 0f ? Land.SnowLasts(here.Warmth) * by.Player / by.Planet : float.PositiveInfinity;
-            snow = Land.Lands(snow, here.Snow, by.Player, by.BuildSnow, lasts, true);
+            snow = Land.Lands(snow, here.AsSet || by.SnowGoes > 0f ? here.Snow : here.Snow * Land.Stays(here.Warmth), by.Player, by.BuildSnow, lasts, true);
             float melted = here.Warmth > 0f ? Math.Max(lay - snow, 0f) : 0f;       // (in the cold it goes straight off into the air)
             dust = Land.Lands(dust, here.Dust, by.Player, by.BuildDust, here.Blows);
 
@@ -811,6 +812,7 @@ namespace WeatherSurfaces
             here.Rain += (hand.Strength * (1f - snows) * (1f - dusts) - here.Rain) * by;
             here.Snow += (hand.Strength * snows - here.Snow) * by;
             here.Dust += (hand.Strength * dusts - here.Dust) * by;
+            here.AsSet = by > 0.5f && hand.Falls != null;
         }
 
         // Every one of the planet's cells moved on, but for those that a finer square covers. `nothingFalls`: for making up a time away.

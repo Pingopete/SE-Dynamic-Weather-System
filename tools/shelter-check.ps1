@@ -54,5 +54,5 @@ $lines = @($said -split "`n" | Where-Object { $_ })
 $lines | ForEach-Object { Write-Output $_ }
 $faults = @($lines | Where-Object { $_ -match "^\s*FAULT" }).Count
 $passes = @($lines | Where-Object { $_ -match "^\s*ok" }).Count
-# (Twenty-eight things are looked at. Fewer lines than that means the check stopped part of the way.)
+# (Forty things or so are looked at. Fewer lines than that means the check stopped part of the way.)
 if ($faults -eq 0 -and $passes -ge 28) { Write-Output "SHELTER CHECK PASSED ($passes things looked at)" } else { Write-Output "SHELTER CHECK FAILED ($faults faults, $passes passed)"; exit 1 }
