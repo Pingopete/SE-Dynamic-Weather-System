@@ -270,7 +270,7 @@ namespace WeatherSurfaces
             const float tabWide = 0.1537f, tabStep = 0.1597f, tabFirst = -0.1662f;
             AddTab(new Vector2(tabFirst, y), tabWide, "SURFACE", GroupSurface, "Surface effects. Rain, snow and dust on surfaces: what you see on grids, glass, characters and terrain.");
             AddTab(new Vector2(tabFirst + tabStep, y), tabWide, "PRECIPITATION", GroupPrecip, "Precipitation volumes. Rain falling from the cloud, seen from any distance, the raindrop field round you, lightning, and the local wind and gusts that drive them.");
-            AddTab(new Vector2(tabFirst + 2f * tabStep, y), tabWide, "CLOUDS", GroupClouds, "How the clouds look: where they sit, how tall they stand, their shape and their light.");
+            AddTab(new Vector2(tabFirst + 2f * tabStep, y), tabWide, "CLOUDS", GroupClouds, "How the clouds look: their edges and the light in them. (Where they sit, how tall they stand and how many there are is the weather's to say: GLOBAL.)");
             y += 0.032f;
             // (And four in the second row, each a little narrower: the names there are shorter.)
             const float tabWide4 = 0.1138f, tabStep4 = 0.1198f, tabFirst4 = tabFirst - (tabWide - tabWide4) * 0.5f;
