@@ -1,6 +1,8 @@
 using System;
+using System.Collections.Generic;
 using System.Diagnostics;
 using System.Globalization;
+using System.Linq;
 using System.Text;
 using System.Threading;
 
@@ -16,6 +18,9 @@ namespace WeatherSurfaces
     ///     and that list go to the game log.
     ///   - A watchdog thread: when the game thread has been stuck for several seconds it logs
     ///     what that thread is doing right then, so a hard hang still leaves an answer behind.
+    ///   - From a second into such a gap the same thread looks twice a second at what the DRAWING thread is doing, and
+    ///     writes down at the end what it was mostly seen in: the long hangs on going to another place (16 December, 26 and
+    ///     41 s) had the game thread only waiting for that one.
     ///
     /// Everything lands in the normal game log with the [WeatherSurfaces] tag.
     /// </summary>
@@ -37,6 +42,67 @@ namespace WeatherSurfaces
         private static int _reports;
         private static int _stackLoggedForTick;
         private static long _lastStackTicks;
+
+        // ---- the drawing thread during a gap (the watchdog's own, but for the two that Drawing writes) ----
+        private const double SeenFrom = 1.0;            // seconds into a gap
+        private const int SeenMost = 400, SeenReports = 12;
+        private static volatile Thread _drawing;
+        private static long _drawn;                     // frames begun
+        private static readonly Dictionary<string, int> SeenIn = new Dictionary<string, int>(), SeenAt = new Dictionary<string, int>();
+        private static int _seen, _seenReports, _collections;
+        private static long _seenTick, _seenDrawn, _seenMemory;
+
+        /// <summary>The drawing thread, as a frame begins.</summary>
+        public static void Drawing()
+        {
+            if (!ReferenceEquals(_drawing, Thread.CurrentThread))
+                _drawing = Thread.CurrentThread;
+            Interlocked.Increment(ref _drawn);
+        }
+
+        // One look at the drawing thread while the game thread is in a gap; and when the gap is over, what was seen.
+        private static void SeeDrawing(double stuck)
+        {
+            long tick = Interlocked.Read(ref _lastTick);
+            if (_seen > 0 && tick != _seenTick)
+                SaySeen();
+            if (stuck < SeenFrom || tick == 0 || _drawing == null || _seen >= SeenMost || _seenReports >= SeenReports)
+                return;
+
+            if (_seen == 0)
+            {
+                _seenTick = tick;
+                _seenDrawn = Interlocked.Read(ref _drawn);
+                _seenMemory = GC.GetTotalMemory(false);
+                _collections = GC.CollectionCount(2);
+            }
+
+            _seen++;
+            string[] frames = CaptureStack(_drawing, 60).Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries);
+            string at = string.Join("\n", frames.Take(12));
+            SeenAt[at] = SeenAt.TryGetValue(at, out int times) ? times + 1 : 1;
+            foreach (string frame in frames.Distinct())
+                SeenIn[frame] = SeenIn.TryGetValue(frame, out times) ? times + 1 : 1;
+        }
+
+        private static void SaySeen()
+        {
+            var inv = CultureInfo.InvariantCulture;
+            var sb = new StringBuilder();
+            sb.Append("What the drawing thread did while the game thread waited: looked at ").Append(_seen).Append(" times; it began ")
+                .Append(Interlocked.Read(ref _drawn) - _seenDrawn).Append(" frames meanwhile; managed memory ").Append((_seenMemory / 1048576.0).ToString("0", inv)).Append(" -> ")
+                .Append((GC.GetTotalMemory(false) / 1048576.0).ToString("0", inv)).Append(" MB, ").Append(GC.CollectionCount(2) - _collections).AppendLine(" full collections.");
+            sb.AppendLine("  In how many of those looks each of these was on its stack:");
+            foreach (var one in SeenIn.OrderByDescending(o => o.Value).Take(40))
+                sb.Append("    ").Append((100.0 * one.Value / _seen).ToString("0", inv).PadLeft(4)).Append(" %  ").AppendLine(one.Key.Trim());
+            foreach (var one in SeenAt.OrderByDescending(o => o.Value).Take(3))
+                sb.Append("  Seen ").Append(one.Value).AppendLine(" times at:").AppendLine(one.Key);
+            _seen = 0;
+            _seenReports++;
+            SeenIn.Clear();
+            SeenAt.Clear();
+            Plugin.Log(sb.ToString().TrimEnd());
+        }
 
         /// <summary>Notes that something happened. Safe from any thread.</summary>
         public static void Mark(string what)
@@ -110,6 +176,7 @@ namespace WeatherSurfaces
                         return;
 
                     double stuck = (Stopwatch.GetTimestamp() - Interlocked.Read(ref _lastTick)) / (double)Stopwatch.Frequency;
+                    SeeDrawing(stuck);
 
                     // A short stall: what is the game thread doing 90 ms into an update that should take 16?
                     if (hunting && stuck > 0.09 && stuck < 1.0 && _hitchLoggedForTick == 0 && Interlocked.Read(ref _lastTick) != 0)
@@ -167,7 +234,10 @@ namespace WeatherSurfaces
             {
                 thread.Suspend();
                 suspended = true;
-                string[] frames = new StackTrace(thread, false).ToString().Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries);
+                var stack = new StackTrace(thread, false);
+                thread.Resume();        // (before its names are looked up: that takes locks which the thread may hold)
+                suspended = false;
+                string[] frames = stack.ToString().Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries);
                 var sb = new StringBuilder();
                 for (int i = 0; i < frames.Length && i < most; i++)
                     sb.Append("    ").AppendLine(frames[i].Trim());
