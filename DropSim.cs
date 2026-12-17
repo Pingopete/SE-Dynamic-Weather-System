@@ -1259,7 +1259,7 @@ float4 PSRub(DropOut i) : SV_Target
             }
 
             double area = 4.0 * _set.Reach * _set.Reach;
-            return plane.Count + " sitting, " + big + " of them over 2 mm, " + plane.MovingCount + " moving; " + (water * 2.094 / area * 1e6).ToString("0.0") + " g/m2, " + (under / area * 100).ToString("0.0") + " % covered";
+            return plane.Count + " sitting, " + big + " of them over 2 mm, " + plane.MovingCount + " moving; " + (water * 2.094 / area * 1e6).ToString("0.0") + " g/m2, " + (under / area * 100).ToString("0.0") + " % covered, one of " + (LetsGo(_centre.X, _centre.Y, 1f) * 2000f).ToString("0.0") + " mm lets go (the largest there is: " + (_maxR * 2000f).ToString("0.0") + ")";
         }
 
         // ---- drawing -----------------------------------------------------------------------------------------------

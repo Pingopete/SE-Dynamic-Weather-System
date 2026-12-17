@@ -90,7 +90,10 @@ namespace WeatherSurfaces
             for (int cell = 0; cell < SoakParts * SoakParts; cell++)
             {
                 float x = _centre.X - reach + (cell % SoakParts + 0.5f) * part, y = _centre.Y - reach + (cell / SoakParts + 0.5f) * part;
-                float lets = sizes[cell] = LetsGo(x, y, 1f);
+                float lets = LetsGo(x, y, 1f);
+                if (lets <= 0f)
+                    lets = LetsGo(x, y, 0.75f);     // (so nearly flat that only the ones with the loosest hold ever run)
+                sizes[cell] = lets;
                 swept[cell] = running[cell] = 0f;
                 if (lets <= 0f)
                     continue;       // it lies too flat for a drop ever to run
@@ -109,6 +112,9 @@ namespace WeatherSurfaces
                 float begun = Smooth(0.75f * until, 1.25f * until, landed);
                 swept[cell] = MathHelper.Lerp(30f * HeavyRuns * width * RunsFar, often, begun);
                 go = MathHelper.Lerp(30f * HeavyRuns, go, begun);
+                // The larger a drop has to be before it lets go, the more it has in it, and the further it clears the glass. (How much further is
+                // measured, not reckoned: WindowCheck.cs, Measure, glass lying at every slant.)
+                swept[cell] *= 1.08f + 1.2f * (float)Math.Sqrt(Math.Max(lets / _maxR - 0.65f, 0f));
 
                 Drive(x, y, lets, out float wantX, out float wantY, out _, out _);
                 float speed = Math.Max((float)Math.Sqrt(wantX * wantX + wantY * wantY), 0.03f);
@@ -162,7 +168,7 @@ namespace WeatherSurfaces
                     float grip = 0.6f + 0.8f * Next();
                     Drive(x, y, r, out float wantX, out float wantY, out _, out _);
                     float holds = GripSpeed(r, grip);
-                    if (wantX * wantX + wantY * wantY > holds * holds && (room >= 1f || Next() < room))
+                    if (wantX * wantX + wantY * wantY > holds * holds)
                         continue;
 
                     if (AddSitting(plane, x, y, r, grip))

@@ -45,6 +45,7 @@ namespace WeatherSurfaces
 
                     Drips();
                     Soaked();
+                    Slanted();
                     Panes();
                     Near();
                     Moves();
@@ -152,6 +153,28 @@ namespace WeatherSurfaces
                 Count(Wall, out float later, out _);
                 if (way[2] >= 60f)
                     Judge(later > sits * 0.7f && later < sits * 1.45f, "      five seconds later: " + N(later));
+            }
+        }
+
+        // Glass that slants, as most windscreens and roofs do: the drops let go later on it and run more slowly.
+        private static void Slanted()
+        {
+            foreach (float tilt in new[] { 60f, 45f, 30f, 10f })
+            {
+                DropSim.Inputs input = Owner(1f, new Vector3(0f, -8f, 0f));
+                float t = tilt * (float)Math.PI / 180f;
+                input.Up = new Vector3((float)Math.Sin(t), (float)Math.Cos(t), 0f);
+                input.Wanted = new[] { false, true, false, false, false, false, false, false, false };
+                DropSim.Plane roof = DropSim.Main.Planes[1];
+                DropSim.Main.Clear();
+                Rain(ref input, 60f);
+                Count(roof, out float sits, out float water);
+                DropSim.Main.Clear();
+                input.Soaked = 60f * input.Amount;
+                DropSim.Move(DropSim.Main, ref input);
+                Count(roof, out float sits2, out float water2);
+                Judge(sits2 > sits * 0.7f && sits2 < sits * 1.45f && water2 > water * 0.6f && water2 < water * 1.6f, "glass lying at " + N(tilt) + " degrees, a minute of the heaviest: " + N(sits2) + " drops sit (run through: " + N(sits) + "), water " + N(water2 / water, "0.00") + " of it");
+                DropSim.Main.Clear();
             }
         }
 
@@ -498,7 +521,7 @@ namespace WeatherSurfaces
             foreach (float strength in new[] { 1f, 0.3f })
                 foreach (float wind in new[] { 0f, 4f, 12f })
                     ways.Add(new KeyValuePair<string, DropSim.Inputs>("wall, strength " + N(strength) + ", wind onto it " + N(wind) + " m/s", Owner(strength, Onto(wind))));
-            foreach (float tilt in new[] { 0f, 10f, 30f, 60f })
+            foreach (float tilt in new[] { 0f, 5f, 10f, 20f, 30f, 45f, 60f })
             {
                 DropSim.Inputs flat = Owner(1f, new Vector3(0f, -8f, 0f));
                 float t = tilt * (float)Math.PI / 180f;
