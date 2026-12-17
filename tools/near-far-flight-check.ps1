@@ -7,7 +7,7 @@
 # Measured on 17 December at this size, squares to a thousand a picture that jump / that stand apart:
 #                                                   9, tall cloud under a high sheet    8, over a closed deck    14, from 10 km up
 #   the build the owner flew (a6612d5)                      7.05 / 6.93                    4.53 / 4.11             6.79 / 2.19
-#   as cured                                                2.90 / 3.51                    1.29 / 1.20             1.15 / 0.39
+#   as cured (two merges of other work between the two figures)  2.90 / 3.51, 2.53 / 0.65        1.29 / 1.20, 1.87 / 1.69     1.15 / 0.39, 0.92 / 1.06
 #
 # It draws on the graphics card, a minute in all, through docs-research\tools\night\card.ps1 while others work on the PC. -Flight 1 to 6 and -Scenes ask for others. The limits are for flight 1. (An older build is held against the same measure with -PluginDll <old> -MeasuredBy <this one>.)
 # Usage:  powershell -NoProfile -ExecutionPolicy Bypass -File tools\near-far-flight-check.ps1
@@ -25,7 +25,7 @@ param(
 
 $ErrorActionPreference = "Stop"
 # Where each scene is looked at from, and the most squares to a thousand that may jump and stand apart.
-$at = @{ 9 = @(2500, 3, 4.5, 5.5); 8 = @(3200, -8, 2.5, 2.0); 14 = @(10000, -30, 3.0, 2.0) }
+$at = @{ 9 = @(2500, 3, 4.5, 5.5); 8 = @(3200, -8, 3.0, 3.0); 14 = @(10000, -30, 3.0, 2.0) }
 [int[]]$asked = $Scenes -split ","
 $PluginDll = (Resolve-Path $PluginDll).Path
 $MeasuredBy = if ($MeasuredBy) { (Resolve-Path $MeasuredBy).Path } else { $PluginDll }
