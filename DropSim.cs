@@ -1171,6 +1171,24 @@ float4 PSRub(DropOut i) : SV_Target
             return -1;
         }
 
+        /// <summary>What is on a map now, in a line, for the check: drops sitting and moving, their sizes, the water to the square metre and the share of the glass under drops.</summary>
+        internal static string Sizes(Plane plane)
+        {
+            double water = 0, under = 0;
+            int big = 0;
+            for (int i = 0; i < plane.Used; i++)
+            {
+                float r = plane.R[i];
+                if (r <= 0f) continue;
+                water += r * r * r;
+                under += Math.PI * r * r;
+                if (r > 0.002f) big++;
+            }
+
+            double area = 4.0 * _set.Reach * _set.Reach;
+            return plane.Count + " sitting, " + big + " of them over 2 mm, " + plane.MovingCount + " moving; " + (water * 2.094 / area * 1e6).ToString("0.0") + " g/m2, " + (under / area * 100).ToString("0.0") + " % covered";
+        }
+
         // ---- drawing -----------------------------------------------------------------------------------------------
 
         // A sitting drop as a round stamp.
