@@ -34,7 +34,7 @@ namespace WeatherSurfaces
     /// were, by macros nothing else sets: what the loose specks go by (WS_SPECKS_BY_RECORD), and that ground has its own up
     /// and not the camera's (WS_GROUND_AS_BEFORE).
     /// </summary>
-    internal static unsafe class OverlayCheck
+    internal static unsafe partial class OverlayCheck
     {
         private const int Wide = 640, Tall = 360, Solids = 3, Glasses = 2;
 
@@ -67,6 +67,7 @@ namespace WeatherSurfaces
             public bool OwnGround;      // the ground has a rule of its own now in this scene, and is left out of the comparing
             public bool NoBuffer;       // the plugin's buffer is not reaching the shader
             public bool DebugView;
+            public bool Canopy;         // something stands over a part of the deck and of the ground
             public Must Must = Must.BeSame;
             public float SnowLine = float.NaN;      // if set, the record of the ground has its snow by height: none at a cell's own height, and from so many metres over the planet's radius up a whole cover (GroundRecord.Heights.cs)
 
@@ -89,6 +90,10 @@ namespace WeatherSurfaces
             new Case { Name = "rain-under-snowy-hills", Falls = 0.8f, Wet = 0.8f, LandWet = 0.5f, LandSnow = 0.7f },
             new Case { Name = "rain-just-over", Over = 5f, Wet = 0.6f, LandWet = 0.6f },
             new Case { Name = "fair" },
+
+            // The same rain with something standing over a part of the deck and of the ground, and an hour's wet with nothing falling any more (OverlayCheck.Left.cs).
+            new Case { Name = "rain-under-a-canopy", Falls = 1f, Wet = 1f, LandWet = 0.9f, Canopy = true, Must = Must.BeLookedAt },
+            new Case { Name = "rain-over-under-a-canopy", Over = 300f, Wet = 0.7f, LandWet = 0.7f, Canopy = true, Must = Must.BeLookedAt },
 
             // Only snow about, and only dust.
             new Case { Name = "snow-a-dusting", Falling = Materials.Snow, Falls = 0.5f, Snow = 0.2f, LandSnow = 0.2f, Must = Must.BeSameButSpecks },
@@ -830,7 +835,9 @@ namespace WeatherSurfaces
             if (test.NoBuffer)
                 return;
             _context.PixelShader.SetConstantBuffer(ShelterFeed.ConstantSlot, _extraBuffer);
-            _context.PixelShader.SetShaderResource(ShelterFeed.TextureSlot, _map);
+            _context.PixelShader.SetShaderResource(ShelterFeed.TextureSlot, test.Canopy ? _mapUnder : _map);
+            if (test.Canopy)
+                FallShadow.Bind(_context.PixelShader);
             _context.PixelShader.SetShaderResource(ShelterFeed.RecordSlot, overlay.NoHeights ? _recordWas : _record);
             ShaderResourceView water = DropSim.View;
             if (water != null)
@@ -842,6 +849,7 @@ namespace WeatherSurfaces
 
         private static void Draw(Overlay overlay, Case test, View view)
         {
+            Over(test, view);
             // The overlay on the solid surfaces, a kind at a time. (Each leaves alone every pixel that is not of its kind, so
             // only the first may clear the pictures.)
             for (int kind = 0; kind < 4; kind++)
@@ -1181,6 +1189,8 @@ namespace WeatherSurfaces
                     }, new[] { new SharpDX.DataBox((IntPtr)bytes, MapSize.X, MapSize.X * MapSize.Y) }));
                     _map = Keep(held, new ShaderResourceView(_device, made));
                 }
+
+                MakeUnder(held);
 
                 var record = new Texture2DDescription
                 {
