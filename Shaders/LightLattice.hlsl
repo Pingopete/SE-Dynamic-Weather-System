@@ -43,12 +43,37 @@ float3 LLSkyFrom(float3 way)
     return max(SkyPicture.Load(int3((int)p.x & 127, clamp((int)p.y, 0, 63), 0)).rgb, 0.0) * llGround.w;
 }
 
+// The shadow of cloud on what was in view in the last frame (Sky.cs, PSShade): the sun that is thrown on from the ground and the walls round here has come through the same cloud.
+Texture2D<float2> ShadePicture : register(t1);
+float LLSunComes()
+{
+    uint w, h;
+    ShadePicture.GetDimensions(w, h);
+    float2 had = Sky[LL_SAYS + 3].xy;
+    if (w < 8)
+        return 1.0;
+    float passes = 0.0, count = 0.0;
+    [loop] for (uint y = 0; y < 18; y++)
+        [loop] for (uint x = 0; x < 32; x++)
+        {
+            float2 s = ShadePicture.Load(int3((int)((x + 0.5) * w / 32.0), (int)((y + 0.5) * h / 18.0), 0));
+            passes += (1.0 - saturate(s.x)) * saturate(s.y);
+            count += saturate(s.y);
+        }
+
+    // (Nothing but sky in view: as it was.)
+    float now = count > 4.0 ? passes / count : had.y > 0.5 ? had.x : 1.0;
+    return had.y > 0.5 ? lerp(had.x, now, 0.08) : now;
+}
+
 // Lights in the sky that have a way and a width of their own: planets and moons. xyz towards it, w the cosine of half its width; then rgb its light, as a disc of one brightness.
 cbuffer LLDiscs : register(b11)
 {
-    float4 llDiscs;             // x: how many
+    float4 llDiscs;             // x: how many; yzw: a light from all of the sky alike beside them
     float4 llDisc[16];
 };
+
+float LLStands(float3 to) { return saturate((dot(to, llUp.xyz) - llUp.w) * 20.0 + 0.5); }       // whether one is over the horizon
 
 float3 LLWay(uint2 at) { float lat = (0.5 - (at.y + 0.5) / 32.0) * LL_PI, lon = ((at.x + 0.5) / 64.0 - 0.5) * 2.0 * LL_PI; return float3(cos(lat) * cos(lon), sin(lat), cos(lat) * sin(lon)); }
 
@@ -56,6 +81,7 @@ groupshared float4 gGround;
 groupshared float3 gPart[64];
 groupshared float gMean[64];
 groupshared float3 gLevel;
+groupshared float gComes;
 
 [numthreads(64, 2, 1)]
 void main(uint3 i : SV_DispatchThreadID, uint at : SV_GroupIndex)
@@ -72,7 +98,7 @@ void main(uint3 i : SV_DispatchThreadID, uint at : SV_GroupIndex)
             float up = dot(d, llUp.xyz), patch = sqrt(max(1.0 - d.y * d.y, 0.0)) * (2.0 * LL_PI / 64.0) * (LL_PI / 32.0);
             if (up > llUp.w)
             {
-                float3 l = LLSkyFrom(d) * patch;
+                float3 l = (LLSkyFrom(d) + llDiscs.yzw) * patch;
                 sum += l * max(up, 0.0);
                 mean += LLLum(l);
             }
@@ -95,9 +121,10 @@ void main(uint3 i : SV_DispatchThreadID, uint at : SV_GroupIndex)
 
         uint discs = min((uint)(llDiscs.x + 0.5), 8);
         for (j = 0; j < discs; j++)
-            sum += llDisc[j * 2 + 1].rgb * (2.0 * LL_PI * (1.0 - llDisc[j * 2].w) * max(dot(llDisc[j * 2].xyz, llUp.xyz), 0.0));
+            sum += llDisc[j * 2 + 1].rgb * (LLStands(llDisc[j * 2].xyz) * 2.0 * LL_PI * (1.0 - llDisc[j * 2].w) * max(dot(llDisc[j * 2].xyz, llUp.xyz), 0.0));
         gLevel = sum;
-        gGround = float4((sum + llBeam.rgb * max(dot(llSun.xyz, llUp.xyz), 0.0)) * llGround.rgb / LL_PI, mean / (2.0 * LL_PI));
+        gComes = LLSunComes();
+        gGround = float4((sum + llBeam.rgb * gComes * max(dot(llSun.xyz, llUp.xyz), 0.0)) * llGround.rgb / LL_PI, mean / (2.0 * LL_PI));
     }
 
     GroupMemoryBarrierWithGroupSync();
@@ -115,7 +142,7 @@ void main(uint3 i : SV_DispatchThreadID, uint at : SV_GroupIndex)
                     float3 d = LLWay(uint2(x, y));
                     float n[9];
                     LLNine(who == 0 ? d : LLTurnInto(who - 1, d), n);
-                    float3 l = dot(d, llUp.xyz) > llUp.w ? LLSkyFrom(d) : gGround.rgb;
+                    float3 l = dot(d, llUp.xyz) > llUp.w ? LLSkyFrom(d) + llDiscs.yzw : gGround.rgb;
                     sum += l * (n[k] * sqrt(max(1.0 - d.y * d.y, 0.0)));
                 }
 
@@ -126,7 +153,7 @@ void main(uint3 i : SV_DispatchThreadID, uint at : SV_GroupIndex)
                 float3 d = llDisc[j * 2].xyz;
                 float n[9];
                 LLNine(who == 0 ? d : LLTurnInto(who - 1, d), n);
-                sum += llDisc[j * 2 + 1].rgb * (n[k] * 2.0 * LL_PI * (1.0 - llDisc[j * 2].w));
+                sum += llDisc[j * 2 + 1].rgb * (n[k] * LLStands(d) * 2.0 * LL_PI * (1.0 - llDisc[j * 2].w));
             }
         }
 
@@ -139,6 +166,7 @@ void main(uint3 i : SV_DispatchThreadID, uint at : SV_GroupIndex)
         // (The lit picture has eleven bits and no more than six of them for how bright: kept near one, by night too.)
         Sky[LL_SAYS + 1] = 0.5 / max(max(gGround.w, LLLum(gGround.rgb)), 1e-9);
         Sky[LL_SAYS + 2] = float4(gLevel, 0.0);
+        Sky[LL_SAYS + 3] = float4(gComes, 1.0, 0.0, 0.0);
     }
 }
 #endif
@@ -457,6 +485,7 @@ void main(uint3 i : SV_DispatchThreadID)
     for (j = 0; j < 9; j++)
         sky[j] = Sky[g * 9 + j].rgb;
     float scale = Sky[LL_SAYS + 1].x;
+    float3 beam = llBeam.rgb * Sky[LL_SAYS + 3].x;
     [unroll] for (k = 0; k < 6; k++)
     {
         float v[14];
@@ -470,7 +499,7 @@ void main(uint3 i : SV_DispatchThreadID)
         float3 sum = 0.0;
         [unroll] for (j = 0; j < 9; j++)
             sum += v[j] * sky[j];
-        sum = max(sum, 0.0) * float3(v[12], max(1.0 - 0.2126 * v[12] - 0.0722 * v[13], 0.0) / 0.7152, v[13]) + float3(v[9], v[10], v[11]) * llBeam.rgb;
+        sum = max(sum, 0.0) * float3(v[12], max(1.0 - 0.2126 * v[12] - 0.0722 * v[13], 0.0) / 0.7152, v[13]) + float3(v[9], v[10], v[11]) * beam;
         Lit[at + uint3(k * (uint)(llPicture.w + 0.5), 0, 0)] = good ? max(sum, 0.0) * scale : 0.0;
     }
 }

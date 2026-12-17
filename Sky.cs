@@ -4030,6 +4030,9 @@ float4 PSVolumeCopy(VOut i) : SV_Target
         private static ShaderResourceView _shadeView;
         private static int _shadeWide, _shadeTall, _shadeVersion = -1;
         private static long _shadedTicks;       // when cloud shadow last went into the game's own sunlight
+
+        /// <summary>The shadow of cloud on what was in view in the last frame (PSShade: red how much of the sun it keeps off, green how much there is there at all), for the light from all round; null: none was worked out.</summary>
+        internal static ShaderResourceView ShadeSeen => System.Diagnostics.Stopwatch.GetTimestamp() - _shadedTicks < System.Diagnostics.Stopwatch.Frequency / 4 ? _shadeView : null;
         private static readonly object Gate = new object();
         private static RasterizerState _raster;
         private static DepthStencilState _noDepth;

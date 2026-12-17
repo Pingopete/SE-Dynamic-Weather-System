@@ -53,6 +53,11 @@ namespace WeatherSurfaces
             public float Seconds = 1f / 60f;
             public int Budget = 14336;                  // points asked in a frame, of Rays lines each
             public LandBox Land;
+            public ShaderResourceView Shade;            // the shadow of cloud on what is in view (red: how much of the sun is kept off; green: how much of the place there is anything at), or none
+            public bool Bare;                           // no air here: no sky but what stands in it
+            public readonly Vector4[] Discs = new Vector4[LightDiscs.Most * 2];     // lights in the sky with a way and a width of their own: the way, the cosine of half the width; what they shine with
+            public int DiscCount;
+            public Vector3 Around;                      // and a light from all of the sky alike beside them
         }
 
         /// <summary>The rock and the trees round the camera, as parts (LightLand.cs). Never changed once handed over: where it goes on with the camera or something is dug, there is a new one.</summary>

@@ -31,7 +31,7 @@ cbuffer LLNumbers : register(b10)
     float4 llPlace[LL_FIELDS];      // z: where it starts in the third direction of the lit picture; w: how far it is ready, 0 to 1
     float4 llWrap[LL_FIELDS];       // where its first point lies in its ring of points
     uint4 llOrder[4];               // which to ask, the finest first: the lattice's number, and 256 more for one that is under way
-    float4 llMore;                  // x: how much of the light from all round is used, 1 as worked out; y, z: how brightly standing water and dull wet things mirror the sky
+    float4 llMore;                  // x: how much of the light from all round is used, 1 as worked out; y, z: how brightly standing water and dull wet things mirror the sky; w: 1 there is no air here
 };
 
 Texture3D<uint4> LLBlocks : register(t116);     // two bits for each of a cell's 64 parts, the grids side by side: 0 open, 1 glass or a thin thing, 2 more, 3 solid
@@ -183,7 +183,8 @@ void LLNine(float3 d, out float y[9])
 static const float LLWide[9] = { 1.0, 0.6666667, 0.6666667, 0.6666667, 0.25, 0.25, 0.25, 0.25, 0.25 };       // what a surface takes of each, over pi
 
 // Where things are in the list of the sky's numbers: nine for the world and for each grid in its own axes; what each of the six sides gets in the open, for
-// the same eight; then (LL_SAYS) the light of the open ground with the mean of the sky in w, the scale the lit picture is kept in, and the light on level ground.
+// the same eight; then (LL_SAYS) the light of the open ground with the mean of the sky in w, the scale the lit picture is kept in, the light on level ground, and how
+// much of the sun comes through the cloud to where the camera is (y: 1 once that is known).
 #define LL_SIDES 72
 #define LL_SAYS 120
 #define LL_LIST 128

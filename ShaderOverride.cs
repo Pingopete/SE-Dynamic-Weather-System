@@ -115,19 +115,20 @@ namespace WeatherSurfaces
                 + "float3 WS_AmbientDiffuse(float3 albedo, float3 normal, float farFactor, float3 position, float3 view, float occluded)\r\n{\r\n"
                 + "    float3 all = AmbientDiffuse(normal, farFactor);\r\n"
                 + "    float4 sky = WS_SkyLightAt(normal);\r\n"
+                + "    float share = 1.0;\r\n"
                 + "    if (sky.a > 0.5)\r\n    {\r\n"
                 + "        float4 planet = WS_SkyLight.Load(int3(0, 4, 0));\r\n"
                 + "        float3 sunWay = WS_SkyLight.Load(int3(1, 4, 0)).xyz;\r\n"
-                + "        float share = 1.0;\r\n"
+                + "        share = 1.0;\r\n"
                 + "        if (planet.w > 1.0)\r\n"
                 + "            share = min((WS_Daylight(dot(normalize(position - planet.xyz), sunWay)) + 0.02) / (WS_Daylight(dot(normalize(-planet.xyz), sunWay)) + 0.02), 3.0);\r\n"
                 + "        all = (sky.a > 1.001 ? min(all, 1000.0) * (sky.a - 1.0) : 0.0) + max(sky.rgb, 0.0) * share / max(frame_.Light.ambientDiffuseFactor, 1e-3);\r\n"
-                + "        [branch] if (llHead.x > 0.5)\r\n        {\r\n"
-                + "            WS_AskLattice(position, normal, view);\r\n"
-                + "            float3 falls = wsLattice.falls * (share * llMore.x);\r\n"
-                + "            falls = max(falls, llHead.z * wsLattice.room) * WS_CornerLeft(occluded);\r\n"
-                + "            all = lerp(all, falls / max(frame_.Light.ambientDiffuseFactor, 1e-3), llHead.y);\r\n"
-                + "        }\r\n"
+                + "    }\r\n\r\n"
+                + "    [branch] if (llHead.x > 0.5 && (sky.a > 0.5 || llMore.w > 0.5))\r\n    {\r\n"
+                + "        WS_AskLattice(position, normal, view);\r\n"
+                + "        float3 falls = wsLattice.falls * (share * llMore.x);\r\n"
+                + "        falls = max(falls, llHead.z * wsLattice.room) * WS_CornerLeft(occluded);\r\n"
+                + "        all = lerp(all, falls / max(frame_.Light.ambientDiffuseFactor, 1e-3), llHead.y);\r\n"
                 + "    }\r\n\r\n"
                 + "    return albedo * all * WS_SnowBoost(albedo);\r\n}\r\n\r\n"
                 + "#define AmbientDiffuse(albedo, normal, farFactor) WS_AmbientDiffuse(albedo, normal, farFactor, input.position, input.V, input.ao)\r\n"
@@ -219,6 +220,10 @@ namespace WeatherSurfaces
                 + "            all = lerp(all, max(shine, llHead.z * wsLattice.room) * (f0 * brdf.x + brdf.y) / max(frame_.Light.ambientSpecularFactor, 1e-3), llHead.y);\r\n"
                 + "        }\r\n"
                 + "    }\r\n\r\n"
+                + "    // (No air here: the game's own picture of what stands in the sky, by how much of it gets here from that way.)\r\n"
+                + "    [branch] if (sky.a <= 0.5 && llHead.x > 0.5 && llMore.w > 0.5)\r\n    {\r\n"
+                + "        WS_AskLattice(position, N, V);\r\n"
+                + "        all *= lerp(1.0, saturate(LLLum(wsLattice.mirrored)), llHead.y);\r\n    }\r\n\r\n"
                 + "    return all;\r\n}\r\n\r\n"
                 + "#define AmbientSpecular(f0, gloss, N, V, farFactor) WS_AmbientSpecular(f0, gloss, N, V, farFactor, input.position, input.ao)\r\n\r\n#endif\r\n";
         }
@@ -895,7 +900,7 @@ float4 WsGrassWaves(float3 local, float4 row0, float4 row1, float4 row2, float3 
             // define it adds for glass) without any shader file changing. A new fingerprint makes the next
             // load check the override again, refill the shader cache and reload the game's shaders, which
             // is the only way already-compiled shaders pick the change up.
-            sb.Append("hooks:3").Append('\0');
+            sb.Append("hooks:4").Append('\0');
 
             foreach (KeyValuePair<string, string> file in files)
                 sb.Append(file.Key).Append('\0').Append(file.Value).Append('\0');

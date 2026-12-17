@@ -62,6 +62,10 @@ namespace WeatherSurfaces
             Lay(told);
 
             _context.UpdateSubresource(Numbers, _numbers);
+            var discs = new Vector4[1 + LightDiscs.Most * 2];
+            discs[0] = new Vector4(told.DiscCount, told.Around.X, told.Around.Y, told.Around.Z);
+            Array.Copy(told.Discs, 0, discs, 1, told.Discs.Length);
+            _context.UpdateSubresource(discs, _discs);
             stage.SetConstantBuffer(NumbersSlot, _numbers);
             stage.SetConstantBuffer(RunSlot, _run);
             stage.SetConstantBuffer(DiscsSlot, _discs);
@@ -71,12 +75,14 @@ namespace WeatherSurfaces
             // The sky as it stands, and what each side of each grid gets of it in the open.
             _context.ComputeShader.SetUnorderedAccessView(0, _skyTo);
             stage.SetShaderResource(0, told.Sky);
+            stage.SetShaderResource(1, told.Shade);
             _context.ComputeShader.Set(Parts[1]);
             _context.Dispatch(1, 1, 1);
             _context.ComputeShader.Set(Parts[2]);
             _context.Dispatch(1, 1, 1);
             _context.ComputeShader.SetUnorderedAccessView(0, null);
             stage.SetShaderResource(0, null);
+            stage.SetShaderResource(1, null);
             GpuTime.Close(_context, "light by lattices: the sky as numbers");
 
             Ask(told);
@@ -234,7 +240,7 @@ namespace WeatherSurfaces
             Numbers[3] = new Vector4(told.Beam, 0f);
             Numbers[4] = new Vector4(told.Ground, told.SkyBright);
             Numbers[5] = new Vector4(1f / Math.Max(_room.X * 6, 1), 1f / Math.Max(_room.Y, 1), 1f / Math.Max(_room.Z, 1), _room.X);
-            Numbers[MoreAt] = new Vector4(told.Strength, told.MirrorWater, told.MirrorDull, 0f);
+            Numbers[MoreAt] = new Vector4(told.Strength, told.MirrorWater, told.MirrorDull, told.Bare ? 1f : 0f);
             for (int n = 0; n < Grids; n++)
             {
                 Own own = Now[n];

@@ -430,6 +430,11 @@ namespace WeatherSurfaces
         public static bool SkyBeforeGlass = false;   // the sky is drawn before the game's see-through things (glass, flames), not over them; not kept
         public static float SkyLightTest = 0f;      // for finding a fault, not kept: 1 = the sky's light is worked out once and then left as it is, 2 = it goes on being worked out but is not handed to the game
         public static float SkyLight = 0.0198f;          // how much of the light of the sky as drawn is given to the game to light surfaces with (0 = none: the game's own even light)
+        public static bool Lattice = false;              // the light from all round finds its way past walls, roofs, rock and trees (LightLattice.cs)
+        public static float LatticeStrength = 1f;        // how much of it is used (1: as worked out)
+        public static float LatticeFloor = 0.0005f;      // the least light of a closed room, as a share of what white paint shows in full sun
+        public static float LatticeWork = 1f;            // how much is asked anew in a frame (1: some 900 thousand lines)
+        public static float LatticeLand = 1f;            // 0: the rock and the trees are left out of it
         public static float SkyMirror = 22.4427f, SkyMirrorSharp = 1.0985f;    // the sky as mirrored in glossy surfaces (puddles, wet ground, polished metal): how bright, and how sharply
         public static float SkyLightIndoors = 0.2755f;    // how much of the light from all round (and of the sky mirrored in glossy surfaces) is left to what is in a sealed room or under cover
         public static float SkyLightKeeps = 0f;  // how much of the game's own even light is kept beside it
