@@ -188,6 +188,14 @@ namespace WeatherSurfaces
         /// <summary>Half the width of the innermost square, metres: each of the others is twice as wide as the one inside it.</summary>
         public static float Half => _half;
 
+        /// <summary>How far out the small and the medium cells are drawn one by one now, metres (for the view of where things end: Borders.cs).</summary>
+        internal static void CellsReach(out float small, out float medium)
+        {
+            Sent now = _shown;
+            small = now == null ? 0f : now.Reach[0];
+            medium = now == null ? 0f : now.Reach[1];
+        }
+
         /// <summary>The weather's depth over the stock planet's.</summary>
         public static float Big { get; private set; } = 1f;
 

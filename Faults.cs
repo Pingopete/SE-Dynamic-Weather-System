@@ -63,8 +63,9 @@ namespace WeatherSurfaces
         public static readonly Part NearRays = new Part(22, "Rays of the cloud where they are needed", "the cloud is drawn with an even, coarse spacing of rays");
         public static readonly Part CloudMap = new Part(23, "The planet's map of far cloud", "near rays draw the far cloud too");
         public static readonly Part FarPlanets = new Part(25, "Far planets", "other planets are seen without air and cloud, and ours goes out at once at six radii");
+        public static readonly Part Borders = new Part(33, "View of where things end", "the view is not drawn");
 
-        public static readonly Part[] All = { LightVolume, AirGrid, Clouds, SunShadow, Model, Ground, GroundRecord, Showers, RainTops, RainStops, Drops, WorldKeeping, NewClouds, NewModel, NearRays, CloudMap, FarPlanets };
+        public static readonly Part[] All = { LightVolume, AirGrid, Clouds, SunShadow, Model, Ground, GroundRecord, Showers, RainTops, RainStops, Drops, WorldKeeping, NewClouds, NewModel, NearRays, CloudMap, FarPlanets, Borders };
 
         // The waits before a part is tried again by itself: after its first stop and after its second.
         private const double FirstWait = 5.0, SecondWait = 30.0;

@@ -90,6 +90,25 @@ float3 WindOf(float3 w, uint n, float2 along)
     return wind - nestC[n].xyz * (dot(w, wind) / max(dot(w, nestC[n].xyz), 0.05));
 }
 
+// One of the four things the floor of the maps holds (CloudFloor's layers), at a place: where one square goes over into the next, from both. (What falls was read from the one square alone, and at the line between two of them
+// the rain, its wind and the height it begins at all changed from one step to the next: a straight edge in the curtains, in the shape of a square.) Not for the wind: WindAt.
+float4 FloorIn(Spot s, float which)
+{
+    float4 a = CloudFloor.SampleLevel(Smooth, float3(0.5 + 0.5 * s.m / s.half, s.level * 4.0 + which), 0);
+    [branch] if (s.blend > 0.0)
+        a = lerp(a, CloudFloor.SampleLevel(Smooth, float3(0.5 + 0.25 * OnMap(s.w, s.level + 1.0) / s.half, s.level * 4.0 + 4.0 + which), 0), s.blend);
+    return a;
+}
+
+// The wind that the cloud at a place goes with, as a way in the world, m/s. (Each square has axes of its own, so the two are mixed as ways and not number by number.)
+float3 WindAt(Spot s)
+{
+    float3 wind = WindOf(s.w, (uint)s.level, CloudFloor.SampleLevel(Smooth, float3(0.5 + 0.5 * s.m / s.half, s.level * 4.0 + 1.0), 0).xy);
+    [branch] if (s.blend > 0.0)
+        wind = lerp(wind, WindOf(s.w, (uint)s.level + 1, CloudFloor.SampleLevel(Smooth, float3(0.5 + 0.25 * OnMap(s.w, s.level + 1.0) / s.half, s.level * 4.0 + 5.0), 0).xy), s.blend);
+    return wind;
+}
+
 struct Place
 {
     float inside;       // metres inside the bare shape (less than nothing: so far outside at the least)

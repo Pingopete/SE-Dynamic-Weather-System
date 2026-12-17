@@ -975,6 +975,16 @@ namespace WeatherSurfaces
             y += 0.13f;
 
             AddSection(ref y, "Finding faults");
+            AddDropdown(ref y, "Show where things end", Sky.BorderNames, () => WeatherState.ShowBorders, v => WeatherState.ShowBorders = v,
+                "For finding out where something odd in the picture comes from. Cloud, light, shadow, rain and snow on the ground are worked out finely round you and more coarsely further out, and this draws the lines where each goes over from the one to the other, over the finished picture. "
+                + "If what you see lies along one of the lines, or stops at one, tell me its colour. A faint band is where one fades into the next; a line is where it has gone.\n"
+                + "Yellow: the maps the cloud's shape is read from, five of them, each twice as wide as the last and half as fine (dark yellow: the squares as they lie).\n"
+                + "Green: how far out small clouds are drawn one by one; past it they are an even share of cloud. Dark green: the same for the middle-sized ones. Light green: from here on that share is mixed in.\n"
+                + "Red: the light inside the cloud; pale rings show how its cells widen.\n"
+                + "Blue: the cloud's shadow on the ground, from where it has maps of its own.\n"
+                + "Violet: the map of where it rains round you; pink: where blocks and ground are known to keep it off.\n"
+                + "Orange: the fine squares of what lies on the ground.\n"
+                + "Lines of the cloud are drawn at the height of the cloud's base, the others on the ground. Off: nothing is drawn and it costs nothing.");
             AddToggle(ref y, "Sky drawn before glass and flames", () => WeatherState.SkyBeforeGlass, v => WeatherState.SkyBeforeGlass = v,
                 "On: the cloud, rain, air and lightning are drawn before the game's see-through things, where its own clouds would be. Glass and the drops on it then go over the sky as they should: a drop shows the cloud and the lightning behind it, and is not washed out against a cloudy sky; thruster flames and smoke are not dimmed by cloud that is behind them. Off: as it was, the sky laid over everything at the end. Turn it off if the sun's disc, or flames and lights far off, show through cloud that should hide them: those are drawn by the game after this point.");
             AddSlider(ref y, "Sky light fault test", 0f, 2f, 0, () => WeatherState.SkyLightTest, v => WeatherState.SkyLightTest = (float)Math.Round(v), 0f, null,

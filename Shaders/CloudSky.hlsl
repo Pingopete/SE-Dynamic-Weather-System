@@ -68,23 +68,31 @@ float CloudOver(float2 uv, float level, float half1, float2 even)
 // steady rain out of a deep sheet, drizzle out of a low one, and a shower out of one strong cell, which comes down the hardest; none of them out of open sky. A tower that leans
 // rains out of its base, not out of what hangs over beside it: the curtain begins at the height of the base, and there it would hang in clear air.
 // The same is worked out on the processor by CloudAsk.Over with CloudFalls, and Sky.NewRains: the two must be kept alike.
+// This is what one square of the maps says: how hard, before the cores and the gaps.
+float RainsIn(float2 m, float level, float half1)
+{
+    float2 uv = 0.5 + 0.5 * m / half1;
+    float4 falls = CloudFloor.SampleLevel(Smooth, float3(uv, level * 4.0 + 2.0), 0);
+    float shower = CloudSlices.SampleLevel(Smooth, float3(uv, SliceFirst(level) + SliceLayers(level)), 0).w;
+    falls.z *= 0.6;     // (CloudFalls.SteadyMost)
+    [branch] if (max(max(falls.z, shower), 0.2 * falls.w) > 0.002)
+    {
+        float over = CloudOver(uv, level, half1, falls.xy);
+        falls.zw *= over;
+        shower *= over;
+    }
+
+    return max(max(falls.z, shower), 0.2 * falls.w);
+}
+
 float Rains(float3 at, float snow)
 {
     Spot s = SpotOf(at);
     [branch] if (!s.on)
         return 0.0;
-    float2 uv = 0.5 + 0.5 * s.m / s.half;
-    float4 falls = CloudFloor.SampleLevel(Smooth, float3(uv, s.level * 4.0 + 2.0), 0);
-    float shower = CloudSlices.SampleLevel(Smooth, float3(uv, SliceFirst(s.level) + SliceLayers(s.level)), 0).w;
-    falls.z *= 0.6;     // (CloudFalls.SteadyMost)
-    [branch] if (max(max(falls.z, shower), 0.2 * falls.w) > 0.002)
-    {
-        float over = CloudOver(uv, s.level, s.half, falls.xy);
-        falls.zw *= over;
-        shower *= over;
-    }
-
-    float rate = max(max(falls.z, shower), 0.2 * falls.w);
+    float rate = RainsIn(s.m, s.level, s.half);
+    [branch] if (s.blend > 0.0)
+        rate = lerp(rate, RainsIn(OnMap(s.w, s.level + 1.0), s.level + 1.0, 2.0 * s.half), s.blend);
     [branch] if (rate <= 0.002)
         return 0.0;
 
@@ -92,8 +100,7 @@ float Rains(float3 at, float snow)
     float sharpNow = lerp(lasts.y, snowy.x, snow), coresNow = lerp(lasts.w, snowy.y, snow) * saturate((rate - 0.1) * 10.0);
     [branch] if (coresNow > 0.001)
     {
-        float4 air = CloudFloor.SampleLevel(Smooth, float3(uv, s.level * 4.0 + 1.0), 0);
-        float3 wind = WindOf(s.w, (uint)s.level, air.xy), on = s.w * nestG.x;
+        float3 wind = WindAt(s), on = s.w * nestG.x;
         float3 one = on - wind * nestT.x, two = on - wind * nestT.y;
         float size = scaled3.x;      // (the cores go with the weather's depth)
         float cores = lerp(Puff.SampleLevel(Tile, one / (3200.0 * size) + float3(0.15, 0.55, 0.35), 0).g, Puff.SampleLevel(Tile, two / (3200.0 * size) + float3(0.75, 0.05, 0.65), 0).g, nestT.z);
@@ -110,15 +117,20 @@ float Rains(float3 at, float snow)
 bool CloudWet(float3 rel)
 {
     Spot s = SpotOf(rel);
-    return s.on && CloudSpan.SampleLevel(Exact, float3(0.5 + 0.5 * s.m / s.half, s.level), 1.0).y < -nestH.y - 100.0 * nestH.z;
+    [branch] if (!s.on)
+        return false;
+    float low = CloudSpan.SampleLevel(Exact, float3(0.5 + 0.5 * s.m / s.half, s.level), 1.0).y;
+    [branch] if (s.blend > 0.0)
+        low = min(low, CloudSpan.SampleLevel(Exact, float3(0.5 + 0.25 * OnMap(s.w, s.level + 1.0) / s.half, s.level + 1.0), 1.0).y);
+    return low < -nestH.y - 100.0 * nestH.z;
 }
 
 // What the floor of the maps says at a place: 0 to 3, see CloudFloor.
 float4 FloorAt(float3 rel, float which)
 {
     Spot s = SpotOf(rel);
-    float far = min(s.level, nestG.z);
-    return CloudFloor.SampleLevel(Smooth, float3(0.5 + 0.5 * clamp(s.m / s.half, -1.0, 1.0), far * 4.0 + which), 0);
+    s.m = clamp(s.m, -s.half, s.half);
+    return FloorIn(s, which);
 }
 
 // How much of the sky over a place is filled, and how damp its air is (for the haze), 0 to 1: one look each, taken wide.
