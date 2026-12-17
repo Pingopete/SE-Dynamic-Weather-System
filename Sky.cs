@@ -1935,14 +1935,13 @@ float Drift(float3 q, float over, float blows)
 
 //@DustAir.hlsl
 
-// The rain on each line, and the blown snow behind it; with `dust`, the dust in the air between them (DustAir.hlsl).
-Rained RainAndDrift(VOut i, bool dust)
+// The blown snow, put behind what is on the line already. (On its own, so that the near rays' picture of the rain has it as well:
+// PSOneRain in CloudDrawNear.hlsl. It was inside the function below, which the new drawing does not go by, and with that
+// on there was no snow blowing over the ground, and its sliders did nothing but move the flakes.)
+void DriftOn(VOut i, inout Rained o)
 {
-    Rained o = RainOnly(i);
-    if (dust)
-        DustOn(i, o);
     if (drifty.x <= 0.001)
-        return o;
+        return;
 
     float2 uv = i.uv + shift.xy;
     float stretch;
@@ -1952,7 +1951,7 @@ Rained RainAndDrift(VOut i, bool dust)
     // billows, a few metres across, came out as a pale blotch the size of a field.)
     float reach = min(solid, min(drifty.w, nearAt.w * 0.96));
     if (reach < 3.0)
-        return o;
+        return;
 
     // Snow lying hereabouts (as the weather model has kept it), and wind that could lift it.
     float3 rel = dir * min(reach, drifty.w * 0.5) - planet.xyz;
@@ -1962,7 +1961,7 @@ Rained RainAndDrift(VOut i, bool dust)
     float4 about = float4(0.0, 0.0, ConditionWinds(ConditionPlace(aloft), 0.0).xy / 80.0 + 0.5);
     float blows = length((about.ba - 0.5) * 80.0) * 0.5;       // (near the ground: about half the wind up at the cloud)
     if (lying <= 0.05 || drifty2.y * drifty2.z * 1.45 * (1.0 + 0.8 * gusty.w) < drifty.z)
-        return o;
+        return;
 
     float grain = frac(Blue.Load(int3((int2(i.pos.xy) + int2(41, 23)) & 63, 0)) + tuneD.y * 0.61803399);
     float thicken = 0.035 * drifty.x * lying;
@@ -2018,7 +2017,7 @@ Rained RainAndDrift(VOut i, bool dust)
     }
 
     if (gathered <= 0.002)
-        return o;
+        return;
 
     // Lit as falling snow is: by the sun where cloud and near things let it through, and by the sky and the ground.
     // (Not by the weather's own rough shape of the hills, which the falling snow is shaded by far off: that shape is
@@ -2044,6 +2043,15 @@ Rained RainAndDrift(VOut i, bool dust)
     o.rain.rgb += seen * gathered * lights;
     o.more.a = (o.more.a * o.rain.a + where / scaled.z * seen * gathered) / max(both, 1e-4);
     o.rain.a = both;
+}
+
+// The rain on each line, and the blown snow behind it; with `dust`, the dust in the air between them (DustAir.hlsl).
+Rained RainAndDrift(VOut i, bool dust)
+{
+    Rained o = RainOnly(i);
+    if (dust)
+        DustOn(i, o);
+    DriftOn(i, o);
     return o;
 }
 
@@ -5521,7 +5529,7 @@ float4 PSVolumeCopy(VOut i) : SV_Target
         /// drawing, a few frames over, at half size, so the picture is what the game would show.
         /// </summary>
         /// <summary>The made-up storm of the storm views: how far across it is (metres, to where it has thinned to about a third) and how hard it rains at its middle (0 to 1).</summary>
-        public static float TestStormWide = 5000f, TestStormRain = 0.9f, TestStormLift = 0.9f, TestDrift = 0.3f, TestNight = 0f, TestRain = 0f, TestRoof = 0f, TestProbe = 0f, TestSnow = 0f, TestHeight = 0f, TestPitch = -999f, TestLying = 0f, TestFlicker = 0f, TestWarm = 160f, TestBlock = 0f, TestOldBlend = 0f;
+        public static float TestStormWide = 5000f, TestStormRain = 0.9f, TestStormLift = 0.9f, TestDrift = 0.3f, TestNight = 0f, TestRain = 0f, TestRoof = 0f, TestProbe = 0f, TestSnow = 0f, TestHeight = 0f, TestPitch = -999f, TestLying = 0f, TestBlown = 0f, TestFlicker = 0f, TestWarm = 160f, TestBlock = 0f, TestOldBlend = 0f;
         // More for trying things without the game, all off as they stand (the pictures are then what they always were):
         //   TestHardware  1: drawn by the graphics card, not by the processor standing in for one (far quicker; not the same to the last bit).
         //   TestMove, TestSide  metres the camera goes forward / to its right between one measured frame and the next (TestFlicker frames).
@@ -5610,7 +5618,7 @@ float4 PSVolumeCopy(VOut i) : SV_Target
         {
             float c = (float)Math.Cos(angle), sn = (float)Math.Sin(angle);
             return v * c + Vector3.Cross(about, v) * sn + about * (Vector3.Dot(about, v) * (1f - c));
-        }     // (TestSnow: how much of what falls in the made-up storm is snow. TestHeight, TestPitch: the camera's height over the ground and how far up it looks, if set. TestLying: how much snow lies on the ground everywhere.)
+        }     // (TestSnow: how much of what falls in the made-up storm is snow. TestHeight, TestPitch: the camera's height over the ground and how far up it looks, if set. TestLying: how much snow lies on the ground everywhere. TestBlown: over 0, the ground round the camera is told of, smooth and level, so that lying snow blows over it, in a wind of so many m/s.)
         private static string TestProbeSaid = "";
         private static Constants _testData;
 
@@ -6459,6 +6467,15 @@ float4 PSVolumeCopy(VOut i) : SV_Target
                                 Stirred = stirredNow,
                                 CloudShown = true,      // (the air and the rain are put together in the keeping, as in the game, and read from there)
                             };
+                            if (TestBlown > 0f)
+                            {
+                                frame.NearAt = new Vector4(0f, 0f, 0f, 400f);
+                                frame.NearEast = new Vector4(east, low);
+                                frame.NearNorth = north;
+                                frame.WindSteady = TestBlown;
+                                instead.DriftWhite = instead.DriftBright = null;
+                            }
+
                             if (TestDropsTrue > 0.5f)
                                 TestFalls(use, ref frame, instead);
                             Constants data = Pack(use, ref frame, instead);
