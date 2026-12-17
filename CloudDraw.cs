@@ -82,6 +82,20 @@ namespace WeatherSurfaces
             internal static Action<string> Marks;
             private static Constants _laid;
 
+            /// <summary>
+            /// What moves in this frame: how fast the camera goes, how fast the cloud is carried and how fast it grows. `moved`: where the camera was a frame ago, from where it is; `passed`: the seconds since;
+            /// `speed`: the weather's clock against the player's.
+            /// </summary>
+            internal static void Moves(ref DrawFrame f, Vector3D moved, double passed, float speed)
+            {
+                double rate = MathHelper.Clamp(speed, 0f, 10f);
+                f.Seconds = Math.Min(passed, 0.25);
+                f.Rate = rate;
+                f.Jumped = passed > 0.5 || moved.LengthSquared() > 2000.0 * 2000.0;
+                f.Velocity = passed > 1e-4 && passed < 0.5 ? -moved / passed : Vector3D.Zero;
+                f.Wind = (Vector3D)CloudMaps.WindHere * rate;
+            }
+
             /// <summary>Whether the cloud is drawn the new way this frame.</summary>
             public static bool On => WeatherState.CloudDrawNew;
 

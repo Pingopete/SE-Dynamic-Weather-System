@@ -5033,10 +5033,10 @@ float4 PSVolumeCopy(VOut i) : SV_Target
                     {
                         Device = device, Context = _context, Width = width, Height = height, CameraFromMiddle = camera - centre,
                         Ahead = -back, Right = right, Upward = up, Sun = sun, TanX = 1.0 / Math.Abs(projection.M11), TanY = 1.0 / Math.Abs(projection.M22),
-                        Low = data.Planet.W, Depth = Math.Max(CloudMaps.SlabHigh - CloudMaps.SlabLow, 1000f), Seconds = Math.Min(passed, 0.25), Rate = MathHelper.Clamp(WeatherState.SpeedNow, 0f, 10f),
-                        Velocity = passed > 1e-4 && passed < 0.5 ? -moved / passed : Vector3D.Zero, Wind = (Vector3D)CloudMaps.WindHere * MathHelper.Clamp(WeatherState.SpeedNow, 0f, 10f), Jumped = passed > 0.5 || moved.LengthSquared() > 2000.0 * 2000.0,
+                        Low = data.Planet.W, Depth = Math.Max(CloudMaps.SlabHigh - CloudMaps.SlabLow, 1000f),
                         Depth3D = depth, Maps = mapped ? maps : null, MapSettings = mapped ? mapSettings : null, Moved = (Vector3)moved, WasBack = _wasBack,
                     };
+                    CloudDraw.Moves(ref drawing, moved, passed, WeatherState.SpeedNow);
                     drawnNew = CloudDraw.Frame(ref drawing, ref data);
                     _context.UpdateSubresource(ref data, _constants);
                     _context.Rasterizer.SetViewport(0, 0, width, height);
@@ -6542,11 +6542,20 @@ float4 PSVolumeCopy(VOut i) : SV_Target
                         _shapeSaid = "";
                         _walkTimed = 0;
                         Vector3 oneWas = Vector3.Zero, oneForward = forward;
+                        FlightMoment[] flight = TestFlight > 0.5f && flicker ? FlightMake((int)TestFlight, shots) : null;      // (as the game moves: CloudDraw.Flight.cs)
+                        Vector3 flightAhead = Vector3.Normalize(startForward - out_ * Vector3.Dot(startForward, out_) + startUp * 1e-5f);
+                        if (flight != null && TestFlightSeen > 0.5f)
+                            SeenBegin(path, wide, tall, shots);
                         for (int shot = 0; shot < shots; shot++)
                         {
                         // Where the camera has got to by this measured frame, and which way it has turned (it stands still while the picture is first built up).
                         Vector3 gone = startForward * (TestMove * (shot + TestStart)) + startRight * (TestSide * (shot + TestStart));
                         float turned = MathHelper.ToRadians(TestPan) * (shot + TestStart);
+                        if (flight != null)
+                        {
+                            gone = startRight * (float)flight[shot].Right + out_ * (float)flight[shot].Up + flightAhead * (float)flight[shot].Ahead;
+                            turned = -MathHelper.ToRadians((float)flight[shot].Turned);
+                        }
                         forward = TurnedAbout(startForward, out_, turned);
                         right = TurnedAbout(startRight, out_, turned);
                         up = TurnedAbout(startUp, out_, turned);
@@ -6704,7 +6713,7 @@ float4 PSVolumeCopy(VOut i) : SV_Target
                             context.UpdateSubresource(ref data, _constants);
                             // (The weather's clock goes on from one measured frame to the next if it is asked to: TestClockRate. While it does, and while the camera moves, the maps are drawn turn by turn, as in the game.)
                             if (TestClockRate > 0f)
-                                Conditions.HoldClock(TestSceneClock + TestClockRate / 60.0 * (shot + TestStart), TestClockRate);
+                                Conditions.HoldClock(TestSceneClock + TestClockRate * (flight != null ? flight[shot].Time : (shot + TestStart) / 60.0), TestClockRate);
                             CloudsRun(device, context, ref data, shot == 0 || !flicker, true);
                             if (TestRainAgree > 0.5f)
                             {
@@ -6878,6 +6887,8 @@ float4 PSVolumeCopy(VOut i) : SV_Target
                                 Velocity = (Vector3D)(gone - oneWas) * 60.0, Wind = (Vector3D)right * TestDrawWind, Jumped = shot == 0,
                                 Depth3D = solidView, Maps = null, MapSettings = null, Moved = oneWas - gone, WasBack = -oneForward,
                             };
+                            if (flight != null && shot > 0)
+                                CloudDraw.Moves(ref drawing, (Vector3D)(oneWas - gone), flight[shot].Passed, TestClockRate);       // (the same sum as in the game)
                             // (TestDrawWarm: frames before the first, standing, for the map to fill its store.)
                             for (int warm = shot == 0 ? (int)TestDrawWarm : 0; warm > 0; warm--)
                             {
@@ -7153,7 +7164,15 @@ float4 PSVolumeCopy(VOut i) : SV_Target
                             }
                         }
 
-                        if (shot == shots - 1 || TestKeep > 0.5f)
+                        if (_seenInto != null)
+                        {
+                            SeenPut(floaty ? pixels : (byte*)box.DataPointer, floaty ? wide * 4 : box.RowPitch, wide, tall);
+                            if (shot == shots - 1)
+                                SeenEnd();
+                        }
+
+                        bool keepIt = TestKeep > 0.5f && shot >= (int)TestKeepFrom && shot <= (int)TestKeepTo;
+                        if (shot == shots - 1 || keepIt)
                         using (var bitmap = new System.Drawing.Bitmap(wide, tall, System.Drawing.Imaging.PixelFormat.Format32bppArgb))
                         {
                             System.Drawing.Imaging.BitmapData bits = bitmap.LockBits(new System.Drawing.Rectangle(0, 0, wide, tall), System.Drawing.Imaging.ImageLockMode.WriteOnly, bitmap.PixelFormat);
@@ -7172,7 +7191,7 @@ float4 PSVolumeCopy(VOut i) : SV_Target
                             bitmap.UnlockBits(bits);
                             if (shot == shots - 1)
                                 bitmap.Save(path, System.Drawing.Imaging.ImageFormat.Png);
-                            if (TestKeep > 0.5f)
+                            if (keepIt)
                                 bitmap.Save(System.IO.Path.ChangeExtension(path, null) + "-" + shot.ToString("000") + ".png", System.Drawing.Imaging.ImageFormat.Png);
                         }
 
