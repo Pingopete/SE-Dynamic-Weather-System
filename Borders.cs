@@ -30,6 +30,7 @@ namespace WeatherSurfaces
                 return;
             try
             {
+                Faults.Trip(Faults.Borders);
                 Borders.Draw(device, context, target, depth, what, light);
             }
             catch (Exception ex)
