@@ -148,7 +148,7 @@ namespace WeatherSurfaces
         /// laid in the small picture, each pixel 1 less what gets through and 1 where there is ground). They go by different numbers of looks along
         /// the way, so they are near one another and not the same.
         /// </summary>
-        internal static string MoonCloudBeside(Device device, DeviceContext context, ShaderResourceView depth, Constants data, float[] shade, int smallWide, int smallTall)
+        private static string MoonCloudBeside(Device device, DeviceContext context, ShaderResourceView depth, Constants data, float[] shade, int smallWide, int smallTall)
         {
             MoonCloudLaid(device, context, depth, ref data, true, smallWide, smallTall);
             Texture2DDescription d = _moonCloud.Description;
