@@ -27,7 +27,7 @@ namespace WeatherSurfaces
         /// </summary>
         /// <summary>For the checks (offline pictures): so many frames of the new drawing are drawn before the picture's own, the camera standing (the map's store fills
         /// in that time); and the work the map may spend a frame, in place of its share of the lid (0: its share). A small picture's lid buys less than one photograph.</summary>
-        public static float TestDrawWarm = 0f, TestDrawWork = 0f;
+        public static float TestDrawWarm = 0f, TestDrawWork = 0f, TestDrawWaits = 1f;
 
         /// <summary>The map's places are walked so many times finer than the near rays (shorter steps, as many more of them allowed). A photograph is kept
         /// for many frames and each of its places is one line with nothing beside it to even it out: walked as coarsely as a near ray, far cloud came out
@@ -201,7 +201,7 @@ namespace WeatherSurfaces
             // the time a frame took. The lid is the same wherever the camera is. The near rays have what they ask for first, up to three quarters of it; the map has the rest, and never
             // less than a quarter, or than half while over a tenth of what it should draw has nothing to draw with (then it fills, and the near rays do its part meanwhile). What the
             // near rays ask for is held to what is left by how much they let pass before a square of them is cut (g, NearEase): inside a deck, where every square wants cutting, more
-            // passes; where there is room, less, and fine lumps in near cloud are found that four corners agreeing would have missed. g moves by a few hundredths a frame at the most,
+            // passes. Where there is room g is 1, and what may pass is what the setting Detail says (NearTolerance): it is never spent just because it is there. g moves by a few hundredths a frame at the most,
             // up faster than down, so that nothing is seen to jump.
             private static readonly double[] MapTook = new double[NearRays.Later + 1];
             private static long _frames;
@@ -222,7 +222,7 @@ namespace WeatherSurfaces
                     if (took > 0.0 && map > 0.0)
                         _mapDearer += (Math.Min(Math.Max(map / took, 0.5), 2.5) - _mapDearer) * 0.1;
                     double over = _nearWork / Math.Max(lid - (_mapOn ? _mapWork : 0.0), lid / 4.0);
-                    NearEase = (float)Math.Min(Math.Max(NearEase * Math.Min(Math.Max(Math.Sqrt(over), over < 0.8 ? 0.975 : 0.99), 1.04), 0.35), 8.0);
+                    NearEase = (float)Math.Min(Math.Max(NearEase * Math.Min(Math.Max(Math.Sqrt(over), over < 0.8 ? 0.975 : 0.99), 1.04), 1.0), 8.0);
                 }
 
                 bool filling = _mapOn && _map != null && _map.Plan.Empty > 0.1;
@@ -345,7 +345,7 @@ namespace WeatherSurfaces
                 Vector2D ends = DrawContract.Ends(f.Ahead, new Vector3D(_k.CutWent.X, _k.CutWent.Y, _k.CutWent.Z), _k.CutWent.W, -f.CameraFromMiddle, _k.CutBall.W, _k.CutMore.X,
                     _k.CutMore.Y, WeatherState.DrawSlide, WeatherState.DrawFixed * 1000.0, _mapOn);
                 string change = ends.X > 0 ? string.Format(inv, "change straight ahead at {0:0.0} to {1:0.0} km", 0.001 / ends.X, 0.001 / ends.Y) : "near rays draw all of it";
-                return string.Format(inv, "New drawing: near rays {4:0} work, squares cut at {5:0.0} steps; {0}; {1}; map {6:0} work of {3:0}; lid {2:0}", map, change, lid, mapWork, _nearWork, TestNearTol * NearEase, _mapWork);
+                return string.Format(inv, "New drawing: near rays {4:0} work, squares cut at {5:0.0} steps; {0}; {1}; map {6:0} work of {3:0}; lid {2:0}", map, change, lid, mapWork, _nearWork, NearTolerance * NearEase, _mapWork);
             }
 
             // What does not belong to either part: b8, the cut's lattice and its shader, at this window's size.

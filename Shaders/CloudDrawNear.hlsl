@@ -22,10 +22,16 @@ cbuffer One : register(b7)
     float4 oneMany;     // x, y: corners across and down at this spacing; z, w: at the one before it
     float4 oneRule;     // x: how far off what was foretold may be, in steps of 255 of the picture as shown; y: no square is left wider than so many metres at the cloud; z: how far from the planet's middle the layer of cloud ends; w: a pixel as an angle
     float4 oneLight;    // x: what light is multiplied by before it is judged; y: how bright what is behind the cloud may be, as judged; z: 1 = lightning about; w: 1 = the game drew something
-    float4 oneLast;     // x, y: corners across and down at the finest spacing; z: the finest spacing, pixels; w: how many rows of 1,024 the list's own picture has (PSOneWalk)
+    float4 oneLast;     // x, y: corners across and down at the finest spacing; z: the finest spacing, pixels; w: 1 = the rays go in two lots (CSNearPattern below), 0 = in one lot for each spacing, the widest first
     float4 oneTile;     // x, y: tiles across and down in OneSolids; z: how many pixels wide one is; w: -
     float4 oneRain;     // x, y: the rain's small picture, across and down (0: no rain); z: pixels to one of its cells; w: -
     float4 oneLook;     // x: the most looks a line may have (160); y: so many made-up lines of the map's kind at the head of the first lot, for proof R1 (0: none); z: how long each is, metres; w: -
+    // The camera of the frame before, for the pattern (CSNearPattern): its three directions, and where it stood, from where the camera is now.
+    float4 oneWasRight;   // w: how far left of the window the squares' first corner stood then, pixels
+    float4 oneWasUp;      // w: how far above it
+    float4 oneWasBack;    // w: 1 = there was such a frame
+    float4 oneWasAt;      // w: how far off the cloud is that most of the window shows, metres (0: not known)
+    float4 oneFirm;       // x: the tolerance for an outline, steps of 255 (oneRule.x is that for everything else); y: how wide the widest squares are, pixels
 };
 
 Texture2D<float4> OneA : register(t70);         // the whole line: light, how much it hides
@@ -45,6 +51,15 @@ Texture2D<float4> OneFall : register(t80);      // the rain: light, how much it 
 Texture2D<float4> OneFallAt : register(t81);    // r, g: where it begins and where its middle is, each times how much it hides
 Texture2D<float4> OneFallLit : register(t82);   // lightning's light on it
 
+
+// (The two lots: the rays' own answers, each at its corner's place among the corners of the finest spacing. ToldF.a: 1 where a ray of this frame stands. WasF: OneF of the widest squares, a frame ago.)
+Texture2D<float4> ToldA : register(t90);
+Texture2D<float4> ToldB : register(t91);
+Texture2D<float4> ToldC : register(t92);
+Texture2D<float4> ToldD : register(t93);
+Texture2D<float> ToldE : register(t94);
+Texture2D<float4> ToldF : register(t95);
+Texture2D<float4> WasF : register(t96);
 
 RWTexture2D<float4> OneToA : register(u0);
 RWTexture2D<float4> OneToB : register(u1);
@@ -149,6 +164,25 @@ void CSOneCut(uint3 id : SV_DispatchThreadID)
         return;
     }
 
+    // (Two lots: a square whose corners have no rays yet, because nobody wanted them a frame ago, cannot be judged. The square it lies in was cut only now: this one is taken to
+    // want cutting as well, so that what comes into view has corners two sizes closer at once, and the rest of them a frame later. 2: taken so, and not judged.)
+    bool lots = oneLast.w > 0.5, held = false;
+    [branch] if (lots)
+    {
+        uint wide = (uint)(oneGrid.z / oneLast.z + 0.5);
+        [branch] if (oneGrid.w > 0.5)
+        {
+            uint2 at = id.xy * wide;
+            if (min(min(ToldF.Load(int3(at, 0)).a, ToldF.Load(int3(at + uint2(wide, 0), 0)).a), min(ToldF.Load(int3(at + uint2(0, wide), 0)).a, ToldF.Load(int3(at + wide, 0)).a)) < 0.5)
+            {
+                OneCutTo[id.xy] = OneCuts.Load(int3(id.xy / OneInto(), 0)) == 1 ? 2 : 0;
+                return;
+            }
+        }
+
+        held = ToldF.Load(int3(id.xy * wide + wide / 2, 0)).a > 0.5;     // (it was cut a frame ago)
+    }
+
     float2 four = (id.xy + 1.0) / oneMany.xy;       // (the place in the pictures where a square's four corners meet)
     float4 dark = OneD.GatherBlue(Exact, four), bright = OneD.GatherAlpha(Exact, four);
     float4 firsts = OneF.GatherRed(Exact, four), by = OneF.GatherGreen(Exact, four), past = OneF.GatherBlue(Exact, four), off = OneF.GatherAlpha(Exact, four);
@@ -182,7 +216,14 @@ void CSOneCut(uint3 id : SV_DispatchThreadID)
     // Cloud that stands nearer than what its corners found, close enough to reach into the square. (Only where the corners have not caught it themselves.)
     bool4 missed = past > 0.0 && by < 0.75 * oneGrid.z && past * ends > 1000.0;
     bool sure = OneMost(off) < 0.5 * oneRule.x;
-    bool cut = apart > (sure ? 4.0 : 1.0) * oneRule.x || !sure && any(missed) && oneGrid.z > 2.5 && (all(missed) || oneGrid.z > 4.5);
+    // (An outline, where some of the four have the world behind them and others hardly any of it, keeps its own tolerance: when there is too much to do, the surfaces get coarser first.)
+    float rule = oneRule.x;
+    [branch] if (lots)
+    {
+        float4 hide = OneA.GatherAlpha(Exact, four);
+        rule = lerp(rule, min(rule, oneFirm.x), smoothstep(0.1, 0.4, OneMost(hide) - OneLeast(hide))) * (held ? 0.8 : 1.0);
+    }
+    bool cut = apart > (sure ? 4.0 : 1.0) * rule || !sure && any(missed) && oneGrid.z > 2.5 && (all(missed) || oneGrid.z > 4.5);
 
     // And no square so wide that a small cloud could stand in it unseen: by where its middle line comes down into the layer of cloud, or meets cloud.
     if (!cut)
@@ -204,6 +245,32 @@ void CSOneSpread(uint3 id : SV_DispatchThreadID)
     if (any(id.xy >= (uint2)oneMany.xy))
         return;
     float2 goes = 0.0;      // from where to where the new ray is walked
+    // (Two lots: where a ray of this frame stands, its own answer, and how far off that is from what the wider squares foretold there.)
+    bool lots = oneLast.w > 0.5;
+    [branch] if (lots)
+    {
+        int3 own = int3(id.xy * (uint)(oneGrid.z / oneLast.z + 0.5), 0);
+        float4 told = ToldF.Load(own);
+        [branch] if (told.a > 0.5)
+        {
+            float4 d = ToldD.Load(own);
+            float off = 1000.0;
+            [branch] if (oneGrid.w > 0.5)
+            {
+                float2 foretold = OneD.SampleLevel(Smooth, (id.xy / (float)OneInto() + 0.5) / oneMany.zw, 0).ba;
+                off = all(id.xy % OneInto() == 0) ? 0.0 : max(abs(foretold.x - d.z), abs(foretold.y - d.w));
+            }
+
+            OneToA[id.xy] = ToldA.Load(own);
+            OneToB[id.xy] = ToldB.Load(own);
+            OneToC[id.xy] = ToldC.Load(own);
+            OneToD[id.xy] = d;
+            OneToE[id.xy] = ToldE.Load(own);
+            OneToF[id.xy] = float4(told.rgb, off);
+            return;
+        }
+    }
+
     [branch] if (oneGrid.w > 0.5)
     {
         uint into = OneInto();
@@ -233,7 +300,7 @@ void CSOneSpread(uint3 id : SV_DispatchThreadID)
             cut |= OneCuts.Load(int3(square - int2(1, 0), 0));
         if (over.y == 0)
             cut |= OneCuts.Load(int3(square - int2(0, 1), 0));
-        if (cut == 0)
+        if (cut == 0 || lots && oneTile.w > 0.5)       // (oneTile.w: the second lot is walked, this only fills)
             return;
     }
 
@@ -249,6 +316,107 @@ void CSOneSpread(uint3 id : SV_DispatchThreadID)
         float ends = OneMetres(OneLeast(OneSolids.GatherRed(Exact, place / (oneTile.xy * oneTile.z))), stretch);
         if (ends < 1e8)
             goes.y = min(goes.y > 0.0 ? goes.y : 1e9, ends * 1.03 + 10.0);
+    }
+
+    uint n, most;
+    OneArgsTo.InterlockedAdd(12, 1, n);
+    if (n >= DrawListMost)
+        return;
+    OneArgsTo.InterlockedMax(0, n / 64 + 1, most);
+    DrawEntry e;
+    e.what = (NearCode(oneGrid.z) << 23) | ((id.y + 16) << 12) | (id.x + 16);
+    e.from = max(goes.x, 0.0);
+    e.to = goes.y > 0.0 ? goes.y : 1e9;
+    e.spare = 0;
+    DrawListTo[n] = e;
+}
+
+// ---- the two lots ----
+//
+// A lot of rays takes as long as its longest line, however few they are: four lots one after the other, each waiting for the last to say where the next is wanted,
+// were most of what the near rays took. So the rays go in two. The first has every ray that was wanted a frame ago, of all spacings at once. Then the squares are judged by
+// this frame's rays alone, as before, and the second has the few that turn out to be wanted besides. What is handed on from one frame to the next is only which squares were
+// cut, and roughly how far off the nearest cloud was: no light and no shape, so nothing can smear.
+
+// Where a place of the window was a frame ago, pixels, if what is seen there is so far off. x under -1e5: behind the camera.
+float2 NearWas(float2 p, float far)
+{
+    float stretch;
+    float3 at = Line(p * oneSize.zw, stretch) * far - oneWasAt.xyz;
+    float3 was = float3(dot(at, oneWasRight.xyz), dot(at, oneWasUp.xyz), -dot(at, oneWasBack.xyz));
+    if (was.z < 0.1)
+        return -1e6;
+    return (float2(was.x, -was.y) / was.z / lens.xy * 0.5 + 0.5) * oneSize.xy;
+}
+
+// How far off the nearest cloud was round a place of the window a frame ago, as a thousand over its metres (0: none).
+float NearWasAt(float2 was)
+{
+    int2 at = int2(floor((was + float2(oneWasRight.w, oneWasUp.w)) / oneFirm.y + 0.5));
+    float most = 0.0;
+    [unroll] for (int n = 0; n < 9; n++)
+    {
+        float4 f = WasF.Load(int3(at + int2(n % 3, n / 3) - 1, 0));
+        most = max(most, max(f.r, f.b));
+    }
+
+    return most;
+}
+
+// Which squares of this spacing were cut a frame ago, where they are now. (OneCuts: a frame ago, of this spacing; OneCutsNow: of the wider ones, carried here already.)
+Texture2D<uint> OneCutsNow : register(t97);
+
+[numthreads(8, 8, 1)]
+void CSNearPattern(uint3 id : SV_DispatchThreadID)
+{
+    if (any(id.xy + 1 >= (uint2)oneMany.xy))
+        return;
+    uint cut = 0;
+    [branch] if (oneWasBack.w > 0.5 && (oneGrid.w < 1.5 || OneCutsNow.Load(int3(id.xy / (uint)(oneGrid.w / oneGrid.z + 0.5), 0)) != 0))
+    {
+        float2 p = (id.xy + 0.5) * oneGrid.z - oneGrid.xy;
+        float at = NearWasAt(NearWas(p, oneWasAt.w > 0.0 ? oneWasAt.w : 1e5));
+        float2 was = NearWas(p, at > 0.0 ? 1000.0 / at : oneWasAt.w > 0.0 ? oneWasAt.w : 1e5);
+        int2 square = int2(floor((was + float2(oneWasRight.w, oneWasUp.w)) / oneGrid.z));
+        if (all(square >= 0) && all(square + 1 < (int2)oneMany.xy))
+            cut = OneCuts.Load(int3(square, 0)) != 0 ? 1 : 0;
+    }
+
+    OneCutTo[id.xy] = cut;
+}
+
+// The first lot's rays of one spacing. (OneCutsNow: the wider squares' pattern.)
+[numthreads(8, 8, 1)]
+void CSNearWish(uint3 id : SV_DispatchThreadID)
+{
+    if (any(id.xy >= (uint2)oneMany.xy))
+        return;
+    float2 goes = 0.0, place = id.xy * oneGrid.z - oneGrid.xy;
+    [branch] if (oneGrid.w > 0.5)
+    {
+        uint into = OneInto();
+        int2 square = id.xy / into, over = id.xy % into;
+        if (over.x + over.y == 0)
+            return;
+        uint cut = OneCutsNow.Load(int3(square, 0));
+        if (over.x == 0)
+            cut |= OneCutsNow.Load(int3(square - int2(1, 0), 0));
+        if (over.y == 0)
+            cut |= OneCutsNow.Load(int3(square - int2(0, 1), 0));
+        if (cut == 0)
+            return;
+        // (It begins where a frame ago the widest squares' rays round about came near to cloud, less a tenth, less what the camera has gone.)
+        float at = NearWasAt(NearWas(place, oneWasAt.w > 0.0 ? oneWasAt.w : 1e5));
+        goes.x = at > 0.0 ? 900.0 / at - 20.0 - 2.0 * length(oneWasAt.xyz) : 0.0;
+    }
+
+    [branch] if (oneLight.w > 0.5)
+    {
+        float stretch;
+        Line(place * oneSize.zw, stretch);
+        float ends = OneMetres(OneLeast(OneSolids.GatherRed(Exact, place / (oneTile.xy * oneTile.z))), stretch);
+        if (ends < 1e8)
+            goes.y = ends * 1.03 + 10.0;
     }
 
     uint n, most;

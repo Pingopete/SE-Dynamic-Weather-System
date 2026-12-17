@@ -6798,7 +6798,8 @@ float4 PSVolumeCopy(VOut i) : SV_Target
                             context.PixelShader.SetShaderResource(25, KeptRainView[kept]);
                             context.Draw(3, 0);
                             parts?.Mark("the keeping");
-                            parts?.End(flicker ? shot > 0 : round >= 2);
+                            if (!flicker)
+                                parts?.End(round >= 2);      // (a moving picture's frames are timed to the end of the cloud's lay, below)
                             foreach (int slot in new[] { 3, 4, 5, 6, 11, 16, 17, 18, 19, 20, 23, 24, 25 })
                                 context.PixelShader.SetShaderResource(slot, null);
                             context.OutputMerger.SetRenderTargets((RenderTargetView)null);
@@ -6815,6 +6816,8 @@ float4 PSVolumeCopy(VOut i) : SV_Target
                             BlocksRun(context, KeptView[kept], KeptFarView[kept], KeptUpView[kept], smallWide, smallTall);
                             context.Rasterizer.SetViewport(0, 0, wide, tall);
                         }
+                        if (flicker)
+                            parts?.Mark("the cloud in blocks");
                         // The shadow of the cloud on the made-up ground, as the game lays it on its own (Shadow), with the long way of working it out to measure it by.
                         float[] shadeLaid = null;
                         if (terrainOn && TestShadow > 0.5f)
@@ -6848,6 +6851,10 @@ float4 PSVolumeCopy(VOut i) : SV_Target
                             if (TestTime > 0.5f && shot == shots - 1)
                             {
                                 int times = Math.Max((int)TestTime, 1);
+                                // (The camera stands still while it is timed, so nothing has moved: else the near rays' pattern of a frame ago would be carried a frame's way off in each.)
+                                Vector3 went = drawing.Moved, wasBack = drawing.WasBack;
+                                drawing.Moved = Vector3.Zero;
+                                drawing.WasBack = -forward;
                                 CloudDraw.Timing = true;
                                 try
                                 {
@@ -6867,8 +6874,17 @@ float4 PSVolumeCopy(VOut i) : SV_Target
                                     }
                                 }
                                 finally { CloudDraw.Timing = false; }
+                                drawing.Moved = went;
+                                drawing.WasBack = wasBack;
                             }
+                            // (TestDrawWaits 0: as in the game, what the card found is read some frames later and nothing is waited for, so the parts' times are right.)
+                            CloudDraw.Timing = TestDrawWaits < 0.5f;
+                            if (flicker)
+                                parts?.Mark("(between)");
                             drawnNew = CloudDraw.Frame(ref drawing, ref _testData);
+                            CloudDraw.Timing = false;
+                            if (flicker)
+                                parts?.Mark("the new drawing");
                             context.UpdateSubresource(ref _testData, _constants);
                             context.Rasterizer.SetViewport(0, 0, wide, tall);
                             oneWas = gone;
@@ -6946,6 +6962,8 @@ float4 PSVolumeCopy(VOut i) : SV_Target
                         context.PixelShader.SetShaderResource(4, _farView);
                         context.PixelShader.SetShaderResource(1, solidView);
                         TestBehind(device, context, picture, target);
+                        if (flicker)
+                            parts?.Mark("(between)");
                         if (one)
                         {
                             context.PixelShader.Set(_nearRays.Draw);
@@ -6958,6 +6976,12 @@ float4 PSVolumeCopy(VOut i) : SV_Target
                         }
 
                         context.Draw(3, 0);
+                        if (flicker)
+                        {
+                            parts?.Mark("laid over the world");
+                            parts?.End(shot > 0);
+                        }
+
                         if (one)
                         {
                             _nearRays.Show(context, false);

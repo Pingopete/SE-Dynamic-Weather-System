@@ -25,12 +25,15 @@ namespace WeatherSurfaces
         /// <summary>For the checks: 0 = the cloud as always (walked at the draw scale and kept over frames); 1, 2 or 4 = from this frame's near rays alone, the finest so many pixels apart.</summary>
         public static float TestNear = 0f;
 
-        /// <summary>For the checks: how far off what was foretold may be before a square is cut, in steps of 255; how wide a square may be at the cloud, metres; whether the squares go along with the cloud.</summary>
-        public static float TestNearTol = 8f, TestNearGrain = 400f, TestNearRide = 1f;
+        /// <summary>For the checks: how far off what was foretold may be before a square is cut, in steps of 255 (0: what the setting Detail says, NearTolerance); how wide a square may be at the cloud, metres; whether the squares go along with the cloud.</summary>
+        public static float TestNearTol = 0f, TestNearGrain = 400f, TestNearRide = 1f;
 
         /// <summary>For the checks: the most looks a line may have (the plan's cap, 160); for proof R1, so many made-up lines of the map's kind at the head of the first lot, each
         /// TestNearDummyLong metres long and lying level from the camera; TestNearTimes over 0: each walk of a lot is timed on the card, done so many times over (keeps the card's clock up); TestNearDummyLot 1: the made-up lines go at the head of the last lot instead.</summary>
         public static float TestNearLooks = 160f, TestNearDummy = 0f, TestNearDummyLong = 100000f, TestNearTimes = 0f, TestNearDummyLot = 0f;
+
+        /// <summary>For the checks: 2 (the game) = the near rays go in two lots, the first by what was wanted a frame ago; 4 = in one lot for each spacing, each waiting for the last.</summary>
+        public static float TestNearLots = 2f;
 
         // ---- the shaders' text ----------------------------------------------------------------------------------------
 
@@ -39,7 +42,7 @@ namespace WeatherSurfaces
         // (What belongs to the near rays stands between #ifdef NEAR_RAYS and #endif in the sky's text: every other shader gets the text without it, WithoutNear.)
         internal static string NearText => _nearText ?? (_nearText = "#define NEAR_RAYS 1\n" + WholeText);
 
-        private static readonly string[] NearEntries = { "PSOneTile:ps_5_0", "PSOneTiles:ps_5_0", "CSOneCut:cs_5_0", "CSOneSpread:cs_5_0", "CSNear:cs_5_0", "CSOneFar:cs_5_0", "CSNearDummy:cs_5_0", "PSOneRain:ps_5_0", "PSOneRainSoft:ps_5_0", "PSDraw:ps_5_0" };
+        private static readonly string[] NearEntries = { "PSOneTile:ps_5_0", "PSOneTiles:ps_5_0", "CSOneCut:cs_5_0", "CSOneSpread:cs_5_0", "CSNear:cs_5_0", "CSOneFar:cs_5_0", "CSNearDummy:cs_5_0", "CSNearPattern:cs_5_0", "CSNearWish:cs_5_0", "PSOneRain:ps_5_0", "PSOneRainSoft:ps_5_0", "PSDraw:ps_5_0" };
 
         // For the list of those to be built ahead (Shaders).
         internal static void NearShaders(List<string[]> into)
@@ -57,6 +60,9 @@ namespace WeatherSurfaces
 
         // How much is let pass before a square of the near rays is cut, against the ordinary (1): the governor's factor g (CloudDraw.Govern). Over 1 the rays are fewer, under 1 more.
         private static float NearEase = 1f;
+
+        // How far apart the four rays of a square may be, in steps of 255, before it is cut, where there is room for it. 24 at Detail 1 (the owner's choice, from docs-storm/near-quality-settings.png), 8 at 3.
+        private static float NearTolerance => TestNearTol > 0f ? TestNearTol : Math.Min(Math.Max(24f / Math.Max(WeatherState.DrawDetail, 0.05f), 4f), 64f);
 
         // Whether this frame's cloud is drawn from its own rays alone (a check asks for it: TestOne), and if so, all that is needed for it at this size of window.
         private static bool NearReady(Device device, int wide, int tall)
@@ -97,7 +103,7 @@ namespace WeatherSurfaces
             }
 
             _nearRays.Mark = mark;
-            _nearRays.Run(context, ref held, depth, held.Ground.X + 3000f, moved, -wasBack, TestNearTol * NearEase, TestNearGrain * Math.Max(1f, Math.Min(NearEase, 3f)), TestNearRide > 0.5f, WeatherSurfaces.Lightning.Active);
+            _nearRays.Run(context, ref held, depth, held.Ground.X + 3000f, moved, -wasBack, NearTolerance * NearEase, NearTolerance * Math.Max(1f, NearEase * 0.5f), TestNearGrain * Math.Max(1f, Math.Min(NearEase, 3f)), TestNearRide > 0.5f, WeatherSurfaces.Lightning.Active);
             context.PixelShader.SetShaderResource(8, null);
             context.PixelShader.SetConstantBuffer(4, null);
         }
@@ -107,7 +113,7 @@ namespace WeatherSurfaces
         [StructLayout(LayoutKind.Sequential)]
         private struct OneNumbers
         {
-            public Vector4 Size, Grid, Many, Rule, Light, Last, Tile, Rain, Look;
+            public Vector4 Size, Grid, Many, Rule, Light, Last, Tile, Rain, Look, WasRight, WasUp, WasBack, WasAt, Firm;
         }
 
         // (What the card's clock says of a stretch of work: how fast it ticks, and whether it was steady.)
@@ -134,11 +140,15 @@ namespace WeatherSurfaces
                 public Texture2D Cut;
                 public ShaderResourceView CutSee;
                 public UnorderedAccessView CutTo;
+                public Texture2D Was;                       // which of its squares were cut a frame ago
+                public ShaderResourceView WasSee;
+                public UnorderedAccessView WasTo;
 
                 public void Dispose()
                 {
                     for (int n = 0; n < 6; n++) { See[n]?.Dispose(); To[n]?.Dispose(); Tex[n]?.Dispose(); }
                     CutSee?.Dispose(); CutTo?.Dispose(); Cut?.Dispose();
+                    WasSee?.Dispose(); WasTo?.Dispose(); Was?.Dispose();
                 }
             }
 
@@ -156,9 +166,10 @@ namespace WeatherSurfaces
             private readonly Tile[] _tiles = new Tile[4];       // 4, 8, 16 and 32 pixels wide
             private readonly PixelShader _tile, _nextTile, _rain, _rainSoft;
             public readonly PixelShader Draw;
-            private readonly ComputeShader _cut, _spread, _walkList, _far;
+            private readonly ComputeShader _cut, _spread, _walkList, _far, _pattern, _wish;
+            private readonly Level _told;                       // the rays' own answers, each at its place among the finest corners (two lots)
             private const int ListMost = 524288;
-            private readonly Buffer _numbers, _list, _args, _told, _sums, _sumsRead, _shots;
+            private readonly Buffer _numbers, _list, _args, _asked, _sums, _sumsRead, _shots;
             private readonly UnorderedAccessView _sumsTo, _shotsTo;
             private readonly ComputeShader _dummy;
             private readonly List<double>[] _lotMs = { new List<double>(), new List<double>(), new List<double>(), new List<double>() };
@@ -174,6 +185,9 @@ namespace WeatherSurfaces
             private readonly string _text;                      // what the shaders are built from
             private OneNumbers _n;
             private int _runs;
+            private readonly Level _wasFar;                     // the widest squares' distances, a frame ago (picture 5 alone)
+            private Vector4 _wasRight, _wasUp, _wasBack;        // the camera of the last frame, and where the squares' first corner stood then
+            private bool _was;
             private float _x, _y;                               // how far left of and above the window the first corner stands, pixels
             public float Distance;                              // how far off the cloud is that most of the window shows, metres (0: none known)
             public bool Waits;                                  // (the checks: what the card found is waited for, and not read some frames later)
@@ -198,20 +212,15 @@ namespace WeatherSurfaces
                 _levels = new Level[count];
                 for (int k = 0; k < count; k++)
                 {
-                    var l = new Level { Step = steps[k], Across = squaresX * (Widest / steps[k]) + 1, Down = squaresY * (Widest / steps[k]) + 1 };
-                    for (int n = 0; n < 6; n++)
-                    {
-                        // (4: E, how much of the map's far cloud shows past the near one, one number.)
-                        l.Tex[n] = new Texture2D(device, Of(l.Across, l.Down, n == 1 ? Format.R32G32B32A32_Float : n == 4 ? Format.R16_Float : Format.R16G16B16A16_Float, BindFlags.ShaderResource | BindFlags.UnorderedAccess));
-                        l.See[n] = new ShaderResourceView(device, l.Tex[n]);
-                        l.To[n] = new UnorderedAccessView(device, l.Tex[n]);
-                    }
-
+                    Level l = Answers(device, steps[k], squaresX * (Widest / steps[k]) + 1, squaresY * (Widest / steps[k]) + 1);
                     if (k < count - 1)
                     {
                         l.Cut = new Texture2D(device, Of(l.Across, l.Down, Format.R8_UInt, BindFlags.ShaderResource | BindFlags.UnorderedAccess));
                         l.CutSee = new ShaderResourceView(device, l.Cut);
                         l.CutTo = new UnorderedAccessView(device, l.Cut);
+                        l.Was = new Texture2D(device, Of(l.Across, l.Down, Format.R8_UInt, BindFlags.ShaderResource | BindFlags.UnorderedAccess));
+                        l.WasSee = new ShaderResourceView(device, l.Was);
+                        l.WasTo = new UnorderedAccessView(device, l.Was);
                     }
 
                     _levels[k] = l;
@@ -227,6 +236,9 @@ namespace WeatherSurfaces
                     _tiles[k] = t;
                 }
 
+                _told = Answers(device, _levels[count - 1].Step, _levels[count - 1].Across, _levels[count - 1].Down);
+                _wasFar = Answers(device, _levels[0].Step, _levels[0].Across, _levels[0].Down, 5);
+
                 Level last = _levels[count - 1];
                 int most = last.Across * last.Down;
                 // (The list of lines, both kinds, as near-far-plan.md 5.2 has it: 524,288 entries of 16 bytes. The counts of the walk, and the map's packed answers, which CSNear writes.)
@@ -241,8 +253,8 @@ namespace WeatherSurfaces
                 _args = new Buffer(device, new BufferDescription { SizeInBytes = 32, Usage = ResourceUsage.Default, BindFlags = BindFlags.ShaderResource | BindFlags.UnorderedAccess, OptionFlags = ResourceOptionFlags.DrawIndirectArguments | ResourceOptionFlags.BufferAllowRawViews });
                 _argsSee = new ShaderResourceView(device, _args, new ShaderResourceViewDescription { Format = Format.R32_Typeless, Dimension = ShaderResourceViewDimension.ExtendedBuffer, BufferEx = new ShaderResourceViewDescription.ExtendedBufferResource { FirstElement = 0, ElementCount = 8, Flags = ShaderResourceViewExtendedBufferFlags.Raw } });
                 _argsTo = Raw(device, _args, 8);
-                _told = new Buffer(device, new BufferDescription { SizeInBytes = Bins * 4, Usage = ResourceUsage.Default, BindFlags = BindFlags.UnorderedAccess, OptionFlags = ResourceOptionFlags.BufferAllowRawViews });
-                _toldTo = Raw(device, _told, Bins);
+                _asked = new Buffer(device, new BufferDescription { SizeInBytes = Bins * 4, Usage = ResourceUsage.Default, BindFlags = BindFlags.UnorderedAccess, OptionFlags = ResourceOptionFlags.BufferAllowRawViews });
+                _toldTo = Raw(device, _asked, Bins);
                 for (int n = 0; n < Late; n++)
                     _sumsLate[n] = new Buffer(device, new BufferDescription { SizeInBytes = 64 * 4, Usage = ResourceUsage.Staging, CpuAccessFlags = CpuAccessFlags.Read });
                 for (int n = 0; n < Late; n++)
@@ -264,6 +276,24 @@ namespace WeatherSurfaces
                 _walkList = Compute(device, "CSNear");
                 _far = Compute(device, "CSOneFar");
                 _dummy = Compute(device, "CSNearDummy");
+                _pattern = Compute(device, "CSNearPattern");
+                _wish = Compute(device, "CSNearWish");
+            }
+
+            // The pictures of one spacing's answers: all six, or the one named alone.
+            private static Level Answers(Device device, int step, int across, int down, int only = -1)
+            {
+                var l = new Level { Step = step, Across = across, Down = down };
+                for (int n = 0; n < 6; n++)
+                {
+                    if (only >= 0 && n != only) continue;
+                    // (4: E, how much of the map's far cloud shows past the near one, one number.)
+                    l.Tex[n] = new Texture2D(device, Of(across, down, n == 1 ? Format.R32G32B32A32_Float : n == 4 ? Format.R16_Float : Format.R16G16B16A16_Float, BindFlags.ShaderResource | BindFlags.UnorderedAccess));
+                    l.See[n] = new ShaderResourceView(device, l.Tex[n]);
+                    l.To[n] = new UnorderedAccessView(device, l.Tex[n]);
+                }
+
+                return l;
             }
 
             private static Texture2DDescription Of(int wide, int tall, Format format, BindFlags binds) => new Texture2DDescription
@@ -291,8 +321,9 @@ namespace WeatherSurfaces
             public void Dispose()
             {
                 foreach (Level l in _levels) l.Dispose();
+                _told?.Dispose(); _wasFar?.Dispose(); _pattern?.Dispose(); _wish?.Dispose();
                 foreach (Tile t in _tiles) t.Dispose();
-                foreach (IDisposable d in new IDisposable[] { _tile, _nextTile, _rain, _rainSoft, Draw, _cut, _spread, _walkList, _far, _numbers, _listSee, _listTo, _argsSee, _argsTo, _toldTo, _list, _args, _told, _dummy, _sumsTo, _sums, _sumsRead, _shotsTo, _shots }) d?.Dispose();
+                foreach (IDisposable d in new IDisposable[] { _tile, _nextTile, _rain, _rainSoft, Draw, _cut, _spread, _walkList, _far, _numbers, _listSee, _listTo, _argsSee, _argsTo, _toldTo, _list, _args, _asked, _dummy, _sumsTo, _sums, _sumsRead, _shotsTo, _shots }) d?.Dispose();
                 foreach (Buffer b in _toldRead) b.Dispose();
                 foreach (Buffer b in _sumsLate) b.Dispose();
                 _argsRead?.Dispose();
@@ -371,7 +402,7 @@ namespace WeatherSurfaces
             /// The cloud's picture for this frame, ready for Draw. Everything the walk reads but the game's depth must be set for the pixel stage already. `solid`: the game's depth, or null where nothing is drawn;
             /// `layerTop`: how far from the planet's middle the layer ends that cloud stands in; `moved`: where the camera was a frame ago, from where it is; `wasForward`: which way it looked.
             /// </summary>
-            public void Run(DeviceContext c, ref Constants held, ShaderResourceView solid, float layerTop, Vector3 moved, Vector3 wasForward, float tolerance, float grain, bool ride, bool lightning)
+            public void Run(DeviceContext c, ref Constants held, ShaderResourceView solid, float layerTop, Vector3 moved, Vector3 wasForward, float tolerance, float firm, float grain, bool ride, bool lightning)
             {
                 Constants data = held;
                 data.Shift = new Vector4(0f, 0f, 1f / Wide, 1f / Tall);
@@ -388,14 +419,20 @@ namespace WeatherSurfaces
                     _x = _y = 0f;
                 bool rains = data.Tall.Y > 0.001f || data.Dusty.X > 0f;      // (the rain's picture has the dust in the air in it too: DustAir.hlsl)
                 Level last = _levels[_levels.Length - 1];
+                bool lots = TestNearLots < 3f;
                 _n = new OneNumbers
                 {
                     Size = new Vector4(Wide, Tall, 1f / Wide, 1f / Tall),
                     Rule = new Vector4(tolerance, grain, layerTop, pixel),
                     Light = new Vector4(0.8f / sunny, 0.5f, lightning ? 1f : 0f, solid != null ? 1f : 0f),
-                    Last = new Vector4(last.Across, last.Down, last.Step, 0f),
+                    Last = new Vector4(last.Across, last.Down, last.Step, lots ? 1f : 0f),
                     Rain = new Vector4(rains ? _rainWide : 0f, _rainTall, RainCell, 0f),
                     Look = new Vector4(Math.Max(TestNearLooks, 1f), Math.Max(Math.Min(TestNearDummy, 400000f), 0f), TestNearDummyLong, 0f),
+                    WasRight = _wasRight,
+                    WasUp = _wasUp,
+                    WasBack = new Vector4(_wasBack.X, _wasBack.Y, _wasBack.Z, _was && moved.LengthSquared() < 4e6f ? 1f : 0f),
+                    WasAt = new Vector4(moved, Distance),
+                    Firm = new Vector4(firm, Widest, 0f, 0f),
                 };
                 if (MapPlaces > 0)
                     _n.Look = new Vector4(_n.Look.X, MapPlaces, 0f, 1f);
@@ -445,8 +482,10 @@ namespace WeatherSurfaces
 
                 Lend(c);
                 Lent?.Invoke(c, true);
+                if (lots)
+                    Lots(c, dummies, ride);
                 var none = new[] { 0, 1, 1, 0, 6, 0, 0, 0 };        // (groups of rays to compute, 1, 1; how many rays; six corners to a row, how many rows to draw, 0, 0)
-                for (int k = 0; k < _levels.Length; k++)
+                for (int k = 0; k < _levels.Length && !lots; k++)
                 {
                     Level l = _levels[k], before = k > 0 ? _levels[k - 1] : null;
                     if (before != null)
@@ -505,12 +544,12 @@ namespace WeatherSurfaces
                     {
                         // How far off the cloud is, for the squares to go along with it.
                         See(c, l);
-                        c.UpdateSubresource(new int[Bins], _told);
+                        c.UpdateSubresource(new int[Bins], _asked);
                         c.ComputeShader.SetUnorderedAccessView(7, _toldTo);
                         c.ComputeShader.Set(_far);
                         c.Dispatch((l.Across + 7) / 8, (l.Down + 7) / 8, 1);
                         c.ComputeShader.SetUnorderedAccessView(7, null);
-                        c.CopyResource(_told, _toldRead[_runs % Late]);
+                        c.CopyResource(_asked, _toldRead[_runs % Late]);
                     }
                 }
 
@@ -523,12 +562,168 @@ namespace WeatherSurfaces
                 c.ComputeShader.Set(null);
                 _n.Grid = new Vector4(_x, _y, last.Step, 0f);
                 Put(c);
+                _wasRight = new Vector4(data.Right.X, data.Right.Y, data.Right.Z, _x);
+                _wasUp = new Vector4(data.Up.X, data.Up.Y, data.Up.Z, _y);
+                _wasBack = data.Back;
+                _was = lots;
                 // What the walk counted: for the governor, some frames late (Work).
                 c.CopyResource(_sums, _sumsLate[_runs % Late]);
                 _runs++;
                 if (Waits && ride) Asked(c);
                 if (Waits)
                     Counted(c);
+            }
+
+            // The rays in two lots (CloudDrawNear.hlsl, the two lots): first every ray that was wanted a frame ago, of all spacings, with the map's places at their head; then, when the squares are
+            // judged by what those found, the few that are wanted besides.
+            private void Lots(DeviceContext c, int places, bool ride)
+            {
+                Level first = _levels[0], last = _levels[_levels.Length - 1];
+                // Last frame's squares and distances become the ones of a frame ago.
+                foreach (Level l in _levels)
+                {
+                    if (l.Cut == null) continue;
+                    Texture2D cut = l.Cut; l.Cut = l.Was; l.Was = cut;
+                    ShaderResourceView see = l.CutSee; l.CutSee = l.WasSee; l.WasSee = see;
+                    UnorderedAccessView to = l.CutTo; l.CutTo = l.WasTo; l.WasTo = to;
+                }
+
+                Texture2D far = first.Tex[5]; first.Tex[5] = _wasFar.Tex[5]; _wasFar.Tex[5] = far;
+                ShaderResourceView farSee = first.See[5]; first.See[5] = _wasFar.See[5]; _wasFar.See[5] = farSee;
+                UnorderedAccessView farTo = first.To[5]; first.To[5] = _wasFar.To[5]; _wasFar.To[5] = farTo;
+
+                c.ClearUnorderedAccessView(_told.To[5], new SharpDX.Mathematics.Interop.RawVector4(0f, 0f, 0f, 0f));
+                c.ComputeShader.SetShaderResource(96, _wasFar.See[5]);
+                c.UpdateSubresource(new[] { (places + 63) / 64, 1, 1, places, 6, 0, 0, 0 }, _args);
+                for (int k = 0; k < _levels.Length; k++)
+                {
+                    Level l = _levels[k], before = k > 0 ? _levels[k - 1] : null;
+                    Grids(l, before);
+                    Solids(c, TileOf(l.Step * 2));
+                    Put(c);
+                    c.ComputeShader.SetUnorderedAccessView(6, _listTo);
+                    c.ComputeShader.SetUnorderedAccessView(7, _argsTo);
+                    if (k == 0 && places > 0)
+                    {
+                        c.ComputeShader.Set(_dummy);
+                        c.Dispatch((places + 63) / 64, 1, 1);
+                    }
+
+                    c.ComputeShader.SetShaderResource(97, before?.CutSee);
+                    c.ComputeShader.Set(_wish);
+                    c.Dispatch((l.Across + 7) / 8, (l.Down + 7) / 8, 1);
+                    c.ComputeShader.SetUnorderedAccessView(6, null);
+                    c.ComputeShader.SetUnorderedAccessView(7, null);
+                    if (l.Cut == null) continue;
+                    c.ComputeShader.SetShaderResource(77, l.WasSee);
+                    c.ComputeShader.SetUnorderedAccessView(0, l.CutTo);
+                    c.ComputeShader.Set(_pattern);
+                    c.Dispatch((l.Across + 7) / 8, (l.Down + 7) / 8, 1);
+                    c.ComputeShader.SetUnorderedAccessView(0, null);
+                }
+
+                c.ComputeShader.SetShaderResource(77, null);
+                c.ComputeShader.SetShaderResource(97, null);
+                c.ComputeShader.SetShaderResource(96, null);
+                Mark?.Invoke("which rays, as a frame ago");
+                Lot(c, 0);
+                Mark?.Invoke("the rays, the first lot");
+
+                // Judged by those, spacing by spacing; the pictures filled as far as they are known, and the rays that are wanted besides put in the list.
+                c.UpdateSubresource(new[] { 0, 1, 1, 0, 6, 0, 0, 0 }, _args);
+                for (int k = 0; k < _levels.Length; k++)
+                {
+                    Level l = _levels[k], before = k > 0 ? _levels[k - 1] : null;
+                    if (before != null)
+                    {
+                        Grids(before, k > 1 ? _levels[k - 2] : null);
+                        Solids(c, TileOf(before.Step));
+                        Put(c);
+                        Told(c, true);
+                        See(c, before);
+                        c.ComputeShader.SetShaderResource(77, k > 1 ? _levels[k - 2].CutSee : null);
+                        c.ComputeShader.SetUnorderedAccessView(0, before.CutTo);
+                        c.ComputeShader.Set(_cut);
+                        c.Dispatch((before.Across + 7) / 8, (before.Down + 7) / 8, 1);
+                        c.ComputeShader.SetUnorderedAccessView(0, null);
+                        c.ComputeShader.SetShaderResource(77, before.CutSee);
+                    }
+
+                    Fill(c, l, before, true);
+                    if (k == 0 && ride)
+                        Far(c, l);
+                }
+
+                c.ComputeShader.SetShaderResource(77, null);
+                Mark?.Invoke("judged");
+                Lot(c, 1);
+                Mark?.Invoke("the rays, the second lot");
+                for (int k = 1; k < _levels.Length; k++)
+                {
+                    c.ComputeShader.SetShaderResource(77, _levels[k - 1].CutSee);
+                    Fill(c, _levels[k], _levels[k - 1], false);
+                }
+
+                c.ComputeShader.SetShaderResource(77, null);
+                Told(c, false);
+                Mark?.Invoke("filled");
+            }
+
+            private void Grids(Level l, Level before)
+            {
+                _n.Grid = new Vector4(_x, _y, l.Step, before?.Step ?? 0f);
+                _n.Many = new Vector4(l.Across, l.Down, before?.Across ?? 1f, before?.Down ?? 1f);
+            }
+
+            // One picture filled from the wider one before it and the rays that stand in it; `asks`: and the rays wanted besides put in the list.
+            private void Fill(DeviceContext c, Level l, Level before, bool asks)
+            {
+                Grids(l, before);
+                Solids(c, TileOf(l.Step * 2));
+                _n.Tile.W = asks ? 0f : 1f;
+                Put(c);
+                Told(c, true);
+                See(c, before);
+                To(c, l, true);
+                c.ComputeShader.Set(_spread);
+                c.Dispatch((l.Across + 7) / 8, (l.Down + 7) / 8, 1);
+                To(c, null, false);
+            }
+
+            private void Told(DeviceContext c, bool on)
+            {
+                for (int n = 0; n < 6; n++) c.ComputeShader.SetShaderResource(90 + n, on ? _told.See[n == 4 ? 4 : n] : null);
+            }
+
+            // The list walked, and its answers put at their places among the finest corners.
+            private void Lot(DeviceContext c, int lot)
+            {
+                Told(c, false);
+                See(c, null);
+                c.ComputeShader.SetShaderResource(78, _argsSee);
+                c.ComputeShader.SetShaderResource(65, _listSee);
+                To(c, _told, false);
+                c.ComputeShader.SetUnorderedAccessView(5, _sumsTo);
+                c.ComputeShader.SetUnorderedAccessView(6, MapShotsTo ?? _shotsTo);
+                c.ComputeShader.SetUnorderedAccessView(7, _told.To[4]);
+                c.ComputeShader.Set(_walkList);
+                Walk(c, lot);
+                To(c, null, false);
+                c.ComputeShader.SetShaderResource(78, null);
+                c.ComputeShader.SetShaderResource(65, null);
+                Tally(c, lot);
+            }
+
+            // How far off the cloud is, for the squares to go along with it.
+            private void Far(DeviceContext c, Level l)
+            {
+                See(c, l);
+                c.UpdateSubresource(new int[Bins], _asked);
+                c.ComputeShader.SetUnorderedAccessView(7, _toldTo);
+                c.ComputeShader.Set(_far);
+                c.Dispatch((l.Across + 7) / 8, (l.Down + 7) / 8, 1);
+                c.ComputeShader.SetUnorderedAccessView(7, null);
+                c.CopyResource(_asked, _toldRead[_runs % Late]);
             }
 
             // One lot of lines (CSNear), timed on the card when a check asks for it: done TestNearTimes times over between two marks of the card's clock, so that the card does not slow its clock for a short job.
