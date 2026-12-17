@@ -1294,7 +1294,7 @@ namespace WeatherSurfaces
         {
             long id = ShelterFeed.SimGrid;
             if (id == 0 || !ShelterFeed.SimRunning)
-                return "Rain drops: on no grid (none within 15 m, or not raining).";
+                return ShelterFeed.DropLevel > 0f && id != 0 && !ShelterFeed.GlassInReach ? "Rain drops: none worked out, as there is no glass within 15 m." : "Rain drops: on no grid (none within 15 m, or not raining).";
 
             string name = "grid " + id;
             string kind = "";
@@ -1311,7 +1311,7 @@ namespace WeatherSurfaces
             }
 
             return "Rain drops: on " + name + kind + (ShelterFeed.SimInside ? ", camera inside its box; " : ", camera outside its box; ")
-                + DropSim.DropCount + " drops, " + DropSim.MovingCount + " moving.";
+                + DropSim.DropCount + " drops, " + DropSim.MovingCount + " moving. Glass here is as wet as " + (ShelterFeed.Soaked / 15f).ToString("0", CultureInfo.InvariantCulture) + " s of the heaviest rain would make it.";
         }
 
         // The whole of how rain gets from the weather to a pane of glass, each step with its figure, so that when

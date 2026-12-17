@@ -262,7 +262,6 @@ namespace WeatherSurfaces
         private static DeviceContext _context;
         private static SamplerState _sampler;
         private static Buffer _flatBuffer, _instanceBuffer;
-        private static Buffer[] _shifts;
         private static VertexShader _vsFlat, _vsDrop;
         private static PixelShader _psMoving, _psSitting, _psRub, _psFlat;
         private static InputLayout _flatLayout, _dropLayout;
@@ -278,8 +277,6 @@ namespace WeatherSurfaces
         public static int MovingCount => _main?.MovingCount ?? 0;
 
         private const string ShaderSource = @"
-cbuffer Shift : register(b0) { float4 shift; };
-
 struct FlatIn  { float2 pos : POSITION; float4 val : TEXCOORD0; };
 struct FlatOut { float4 pos : SV_Position; float4 val : TEXCOORD0; };
 
@@ -302,14 +299,11 @@ struct DropOut { float4 pos : SV_Position; float2 loc : TEXCOORD0; float3 par : 
 
 static const float2 corners[6] = { float2(-1, -1), float2(1, -1), float2(1, 1), float2(-1, -1), float2(1, 1), float2(-1, 1) };
 
-// The map repeats. A drop near an edge is drawn up to four times, each draw moving it one
-// whole map towards the nearer edge along the axes `shift` names.
 DropOut VSDrop(DropIn i)
 {
     float2 c = corners[i.id];
     float2 axis = i.a.zw;
-    float2 p = i.a.xy + shift.xy * lerp(float2(-1, -1), float2(1, 1), step(i.a.xy, float2(0.5, 0.5)));
-    p += axis * (c.x * i.b.x) + float2(-axis.y, axis.x) * (c.y * i.b.y);
+    float2 p = i.a.xy + axis * (c.x * i.b.x) + float2(-axis.y, axis.x) * (c.y * i.b.y);
 
     DropOut o;
     o.pos = float4(p.x * 2.0 - 1.0, 1.0 - p.y * 2.0, 0.0, 1.0);
@@ -516,6 +510,7 @@ float4 PSRub(DropOut i) : SV_Target
                     Arrive(plane, drawn);
                 }
 
+                OverEdges(FirstSitting[map]);
                 SittingDrawn[map] = _drawn - FirstSitting[map];
 
                 FirstMoving[map] = _drawn;
@@ -524,6 +519,7 @@ float4 PSRub(DropOut i) : SV_Target
                 if (begins)
                     for (int i = 0; i < _laidCount && _drawn < MaxInstances; i++)
                         Instances[_drawn++] = _laid[i];
+                OverEdges(FirstMoving[map]);
                 MovingDrawn[map] = _drawn - FirstMoving[map];
 
                 FirstFlat[map] = flat;
@@ -716,10 +712,31 @@ float4 PSRub(DropOut i) : SV_Target
 
             _context.PixelShader.Set(shader);
             _context.OutputMerger.SetBlendState(blend);
-            for (int copy = 0; copy < 4; copy++)
+            _context.DrawInstanced(6, count, 0, first);
+        }
+
+        // The map repeats, so a drop that reaches over an edge of it must be drawn at the far edge as well: those few are listed again there. (Every
+        // drop used to be drawn four times over, three of them to land outside the picture.)
+        private static void OverEdges(int first)
+        {
+            Instance[] list = Instances;
+            for (int i = first, end = _drawn; i < end; i++)
             {
-                _context.VertexShader.SetConstantBuffer(0, _shifts[copy]);
-                _context.DrawInstanced(6, count, 0, first);
+                float reach = list[i].Long + list[i].Wide, u = list[i].U, v = list[i].V;
+                float du = u < reach ? 1f : u > 1f - reach ? -1f : 0f, dv = v < reach ? 1f : v > 1f - reach ? -1f : 0f;
+                if (du == 0f && dv == 0f)
+                    continue;
+
+                for (int copy = 1; copy < 4 && _drawn < MaxInstances; copy++)
+                {
+                    float addU = (copy & 1) != 0 ? du : 0f, addV = (copy & 2) != 0 ? dv : 0f;
+                    if ((copy & 1) != 0 && du == 0f || (copy & 2) != 0 && dv == 0f)
+                        continue;
+                    ref Instance o = ref list[_drawn++];
+                    o = list[i];
+                    o.U += addU;
+                    o.V += addV;
+                }
             }
         }
 
@@ -1418,13 +1435,6 @@ float4 PSRub(DropOut i) : SV_Target
             _instanceBuffer = new Buffer(device, new BufferDescription(
                 MaxInstances * sizeof(Instance), ResourceUsage.Dynamic, BindFlags.VertexBuffer, CpuAccessFlags.Write, ResourceOptionFlags.None, 0));
 
-            _shifts = new Buffer[4];
-            for (int i = 0; i < 4; i++)
-            {
-                var shift = new Vector4(i & 1, i >> 1, 0, 0);
-                _shifts[i] = Buffer.Create(device, BindFlags.ConstantBuffer, ref shift, 16, ResourceUsage.Immutable);
-            }
-
             using (ShaderBin.Built vsFlat = ShaderBin.Compile(ShaderSource, "VSFlat", "vs_5_0"))
             using (ShaderBin.Built vsDrop = ShaderBin.Compile(ShaderSource, "VSDrop", "vs_5_0"))
             using (ShaderBin.Built moving = ShaderBin.Compile(ShaderSource, "PSMoving", "ps_5_0"))
@@ -1530,13 +1540,6 @@ float4 PSRub(DropOut i) : SV_Target
                 for (int i = 0; i < _set.Targets.Length; i++)
                     Dispose(ref _set.Targets[i]);
                 _set.Targets = null;
-            }
-
-            if (_shifts != null)
-            {
-                for (int i = 0; i < _shifts.Length; i++)
-                    Dispose(ref _shifts[i]);
-                _shifts = null;
             }
 
             if (_set != null)

@@ -395,6 +395,7 @@ namespace WeatherSurfaces
         private static float _dropLevel, _dropSeconds, _simWait, _inCloud;
         public static float DropLevel => _dropLevel;
         private static long _simStepped;
+        private static Vector3 _simAt;
 
         /// <summary>For the visor's drawing pass: the graphics device, and the game's finished picture of the world.</summary>
         internal static Device CurrentDevice()
@@ -684,18 +685,29 @@ namespace WeatherSurfaces
 
                 // Only where there is something to see them on (Scene.Glass.cs): with glass only, the maps that a pane near by reads, and none at all
                 // with no glass within reach.
+                bool any = true;
                 if (WeatherState.RainGlassOnly)
-                    Scene.GlassNear(Frame, i, (Vector3)local, MapsWanted);
+                    any = Scene.GlassNear(Frame, i, (Vector3)local, MapsWanted);
                 else
                     for (int map = 0; map < MapsWanted.Length; map++)
                         MapsWanted[map] = true;
 
+                GlassInReach = any;
+                if (!any)
+                {
+                    // (And nothing is looked up by the surfaces drawn, as no entry of the table is said to have drops.)
+                    if (DropSim.DropCount > 0)
+                        DropSim.Main.Clear();
+                    break;
+                }
+
                 // The drops are moved on at most about 75 times a second. At higher frame rates the
                 // frames between show the maps as they are: a drop crosses a small part of a pixel in
-                // that time, and it halves the work at 120 frames a second.
+                // that time, and it halves the work at 120 frames a second. (But not when the camera has moved a hand's breadth meanwhile:
+                // the square that holds drops goes with it, also while the game is paused and no time passes.)
                 _simWait += seconds;
                 bool same = entry.Id == _simStepped;
-                if (same && _simWait < 0.0133f && DropSim.View != null)
+                if (same && _simWait < 0.0133f && DropSim.View != null && Vector3.DistanceSquared((Vector3)local, _simAt) < 0.01f)
                 {
                     _simEntry = i;
                     _simCentre = (Vector3)local;
@@ -706,6 +718,7 @@ namespace WeatherSurfaces
                 input.Seconds = Math.Min(_simWait, 0.05f);
                 _simWait = 0f;
                 _simStepped = entry.Id;
+                _simAt = (Vector3)local;
 
                 if (DropSim.Step(DropSim.Main, device, ref input))
                 {
@@ -759,6 +772,9 @@ namespace WeatherSurfaces
             soaked = by;
             return much;
         }
+
+        /// <summary>For the menu: whether the last grid looked at had glass near enough to the camera for drops to be worked out.</summary>
+        public static bool GlassInReach;
 
         private static readonly bool[] MapsWanted = new bool[DropSim.Levels * 3];
 
