@@ -623,20 +623,12 @@ namespace WeatherSurfaces
             _mistBuilt = MathHelper.Clamp(_mistBuilt + seconds * (mistGather - Math.Max(_mistBuilt - keeps, 0f) / 30f), 0f, 1f);
 
             // How much rain has landed on what is out in it, kept up all the time, with glass near or far or none: it is all that has to be known for a
-            // window the player comes up to, however fast and from wherever, to be as wet as the storm has made it. (Sixty times a second two sums. The
-            // drops themselves are worked out only where there is glass within reach, and there they begin with what this says.)
+            // window the player comes up to, however fast and from wherever, to be as wet as the storm has made it. (The drops themselves are
+            // worked out only where there is glass within reach, and there they begin with what this says.)
             float amount = DropAmount;
             _soaked = DropSim.Soaking(_soaked, seconds, _dropLevel, amount);
-            if (!_soakKnown && _dropLevel > 0f || _dropLevel > 0f && GroundRecord.HereWet > 0.05f && _soaked < DropSim.SoakedBy(GroundRecord.HereWet))
-            {
-                // What is falling when a world is entered, or the plugin loaded, has been falling; and where one comes flying into rain, it has been raining
-                // there: how wet the ground is here says for how long.
-                if (!_soakKnown)
-                    _soaked = Math.Max(_soaked, DropSim.SoakedBy(0.5f));
-                _soaked = Math.Max(_soaked, DropSim.SoakedBy(GroundRecord.HereWet));
-            }
-
-            _soakKnown |= _dropLevel > 0f || sinceGameUpdate <= 0.25 && Frame.PlanetRadius > 0f;
+            if (SoakHere(ref _soaked, ref _soakAsk, ref _soakPlace, camera, seconds, _dropLevel, GroundRecord.HereWet))
+                DropSim.Main.Clear();
 
             _simEntry = -1;
             if (_dropLevel <= 0f && DropSim.DropCount == 0)
@@ -736,8 +728,38 @@ namespace WeatherSurfaces
             }
         }
 
-        private static float _soaked;
-        private static bool _soakKnown;
+        private static float _soaked, _soakAsk = 10f;       // rain landed so far (DropSim.Soaking); for how many seconds yet the ground is asked how long it has rained here
+        private static Vector3D _soakPlace;
+
+        /// <summary>
+        /// The sum is of the rain the camera was in. Coming from far off into rain (a world entered in the middle of a storm, the plugin loaded again, a
+        /// flight out of fair weather into a shower, a jump to another place), what stands there has been in it for longer: for how long, the
+        /// wetness of the ground there tells (GroundRecord.cs: it belongs to the place and is kept with the world). True if glass already
+        /// worked out is to be begun anew, as it was begun much too dry.
+        /// </summary>
+        internal static bool SoakHere(ref float soaked, ref float ask, ref Vector3D place, Vector3D camera, float seconds, float level, float groundWet)
+        {
+            // A new place. (Asked for some seconds: the record of the ground is read in on another thread.)
+            if (Vector3D.DistanceSquared(camera, place) > 300.0 * 300.0)
+            {
+                place = camera;
+                ask = Math.Max(ask, 5f);
+            }
+
+            if (ask <= 0f)
+                return false;
+
+            // (While nothing falls nothing is asked: glass dries in seconds and the ground does not. Rain that begins here then finds it dry, as it should.)
+            ask -= seconds;
+            float by = DropSim.SoakedBy(groundWet);
+            if (level <= 0.02f || by <= soaked)
+                return false;
+
+            bool much = by > soaked * 2f + 100f;
+            soaked = by;
+            return much;
+        }
+
         private static readonly bool[] MapsWanted = new bool[DropSim.Levels * 3];
 
         /// <summary>How much rain has landed on what is out in it (see DropSim.Soaking), for the menu and the checks.</summary>

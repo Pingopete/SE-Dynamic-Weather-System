@@ -121,9 +121,6 @@ namespace WeatherSurfaces
             /// <summary>A clock for how drops come and go, in seconds that pass faster the harder it rains (wrapped), and how fast it is running.</summary>
             public float Supply, SupplyRate;
 
-            /// <summary>Which way the surface the camera is looking at faces, world axes; zero when not known. For the rain drop simulation.</summary>
-            public Vector3 ViewedNormal;
-
             /// <summary>
             /// Where the camera was at the moment the entries were taken. An entry's place and the camera's
             /// place must come from the same moment. The game draws a moving ship where it is at draw time,
@@ -416,7 +413,6 @@ namespace WeatherSurfaces
                 destination.GroundMovedM = Shared.GroundMovedM; destination.GroundPathM = Shared.GroundPathM; destination.GroundRateM = Shared.GroundRateM;
                 destination.GroundMovedS = Shared.GroundMovedS; destination.GroundPathS = Shared.GroundPathS; destination.GroundRateS = Shared.GroundRateS;
                 destination.Supply = Shared.Supply;
-                destination.ViewedNormal = Shared.ViewedNormal;
                 destination.CameraThen = Shared.CameraThen;
                 destination.Surfaces = Shared.Surfaces;
                 destination.Glass = Shared.Glass;
@@ -522,13 +518,6 @@ namespace WeatherSurfaces
                     t = Perf.Now();
                     RebuildAtlas();
                     Perf.Took("scene: packing room maps", t);
-                }
-
-                if (_tick % 10 == 0)
-                {
-                    t = Perf.Now();
-                    FindViewedSurface(camera.Position, camera.ForwardVector);
-                    Perf.Took("scene: viewed surface", t);
                 }
 
                 t = Perf.Now();
@@ -2112,143 +2101,6 @@ entry.Id = entityId;
 
             foreach (long key in StaleTravels)
                 Travels.Remove(key);
-        }
-
-        private static readonly List<Sandbox.Engine.Physics.MyPhysics.HitInfo> ViewHits = new List<Sandbox.Engine.Physics.MyPhysics.HitInfo>();
-        private static Vector3 _viewedNormal;
-        private static string _viewedBy = "";
-
-        /// <summary>What the search for the viewed surface's slant last found, for the menu.</summary>
-        public static string ViewedStatus = "Viewed surface: not looked for yet.";
-
-        // The rain drop simulation lays its water onto three flat maps, one per grid axis, and knows
-        // nothing of how a surface really slants. For the one surface that matters most, the pane the
-        // camera is looking through, find the slant here so drops on it can be pushed along the glass
-        // the way they really would be. A line is cast both out from the camera and back towards it
-        // (the camera is often inside the cockpit's own collision shape, which a line starting inside
-        // does not hit), and the nearest hit within a few metres is taken.
-        private static void FindViewedSurface(Vector3D camera, Vector3 forward)
-        {
-            try
-            {
-                Vector3D far = camera + (Vector3D)forward * 4.0;
-                Vector3 normal = Vector3.Zero;
-                double best = double.MaxValue;
-
-                // First choice: the block models themselves, triangle by triangle. This sees the glass
-                // as it is drawn, slant and all, where the collision shapes used below are often a
-                // plain box around the block (a cockpit canopy at 45 degrees came back as a flat face).
-                string found = "none";
-
-                // Along the line of sight, both out from the camera and back towards it, step from one
-                // triangle to the next and take the nearest one that is GLASS. Anything else on the way
-                // (a seat, a dashboard, the inside of a cockpit's shell) is passed over: from the pilot's
-                // seat the first thing in the way is usually part of the cockpit, not its canopy. Only if
-                // no glass is found at all is the nearest other triangle used.
-                Vector3 local = Vector3.Zero, otherNormal = Vector3.Zero, otherLocal = Vector3.Zero;
-                double otherBest = double.MaxValue;
-                foreach (TrackedGrid tracked in Tracked)
-                for (int way = 0; way < 2; way++)
-                {
-                    MyCubeGrid grid = tracked.Grid;
-                    if (grid == null || grid.Closed)
-                        continue;
-
-                    Vector3D from = way == 0 ? camera : far, to = way == 0 ? far : camera;
-                    Vector3D along = Vector3D.Normalize(to - from);
-
-                    for (int step = 0; step < 10 && Vector3D.DistanceSquared(from, to) > 0.0025; step++)
-                    {
-                        var sight = new LineD(from, to);
-                        if (!grid.GetIntersectionWithLine(ref sight, out VRage.Game.Models.MyIntersectionResultLineTriangleEx? triangle, VRage.Game.Components.IntersectionFlags.ALL_TRIANGLES) || !triangle.HasValue)
-                            break;
-
-                        Vector3D point = triangle.Value.IntersectionPointInWorldSpace;
-                        double distance = Vector3D.Distance(point, camera);
-
-                        bool glass = false;
-                        try
-                        {
-                            var model = (triangle.Value.Entity as MyEntity)?.Model;
-                            glass = model != null && model.GetDrawTechnique(triangle.Value.Triangle.TriangleIndex) == VRageRender.Import.MyMeshDrawTechnique.GLASS;
-                        }
-                        catch
-                        {
-                            glass = false;
-                        }
-
-                        if (distance > 0.05)
-                        {
-                            Vector3 hitNormal = triangle.Value.NormalInWorldSpace;
-                            Vector3 hitLocal = (Vector3)Vector3D.TransformNormal((Vector3D)hitNormal, grid.PositionComp.WorldMatrixNormalizedInv);
-                            if (glass && distance < best)
-                            {
-                                best = distance;
-                                normal = hitNormal;
-                                local = hitLocal;
-                                found = "glass";
-                            }
-                            else if (!glass && distance < otherBest)
-                            {
-                                otherBest = distance;
-                                otherNormal = hitNormal;
-                                otherLocal = hitLocal;
-                            }
-                        }
-
-                        if (glass)
-                            break;
-
-                        from = point + along * 0.03;
-                    }
-                }
-
-                if (found == "none" && otherNormal.LengthSquared() > 0.5f)
-                {
-                    normal = otherNormal;
-                    local = otherLocal;
-                    found = "model (no glass in the way)";
-                }
-
-                bool fromModel = normal.LengthSquared() > 0.5f;
-
-                for (int pass = 0; pass < 2 && !fromModel; pass++)
-                {
-                    ViewHits.Clear();
-                    if (pass == 0)
-                        Sandbox.Engine.Physics.MyPhysics.CastRay(camera, far, ViewHits, 0);
-                    else
-                        Sandbox.Engine.Physics.MyPhysics.CastRay(far, camera, ViewHits, 0);
-
-                    foreach (Sandbox.Engine.Physics.MyPhysics.HitInfo hit in ViewHits)
-                    {
-                        double distance = Vector3D.Distance(hit.Position, camera);
-                        if (distance > 0.15 && distance < best)
-                        {
-                            best = distance;
-                            normal = hit.HkHitInfo.Normal;
-                            found = "collision shape";
-                        }
-                    }
-                }
-
-                _viewedNormal = normal.LengthSquared() > 0.5f ? Vector3.Normalize(normal) : Vector3.Zero;
-
-                ViewedStatus = found == "none" ? "Viewed surface: not found." : "Viewed surface: slant from " + found
-                    + (found != "collision shape" ? ", facing (" + local.X.ToString("0.00", CultureInfo.InvariantCulture) + ", " + local.Y.ToString("0.00", CultureInfo.InvariantCulture) + ", " + local.Z.ToString("0.00", CultureInfo.InvariantCulture) + ") in its grid." : ".");
-                if (found != _viewedBy)
-                {
-                    _viewedBy = found;
-                    Plugin.Log("Slant of the viewed surface now from: " + found + ". " + ViewedStatus);
-                }
-            }
-            catch
-            {
-                _viewedNormal = Vector3.Zero;
-            }
-
-            lock (Sync)
-                Shared.ViewedNormal = _viewedNormal;
         }
 
         /// <summary>

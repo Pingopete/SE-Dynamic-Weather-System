@@ -772,10 +772,10 @@ bool WS_DebugView()
 
 // Whether what water does to a surface is to be worked out for it: while it rains, since the drops are the rain arriving
 // and come before anything is wet, and for as long after as the surface has not dried, whatever is falling by then.
-// (Rain is material 2. Not in the debug view, so its colours stay readable.)
+// (Rain is material 2. Drops also land in cloud with no rain, and with the test control: ws_simOrigin.w says how hard. Not in the debug view, so its colours stay readable.)
 bool WS_Watered(float wet)
 {
-    return (WS_TYPE > 1.5 || wet > 0.002) && !WS_DebugView();
+    return (WS_TYPE > 1.5 || wet > 0.002 || ws_simOrigin.w > 0.005) && !WS_DebugView();
 }
 
 float WS_Hash2(float2 id, float seed)
@@ -1197,6 +1197,25 @@ static const float3 WS_SIM_SCALES = float3(1.0, 2.85, 8.11);
 //
 // Drops follow how hard it is raining NOW (eased over a few seconds), not how wet the surface
 // has become: they are the rain arriving. The slow wetting of the surface is drawn separately.
+// How much of the rain reaches a face that meets its fall at this angle: 1 square on, 0 side on, -1 turned away. Rain falls on it in proportion to how squarely
+// it faces where the rain comes from; and a share gets round to every face as fine spray. The same sum as DropSim.Meets: keep the two alike.
+float WS_Meets(float facing)
+{
+    float spray = ws_last.w > 0.5 ? saturate(ws_last.x) : 0.0;
+    float falls = max(facing, 0.0);
+    return saturate(falls + spray * (0.35 + 0.325 * (facing + 1.0)) * (1.0 - falls));
+}
+
+// How high the water of a water map is to be shown on a face that gets only a share of the rain the map was worked out for: what to take off it. With all of it, none.
+// The smaller drops go first, as they would never have grown, and the larger are seen smaller.
+//
+// Whatever else keeps rain off a pane (something standing before it in the way the rain comes) goes into the same share, and then needs nothing more done.
+float WS_RainLess(float share)
+{
+    float tallest = ws_flowGround.w > 0.0 ? ws_flowGround.w : 0.6;
+    return tallest * (0.6 * pow(1.0 - share, 1.5) + 0.4 * (1.0 - smoothstep(0.0, 0.12, share)));
+}
+
 float WS_Rain(float3 camRel, float3 geomN, bool terrain, float open, float frost, out float3 lean, out float4 extra)
 {
     lean = float3(0, 0, 0);
@@ -1238,14 +1257,10 @@ float WS_Rain(float3 camRel, float3 geomN, bool terrain, float open, float frost
         // Only a face turned well away from the fall is out of the rain. (The band used to end at a
         // face side-on to it, so a windscreen lost every drop the moment the ship reversed or dipped.)
         //
-        // How much rain lands on a surface by its angle is the simulation's business now (DropSim.
-        // Exposure): square to the rain gets all of it, parallel to it or turned away gets only the
-        // spray. This is the same sum, used here only to hide water where none of it can be meant
-        // for this face: with spray set to nothing, on a face turned from the rain.
+        // How much lands on it goes by the angle it meets the rain at. The drops of a water map are worked out as for the face along its axis that gets
+        // the most; this face shows them thinned to its own share of that (below).
         float facingRain = dot(nL, -flowL) / max(length(flowL), 1e-3);
-        float sprayShare = ws_last.w > 0.5 ? saturate(ws_last.x) : 0.0;
-        float fallsOn = max(facingRain, 0.0);
-        float exposure = saturate(fallsOn + sprayShare * (0.35 + 0.325 * (facingRain + 1.0)) * (1.0 - fallsOn));
+        float exposure = WS_Meets(facingRain);
         float reached = open * smoothstep(0.0, 0.08, exposure);
         // Shear: how hard the air crossing this surface pulls at the water on it (the same measure the
         // drop simulation uses, here for something as fine as mist). `calm` falls smoothly from 1
@@ -1289,6 +1304,7 @@ float WS_Rain(float3 camRel, float3 geomN, bool terrain, float open, float frost
         float3 mapPos = pos, mapN = nL, mapX = ax, mapY = ay, mapZ = az;
         bool mapsHere = mapsOwn;
         float mapsStill = 1.0;
+        float3 mapsFlow = flow;     // the fall the maps were worked out for
 
         [branch]
         if (!mapsOwn && !terrain && !WS_SKINNED && ws_sim.w > -0.5 && ws_tune.w > 0.5)
@@ -1299,13 +1315,14 @@ float WS_Rain(float3 camRel, float3 geomN, bool terrain, float open, float frost
                 dot(se.row1.xyz, camRel) + se.row1.w,
                 dot(se.row2.xyz, camRel) + se.row2.w);
             float3 seScale = max(float3(length(se.row0.xyz), length(se.row1.xyz), length(se.row2.xyz)), 1e-6);
+            mapsFlow = ws_entryFlow[(int)(ws_sim.w + 0.5)].xyz;
             mapX = se.row0.xyz / seScale.x;
             mapY = se.row1.xyz / seScale.y;
             mapZ = se.row2.xyz / seScale.z;
             mapPos = seCell / seScale;
             mapN = float3(dot(mapX, geomN), dot(mapY, geomN), dot(mapZ, geomN));
             if (!(all(seCell >= 0.0) && all(seCell < se.box.xyz)))
-                mapsStill = saturate(1.0 - (length(flow - ws_entryFlow[(int)(ws_sim.w + 0.5)].xyz) - 0.3) / 0.5);
+                mapsStill = saturate(1.0 - (length(flow - mapsFlow) - 0.3) / 0.5);
             mapsHere = mapsStill > 0.0;
         }
 
@@ -1332,6 +1349,12 @@ float WS_Rain(float3 camRel, float3 geomN, bool terrain, float open, float frost
                 float3 mapU = axis < 0.5 ? float3(0, 1, 0) : float3(1, 0, 0);
                 float3 mapV = axis > 1.5 ? float3(0, 1, 0) : float3(0, 0, 1);
 
+                // This face's share of the rain the map was given. (A pane that gets all of it shows the map as it is.)
+                float3 mapsDown = float3(dot(mapX, mapsFlow), dot(mapY, mapsFlow), dot(mapZ, mapsFlow));
+                float along = abs(axis < 0.5 ? mapsDown.x : (axis < 1.5 ? mapsDown.y : mapsDown.z)) / max(length(mapsDown), 1e-3);
+                float rainShare = saturate(exposure / max(WS_Meets(along), 1e-3));
+                float less = WS_RainLess(rainShare);
+
                 float2 uv = flat / (ws_simInfo.x * scale);
                 float texel = ws_simInfo.z / ws_simInfo.x;
                 float4 here = WS_Water.SampleLevel(WS_WaterSampler, float3(uv, set + axis), 0);
@@ -1349,6 +1372,10 @@ float WS_Rain(float3 camRel, float3 geomN, bool terrain, float open, float frost
                     alongV = lerp(WS_Water.SampleLevel(WS_WaterSampler, float3(uvNext + float2(0, texel), set + 3.0 + axis), 0), alongV, inside);
                     inside = 1.0;
                 }
+
+                here.rba = max(here.rba - less, 0.0);
+                alongU.rba = max(alongU.rba - less, 0.0);
+                alongV.rba = max(alongV.rba - less, 0.0);
 
                 // Red is the moving drops, alpha the sitting ones, blue the trails drops left. A trail does not stay a clean line
                 // as it dries: it parts into beads, sooner where the surface holds it less.
@@ -1373,7 +1400,7 @@ float WS_Rain(float3 camRel, float3 geomN, bool terrain, float open, float frost
                 }
 
                 water = mapped;
-                wiped = here.g * inside * close * mapsStill;
+                wiped = here.g * smoothstep(0.0, 0.5, rainShare) * inside * close * mapsStill;
             }
         }
 

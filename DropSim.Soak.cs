@@ -44,7 +44,7 @@ namespace WeatherSurfaces
         private const float RunsFor = 4.0f;             // and how long it is about it: the time for so many metres at the speed it lets go with (it hangs and catches on the way)
         private const float HeavyRuns = HeavyShare * 0.2f;  // of the few that land heavy, most sit a while yet, and the ones that run are soon used up
         private const float PathBehind = 9f;            // seconds of its path are laid behind each running drop
-        private const int PathPieces = 9;
+        private const int PathPieces = 9, PathCleared = 4;      // and the sitting drops are left out of the first few seconds of it
 
         private static byte[] _passed;                  // by bucket of the square: how long ago a drop ran through, in twentieths of a second; 0 none has
         private static Instance[] _laid;                // the paths behind the running drops, to be drawn with them
@@ -114,7 +114,7 @@ namespace WeatherSurfaces
             }
 
             // Then what sits: at each place what has landed since it was last run over. (For the last moments the paths just laid say when that was.)
-            float lately = Math.Min(PathBehind * pace, landed), all = 0f, share = 1f;
+            float lately = Math.Min(PathBehind / PathPieces * PathCleared * pace, landed), all = 0f, share = 1f;
             for (int cell = 0; cell < SoakParts * SoakParts; cell++)
                 all += 30f * part * part * (lately + Before(swept[cell], landed - lately));
             if (all > most)
@@ -234,7 +234,7 @@ namespace WeatherSurfaces
                 }
 
                 byte mark = (byte)MathHelper.Clamp(ago * 20f, 1f, 255f);
-                int steps = (int)(length / bucket) + 1;
+                int steps = piece < PathCleared ? (int)(length / bucket) + 1 : -1;
                 for (int s = 0; s <= steps; s++)
                 {
                     float along = s / (float)steps;

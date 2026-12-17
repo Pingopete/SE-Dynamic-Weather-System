@@ -1391,7 +1391,8 @@ namespace WeatherSurfaces
             sb.AppendLine(DropStatus());
             sb.AppendLine(Visor.Status);
             sb.AppendLine(Lights.Status);
-            sb.AppendLine(Scene.ViewedStatus);
+            if (Scene.GlassStatus.Length > 0)
+                sb.AppendLine(Scene.GlassStatus);
             sb.AppendLine(Scene.SurfaceStatus);
             sb.Append(Scene.Status());
             return sb.ToString();
