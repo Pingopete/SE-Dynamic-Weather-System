@@ -75,6 +75,10 @@ namespace WeatherSurfaces
             // this), out in the weather or in a sealed room (`Sealed`), at time speed 1.
             public float Warmth = float.NaN, FellAt = float.NaN, Later;
             public bool Sealed;
+
+            // With the rain shadow on windows (PaneShadow.cs) worked out for the base's panes: for everything that is solid on it, and for a row of blocks that goes out
+            // two blocks over half of the room's window if `Roof` is set (those are not drawn, nor in the map of the rooms). `Still`: without wind.
+            public bool Net, Roof, Still;
         }
 
         private static readonly Case[] Cases =
@@ -138,6 +142,11 @@ namespace WeatherSurfaces
             new Case { Name = "mountain-cold", SnowLine = 250f, Must = Must.BeLookedAt },
             new Case { Name = "mountain-mild", SnowLine = 600f, Must = Must.BeLookedAt },
             new Case { Name = "mountain-warm", SnowLine = 1000f, Must = Must.BeLookedAt },
+
+            // The rain shadow on the base's windows: nothing over them (which must be as it is without it), and a roof that goes out over half of the one of the room, in wind and without.
+            new Case { Name = "window-shadow-nothing-over", Falls = 0.8f, Wet = 0.8f, LandWet = 0.5f, Net = true, Must = Must.BeLookedAt },
+            new Case { Name = "window-shadow-roof-wind", Falls = 0.8f, Wet = 0.8f, LandWet = 0.5f, Net = true, Roof = true, Must = Must.BeLookedAt },
+            new Case { Name = "window-shadow-roof-still", Falls = 0.8f, Wet = 0.8f, LandWet = 0.5f, Net = true, Roof = true, Still = true, Must = Must.BeLookedAt },
         };
 
         // How the record of the ground writes heights in the scenes with a snow line: from 300 m under the planet's radius to 2,000 m over it, a degree to 88 m.
@@ -838,6 +847,8 @@ namespace WeatherSurfaces
                 _context.PixelShader.SetShaderResource(DropSim.TextureSlot, water);
                 _context.PixelShader.SetSampler(DropSim.SamplerSlot, DropSim.Sampler);
             }
+
+            _context.PixelShader.SetShaderResource(PaneShadow.TextureSlot, test.Net && !_unbound ? _net?.Picture : null);
         }
 
         private static void Draw(Overlay overlay, Case test, View view)
@@ -1040,8 +1051,7 @@ namespace WeatherSurfaces
             WeatherState.AirDensity = 1f;
             WeatherState.AirPressure = 1f;
             WeatherState.WindDirection = WindWay;
-            WeatherState.WindSpeedSteady = WindSpeed;
-            WeatherState.WindSpeedNow = WindSpeed;
+            WeatherState.WindSpeedSteady = WeatherState.WindSpeedNow = test.Still ? 0f : WindSpeed;
             WeatherState.FallSpeedNow = WeatherState.FallSpeedAuto ? WeatherState.AutoFallSpeed(WeatherState.Type, 1f, 1f) : WeatherState.FallSpeed;
             WeatherState.GroundFlow = WeatherState.WindDirection * WeatherState.WindSpeedNow - Up * WeatherState.FallSpeedNow;
             WeatherState.RainDropAmountNow = WeatherState.RainDropAmountAuto ? WeatherState.AutoDropAmount(test.Falls) : WeatherState.RainDropAmount;
@@ -1050,9 +1060,54 @@ namespace WeatherSurfaces
             Resolved.Fresh();
         }
 
-        // Runs the real drops on the base for so long, the camera at the room's window.
-        private static bool Rain(float level, float seconds)
+        private static PaneShadow _net;         // of the scene being drawn; null: none
+        private static bool _unbound;           // drawn without it all the same, for comparing
+
+        // The glass of the base, and what is solid on it, for the rain shadow on its windows.
+        private static List<PaneShadow.Panes> BaseGlass()
         {
+            var items = new List<Scene.GlassItem>();
+            foreach (bool slanted in new[] { false, true })
+            {
+                // (The room's: 5 m by 5 m, upright. The cabin's: across its cells at a slant.)
+                Vector3 middle = slanted ? new Vector3(-7.5f, 0f, 3.75f) : new Vector3(3.75f, 1.25f, -1.25f), normal = slanted ? Vector3.Normalize(new Vector3(-1f, 1f, 0f)) : Vector3.Left;
+                Vector3 up = slanted ? Vector3.Normalize(new Vector3(1f, 1f, 0f)) * 1.7677f : Vector3.Up * 2.5f, along = Vector3.Backward * 2.5f;
+                var places = new List<Scene.GlassPlace>();
+                for (float a = -0.95f; a < 1f; a += 0.1f)
+                    for (float b = -0.95f; b < 1f; b += 0.1f)
+                        places.Add(new Scene.GlassPlace { At = up * a + along * b, Normal = normal });
+                items.Add(new Scene.GlassItem { Centre = middle, Radius = 3.6f, Faces = new[] { normal }, Places = places.ToArray(), At = Matrix.CreateTranslation(middle) });
+            }
+
+            return new List<PaneShadow.Panes> { new PaneShadow.Panes { Grid = 102, Items = items.ToArray(), Own = true } };
+        }
+
+        private static FallShadow.State OverTheBase(bool roof)
+        {
+            byte[] map = MakeMap();
+            var blocks = new FallShadow.Blocks { Cells = new ulong[2 * map.Length], X = MapSize.X, Y = MapSize.Y, Z = MapSize.Z };
+            for (int cell = 0; cell < map.Length; cell++)
+            {
+                int x = cell % MapSize.X + MapLow.X, y = cell / MapSize.X % MapSize.Y + MapLow.Y, z = cell / MapSize.X / MapSize.Y + MapLow.Z;
+                bool over = roof && y == 2 && x >= 0 && x <= 1 && z >= -2 && z <= -1;       // (over the half of the window at -Z)
+                for (int part = 0; part < 64; part++)
+                    if (map[cell] == 255 || map[cell] == 254 && x == 2 && (part & 3) == 0 || over && (part >> 2 & 3) == 0)
+                        BlockCover.Put(blocks.Cells, cell, part, 3);
+            }
+
+            var state = new FallShadow.State { Blocks = blocks, Count = 1 };
+            for (int way = 0; way < FallShadow.Ways; way++)
+                state.Goes[way] = WeatherState.FlowOf(Materials.Rain);
+            state.Grids[0] = new FallShadow.Grid { Id = 102, WorldInv = MatrixD.Invert(_base), Size = 2.5, Min = MapLow, Dims = MapSize };
+            return state;
+        }
+
+        // Runs the real drops on the base for so long, the camera at the room's window.
+        private static bool Rain(float level, float seconds, FallShadow.State over = null)
+        {
+            FallShadow.Asker asks = over != null ? FallShadow.Ask(over, _base, FallShadow.Falling, 102) : null;
+            if (_net != null)
+                _net.Follow(102, BaseGlass(), Views[1].Eye);
             MatrixD inverse = MatrixD.Invert(_base);
             Vector3 air = (Vector3)Vector3D.TransformNormal((Vector3D)WeatherState.Air, inverse), up = (Vector3)Vector3D.TransformNormal((Vector3D)Up, inverse);
             for (int n = 0; n < (int)(seconds * 60f); n++)
@@ -1079,9 +1134,17 @@ namespace WeatherSurfaces
                     Soaked = level > 0f ? 2000f : 0f,       // (it has rained for some minutes already)
                     Slip = 1f / Math.Max(WeatherState.RainFriction, 0.1f),
                 };
+                if (_net != null)
+                {
+                    _net.Step(asks, asks, 1f / 60f, 0.3f, null);
+                    input.Kept = _net;
+                }
+
                 if (!DropSim.Step(DropSim.Main, _device, ref input))
                     return false;
             }
+
+            _net?.Send(_device);
 
             return true;
         }
@@ -1220,7 +1283,7 @@ namespace WeatherSurfaces
                     SetWeather(test);
                     if (Drops(test))
                     {
-                        string wants = test.Approved + " " + test.Falls + " " + test.Over;
+                        string wants = test.Approved + " " + test.Falls + " " + test.Over + " " + test.Net + test.Roof + test.Still;
                         if (rained != wants)
                         {
                             DropSim.Main.Clear();
@@ -1228,7 +1291,9 @@ namespace WeatherSurfaces
                             float level = test.Over > 0f ? 0.8f : test.Falls;
                             if (test.Over > 0f && WeatherState.RainDropAmountAuto)
                                 WeatherState.RainDropAmountNow = WeatherState.AutoDropAmount(level);
-                            if (!Rain(level, 10f) || (test.Over > 0f && !Rain(0f, test.Over)))
+                            _net?.Release();
+                            _net = test.Net ? new PaneShadow() : null;
+                            if (!Rain(level, 10f, test.Net ? OverTheBase(test.Roof) : null) || (test.Over > 0f && !Rain(0f, test.Over)))
                                 return said.AppendLine("The drop simulation failed.").ToString();
                             rained = wants;
                         }
@@ -1237,7 +1302,7 @@ namespace WeatherSurfaces
                     }
 
                     MakeRecord(test);
-                    Difference difference = new Difference(), asItIs = new Difference();
+                    Difference difference = new Difference(), asItIs = new Difference(), neutral = new Difference();
                     var sheet = new byte[Views.Length][];
                     var otherSheet = new byte[Views.Length][];
                     string mark;
@@ -1256,6 +1321,16 @@ namespace WeatherSurfaces
                             {
                                 System.Buffer.BlockCopy(picture, 0, bytes, 0, bytes.Length);
                                 sha.TransformBlock(bytes, 0, bytes.Length, null, 0);
+                            }
+
+                            // (With nothing over the windows the glass must come out as it does with nothing said of them.)
+                            if (test.Net && !test.Roof)
+                            {
+                                float[][] with = Array.ConvertAll(one_.Out, picture => (float[])picture.Clone());
+                                _unbound = true;
+                                Draw(one_, test, view);
+                                _unbound = false;
+                                neutral.Add(with, one_.Out, view.Name, true);
                             }
 
                             if (other == null)
@@ -1297,6 +1372,12 @@ namespace WeatherSurfaces
                             said.Append("; and AS IT IS, on all but the ground: ").Append(asItIs.Said());
                     }
 
+                    if (test.Net && !test.Roof)
+                    {
+                        said.Append("; against the same glass with no shadow known: ").Append(neutral.Said());
+                        failed += neutral.Pixels > 0 && neutral.Most > 0.02f ? 1 : 0;
+                    }
+
                     said.AppendLine();
                     if (folder != null)
                     {
@@ -1321,6 +1402,8 @@ namespace WeatherSurfaces
             }
             finally
             {
+                _net?.Release();
+                _net = null;
                 DropSim.Release();
                 // (What the last scene had put in the feed is taken out again: the plugin's own tests, run after this, go by what is in it.)
                 ShelterFeed.Pretend(-1, Vector3.Zero, Vector3.Zero, 0f, 0f, 0f, Vector3.Zero);

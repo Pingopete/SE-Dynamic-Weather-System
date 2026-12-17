@@ -93,6 +93,7 @@ namespace WeatherSurfaces
         /// <summary>The one of the windows round the camera. Null until there is any.</summary>
         public static PaneShadow Main { get; private set; }
         public static ShaderResourceView View => Main?._view;
+        internal ShaderResourceView Picture => _view;
 
         /// <summary>For the menu and the checks.</summary>
         public int Count => _count;

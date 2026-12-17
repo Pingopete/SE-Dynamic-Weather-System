@@ -1081,7 +1081,12 @@ float4 PSRub(DropOut i) : SV_Target
             float areaX = ax * side, areaY = (side - ax) * ay, area = areaX + areaY;
             // (As many as where nothing keeps the rain off, and then each only with the chance that the rain has had there: the rest of the square may lie
             // under a roof and hold hardly any, and the glass that comes into it be out in the rain, or the other way about.)
-            if (_shadeOpen > 0.3f && plane.Count > 200)
+            if (_shade == null)
+            {
+                plane.Dense = plane.Count / (side * side);
+                plane.DenseRuns = plane.MovingCount / (side * side);
+            }
+            else if (_shadeOpen > 0.3f && plane.Count > 200)
             {
                 plane.Dense = plane.Count / (side * side * _shadeOpen);
                 plane.DenseRuns = plane.MovingCount / (side * side * _shadeOpen);
@@ -1118,9 +1123,9 @@ float4 PSRub(DropOut i) : SV_Target
                     continue;
 
                 float r = 0f;
-                for (int tries = 0; tries < 4 && r <= 0f && plane.Count > 200; tries++)
+                for (int tries = 0; tries < 4 && r <= 0f && (_shade == null || plane.Count > 200); tries++)
                     r = plane.R[Rng.Next(plane.Used)];
-                if (r <= 0f && plane.SizesKnown > 0)
+                if (r <= 0f && _shade != null && plane.SizesKnown > 0)
                     r = plane.Sizes[Rng.Next(plane.SizesKnown)];
                 if (r <= 0f || Touching(plane, x, y, r) >= 0)
                     continue;
