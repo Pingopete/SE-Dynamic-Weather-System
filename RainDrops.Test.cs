@@ -392,7 +392,7 @@ namespace WeatherSurfaces
                             RainDrops.Wanted only = want;
                             only.Many = 0f;
                             double alone = TestTook(device, context, () => DropsRun(device, context, into, ref only, solid, behindView, null, null, lines));
-                            _fallsSaid += string.Format(CultureInfo.InvariantCulture, "; without the drips from edges {0:0.000}, so they take {1:0.000}; only they, with no rain falling, {2:0.000}", less, all - less, alone);
+                            _fallsSaid += string.Format(CultureInfo.InvariantCulture, "\n      without the drips {0:0.000}: they take {1:0.000} ms; only they, no rain, {2:0.000} ms", less, all - less, alone);
                         }
                     }
                 }
