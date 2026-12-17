@@ -52,6 +52,7 @@ struct Spot
     float3 w;           // its direction from the planet's middle
     float2 m;           // metres east and north on its square of the maps
     float level, half, blend;       // which square, half its width, how much of the next
+    float evenly;       // half the width of a square were they to widen evenly from one to the next: the inner one's where that ends, its own at its rim. (For what goes by how wide the spots are, and must not change all at once at the line between two.)
     float height;       // over the low ground
     bool on;
 };
@@ -77,6 +78,7 @@ Spot SpotOf(float3 p)
     s.level = clamp(ceil(log2(max(far, 1.0) / (nestG.y * NestEnds))), 0.0, nestG.z);
     s.half = nestG.y * exp2(s.level);
     s.blend = s.level < nestG.z ? smoothstep(NestEases, NestEnds, far / s.half) : 0.0;
+    s.evenly = s.half * clamp(far / (s.half * NestEnds), 0.5, 1.0);
     s.m = OnMap(s.w, s.level);
     s.on = dot(s.w, nestC[0].xyz) > 0.02 && max(abs(s.m.x), abs(s.m.y)) < s.half;
     return s;
@@ -340,7 +342,8 @@ float CloudAt(float3 p, bool fine, float away, out Place a, out float free, out 
     float most = nestH.w > 0.5 ? nestT.w : 0.0;
     free = min(-a.inside, MarginOf(s.half)) - most;
     // (No wider than the maps can tell: they know how far a surface is only so far outside it.)
-    float margin = MarginOf(s.half), wide = min(LookWide, 2.0 * (margin - most));
+    // (How soft that lets a surface be goes by the evenly widening spots: by the square's own a deck beyond the line had deeper hollows and was darker, and the line could be seen.)
+    float margin = MarginOf(s.half), wide = min(LookWide, 2.0 * (MarginOf(s.evenly) - most));
     [branch] if (free > 0.5 * wide || a.z < -most * 0.25 - 0.5 * wide || LookSeeks && -a.inside > 0.6 * most)
     {
         // (Further outside than the margin the maps know of no cloud, and not how far it is.)

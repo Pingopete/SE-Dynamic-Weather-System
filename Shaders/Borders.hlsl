@@ -6,7 +6,7 @@ cbuffer BordersData : register(b9)
 {
     float4 bordersWhat;     // x: which are shown (1 all, 2 to 7 one kind each: Borders.Names); y: radius of the shell the cloud's borders are drawn on, metres (the cloud base here); z, w: how far out small and medium cells are drawn one by one, metres
     float4 bordersNear;     // where the camera is in the ground record's cells (columns, rows); z: half the width of the square that keeps drops from falling through blocks and ground, metres; w: how many finer squares the record has
-    float4 bordersMore;     // x: a third of the light on a white thing, so that the colours are seen by day and by night; yzw free
+    float4 bordersMore;     // x: the light on a white thing, near enough, so that the colours are seen by day and by night; yzw free
 };
 
 static float3 bordersColour = 0.0;

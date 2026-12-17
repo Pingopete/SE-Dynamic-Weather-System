@@ -93,7 +93,7 @@ namespace WeatherSurfaces
             var data = stackalloc Vector4[3];
             data[0] = new Vector4(what, radius + CloudMaps.BaseHere, small, medium);
             data[1] = near;
-            data[2] = new Vector4(Math.Max(0.4f * Math.Max(light.X, Math.Max(light.Y, light.Z)), 0.02f), 0f, 0f, 0f);
+            data[2] = new Vector4(Math.Max(0.9f * Math.Max(light.X, Math.Max(light.Y, light.Z)), 0.02f), 0f, 0f, 0f);
             context.UpdateSubresource(new DataBox((IntPtr)data), _data);
 
             CloudMaps.Bind(context.PixelShader);
