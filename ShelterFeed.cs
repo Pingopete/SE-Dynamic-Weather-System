@@ -102,7 +102,7 @@ namespace WeatherSurfaces
         internal const int NearIndex = LiesIndex + 4;
         internal const int HighIndex = NearIndex + (GroundRecord.FillVectors - 3) * 4, FlatIndex = HighIndex + 4, SlopesIndex = FlatIndex + 4;      // (written by GroundRecord.Fill with the rest)
         private static readonly Lights.Lamp[] Lamps = new Lights.Lamp[Lights.Max];
-        private const int FlowIndex = PlanetIndex + 4;
+        internal const int FlowIndex = PlanetIndex + 4;
         private const int RainIndex = FlowIndex + 4 + Scene.MaxEntries * 4;
         private const int PlanetIndex = (HeaderVectors + Scene.MaxEntries * EntryVectors) * 4;
         internal const int FloatCount = (HeaderVectors + Scene.MaxEntries * EntryVectors + TailVectors) * 4;

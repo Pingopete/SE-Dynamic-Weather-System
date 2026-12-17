@@ -1212,8 +1212,8 @@ float WS_Meets(float facing)
 // Whatever else keeps rain off a pane (something standing before it in the way the rain comes) goes into the same share, and then needs nothing more done.
 float WS_RainLess(float share)
 {
-    float tallest = ws_flowGround.w > 0.0 ? ws_flowGround.w : 0.6;
-    return tallest * (0.6 * pow(1.0 - share, 1.5) + 0.4 * (1.0 - smoothstep(0.0, 0.12, share)));
+    // (ws_flowGround.w: the height of the tallest drop a map can hold. 0 leaves all of this out: for the check that nothing else has changed.)
+    return ws_flowGround.w * (0.6 * pow(1.0 - share, 1.5) + 0.4 * (1.0 - smoothstep(0.0, 0.12, share)));
 }
 
 float WS_Rain(float3 camRel, float3 geomN, bool terrain, float open, float frost, out float3 lean, out float4 extra)

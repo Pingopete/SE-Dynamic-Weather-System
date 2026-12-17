@@ -538,7 +538,6 @@ namespace WeatherSurfaces
             _ice = MathHelper.Clamp(_ice, 0f, 1f);
         }
         private static Vector3 _easedAir, _easedFall;
-        private static bool _failed;
         private static float _idleFor;      // seconds the visor has been down in rain weather with no rain reaching it and nothing left on it
         private static bool _waterStale;    // the water's picture on the graphics card is of water since thrown away: not to be shown
 
@@ -555,7 +554,7 @@ namespace WeatherSurfaces
             {
             }
 
-            if (_failed || device == null || _view == null)
+            if (Faults.Holds(Faults.VisorDrops) || device == null || _view == null)
                 return;
 
             try
@@ -652,8 +651,7 @@ namespace WeatherSurfaces
             }
             catch (Exception ex)
             {
-                _failed = true;
-                Plugin.Log("Visor rain stopped: " + ex);
+                Plugin.Log("Visor rain stopped: " + ex + " " + Faults.Stop(Faults.VisorDrops, ex));
             }
         }
 
@@ -1707,7 +1705,7 @@ float4 PSBake(VOut i) : SV_Target
         /// <summary>Where the game would draw its own clouds. `rc`: what it is drawing with.</summary>
         internal static void BeforeSeeThrough(object rc)
         {
-            if (_failed || _parallel == null || !WeatherState.SkyBeforeGlass || _earlyFaults > 3 || !(_draw || WeatherState.SkyModel))
+            if (Faults.Holds(Faults.OverPicture) || _parallel == null || !WeatherState.SkyBeforeGlass || _earlyFaults > 3 || !(_draw || WeatherState.SkyModel))
             {
                 SkyOrder = "at the end of the frame";
                 return;
@@ -1747,7 +1745,7 @@ float4 PSBake(VOut i) : SV_Target
         // Render thread. The finished picture of the world is in the game's main colour buffer.
         private static void WorldFinished()
         {
-            if (_failed)
+            if (Faults.Holds(Faults.OverPicture))
                 return;
 
             // The weather map is drawn from here too, whether or not there is a visor to draw.
@@ -1937,9 +1935,8 @@ float4 PSBake(VOut i) : SV_Target
             }
             catch (Exception ex)
             {
-                _failed = true;
-                Plugin.Log("Visor rain stopped while drawing: " + ex);
                 Release();
+                Plugin.Log("Drawing over the finished picture stopped: " + ex + " " + Faults.Stop(Faults.OverPicture, ex));
             }
         }
 
@@ -1959,7 +1956,7 @@ float4 PSBake(VOut i) : SV_Target
             if (description.SampleDescription.Count != 1 || (description.BindFlags & BindFlags.RenderTarget) == 0)
             {
                 scene.Dispose();
-                _failed = true;
+                Faults.Stop(Faults.OverPicture, "the game's colour buffer cannot be drawn into here");
                 Plugin.Log("Visor rain: the game's colour buffer cannot be drawn into here (" + description.SampleDescription.Count + " samples, " + description.BindFlags + "); no rain on the visor.");
                 return false;
             }
@@ -2443,7 +2440,6 @@ float4 PSBake(VOut i) : SV_Target
             _draw = false;
             Release();
             Sky.Reset();
-            _failed = false;
         }
 
         private static void Dispose<T>(ref T thing) where T : class, IDisposable
