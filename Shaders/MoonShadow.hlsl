@@ -111,11 +111,13 @@ float MoonByMaps(float3 p, float3 n, float turned)
         float3 place = mul(float4(p, 1.0), m).xyz;
         if (any(place != saturate(place)))
             continue;
-        // (A map covers a box. It counts for less and less towards the sides of its box, and the next wider map takes over.)
-        float2 side = min(place.xy, 1.0 - place.xy);
-        float counts = saturate(min(side.x, side.y) * 10.0) * saturate((1.0 - place.z) * 12.0);
         float3 ax = float3(m[0][0], m[1][0], m[2][0]), ay = float3(m[0][1], m[1][1], m[2][1]), az = float3(m[0][2], m[1][2], m[2][2]);
         float across = length(ax), deep = length(az), texel = ResolutionInv / across;      // (of the map to a metre; metres to one of its places)
+
+        // (A map covers a box, far longer than it is wide, whose end away from the light is close behind what the camera sees. It counts for less and
+        // less towards the sides of its box and that end, and the next wider map takes over.)
+        float2 side = min(place.xy, 1.0 - place.xy);
+        float counts = saturate(min(min(side.x, side.y), (1.0 - place.z) / deep * across) * 10.0);
         // (Of a very wide moon the nearest map sees too little to each side for a shadow's edge that wide: the next is taken.)
         float most = 0.09 / across;
         if (c + 1 < count && wide * 15.0 > most)
