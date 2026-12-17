@@ -46,7 +46,7 @@ namespace WeatherSurfaces
         // The settings that feed what is seen falling round the camera, each read from the settings as used. Rain's and
         // snow's are different settings; for the few seconds one turns to the other, what is drawn is between the two
         // (Materials.Seen). Dust has none, being not yet drawn falling.
-        public Func<Resolved, float> Many, Size, Shown, Pace, LampLit, Grows, Far;
+        public Func<Resolved, float> Many, Size, Shown, Pace, LampLit, Grows, Far, Close, Crowd;
 
         // The settings that feed the curtains falling from the cloud: how sharp their edges are, their cores and gaps,
         // the gusts' sheets in them, and the fall speed their trail is drawn by. The cloud's map says how much of a
@@ -159,6 +159,8 @@ namespace WeatherSurfaces
             LampLit = use => use.RainStreakLamp,
             Grows = use => use.RainStreakGrow,
             Far = use => use.RainStreakFar,
+            Close = use => use.RainStreakClose,
+            Crowd = use => use.RainStreakCrowd,
             CurtainSharp = use => use.PrecipSharp,
             CurtainDetail = use => use.PrecipDetail,
             CurtainRipple = use => use.PrecipRipple,
@@ -203,6 +205,8 @@ namespace WeatherSurfaces
             LampLit = use => use.SnowFlakeLamp,
             Grows = use => use.SnowFlakeGrow,
             Far = use => use.SnowFlakeFar,
+            Close = use => 5f,
+            Crowd = use => 1f,
             CurtainSharp = use => use.SnowSharp,
             CurtainDetail = use => use.SnowDetail,
             CurtainRipple = use => use.SnowRipple,
