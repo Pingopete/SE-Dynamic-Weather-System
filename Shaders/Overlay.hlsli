@@ -1591,8 +1591,14 @@ void WS_Apply(PixelInterface pixel, inout MaterialOutputInterface output, float3
         // glossy surfaces), knows nothing of rooms: every floor and wall inside a building mirrored the sky as if it stood
         // in the open, and looked wet. So what is in a sealed room or under cover is marked here as shut in, in the one
         // number the lighting takes for how much light from all round reaches a surface. (ws_wet.z: how much of it is left.)
+        // (Under an open roof the rain blows in some way, and there the sky is to be seen too, as high as the rain comes from. The maps have whole cells: a
+        // wet floor was cut in two along the line between two of them, bright on the one side and dark on the other.)
+        float shut = saturate(shelter.x);
+        [flatten]
+        if (WS_onlyCovered > 0.5)
+            shut *= 1.0 - saturate(openToRain * wet * 2.0);
         if (ws_wet.w > 0.5 && !terrain)
-            output.ao *= lerp(1.0, ws_wet.z, saturate(shelter.x));
+            output.ao *= lerp(1.0, ws_wet.z, shut);
 
         // The ground is drawn from the planet's record of it, place by place: wet where rain has landed, and (further down)
         // white where snow lies and brown where dust does, whichever of them is falling where the camera is. And by its own

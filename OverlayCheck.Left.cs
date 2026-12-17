@@ -5,11 +5,11 @@ using VRageMath;
 namespace WeatherSurfaces
 {
     // The scenes in which something stands over a part of the deck and of the ground, for the wet and the puddles to keep to where the rain lands (Shaders\FallLeft.hlsl). What
-    // stands there is not drawn: what is to be seen is the dry place under it. Over the deck a canopy of three cells by three, two cells up, on nothing; over the
+    // stands there is not drawn: what is to be seen is the dry place under it. Over the deck a canopy of four cells by three, a cell up, on nothing; over the
     // ground a slab of rock of fourteen metres by fourteen, two metres thick and six over the ground. Everything else is the base as it is drawn.
     internal static unsafe partial class OverlayCheck
     {
-        private static readonly Vector3I CanopyLow = new Vector3I(-2, 2, -5), CanopyHigh = new Vector3I(0, 2, -3);
+        private static readonly Vector3I CanopyLow = new Vector3I(-2, 1, -5), CanopyHigh = new Vector3I(1, 1, -3);
         private static readonly Vector3 RockOver = new Vector3(-26f, 0f, 8f);       // (in the base's metres)
         private static ShaderResourceView _mapUnder;
 
