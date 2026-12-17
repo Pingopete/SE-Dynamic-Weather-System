@@ -563,7 +563,7 @@ namespace WeatherSurfaces
         // How damp the air is at the ground where the camera is: the water in it against what would fill it.
         private float DampNew(float fx, float fy)
         {
-            return MathHelper.Clamp(Between(_air.Damp, FineW, FineH, fx, fy) / Math.Max(AirModel.Full(HereWarmth), 0.05f), 0f, 1.2f);
+            return MathHelper.Clamp(Between(_air.Damp, FineW, FineH, fx, fy) / Math.Max(AirModel.Full(HereGround), 0.05f), 0f, 1.2f);
         }
 
         private void StatusNew(float lat, float fx, float fy)
@@ -590,7 +590,7 @@ namespace WeatherSurfaces
                 + "% of the planet, raining over " + (100.0 * wetting / whole).ToString("0", c) + "%."
                 + "\nUnder you (latitude " + MathHelper.ToDegrees(lat).ToString("0", c) + "): cloud " + Here(_air.Cover).ToString("0.00", c) + ", high cloud " + Here(_air.HighCover).ToString("0.00", c)
                 + ", steady rain " + Here(_air.Steady).ToString("0.00", c) + ", drizzle " + Here(_air.Drizzle).ToString("0.00", c) + ", showers over " + (100f * Here(_air.Showers)).ToString("0.0", c)
-                + "% of the land here; the air " + (100f * DampNew(fx, fy)).ToString("0", c) + "% full of water, the ground " + HereWarmth.ToString("0", c) + " degrees, wind on it "
+                + "% of the land here; the air " + (100f * DampNew(fx, fy)).ToString("0", c) + "% full of water, the ground " + HereGround.ToString("0", c) + " degrees, wind on it "
                 + Math.Sqrt(windE * windE + windN * windN).ToString("0", c) + " m/s; rising " + Here(_air.Rises).ToString("0.00", c) + ", unstable " + Here(_air.Breaks).ToString("0.00", c) + "."
                 + "\nGround: " + (survey == null ? "as it was last read" : survey.Stage == GroundSurvey.Reading.Coarse ? "first reading" : survey.Stage == GroundSurvey.Reading.Refining ? "read once over" : "read in full")
                 + (_land.Moving ? ", being taken up" : string.Empty) + ". A step is " + _air.Dt.ToString("0", c) + " s of weather and takes " + _stepMilliseconds.ToString("0.0", c) + " ms, on a thread of its own.";

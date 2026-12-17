@@ -302,6 +302,44 @@ namespace WeatherSurfaces
             }
         }
 
+        /// <summary>
+        /// How warm a surface is that stands at a place (`way`, from the planet's middle) so high over the low ground, degrees: what
+        /// the ground's own record goes by (Frost), read between the cells by the same weights. False where the weather does not say.
+        /// </summary>
+        public static bool WarmthAt(Vector3 way, float height, out float warmth)
+        {
+            warmth = 0f;
+            Standing now;
+            lock (Gate)
+            {
+                if (!Stand(Stopwatch.GetTimestamp(), out now))
+                    return false;
+                now.Old._holds++;
+                now.New._holds++;
+            }
+
+            try
+            {
+                if (!now.Old.FrostKnown || !now.New.FrostKnown)
+                    return false;
+                Spot at = Find(way);
+                float zero = now.Old.FrostOn(ref at), depth = now.Old.Depth;
+                zero += (now.New.FrostOn(ref at) - zero) * now.Share;
+                warmth = (zero - height) / FreezeHeight(1f, Math.Max(depth, 1f));
+                return !float.IsNaN(warmth);
+            }
+            finally
+            {
+                GiveBack(now.Old, now.New);
+            }
+        }
+
+        private float FrostOn(ref Spot at)
+        {
+            float Row(int y, float a0, float a1, float a2, in Spot spot) => Frost[y + spot.X0] * a0 + Frost[y + spot.X1] * a1 + Frost[y + spot.X2] * a2;
+            return Row(at.Y0, at.A0, at.A1, at.A2, at) * at.B0 + Row(at.Y1, at.A0, at.A1, at.A2, at) * at.B1 + Row(at.Y2, at.A0, at.A1, at.A2, at) * at.B2;
+        }
+
         internal static Condition Mixed(Conditions old, Conditions next, float share, Vector3 way)
         {
             Spot at = Find(way);

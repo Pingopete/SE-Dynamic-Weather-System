@@ -212,6 +212,10 @@ namespace WeatherSurfaces
         public static float ShareOf(Material material) => !Mixes ? (material == Materials.Now ? 1f : 0f)
             : material == Materials.Snow ? SnowShare : material == Materials.Rain ? 1f - SnowShare : 0f;
 
+        /// <summary>The same where a surface is this warm, which is not always as warm as it is where the camera is.</summary>
+        public static float ShareAt(Material material, float warmth) => !Mixes ? ShareOf(material)
+            : material == Materials.Snow ? Land.Cold(warmth) : material == Materials.Rain ? 1f - Land.Cold(warmth) : 0f;
+
         /// <summary>How fast a material falls here in still air, m/s: as set by hand, or worked out for this planet's gravity and air.</summary>
         public static float FallOf(Material material) => (FallSpeedAuto ? AutoFallSpeed(material.Number, Gravity, AirDensity) : Math.Max(0f, FallSpeed)) * (material == Materials.Rain ? DropPace : 1f);
 

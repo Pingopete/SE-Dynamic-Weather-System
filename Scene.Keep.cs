@@ -248,9 +248,9 @@ namespace WeatherSurfaces
             long now = Stopwatch.GetTimestamp();
             var all = new List<DepositRecord> { Ground };
             foreach (long id in things)
-                all.Add(RecordFor(id, now));
+                all.Add(RecordFor(id, now, VRageMath.Vector3D.Zero));
             _characterId = character;
-            _character = RecordFor(character, now);
+            _character = RecordFor(character, now, VRageMath.Vector3D.Zero);
             all.Add(_character);
             foreach (DepositRecord record in all)
                 foreach (DepositLayer layer in new[] { record.Wet, record.Snow, record.Dust })
@@ -305,7 +305,7 @@ namespace WeatherSurfaces
             {
                 DepositRecord record = Records[id];
                 float before = record.Wet.Max + record.Snow.Max + record.Dust.Max;
-                RecordFor(id, now);
+                RecordFor(id, now, VRageMath.Vector3D.Zero);
                 float after = record.Wet.Max + record.Snow.Max + record.Dust.Max;
                 said.Append(id).Append(after == before ? " same" : " " + (after / Math.Max(before, 1e-9f)).ToString("0.000", System.Globalization.CultureInfo.InvariantCulture)).Append(";");
             }

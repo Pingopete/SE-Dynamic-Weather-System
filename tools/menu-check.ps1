@@ -75,6 +75,7 @@ public static class WsMenuCheck
     class Item
     {
         public string Kind, Text, Font, Help;
+        public float[] Marks;      // (how far along it the thin marks of where its outcomes land stand, see SliderMarks; null for none)
         public float X0, Y0, X1, Y1, Scale, Along;       // (Along: how far along its line a slider's knob stands, 0 to 1)
         public override string ToString() { return Kind + " '" + (Text ?? "").Replace("\n", " / ") + "' at " + N(X0) + " to " + N(X1) + ", " + N(Y0) + " to " + N(Y1); }
     }
@@ -166,6 +167,11 @@ public static class WsMenuCheck
             {
                 float least = (float)Get(control, "MinValue"), most = (float)Get(control, "MaxValue");
                 item.Along = Math.Max(0f, Math.Min(1f, ((float)Get(control, "Value") - least) / Math.Max(most - least, 1e-6f)));
+                FieldInfo marks = control.GetType().GetField("Marks", All);
+                object table = marks != null ? marks.GetValue(control) : null;
+                var at = new object[] { (float)Get(control, "Value"), 0f, 0f, 0f, 0f };
+                if (table != null && (bool)table.GetType().GetMethod("At", All).Invoke(table, at))
+                    item.Marks = at.Skip(1).Select(m => Math.Max(0f, Math.Min(1f, ((float)m - least) / Math.Max(most - least, 1e-6f)))).ToArray();
             }
             object tips = Get(control, "m_toolTip");
             if (tips != null)
@@ -591,6 +597,12 @@ public static class WsMenuCheck
                 {
                     float mid = box.Y + box.Height / 2;
                     using (var pen = new Pen(Color.FromArgb(90, 112, 124), 2f)) g.DrawLine(pen, box.Left, mid, box.Right, mid);
+                    for (int n = 0; i.Marks != null && n < 4; n++)
+                    {
+                        bool inner = n == 1 || n == 2;
+                        float tall = inner ? 8.6f : 6f;
+                        using (var brush = new SolidBrush(inner ? Color.FromArgb(200, 190, 222, 236) : Color.FromArgb(120, 160, 195, 210))) g.FillRectangle(brush, box.Left + box.Width * i.Marks[n] - 0.9f, mid - tall / 2, 1.8f, tall);
+                    }
                     using (var brush = new SolidBrush(Color.FromArgb(214, 234, 242))) g.FillRectangle(brush, box.Left + box.Width * i.Along - 4f, mid - 5f, 8f, 10f);
                 }
                 else if (i.Kind == "button" || i.Kind == "list")
