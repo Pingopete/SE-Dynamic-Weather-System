@@ -5543,7 +5543,7 @@ float4 PSVolumeCopy(VOut i) : SV_Target
         //   TestDump      1: no picture is drawn. The constants its first frame would be handed are written to the picture's path with .constants on the end, as bytes,
         //                 and after them a few answers of the sums that are kept alike on the processor (see DumpMore). For checking that a change to how the constants are
         //                 put together changes none of them (tools\pack-check.ps1; DumpGame writes the same for the game's own drawing).
-        public static float TestRadius = 60000f, TestMountains = 7000f, TestTrue = 0f, TestDump = 0f;
+        public static float TestRadius = 60000f, TestMountains = 7000f, TestTrue = 0f, TestDump = 0f, TestWide = 0f;
         //   TestMoon      km from the planet's middle to the middle of a made-up moon without air, which the camera is then taken to be at (Planets.MadeUp): 0, there is none. The
         //                 picture is of the planet all the same, from the place it is always taken from: it has to be the same picture (tools\planet-check.ps1).
         public static float TestMoon = 0f;
@@ -6130,7 +6130,14 @@ float4 PSVolumeCopy(VOut i) : SV_Target
             // The storm views are drawn larger and over more frames, to show the surface of the cloud.
             bool fine = place >= 5;
             int big = Math.Max((int)TestBig, 1);
-            int wide = (fine ? 960 : 640) * big, tall = (fine ? 540 : 360) * big, smallWide = wide / 2, smallTall = tall / 2, rounds = fine ? 28 : 12;
+            int wide = (fine ? 960 : 640) * big, tall = (fine ? 540 : 360) * big;
+            if (TestWide > 0.5f)
+            {
+                wide = (int)TestWide;        // (the owner's window is 2736 x 1432)
+                tall = (int)(TestWide * 1432f / 2736f + 0.5f);
+            }
+
+            int smallWide = wide / 2, smallTall = tall / 2, rounds = fine ? 28 : 12;
             // For measuring how much the picture flickers from frame to frame (TestFlicker: over how many frames, 0: not
             // measured). Then it is built up the way the game builds it, not the way that makes the best still: the size of
             // block the settings ask for (or TestBlock), each pixel's turn coming round once in so many frames, the same
@@ -6881,10 +6888,12 @@ float4 PSVolumeCopy(VOut i) : SV_Target
                             CloudDraw.Timing = TestDrawWaits < 0.5f;
                             if (flicker)
                                 parts?.Mark("(between)");
+                            CloudDraw.Marks = flicker && parts != null ? parts.Mark : (Action<string>)null;
                             drawnNew = CloudDraw.Frame(ref drawing, ref _testData);
+                            CloudDraw.Marks = null;
                             CloudDraw.Timing = false;
                             if (flicker)
-                                parts?.Mark("the new drawing");
+                                parts?.Mark("the map laid");
                             context.UpdateSubresource(ref _testData, _constants);
                             context.Rasterizer.SetViewport(0, 0, wide, tall);
                             oneWas = gone;
