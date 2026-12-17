@@ -57,30 +57,51 @@ namespace WeatherSurfaces
         // Rain falling past a wall that faces X, at this many metres a second of wind straight onto it.
         private static Vector3 Onto(float wind) { return new Vector3(-wind, -8f, 0f); }
 
+        // Rain run through, and rain only added up, side by side: what is on the glass after so long.
         private static void Measure()
         {
+            var ways = new List<KeyValuePair<string, DropSim.Inputs>>();
             foreach (float strength in new[] { 1f, 0.3f })
-            foreach (float wind in new[] { 0f, 4f, 12f })
+                foreach (float wind in new[] { 0f, 4f, 12f })
+                    ways.Add(new KeyValuePair<string, DropSim.Inputs>("wall, strength " + N(strength) + ", wind onto it " + N(wind) + " m/s", Owner(strength, Onto(wind))));
+            foreach (float tilt in new[] { 0f, 10f, 30f, 60f })
             {
-                DropSim.Set set = DropSim.Main;
+                DropSim.Inputs flat = Owner(1f, new Vector3(0f, -8f, 0f));
+                float t = tilt * (float)Math.PI / 180f;
+                flat.Up = new Vector3((float)Math.Sin(t), (float)Math.Cos(t), 0f);
+                flat.Wanted = new[] { false, true, false, false, false, false, false, false, false };
+                ways.Add(new KeyValuePair<string, DropSim.Inputs>("glass lying at " + N(tilt) + " degrees, strength 1", flat));
+            }
+
+            DropSim.Set set = DropSim.Main;
+            foreach (KeyValuePair<string, DropSim.Inputs> way in ways)
+            {
+                DropSim.Inputs input = way.Value;
+                int map = input.Wanted[0] ? 0 : 1;
+                var real = new List<string>();
+                int[] at = { 5, 10, 20, 40, 80, 160 };
                 set.Clear();
-                var input = Owner(strength, Onto(wind));
-                input.Air = new Vector3(0, 0, 0);
+                input.Soaked = 0f;
                 float first = -1f;
-                var line = new System.Text.StringBuilder();
                 var watch = Stopwatch.StartNew();
-                int steps = 60 * 240;
-                for (int i = 1; i <= steps; i++)
+                for (int i = 1; i <= 60 * at[at.Length - 1]; i++)
                 {
                     DropSim.Move(set, ref input);
-                    DropSim.Plane p = set.Planes[0];
-                    if (first < 0f && p.MovingCount > 0) first = i / 60f;
-                    int s = i / 60;
-                    if (i % 60 == 0 && (s == 10 || s == 20 || s == 40 || s == 80 || s == 160 || s == 240))
-                        line.Append("\n      ").Append(s).Append(" s: ").Append(DropSim.Sizes(p));
+                    if (first < 0f && set.Planes[map].MovingCount > 0) first = i / 60f;
+                    if (Array.IndexOf(at, i / 60) >= 0 && i % 60 == 0)
+                        real.Add(DropSim.Sizes(set.Planes[map]));
                 }
 
-                Say("strength " + N(strength) + ", wind onto it " + N(wind) + " m/s: first drip after " + N(first, "0.0") + " s; " + N(watch.Elapsed.TotalMilliseconds / steps, "0.000") + " ms a step" + line);
+                Say(way.Key + ": first drip after " + N(first, "0.0") + " s, " + N(watch.Elapsed.TotalMilliseconds / (60 * at[at.Length - 1]), "0.000") + " ms a step");
+                for (int n = 0; n < at.Length; n++)
+                {
+                    set.Clear();
+                    input.Soaked = at[n] * Math.Min(input.Level * 6f, 1f) * input.Amount;
+                    watch.Restart();
+                    DropSim.Move(set, ref input);
+                    Say("      " + at[n].ToString().PadLeft(3) + " s  run through: " + real[n]);
+                    Say("             added up: " + DropSim.Sizes(set.Planes[map]) + "  (" + N(watch.Elapsed.TotalMilliseconds, "0.0") + " ms)");
+                }
             }
         }
     }

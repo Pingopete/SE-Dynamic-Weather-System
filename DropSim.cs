@@ -129,6 +129,7 @@ namespace WeatherSurfaces
             public float Landing;       // rain that has arrived but not yet come to a whole drop
             public bool Placed;         // LastX and LastY hold where the square was last step
             public float LastX, LastY, Seeding;
+            public bool Thin;           // it has gone faster than it could be filled, and is short of drops
             public readonly Drop[] Moving = new Drop[MaxMoving];
             public int MovingCount;
 
@@ -138,7 +139,7 @@ namespace WeatherSurfaces
                 Array.Clear(Buckets, 0, Buckets.Length);
                 Used = FreeCount = Count = Cursor = MovingCount = 0;
                 Landing = 0f;
-                Placed = false;
+                Placed = Thin = false;
                 Seeding = 0f;
             }
         }
@@ -442,7 +443,7 @@ float4 PSRub(DropOut i) : SV_Target
                 set.FadeSteps[level * 4 + 3] = Owed(level * 4 + 3, waited / 12f);
             }
 
-            int flat = 0;
+            int flat = 0, begun = 0;
             _drawn = 0;
             for (int map = 0; map < set.MapCount; map++)
             {
@@ -471,9 +472,24 @@ float4 PSRub(DropOut i) : SV_Target
 
                 // It begins anew when something near comes to read it, and when the camera has gone further than the square is wide at one go (into a
                 // seat, to another camera, out of the ship in third person): there it is given all the drops that the rain has put on things by now.
-                bool begins = !plane.Placed || Math.Abs(_centre.X - plane.LastX) > set.Reach || Math.Abs(_centre.Y - plane.LastY) > set.Reach;
+                // (And when it has come to rest after going faster than the strip it newly takes in could be filled: see SeedEntered.)
+                float wentX = Math.Abs(_centre.X - plane.LastX), wentY = Math.Abs(_centre.Y - plane.LastY);
+                bool begins = !plane.Placed || wentX > set.Reach || wentY > set.Reach || plane.Thin && Math.Max(wentX, wentY) < 0.01f * set.Reach;
                 if (!set.Stepped[map] && !begins)
                     continue;
+
+                // At most two a step: each is some milliseconds. The nearest go first, and the rest are there within a few frames.
+                if (begins && begun++ >= 2)
+                {
+                    set.Stepped[map] = false;
+                    if (plane.Placed)
+                    {
+                        plane.Clear();
+                        set.Wipe[map] = true;
+                    }
+
+                    continue;
+                }
 
                 _seconds = set.Stepped[map] ? set.StepSeconds[level] : 0f;
                 set.Stepped[map] = true;
@@ -502,6 +518,9 @@ float4 PSRub(DropOut i) : SV_Target
                 FirstMoving[map] = _drawn;
                 for (int i = 0; i < plane.MovingCount && _drawn < MaxInstances; i++)
                     Describe(ref plane.Moving[i], ref Instances[_drawn++], _seconds, drawn);
+                if (begins)
+                    for (int i = 0; i < _laidCount && _drawn < MaxInstances; i++)
+                        Instances[_drawn++] = _laid[i];
                 MovingDrawn[map] = _drawn - FirstMoving[map];
 
                 FirstFlat[map] = flat;
@@ -529,7 +548,7 @@ float4 PSRub(DropOut i) : SV_Target
             // sets the ceiling, from 3 mm (all drops much alike) to 9 mm. How a drop behaves goes by
             // its size against this ceiling, so whatever the ceiling, the biggest drops are the ones
             // that run.
-            _maxR = 0.003f + 0.003f * MathHelper.Clamp(input.Spread, 0f, 2f);
+            _maxR = CeilingOf(input.Spread);
             _fall3 = input.Fall.LengthSquared() > 1e-6f ? Vector3.Normalize(input.Fall) : Vector3.Zero;
             _lee = MathHelper.Clamp(input.Lee, 0f, 1f);
             _even = input.Even;
@@ -558,6 +577,8 @@ float4 PSRub(DropOut i) : SV_Target
             // rain could swell it, so none ever grew heavy enough to run.)
             _boil = Boils;
         }
+
+        private static float CeilingOf(float spread) => 0.003f + 0.003f * MathHelper.Clamp(spread, 0f, 2f);
 
         private static float Falling(float level) => WeatherState.RainDropAmountAuto ? Math.Min(level * 6f, 1f) : level;
 
@@ -990,6 +1011,8 @@ float4 PSRub(DropOut i) : SV_Target
         // that glass has been out in the same rain as the rest. So the strip is given drops at once,
         // as many to the square metre as the rest of the square holds, each the size of a drop
         // picked from those already there. They are ordinary drops from then on.
+        private const int MostSeeded = 4000;
+
         private static void SeedEntered(Plane plane, float drawn)
         {
             float reach = _set.Reach, side = 2f * reach;
@@ -1007,6 +1030,12 @@ float4 PSRub(DropOut i) : SV_Target
             plane.Seeding += plane.Count / (side * side) * area;
             int seed = (int)plane.Seeding;
             plane.Seeding -= seed;
+            if (seed > MostSeeded)
+            {
+                seed = MostSeeded;
+                plane.Thin = true;
+            }
+
             for (int n = 0; n < seed; n++)
             {
                 float x, y;
@@ -1036,6 +1065,8 @@ float4 PSRub(DropOut i) : SV_Target
 
         // New rain. The number of drops follows how hard it is raining. One that lands on another
         // joins it.
+        private const float HeavyShare = 0.01f;
+
         private static void Arrive(Plane plane, float drawn)
         {
             // Rain lands at a rate: so many drops a square metre a second, set by how hard it is
@@ -1064,6 +1095,12 @@ float4 PSRub(DropOut i) : SV_Target
                 pick *= pick;
                 float largest = Rng.NextDouble() < direct ? 0.42f : 0.2f;
                 float r = 0.0012f + Math.Max(0f, largest * _maxR - 0.0012f) * pick * pick;
+
+                // Now and then one comes that is heavy enough to run at once, or very nearly. (Without those a pane stood in the rain with not one drip on it until
+                // the first of the fine ones had grown to that size: three quarters of a minute beside the heaviest rain, and three minutes in an ordinary
+                // shower, and then they all went at once. A drip that starts early takes up what is in its way and draws the first streaks.)
+                if (_even && Rng.NextDouble() < HeavyShare)
+                    r = _maxR * (0.5f + 0.25f * (float)Rng.NextDouble());
 
                 int hit = Touching(plane, x, y, r);
                 if (hit >= 0)
@@ -1509,7 +1546,8 @@ float4 PSRub(DropOut i) : SV_Target
             _main = null;
             _visor = null;
             _set = null;
-            _instances = null;
+            _instances = _laid = null;
+            _passed = null;
             _flat = null;
         }
 
