@@ -297,6 +297,19 @@ namespace WeatherSurfaces
         public static float PrecipDensity = 10f, PrecipSlant = 0.4573f;     // falling rain seen from a distance: how thick it is in the air (0 = not drawn), and how much of the wind slants it
         public static bool StarFade = true;         // stars and the far sky fade out when something bright is in view, or behind lit air and cloud
 
+        // The record of light (LightRecord.cs): one table of light thrown about many times, that air, haze, rain, cloud and the sky's light on the world all read.
+        public static bool LightRecord = true;      // off: the sums as they were before it
+        public static float DuskLength = 3f;        // how many times longer the dusk is than in life
+        public static float DuskBright = 1f;        // by how much the light of a low sun and of the dusk is raised (0 = not at all, as in life)
+        public static float DuskColour = 1.25f;     // how strong the colours of a low sun and of the dusk are (1 = as in life, 0 = grey)
+        public static float DuskPurple = 1f;        // how much thin haze there is high up, which is what turns the dusk purple after the sun is down (0 = none)
+        public static float CloudSkyLight = 0.8f;   // how strongly the sky lights the cloud: its tops and sides by day, all of it at dusk
+        public static float CloudSkyColour = 0.8f;  // how much of the sky's colour that light has (0 = white, 1 = all of it)
+        public static float CloudGroundLight = 0.2f;    // how strongly the ground's light lights the cloud's underside
+        public static bool CloudLetsDown = true;    // air, haze, rain and snow under cloud are lit by what the cloud lets down, and not by a clear sky's light made less
+        public static float GreyUnderCloud = 0.85f;     // how grey that light is (0 = the colour the sums give it, 1 = no colour at all by day)
+        public static float BrightUnderCloud = 1f;      // how bright it is (1 = as in life)
+
         public static float CloudAmbientColour = 0.6444f;    // how much of their colour the light of the sky and of the ground give the cloud (0 white, 1 as they are)
         public static bool OwnAir = true;           // the air (sky colour, haze, shafts of light) is drawn by us and the game's own is left out
         public static bool TintGameSun = true;      // the game's own sunlight on the world is given the colour our air gives the sun where the camera is

@@ -1,0 +1,96 @@
+// The record of light, as everything of the sky's reads it: air, haze, rain, dust, cloud, and the light handed to the game's own ground and ships.
+//
+// One table (LightTable.hlsl makes it, LightRecord.cs keeps it) says how much of the sun's light gets to a place and how much light there is from all round,
+// by how high the place is and how high the sun stands over it. Every place asks with its own sun: so night falls across the planet, and up through the air,
+// where the sun leaves each place, and air, cloud and ground at one place always agree.
+//
+// And one small picture says what the cloud lets down: at each place under the weather, taken wide, how much of the sky's light and how much of the sun's comes
+// out of the cloud's underside thrown about, all colours alike. That light is grey, and it is what lights the haze, the rain and the snow under a closed sky;
+// today's sums had it blue, the light of a clear sky made less.
+//
+// Where the record is off, not made yet, or has stopped, recOn.x is 0 and everything goes by the sums as they were.
+cbuffer LightRecordNow : register(b12)
+{
+    float4 recOn;       // x: 1 the record is in use, y: how much of the raise for each place's own sun there is (it fades as the eye leaves the air), z: the raise for the eye's place, a power of two, w: 1 what the cloud lets down is known
+    float4 recTab;      // x, y: the table's size, z: how many depths of air it reaches up, w: how wide the world is taken to be in the table, in depths of air
+    float4 recCloud;    // on cloud: x the strength of the sky's light, y of its colour, z the strength of the ground's light, w how fast that fails with cloud under the place
+    float4 recGrey;     // under cloud: x how white the light is, y how bright, z how wide it is taken, against the height of the cloud base, w free
+};
+Texture2DArray<float4> RecTable : register(t100);   // 0 the sun, white from overhead; 1 twice the mean of the light from all round; 2 on a sheet that looks up; 3 on one that looks down. rgb 4096 times as large as it is; a: by how much it is raised, a power of two
+Texture2D<float4> RecLets : register(t101);         // what the cloud lets down, laid out as the light volume is: r the share of the sky's light, g of the sun's thrown about, b of the sun's straight through, a how much of the sky over the place is cloud
+
+static const float3 RecSeen = float3(0.2126, 0.7152, 0.0722);
+
+// How high a place is, in depths of air, and how high the sun stands over it (a sine).
+float2 RecAt(float3 rel)
+{
+    float r = length(rel);
+    return float2(clamp((r - tuneF.y) / tuneF.x, 0.0, recTab.z), dot(rel, sun.xyz) / r);
+}
+
+float3 RecRead(float2 at, int which)
+{
+    float a = asin(clamp(at.y, -1.0, 1.0)) * 0.63661977;
+    float2 uv = (float2(0.5 + 0.5 * sign(a) * sqrt(abs(a)), sqrt(at.x / recTab.z)) * (recTab.xy - 1.0) + 0.5) / recTab.xy;
+    float4 kept = RecTable.SampleLevel(Smooth, float3(uv, which), 0);
+    return kept.rgb * (exp2(kept.a * recOn.y + recOn.z) / 4096.0);
+}
+
+// The sun's light as it gets to a place: white from overhead, yellow, orange and red as it comes lower through more air, and then nothing.
+//
+// The table takes the world to be as wide as the Earth is for its air, whatever size the planet has (see SunAir): that is what gives the edge of night its
+// colours, and near the ground it is right. But by it a moon would stand in the planet's shadow a good part of its way round. So from three depths of air up
+// the sun is asked for by how low its light has really passed over this planet (as SunlightOut did, and RatioOut in SkyBare.cs).
+float3 RecSun(float3 rel)
+{
+    float r = length(rel), top = tuneF.y + recTab.z * tuneF.x;
+    [branch] if (r > top)
+    {
+        // (Over the table's top: the light as it is where its line comes into the air, if it does.)
+        float b = dot(rel, sun.xyz), k = b * b - r * r + top * top;
+        if (b >= 0.0 || k <= 0.0)
+            return exp2(recOn.z);
+        rel += sun.xyz * (-b - sqrt(k));
+        r = top;
+    }
+
+    float2 at = RecAt(rel);
+    [branch] if (at.x > 3.0 && at.y < 0.0)
+    {
+        float lowest = (r * sqrt(saturate(1.0 - at.y * at.y)) - tuneF.y) / tuneF.x;
+        float s = (recTab.w + lowest) / (recTab.w + at.x), own = -sqrt(saturate(1.0 - s * s));
+        at.y = lerp(at.y, lowest < 0.0 ? at.y : max(own, at.y), smoothstep(3.0, 4.6, at.x));
+    }
+
+    return RecRead(at, 0);
+}
+
+// The light from all round at a place under a clear sky (`which`: 1 twice its mean, 2 on a sheet that looks up, 3 on one that looks down).
+float3 RecLight(float3 rel, int which) { return RecRead(RecAt(rel), which); }
+
+float3 RecColoured(float3 c, float by)
+{
+    float g = dot(c, RecSeen);
+    return max(g + (c - g) * by, 0.0);
+}
+
+// ---- under cloud ----------------------------------------------------------------------------------------------------
+
+// How much of the sun's light goes straight through so much cloud, and how much comes out of the bottom of it in all, straight through and thrown about, for
+// a sun so high (a sine). `thick` is what Passes and the light volume go by. The rule was fitted to light followed through cloud ray by ray (the measured figures:
+// docs-research/refactor/light/7-broken-cloud.md): a cloud throws most of what it stops on forwards, so twice as much gets straight through as its thickness
+// says; and what comes out below fails slowly, one over one plus so much for each unit.
+float CloudBeam(float thick) { return exp(-0.53 * thick); }
+float CloudAll(float thick, float high)
+{
+    return ((0.6667 + high) + (0.6667 - high) * CloudBeam(thick)) / (1.3333 + 0.115 * thick * high);
+}
+float CloudSkyPart(float straightUp) { return 1.0 / (1.0 + 0.11 * straightUp); }
+
+float Passes(float thick);      // (further on in the sky's text)
+
+// How much of the sun's light gets straight past cloud: today's sum, or with the record the beam alone, the rest being in the light from all round.
+float SunPast(float thick)
+{
+    return recOn.w > 0.5 ? CloudBeam(max(thick, 0.0)) : Passes(thick);
+}

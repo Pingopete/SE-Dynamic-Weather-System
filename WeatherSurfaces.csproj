@@ -21,6 +21,9 @@
   <ItemGroup>
     <EmbeddedResource Include="Shaders\Overlay.hlsli" LogicalName="Overlay.hlsli" />
     <EmbeddedResource Include="Shaders\Conditions.hlsl" LogicalName="Conditions.hlsl" />
+    <EmbeddedResource Include="Shaders\LightRecord.hlsl" LogicalName="LightRecord.hlsl" />
+    <EmbeddedResource Include="Shaders\LightUnder.hlsl" LogicalName="LightUnder.hlsl" />
+    <EmbeddedResource Include="Shaders\LightTable.hlsl" LogicalName="LightTable.hlsl" />
     <EmbeddedResource Include="Shaders\CloudShape.hlsl" LogicalName="CloudShape.hlsl" />
     <EmbeddedResource Include="Shaders\CloudMaps.hlsl" LogicalName="CloudMaps.hlsl" />
     <EmbeddedResource Include="Shaders\CloudVeil.hlsl" LogicalName="CloudVeil.hlsl" />

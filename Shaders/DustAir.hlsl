@@ -199,13 +199,11 @@ void DustOn(VOut i, inout Rained o)
     // comes in from the side and through the thinner top of the dust, not only down the long slant: so its slant is
     // taken as if the sun stood at least fifteen degrees up.)
     float3 sunSpread = 0.65 * exp(-0.25 * min(above / max(dot(sun.xyz, up), 0.26), 30.0) * float3(0.5, 1.0, 1.9));
-    float3 skyOn, groundOn;
-    AllRound(relP, skyOn, groundOn);
-    float below = min(UnderCloud(relP, 0.0), 1.0 - 0.85 * trust2.y * (1.0 - Passes(shade)));
+    float3 evenly = LitUnder(relP, 0.0, shade);
     // (Dust sends most of what it stops on forwards, as mist does: bright looking towards the sun, dull with it behind.)
     float way = 0.45 + 0.55 * min(0.4224 / pow(max(1.5776 - 1.52 * dot(dir, sun.xyz), 0.002), 1.5), 12.0);
-    float spread = max(Passes(shade) - exp(-shade), 0.0);
-    float3 lights = (Sunlight(relP) * (sunThrough * (sunOn * way + spread) + sunSpread * Passes(shade)) + (skyOn + groundOn) * (2.0 * below * exp(-0.5 * above))) * (tuneG.x * 0.25 / 1.1) * sunGives.rgb;
+    float spread = SpreadIn(shade, 0.0);
+    float3 lights = (Sunlight(relP) * (sunThrough * (sunOn * way + spread) + sunSpread * Passes(shade)) + evenly * (2.0 * exp(-0.5 * above))) * (tuneG.x * 0.25 / 1.1) * sunGives.rgb;
     lights *= dusty2.rgb;
 
     // Behind whatever rain or snow is falling on the line, as the blown snow is.

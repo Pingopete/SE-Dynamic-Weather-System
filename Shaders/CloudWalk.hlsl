@@ -332,6 +332,24 @@
                 [branch] if (inVolume)
                     groundLit = lerp(0.33, 1.0, Passes(max(VolShade(planet.xyz + rel * (planet.w * scaled2.z / length(rel))), 0.0)));
                 shade = float4(sunlight, fromOver, fromOver * 0.6 * sunShows, lerp(1.0, 0.3, h) * evenly * groundLit);
+                [branch] if (recOn.x > 0.5)
+                {
+                    // (With the record of light: the sky's light gets to a place by how much cloud stands over it, and more of it the more cloud there is below,
+                    // for it is the cloud below that throws it back; with nothing below it is lost downwards. The ground's is the same sum stood on its head.
+                    // Fitted to light followed through cloud ray by ray, for sides and tops alike: 11-clouds-and-dusk.md.)
+                    float above = 2.0 * over, below = 0.0;
+                    [branch] if (inVolume)
+                    {
+                        float known2;
+                        below = max(VolRead(rel * ((planet.w + 1.0) / length(rel)), known2).g * ground.w - above, 0.0);
+                    }
+
+                    float shape = (1.0 - 0.3 * rainy) * (0.3 + 0.7 * open);
+                    shade.y = shape * 1.2 * (0.5 + 0.2 * below) / (0.5 + 0.2 * (below + 0.3 * above));
+                    shade.z = 0.0;
+                    shade.w = shape * 1.2 * (0.5 + 0.2 * above) / (0.5 + 0.2 * (above + recCloud.w * below)) * groundLit;
+                }
+
 
                 // (Haze where the air is not walked, and what the air in front takes out of the light: as for the old cloud.)
                 hazes = 0.0;
