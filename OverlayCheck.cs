@@ -1082,6 +1082,29 @@ namespace WeatherSurfaces
             return new List<PaneShadow.Panes> { new PaneShadow.Panes { Grid = 102, Items = items.ToArray(), Own = true } };
         }
 
+        // What the net says of the room's window, at two heights from its one end to the other, and how many drops its map has there.
+        private static string OnTheWindow()
+        {
+            Func<float, string> number = value => value.ToString("0.00", CultureInfo.InvariantCulture);
+            Vector3 fall = (Vector3)Vector3D.TransformNormal((Vector3D)WeatherState.FlowOf(Materials.Rain), MatrixD.Invert(_base));
+            var said = new StringBuilder("the fall on the base (" + number(fall.X) + ", " + number(fall.Y) + ", " + number(fall.Z) + ") m/s; fall/fall and spray/on the map, and drops to a square metre, along the room's window");
+            foreach (float y in new[] { 3.4f, 0.4f })
+            {
+                said.Append(y > 1f ? ", high: " : "; low: ");
+                for (float z = -3.4f; z < 1.2f; z += 1.1f)
+                {
+                    uint texel = _net.TexelAt(new Vector3(3.74f, y, z), Vector3.Right);
+                    int many = 0;
+                    DropSim.Plane plane = DropSim.Main.Planes[3];
+                    for (int i = 0; i < plane.Used; i++)
+                        many += plane.R[i] > 0f && Math.Abs(plane.X[i] * DropSim.Scales[1] - y) < 0.35f && Math.Abs(plane.Y[i] * DropSim.Scales[1] - z) < 0.35f ? 1 : 0;
+                    said.Append(number((texel & 255) / 255f)).Append('/').Append(number((texel >> 8 & 255) / 255f)).Append('/').Append(number((texel >> 24) / 255f)).Append(' ').Append((int)(many / 0.49f)).Append("  ");
+                }
+            }
+
+            return said.ToString();
+        }
+
         private static FallShadow.State OverTheBase(bool roof)
         {
             byte[] map = MakeMap();
@@ -1372,6 +1395,8 @@ namespace WeatherSurfaces
                             said.Append("; and AS IT IS, on all but the ground: ").Append(asItIs.Said());
                     }
 
+                    if (test.Net)
+                        said.Append("; ").Append(OnTheWindow());
                     if (test.Net && !test.Roof)
                     {
                         said.Append("; against the same glass with no shadow known: ").Append(neutral.Said());
