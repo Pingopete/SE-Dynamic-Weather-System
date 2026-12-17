@@ -258,6 +258,7 @@ namespace WeatherSurfaces
                 Grows = _testData.FallsUp.W,
                 Far = _testData.FallsAt.W,
                 Length = use.RainStreakLength,
+                FarLong = use.DropsFarLong,
                 Lens = lens,
                 Wide = d.Width,
                 Tall = d.Height,

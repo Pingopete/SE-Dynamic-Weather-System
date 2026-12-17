@@ -14,6 +14,9 @@ namespace WeatherSurfaces
         public static float DropsHand = 1f;
         public static float DropsAmount = 1f;
 
+        // How plainly drops further off are seen: how long they may be drawn, as a share of how far a drop going by is really seen drawn out, and how much light they carry (DropThere in RainDrops.hlsl).
+        public static float DropsFarLong = 1f;
+
         // How many times its own thickness is added to the drawn rain just past where the drops end (Filled in Sky.cs).
         public static float RainFill = 1.3f;
 

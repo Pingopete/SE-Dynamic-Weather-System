@@ -1658,13 +1658,14 @@ struct Rained { float4 rain : SV_Target0; float4 more : SV_Target1; };
 
 // How much of the rain on a stretch of a line gets past them, the stretch `from` metres off and `far` long. Near the camera a stretch is
 // twelve metres and more, as long as many a roof is wide: asked about at one place, the rain under a roof and the rain beside it came out
-// mixed together as grain, or a whole stretch of it was caught or missed. So it is asked at several, no more than some four metres apart
-// as far as sixty metres off and eight to a hundred and fifty, where a roof still looks large; `grain` is where in each of them.
+// mixed together as grain, or a whole stretch of it was caught or missed. So it is asked at two, in each half of the stretch, as far as
+// forty metres off, and again where the veil is made thicker (Filled). More than that is not seen, and it is this that costs: `grain` is
+// where in each half, another place in every pixel, and the mean over a few of them is right.
 float FallenPast(float3 dir, float from, float far, float grain)
 {
     [branch] if (fallHead.y < 0.5)
         return 1.0;
-    int looks = from < 150.0 ? clamp((int)ceil(far / (from < 60.0 ? 4.0 : 8.0)), 1, 4) : 1;
+    int looks = from < 40.0 || from < 150.0 && from > 0.7 * fallsAt.w ? 2 : 1;
     float past = 0.0;
     [loop] for (int n = 0; n < looks; n++)
         past += FallReaches(dir * (from + far * (n + grain) / looks), FALL_NOW);
