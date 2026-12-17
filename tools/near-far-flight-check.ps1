@@ -4,37 +4,41 @@
 # the next) and those that STAND APART (more than 5 steps off the squares round them, though the true picture is even there): the outlined blocks and the map that came and went, which
 # the owner saw in the game on 16 December 2026 and no picture of a camera at rest, or of one that moves evenly, had shown.
 #
-# Measured that night at this size, squares to a thousand a picture:     tall cloud under a high sheet      over a closed deck
-#   the build the owner flew (a6612d5), jump / apart                        %REF9%                               %REF8%
-#   as cured                                                                %NEW9%                               %NEW8%
+# Measured on 17 December at this size, squares to a thousand a picture that jump / that stand apart:
+#                                                   9, tall cloud under a high sheet    8, over a closed deck    14, from 10 km up
+#   the build the owner flew (a6612d5)                      7.05 / 6.93                    4.53 / 4.11             6.79 / 2.19
+#   as cured                                                2.90 / 3.51                    1.29 / 1.20             1.15 / 0.39
 #
-# It draws on the graphics card, a minute in all: through docs-research\tools\night\card.ps1 while others work on the PC. -Flight 1 to 6 and -Scenes ask for others; the limits are for flight 1.
+# It draws on the graphics card, a minute in all, through docs-research\tools\night\card.ps1 while others work on the PC. -Flight 1 to 6 and -Scenes ask for others. The limits are for flight 1. (An older build is held against the same measure with -PluginDll <old> -MeasuredBy <this one>.)
 # Usage:  powershell -NoProfile -ExecutionPolicy Bypass -File tools\near-far-flight-check.ps1
 # The last line is NEAR FAR FLIGHT CHECK PASSED or NEAR FAR FLIGHT CHECK FAILED.
 param(
     [string]$PluginDll = (Join-Path $PSScriptRoot "..\bin\Debug\net48\Weather Surfaces.dll"),
     [string]$GameBin = "C:\Program Files (x86)\Steam\steamapps\common\SpaceEngineers\Bin64",
     [int]$Flight = 1,
-    [int[]]$Scenes = @(9, 8),
+    [string]$Scenes = "9,8,14",      # 9: tall cloud under a high sheet; 8: over a closed deck; 14: 10 km up over a mixed sky, ice before deck before sea
     [int]$Wide = 1368,
-    [double]$MostJump = 4.0,
-    [double]$MostApart = 5.0,
+    [string]$MeasuredBy = "",   # the build whose FlightCompare counts (else the one that draws): to hold an older build against the same measure
     [switch]$Lines,         # every picture's own numbers
     [string]$Keep = ""      # a folder for the pictures and the files of what was seen (else they are thrown away)
 )
 
 $ErrorActionPreference = "Stop"
+# Where each scene is looked at from, and the most squares to a thousand that may jump and stand apart.
+$at = @{ 9 = @(2500, 3, 4.5, 5.5); 8 = @(3200, -8, 2.5, 2.0); 14 = @(10000, -30, 3.0, 2.0) }
+[int[]]$asked = $Scenes -split ","
 $PluginDll = (Resolve-Path $PluginDll).Path
+$MeasuredBy = if ($MeasuredBy) { (Resolve-Path $MeasuredBy).Path } else { $PluginDll }
 $work = if ($Keep) { $Keep } else { Join-Path ([IO.Path]::GetTempPath()) ("ws-near-far-flight-" + [Guid]::NewGuid().ToString("N")) }
 New-Item -ItemType Directory -Force $work | Out-Null
 $bad = 0
 try {
     # The same settings twice: the new drawing, and the plain walk with a ray for every pixel.
-    $lines = Get-Content (Join-Path $PSScriptRoot "near-far-flight.settings.txt") | Where-Object { $_ -notmatch '^(cloudDrawNew|cloudScale|drawDetail|drawSlide|drawFixed|drawShow)=' }
-    Set-Content -Encoding ascii (Join-Path $work "new.txt") ($lines + "cloudDrawNew=1" + "cloudScale=8" + "drawDetail=1" + "drawSlide=1" + "drawFixed=0" + "drawShow=0")
-    Set-Content -Encoding ascii (Join-Path $work "true.txt") ($lines + "cloudDrawNew=0" + "cloudScale=1")
-    foreach ($scene in $Scenes) {
-        $place = if ($scene -eq 8) { "Sky.TestAway=0,Sky.TestHeight=3200,Sky.TestPitch=-8" } else { "Sky.TestAway=0,Sky.TestHeight=2500,Sky.TestPitch=3" }
+    $kept = Get-Content (Join-Path $PSScriptRoot "near-far-flight.settings.txt") | Where-Object { $_ -notmatch '^(cloudDrawNew|cloudScale|drawDetail|drawSlide|drawFixed|drawShow)=' }
+    Set-Content -Encoding ascii (Join-Path $work "new.txt") ($kept + "cloudDrawNew=1" + "cloudScale=8" + "drawDetail=1" + "drawSlide=1" + "drawFixed=0" + "drawShow=0")
+    Set-Content -Encoding ascii (Join-Path $work "true.txt") ($kept + "cloudDrawNew=0" + "cloudScale=1")
+    foreach ($scene in $asked) {
+        $place = "Sky.TestAway=0,Sky.TestHeight=$($at[$scene][0]),Sky.TestPitch=$($at[$scene][1])"
         foreach ($one in "true", "new") {
             $block = if ($one -eq "true") { 1 } else { 0 }
             $warm = if ($one -eq "true") { 0 } else { 60 }
@@ -86,8 +90,9 @@ public static class WsFlightCheck
     $program = Join-Path $work "flight-check.exe"
     if (Test-Path $program) { Remove-Item $program }
     Add-Type -OutputType ConsoleApplication -OutputAssembly $program -ReferencedAssemblies @("System", "System.Core") -TypeDefinition $driver
-    foreach ($scene in $Scenes) {
-        $said = & $program $PluginDll $GameBin (Join-Path $work "storm-$scene-true.seen") (Join-Path $work "storm-$scene-new.seen") $(if ($Lines) { "1" } else { "0" }) | Out-String
+    foreach ($scene in $asked) {
+        $MostJump = $at[$scene][2]; $MostApart = $at[$scene][3]
+        $said = & $program $MeasuredBy $GameBin (Join-Path $work "storm-$scene-true.seen") (Join-Path $work "storm-$scene-new.seen") $(if ($Lines) { "1" } else { "0" }) | Out-String
         $said = $said.TrimEnd()
         $jump = if ($said -match 'JUMP ([\d.]+) of') { [double]$Matches[1] } else { 1e9 }
         $apart = if ($said -match 'STAND APART ([\d.]+) of') { [double]$Matches[1] } else { 1e9 }
