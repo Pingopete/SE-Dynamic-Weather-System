@@ -432,7 +432,7 @@ namespace WeatherSurfaces
                     WasUp = _wasUp,
                     WasBack = new Vector4(_wasBack.X, _wasBack.Y, _wasBack.Z, _was && moved.LengthSquared() < 4e6f ? 1f : 0f),
                     WasAt = new Vector4(moved, Distance),
-                    Firm = new Vector4(firm, Widest, TestNearLots > 2.5f ? 0f : 8000f * Math.Max(WeatherState.DrawDetail, 0.25f) * Wide * Tall / 3.93e6f, 0f),
+                    Firm = new Vector4(firm, Widest, TestNearLots > 2.5f ? 0f : 24000f * Math.Max(WeatherState.DrawDetail, 0.25f) * Wide * Tall / 3.93e6f, 0f),
                 };
                 if (MapPlaces > 0)
                     _n.Look = new Vector4(_n.Look.X, MapPlaces, 0f, 1f);
