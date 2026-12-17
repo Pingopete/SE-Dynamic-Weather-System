@@ -692,6 +692,13 @@ float WS_OpenToRain(float3 camRel, float3 geomN, bool terrain, float3 shelter)
 
         bool knows;
         float left = FallLeft(camRel + stray, geomN, terrain, knows);
+
+        // (It comes in ninths, which showed as fine lines along the edge like those of a map. Splashes are spots: so the edge is broken up by spots of a few centimetres, as strong as a ninth or two.)
+        [branch] if (left > 0.01 && left < 0.99)
+        {
+            float spots = lerp(0.5, WS_Noise(p * 8.0, 2048.0) * 0.5 + WS_Noise(p * 32.0 + 17.0, 8192.0) * 0.5, saturate(close * 2.0));
+            left = saturate(left + (spots - 0.5) * (1.6 * left * (1.0 - left) + 0.15));
+        }
         if (knows && WS_onlyCovered > 0.5)
             open = lerp(open, 1.0, fallHead.w);
         open *= lerp(1.0, left, fallHead.w);
