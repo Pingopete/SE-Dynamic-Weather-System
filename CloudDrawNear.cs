@@ -103,7 +103,7 @@ namespace WeatherSurfaces
             }
 
             _nearRays.Mark = mark;
-            _nearRays.Run(context, ref held, depth, held.Ground.X + 3000f, moved, -wasBack, NearTolerance * NearEase, NearTolerance * Math.Max(1f, NearEase * 0.5f), TestNearGrain * Math.Max(1f, Math.Min(NearEase, 3f)), TestNearRide > 0.5f, WeatherSurfaces.Lightning.Active);
+            _nearRays.Run(context, ref held, depth, held.Ground.X + 3000f, moved, -wasBack, NearTolerance * NearEase, NearTolerance * 0.5f * Math.Max(1f, NearEase * 0.5f), TestNearGrain * Math.Max(1f, Math.Min(NearEase, 3f)), TestNearRide > 0.5f, WeatherSurfaces.Lightning.Active);
             context.PixelShader.SetShaderResource(8, null);
             context.PixelShader.SetConstantBuffer(4, null);
         }

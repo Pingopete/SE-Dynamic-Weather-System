@@ -216,12 +216,13 @@ void CSOneCut(uint3 id : SV_DispatchThreadID)
     // Cloud that stands nearer than what its corners found, close enough to reach into the square. (Only where the corners have not caught it themselves.)
     bool4 missed = past > 0.0 && by < 0.75 * oneGrid.z && past * ends > 1000.0;
     bool sure = OneMost(off) < 0.5 * oneRule.x;
-    // (An outline, where some of the four have the world behind them and others hardly any of it, keeps its own tolerance: when there is too much to do, the surfaces get coarser first.)
+    // (An outline, where some of the four have the world behind them and others hardly any of it, or where one cloud stands in front of another, has a tolerance of its own, half as much:
+    // a wavy edge is seen at once, a lump a little too smooth is not. And when there is too much to do the surfaces get coarser first.)
     float rule = oneRule.x;
     [branch] if (lots)
     {
         float4 hide = OneA.GatherAlpha(Exact, four);
-        rule = lerp(rule, min(rule, oneFirm.x), smoothstep(0.1, 0.4, OneMost(hide) - OneLeast(hide))) * (held ? 0.8 : 1.0);
+        rule = lerp(rule, min(rule, oneFirm.x), max(smoothstep(0.1, 0.4, OneMost(hide) - OneLeast(hide)), smoothstep(0.1, 0.3, 1.0 - OneLeast(firsts) / max(OneMost(firsts), 1e-6)))) * (held ? 0.8 : 1.0);
     }
     bool cut = apart > (sure ? 4.0 : 1.0) * rule || !sure && any(missed) && oneGrid.z > 2.5 && (all(missed) || oneGrid.z > 4.5);
 
