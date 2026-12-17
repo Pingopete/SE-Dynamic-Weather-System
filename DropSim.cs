@@ -236,8 +236,11 @@ namespace WeatherSurfaces
 
             public void Clear()
             {
-                foreach (Plane plane in Planes)
-                    plane?.Clear();
+                for (int i = 0; i < Planes.Length; i++)
+                {
+                    Planes[i]?.Clear();
+                    Wipe[i] = Planes[i] != null;
+                }
             }
 
         }

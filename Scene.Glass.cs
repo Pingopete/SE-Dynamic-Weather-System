@@ -344,6 +344,17 @@ namespace WeatherSurfaces
 
         // ---- glass the weather is behind --------------------------------------------------------------------------------
 
+        /// <summary>How much of the side of a cell of the grid must be glass one sees through, for a block to count as a pane.</summary>
+        internal const float PaneShare = 0.04f;
+
+        /// <summary>Whether a block is a window or a cockpit by its name.</summary>
+        internal static bool NamedPane(string name)
+        {
+            return name.IndexOf("Window", StringComparison.OrdinalIgnoreCase) >= 0
+                || name.IndexOf("Cockpit", StringComparison.OrdinalIgnoreCase) >= 0
+                || name.IndexOf("Canopy", StringComparison.OrdinalIgnoreCase) >= 0;
+        }
+
         private static readonly List<ModelTriangle> PaneSolid = new List<ModelTriangle>(), PaneGlass = new List<ModelTriangle>();
 
         // Whether a block can be looked through: whether a good part of its glass has nothing of the block's own behind it or before it. What the rain
@@ -359,7 +370,7 @@ namespace WeatherSurfaces
             MatrixD toBlock = fat.PositionComp.WorldMatrixNormalizedInv;
             Gather(fat, ref toBlock, 0);
             float size = block.CubeGrid.GridSize;
-            return ClearGlass(PaneGlass, PaneSolid) > 0.04f * size * size;
+            return ClearGlass(PaneGlass, PaneSolid) > PaneShare * size * size;
         }
 
         private static void Gather(MyEntity entity, ref MatrixD toBlock, int deep)

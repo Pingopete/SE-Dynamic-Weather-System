@@ -1660,9 +1660,7 @@ namespace WeatherSurfaces
             if (!PaneDefinitions.TryGetValue(definition, out bool pane))
             {
                 string name = definition.Id.SubtypeName ?? string.Empty;
-                pane = name.IndexOf("Window", StringComparison.OrdinalIgnoreCase) >= 0
-                    || name.IndexOf("Cockpit", StringComparison.OrdinalIgnoreCase) >= 0
-                    || name.IndexOf("Canopy", StringComparison.OrdinalIgnoreCase) >= 0;
+                pane = NamedPane(name);
                 if (!pane && block.FatBlock != null)
                 {
                     // (Half built, a block has another model, with no glass in it yet: it is looked at again.)

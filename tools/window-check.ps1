@@ -1,6 +1,7 @@
 # Offline check of the rain on windows. Run after building; the game is not needed, and no graphics card.
 #
-# Usage:  powershell -ExecutionPolicy Bypass -File tools\window-check.ps1 [-What measure]
+# Usage:  powershell -ExecutionPolicy Bypass -File tools\window-check.ps1 [-What measure|blocks]
+#         measure: rain run through beside rain only added up, in figures.   blocks: every block of the game with glass, and whether it counts as a pane.
 # The last line is WINDOW CHECK PASSED or WINDOW CHECK FAILED.
 param(
     [string]$PluginDll = (Join-Path $PSScriptRoot "..\bin\Debug\net48\Weather Surfaces.dll"),
@@ -28,7 +29,7 @@ public static class WsTestResolver {
 "@
 [WsTestResolver]::Bin = $GameBin
 [WsTestResolver]::Install()
-foreach ($name in "SharpDX", "SharpDX.DXGI", "SharpDX.Direct3D11", "SharpDX.D3DCompiler", "0Harmony", "VRage.Math", "VRage.Library", "VRage") {
+foreach ($name in "SharpDX", "SharpDX.DXGI", "SharpDX.Direct3D11", "SharpDX.D3DCompiler", "0Harmony", "VRage.Math", "VRage.Library", "VRage", "VRage.Render", "VRage.Game") {
     [Reflection.Assembly]::LoadFrom((Join-Path $GameBin "$name.dll")) | Out-Null
 }
 $plugin = [Reflection.Assembly]::Load([IO.File]::ReadAllBytes((Resolve-Path $PluginDll).Path))
@@ -42,4 +43,4 @@ $lines | ForEach-Object { Write-Output $_ }
 if ($What) { exit 0 }
 $faults = @($lines | Where-Object { $_ -match "^\s*FAULT" }).Count
 $passes = @($lines | Where-Object { $_ -match "^\s*ok" }).Count
-if ($faults -eq 0 -and $passes -ge 1) { Write-Output "WINDOW CHECK PASSED ($passes things looked at)" } else { Write-Output "WINDOW CHECK FAILED ($faults faults, $passes passed)"; exit 1 }
+if ($faults -eq 0 -and $passes -ge 40) { Write-Output "WINDOW CHECK PASSED ($passes things looked at)" } else { Write-Output "WINDOW CHECK FAILED ($faults faults, $passes passed)"; exit 1 }
