@@ -493,8 +493,7 @@ public static class WsMenuCheck
         {
             Directory.CreateDirectory(_pictures);
             foreach (Page page in on)
-                if (page.Name == "GLOBAL" || page.Name == "CLOUDS" || page.Name == "PRECIPITATION dust" || page.Name == "SURFACE dust")
-                    Draw(page, Path.Combine(_pictures, "menu-" + page.Name.ToLowerInvariant().Replace(' ', '-') + ".png"), now, true);
+                Draw(page, Path.Combine(_pictures, "menu-" + page.Name.ToLowerInvariant().Replace(' ', '-') + ".png"), now, page.Name == "GLOBAL");
         }
     }
 
