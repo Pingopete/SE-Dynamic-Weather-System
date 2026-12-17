@@ -127,7 +127,7 @@ Lid 0.5 | shower% 1.5x 3x
 Lid 2 | shower% 0.2x 0.7x
 LowsLikely 0 | lows 0 0; steady% 0.25x 0.49x
 LowsLikely 0.5 | lows 0.4x 0.65x
-LowsLikely 2 | lows 1.75x 2.25x; steady% 1.3x 1.9x
+LowsLikely 2 | lows 1.75x 2.25x; steady% 1.5x 2.2x
 LowsSize 0 | lows 0 3; steady% 0.25x 0.45x
 LowsSize 0.5 | steady% 0.35x 0.65x
 LowsSize 2 | lows 14 20; cloud 1.1x 1.3x; steady% 1.2x 1.7x
