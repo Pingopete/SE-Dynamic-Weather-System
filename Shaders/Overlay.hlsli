@@ -125,6 +125,14 @@ Texture3D<float> WS_SealedMap : register(t40);
 Texture2DArray<float4> WS_Water : register(t41);
 SamplerState WS_WaterSampler : register(s12);
 
+// How much of the rain reaches the glass near the camera, past whatever stands in its way (PaneShadow.cs): a net of cells of half a metre through the grid
+// the water maps belong to, one after another for the glass that faces along each of its axes; going round again after 64 cells each way. Red: how much of the fall reaches
+// the pane. Green: how much of fall and spray. Blue: 1 where there is glass that is known of (0 elsewhere, and everywhere when nothing is bound). Alpha: how much the
+// best reached pane at that place of the water map gets.
+Texture3D<float4> WS_Panes : register(t45);
+#define WS_PANES_SIDE 64.0
+#define WS_PANES_CELL 0.5
+
 // What lies on the ground, the whole planet over (GroundRecord.cs). Four numbers of two bytes to a cell (WS_CellAt takes them
 // apart): red = how wet it is and how much dust is on it, a byte each, green = how much snow lies on ground as high as the cell
 // lies on the whole, blue = the height under which there is none of it, alpha = the height from which up the cover is whole.
@@ -1220,6 +1228,46 @@ float WS_RainLess(float share)
     return ws_flowGround.w * (0.6 * pow(1.0 - share, 1.5) + 0.4 * (1.0 - smoothstep(0.0, 0.12, share)));
 }
 
+// The same for a pane that something stands before. `meets`: how squarely it lies to the fall, whichever of its faces; `falls`: how much of the fall reaches it, on the face that
+// is turned to it; `sprays`: how much of the spray. Where the fall gets to it this is WS_Meets of the one face; where it does not (a window on the far side of a ship, with the ship before it), of the other.
+float WS_MeetsPast(float meets, float falls, float sprays)
+{
+    float spray = ws_last.w > 0.5 ? saturate(ws_last.x) : 0.0;
+    float direct = meets * falls;
+    return saturate(direct + spray * sprays * (0.35 + 0.325 * (meets * (2.0 * falls - 1.0) + 1.0)) * (1.0 - direct));
+}
+
+// What is known of the rain shadow on the pane being drawn (WS_PaneKept): x = how much of the fall reaches it, y = of fall and spray, z = how far that is known, w = how much
+// the water map has had at its place. Nothing known, as here, for everything that is not glass.
+static float4 WS_pane = float4(1.0, 1.0, 0.0, 1.0);
+
+float4 WS_PaneKept(float3 camRel, float3 n)
+{
+    [branch]
+    if (ws_sim.w < -0.5 || ws_tune.w < 0.5)
+        return float4(1.0, 1.0, 0.0, 1.0);
+
+    // Where it is in the grid the water maps belong to, and which way it faces there.
+    WS_Entry se = ws_entries[(int)(ws_sim.w + 0.5)];
+    float3 turns = max(float3(length(se.row0.xyz), length(se.row1.xyz), length(se.row2.xyz)), 1e-6);
+    float3 local = float3(dot(se.row0.xyz, camRel) + se.row0.w, dot(se.row1.xyz, camRel) + se.row1.w, dot(se.row2.xyz, camRel) + se.row2.w) / turns - ws_simOrigin.xyz;
+    float3 facing = abs(float3(dot(se.row0.xyz, n), dot(se.row1.xyz, n), dot(se.row2.xyz, n)) / turns) * float3(1.0, 1.03, 1.06);
+    float axis = (facing.x >= facing.y && facing.x >= facing.z) ? 0.0 : (facing.y >= facing.z ? 1.0 : 2.0);
+
+    // Between the middles of the eight cells about it, by how many of those have glass in them.
+    float3 at = local / WS_PANES_CELL;
+    float low = floor(at.z - 0.5), part = at.z - 0.5 - low;
+    float2 uv = at.xy / WS_PANES_SIDE;
+    float2 deep = low + float2(0.0, 1.0);
+    deep = (deep - WS_PANES_SIDE * floor(deep / WS_PANES_SIDE) + axis * WS_PANES_SIDE + 0.5) / (3.0 * WS_PANES_SIDE);
+    float4 sum = lerp(WS_Panes.SampleLevel(WS_WaterSampler, float3(uv, deep.x), 0), WS_Panes.SampleLevel(WS_WaterSampler, float3(uv, deep.y), 0), part);
+
+    // (Past the reach of the net it goes over into what is said of the cells of the grid itself: WS_Lookup.)
+    float3 off = abs(local - ws_sim.xyz);
+    float known = saturate(sum.z * 10.0) * saturate((15.0 - max(off.x, max(off.y, off.z))) / 2.0);
+    return float4(saturate(sum.xy / max(sum.z, 1e-3)), known, saturate(sum.w / max(sum.z, 1e-3)));
+}
+
 float WS_Rain(float3 camRel, float3 geomN, bool terrain, float open, float frost, out float3 lean, out float4 extra)
 {
     lean = float3(0, 0, 0);
@@ -1265,6 +1313,20 @@ float WS_Rain(float3 camRel, float3 geomN, bool terrain, float open, float frost
         // the most; this face shows them thinned to its own share of that (below).
         float facingRain = dot(nL, -flowL) / max(length(flowL), 1e-3);
         float exposure = WS_Meets(facingRain);
+
+        // A pane with something standing before it gets what comes past that. Its drops are those of the water map, which has had less itself where nothing at that place gets
+        // all of the rain: so for them it is this pane's share of that, and a pane that has its place on the map to itself shows the map as it is, drying drops and all.
+        float forDrops = exposure;
+        float openDrops = open;
+        [branch]
+        if (WS_pane.z > 0.0)
+        {
+            float2 ofMap = saturate(WS_pane.xy / max(WS_pane.w, 0.02));
+            forDrops = lerp(exposure, WS_MeetsPast(abs(facingRain), ofMap.x, ofMap.y), WS_pane.z);
+            openDrops = lerp(open, 1.0, WS_pane.z);
+            exposure = lerp(exposure, WS_MeetsPast(abs(facingRain), WS_pane.x, WS_pane.y), WS_pane.z);
+        }
+
         float reached = open * smoothstep(0.0, 0.08, exposure);
         // Shear: how hard the air crossing this surface pulls at the water on it (the same measure the
         // drop simulation uses, here for something as fine as mist). `calm` falls smoothly from 1
@@ -1356,7 +1418,7 @@ float WS_Rain(float3 camRel, float3 geomN, bool terrain, float open, float frost
                 // This face's share of the rain the map was given. (A pane that gets all of it shows the map as it is.)
                 float3 mapsDown = float3(dot(mapX, mapsFlow), dot(mapY, mapsFlow), dot(mapZ, mapsFlow));
                 float along = abs(axis < 0.5 ? mapsDown.x : (axis < 1.5 ? mapsDown.y : mapsDown.z)) / max(length(mapsDown), 1e-3);
-                float rainShare = saturate(exposure / max(WS_Meets(along), 1e-3));
+                float rainShare = saturate(forDrops / max(WS_Meets(along), 1e-3));
                 float less = WS_RainLess(rainShare);
 
                 float2 uv = flat / (ws_simInfo.x * scale);
@@ -1386,7 +1448,7 @@ float WS_Rain(float3 camRel, float3 geomN, bool terrain, float open, float frost
                 float grip = lerp(0.03, 0.14, WS_Noise2(flat * (110.0 / scale), 37.0));
                 float fromDrops = smoothstep(0.02, 0.07, max(here.r, here.a));
                 float fromTrail = smoothstep(grip, grip + 0.05, here.b);
-                float mapped = max(fromDrops, fromTrail) * reached * inside * close * mapsStill;
+                float mapped = max(fromDrops, fromTrail) * openDrops * smoothstep(0.0, 0.08, forDrops) * inside * close * mapsStill;
 
                 // The water's slope from how its height changes to the next pixel. A drop's height
                 // is drawn in proportion to its size, which makes the slope at its rim 1 for every size.
@@ -1923,6 +1985,10 @@ void WS_ApplyGlass(PixelInterface pixel, inout float4 color, out float weight)
             bool farSide = shelterNear.z > 0.5 && (abs(openFar - openNear) > 0.1 ? openFar > openNear : dot(n, ws_flowGround.xyz) > 0.0);
             float3 side = farSide ? -n : n;
             float3 shelter = farSide ? shelterFar : shelterNear;
+
+            // That is of the cells of the grid, with a roof straight above. What really stands in the way of the rain is asked of this pane itself, where it is known.
+            WS_pane = WS_PaneKept(camRel, n);
+            shelter.x = lerp(shelter.x, 1.0 - WS_pane.y, WS_pane.z);
 
             // Rain on glass. Water has no colour of its own; what shows is the scene behind the
             // pane, changed by the water on it in three ways:

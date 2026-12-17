@@ -567,7 +567,7 @@ namespace WeatherSurfaces
 
         // The test controls and amounts of what falls and lands near the camera (WeatherState.Falls.cs).
         public float RainFill, DropsFarLong, DropsHand, DropsAmount, FlakesHand, FlakesAmount, GlassHand, GlassAmount, VisorHand;
-        public bool DropsAuto, FlakesAuto, GlassAuto, VisorAuto, ShelterView;
+        public bool DropsAuto, FlakesAuto, GlassAuto, VisorAuto, ShelterView, GlassShadow;
 
         // The switches.
         public bool FallSpeedAuto, WindDirectionAuto, WindSpeedAuto, RainDropAmountAuto, RainDetailedSurfaces, RainVisor, VisorBreathAuto, RoofShelter, SkyModel, KeepWithWorld,

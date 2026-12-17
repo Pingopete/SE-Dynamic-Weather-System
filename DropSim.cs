@@ -105,6 +105,7 @@ namespace WeatherSurfaces
             // facing this way and that: as long as the map had to say how much rain fell there, one pane's answer held for all of them.
             public bool Even;
             public bool[] Wanted;           // per map (level * 3 + axis), whether anything near reads it; null = all. What is not wanted is not worked out.
+            public PaneShadow Kept;         // what keeps the rain off the glass behind each place of the maps; null: nothing does
             public float Soaked;            // how much rain has fallen on what is out in it, as DropSim.Soaking adds it up: a map that begins anew begins as wet as that has made it
         }
 
@@ -129,6 +130,9 @@ namespace WeatherSurfaces
             public float Landing;       // rain that has arrived but not yet come to a whole drop
             public bool Placed;         // LastX and LastY hold where the square was last step
             public float LastX, LastY, Seeding, SeedingRuns;
+            public float Dense, DenseRuns;      // drops sitting, and running, to a square metre (in its own lengths) where nothing keeps the rain off, as last known
+            public readonly float[] Sizes = new float[128];     // and how large some of them were: for glass that comes into the square when there is nothing in it to go by
+            public int SizesKnown;
             public bool Thin;           // it has gone faster than it could be filled, and is short of drops
             public readonly Drop[] Moving = new Drop[MaxMoving];
             public int MovingCount;
@@ -140,7 +144,8 @@ namespace WeatherSurfaces
                 Used = FreeCount = Count = Cursor = MovingCount = 0;
                 Landing = 0f;
                 Placed = Thin = false;
-                Seeding = SeedingRuns = 0f;
+                Seeding = SeedingRuns = Dense = DenseRuns = 0f;
+                SizesKnown = 0;
             }
         }
 
@@ -363,6 +368,8 @@ float4 PSRub(DropOut i) : SV_Target
         private static Vector3 _fall3;      // unit; zero when rain lands evenly
         private static float _lee;
         private static bool _even;
+        private static float[] _shade, _shadeLate;      // with _even: what of that gets past whatever stands over the glass, place by place, now and lately (PaneShadow.cs); null: all of it
+        private static float _shadeK, _shadeOpen;
         private static float _evenAll, _evenDirect;     // with _even: what Exposure answers everywhere on this map
         private static float _pace = 1f;    // 1 / the level's scale: a drop's real speed, in the level's own lengths
 
@@ -552,6 +559,7 @@ float4 PSRub(DropOut i) : SV_Target
             _fall3 = input.Fall.LengthSquared() > 1e-6f ? Vector3.Normalize(input.Fall) : Vector3.Zero;
             _lee = MathHelper.Clamp(input.Lee, 0f, 1f);
             _even = input.Even;
+            _soaked = input.Soaked;
             _smallGrip = input.SmallGrip;
             _rain = MathHelper.Clamp(input.Amount, 0f, 20f);
             _jag = input.Jag;
@@ -598,6 +606,12 @@ float4 PSRub(DropOut i) : SV_Target
         {
             float scale = Scales[level];
             _centre = Across(input.Camera, axis) / scale;
+            int map = level * 3 + axis;
+            bool kept = input.Even && input.Kept != null && input.Kept.Now(map) != null;
+            _shade = kept ? input.Kept.Now(map) : null;
+            _shadeLate = kept ? input.Kept.Late(map) : null;
+            _shadeOpen = kept ? input.Kept.Open(map) : 1f;
+            _shadeK = scale / PaneShadow.Cell;
             _pace = 1f / scale;
             _axis = axis;
 
@@ -839,7 +853,7 @@ float4 PSRub(DropOut i) : SV_Target
             if (_even)
             {
                 direct = _evenDirect;
-                return _evenAll;
+                return _shade == null ? _evenAll : _evenAll * Shade(_shade, x, y);
             }
 
             direct = 1f;
@@ -858,6 +872,21 @@ float4 PSRub(DropOut i) : SV_Target
 
             return Meets(facing, out direct);
         }
+
+        // How much of it gets past what stands over the glass there, 0 to 1: between the middles of the four cells of the net round about.
+        private static float Shade(float[] shade, float x, float y)
+        {
+            const int last = PaneShadow.Side - 1;
+            float ax = x * _shadeK - 0.5f, ay = y * _shadeK - 0.5f;
+            int ix = (int)Math.Floor(ax), iy = (int)Math.Floor(ay);
+            ax -= ix;
+            ay -= iy;
+            int x0 = ix & last, x1 = (ix + 1) & last, y0 = (iy & last) * PaneShadow.Side, y1 = ((iy + 1) & last) * PaneShadow.Side;
+            return (shade[x0 + y0] * (1f - ax) + shade[x1 + y0] * ax) * (1f - ay) + (shade[x0 + y1] * (1f - ax) + shade[x1 + y1] * ax) * ay;
+        }
+
+        // How much a drop loses to the air in a second where so much of the rain gets to it: out of the rain it dries as it does when the rain is over.
+        private static float DriesAt(float shade) => shade >= 0.2f ? _dry : Math.Max(_dry, 0.00025f * (1f - shade * 5f));
 
         // The same for a face that meets the fall at this angle (1 square on, 0 side on, -1 turned away). The shader has the same sum (WS_Meets in Overlay.hlsli): keep the two alike.
         private static float Meets(float facing, out float direct)
@@ -937,7 +966,7 @@ float4 PSRub(DropOut i) : SV_Target
 
                 // It leaves water behind in its trail and shrinks; thin air boils it off; fast air
                 // tears it off.
-                d.R -= seconds * (speed * 0.0008f + _dry + _boil + 0.03f * d.Torn * d.Torn);
+                d.R -= seconds * (speed * 0.0008f + (_shade == null ? _dry : DriesAt(Shade(_shade, d.X, d.Y))) + _boil + 0.03f * d.Torn * d.Torn);
 
                 // It takes up every sitting drop it touches.
                 for (int guard = 0; guard < 4; guard++)
@@ -979,6 +1008,7 @@ float4 PSRub(DropOut i) : SV_Target
             // (How much of that rain reaches this drop goes by the surface it is on: see Exposure.)
             float swell = since * 0.003f * _maxR * _falling * _rain;
             float loss = since * (_dry + _boil);
+            bool shaded = _shade != null && _shadeOpen < 0.9999f;
 
             for (int n = 0; n < visit; n++)
             {
@@ -994,7 +1024,11 @@ float4 PSRub(DropOut i) : SV_Target
                 // It swells while it rains and dries when it does not.
                 // And it loses a little to the air all the time, the more the smaller it is: in light
                 // rain the smallest drops dwindle and go while the larger ones still grow.
-                r = Math.Min(_maxR, r + swell * Exposure(x, y, out _) - loss - since * 0.000003f * (0.0015f / r));
+                // (And where something keeps the rain off, it does not swell and dries.)
+                float gets = Exposure(x, y, out _);
+                if (shaded)
+                    loss = since * (DriesAt(gets / Math.Max(_evenAll, 1e-3f)) + _boil);
+                r = Math.Min(_maxR, r + swell * gets - loss - since * 0.000003f * (0.0015f / r));
 
                 if (r < MinRadius || Math.Abs(x - _centre.X) > _set.Reach || Math.Abs(y - _centre.Y) > _set.Reach)
                 {
@@ -1045,10 +1079,35 @@ float4 PSRub(DropOut i) : SV_Target
             // along the edge it moved towards in y, across what the first does not cover.
             float ax = Math.Min(Math.Abs(dx), side), ay = Math.Min(Math.Abs(dy), side);
             float areaX = ax * side, areaY = (side - ax) * ay, area = areaX + areaY;
-            if (area <= 0f || plane.Used <= 0)
+            // (As many as where nothing keeps the rain off, and then each only with the chance that the rain has had there: the rest of the square may lie
+            // under a roof and hold hardly any, and the glass that comes into it be out in the rain, or the other way about.)
+            if (_shade == null)
+            {
+                plane.Dense = plane.Count / (side * side);
+                plane.DenseRuns = plane.MovingCount / (side * side);
+            }
+            else if (_shadeOpen > 0.3f && plane.Count > 200)
+            {
+                plane.Dense = plane.Count / (side * side * _shadeOpen);
+                plane.DenseRuns = plane.MovingCount / (side * side * _shadeOpen);
+                for (int n = 0; n < 2; n++)
+                {
+                    float one = plane.R[Rng.Next(plane.Used)];
+                    if (one > 0f)
+                        plane.Sizes[plane.SizesKnown < plane.Sizes.Length ? plane.SizesKnown++ : Rng.Next(plane.Sizes.Length)] = one;
+                }
+            }
+
+            if (area <= 0f)
                 return;
 
-            plane.Seeding += plane.Count / (side * side) * area;
+            // (With nearly all of the square under a roof there is nothing to count: it is reckoned, now and then.)
+            if (_shade != null && _shadeOpen <= 0.3f && (plane.Dense <= 0f || (_set.Frame & 63) < 2))
+                Reckon(plane);
+            if (plane.Dense <= 0f)
+                return;
+
+            plane.Seeding += plane.Dense * area;
             int seed = (int)plane.Seeding;
             plane.Seeding -= seed;
             if (seed > MostSeeded)
@@ -1060,9 +1119,14 @@ float4 PSRub(DropOut i) : SV_Target
             for (int n = 0; n < seed; n++)
             {
                 InStrip(ax, ay, areaX, area, dx, dy, out float x, out float y);
+                if (_shadeLate != null && Rng.NextDouble() >= Shade(_shadeLate, x, y))
+                    continue;
+
                 float r = 0f;
-                for (int tries = 0; tries < 4 && r <= 0f; tries++)
+                for (int tries = 0; tries < 4 && r <= 0f && (_shade == null || plane.Count > 200); tries++)
                     r = plane.R[Rng.Next(plane.Used)];
+                if (r <= 0f && _shade != null && plane.SizesKnown > 0)
+                    r = plane.Sizes[Rng.Next(plane.SizesKnown)];
                 if (r <= 0f || Touching(plane, x, y, r) >= 0)
                     continue;
 
@@ -1072,13 +1136,15 @@ float4 PSRub(DropOut i) : SV_Target
 
             // And its share of running ones. (With sitting drops alone nothing cleared the new glass until some of its own had let go: walking along a
             // row of windows one saw half as many drops again as standing before them, and hardly a drip.)
-            plane.SeedingRuns += plane.MovingCount / (side * side) * area;
+            plane.SeedingRuns += plane.DenseRuns * area;
             int runs = Math.Min((int)plane.SeedingRuns, 400);
             plane.SeedingRuns -= (int)plane.SeedingRuns;
-            for (int n = 0, had = plane.MovingCount; n < runs && plane.MovingCount < MaxMoving; n++)
+            for (int n = 0, had = plane.MovingCount; n < runs && had > 0 && plane.MovingCount < MaxMoving; n++)
             {
                 Drop d = plane.Moving[Rng.Next(had)];
                 InStrip(ax, ay, areaX, area, dx, dy, out d.X, out d.Y);
+                if (_shadeLate != null && Rng.NextDouble() >= Shade(_shadeLate, d.X, d.Y))
+                    continue;
                 d.Phase = (float)Rng.NextDouble();
                 d.KinkLeft = 0f;
                 plane.Moving[plane.MovingCount++] = d;
@@ -1574,6 +1640,7 @@ float4 PSRub(DropOut i) : SV_Target
             _set = null;
             _instances = _laid = null;
             _passed = null;
+            _shade = _shadeLate = null;
             _flat = null;
         }
 

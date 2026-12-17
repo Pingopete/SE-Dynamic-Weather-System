@@ -45,6 +45,7 @@ namespace WeatherSurfaces
                 public Vector3 Box, Up;             // how many cells it is each way; back up the fall, in its cells, the longest of the three 1
                 public Vector3 Past;                // how the fall comes past it, in the frame asked in
                 public int AtX, LastX, LastY, LastZ;
+                public long Id;
             }
 
             private struct Map
@@ -88,6 +89,7 @@ namespace WeatherSurfaces
                     LayGrid(its ? MatrixD.Identity : toWorld * grid.WorldInv, grid, out one.X, out one.Y, out one.Z);
                     one.Box = new Vector3(grid.Dims.X, grid.Dims.Y, grid.Dims.Z);
                     one.AtX = grid.AtX;
+                    one.Id = grid.Id;
                     one.LastX = grid.Dims.X - 1;
                     one.LastY = grid.Dims.Y - 1;
                     one.LastZ = grid.Dims.Z - 1;
@@ -182,7 +184,67 @@ namespace WeatherSurfaces
                 return turned ? through : through * MathHelper.Clamp(-10f * Vector3.Dot(normal, past) / Math.Max(past.Length(), 1e-3f), 0f, 1f);
             }
 
-            private bool PastGround(in Vector3 place, in Vector3 normal)
+            /// <summary>Whether the blocks of this grid are known here (an entity id).</summary>
+            public bool Knows(long id)
+            {
+                for (int n = 0; n < _grids.Length; n++)
+                    if (_grids[n].Id == id)
+                        return true;
+                return false;
+            }
+
+            /// <summary>
+            /// The same for something that comes another way: `goes` is how it goes past the frame asked in, metres a second (Goes is how the fall itself does), and what
+            /// another grid meets is that with the same turn in it. `further`: it begins a part further out from the face, for lines that go nearly along a
+            /// slanting one: that is known here as steps, and such a line would touch them. A face turned away counts like any other. The ground is asked along the fall.
+            /// </summary>
+            public float ReachesBy(Vector3 place, Vector3 normal, Vector3 goes, bool further)
+            {
+                if (!Any)
+                    return 1f;
+                if (!PastGround(place, normal))
+                    return 0f;
+                Vector3 turn = goes - Goes;
+                float through = 1f;
+                for (int n = 0; n < _grids.Length && through > 0f; n++)
+                {
+                    One one = _grids[n];
+                    Vector3 up = -(one.Past + turn);
+                    one.Up = new Vector3(one.X.X * up.X + one.X.Y * up.Y + one.X.Z * up.Z, one.Y.X * up.X + one.Y.Y * up.Y + one.Y.Z * up.Z, one.Z.X * up.X + one.Z.Y * up.Y + one.Z.Z * up.Z);
+                    float most = one.Up.AbsMax();
+                    one.Up = most < 1e-6f ? Vector3.Zero : one.Up / most;
+                    float x = Row(one.X, place), y = Row(one.Y, place), z = Row(one.Z, place);
+                    if (x > -0.4f && y > -0.4f && z > -0.4f && x < one.Box.X + 0.4f && y < one.Box.Y + 0.4f && z < one.Box.Z + 0.4f)
+                    {
+                        var leaves = new Vector3(one.X.X * normal.X + one.X.Y * normal.Y + one.X.Z * normal.Z, one.Y.X * normal.X + one.Y.Y * normal.Y + one.Y.Z * normal.Z, one.Z.X * normal.X + one.Z.Y * normal.Y + one.Z.Z * normal.Z);
+                        leaves.Normalize();
+                        x += leaves.X * 0.03125f;
+                        y += leaves.Y * 0.03125f;
+                        z += leaves.Z * 0.03125f;
+                        leaves *= 0.125f;
+                        for (int k = 0; k < 3 && LevelAt(one, x, y, z) > 0; k++)
+                        {
+                            x += leaves.X;
+                            y += leaves.Y;
+                            z += leaves.Z;
+                        }
+
+                        if (further && LevelAt(one, x + leaves.X, y + leaves.Y, z + leaves.Z) == 0)
+                        {
+                            x += leaves.X;
+                            y += leaves.Y;
+                            z += leaves.Z;
+                        }
+                    }
+
+                    through *= 1f - OnLine(one, x, y, z);
+                }
+
+                return through;
+            }
+
+            /// <summary>Past the ground alone, along the fall. (A way with no map of the ground says yes to everything.)</summary>
+            public bool PastGround(in Vector3 place, in Vector3 normal)
             {
                 bool past;
                 if (_fine.High != null && On(_fine, place, normal, out past))

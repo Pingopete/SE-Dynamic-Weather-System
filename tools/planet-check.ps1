@@ -249,7 +249,7 @@ Write-Output "Who reads the strength as it is set and the air as the game has it
 $may = @{
     "WeatherState.cs" = "works them out"; "Commands.cs" = "sets the strength, and says it"; "WsMenu.cs" = "its sliders, and what it says"
     "SettingsTable.cs" = "keeps the strength set by hand"; "Sky.cs" = "a made-up day to take the constants of (DumpGame)"
-    "OverlayCheck.cs" = "a check"; "NoAirCheck.cs" = "a check"; "ConditionsCheck.cs" = "a check"; "GroundCheck.Snow.cs" = "a check"
+    "OverlayCheck.cs" = "a check"; "NoAirCheck.cs" = "a check"; "ConditionsCheck.cs" = "a check"; "GroundCheck.Snow.cs" = "a check"; "ShelterCheck.Shadow.cs" = "a check"; "WindowCheck.cs" = "a check"
 }
 $root = Join-Path $PSScriptRoot ".."
 foreach ($file in (Get-ChildItem $root -Filter *.cs | Sort-Object Name)) {
