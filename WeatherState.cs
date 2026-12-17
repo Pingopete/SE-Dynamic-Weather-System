@@ -483,6 +483,8 @@ namespace WeatherSurfaces
         public static float RainStreakGrow = 2.2315f;    // how wide far drops are drawn: a scale on the least width a drop is given for its distance (1 = about a pixel)
         public static float RainStreaksAround;      // how many falling drops are being drawn round the camera just now (a scale; 0 = none anywhere near)
         public static float RainStreakFar = 75.2509f;   // how far off falling drops are drawn, metres
+        public static float RainStreakClose = 5f;       // out to how far from you every falling drop is drawn, metres; further off there are fewer and fewer
+        public static float RainStreakCrowd = 1f;       // and how many times as many of them there are out to there
         public static float VisorShake = 1.7556f;        // how much the air going past shakes the visor (0 = not at all)
 
         /// <summary>How far out of focus the water and grime on the visor are (the eye is set on the world beyond). 0 = sharp.</summary>

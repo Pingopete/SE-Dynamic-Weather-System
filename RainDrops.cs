@@ -40,10 +40,14 @@ namespace WeatherSurfaces
         private const int WideX = 64, WideY = 36;
 
         /// <summary>The most drops that are ever drawn at once, and the most lots of places that are looked at for them.</summary>
-        internal const int DropsMost = 1 << 20, LotsMost = 65535;
+        internal const int DropsMost = 1 << 21, LotsMost = 65535;
 
         // And the most of those so near that they are large enough to be looked at: they are kept apart and drawn last, so that no far speck is seen in front of them.
         private const int NearMost = 1 << 17;
+
+        // Of the room for drops, what the rain out to `NearTo` and beyond it may take up; the rest is for the crowd close by that the setting for dense rain puts on top of it (CloseTo). So
+        // however far that reaches, the far drops stay as they were. And how many places may be looked at for it: most of them, in the outer half, hold nothing.
+        private const double RoomFar = 0.88 * (1 << 20), RoomClose = 0.88 * (DropsMost - (1 << 20)), PlacesClose = 5.5e6;
         private const double NearIs = 8.0;      // metres
 
         // How many drops there are to a cubic metre near the camera in the heaviest rain, for each one of the setting; how many times as many flakes; and how far out that
@@ -76,6 +80,8 @@ namespace WeatherSurfaces
         {
             public float Many;              // how many, in the heaviest rain (the setting, eased)
             public float Flakes;            // how much of what falls is snow, 0 to 1
+            public float Close;             // out to how far from the camera every drop is there, metres (the setting for dense rain; `NearTo` at the least)
+            public float Crowd;             // and how many times as many there are out to there (1: no more than the setting for how many has it)
             public float Size, Shown, Grows, Far;   // how thick, how strongly they show, how wide far ones are drawn (1: about a pixel), how far off they are drawn, metres
             public float Length;            // how long a drop is drawn, as the setting has it
             public float FarLong;           // how long at the most one further off is drawn, as a share of how far a drop going by is really seen drawn out (0: as Length has it, however far off); and how much light it is given of its own (DropThere)
@@ -165,7 +171,7 @@ namespace WeatherSurfaces
         // (So the buffer is never full, and nothing has to be left out by chance from frame to frame: what gives way is the far drops, all of them a little.)
         private static double FullTo(double near, double far, double view)
         {
-            double room = DropsMost * 0.88;
+            double room = RoomFar;
             double low = 0.05, high = Math.Min(NearTo, far);
             Func<double, double> seen = d => view * near * (d * d * d / 3.0 + d * d * Math.Max(far * 0.92 - d, 0.0));
             if (seen(high) <= room)
@@ -182,6 +188,49 @@ namespace WeatherSurfaces
             return low;
         }
 
+        // How many drops one drop stands for at a distance, as the side of a square: 1 out to `close`, where every drop is there. From twice that on as if the full number had gone out to `full` and no
+        // further, and between the two it goes over evenly. (With `close` at `full` it is one line all the way: the square of the distance.)
+        private static double Stands(double d, double full, double close)
+        {
+            return d <= close ? 1.0 : d < 2.0 * close ? Math.Pow(d / close, Steep(full, close)) : d / full;
+        }
+
+        private static double Steep(double full, double close)
+        {
+            return Math.Log(2.0 * close / full, 2.0);
+        }
+
+        // Out to how far the full number is drawn when the setting asks for more of it than `full`: as far as asked, or as far as its own room goes.
+        private static double CloseTo(double near, double full, double asked, double far, double view)
+        {
+            double high = Math.Min(asked, far * 0.45), low = full;
+            if (high <= full * 1.001 || near <= 0.0)
+                return full;
+            Func<double, bool> fits = close =>
+            {
+                double more = 0.0, step = (2.0 * close - full) / 64.0;
+                for (double d = full + 0.5 * step; d < 2.0 * close; d += step)
+                {
+                    double stands = Stands(d, full, close);
+                    more += (1.0 / (stands * stands) - full * full / (d * d)) * d * d * step;
+                }
+
+                return view * near * more <= RoomClose && view * near * 8.0 * close * close * close / 3.0 <= PlacesClose;
+            };
+            if (fits(high))
+                return high;
+            for (int n = 0; n < 16; n++)
+            {
+                double mid = 0.5 * (low + high);
+                if (fits(mid))
+                    low = mid;
+                else
+                    high = mid;
+            }
+
+            return low;
+        }
+
         // How much of the sphere round the eye is in the picture, as a solid angle (and a little over, for drops that reach into it from the sides).
         private static double InView(Vector2 lens)
         {
@@ -191,14 +240,14 @@ namespace WeatherSurfaces
         // How much of a line of sight drops so many, so wide, so long and so strong cover between here and as far as they are drawn, one behind another: 1 is as much as there is of it.
         // And how many times over the picture is drawn upon for them (`lays`): by their strips whole, with the pixel more that the card goes over along their edges, and as long as a line that lies any way is seen on the mean.
         // (Added up in steps that grow with the distance; a drop's shape covers half of its strip.)
-        private static double Covers(double near, double full, double far, double own, double least, double pixel, double length, double longest, double shown, double stronger, out double lays)
+        private static double Covers(double near, double full, double fullNow, double close, double far, double own, double least, double pixel, double length, double longest, double shown, double stronger, out double lays)
         {
             double sum = 0.0, grows = 1.15;
             lays = 0.0;
             for (double d = 0.4; d < far; d *= grows)
             {
-                double longer = Math.Max(Math.Min(least * d / own, longest / length), 1.0), stands = Math.Max(d / full, 1.0), wide = Math.Max(own, least * d * Math.Pow(longer, -0.3)), shows = Math.Min(Math.Min(own / wide * stands * stands * stronger, 1.0) * 0.7 * shown, 1.0) / Math.Sqrt(longer);
-                double fades = MathHelper.Clamp((float)((1.0 - d / far) / 0.22), 0f, 1f), each = near / (stands * stands) * d * (grows - 1.0), edge = pixel * d;
+                double longer = Math.Max(Math.Min(least * d / own, longest / length), 1.0), stands = Math.Max(d / full, 1.0), there = Stands(d, fullNow, close), wide = Math.Max(own, least * d * Math.Pow(longer, -0.3)), shows = Math.Min(Math.Min(own / wide * stands * stands * stronger, 1.0) * 0.7 * shown, 1.0) / Math.Sqrt(longer);
+                double fades = MathHelper.Clamp((float)((1.0 - d / far) / 0.22), 0f, 1f), each = near / (there * there) * d * (grows - 1.0), edge = pixel * d;
                 double along = length * longer;      // (DropFar in the shader)
                 sum += each * wide * (along + wide) * shows * fades;
                 lays += each * (2.0 * wide + edge) * (0.8 * along + 2.0 * wide + edge);
@@ -211,7 +260,15 @@ namespace WeatherSurfaces
         {
             frame = new Frame();
             float flakes = MathHelper.Clamp(want.Flakes, 0f, 1f), far = Math.Max(want.Far, 10f);
-            double near = Math.Max(want.Many, 0f) * Near * (1.0 + (Flakier - 1.0) * flakes), view = InView(want.Lens), full = FullTo(near, far, view);
+            double near = Math.Max(want.Many, 0f) * Near * (1.0 + (Flakier - 1.0) * flakes), view = InView(want.Lens), full = FullTo(near, far, view), fullNow = full, close = full;
+            // (More of them close by, and further out: so many times as many, with the far ones as they were. Far off there are near * full * full to the square of the distance, so that stays what it is.)
+            double crowd = MathHelper.Clamp(want.Crowd, 1f, 10f);
+            if (crowd > 1.001 || want.Close > NearTo * 1.001)
+            {
+                near *= crowd;
+                fullNow = full / Math.Sqrt(crowd);
+                close = CloseTo(near, fullNow, Math.Max(want.Close, full), far, view);
+            }
 
             // How a drop goes past the camera: its own way less the camera's.
             Vector3 past = _flow - _speed;
@@ -238,7 +295,7 @@ namespace WeatherSurfaces
             double covers = 0.0;
             for (int again = 0; again < 2; again++)
             {
-                covers = Covers(rain, full, far, dropWide, least, pixel, drop, longest, want.Shown * fainter, stronger, out double lays) + Covers(snow, full, far, flakeWide, least, pixel, flake, flake, want.Shown * fainterFlakes, stronger, out double more);
+                covers = Covers(rain, full, fullNow, close, far, dropWide, least, pixel, drop, longest, want.Shown * fainter, stronger, out double lays) + Covers(snow, full, fullNow, close, far, flakeWide, least, pixel, flake, flake, want.Shown * fainterFlakes, stronger, out double more);
                 _lays = lays + more;
                 double left = Math.Min(LaysMost / Math.Max(_lays, 1e-6), 1.0);
                 if (left > 0.999)
@@ -263,15 +320,17 @@ namespace WeatherSurfaces
             // again if there are drops enough to fill them: smaller bricks fit the view better, and fewer places are looked
             // at in vain). Each level's bricks are twice the last's, but none so large that the rain map's own coarse
             // places could miss what is in them.
-            double first = Math.Pow(2.0, Math.Floor(Math.Log(full / 2.0, 2.0)));
-            if (0.75 * near * Math.Pow(first * 0.5, 3.0) >= 96.0)
+            // (The first level holds all that is given up between `close` and twice that, the others what goes on further: with no dense rain asked for that is three in four, and a quarter of what is left each time.)
+            double further = fullNow * fullNow / (close * close), steep = Steep(fullNow, close);
+            double first = Math.Pow(2.0, Math.Floor(Math.Log(close / 2.0, 2.0)));
+            if ((1.0 - 0.25 * further) * near * Math.Pow(first * 0.5, 3.0) >= 96.0)
                 first *= 0.5;
-            int levels = MathHelper.Clamp(1 + (int)Math.Ceiling(Math.Log(Math.Max(far / full, 1.0), 2.0)), 1, Levels);
+            int levels = MathHelper.Clamp(1 + (int)Math.Ceiling(Math.Log(Math.Max(far / close, 1.0), 2.0)), 1, Levels);
             frame.LevelCount = _levelsNow = levels;
             for (int n = 0; n < levels; n++)
             {
-                double gone = full * Math.Pow(2.0, n), reach = Math.Min(2.0 * gone, far);
-                double side = first * Math.Pow(2.0, Math.Ceiling(Math.Log(reach / (2.0 * full), 2.0) - 1e-6));
+                double gone = close * Math.Pow(2.0, n), reach = Math.Min(2.0 * gone, far);
+                double side = first * Math.Pow(2.0, Math.Ceiling(Math.Log(reach / (2.0 * close), 2.0) - 1e-6));
                 var brick = new Vector3D(Math.Floor(_at.X / side), Math.Floor(_at.Y / side), Math.Floor(_at.Z / side));
                 frame.Brick[n * 4] = (int)(long)brick.X;
                 frame.Brick[n * 4 + 1] = (int)(long)brick.Y;
@@ -282,7 +341,8 @@ namespace WeatherSurfaces
                 frame.Here[n * 4 + 3] = (float)side;
                 frame.Reach[n * 4] = (float)gone;
                 frame.Reach[n * 4 + 1] = (float)reach;
-                frame.Reach[n * 4 + 2] = (float)(0.75 * near * Math.Pow(0.25, n) * side * side * side);
+                frame.Reach[n * 4 + 2] = (float)((n == 0 ? 1.0 - 0.25 * further : 0.75 * further * Math.Pow(0.25, n)) * near * side * side * side);
+                frame.Reach[n * 4 + 3] = (float)(n == 0 ? steep : 1.0);
             }
         }
 
@@ -575,6 +635,8 @@ namespace WeatherSurfaces
                 Shown = data.Falls3.Y,
                 Grows = _fallsUp.W,
                 Far = _fallsAt.W,
+                Close = Materials.Seen(Resolved.Now, _flakes, m => m.Close),
+                Crowd = Materials.Seen(Resolved.Now, _flakes, m => m.Crowd),
                 Length = Resolved.Now.RainStreakLength,
                 FarLong = Resolved.Now.DropsFarLong,
                 Lens = new Vector2(data.Lens.X, data.Lens.Y),
