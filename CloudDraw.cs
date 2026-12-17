@@ -45,7 +45,7 @@ namespace WeatherSurfaces
         private static class CloudDraw
         {
             /// <summary>The views of drawShow, in the menu's order.</summary>
-            public static readonly string[] ShowNames = { "Off: the cloud", "Near rays blue, map orange", "Far cloud's distances (test)", "Far cloud alone (test)", "Map off", "No new photographs" };
+            public static readonly string[] ShowNames = { "Off: the cloud", "Near rays blue, map orange", "Cloud both have (test)", "Far cloud alone (test)", "Map off", "No new photographs" };
 
             /// <summary>The line under the menu's rows.</summary>
             public static string Said = "The new drawing of the cloud is off.";
@@ -263,6 +263,10 @@ namespace WeatherSurfaces
                     MapPass(c, () =>
                     {
                         _map.Put(c);
+                        // (The far picture asks the cut what the near rays have twice: MapTwice.)
+                        c.PixelShader.SetConstantBuffer(DrawContract.ConstantsSlot, _numbers);
+                        c.PixelShader.SetShaderResource(DrawContract.SlotCut, _cutSee);
+                        c.PixelShader.SetShaderResource(DrawContract.SlotCutNearest, _cutNearestSee);
                         _map.Lay(c);
                     });
                 }

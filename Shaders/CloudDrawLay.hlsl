@@ -9,7 +9,7 @@
 // It ends in PSDraw's own tail, so the rain, the air and the drops are laid as they always were.)
 
 Texture2D<float4> FarLight : register(t68);         // the map's far picture: light (amounts already through WalkTint) and hides, both times hides; added up by leaf weight
-Texture2D<float4> FarDistance : register(t69);      // hides x first, hides x middle, km from the camera now; where the pixel's own photograph begins (1000/S3) x weight, weight
+Texture2D<float4> FarDistance : register(t69);      // hides x first, hides x middle, km from the camera now; what share its own photograph has of what the near rays have twice (MapTwice) x weight, weight
 Texture2D<float4> DrawCutSum : register(t79);       // (PSCutFill alone) the leaves as the map added them up into the lattice
 Texture2D<float4> DrawCutMost : register(t80);      // (PSCutFill alone) the nearest beginning of them, 1000/S3 and 1000/S1, and the furthest, less than nothing
 
@@ -100,10 +100,9 @@ void LayFar(float2 pos, float2 uv, float3 dir, float solid, float4 past, inout f
     // (DEBUG, the joiner: drawShow 2 says why: red, no far cloud here; green, all of it behind something solid; blue, laid; white, not finite.)
     [branch] if (cutUse.w > 1.5 && cutUse.w < 2.5)
     {
-        // (R: ripe; G: the share in front of something solid (1: nothing solid); B: far.a. All 0 where not finite.)
-        float2 dd = FarDistance.Load(px).xy * 1000.0 / max(far.a, 1e-6);
-        float upTo = solid < 1e8 ? (dd.x < solid ? OneUpTo(dd.x, max(dd.y, dd.x), far.a, solid) : 0.0) : 1.0;
-        cloud = any(!isfinite(far)) ? 0.0 : float4(saturate(dd.x / min(solid, 2e5)), saturate(dd.y / min(solid, 2e5)), upTo, 1.0);
+        // (Changed the night of 16 December: red, what share of what the near rays have twice this pixel's photograph has; green, how much they have twice; blue, how much of the far cloud shows.)
+        float4 tells = FarDistance.Load(px);
+        cloud = float4(tells.z / max(tells.w, 1e-4), past.z, past.y, 1.0);
         return;
     }
     // (DEBUG, the joiner: drawShow 3, the far cloud's own colour, as if it hid everything, and red where there is none.)
@@ -116,9 +115,8 @@ void LayFar(float2 pos, float2 uv, float3 dir, float solid, float4 past, inout f
         return;
     float4 told = FarDistance.Load(px);
     float2 at = told.xy * 1000.0 / far.a;      // first, middle (m)
-    // Where this pixel's own photograph begins, between the furthest of those round about (0) and the nearest (1): so much of what the near rays have of it already is taken back.
-    float furthest = CutAt(pos).x * 1000.0, nearest = CutNearest(pos).x * 1000.0, mine = told.z / max(told.w, 1e-4);
-    float nearer = nearest > furthest * 1.002 ? saturate((mine - furthest) / (nearest - furthest)) : 0.0;
+    // Near a border of photographs that begin at different distances the near rays have some of what this pixel's has: so much is taken back.
+    float nearer = saturate(told.z / max(told.w, 1e-4));
     float4 f = float4(far.rgb * (min(far.a, 1.0) / far.a), min(far.a, 1.0)) * saturate(lerp(past.x, past.y, nearer));
     f *= saturate(1.0 - past.z * nearer / max(f.a, 1e-4));
     [branch] if (solid < 1e8)

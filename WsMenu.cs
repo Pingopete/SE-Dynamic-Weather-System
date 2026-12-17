@@ -934,7 +934,7 @@ namespace WeatherSurfaces
             AddSlider(ref y, "Fixed change distance (km, 0: off)", 0f, 50f, 1, () => WeatherState.DrawFixed, v => WeatherState.DrawFixed = v, 0f, null,
                 "For trying things: the map draws all cloud beyond this many kilometres and the fresh lines of sight all cloud nearer than a third of it, mixing the two between. 0: the change goes by how fast each piece of cloud slides past you, as the slider above sets it.");
             AddDropdown(ref y, "Show who draws what", Sky.DrawShowNames, () => WeatherState.DrawShow, v => WeatherState.DrawShow = v,
-                "For looking at how the new drawing works. Off: the cloud as it is. Near blue, map orange: the cloud coloured by who drew it. The two test views show the far cloud alone: how far off it is against what stands in front of it, or its own colour. Map off: the fresh lines of sight draw all of it. No new photographs: the map keeps what it has.");
+                "For looking at how the new drawing works. Off: the cloud as it is. Near blue, map orange: the cloud coloured by who drew it. The two test views are for finding faults: where the map and the fresh lines both have the same cloud, and the far cloud alone. Map off: the fresh lines of sight draw all of it. No new photographs: the map keeps what it has.");
             MyGuiControlLabel drawn = Label(string.Empty, new Vector2(Left, y), 0.48f, "White");
             drawn.OriginAlign = MyGuiDrawAlignEnum.HORISONTAL_LEFT_AND_VERTICAL_TOP;
             Add(drawn);

@@ -203,6 +203,7 @@ namespace WeatherSurfaces
                 double jumps = 0, apart = 0, error = 0, shimmer = 0;
                 double most = 0, mostApart = 0;
                 int worst = 0, worstApart = 0;
+                int[] heat = new int[squares], heatApart = new int[squares];
                 while (pictures < Math.Min(truth.Pictures, seen.Pictures) && truth.Next(a) && seen.Next(b))
                 {
                     double sum = 0, moved = 0;
@@ -233,7 +234,12 @@ namespace WeatherSurfaces
                         for (int x = 0; x < sx; x++)
                         {
                             int n = x + y * sx;
-                            if (pictures > 0 && Math.Abs(off[n] - was[n]) > 4f) jumped++;
+                            if (pictures > 0 && Math.Abs(off[n] - was[n]) > 4f)
+                            {
+                                jumped++;
+                                heat[n]++;
+                            }
+
                             if (x == 0 || y == 0 || x == sx - 1 || y == sy - 1) continue;
                             int k = 0;
                             float low = real[n], high = real[n];
@@ -248,7 +254,11 @@ namespace WeatherSurfaces
 
                             if (high - low > 20f) continue;
                             Array.Sort(round);
-                            if (Math.Abs(off[n] - 0.5f * (round[3] + round[4])) > 5f) stood++;
+                            if (Math.Abs(off[n] - 0.5f * (round[3] + round[4])) > 5f)
+                            {
+                                stood++;
+                                heatApart[n]++;
+                            }
                         }
 
                     double j1000 = jumped * 1000.0 / squares, s1000 = stood * 1000.0 / squares;
@@ -268,6 +278,17 @@ namespace WeatherSurfaces
                     swap = fineWas; fineWas = fine; fine = swap;
                     pictures++;
                 }
+
+                // (Where it was, for whoever looks for the cause: a small picture beside the file, a pixel for a square, jumps above and standing apart below, the brighter the more often.)
+                if (lines)
+                    using (var map = new FileStream(Path.ChangeExtension(seenPath, ".pgm"), FileMode.Create))
+                    {
+                        byte[] head = Encoding.ASCII.GetBytes("P5 " + sx + " " + 2 * sy + " 255\n");
+                        map.Write(head, 0, head.Length);
+                        foreach (int[] of in new[] { heat, heatApart })
+                            foreach (int one in of)
+                                map.WriteByte((byte)Math.Min(one * 12, 255));
+                    }
 
                 double many = Math.Max(pictures - 1, 1);
                 said.AppendFormat(inv, "{0} pictures, {1} squares: JUMP {2:0.00} of 1,000 squares a picture (worst {3:0.0}, picture {4}); STAND APART {5:0.00} of 1,000 (worst {6:0.0}, picture {7}); off by {8:0.00} steps, changing by {9:0.00} a picture",

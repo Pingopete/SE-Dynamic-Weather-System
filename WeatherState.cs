@@ -398,7 +398,7 @@ namespace WeatherSurfaces
         public static float DrawDetail = 1f;        // how much work the new way may do, in proportion: 1 = what today's draw scale 8 takes beside a cloud
         public static float DrawSlide = 1f;         // how near the map comes: 1 = where a piece of cloud would slide a pixel between two photographs; more: nearer
         public static float DrawFixed = 0f;         // the change at this distance instead, km (0: by itself, by how fast each piece slides)
-        public static int DrawShow = 0;             // 0 the cloud; 1 who draws (near blue, map orange); 2 the far cloud's distances against what is solid (red first, green middle, blue the share left); 3 the far cloud alone; 4 the map off; 5 no new photographs
+        public static int DrawShow = 0;             // 0 the cloud; 1 who draws (near blue, map orange); 2 near borders of photographs: what the map and the near rays both have (green), the photograph's share of it (red), how much far cloud shows (blue); 3 the far cloud alone; 4 the map off; 5 no new photographs
         public static float CloudScale = 5.7879f;        // the walk is done on a picture this many times smaller each way
         public static float CloudFrames = 1f;      // frames the kept picture is built up over
         public static float SkySteps = 128f;         // steps along each line of sight through the cloud

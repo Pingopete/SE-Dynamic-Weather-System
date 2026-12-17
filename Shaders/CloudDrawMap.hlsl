@@ -13,6 +13,7 @@
 // Every pixel belongs to exactly one leaf: which one is decided by ONE sum that is the same for every leaf (Mine), so leaves
 // are added into the picture without seams, holes or doubled pixels.
 
+#include "CloudDraw.hlsl"
 #include "CloudDrawMapLine.hlsl"
 
 // The map's own small constants (only its own passes read them).
@@ -148,7 +149,18 @@ bool MapPixel(MapLeaf l, float4 at, float2 size, out float3 d, out float tb, out
 
 // ---------------------------------------------------------------- the far picture
 
-struct MapFarOut { float4 light : SV_Target0; float4 dist : SV_Target1; };       // (dist: hides x first, hides x middle, where this pixel's photograph begins (1000/S3) x weight, weight)
+// Where photographs that begin at different distances meet, the near rays go as far as the furthest of them and tell how much of that one that begins the nearest has as well (NearGives). How much of THAT a
+// photograph has which begins at `begins` (1000/S3) goes by where its cloud stands, `t` metres off: its share of the cloud there less the furthest's, against the nearest's less the furthest's.
+float MapTwice(float2 px, float begins, float t)
+{
+    float2 furthest = CutAt(px).xy, nearest = CutNearest(px);
+    [branch] if (nearest.x <= furthest.x * 1.002)
+        return 0.0;
+    float along = saturate((begins * 0.001 - furthest.x) / (nearest.x - furthest.x)), least = Over(t, furthest), most = Over(t, nearest) - least;
+    return most > 0.002 ? saturate((Over(t, lerp(furthest, nearest, along)) - least) / most) : along;
+}
+
+struct MapFarOut { float4 light : SV_Target0; float4 dist : SV_Target1; };       // (dist: hides x first, hides x middle, what share of what the near rays have twice (MapTwice) this pixel's photograph has x weight, weight)
 
 MapFarOut PSFar(MapV i)
 {
@@ -187,7 +199,8 @@ MapFarOut PSFar(MapV i)
     o.light = float4(colour, A.a) * w;
     // Kilometres from the camera now: ball distances are in front of the ball along the line, directions from the camera.
     float2 fromNow = dirs ? B.yx : tb * A.a - B.yx;
-    o.dist = float4(fromNow * w * 0.001, begins * w, w);
+    float at = A.a > 1e-3 ? fromNow.y / A.a : (dirs ? s : tb - s);
+    o.dist = float4(fromNow * w * 0.001, MapTwice(i.at.xy, begins, at) * w, w);
     return o;
 }
 
