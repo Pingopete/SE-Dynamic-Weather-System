@@ -14,13 +14,18 @@ namespace WeatherSurfaces
         private const int LipsWithin = 46;          // places from the middle of the map
         private const int LipsMost = 4000;
 
-        /// <summary>Adds the lips of these bodies of ground to `into`. `made`: the fine map, straight down, that has just been made of them. On the thread that made it.</summary>
-        public void Lips(IReadOnlyList<RainGround> grounds, FallShadow.Ground made, List<RainTops.Lip> into)
+        /// <summary>
+        /// The lips of these bodies of ground into `into`. `made`: the fine map, straight down, that has just been made of them. On the thread that made it. Under a lip the ground is read
+        /// that the map had no need of, for `time` seconds at the most: false if that was not all of it; the next go has what this one read.
+        /// </summary>
+        public bool Lips(IReadOnlyList<RainGround> grounds, FallShadow.Ground made, double time, List<RainTops.Lip> into)
         {
+            bool all = true;
+            into.Clear();
             const int side = RainTops.Side, first = side / 2 - LipsWithin, last = side / 2 + LipsWithin;
             _now = Stopwatch.GetTimestamp();
             _reading = 0;
-            _readingMost = Stopwatch.Frequency / 200;
+            _readingMost = (long)(time * Stopwatch.Frequency);
             _again = 0;
             foreach (RainGround ground in grounds)
             {
@@ -35,13 +40,15 @@ namespace WeatherSurfaces
                     for (int s = 0; s < 4; s++)
                     {
                         int di = s == 0 ? 1 : s == 1 ? -1 : 0, dj = s == 2 ? 1 : s == 3 ? -1 : 0;
-                        float floor = made.High[(j + dj) * side + i + di];
-                        if (high - floor < LipOver || floor <= RainTops.None + 1f)
+                        // (The place next to it may have been given the upright side of the same rock for its top: that is a line half in and half out, met anywhere on its way down. So the
+                        // lower of the two next ones is the ground beside it.)
+                        float next = made.High[(j + dj) * side + i + di], floor = Math.Min(next, made.High[(j + 2 * dj) * side + i + 2 * di]);
+                        if (high - next < LipOver || floor <= RainTops.None + 1f)
                             continue;
                         if (!Lip(made, o, e, n, i, j, di, dj, high + Fine.Sunk, floor + Fine.Sunk, out float far, out float under))
                             continue;
                         if (into.Count >= LipsMost)
-                            return;
+                            return true;
 
                         // (Counted in the world, to the metre: the same lip has the same number whatever the map is counted from just then.)
                         Vector3 level = made.East * di + made.North * dj;
@@ -53,7 +60,64 @@ namespace WeatherSurfaces
                         });
                     }
                 }
+
+                all &= !_short;
             }
+
+            return all;
+        }
+
+        /// <summary>
+        /// Where a lip of `now` is one that was known before, the one that was known is put in its place. The map is counted from somewhere else once the camera has gone sixty
+        /// metres, and all its places lie otherwise then: without this every drip would go to another place along the edge.
+        /// </summary>
+        internal static void Steady(RainTops.Lip[] before, List<RainTops.Lip> now)
+        {
+            if (before == null || before.Length == 0)
+                return;
+            var near = new Dictionary<Vector3I, List<int>>();
+            for (int n = 0; n < before.Length; n++)
+            {
+                Vector3I cell = Vector3I.Floor(before[n].At * 0.5);
+                if (!near.TryGetValue(cell, out List<int> there))
+                    near[cell] = there = new List<int>();
+                there.Add(n);
+            }
+
+            var taken = new HashSet<int>();
+            int kept = 0;
+            for (int n = 0; n < now.Count; n++)
+            {
+                int best = -1;
+                double nearest = 1.2 * 1.2;
+                Vector3I cell = Vector3I.Floor(now[n].At * 0.5 - 0.5);
+                for (int c = 0; c < 8; c++)
+                {
+                    if (!near.TryGetValue(cell + new Vector3I(c & 1, c >> 1 & 1, c >> 2), out List<int> there))
+                        continue;
+                    foreach (int k in there)
+                    {
+                        double away = Vector3D.DistanceSquared(before[k].At, now[n].At);
+                        if (away >= nearest || taken.Contains(k) || Vector3.Dot(before[k].Out, now[n].Out) < 0.7f)
+                            continue;
+                        nearest = away;
+                        best = k;
+                    }
+                }
+
+                if (best < 0)
+                {
+                    now[kept++] = now[n];
+                    continue;
+                }
+
+                taken.Add(best);
+                RainTops.Lip lip = before[best];
+                lip.Floor = now[n].Floor;
+                now[kept++] = lip;
+            }
+
+            now.RemoveRange(kept, now.Count - kept);
         }
 
         // From the place with the higher top towards the lower one, a quarter of a metre at a time: the furthest that still has rock over the lower one's floor, and where that rock ends below.
@@ -81,14 +145,15 @@ namespace WeatherSurfaces
                     was = now;
                 }
 
-                if (float.IsNaN(bottom) || !clear || bottom - floor < LipOver)
+                // (Nor where the underside goes up steeply: the water hangs where that begins. And the very skin of the rock, read between its samples, has holes in it.)
+                if (float.IsNaN(bottom) || !clear || bottom - floor < LipOver || found && bottom > under + 0.4f)
                     break;
                 far = along;
                 under = bottom;
                 found = true;
             }
 
-            return found && !_short;
+            return found;
         }
 
         // Gets the pieces round the map ready to be asked, as Down does it: the ground's own measure of a place east, north and up of what the map is counted from.

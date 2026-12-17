@@ -428,7 +428,9 @@ namespace WeatherSurfaces
                 if (map.Way == FallShadow.Straight && map.Scale == RainTopsMaker.Fine && WeatherState.EdgeDrips > 0f)
                 {
                     var lips = new List<Lip>();
-                    Maker.Lips(grounds, made, lips);
+                    for (int goes = 0; goes < 20 && !Maker.Lips(grounds, made, OneGo, lips); goes++)
+                        Thread.Sleep(10);       // (the game reads the same ground)
+                    RainTopsMaker.Steady(Volatile.Read(ref _lips), lips);
                     Volatile.Write(ref _lips, lips.ToArray());
                 }
 

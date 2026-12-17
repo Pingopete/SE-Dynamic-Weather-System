@@ -197,7 +197,7 @@ namespace WeatherSurfaces
 
                         // Somewhere along its own piece of the edge, at the foot of its outer side.
                         Vector3 along = (Vector3)next;
-                        Vector3 at = local + (Vector3)side * (part * 0.5f) + (Vector3)falls * (part * 0.5f);
+                        Vector3 at = local + (Vector3)side * (part * 0.5f + 0.01f) + (Vector3)falls * (part * 0.5f);
 
                         // (A wall that stands on the ground has an edge at its foot, with nothing solid of a block under it.)
                         float floor = over.OverGround((Vector3)(Vector3D.Transform((Vector3D)at, world) - state.CameraThen));
