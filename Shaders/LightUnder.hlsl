@@ -103,6 +103,22 @@ void RecUnder(float3 rel, out float3 down, out float3 up, out float3 mean)
     }
 }
 
+// How much of the sky there is to be seen from a place in the air: less down in a valley than over its ridges. From the weather model's map of the ground, taken
+// coarsely: how far the place is under the mean of the country round it, over some three and over some twelve kilometres. What walls hide of the sky they throw
+// back some of themselves. On a plain and over the hills it is all of it, and there is no edge to it anywhere.
+float SkyOpen(float3 rel)
+{
+    float r = length(rel), high = r - tuneF.y, open = 1.0;
+    float2 at = MapPlace(rel / r);
+    [unroll] for (int n = 1; n <= 3; n += 2)
+    {
+        float wide = 750.0 * scaled.w * (n == 1 ? 2.0 : 8.0), under = max(Lift.SampleLevel(Round, at, n).r * rise.x - high, 0.0) * 2.0 / wide;
+        open = min(open, 1.0 / (1.0 + under * under));
+    }
+
+    return lerp(0.15, 1.0, open);
+}
+
 // What lights the air itself from all round, in the measure its sums want it (four times the mean): with the record, what the cloud lets down; without it, the
 // light of a clear sky made less by how full the sky is.
 float3 AirLitEvenly(float3 rel, float cover)
@@ -112,7 +128,7 @@ float3 AirLitEvenly(float3 rel, float cover)
     {
         float3 mean;
         RecUnder(rel, fromSky, fromGround, mean);
-        return mean * 2.0 * (recOn.w > 0.5 ? 1.0 : UnderCloud(rel, cover));
+        return mean * (2.0 * SkyOpen(rel) * (recOn.w > 0.5 ? 1.0 : UnderCloud(rel, cover)));
     }
 
     AirAllRound(rel, fromSky, fromGround);
@@ -128,7 +144,7 @@ float3 LitUnder(float3 rel, float cover, float shade)
     {
         float3 mean;
         RecUnder(rel, skyOn, groundOn, mean);
-        return (skyOn + groundOn) * airGives.rgb;
+        return (skyOn + groundOn) * airGives.rgb * SkyOpen(rel);
     }
 
     AllRound(rel, skyOn, groundOn);

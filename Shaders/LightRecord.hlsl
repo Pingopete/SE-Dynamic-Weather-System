@@ -71,10 +71,21 @@ float3 RecSun(float3 rel)
 // The light from all round at a place under a clear sky (`which`: 1 twice its mean, 2 on a sheet that looks up, 3 on one that looks down).
 float3 RecLight(float3 rel, int which) { return RecRead(RecAt(rel), which); }
 
+float3 Sunlight(float3 rel);    // (further on in the sky's text)
+
 float3 RecColoured(float3 c, float by)
 {
     float g = dot(c, RecSeen);
     return max(g + (c - g) * by, 0.0);
+}
+
+// The sunlight that clean air throws about (the rest, mist and dust, is lit by the sun's light as it is). The dusk's colours are made stronger than life by a
+// slider; in a low sun's yellow light that took the blue out of the clean air before it had turned it red, and what was left was green: an olive patch in the sky
+// opposite the sun. So for the clean air the colour is held back.
+float3 SunOnBlue(float3 rel)
+{
+    float3 light = Sunlight(rel);
+    return recOn.x > 0.5 ? RecColoured(light, 0.6) : light;
 }
 
 // ---- under cloud ----------------------------------------------------------------------------------------------------

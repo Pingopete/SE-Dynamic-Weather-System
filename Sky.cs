@@ -1222,6 +1222,7 @@ float Trails(float fallen, float baseOver)
 // dry up on the way down (`dries`), and how much of what falls is snow (`snow`).
 //@CloudRain.hlsl
 //@LightUnder.hlsl
+//@LightBodies.hlsl
 
 // How much rain or snow is in the air at a place, roughly: as RainIn has it, but without asking the cloud as drawn and
 // without the gusts' sheets, and with snow already counted as thicker than rain. For the shadow a curtain throws on itself.
@@ -1485,11 +1486,11 @@ void AirWalk(float3 dir, float end, float split, float start, bool rains, out fl
         // further than life by having the sunlit mist and dust send on more of the sun's light
         // towards the eye: the beams are brighter. Nothing is taken from the air in shadow and
         // there is no more or less mist than before; only the lit part of it is brighter.
-        float3 scatter = blue * thick * blueWay + (grey * thick + mist * damp + rain) * greyWay * raysOver + airSent * thick + mistSent * damp;
+        float3 scatter = (grey * thick + mist * damp + rain) * greyWay * raysOver + airSent * thick + mistSent * damp;
         float3 stops = blue * thick + (grey * thick + mist * damp + rain) * 1.1;
         // Light the air sends on a second time: what comes at it from all round (the sky above, the lit
         // ground below), sent on evenly. (Twice their sum is their mean over all directions, in the measure `strength` is in.)
-        float3 glow = (Sunlight(rel) * lit * scatter + AirLitEvenly(rel, Map.SampleLevel(Round, MapPlace(rel / r), mapFine.x).r) * (blue * thick + grey * thick + mist * damp + rain + airEven * thick + mistEven * damp)) * strength;
+        float3 glow = ((Sunlight(rel) * scatter + SunOnBlue(rel) * (blue * thick * blueWay)) * lit + AirLitEvenly(rel, Map.SampleLevel(Round, MapPlace(rel / r), mapFine.x).r) * (blue * thick + grey * thick + mist * damp + rain + airEven * thick + mistEven * damp)) * strength;
         // Lightning lights the air as well: the dust and damp in it and the mist near the ground glow round a flash and
         // along a bolt, as they do round any light. (Kept apart from the rest of the air's light, so it is gone when the flash is.)
         float3 struck = Flashes(p) * ((grey * thick + mist * damp + rain) * (tuneG.x * 0.75));
@@ -1595,8 +1596,9 @@ void AirPiece(float3 dir, float t0, float t1, float at, out float3 given, out fl
     // (Whether the sun reaches the place: past the cloud, from the light volume; past ships and hills near by, from the
     // game's own shadow maps; past far ridges, from the map of the ground.)
     float lit = (recOn.w > 0.5 ? SunBeam(p) : Passes(max(VolShade(p), 0.0))) * (1.0 - Ridge(p, 6));
+    // (The game's shadow maps end there. They go out over the last of the way, or there was a step where the map of the ground has to go on by itself.)
     if (tuneC.w > 0.5 && t < 1500.0)
-        lit *= SunReaches(p);
+        lit *= lerp(1.0, SunReaches(p), saturate((1500.0 - t) / 400.0));
     lit = 1.0 - (1.0 - lit) * rays;
 
     if (tuneG.y > 0.01)
@@ -1615,9 +1617,9 @@ void AirPiece(float3 dir, float t0, float t1, float at, out float3 given, out fl
         }
     }
 
-    float3 scatter = blue * thick * blueWay + (grey * thick + mist * damp) * greyWay * raysOver + airSent * thick + mistSent * damp;
+    float3 scatter = (grey * thick + mist * damp) * greyWay * raysOver + airSent * thick + mistSent * damp;
     float3 stops = blue * thick + (grey * thick + mist * damp) * 1.1;
-    float3 glow = (Sunlight(rel) * lit * scatter + AirLitEvenly(rel, Map.SampleLevel(Round, MapPlace(rel / r), mapFine.x).r) * (blue * thick + grey * thick + mist * damp + airEven * thick + mistEven * damp)) * strength;
+    float3 glow = ((Sunlight(rel) * scatter + SunOnBlue(rel) * (blue * thick * blueWay)) * lit + AirLitEvenly(rel, Map.SampleLevel(Round, MapPlace(rel / r), mapFine.x).r) * (blue * thick + grey * thick + mist * damp + airEven * thick + mistEven * damp)) * strength;
     float3 struck = 0.0;
     if (flashAt[0].w + flashAt[1].w > 0.0)
         struck = Flashes(p) * ((grey * thick + mist * damp) * (tuneG.x * 0.75));
@@ -2988,6 +2990,11 @@ float4 PSProbe(VOut i) : SV_Target
 {
     float3 dir = ProbeWay(i.uv);
 
+    // Planets and moons in the sky (LightBodies.hlsl). On a body without air they are all there is.
+    float3 bodies = bodyMore.z > 0.5 ? BodiesSeen(dir) : 0.0;
+    [branch] if (bodyMore.y < 0.001)
+        return float4(min(bodies, 1e4), 0.0);
+
     // The ground, where the look meets it.
     float2 lands = Meets(dir, tuneF.y);
     bool down = lands.y > lands.x && lands.x > 0.0;
@@ -3022,7 +3029,11 @@ float4 PSProbe(VOut i) : SV_Target
     AirWalk(dir, reach, counted > 0.001 ? reached / counted : 1e9, 0.5, true, l0, s0, l1, s1, f0, f1);
     // (Held to what a picture can hold: nothing less than none, nothing past ten thousand, and a sum that came to no number at
     // all counts as none. One such cell is added into the light on every surface, and all of that light is then no number either.)
-    return float4(min(max(l0 + f0 + s0 * (light + through * (l1 + f1 + s1 * beyond)), 0.0), 1e4), 1.0);
+    float3 all = min(max((l0 + f0 + s0 * (light + through * (l1 + f1 + s1 * beyond))) * bodyMore.y, 0.0), 1e4);
+    bodies = down ? 0.0 : min(max(bodies * s0 * s1 * through, 0.0), 1e4);
+    // (a: how much of it is the sky's and not a planet's or a moon's. The two go by sliders of their own: PSGather, and WS_SkySeenCell in the game's lighting.)
+    float most = dot(all, RecSeen), other = dot(bodies, RecSeen);
+    return float4(all + bodies, other > 0.0 ? most / (most + other) : 1.0);
 }
 
 // How hard it is raining where the camera is, as drawn: the very sum the rain in the air is drawn
@@ -3154,8 +3165,22 @@ float4 PSGather(VOut i) : SV_Target
         return roomBox[k - 12];
     }
 
+    // (And in what is left of the fifth row how much light there is on level ground with the sun at each of sixteen heights, five degrees apart from 24 under the
+    // level up, by the record of light, as a power of two. All nought: the game's lighting goes by its own rule of thumb, WS_Daylight.)
+    if (i.pos.y >= 4.0 && i.pos.x >= 4.0)
+    {
+        float4 kept = 0.0;
+        [branch] if (recOn.x > 0.5)
+        {
+            [unroll] for (int n = 0; n < 4; n++)
+                kept[n] = log2(max(dot(RecRead(float2(0.0, sin(radians(-24.0 + 5.0 * (((int)i.pos.x - 4) * 4 + n)))), 2), RecSeen), 1e-9));
+        }
+
+        return kept;
+    }
+
     if (i.pos.y >= 4.0)
-        return i.pos.x < 1.0 ? float4(planet.xyz + falls4.xyz, tuneF.y) : i.pos.x < 2.0 ? float4(sun.xyz, falls3.z) : i.pos.x < 3.0 ? float4(fallsSide.w, fallsNorth.w, falls2.y, 0.0) : float4(roomsLit.x, snowLook.x, 0.0, 0.0);     // (third: how bright the sky is mirrored, and how sharply)
+        return i.pos.x < 1.0 ? float4(planet.xyz + falls4.xyz, bodyMore.y > 0.0 ? tuneF.y : 0.0) : i.pos.x < 2.0 ? float4(sun.xyz, falls3.z) : i.pos.x < 3.0 ? float4(fallsSide.w, fallsNorth.w, falls2.y, 0.0) : float4(roomsLit.x, snowLook.x, 0.0, 0.0);     // (third: how bright the sky is mirrored, and how sharply)
 
     float3 facing = ProbeWay(float2(i.uv.x, i.pos.y / 4.0));
     float3 sum = 0.0;
@@ -3166,7 +3191,8 @@ float4 PSGather(VOut i) : SV_Target
         [loop] for (int x = 0; x < 128; x++)
         {
             float3 way = ProbeWay(float2((x + 0.5) / 128.0, (y + 0.5) / 64.0));
-            sum += ProbeSky.Load(int3(x, y, 0)).rgb * (max(dot(facing, way), 0.0) * patch);
+            float4 seen = ProbeSky.Load(int3(x, y, 0));
+            sum += seen.rgb * (max(dot(facing, way), 0.0) * patch * (seen.a * falls3.z + 1.0 - seen.a));
         }
     }
 
@@ -3184,7 +3210,7 @@ float4 PSGather(VOut i) : SV_Target
         }
     }
 
-    return float4(sum / 3.1415927 * falls3.z + flashed * (0.5 * max(sunGives.r, max(sunGives.g, sunGives.b)) * ground.y), 1.0 + saturate(falls3.w));
+    return float4(sum / 3.1415927 + flashed * (0.5 * max(sunGives.r, max(sunGives.g, sunGives.b)) * ground.y), 1.0 + saturate(falls3.w));
 }
 
 //@CloudShadeRead.hlsl
@@ -4040,7 +4066,7 @@ float4 PSVolumeCopy(VOut i) : SV_Target
         /// <summary>The sky itself by direction (32 by 16, all round), for the game's lighting to mirror in glossy and wet surfaces; null until there is one.</summary>
         public static ShaderResourceView SkySeen => SkyLight != null ? _probeView : null;
 
-        public static ShaderResourceView SkyLight => _skyLightReady && _skyReaches > 0f && !Faults.Clouds.Stopped && WeatherState.SkyLight > 0.00001f && WeatherState.SkyModel && WeatherState.OwnAir ? _skyLightView : null;
+        public static ShaderResourceView SkyLight => _skyLightReady && (_skyReaches > 0f && WeatherState.SkyLight > 0.00001f || _bodiesIn > 0) && !Faults.Clouds.Stopped && WeatherState.SkyModel && WeatherState.OwnAir ? _skyLightView : null;
         private static Buffer _constants, _shadeConstants;
         private static BlendState _blend, _multiply;
         private static DeviceContext _shadeContext;
@@ -5395,8 +5421,10 @@ float4 PSVolumeCopy(VOut i) : SV_Target
                 GpuTime.Close(_context, "rain and cloud at the camera, read back");
 
                 // The light of the sky, all round, for the game to light surfaces with next frame: every fourth frame is plenty.
-                // (None at a moon or planet without air: see NoteBare.)
-                if (WeatherState.SkyLight > 0.00001f && WeatherState.OwnAir && _skyReaches > 0f && (++_probeTurn % 4 == 0 || WeatherSurfaces.Lightning.Active) && !(_skyLightReady && Math.Abs(WeatherState.SkyLightTest - 1f) < 0.5f))
+                // (None of the sky's at a moon or planet without air: see NoteBare. Only that of the planets and moons that stand in its sky: LightBodies.cs.)
+                bool bare = Planets.Now.Bare != null;
+                _bodiesOwn = bare && _bodiesIn > 0;
+                if (WeatherState.OwnAir && (WeatherState.SkyLight > 0.00001f && _skyReaches > 0f || BodiesWanted) && (++_probeTurn % 4 == 0 || WeatherSurfaces.Lightning.Active) && !(_skyLightReady && Math.Abs(WeatherState.SkyLightTest - 1f) < 0.5f))
                 {
                     if (_probe == null)
                     {
@@ -5427,7 +5455,7 @@ float4 PSVolumeCopy(VOut i) : SV_Target
                         // the hill, where the model has every ridge round about standing between it and a low sun: at dusk the air
                         // it saw was all in shadow, and the ground got no light from a sky that was still plainly bright.)
                         double ground = topRadius + LiftEased(u, v, 4).X * WeatherMap.GroundLift + 1500.0 * Resolved.Now.Planet.AirDepth;
-                        if (high > ground)
+                        if (high > ground && !bare)
                             origin = centre + (Vector3D)way * ground;
                     }
 
@@ -5435,7 +5463,7 @@ float4 PSVolumeCopy(VOut i) : SV_Target
                     FromHere(ref around, origin - centre);
                     around.FarOff.Z = 0f;       // (the light is that of the world as it stands: only what is drawn over the game's picture is let down with its far ground)
                     around.Falls4 = new Vector4((Vector3)(origin - camera), 0f);
-                    around.Falls3.Z *= _skyReaches;
+                    BodiesSet(device, _context, origin, WeatherState.SkyLight > 0.00001f ? _skyReaches : 0f);
                     around.Falls3.W += (1f - around.Falls3.W) * (1f - _skyReaches);
                     // (How much light lightning throws on the ground and everything on it is its own setting: the flashes are
                     // handed to this working-out, and to this one only, that much brighter or dimmer.)
@@ -5788,7 +5816,7 @@ float4 PSVolumeCopy(VOut i) : SV_Target
         private static bool _shownFailed;
 
         /// <summary>Last frame's finished picture, for glossy surfaces to mirror. Null when there is none.</summary>
-        public static ShaderResourceView SkyShown => _shownReady && SkyLight != null ? _shownView : null;
+        public static ShaderResourceView SkyShown => _shownReady && SkyLight != null && _skyReaches > 0f ? _shownView : null;
         private static readonly Lights.Lamp[] NearLamps = new Lights.Lamp[Lights.Max];
         private static int _nearLamps;
         private static Vector4 _falls, _falls2, _rainWay, _fallsSide = new Vector4(1f, 0f, 0f, 0f), _fallsNorth = new Vector4(0f, 0f, 1f, 0f), _fallsUp = new Vector4(0f, 1f, 0f, 0f), _fallsAt;
@@ -8676,6 +8704,7 @@ private static readonly int[][] PixelOrder = MakeOrders(8);
         private static void Release()
         {
             LightRelease();
+            BodiesRelease();
             CloudDraw.Release();
             Dispose(ref _nearRays);
             ReleasePictures();

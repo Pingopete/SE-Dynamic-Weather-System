@@ -309,6 +309,8 @@ namespace WeatherSurfaces
         public static bool CloudLetsDown = true;    // air, haze, rain and snow under cloud are lit by what the cloud lets down, and not by a clear sky's light made less
         public static float GreyUnderCloud = 0.85f;     // how grey that light is (0 = the colour the sums give it, 1 = no colour at all by day)
         public static float BrightUnderCloud = 1f;      // how bright it is (1 = as in life)
+        /// <summary>How strongly planets and moons in the sky light what is here (x): 1 is as much as they really send. 0: not at all, and the game has its own way.</summary>
+        public static float PlanetShine = 1f;
 
         public static float CloudAmbientColour = 0.6444f;    // how much of their colour the light of the sky and of the ground give the cloud (0 white, 1 as they are)
         public static bool OwnAir = true;           // the air (sky colour, haze, shafts of light) is drawn by us and the game's own is left out

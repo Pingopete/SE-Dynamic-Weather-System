@@ -1,0 +1,387 @@
+using System;
+using System.Globalization;
+using System.Runtime.InteropServices;
+using System.Text;
+using System.Threading.Tasks;
+using SharpDX;
+using SharpDX.Direct3D11;
+using SharpDX.DXGI;
+using VRageMath;
+using Buffer = SharpDX.Direct3D11.Buffer;
+using Device = SharpDX.Direct3D11.Device;
+using Vector3 = VRageMath.Vector3;
+using Vector4 = VRageMath.Vector4;
+
+namespace WeatherSurfaces
+{
+    /// <summary>
+    /// The sums of the record of light, tried outside the game (tools\light-record-check.ps1). Nothing here runs in the game.
+    ///
+    ///   - the table against light followed through the air at random, throw by throw, on the processor, with none of the table's own sums: what falls on level
+    ///     ground and the mean of the light a depth of air up, with the sun at 50 and 5 degrees and at 4 under the level;
+    ///   - the processor's copy against the card's, at places from the ground out to thirty depths of air and at every height of the sun;
+    ///   - the dusk: that light on the ground falls all the way as the sun goes down, without a step or a corner, as many times longer as is asked;
+    ///   - what comes through cloud: never more than goes in, less with more cloud, whole with none;
+    ///   - planets and moons: what a full one, a half one, one under the ground's edge and a small one send, against what it can be worked out to be.
+    /// </summary>
+    internal static unsafe partial class Sky
+    {
+        public static string LightRecordCheck(bool hardware)
+        {
+            var said = new StringBuilder();
+            int bad = 0;
+            void Judge(bool good, string line)
+            {
+                said.AppendLine((good ? "  ok     " : "  FAULT  ") + line);
+                if (!good)
+                    bad++;
+            }
+
+            string N(double v, string form = "0.0000") => v.ToString(form, CultureInfo.InvariantCulture);
+            using (var device = hardware ? new Device(SharpDX.Direct3D.DriverType.Hardware) : new Device(SharpDX.Direct3D.DriverType.Warp))
+            {
+                DeviceContext context = device.ImmediateContext;
+                Planets.MadeUp();
+                var data = new Constants();
+                const float Depth = 1200f, Low = 60000f;
+                data.AirOver = new Vector4(0.045f, 0.11f, 0.26f, 0f);
+                data.AirAlbedo = new Vector4(1f, 1f, 1f, 1f);
+                data.AirStops = new Vector4(0f, 0f, 0f, 3.0e-6f);
+                data.AirTakes = new Vector4(0f, 0f, 0f, 2.0e-5f);
+                data.TuneF = new Vector4(Depth, Low, 0f, 0f);
+                data.Sun = new Vector4(1f, 0f, 0f, 0f);
+                data.Planet = new Vector4(-Low, 0f, 0f, Low);
+                data.SunGives = new Vector4(1f, 1f, 1f, 0f);
+                data.Falls3 = new Vector4(0f, 0f, 1f, 0f);
+                WeatherState.LightRecord = true;
+
+                // ---- the table as life has it, against light followed at random ----
+                void Set(float length, float bright, float colour)
+                {
+                    WeatherState.DuskLength = length;
+                    WeatherState.DuskBright = bright;
+                    WeatherState.DuskColour = colour;
+                    Resolved.Fresh();
+                    LightRun(device, context, ref data, true);
+                }
+
+                TestDuskSoft = 0.01f;
+                Set(1f, 0f, 1f);
+                RecCopy copy = _recCopy;
+                Judge(copy != null, "the table is made: " + LightStatus);
+                if (copy == null)
+                    return said + "LIGHT RECORD CHECK FAILED";
+                RecMade by = _recHas;
+                double worst = 0.0;
+                foreach (double sunUp in new[] { 50.0, 5.0, -4.0 })
+                    for (int where = 0; where < 2; where++)
+                    {
+                        Vector3 followed = Followed(by, sunUp * Math.PI / 180.0, where, sunUp < 0.0 ? 600000 : 200000, out Vector3 overhead);
+                        Vector4 kept = copy.Read(where, Math.Sin(sunUp * Math.PI / 180.0), where == 0 ? 2 : 1);
+                        Vector3 have = new Vector3(kept.X, kept.Y, kept.Z) * overhead * (where == 0 ? 1f : 0.5f);
+                        double off = Math.Max(Math.Max(Math.Abs(have.X / followed.X - 1.0), Math.Abs(have.Y / followed.Y - 1.0)), Math.Abs(have.Z / followed.Z - 1.0));
+                        worst = Math.Max(worst, off);
+                        double most = sunUp < 0.0 ? 0.15 : 0.06;
+                        Judge(off < most, (where == 0 ? "light on level ground" : "mean light a depth of air up") + ", sun at " + N(sunUp, "0") + ": table " + Three(have) + ", followed " + Three(followed) + ", off by " + N(off * 100.0, "0.0") + " % at the most (" + N(most * 100, "0") + " allowed)");
+                    }
+
+                // ---- the dusk as it is drawn ----
+                TestDuskSoft = 0f;
+                Set(3f, 1f, 1.25f);
+                copy = _recCopy;
+                double GroundAt(double a, RecCopy c, float up) { Vector4 k = c.Read(0.0, Math.Sin(a), 2), s = c.Read(0.0, Math.Sin(a), 0); return (0.2126 * (k.X + s.X * Math.Max(Math.Sin(a), 0.0)) + 0.7152 * (k.Y + s.Y * Math.Max(Math.Sin(a), 0.0)) + 0.0722 * (k.Z + s.Z * Math.Max(Math.Sin(a), 0.0))) * Math.Pow(2.0, k.W * up); }
+                double corner = 0.0, cornerAt = 0.0, rises = 0.0;
+                for (double a = -40.0; a < 40.0; a += 0.5)
+                {
+                    double was = Math.Log(GroundAt((a - 1.0) * Math.PI / 180.0, copy, 1f), 2), here = Math.Log(GroundAt(a * Math.PI / 180.0, copy, 1f), 2), next = Math.Log(GroundAt((a + 1.0) * Math.PI / 180.0, copy, 1f), 2);
+                    rises = Math.Max(rises, here - next);
+                    if (Math.Abs(next - 2.0 * here + was) > corner) { corner = Math.Abs(next - 2.0 * here + was); cornerAt = a; }
+                }
+
+                Judge(rises < 0.01, "light on the ground falls all the way as the sun goes down (rises by " + N(Math.Max(rises, 0.0)) + " stops at the most)");
+                Judge(corner < 0.12, "and without a corner: its slope changes by " + N(corner, "0.000") + " stops a degree from one degree to the next at the most, with the sun at " + N(cornerAt, "0.0"));
+                double Thousandth(RecCopy c) { double noon = GroundAt(Math.PI / 2.0, c, 0f); for (double a = 10.0; a > -80.0; a -= 0.05) if (GroundAt(a * Math.PI / 180.0, c, 0f) < noon * 1e-3) return a; return -80.0; }
+                double longer = Thousandth(copy);
+                Set(1f, 1f, 1.25f);
+                double plain = Thousandth(_recCopy);
+                Judge(Math.Abs((longer + 4.67) / (plain + 2.33) - 3.0) < 0.5 || longer / plain > 2.4 && longer / plain < 3.4, "a thousandth of noon's light is left with the sun at " + N(plain, "0.0") + " as in life, and at " + N(longer, "0.0") + " with the dusk three times as long");
+                Set(3f, 1f, 1.25f);
+                copy = _recCopy;
+
+                // ---- the card's own answers ----
+                const int Asked = 256;
+                string ask = NewText + "\nstatic const int Asked = " + Asked + ";\nfloat4 PSRecAsk(VOut i) : SV_Target\n{\n    int n = (int)i.pos.x, which = (int)i.pos.y;\n    float u = (n + 0.5) / Asked, up = cos(3.14159265 * frac(u * 16.0)), h = 30.0 * u * u;\n"
+                    + "    float3 rel = float3(up, sqrt(max(1.0 - up * up, 0.0)), 0.0) * (tuneF.y + h * tuneF.x);\n"
+                    + "    if (which == 5) { float thick = 60.0 * u * u, high = frac(u * 16.0); return float4(CloudBeam(thick), CloudAll(thick, high), CloudSkyPart(thick * high), high); }\n"
+                    + "    return float4(which == 0 ? RecSun(rel) : RecLight(rel, which), up);\n}\n";
+                float[] card;
+                using (ShaderBin.Built vs = ShaderBin.Compile(NewText, "VS", "vs_5_0"))
+                using (ShaderBin.Built ps = ShaderBin.Compile(ask, "PSRecAsk", "ps_5_0"))
+                using (ShaderBin.Built probe = ShaderBin.Compile(NewText, "PSProbe", "ps_5_0"))
+                using (ShaderBin.Built gather = ShaderBin.Compile(NewText, "PSGather", "ps_5_0"))
+                using (var front = new VertexShader(device, vs.Bytecode))
+                using (var asks = new PixelShader(device, ps.Bytecode))
+                using (var probes = new PixelShader(device, probe.Bytecode))
+                using (var gathers = new PixelShader(device, gather.Bytecode))
+                using (var constants = new Buffer(device, Marshal.SizeOf(typeof(Constants)), ResourceUsage.Default, BindFlags.ConstantBuffer, CpuAccessFlags.None, ResourceOptionFlags.None, 0))
+                using (SamplerState smooth = Sampler(device, Filter.MinMagMipLinear, TextureAddressMode.Clamp, TextureAddressMode.Clamp))
+                {
+                    void Ready()
+                    {
+                        context.UpdateSubresource(ref data, constants);
+                        context.InputAssembler.PrimitiveTopology = SharpDX.Direct3D.PrimitiveTopology.TriangleList;
+                        context.VertexShader.Set(front);
+                        context.VertexShader.SetConstantBuffer(0, constants);
+                        context.PixelShader.SetConstantBuffer(0, constants);
+                        context.PixelShader.SetSampler(3, smooth);
+                        LightBind(context);
+                    }
+
+                    Ready();
+                    card = Drawn(device, context, asks, Asked, 6, null);
+                    double apart = 0.0, beamed = 0.0;
+                    int apartAt = 0;
+                    for (int n = 0; n < Asked; n++)
+                    {
+                        double u = (n + 0.5) / Asked, up = Math.Cos(Math.PI * (u * 16.0 - Math.Floor(u * 16.0))), h = 30.0 * u * u;
+                        Vector3D place = new Vector3D(up, Math.Sqrt(Math.Max(1.0 - up * up, 0.0)), 0.0) * (Low + h * Depth);
+                        for (int which = 0; which < 4; which++)
+                        {
+                            Vector3 mine = which == 0 ? RecSunAt(copy, place, Low, Depth, Vector3.Right) : RecLightAt(copy, place, Low, Depth, Vector3.Right, which);
+                            int k = (which * Asked + n) * 4;
+                            for (int c = 0; c < 3; c++)
+                            {
+                                double one = c == 0 ? mine.X : c == 1 ? mine.Y : mine.Z, off = Math.Abs(one - card[k + c]) / Math.Max(Math.Max(Math.Abs(one), Math.Abs(card[k + c])), 1e-3);
+                                if (off > apart) { apart = off; apartAt = k; }
+                            }
+                        }
+                    }
+
+                    Judge(apart < 0.03, "the processor's copy says what the card's table says: " + Asked + " places, " + N(apart * 100.0, "0.00") + " % apart at the most (height " + N(30.0 * Math.Pow((apartAt / 4 % Asked + 0.5) / Asked, 2), "0.0") + " depths, sun " + N(Math.Asin(MathHelper.Clamp(card[apartAt + 3], -1f, 1f)) * 180.0 / Math.PI, "0") + ", slice " + apartAt / 4 / Asked + ")");
+                    bool right = true, less = true;
+                    for (int n = 0; n < Asked; n++)
+                    {
+                        int k = (5 * Asked + n) * 4;
+                        right &= card[k] >= 0f && card[k] <= 1.0001f && card[k + 1] <= 1.0001f && card[k + 1] >= card[k] * 0.999f && card[k + 2] <= 1.0001f && card[k + 2] > 0f;
+                        beamed = Math.Max(beamed, card[k + 1]);
+                        if (n % 16 == 15 && n > 16)
+                            less &= card[k + 1] < card[k + 1 - 64] + 1e-4f;
+                    }
+
+                    Judge(right && less, "what comes through cloud is never more than goes in, at the least what comes straight through, and less with more cloud (" + N(beamed, "0.000") + " with next to none)");
+
+                    // ---- planets and moons ----
+                    Vector3 Lit(PlanetFacts body, Vector3D from, out Vector3 away)
+                    {
+                        PlanetFrame frame = Planets.Now;
+                        frame.Bodies = new[] { frame.Sky, body };
+                        BodiesSet(device, context, from, 0f);
+                        Ready();
+                        Target(device, 128, 64, Format.R32G32B32A32_Float, out Texture2D sky, out RenderTargetView skyTo, out ShaderResourceView skySeen);
+                        Drawn(device, context, probes, 128, 64, null, skyTo);
+                        float[] all = Drawn(device, context, gathers, 8, 7, skySeen);
+                        skySeen.Dispose();
+                        skyTo.Dispose();
+                        sky.Dispose();
+                        // (The picture's eight by four ways: the second row's middle ones look a little up along each axis.)
+                        away = new Vector3(all[(1 * 8 + 3) * 4], all[(1 * 8 + 3) * 4 + 1], all[(1 * 8 + 3) * 4 + 2]);
+                        return new Vector3(all[(1 * 8 + 7) * 4], all[(1 * 8 + 7) * 4 + 1], all[(1 * 8 + 7) * 4 + 2]);
+                    }
+
+                    // (On a moon far out, with the planet's own place left empty: a ball over the moon, away in the direction that one of the eight ways looks.)
+                    PlanetFrame moonFrame = Planets.GivenOut(Planets.MadeUpFacts(Low, 7000f), SunPath.MadeUp, 0f, Planets.MadeUpMoon(new Vector3D(0, 5.0e6, 0)));
+                    WeatherState.OwnAir = true;
+                    WeatherState.PlanetShine = 1f;
+                    Vector3D stood = moonFrame.Bare.Centre + new Vector3D(0.0, moonFrame.Bare.Radius + 2.0, 0.0);
+                    double lon = (7.5 / 8.0 - 0.5) * Math.PI * 2.0, lat = (0.5 - 1.5 / 4.0) * Math.PI;
+                    var to = new Vector3D(Math.Cos(lat) * Math.Cos(lon), Math.Sin(lat), Math.Cos(lat) * Math.Sin(lon));
+                    PlanetFacts Ball(double degrees, Vector3D way)
+                    {
+                        PlanetFacts ball = Planets.MadeUpMoon(stood + way * 200000.0, (float)(200000.0 * Math.Sin(degrees * Math.PI / 180.0)));
+                        ball.Key = 77;
+                        ball.Name = "ball";
+                        ball.GroundColour = new Vector3(0.45f, 0.15f, 0.045f);
+                        return ball;
+                    }
+
+                    foreach (double wide in new[] { 25.0, 10.0, 1.0 })
+                    {
+                        data.Sun = new Vector4((Vector3)(-to), 0f);
+                        Vector3 full = Lit(Ball(wide, to), stood, out Vector3 back);
+                        double sine = Math.Sin(wide * Math.PI / 180.0), should = 0.45 * 2.0 / 3.0 * sine * sine;
+                        double most = wide > 20.0 ? 0.15 : 0.08;
+                        Judge(Math.Abs(full.X / should - 1.0) < most, "a full one " + N(wide, "0") + " degrees from middle to edge sends " + N(full.X, "0.00000") + " of the sun's light in red, where " + N(should, "0.00000") + " is right; its colour " + N(full.Y / full.X, "0.00") + " and " + N(full.Z / full.X, "0.00") + " of that (0.33, 0.10); on what is turned away from it " + N(back.X, "0.00000"));
+                    }
+
+                    Vector3D aside = Vector3D.Normalize(Vector3D.Cross(to, Vector3D.Up));
+                    data.Sun = new Vector4((Vector3)(-to), 0f);
+                    float whole = Lit(Ball(10.0, to), stood, out _).X;
+                    data.Sun = new Vector4((Vector3)aside, 0f);
+                    float half = Lit(Ball(10.0, to), stood, out _).X;
+                    data.Sun = new Vector4((Vector3)to, 0f);
+                    float none = Lit(Ball(10.0, to), stood, out _).X;
+                    Judge(Math.Abs(half / whole * Math.PI - 1.0) < 0.12 && none < whole * 0.01f, "a half one sends " + N(half / whole, "0.000") + " of what a full one does (0.318 is right), a new one " + N(none / whole, "0.000"));
+                    data.Sun = new Vector4((Vector3)(-to), 0f);
+                    Vector3 under = Lit(Ball(10.0, new Vector3D(to.X, -to.Y, to.Z)), stood, out _);
+                    Judge(under.X < whole * 0.02f, "one under the edge of the ground sends nothing (" + N(under.X / whole, "0.000") + ")");
+                    WeatherState.PlanetShine = 0f;
+                    Judge(Lit(Ball(10.0, to), stood, out _).X < 1e-6f, "and none with the slider at 0");
+                }
+            }
+
+            said.Append(bad == 0 ? "LIGHT RECORD CHECK PASSED" : "LIGHT RECORD CHECK FAILED (" + bad + ")");
+            return said.ToString();
+        }
+
+        private static string Three(Vector3 v) => string.Format(CultureInfo.InvariantCulture, "{0:0.00000} {1:0.00000} {2:0.00000}", v.X, v.Y, v.Z);
+
+        // One picture drawn, and what is in it (or, given a target, left there).
+        private static float[] Drawn(Device device, DeviceContext context, PixelShader with, int wide, int tall, ShaderResourceView probe, RenderTargetView into = null)
+        {
+            Texture2D picture = null;
+            RenderTargetView target = into;
+            ShaderResourceView view = null;
+            if (into == null)
+                Target(device, wide, tall, Format.R32G32B32A32_Float, out picture, out target, out view);
+            context.OutputMerger.SetRenderTargets(target);
+            context.Rasterizer.SetViewport(0, 0, wide, tall);
+            context.PixelShader.Set(with);
+            context.PixelShader.SetShaderResource(14, probe);
+            context.Draw(3, 0);
+            context.PixelShader.SetShaderResource(14, null);
+            context.OutputMerger.SetRenderTargets((RenderTargetView)null);
+            if (into != null)
+                return null;
+            Texture2DDescription d = picture.Description;
+            d.Usage = ResourceUsage.Staging;
+            d.BindFlags = BindFlags.None;
+            d.CpuAccessFlags = CpuAccessFlags.Read;
+            var all = new float[wide * tall * 4];
+            using (var staged = new Texture2D(device, d))
+            {
+                context.CopyResource(picture, staged);
+                DataBox got = context.MapSubresource(staged, 0, MapMode.Read, SharpDX.Direct3D11.MapFlags.None);
+                for (int y = 0; y < tall; y++)
+                    Marshal.Copy(got.DataPointer + y * got.RowPitch, all, y * wide * 4, wide * 4);
+                context.UnmapSubresource(staged, 0);
+            }
+
+            view.Dispose();
+            target.Dispose();
+            picture.Dispose();
+            return all;
+        }
+
+        // ---- light followed through the air at random ------------------------------------------------------------------------------
+
+        // One colour at a time, from the place backwards: a line goes a random way and a random length through the air (no air, as if it were everywhere as thick as
+        // where it is thickest, and then by chance nothing met), is thrown on at random, and at each throw is given what the sun sends there. Nothing here is the
+        // table's: the air straight to the sun is added up afresh each time. where 0: what falls on level ground; 1: the mean over all ways, a depth of air up.
+        private static Vector3 Followed(RecMade by, double sunUp, int where, int goes, out Vector3 overhead)
+        {
+            double world = by.World.X, top = by.World.Y;
+            var sunWay = new Vector3D(Math.Cos(sunUp), Math.Sin(sunUp), 0.0);
+            var sums = new double[3];
+            var over = new double[3];
+            for (int colour = 0; colour < 3; colour++)
+            {
+                double clean = colour == 0 ? by.CleanIn.X : colour == 1 ? by.CleanIn.Y : by.CleanIn.Z, ozone = colour == 0 ? by.OzoneIn.X : colour == 1 ? by.OzoneIn.Y : by.OzoneIn.Z;
+                double haze = by.HazeIn.Y / by.HazeIn.X, high = by.HighIn.X / by.HighIn.Z;
+                void Air(double h, out double a, out double b, out double c, out double e)
+                {
+                    a = clean * Math.Exp(-h);
+                    b = haze * Math.Exp(-h / by.HazeIn.X);
+                    c = ozone * Math.Max(1.0 - Math.Abs(h - by.OzoneIn.W) / by.HighIn.W, 0.0);
+                    e = high * Math.Max(1.0 - Math.Abs(h - by.HighIn.Y) / by.HighIn.Z, 0.0);
+                }
+
+                double Stops(double h) { Air(h, out double a, out double b, out double c, out double e); return a + b * 1.11 + c + e * 1.02; }
+                double Through(Vector3D p, Vector3D way)
+                {
+                    double r2 = p.LengthSquared(), b = Vector3D.Dot(p, way), k = b * b - r2 + world * world;
+                    if (k > 0.0 && b < 0.0)
+                        return 0.0;
+                    double end = -b + Math.Sqrt(b * b - r2 + (world + top) * (world + top)), sum = 0.0;
+                    const int Looks = 60;
+                    for (int n = 0; n < Looks; n++)
+                    {
+                        // (Closer together where the line is lowest: from its start, or from its lowest place.)
+                        double t = end * (n + 0.5) / Looks;
+                        sum += Stops(Math.Max((p + way * t).Length() - world, 0.0));
+                    }
+
+                    return Math.Exp(-sum * end / Looks);
+                }
+
+                over[colour] = Through(new Vector3D(0.0, world + 1e-6, 0.0), Vector3D.Up);
+                double most = Stops(0.0) + 0.02, all = 0.0;
+                object door = new object();
+                Parallel.For(0, 64, new ParallelOptions { MaxDegreeOfParallelism = 4 }, () => 0.0, (lot, _, mine) =>
+                {
+                    var chance = new Random(lot * 7919 + colour * 104729 + where * 31 + (int)(sunUp * 1000.0));
+                    Vector3D Any() { double c = chance.NextDouble() * 2.0 - 1.0, s = Math.Sqrt(1.0 - c * c), turn = chance.NextDouble() * Math.PI * 2.0; return new Vector3D(s * Math.Cos(turn), c, s * Math.Sin(turn)); }
+                    Vector3D Off(Vector3D n) { Vector3D v = Any() + n; return v.LengthSquared() < 1e-12 ? n : Vector3D.Normalize(v); }
+                    Vector3D Turned(Vector3D way, double c)
+                    {
+                        double s = Math.Sqrt(Math.Max(1.0 - c * c, 0.0)), turn = chance.NextDouble() * Math.PI * 2.0;
+                        Vector3D side = Vector3D.Normalize(Vector3D.Cross(way, Math.Abs(way.Y) < 0.9 ? Vector3D.Up : Vector3D.Right)), third = Vector3D.Cross(way, side);
+                        return Vector3D.Normalize(way * c + side * (s * Math.Cos(turn)) + third * (s * Math.Sin(turn)));
+                    }
+
+                    double Haze(double c, double g) { double k = 1.0 + g * g - 2.0 * g * c; return 0.25 * (1.0 - g * g) / (k * Math.Sqrt(k)); }
+                    double HazeTurn(double g) { double q = (1.0 - g * g) / (1.0 - g + 2.0 * g * chance.NextDouble()); return (1.0 + g * g - q * q) / (2.0 * g); }
+                    for (int go = 0; go < goes / 64; go++)
+                    {
+                        var p = new Vector3D(0.0, world + (where == 0 ? 1e-4 : 1.0), 0.0);
+                        Vector3D way = where == 0 ? Off(Vector3D.Up) : Any();
+                        double weight = 1.0;
+                        for (int step = 0; step < 4000 && weight > 1e-4; step++)
+                        {
+                            double far = -Math.Log(1.0 - chance.NextDouble()) / most, b = Vector3D.Dot(p, way), k = b * b - p.LengthSquared() + world * world;
+                            double land = k > 0.0 && b < 0.0 ? -b - Math.Sqrt(k) : 1e30;
+                            if (far > land)
+                            {
+                                p += way * land;
+                                Vector3D n = Vector3D.Normalize(p);
+                                p = n * (world + 1e-4);
+                                weight *= by.HazeIn.W;
+                                mine += weight * Through(p, sunWay) * Math.Max(Vector3D.Dot(n, sunWay), 0.0);
+                                way = Off(n);
+                                continue;
+                            }
+
+                            p += way * far;
+                            double h = p.Length() - world;
+                            if (h > top)
+                                break;
+                            Air(Math.Max(h, 0.0), out double a, out double c1, out double c2, out double e);
+                            double stops = a + c1 * 1.11 + c2 + e * 1.02;
+                            if (chance.NextDouble() * most > stops)
+                                continue;
+                            weight *= (a + c1 + e) / stops;
+                            double towards = Vector3D.Dot(way, sunWay), sun = Through(p, sunWay);
+                            if (sun > 0.0)
+                                mine += weight * sun * (a * 0.1875 * (1.0 + towards * towards) + c1 * Haze(towards, by.HazeIn.Z) + e * Haze(towards, 0.7)) / (a + c1 + e);
+                            // (Which of the three threw it on, and which way.)
+                            double pick = chance.NextDouble() * (a + c1 + e), turn;
+                            if (pick < a)
+                            {
+                                do turn = chance.NextDouble() * 2.0 - 1.0;
+                                while (chance.NextDouble() * 2.0 > 1.0 + turn * turn);
+                            }
+                            else
+                                turn = HazeTurn(pick < a + c1 ? by.HazeIn.Z : 0.7);
+                            way = Turned(way, turn);
+                        }
+                    }
+
+                    return mine;
+                }, mine => { lock (door) all += mine; });
+                sums[colour] = all / (goes / 64 * 64);
+            }
+
+            overhead = new Vector3((float)over[0], (float)over[1], (float)over[2]);
+            return new Vector3((float)sums[0], (float)sums[1], (float)sums[2]);
+        }
+    }
+}

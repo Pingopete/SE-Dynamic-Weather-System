@@ -87,7 +87,15 @@ namespace WeatherSurfaces
                 + "// (How much of the sky's light is used at all, set in the plugin: carried in the picture's fifth row.)\r\n"
                 + "float WS_SkySeenScale()\r\n{\r\n    return WS_SkyLight.Load(int3(1, 4, 0)).w;\r\n}\r\n\r\n"
                 + "// How much daylight there is in the sky over a place, by how high the sun stands there (the cosine of its angle from straight up): none well after sunset, all of it with the sun well up.\r\n"
-                + "float WS_Daylight(float sunUp)\r\n{\r\n    return smoothstep(-0.14, 0.22, sunUp);\r\n}\r\n\r\n"
+                + "// (By the plugin's record of light where it has one: sixteen heights of the sun, five degrees apart, in the rest of the fifth row; against a sun 51 degrees up.)\r\n"
+                + "float WS_Daylight(float sunUp)\r\n{\r\n"
+                + "    float4 last = WS_SkyLight.Load(int3(7, 4, 0));\r\n"
+                + "    [branch] if (last.w != 0.0)\r\n    {\r\n"
+                + "        float at = clamp((asin(clamp(sunUp, -1.0, 1.0)) * 57.29578 + 24.0) / 5.0, 0.0, 15.0);\r\n"
+                + "        int n = min((int)at, 14);\r\n"
+                + "        float a = WS_SkyLight.Load(int3(4 + n / 4, 4, 0))[n % 4], b = WS_SkyLight.Load(int3(4 + (n + 1) / 4, 4, 0))[(n + 1) % 4];\r\n"
+                + "        return exp2(lerp(a, b, at - n) - last.w);\r\n    }\r\n\r\n"
+                + "    return smoothstep(-0.14, 0.22, sunUp);\r\n}\r\n\r\n"
                 + "// `position`: where the surface is, from the camera. The sky's light was taken at one place, on the ground by the camera; a surface\r\n"
                 + "// somewhere else gets it in the measure of the daylight where it is to the daylight there (the picture's fifth row says where the\r\n"
                 + "// planet and the sun are), so a far slope on the night side of a sunset is not lit like the ground at one's feet.\r\n"
@@ -119,11 +127,14 @@ namespace WeatherSurfaces
                 + "// So a surface is given the sky as it is drawn, in the direction it mirrors: sharp in still water and polished metal, more and\r\n"
                 + "// more blurred the rougher the surface, until it is the same even light as above. (Sky and cloud and the lit ground only: not ships or hills.)\r\n"
                 + "Texture2D<float4> WS_SkySeen : register(t111);\r\n\r\n"
-                + "float3 WS_SkySeenCell(int2 c)\r\n{\r\n    return WS_SkySeen.Load(int3((c.x % 128 + 128) % 128, clamp(c.y, 0, 63), 0)).rgb;\r\n}\r\n\r\n"
+                + "// (a: how much of it is the sky's. The rest is planets and moons, and they go by their own slider: WS_PlanetsSeen.)\r\n"
+                + "static bool wsBodies = false;\r\n\r\n"
+                + "float3 WS_SkySeenCell(int2 c)\r\n{\r\n    float4 k = WS_SkySeen.Load(int3((c.x % 128 + 128) % 128, clamp(c.y, 0, 63), 0));\r\n    return k.rgb * (wsBodies ? 1.0 - k.a : k.a);\r\n}\r\n\r\n"
                 + "float3 WS_SkySeenAt(float3 way)\r\n{\r\n"
                 + "    float2 p = float2(atan2(way.z, abs(way.x) + abs(way.z) < 1e-5 ? 1.0 : way.x) / 6.2831853 + 0.5, 0.5 - asin(clamp(way.y, -1.0, 1.0)) / 3.1415927) * float2(128.0, 64.0) - 0.5;\r\n"
                 + "    int2 c = (int2)floor(p);\r\n    float2 f = p - floor(p);\r\n"
                 + "    return lerp(lerp(WS_SkySeenCell(c), WS_SkySeenCell(c + int2(1, 0)), f.x), lerp(WS_SkySeenCell(c + int2(0, 1)), WS_SkySeenCell(c + int2(1, 1)), f.x), f.y);\r\n}\r\n\r\n"
+                + "float3 WS_PlanetsSeen(float3 way)\r\n{\r\n    wsBodies = true;\r\n    float3 seen = WS_SkySeenAt(way);\r\n    wsBodies = false;\r\n    return seen;\r\n}\r\n\r\n"
                 + "// Last frame's finished picture, at its full size. What a glossy surface mirrors lies in some direction; if that\r\n"
                 + "// direction is on the screen, the picture already holds it, drawn in full: the sky and its clouds, far hills. So it is\r\n"
                 + "// looked up there, and a puddle shows the clouds as sharply as the sky itself does. (As if all of it were far off, which\r\n"
@@ -180,6 +191,7 @@ namespace WeatherSurfaces
                 + "                    far3 = lerp(far3, min(max(WS_SkyShown.SampleLevel(DefaultSampler, at, 0).rgb, 0.0), 1e4), on);\r\n"
                 + "            }\r\n        }\r\n\r\n"
                 + "        float3 seen = lerp(WS_SkyLightAt(mirrored).rgb, far3 * (WS_SkySeenScale() * mirror.x), sharp);\r\n"
+                + "        seen = max(seen, WS_PlanetsSeen(mirrored) * sharp);\r\n"
                 + "        float4 planet = WS_SkyLight.Load(int3(0, 4, 0));\r\n"
                 + "        float3 sunWay = WS_SkyLight.Load(int3(1, 4, 0)).xyz;\r\n"
                 + "        float share = planet.w > 1.0 ? min((WS_Daylight(dot(normalize(position - planet.xyz), sunWay)) + 0.02) / (WS_Daylight(dot(normalize(-planet.xyz), sunWay)) + 0.02), 3.0) : 1.0;\r\n"
@@ -830,7 +842,7 @@ float4 WsGrassWaves(float3 local, float4 row0, float4 row1, float4 row2, float3 
             // define it adds for glass) without any shader file changing. A new fingerprint makes the next
             // load check the override again, refill the shader cache and reload the game's shaders, which
             // is the only way already-compiled shaders pick the change up.
-            sb.Append("hooks:2").Append('\0');
+            sb.Append("hooks:4").Append('\0');
 
             foreach (KeyValuePair<string, string> file in files)
                 sb.Append(file.Key).Append('\0').Append(file.Value).Append('\0');

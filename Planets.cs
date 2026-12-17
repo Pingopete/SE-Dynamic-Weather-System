@@ -38,6 +38,8 @@ namespace WeatherSurfaces
         // copy and read that.)
         public volatile PlanetAir Air = PlanetAir.Stock;
 
+        public Vector3 GroundColour = new Vector3(0.2f);    // how much of each colour its ground throws back, the mean over all of it (LightBodies.cs)
+
         public float SurfaceGravity;    // in g
         public float Falloff;           // the power gravity falls off by above the greatest radius
         public float GravityEnds;       // metres from the centre at which the planet's gravity ends
@@ -110,6 +112,9 @@ namespace WeatherSurfaces
         /// its weather, its air's colour or its sky's light reaches the camera.
         /// </summary>
         public PlanetFacts Bare;
+
+        /// <summary>All the planets and moons of the world (null: not known). Not to be changed by whoever reads it.</summary>
+        public PlanetFacts[] Bodies;
 
         /// <summary>
         /// How much of the sky planet's weather is to be seen from here: 1 out to five of its radii, falling to 0 at six, and
@@ -240,6 +245,7 @@ namespace WeatherSurfaces
                     HoldAgain();
                 PlanetFrame frame = Decide(Here, camera, Stopwatch.GetTimestamp() / (double)Stopwatch.Frequency);
                 frame.Number = _number;
+                frame.Bodies = AllOf(_now.Bodies);
                 World(frame);
                 _now = frame;
                 SayAverage(frame);
@@ -251,6 +257,15 @@ namespace WeatherSurfaces
                     Plugin.Log("Planet context: " + ex);
                 _failed = true;
             }
+        }
+
+        // The bodies of the world for this update: the last update's own list while nothing has changed, since it is asked for sixty times a second.
+        private static PlanetFacts[] AllOf(PlanetFacts[] before)
+        {
+            bool same = before != null && before.Length == Here.Count;
+            for (int n = 0; same && n < before.Length; n++)
+                same = ReferenceEquals(before[n], Here[n]);
+            return same ? before : Here.ToArray();
         }
 
         private static bool _failed, _sunFailed;
@@ -403,6 +418,8 @@ namespace WeatherSurfaces
             Try(missing, "greatest wind", () => facts.MaxWind = planet.Generator.Atmosphere.MaxWindSpeed);
             Try(missing, "air shell", () => facts.ShellRadius = planet.AtmosphereRadius);
             Try(missing, "sky", () => facts.Air = new PlanetAir(planet.AtmosphereSettings, ShellOf(facts)));
+
+            Try(missing, "colour from afar", () => facts.GroundColour = PlanetColour.Of(planet.Generator));
 
             facts.SurfaceGravity = 1f;
             facts.Falloff = 7f;
@@ -795,7 +812,8 @@ namespace WeatherSurfaces
             var frame = new PlanetFrame
             {
                 Sky = facts, Ground = moon ?? facts, Bare = moon, OnSkyPlanet = moon == null, Presence = 1f, SkyDistance = moon != null ? moon.Centre.Length() : facts.Radius, GroundDistance = (moon ?? facts).Radius,
-                GroundKnown = true, LowShare = (lowGround - facts.MinRadius) / Math.Max(facts.Span, 1f), LowGround = lowGround, DaySeconds = (float)path.DaySeconds, Path = path, Number = ++_number
+                GroundKnown = true, LowShare = (lowGround - facts.MinRadius) / Math.Max(facts.Span, 1f), LowGround = lowGround, DaySeconds = (float)path.DaySeconds, Path = path, Number = ++_number,
+                Bodies = moon != null ? new[] { facts, moon } : new[] { facts }
             };
             _now = frame;
             return frame;
