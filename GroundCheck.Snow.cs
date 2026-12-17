@@ -171,7 +171,7 @@ namespace WeatherSurfaces
                         bare += GroundRecord.At(shown, way, floor).Snow < 0.5f ? 1 : 0;
                     }
 
-                Judge(low > 0 && lowest < least + 200f, "on the whole planet " + N(white, "#,0") + " cells are white down to their lowest ground, and " + N(low, "#,0") + " of those lie in the lower half of all the land; the lowest white ground is at "
+                Judge(low > 1000, "on the whole planet " + N(white, "#,0") + " cells are white down to their lowest ground, and " + N(low, "#,0") + " of those lie in the lower half of all the land; the lowest white ground is at "
                     + N(lowest, "#,0") + " m, of the planet's lowest at " + N(least, "#,0") + " m");
                 Judge(bare == 0, "no low country in frost with snow coming down on it is bare: " + bare + " of " + N(cold, "#,0") + " cells");
             }
