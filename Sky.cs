@@ -6887,8 +6887,12 @@ float4 PSVolumeCopy(VOut i) : SV_Target
                                 Velocity = (Vector3D)(gone - oneWas) * 60.0, Wind = (Vector3D)right * TestDrawWind, Jumped = shot == 0,
                                 Depth3D = solidView, Maps = null, MapSettings = null, Moved = oneWas - gone, WasBack = -oneForward,
                             };
-                            if (flight != null && shot > 0)
-                                CloudDraw.Moves(ref drawing, (Vector3D)(oneWas - gone), flight[shot].Passed, TestClockRate);       // (the same sum as in the game)
+                            if (flight != null)
+                            {
+                                CloudDraw.Moves(ref drawing, (Vector3D)(oneWas - gone), shot > 0 ? flight[shot].Passed : 1.0 / 60.0, TestClockRate);       // (the same sum as in the game)
+                                drawing.Jumped |= shot == 0;
+                            }
+
                             // (TestDrawWarm: frames before the first, standing, for the map to fill its store.)
                             for (int warm = shot == 0 ? (int)TestDrawWarm : 0; warm > 0; warm--)
                             {

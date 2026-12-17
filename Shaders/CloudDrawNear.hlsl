@@ -41,7 +41,7 @@ Texture2D<float4> OneD : register(t73);         // r: what share of the air on t
 Texture2D<float4> OneE : register(t74);         // how much of the map's far cloud shows past this line's near cloud: what is left to see where the map begins, times the share of the map that is there (NearGives): r where the furthest of the photographs round about begins, g where the nearest does; b: what this line kept between the two
 Texture2D<float4> OneF : register(t75);         // r: 1000 over how far off its first cloud is (0: none); g: by how many pixels it missed the nearest cloud it went past; b: 1000 over how far off the first cloud is that it met or went close by (0: none); a: how far off what was foretold was
 Texture2D<float2> OneSolids : register(t76);    // what the game drew, tile by tile, in the game's own numbers (more: nearer; 0: nothing): r the furthest, g the nearest
-Texture2D<uint> OneCuts : register(t77);        // which squares were cut: 0 not, 1 cut, 2 taken to want it; and from 4 on how much of what its own rays found counts, 0 to 63 (NearShareOf)
+Texture2D<uint> OneCuts : register(t77);        // which squares were cut
 ByteAddressBuffer OneArgs : register(t78);      // how many groups of rays there are to walk, 1, 1, and how many rays
 
 // The list of lines to be walked (near-far-plan.md, 5.2): DrawEntry, DrawListMost and DrawPlaces are the contract's (Shaders/CloudDraw.hlsl, before this file).
@@ -134,14 +134,6 @@ float2 PSOneTiles(VOut i) : SV_Target0
 }
 
 // ---- which squares are cut ----
-//
-// A square whose corners differ by more than the tolerance gets rays of its own. Until the night of 16 December it took all of what those found at once: the picture in it changed by as much as the
-// tolerance from one frame to the next, in a square of sixteen pixels, and as the camera moved such squares came and went all over near cloud. Now what they found counts for nothing where the square
-// only just wants them and for everything from half as much again: nothing changes at the moment when a square is cut or is cut no longer.
-
-// How much the rays inside a square that was cut count (0 to 1).
-float NearShareOf(uint cut) { return (float)(cut >> 2) / 63.0; }
-uint NearCutAs(float share) { return 1u | (uint)(saturate(share) * 63.0 + 0.5) << 2; }
 
 RWTexture2D<uint> OneCutTo : register(u0);
 
@@ -183,7 +175,7 @@ void CSOneCut(uint3 id : SV_DispatchThreadID)
             uint2 at = id.xy * wide;
             if (min(min(ToldF.Load(int3(at, 0)).a, ToldF.Load(int3(at + uint2(wide, 0), 0)).a), min(ToldF.Load(int3(at + uint2(0, wide), 0)).a, ToldF.Load(int3(at + wide, 0)).a)) < 0.5)
             {
-                OneCutTo[id.xy] = (OneCuts.Load(int3(id.xy / OneInto(), 0)) & 3u) == 1u ? 2 | 63 << 2 : 0;
+                OneCutTo[id.xy] = OneCuts.Load(int3(id.xy / OneInto(), 0)) == 1 ? 2 : 0;
                 return;
             }
         }
@@ -223,45 +215,27 @@ void CSOneCut(uint3 id : SV_DispatchThreadID)
 
     // Cloud that stands nearer than what its corners found, close enough to reach into the square. (Only where the corners have not caught it themselves.)
     bool4 missed = past > 0.0 && by < 0.75 * oneGrid.z && past * ends > 1000.0;
-    float4 close = saturate((0.75 * oneGrid.z - by) / (0.2 * oneGrid.z)) * (missed ? 1.0 : 0.0);
-    // (How well its corners were foretold by the wider squares: where they were, only much more than the tolerance is worth a look. In two lots from the one to the other bit by bit.)
     bool sure = OneMost(off) < 0.5 * oneRule.x;
-    float unsure = lots ? smoothstep(0.3, 0.7, OneMost(off) / max(oneRule.x, 1e-3)) : sure ? 0.0 : 1.0;
     // (An outline, where some of the four have the world behind them and others hardly any of it, or where one cloud stands in front of another, has a tolerance of its own, half as much:
     // a wavy edge is seen at once, a lump a little too smooth is not. And when there is too much to do the surfaces get coarser first.)
     float rule = oneRule.x;
     [branch] if (lots)
     {
         float4 hide = OneA.GatherAlpha(Exact, four);
-        rule = lerp(rule, min(rule, oneFirm.x), max(smoothstep(0.1, 0.4, OneMost(hide) - OneLeast(hide)), smoothstep(0.1, 0.3, 1.0 - OneLeast(firsts) / max(OneMost(firsts), 1e-6))));
+        rule = lerp(rule, min(rule, oneFirm.x), max(smoothstep(0.1, 0.4, OneMost(hide) - OneLeast(hide)), smoothstep(0.1, 0.3, 1.0 - OneLeast(firsts) / max(OneMost(firsts), 1e-6)))) * (held ? 0.8 : 1.0);
     }
-    float limit = lerp(4.0, 1.0, unsure) * rule;
-    bool cut = apart > limit * (held ? 0.8 : 1.0);
-    float share = saturate((apart / max(limit, 1e-3) - 1.0) / 0.5);
-    if (unsure > 0.0 && any(missed) && oneGrid.z > 2.5 && (all(missed) || oneGrid.z > 4.5))
-    {
-        cut = true;
-        share = max(share, unsure * (oneGrid.z > 4.5 ? OneMost(close) : OneLeast(close)));
-    }
+    bool cut = apart > (sure ? 4.0 : 1.0) * rule || !sure && any(missed) && oneGrid.z > 2.5 && (all(missed) || oneGrid.z > 4.5);
 
     // And no square so wide that a small cloud could stand in it unseen: by where its middle line comes down into the layer of cloud, or meets cloud.
-    if (!cut || share < 1.0)
+    if (!cut)
     {
         float2 layer = Meets(dir, oneRule.z);
         if (layer.y > layer.x && layer.x > 0.0)
             nearest = min(nearest, layer.x);
-        float wide = oneGrid.z / (1.42 * max(oneRule.y / (nearest * oneRule.w), 0.5));
-        if (nearest < 1e8 && nearest < ends && wide > 1.0)
-        {
-            cut = true;
-            share = max(share, saturate((wide - 1.0) / 0.3));
-        }
+        cut = nearest < 1e8 && nearest < ends && oneGrid.z > 1.42 * max(oneRule.y / (nearest * oneRule.w), 0.5);
     }
 
-    // (And no more than the wider square it lies in: where that is let go, this one goes with it.)
-    [branch] if (lots && oneGrid.w > 0.5)
-        share = min(share, NearShareOf(OneCuts.Load(int3(id.xy / OneInto(), 0))));
-    OneCutTo[id.xy] = cut ? NearCutAs(lots ? share : 1.0) : 0;
+    OneCutTo[id.xy] = cut ? 1 : 0;
 }
 
 // ---- the next spacing: filled from the one before, and which of its corners want rays of their own ----
@@ -290,34 +264,11 @@ void CSOneSpread(uint3 id : SV_DispatchThreadID)
                 off = all(id.xy % OneInto() == 0) ? 0.0 : max(abs(foretold.x - d.z), abs(foretold.y - d.w));
             }
 
-            // (What it found counts by how much the squares that it stands in or between wanted it: the one that wanted it most.)
-            float share = 1.0;
-            float4 a = ToldA.Load(own), b = ToldB.Load(own), body = ToldC.Load(own), e = ToldE.Load(own);
-            [branch] if (oneGrid.w > 0.5 && any(id.xy % OneInto() != 0))
-            {
-                uint into = OneInto();
-                int2 square = id.xy / into, over = id.xy % into;
-                share = NearShareOf(OneCuts.Load(int3(square, 0)));
-                if (over.x == 0)
-                    share = max(share, NearShareOf(OneCuts.Load(int3(square - int2(1, 0), 0))));
-                if (over.y == 0)
-                    share = max(share, NearShareOf(OneCuts.Load(int3(square - int2(0, 1), 0))));
-                [branch] if (share < 1.0)
-                {
-                    float2 at = (id.xy / (float)into + 0.5) / oneMany.zw;
-                    a = lerp(OneA.SampleLevel(Smooth, at, 0), a, share);
-                    b = lerp(OneB.SampleLevel(Smooth, at, 0), b, share);
-                    body = lerp(OneC.SampleLevel(Smooth, at, 0), body, share);
-                    d = lerp(OneD.SampleLevel(Smooth, at, 0), d, share);
-                    e = lerp(OneE.SampleLevel(Smooth, at, 0), e, share);
-                }
-            }
-
-            OneToA[id.xy] = a;
-            OneToB[id.xy] = b;
-            OneToC[id.xy] = body;
+            OneToA[id.xy] = ToldA.Load(own);
+            OneToB[id.xy] = ToldB.Load(own);
+            OneToC[id.xy] = ToldC.Load(own);
             OneToD[id.xy] = d;
-            OneToE[id.xy] = e;
+            OneToE[id.xy] = ToldE.Load(own);
             OneToF[id.xy] = float4(told.rgb, off);
             return;
         }
