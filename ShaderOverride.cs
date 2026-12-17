@@ -695,6 +695,22 @@ float4 WsGrassWaves(float3 local, float4 row0, float4 row1, float4 row2, float3 
 
         private static readonly string[][] LightingForms = { new string[0], new[] { "NO_SHADOWS" }, new[] { "SAMPLE_FREQ_PASS" }, new[] { "SAMPLE_FREQ_PASS", "NO_SHADOWS" } };
 
+        /// <summary>The game's lighting shader as this plugin has it built, for a check outside the game (LightCheck.Draw.cs). `folder`: a scratch folder for the changed files.</summary>
+        internal static byte[] LightingAsPatched(string vanillaDir, string folder, params string[] form)
+        {
+            foreach (string name in new[] { AmbientRelativePath, PostBaseRelativePath })
+            {
+                string at = Path.Combine(folder, name), text = File.ReadAllText(Path.Combine(vanillaDir, name));
+                Directory.CreateDirectory(Path.GetDirectoryName(at));
+                File.WriteAllText(at, name == AmbientRelativePath ? PatchAmbient(text) : PatchPostBase(text));
+            }
+
+            string path = Path.Combine(vanillaDir, LightingShader);
+            using (var include = new IncludeHandler(path, folder, vanillaDir))
+            using (CompilationResult result = ShaderBytecode.Compile(File.ReadAllText(path), "__pixel_shader", "ps_5_0", ShaderFlags.None, EffectFlags.None, MacrosOf(form), include, path))
+                return result.Bytecode ?? throw new InvalidOperationException(result.Message);
+        }
+
         private static ShaderMacro[] MacrosOf(string[] names)
         {
             var macros = new ShaderMacro[names?.Length ?? 0];

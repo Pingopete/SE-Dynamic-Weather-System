@@ -3,14 +3,14 @@
 # lighting would get from them at some two hundred places is held against the truth, light followed path by path on the processor by a tracer that shares nothing with the shaders.
 # "draw": the game's own lighting shader, patched as the plugin patches it, draws that place: how it looks and what it costs.
 #
-# Usage:  powershell -ExecutionPolicy Bypass -File tools\light-check.ps1 [-What points,draw] [-Hardware] [-Out <folder for the pictures>] [-Paths 1500]
+# Usage:  powershell -ExecutionPolicy Bypass -File tools\light-check.ps1 [-What points,draw] [-Hardware] [-Pictures <folder for the pictures>] [-Paths 1500]
 # -Hardware only through docs-research/tools/night/card.ps1. The last line is LIGHT CHECK PASSED or LIGHT CHECK FAILED.
 param(
     [string]$PluginDll = (Join-Path $PSScriptRoot "..\bin\Debug\net48\Weather Surfaces.dll"),
     [string]$GameBin = "C:\Program Files (x86)\Steam\steamapps\common\SpaceEngineers\Bin64",
     [string]$What = "points",
     [switch]$Hardware,
-    [string]$Out = "",
+    [string]$Pictures = "",
     [int]$Paths = 1500
 )
 
@@ -79,9 +79,9 @@ if ($work.StartsWith($env:APPDATA, [StringComparison]::OrdinalIgnoreCase)) { thr
 New-Item -ItemType Directory -Force $work | Out-Null
 $program = Join-Path $work "light-check.exe"
 Add-Type -OutputType ConsoleApplication -OutputAssembly $program -ReferencedAssemblies @("System", "System.Core") -TypeDefinition $driver
-if ($Out -eq "") { $Out = $work }
+if ($Pictures -eq "") { $Pictures = $work }
 $said = @()
-& $program (Resolve-Path $PluginDll).Path $GameBin $What $(if ($Hardware) { "1" } else { "0" }) $Out $Paths | ForEach-Object { Write-Host $_; $said += $_ }
+& $program (Resolve-Path $PluginDll).Path $GameBin $What $(if ($Hardware) { "1" } else { "0" }) $Pictures $Paths | ForEach-Object { Write-Host $_; $said += $_ }
 $passed = $LASTEXITCODE -eq 0 -and $said.Count -gt 0 -and $said[-1] -like "LIGHT CHECK PASSED*"
 Remove-Item -Recurse -Force $work -ErrorAction SilentlyContinue
 if (-not $passed) {
