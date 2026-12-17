@@ -90,7 +90,9 @@
 #ifdef NEAR_RAYS
             // (From half the looks a line may have, its steps grow, to five times as long at the last: a line that came to its most gave up where it was and let everything behind it
             // through, and whole pieces of a deck seen along its top were holes with sky in them, loose ends 108.)
-            ordinary *= 1.0 + 4.0 * saturate(2.0 * looks / NearLooksMost - 1.0);
+            // (Along a face that the line grazes, the steps in clear air are held to what fits the cloud, and there it must go on all the same: at least so far, up to twenty times a short step at the last.)
+            float late = saturate(2.0 * looks / NearLooksMost - 1.0), hurry = late > 0.0 ? 0.3 * ordinary * exp2(6.0 * late) : 0.0;
+            ordinary *= 1.0 + 4.0 * late;
 #endif
             [branch] if (icy || (!inside && hitAt < 0.0))
             {
@@ -182,6 +184,9 @@
                     ordinary = min(ordinary, max(fits, stepNear));
                     outBy = clamp(-deep, 1.0, ordinary);
                     edge = t + max(clamp(-deep * 0.9, min(least, ordinary), ordinary), CloudFree);
+#ifdef NEAR_RAYS
+                    edge = max(edge, t + hurry);
+#endif
                     // (There is cloud a little way on already: between here and there, then.)
                     if (hitAt > t)
                         edge = hitAt - t > 0.15 * pace ? lerp(t, hitAt, clamp(outBy / (outBy + hitBy), 0.1, 0.9)) : hitAt;

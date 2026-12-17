@@ -332,12 +332,11 @@ namespace WeatherSurfaces
 
             // How many rays the last frame's passes walked, spacing by spacing (the checks: it waits for the card).
             public int[] Rays;
-            public bool Counts;
             private Buffer _argsRead;
 
             private void Tally(DeviceContext c, int level)
             {
-                if (!Counts) return;
+                if (!Waits) return;
                 if (_argsRead == null)
                     _argsRead = new Buffer(c.Device, new BufferDescription { SizeInBytes = 32, Usage = ResourceUsage.Staging, CpuAccessFlags = CpuAccessFlags.Read });
                 if (Rays == null) Rays = new int[_levels.Length];
@@ -656,6 +655,12 @@ namespace WeatherSurfaces
 
                 c.ComputeShader.SetShaderResource(77, null);
                 Mark?.Invoke("judged");
+                if (TestNearLots < 1.5f && _n.WasBack.W > 0.5f)
+                {
+                    Told(c, false);
+                    return;
+                }
+
                 Lot(c, 1);
                 Mark?.Invoke("the rays, the second lot");
                 for (int k = 1; k < _levels.Length; k++)
@@ -798,6 +803,8 @@ namespace WeatherSurfaces
             {
                 if (_countedRuns == 0) return "";
                 var said = new StringBuilder();
+                if (Rays != null)
+                    said.Append("\n  near rays, the last frame's lots: ").Append(string.Join(" + ", Rays)).Append(" lines (with the map's places)");
                 var inv = System.Globalization.CultureInfo.InvariantCulture;
                 for (int kind = 0; kind < 2; kind++)
                 {
