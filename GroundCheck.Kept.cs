@@ -65,6 +65,7 @@ namespace WeatherSurfaces
 
             Peaks(never);
             Column();
+            SnowByWarmth();
         }
 
         // Steps of the weather from `from` to `to`, a pass on the ground after each (none if there is no store), standing on the ground at `place`.

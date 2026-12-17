@@ -483,7 +483,7 @@ namespace WeatherSurfaces
                     float seconds = _lastDeposit == 0 ? 0f : (float)((now - _lastDeposit) / (double)Stopwatch.Frequency);
                     _lastDeposit = now;
                     t = Perf.Now();
-                    Deposit(Math.Min(seconds, 1f), now);
+                    Deposit(Math.Min(seconds, 1f), now, cameraPosition);
                     Perf.Took("scene: build-up", t);
                 }
 
@@ -982,7 +982,7 @@ namespace WeatherSurfaces
                     // starting again (which would make a half-filled room jump to full or empty).
                     existing = known;
                     Known.Remove(grid.EntityId);
-                    RecordFor(grid.EntityId, now);
+                    RecordFor(grid.EntityId, now, grid.PositionComp.WorldAABB.Center);
                     existing.LastShare = now;
                     existing.AtlasX = -1;
                     _atlasDirty = true;
@@ -990,7 +990,7 @@ namespace WeatherSurfaces
 
                 if (existing == null)
                 {
-                    existing = new TrackedGrid { Grid = grid, Record = RecordFor(grid.EntityId, now) };
+                    existing = new TrackedGrid { Grid = grid, Record = RecordFor(grid.EntityId, now, grid.PositionComp.WorldAABB.Center) };
                     _atlasDirty = true;
                 }
 
@@ -1067,12 +1067,15 @@ namespace WeatherSurfaces
 
         // A record outlives tracking, so a grid that drops out of range and comes back keeps what it had,
         // less the fade for the time it was away.
-        private static DepositRecord RecordFor(long entityId, long now)
+        private static DepositRecord RecordFor(long entityId, long now, Vector3D at)
         {
             if (Records.TryGetValue(entityId, out DepositRecord record))
             {
                 if (record.LastTicks != 0)
-                    record.Away(OnThing(WeatherHere(), WeatherState.Air.Length(), false), (float)((now - record.LastTicks) / (double)Stopwatch.Frequency));
+                {
+                    float warmth = WeatherMap.WarmthAt(at);
+                    record.Away(OnThing(WeatherAt(warmth), WeatherState.Air.Length(), false, warmth), (float)((now - record.LastTicks) / (double)Stopwatch.Frequency));
+                }
             }
             else
             {
@@ -1104,32 +1107,39 @@ namespace WeatherSurfaces
         /// material by its own fall speed, its own time to cover a surface and its own time to go from one again, whichever
         /// of them is falling.
         /// </summary>
-        internal static Weathering WeatherHere()
+        internal static Weathering WeatherHere() => WeatherAt(WeatherMap.HereWarmth);
+
+        /// <summary>
+        /// The same for what stands where a surface is this warm (WeatherMap.WarmthAt). One warmth says it all: how much of what falls is
+        /// snow, how much of that comes to lie (Land.Stays), and whether what goes is melting. The ground's record has the same for the ground.
+        /// </summary>
+        internal static Weathering WeatherAt(float warmth)
         {
             // (Snow that melts is water where it is warm enough for that: the same degree and a half either side of freezing
             // that what falls goes by. In the cold, and in thin air, it goes straight off into the air. How warm it is here is
             // the weather model's to say; with that off, what snow there is only thins away, as it did.)
-            float thaws = WeatherMap.HereValid ? (1f - Land.Cold(WeatherMap.HereWarmth)) * WeatherState.WeatherAir : 0f;
+            float thaws = WeatherMap.HereValid ? (1f - Land.Cold(warmth)) * WeatherState.WeatherAir : 0f;
             float washes = Resolved.Now.RainWashes;
             return new Weathering
             {
-                Rain = ComingHere(Materials.Rain),
-                Snow = ComingHere(Materials.Snow),
-                Dust = DustAir.OnThings(ComingHere(Materials.Dust)),
+                Rain = ComingHere(Materials.Rain, warmth),
+                Snow = ComingHere(Materials.Snow, warmth),
+                Dust = DustAir.OnThings(ComingHere(Materials.Dust, warmth)),
                 WashesSnow = Materials.Snow.WashedBy * washes,
                 WashesDust = Materials.Dust.WashedBy * washes,
                 LeavesWet = Materials.Snow.LeavesWet * thaws,
             };
         }
 
-        private static Coming ComingHere(Material material)
+        private static Coming ComingHere(Material material, float warmth)
         {
             // Nothing arrives where there is no air to carry it, and what has built up goes up to
             // five times sooner in vacuum (still by patches shrinking, never by fading through).
             return new Coming
             {
                 Flow = WeatherState.FlowOf(material),
-                Strength = WeatherState.StormHere * WeatherState.ShareOf(material),
+                // (Of a snow that the cold makes, what stays. Picked by hand it lies wherever it is.)
+                Strength = WeatherState.StormHere * WeatherState.ShareAt(material, warmth) * (material.Melts && WeatherState.Mixes ? Land.Stays(warmth) : 1f),
                 FallSpeed = WeatherState.FallOf(material),
                 Build = WeatherState.BuildOf(material),
                 Fade = WeatherState.FadeOf(material) / (1f + 4f * (1f - WeatherState.WeatherAir)),
@@ -1140,9 +1150,12 @@ namespace WeatherSurfaces
         /// The same as one thing meets it: with the thing's own motion taken off each flow, and in the thing's own frame.
         /// Out of the weather, nothing new reaches it; what it has on it goes as it goes on a thing (see OnThing).
         /// </summary>
-        internal static Weathering Meets(Weathering weather, Vector3 velocity, in MatrixD inverse, bool sheltered)
+        internal static Weathering Meets(Weathering weather, Vector3 velocity, in MatrixD inverse, bool sheltered) => Meets(weather, velocity, inverse, sheltered, WeatherMap.HereWarmth);
+
+        /// <summary>(`warmth`: how warm it is where the thing is, the same that `weather` was made for.)</summary>
+        internal static Weathering Meets(Weathering weather, Vector3 velocity, in MatrixD inverse, bool sheltered, float warmth)
         {
-            weather = OnThing(weather, (WeatherState.Air - velocity).Length(), sheltered);
+            weather = OnThing(weather, (WeatherState.Air - velocity).Length(), sheltered, warmth);
             Meets(ref weather.Rain, velocity, inverse, sheltered);
             Meets(ref weather.Snow, velocity, inverse, sheltered);
             Meets(ref weather.Dust, velocity, inverse, sheltered);
@@ -1155,11 +1168,13 @@ namespace WeatherSurfaces
         /// and in a sealed room melting within minutes into water that then dries as wet does. The amount goes down at that pace,
         /// side by side; what is drawn of it is patches that shrink, never a cover fading through.
         /// </summary>
-        internal static Weathering OnThing(Weathering weather, float airPast, bool sheltered)
+        internal static Weathering OnThing(Weathering weather, float airPast, bool sheltered) => OnThing(weather, airPast, sheltered, WeatherMap.HereWarmth);
+
+        internal static Weathering OnThing(Weathering weather, float airPast, bool sheltered, float warmth)
         {
             if (!WeatherState.FadeAuto)
                 return weather;
-            weather.Snow.Fade = WeatherState.ThingFadeOf(Materials.Snow, airPast, sheltered) / (sheltered ? 1f : 1f + 4f * (1f - WeatherState.WeatherAir));
+            weather.Snow.Fade = WeatherState.ThingFadeOf(Materials.Snow, airPast, sheltered, warmth) / (sheltered ? 1f : 1f + 4f * (1f - WeatherState.WeatherAir));
             if (sheltered)
                 weather.LeavesWet = Materials.Snow.LeavesWet;
             return weather;
@@ -1178,9 +1193,10 @@ namespace WeatherSurfaces
             return new Vector3(Vector3.Dot(way, WeatherState.East), Vector3.Dot(way, WeatherState.Up), Vector3.Dot(way, WeatherState.North));
         }
 
-        private static void Deposit(float seconds, long now)
+        private static void Deposit(float seconds, long now, Vector3D camera)
         {
-            Weathering weather = WeatherHere();
+            // (The ground under the camera, as warm as it is down there.)
+            Weathering weather = WeatherAt(WeatherMap.WarmthAt(camera - (Vector3D)WeatherState.Up * Math.Min(WeatherState.OverGround, 20000f)));
 
             Weathering onGround = weather;
             onGround.Rain.Flow = InGroundFrame(weather.Rain.Flow);
@@ -1199,7 +1215,8 @@ namespace WeatherSurfaces
                 MyCubeGrid grid = tracked.Grid;
                 // A ship parked inside another grid's sealed hangar gets nothing new; what it carries in fades.
                 bool sheltered = IsSealedAt(grid.PositionComp.WorldAABB.Center, tracked);
-                tracked.Record.Step(Meets(weather, grid.Physics.LinearVelocity, grid.PositionComp.WorldMatrixNormalizedInv, sheltered), seconds);
+                float warmth = WeatherMap.WarmthAt(grid.PositionComp.WorldAABB.Center);
+                tracked.Record.Step(Meets(WeatherAt(warmth), grid.Physics.LinearVelocity, grid.PositionComp.WorldMatrixNormalizedInv, sheltered, warmth), seconds);
                 tracked.Record.LastTicks = now;
             }
 
@@ -1214,14 +1231,15 @@ namespace WeatherSurfaces
             if (_character == null || _characterId != character.EntityId)
             {
                 _characterId = character.EntityId;
-                _character = RecordFor(_characterId, now);
+                _character = RecordFor(_characterId, now, character.PositionComp.WorldAABB.Center);
             }
 
             // Seated in a cockpit the character rides with the ship, so take the velocity from whatever carries it.
             MyEntity carrier = character.GetTopMostParent();
             Vector3 velocity = carrier?.Physics != null ? carrier.Physics.LinearVelocity : Vector3.Zero;
             bool indoors = IsSealedAt(character.PositionComp.WorldAABB.Center, null);
-            _character.Step(Meets(weather, velocity, character.PositionComp.WorldMatrixNormalizedInv, indoors), seconds);
+            float warmthOn = WeatherMap.WarmthAt(character.PositionComp.WorldAABB.Center);
+            _character.Step(Meets(WeatherAt(warmthOn), velocity, character.PositionComp.WorldMatrixNormalizedInv, indoors, warmthOn), seconds);
             _character.LastTicks = now;
         }
 
