@@ -47,7 +47,7 @@ namespace WeatherSurfaces
         public static float TestNoRecord = 0f;
 
         [StructLayout(LayoutKind.Sequential)]
-        private struct RecNow { public Vector4 On, Tab, Cloud, Grey; }
+        private struct RecNow { public Vector4 On, Tab, Cloud, Grey; public NightNow Night; }
 
         [StructLayout(LayoutKind.Sequential)]
         private struct RecMade
@@ -136,6 +136,7 @@ namespace WeatherSurfaces
             var now = new RecNow { Tab = new Vector4(RecWide, RecTall, RecTop, RecWorld), Grey = new Vector4(0f, 1f, 2f, 0f) };
             bool wanted = WeatherState.LightRecord && WeatherState.SkyShow == 0;
             LightStatus = !wanted ? "off" : "stopped";
+            MoonLight.Share = 0f;
             if (wanted && !Faults.Holds(Faults.LightRecord))
             {
                 try
@@ -156,6 +157,7 @@ namespace WeatherSurfaces
                         now.Tab.W = copy.World;
                         now.Cloud = new Vector4(use.CloudSkyLight, use.CloudSkyColour, use.CloudGroundLight, 1.2f);
                         now.Grey = new Vector4(use.GreyUnderCloud, use.BrightUnderCloud, 2f, copy.Dusk);
+                        now.Night = NightSet(use, ref data, copy, (float)inAir);
                         LightStatus = "in use" + (_recStep >= 0 ? ", being made anew (" + Math.Min(_recStep, RecRounds + 2) + " of " + (RecRounds + 2) + ")" : string.Empty);
                     }
                     else

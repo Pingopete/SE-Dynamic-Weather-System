@@ -3159,6 +3159,34 @@ float4 PSGather(VOut i) : SV_Target
     // (Sixth and seventh rows: the maps of the grids near by, as the falling rain has them: for each of up to four, the three
     // rows that turn a place from the camera into a cell of its map, twelve in all, and then the four boxes. With those the
     // game's lighting can tell whether a grid stands the way a surface mirrors. How many there are goes in the fifth row.)
+    // (Eighth row: the light of the night, for WS_NightLight in the game's lighting. The stars, weaker under cloud, and whether this is a body without air, and
+    // then how much day it has; how bright white in the sun is, and how many planets and moons follow; and for each where it stands and its light down here, past air and cloud.)
+    if (i.pos.y >= 7.0)
+    {
+        int k = (int)i.pos.x, n = (k - 2) / 2;
+        bool bare = bodyMore.y <= 0.0;
+        if (k == 1)
+            return float4(sunGives.rgb, max(recStar.w - 1.0, 0.0));
+        float3 here = -planet.xyz;
+        float4 lets = !bare && recOn.w > 0.5 ? LetsDown(here) : float4(1.0, 0.0, 1.0, 0.0);
+        if (k == 0)
+            return float4(recStar.rgb * lets.r, bare ? smoothstep(-0.03, 0.03, dot(-normalize(bodyGround.xyz + float3(0.0, 1e-6, 0.0)), sun.xyz)) : -1.0);
+        if (k >= 2 && (k & 1) == 0)
+            return recMoonAt[n];
+        float4 lit = recMoonLit[n];
+        if (bare)
+            lit.rgb *= bodyGround.w > 0.0 ? smoothstep(0.0, 1.0, 0.5 - 0.5 * dot(normalize(bodyGround.xyz), recMoonAt[n].xyz) / max(recMoonAt[n].w, 0.01)) : 1.0;
+        else
+        {
+            float up = saturate(dot(normalize(here), recMoonAt[n].xyz)), thick = (1.0 / max(lets.r, 0.03) - 1.0) / 0.11;
+            float a = asin(up) * 0.63661977;
+            float2 uv = (float2(0.5 + 0.5 * sqrt(a), sqrt(clamp((length(here) - tuneF.y) / tuneF.x, 0.0, recTab.z) / recTab.z)) * (recTab.xy - 1.0) + 0.5) / recTab.xy;
+            lit.rgb *= RecTable.SampleLevel(Smooth, float3(uv, 0), 0).rgb / 4096.0 * CloudAll(thick / max(up, 0.3), max(up, 0.3));
+        }
+
+        return lit;
+    }
+
     if (i.pos.y >= 5.0)
     {
         int k = ((int)i.pos.y - 5) * 8 + (int)i.pos.x;
@@ -3194,7 +3222,7 @@ float4 PSGather(VOut i) : SV_Target
         {
             float3 way = ProbeWay(float2((x + 0.5) / 128.0, (y + 0.5) / 64.0));
             float4 seen = ProbeSky.Load(int3(x, y, 0));
-            sum += seen.rgb * (max(dot(facing, way), 0.0) * patch * (seen.a * falls3.z + 1.0 - seen.a));
+            sum += seen.rgb * (max(dot(facing, way), 0.0) * patch * (seen.a * falls3.z + (recStar.w > 0.5 ? 0.0 : 1.0 - seen.a)));      // (the planets' and moons' own light is in the eighth row where the record is in use)
         }
     }
 
@@ -5426,12 +5454,13 @@ float4 PSVolumeCopy(VOut i) : SV_Target
                 // (None of the sky's at a moon or planet without air: see NoteBare. Only that of the planets and moons that stand in its sky: LightBodies.cs.)
                 bool bare = Planets.Now.Bare != null;
                 _bodiesOwn = bare && _bodiesIn > 0;
-                if (WeatherState.OwnAir && (WeatherState.SkyLight > 0.00001f && _skyReaches > 0f || BodiesWanted) && (++_probeTurn % 4 == 0 || WeatherSurfaces.Lightning.Active) && !(_skyLightReady && Math.Abs(WeatherState.SkyLightTest - 1f) < 0.5f))
+                bool nightly = _recData.Night.Star.W > 0.5f;
+                if (WeatherState.OwnAir && (WeatherState.SkyLight > 0.00001f && _skyReaches > 0f || BodiesWanted || nightly) && (++_probeTurn % 4 == 0 || WeatherSurfaces.Lightning.Active) && !(_skyLightReady && Math.Abs(WeatherState.SkyLightTest - 1f) < 0.5f))
                 {
                     if (_probe == null)
                     {
                         Target(device, 128, 64, Format.R16G16B16A16_Float, out _probe, out _probeTarget, out _probeView);
-                        Target(device, 8, 7, Format.R32G32B32A32_Float, out _skyLight, out _skyLightTarget, out _skyLightView);
+                        Target(device, 8, 8, Format.R32G32B32A32_Float, out _skyLight, out _skyLightTarget, out _skyLightView);
                     }
 
                     // (Without the game's shadow maps, which only cover what is in front of the camera.)
@@ -5485,7 +5514,7 @@ float4 PSVolumeCopy(VOut i) : SV_Target
                     _context.PixelShader.Set(_probeShader);
                     _context.Draw(3, 0);
                     _context.OutputMerger.SetRenderTargets(_skyLightTarget);
-                    _context.Rasterizer.SetViewport(0, 0, 8, 7);
+                    _context.Rasterizer.SetViewport(0, 0, 8, 8);
                     _context.PixelShader.Set(_gatherShader);
                     _context.PixelShader.SetShaderResource(14, _probeView);
                     _context.Draw(3, 0);
@@ -6587,6 +6616,13 @@ float4 PSVolumeCopy(VOut i) : SV_Target
                             // (The weather's clock goes on from one measured frame to the next if it is asked to: TestClockRate. While it does, and while the camera moves, the maps are drawn turn by turn, as in the game.)
                             if (TestClockRate > 0f)
                                 Conditions.HoldClock(TestSceneClock + TestClockRate * (flight != null ? flight[shot].Time : (shot + TestStart) / 60.0), TestClockRate);
+                            if (TestBall > 0f)
+                            {
+                                double ballUp = TestBallUp * Math.PI / 180.0, ballSide = TestBallSide * Math.PI / 180.0;
+                                Vector3 ballAt = (east * (float)Math.Cos(ballSide) + north * (float)Math.Sin(ballSide)) * (float)Math.Cos(ballUp) + out_ * (float)Math.Sin(ballUp);
+                                _testBall = new Vector4(ballAt, 1f);
+                            }
+
                             LightRun(device, context, ref data, true);
                             CloudsRun(device, context, ref data, shot == 0 || !flicker, true);
                             if (TestRainAgree > 0.5f)

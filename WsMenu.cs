@@ -801,7 +801,7 @@ namespace WeatherSurfaces
             AddSection(ref y, "Light in the cloud");
             AddSlider(ref y, "Cloud thickness to light (x)", 0.1f, 4f, 2, () => WeatherState.WxCloudSolid, v => WeatherState.WxCloudSolid = v, 1f, null,
                 "How soon light is lost in cloud, as a multiple of what is real: higher is harder and darker underneath, lower is thin and glowing, and throws a fainter shadow on the ground.");
-            AddSlider(ref y, "Brightness (x)", 0f, 4f, 2, () => WeatherState.WxCloudBright, v => WeatherState.WxCloudBright = v, 1f, null,
+            AddSlider(ref y, "Brightness (x)", 0f, 4f, 2, () => WeatherState.WxCloudBright, v => WeatherState.WxCloudBright = v, 0.88f, null,
                 "How bright the cloud is, as a multiple of what is real: at 1 its sunlit side is as bright as a white wall that faces the same sun. It moves the cloud only: the sky and the haze have Air brightness, on the ATMOSPHERE page.");
             AddSlider(ref y, "Light from sky and ground (x)", 0f, 2f, 2, () => WeatherState.WxUnderlight, v => WeatherState.WxUnderlight = v, 1f, null,
                 "(Does nothing while One record of light, on the LIGHTING page, is on.) How much light the cloud gets from the sky all round and from the sunlit ground below, as a multiple of what is real. It is what its shaded sides and its underside are lit by.");
@@ -821,7 +821,7 @@ namespace WeatherSurfaces
                 "How much air there is to look through. With our own air on this is how thick the air is altogether: the depth of the blue of the sky and how soon far ground and far cloud pale. With it off, it is only how much far cloud pales.");
             AddSlider(ref y, "Density fall off", 1f, 12f, 1, () => WeatherState.AirHorizon, v => WeatherState.AirHorizon = v, 12f, null,
                 "Pushes the haze out towards the edge of what you can see. At 1 the air counts the same whichever way you look through it. Higher, and air looked straight through (down at the ground below you from high up, or straight overhead) counts for that many times less, while air looked along (out to the horizon, or across the rim of the planet from space) counts in full. So the ground under you clears and the haze stays at the horizon. It works on everything our air does: the blue of the sky, the paling and reddening of far things, mist and shafts of light. It needs Our own air on.");
-            AddRatioSlider(ref y, "Air brightness", 50f, () => WeatherState.AirBright, v => WeatherState.AirBright = v, 1.7f,
+            AddRatioSlider(ref y, "Air brightness", 50f, () => WeatherState.AirBright, v => WeatherState.AirBright = v, 1.55f,
                 "How bright our air is (the sky, the haze over far things and the shafts of light), as a multiple of what the game's own sun gives it. At 1 the air scatters that sun's light as real air does, which leaves a clear sky several times dimmer than sunlit cloud. Much above that, the haze over the planet outshines the cloud, and the game darkens the whole picture to make up for it, so the cloud looks grey.");
             AddSlider(ref y, "Air depth (m)", 1000f, 12000f, 0, () => WeatherState.AirDepth, v => WeatherState.AirDepth = v, 3109.218f, null,
                 "The height over which the air thins to about a third. Higher and the blue reaches further up and the planet has a thicker rim of air seen from space.");
@@ -838,8 +838,8 @@ namespace WeatherSurfaces
 
 
             AddSection(ref y, "Dusk");
-            AddSlider(ref y, "Length of the dusk (x)", 0.5f, 6f, 2, () => WeatherState.DuskLength, v => WeatherState.DuskLength = v, 3f, null,
-                "(Needs One record of light, on the LIGHTING page.) How long the light lasts after the sun is down, as a multiple of what it is in life. A small planet turns its back on the sun quickly, and the dusk as it is on the Earth would be over in a moment: at 3 the sun may be three times as far under the edge before it is as dark. The day does not change.");
+            AddSlider(ref y, "Length of the dusk (x)", 1f, 8f, 2, () => WeatherState.DuskLength, v => WeatherState.DuskLength = v, 3f, null,
+                "(Needs One record of light, on the LIGHTING page.) How long the light lasts after the sun is down, as a multiple of what it is in life. A small planet turns its back on the sun quickly, and the dusk as it is on the Earth would be over in a moment: at 3 the sun may be three times as far under the edge before it is as dark. 1 is as on the Earth; about 7 is as long as it would truly be on a planet of 60 km with air like this. The day does not change.");
             AddSlider(ref y, "Brightness of the dusk", 0f, 2f, 2, () => WeatherState.DuskBright, v => WeatherState.DuskBright = v, 1f, null,
                 "(Needs One record of light.) How much the light of a low sun and of the dusk is raised. Your eye opens as it gets dark, and the game's does so only a little. At 0 nothing is raised. At 1 the dusk looks about as it does to the eye. Noon does not change, and from space the night side stays dark.");
             AddSlider(ref y, "Colour of the dusk", 0f, 2.5f, 2, () => WeatherState.DuskColour, v => WeatherState.DuskColour = v, 1.25f, null,
@@ -922,6 +922,12 @@ namespace WeatherSurfaces
             AddSection(ref y, "Light from the sky");
             AddSlider(ref y, "Light of planets and moons (x)", 0f, 5f, 2, () => WeatherState.PlanetShine, v => WeatherState.PlanetShine = v, 1f, null,
                 "How strongly a planet or moon in the sky lights what is here: the ground, rock and ice, ships and whatever is shiny, in its own colour, by how large it stands in the sky and how much of its lit side faces you. So on a moon under a great orange planet the shadows are orange, with your back to it too. 1 is as much as it really sends; higher for more. 0: off, and only the thin air of the nearest planet lights a little, as the game has it.");
+            AddSlider(ref y, "Moonlight at night (x)", 0f, 5f, 2, () => WeatherState.MoonBright, v => WeatherState.MoonBright = v, 1f, null,
+                "(Needs One record of light.) How strongly a planet or moon in the sky lights the night: ground, ships, cloud and haze, from where it stands, in its own colour, more the wider it is and the more of its lit side is turned this way. At 1 a full, wide one plainly lights the land, and it is still night. 0: only as much as it gives by day, which the slider above sets.");
+            AddSlider(ref y, "Starlight (x)", 0f, 5f, 2, () => WeatherState.StarBright, v => WeatherState.StarBright = v, 1f, null,
+                "(Needs One record of light.) The faint light that is left at night when there is only the stars: on ground, ships, cloud, haze and rain alike, and less under thick cloud. At 1 the shape of the land can just be made out in a dark room. By day and at dusk nothing is added. 0: the dead of night is black.");
+            AddSlider(ref y, "How blue starlight is", 0f, 1f, 2, () => WeatherState.StarBlue, v => WeatherState.StarBlue = v, 0.5f, null,
+                "(Needs One record of light.) 0: the light of the stars is grey. 1: a strong blue. In between it is slightly blue, as the eye sees a dark night.");
             AddSlider(ref y, "Sky light on the world", 0f, 0.1f, 4, () => WeatherState.SkyLight, v => WeatherState.SkyLight = v, 0.0198f, null,
                 "The game lights everything, besides its sun, with one even light from all round that knows nothing of this sky: so at sunset the ground is black under a sky half full of blazing cloud. With this, the sky as it is drawn (cloud, air and the lit ground, all round you) lights the ground, ships and characters: each surface by the part of the sky it faces, so what faces the red cloud is red and what faces the dark side stays dark. 1 is the light as worked out; higher is more. At 0 the game's own light is left as it is. Needs the Shaders button (or a restart) once after this was added.");
             AddSlider(ref y, "Sky light indoors", 0f, 1f, 2, () => WeatherState.SkyLightIndoors, v => WeatherState.SkyLightIndoors = v, 0.2755f, null,

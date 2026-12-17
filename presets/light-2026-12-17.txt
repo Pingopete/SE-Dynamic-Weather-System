@@ -1,0 +1,20 @@
+# The one record of light: what to move so that noon looks as it did before it. Everything not named here stays as it is.
+# The cloud and the air were set brighter than life to make up for light that was missing; the record has that light.
+lightRecord=1
+cloudLetsDown=1
+wxCloudBright=0.88
+airLight=1.55
+# The new sliders, at the values that are built in.
+duskLength=3
+duskBright=1
+duskColour=1.25
+duskPurple=1
+cloudSkyLight=0.8
+cloudSkyColour=0.8
+cloudGroundLight=0.2
+greyUnderCloud=0.85
+brightUnderCloud=1
+planetShine=1
+starBright=1
+starBlue=0.5
+moonBright=1

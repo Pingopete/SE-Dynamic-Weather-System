@@ -125,6 +125,33 @@ namespace WeatherSurfaces
 
         private static bool BodiesWanted => WeatherState.PlanetShine > 0.001f && WeatherState.OwnAir && Planets.Now.Bodies != null && Planets.Now.Bodies.Length > 1 && !Faults.Holds(Faults.LightBodies);
 
+        /// <summary>The planets and moons that stand in the sky of `origin`, with how far each is: four at most, those that are widest there, the widest first.</summary>
+        private static List<KeyValuePair<double, PlanetFacts>> BodiesHere(Vector3D origin)
+        {
+            PlanetFrame frame = Planets.Now;
+            BodiesFound.Clear();
+            foreach (PlanetFacts body in frame.Bodies ?? new PlanetFacts[0])
+            {
+                if (ReferenceEquals(body, frame.Ground) || ReferenceEquals(body, frame.Bare) || ReferenceEquals(body, frame.Sky) && frame.Bare == null)
+                    continue;
+                double far = Vector3D.Distance(body.Centre, origin);
+                if (far > body.Radius * 1.0001)
+                    BodiesFound.Add(new KeyValuePair<double, PlanetFacts>(far, body));
+            }
+
+            if (TestBall > 0f && frame.Sky != null)
+            {
+                PlanetFacts ball = Planets.MadeUpMoon(origin + (Vector3D)new Vector3(_testBall.X, _testBall.Y, _testBall.Z) * 200000.0, (float)(200000.0 * Math.Sin(TestBall * Math.PI / 180.0)));
+                ball.GroundColour = TestBallOrange > 0.5f ? new Vector3(0.45f, 0.15f, 0.045f) : new Vector3(0.36f, 0.35f, 0.33f);
+                BodiesFound.Add(new KeyValuePair<double, PlanetFacts>(200000.0, ball));
+            }
+
+            BodiesFound.Sort((a, b) => (b.Value.Radius / b.Key).CompareTo(a.Value.Radius / a.Key));
+            if (BodiesFound.Count > 4)
+                BodiesFound.RemoveRange(4, BodiesFound.Count - 4);
+            return BodiesFound;
+        }
+
         /// <summary>
         /// Before the picture of the sky is drawn: which bodies there are and where, seen from `origin`. `sky`: how much of the planet's own sky there is here.
         /// Always called, and nothing in it where there are none: the shader reads it whatever happens.
@@ -133,26 +160,13 @@ namespace WeatherSurfaces
         {
             var now = new BodiesNow { More = new Vector4(0f, sky, 0f, 0f) };
             _bodiesIn = 0;
-            if (BodiesWanted)
+            if (BodiesWanted || TestBall > 0f)
             {
                 try
                 {
                     Faults.Trip(Faults.LightBodies);
                     PlanetFrame frame = Planets.Now;
-                    BodiesFound.Clear();
-                    foreach (PlanetFacts body in frame.Bodies)
-                    {
-                        if (ReferenceEquals(body, frame.Ground) || ReferenceEquals(body, frame.Bare) || ReferenceEquals(body, frame.Sky) && frame.Bare == null)
-                            continue;
-                        double far = Vector3D.Distance(body.Centre, origin);
-                        if (far > body.Radius * 1.0001)
-                            BodiesFound.Add(new KeyValuePair<double, PlanetFacts>(far, body));
-                    }
-
-                    // (The four that fill the most of the sky; and of those the nearest first, for it is the one that is seen where two meet.)
-                    BodiesFound.Sort((a, b) => (b.Value.Radius / b.Key).CompareTo(a.Value.Radius / a.Key));
-                    if (BodiesFound.Count > 4)
-                        BodiesFound.RemoveRange(4, BodiesFound.Count - 4);
+                    BodiesHere(origin);
                     BodiesFound.Sort((a, b) => a.Key.CompareTo(b.Key));
                     for (int n = 0; n < BodiesFound.Count; n++)
                     {

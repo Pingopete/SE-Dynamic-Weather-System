@@ -88,6 +88,11 @@ namespace WeatherSurfaces
                 + "float WS_SkySeenScale()\r\n{\r\n    return WS_SkyLight.Load(int3(1, 4, 0)).w;\r\n}\r\n\r\n"
                 + "// How much daylight there is in the sky over a place, by how high the sun stands there (the cosine of its angle from straight up): none well after sunset, all of it with the sun well up.\r\n"
                 + "// (By the plugin's record of light where it has one: sixteen heights of the sun, five degrees apart, in the rest of the fifth row; against a sun 51 degrees up.)\r\n"
+                + "float WS_LevelLight(float sunUp)\r\n{\r\n"
+                + "    float at = clamp((asin(clamp(sunUp, -1.0, 1.0)) * 57.29578 + 24.0) / 5.0, 0.0, 15.0);\r\n"
+                + "    int n = min((int)at, 14);\r\n"
+                + "    float a = WS_SkyLight.Load(int3(4 + n / 4, 4, 0))[n % 4], b = WS_SkyLight.Load(int3(4 + (n + 1) / 4, 4, 0))[(n + 1) % 4];\r\n"
+                + "    return exp2(lerp(a, b, at - n));\r\n}\r\n\r\n"
                 + "float WS_Daylight(float sunUp)\r\n{\r\n"
                 + "    float4 last = WS_SkyLight.Load(int3(7, 4, 0));\r\n"
                 + "    [branch] if (last.w != 0.0)\r\n    {\r\n"
@@ -107,6 +112,25 @@ namespace WeatherSurfaces
                 + "    if (more <= 1.001)\r\n        return 1.0;\r\n"
                 + "    float pale = dot(albedo, float3(0.3, 0.5, 0.2)), most = max(albedo.r, max(albedo.g, albedo.b)), least = min(albedo.r, min(albedo.g, albedo.b));\r\n"
                 + "    return lerp(1.0, more, smoothstep(0.86, 0.97, pale) * saturate(1.0 - (most - least) / max(most, 0.01) * 6.0));\r\n}\r\n\r\n"
+                + "// The light of the night on a surface that faces `N` (the eighth row of the same picture, worked out in Sky.PSGather, where it is said what is in it): the\r\n"
+                + "// stars from all over the sky, and up to three planets and moons, each from where it stands, soft by how wide it is, and under the edge of the ground gone. The first\r\n"
+                + "// is the strongest; `shadow`: how much of its light gets here, past hills and blocks (1: all).\r\n"
+                + "float3 WS_NightLight(float3 N, float3 position, float shadow)\r\n{\r\n"
+                + "    uint w, h;\r\n    WS_SkyLight.GetDimensions(w, h);\r\n    if (h < 8)\r\n        return 0.0;\r\n"
+                + "    float4 star = WS_SkyLight.Load(int3(0, 7, 0)), white = WS_SkyLight.Load(int3(1, 7, 0)), planet = WS_SkyLight.Load(int3(0, 4, 0));\r\n"
+                + "    bool bare = star.w >= 0.0;\r\n"
+                + "    float3 up = bare ? 0.0 : normalize(position - planet.xyz);\r\n"
+                + "    float day = bare ? star.w : WS_LevelLight(dot(up, WS_SkyLight.Load(int3(1, 4, 0)).xyz));\r\n"
+                + "    float3 sum = star.rgb * (0.65 + 0.35 * dot(N, up));\r\n"
+                + "    int count = min((int)(white.w + 0.5), 3);\r\n"
+                + "    [loop] for (int k = 0; k < count; k++)\r\n    {\r\n"
+                + "        float4 at = WS_SkyLight.Load(int3(2 + k * 2, 7, 0)), lit = WS_SkyLight.Load(int3(3 + k * 2, 7, 0));\r\n"
+                + "        float c = dot(N, at.xyz), faces = c >= at.w ? c : c <= -at.w ? 0.0 : (c + at.w) * (c + at.w) / (4.0 * at.w);\r\n"
+                + "        float there = bare ? 1.0 : smoothstep(0.0, 1.0, 0.5 + 0.5 * dot(up, at.xyz) / max(at.w, 0.01));\r\n"
+                + "        float bright = max(dot(lit.rgb, float3(0.2126, 0.7152, 0.0722)), 1e-9);\r\n"
+                + "        sum += lit.rgb * (faces * there * max(lit.w, 1.0 / (1.0 + day / (8.0 * bright))) * (k == 0 ? shadow : 1.0));\r\n"
+                + "    }\r\n\r\n"
+                + "    return sum * white.rgb;\r\n}\r\n\r\n"
                 + "float3 WS_AmbientDiffuse(float3 albedo, float3 normal, float farFactor, float3 position)\r\n{\r\n"
                 + "    float3 all = AmbientDiffuse(normal, farFactor);\r\n"
                 + "    float4 sky = WS_SkyLightAt(normal);\r\n"
@@ -116,7 +140,7 @@ namespace WeatherSurfaces
                 + "        float share = 1.0;\r\n"
                 + "        if (planet.w > 1.0)\r\n"
                 + "            share = min((WS_Daylight(dot(normalize(position - planet.xyz), sunWay)) + 0.02) / (WS_Daylight(dot(normalize(-planet.xyz), sunWay)) + 0.02), 3.0);\r\n"
-                + "        all = (sky.a > 1.001 ? min(all, 1000.0) * (sky.a - 1.0) : 0.0) + max(sky.rgb, 0.0) * share / max(frame_.Light.ambientDiffuseFactor, 1e-3);\r\n"
+                + "        all = (sky.a > 1.001 ? min(all, 1000.0) * (sky.a - 1.0) : 0.0) + (max(sky.rgb, 0.0) * share + WS_NightLight(normal, position, 1.0)) / max(frame_.Light.ambientDiffuseFactor, 1e-3);\r\n"
                 + "    }\r\n\r\n"
                 + "    return albedo * all * WS_SnowBoost(albedo);\r\n}\r\n\r\n"
                 + "#define AmbientDiffuse(albedo, normal, farFactor) WS_AmbientDiffuse(albedo, normal, farFactor, input.position)\r\n"
@@ -842,7 +866,7 @@ float4 WsGrassWaves(float3 local, float4 row0, float4 row1, float4 row2, float3 
             // define it adds for glass) without any shader file changing. A new fingerprint makes the next
             // load check the override again, refill the shader cache and reload the game's shaders, which
             // is the only way already-compiled shaders pick the change up.
-            sb.Append("hooks:4").Append('\0');
+            sb.Append("hooks:5").Append('\0');
 
             foreach (KeyValuePair<string, string> file in files)
                 sb.Append(file.Key).Append('\0').Append(file.Value).Append('\0');

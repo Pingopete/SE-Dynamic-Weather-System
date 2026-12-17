@@ -15,6 +15,10 @@ cbuffer LightRecordNow : register(b12)
     float4 recTab;      // x, y: the table's size, z: how many depths of air it reaches up, w: how wide the world is taken to be in the table, in depths of air
     float4 recCloud;    // on cloud: x the strength of the sky's light, y of its colour, z the strength of the ground's light, w how fast that fails with cloud under the place
     float4 recGrey;     // under cloud: x how white the light is, y how bright, z how wide it is taken, against the height of the cloud base; w how many times as long the dusk is as in life
+    // The night (MoonLight.cs), against the sun's light square on as 1:
+    float4 recStar;         // rgb the light of the stars on level ground; w: 0 none of this is in use, 1 it is, and 1 more for each body that follows
+    float4 recMoonAt[3];    // planets and moons in the sky: xyz the way to each, w the sine of half its width
+    float4 recMoonLit[3];   // rgb the light of each on what faces it, before the air; w how much of that there is by day
 };
 Texture2DArray<float4> RecTable : register(t100);   // 0 the sun, white from overhead; 1 twice the mean of the light from all round; 2 on a sheet that looks up; 3 on one that looks down. rgb 4096 times as large as it is; a: by how much it is raised, a power of two
 Texture2D<float4> RecLets : register(t101);         // what the cloud lets down, laid out as the light volume is: r the share of the sky's light, g of the sun's thrown about, b of the sun's straight through, a how much of the sky over the place is cloud
@@ -69,7 +73,30 @@ float3 RecSun(float3 rel)
 }
 
 // The light from all round at a place under a clear sky (`which`: 1 twice its mean, 2 on a sheet that looks up, 3 on one that looks down).
-float3 RecLight(float3 rel, int which) { return RecRead(RecAt(rel), which); }
+//
+// The light of the night, of stars and of planets and moons in the sky, is in it. Whichever is the greater counts, day's or night's, with a smooth change from one to the other:
+// so nothing is added by day, and as dusk goes out the night is there already, with no black between.
+float3 NightWith(float3 day, float3 rel, int which)
+{
+    [branch] if (recStar.w < 0.5)
+        return day;
+    float3 night = recStar.rgb * (which == 1 ? 1.18 : which == 2 ? 1.0 : 0.18);
+    [loop] for (int n = 0; n < (int)(recStar.w - 0.5); n++)
+    {
+        float r = length(rel), up = dot(rel, recMoonAt[n].xyz) / r, there = smoothstep(0.0, 1.0, 0.5 + 0.5 * up / max(recMoonAt[n].w, 0.01));
+        if (there <= 0.0)
+            continue;
+        // (Through the air as the sun's light comes through it: the table's first slice, without the raise for the eye.)
+        float a = asin(clamp(up, 0.0, 1.0)) * 0.63661977;
+        float2 uv = (float2(0.5 + 0.5 * sqrt(a), sqrt(clamp((r - tuneF.y) / tuneF.x, 0.0, recTab.z) / recTab.z)) * (recTab.xy - 1.0) + 0.5) / recTab.xy;
+        float3 lit = recMoonLit[n].rgb * RecTable.SampleLevel(Smooth, float3(uv, 0), 0).rgb * (there / 4096.0);
+        night += lit * (which == 1 ? 0.5 : which == 2 ? 0.25 + 0.75 * saturate(up) : 0.18 * saturate(up));
+    }
+
+    return sqrt(day * day + night * night);
+}
+
+float3 RecLight(float3 rel, int which) { return NightWith(RecRead(RecAt(rel), which), rel, which); }
 
 float3 Sunlight(float3 rel);    // (further on in the sky's text)
 

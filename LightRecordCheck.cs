@@ -54,6 +54,7 @@ namespace WeatherSurfaces
                 data.SunGives = new Vector4(1f, 1f, 1f, 0f);
                 data.Falls3 = new Vector4(0f, 0f, 1f, 0f);
                 WeatherState.LightRecord = true;
+                WeatherState.StarBright = WeatherState.MoonBright = 0f;       // (the night has its own part, at the end)
 
                 // ---- the table as life has it, against light followed at random ----
                 void Set(float length, float bright, float colour)
@@ -171,21 +172,30 @@ namespace WeatherSurfaces
                     Judge(right && less, "what comes through cloud is never more than goes in, at the least what comes straight through, and less with more cloud (" + N(beamed, "0.000") + " with next to none)");
 
                     // ---- planets and moons ----
+                    double lon = (7.5 / 8.0 - 0.5) * Math.PI * 2.0, lat = (0.5 - 1.5 / 4.0) * Math.PI;
+                    var to = new Vector3D(Math.Cos(lat) * Math.Cos(lon), Math.Sin(lat), Math.Cos(lat) * Math.Sin(lon));
+                    WeatherState.StarBright = 0f;
+                    WeatherState.MoonBright = 0f;
+                    Resolved.Fresh();
                     Vector3 Lit(PlanetFacts body, Vector3D from, out Vector3 away)
                     {
                         PlanetFrame frame = Planets.Now;
                         frame.Bodies = new[] { frame.Sky, body };
+                        data.Planet = new Vector4((Vector3)(frame.Sky.Centre - from), Low);
+                        LightRun(device, context, ref data, true);
                         BodiesSet(device, context, from, 0f);
                         Ready();
                         Target(device, 128, 64, Format.R32G32B32A32_Float, out Texture2D sky, out RenderTargetView skyTo, out ShaderResourceView skySeen);
                         Drawn(device, context, probes, 128, 64, null, skyTo);
-                        float[] all = Drawn(device, context, gathers, 8, 7, skySeen);
+                        float[] all = Drawn(device, context, gathers, 8, 8, skySeen);
                         skySeen.Dispose();
                         skyTo.Dispose();
                         sky.Dispose();
-                        // (The picture's eight by four ways: the second row's middle ones look a little up along each axis.)
-                        away = new Vector3(all[(1 * 8 + 3) * 4], all[(1 * 8 + 3) * 4 + 1], all[(1 * 8 + 3) * 4 + 2]);
-                        return new Vector3(all[(1 * 8 + 7) * 4], all[(1 * 8 + 7) * 4 + 1], all[(1 * 8 + 7) * 4 + 2]);
+                        var row = new Vector4[8];
+                        for (int k = 0; k < 8; k++)
+                            row[k] = new Vector4(all[(56 + k) * 4], all[(56 + k) * 4 + 1], all[(56 + k) * 4 + 2], all[(56 + k) * 4 + 3]);
+                        away = NightOn(row, (Vector3)(-to), Vector3.Zero, 0f);
+                        return NightOn(row, (Vector3)to, Vector3.Zero, 0f);
                     }
 
                     // (On a moon far out, with the planet's own place left empty: a ball over the moon, away in the direction that one of the eight ways looks.)
@@ -193,8 +203,6 @@ namespace WeatherSurfaces
                     WeatherState.OwnAir = true;
                     WeatherState.PlanetShine = 1f;
                     Vector3D stood = moonFrame.Bare.Centre + new Vector3D(0.0, moonFrame.Bare.Radius + 2.0, 0.0);
-                    double lon = (7.5 / 8.0 - 0.5) * Math.PI * 2.0, lat = (0.5 - 1.5 / 4.0) * Math.PI;
-                    var to = new Vector3D(Math.Cos(lat) * Math.Cos(lon), Math.Sin(lat), Math.Cos(lat) * Math.Sin(lon));
                     PlanetFacts Ball(double degrees, Vector3D way)
                     {
                         PlanetFacts ball = Planets.MadeUpMoon(stood + way * 200000.0, (float)(200000.0 * Math.Sin(degrees * Math.PI / 180.0)));
@@ -209,7 +217,7 @@ namespace WeatherSurfaces
                         data.Sun = new Vector4((Vector3)(-to), 0f);
                         Vector3 full = Lit(Ball(wide, to), stood, out Vector3 back);
                         double sine = Math.Sin(wide * Math.PI / 180.0), should = 0.45 * 2.0 / 3.0 * sine * sine;
-                        double most = wide > 20.0 ? 0.15 : wide > 2.0 ? 0.08 : 0.35;     // (one point of the picture is 2.8 degrees wide: a small moon is caught by one or two of them)
+                        const double most = 0.01;
                         Judge(Math.Abs(full.X / should - 1.0) < most, "a full one " + N(wide, "0") + " degrees from middle to edge sends " + N(full.X, "0.00000") + " of the sun's light in red, where " + N(should, "0.00000") + " is right; its colour " + N(full.Y / full.X, "0.00") + " and " + N(full.Z / full.X, "0.00") + " of that (0.33, 0.10); on what is turned away from it " + N(back.X, "0.00000"));
                     }
 
@@ -220,12 +228,41 @@ namespace WeatherSurfaces
                     float half = Lit(Ball(10.0, to), stood, out _).X;
                     data.Sun = new Vector4((Vector3)to, 0f);
                     float none = Lit(Ball(10.0, to), stood, out _).X;
-                    Judge(Math.Abs(half / whole * Math.PI - 1.0) < 0.12 && none < whole * 0.01f, "a half one sends " + N(half / whole, "0.000") + " of what a full one does (0.318 is right), a new one " + N(none / whole, "0.000"));
+                    Judge(Math.Abs(half / whole * Math.PI - 1.0) < 0.01 && none < whole * 0.01f, "a half one sends " + N(half / whole, "0.000") + " of what a full one does (0.318 is right), a new one " + N(none / whole, "0.000"));
                     data.Sun = new Vector4((Vector3)(-to), 0f);
                     Vector3 under = Lit(Ball(10.0, new Vector3D(to.X, -to.Y, to.Z)), stood, out _);
                     Judge(under.X < whole * 0.02f, "one under the edge of the ground sends nothing (" + N(under.X / whole, "0.000") + ")");
                     WeatherState.PlanetShine = 0f;
-                    Judge(Lit(Ball(10.0, to), stood, out _).X < 1e-6f, "and none with the slider at 0");
+                    Resolved.Fresh();
+                    Judge(Lit(Ball(10.0, to), stood, out _).X < 1e-6f, "and none with the sliders at 0");
+
+                    // ---- the night ----
+                    WeatherState.PlanetShine = WeatherState.MoonBright = 1f;
+                    Resolved.Fresh();
+                    float wideOne = Lit(Ball(10.0, to), stood, out _).X, smallOne = Lit(Ball(1.0, to), stood, out _).X;
+                    Judge(MoonLight.Share > 0.99f && Vector3.Dot(MoonLight.Direction, (Vector3)to) > 0.9999f && Math.Abs(MoonLight.HalfWidth * 180.0 / Math.PI - 1.0) < 0.01, "at night it is the main light (" + N(MoonLight.Share, "0.00") + "), from where it stands, " + N(MoonLight.HalfWidth * 180.0 / Math.PI, "0.00") + " degrees half across: in red a wide one " + N(wideOne) + ", a small one " + N(smallOne));
+                    data.Sun = new Vector4((Vector3)Vector3D.Normalize(Vector3D.Up + aside), 0f);
+                    float byDay = Lit(Ball(10.0, to), stood, out _).X;
+                    Judge(MoonLight.Share < 0.001f && byDay < wideOne, "and not with the sun up (" + N(MoonLight.Share, "0.00") + ")");
+                    WeatherState.StarBright = 1f;
+                    Planets.MadeUp();
+                    foreach (float length in new[] { 1f, 3f, 5f, 8f })
+                    {
+                        Set(length, 1f, 1.25f);
+                        double up2 = 0.0, upAt = 0.0, was = double.MaxValue, turn = 0.0, turnAt = 0.0, end = 0.0;
+                        for (double a = 60.0; a > -89.0; a -= 0.5)
+                        {
+                            // (What a white sheet on the ground reads, day's sky and stars, with the eye's own place raised as the shaders have it: the camera goes with the sun.)
+                            double Reads(double at) { double day = GroundAt(at * Math.PI / 180.0, _recCopy, 1f), star = StarLevel; return Math.Log(Math.Sqrt(day * day + star * star), 2); }
+                            double here = Reads(a), bent = Math.Abs(Reads(a - 1.0) - 2.0 * here + Reads(a + 1.0));
+                            if (here - was > up2) { up2 = here - was; upAt = a; }
+                            if (a < 50.0 && a > -88.0 && bent > turn) { turn = bent; turnAt = a; }
+                            was = here;
+                            end = Math.Pow(2.0, here);
+                        }
+
+                        Judge(up2 < 0.01 && turn < Math.Max(0.4 / length, 0.1) && end >= StarLevel * 0.999, "dusk of length " + N(length, "0.0") + ": no second brightening (" + N(up2) + " stops at " + N(upAt, "0.0") + "), slope turns by " + N(turn, "0.000") + " a degree at " + N(turnAt, "0.0") + ", and what is left is the stars' (" + N(end, "0.00000") + ")");
+                    }
                 }
             }
 
