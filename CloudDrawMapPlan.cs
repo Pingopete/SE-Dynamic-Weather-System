@@ -635,6 +635,15 @@ namespace WeatherSurfaces
                 wrong = Math.Max(wrong, 64 * flowed / (2 * (Edge + laid)));
             }
             else slid = (h * across / t + wind) / s.G;
+            // Taken when the map began much nearer than it does now (the camera has sped up since): it holds cloud that goes by too fast to be shown from a photograph. Laid on all
+            // the same, the top of a deck close by went to pieces in level slabs for a second after a start (16 December). The near rays have it until it is taken again.
+            if (_v.Cut && slid <= MostSlide)
+            {
+                double s3, s1, began = 0;
+                EndsAt(dirs ? n.N : line, out s3, out s1);
+                for (int i = 0; i < 8; i += 2) began += (s.Ends[i] - _v.Camera).Length();
+                if (began * 0.25 < NearerThan * s3) slid = 1e9;
+            }
             return wrong;
         }
 
@@ -789,6 +798,9 @@ namespace WeatherSurfaces
             Record(ref ask.Record, c.Key, c.Node, s, 1f, 0);
             Shots[ShotCount++] = ask;
         }
+
+        /// <summary>A photograph is drawn with as long as it begins no nearer than this share of where the map begins now: what it holds slides by two pixels and not one in its time.</summary>
+        private const double NearerThan = 0.5;
 
         private bool SameEnds(Shot a, Shot b)
         {
