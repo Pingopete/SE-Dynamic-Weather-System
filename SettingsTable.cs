@@ -89,7 +89,6 @@ namespace WeatherSurfaces
         public float ResetValue;
         public string AutoField;        // the WeatherState switch behind the row's AUTO button
         public string[] Choices;        // what a drop-down lists, where the list is fixed
-        public bool ForOld;             // read only by what the old weather drew, which is still in the code (OldOnly)
 
         // How the value used follows the planet (Resolved.cs): the value kept here and in the file is the stock planet's,
         // and the value used is that times the planet's factor for this rule. None: used as it is on every planet.
@@ -137,12 +136,6 @@ namespace WeatherSurfaces
         public SettingDef ResetsTo(float value) { HasResetValue = true; ResetValue = value; return this; }
         public SettingDef AutoBy(string field) { AutoField = field; return this; }
 
-        /// <summary>
-        /// Only the old weather's drawing reads this setting, and that is still in the code, beside the weather's: it has no row in
-        /// the menu any more, and is read, kept and written as before, until its readers go (removal-plan.md, step 7). Then it goes
-        /// and its name is retired.
-        /// </summary>
-        public SettingDef OldOnly() { ForOld = true; return this; }
 
         public SettingDef ByPlanet(PlanetRule rule) { Rule = rule; return this; }
     }
@@ -597,8 +590,6 @@ namespace WeatherSurfaces
                 SettingDef scaled = def.Row == MenuRow.Slider ? ScaledRow(def.Label, def.SliderMin, def.SliderMax) : null;
                 if (scaled != null && scaled != def)
                     faults.Add(def.Key + ": its slider has the name and the range of " + scaled.Key + "'s, so the menu cannot tell which of them to write the value used on this planet beside");
-                if (def.ForOld && def.Row != MenuRow.None)
-                    faults.Add(def.Key + ": it is marked as the old weather's alone, and has a row in the menu");
                 if (def.Kind == SettingKind.Number && !(def.Min < def.Max))
                     faults.Add(def.Key + ": the file's range is empty");
                 if (def.AutoField != null && typeof(WeatherState).GetField(def.AutoField, fields)?.FieldType != typeof(bool))

@@ -3,7 +3,7 @@
 #   storm-model.png  the rainiest place of the weather model after -Steps steps, from the side
 #   storm-under.png  the made-up storm from the ground near by
 #   far-shadow.png   (place 8) four small clouds in a row away from the camera over made-up ground, with their shadows: see Sky.TestTerrain and Sky.TestShadow
-# Settings can be given as name=value pairs of WeatherState fields: -Set "ConvectionAmount=0.8,CloudRise=3"
+# Settings can be given as name=value pairs of WeatherState fields: -Set "WxCellSize=2,ModelRain=1.5"
 param(
     [string]$PluginDll = (Join-Path $PSScriptRoot "..\bin\Debug\net48\Weather Surfaces.dll"),
     [string]$GameBin = "C:\Program Files (x86)\Steam\steamapps\common\SpaceEngineers\Bin64",
