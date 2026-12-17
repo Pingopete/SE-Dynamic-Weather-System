@@ -391,6 +391,12 @@ namespace WeatherSurfaces
 
                 if (ask.Sweep >= 2 && ask.Size == best.Many)
                     best.Begun = true;
+                if (ask.Sweep >= ask.Last && !ask.Again && !ask.Settled && ask.Size == best.Many && bestF / 2 != Land)
+                {
+                    ask.Last = FinestSweeps;
+                    ask.Settled = true;
+                }
+
                 if (ask.Sweep >= ask.Last)
                     best.Asks.RemoveAt(bestN);
                 else

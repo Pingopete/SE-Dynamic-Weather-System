@@ -31,7 +31,7 @@ namespace WeatherSurfaces
         private const int PointsEach = 140000;          // the most points in one lattice
         private const int PointsInAll = 1200000;        // and in all of them: some 200 megabytes
         private const int Rays = 64;                    // lines from a point in one go
-        private const int FirstSweeps = 8, AgainSweeps = 4;
+        private const int FirstSweeps = 8, AgainSweeps = 4, FinestSweeps = 28;      // (the last: gone on to while nothing else waits, so that walls in deep shade come out even)
         private const float FadeIn = 0.7f;              // seconds in which a lattice that has just become ready is taken up
 
         // ---- what it is told each frame -----------------------------------------------------------------------------
@@ -435,11 +435,11 @@ namespace WeatherSurfaces
                     float off = (sun - field.SunThen).Length();
                     if (!field.Begun)
                         field.SunThen = sun;
-                    if (off < 0.005f || !field.Begun || field.Asks.Exists(a => a.Again && a.Size == field.Many))
+                    if (off < 0.0035f || !field.Begun || field.Asks.Exists(a => a.Again && a.Size == field.Many))
                         continue;
                     field.SunThen = sun;
                     bool far = off > 0.05f;
-                    field.Asks.Add(new Asked { Low = field.First, Size = field.Many, Again = true, Last = off > 0.2f ? AgainSweeps + 2 : far ? 2 : 1, Mix = off > 0.2f ? 0f : far ? 0.5f : 0.12f, Settled = !far });
+                    field.Asks.Add(new Asked { Low = field.First, Size = field.Many, Again = true, Last = off > 0.2f ? AgainSweeps + 2 : far ? 2 : 1, Mix = off > 0.2f ? 0f : far ? 0.5f : 0.08f, Settled = !far });
                 }
             }
         }

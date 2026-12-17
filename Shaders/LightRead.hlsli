@@ -60,7 +60,7 @@ bool LLField(uint f, float3 p, float3 n, float3 r, out float3 l, out float3 lr)
 
     float3 blind = 0.0, blindR = 0.0, sum = 0.0, sumR = 0.0;
     float all = 0.0, allBlind = 0.0;
-    int steps = (int)(llFrom[f].w / llSize[g].x * 1.5 + 1.01);
+    uint near = LLAbout(g, p, llFrom[f].w * 1.8);
     [loop] for (k = 0; k < 8; k++)
     {
         int3 o = int3(k & 1, (k >> 1) & 1, k >> 2), c = c0 + o;
@@ -68,8 +68,9 @@ bool LLField(uint f, float3 p, float3 n, float3 r, out float3 l, out float3 lr)
             continue;
         float3 tri = o ? q : 1.0 - q, to = llFrom[f].xyz + c * llFrom[f].w;
         float w = tri.x * tri.y * tri.z + 1e-4, open = 1.0;
+        int steps = (int)(length(to - p) / llSize[g].x * 1.1 + 1.5);
         [loop] for (int h = 1; h < steps && open > 0.0; h++)
-            open *= LLLets[LLLevelAll(g, lerp(p, to, h / (float)steps))];
+            open *= LLLets[LLLevelOf(g, lerp(p, to, h / (float)steps), near)];
         int4 tc = int4(c + slab, 0);
         float3 s0 = LLLit.Load(tc), s1 = LLLit.Load(tc + int4(side, 0)), s2 = LLLit.Load(tc + int4(side * 2, 0)), s3 = LLLit.Load(tc + int4(side * 3, 0)), s4 = LLLit.Load(tc + int4(side * 4, 0)), s5 = LLLit.Load(tc + int4(side * 5, 0));
         float3 v = max(s0 * an.x + s1 * bn.x + s2 * an.y + s3 * bn.y + s4 * an.z + s5 * bn.z, 0.0), vr = max(s0 * ar.x + s1 * br.x + s2 * ar.y + s3 * br.y + s4 * ar.z + s5 * br.z, 0.0);
@@ -94,10 +95,11 @@ bool LLField(uint f, float3 p, float3 n, float3 r, out float3 l, out float3 lr)
 float3 LLStepOut(uint g, float3 p, float3 n, float3 v)
 {
     float part = llSize[g].x;
+    uint near = LLAbout(g, p, 3.0 * part);
     float3 q = p + n * (0.32 * part);
     [loop] for (int k = 0; k < 6; k++)
     {
-        if (LLLevelAll(g, q) < 2)
+        if (LLLevelOf(g, q, near) < 2)
             break;
         q += (n + v) * (0.256 * part);
     }

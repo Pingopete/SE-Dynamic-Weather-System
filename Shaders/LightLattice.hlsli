@@ -72,19 +72,44 @@ uint LLLevelAt(uint g, float3 p)
     return off ? 0 : (w[part >> 4] >> ((part & 15) * 2)) & 3;
 }
 
-// The same for everything that rests round a thing that rests (l: metres in the axes of g).
-uint LLLevelAll(uint g, float3 l)
+// The same for everything that rests round a thing that rests (l: metres in the axes of g; near: which others to ask, llSize[g].w or fewer, LLAbout).
+uint LLLevelOf(uint g, float3 l, uint near)
 {
-    uint v = LLLevelAt(g, (l - llLow[g].xyz) / llSize[g].x), near = (uint)(llSize[g].w + 0.5);
-    if (near != 0 && v < 3)
+    uint v = LLLevelAt(g, (l - llLow[g].xyz) / llSize[g].x);
+    [branch] if (near != 0 && v < 3)
     {
         float3 w = LLOut(g, l);
-        [loop] for (uint h = 0; h < LL_GRIDS; h++)
-            if ((near >> h) & 1)
-                v = max(v, LLLevelAt(h, (LLInto(h, w) - llLow[h].xyz) / llSize[h].x));
+        [loop] while (near != 0)
+        {
+            uint h = firstbitlow(near);
+            near &= near - 1;
+            v = max(v, LLLevelAt(h, (LLInto(h, w) - llLow[h].xyz) / llSize[h].x));
+        }
     }
 
     return v;
+}
+
+uint LLLevelAll(uint g, float3 l) { return LLLevelOf(g, l, (uint)(llSize[g].w + 0.5)); }
+
+// Which of them lie within `r` metres of a place at all.
+uint LLAbout(uint g, float3 l, float r)
+{
+    uint near = (uint)(llSize[g].w + 0.5), about = 0;
+    [branch] if (near != 0)
+    {
+        float3 w = LLOut(g, l);
+        [loop] while (near != 0)
+        {
+            uint h = firstbitlow(near);
+            near &= near - 1;
+            float3 q = LLInto(h, w) - llLow[h].xyz;
+            if (all(q > -r) && all(q < llCells[h].xyz * llSize[h].y + r))
+                about |= 1u << h;
+        }
+    }
+
+    return about;
 }
 
 // Along a line through one grid's parts, from cell to cell, and through a cell with something in it part by part. o and d in its axes, metres.
