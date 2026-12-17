@@ -199,7 +199,8 @@ float4 PSCut(MapV i) : SV_Target0
     float tb, c, w;
     // (Cut's pixel (i, j) is the window's corner (16 i, 16 j): the viewport is set so; MapWindow is the window's own size.)
     float4 at = float4((i.at.xy - 0.5) * 16.0, i.at.zw);
-    if (!MapPixel(l, at, MapWindow.xy, d, tb, c, w))
+    // (A leaf that is not ripe lays no weight: PSCutFill sees that it lacks, and the near rays draw it.)
+    if (l.ripe <= 0.0 || !MapPixel(l, at, MapWindow.xy, d, tb, c, w))
         discard;
     // 1/S3 and 1/S1 at the photograph's four corners, between them by the place (as places, carried with the photograph).
     float2 ends = MapEnds(l, MapPlace(l, MapDirs(l) ? d : d * tb) - float2(l.layX, l.layY));
