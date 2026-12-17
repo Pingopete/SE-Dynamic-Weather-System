@@ -32,7 +32,7 @@ namespace WeatherSurfaces
         /// TestNearDummyLong metres long and lying level from the camera; TestNearTimes over 0: each walk of a lot is timed on the card, done so many times over (keeps the card's clock up); TestNearDummyLot 1: the made-up lines go at the head of the last lot instead.</summary>
         public static float TestNearLooks = 160f, TestNearDummy = 0f, TestNearDummyLong = 100000f, TestNearTimes = 0f, TestNearDummyLot = 0f;
 
-        /// <summary>For the checks: 2 (the game) = the near rays go in two lots, the first by what was wanted a frame ago; 4 = in one lot for each spacing, each waiting for the last.</summary>
+        /// <summary>For the checks: 2 (the game) = the near rays go in one lot, by what was wanted a frame ago, with a second only if much is wanted besides; 1 = never a second, 3 = always; 4 = in one lot for each spacing, each waiting for the last.</summary>
         public static float TestNearLots = 2f;
 
         // ---- the shaders' text ----------------------------------------------------------------------------------------
@@ -42,7 +42,7 @@ namespace WeatherSurfaces
         // (What belongs to the near rays stands between #ifdef NEAR_RAYS and #endif in the sky's text: every other shader gets the text without it, WithoutNear.)
         internal static string NearText => _nearText ?? (_nearText = "#define NEAR_RAYS 1\n" + WholeText);
 
-        private static readonly string[] NearEntries = { "PSOneTile:ps_5_0", "PSOneTiles:ps_5_0", "CSOneCut:cs_5_0", "CSOneSpread:cs_5_0", "CSNear:cs_5_0", "CSOneFar:cs_5_0", "CSNearDummy:cs_5_0", "CSNearPattern:cs_5_0", "CSNearWish:cs_5_0", "PSOneRain:ps_5_0", "PSOneRainSoft:ps_5_0", "PSDraw:ps_5_0" };
+        private static readonly string[] NearEntries = { "PSOneTile:ps_5_0", "PSOneTiles:ps_5_0", "CSOneCut:cs_5_0", "CSOneSpread:cs_5_0", "CSNear:cs_5_0", "CSOneFar:cs_5_0", "CSNearDummy:cs_5_0", "CSNearPattern:cs_5_0", "CSNearWish:cs_5_0", "CSNearEnough:cs_5_0", "PSOneRain:ps_5_0", "PSOneRainSoft:ps_5_0", "PSDraw:ps_5_0" };
 
         // For the list of those to be built ahead (Shaders).
         internal static void NearShaders(List<string[]> into)
@@ -166,7 +166,7 @@ namespace WeatherSurfaces
             private readonly Tile[] _tiles = new Tile[4];       // 4, 8, 16 and 32 pixels wide
             private readonly PixelShader _tile, _nextTile, _rain, _rainSoft;
             public readonly PixelShader Draw;
-            private readonly ComputeShader _cut, _spread, _walkList, _far, _pattern, _wish;
+            private readonly ComputeShader _cut, _spread, _walkList, _far, _pattern, _wish, _enough;
             private readonly Level _told;                       // the rays' own answers, each at its place among the finest corners (two lots)
             private const int ListMost = 524288;
             private readonly Buffer _numbers, _list, _args, _asked, _sums, _sumsRead, _shots;
@@ -278,6 +278,7 @@ namespace WeatherSurfaces
                 _dummy = Compute(device, "CSNearDummy");
                 _pattern = Compute(device, "CSNearPattern");
                 _wish = Compute(device, "CSNearWish");
+                _enough = Compute(device, "CSNearEnough");
             }
 
             // The pictures of one spacing's answers: all six, or the one named alone.
@@ -321,7 +322,7 @@ namespace WeatherSurfaces
             public void Dispose()
             {
                 foreach (Level l in _levels) l.Dispose();
-                _told?.Dispose(); _wasFar?.Dispose(); _pattern?.Dispose(); _wish?.Dispose();
+                _told?.Dispose(); _wasFar?.Dispose(); _pattern?.Dispose(); _wish?.Dispose(); _enough?.Dispose();
                 foreach (Tile t in _tiles) t.Dispose();
                 foreach (IDisposable d in new IDisposable[] { _tile, _nextTile, _rain, _rainSoft, Draw, _cut, _spread, _walkList, _far, _numbers, _listSee, _listTo, _argsSee, _argsTo, _toldTo, _list, _args, _asked, _dummy, _sumsTo, _sums, _sumsRead, _shotsTo, _shots }) d?.Dispose();
                 foreach (Buffer b in _toldRead) b.Dispose();
@@ -418,7 +419,7 @@ namespace WeatherSurfaces
                     _x = _y = 0f;
                 bool rains = data.Tall.Y > 0.001f || data.Dusty.X > 0f;      // (the rain's picture has the dust in the air in it too: DustAir.hlsl)
                 Level last = _levels[_levels.Length - 1];
-                bool lots = TestNearLots < 3f;
+                bool lots = TestNearLots < 3.5f;
                 _n = new OneNumbers
                 {
                     Size = new Vector4(Wide, Tall, 1f / Wide, 1f / Tall),
@@ -431,7 +432,7 @@ namespace WeatherSurfaces
                     WasUp = _wasUp,
                     WasBack = new Vector4(_wasBack.X, _wasBack.Y, _wasBack.Z, _was && moved.LengthSquared() < 4e6f ? 1f : 0f),
                     WasAt = new Vector4(moved, Distance),
-                    Firm = new Vector4(firm, Widest, 0f, 0f),
+                    Firm = new Vector4(firm, Widest, TestNearLots > 2.5f ? 0f : 8000f * Wide * Tall / 3.93e6f, 0f),
                 };
                 if (MapPlaces > 0)
                     _n.Look = new Vector4(_n.Look.X, MapPlaces, 0f, 1f);
@@ -661,6 +662,14 @@ namespace WeatherSurfaces
                     return;
                 }
 
+                if (_n.WasBack.W > 0.5f)
+                {
+                    c.ComputeShader.SetUnorderedAccessView(7, _argsTo);
+                    c.ComputeShader.Set(_enough);
+                    c.Dispatch(1, 1, 1);
+                    c.ComputeShader.SetUnorderedAccessView(7, null);
+                }
+
                 Lot(c, 1);
                 Mark?.Invoke("the rays, the second lot");
                 for (int k = 1; k < _levels.Length; k++)
@@ -690,9 +699,17 @@ namespace WeatherSurfaces
                 Told(c, true);
                 See(c, before);
                 To(c, l, true);
+                if (!asks)
+                {
+                    c.ComputeShader.SetUnorderedAccessView(6, null);
+                    c.ComputeShader.SetUnorderedAccessView(7, null);
+                    c.ComputeShader.SetShaderResource(78, _argsSee);
+                }
+
                 c.ComputeShader.Set(_spread);
                 c.Dispatch((l.Across + 7) / 8, (l.Down + 7) / 8, 1);
                 To(c, null, false);
+                c.ComputeShader.SetShaderResource(78, null);
             }
 
             private void Told(DeviceContext c, bool on)

@@ -31,7 +31,7 @@ cbuffer One : register(b7)
     float4 oneWasUp;      // w: how far above it
     float4 oneWasBack;    // w: 1 = there was such a frame
     float4 oneWasAt;      // w: how far off the cloud is that most of the window shows, metres (0: not known)
-    float4 oneFirm;       // x: the tolerance for an outline, steps of 255 (oneRule.x is that for everything else); y: how wide the widest squares are, pixels
+    float4 oneFirm;       // x: the tolerance for an outline, steps of 255 (oneRule.x is that for everything else); y: how wide the widest squares are, pixels; z: a second lot of fewer lines than this is not walked
 };
 
 Texture2D<float4> OneA : register(t70);         // the whole line: light, how much it hides
@@ -247,6 +247,8 @@ void CSOneSpread(uint3 id : SV_DispatchThreadID)
     float2 goes = 0.0;      // from where to where the new ray is walked
     // (Two lots: where a ray of this frame stands, its own answer, and how far off that is from what the wider squares foretold there.)
     bool lots = oneLast.w > 0.5;
+    if (lots && oneTile.w > 0.5 && OneArgs.Load(0) == 0)       // (filling again after the second lot, and there was none)
+        return;
     [branch] if (lots)
     {
         int3 own = int3(id.xy * (uint)(oneGrid.z / oneLast.z + 0.5), 0);
@@ -335,7 +337,8 @@ void CSOneSpread(uint3 id : SV_DispatchThreadID)
 //
 // A lot of rays takes as long as its longest line, however few they are: four lots one after the other, each waiting for the last to say where the next is wanted,
 // were most of what the near rays took. So the rays go in two. The first has every ray that was wanted a frame ago, of all spacings at once. Then the squares are judged by
-// this frame's rays alone, as before, and the second has the few that turn out to be wanted besides. What is handed on from one frame to the next is only which squares were
+// this frame's rays alone, as before, and what turns out to be wanted besides is asked for in the next frame's first lot; only if that is much, after a jump or a sudden start, is
+// there a second lot in this one (CSNearEnough: a lot of a few thousand lines takes as long as the first, and made no difference that could be measured). What is handed on from one frame to the next is only which squares were
 // cut, and roughly how far off the nearest cloud was: no light and no shape, so nothing can smear.
 
 // Where a place of the window was a frame ago, pixels, if what is seen there is so far off. x under -1e5: behind the camera.
@@ -383,6 +386,14 @@ void CSNearPattern(uint3 id : SV_DispatchThreadID)
     }
 
     OneCutTo[id.xy] = cut;
+}
+
+// Whether the second lot is worth its while.
+[numthreads(1, 1, 1)]
+void CSNearEnough(uint3 id : SV_DispatchThreadID)
+{
+    if (OneArgsTo.Load(12) < (uint)oneFirm.z)
+        OneArgsTo.Store(0, 0);
 }
 
 // The first lot's rays of one spacing. (OneCutsNow: the wider squares' pattern.)
