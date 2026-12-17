@@ -43,8 +43,11 @@ namespace WeatherSurfaces
         private const float RunsFar = 2.5f;             // how many metres of glass a drop clears before it is off the square or used up, on the average
         private const float RunsFor = 4.0f;             // and how long it is about it: the time for so many metres at the speed it lets go with (it hangs and catches on the way)
         private const float HeavyRuns = HeavyShare * 0.2f;  // of the few that land heavy, most sit a while yet, and the ones that run are soon used up
-        private const float PathBehind = 9f;            // seconds of its path are laid behind each running drop
-        private const int PathPieces = 9, PathCleared = 4;      // and the sitting drops are left out of the first few seconds of it
+
+        // So many seconds ago it was at the end of each piece of the path laid behind a running drop: short pieces close behind it, where its trail is
+        // seen and kinks every centimetre or two, and long ones after that, where only the lane it wiped in the mist is left.
+        private static readonly float[] PathTimes = { 0.12f, 0.25f, 0.4f, 0.57f, 0.76f, 0.98f, 1.25f, 1.6f, 2.1f, 2.8f, 4f, 6f, 9f };
+        private const int PathCleared = 11;             // the sitting drops are left out of so many of them
 
         // A number from 0 up to 1, quickly: some hundreds of thousands are asked for at once.
         private static uint _next = 2463534242u;
@@ -77,7 +80,7 @@ namespace WeatherSurfaces
                 _passed = new byte[side * side];
             Array.Clear(_passed, 0, _passed.Length);
             if (_laid == null)
-                _laid = new Instance[MaxMoving * PathPieces];
+                _laid = new Instance[MaxMoving * PathTimes.Length];
 
             var swept = stackalloc float[SoakParts * SoakParts];
             var sizes = stackalloc float[SoakParts * SoakParts];
@@ -126,7 +129,7 @@ namespace WeatherSurfaces
             }
 
             // Then what sits: at each place what has landed since it was last run over. (For the last moments the paths just laid say when that was.)
-            float lately = Math.Min(PathBehind / PathPieces * PathCleared * pace, landed), all = 0f, share = 1f;
+            float lately = Math.Min(PathTimes[PathCleared - 1] * pace, landed), all = 0f, share = 1f;
             for (int cell = 0; cell < SoakParts * SoakParts; cell++)
                 all += 30f * part * part * (lately + Before(swept[cell], landed - lately));
             if (all > most)
@@ -205,11 +208,20 @@ namespace WeatherSurfaces
             if (speed < 1e-4f)
                 return;
 
+            // It runs, so it does not hold harder than it is pulled; and the less it is pulled beyond its hold, the slower it goes (see StepMoving).
+            float grip = Math.Min(0.6f + 0.8f * Next(), speed / GripSpeed(r, 1f)), holds = GripSpeed(r, grip);
+            float paces = 1f + (Next() - 0.5f) * 0.7f * Math.Min(_vary, 1.5f), free = Smooth(holds * 0.8f, holds * 1.25f, speed) * paces;
+            wantX *= free;
+            wantY *= free;
+            speed *= free;
+            if (speed < 1e-4f)
+                return;
+
             plane.Moving[plane.MovingCount++] = new Drop
             {
                 X = x, Y = y, R = r, VX = wantX, VY = wantY, Flat = flat, Torn = torn,
-                Grip = 0.6f + 0.8f * Next(),
-                Pace = 1f + (Next() - 0.5f) * 0.7f * Math.Min(_vary, 1.5f),
+                Grip = grip,
+                Pace = paces,
                 Sway = 0.4f + 1.2f * Next(),
                 Stride = 0.015f + 0.06f * Next(),
                 Phase = Next(),
@@ -217,14 +229,17 @@ namespace WeatherSurfaces
 
             float full = Math.Min(1f, r * (1f / FullRadius));
             float trail = Math.Min(1f, speed * 20f) * (0.6f * full + (0.55f - 0.6f * full) * flat) * (1f - torn);
-            float length = speed * _pace * PathBehind / PathPieces;
-            float bucket = _set.Period / _set.HashSide;
-            for (int piece = 0; piece < PathPieces; piece++)
+            float bucket = _set.Period / _set.HashSide, behind = PathTimes[PathTimes.Length - 1], from = 0f;
+            float straighten = 1f - 0.7f * Smooth(0.35f, 0.9f, speed), drifts = (Next() - 0.5f) * 0.5f * _wander;
+            for (int piece = 0; piece < PathTimes.Length; piece++)
             {
-                float angle = (Next() - 0.5f) * 0.9f * _jag;
-                float cos = 1f - 0.5f * angle * angle, sin = angle;       // (near enough for half a radian at the most)
+                // (A piece goes over one kink or several, which make up for one another.)
+                float till = PathTimes[piece], length = speed * _pace * (till - from), kinks = Math.Max(1f, length * (1f / 0.012f));
+                float angle = ((Next() - 0.5f) * 1.8f * _jag / (float)Math.Sqrt(kinks) + drifts) * straighten;
+                float cos = (float)Math.Cos(angle), sin = (float)Math.Sin(angle);
                 float ax = (wantX * cos - wantY * sin) / speed, ay = (wantX * sin + wantY * cos) / speed;
-                float ago = (piece + 0.5f) * PathBehind / PathPieces, left = 1f - ago / PathBehind;
+                float ago = 0.5f * (from + till), left = 1f - ago / behind;
+                from = till;
                 float toX = x - ax * length, toY = y - ay * length;
 
                 if (_laidCount < _laid.Length)
@@ -239,7 +254,7 @@ namespace WeatherSurfaces
                     o.Wide = r * drawn * 1.15f / _set.Period;
                     o.LocX = 0.3f;
                     o.LocY = 1.15f;
-                    o.Height = 0.125f * left * (1f - flat);     // (an eighth is as high as it takes to wipe a lane quite clean, and no higher: this is no drop)
+                    o.Height = -0.125f * left * (1f - flat);    // (an eighth wipes a lane quite clean; below nothing, since there is no drop here: see PSMoving)
                     o.BackRatio = 1f;
                     o.Trail = Math.Max(trail - ago * 0.25f, 0f);
                     o.Pad = 0f;

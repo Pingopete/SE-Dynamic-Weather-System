@@ -324,11 +324,12 @@ float Shape(DropOut i)
 
 // A moving drop: itself (red), where it wipes (green), the trail it lays (blue). Only a drop that
 // still stands up from the surface wipes; one smeared flat into a streak runs over the mist.
+// A height below nothing is a lane a drop has gone along before anybody looked: wiped, but with no water on it but the trail.
 float4 PSMoving(DropOut i) : SV_Target
 {
     float r = Shape(i);
     float narrow = i.loc.y / 0.42;
-    return float4(saturate(1.0 - r) * i.par.x, step(r, 1.25) * saturate(i.par.x * 8.0), saturate(1.0 - narrow * narrow) * step(r, 1.0) * i.par.z, 0.0);
+    return float4(saturate(1.0 - r) * max(i.par.x, 0.0), step(r, 1.25) * saturate(abs(i.par.x) * 8.0), saturate(1.0 - narrow * narrow) * step(r, 1.0) * i.par.z, 0.0);
 }
 
 // A sitting drop (alpha).
@@ -340,7 +341,7 @@ float4 PSSitting(DropOut i) : SV_Target
 // Where a moving drop that still stands up passes, the sitting water is rubbed out (alpha to 0).
 float4 PSRub(DropOut i) : SV_Target
 {
-    clip(min(1.25 - Shape(i), i.par.x * 8.0 - 0.3));
+    clip(min(1.25 - Shape(i), abs(i.par.x) * 8.0 - 0.3));
     return float4(0.0, 0.0, 0.0, 0.0);
 }";
 
