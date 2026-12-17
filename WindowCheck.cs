@@ -43,6 +43,12 @@ namespace WeatherSurfaces
                         return;
                     }
 
+                    if (what != null && what.StartsWith("list:"))
+                    {
+                        Lists(what.Substring(5));
+                        return;
+                    }
+
                     if (what == "blocks")
                     {
                         Blocks(true);

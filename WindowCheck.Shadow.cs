@@ -235,6 +235,42 @@ namespace WeatherSurfaces
             }
         }
 
+        // For looking at: every drop on the wall after so many seconds, in four kinds of wind, as lines of "which, along, up, radius" in metres.
+        private static void Lists(string path)
+        {
+            var eye = new Vector3(12f, 5f, 24f);
+            List<PaneShadow.Panes> windows = Windows();
+            using (var to = new System.IO.StreamWriter(path))
+                for (int which = 0; which < 4; which++)
+                {
+                    Vector3 fall = new[] { new Vector3(0f, -8f, 0f), new Vector3(-6f, -8f, 0f), new Vector3(-12f, -8f, 0f), new Vector3(-3f, -8f, -8f) }[which];
+                    FallShadow.State state = House(fall, Vector3.Zero, 1f);
+                    var net = new PaneShadow();
+                    net.Follow(5, windows, eye);
+                    DropSim.Main.Clear();
+                    DropSim.Inputs input = Owner(1f, fall);
+                    input.Camera = eye;
+                    input.Wanted = WideWall;
+                    input.Kept = net;
+                    input.Soaked = 900f;
+                    for (int i = 0; i < 60 * 8; i++)
+                    {
+                        Goes(net, state, 1f / 60f);
+                        DropSim.Move(DropSim.Main, ref input);
+                    }
+
+                    DropSim.Plane wall = DropSim.Main.Planes[3];
+                    float scale = DropSim.Scales[1];
+                    for (int i = 0; i < wall.Used; i++)
+                        if (wall.R[i] > 0f)
+                            to.WriteLine(which + " " + N(wall.Y[i] * scale, "0.0000") + " " + N(wall.X[i] * scale, "0.0000") + " " + N(wall.R[i] * scale, "0.00000"));
+                    for (int i = 0; i < wall.MovingCount; i++)
+                        to.WriteLine(which + " " + N(wall.Moving[i].Y * scale, "0.0000") + " " + N(wall.Moving[i].X * scale, "0.0000") + " " + N(wall.Moving[i].R * scale, "0.00000"));
+                }
+
+            Say("  ok     the drops are in " + path);
+        }
+
         // The wind turns, and what was wet comes to lie in the dry place: it dries, and is not wiped.
         private static void Dries(List<PaneShadow.Panes> windows)
         {

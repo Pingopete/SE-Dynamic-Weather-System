@@ -2,6 +2,7 @@
 #
 # Usage:  powershell -ExecutionPolicy Bypass -File tools\window-check.ps1 [-What measure|blocks|shadow]
 #         measure: rain run through beside rain only added up, in figures.   blocks: every block of the game with glass, and whether it counts as a pane.
+#         list:<file>: every drop on a wall half under an overhang, in four winds, for a picture of it.
 #         shadow: the rain shadow on windows alone (it is in the whole check too).
 # The last line is WINDOW CHECK PASSED or WINDOW CHECK FAILED.
 param(
