@@ -269,6 +269,70 @@ namespace WeatherSurfaces
             Judge(!none.Any && none.Reaches(Vector3.Zero) == 1f, "with nothing known everything reaches everywhere");
         }
 
+        // The test controls of the drops (Auto, Rain round you, Drops in the air) against every weather there is.
+        private static void ByHand()
+        {
+            Say("The drops set by hand, whatever the weather does:");
+            int type = WeatherState.Type;
+            float intensity = WeatherState.Intensity, pressure = WeatherState.AirPressure;
+            try
+            {
+                WeatherState.Up = Vector3.Up;
+                WeatherState.East = Vector3.Right;
+                WeatherState.North = Vector3.Forward;
+                WeatherState.WindDirection = Vector3.Right;
+                WeatherState.WindSpeedNow = 4f;
+                WeatherState.AirPressure = 1f;
+                float full = WeatherState.RainStreaks, fast = 0f;
+                var wrong = new List<string>();
+                int asked = 0;
+                foreach (Material falls in Materials.All)
+                    foreach (float around in new[] { 0f, 1f })
+                    {
+                        WeatherState.Type = falls.Number;
+                        WeatherState.Intensity = around;
+                        string at = falls.Key + (around > 0f ? " falling hard" : ", none falling") + ": ";
+                        foreach (Vector2 set in new[] { new Vector2(1f, 1f), new Vector2(0.5f, 1f), new Vector2(0f, 1f), new Vector2(1f, 2f), new Vector2(1f, 0f) })
+                        {
+                            WeatherState.DropsAuto = false;
+                            WeatherState.DropsHand = set.X;
+                            WeatherState.DropsAmount = set.Y;
+                            Resolved.Fresh();
+                            WeatherState.GroundFlow = WeatherState.FlowOf(falls);
+                            float[] got = Sky.FallsWith(around);
+                            float should = full * set.X * set.Y;
+                            fast = fast == 0f ? got[4] : fast;
+                            asked++;
+                            if (Math.Abs(got[0] - should) > 0.01f * full || got[2] != 0f || got[3] != (should > 0f ? 1f : 0f) || should > 0f && (got[1] != 0f || Math.Abs(got[4] - fast) > 0.05f))
+                                wrong.Add(at + "set to " + N(set.X) + " x " + N(set.Y) + " it comes to " + N(got[0] / full) + " of the heaviest, " + N(got[1]) + " of it snow, at " + N(got[4]) + " m/s" + (got[2] != 0f ? ", and goes by the weather" : "") + (got[3] != 0f ? "" : ", and nothing is found out about what keeps it off"));
+                        }
+
+                        // (And back to the weather.)
+                        WeatherState.DropsAuto = true;
+                        WeatherState.DropsHand = WeatherState.DropsAmount = 1f;
+                        Resolved.Fresh();
+                        float[] back = Sky.FallsWith(around);
+                        asked++;
+                        bool any = around > 0f && falls.SeenFalling;
+                        if (back[0] > 0.01f != any || any && back[2] != 1f || any && Math.Abs(back[1] - falls.Flakes) > 0.01f)
+                            wrong.Add(at + "back on Auto " + N(back[0]) + " falls, " + N(back[1]) + " of it snow");
+                    }
+
+                Judge(wrong.Count == 0 && fast > 3f, "of " + asked + " settings under rain, snow and dust, falling hard or not at all, " + (asked - wrong.Count) + " give what was set (rain, at " + N(fast) + " m/s), and Auto what the weather has"
+                    + (wrong.Count > 0 ? "; wrong: " + string.Join("; ", wrong) : ""));
+            }
+            finally
+            {
+                WeatherState.Type = type;
+                WeatherState.Intensity = intensity;
+                WeatherState.AirPressure = pressure;
+                WeatherState.DropsAuto = true;
+                WeatherState.DropsHand = WeatherState.DropsAmount = 1f;
+                Resolved.Fresh();
+                Sky.FallsWith(0f);
+            }
+        }
+
         // ---- a country, by the fine map and the coarse one ------------------------------------------------------------
 
         private static double Hills(double e, double n, double u)

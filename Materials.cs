@@ -53,6 +53,9 @@ namespace WeatherSurfaces
         // curtain is snow, place by place, and what is drawn is between rain's and snow's by that.
         public Func<Resolved, float> CurtainSharp, CurtainDetail, CurtainRipple, CurtainFall;
 
+        // How many times its own thickness is added to the curtain just past where the falling ones seen one by one end, where they leave a gap (Filled in Sky.cs; 0: nothing is added).
+        public Func<Resolved, float> Fills;
+
         // ---- which of them the cold makes ----------------------------------------------------------------------
 
         /// <summary>Whether the temperature of the ground may turn this into another material. Dust is a thing of its own and stays as picked.</summary>
@@ -161,6 +164,7 @@ namespace WeatherSurfaces
             CurtainRipple = use => use.PrecipRipple,
             // (Not the 7 above: the curtains have always been drawn by 8, and the two are kept apart so neither look changes.)
             CurtainFall = use => 8f,
+            Fills = use => use.RainFill,
 
             // To snow under half a degree of frost.
             ByTemperature = true,
@@ -203,6 +207,7 @@ namespace WeatherSurfaces
             CurtainDetail = use => use.SnowDetail,
             CurtainRipple = use => use.SnowRipple,
             CurtainFall = use => use.SnowFallSpeed,
+            Fills = use => 0f,          // (the curtain of snow is several times as thick as rain's and leaves no gap)
 
             // Back to rain over a degree and a half above freezing.
             ByTemperature = true,

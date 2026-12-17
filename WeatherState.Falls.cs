@@ -14,6 +14,9 @@ namespace WeatherSurfaces
         public static float DropsHand = 1f;
         public static float DropsAmount = 1f;
 
+        // How many times its own thickness is added to the drawn rain just past where the drops end (Filled in Sky.cs).
+        public static float RainFill = 1.3f;
+
         // Flakes in the air: the same for snow.
         public static bool FlakesAuto = true;
         public static float FlakesHand = 1f;

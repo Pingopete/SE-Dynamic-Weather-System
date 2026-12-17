@@ -368,6 +368,8 @@ float4 WsGrassWaves(float3 local, float4 row0, float4 row1, float4 row2, float3 
         {
             try
             {
+                // (What the overlay takes from files of the plugin's own, the shadow of what falls, is put into it: the game's compiler knows nothing of them.)
+                overlaySource = ShaderText.Whole(overlaySource);
                 string targetPath = Path.Combine(vanillaShadersDir, TargetRelativePath);
                 string terrainPath = Path.Combine(vanillaShadersDir, TerrainRelativePath);
                 string glassPath = Path.Combine(vanillaShadersDir, GlassRelativePath);
