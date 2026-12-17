@@ -212,8 +212,12 @@ namespace WeatherSurfaces
             var pairs = new float[packed.Length * 2];
             fixed (float* numbers = packed)
             {
-                for (int n = 0; n < pairs.Length; n++)
-                    pairs[n] = SharpDX.Half.ToFloat(((SharpDX.Half*)numbers)[n]);
+                for (int n = 0; n < packed.Length; n++)
+                {
+                    Vector2 both = new VRageMath.PackedVector.HalfVector2 { PackedValue = ((uint*)numbers)[n] }.ToVector2();
+                    pairs[n * 2] = both.X;
+                    pairs[n * 2 + 1] = both.Y;
+                }
             }
 
             return pairs;
