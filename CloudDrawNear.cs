@@ -417,7 +417,7 @@ namespace WeatherSurfaces
                     Ride(ref data, moved, wasForward, pixel);
                 else
                     _x = _y = 0f;
-                bool rains = data.Tall.Y > 0.001f || data.Dusty.X > 0f;      // (the rain's picture has the dust in the air in it too: DustAir.hlsl)
+                bool rains = data.Tall.Y > 0.001f || data.Dusty.X > 0f || data.Drifty.X > 0.001f;      // (the rain's picture has the dust in the air in it too, DustAir.hlsl, and the snow blown over the ground, DriftOn)
                 Level last = _levels[_levels.Length - 1];
                 bool lots = TestNearLots < 3.5f;
                 _n = new OneNumbers
