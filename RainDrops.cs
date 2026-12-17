@@ -63,7 +63,7 @@ namespace WeatherSurfaces
         [StructLayout(LayoutKind.Sequential)]
         private struct Frame
         {
-            public Vector4 Go, Long, Wide, Sway, Tops;
+            public Vector4 Go, Long, Wide, Sway;
             public int Most, Lots, LevelCount, Pictures;
             public Vector4 Crowd, Fewer, Light;
             public fixed int Brick[Levels * 4];
@@ -82,9 +82,6 @@ namespace WeatherSurfaces
             public int Wide, Tall;          // the picture, pixels
             public Vector3 East, North, Up;
             public bool Pictures;           // the pictures of the cloud, the rain and the air on each line are to hand
-            public ShaderResourceView Tops; // what stands over each place (RainTops), and how that map lies
-            public Vector4 TopsWhere;
-            public Vector2 TopsLean;        // how far east and north a drop goes for each metre it falls, as that map was made with (RainTops.Lean)
             public bool ShelterView;        // every drop drawn, coloured by what keeps it off (WeatherState.ShelterView)
         }
 
@@ -225,11 +222,10 @@ namespace WeatherSurfaces
             AtSpeed(Math.Min((flakeStill + 2f * flakeWide) / (flake + 2f * flakeWide), 1f), 0.25f, 0.4f, out float fewerFlakes, out float fainterFlakes);
             // (A drop is made fainter for how fast it crosses the picture by itself, in the shader: against how long it is drawn for one standing still, and the share of them drawn for the speed.)
             frame.Long = new Vector4(drop, flake, dropStill, fainterFlakes);
-            frame.Light = new Vector4(fewer, 0.3f, want.TopsLean.X, want.TopsLean.Y);
+            frame.Light = new Vector4(fewer, 0.3f, 0f, 0f);
             // (The least half width: a whole pixel, so that the parts of a drop that fall in neighbouring pixels always come to as much, and it neither crawls nor sparkles as it goes by.)
             frame.Wide = new Vector4(dropWide, flakeWide, Math.Max(2f * want.Lens.Y / Math.Max(want.Tall, 1), 0.0011f * want.Grows), want.Shown);
             frame.Sway = new Vector4((float)_swayOne, (float)_swayTwo, 1f / Math.Max(want.Wide, 1), 1f / Math.Max(want.Tall, 1));
-            frame.Tops = want.Tops != null ? want.TopsWhere : Vector4.Zero;
             frame.Most = DropsMost;
             frame.Lots = LotsMost;
             frame.Pictures = (want.Pictures ? 1 : 0) | (want.ShelterView ? 2 : 0);
@@ -453,13 +449,12 @@ namespace WeatherSurfaces
         /// The drops found and lit. What the sky has for them (its constants, the maps of the rain, how far off things are, the game's shadow maps, the grids' maps,
         /// the air) is on the compute stage already: see Sky.DropsRun.
         /// </summary>
-        internal static void Find(DeviceContext context, ShaderResourceView tops)
+        internal static void Find(DeviceContext context)
         {
             ComputeShaderStage card = context.ComputeShader;
             context.ClearUnorderedAccessView(_countsInto, new SharpDX.Mathematics.Interop.RawInt4(0, 0, 0, 0));
             card.SetConstantBuffer(1, _frame);
             card.SetShaderResource(72, _skyView);
-            card.SetShaderResource(73, tops);
             card.SetShaderResource(74, _wideView);
 
             card.SetUnorderedAccessView(0, _countsInto);
@@ -488,7 +483,6 @@ namespace WeatherSurfaces
             card.SetUnorderedAccessView(1, null);
             card.SetUnorderedAccessView(0, null);
             card.SetShaderResource(72, null);
-            card.SetShaderResource(73, null);
             card.SetShaderResource(74, null);
             card.Set(null);
         }
@@ -567,52 +561,6 @@ namespace WeatherSurfaces
             return RainDrops.MadeFor(device);
         }
 
-        // What keeps the drops off, handed to the card: the blocks near by (RainStops.cs), and the ground that stands over each place (RainTops.cs). An error in either stops that one alone:
-        // the drops then fall through what it would have kept them off, and everything else is drawn as it was. (They are tried again with the rest of their part, on the game's thread.)
-        private static void BlocksOver(Device device, DeviceContext context)
-        {
-            if (!Faults.RainStops.Stopped)
-            {
-                try
-                {
-                    RainStops.HandOver(device, context, _fallsGo);
-                    return;
-                }
-                catch (Exception ex)
-                {
-                    RainStops.Release();
-                    Plugin.Log("The map of the blocks that keep the rain off could not be given to the graphics card: rain is seen falling through roofs meanwhile. " + Faults.Stop(Faults.RainStops, ex) + " " + ex);
-                }
-            }
-
-            RainStops.Count = 0;
-        }
-
-        private static void GroundOver(Device device, DeviceContext context, Vector3D camera, ref Constants data)
-        {
-            if (Faults.RainTops.Stopped)
-            {
-                RainTops.Release();
-                return;
-            }
-
-            try
-            {
-                if (RainTops.View == null)
-                    RainTops.Make(device);
-                // (By the drops' own lean, as they are moved: not the lean the rain map is looked up by, which is held to three across for one down, while snow in a
-                // fresh wind leans further. The map is made again whenever that has changed by more than a little, RainTops.Leant.)
-                RainTops.HandOver(context, camera, new Vector3(data.FallsSide.X, data.FallsSide.Y, data.FallsSide.Z), new Vector3(data.FallsNorth.X, data.FallsNorth.Y, data.FallsNorth.Z),
-                    new Vector3(data.FallsUp.X, data.FallsUp.Y, data.FallsUp.Z), RainTops.LeanOf(RainDrops.Flow));
-
-            }
-            catch (Exception ex)
-            {
-                RainTops.Release();
-                Plugin.Log("The map of the ground that keeps the rain off could not be given to the graphics card: rain is seen falling in caves meanwhile. " + Faults.Stop(Faults.RainTops, ex) + " " + ex);
-            }
-        }
-
         // The drops of this frame of the game, over the finished picture: `_shownView` is the copy of it. `kept`: which of the kept pictures of the cloud, the rain and the air is this frame's, under 0 if there is none.
         private static void DropsFall(Device device, RenderTargetView target, ref Constants data, int width, int height, ShaderResourceView depth, ShaderResourceView maps, Buffer mapSettings, int kept)
         {
@@ -642,12 +590,7 @@ namespace WeatherSurfaces
             try
             {
                 Faults.Trip(Faults.Drops);
-                want.Tops = RainTops.View;         // (what ground stands over each place of the rain: none while nothing has been read)
-                want.TopsWhere = RainTops.Where;
-                want.TopsLean = RainTops.Lean;
                 want.ShelterView |= WeatherState.ShelterView;   // (or asked for already: Sky.TestShelterView)
-
-
                 DropsRun(device, context, target, ref want, depth, seen, maps, mapSettings, lines);
             }
             catch (Exception ex)
@@ -686,7 +629,7 @@ namespace WeatherSurfaces
                 card.SetSampler(2, _tile);
                 card.SetSampler(3, _smooth);
                 card.SetShaderResource(1, depth);
-                card.SetShaderResource(12, RainStops.View ?? _testRoofView);
+                FallShadow.Bind(card);          // (what keeps them off, blocks and ground)
                 card.SetShaderResource(15, _rainMapView);
                 card.SetShaderResource(22, _rainMostView);
                 for (int n = 0; n < 3; n++)
@@ -706,7 +649,7 @@ namespace WeatherSurfaces
                     card.SetShaderResource(8, maps);
                 }
 
-                RainDrops.Find(context, want.Tops);
+                RainDrops.Find(context);
 
                 context.OutputMerger.SetRenderTargets(target);
                 context.Rasterizer.SetViewport(0, 0, want.Wide, want.Tall);
@@ -722,6 +665,7 @@ namespace WeatherSurfaces
                 for (int n = 0; n < 5; n++)
                     card.SetUnorderedAccessView(n, null);
                 card.SetConstantBuffer(4, null);
+                FallShadow.Unbind(card);
                 card.Set(null);
                 context.PixelShader.SetShaderResource(13, null);
                 context.VertexShader.Set(_vs);
@@ -752,6 +696,6 @@ namespace WeatherSurfaces
             RainDrops.Release();
         }
 
-        private static readonly int[] DropSlots = { 1, 5, 8, 12, 15, 18, 19, 20, 22, 25, 30, 31, 32, 70, 72, 73, 74 };
+        private static readonly int[] DropSlots = { 1, 5, 8, 15, 18, 19, 20, 22, 25, 30, 31, 32, 70, 72, 74 };
     }
 }

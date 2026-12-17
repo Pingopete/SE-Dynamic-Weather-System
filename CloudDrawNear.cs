@@ -79,7 +79,7 @@ namespace WeatherSurfaces
         private static void NearRun(DeviceContext context, ref Constants held, ShaderResourceView depth, ShaderResourceView maps, Buffer mapSettings, Vector3 moved, Vector3 wasBack, Action<string> mark)
         {
             context.OutputMerger.SetBlendState(null);
-            context.PixelShader.SetShaderResource(12, ShelterFeed.RoomView);
+            FallShadow.Bind(context.PixelShader);
             context.PixelShader.SetShaderResource(0, _mapView);
             context.PixelShader.SetShaderResource(9, _liftView);
             context.PixelShader.SetShaderResource(26, _keptView);

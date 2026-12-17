@@ -35,6 +35,27 @@ namespace WeatherSurfaces
             }
         }
 
+        /// <summary>The same for a text that is at hand already (the overlay's own, which may be a file beside the settings: ShaderInstaller): its #include lines replaced by what they name, all else of it left as it is.</summary>
+        public static string Whole(string text)
+        {
+            var sb = new StringBuilder();
+            var already = new HashSet<string>(StringComparer.Ordinal);
+            int from = 0;
+            while (from < text.Length)
+            {
+                int end = text.IndexOf('\n', from);
+                end = end < 0 ? text.Length : end + 1;
+                string line = text.Substring(from, end - from), bare = line.Trim();
+                from = end;
+                if (bare.StartsWith("#include \"", StringComparison.Ordinal))
+                    Put(bare.Substring(10, bare.LastIndexOf('"') - 10), sb, already);
+                else
+                    sb.Append(line);
+            }
+
+            return sb.ToString();
+        }
+
         private static void Put(string name, StringBuilder into, HashSet<string> already)
         {
             if (!already.Add(name))
