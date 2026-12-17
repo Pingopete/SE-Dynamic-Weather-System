@@ -366,6 +366,9 @@ namespace WeatherSurfaces
             at.Good = true;
         }
 
+        /// <summary>How fast the cloud round the camera is carried through the world by its wind, m/s for each second of the weather's clock.</summary>
+        public static Vector3 WindHere => _good && Squares[0].Good ? Squares[0].East * Squares[0].WindE + Squares[0].North * Squares[0].WindN : Vector3.Zero;
+
         private static float Ramp(float two, float one, float over)
         {
             float t = MathHelper.Clamp((one - two) / over * 0.5f + 0.5f, 0f, 1f);

@@ -98,17 +98,20 @@ namespace WeatherSurfaces
         private static Vector3D _at;        // where the camera is in the field, metres east, north and up of where it began
         private static Vector3 _flow;       // how fast the drops go, metres a second east, north and up; and the camera
         private static Vector3 _speed;
+        private static Vector3 _felt;       // and how much of that the drops are let go past by (SlidesBy)
         private static double _swayOne, _swayTwo;
         private static bool _going;
         private static int _jumped;
 
-        /// <summary>One frame on. `moved`: how far the camera has gone since the last, metres east, north and up; `flow`: how fast what falls goes, likewise, metres a second.</summary>
-        internal static void Move(Vector3 moved, Vector3 flow, float seconds)
+        /// <summary>One frame on. `moved`: how far the camera has gone since the last, metres east, north and up; `flow`: how fast what falls goes, likewise, metres a second;
+        /// `pace`: the setting for how fast the drops go, which `flow` has in it; `slides`: how much they slide as one moves, 1 as they should.</summary>
+        internal static void Move(Vector3 moved, Vector3 flow, float seconds, float pace, float slides)
         {
             if (seconds <= 0f)
                 return;
-            // (A gust leans the rain over in a second or so, not at once. The camera's own speed is taken over a tenth of one: the game moves it sixty times a second,
-            // and drawn more often than that it stands still on some frames and goes two steps' worth on others.)
+            // (A gust leans the rain over in a second or so, not at once. The camera's own speed is taken over a twentieth of one: the game moves it sixty times a second,
+            // and drawn more often than that it stands still on some frames and goes two steps' worth on others. It was a tenth: on a short step to the side the drops were off sideways while they were
+            // still drawn upright, and seemed to slip.)
             _flow = _going ? _flow + (flow - _flow) * Math.Min(1f, seconds * 1.5f) : flow;
             Vector3 speed = moved / seconds;
 
@@ -120,12 +123,23 @@ namespace WeatherSurfaces
                 _speed = speed;
             else if (jumped)
                 speed = _speed;
-            _speed = _going ? _speed + (speed - _speed) * (1f - (float)Math.Exp(-seconds / 0.1f)) : speed;
+            _speed = _going ? _speed + (speed - _speed) * (1f - (float)Math.Exp(-seconds / 0.05f)) : speed;
             _going = true;
-            _at += (Vector3D)moved - (Vector3D)_flow * seconds;
+            float share = SlidesBy(_speed.Length(), pace, slides);
+            _felt = _speed * share;
+            _at += (Vector3D)moved * share - (Vector3D)_flow * seconds;
             double fell = -_flow.Z * seconds;
             _swayOne = (_swayOne + fell * 2.3) % (2.0 * Math.PI);
             _swayTwo = (_swayTwo + fell * 1.909) % (2.0 * Math.PI);
+        }
+
+        /// <summary>How much of the camera's own way the drops go past it by. Set to fall at half their speed, they are as drops seen in slow motion: one's own steps have to count for half as well, or a step to
+        /// the side slants the rain twice as far as it ever would (the owner, 16 December: a small movement makes the rain close to the face slide about). On foot and hovering only: in flight it is the speed
+        /// of the flight that is seen in them, all of it.</summary>
+        internal static float SlidesBy(float speed, float pace, float slides)
+        {
+            float fast = MathHelper.Clamp((speed - 12f) / 28f, 0f, 1f);
+            return MathHelper.Lerp(MathHelper.Clamp(pace, 0f, 1f) * Math.Max(slides, 0f), 1f, fast * fast * (3f - 2f * fast));
         }
 
         /// <summary>How fast the drops go through the world just now, metres a second east, north and up: what the blocks that keep them off are walked through by (Sky.NoteFalls).</summary>
@@ -139,7 +153,7 @@ namespace WeatherSurfaces
         {
             _at = at;
             _flow = flow;
-            _speed = speed;
+            _speed = _felt = speed;
             _going = true;
         }
 
@@ -281,7 +295,7 @@ namespace WeatherSurfaces
             }
 
             // How a drop goes past the camera: its own way less the camera's.
-            Vector3 past = _flow - _speed;
+            Vector3 past = _flow - _felt;
             float speed = past.Length();
             Vector3 go = speed > 0.02f ? (want.East * past.X + want.North * past.Y + want.Up * past.Z) / speed : want.Up;
             float still = _flow.Length(), drop = DrawnOut(speed, want.Length), dropStill = DrawnOut(still, want.Length), flake = FlakeDrawnOut(speed), flakeStill = FlakeDrawnOut(still);

@@ -63,6 +63,7 @@ namespace WeatherSurfaces
             public double Hidden;                   // share of the near rays' first rays that hid everything, three frames late
             public double Fine;                     // width of a place in pixels wanted; 0: the plan's own (1.4)
             public Func<Vector3D, Vector3> Wind;    // the weather's wind at a place on the ball (m/s); null: none
+            public double Blows;                    // where `Wind` is null: how fast the cloud is carried all the same (m/s). A photograph then does not go along with it, and is wrong by as much as it has gone
             public Func<Vector3D, double> Tops;     // how far the highest cloud over a place stands off the ball (m); null: a quarter of the depth
             public Func<Vector3D, double> S3;       // (checks) where the map begins along a line, instead of the plan's own cut; null: the plan's own
             public Vector3D Moving;                 // the camera's velocity less the wind of the weather in the middle of the view (m/s): Vrel
@@ -627,7 +628,7 @@ namespace WeatherSurfaces
                 double d = Vector3D.Dot(s.Sun, _v.Sun);
                 s.SunDegrees = d > 0.9999999 ? 0 : Math.Acos(Math.Max(-1, d)) * 180 / Math.PI;
             }
-            double wrong = (u * age + 0.4 * h * across / t) / (_w * t) + 0.5 * s.SunDegrees;
+            double wrong = ((u + _v.Blows) * age + 0.4 * h * across / t) / (_w * t) + 0.5 * s.SunDegrees;
             if (dirs)
             {
                 double laid = Math.Sqrt(s.LayX * s.LayX + s.LayY * s.LayY), flowed = across / t / n.PlaceAngle;
