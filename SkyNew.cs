@@ -170,10 +170,10 @@ namespace WeatherSurfaces
             // (The density of the old: light is lost at 0.008 of this a metre. 3.125 gives the twenty-fifth part a metre that cumulus has, seen at the steps of a walk; less where the weather is deeper, so that a cloud is as hard to see through on any planet.)
             data.Ground.W = 3.125f / Math.Max(CloudMaps.Big, 0.01f) * use.WxCloudSolid;
             // (Its light: the owner's sliders for the old cloud were set to make up for what the old cloud was. The new one has its own, at 1 as it is in life.)
-            // (1.3: sunlit heads as bright as the old cloud's at the owner's own setting. 0.7: some of the sky's blue is lost where cloud lights cloud.)
+            // (1.3: sunlit heads as bright as the old cloud's at the owner's own setting. 0.7 for how coloured the light of sky and ground is, at the setting's built-in 0.6444: some of the sky's blue is lost where cloud lights cloud. The 0.7 stood here by itself, and the slider did nothing.)
             data.Ground.Y = 1.3f * use.WxCloudBright;
             data.TuneC.Y = use.WxUnderlight;
-            data.Shape2.W = 0.7f;
+            data.Shape2.W = 0.7f / 0.6444f * use.CloudAmbientColour;
             if (picture || !there)
                 return;
             float under = low + CloudMaps.BaseHere - new Vector3(data.Planet.X, data.Planet.Y, data.Planet.Z).Length();

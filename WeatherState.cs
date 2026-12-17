@@ -254,12 +254,10 @@ namespace WeatherSurfaces
 
         /// <summary>How a material goes past anything standing still: wind plus its fall, world axes, m/s. (<see cref="GroundFlow"/> is this for the material in use.)</summary>
         public static Vector3 FlowOf(Material material) => WindDirection * WindSpeedNow - Up * FallOf(material);
-        public static float SkyBright = 2.1967f;         // how bright cloud is, as a multiple of what the game's sun gives it (1 = as lit by that sun)
 
         /// <summary>What a white surface square on to the sun reads in the game's picture, from the game's own sun (FrameFeed). Cloud and air are both lit by it.</summary>
         public static VRageMath.Vector3 SunGives = new VRageMath.Vector3(16f, 16f, 16f);
         public static string SunStatus = "the game's sun has not been read yet.";
-        public static float SkyOpacity = 2.8647f;        // how dense the cloud is
         public static float SkyDepth = 3500f;       // metres from the cloud base to the highest tops
         // The shape of the cloud (the Clouds page of the menu). See Sky.cs.
         // The four sizes of noise that cut the model's cloud down, largest first: the size of one lump in metres, and how strongly it cuts (0 = not at all).
@@ -341,7 +339,6 @@ namespace WeatherSurfaces
         public static float CloudRise = 2f;         // how much height a given amount of rising air gives the cloud (1 = the model's full measure of rising gets it half way up)
         public static float CloudSwirl = 0.2f;
         public static float CloudDrift = 0.16f;     // how far the wind carries the lumps before they start again
-        public static float CloudUnderlight = 0.1343f;   // light from the sky and off the ground, as a multiple of what is worked out (1 = as worked out)
         public static bool OwnAir = true;           // the air (sky colour, haze, shafts of light) is drawn by us and the game's own is left out
         public static bool TintGameSun = true;      // the game's own sunlight on the world is given the colour our air gives the sun where the camera is
         public static float AirBright = 1.7f;         // how bright our air is, as a multiple of what the game's sun gives it (1 = as lit by that sun)

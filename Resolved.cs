@@ -536,7 +536,7 @@ namespace WeatherSurfaces
             SkyMirror, SkyMirrorSharp, SkyLightIndoors, SkyLightKeeps, RainStreakGrow, RainStreakFar, RainStreakClose, RainStreakCrowd, RainStreakSlide, VisorBreath, VisorFrame, RainVisorBob, RainVisorScale,
             RainVisorBend, RainVisorAmount, RainGlint, RainLee, Lightning, LightningColour, LightningGround, LightningReach, LightningLength, LightningAcross,
             LightningBolts, LightningLight, WindHighGround, ThunderCrack, ThunderPeals, ThunderWidth, ThunderVolume, AirStepsFar, RainVolume, WindVolume,
-            Gustiness, GrassBend, SkySpeed, WeatherDepth, SkyHeight, SkyBright, SkyOpacity, SkyDepth, WxCellSize, WxCellLife, WxCloudSolid, WxCloudBright, WxUnderlight, SkySteps, CloudGroundShadow, CloudRays,
+            Gustiness, GrassBend, SkySpeed, WeatherDepth, SkyHeight, SkyDepth, WxCellSize, WxCellLife, WxCloudSolid, WxCloudBright, WxUnderlight, SkySteps, CloudGroundShadow, CloudRays,
             AirBright, AirMist, AirDepth, AirHorizon, BaseFollow, AirMistHeight, AirMistSharp, AirMistContrast, AirMistPatchy, OutlineSoftness, OutlineSharpness,
             PixelShare, DetailBySteps, AirGridWide, AirGridSheets, LightVolSide, LightVolLevels, LightVolFrames, CloudOvercast, CloudHaze, CloudSunset,
             SunsetWorld, CloudSharp, CloudScale, CloudFrames, Shape1Size, Shape1Strength, Shape2Size, Shape2Strength, Shape3Size, Shape3Strength, Shape4Size,
@@ -548,7 +548,7 @@ namespace WeatherSurfaces
             SnowFlakeFar, PlanetSky, SnowFlakeSpeed, SnowFlakeShow, SnowFlakeLamp, SnowSharp, SnowDetail, SnowRipple, SnowFallSpeed, SnowDensity, IceOpacity, IceDistortion,
             IceCrystal, IcePatches, VisorSnow, VisorSnowDeep, VisorSnowSize, VisorSnowSharp, VisorSnowMelt, VisorIce, VisorIceSeconds, RainSoften, PrecipDetail,
             PrecipSlant, TowerEdge2Far, AnvilStream, CeilingNeeds, CellLife, ConvectionAmount, TowerEdgeSize, TowerEdgeStrength, TowerEdgeReach, TowerEdge2Size,
-            TowerEdge2Strength, TowerEdge2Reach, CloudSwirl, CloudDrift, CloudUnderlight;
+            TowerEdge2Strength, TowerEdge2Reach, CloudSwirl, CloudDrift;
 
         // The controls of the new weather (WeatherState.Model.cs).
         public float ModelMoisture, ModelRising, ModelLid, ModelInstability, ModelWind, ModelSpin, ModelLowsLikely, ModelLowsSize, ModelLowsStrength, ModelHigh, ModelRain, ModelHeat,

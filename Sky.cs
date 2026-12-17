@@ -4444,7 +4444,7 @@ float4 PSVolumeCopy(VOut i) : SV_Target
             var data = new Constants
             {
                 Planet = new Vector4(frame.Middle, frame.LowRadius + baseHeight),
-                Ground = new Vector4(frame.BallRadius, use.SkyBright, instead?.Show ?? use.SkyShow, use.SkyOpacity),
+                Ground = new Vector4(frame.BallRadius, 0f, instead?.Show ?? use.SkyShow, 0f),         // (y and w, how bright and how dense the cloud is: NewPack)
                 Sun = new Vector4(frame.Sun, frame.Drift),
                 Lens = frame.Lens,
                 Right = new Vector4(frame.Right, 0f),
@@ -4457,7 +4457,7 @@ float4 PSVolumeCopy(VOut i) : SV_Target
                 Drive = new Vector4(use.DriveRising, use.DriveDry, use.DriveWind, 0f),
                 Shape2 = new Vector4(use.TopPuff, use.TopSize * 5f, use.TopErosion, use.CloudAmbientColour),
                 TuneB = new Vector4(use.CloudCover, use.CloudShallow, use.CloudRise, use.Shape3Kind),
-                TuneC = new Vector4(use.CloudSwirl, use.CloudUnderlight, use.OwnAir ? 1f : 0f, frame.Mapped ? 1f : 0f),
+                TuneC = new Vector4(use.CloudSwirl, 0f, use.OwnAir ? 1f : 0f, frame.Mapped ? 1f : 0f),
                 SunGives = new Vector4(frame.SunGives, frame.LiftSpan + use.DryLift),
                 // (An average radius under the low ground is not handed over here, as less than nothing, but in FarOff below: it is dealt with in another way.)
                 Rise = new Vector4(frame.LiftSpan, use.DryLift, Math.Max(frame.AverageUp, 0f), WeatherMap.UpdraftSpan),
