@@ -10,7 +10,7 @@ namespace WeatherSurfaces
         private static readonly object AskGate = new object();
         private static State _said;                 // a copy of what was last handed over, made when the first one asks
 
-        private static State Said
+        internal static State Said
         {
             get
             {
@@ -180,6 +180,44 @@ namespace WeatherSurfaces
                 }
 
                 return turned ? through : through * MathHelper.Clamp(-10f * Vector3.Dot(normal, past) / Math.Max(past.Length(), 1e-3f), 0f, 1f);
+            }
+
+            /// <summary>Whether a place is inside something solid of a grid (a part of a cell that is more than half taken up).</summary>
+            public bool Solid(Vector3 place)
+            {
+                for (int n = 0; n < _grids.Length; n++)
+                {
+                    ref One one = ref _grids[n];
+                    if (LevelAt(one, Row(one.X, place), Row(one.Y, place), Row(one.Z, place)) >= 2)
+                        return true;
+                }
+
+                return false;
+            }
+
+            /// <summary>How much of it gets past the blocks alone, for a place in the air.</summary>
+            public float PastBlocks(Vector3 place)
+            {
+                float through = 1f;
+                for (int n = 0; n < _grids.Length && through > 0f; n++)
+                {
+                    ref One one = ref _grids[n];
+                    through *= 1f - OnLine(one, Row(one.X, place), Row(one.Y, place), Row(one.Z, place));
+                }
+
+                return through;
+            }
+
+            /// <summary>How high a place is over the highest ground on its line, metres (for FallShadow.Straight, over or under it), or EdgeDrips.FloorNone where the fine map does not say.</summary>
+            public float OverGround(Vector3 place)
+            {
+                if (_fine.High == null)
+                    return EdgeDrips.FloorNone;
+                float x = Row(_fine.X, place), y = Row(_fine.Y, place);
+                if (!(x >= 0f && y >= 0f && x < RainTops.Side && y < RainTops.Side))
+                    return EdgeDrips.FloorNone;
+                float high = _fine.High[(int)y * RainTops.Side + (int)x];
+                return high <= RainTops.None + 1f ? EdgeDrips.FloorNone : Row(_fine.Z, place) - high - RainTopsMaker.Fine.Sunk;
             }
 
             private bool PastGround(in Vector3 place, in Vector3 normal)

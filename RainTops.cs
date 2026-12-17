@@ -41,6 +41,20 @@ namespace WeatherSurfaces
         public const int Side = 128;                // places each way
         public const float None = -10000f;          // nothing solid over the place
 
+        /// <summary>A place on the lower edge of rock that has air under it: a lip, where water drips (EdgeDrips.cs).</summary>
+        internal struct Lip
+        {
+            public Vector3D At;         // in the world
+            public Vector3 Out;         // the way out over the edge, level, length 1
+            public float Part;          // how much of the edge it stands for, metres
+            public float Floor;         // metres down to the ground under it
+            public uint Seed;           // its own number, the same each time it is found
+        }
+
+        /// <summary>The lips of rock within the fine map of what stands straight over each place, as last made. Never changed once handed over.</summary>
+        internal static Lip[] Lips => Volatile.Read(ref _lips);
+        private static Lip[] _lips = new Lip[0];
+
         // What the drawing thread last said of a way of falling and the camera.
         private struct Asked
         {
@@ -411,6 +425,13 @@ namespace WeatherSurfaces
                     return;         // (not all of it read yet: the next go has what this one read)
 
                 made.High = high;
+                if (map.Way == FallShadow.Straight && map.Scale == RainTopsMaker.Fine && WeatherState.EdgeDrips > 0f)
+                {
+                    var lips = new List<Lip>();
+                    Maker.Lips(grounds, made, lips);
+                    Volatile.Write(ref _lips, lips.ToArray());
+                }
+
                 map.Last = made;
                 map.For = asked;
                 map.TookMs = (Stopwatch.GetTimestamp() - began) * 1000.0 / Stopwatch.Frequency;
@@ -430,6 +451,7 @@ namespace WeatherSurfaces
         {
             for (int m = 0; m < Made.Length; m++)
                 Volatile.Write(ref Made[m], null);
+            Volatile.Write(ref _lips, new Lip[0]);
         }
 
         private static void Stop(Exception ex)
@@ -505,7 +527,7 @@ namespace WeatherSurfaces
     /// the ground is kept in pieces of sixteen metres each way, and a piece with nothing in it is gone through in one step, so that most of
     /// the work is at the surface itself. One thread at a time.
     /// </summary>
-    internal sealed class RainTopsMaker
+    internal sealed partial class RainTopsMaker
     {
         /// <summary>How finely a map is made, and how often.</summary>
         internal sealed class Scale
