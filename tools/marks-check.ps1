@@ -5,7 +5,7 @@
 # Usage:  powershell -ExecutionPolicy Bypass -File tools\marks-check.ps1 -Ground <EarthLike.ground> [-Hours 60] [-Threads 3]
 # The last line is MARKS CHECK PASSED or MARKS CHECK FAILED.
 param(
-    [string]$PluginDll = (Join-Path $PSScriptRoot "..\bin\Debug\net48\Weather Surfaces.dll"),
+    [string]$PluginDll = "",
     [string]$GameBin = "C:\Program Files (x86)\Steam\steamapps\common\SpaceEngineers\Bin64",
     [Parameter(Mandatory = $true)][string]$Ground,
     [double]$Hours = 60,
@@ -13,6 +13,8 @@ param(
 )
 
 $ErrorActionPreference = "Stop"
+# (Not given above: run with powershell -File, the script does not know its own folder yet while it takes its arguments.)
+if (-not $PluginDll) { $PluginDll = Join-Path $PSScriptRoot "..\bin\Debug\net48\Weather Surfaces.dll" }
 $plain = [Globalization.CultureInfo]::InvariantCulture
 $plugin = [Reflection.Assembly]::Load([IO.File]::ReadAllBytes((Resolve-Path $PluginDll).Path))
 $all = [Reflection.BindingFlags]"Public,NonPublic,Static,Instance"
