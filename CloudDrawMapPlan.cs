@@ -432,7 +432,7 @@ namespace WeatherSurfaces
             _fineAuto += Math.Max(-4 * step, Math.Min(8 * step, want - _fineAuto));
         }
 
-        private double _fineAuto = 2.8, _backlog;
+        private double _fineAuto = 2.8, _backlog, _purse;
         public double FineNow => _fine;
 
         private bool InWindow(Vector3D p, double radius, double tx, double ty)
@@ -714,6 +714,10 @@ namespace WeatherSurfaces
             int most = _v.Hidden > 0.98 ? 1 : MostShots;
             ShotCount = 0;
             Took = 0;
+            // What a frame leaves over is kept for the next, up to the dearest photograph: in a small window, or with little detail asked for, a frame's share is less than one
+            // photograph, and none was ever taken.
+            _purse = Math.Min(_purse + work, Math.Max(work, Cost(0)));
+            work = _purse;
             for (int i = 0; i < nc; i++)
             {
                 if (ShotCount >= most) break;
@@ -723,6 +727,7 @@ namespace WeatherSurfaces
                 Took += cost;
                 Take(c, cost);
             }
+            _purse -= Took;
             long q3 = Stopwatch.GetTimestamp();
             ChooseSplit = string.Format(CultureInfo.InvariantCulture, " (judge {0:0.000}, sort {1:0.000}, take {2:0.000}; candidates {3})", (q1 - q0) * 1000.0 / Stopwatch.Frequency, (q2 - q1) * 1000.0 / Stopwatch.Frequency, (q3 - q2) * 1000.0 / Stopwatch.Frequency, nc);
         }

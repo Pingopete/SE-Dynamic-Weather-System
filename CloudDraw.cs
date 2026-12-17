@@ -32,7 +32,7 @@ namespace WeatherSurfaces
         /// <summary>The map's places are walked so many times finer than the near rays (shorter steps, as many more of them allowed). A photograph is kept
         /// for many frames and each of its places is one line with nothing beside it to even it out: walked as coarsely as a near ray, far cloud came out
         /// in flecks and holes, and dark wedges where whole bodies were stepped over (the joiner's pictures, 2026-12-16). Four took them away but for a few flecks.</summary>
-        public static float TestDrawFine = 4f;
+        public static float TestDrawFine = 1f;
 
         /// <summary>The views of drawShow, for the settings table and the menu.</summary>
         internal static string[] DrawShowNames => CloudDraw.ShowNames;
