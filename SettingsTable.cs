@@ -441,8 +441,8 @@ namespace WeatherSurfaces
             Number("sunsetDepth", nameof(WeatherState.CloudSunset), () => WeatherState.CloudSunset, v => WeatherState.CloudSunset = v, 4f, 0f, 4f).Slider(MenuPage.Atmosphere, "Sunset colour", 0f, 4f, 2);
             Number("sunsetWorld", nameof(WeatherState.SunsetWorld), () => WeatherState.SunsetWorld, v => WeatherState.SunsetWorld = v, 0.02f, 0.01f, 4f).Slider(MenuPage.Atmosphere, "Sunset band (world size)", 0.02f, 2f, 2);
             Number("cloudSharp", nameof(WeatherState.CloudSharp), () => WeatherState.CloudSharp, v => WeatherState.CloudSharp = v, 2f, 1f, 16f).OldOnly();
-            // The new drawing of the cloud (CloudDraw.cs). cloudDrawNew has no row until the gate is passed.
-            Switch("cloudDrawNew", nameof(WeatherState.CloudDrawNew), () => WeatherState.CloudDrawNew, v => WeatherState.CloudDrawNew = v, false);
+            // The new drawing of the cloud (CloudDraw.cs), on trial: off unless the owner switches it on.
+            Switch("cloudDrawNew", nameof(WeatherState.CloudDrawNew), () => WeatherState.CloudDrawNew, v => WeatherState.CloudDrawNew = v, false).Toggle(MenuPage.Settings, "New cloud drawing (on trial)");
             Number("drawDetail", nameof(WeatherState.DrawDetail), () => WeatherState.DrawDetail, v => WeatherState.DrawDetail = v, 1f, 0.25f, 4f).Slider(MenuPage.Settings, "Detail", 0.25f, 4f, 2);
             Number("drawSlide", nameof(WeatherState.DrawSlide), () => WeatherState.DrawSlide, v => WeatherState.DrawSlide = v, 1f, 0.25f, 4f).Slider(MenuPage.Settings, "The far map comes nearer", 0.25f, 4f, 2);
             Number("drawFixed", nameof(WeatherState.DrawFixed), () => WeatherState.DrawFixed, v => WeatherState.DrawFixed = v, 0f, 0f, 50f).Slider(MenuPage.Settings, "Fixed change distance (km, 0: off)", 0f, 50f, 1);

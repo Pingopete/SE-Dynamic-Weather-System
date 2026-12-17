@@ -16,13 +16,13 @@ namespace WeatherSurfaces
         /// piece of cloud by how fast it slides past the camera (Ends and Over, CloudDraw.Contract.cs and Shaders/CloudDraw.hlsl). Nothing seen is kept
         /// on the screen from one frame to the next; no edge is softened and nothing is sharpened afterwards.
         ///
-        /// Behind the setting cloudDrawNew (settings file only until the gate is passed), with the new weather's shaders. Called from DrawHeld and from the
+        /// Behind the setting cloudDrawNew (a row of the SETTINGS page, on trial, off by itself), with the new weather's shaders. Called from DrawHeld and from the
         /// offline Picture in place of the walk and the keeping; the near rays' PSDraw then lays the cloud over the world, with the far picture behind it
         /// (LayFar, Shaders/CloudDrawLay.hlsl). Render thread only. Everything made here is let go of in Release (hot reload, device lost).
         ///
         /// What this first whole does of section 3's frame: P (the map's plan), 3 (the cut: the map's leaves, then PSCutFill), 4 (the map's places at the
         /// head of the first lot), 2, 5, 6, 12 (the near rays' own passes, CloudDrawNear.cs, as R1 left them: one lot a spacing), 7 (photographs put
-        /// down), 8 (the far picture), 14 (the lay). Not yet: the rays' judge over the far picture and the two lots of R2 (passes 9 to 11), the governor,
+        /// down), 8 (the far picture), 14 (the lay). Not yet: the rays' judge over the far picture and the two lots of R2 (passes 9 to 11),
         /// the plain form and the rungs of section 9 (on a fault of the near rays this frame is drawn the old way).
         /// </summary>
         /// <summary>For the checks (offline pictures): so many frames of the new drawing are drawn before the picture's own, the camera standing (the map's store fills
@@ -47,7 +47,7 @@ namespace WeatherSurfaces
             public static readonly string[] ShowNames = { "Off: the cloud", "Near rays blue, map orange", "Far cloud's distances (test)", "Far cloud alone (test)", "Map off", "No new photographs" };
 
             /// <summary>The line under the menu's rows.</summary>
-            public static string Said = "The new drawing of the cloud is off (cloudDrawNew in the settings file).";
+            public static string Said = "The new drawing of the cloud is off.";
 
             // The spacings of the near rays, widest first (16, 8, 4 and 2 pixels: section 5.2). (For the checks, Sky.TestNear asks for the near rays' own sets instead, so that the
             // new drawing with the map off can be held against their own lay: 1 = 8, 2, 1; 2 = 8, 2; 4 = 16, 4.)
@@ -125,9 +125,15 @@ namespace WeatherSurfaces
                     return false;
                 }
 
-                // P: the map's plan on the processor, within its share of the work (section 6; the near rays' own work is not read back yet, so half the lid).
-                double mapWork = WeatherState.DrawShow == 5 ? 0.0 : TestDrawWork > 0f ? TestDrawWork : Math.Max(lid / 4.0, lid / 2.0);
-                _mapOn = WeatherState.DrawShow != 4 && MapPlan(ref f, mapWork);
+                // P: the map's plan on the processor, within its share of the work (section 6: Govern).
+                double mapWork = Govern(ref f, lid);
+                if (WeatherState.DrawShow == 5)
+                    mapWork = 0.0;
+                else if (TestDrawWork > 0f)
+                    mapWork = TestDrawWork;
+                // (The plan reckons a photograph's cost by its distance alone; what they really cost is counted, some frames late.)
+                _mapOn = WeatherState.DrawShow != 4 && MapPlan(ref f, mapWork / _mapDearer);
+                MapTook[(int)(_frames++ % MapTook.Length)] = _mapOn ? _map.Plan.Took : 0.0;
 
                 // b8: the cut's numbers for every shader of the new drawing.
                 Numbers(ref f, lid);
@@ -185,6 +191,36 @@ namespace WeatherSurfaces
                 c.Rasterizer.SetViewport(0, 0, f.Width, f.Height);
                 Said = Tell(ref f, lid, mapWork);
                 return true;
+            }
+
+            // The budget (near-far-plan.md, 6). Work is rays + looks / 55, as the card counted it in the near rays' walk some frames ago (NearRays.Work), so nothing here goes by
+            // the time a frame took. The lid is the same wherever the camera is. The near rays have what they ask for first, up to three quarters of it; the map has the rest, and never
+            // less than a quarter, or than half while over a tenth of what it should draw has nothing to draw with (then it fills, and the near rays do its part meanwhile). What the
+            // near rays ask for is held to what is left by how much they let pass before a square of them is cut (g, NearEase): inside a deck, where every square wants cutting, more
+            // passes; where there is room, less, and fine lumps in near cloud are found that four corners agreeing would have missed. g moves by a few hundredths a frame at the most,
+            // up faster than down, so that nothing is seen to jump.
+            private static readonly double[] MapTook = new double[NearRays.Later + 1];
+            private static long _frames;
+            private static double _nearWork, _mapWork, _mapDearer = 1.3;
+
+            private static double Govern(ref DrawFrame f, double lid)
+            {
+                if (f.Jumped)
+                    NearEase = Math.Max(NearEase, 1f);
+                double near, map;
+                if (_nearRays != null && _nearRays.Work(f.Device.ImmediateContext, out near, out map))
+                {
+                    _nearWork = _nearWork <= 0.0 ? near : _nearWork + (near - _nearWork) * 0.25;
+                    _mapWork = _mapWork <= 0.0 ? map : _mapWork + (map - _mapWork) * 0.25;
+                    double took = MapTook[(int)((_frames + MapTook.Length - (_nearRays.Waits ? 1 : NearRays.Later)) % MapTook.Length)];
+                    if (took > 0.0 && map > 0.0)
+                        _mapDearer += (Math.Min(Math.Max(map / took, 0.5), 2.5) - _mapDearer) * 0.1;
+                    double over = _nearWork / Math.Max(lid - (_mapOn ? _mapWork : 0.0), lid / 4.0);
+                    NearEase = (float)Math.Min(Math.Max(NearEase * Math.Min(Math.Max(Math.Sqrt(over), 0.99), 1.04), 0.35), 8.0);
+                }
+
+                bool filling = _mapOn && _map != null && _map.Plan.Empty > 0.1;
+                return Math.Min(Math.Max(lid - _nearWork, lid * (filling ? 0.5 : 0.25)), lid * 0.75);
             }
 
             /// <summary>Pass 14: what the near rays' PSDraw reads besides what the sky's drawing always reads (on), and lets go of it again (off).</summary>
@@ -288,7 +324,7 @@ namespace WeatherSurfaces
                     CutBall = new Vector4((Vector3)toMiddle, (float)h),
                     CutMore = new Vector4((float)rb, (float)w, WeatherState.DrawSlide, WeatherState.DrawFixed * 1000f),
                     CutUse = new Vector4(0.15f, 0.22f, _mapOn ? 1f : 0f, WeatherState.DrawShow),
-                    DrawGrid = new Vector4(_cutWide, _cutTall, DrawContract.CutStep, 1f),
+                    DrawGrid = new Vector4(_cutWide, _cutTall, DrawContract.CutStep, NearEase),
                     DrawWind = new Vector4((Vector3)f.Wind, (float)f.Seconds),
                     DrawLook = new Vector4(DrawContract.LooksMost, DrawContract.Tolerance, (float)lid, f.Jumped ? 1f : 0f),
                     DrawPace = new Vector4((float)pace, (float)rate, f.Seconds > 1e-4 ? (float)(1.0 / f.Seconds) : 60f, Math.Max(TestDrawFine, 1f)),
@@ -303,7 +339,7 @@ namespace WeatherSurfaces
                 Vector2D ends = DrawContract.Ends(f.Ahead, new Vector3D(_k.CutWent.X, _k.CutWent.Y, _k.CutWent.Z), _k.CutWent.W, -f.CameraFromMiddle, _k.CutBall.W, _k.CutMore.X,
                     _k.CutMore.Y, WeatherState.DrawSlide, WeatherState.DrawFixed * 1000.0, _mapOn);
                 string change = ends.X > 0 ? string.Format(inv, "change straight ahead at {0:0.0} to {1:0.0} km", 0.001 / ends.X, 0.001 / ends.Y) : "near rays draw all of it";
-                return string.Format(inv, "New drawing: near rays 16 to 2 px; {0}; {1}; lid {2:0} work, map's share {3:0}", map, change, lid, mapWork);
+                return string.Format(inv, "New drawing: near rays {4:0} work, squares cut at {5:0.0} steps; {0}; {1}; map {6:0} work of {3:0}; lid {2:0}", map, change, lid, mapWork, _nearWork, TestNearTol * NearEase, _mapWork);
             }
 
             // What does not belong to either part: b8, the cut's lattice and its shader, at this window's size.
@@ -350,7 +386,11 @@ namespace WeatherSurfaces
                 Dispose(ref _cutFill);
                 Dispose(ref _numbers);
                 _clock = 0.0;
-                Said = "The new drawing of the cloud is off (cloudDrawNew in the settings file).";
+                _frames = 0;
+                _nearWork = _mapWork = 0.0;
+                _mapDearer = 1.3;
+                NearEase = 1f;
+                Said = "The new drawing of the cloud is off.";
             }
         }
     }

@@ -4,11 +4,11 @@
 
 // Both kinds of line of the list are walked here, by the same walk (near-far-plan.md, 5.2 to 5.4): kind 0, a near ray, writes its answers at its corner of
 // A, B, C, D and F; kind 1, a place of the map's photograph, goes through the map's MapLine and writes one packed answer into ShotOut. Seven written
-// views (u0 to u6), of the eight that feature level 11.0 allows. A flash of lightning is added into A's light (there is no picture E).
+// views and an eighth (u7: E, how much of the far cloud shows past the near), all that feature level 11.0 allows. A flash of lightning is added into A's light.
 
 // ---- the walk, along the lines of the list ----
 
-struct OneAnswers { float4 a; float4 b; float4 c; float4 d; float4 f; };
+struct OneAnswers { float4 a; float4 b; float4 c; float4 d; float4 f; float e; };
 
 RWByteAddressBuffer NearCounts : register(u5);       // Sums: for each kind, lines, looks and lines that came to the most looks (words 0 to 2 near rays, 3 to 5 the map's places)
 RWStructuredBuffer<uint4> ShotOut : register(u6);    // the map's places' answers, packed: slot x 5,184 + place
@@ -58,7 +58,8 @@ OneAnswers OneAsked(DrawEntry ask, uint2 corner)
     Walked o = WalkLine(i);
     bool some = o.far.a > 2.25;
     float4 whole = some ? o.colour : 0.0;
-    float share = some ? o.air.a : 0.5, counts = some ? o.behind.a : 0.0;
+    whole.a = some ? NearHides(NearHid) : 0.0;
+    float counts = whole.a;
     OneBody.a = some ? min(OneBody.a, whole.a) : 0.0;
     float rest = whole.a - OneBody.a;
 
@@ -68,6 +69,8 @@ OneAnswers OneAsked(DrawEntry ask, uint2 corner)
     float2 airs = Meets(dir, AirTop()), ball = Meets(dir, ground.x);
     if (airs.y >= airs.x && airs.y > 0.0)
         AirTo(i.uv, max(airs.x, 0.0), airs.y - max(airs.x, 0.0), ball.y >= ball.x && ball.x > 0.0 ? min(ball.x, airs.y) : airs.y, light, shows, struck);
+    // (What share of the air on the line is in front of the cloud this line kept.)
+    float share = whole.a > 0.003 ? saturate(NearAir / max(NearHid * dot(light, OneWeigh), 1e-9)) : 0.5;
     float through = 1.0 - whole.a, lit = dot(whole.rgb + light * (share + (1.0 - share) * through), OneWeigh) * oneLight.x;
     float2 shown = float2(OneShown(lit), OneShown(lit + through * oneLight.y));
     float off = 1000.0;
@@ -82,6 +85,8 @@ OneAnswers OneAsked(DrawEntry ask, uint2 corner)
     r.c = OneBody.a > 0.0 ? OneBody : 0.0;
     r.d = float4(share * counts, counts, shown);
     r.f = float4(OneFaceAt > 0.0 ? 1000.0 / OneFaceAt : 0.0, min(OneNearBy / oneRule.w, 1000.0), OneNearFrom > 0.0 ? 1000.0 / max(OneNearFrom, 1.0) : 0.0, off);
+    // (Nothing of the map's where it is not ripe: this line has kept all of the cloud then.)
+    r.e = saturate((NearPast - 0.02) / 0.98) * NearRipe;
     return r;
 }
 
@@ -144,7 +149,7 @@ uint4 MapAsked(DrawEntry ask)
     }
     // (The middle of ALL the cloud on the line, not of its first body: the far cloud's air is reckoned from it (DrawAirShare). By the first body's,
     // a wisp in front of a bank took the bank's middle to the wisp, and the bank had too little air in front of it there: dark flecks, the joiner's, 2026-12-16.)
-    float hides = o.colour.a, middle = NearMiddle, first = max(OneFirstAt, 0.0);
+    float hides = NearHides(NearHid), middle = NearMiddle, first = max(OneFirstAt, 0.0);
     // (A place on the ball keeps its distances as in front of the ball along its line, near-far-plan.md 5.4; the walk's are from the camera.
     // The joiner's, 2026-12-16: without it the map put far cloud where the walk's middle, taken as in front of the ball, said, at the horizon far off.)
     [flatten] if (oneLook.w > 0.5 && MapLineBall > 0.0)
@@ -176,6 +181,7 @@ void CSNear(uint3 id : SV_DispatchThreadID)
         OneToC[corner] = r.c;
         OneToD[corner] = r.d;
         OneToF[corner] = r.f;
+        OneToEWalk[corner] = r.e;
     }
 
     NearCounts.InterlockedAdd(12 * kind, 1);

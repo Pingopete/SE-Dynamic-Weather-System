@@ -41,6 +41,7 @@ namespace WeatherSurfaces
         public const int PlacesInTile = Tile * Tile;    // 5,184 rays a photograph
         public const double Wanted = 0.35;          // a leaf less wrong than this many pixels is left alone
         public const double ComeIn = 0.12;          // seconds over which a new photograph is laid over the old one
+        public const double RipeIn = 0.25;          // seconds over which a leaf that has just been photographed passes from the near rays to the map
         public const double MostSlide = 6;          // places a photograph's content may have slid before it no longer counts
 
         // The six faces of the cube: along (X), across (Y) and out of it (Z).
@@ -113,6 +114,8 @@ namespace WeatherSurfaces
             public double A0, B0, Scale;        // tangents of its middle in the face's axes, 64 x 2^L x 2/pi
             public double PlaceAngle;           // (pi/2) / (64 x 2^L): a place, in radians of the face's angles
             public double Angle, CosAngle, SinAngle;    // the angle from its middle to its furthest corner
+            public double RipeFrom = double.NaN;        // since when the map has had something ripe to draw this leaf with (the drawing's clock; NaN: it has not)
+            public long RipeSeen;                       // the last frame it was in view
         }
 
         // A photograph kept in the store.
@@ -393,8 +396,9 @@ namespace WeatherSurfaces
         }
 
         // T and `fine` follow what the photographs do, slowly: T by the middle time between photographs of the leaves in view,
-        // `fine` (when not given) the smallest between 0.35 and 1.4 with which no more than 900 leaves are in view and the work
-        // renews them all within 0.4 s. Both move by a tenth a second at most, so the levels walk and nothing jumps.
+        // `fine` (when not given) the smallest between 0.35 and 2.8 with which no more than 900 leaves are in view and the work
+        // takes every photograph that is asked for within a third of a second. It begins at 2.8, so an empty store is filled in a few
+        // tenths of a second and grows finer from there, and goes back towards it where the camera flies too fast for the work there is.
         private void Steer(double dt, double work)
         {
             if (dt <= 0) return;
@@ -413,13 +417,13 @@ namespace WeatherSurfaces
             }
             if (_v.Fine > 0) return;
             int leaves = BallLeaves + DirectionLeaves;
-            double perSecond = work / dt, renew = perSecond > 0 ? _allCost / perSecond : 1e9;
-            double want = _fineAuto * Math.Sqrt(Math.Max(leaves / 900.0, renew / 0.4));
-            want = Math.Max(0.35, Math.Min(1.4, want));
-            _fineAuto += Math.Max(-step, Math.Min(step, want - _fineAuto));
+            double perSecond = work / dt, waits = perSecond > 0 ? _backlog / perSecond : 1e9;
+            double want = _fineAuto * Math.Sqrt(Math.Max(leaves / 900.0, Math.Min(waits / 0.33, 4)));
+            want = Math.Max(0.35, Math.Min(2.8, want));
+            _fineAuto += Math.Max(-4 * step, Math.Min(8 * step, want - _fineAuto));
         }
 
-        private double _fineAuto = 1.4, _allCost;
+        private double _fineAuto = 2.8, _backlog;
         public double FineNow => _fine;
 
         private bool InWindow(Vector3D p, double radius, double tx, double ty)
@@ -613,8 +617,9 @@ namespace WeatherSurfaces
         {
             long q0 = Stopwatch.GetTimestamp();
             _cands.Clear();
-            int empty = 0;
+            int empty = 0, drawn = 0;
             Asked = 0;
+            _backlog = 0;
             for (int i = 0; i < _want.Count; i++)
             {
                 Want w = _want[i];
@@ -640,20 +645,25 @@ namespace WeatherSurfaces
                     }
                     if (wrong >= 64) up = 99;
                 }
-                if (up >= 2) empty++;
+                if (!w.Net) { drawn++; if (up >= 2) empty++; }
                 if (wrong <= Wanted) continue;
                 double age = own != null ? _v.Time - own.Taken : 1e9;
-                Add(w.Key, w.Node, w.Dirs, wrong, share * Math.Min(wrong, 64), w.Dist, age);
-                // While a leaf has nothing near its level, its parent is asked for too: it covers four times as much for the same rays.
-                if (up >= 3 && w.Node.Parent != null)
+                // While a leaf has nothing within a level of its own (it is not ripe then, and the near rays draw it), its parent is asked for and not it: that covers four times as
+                // much for the same rays, so the map is whole in a quarter of the time, and each leaf gets its own after that. (The net, which only stands in behind those, waits: an
+                // ancestor further up is not drawn with any more. It used to take its turn with the others, and the map of a deck at speed was still mostly empty after 44 frames, loose ends 105.)
+                if (up >= 2 && !w.Net && w.Node.Parent != null)
                 {
                     Node p = w.Node.Parent;
-                    Add(p.Key, p, w.Dirs, 64, share * 64 * 1.5, w.Dist, p.Shot != null ? _v.Time - p.Shot.Taken : 1e9);
+                    Add(p.Key, p, w.Dirs, 64, share * 64, w.Dist, p.Shot != null ? _v.Time - p.Shot.Taken : 1e9);
+                    _backlog += Cost(w.Dist) / 4;
+                }
+                else
+                {
+                    Add(w.Key, w.Node, w.Dirs, wrong, share * Math.Min(wrong, 64) * (w.Net ? 0.002 : 1), w.Dist, age);
+                    if (!w.Net) _backlog += Cost(w.Dist);
                 }
             }
-            Empty = _want.Count > 0 ? empty / (double)_want.Count : 0;
-            _allCost = 0;
-            for (int i = 0; i < _want.Count; i++) if (!_want[i].Net) _allCost += Cost(_want[i].Dist);
+            Empty = drawn > 0 ? empty / (double)drawn : 0;
             long q1 = Stopwatch.GetTimestamp();
             // Sorted: by share x wrongness, then the older, then the lower key. No chance anywhere.
             // One plain number for each, sorted by the framework's own fast sort of numbers: the order (as a float's bits,
@@ -797,6 +807,9 @@ namespace WeatherSurfaces
             for (int i = 0; i < _want.Count && Count < MostLeaves; i++)
             {
                 Want w = _want[i];
+                int first = Count;
+                try
+                {
                 if (w.Net) { if (w.Node.Shot != null) w.Node.Shot.Seen = _frame; continue; }     // the net is photographed and kept, not laid: it stands as an ancestor
                 Shot own = w.Node.Shot;
                 // (What was taken in this frame counts; what counted before is still the same photograph unless it was replaced.)
@@ -822,7 +835,24 @@ namespace WeatherSurfaces
                 }
                 if (got != null) { got.Seen = _frame; Record(ref Leaves[Count++], w.Key, w.Node, got, 1f, 2); }
                 else Record(ref Leaves[Count++], w.Key, w.Node, null, 1f, 3);
+                }
+                finally { Ripen(w.Node, first); }
             }
+        }
+
+        // What a leaf is drawn with becomes ripe over a quarter of a second, not from one frame to the next (the near rays had it until then). One that comes into view with its
+        // photograph in the store already is ripe at once. `first`: where its records begin.
+        private void Ripen(Node n, int first)
+        {
+            if (Count <= first) return;
+            bool ripe = true;
+            for (int k = first; k < Count; k++) ripe &= Leaves[k].Ripe > 0;
+            if (!ripe) n.RipeFrom = double.NaN;
+            else if (double.IsNaN(n.RipeFrom)) n.RipeFrom = n.RipeSeen == _frame - 1 ? _v.Time : double.NegativeInfinity;
+            n.RipeSeen = _frame;
+            if (!ripe) { for (int k = first; k < Count; k++) Leaves[k].Ripe = 0; return; }
+            double u = Math.Max(0.02, Math.Min(1, (_v.Time - n.RipeFrom) / RipeIn));
+            if (u < 1) for (int k = first; k < Count; k++) Leaves[k].Ripe = (float)u;
         }
 
         private void Put(long key, Node n, Shot s, int kind)
@@ -854,7 +884,7 @@ namespace WeatherSurfaces
             m.LeafA0 = (float)leaf.A0;
             m.LeafB0 = (float)leaf.B0;
             m.Rp = (float)_rp;
-            m.Fine = (float)_fine;
+            m.Fine = (float)Math.Min(_fine, 1.4);      // (which smaller copy a place is read from goes by what the screen can show, not by how coarse the leaves are for want of time)
             m.Spare2 = 0;
             if (s == null)
             {
@@ -926,6 +956,7 @@ namespace WeatherSurfaces
             _split.Clear();
             _splitWas.Clear();
             _lastTime = double.NaN;
+            _fineAuto = 2.8;
         }
 
 

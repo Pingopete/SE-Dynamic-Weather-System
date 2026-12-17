@@ -390,7 +390,7 @@ namespace WeatherSurfaces
 
         public static float CloudSharp = 2f;        // how hard the edge of the cloud is
         // The new drawing of the cloud (near-far-plan.md section 7; CloudDraw.cs): rays of this frame near by, the planet's map far off.
-        public static bool CloudDrawNew = false;    // on: the cloud is drawn the new way (settings file only, until the gate is passed)
+        public static bool CloudDrawNew = false;    // on: the cloud is drawn the new way (on trial, off by itself; SETTINGS page, Drawing of the cloud)
         public static float DrawDetail = 1f;        // how much work the new way may do, in proportion: 1 = what today's draw scale 8 takes beside a cloud
         public static float DrawSlide = 1f;         // how near the map comes: 1 = where a piece of cloud would slide a pixel between two photographs; more: nearer
         public static float DrawFixed = 0f;         // the change at this distance instead, km (0: by itself, by how fast each piece slides)

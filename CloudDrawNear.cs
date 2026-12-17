@@ -55,6 +55,9 @@ namespace WeatherSurfaces
 
         private static NearRays _nearRays;
 
+        // How much is let pass before a square of the near rays is cut, against the ordinary (1): the governor's factor g (CloudDraw.Govern). Over 1 the rays are fewer, under 1 more.
+        private static float NearEase = 1f;
+
         // Whether this frame's cloud is drawn from its own rays alone (a check asks for it: TestOne), and if so, all that is needed for it at this size of window.
         private static bool NearReady(Device device, int wide, int tall)
         {
@@ -94,7 +97,7 @@ namespace WeatherSurfaces
             }
 
             _nearRays.Mark = mark;
-            _nearRays.Run(context, ref held, depth, held.Ground.X + 3000f, moved, -wasBack, TestNearTol, TestNearGrain, TestNearRide > 0.5f, WeatherSurfaces.Lightning.Active);
+            _nearRays.Run(context, ref held, depth, held.Ground.X + 3000f, moved, -wasBack, TestNearTol * NearEase, TestNearGrain * Math.Max(1f, Math.Min(NearEase, 3f)), TestNearRide > 0.5f, WeatherSurfaces.Lightning.Active);
             context.PixelShader.SetShaderResource(8, null);
             context.PixelShader.SetConstantBuffer(4, null);
         }
@@ -163,7 +166,7 @@ namespace WeatherSurfaces
             private int _countedRuns;
             private readonly ShaderResourceView _listSee, _argsSee;
             private readonly UnorderedAccessView _listTo, _argsTo, _toldTo;
-            private readonly Buffer[] _toldRead = new Buffer[Late];
+            private readonly Buffer[] _toldRead = new Buffer[Late], _sumsLate = new Buffer[Late];
             private readonly Texture2D[] _rainTex = new Texture2D[6];
             private readonly RenderTargetView[] _rainTo = new RenderTargetView[6];
             private readonly ShaderResourceView[] _rainSee = new ShaderResourceView[6];
@@ -198,9 +201,8 @@ namespace WeatherSurfaces
                     var l = new Level { Step = steps[k], Across = squaresX * (Widest / steps[k]) + 1, Down = squaresY * (Widest / steps[k]) + 1 };
                     for (int n = 0; n < 6; n++)
                     {
-                        if (n == 4)
-                            continue;       // (no picture E: lightning is in A's light, near-far-plan.md)
-                        l.Tex[n] = new Texture2D(device, Of(l.Across, l.Down, n == 1 ? Format.R32G32B32A32_Float : Format.R16G16B16A16_Float, BindFlags.ShaderResource | BindFlags.UnorderedAccess));
+                        // (4: E, how much of the map's far cloud shows past the near one, one number.)
+                        l.Tex[n] = new Texture2D(device, Of(l.Across, l.Down, n == 1 ? Format.R32G32B32A32_Float : n == 4 ? Format.R16_Float : Format.R16G16B16A16_Float, BindFlags.ShaderResource | BindFlags.UnorderedAccess));
                         l.See[n] = new ShaderResourceView(device, l.Tex[n]);
                         l.To[n] = new UnorderedAccessView(device, l.Tex[n]);
                     }
@@ -241,6 +243,8 @@ namespace WeatherSurfaces
                 _argsTo = Raw(device, _args, 8);
                 _told = new Buffer(device, new BufferDescription { SizeInBytes = Bins * 4, Usage = ResourceUsage.Default, BindFlags = BindFlags.UnorderedAccess, OptionFlags = ResourceOptionFlags.BufferAllowRawViews });
                 _toldTo = Raw(device, _told, Bins);
+                for (int n = 0; n < Late; n++)
+                    _sumsLate[n] = new Buffer(device, new BufferDescription { SizeInBytes = 64 * 4, Usage = ResourceUsage.Staging, CpuAccessFlags = CpuAccessFlags.Read });
                 for (int n = 0; n < Late; n++)
                     _toldRead[n] = new Buffer(device, new BufferDescription { SizeInBytes = Bins * 4, Usage = ResourceUsage.Staging, CpuAccessFlags = CpuAccessFlags.Read });
                 _numbers = new Buffer(device, Marshal.SizeOf(typeof(OneNumbers)), ResourceUsage.Default, BindFlags.ConstantBuffer, CpuAccessFlags.None, ResourceOptionFlags.None, 0);
@@ -290,6 +294,7 @@ namespace WeatherSurfaces
                 foreach (Tile t in _tiles) t.Dispose();
                 foreach (IDisposable d in new IDisposable[] { _tile, _nextTile, _rain, _rainSoft, Draw, _cut, _spread, _walkList, _far, _numbers, _listSee, _listTo, _argsSee, _argsTo, _toldTo, _list, _args, _told, _dummy, _sumsTo, _sums, _sumsRead, _shotsTo, _shots }) d?.Dispose();
                 foreach (Buffer b in _toldRead) b.Dispose();
+                foreach (Buffer b in _sumsLate) b.Dispose();
                 _argsRead?.Dispose();
                 for (int n = 0; n < 6; n++) { _rainSee[n].Dispose(); _rainTo[n].Dispose(); _rainTex[n].Dispose(); }
             }
@@ -345,7 +350,7 @@ namespace WeatherSurfaces
             {
                 for (int n = 0; n < 4; n++) c.ComputeShader.SetUnorderedAccessView(n, l?.To[n]);
                 c.ComputeShader.SetUnorderedAccessView(4, l?.To[5]);
-                c.ComputeShader.SetUnorderedAccessView(5, null);
+                c.ComputeShader.SetUnorderedAccessView(5, lists ? l?.To[4] : null);     // (E: at u5 while the pictures are filled, at u7 for the walk)
                 c.ComputeShader.SetUnorderedAccessView(6, lists ? _listTo : null);
                 c.ComputeShader.SetUnorderedAccessView(7, lists ? _argsTo : null);
             }
@@ -486,6 +491,7 @@ namespace WeatherSurfaces
                     To(c, l, false);
                     c.ComputeShader.SetUnorderedAccessView(5, _sumsTo);
                     c.ComputeShader.SetUnorderedAccessView(6, MapShotsTo ?? _shotsTo);
+                    c.ComputeShader.SetUnorderedAccessView(7, l.To[4]);
                     c.ComputeShader.Set(_walkList);
                     Walk(c, k);
                     To(c, null, false);
@@ -517,6 +523,8 @@ namespace WeatherSurfaces
                 c.ComputeShader.Set(null);
                 _n.Grid = new Vector4(_x, _y, last.Step, 0f);
                 Put(c);
+                // What the walk counted: for the governor, some frames late (Work).
+                c.CopyResource(_sums, _sumsLate[_runs % Late]);
                 _runs++;
                 if (Waits && ride) Asked(c);
                 if (Waits)
@@ -554,6 +562,28 @@ namespace WeatherSurfaces
 
                 // (Done more than once, the walk counts its lines that many times over: Counted divides by it.)
             }
+
+            /// <summary>
+            /// The work of the near rays and of the map's places (rays + looks / 55) in the frame `Late` frames ago, or (Waits) in the one just done. False: nothing known yet.
+            /// `reads`: the context the card's answers are read on (the game's own, as for HereCopies: the passes themselves are on the plugin's deferred one).
+            /// </summary>
+            public bool Work(DeviceContext reads, out double near, out double map)
+            {
+                near = map = 0.0;
+                if (_runs < (Waits ? 1 : Late)) return false;
+                Buffer from = _sumsLate[(Waits ? _runs - 1 : _runs) % Late];
+                SharpDX.DataBox box = reads.MapSubresource(from, 0, MapMode.Read, MapFlags.None);      // (filled four frames ago, so it is there)
+                if (box.DataPointer == IntPtr.Zero) return false;
+                uint* sums = (uint*)box.DataPointer;
+                int times = Waits ? Math.Max((int)TestNearTimes, 1) : 1;
+                near = (sums[0] + sums[1] / 55.0) / times;
+                map = (sums[3] + sums[4] / 55.0) / times;
+                reads.UnmapSubresource(from, 0);
+                return true;
+            }
+
+            /// <summary>How many frames late Work tells.</summary>
+            public const int Later = Late;
 
             // What the walk counted this frame: lines, looks and capped lines of each kind (the checks wait for it).
             private void Counted(DeviceContext c)
@@ -611,7 +641,7 @@ namespace WeatherSurfaces
             {
                 int which = Waits ? (_runs - 1) % Late : _runs % Late;
                 if (!Waits && _runs < Late) return;
-                SharpDX.DataBox box = reads.MapSubresource(_toldRead[which], 0, MapMode.Read, Waits ? MapFlags.None : MapFlags.DoNotWait);
+                SharpDX.DataBox box = reads.MapSubresource(_toldRead[which], 0, MapMode.Read, MapFlags.None);      // (four frames old: it is there; asked for without waiting, some drivers refuse every time)
                 if (box.DataPointer == IntPtr.Zero) return;
                 int* bins = (int*)box.DataPointer;
                 long all = 0, sum = 0;
