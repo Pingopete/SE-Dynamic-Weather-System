@@ -87,7 +87,7 @@ float DrawAirShare(float2 uv, float3 dir, float t)
 // `cloud`: the near rays' cloud at this pixel, in front of what is solid there (light, hides); `share`: the share of the air in front of it;
 // `cloudAt`: how far off its middle is (m); `past`: how much of the far cloud shows here, as the near rays round about found it (what their near
 // cloud leaves to see where the map begins, times ripe: x where the furthest of the photographs round about begins, y where the nearest does; z what the
-// near rays kept between those two: picture E). The far cloud is ADDED to the near one by that much, not laid under it: the two
+// near rays kept between those two, and w how bright that is: picture E). The far cloud is ADDED to the near one by that much, not laid under it: the two
 // are shares of one cloud (NearGives, CloudDrawNear.hlsl). What is solid in front of it cuts it.
 // (Until the evening of 16 December it was laid under with 1 - pow(1 - far.a, ripe): where the far cloud hid everything and ripe was nought, pow(0, 0) is no
 // number, and the pixel had no cloud at all: the holes along the belt and the dashed lines round every leaf that was not ripe, loose ends 108 and 109.)
@@ -118,7 +118,9 @@ void LayFar(float2 pos, float2 uv, float3 dir, float solid, float4 past, inout f
     // Near a border of photographs that begin at different distances the near rays have some of what this pixel's has: so much is taken back.
     float nearer = saturate(told.z / max(told.w, 1e-4));
     float4 f = float4(far.rgb * (min(far.a, 1.0) / far.a), min(far.a, 1.0)) * saturate(lerp(past.x, past.y, nearer));
-    f *= saturate(1.0 - past.z * nearer / max(f.a, 1e-4));
+    // (Its own light, and not a share of this pixel's: where bright ice stands before a dark deck it is the ice that both have, and taken back in the colour of the two together it left bright strips.)
+    float wasLit = dot(f.rgb, float3(0.3, 0.5, 0.2)), leaves = max(f.a - past.z * nearer, 0.0), colourOf = wasLit / max(f.a, 1e-4);
+    f = float4(f.rgb * (clamp(wasLit - past.w * nearer, 0.3 * colourOf * leaves, 2.0 * colourOf * leaves) / max(wasLit, 1e-6)), leaves);
     [branch] if (solid < 1e8)
         f *= at.x < solid ? OneUpTo(at.x, max(at.y, at.x), min(far.a, 1.0), solid) : 0.0;
     // (The two shares never add up to more than one cloud.)

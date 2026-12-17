@@ -642,21 +642,25 @@ static float NearHid = 0.0, NearBodyHid = 0.0;                  // how much of w
 static float NearPast = 1.0;                                    // (a near ray) what is left to see where the map's share begins
 static float NearPastMost = 1.0;                                // the same where the nearest of the photographs round about begins
 static float NearTwice = 0.0;                                   // what this line kept that a photograph which begins the nearest has as well
+static float NearLit = 0.0, NearTwiceLit = 0.0;                 // how bright what it kept is, added up, and how bright that part of it is
 static float NearAir = 0.0;                                     // the air in front of what it kept, added up by how much of each step it kept
 
 // One step of the walk (CloudWalk.hlsl): `through` is left of what is behind before it, and it hides `stops` of that. Hands back this line's share of it.
-float NearGives(float t, float through, float stops, float3 airLit)
+float NearGives(float t, float through, float stops, float3 airLit, float bright)
 {
     float share = NearShare(t), kept = through * stops * share;
     NearHid += kept;
     NearBegun += kept * NearBodyAt;
+    NearLit += kept * bright;
     NearAir += kept * dot(airLit, OneWeigh);
     [flatten] if (Over(t, NearEnds) <= 0.0)
         NearPast = through * (1.0 - stops);
     [flatten] if (NearKind == 0 && NearMost.x > 0.0)
     {
         float most = Over(t, NearMost);
-        NearTwice += through * stops * max(most - Over(t, NearEnds), 0.0);
+        float twice = through * stops * max(most - Over(t, NearEnds), 0.0);
+        NearTwice += twice;
+        NearTwiceLit += twice * bright;
         NearPastMost = most <= 0.0 ? through * (1.0 - stops) : NearPastMost;
     }
     return share;

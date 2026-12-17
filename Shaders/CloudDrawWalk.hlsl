@@ -90,7 +90,7 @@ OneAnswers OneAsked(DrawEntry ask, uint2 corner)
     r.d = float4(share * counts, counts, shown);
     r.f = float4(OneFaceAt > 0.0 ? 1000.0 / OneFaceAt : 0.0, min(OneNearBy / oneRule.w, 1000.0), OneNearFrom > 0.0 ? 1000.0 / max(OneNearFrom, 1.0) : 0.0, lots ? 1.0 : off);      // (two lots: a ray stands here; how far off the foretelling was is reckoned when the pictures are filled)
     // (Nothing of the map's where it is not ripe: this line has kept all of the cloud then.)
-    r.e = float4(saturate((float2(NearPast, NearPastMost) - 0.02) / 0.98), NearHides(NearTwice), 0.0) * NearRipe;
+    r.e = float4(saturate((float2(NearPast, NearPastMost) - 0.02) / 0.98), NearHides(NearTwice), dot(whole.rgb, OneWeigh) * saturate(NearTwiceLit / max(NearLit, 1e-9))) * NearRipe;
     return r;
 }
 

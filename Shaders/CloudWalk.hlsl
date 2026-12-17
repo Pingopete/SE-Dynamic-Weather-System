@@ -375,7 +375,7 @@
             float adds = through * stops;
 #ifdef NEAR_RAYS
             // (What this line keeps of the step: the near rays and the map share what is SEEN at each place, not the cloud itself. NearGives, CloudDrawNear.hlsl.)
-            adds *= NearGives(t, through, stops, airLit);
+            adds *= NearGives(t, through, stops, airLit, bright);
 #endif
             sums += adds * shade;
             where4 += adds * float4(rel, 1.0);
