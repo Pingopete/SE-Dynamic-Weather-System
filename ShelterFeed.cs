@@ -440,7 +440,7 @@ namespace WeatherSurfaces
             }
         }
         private static long _easedFor;
-        private static Vector3 _easedAir, _easedPane;
+        private static Vector3 _easedAir;
 
         /// <summary>
         /// For drawing the overlay outside the game (OverlayCheck.cs): says which entry of the table the drops belong to
@@ -622,6 +622,22 @@ namespace WeatherSurfaces
             float mistGather = Math.Max(keeps - _mistBuilt, 0f) * quick;
             _mistBuilt = MathHelper.Clamp(_mistBuilt + seconds * (mistGather - Math.Max(_mistBuilt - keeps, 0f) / 30f), 0f, 1f);
 
+            // How much rain has landed on what is out in it, kept up all the time, with glass near or far or none: it is all that has to be known for a
+            // window the player comes up to, however fast and from wherever, to be as wet as the storm has made it. (Sixty times a second two sums. The
+            // drops themselves are worked out only where there is glass within reach, and there they begin with what this says.)
+            float amount = DropAmount;
+            _soaked = DropSim.Soaking(_soaked, seconds, _dropLevel, amount);
+            if (!_soakKnown && _dropLevel > 0f || _dropLevel > 0f && GroundRecord.HereWet > 0.05f && _soaked < DropSim.SoakedBy(GroundRecord.HereWet))
+            {
+                // What is falling when a world is entered, or the plugin loaded, has been falling; and where one comes flying into rain, it has been raining
+                // there: how wet the ground is here says for how long.
+                if (!_soakKnown)
+                    _soaked = Math.Max(_soaked, DropSim.SoakedBy(0.5f));
+                _soaked = Math.Max(_soaked, DropSim.SoakedBy(GroundRecord.HereWet));
+            }
+
+            _soakKnown |= _dropLevel > 0f || sinceGameUpdate <= 0.25 && Frame.PlanetRadius > 0f;
+
             _simEntry = -1;
             if (_dropLevel <= 0f && DropSim.DropCount == 0)
                 return;
@@ -642,21 +658,13 @@ namespace WeatherSurfaces
                     continue;
 
                 found = true;
-                _noGridFor = 0f;
-                _noGridCleared = false;
 
-                // The air past the grid and the slant of the viewed pane both twitch from one update to
-                // the next (a ship's speed wavers; the ray that finds the pane lands on a neighbouring
-                // face). Ease them over a quarter of a second. Neither moves a drop's place, only how
-                // drops are driven, so easing them cannot make the rain swim.
+                // The air past the grid twitches from one update to the next (a ship's speed wavers). It is eased over a
+                // quarter of a second. It does not move a drop's place, only how drops are driven, so easing it
+                // cannot make the rain swim.
                 float ease = _easedFor == entry.Id ? Math.Min(1f, seconds / 0.25f) : 1f;
                 _easedFor = entry.Id;
                 _easedAir += (entry.AirLocal - _easedAir) * ease;
-                Vector3 paneNow = (Vector3)Vector3D.TransformNormal((Vector3D)Frame.ViewedNormal, entry.WorldInv);
-                if (Vector3.Dot(paneNow, _easedPane) < 0f)
-                    paneNow = -paneNow;
-                _easedPane += (paneNow - _easedPane) * ease;
-
                 var input = new DropSim.Inputs
                 {
                     Grid = entry.Id,
@@ -665,7 +673,7 @@ namespace WeatherSurfaces
                     Air = _easedAir,
                     Seconds = seconds,
                     Level = _dropLevel,
-                    Amount = Math.Max(WeatherState.RainDropAmountNow, 14f * _inCloud * MathHelper.Clamp(WeatherState.WeatherAir, 0f, 1f)) * WeatherState.GlassAmount,      // (in cloud with no rain there is no amount worked out from the rain: as much as that little rain would give)
+                    Amount = amount,
                     Size = WeatherState.DropSizeNow,
                     Wander = WeatherState.RainWander,
                     Vary = WeatherState.RainVary,
@@ -676,10 +684,19 @@ namespace WeatherSurfaces
                     WipeSeconds = WeatherState.RainFrostSeconds,
                     Fall = (Vector3)Vector3D.TransformNormal((Vector3D)entry.Flow, entry.WorldInv),
                     Lee = WeatherState.RainLee,
-                    GlassOnly = WeatherState.RainGlassOnly,
-                    Pane = _easedPane.LengthSquared() > 0.25f ? Vector3.Normalize(_easedPane) : Vector3.Zero,
+                    Even = true,
+                    Wanted = MapsWanted,
+                    Soaked = _soaked,
                     Slip = 1f / Math.Max(WeatherState.RainFriction, 0.1f),
                 };
+
+                // Only where there is something to see them on (Scene.Glass.cs): with glass only, the maps that a pane near by reads, and none at all
+                // with no glass within reach.
+                if (WeatherState.RainGlassOnly)
+                    Scene.GlassNear(Frame, i, (Vector3)local, MapsWanted);
+                else
+                    for (int map = 0; map < MapsWanted.Length; map++)
+                        MapsWanted[map] = true;
 
                 // The drops are moved on at most about 75 times a second. At higher frame rates the
                 // frames between show the maps as they are: a drop crosses a small part of a pixel in
@@ -698,7 +715,7 @@ namespace WeatherSurfaces
                 _simWait = 0f;
                 _simStepped = entry.Id;
 
-                if (DropSim.Step(device, ref input))
+                if (DropSim.Step(DropSim.Main, device, ref input))
                 {
                     _simEntry = i;
                     _simCentre = (Vector3)local;
@@ -708,38 +725,37 @@ namespace WeatherSurfaces
                 break;
             }
 
-            if (!found)
-                RunDropsOnGround(seconds);
+            // No grid within reach: nothing is worked out, and nothing need be remembered but how much rain has fallen (above). The next glass to come
+            // within reach begins as wet as that has made it. (The drops were left as they were for half a minute, then thrown away, and the next
+            // window began dry and filled while one looked at it.)
+            if (!found && DropSim.Main.Grid != 0)
+            {
+                DropSim.Main.Clear();
+                DropSim.Main.Grid = 0;
+                _simStepped = 0;
+            }
         }
 
-        private static float _noGridFor;
-        private static bool _noGridCleared;
+        private static float _soaked;
+        private static bool _soakKnown;
+        private static readonly bool[] MapsWanted = new bool[DropSim.Levels * 3];
 
-        // No grid within reach: the drops are left as they are and nothing is worked out. Nothing reads their maps then
-        // (no entry of the table belongs to them, so no surface looks them up), and the camera has no glass near it to
-        // see them on.
-        //
-        // (They used to be kept going all the same, worked out for the open ground thirty times a second, so that there
-        // was always a body of drops that had been out in the rain where the camera was, for the glass of the next grid
-        // to come within reach to start with. That was about a quarter of the work the drops are beside a grid, for
-        // every moment spent in the rain away from one, to save a pane from starting dry.)
-        //
-        // Coming back within reach inside half a minute, the drops go on from where they were left: walking along the
-        // edge of a grid's reach does not throw them away at every step. After half a minute they are thrown away, and
-        // the next glass to come within reach starts dry and wets as the rain lands on it.
-        private static void RunDropsOnGround(float seconds)
+        /// <summary>How much rain has landed on what is out in it (see DropSim.Soaking), for the menu and the checks.</summary>
+        internal static float Soaked => _soaked;
+
+        // How many drops land, against the normal: from how hard it rains; in cloud with no rain, as many as that little rain would give; and with the test
+        // control (WeatherState.GlassHand), as many as rain that hard would bring. (With the test control in dry weather it was as many as no rain
+        // brings, a sixtieth, and nothing was to be seen of it for minutes.)
+        private static float DropAmount
         {
-            _noGridFor += seconds;
-            if (_noGridFor < 30f || _noGridCleared)
-                return;
-
-            // Thrown away, and nothing remembered of how wet things were. The simulation is left belonging to no grid,
-            // so that whichever comes within reach next, even the one it was on, begins with its maps wiped clean; and
-            // it is stepped at once when that happens, not a frame later with the old maps still to be seen.
-            _noGridCleared = true;
-            DropSim.Main.Clear();
-            DropSim.Main.Grid = 0;
-            _simStepped = 0;
+            get
+            {
+                float air = MathHelper.Clamp(WeatherState.WeatherAir, 0f, 1f);
+                float by = Math.Max(WeatherState.RainDropAmountNow, 14f * _inCloud * air);
+                if (!WeatherState.GlassAuto && WeatherState.RainDropAmountAuto)
+                    by = Math.Max(by, WeatherState.AutoDropAmount(WeatherState.GlassHand) * air);
+                return by * WeatherState.GlassAmount;
+            }
         }
 
         /// <summary>Writes the constant buffer contents. Separate and free of Direct3D so it can be checked without the game.</summary>
@@ -783,7 +799,7 @@ namespace WeatherSurfaces
             float planetReach = frame.PlanetRadius;
             GroundRecord.Place(ref planetCentre, ref planetReach);
             Put(f + PlanetIndex, (Vector3)(planetCentre - camera), planetReach);
-            Put(f + FlowIndex, frame.GroundFlow, 0f);
+            Put(f + FlowIndex, frame.GroundFlow, DropSim.TallestDrop(WeatherState.RainSpread));
             for (int i = 0; i < frame.Count; i++)
                 Put(f + FlowIndex + 4 + i * 4, frame.Entries[i].Flow, 0f);
             Put(f + RainIndex, new Vector3(WeatherState.DropSizeNow, WeatherState.RainDropAmountNow * WeatherState.GlassAmount, WeatherState.RainBend), WeatherState.RainGlassOnly ? 2f : 1f);

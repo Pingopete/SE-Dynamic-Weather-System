@@ -45,7 +45,7 @@ namespace WeatherSurfaces
     /// of commands is played on the game's context with "restore state afterwards", so nothing the
     /// game has set up is disturbed.
     /// </summary>
-    internal static unsafe class DropSim
+    internal static unsafe partial class DropSim
     {
         /// <summary>Pixel-shader slots for the water maps and their sampler. Must match Overlay.hlsli.</summary>
         public const int TextureSlot = 41;
@@ -1032,10 +1032,6 @@ float4 PSRub(DropOut i) : SV_Target
                 if (AddSitting(plane, x, y, r, 0.6f + 0.8f * (float)Rng.NextDouble()))
                     Sit(x, y, r, drawn);
             }
-        }
-
-        private static void Soak(Plane plane, float soaked, float drawn)
-        {
         }
 
         // New rain. The number of drops follows how hard it is raining. One that lands on another

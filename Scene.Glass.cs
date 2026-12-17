@@ -1,0 +1,439 @@
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.Globalization;
+using Sandbox.Definitions;
+using Sandbox.Game.Entities;
+using Sandbox.Game.Entities.Cube;
+using VRage.Game.Entity;
+using VRage.Game.Models;
+using VRageMath;
+using VRageRender.Import;
+using VRageRender.Models;
+
+namespace WeatherSurfaces
+{
+    /// <summary>
+    /// Where the glass is: on every grid near the camera, for the drops on windows (ShelterFeed.RunDrops and DropSim.cs), which are worked out
+    /// only where there is glass to see them on. Glass is told by what it is drawn with, never by a block's name, so that windows of mods
+    /// and doors with a pane in them count as well.
+    /// </summary>
+    internal static partial class Scene
+    {
+        /// <summary>One block's glass, or one of its moving parts': a ball round it, and the ways its panes face. In the metres of the grid it is on.</summary>
+        internal struct GlassItem
+        {
+            public Vector3 Centre;
+            public float Radius;
+            public Vector3[] Faces;     // unit; one of each pair of opposite ways is enough
+        }
+
+        /// <summary>All the glass of one grid. Made whole by the game's thread and never changed afterwards.</summary>
+        internal sealed class GlassList
+        {
+            public long Grid;
+            public GlassItem[] Items;
+            public bool Unknown;        // it could not be read: there may be glass anywhere
+        }
+
+        // What one model has of glass, in the model's own frame. Read once and kept.
+        private sealed class ModelGlass
+        {
+            public Vector3 Centre;
+            public float Radius;
+            public Vector3[] Faces;
+            public ModelTriangle[] Triangles;       // the glass alone
+        }
+
+        private static readonly Dictionary<MyModel, ModelGlass> GlassOfModels = new Dictionary<MyModel, ModelGlass>();
+
+        // A model's glass, or null if it has none.
+        private static ModelGlass GlassOf(MyModel model)
+        {
+            if (model == null)
+                return null;
+            if (GlassOfModels.TryGetValue(model, out ModelGlass known))
+                return known;
+
+            ModelGlass glass = null;
+            List<MyMesh> meshes = model.GetMeshList();
+            if (meshes != null)
+            {
+                var triangles = new List<ModelTriangle>();
+                int all = model.GetTrianglesCount();
+                foreach (MyMesh mesh in meshes)
+                {
+                    if (mesh.Material == null || mesh.Material.DrawTechnique != MyMeshDrawTechnique.GLASS)
+                        continue;
+
+                    for (int t = mesh.TriStart; t < mesh.TriStart + mesh.TriCount && t < all; t++)
+                    {
+                        MyTriangleVertexIndices corners = model.GetTriangle(t);
+                        triangles.Add(TriangleOf(model.GetVertex(corners.I0), model.GetVertex(corners.I1), model.GetVertex(corners.I2), true));
+                    }
+                }
+
+                glass = GlassFrom(triangles);
+            }
+
+            GlassOfModels[model] = glass;
+            return glass;
+        }
+
+        internal static ModelTriangle TriangleOf(Vector3 a, Vector3 b, Vector3 c, bool glass)
+        {
+            return new ModelTriangle
+            {
+                A = a, B = b, C = c, Glass = glass,
+                Size = (float)Math.Sqrt(Math.Max((b - a).LengthSquared(), Math.Max((c - b).LengthSquared(), (a - c).LengthSquared()))),
+            };
+        }
+
+        // The ball round some panes and the ways they face.
+        private static ModelGlass GlassFrom(List<ModelTriangle> triangles)
+        {
+            if (triangles.Count == 0)
+                return null;
+
+            BoundingBox box = BoundingBox.CreateInvalid();
+            var faces = new List<Vector3>();
+            foreach (ModelTriangle triangle in triangles)
+            {
+                box.Include(triangle.A);
+                box.Include(triangle.B);
+                box.Include(triangle.C);
+                Vector3 normal = Vector3.Cross(triangle.B - triangle.A, triangle.C - triangle.A);
+                float length = normal.Length();
+                if (length < 1e-7f)
+                    continue;
+
+                normal /= length;
+                bool had = false;
+                foreach (Vector3 face in faces)
+                    had |= Math.Abs(Vector3.Dot(face, normal)) > 0.985f;        // (ten degrees: which of three maps a pane reads is told well enough)
+                if (!had && faces.Count < 32)
+                    faces.Add(normal);
+            }
+
+            return new ModelGlass { Centre = box.Center, Radius = box.HalfExtents.Length(), Faces = faces.ToArray(), Triangles = triangles.ToArray() };
+        }
+
+        // ---- the lists, one for each grid that is followed ----------------------------------------------------------
+
+        // A list being made, half a millisecond at a time.
+        private static TrackedGrid _glassFor;
+        private static int _glassNext;
+        private static readonly List<MyCubeBlock> GlassBlocks = new List<MyCubeBlock>();
+        private static readonly List<GlassItem> GlassFound = new List<GlassItem>();
+        private static GlassList[] _glass = new GlassList[0];
+
+        /// <summary>What the menu says of it.</summary>
+        public static string GlassStatus = "";
+
+        // Made when a grid comes to be followed, when its blocks have changed, and once a minute (nothing says when a block takes another model).
+        private static void UpdateGlass(long now)
+        {
+            if (_glassFor != null && (_glassFor.Grid == null || _glassFor.Grid.Closed || !Tracked.Contains(_glassFor)))
+                _glassFor = null;
+
+            if (_glassFor == null)
+            {
+                foreach (TrackedGrid tracked in Tracked)
+                {
+                    if (tracked.Grid == null || tracked.Grid.Closed)
+                        continue;
+                    long since = now - tracked.GlassMade;
+                    if (tracked.Glass == null || tracked.GlassChanged && since > Stopwatch.Frequency / 2 || since > 60 * Stopwatch.Frequency)
+                    {
+                        _glassFor = tracked;
+                        break;
+                    }
+                }
+
+                if (_glassFor == null)
+                {
+                    HandGlass(false);
+                    return;
+                }
+
+                _glassFor.GlassChanged = false;
+                _glassNext = 0;
+                GlassFound.Clear();
+                GlassBlocks.Clear();
+                foreach (MyCubeBlock fat in _glassFor.Grid.GetFatBlocks())
+                    GlassBlocks.Add(fat);
+            }
+
+            TrackedGrid on = _glassFor;
+            GlassList made = null;
+            try
+            {
+                long started = Stopwatch.GetTimestamp();
+                MatrixD toGrid = on.Grid.PositionComp.WorldMatrixNormalizedInv;
+                for (; _glassNext < GlassBlocks.Count; _glassNext++)
+                {
+                    if ((_glassNext & 31) == 31 && Stopwatch.GetTimestamp() - started > Stopwatch.Frequency / 2000)
+                        return;
+
+                    MyCubeBlock fat = GlassBlocks[_glassNext];
+                    if (fat != null && !fat.Closed)
+                        AddGlass(fat, ref toGrid, 0);
+                }
+
+                made = new GlassList { Grid = on.Grid.EntityId, Items = GlassFound.ToArray() };
+            }
+            catch (Exception ex)
+            {
+                // (It is then taken to have glass everywhere: too much is worked out, and nothing goes missing.)
+                if (on.Glass == null || !on.Glass.Unknown)
+                    Plugin.Log("Glass on " + on.Grid.DisplayName + " could not be read (" + ex.Message + "): drops are worked out all round the camera there.");
+                made = new GlassList { Grid = on.Grid.EntityId, Items = new GlassItem[0], Unknown = true };
+            }
+
+            _glassFor = null;
+            GlassBlocks.Clear();
+            on.Glass = made;
+            on.GlassMade = now;
+            HandGlass(true);
+        }
+
+        // Hands the lists of the grids followed now to the drawing thread, if they are other than the last ones.
+        private static void HandGlass(bool anew)
+        {
+            int count = 0;
+            bool same = !anew;
+            foreach (TrackedGrid tracked in Tracked)
+            {
+                if (tracked.Glass == null)
+                    continue;
+                same &= count < _glass.Length && ReferenceEquals(_glass[count], tracked.Glass);
+                count++;
+            }
+
+            if (same && count == _glass.Length)
+                return;
+
+            var lists = new GlassList[count];
+            int at = 0, panes = 0;
+            foreach (TrackedGrid tracked in Tracked)
+            {
+                if (tracked.Glass == null)
+                    continue;
+                lists[at++] = tracked.Glass;
+                panes += tracked.Glass.Items.Length;
+            }
+
+            _glass = lists;
+            GlassStatus = "Glass near by: " + panes.ToString(CultureInfo.InvariantCulture) + " blocks and doors with glass on " + count.ToString(CultureInfo.InvariantCulture) + (count == 1 ? " grid." : " grids.");
+            lock (Sync)
+                Shared.Glass = lists;
+        }
+
+        private static void AddGlass(MyEntity entity, ref MatrixD toGrid, int deep)
+        {
+            ModelGlass glass = GlassOf(entity.Model);
+            if (glass != null)
+            {
+                Matrix at = PlaceIn(entity, ref toGrid);
+                var faces = new Vector3[glass.Faces.Length];
+                for (int i = 0; i < faces.Length; i++)
+                    faces[i] = Vector3.TransformNormal(glass.Faces[i], at);
+                GlassFound.Add(new GlassItem { Centre = Vector3.Transform(glass.Centre, at), Radius = glass.Radius, Faces = faces });
+            }
+
+            // (A door's panes are in its moving parts, models of their own hung in the door's.)
+            if (deep < 3 && entity.Subparts != null)
+                foreach (KeyValuePair<string, MyEntitySubpart> part in entity.Subparts)
+                    if (part.Value != null && !part.Value.Closed)
+                        AddGlass(part.Value, ref toGrid, deep + 1);
+        }
+
+        private static Matrix PlaceIn(MyEntity entity, ref MatrixD toGrid)
+        {
+            return (Matrix)(entity.PositionComp.WorldMatrixRef * toGrid);
+        }
+
+        // ---- drawing thread: which maps of drops there is glass for ---------------------------------------------------
+
+        private static GlassList[] _warmLists;
+        private static readonly MatrixD[] GlassToSim = new MatrixD[MaxEntries];
+
+        /// <summary>
+        /// Which of the maps of drops anything near the camera reads: one of them covers so far round the camera and lies along one axis of
+        /// the grid the maps belong to, and counts if there is a pane in it that faces along that axis. Say which were wanted at the last frame
+        /// and the same array is written over: a map is taken up a little before its first pane is in it and left off a little after its last one
+        /// is out, so that standing at the edge does not take it up and leave it off by turns. True if any is wanted.
+        /// </summary>
+        internal static bool GlassNear(Frame frame, int sim, Vector3 eye, bool[] wanted)
+        {
+            GlassList[] lists = frame.Glass;
+            for (int map = 0; map < wanted.Length; map++)
+                Want[map] = false;
+
+            if (lists != null && sim >= 0 && sim < frame.Count)
+            {
+                for (int l = 0; l < lists.Length; l++)
+                {
+                    GlassList list = lists[l];
+                    if (list.Unknown)
+                    {
+                        for (int map = 0; map < wanted.Length; map++)
+                            Want[map] = true;
+                        break;
+                    }
+
+                    bool own = list.Grid == frame.Entries[sim].Id;
+                    Matrix toSim = Matrix.Identity;
+                    if (!own)
+                    {
+                        int entry = -1;
+                        for (int i = 0; i < frame.Count; i++)
+                            if (frame.Entries[i].Id == list.Grid)
+                                entry = i;
+                        if (entry < 0)
+                            continue;
+                        toSim = (Matrix)(MatrixD.Invert(frame.Entries[entry].WorldInv) * frame.Entries[sim].WorldInv);
+                    }
+
+                    GlassIn(list.Items, own, ref toSim, eye, wanted, Want);
+                }
+            }
+
+            bool any = false;
+            for (int map = 0; map < wanted.Length; map++)
+                any |= wanted[map] = Want[map];
+            return any;
+        }
+
+        private static readonly bool[] Want = new bool[9];
+
+        /// <summary>The sum of it, for one grid's glass: marks in `want` the maps it is in; `had` are the ones wanted until now.</summary>
+        internal static void GlassIn(GlassItem[] items, bool own, ref Matrix toSim, Vector3 eye, bool[] had, bool[] want)
+        {
+            float most = DropSim.FarReach * 1.4f;
+            for (int i = 0; i < items.Length; i++)
+            {
+                Vector3 centre = own ? items[i].Centre : Vector3.Transform(items[i].Centre, toSim);
+                float far = Math.Max(Math.Abs(centre.X - eye.X), Math.Max(Math.Abs(centre.Y - eye.Y), Math.Abs(centre.Z - eye.Z)));
+                float radius = items[i].Radius;
+                if (far - radius > most)
+                    continue;
+
+                foreach (Vector3 face in items[i].Faces)
+                {
+                    Vector3 n = own ? face : Vector3.TransformNormal(face, toSim);
+                    float x = Math.Abs(n.X), y = Math.Abs(n.Y) * 1.03f, z = Math.Abs(n.Z) * 1.06f;      // (as the shader picks the map)
+                    float top = Math.Max(x, Math.Max(y, z)) * 0.9f;        // (a pane near the middle between two ways counts for both: curved glass is told by a few of its faces)
+                    for (int level = 0; level < DropSim.Levels; level++)
+                    {
+                        float reach = DropSim.Reach * DropSim.Scales[level];
+                        // The shader goes over from one set to the next over the last fifth of the inner one, and reads the outer one from there on only.
+                        float from = level == 0 ? -1f : DropSim.Reach * DropSim.Scales[level - 1] * 0.8f;
+                        for (int axis = 0; axis < 3; axis++)
+                        {
+                            if ((axis == 0 ? x : axis == 1 ? y : z) < top)
+                                continue;
+                            int map = level * 3 + axis;
+                            bool on = had[map];
+                            want[map] |= far - radius < reach * (on ? 1.4f : 1.15f) && far + radius > from * (on ? 0.7f : 0.85f);
+                        }
+                    }
+                }
+            }
+        }
+
+        // ---- glass the weather is behind --------------------------------------------------------------------------------
+
+        private static readonly List<ModelTriangle> PaneSolid = new List<ModelTriangle>(), PaneGlass = new List<ModelTriangle>();
+
+        // Whether a block can be looked through: whether a good part of its glass has nothing of the block's own behind it or before it. What the rain
+        // does on the far side is then seen from this one. (A lamp's cover, or a cabinet's door, has the rest of the block behind it.)
+        private static bool SeenThrough(MySlimBlock block)
+        {
+            MyCubeBlock fat = block.FatBlock;
+            if (fat == null || fat.Model == null)
+                return false;
+
+            PaneSolid.Clear();
+            PaneGlass.Clear();
+            MatrixD toBlock = fat.PositionComp.WorldMatrixNormalizedInv;
+            Gather(fat, ref toBlock, 0);
+            float size = block.CubeGrid.GridSize;
+            return ClearGlass(PaneGlass, PaneSolid) > 0.04f * size * size;
+        }
+
+        private static void Gather(MyEntity entity, ref MatrixD toBlock, int deep)
+        {
+            MyModel model = entity.Model;
+            if (model != null)
+            {
+                Matrix at = PlaceIn(entity, ref toBlock);
+                foreach (ModelTriangle triangle in TrianglesOf(model))
+                    (triangle.Glass ? PaneGlass : PaneSolid).Add(TriangleOf(Vector3.Transform(triangle.A, at), Vector3.Transform(triangle.B, at), Vector3.Transform(triangle.C, at), triangle.Glass));
+            }
+
+            if (deep < 3 && entity.Subparts != null)
+                foreach (KeyValuePair<string, MyEntitySubpart> part in entity.Subparts)
+                    if (part.Value != null)
+                        Gather(part.Value, ref toBlock, deep + 1);
+        }
+
+        /// <summary>How many square metres of this glass can be seen through, with that round it. (Both faces of a pane count half.)</summary>
+        internal static float ClearGlass(List<ModelTriangle> glass, List<ModelTriangle> solid)
+        {
+            if (glass.Count == 0)
+                return 0f;
+
+            float all = 0f;
+            foreach (ModelTriangle triangle in glass)
+                all += Vector3.Cross(triangle.B - triangle.A, triangle.C - triangle.A).Length() * 0.5f;
+            if (all <= 0f)
+                return 0f;
+
+            // Sixty-four places spread evenly over the glass by its area, and from each a line both ways.
+            const int places = 64;
+            float step = all / places, next = step * 0.5f, passed = 0f;
+            int clear = 0;
+            foreach (ModelTriangle triangle in glass)
+            {
+                Vector3 normal = Vector3.Cross(triangle.B - triangle.A, triangle.C - triangle.A);
+                float area = normal.Length() * 0.5f;
+                if (area <= 1e-8f)
+                    continue;
+
+                normal /= area * 2f;
+                for (; next < passed + area; next += step)
+                {
+                    float u = (float)Math.Sqrt((next - passed) / area), v = 0.37f;     // (a place inside the triangle that differs with how far along it is)
+                    Vector3 place = triangle.A * (1f - u) + triangle.B * (u * (1f - v)) + triangle.C * (u * v);
+                    bool blocked = false;
+                    foreach (ModelTriangle other in solid)
+                        if (Crosses(other, place, normal)) { blocked = true; break; }
+                    if (!blocked)
+                        clear++;
+                }
+
+                passed += area;
+            }
+
+            return all * 0.5f * clear / places;
+        }
+
+        // Whether the line through a place, both ways without end, goes through a triangle.
+        private static bool Crosses(ModelTriangle t, Vector3 from, Vector3 way)
+        {
+            Vector3 e1 = t.B - t.A, e2 = t.C - t.A, p = Vector3.Cross(way, e2);
+            float det = Vector3.Dot(e1, p);
+            if (Math.Abs(det) < 1e-9f)
+                return false;
+            float inv = 1f / det;
+            Vector3 s = from - t.A;
+            float u = Vector3.Dot(s, p) * inv;
+            if (u < 0f || u > 1f)
+                return false;
+            Vector3 q = Vector3.Cross(s, e1);
+            float v = Vector3.Dot(way, q) * inv;
+            return v >= 0f && u + v <= 1f;
+        }
+    }
+}

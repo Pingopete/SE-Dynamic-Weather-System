@@ -1075,10 +1075,10 @@ namespace WeatherSurfaces
                     WipeSeconds = WeatherState.RainFrostSeconds,
                     Fall = (Vector3)Vector3D.TransformNormal((Vector3D)WeatherState.FlowOf(Materials.Rain), inverse),
                     Lee = WeatherState.RainLee,
-                    Pane = new Vector3(-1f, 0f, 0f),
+                    Even = true,
                     Slip = 1f / Math.Max(WeatherState.RainFriction, 0.1f),
                 };
-                if (!DropSim.Step(_device, ref input))
+                if (!DropSim.Step(DropSim.Main, _device, ref input))
                     return false;
             }
 
