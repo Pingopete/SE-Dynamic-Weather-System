@@ -4,6 +4,7 @@
 //   3  asks some points of a lattice anew (or, sweep 99, says they are not known yet)
 //   4  what lies between each eight points: nothing at all, or something that has to be looked past
 //   5  every frame: each point's shares times the sky and the sun of now, into the lit picture
+//   6  what one lattice knows, put into another of the same step that lies elsewhere
 // docs-research/refactor/light, papers 4, 6, 8, 9: the sums are those of their test benches.
 #include "LightLattice.hlsli"
 
@@ -472,5 +473,25 @@ void main(uint3 i : SV_DispatchThreadID)
         sum = max(sum, 0.0) * float3(v[12], max(1.0 - 0.2126 * v[12] - 0.0722 * v[13], 0.0) / 0.7152, v[13]) + float3(v[9], v[10], v[11]) * llBeam.rgb;
         Lit[at + uint3(k * (uint)(llPicture.w + 0.5), 0, 0)] = good ? max(sum, 0.0) * scale : 0.0;
     }
+}
+#endif
+
+#if LL_PART == 6
+// (The numbers of the go stand for other things here: job.xyz how many points the old one has each way, boxLow.xyz where the new one begins in it, job.w, boxLow.w and boxMany.w how
+// many the new one has; boxMany.xyz where each begins in its ring, the old one's in the lower half.)
+ByteAddressBuffer Was : register(t0);
+RWByteAddressBuffer Points : register(u0);
+[numthreads(4, 4, 4)]
+void main(uint3 i : SV_DispatchThreadID)
+{
+    int3 many = int3(job.w, boxLow.w, boxMany.w), had = (int3)job.xyz, from = (int3)i + boxLow.xyz;
+    if (any((int3)i >= many) || any(from < 0) || any(from >= had))
+        return;
+    int3 a = from + (int3)(boxMany.xyz & 0xffff), b = (int3)i + (int3)(boxMany.xyz >> 16);
+    a = a >= had ? a - had : a;
+    b = b >= many ? b - many : b;
+    uint p = (a.x + had.x * (a.y + had.y * a.z)) * LL_WORDS, q = (b.x + many.x * (b.y + many.y * b.z)) * LL_WORDS;
+    [loop] for (uint k = 0; k < LL_WORDS; k++)
+        Points.Store((q + k) * 4, Was.Load((p + k) * 4));
 }
 #endif

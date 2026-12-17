@@ -1,0 +1,499 @@
+using System;
+using System.Collections.Generic;
+using System.Globalization;
+using SharpDX.Direct3D11;
+using SharpDX.DXGI;
+using VRageMath;
+using Buffer = SharpDX.Direct3D11.Buffer;
+using Device = SharpDX.Direct3D11.Device;
+
+namespace WeatherSurfaces
+{
+    /// <summary>
+    /// The light from all round, by lattices: how much of the sky gets to each place, past the walls and roofs of grids, past rock and trees, with
+    /// what is thrown on from surface to surface. (docs-research/refactor/light, papers 4, 6, 8 and 9.)
+    ///
+    /// Round every grid near the camera lies a lattice of points in the grid's own axes. Each point finds out, with lines through the
+    /// picture of the blocks, WHICH PARTS of the sky it sees and what comes to it off walls; it keeps that as shares, not as light. Every frame the shares are
+    /// multiplied by the sky and the sun of that frame (Relight), so a cloud, a sunset or a flash is in a room in the same frame, and a ship
+    /// under way carries its answers along. The points ask again only where blocks, doors, neighbours or the land change, a piece at a time.
+    ///
+    /// The game's lighting reads it (Shaders\LightRead.hlsli, put into it by ShaderOverride), in the slots below. Nothing of the game's own textures,
+    /// skins or materials is touched. With the switch off, or while this part has stopped, the light from all round is as it was before.
+    ///
+    /// All of this runs on the drawing thread, once a frame before anything is drawn. LightLattice.Feed.cs says what it is fed in the game; the check
+    /// (LightCheck.cs, tools\light-check.ps1) feeds it made-up places and holds the answer against one found by following light path by path.
+    /// LightLattice.Card.cs is the card's side.
+    /// </summary>
+    internal static partial class LightLattice
+    {
+        private const int Grids = 7, Land = 6, Fields = Grids * 2, Words = 43, SkyList = 128;
+        private const int PointsEach = 140000;          // the most points in one lattice
+        private const int PointsInAll = 1200000;        // and in all of them: some 200 megabytes
+        private const int Rays = 64;                    // lines from a point in one go
+        private const int FirstSweeps = 8, AgainSweeps = 4;
+        private const float FadeIn = 0.7f;              // seconds in which a lattice that has just become ready is taken up
+
+        // ---- what it is told each frame -----------------------------------------------------------------------------
+
+        /// <summary>All it goes by in one frame.</summary>
+        internal sealed class Told
+        {
+            public Vector3D Camera, CameraThen;         // the camera, and where it was when the grids were where they are said to be
+            public FallShadow.Blocks Blocks;            // with their light (Blocks.Light, Blocks.Bright)
+            public int Count;
+            public readonly FallShadow.Grid[] Grids = new FallShadow.Grid[RainStops.Most];
+            public ShaderResourceView Sky;              // the sky all round, 128 x 64
+            public Vector3 Sun, Up;
+            public float Horizon;                       // the sine of how far under the level the horizon lies, nought or less
+            public Vector3 Beam;                        // what the sun gives a surface square to it, over the ground by the camera (pi times what such a white surface shows)
+            public Vector3 Ground = new Vector3(0.175f, 0.16f, 0.085f);      // what share of light the open ground throws back
+            public float SkyBright = 1f;                // what the sky's picture is multiplied by
+            public float Amount = 1f, Floor, Strength = 1f, MirrorWater = 0.44f, MirrorDull = 0.05f;
+            public float Seconds = 1f / 60f;
+            public int Budget = 14336;                  // points asked in a frame, of Rays lines each
+            public LandBox Land;
+        }
+
+        /// <summary>The rock and the trees round the camera, as parts (LightLand.cs). Going round as a ring of cells.</summary>
+        internal sealed class LandBox
+        {
+            public ShaderResourceView Parts, Bright;
+            public MatrixD WorldInv;                    // from the world to the box's own metres (its axes stand still in the world)
+            public double Size;                         // metres to a cell
+            public Vector3I Min, Dims;                  // which cells it has now
+            public readonly List<BoundingBoxI> Changed = new List<BoundingBoxI>();      // cells that are not as they were last frame
+        }
+
+        // ---- one lattice, and what it has still to ask ----------------------------------------------------------------
+
+        private struct Asked
+        {
+            public Vector3I Low, Size;                  // which points, counted as the grid counts them (Field.First)
+            public int Sweep, Last, At;                 // which go it is in (-1: they are first to be said to be not known), how many goes it is to have, and how far this one has got
+            public bool Again;                          // the points know an answer, and the new one is mixed into it
+            public bool Linking;                        // what lies between the points is being looked at (after the first go)
+            public int Count => Size.X * Size.Y * Size.Z;
+        }
+
+        private sealed class Field
+        {
+            public Vector3I First, Many;                // its first point, counted in points from the lowest side of the grid's cell nought, and how many
+            public float Step, Off;                     // metres from point to point, and how far on from there the points lie
+            public bool Goes;                           // it is a box that goes along with the camera
+            public int Z = -1;                          // where it lies in the pictures
+            public bool Unlinked;                       // its place in the pictures is new to it
+            public Buffer Points;
+            public ShaderResourceView PointsView;
+            public UnorderedAccessView PointsTo;
+            public readonly List<Asked> Asks = new List<Asked>();
+            public bool Begun;                          // it has been asked all over at least twice
+            public float Ready;
+            public int Count => Many.X * Many.Y * Many.Z;
+        }
+
+        private sealed class Own
+        {
+            public long Id;
+            public double Size;
+            public Vector3I Min, Dims;
+            public readonly Field[] Of = new Field[2];  // the fine one and the wide one
+            public FallShadow.Blocks Blocks;            // the picture its points last went by, and where the grid was in it
+            public int AtX;
+            public Vector3I WasMin, WasDims;
+            public bool Rests, RestKnown;
+            public float Still;                         // seconds it has stood still
+            public Vector3D Ahead;
+            public uint Near;                           // others at rest whose blocks its points were told of, a bit for each place in the list
+            public long[] NearIds = new long[0];
+            public bool Seen;
+        }
+
+        private static readonly List<Own> Owns = new List<Own>();
+        private static Own _land;
+        private static readonly Own[] Now = new Own[Grids];       // by the number the shaders know them by this frame
+
+        /// <summary>For the menu and the log.</summary>
+        public static string Status = "Light by lattices: off.";
+
+        private static int _asksLeft;
+
+        /// <summary>Points still waiting to be asked, over all goes; nought: all is worked out.</summary>
+        internal static int Waiting => _asksLeft;
+
+        // Which grids there are now, and a pair of lattices for each, sized by its blocks.
+        private static void Meet(Told told)
+        {
+            foreach (Own own in Owns)
+                own.Seen = false;
+            Array.Clear(Now, 0, Now.Length);
+            for (int n = 0; n < told.Count && told.Blocks?.Light != null; n++)
+            {
+                FallShadow.Grid grid = told.Grids[n];
+                Own own = Owns.Find(o => o.Id == grid.Id && o != _land);
+                if (own == null)
+                {
+                    own = new Own { Id = grid.Id, AtX = -1 };
+                    Owns.Add(own);
+                }
+
+                Is(own, grid.Size, grid.Min, grid.Dims, told, n);
+            }
+
+            if (told.Land != null)
+            {
+                if (_land == null)
+                    Owns.Add(_land = new Own { Id = long.MinValue });
+                Is(_land, told.Land.Size, told.Land.Min, told.Land.Dims, told, Land);
+            }
+
+            for (int n = Owns.Count - 1; n >= 0; n--)
+            {
+                if (Owns[n].Seen)
+                    continue;
+                foreach (Field field in Owns[n].Of)
+                    Let(field);
+                if (Owns[n] == _land)
+                    _land = null;
+                Owns.RemoveAt(n);
+            }
+        }
+
+        private static void Is(Own own, double size, Vector3I min, Vector3I dims, Told told, int n)
+        {
+            own.Seen = true;
+            own.Size = size;
+            own.Min = min;
+            own.Dims = dims;
+            Now[n] = own;
+            Shape(own, told, n);
+        }
+
+        // How a grid's two lattices are to lie: the fine one with a point in the middle of every second part, a cell out from the blocks on every side, or where that would be
+        // too many points a box of it round the camera; the wide one over everything and some way out, as coarse as it must be. The land has the fine one alone.
+        private static void Shape(Own own, Told told, int n)
+        {
+            double part = own.Size / 4.0;
+            bool large = own.Size > 1.0, land = n == Land;
+            for (int l = 0; l < 2; l++)
+            {
+                double step = (l == 0 ? 2 : large ? 4 : 8) * part, out_ = land ? 0.0 : l == 0 ? own.Size : own.Size * (large ? 7.0 : 14.0);
+                Vector3I low, high, many;
+                for (; ; step *= 2.0)
+                {
+                    low = Round(((Vector3D)own.Min * own.Size - out_) / step, false);
+                    high = Round(((Vector3D)(own.Min + own.Dims) * own.Size + out_) / step, true);
+                    many = high - low;
+                    // (In fours, so that a block put on at the side does not have the whole of it laid out anew each time.)
+                    many = new Vector3I(many.X + 3 & ~3, many.Y + 3 & ~3, many.Z + 3 & ~3);
+                    if (l == 0 || (long)many.X * many.Y * many.Z <= PointsEach && many.X <= 340)
+                        break;
+                }
+
+                bool goes = false;
+                if (land && l == 1)
+                    many = Vector3I.Zero;
+                while (l == 0 && !land && (long)many.X * many.Y * many.Z > PointsEach)
+                {
+                    goes = true;
+                    if (many.X >= many.Y && many.X >= many.Z)
+                        many.X -= 4;
+                    else if (many.Y >= many.Z)
+                        many.Y -= 4;
+                    else
+                        many.Z -= 4;
+                }
+
+                long others = 0;
+                foreach (Own one in Owns)
+                    foreach (Field f in one.Of)
+                        others += f == null || ReferenceEquals(f, own.Of[l]) ? 0 : f.Count;
+                Field field = own.Of[l];
+                if (many.X < 2 || others + (long)many.X * many.Y * many.Z > PointsInAll)
+                {
+                    Let(field);
+                    own.Of[l] = null;
+                    continue;
+                }
+
+                if (goes)
+                    low = Middle(own, told, n, low, high, many, step, field != null && field.Goes && field.Many == many ? field.First : (Vector3I?)null);
+                if (field != null && field.Many == many && Math.Abs(field.Step - step) < 1e-6)
+                {
+                    Move(field, low);
+                    continue;
+                }
+
+                // (Laid out anew: what the old one knew is copied over, and only the rest has to be asked from nothing.)
+                var made = new Field { First = low, Many = many, Step = (float)step, Off = (float)((l == 1 ? 2.5 : 0.5) * part), Goes = goes };
+                Make(made);
+                if (field != null && Math.Abs(field.Step - made.Step) < 1e-6 && field.Begun)
+                {
+                    CopyOver(field, made);
+                    made.Begun = true;
+                    made.Ready = field.Ready;
+                }
+
+                made.Asks.Add(new Asked { Low = low, Size = many, Last = FirstSweeps, Again = made.Begun });
+                Let(field);
+                own.Of[l] = made;
+            }
+        }
+
+        private static Vector3I Round(Vector3D v, bool up)
+        {
+            return up ? new Vector3I((int)Math.Ceiling(v.X - 1e-6), (int)Math.Ceiling(v.Y - 1e-6), (int)Math.Ceiling(v.Z - 1e-6))
+                : new Vector3I((int)Math.Floor(v.X + 1e-6), (int)Math.Floor(v.Y + 1e-6), (int)Math.Floor(v.Z + 1e-6));
+        }
+
+        // Where the box of a fine lattice that goes along is to begin, for the camera to be in its middle; no further out than the grid, and not moved for less than two points.
+        private static Vector3I Middle(Own own, Told told, int n, Vector3I low, Vector3I high, Vector3I many, double step, Vector3I? had)
+        {
+            Vector3D at = Vector3D.Transform(told.CameraThen, told.Grids[n].WorldInv) + own.Size * 0.5;
+            return new Vector3I(Along(at.X, low.X, high.X, many.X, step, had?.X), Along(at.Y, low.Y, high.Y, many.Y, step, had?.Y), Along(at.Z, low.Z, high.Z, many.Z, step, had?.Z));
+        }
+
+        private static int Along(double at, int low, int high, int many, double step, int? had)
+        {
+            double want = at / step - many * 0.5;
+            int first = had.HasValue && Math.Abs(want - had.Value) < 2.0 ? had.Value : (int)Math.Round(want);
+            return Math.Max(Math.Min(first, high - many), Math.Min(low, high - many));
+        }
+
+        // A lattice goes on to begin at another point: what comes in at its sides is not known yet, and is asked first.
+        private static void Move(Field field, Vector3I to)
+        {
+            Vector3I by = to - field.First;
+            if (by == Vector3I.Zero)
+                return;
+            field.First = to;
+            Vector3I end = to + field.Many;
+            for (int n = field.Asks.Count - 1; n >= 0; n--)
+            {
+                // (What was being asked and is still in it goes on; what has gone is dropped. One that has lost a side begins its go again, for its points are numbered within it.)
+                Asked ask = field.Asks[n];
+                Vector3I low = Vector3I.Max(ask.Low, to), high = Vector3I.Min(ask.Low + ask.Size, end);
+                if (low.X >= high.X || low.Y >= high.Y || low.Z >= high.Z)
+                {
+                    field.Asks.RemoveAt(n);
+                    continue;
+                }
+
+                if (low != ask.Low || high - low != ask.Size)
+                {
+                    ask.Low = low;
+                    ask.Size = high - low;
+                    ask.At = 0;
+                }
+
+                field.Asks[n] = ask;
+            }
+
+            Vector3I lo = to, size = field.Many;
+            for (int k = 0; k < 3; k++)
+            {
+                int d = by[k];
+                if (d == 0)
+                    continue;
+                int wide = Math.Min(Math.Abs(d), size[k]);
+                Vector3I newLow = lo, newSize = size;
+                newSize[k] = wide;
+                if (d > 0)
+                    newLow[k] = lo[k] + size[k] - wide;
+                field.Asks.Add(new Asked { Low = newLow, Size = newSize, Sweep = -1, Last = FirstSweeps - 2 });
+                if (d < 0)
+                    lo[k] += wide;
+                size[k] -= wide;
+                if (size[k] <= 0)
+                    break;
+            }
+        }
+
+        // What stands still, what is under way, and which of those that stand still are near each other: their points are told of one another.
+        private static void Rest(Told told)
+        {
+            for (int n = 0; n < Grids; n++)
+            {
+                Own own = Now[n];
+                if (own == null)
+                    continue;
+                if (n == Land)
+                {
+                    own.Rests = true;
+                    continue;
+                }
+
+                MatrixD its = told.Grids[n].WorldInv;
+                var ahead = new Vector3D(its.M13 + its.M12, its.M23 + its.M22, its.M33 + its.M32);
+                bool goes = told.Grids[n].Velocity.LengthSquared() > 0.04f || own.RestKnown && (own.Ahead - ahead).LengthSquared() > 1e-6;
+                // (One met standing still is taken to have stood there always.)
+                own.Still = goes ? 0f : own.RestKnown ? own.Still + told.Seconds : 10f;
+                if (goes || !own.RestKnown)
+                    own.Ahead = ahead;
+                own.RestKnown = true;
+                own.Rests = own.Still > 1f;
+            }
+
+            for (int n = 0; n < Grids; n++)
+            {
+                Own own = Now[n];
+                if (own == null)
+                    continue;
+                var ids = new List<long>();
+                own.Near = 0;
+                for (int m = 0; m < Grids && own.Rests; m++)
+                {
+                    if (m == n || Now[m] == null || !Now[m].Rests || !Beside(told, n, m))
+                        continue;
+                    own.Near |= 1u << m;
+                    ids.Add(Now[m].Id);
+                }
+
+                ids.Sort();
+                bool same = ids.Count == own.NearIds.Length;
+                for (int k = 0; k < ids.Count && same; k++)
+                    same = ids[k] == own.NearIds[k];
+                if (same)
+                    continue;
+                own.NearIds = ids.ToArray();
+                for (int l = 0; l < 2; l++)
+                    Again(own.Of[l], null, AgainSweeps);
+            }
+        }
+
+        // Whether two grids lie within some twenty metres of each other: the one's box, as it lies in the other's axes.
+        private static bool Beside(Told told, int n, int m)
+        {
+            MatrixD between = MatrixD.Invert(InvOf(told, m)) * InvOf(told, n);
+            Own one = Now[n], other = Now[m];
+            Vector3D half = (Vector3D)other.Dims * other.Size * 0.5, middle = ((Vector3D)other.Min - 0.5) * other.Size + half, at = Vector3D.Transform(middle, between);
+            var reach = new Vector3D(Math.Abs(between.M11) * half.X + Math.Abs(between.M21) * half.Y + Math.Abs(between.M31) * half.Z,
+                Math.Abs(between.M12) * half.X + Math.Abs(between.M22) * half.Y + Math.Abs(between.M32) * half.Z, Math.Abs(between.M13) * half.X + Math.Abs(between.M23) * half.Y + Math.Abs(between.M33) * half.Z);
+            Vector3D low = ((Vector3D)one.Min - 0.5) * one.Size, high = low + (Vector3D)one.Dims * one.Size;
+            const double away = 20.0;
+            return at.X - reach.X < high.X + away && at.X + reach.X > low.X - away && at.Y - reach.Y < high.Y + away && at.Y + reach.Y > low.Y - away && at.Z - reach.Z < high.Z + away && at.Z + reach.Z > low.Z - away;
+        }
+
+        private static MatrixD InvOf(Told told, int n) => n == Land ? told.Land.WorldInv : told.Grids[n].WorldInv;
+
+        // Asks a box of a lattice's points again (null: all of them), and mixes the new answer into the old one.
+        private static void Again(Field field, BoundingBoxI? box, int goes)
+        {
+            if (field == null)
+                return;
+            Vector3I low = field.First, high = field.First + field.Many;
+            if (box.HasValue)
+            {
+                low = Vector3I.Max(low, box.Value.Min);
+                high = Vector3I.Min(high, box.Value.Max);
+                if (low.X >= high.X || low.Y >= high.Y || low.Z >= high.Z)
+                    return;
+            }
+
+            // (One that lies within the new one is done with it.)
+            for (int n = field.Asks.Count - 1; n >= 0; n--)
+            {
+                Asked had = field.Asks[n];
+                if (had.Again && Vector3I.Max(had.Low, low) == had.Low && Vector3I.Min(had.Low + had.Size, high) == had.Low + had.Size)
+                    field.Asks.RemoveAt(n);
+            }
+
+            field.Asks.Add(new Asked { Low = low, Size = high - low, Last = goes, Again = true });
+        }
+
+        // Where blocks have come, gone or opened since the last picture of them: the points round there ask again, and those of neighbours.
+        private static void Changes(Told told)
+        {
+            for (int n = 0; n < told.Count; n++)
+            {
+                Own own = Now[n];
+                if (own == null || own.Blocks != null && ReferenceEquals(own.Blocks, told.Blocks))
+                    continue;
+                FallShadow.Blocks was = own.Blocks;
+                int wasX = own.AtX;
+                Vector3I wasMin = own.WasMin, wasDims = own.WasDims;
+                own.Blocks = told.Blocks;
+                own.AtX = told.Grids[n].AtX;
+                own.WasMin = own.Min;
+                own.WasDims = own.Dims;
+                if (was == null || !Differs(was, wasX, wasMin, wasDims, told.Blocks, own.AtX, own.Min, own.Dims, out BoundingBoxI cells))
+                    continue;
+                for (int m = 0; m < Grids; m++)
+                    if (m == n || Now[m] != null && (Now[m].Near >> n & 1) != 0)
+                        Touch(told, n, cells, m);
+            }
+
+            if (told.Land == null || _land == null)
+                return;
+            foreach (BoundingBoxI cells in told.Land.Changed)
+                for (int m = 0; m < Grids; m++)
+                    if (m == Land || Now[m] != null && (Now[m].Near >> Land & 1) != 0)
+                        Touch(told, Land, cells, m);
+        }
+
+        // Cells `cells` of grid n are not as they were: the points of m within reach of them ask again.
+        private static void Touch(Told told, int n, BoundingBoxI cells, int m)
+        {
+            double size = Now[n].Size;
+            var box = new BoundingBoxD(((Vector3D)cells.Min - 0.5) * size, ((Vector3D)cells.Max + 0.5) * size);
+            if (m != n)
+                box = box.TransformFast(MatrixD.Invert(InvOf(told, n)) * InvOf(told, m));
+            box = box.GetInflated(Math.Min(12.0, 24.0 * Now[m].Size));
+            double half = Now[m].Size * 0.5;
+            for (int l = 0; l < 2; l++)
+            {
+                Field field = Now[m].Of[l];
+                if (field != null)
+                    Again(field, new BoundingBoxI(Round((box.Min + half) / field.Step, false), Round((box.Max + half) / field.Step, true) + 1), AgainSweeps + 4);
+            }
+        }
+
+        private static bool Differs(FallShadow.Blocks was, int wasX, Vector3I wasMin, Vector3I wasDims, FallShadow.Blocks now, int x0, Vector3I min, Vector3I dims, out BoundingBoxI cells)
+        {
+            Vector3I low = new Vector3I(int.MaxValue), high = new Vector3I(int.MinValue);
+            Vector3I from = Vector3I.Min(wasMin, min), to = Vector3I.Max(wasMin + wasDims, min + dims);
+            for (int z = from.Z; z < to.Z; z++)
+                for (int y = from.Y; y < to.Y; y++)
+                {
+                    int a = Row(was, wasX, wasMin, wasDims, y, z), b = Row(now, x0, min, dims, y, z);
+                    for (int x = from.X; x < to.X; x++)
+                    {
+                        int i = a < 0 || x < wasMin.X || x >= wasMin.X + wasDims.X ? -1 : a + x - wasMin.X, j = b < 0 || x < min.X || x >= min.X + dims.X ? -1 : b + x - min.X;
+                        if ((i < 0 ? 0UL : was.Light[2 * i]) == (j < 0 ? 0UL : now.Light[2 * j]) && (i < 0 ? 0UL : was.Light[2 * i + 1]) == (j < 0 ? 0UL : now.Light[2 * j + 1])
+                            && (i < 0 ? 0u : was.Bright[i]) == (j < 0 ? 0u : now.Bright[j]))
+                            continue;
+                        var at = new Vector3I(x, y, z);
+                        low = Vector3I.Min(low, at);
+                        high = Vector3I.Max(high, at);
+                    }
+                }
+
+            cells = new BoundingBoxI(low, high);
+            return high.X >= low.X;
+        }
+
+        private static int Row(FallShadow.Blocks of, int x0, Vector3I min, Vector3I dims, int y, int z)
+        {
+            return y < min.Y || z < min.Z || y >= min.Y + dims.Y || z >= min.Z + dims.Z ? -1 : x0 + of.X * (y - min.Y + of.Y * (z - min.Z));
+        }
+
+        /// <summary>The same as it would be said now.</summary>
+        internal static string Status2 => Say();
+
+        private static string Say()
+        {
+            var sb = new System.Text.StringBuilder("Light by lattices: ");
+            int points = 0, count = 0, moving = 0;
+            foreach (Own own in Owns)
+            {
+                count++;
+                moving += own.Rests ? 0 : 1;
+                foreach (Field field in own.Of)
+                    points += field?.Count ?? 0;
+            }
+
+            return sb.Append(count).Append(" things with a lattice (").Append(moving).Append(" under way), ").Append((points / 1000.0).ToString("0", CultureInfo.InvariantCulture)).Append(" thousand points; ")
+                .Append(_asksLeft == 0 ? "all worked out." : (_asksLeft / 1000.0).ToString("0", CultureInfo.InvariantCulture) + " thousand still to ask.").ToString();
+        }
+    }
+}
