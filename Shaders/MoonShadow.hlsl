@@ -165,11 +165,11 @@ float MoonByMaps(float3 p, float3 n, float turned)
 // Past what the picture itself shows close by: for the small things near the camera that no map of blocks has, people, plants, stones.
 float MoonByPicture(float3 p, float3 n, float3 l, float turned)
 {
-    float away = length(p), far = clamp(away * 0.06, 0.4, 8.0);
+    float away = length(p), far = clamp(away * 0.3, 0.5, 12.0);
     float3 from = p + n * (0.004 * away + 0.01);
-    [loop] for (int k = 0; k < 14; k++)
+    [loop] for (int k = 0; k < 20; k++)
     {
-        float along = (k + 0.2 + 0.8 * turned) / 14.0;
+        float along = (k + 0.2 + 0.8 * turned) / 20.0;
         along *= along;
         float3 q = from + l * (far * along);
         float deep = -dot(q, back.xyz);
@@ -179,7 +179,7 @@ float MoonByPicture(float3 p, float3 n, float3 l, float turned)
         if (any(at != saturate(at)))
             break;
         float there = MoonDeep((int2)(at * moonSize.xy)), behind = deep - there;
-        if (there > 0.0 && behind > 0.002 * away + 0.01 && behind < 0.3 + 0.25 * far * along)
+        if (there > 0.0 && behind > 0.002 * away + 0.01 && behind < 0.35 + 0.12 * far * along)
             return smoothstep(0.75, 1.0, along);
     }
 
