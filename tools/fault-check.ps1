@@ -300,6 +300,20 @@ public static class WsFaultCheck
         Must(Written() == written, "the settings file would be written the same");
         RetryAll();
 
+        // ---- the view of where things end ------------------------------------------------------------------------------
+        // (A view for finding faults that the menu puts over the picture. Stopped, it leaves the picture as it is without it.)
+        Say("the view of where things end:");
+        object ends = Part("Borders");
+        SetSky("TestBorders", 1f);
+        string lines = take("ends-on");
+        Must(Differing(lines, plain) > 0, "it is drawn (" + Differing(lines, plain) + " pixels differ with it switched off)");
+        Fault(33, 1);
+        Must(Differing(take("ends-thrown"), plain) == 0 && Stopped(ends) && Times(ends) == 1, "an error stops it by itself, and the picture is the ordinary one, pixel for pixel (" + Message(ends) + ")");
+        Must(!Stopped(Part("Clouds")) && Written() == written, "the sky goes on, and the settings file would be written the same");
+        RetryAll();
+        Must(Differing(take("ends-back"), lines) == 0 && !Stopped(ends), "after Retry it is drawn again as before");
+        SetSky("TestBorders", 0f);
+
         // ---- the weather's cloud, drawn ------------------------------------------------------------------------------
         // (Thrown from its maps. From then on no cloud is drawn, and everything else of the sky is, until it is tried again: there is no other weather to fall back on.)
         Say("the weather's cloud:");

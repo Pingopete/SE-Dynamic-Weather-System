@@ -44,6 +44,9 @@ namespace WeatherSurfaces
         // The coloured view of what keeps the drops off: every drop is drawn, green where it falls, red where blocks keep it off and blue where the ground does.
         public static bool ShelterView;
 
+        // The view of where one way of drawing ends and the next begins (Borders.cs): 0 off, 1 all of them, 2 to 7 one kind each.
+        public static int ShowBorders;
+
         /// <summary>How many drops or flakes there are to a place in the heaviest rain (Falling drops, Falling flakes), each times its own Amount: rain's, snow's, or between by `snow` (0 to 1).</summary>
         internal static float FallingMany(Resolved use, float snow)
         {

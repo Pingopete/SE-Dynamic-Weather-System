@@ -449,6 +449,38 @@ namespace WeatherSurfaces
                 Judge(!given && !now.Weather && !now.At(way).Equals(default(Condition)) && now.At(way).Dry == 1f && none.Low == 0f && none.Dry == 1f && !Conditions.None.Weather,
                     "with the weather stopped there is none, and it says so; one still being made for the weather that has gone is not taken");
             }
+
+            Leaving();
+        }
+
+        // The planet is left, or another is reached, between the look at the weather that begins the cells and their being made (the game, 16 December: the cloud stopped with an error).
+        private static void Leaving()
+        {
+            string wrong = null;
+            bool none = false, other = false, again = false;
+            try
+            {
+                CloudCells.Clear();
+                Conditions.Publish(Stamped(5f, 120.0, 8), Stopwatch.GetTimestamp());
+                using (ConditionsView here = Conditions.Take())
+                {
+                    Conditions.Clear();
+                    none = here.Weather && CloudCells.Step(here, Vector3.Up, 500f, 3200f, 5, true) == null;
+                    Conditions.Publish(Stamped(5f, 120.0, 9), Stopwatch.GetTimestamp());
+                    other = CloudCells.Step(here, Vector3.Up, 500f, 3200f, 5, true) == null;
+                }
+
+                using (ConditionsView there = Conditions.Take())
+                    again = there.Key == 9 && CloudCells.Step(there, Vector3.Up, 500f, 3200f, 5, true) != null;
+            }
+            catch (Exception ex)
+            {
+                wrong = ex.ToString();
+            }
+
+            CloudCells.Clear();
+            Conditions.Clear();
+            Judge(wrong == null && none && other && again, "a planet left or changed while its cells are being made: none are made, no error, and the next planet's come at once" + (wrong == null ? "" : ": " + wrong));
         }
 
         // ---- many readers while it is given out ---------------------------------------------------------------------

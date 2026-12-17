@@ -24,7 +24,7 @@ namespace WeatherSurfaces
         private static CloudInterval _now;                  // what is drawn and asked
         private static readonly CloudInterval[] Three = { new CloudInterval(), new CloudInterval(), new CloudInterval() };
         private static CloudInterval _making;
-        private static Task _work;
+        private static Task<bool> _work;                    // (false: there was no weather to make cells from)
         private static CellRule _rule;
         private static Asked _asked;
         private static CellField _from, _to;        // the conditions at both ends of what is being made: fifteen megabytes each
@@ -133,6 +133,7 @@ namespace WeatherSurfaces
             CellRule rule = _rule;
             float[] reach = { SmallReach(above), Reach(1), Reach(2) };
             double rate = view.Rate, clock = view.Clock;
+            long planet = view.Key;
             // How long it is good for: half a second of the player's time, and never under ten seconds of the weather's (over a longer one the straight lines that join its
             // two ends show), nor so short that the next is not ready in time.
             double length = Math.Max(10.0, Math.Min(Math.Max(0.5, 5.0 * _took) * rate, 400.0));
@@ -149,7 +150,7 @@ namespace WeatherSurfaces
             }
 
             _evenMaking = even;
-            _work = new Task(() =>
+            _work = new Task<bool>(() =>
             {
                 long began = Stopwatch.GetTimestamp();
                 lock (into.Gate)
@@ -158,6 +159,10 @@ namespace WeatherSurfaces
                     // both ends have the same conditions, and the cells go on living by the clock given here, should it start again.)
                     using (ConditionsView first = Conditions.Take())
                     {
+                        // (Between the look that began this and now the planet may have been left or another reached: then there is no weather yet, or another's, which these cells
+                        // are not for. Nothing is made, and it is asked again at the next frame. It stopped the cloud with an error in the game on 16 December, on the way to Pertam.)
+                        if (!first.Weather || first.Key != planet)
+                            return false;
                         (_from ?? (_from = new CellField())).Make(first, first.Clock);
                         if (even != null)
                             MakeEven(rule, first.New, even);
@@ -172,6 +177,7 @@ namespace WeatherSurfaces
                 }
 
                 _took = 0.7 * _took + 0.3 * (Stopwatch.GetTimestamp() - began) / Stopwatch.Frequency;
+                return true;
             });
             // (Off to the side on one of the threads that are there already: to make a new one held the drawing thread up, until that ran, for up to a tenth of a second.)
             if (here)
@@ -207,7 +213,7 @@ namespace WeatherSurfaces
         // Takes up what the worker has made, if it is done (or waits for it). An error in it comes out here, on the render thread, where the part that draws cloud is stopped by it (Faults).
         private static void Finish(bool wait, bool take)
         {
-            Task work = _work;
+            Task<bool> work = _work;
             if (work == null || !wait && !work.IsCompleted)
                 return;
             _work = null;
@@ -215,8 +221,8 @@ namespace WeatherSurfaces
             Vector4[] even = _evenMaking;
             _making = null;
             _evenMaking = null;
-            work.GetAwaiter().GetResult();
-            if (!take)
+            bool any = work.GetAwaiter().GetResult();
+            if (!take || !any)
             {
                 _evenSpare = _evenSpare ?? even;
                 return;

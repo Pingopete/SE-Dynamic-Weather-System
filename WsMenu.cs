@@ -799,9 +799,9 @@ namespace WeatherSurfaces
             LookRows(ref y);
 
             AddSection(ref y, "Light in the cloud");
-            AddSlider(ref y, "Cloud brightness", 0f, 4f, 2, () => WeatherState.SkyBright, v => WeatherState.SkyBright = v, 1f, null,
+            AddSlider(ref y, "Cloud brightness", 0f, 4f, 2, () => WeatherState.SkyBright, v => WeatherState.SkyBright = v, 2.1967f, null,
                 "How bright the cloud is, as a multiple of what the game's own sun gives it. At 1 the cloud is lit by the same sun, at the same strength, as the ground and your ship, which makes thick cloud facing the sun a little brighter than anything else in the picture, as it is in life. It moves the cloud only: the sky and the haze have Air brightness. The line at the bottom of this page says what the game's sun is.");
-            AddSlider(ref y, "Cloud density", 0.05f, 4f, 2, () => WeatherState.SkyOpacity, v => WeatherState.SkyOpacity = v, 1f, null,
+            AddSlider(ref y, "Cloud density", 0.05f, 4f, 2, () => WeatherState.SkyOpacity, v => WeatherState.SkyOpacity = v, 2.8647f, null,
                 "How thick the cloud itself is. Higher is more solid, with darker undersides; lower is thin and hazy.");
             AddSlider(ref y, "Cloud thickness to light (x)", 0.1f, 4f, 2, () => WeatherState.WxCloudSolid, v => WeatherState.WxCloudSolid = v, 1f, null,
                 "How soon light is lost in cloud, as a multiple of what is real: higher is harder and darker underneath, lower is thin and glowing.");
@@ -904,9 +904,9 @@ namespace WeatherSurfaces
                 "How much of the light from all round reaches what is in a sealed room or under a roof, and how much of the sky is mirrored in glossy surfaces there. The game's lighting does not know indoors from out, so without this every floor inside a building mirrors the sky and looks wet. At 0 nothing indoors gets any (lamps and the sun through an opening still light it); at 1 indoors is lit as the open is. Goes by the same maps of shelter as keep the rain off.");
             AddSlider(ref y, "Game's own fill light kept", 0f, 1f, 2, () => WeatherState.SkyLightKeeps, v => WeatherState.SkyLightKeeps = v, 0f, null,
                 "How much of the game's own even light from all round is kept beside the sky's light above. It lights indoors as well as out, so a little of it keeps rooms and deep shadow from going quite black; at 1 it is all still there and the sky's light is added on top.");
-            AddSlider(ref y, "Light from sky and ground", 0f, 2f, 2, () => WeatherState.CloudUnderlight, v => WeatherState.CloudUnderlight = v, 1f, null,
+            AddSlider(ref y, "Light from sky and ground", 0f, 2f, 2, () => WeatherState.CloudUnderlight, v => WeatherState.CloudUnderlight = v, 0.1343f, null,
                 "The light that reaches cloud from all round and not straight from the sun: sunlight the air overhead has scattered down, and sunlight the lit ground below sends back up. It is what lights the underside and the shaded folds. Both are worked out from the sun where the cloud is, so they redden and fail with it at the edge of night, and the sky gives a little for a short while after (twilight). 1 is as worked out; 0 leaves cloud lit by the sun alone, black wherever the sun does not reach.");
-            AddSlider(ref y, "Sky and ground colour on cloud", 0f, 4f, 2, () => WeatherState.CloudAmbientColour, v => WeatherState.CloudAmbientColour = v, 1f, null,
+            AddSlider(ref y, "Sky and ground colour on cloud", 0f, 4f, 2, () => WeatherState.CloudAmbientColour, v => WeatherState.CloudAmbientColour = v, 0.6444f, null,
                 "How much of their own colour the light of the sky and the light thrown up by the ground give the cloud. The slider above sets how strong that light is; this sets how coloured. At 0 it lights the cloud just as brightly but white. At 1 it has the colour it really has there: blue from a clear sky by day, warm and then red towards the edge of night. Higher pushes that colour further than it is. The sun's own light on the cloud is not changed.");
         }
 
@@ -986,6 +986,16 @@ namespace WeatherSurfaces
             y += 0.13f;
 
             AddSection(ref y, "Finding faults");
+            AddDropdown(ref y, "Show where things end", Sky.BorderNames, () => WeatherState.ShowBorders, v => WeatherState.ShowBorders = v,
+                "For finding out where something odd in the picture comes from. Cloud, light, shadow, rain and snow on the ground are worked out finely round you and more coarsely further out, and this draws the lines where each goes over from the one to the other, over the finished picture. "
+                + "If what you see lies along one of the lines, or stops at one, tell me its colour. A faint band is where one fades into the next; a line is where it has gone.\n"
+                + "Yellow: the maps the cloud's shape is read from, five of them, each twice as wide as the last and half as fine (dark yellow: the squares as they lie).\n"
+                + "Green: how far out small clouds are drawn one by one; past it they are an even share of cloud. Dark green: the same for the middle-sized ones. Light green: from here on that share is mixed in.\n"
+                + "Red: the light inside the cloud; pale rings show how its cells widen.\n"
+                + "Blue: the cloud's shadow on the ground, from where it has maps of its own.\n"
+                + "Violet: the map of where it rains round you; pink: where blocks and ground are known to keep it off.\n"
+                + "Orange: the fine squares of what lies on the ground.\n"
+                + "Lines of the cloud are drawn at the height of the cloud's base, the others on the ground. Off: nothing is drawn and it costs nothing.");
             AddToggle(ref y, "Sky drawn before glass and flames", () => WeatherState.SkyBeforeGlass, v => WeatherState.SkyBeforeGlass = v,
                 "On: the cloud, rain, air and lightning are drawn before the game's see-through things, where its own clouds would be. Glass and the drops on it then go over the sky as they should: a drop shows the cloud and the lightning behind it, and is not washed out against a cloudy sky; thruster flames and smoke are not dimmed by cloud that is behind them. Off: as it was, the sky laid over everything at the end. Turn it off if the sun's disc, or flames and lights far off, show through cloud that should hide them: those are drawn by the game after this point.");
             AddSlider(ref y, "Sky light fault test", 0f, 2f, 0, () => WeatherState.SkyLightTest, v => WeatherState.SkyLightTest = (float)Math.Round(v), 0f, null,

@@ -13,8 +13,7 @@ float RainSetsOut(float3 rel, float t, out float3 from, out float fallen, out fl
     Spot s = SpotOf(rel);
     [branch] if (!s.on || s.height > more.x + sunGives.w + planet.w - nestG.x)
         return 0.0;
-    float2 uv = 0.5 + 0.5 * s.m / s.half;
-    float2 sheet = CloudFloor.SampleLevel(Smooth, float3(uv, s.level * 4.0), 0).xy;
+    float2 sheet = FloorIn(s, 0.0).xy;
     float base = sheet.x + nestH.y;      // over the low ground
     fallen = base - s.height;
     if (fallen <= 0.0)
@@ -29,8 +28,8 @@ float RainSetsOut(float3 rel, float t, out float3 from, out float fallen, out fl
         fallen = 0.0;
     }
 
-    float4 air = CloudFloor.SampleLevel(Smooth, float3(uv, s.level * 4.0 + 1.0), 0), dry = CloudFloor.SampleLevel(Smooth, float3(uv, s.level * 4.0 + 3.0), 0);
-    float3 wind = WindOf(s.w, (uint)s.level, air.xy);
+    float4 dry = FloorIn(s, 3.0);
+    float3 wind = WindAt(s);
     snow = dry.y;
     float slower = 8.0 / lerp(8.0, max(trust2.w, 0.3), snow);
     from = rel + wind * (Trails(fallen, base - dry.z) * slower);

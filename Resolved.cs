@@ -560,7 +560,7 @@ namespace WeatherSurfaces
         // The new drawing of the cloud (CloudDraw.cs).
         public float DrawDetail, DrawSlide, DrawFixed;
         public bool CloudDrawNew;
-        public int DrawShow;
+        public int DrawShow, ShowBorders;
 
         // Dust in the air (WeatherState.Dust.cs).
         public float DustInAir, DustHazeHigh, DustSheets, DustSheetDeep, DustSheetFar, DustBright;
