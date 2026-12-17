@@ -453,6 +453,7 @@ namespace WeatherSurfaces
         public static float WetSheen = 0.3551f;        // how glossy wet ground and wet surfaces get, short of standing water (0 a damp sheen, 1 nearly a mirror)
         public static float SkyMirrorDull = 2.5797f;     // how bright the sky is mirrored in surfaces that are not standing water (a scale)
         public static float Puddles = 1f;           // how much of flat wet ground stands in puddles (0 = none)
+        public static float WetKeeps = 1f;          // how far wet ground and floors, and the puddles, keep to where the rain lands (1: dry under whatever stands over them; 0: ground is wet under anything, and floors dry under any roof)
         // Whether the weather goes on while the game is paused. Off, it is held: the model, the drift of the cloud, the gusts
         // and the lightning all stand still, and go on from where they were.
         public static bool RunWhilePaused;

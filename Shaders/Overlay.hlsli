@@ -150,6 +150,9 @@ Texture2DArray<float4> WS_RecordNear : register(t44);
 // t85). The plugin puts the file in place of this line before the game is given any of this (ShaderText.Whole).
 #include "FallShadow.hlsl"
 
+// And how much of what has fallen landed on one place of a surface, which is asked of it: what the wet on floors and ground and the puddles go by.
+#include "FallLeft.hlsl"
+
 // The camera offset the plugin sends is wrapped to this many metres, so every noise
 // lattice below must repeat on a period that divides it (period = 256 * cells per metre).
 float WS_Hash(float3 cell, float period)
@@ -200,7 +203,8 @@ float3 WS_BuiltUp(int which, float3 nLocal, out float3 most)
 }
 
 // A grid's map at a position given in that grid's cells. One byte per cell (see Scene.cs):
-//   0..253 of 255  air, and how much of the build-up is kept out of it (253 = a sealed room)
+//   0..253 of 255  air, and how much of the build-up is kept out of it (253 = a sealed room; an even number above nought:
+//                  open air under cover, 252 all of it. There the wet goes by where the rain lands: WS_OpenToRain)
 //   254            a window pane's cell        255   solid block
 // Outside the grid's box it reads as open air.
 float WS_MapAt(WS_Entry e, float3 cell)
@@ -221,6 +225,16 @@ float WS_KeptOut(float raw)
 {
     return saturate(raw * (255.0 / 253.0));
 }
+
+// Whether a cell whose build-up is kept out is open to the air round about, and has only a roof over it.
+bool WS_OnlyCovered(float raw)
+{
+    uint held = (uint)(raw * 255.0 + 0.5);
+    return held > 0 && held < 253 && (held & 1) == 0;
+}
+
+// (Whether that is all that keeps it out where WS_Lookup was last asked, 0 or 1.)
+static float WS_onlyCovered = 0.0;
 
 // A character's entry is only for the character's own (skinned) mesh. Its box also takes in
 // the floor it stands on and the walls beside it, and those belong to the grid.
@@ -442,6 +456,7 @@ float2 WS_Holds(float3 camRel, float3 geomN)
 float3 WS_Lookup(float3 camRel, float3 n, float3 geomN, float probe, bool terrain, bool shelterOn, out float3 shelter, out float3 most)
 {
     shelter = float3(0, 0, 0);
+    WS_onlyCovered = 1.0;
 
     // Whose build-up it is (0 = the ground's), and which way the surface faces in that thing's own frame.
     int whose = 0;
@@ -518,7 +533,8 @@ float3 WS_Lookup(float3 camRel, float3 n, float3 geomN, float probe, bool terrai
                 float3 home = floor(cell - dir * 0.02) + 0.5;
                 float3 towards = sign(dir) * step(0.2, abs(dir));
 
-                float keptOut = WS_KeptOut(WS_MapAt(e, cell + dir * min(probe, 0.15)));
+                float rawOut = WS_MapAt(e, cell + dir * min(probe, 0.15)), keptOut = WS_KeptOut(rawOut);
+                bool onlyCovered = WS_OnlyCovered(rawOut);
 
                 [loop]
                 for (int k = 1; k < 8; k++)
@@ -527,9 +543,15 @@ float3 WS_Lookup(float3 camRel, float3 n, float3 geomN, float probe, bool terrai
                     if (any(pick > abs(towards) + 0.5))
                         continue; // uses an axis this face does not lean along
 
-                    keptOut = min(keptOut, WS_KeptOut(WS_MapAt(e, home + pick * towards)));
+                    // (A cell under cover counts as a hair less shut than a sealed or a solid one, so beside those it is the one that stands.)
+                    rawOut = WS_MapAt(e, home + pick * towards);
+                    onlyCovered = WS_KeptOut(rawOut) < keptOut ? WS_OnlyCovered(rawOut) : onlyCovered;
+                    keptOut = min(keptOut, WS_KeptOut(rawOut));
                 }
 
+                // (And of several grids a room of any of them.)
+                if (keptOut > 0.002 && !onlyCovered)
+                    WS_onlyCovered = 0.0;
                 shelter.x = max(shelter.x, keptOut);
 
                 // Is this surface part of a window pane? A flat pane lies right on the boundary of its
@@ -579,6 +601,9 @@ bool WS_Active(bool terrain)
 // (What WS_Amount found to lie on the ground at the pixel it was last asked about: x wet, y snow, z dust. Kept for WS_Apply,
 // which draws what lies over the ground apart from the wet.)
 static float3 WS_landNow = float3(0.0, 0.0, 0.0);
+
+// (And how wet it would be there with nothing to keep the rain off, x, and the deepest side of the same thing, y.)
+static float2 WS_wetWhole = float2(0.0, 0.0);
 
 void WS_Amount(float3 camRel, float3 n, float3 geomN, bool terrain, out float3 laid, out float3 most, out float2 loose, out float3 shelter)
 {
@@ -632,6 +657,7 @@ void WS_Amount(float3 camRel, float3 n, float3 geomN, bool terrain, out float3 l
     // patches are worked out. So a room that is opening fills by patches growing, and one that
     // is closing clears by patches shrinking, the same way everything else builds and fades.
     // Nothing is ever simply faded in or switched on.
+    WS_wetWhole = float2(laid.x, most.x) * here;
     float reach = (1.0 - shelter.x) * here;
     laid *= reach;
     most *= reach;
@@ -643,6 +669,38 @@ void WS_Amount(float3 camRel, float3 n, float3 geomN, bool terrain, out float3 l
     loose = most.yz;
 #endif
 }
+
+#ifdef WS_OPAQUE_PASS
+
+// How open to the rain this one place of a surface is, 0 to 1, for the wet that lies there and the drops that land on it: where the rain comes down
+// (FallLeft.hlsl), so dry under a canopy, a bridge or an overhang, and wet some way in under the windward side of one. The maps of the grids keep what
+// falls out of every cell with a roof anywhere straight over it, as they go on doing for snow and dust; where the blocks round about are known, the wet
+// is not kept out for that, but by where it lands. A room stays dry, and with nothing known of what stands there all is as the maps have it.
+float WS_OpenToRain(float3 camRel, float3 geomN, bool terrain, float3 shelter)
+{
+    float open = 1.0 - shelter.x;
+    [branch]
+    if (fallHead.y > 0.5 && fallHead.w > 0.0 && !WS_SKINNED && ws_tune.w > 0.5 && (open > 0.002 || WS_onlyCovered > 0.5))
+    {
+        // (The place is moved by up to a hand's breadth, by a pattern that stays where it is in the world: the edge of what has been rained on is ragged, not ruled.)
+        float3 p = camRel + WS_CAM_MOD;
+        float close = saturate(1.0 - length(camRel) / 80.0);
+        float3 stray = 0.0;
+        [branch] if (close > 0.0)
+            stray = (float3(WS_Noise(p * 2.0, 512.0), WS_Noise(p.yzx * 2.0 + 61.0, 512.0), WS_Noise(p.zxy * 2.0 + 23.0, 512.0)) - 0.5) * (0.5 * close);
+        stray -= geomN * dot(stray, geomN);
+
+        bool knows;
+        float left = FallLeft(camRel + stray, geomN, terrain, knows);
+        if (knows && WS_onlyCovered > 0.5)
+            open = lerp(open, 1.0, fallHead.w);
+        open *= lerp(1.0, left, fallHead.w);
+    }
+
+    return open;
+}
+
+#endif
 
 // How much of a mixture of snow (x) and dust (y) is dust, 0 to 1.
 float WS_DustShare(float2 both)
@@ -1516,6 +1574,17 @@ void WS_Apply(PixelInterface pixel, inout MaterialOutputInterface output, float3
         float3 laid, most, shelter;
         float2 loose;
         WS_Amount(camRel, n, geomN, terrain, laid, most, loose, shelter);
+
+        // (What rain does goes by where the rain lands, which the maps of the grids know only coarsely. Asked only while there is any.)
+        float openToRain = 1.0 - shelter.x;
+        [branch]
+        if (WS_Watered(WS_wetWhole.y))
+        {
+            openToRain = WS_OpenToRain(camRel, geomN, terrain, shelter);
+            laid.x = WS_wetWhole.x * openToRain;
+            most.x = WS_wetWhole.y * openToRain;
+        }
+
         float wet = saturate(laid.x * 1.25);
 
         // The sky's light does not come indoors. The game's lighting, which is given that light (and the sky to mirror in
@@ -1539,7 +1608,7 @@ void WS_Apply(PixelInterface pixel, inout MaterialOutputInterface output, float3
             // up, shinier everywhere, with drops on top that catch the light.
             float3 lean;
             float4 extra;
-            float open = (1.0 - shelter.x) * (terrain ? saturate(wet * 4.0) : 1.0);
+            float open = openToRain * (terrain ? saturate(wet * 4.0) : 1.0);
             // With "drops on glass only" switched on, anything that is not glass skips the drops
             // altogether and keeps only the wet look below.
             float water = 0.0;

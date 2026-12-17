@@ -7,6 +7,9 @@ namespace WeatherSurfaces
     internal struct SixSides
     {
         public float PX, PY, PZ, NX, NY, NZ;
+
+        /// <summary>The deepest of the six.</summary>
+        public float Most => Math.Max(Math.Max(Math.Max(PX, PY), Math.Max(PZ, NX)), Math.Max(NY, NZ));
     }
 
     /// <summary>What has built up on one thing, material by material, as it is handed over to the drawing side.</summary>

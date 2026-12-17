@@ -221,7 +221,7 @@ namespace WeatherSurfaces
                 else if ((cx >= 3 && cx <= 4 && cy >= 0 && cy <= 1 && cz >= -1 && cz <= 0) || (cx == -2 && cy == 0 && cz >= 1 && cz <= 2))
                     held = 253;
                 else if (cy == 0 && cx >= 1 && cx <= 2 && cz <= -4)
-                    held = 126;
+                    held = 127;         // (odd: an even one is only under cover, Scene.ShareByte)
                 map[x + MapSize.X * (y + MapSize.Y * z)] = held;
             }
 

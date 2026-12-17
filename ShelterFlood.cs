@@ -18,6 +18,15 @@ namespace WeatherSurfaces
     {
         public const byte Sealed = 255;
 
+        /// <summary>Open to the air round about, with a roof somewhere over it (Scene.CoverFromAbove): what falls is kept out as from a sealed cell, but for rain, which goes by where it lands (Shaders\FallLeft.hlsl).</summary>
+        public const byte Covered = 254;
+
+        /// <summary>Whether what falls is kept out of a cell of this kind.</summary>
+        public static bool KeepsOut(byte cell)
+        {
+            return cell >= Covered;
+        }
+
         private static readonly Vector3I[] Neighbours =
         {
             new Vector3I(1, 0, 0), new Vector3I(-1, 0, 0),

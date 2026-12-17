@@ -10,16 +10,18 @@
 
 #define FALL_NOW 0u         // the way of whatever is falling now, gusts and all: what the drops in the air go by
 #define FALL_LASTING 1u     // a slow mean of it over most of a minute, kept when nothing falls: for wet ground and whatever else a fall has left
+#define FALL_STRAIGHT 2u    // straight down: what stands right over a place, whatever the wind does
 
 cbuffer FallShadow : register(b11)
 {
-    float4 fallHead;        // x: how many grids there are; y: 1 if there is anything at all to ask (a grid or a map of the ground); z: how far from the camera the furthest corner of any of their boxes is, metres
-    float4 fallGoes[2];     // each way of falling: xyz how it goes through the world, metres a second
+    float4 fallHead;        // x: how many grids there are; y: 1 if there is anything at all to ask (a grid or a map of the ground); z: how far from the camera the furthest corner of any of their boxes is, metres; w: how far what a fall has left keeps to where it lands, 0 to 1 (FallLeft.hlsl)
+    float4 fallGoes[3];     // each way of falling: xyz how it goes through the world, metres a second
     float4 fallRow[18];     // for each grid, the three rows that turn a place into one of its cells
     float4 fallBox[6];      // its box: xyz how many cells it is each way, w where it starts in the picture of all of them
     float4 fallSpeed[6];    // xyz: how the grid itself goes through the world, metres a second; w: its cells to a metre
-    float4 fallMap[12];     // for each map of the ground (two to a way, the fine one first), three rows that turn a place into: how many places along, how many across, and metres over where its heights are counted from
-    float4 fallLies[4];     // and for each: x 1 if there is one; y metres from one place to the next
+    float4 fallMap[18];     // for each map of the ground (two to a way, the fine one first), three rows that turn a place into: how many places along, how many across, and metres over where its heights are counted from
+    float4 fallLies[6];     // and for each: x 1 if there is one; y metres from one place to the next
+    float4 fallStands[6];   // for each grid, for what a fall has left: xyz a slow mean of how it goes through the world, as FALL_LASTING is one of the fall; w how long it has stood where it stands, 0 (under way, or just come to rest) to 1 (a minute and a half and more)
 };
 
 Texture3D<uint4> FallBlocks : register(t84);        // how much each part of the cells of the grids stops (RainStops.cs): 64 parts to a cell, four each way, two bits each, the lowest first; side by side for all the grids
@@ -198,7 +200,7 @@ float FallPastGroundSoft(float3 place, float3 normal, uint way)
 
 // ---- what to ask ---------------------------------------------------------------------------------------------------
 
-// How much of what falls reaches a place in the air, past blocks and ground together. `way`: FALL_NOW or FALL_LASTING.
+// How much of what falls reaches a place in the air, past blocks and ground together. `way`: FALL_NOW, FALL_LASTING or FALL_STRAIGHT.
 float FallReaches(float3 place, uint way)
 {
     [branch] if (fallHead.y < 0.5)

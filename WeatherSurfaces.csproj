@@ -39,6 +39,7 @@
     <EmbeddedResource Include="Shaders\CloudDrawMapLine.hlsl" LogicalName="CloudDrawMapLine.hlsl" />
     <EmbeddedResource Include="Shaders\RainDrops.hlsl" LogicalName="RainDrops.hlsl" />
     <EmbeddedResource Include="Shaders\FallShadow.hlsl" LogicalName="FallShadow.hlsl" />
+    <EmbeddedResource Include="Shaders\FallLeft.hlsl" LogicalName="FallLeft.hlsl" />
     <EmbeddedResource Include="Shaders\Tour.hlsl" LogicalName="Tour.hlsl" />
   </ItemGroup>
   <ItemGroup>

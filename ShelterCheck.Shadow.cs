@@ -16,11 +16,11 @@ namespace WeatherSurfaces
     {
         private static FallShadow.State StateOf(Made[] grids, FallShadow.Blocks blocks, Vector3D camera, Vector3 falls)
         {
-            var state = new FallShadow.State { Camera = camera, CameraThen = camera, Blocks = grids.Length > 0 ? blocks : null, Count = grids.Length };
+            var state = new FallShadow.State { Camera = camera, CameraThen = camera, Blocks = grids.Length > 0 ? blocks : null, Count = grids.Length, Keeps = 1f };
             for (int way = 0; way < FallShadow.Ways; way++)
                 state.Goes[way] = falls;
             for (int n = 0; n < grids.Length; n++)
-                state.Grids[n] = new FallShadow.Grid { Id = 100 + n, WorldInv = MatrixD.Invert(grids[n].World), Size = grids[n].Size, Min = grids[n].Min, Dims = grids[n].Dims, AtX = grids[n].AtX, Velocity = grids[n].Goes };
+                state.Grids[n] = new FallShadow.Grid { Id = 100 + n, WorldInv = MatrixD.Invert(grids[n].World), Size = grids[n].Size, Min = grids[n].Min, Dims = grids[n].Dims, AtX = grids[n].AtX, Velocity = grids[n].Goes, Slowly = grids[n].Goes, Stands = 1f };
             return state;
         }
 
@@ -491,10 +491,10 @@ void CSShadowCheck(uint3 id : SV_DispatchThreadID)
 
         // Puts the questions (a place and a way out for each, nought for a place in the air) to the shader's text as the sky has it, with a state handed over as the game's would be.
         // `ms`: how long that took, from the first being asked to the last being done.
-        private static Vector4[] Put(Device device, FallShadow.State state, Vector4[] places, int rounds, out double ms)
+        private static Vector4[] Put(Device device, FallShadow.State state, Vector4[] places, int rounds, out double ms, string question = Question)
         {
             DeviceContext context = device.ImmediateContext;
-            string text = Sky.NewText + Question;
+            string text = Sky.NewText + question;
             string failed = ShaderBin.CompileEach(new[] { new[] { text, "CSShadowCheck", "cs_5_0" } });
             if (failed != null)
                 throw new InvalidOperationException(failed);

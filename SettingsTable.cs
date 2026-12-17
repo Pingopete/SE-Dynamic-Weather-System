@@ -319,6 +319,7 @@ namespace WeatherSurfaces
             Number("wetSheen", nameof(WeatherState.WetSheen), () => WeatherState.WetSheen, v => WeatherState.WetSheen = v, 0.3551f, 0f, 1f).Slider(MenuPage.Surface, "Wet sheen", 0f, 1f, 2);
             Number("skyMirrorDull", nameof(WeatherState.SkyMirrorDull), () => WeatherState.SkyMirrorDull, v => WeatherState.SkyMirrorDull = v, 2.5797f, 0f, 8f).Slider(MenuPage.Surface, "Reflection in wet surfaces", 0f, 8f, 2);
             Number("puddles", nameof(WeatherState.Puddles), () => WeatherState.Puddles, v => WeatherState.Puddles = v, 1f, 0f, 3f).Slider(MenuPage.Surface, "Puddles form at", 0f, 3f, 2);
+            Number("wetKeeps", nameof(WeatherState.WetKeeps), () => WeatherState.WetKeeps, v => WeatherState.WetKeeps = v, 1f, 0f, 1f).Slider(MenuPage.Surface, "Dry under cover", 0f, 1f, 2);
             Number("skyLight", nameof(WeatherState.SkyLight), () => WeatherState.SkyLight, v => WeatherState.SkyLight = v, 0.0198f, 0f, 8f).Slider(MenuPage.Lighting, "Sky light on the world", 0f, 0.1f, 4);
             Number("skyMirror", nameof(WeatherState.SkyMirror), () => WeatherState.SkyMirror, v => WeatherState.SkyMirror = v, 22.4427f, 0f, 100f).Slider(MenuPage.Surface, "Puddle reflection brightness", 0f, 100f, 1);
             Number("skyMirrorSharp", nameof(WeatherState.SkyMirrorSharp), () => WeatherState.SkyMirrorSharp, v => WeatherState.SkyMirrorSharp = v, 1.0985f, 0.1f, 8f).Slider(MenuPage.Surface, "Puddle reflection sharpness", 0.1f, 8f, 2);

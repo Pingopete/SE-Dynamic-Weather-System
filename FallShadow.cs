@@ -18,8 +18,8 @@ namespace WeatherSurfaces
     /// Asked in a shader through Shaders\FallShadow.hlsl, which the sky's shaders and the game's own surface shaders both
     /// have; asked on the processor through Ask (FallShadow.Ask.cs). docs-research/refactor/shared-shadow.md is how to.
     ///
-    /// What falls is not asked about by name, only by its way: a velocity through the world. Two are kept here: that of
-    /// whatever is falling now, and a slow mean of it. Snow and dust need nothing more while they are what falls; something
+    /// What falls is not asked about by name, only by its way: a velocity through the world. Three are kept here: that of
+    /// whatever is falling now, a slow mean of it, and straight down (what stands right over a place). Snow and dust need nothing more while they are what falls; something
     /// that falls beside the rain in a way of its own gets a number of its own (raise Ways here and in the shader, and have
     /// Flow give it its velocity).
     ///
@@ -31,8 +31,8 @@ namespace WeatherSurfaces
         /// <summary>The slots it sits in, in the sky's shaders and the game's alike. The game uses constants 0 to 7 and textures up to 29. Must match FallShadow.hlsl.</summary>
         public const int ConstantSlot = 11, BlocksSlot = 84, GroundSlot = 85;
 
-        /// <summary>The ways of falling: that of what is falling now, gusts and all, and a slow mean of it. Must match FALL_NOW and FALL_LASTING.</summary>
-        public const int Falling = 0, Lasting = 1, Ways = 2;
+        /// <summary>The ways of falling: that of what is falling now, gusts and all, a slow mean of it, and straight down. Must match FALL_NOW, FALL_LASTING and FALL_STRAIGHT.</summary>
+        public const int Falling = 0, Lasting = 1, Straight = 2, Ways = 3;
 
         /// <summary>Maps of the ground: a fine and a coarse one for each way.</summary>
         public const int Maps = Ways * 2;
@@ -57,6 +57,8 @@ namespace WeatherSurfaces
             public Vector3I Min, Dims;
             public int AtX;                         // where it starts in the picture
             public Vector3 Velocity;
+            public Vector3 Slowly;                  // a slow mean of that while something falls: how it stood to what a fall has left on it
+            public float Stands;                    // how long it has stood where it stands: 0 under way or just come to rest, 1 a minute and a half and more
         }
 
         /// <summary>A map of the ground along one way of falling. Never changed once handed over.</summary>
@@ -80,10 +82,11 @@ namespace WeatherSurfaces
             public readonly Grid[] Grids = new Grid[RainStops.Most];
             public readonly Ground[] Grounds = new Ground[Maps];
             public readonly Vector3[] Goes = new Vector3[Ways];
+            public float Keeps;                     // how far what a fall has left keeps to where it lands, 0 to 1 (WeatherState.WetKeeps; Shaders\FallLeft.hlsl)
 
             public State Copy()
             {
-                var copy = new State { Camera = Camera, CameraThen = CameraThen, Blocks = Blocks, Count = Count };
+                var copy = new State { Camera = Camera, CameraThen = CameraThen, Blocks = Blocks, Count = Count, Keeps = Keeps };
                 Array.Copy(Grids, copy.Grids, Grids.Length);
                 Array.Copy(Grounds, copy.Grounds, Grounds.Length);
                 Array.Copy(Goes, copy.Goes, Goes.Length);
@@ -112,6 +115,15 @@ namespace WeatherSurfaces
             Volatile.Write(ref KeptAt[way], Stopwatch.GetTimestamp());
         }
 
+        /// <summary>The same for what goes by where a fall has landed (Shaders\FallLeft.hlsl): its slow mean, and what stands straight over a place. `wet`: there is something about that has fallen.</summary>
+        public static void KeepLeft(bool wet)
+        {
+            if (!wet || WeatherState.WetKeeps <= 0f || !WeatherState.ShelterEnabled)
+                return;
+            Keep(Lasting);
+            Keep(Straight);
+        }
+
         /// <summary>Whether anything goes by the shadow along this way: the falling drops and the volumes of rain by that of what falls now, others as they say (Keep).</summary>
         public static bool Wanted(int way)
         {
@@ -136,7 +148,7 @@ namespace WeatherSurfaces
         }
 
         // (Each counted east, north and up: in the world's own axes a mean over a minute would be off by as much as the camera has gone round the planet.)
-        private static readonly Vector3[] Flows = { new Vector3(0f, 0f, -1f), new Vector3(0f, 0f, -1f) };
+        private static readonly Vector3[] Flows = { new Vector3(0f, 0f, -1f), new Vector3(0f, 0f, -1f), new Vector3(0f, 0f, -8f) };
         private static long _given, _easedAt;
         private static bool _lastingKnown;
 
@@ -147,7 +159,7 @@ namespace WeatherSurfaces
             _given = Stopwatch.GetTimestamp();
         }
 
-        private static void Flow(Vector3 east, Vector3 north, Vector3 up, bool falls)
+        private static float Flow(Vector3 east, Vector3 north, Vector3 up, bool falls)
         {
             long now = Stopwatch.GetTimestamp();
 
@@ -161,6 +173,7 @@ namespace WeatherSurfaces
             float seconds = _easedAt == 0 ? 0f : (float)Math.Min((now - _easedAt) / (double)Stopwatch.Frequency, 1.0);
             _easedAt = now;
             Flows[Lasting] = Eased(Flows[Lasting], Flows[Falling], seconds, falls, ref _lastingKnown);
+            return seconds;
         }
 
         // The slow mean goes on only while something falls: what a fall has wetted stays where that fall could reach.
@@ -175,9 +188,75 @@ namespace WeatherSurfaces
             return falls ? had + (now - had) * (1f - (float)Math.Exp(-seconds / Slowly)) : had;
         }
 
+        // ---- how long each grid has stood where it is ---------------------------------------------------------------
+
+        // What a fall has left on the ground takes a while to dry where a ship has come down, and stays wet under one that only goes by. So
+        // a grid counts for that (Shaders\FallLeft.hlsl) by how long it has stood: all of it after this many seconds, and within a few seconds no more once it is off again.
+        private const float StandsAfter = 90f, GoneAfter = 3f;
+        private const float StirsAt = 0.2f;             // metres a second: slower than that is standing still
+        private const double TurnedBy = 0.99996;        // (and so is turned by less than half a degree: the cosine of it)
+
+        private struct Stood
+        {
+            public Vector3D Ahead, Over;            // how it lay when it was last seen to turn
+            public Vector3 Slowly;
+            public float Stands;
+            public bool Known;
+            public int Seen;
+        }
+
+        private static readonly Dictionary<long, Stood> Standing = new Dictionary<long, Stood>();
+        private static readonly List<long> Left = new List<long>();
+        private static int _standingRound;
+
+        // Once a frame, for the grids of the frame. One met for the first time is taken to have stood there always, if it is not under way.
+        internal static void Stand(State state, float seconds, bool falls)
+        {
+            _standingRound++;
+            for (int n = 0; n < state.Count; n++)
+            {
+                ref Grid grid = ref state.Grids[n];
+                bool had = Standing.TryGetValue(grid.Id, out Stood stood);
+                MatrixD its = grid.WorldInv;
+
+                // (Two of the grid's own ways in the world.)
+                var ahead = new Vector3D(its.M13, its.M23, its.M33);
+                var over = new Vector3D(its.M12, its.M22, its.M32);
+                bool goes = grid.Velocity.LengthSquared() > StirsAt * StirsAt;
+                if (!had)
+                    stood = new Stood { Ahead = ahead, Over = over, Slowly = grid.Velocity, Stands = goes ? 0f : 1f };
+                if (Vector3D.Dot(stood.Ahead, ahead) < TurnedBy || Vector3D.Dot(stood.Over, over) < TurnedBy)
+                {
+                    stood.Ahead = ahead;
+                    stood.Over = over;
+                    goes = true;
+                }
+
+                stood.Stands = goes ? Math.Max(stood.Stands - seconds / GoneAfter, 0f) : Math.Min(stood.Stands + seconds / StandsAfter, 1f);
+                stood.Slowly = Eased(stood.Slowly, grid.Velocity, seconds, falls, ref stood.Known);
+                stood.Seen = _standingRound;
+                Standing[grid.Id] = stood;
+                grid.Slowly = stood.Slowly;
+                grid.Stands = stood.Stands;
+            }
+
+            // (One that has been away for some ten seconds is forgotten.)
+            if ((_standingRound & 255) != 0 || Standing.Count <= state.Count)
+                return;
+            Left.Clear();
+            foreach (KeyValuePair<long, Stood> one in Standing)
+            {
+                if (_standingRound - one.Value.Seen > 600)
+                    Left.Add(one.Key);
+            }
+
+            foreach (long id in Left)
+                Standing.Remove(id);
+        }
+
         // ---- the drawing thread -------------------------------------------------------------------------------------
 
-        private const int RowsAt = 1 + Ways, BoxesAt = RowsAt + RainStops.Most * 3, SpeedsAt = BoxesAt + RainStops.Most, MapsAt = SpeedsAt + RainStops.Most, LiesAt = MapsAt + Maps * 3, Vectors = LiesAt + Maps;
+        private const int RowsAt = 1 + Ways, BoxesAt = RowsAt + RainStops.Most * 3, SpeedsAt = BoxesAt + RainStops.Most, MapsAt = SpeedsAt + RainStops.Most, LiesAt = MapsAt + Maps * 3, StandsAt = LiesAt + Maps, Vectors = StandsAt + RainStops.Most;
         private static readonly Vector4[] Numbers = new Vector4[Vectors];
         private static readonly State Mine = new State();
         private static Buffer _constants;
@@ -205,12 +284,14 @@ namespace WeatherSurfaces
                     return;
                 long started = Perf.Now();
                 Vector3 east = WeatherState.East, north = WeatherState.North, up = WeatherState.Up;
-                Flow(east, north, up, WeatherState.StormHere > 0.01f || Sky.FallsNear);
+                bool falls = WeatherState.StormHere > 0.01f || Sky.FallsNear;
+                float seconds = Flow(east, north, up, falls);
                 lock (AskGate)
                 {
                     _said = null;
                     Mine.Clear();
                     Mine.Camera = Mine.CameraThen = camera;
+                    Mine.Keeps = WeatherState.WetKeeps;
                     for (int way = 0; way < Ways; way++)
                     {
                         Mine.Goes[way] = east * Flows[way].X + north * Flows[way].Y + up * Flows[way].Z;
@@ -220,6 +301,7 @@ namespace WeatherSurfaces
 
                     if (!Faults.RainStops.Stopped)
                         RainStops.Hand(Mine);
+                    Stand(Mine, seconds, falls);
                     if (!Faults.RainTops.Stopped)
                         RainTops.Hand(Mine, east, up);
                 }
@@ -331,6 +413,7 @@ namespace WeatherSurfaces
                 LayGrid(MatrixD.CreateTranslation(state.CameraThen) * grid.WorldInv, grid, out into[RowsAt + n * 3], out into[RowsAt + n * 3 + 1], out into[RowsAt + n * 3 + 2]);
                 into[BoxesAt + n] = new Vector4(grid.Dims.X, grid.Dims.Y, grid.Dims.Z, grid.AtX);
                 into[SpeedsAt + n] = new Vector4(grid.Velocity, (float)(1.0 / grid.Size));
+                into[StandsAt + n] = new Vector4(grid.Slowly, grid.Stands);
                 var here = new Vector3(into[RowsAt + n * 3].W, into[RowsAt + n * 3 + 1].W, into[RowsAt + n * 3 + 2].W);
                 Vector3 far = Vector3.Max(Vector3.Abs(here), Vector3.Abs(new Vector3(grid.Dims.X, grid.Dims.Y, grid.Dims.Z) - here));
                 furthest = Math.Max(furthest, far.Length() * grid.Size);
@@ -345,7 +428,7 @@ namespace WeatherSurfaces
                 into[LiesAt + m] = new Vector4(1f, made.Place, 0f, 0f);
             }
 
-            into[0] = new Vector4(grids, grids > 0 || ground ? 1f : 0f, (float)furthest, 0f);
+            into[0] = new Vector4(grids, grids > 0 || ground ? 1f : 0f, (float)furthest, MathHelper.Clamp(state.Keeps, 0f, 1f));
         }
 
         // The rows that turn a place, counted in some frame of its own, into one of a grid's cells.
@@ -376,7 +459,7 @@ namespace WeatherSurfaces
         /// <summary>For tools\shelter-check.ps1: where each thing begins in the constants, in numbers, by the name the shader has for it.</summary>
         internal static readonly KeyValuePair<string, int>[] Places =
         {
-            At("fallHead", 0), At("fallGoes", 1), At("fallRow", RowsAt), At("fallBox", BoxesAt), At("fallSpeed", SpeedsAt), At("fallMap", MapsAt), At("fallLies", LiesAt),
+            At("fallHead", 0), At("fallGoes", 1), At("fallRow", RowsAt), At("fallBox", BoxesAt), At("fallSpeed", SpeedsAt), At("fallMap", MapsAt), At("fallLies", LiesAt), At("fallStands", StandsAt),
         };
 
         private static KeyValuePair<string, int> At(string name, int vectors)

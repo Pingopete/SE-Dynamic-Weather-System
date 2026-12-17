@@ -710,7 +710,7 @@ namespace WeatherSurfaces
             Vector3I min = on.MapMin, dims = on.MapDims;
             Vector3I at = start - min;
             bool insideMap = at.X >= 0 && at.Y >= 0 && at.Z >= 0 && at.X < dims.X && at.Y < dims.Y && at.Z < dims.Z;
-            if (!insideMap || on.Map[at.X + dims.X * (at.Y + dims.Y * at.Z)] == ShelterFlood.Sealed)
+            if (!insideMap || ShelterFlood.KeepsOut(on.Map[at.X + dims.X * (at.Y + dims.Y * at.Z)]))
                 return _leakText = text.ToString();
 
             // Breadth first from the camera's cell to the edge of the map, by the same rule the maps are made with.
@@ -873,7 +873,10 @@ namespace WeatherSurfaces
                     if (cell.X < 0 || cell.Y < 0 || cell.Z < 0 || cell.X >= dims.X || cell.Y >= dims.Y || cell.Z >= dims.Z)
                         text.Append("outside its map");
                     else
-                        text.Append(tracked.Map[cell.X + dims.X * (cell.Y + dims.Y * cell.Z)] == ShelterFlood.Sealed ? "SEALED or under cover here" : "OPEN to the weather here");
+                        {
+                        byte is_ = tracked.Map[cell.X + dims.X * (cell.Y + dims.Y * cell.Z)];
+                        text.Append(is_ == ShelterFlood.Sealed ? "SEALED here" : is_ == ShelterFlood.Covered ? "UNDER COVER here (wet goes by where the rain lands)" : "OPEN to the weather here");
+                    }
 
                     if (tracked.AtlasX < 0)
                         text.Append(" (map not sent to the shader: did not fit)");
@@ -1279,7 +1282,7 @@ namespace WeatherSurfaces
                 if (cell.X < 0 || cell.Y < 0 || cell.Z < 0 || cell.X >= dims.X || cell.Y >= dims.Y || cell.Z >= dims.Z)
                     continue;
 
-                if (tracked.Map[cell.X + dims.X * (cell.Y + dims.Y * cell.Z)] == ShelterFlood.Sealed)
+                if (ShelterFlood.KeepsOut(tracked.Map[cell.X + dims.X * (cell.Y + dims.Y * cell.Z)]))
                     return true;
             }
 
@@ -1572,7 +1575,8 @@ namespace WeatherSurfaces
         // sealed-room test alone left any room with a gap the game counts as a leak, armour panels
         // for walls, a conveyor tube through one, wide open to rain.) So every cell with a block
         // anywhere above it, along whichever of the grid's axes points most nearly up, is marked
-        // the same as a sealed one. Wind-driven weather coming in under an overhang is not allowed for.
+        // as covered, which keeps it off as a sealed one does. (That is coarse, and straight up whatever the wind does. Snow and dust,
+        // the glass and the light indoors go by it; rain on floors and walls goes by the shared shadow of what falls where it can, and by this where that is not known.)
         private static void CoverFromAbove()
         {
             byte[] blocks = _pendingBlock;
@@ -1611,7 +1615,7 @@ namespace WeatherSurfaces
 
                     if (covered && _pendingMap[at] != ShelterFlood.Sealed)
                     {
-                        _pendingMap[at] = ShelterFlood.Sealed;
+                        _pendingMap[at] = ShelterFlood.Covered;
                         _pendingSealed++;
                     }
                 }
@@ -1737,7 +1741,7 @@ namespace WeatherSurfaces
                 // now shares fully in the grid's build-up, what is sealed has none.
                 target.Share = new float[data.Length];
                 for (int i = 0; i < data.Length; i++)
-                    target.Share[i] = data[i] == ShelterFlood.Sealed ? 0f : 1f;
+                    target.Share[i] = ShelterFlood.KeepsOut(data[i]) ? 0f : 1f;
                 target.LastShare = now;
                 _atlasDirty = true;
             }
@@ -1783,7 +1787,7 @@ namespace WeatherSurfaces
                 for (int i = 0; i < share.Length; i++)
                 {
                     float value = share[i], moved;
-                    if (map[i] == ShelterFlood.Sealed)
+                    if (ShelterFlood.KeepsOut(map[i]))
                     {
                         if (value <= 0f)
                             continue;
@@ -1808,10 +1812,12 @@ namespace WeatherSurfaces
             }
         }
 
-        // The byte an air cell is packed as, from its share of the build-up: 0 = shares fully, 253 = gets none.
-        private static byte ShareByte(float share)
+        // The byte an air cell is packed as, from its share of the build-up: 0 = shares fully, 253 = gets none. That of a cell which has
+        // only a roof over it is even, and of any other odd: so the shader knows the two apart (WS_OnlyCovered), at the cost of the finest half of the steps.
+        internal static byte ShareByte(float share, bool covered = false)
         {
-            return (byte)(253f - share * 253f + 0.5f);
+            int out_ = (int)(253f - share * 253f + 0.5f);
+            return (byte)(out_ <= 0 ? 0 : covered ? Math.Max(out_ & ~1, 2) : out_ | 1);
         }
 
         private static bool Same(byte[] a, byte[] b)
@@ -1883,7 +1889,7 @@ namespace WeatherSurfaces
                             byte cellKind = kind != null ? kind[source + x] : KindAir;
                             data[target + x] = cellKind == KindSolid ? (byte)255
                                 : cellKind == KindPane ? (byte)254
-                                : ShareByte(share[source + x]);
+                                : ShareByte(share[source + x], tracked.Map[source + x] == ShelterFlood.Covered);
                         }
                     }
                 }
@@ -1893,6 +1899,20 @@ namespace WeatherSurfaces
             _atlas = new Atlas { Data = data, X = width, Y = height, Z = depth, Version = ++_atlasVersion };
             if (previous == null || previous.X != width || previous.Y != height || previous.Z != depth)
                 Diag.Mark("scene: sealed-room maps packed, " + width + "x" + height + "x" + depth + " (" + (data.Length / 1024) + " KB)");
+        }
+
+        // Whether anything near the camera is wet, or getting wet: things, or the ground.
+        private static bool WetNear(int count)
+        {
+            if (WeatherState.StormHere > 0.01f && Materials.Now == Materials.Rain || GroundRecord.HereWet > 0.005f || Shared.GroundBuilt.Wet.Most > 0.005f)
+                return true;
+            for (int i = 0; i < count; i++)
+            {
+                if (Shared.Entries[i].Built.Wet.Most > 0.005f)
+                    return true;
+            }
+
+            return false;
         }
 
         // Can air not pass between these two neighbouring cells? Mirrors the game's own rule
@@ -2020,6 +2040,7 @@ namespace WeatherSurfaces
                 Shared.PlanetCentre = _planetCentre;
                 Shared.PlanetRadius = _planetRadius;
                 Shared.GroundFlow = WeatherState.GroundFlow;
+                FallShadow.KeepLeft(WetNear(count));      // (where rain lands is found out while there is any of it about)
 
                 Shared.GroundRate = WeatherState.DropRate(WeatherState.Up, WeatherState.Air, WeatherState.DropLarge);
                 Shared.GroundRateM = WeatherState.DropRate(WeatherState.Up, WeatherState.Air, WeatherState.DropMedium);
