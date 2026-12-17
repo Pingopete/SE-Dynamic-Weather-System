@@ -255,6 +255,7 @@ namespace WeatherSurfaces
         /// <summary>Render thread, once per frame, before any geometry pass is recorded.</summary>
         public static void OnFrame(Vector3D camera)
         {
+            Diag.Drawing();
             Perf.FrameMark();
             CameraNow = camera;
             if (Ready)
