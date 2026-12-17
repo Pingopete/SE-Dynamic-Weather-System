@@ -128,13 +128,7 @@ foreach ($case in @(@(10000, 2400, $null, 1, $false), @(10000, 2400, 118, 1, $fa
         "{0} km, air to {1} m over the average radius, low ground {2}, Weather depth {3}: storms to {4} m over the average radius, weather x{5}{6}" -f ($case[0] / 1000), $case[1], $(if ($case[2] -ne $null) { "at $($case[2]) m" } else { "not measured yet" }), $case[3],
             $tops.ToString("0", $inv), $depth.ToString("0.000", $inv), $(if ($case[4]) { " and not x" + $asked.ToString("0.000", $inv) } else { "" }))
 }
-# (The old weather's sliders, the lowest cloud base and the depth of cloud, no longer say how tall the tallest storm is: it is the weather model's own depth.)
-$state.GetField("SkyHeight", $all).SetValue($null, [float]12000)
-$state.GetField("SkyDepth", $all).SetValue($null, [float]12000)
-Must ([double]$resolved.GetMethod("TallestAsSet", $all).Invoke($null, $null) -eq $tallest -and (AllOne (Factors (Planet 60000)))) "the old sliders Lowest cloud base and Cloud depth at 12 km change neither the tallest storm nor any factor of the stock planet"
 Must ((Part (Factors (Planet 60000) 1.5) "AirDepth") -eq [float]1.5) "and a Weather depth of 1.5 makes the stock planet's weather 1.5 times as deep, its tops still under the air's end"
-$state.GetField("SkyHeight", $all).SetValue($null, [float]2000)
-$state.GetField("SkyDepth", $all).SetValue($null, [float]3500)
 
 # (How far up the air goes: usually 0.24 of the radius. Believed from half of that to twice it.)
 foreach ($case in @(@(40000, 2256, 4800), @(30000, 237.6, 3600), @(250000, 12600, 30000), @(60000, 144000, 28800), @(60000, 0, 14400), @(60000, [single]::NaN, 14400))) {
@@ -175,10 +169,8 @@ foreach ($radius in 10000, 60000, 250000, 1000000) {
     Must ($looked -gt 150 -and $wrong.Count -eq 0) ("at {0} km all {1} settings are used as set times their factor{2}" -f ($radius / 1000), $looked, $(if ($wrong.Count) { ", but not: " + ($wrong -join ", ") } else { "" }))
     Write-Output ("         the ones that follow the planet (built-in settings): " + ($shown -join "; "))
 }
-$follow = "SkyHeight", "SkyOpacity", "SkyDepth", "AirMist", "AirDepth", "AirMistHeight", "Shape1Size", "Shape2Size", "Shape3Size", "Shape4Size", "TopSize", "CellSpacing", "StepNear", "ConvectionSize", "TowerEdgeSize", "TowerEdge2Size"
+$follow = "AirMist", "AirDepth", "AirMistHeight", "StepNear"
 Must ((($scaledNames | Sort-Object) -join " ") -eq (($follow | Sort-Object) -join " ")) "and the settings that follow the planet are these $($follow.Count) and no others"
-$drift = @(foreach ($radius in 10000, 60000, 250000, 1000000) { [float]$factorsOf.GetMethod("DriftBy", $all).Invoke((Factors (Planet $radius)), @([float]$radius)) })
-Must ($drift[1] -eq [float]60000 -and (@($drift | Where-Object { [Math]::Abs($_ - 60000) -gt 0.05 }).Count -eq 0)) "the wind carries cloud noise as many metres on a planet of any size"
 # How far off the weather is in sight: lightning is looked for that far, and the haze banks are that large. From 10 km to 1,000.
 $seen = @(foreach ($radius in 10000, 30000, 60000, 250000, 1000000) { $f = Factors (Planet $radius); $sight = [double]$factorsOf.GetProperty("WeatherSight", $all).GetValue($f)
         [pscustomobject]@{ Radius = $radius; Reach = [double]$factorsOf.GetProperty("LightningReach", $all).GetValue($f); Bank = 1 / [double]$factorsOf.GetProperty("HazeBlocks", $all).GetValue($f)

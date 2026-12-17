@@ -621,6 +621,11 @@ namespace WeatherSurfaces
 
                 float strength = MathHelper.Clamp(WeatherState.RainVisorAmount, 0f, 5f);
                 float rain = level * _exposure * Math.Min(strength, 1f);
+                // (With the test control, WeatherState.VisorHand, as many drops land as rain that hard would bring, as on glass: ShelterFeed.DropAmount. They were as
+                // many as the real weather gives, which under a dry sky is a sixtieth of it: with the control at 1 nothing was to be seen of it for minutes.)
+                float lands = WeatherState.RainDropAmountNow;
+                if (!WeatherState.VisorAuto && WeatherState.RainDropAmountAuto)
+                    lands = Math.Max(lands, WeatherState.AutoDropAmount(WeatherState.VisorHand) * MathHelper.Clamp(WeatherState.WeatherAir, 0f, 1f));
                 var input = new DropSim.Inputs
                 {
                     Grid = _generation,
@@ -629,7 +634,7 @@ namespace WeatherSurfaces
                     Air = _easedAir,
                     Seconds = seconds,
                     Level = rain,
-                    Amount = WeatherState.RainDropAmountNow * RateShare * strength,
+                    Amount = lands * RateShare * strength,
                     Size = WeatherState.DropSizeNow,
                     Wander = WeatherState.RainWander,
                     Vary = WeatherState.RainVary,

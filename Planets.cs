@@ -243,11 +243,6 @@ namespace WeatherSurfaces
                 World(frame);
                 _now = frame;
                 SayAverage(frame);
-
-                if (WeatherState.PlanetCheck > 0.5f)
-                    Check(frame, camera);
-                else if (_checked > 0)
-                    CheckEnds();
             }
             catch (Exception ex)
             {
@@ -268,7 +263,6 @@ namespace WeatherSurfaces
             Here.Clear();
             _survey = null;
             _heldBefore = null;
-            _oldHeld = null;
             _now = Empty;
             GroundSurvey.Reset();
             GroundWords.Reset();
@@ -1005,117 +999,7 @@ namespace WeatherSurfaces
             if (frame.Sky != null)
                 sb.Append("; ").Append(GroundSurvey.Says(frame.Sky.Key));
             sb.Append('.');
-            if (WeatherState.PlanetCheck > 0.5f)
-                sb.Append(' ').Append(CheckSays());
             return sb.ToString();
-        }
-
-        // ---- the old lookups, run beside the new (for this build only) ------------------------------------------
-        //
-        // With the test switch on (WeatherState.PlanetCheck), each of the four questions is also asked of the game
-        // the way it was asked before there was one record, and every update on which the old answer and the new are
-        // not the same is counted, by question. On the ground of a lone planet none should be. The counts go to the
-        // log every ten seconds while they change, and once more when the switch goes off.
-
-        private static MyPlanet _oldHeld;
-        private static long _checked, _skyOff, _terrainOff, _underOff, _airOff, _saidAt;
-        private static float _airGap, _pullGap;
-        private static string _skyFirst, _terrainFirst, _underFirst, _airFirst;
-
-        private static void Check(PlanetFrame frame, Vector3D camera)
-        {
-            CultureInfo c = CultureInfo.InvariantCulture;
-            MyPlanet closest = MyGamePruningStructure.GetClosestPlanet(camera);
-            string where = frame.Sky != null ? (frame.SkyDistance / Math.Max(frame.Sky.MaxRadius, 1f)).ToString("0.00", c) + " radii out" : "no sky planet";
-
-            // The weather model's: the game's closest, which must have air; or else the one it had, out to six radii.
-            MyPlanet oldSky = closest;
-            if ((oldSky == null || !oldSky.HasAtmosphere) && _oldHeld != null && !_oldHeld.Closed
-                && Vector3D.DistanceSquared(camera, _oldHeld.PositionComp.GetPosition()) < 36.0 * (double)_oldHeld.MaximumRadius * _oldHeld.MaximumRadius)
-                oldSky = _oldHeld;
-            if (oldSky != null && (!oldSky.HasAtmosphere || oldSky.Closed))
-                oldSky = null;
-            _oldHeld = oldSky;
-            MyPlanet newSky = frame.Sky?.Planet;
-            if (!ReferenceEquals(oldSky, newSky))
-                Count(ref _skyOff, ref _skyFirst, "old " + Named(oldSky) + ", new " + Named(newSky) + ", " + where);
-
-            // The ground layer's: the game's closest, air or none, while the camera is within 1.3 of its reach; or else the weather model's.
-            Vector3D oldCentre = Vector3D.Zero;
-            float oldRadius = 0f;
-            if (closest != null && Vector3D.Distance(camera, closest.PositionComp.GetPosition()) <= Math.Max(closest.MaximumRadius, closest.AtmosphereRadius) * 1.3)
-            {
-                oldCentre = closest.PositionComp.GetPosition();
-                oldRadius = closest.MaximumRadius * 1.02f;
-            }
-            else if (oldSky != null)
-            {
-                oldCentre = oldSky.PositionComp.GetPosition();
-                oldRadius = oldSky.MaximumRadius * 1.02f;
-            }
-
-            Terrain(frame, out Vector3D newCentre, out float newRadius);
-            if (oldRadius != newRadius || (oldRadius > 0f && oldCentre != newCentre))
-                Count(ref _terrainOff, ref _terrainFirst, "old radius " + oldRadius.ToString("0", c) + ", new " + newRadius.ToString("0", c) + ", " + where);
-
-            // The height over the ground: the game's closest, air or none.
-            MyPlanet newUnder = Under(frame)?.Planet;
-            if (!ReferenceEquals(closest, newUnder))
-                Count(ref _underOff, ref _underFirst, "old " + Named(closest) + ", new " + Named(newUnder) + ", " + where);
-
-            // The air density: the game's closest, if it has air.
-            float oldAir = closest != null && closest.HasAtmosphere ? closest.GetAirDensity(camera) : 0f;
-            float newAir = newSky != null ? newSky.GetAirDensity(camera) : 0f;
-            if (Math.Abs(oldAir - newAir) > 1e-6f)
-                Count(ref _airOff, ref _airFirst, "old " + oldAir.ToString("0.000", c) + ", new " + newAir.ToString("0.000", c) + ", " + where);
-
-            // (And how far the two rules worked out here from the facts are from the game's own figures.)
-            if (frame.Sky != null)
-                _airGap = Math.Max(_airGap, Math.Abs(newAir - frame.Sky.DensityAt(frame.SkyDistance)));
-            float pull = MyGravityProviderSystem.CalculateNaturalGravityInPoint(camera).Length() / 9.81f;
-            _pullGap = Math.Max(_pullGap, Math.Abs(pull - (frame.Ground != null ? frame.Ground.GravityAt(frame.GroundDistance) : 0f)));
-
-            _checked++;
-            if (_checked - _saidAt >= 600)
-            {
-                _saidAt = _checked;
-                Plugin.Log(CheckSays());
-            }
-        }
-
-        private static void Count(ref long count, ref string first, string what)
-        {
-            if (count++ == 0)
-                first = what;
-        }
-
-        private static string Named(MyPlanet planet)
-        {
-            return planet == null ? "none" : "\"" + planet.StorageName + "\"";
-        }
-
-        private static void CheckEnds()
-        {
-            Plugin.Log(CheckSays() + " (The check was switched off; its counts begin again from nothing.)");
-            _checked = _skyOff = _terrainOff = _underOff = _airOff = _saidAt = 0;
-            _airGap = _pullGap = 0f;
-            _skyFirst = _terrainFirst = _underFirst = _airFirst = null;
-            _oldHeld = null;
-        }
-
-        /// <summary>The counts of the check so far, in one line.</summary>
-        public static string CheckSays()
-        {
-            CultureInfo c = CultureInfo.InvariantCulture;
-            return "Planet check: over " + _checked + " updates the old lookups differed from the record on: sky planet " + _skyOff + First(_skyFirst)
-                + ", ground layer's planet " + _terrainOff + First(_terrainFirst) + ", body under the camera " + _underOff + First(_underFirst)
-                + ", air density " + _airOff + First(_airFirst) + ". Furthest the record's own rules were from the game's figures: air density "
-                + _airGap.ToString("0.0000", c) + ", gravity " + _pullGap.ToString("0.0000", c) + " g.";
-        }
-
-        private static string First(string first)
-        {
-            return first == null ? "" : " (first: " + first + ")";
         }
     }
 }

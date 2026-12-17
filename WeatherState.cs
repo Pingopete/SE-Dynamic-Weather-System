@@ -139,7 +139,6 @@ namespace WeatherSurfaces
         public static float SkySpeed = 1f;        // planet time against the player's (1: the weather goes at its real pace, on a planet of any size)
         public static float WeatherDepth = 1f;      // how many times as deep as suits the planet its weather is (1: the planet's own depth, PlanetFactors.OwnDepth)
         public static int SkyShow;                  // 0 cloud; 1 ground wetness, 2 warmth, 3 humidity, 4 wind, 5 lift, 6 height; from 7 on the conditions (ConditionViews.All)
-        public static float SkyHeight = 2000f;      // the lowest the base of any cloud can be, in metres over the planet's low ground: where it is in damp air over low country. Dry air and high ground only ever put it higher.
         public static bool SkyDrive = true;         // the model sets the storm strength and the wind where the camera is
         public static float IntensityHand;          // the strength set by hand, kept while the model has it
         private static bool _driving, _rainDriving;
@@ -254,28 +253,13 @@ namespace WeatherSurfaces
 
         /// <summary>How a material goes past anything standing still: wind plus its fall, world axes, m/s. (<see cref="GroundFlow"/> is this for the material in use.)</summary>
         public static Vector3 FlowOf(Material material) => WindDirection * WindSpeedNow - Up * FallOf(material);
-        public static float SkyBright = 2.1967f;         // how bright cloud is, as a multiple of what the game's sun gives it (1 = as lit by that sun)
 
         /// <summary>What a white surface square on to the sun reads in the game's picture, from the game's own sun (FrameFeed). Cloud and air are both lit by it.</summary>
         public static VRageMath.Vector3 SunGives = new VRageMath.Vector3(16f, 16f, 16f);
         public static string SunStatus = "the game's sun has not been read yet.";
-        public static float SkyOpacity = 2.8647f;        // how dense the cloud is
-        public static float SkyDepth = 3500f;       // metres from the cloud base to the highest tops
-        // The shape of the cloud (the Clouds page of the menu). See Sky.cs.
-        // The four sizes of noise that cut the model's cloud down, largest first: the size of one lump in metres, and how strongly it cuts (0 = not at all).
-        // Each also has its reach: how far in from the edge of the cloud it cuts (short = the skin only, 2 = right through).
-        // The first two also have how rounded their noise is (0 smooth drifting noise, 1 rounded cells packed together).
-        public static float Shape1Size = 6000f, Shape1Strength = 0.5f, Shape1Reach = 2f, Shape1Round = 0.48f;       // clusters
-        public static float Shape2Size = 1800f, Shape2Strength = 1f, Shape2Reach = 2f, Shape2Round = 0.48f;         // chunks out of the clusters
-        public static float Shape3Size = 350f, Shape3Strength = 0.5f, Shape3Reach = 0.7f;       // detail on the chunks
-        public static float Shape4Size = 80f, Shape4Strength = 0.3f, Shape4Reach = 0.7f;        // fine detail
-        public static int Shape3Kind, Shape4Kind;      // which kind of noise each of the two edges of regular cloud is made of (0 puffy, 1 cells, 2 smooth, 3 streaks)
 
-        // Convection cells: where the model has the air rising, the cloud goes up in separate towers. The width of one, how rounded the pattern is, and how much of a rising place blooms.
         public static float StepNear = 20f;         // the length of a step of the walk through the cloud right by the camera, metres
         public static float StepFar = 3000f, StepFarAt = 150000f;     // the length of a step at the far distance, and that distance, metres: steps grow evenly from the one to the other
-        public static float ConvectionSize = 1110.897f, ConvectionAmount = 0.55f;
-        public static float TowerEdgeRise = 2f;     // how many times faster the noise on a tower's sides goes up than the cloud does (1 = with it)
         public static float RainStreakLength = 0.1f, RainStreakSpeed = 1f, RainStreakWidth = 3.241f, RainStreakShow = 1.6085f;     // scales on the falling drops: how long a streak is, how fast they go by, how thick, how strongly they show
         public static float RainStreakBend = 7.2366f;    // how far a falling drop bends the view behind it (0 = not at all)
         public static float RainStreaksNow;         // how many there are just now (1 = a drop to every place, up to 3)
@@ -311,44 +295,15 @@ namespace WeatherSurfaces
         public static float PrecipSharp = 15.4933f, PrecipRipple = 0.514f;        // falling rain seen from a distance: how sharp its edge is, and how much the gusts show in it
         public static bool PrecipSlantAuto = true;      // the rain's slant worked out from how the wind slackens towards the ground, not set by hand
         public static float PrecipDensity = 10f, PrecipSlant = 0.4573f;     // falling rain seen from a distance: how thick it is in the air (0 = not drawn), and how much of the wind slants it
-        public static float TowerEdge2Far = 1f;     // how many times further off than usual the second noise on a tower's sides is still worked out
-        public static float AnvilStream = 1f;       // how far an anvil streams downwind of its tower
-        public static float CeilingNeeds = 0.6f;    // how much rising it takes to get a tower from a low heap to the top of the weather
-        public static float CellLife = 40f;         // minutes of the planet's time a convection cell takes to build up, stand and sink back (0 = cells do not change)
-        // The two noises that bite into the sides of towers: the size of one bite (m), how strongly, how far in, and which kind of noise (0 puffy, 1 cells, 2 smooth, 3 streaks).
-        public static float TowerEdgeSize = 700f, TowerEdgeStrength = 0.8f, TowerEdgeReach = 1f;
-        public static int TowerEdgeKind;
-        public static float TowerEdge2Size = 220f, TowerEdge2Strength = 0.6f, TowerEdge2Reach = 0.6f;
-        public static int TowerEdge2Kind;
         public static bool StarFade = true;         // stars and the far sky fade out when something bright is in view, or behind lit air and cloud
 
-        public static float CloudCover = 2.4f;      // cover for the cloud on the map
-        public static float TopSize = 1500f;        // how wide each rise and dip of the tops is, metres
-        public static float TopErosion = 1f;        // how much of the edge erosion the tops take (1: as the rest of the cloud)
         public static float CloudAmbientColour = 0.6444f;    // how much of their colour the light of the sky and of the ground give the cloud (0 white, 1 as they are)
-        public static float DriveRising = 0.6f;     // how much rising air where a cloud is shapes ordinary cloud (0 not at all)
-        public static float DriveDry = 0.6f;        // how much dry air does
-        public static float DriveWind = 0.5f;       // how much wind does
-        public static float CellSpacing = 3000f;    // how far apart the cells that towers grow from are, metres
-        public static float CellWidth = 0.7f;       // how wide a tower is, as a share of that
-        public static float CellVariety = 0.5f;     // how much towers differ in size
-        public static float CellTurrets = 0.5f;     // how readily small towers gather round a large one
-        public static float CellHighGround = 0f;    // how much high ground favours a tower
-        public static float CellDrift = 1f;         // how far the wind carries a tower in its life (a scale)
-        public static float CellLean = 0.5f;        // how far a tower leans with the wind
-        public static float TopPuff = 1f;           // how heaped the tops of ordinary cloud are: 0 a level top, 1 domes over each lump, more taller still
-        public static float CloudShallow = 0.3f;    // how tall fair-weather cloud is, as a share of the depth
-        public static float CloudRise = 2f;         // how much height a given amount of rising air gives the cloud (1 = the model's full measure of rising gets it half way up)
-        public static float CloudSwirl = 0.2f;
-        public static float CloudDrift = 0.16f;     // how far the wind carries the lumps before they start again
-        public static float CloudUnderlight = 0.1343f;   // light from the sky and off the ground, as a multiple of what is worked out (1 = as worked out)
         public static bool OwnAir = true;           // the air (sky colour, haze, shafts of light) is drawn by us and the game's own is left out
         public static bool TintGameSun = true;      // the game's own sunlight on the world is given the colour our air gives the sun where the camera is
         public static float AirBright = 1.7f;         // how bright our air is, as a multiple of what the game's sun gives it (1 = as lit by that sun)
         public static float AirMist = 9.7353f;           // mist close to the ground: what shafts of light past ships and ridges show up in
         public static float AirDepth = 3109.218f;       // the height over which the air thins to about a third
         public static float AirHorizon = 12f;        // how much less the air counts looked straight through than looked along: pushes haze out to the horizon (1 = the same)
-        public static float BaseFollow = 0.6f;      // how much of the way the cloud base follows broad high ground up (0 = one level everywhere, 1 = all the way)
         public static float AirMistHeight = 785.4349f;  // the height over the low ground over which the mist thins to about a third, metres
         public static float AirMistSharp = 1.3356f;      // how sharply the haze near the ground falls off with height: 1 steadily, more = even up to its height and then gone, less = a long thin tail
         public static float AirMistContrast = 5f;   // how much humidity counts for where the haze near the ground is: 0 the same everywhere, more = only in the most humid places
@@ -364,8 +319,6 @@ namespace WeatherSurfaces
         public static bool SmoothThinOutlines = false;   // and the outline of thin cloud, and of cloud in front of other cloud (off: only where a thick cloud meets sky or ground)
         public static bool SmoothOutlines = true;       // the outline of the cloud is smoothed as it is laid over the world, where the walk goes through one pixel in many (off: drawn in squares the size of a block)
         public static float PixelShare = 0f;            // how far, in pixels of the screen, a walked pixel's answer is shared with the pixels beside it as the picture is built up (0: not at all)
-        public static bool SkipClearAir = true;         // the walk strides over the clear air above the cloud, by a map of where cloud can be (off: it asks the cloud at every step, as it used to)
-        public static float DetailBySteps = 0f;         // how strictly a size of noise has to be one the walk's steps can find to be there at all (0: not asked)
         // ---- the new weather system (the whole of it: model, cells, cloud, rain, lightning). New settings all, so that no old value comes in under a new meaning. ----
         public static float WxCellSize = 1f;           // how large the cells of rising air are, against what is real for the depth of the weather
         public static float WxCloudSolid = 1f;         // how thick the cloud is: how soon light is lost in it
@@ -392,7 +345,6 @@ namespace WeatherSurfaces
         public static float CloudSunset = 4f;       // how strongly the air reddens low sunlight (1 = clean air)
         public static float SunsetWorld = 0.02f;       // the size of world low sunlight is worked out for, in Earths: sets how wide the band of colour at the edge of night is
 
-        public static float CloudSharp = 2f;        // how hard the edge of the cloud is
         // The new drawing of the cloud (near-far-plan.md section 7; CloudDraw.cs): rays of this frame near by, the planet's map far off.
         public static bool CloudDrawNew = false;    // on: the cloud is drawn the new way (on trial, off by itself; SETTINGS page, Drawing of the cloud)
         public static float DrawDetail = 1f;        // how much work the new way may do, in proportion: 1 = what today's draw scale 8 takes beside a cloud
@@ -528,14 +480,6 @@ namespace WeatherSurfaces
         /// average radius is under its low ground (farOff.z is 0).
         /// </summary>
         public static float FarShadowNoVolume = 0f, FarShiftOff = 0f;
-
-        /// <summary>
-        /// A switch for checking the one record of which planet this is (Planets.cs) against the four separate
-        /// lookups it took the place of (1 = on). While it is on the old lookups are run as well, every update, and the
-        /// updates on which an old answer and the record differ are counted and written to the log. Nothing is drawn
-        /// or worked out differently either way, and it is not kept from one run to the next.
-        /// </summary>
-        public static float PlanetCheck = 0f;
 
         // ---- worked out each update ----------------------------------------------------------------------------
 

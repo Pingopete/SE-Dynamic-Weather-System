@@ -22,7 +22,7 @@
 # The weather itself is drawn from a scene by tools\storm-check.ps1 with -Set "Sky.TestScene=9" (once something draws
 # from the conditions), and a view of them on the planet in false colour with -Set "Sky.TestShow=7" (ConditionViews.cs has the numbers).
 #
-# Usage:  powershell -ExecutionPolicy Bypass -File tools\conditions-check.ps1 [-Scene 14] [-Steps 600] [-Out docs-storm] [-NoPictures] [-Hardware] [-SettingsFile <file>] [-Set "SkyDepth=9000"]
+# Usage:  powershell -ExecutionPolicy Bypass -File tools\conditions-check.ps1 [-Scene 14] [-Steps 600] [-Out docs-storm] [-NoPictures] [-Hardware] [-SettingsFile <file>] [-Set "WeatherDepth=2"]
 # The last line is CONDITIONS CHECK PASSED or CONDITIONS CHECK FAILED.
 param(
     [string]$PluginDll = (Join-Path $PSScriptRoot "..\bin\Debug\net48\Weather Surfaces.dll"),

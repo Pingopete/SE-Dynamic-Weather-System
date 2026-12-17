@@ -7,10 +7,10 @@
 #   2. Every row of the settings table is on its page.
 #   3. With -RefDll: every page has the same controls as in that build (laid out with its switch "New weather system" on, if it
 #      has one), in the same order, with the same texts and sizes, and at the same places, but for rows whose names this build
-#      has retired (Settings.Retired) or marks as the old weather's drawing's alone (OldOnly), which may be gone, with what stood below them moved up. What is gone, what is new and
+#      has retired (Settings.Retired), which may be gone, with what stood below them moved up. What is gone, what is new and
 #      which rows have another help text are named.
-#   4. The table's own check (Settings.TableFaults) has nothing to say, and says so of a setting marked as the old weather's
-#      alone (OldOnly, while such marks are there) that has a row in the menu.
+#   4. The table's own check (Settings.TableFaults) has nothing to say. (A build of before 17 December marked settings that
+#      only the old weather's cloud went by, OldOnly: in such a build none of those may have a row in the menu.)
 #   5. The lines of "The weather now", for many places, times and lows: never more of them than there is room for, none wider than
 #      the page. (Made-up lows on a made-up planet, through the code that says the real ones.)
 #
@@ -493,8 +493,7 @@ public static class WsMenuCheck
         {
             Directory.CreateDirectory(_pictures);
             foreach (Page page in on)
-                if (page.Name == "GLOBAL" || page.Name == "CLOUDS" || page.Name == "PRECIPITATION dust" || page.Name == "SURFACE dust")
-                    Draw(page, Path.Combine(_pictures, "menu-" + page.Name.ToLowerInvariant().Replace(' ', '-') + ".png"), now, true);
+                Draw(page, Path.Combine(_pictures, "menu-" + page.Name.ToLowerInvariant().Replace(' ', '-') + ".png"), now, page.Name == "GLOBAL");
         }
     }
 
