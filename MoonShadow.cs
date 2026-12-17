@@ -78,6 +78,8 @@ namespace WeatherSurfaces
             public bool Known;              // Way says something
             public int Frames;              // how many frames have been drawn since they were turned
             public float Maps;              // how much their shadow counts, 0 to 1; the walk has the rest
+            public int Going;               // the maps are the sun's again, but for so many frames yet some of them may still hold what was drawn towards the moon
+            public bool Turned;             // this is the first frame of another way: the game must take it up at once for every map
             public float Shown;             // how much there is of any shadow, 0 to 1 (a new moon in place of another begins at nothing)
         }
 
@@ -132,14 +134,18 @@ namespace WeatherSurfaces
             if (!a.On || a.Share <= 0.001f || a.Planet && !Over(a.Place, a.Low, a.Moon, a.HalfWidth))
             {
                 // (Nothing to throw a shadow with: so nothing is seen of it going.)
-                return default(State);
+                return new State { Going = Left(was), Turned = was.Holds };
             }
+
+            now.Going = Left(was);
+            now.Turned = false;
 
             // Another moon has become the main light, or the camera has been put somewhere else: it begins again.
             if (!was.Known || Vector3.Dot(was.Way, a.Moon) < Jumped)
             {
                 now.Maps = now.Shown = 0f;
                 now.Frames = 0;
+                now.Turned = was.Holds;
             }
 
             now.Way = a.Moon;
@@ -148,6 +154,7 @@ namespace WeatherSurfaces
 
             double room = a.Planet ? Room(a.Place, a.Low, a.High, a.Sun) : -180.0;
             now.Holds = was.Holds ? room > GivenBack : room > Taken;
+            now.Turned |= now.Holds != was.Holds;
             if (!now.Holds)
             {
                 now.Maps = 0f;
@@ -155,6 +162,7 @@ namespace WeatherSurfaces
                 return now;
             }
 
+            now.Going = 0;
             if (!was.Holds)
                 now.Frames = 0;
             now.Frames = Math.Min(now.Frames + 1, 1000);
@@ -164,18 +172,27 @@ namespace WeatherSurfaces
             return now;
         }
 
+        // (A far peak can have the sun on it while the maps are given back: so they go on being told apart until the last of them is the sun's.)
+        private static int Left(in State was)
+        {
+            return was.Holds ? FramesToTurn : Math.Max(was.Going - 1, 0);
+        }
+
         private static readonly object Gate = new object();
         private static State _state;
         private static Asked _asked;
         private static long _steppedAt;
-        private static volatile bool _holds;        // what Way and Marked go by, set once a frame by Step
+        private static bool _holds;                 // what Way and Marked go by, set once a frame by Step
         private static Vector3 _goes;               // the way the moon's light goes (the game keeps the sun's direction as the way its light goes)
+        private static bool _blind;                 // the maps, or some of them, say nothing of the sun
+        private static bool _afresh;                // every map is to take up the way it is drawn by in this frame
+        private static Asked _ground;               // what was asked when the maps were last the moon's: the planet and the sun of it
         private static Vector3 _handed;             // what WayRef hands out a reference to
         private static Vector3 _sunGoes;            // the sun's, as the game had it when last asked
         private static bool _sunSeen;
 
-        /// <summary>The game's shadow maps of this frame are drawn towards the moon: they say nothing of the sun.</summary>
-        public static bool Holds => _holds;
+        /// <summary>The game's shadow maps of this frame are drawn towards the moon (or some of them still are): they say nothing of the sun.</summary>
+        public static bool Holds => _blind;
 
         internal static State Now { get { lock (Gate) return _state; } }
 
@@ -256,13 +273,17 @@ namespace WeatherSurfaces
 
         internal static ref Vector3 WayRef(ref Vector3 sun)
         {
+            // (It is asked for here only to tell whether the light has moved by much since a map last took its way up, some ten degrees; if not, the
+            // map goes on by the old way for up to a second and a half. No way at all is far from every way.)
             _handed = Way(sun);
+            if (_afresh)
+                _handed = Vector3.Zero;
             return ref _handed;
         }
 
         internal static uint Marked(uint valid)
         {
-            return _holds ? valid & ~SunsMark : valid | SunsMark;
+            return _blind ? valid & ~SunsMark : valid | SunsMark;
         }
 
         // On the drawing thread, as the game is about to lay out its shadow maps for this frame.
@@ -274,7 +295,9 @@ namespace WeatherSurfaces
             }
             catch (Exception ex)
             {
-                _holds = false;
+                _holds = _blind = _afresh = false;
+                lock (Gate)
+                    _state = default(State);
                 Plugin.Log("Shadows by moonlight stopped. " + Faults.Stop(Faults.MoonShadow, ex) + " " + ex);
             }
         }
@@ -320,7 +343,11 @@ namespace WeatherSurfaces
                     _goes = goes;
                 }
 
+                if (_state.Holds)
+                    _ground = a;
                 _holds = _state.Holds;
+                _blind = _state.Holds || _state.Going > 0;
+                _afresh = _state.Turned;
             }
 
             if (a.On)
@@ -391,7 +418,7 @@ namespace WeatherSurfaces
                 ShaderResourceView shown = null;
                 try
                 {
-                    if (device != null && mask != null && _asked.On && _state.Known && _state.Shown > 0f && !Faults.MoonShadow.Stopped)
+                    if (device != null && mask != null && (_asked.On && _state.Known && _state.Shown > 0f || _blind) && !Faults.MoonShadow.Stopped)
                         shown = Worked(device, game, mask, ShelterFeed.SceneDepth(), _holds ? Sky.ShadowMaps : null, _holds ? Sky.ShadowSettings : null, view, projection);
                 }
                 catch (Exception ex)
@@ -409,8 +436,10 @@ namespace WeatherSurfaces
         internal static ShaderResourceView Worked(Device device, DeviceContext game, RenderTargetView mask, ShaderResourceView depth, ShaderResourceView maps, Buffer settings, Matrix view, Matrix projection)
         {
             State now = _state;
-            Asked asked = _asked;
-            bool holds = _holds;
+            bool holds = _blind;
+            Asked asked = holds ? _ground : _asked;
+            if (!now.Known)
+                now.Way = asked.Moon;       // (nothing is shown of it: only the picture of the sun's reach is wanted)
             if (depth == null || Math.Abs(projection.M11) < 1e-4f || Math.Abs(projection.M22) < 1e-4f || !Built())
                 return null;
 
@@ -426,7 +455,7 @@ namespace WeatherSurfaces
             if (wide != _wide || tall != _tall)
                 Pictures(device, wide, tall);
 
-            bool mapped = maps != null && settings != null;
+            bool mapped = now.Holds && maps != null && settings != null;
             ShaderResourceView cloud = Sky.MoonCloud(device, game, depth, now.Way, view, projection, wide, tall, !mapped || now.Maps < 1f);
 
             var data = new Constants
@@ -482,7 +511,7 @@ namespace WeatherSurfaces
             using (CommandList commands = context.FinishCommandList(false))
                 game.ExecuteCommandList(commands, true);
 
-            _said = !holds ? "by a walk to the moon (the sun still reaches things near by)" : now.Maps > 0.99f ? "from the game's own shadow maps" : "going over to the game's own shadow maps";
+            _said = !now.Holds ? "by a walk to the moon (the sun still reaches things near by)" : now.Maps > 0.99f ? "from the game's own shadow maps" : "going over to the game's own shadow maps";
             return _moonView;
         }
 
@@ -628,7 +657,7 @@ namespace WeatherSurfaces
         {
             lock (Gate)
             {
-                _holds = false;
+                _holds = _blind = _afresh = false;
                 _state = default(State);
                 _asked = default(Asked);
                 _steppedAt = 0;

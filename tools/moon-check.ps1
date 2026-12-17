@@ -1,0 +1,56 @@
+# Offline check of the shadows by moonlight (MoonShadow.cs, MoonCheck.cs). Run after building; the game is not needed, and no graphics card.
+# The game's own code for its shadow maps is run with our hooks in it: the maps must be the sun's again after whatever ends the moon's hold of them.
+#
+# Usage:  powershell -ExecutionPolicy Bypass -File tools\moon-check.ps1 [-What break]
+#         break: the maps are left with the moon on purpose; the check must then fail.
+# The last line is MOON CHECK PASSED or MOON CHECK FAILED.
+param(
+    [string]$PluginDll = (Join-Path $PSScriptRoot "..\bin\Debug\net48\Weather Surfaces.dll"),
+    [string]$GameBin = "C:\Program Files (x86)\Steam\steamapps\common\SpaceEngineers\Bin64",
+    [string]$What = ""
+)
+
+$ErrorActionPreference = "Stop"
+# The check runs in a small program of its own: the game's file system wants to know where the program that uses it lies on the disk, and nothing of
+# the game is loaded into PowerShell. The game's assemblies are found by compiled code, not by a script block (see tools\storm-check.ps1 for why).
+$driver = @'
+using System; using System.IO; using System.Reflection; using System.Collections.Generic;
+public static class WsMoonCheck {
+    [System.Runtime.InteropServices.DllImport("kernel32.dll")] static extern uint SetErrorMode(uint mode);
+    static string _bin; static readonly Dictionary<string, Assembly> Cache = new Dictionary<string, Assembly>();
+    static Assembly Find(string name) {
+        lock (Cache) {
+            Assembly a;
+            if (Cache.TryGetValue(name, out a)) return a;
+            Cache[name] = null;
+            string p = Path.Combine(_bin, name + ".dll");
+            if (File.Exists(p)) { a = Assembly.LoadFrom(p); Cache[name] = a; }
+            return a;
+        }
+    }
+    public static int Main(string[] args) {
+        SetErrorMode(0x8003);
+        _bin = args[0];
+        AppDomain.CurrentDomain.AssemblyResolve += (s, e) => Find(new AssemblyName(e.Name).Name);
+        foreach (string name in new[] { "SharpDX", "SharpDX.DXGI", "SharpDX.Direct3D11", "SharpDX.D3DCompiler", "0Harmony", "VRage.Math", "VRage.Library", "VRage", "VRage.Render", "VRage.Render11", "VRage.Game" })
+            Find(name);
+        Assembly plugin = Assembly.Load(File.ReadAllBytes(args[1]));
+        Type type = plugin.GetType("WeatherSurfaces.MoonCheck");
+        if (type == null) { Console.WriteLine("  FAULT  this build has no MoonCheck"); return 1; }
+        Console.WriteLine((string)type.GetMethod("Run", BindingFlags.Public | BindingFlags.Static).Invoke(null, new object[] { args.Length > 2 ? args[2] : "" }));
+        return 0;
+    }
+}
+'@
+$work = Join-Path ([IO.Path]::GetTempPath()) ("ws-moon-" + [Guid]::NewGuid().ToString("N"))
+New-Item -ItemType Directory -Force $work | Out-Null
+try {
+    $program = Join-Path $work "moon-check.exe"
+    Add-Type -TypeDefinition $driver -OutputAssembly $program -OutputType ConsoleApplication
+    $lines = @(& $program $GameBin (Resolve-Path $PluginDll).Path $What | Where-Object { $_ })
+}
+finally { Remove-Item -Recurse -Force $work -ErrorAction SilentlyContinue }
+$lines | ForEach-Object { Write-Output $_ }
+$faults = @($lines | Where-Object { $_ -match "^\s*FAULT" }).Count
+$passes = @($lines | Where-Object { $_ -match "^\s*ok" }).Count
+if ($faults -eq 0 -and $passes -ge 30) { Write-Output "MOON CHECK PASSED ($passes things looked at)" } else { Write-Output "MOON CHECK FAILED ($faults faults, $passes passed)"; exit 1 }
