@@ -229,7 +229,9 @@ namespace WeatherSurfaces
                 }
 
                 bool filling = _mapOn && _map != null && _map.Plan.Empty > 0.1;
-                return Math.Min(Math.Max(lid - _nearWork, lid * (filling ? 0.5 : 0.25)), lid * 0.75);
+                // (The map's share is reckoned from the smaller lid it has had all along: it spends all it is given, on younger photographs, and these are young enough.)
+                double far = lid / 1.5;
+                return Math.Min(Math.Max(far - _nearWork, far * (filling ? 0.5 : 0.25)), far * 0.75);
             }
 
             /// <summary>Pass 14: what the near rays' PSDraw reads besides what the sky's drawing always reads (on), and lets go of it again (off).</summary>
