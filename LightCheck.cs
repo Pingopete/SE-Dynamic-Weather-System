@@ -421,7 +421,48 @@ namespace WeatherSurfaces
 
             blocks.Cells = blocks.Light;
             told.Blocks = blocks;
+            if (WithLand)
+                told.Land = Ground(camera);
             return told;
+        }
+
+        internal static bool WithLand = true;
+        private static LightLattice.LandBox _ground;
+
+        // The level ground as the plugin reads rock: parts that are solid where their middle lies under it, in axes of its own turned against everything else.
+        private static LightLattice.LandBox Ground(Vector3D camera)
+        {
+            const double size = 2.5;
+            MatrixD world = MatrixD.CreateRotationY(0.6);
+            world.Translation = new Vector3D(900.0, 0.37, -200.0);
+            MatrixD inv = MatrixD.Invert(world);
+            Vector3D at = Vector3D.Transform(camera, inv) / size;
+            var min = new Vector3I((int)Math.Floor(at.X / 4.0) * 4 - 32, (int)Math.Floor(at.Y / 4.0) * 4 - 14, (int)Math.Floor(at.Z / 4.0) * 4 - 32);
+            if (_ground != null && _ground.Min == min)
+            {
+                _ground.Focus = camera;
+                return _ground;
+            }
+
+            var dims = new Vector3I(64, 28, 64);
+            var parts = new FallShadow.Blocks { X = dims.X, Y = dims.Y, Z = dims.Z, Light = new ulong[2 * dims.X * dims.Y * dims.Z], Bright = new uint[dims.X * dims.Y * dims.Z] };
+            uint colour = Colour(GroundGives.X, GroundGives.Y, GroundGives.Z);
+            for (int y = 0; y < dims.Y * 4; y++)
+            {
+                if (((y + 0.5) / 4.0 + min.Y - 0.5) * size + world.Translation.Y >= 0.0)
+                    break;
+                for (int z = 0; z < dims.Z; z++)
+                    for (int x = 0; x < dims.X; x++)
+                    {
+                        int cell = x + dims.X * (y / 4 + dims.Y * z);
+// (A layer: four parts in a row, in each of the four rows of z.)
+                        for (int part = (y & 3) * 4; part < 64; part += 16)
+                            parts.Light[2 * cell + (part >> 5)] |= 0xffUL << (part & 31) * 2;
+                        parts.Bright[cell] = colour;
+                    }
+            }
+
+            return _ground = new LightLattice.LandBox { Parts = parts, Frame = 1, WorldInv = inv, Size = size, Min = min, Focus = camera };
         }
 
         // ---- asking the plugin's own shader at the places ---------------------------------------------------------------
@@ -518,6 +559,8 @@ namespace WeatherSurfaces
                     truth += t;
                     ours += g;
                     hue += Math.Abs(got[n * 2].X / Math.Max(g, 1e-9) - spots[n].True.X / Math.Max(t, 1e-9));
+                    if (Each != null && kind.Key.Contains(Each))
+                        _say("      " + F(Vector3D.Transform(spots[n].At, Ship.Inv).X) + " " + F(Vector3D.Transform(spots[n].At, Ship.Inv).Y) + " " + F(Vector3D.Transform(spots[n].At, Ship.Inv).Z) + "  truth " + F(t / open, "0.0000") + "  ours " + F(g / open, "0.0000") + "  of grids " + F(got[n * 2].W));
                     count++;
                     wrong += double.IsNaN(g) ? 1 : 0;
                 }
@@ -536,6 +579,7 @@ namespace WeatherSurfaces
         }
 
         private static bool _failed;
+        private static readonly string Each = Environment.GetEnvironmentVariable("WS_LIGHT_EACH");      // (a kind of place: its answers one by one)
 
         /// <summary>From tools\light-check.ps1. `what`: "points" (against the truth), "draw" (the game's lighting shader: cost and pictures) or both.</summary>
         public static bool Run(string what, bool hardware, string vanilla, string folder, int paths, Action<string> say)
@@ -550,6 +594,7 @@ namespace WeatherSurfaces
                 if (what.Contains("draw"))
                     Draw(device, hardware, vanilla, folder);
                 LightLattice.Release();
+                _ground = null;
                 _skyView?.Dispose();
                 _sky?.Dispose();
                 _skyView = null;
@@ -577,7 +622,7 @@ namespace WeatherSurfaces
                 int frames = Settle(device, camera);
                 Vector4[] got = Answers(device, camera, spots);
                 double open = Lum(Truth(new Vector3D(-900.0, 0.0, 900.0), new Vector3D(0, 1, 0), 20000));
-                Compare("== " + skies[weather] + " (" + LightLattice.Status2 + ", settled after " + frames + " frames; traced in " + F(traced, "0") + " s; open ground gets " + F(open) + ")", spots, got, open, weather == 2 ? 0.6 : 0.4);
+                Compare("== " + skies[weather] + " (" + LightLattice.Status2 + ", settled after " + frames + " frames; traced in " + F(traced, "0") + " s; open ground gets " + F(open) + ")", spots, got, open, 0.25);
             }
         }
     }

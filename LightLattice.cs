@@ -55,14 +55,16 @@ namespace WeatherSurfaces
             public LandBox Land;
         }
 
-        /// <summary>The rock and the trees round the camera, as parts (LightLand.cs). Going round as a ring of cells.</summary>
+        /// <summary>The rock and the trees round the camera, as parts (LightLand.cs). Never changed once handed over: where it goes on with the camera or something is dug, there is a new one.</summary>
         internal sealed class LandBox
         {
-            public ShaderResourceView Parts, Bright;
-            public MatrixD WorldInv;                    // from the world to the box's own metres (its axes stand still in the world)
+            public FallShadow.Blocks Parts;             // (Light and Bright of them)
+            public long Frame;                          // which set of axes: another number, and all that was known is begun anew
+            public MatrixD WorldInv;                    // from the world to the box's own metres
             public double Size;                         // metres to a cell
-            public Vector3I Min, Dims;                  // which cells it has now
-            public readonly List<BoundingBoxI> Changed = new List<BoundingBoxI>();      // cells that are not as they were last frame
+            public Vector3I Min;                        // which cells it has now
+            public Vector3D Focus;                      // the place in the world its fine lattice goes round
+            public Vector3I Dims => new Vector3I(Parts.X, Parts.Y, Parts.Z);
         }
 
         // ---- one lattice, and what it has still to ask ----------------------------------------------------------------
@@ -72,6 +74,8 @@ namespace WeatherSurfaces
             public Vector3I Low, Size;                  // which points, counted as the grid counts them (Field.First)
             public int Sweep, Last, At;                 // which go it is in (-1: they are first to be said to be not known), how many goes it is to have, and how far this one has got
             public bool Again;                          // the points know an answer, and the new one is mixed into it
+            public float Mix;                           // how much of it is mixed in at each go; nought: less from go to go
+            public bool Settled;                        // nothing has come or gone: what lies between the points need not be looked at again
             public bool Linking;                        // what lies between the points is being looked at (after the first go)
             public int Count => Size.X * Size.Y * Size.Z;
         }
@@ -89,12 +93,14 @@ namespace WeatherSurfaces
             public readonly List<Asked> Asks = new List<Asked>();
             public bool Begun;                          // it has been asked all over at least twice
             public float Ready;
+            public int Turns;                           // how often its points have asked again: each time their lines go other ways
+            public Vector3 SunThen;                     // where the sun was, in the grid's own axes, as they last did
             public int Count => Many.X * Many.Y * Many.Z;
         }
 
         private sealed class Own
         {
-            public long Id;
+            public long Id, Frame;
             public double Size;
             public Vector3I Min, Dims;
             public readonly Field[] Of = new Field[2];  // the fine one and the wide one
@@ -142,8 +148,16 @@ namespace WeatherSurfaces
 
             if (told.Land != null)
             {
+                if (_land != null && _land.Frame != told.Land.Frame)
+                {
+                    foreach (Field field in _land.Of)
+                        Let(field);
+                    Owns.Remove(_land);
+                    _land = null;
+                }
+
                 if (_land == null)
-                    Owns.Add(_land = new Own { Id = long.MinValue });
+                    Owns.Add(_land = new Own { Id = long.MinValue, Frame = told.Land.Frame });
                 Is(_land, told.Land.Size, told.Land.Min, told.Land.Dims, told, Land);
             }
 
@@ -170,7 +184,7 @@ namespace WeatherSurfaces
         }
 
         // How a grid's two lattices are to lie: the fine one with a point in the middle of every second part, a cell out from the blocks on every side, or where that would be
-        // too many points a box of it round the camera; the wide one over everything and some way out, as coarse as it must be. The land has the fine one alone.
+        // too many points a box of it round the camera; the wide one over everything and some way out, as coarse as it must be. (The land's wide one lies over all that is known of it, a point to a cell.)
         private static void Shape(Own own, Told told, int n)
         {
             double part = own.Size / 4.0;
@@ -186,13 +200,17 @@ namespace WeatherSurfaces
                     many = high - low;
                     // (In fours, so that a block put on at the side does not have the whole of it laid out anew each time.)
                     many = new Vector3I(many.X + 3 & ~3, many.Y + 3 & ~3, many.Z + 3 & ~3);
-                    if (l == 0 || (long)many.X * many.Y * many.Z <= PointsEach && many.X <= 340)
+                    if (l == 0 || land || (long)many.X * many.Y * many.Z <= PointsEach && many.X <= 340)
                         break;
                 }
 
                 bool goes = false;
-                if (land && l == 1)
-                    many = Vector3I.Zero;
+                if (land && l == 0)
+                {
+                    goes = true;
+                    many = Vector3I.Min(many, new Vector3I(80, 40, 80));
+                }
+
                 while (l == 0 && !land && (long)many.X * many.Y * many.Z > PointsEach)
                 {
                     goes = true;
@@ -249,7 +267,7 @@ namespace WeatherSurfaces
         // Where the box of a fine lattice that goes along is to begin, for the camera to be in its middle; no further out than the grid, and not moved for less than two points.
         private static Vector3I Middle(Own own, Told told, int n, Vector3I low, Vector3I high, Vector3I many, double step, Vector3I? had)
         {
-            Vector3D at = Vector3D.Transform(told.CameraThen, told.Grids[n].WorldInv) + own.Size * 0.5;
+            Vector3D at = Vector3D.Transform(n == Land ? told.Land.Focus : told.CameraThen, InvOf(told, n)) + own.Size * 0.5;
             return new Vector3I(Along(at.X, low.X, high.X, many.X, step, had?.X), Along(at.Y, low.Y, high.Y, many.Y, step, had?.Y), Along(at.Z, low.Z, high.Z, many.Z, step, had?.Z));
         }
 
@@ -401,6 +419,31 @@ namespace WeatherSurfaces
             field.Asks.Add(new Asked { Low = low, Size = high - low, Last = goes, Again = true });
         }
 
+        // What the sun throws back off the walls is kept for the way it stood when the points asked. It goes slowly round, and quickly when a ship turns under it: the points ask
+        // again as it goes, a little of the new answer mixed into the old each time, so that nothing is seen to step.
+        private static void Sunward(Told told)
+        {
+            for (int n = 0; n < Grids; n++)
+            {
+                if (Now[n] == null)
+                    continue;
+                var sun = (Vector3)Vector3D.TransformNormal((Vector3D)told.Sun, InvOf(told, n));
+                foreach (Field field in Now[n].Of)
+                {
+                    if (field == null)
+                        continue;
+                    float off = (sun - field.SunThen).Length();
+                    if (!field.Begun)
+                        field.SunThen = sun;
+                    if (off < 0.005f || !field.Begun || field.Asks.Exists(a => a.Again && a.Size == field.Many))
+                        continue;
+                    field.SunThen = sun;
+                    bool far = off > 0.05f;
+                    field.Asks.Add(new Asked { Low = field.First, Size = field.Many, Again = true, Last = off > 0.2f ? AgainSweeps + 2 : far ? 2 : 1, Mix = off > 0.2f ? 0f : far ? 0.5f : 0.12f, Settled = !far });
+                }
+            }
+        }
+
         // Where blocks have come, gone or opened since the last picture of them: the points round there ask again, and those of neighbours.
         private static void Changes(Told told)
         {
@@ -423,12 +466,19 @@ namespace WeatherSurfaces
                         Touch(told, n, cells, m);
             }
 
-            if (told.Land == null || _land == null)
+            FallShadow.Blocks land = told.Land?.Parts;
+            if (land == null || _land == null || ReferenceEquals(_land.Blocks, land))
                 return;
-            foreach (BoundingBoxI cells in told.Land.Changed)
-                for (int m = 0; m < Grids; m++)
-                    if (m == Land || Now[m] != null && (Now[m].Near >> Land & 1) != 0)
-                        Touch(told, Land, cells, m);
+            FallShadow.Blocks had = _land.Blocks;
+            Vector3I hadMin = _land.WasMin, hadDims = _land.WasDims;
+            _land.Blocks = land;
+            _land.WasMin = _land.Min;
+            _land.WasDims = _land.Dims;
+            if (had == null || !Differs(had, 0, hadMin, hadDims, land, 0, _land.Min, _land.Dims, out BoundingBoxI dug, true))
+                return;
+            for (int m = 0; m < Grids; m++)
+                if (m == Land || Now[m] != null && (Now[m].Near >> Land & 1) != 0)
+                    Touch(told, Land, dug, m);
         }
 
         // Cells `cells` of grid n are not as they were: the points of m within reach of them ask again.
@@ -448,10 +498,11 @@ namespace WeatherSurfaces
             }
         }
 
-        private static bool Differs(FallShadow.Blocks was, int wasX, Vector3I wasMin, Vector3I wasDims, FallShadow.Blocks now, int x0, Vector3I min, Vector3I dims, out BoundingBoxI cells)
+        private static bool Differs(FallShadow.Blocks was, int wasX, Vector3I wasMin, Vector3I wasDims, FallShadow.Blocks now, int x0, Vector3I min, Vector3I dims, out BoundingBoxI cells, bool within = false)
         {
             Vector3I low = new Vector3I(int.MaxValue), high = new Vector3I(int.MinValue);
-            Vector3I from = Vector3I.Min(wasMin, min), to = Vector3I.Max(wasMin + wasDims, min + dims);
+            // (`within`: only what both know of. What the land's box takes in as it goes along has not changed, it is only new to it.)
+            Vector3I from = within ? Vector3I.Max(wasMin, min) : Vector3I.Min(wasMin, min), to = within ? Vector3I.Min(wasMin + wasDims, min + dims) : Vector3I.Max(wasMin + wasDims, min + dims);
             for (int z = from.Z; z < to.Z; z++)
                 for (int y = from.Y; y < to.Y; y++)
                 {

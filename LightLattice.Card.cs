@@ -18,11 +18,11 @@ namespace WeatherSurfaces
         private static Device _device;
         private static DeviceContext _context;
         private static Buffer _numbers, _run, _discs, _sky;
-        private static ShaderResourceView _skyView, _litView, _clearView, _blocksView, _brightView, _landNow;
+        private static ShaderResourceView _skyView, _litView, _clearView, _blocksView, _brightView, _landNow, _landBrightView;
         private static UnorderedAccessView _skyTo, _litTo, _clearTo;
-        private static Texture3D _lit, _clear, _blocks, _bright;
+        private static Texture3D _lit, _clear, _blocks, _bright, _land3, _landBright;
         private static Vector3I _room;                  // points the pictures have room for: the widest, the highest, and all depths together
-        private static FallShadow.Blocks _sent;
+        private static FallShadow.Blocks _sent, _sentLand;
         private static readonly ComputeShader[] Parts = new ComputeShader[7];
         private static volatile bool _handed;           // this frame's light is made and may be bound
 
@@ -53,6 +53,7 @@ namespace WeatherSurfaces
             Rest(told);
             SendBlocks(told);
             Changes(told);
+            Sunward(told);
             Room();
             foreach (Own own in Owns)
                 foreach (Field field in own.Of)
@@ -65,7 +66,7 @@ namespace WeatherSurfaces
             stage.SetConstantBuffer(RunSlot, _run);
             stage.SetConstantBuffer(DiscsSlot, _discs);
             stage.SetShaderResource(BlocksSlot, _blocksView);
-            stage.SetShaderResource(LandSlot, told.Land?.Parts);
+            stage.SetShaderResource(LandSlot, _landNow);
 
             // The sky as it stands, and what each side of each grid gets of it in the open.
             _context.ComputeShader.SetUnorderedAccessView(0, _skyTo);
@@ -90,7 +91,6 @@ namespace WeatherSurfaces
             stage.SetConstantBuffer(DiscsSlot, null);
             using (CommandList commands = _context.FinishCommandList(false))
                 device.ImmediateContext.ExecuteCommandList(commands, true);
-            _landNow = told.Land?.Parts;
             _handed = true;
         }
 
@@ -196,26 +196,32 @@ namespace WeatherSurfaces
             });
         }
 
-        private static unsafe void SendBlocks(Told told)
+        private static void SendBlocks(Told told)
         {
-            FallShadow.Blocks b = told.Blocks;
-            if (b?.Light == null || ReferenceEquals(b, _sent))
+            Send(told.Blocks, ref _sent, ref _blocks, ref _bright, ref _blocksView, ref _brightView);
+            Send(told.Land?.Parts, ref _sentLand, ref _land3, ref _landBright, ref _landNow, ref _landBrightView);
+        }
+
+        private static unsafe void Send(FallShadow.Blocks b, ref FallShadow.Blocks sent, ref Texture3D parts, ref Texture3D bright, ref ShaderResourceView partsView, ref ShaderResourceView brightView)
+        {
+            if (b?.Light == null || ReferenceEquals(b, sent))
                 return;
-            Texture3DDescription had = _blocks?.Description ?? default;
-            if (_blocks == null || had.Width != b.X || had.Height != b.Y || had.Depth != b.Z)
+            Texture3DDescription had = parts?.Description ?? default;
+            if (parts == null || had.Width != b.X || had.Height != b.Y || had.Depth != b.Z)
             {
-                LetBlocks();
-                _blocks = Picture(b.X, b.Y, b.Z, Format.R32G32B32A32_UInt, false);
-                _bright = Picture(b.X, b.Y, b.Z, Format.R8G8B8A8_UNorm, false);
-                _blocksView = new ShaderResourceView(_device, _blocks);
-                _brightView = new ShaderResourceView(_device, _bright);
+                foreach (IDisposable one in new IDisposable[] { partsView, brightView, parts, bright })
+                    try { one?.Dispose(); } catch { }
+                parts = Picture(b.X, b.Y, b.Z, Format.R32G32B32A32_UInt, false);
+                bright = Picture(b.X, b.Y, b.Z, Format.R8G8B8A8_UNorm, false);
+                partsView = new ShaderResourceView(_device, parts);
+                brightView = new ShaderResourceView(_device, bright);
             }
 
             fixed (ulong* cells = b.Light)
-                _device.ImmediateContext.UpdateSubresource(new SharpDX.DataBox((IntPtr)cells, b.X * 16, b.X * b.Y * 16), _blocks, 0);
+                _device.ImmediateContext.UpdateSubresource(new SharpDX.DataBox((IntPtr)cells, b.X * 16, b.X * b.Y * 16), parts, 0);
             fixed (uint* colours = b.Bright)
-                _device.ImmediateContext.UpdateSubresource(new SharpDX.DataBox((IntPtr)colours, b.X * 4, b.X * b.Y * 4), _bright, 0);
-            _sent = b;
+                _device.ImmediateContext.UpdateSubresource(new SharpDX.DataBox((IntPtr)colours, b.X * 4, b.X * b.Y * 4), bright, 0);
+            sent = b;
         }
 
         // ---- the numbers both sides go by -----------------------------------------------------------------------------
@@ -241,8 +247,6 @@ namespace WeatherSurfaces
                 Numbers[LowAt + n] = new Vector4((float)((own.Min.X - 0.5) * own.Size), (float)((own.Min.Y - 0.5) * own.Size), (float)((own.Min.Z - 0.5) * own.Size), 1f);
                 Numbers[CellsAt + n] = new Vector4(own.Dims.X, own.Dims.Y, own.Dims.Z, n == Land ? 0 : told.Grids[n].AtX);
                 Numbers[SizeAt + n] = new Vector4((float)(own.Size / 4.0), (float)own.Size, own.Rests ? 1f : 0f, own.Near);
-                if (n == Land)
-                    Numbers[TurnAt] = new Vector4(Wrapped(own.Min.X, own.Dims.X), Wrapped(own.Min.Y, own.Dims.Y), Wrapped(own.Min.Z, own.Dims.Z), 0f);
                 for (int l = 0; l < 2; l++)
                 {
                     Field field = own.Of[l];
@@ -289,7 +293,7 @@ namespace WeatherSurfaces
             Vector3I low = ask.Low - of.First;
             var job = new Job
             {
-                Field = f, First = first, Count = count, Sweep = sweep, LowX = low.X, LowY = low.Y, LowZ = low.Z, Mix = ask.Again ? (int)(1000f / (2f + 0.6f * ask.Sweep)) : 0,
+                Field = f, First = first, Count = count, Sweep = sweep, LowX = low.X, LowY = low.Y, LowZ = low.Z, Mix = !ask.Again ? 0 : ask.Mix > 0f ? (int)(1000f * ask.Mix) : (int)(1000f / (2f + 0.6f * ask.Sweep)),
                 ManyX = ask.Size.X, ManyY = ask.Size.Y, ManyZ = ask.Size.Z, Rays = Rays,
             };
             _context.UpdateSubresource(ref job, _run);
@@ -300,7 +304,7 @@ namespace WeatherSurfaces
         {
             CommonShaderStage stage = _context.ComputeShader;
             stage.SetShaderResource(1, _brightView);
-            stage.SetShaderResource(2, told.Land?.Bright);
+            stage.SetShaderResource(2, _landBrightView);
 
             // What has just come in at a side, and what has been given a place in the pictures where another lay, is first said to be not known.
             for (int f = 0; f < Fields; f++)
@@ -339,7 +343,8 @@ namespace WeatherSurfaces
                     {
                         // (The wide lattice of a grid a little before its fine one: it has few points and stands in for it. The nearest grid before the others, but not by more than two goes.)
                         Asked one = field.Asks[n];
-                        float key = one.Sweep + f / 2 * 0.3f + (f % 2 == 0 ? 0.2f : 0f) + (one.Linking ? 0.4f : 0f);
+                        // (And what only follows the sun when nothing else waits.)
+                        float key = (one.Settled ? 20f : 0f) + one.Sweep + f / 2 * 0.3f + (f % 2 == 0 ? 0.2f : 0f) + (one.Linking ? 0.4f : 0f);
                         if (key >= least)
                             continue;
                         least = key;
@@ -370,13 +375,14 @@ namespace WeatherSurfaces
                 {
                     // (Again: never the go that is without what is thrown on, and not the lines of the last time.)
                     int count = Math.Min(Math.Max(left, 64) + 63 & ~63, ask.Count - ask.At);
-                    Sweep(bestF, best, ask, ask.At, count, ask.Again ? ask.Sweep + 8 : ask.Sweep);
+                    Sweep(bestF, best, ask, ask.At, count, ask.Again ? 100 + best.Turns % 1000 : ask.Sweep);
                     left -= count + 64;
                     ask.At += count;
                     if (ask.At >= ask.Count)
                     {
                         ask.At = 0;
-                        if (ask.Sweep == 0)
+                        best.Turns++;
+                        if (ask.Sweep == 0 && !ask.Settled)
                             ask.Linking = true;
                         else
                             ask.Sweep++;
@@ -508,11 +514,11 @@ namespace WeatherSurfaces
 
         private static void LetBlocks()
         {
-            foreach (IDisposable one in new IDisposable[] { _blocksView, _brightView, _blocks, _bright })
+            foreach (IDisposable one in new IDisposable[] { _blocksView, _brightView, _blocks, _bright, _landNow, _landBrightView, _land3, _landBright })
                 try { one?.Dispose(); } catch { }
-            _blocksView = _brightView = null;
-            _blocks = _bright = null;
-            _sent = null;
+            _blocksView = _brightView = _landNow = _landBrightView = null;
+            _blocks = _bright = _land3 = _landBright = null;
+            _sent = _sentLand = null;
         }
 
         /// <summary>Everything of it on the card, and all that is known. (Begun again from nothing with the next frame that wants it.)</summary>
@@ -528,7 +534,6 @@ namespace WeatherSurfaces
             LetPictures();
             LetBlocks();
             _room = Vector3I.Zero;
-            _landNow = null;
             foreach (IDisposable one in new IDisposable[] { _skyView, _skyTo, _sky, _numbers, _run, _discs, _context })
                 try { one?.Dispose(); } catch { }
             _skyView = null;
