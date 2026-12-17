@@ -21,7 +21,7 @@ namespace WeatherSurfaces
     /// with the sun's own direction never changed by a bit. And the rule for when they may be turned is tried by itself on many planets and hours: no place
     /// near the camera may have the sun on it while they are the moon's.
     /// </summary>
-    internal static class MoonCheck
+    internal static partial class MoonCheck
     {
         private static List<string> _said;
         private static CultureInfo Plain => CultureInfo.InvariantCulture;
@@ -37,6 +37,12 @@ namespace WeatherSurfaces
             {
                 try
                 {
+                    if (what != null && what.StartsWith("draw:"))
+                    {
+                        Draw(what.Substring(5));
+                        return;
+                    }
+
                     Rule();
                     Nights();
                     Maps(what);
@@ -252,7 +258,8 @@ namespace WeatherSurfaces
             Judge(off < 0.6 && Marked && MoonShadow.Holds, when + ": the maps are drawn towards the moon (" + N(off, "0.000") + " degrees off it, " + (Marked ? "marked as a moon's" : "NOT MARKED") + ")");
         }
 
-        private static void Maps(string what)
+        // The game's renderer is made ready to lay out shadow maps, and nothing else, with our hooks in it.
+        private static void Open(out Harmony harmony, out Harmony quiet)
         {
             // (The renderer asks where the game's files are as soon as it is touched. It is told of the folder of the little program this runs in, which is thrown away after it: its log goes there.)
             Type files = AccessTools.TypeByName("VRage.FileSystem.MyFileSystem");
@@ -262,8 +269,8 @@ namespace WeatherSurfaces
             machine.GetSetMethod(true).Invoke(null, new[] { new Nothing(machine.PropertyType).GetTransparentProxy() });
             foreach (PropertyInfo who in AccessTools.TypeByName("ParallelTasks.Parallel").GetProperties(All).Where(p => p.PropertyType.IsInterface && p.CanWrite))
                 who.GetSetMethod(true).Invoke(null, new[] { new Nothing(who.PropertyType).GetTransparentProxy() });
-            var harmony = new Harmony("weathersurfaces.mooncheck");
-            var quiet = new Harmony("weathersurfaces.mooncheck.quiet");
+            harmony = new Harmony("weathersurfaces.mooncheck");
+            quiet = new Harmony("weathersurfaces.mooncheck.quiet");
             Type kind = AccessTools.TypeByName("VRageRender.MyShadowCascades"), render = AccessTools.TypeByName("VRageRender.MyRender11");
             MoonShadow.Apply(harmony);
             var ours = harmony.GetPatchedMethods().Select(m => m.DeclaringType.Name + "." + m.Name).OrderBy(m => m).ToArray();
@@ -315,18 +322,28 @@ namespace WeatherSurfaces
             }
 
             _queries = Activator.CreateInstance(_prepare.GetParameters()[1].ParameterType);
+        }
 
-            // A camera on an Earth-like planet, a moon well up, and the sun straight under foot.
-            var body = new PlanetFacts { Centre = new Vector3D(120000, 5000, -30000), Radius = 60000f, MinRadius = 59400f, MaxRadius = 67200f };
-            Vector3D camera = body.Centre + new Vector3D(0, 60800, 0);
+        // Where the camera is, and how it looks: `viewAt0` as if from the middle of the world.
+        private static void Look(Vector3D camera, Matrix viewAt0, Matrix projection)
+        {
             object matrices = _environment.GetType().GetField("Matrices", All).GetValue(_environment);
-            Matrix projection = Matrix.CreatePerspectiveFieldOfView(1.1f, 16f / 9f, 0.05f, 20000f), viewAt0 = Matrix.CreateLookAt(Vector3.Zero, new Vector3(0.4f, -0.1f, -1f), Vector3.Up);
             MatrixD view = MatrixD.CreateTranslation(-camera) * (MatrixD)viewAt0;
             Set(matrices, "CameraPosition", camera);
             Set(matrices, "Projection", projection);
             Set(matrices, "InvViewAt0", Matrix.Invert(viewAt0));
             Set(matrices, "InvViewProjectionD", MatrixD.Invert(view * (MatrixD)projection));
             ShelterFeed.CameraNow = camera;
+        }
+
+        private static void Maps(string what)
+        {
+            Open(out Harmony harmony, out Harmony quiet);
+
+            // A camera on an Earth-like planet, a moon well up, and the sun straight under foot.
+            var body = new PlanetFacts { Centre = new Vector3D(120000, 5000, -30000), Radius = 60000f, MinRadius = 59400f, MaxRadius = 67200f };
+            Vector3D camera = body.Centre + new Vector3D(0, 60800, 0);
+            Look(camera, Matrix.CreateLookAt(Vector3.Zero, new Vector3(0.4f, -0.1f, -1f), Vector3.Up), Matrix.CreatePerspectiveFieldOfView(1.1f, 16f / 9f, 0.05f, 20000f));
             FieldInfo planets = typeof(Planets).GetField("_now", All);
             object nowhere = planets.GetValue(null), here = new PlanetFrame { Sky = body, Ground = body, OnSkyPlanet = true, GroundKnown = true, LowGround = 60500f };
 

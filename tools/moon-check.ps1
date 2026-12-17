@@ -3,6 +3,7 @@
 #
 # Usage:  powershell -ExecutionPolicy Bypass -File tools\moon-check.ps1 [-What break]
 #         break: the maps are left with the moon on purpose; the check must then fail.
+#         draw:<folder>: pictures of a made-up scene (MoonCheck.Draw.cs), as bare bytes, on the processor; draw:<folder>;card: on the graphics card, and timed there.
 # The last line is MOON CHECK PASSED or MOON CHECK FAILED.
 param(
     [string]$PluginDll = (Join-Path $PSScriptRoot "..\bin\Debug\net48\Weather Surfaces.dll"),
@@ -51,6 +52,7 @@ try {
 }
 finally { Remove-Item -Recurse -Force $work -ErrorAction SilentlyContinue }
 $lines | ForEach-Object { Write-Output $_ }
+if ($What -like "draw:*") { exit 0 }
 $faults = @($lines | Where-Object { $_ -match "^\s*FAULT" }).Count
 $passes = @($lines | Where-Object { $_ -match "^\s*ok" }).Count
 if ($faults -eq 0 -and $passes -ge 30) { Write-Output "MOON CHECK PASSED ($passes things looked at)" } else { Write-Output "MOON CHECK FAILED ($faults faults, $passes passed)"; exit 1 }

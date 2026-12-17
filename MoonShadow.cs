@@ -302,6 +302,17 @@ namespace WeatherSurfaces
             }
         }
 
+        /// <summary>For the checks: as if Step had come to this.</summary>
+        internal static void TestPut(State now, Asked asked)
+        {
+            lock (Gate)
+            {
+                _state = now;
+                _asked = _ground = asked;
+                _holds = _blind = now.Holds;
+            }
+        }
+
         internal static void Step(bool maps)
         {
             long at = Stopwatch.GetTimestamp();
