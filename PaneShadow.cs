@@ -78,7 +78,12 @@ namespace WeatherSurfaces
         private long _grid;
         private Vector3 _eye, _builtAt;
         private float _clock, _waited, _laid;
-        private bool _new;                      // some have not asked yet
+        private bool _new, _asked;              // some have not asked yet; there has been a step with glass in it
+        private float _knewAt = -1e3f;          // when the blocks of its grid were last known
+        private const float Holds = 3f;         // seconds for which what is known stays good without the blocks
+
+        /// <summary>The blocks have only now come to be known, after drops had been laid: those are to be laid again. Whoever lays them sets it back.</summary>
+        public bool Anew;
 
         // For each map of drops (level * 3 + axis), by the two ways across it: how much reaches the best reached pane there now, and that following slowly. Nothing known: 1.
         private readonly float[][] _now = new float[9][], _late = new float[9][];
@@ -218,6 +223,20 @@ namespace WeatherSurfaces
         public void Step(FallShadow.Asker now, FallShadow.Asker lasting, float seconds, float gathers, bool[] wanted)
         {
             _clock += seconds;
+            if (now.Knows(_grid))
+            {
+                // (All of it at once when the blocks come to be known: a world just entered, a grid just come within reach. What had been laid on the glass
+                // before that was laid as if nothing stood over it.)
+                if (_clock - _knewAt > Holds && _count > 0)
+                {
+                    _new = true;
+                    Anew = _asked;
+                }
+
+                _knewAt = _clock;
+            }
+
+            _asked |= _count > 0;
             int turn = _count == 0 ? 0 : MathHelper.Clamp((int)(_count * seconds / Every) + 1, 1, Math.Min(MostAStep, _count));
             for (int n = 0; n < turn; n++)
             {
@@ -252,8 +271,9 @@ namespace WeatherSurfaces
         {
             if (!now.Knows(spot.Grid))
             {
-                spot.Known = false;         // (its blocks are not known: its picture says nothing, and what was there before goes on)
-                spot.At = _clock;
+                // (Its blocks are not known. For a moment, as while they are gone through anew, it stays as it was; then nothing is said of it, and what there was before this goes on.)
+                if (_clock - spot.At > Holds)
+                    spot.Known = false;
                 return;
             }
 
@@ -498,6 +518,8 @@ namespace WeatherSurfaces
             for (int n = 0; n < _count; n++)
                 Put(_spots[n], 0u);
             _count = _next = 0;
+            _asked = Anew = false;
+            _knewAt = -1e3f;
             _at.Clear();
             _had.Clear();
             for (int map = 0; map < 9; map++)
@@ -554,6 +576,12 @@ namespace WeatherSurfaces
                 MatrixD toWorld = MatrixD.Invert(on.WorldInv);
                 net.Step(FallShadow.Ask(toWorld, FallShadow.Falling, on.Id), FallShadow.Ask(toWorld, FallShadow.Lasting, on.Id), seconds, gathers, wanted);
                 net.Send(device);
+                if (net.Anew)
+                {
+                    net.Anew = false;
+                    DropSim.Main.Clear();
+                }
+
                 net._laid = net._laid * 0.98f + (float)((System.Diagnostics.Stopwatch.GetTimestamp() - started) * 1000.0 / System.Diagnostics.Stopwatch.Frequency) * 0.02f;
                 if (ShelterFeed.MenuOpen())
                     Status = "Rain shadow on windows: " + net._count + " places on glass near by, " + net._laid.ToString("0.000", System.Globalization.CultureInfo.InvariantCulture) + " ms a step.";

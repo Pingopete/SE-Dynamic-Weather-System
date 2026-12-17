@@ -135,6 +135,29 @@ namespace WeatherSurfaces
                 Judge(Math.Abs(sum - (1f - cover)) < 0.13f, "under open work that stops " + N(cover) + " of the rain: " + N(sum) + " of it gets to the glass");
             }
 
+            // The blocks come to be known a moment late, and are gone for a moment.
+            {
+                var net = new PaneShadow();
+                net.Follow(5, windows, eye);
+                var none = new FallShadow.State();
+                FallShadow.State state = House(new Vector3(0f, -8f, 0f), Vector3.Zero, 1f);
+                Goes(net, none, 0.5f);
+                uint before = net.TexelAt(new Vector3(WallAt - 0.02f, 5f, 20f), Vector3.Right);
+                bool early = net.Anew;
+                Goes(net, state, 0f);
+                bool anew = net.Anew;
+                float under = Shown(net, 5f, 20f).Y, open = Shown(net, 5f, 30f).Y;
+                net.Anew = false;
+                Goes(net, state, 1f);
+                Goes(net, none, 2f);
+                bool stays = (net.TexelAt(new Vector3(WallAt - 0.02f, 5f, 20f), Vector3.Right) >> 16 & 255u) == 255u;
+                Goes(net, state, 0.5f);
+                bool again = net.Anew;
+                Goes(net, none, 5f);
+                bool gone = net.TexelAt(new Vector3(WallAt - 0.02f, 5f, 20f), Vector3.Right) == 0u;
+                Judge(before == 0u && !early && anew && under < 0.05f && open > 0.95f && stays && !again && gone, "the blocks known half a second late: nothing said till then, and then at once " + N(under) + " under the roof and " + N(open) + " beside it, the drops laid again" + (anew ? "" : " (NOT)") + "; the blocks gone for two seconds: " + (stays && !again ? "it stays" : "it does NOT stay") + "; for good: " + (gone ? "nothing is said any more" : "it goes on"));
+            }
+
             OnTheDrops(windows, eye);
             Dries(windows);
             Walks(windows);
