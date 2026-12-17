@@ -143,6 +143,8 @@ namespace WeatherSurfaces
                 if (_repack)
                     Pack();
                 HandOut(camera);
+                if (Grids.Count == 0)
+                    Status = "Blocks over the rain: none within " + Reach + " m.";
             }
             catch (Exception ex)
             {
