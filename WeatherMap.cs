@@ -200,7 +200,8 @@ namespace WeatherSurfaces
         public static float HereCloud;
         public static Vector3 HereWind;
         public static float HereLow;                // how much of the sky low cloud fills where the camera is, by the conditions, 0 to 1
-        public static float HereWarmth = 10f;       // how warm the ground is where the camera is, degrees
+        public static float HereWarmth = 10f;       // how warm a surface is where the camera is, at the height the camera is at, degrees (WarmthAt)
+        public static float HereGround = 10f;       // how warm the ground is under the camera where it lies as high as the land round about, degrees
         public static float HereDamp = 0.5f;        // how damp the air is where the camera is: what it holds against what it could (0 dry, 1 full)
         public static float HereRising;     // how hard the air is rising where the camera is (0 = not at all, 1 = hard)
 
@@ -329,6 +330,8 @@ namespace WeatherSurfaces
                     _cameraWay = (Vector3)Vector3D.Normalize(camera - middle);
                 }
 
+                HereWarmth = WarmthAt(camera);
+
                 // (And the ground close round the camera, in detail: for what lies on it. It is this planet's ground, so not from a
                 // moon or a planet without air, where the ground close by is another's and nothing blows over it.)
                 if (Planets.Now.Bare == null)
@@ -360,6 +363,26 @@ namespace WeatherSurfaces
                 Plugin.Log("Weather model stopped. " + then + " " + ex);
             }
         }
+
+        /// <summary>
+        /// How warm a surface is at a place in the world, degrees, by how high it is: the same warmth that the ground there has for the
+        /// snow that lies on it (GroundRecord.Heights), so that the hull standing on a white peak is white too, and the one in the
+        /// valley at its foot as wet as the valley. (There was one warmth for everything round the camera, that of land as high as it lies round
+        /// about, hundreds of metres under the peaks, and eleven degrees too warm for a thing on one that stands a kilometre over it.)
+        /// Game thread. Where the weather does not say it, what it was last known to be where the camera is.
+        /// </summary>
+        public static float WarmthAt(Vector3D place)
+        {
+            PlanetFacts sky = Planets.Now.Sky;
+            if (sky == null)
+                return HereWarmth;
+            Vector3D off = place - sky.Centre;
+            double far = off.Length();
+            // (Over the top of the weather it gets no colder: what is asked up there is only how hard it freezes.)
+            return far > 1.0 && Conditions.WarmthAt((Vector3)(off / far), (float)(far - _now._lowGround), out float warmth) ? Math.Max(warmth, ColdestAloft) : HereWarmth;
+        }
+
+        private const float ColdestAloft = -60f;
 
         // The stepping goes on a thread of its own, which is begun from one of the pool's and not from the game's. Whoever begins a thread waits until it runs, and for as
         // long as the graphics driver is building shaders that are new to it (after a world is loaded, or the weathers are switched) no new thread of the program gets to
@@ -978,7 +1001,10 @@ namespace WeatherSurfaces
             HereRain = MathHelper.Clamp(Between(Rain, FineW, FineH, fx, fy), 0f, 1f);
             HereCloud = Math.Max(Between(_cloud, FineW, FineH, fx, fy), 0f);
             // (The new model's own air at the ground. It is what the field Warm is filled with.)
-            HereWarmth = Between(_air.Ts, FineW, FineH, fx, fy);
+            HereGround = Between(_air.Ts, FineW, FineH, fx, fy);
+            // (What the snow and the visor go by is for the height the camera is at, and is worked out on the game's thread. Until that has been: this.)
+            if (!HereValid)
+                HereWarmth = HereGround;
             // How much of the sky low cloud fills here, by the conditions: what is overhead before the cells have anything to say (WeatherState.OverheadHere).
             HereLow = MathHelper.Clamp(Conditions.At(way).Low, 0f, 1f);
             // How damp the air is here: what it holds against what it could hold at this warmth (0 dry, 1 holding all it can).

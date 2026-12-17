@@ -1330,7 +1330,7 @@ namespace WeatherSurfaces
                 return sb.ToString();
             }
 
-            sb.Append("Precipitation: material ").Append(material).Append(WeatherState.TypeAuto ? " (by temperature; ground here " : " (picked by hand; ground here ")
+            sb.Append("Precipitation: material ").Append(material).Append(WeatherState.TypeAuto ? " (by temperature; where you are it is " : " (picked by hand; where you are it is ")
                 .Append(WeatherMap.HereWarmth.ToString("0.0", c)).Append(" degrees). ");
             sb.Append(driving ? "The weather drives it here. " : "The weather is NOT driving it here (model off, or \"Model drives the weather here\" off, or no planet). ");
             sb.Append("Rain falling here ").Append(WeatherState.RainHere.ToString("0.00", c))
