@@ -655,7 +655,7 @@ namespace WeatherSurfaces
             float frozen = 0f, frozenFalls = 0f, frozenCloud = 0f, mild = 0f, mildFalls = 0f, mildCloud = 0f;
             float frozenDrawn = 0f, mildDrawn = 0f, frozenTowers = 0f, mildTowers = 0f;
             float frozenLands = 0f, frozenFell = 0f, mildLands = 0f, mildFell = 0f, frozenDry = 0f, mildDry = 0f;
-            float coverSet = Resolved.Now.CloudCover;     // (the cover the drawing is given, as it is set)
+            const float coverSet = 2.4f;     // (how much of the sky a share of cloud on the map counts for in these figures)
             for (int at = 0; at < FN; at++)
             {
                 // (How often it is falling, and how much cloud there is, on frozen ground against the rest.)

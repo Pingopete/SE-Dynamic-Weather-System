@@ -65,13 +65,6 @@ namespace WeatherSurfaces
         /// <summary>The radius of the stock planet, metres: the planet every fixed length was tuned on.</summary>
         public const double StockRadius = 60000.0;
 
-        /// <summary>
-        /// The most cells that towers grow from there can be round a planet. Their four tables are rewritten every
-        /// frame and take 120 bytes for each cell of the count squared, so 288 is 10 MB. (It was 1,024: 126 MB a frame,
-        /// reached on any planet of 1,000 km. On the stock planet 288 is reached only with the spacing set under 1,310 m.)
-        /// </summary>
-        public const int CellsMost = 288;
-
         /// <summary>The factors of the stock planet: nothing changed.</summary>
         public static readonly PlanetFactors One = new PlanetFactors
         {
@@ -430,19 +423,6 @@ namespace WeatherSurfaces
         /// </summary>
         public bool Large => Size > 5f / 3f;
 
-        /// <summary>
-        /// What the metres of wind drift are measured by: the planet's low ground as it would be on the stock planet's
-        /// size, metres from the middle (60,000 for a picture drawn outside the game, 60,850 as the game's own Earth-like
-        /// planet has been measured). How far cloud noise is carried in a round of its drift is the wind's speed times a
-        /// 35th of this times the setting: real metres for a wind in real metres a second. It used to be the planet's own
-        /// low ground, so the same wind carried the noise 17 times as far on a 1,000 km planet as on the stock one: with
-        /// the owner's setting, at nearly five times the speed of the wind itself.
-        /// </summary>
-        public float DriftBy(float lowGround)
-        {
-            return lowGround / Size;
-        }
-
         // The rain's walk is 96 steps, each 12 m and RainGrows longer for each metre it begins from the camera. At six
         // hundredths that reaches 53.5 km, which is what the stock planet has always had.
         private const float RainGrowsStock = 0.06f;
@@ -536,19 +516,16 @@ namespace WeatherSurfaces
             SkyMirror, SkyMirrorSharp, SkyLightIndoors, SkyLightKeeps, RainStreakGrow, RainStreakFar, RainStreakClose, RainStreakCrowd, RainStreakSlide, VisorBreath, VisorFrame, RainVisorBob, RainVisorScale,
             RainVisorBend, RainVisorAmount, RainGlint, RainLee, Lightning, LightningColour, LightningGround, LightningReach, LightningLength, LightningAcross,
             LightningBolts, LightningLight, WindHighGround, ThunderCrack, ThunderPeals, ThunderWidth, ThunderVolume, AirStepsFar, RainVolume, WindVolume,
-            Gustiness, GrassBend, SkySpeed, WeatherDepth, SkyHeight, SkyDepth, WxCellSize, WxCellLife, WxCloudSolid, WxCloudBright, WxUnderlight, SkySteps, CloudGroundShadow, CloudRays,
-            AirBright, AirMist, AirDepth, AirHorizon, BaseFollow, AirMistHeight, AirMistSharp, AirMistContrast, AirMistPatchy, OutlineSoftness, OutlineSharpness,
-            PixelShare, DetailBySteps, AirGridWide, AirGridSheets, LightVolSide, LightVolLevels, LightVolFrames, CloudOvercast, CloudHaze, CloudSunset,
-            SunsetWorld, CloudSharp, CloudScale, CloudFrames, Shape1Size, Shape1Strength, Shape2Size, Shape2Strength, Shape3Size, Shape3Strength, Shape4Size,
-            Shape4Strength, CloudCover, TopSize, TopErosion, CloudAmbientColour, DriveRising, DriveDry, DriveWind, CellSpacing, CellWidth, CellVariety,
-            CellTurrets, CellHighGround, CellDrift, CellLean, TopPuff, CloudShallow, CloudRise, Shape1Reach, Shape2Reach, Shape3Reach, Shape4Reach, Shape1Round,
-            Shape2Round, StepNear, StepFar, StepFarAt, ConvectionSize, TowerEdgeRise, PrecipDensity, PrecipSharp, PrecipRipple, RainStreakBend, RainStreakLength,
+            Gustiness, GrassBend, SkySpeed, WeatherDepth, WxCellSize, WxCellLife, WxCloudSolid, WxCloudBright, WxUnderlight, SkySteps, CloudGroundShadow, CloudRays,
+            AirBright, AirMist, AirDepth, AirHorizon, AirMistHeight, AirMistSharp, AirMistContrast, AirMistPatchy, OutlineSoftness, OutlineSharpness,
+            PixelShare, AirGridWide, AirGridSheets, LightVolSide, LightVolLevels, LightVolFrames, CloudOvercast, CloudHaze, CloudSunset,
+            SunsetWorld, CloudScale, CloudFrames, CloudAmbientColour,
+            StepNear, StepFar, StepFarAt, PrecipDensity, PrecipSharp, PrecipRipple, RainStreakBend, RainStreakLength,
             RainStreakSpeed, RainStreakWidth, RainStreakShow, RainStreaks, RainStreakLamp, RainStreakLight, SnowFlakes, SnowDrift, SnowDriftHeight,
             SnowBright, SnowDriftBright, SnowDriftWhite, SnowDriftLikely, SnowDriftFar, SnowDriftWind, FarRedden, SnowFlakeSize, SnowFlakeGrow,
             SnowFlakeFar, PlanetSky, SnowFlakeSpeed, SnowFlakeShow, SnowFlakeLamp, SnowSharp, SnowDetail, SnowRipple, SnowFallSpeed, SnowDensity, IceOpacity, IceDistortion,
             IceCrystal, IcePatches, VisorSnow, VisorSnowDeep, VisorSnowSize, VisorSnowSharp, VisorSnowMelt, VisorIce, VisorIceSeconds, RainSoften, PrecipDetail,
-            PrecipSlant, TowerEdge2Far, AnvilStream, CeilingNeeds, CellLife, ConvectionAmount, TowerEdgeSize, TowerEdgeStrength, TowerEdgeReach, TowerEdge2Size,
-            TowerEdge2Strength, TowerEdge2Reach, CloudSwirl, CloudDrift;
+            PrecipSlant;
 
         // The controls of the new weather (WeatherState.Model.cs).
         public float ModelMoisture, ModelRising, ModelLid, ModelInstability, ModelWind, ModelSpin, ModelLowsLikely, ModelLowsSize, ModelLowsStrength, ModelHigh, ModelRain, ModelHeat,
@@ -572,11 +549,11 @@ namespace WeatherSurfaces
         // The switches.
         public bool FallSpeedAuto, WindDirectionAuto, WindSpeedAuto, RainDropAmountAuto, RainDetailedSurfaces, RainVisor, VisorBreathAuto, RoofShelter, SkyModel, KeepWithWorld,
             HideStock, TypeAuto, IntensityAuto, BuildAuto, FadeAuto, SkyBeforeGlass, RunWhilePaused, ThunderMade, ThunderHeadphones, SkyDrive, OwnAir,
-            TintGameSun, CloudSunShadow, WxEdges, WxShowLooks, LightVolume, GroundShadowFromVolume, TrustKeptStill, SteadyJoin, SmoothThinOutlines, SmoothOutlines, SkipClearAir,
+            TintGameSun, CloudSunShadow, WxEdges, WxShowLooks, LightVolume, GroundShadowFromVolume, TrustKeptStill, SteadyJoin, SmoothThinOutlines, SmoothOutlines,
             AirGrid, PrecipSlantAuto, StarFade, RainGlassOnly, VanillaIndoors, ShelterEnabled, TerrainEnabled, DebugView;
 
         // The choices: which of a list, counted from 0. (Type is what is falling: WeatherState.TypeSnow and the rest.)
-        public int SkyShow, Shape3Kind, Shape4Kind, IceKind, TowerEdgeKind, TowerEdge2Kind, Type;
+        public int SkyShow, IceKind, Type;
 #pragma warning restore 0649
 
         // Every value above again as a number, in the table's order: for telling whether anything has changed.
