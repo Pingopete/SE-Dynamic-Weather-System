@@ -14,7 +14,7 @@ cbuffer LightRecordNow : register(b12)
     float4 recOn;       // x: 1 the record is in use, y: how much of the raise for each place's own sun there is (it fades as the eye leaves the air), z: the raise for the eye's place, a power of two, w: 1 what the cloud lets down is known
     float4 recTab;      // x, y: the table's size, z: how many depths of air it reaches up, w: how wide the world is taken to be in the table, in depths of air
     float4 recCloud;    // on cloud: x the strength of the sky's light, y of its colour, z the strength of the ground's light, w how fast that fails with cloud under the place
-    float4 recGrey;     // under cloud: x how white the light is, y how bright, z how wide it is taken, against the height of the cloud base, w free
+    float4 recGrey;     // under cloud: x how white the light is, y how bright, z how wide it is taken, against the height of the cloud base; w how many times as long the dusk is as in life
 };
 Texture2DArray<float4> RecTable : register(t100);   // 0 the sun, white from overhead; 1 twice the mean of the light from all round; 2 on a sheet that looks up; 3 on one that looks down. rgb 4096 times as large as it is; a: by how much it is raised, a power of two
 Texture2D<float4> RecLets : register(t101);         // what the cloud lets down, laid out as the light volume is: r the share of the sky's light, g of the sun's thrown about, b of the sun's straight through, a how much of the sky over the place is cloud
@@ -39,8 +39,10 @@ float3 RecRead(float2 at, int which)
 // The sun's light as it gets to a place: white from overhead, yellow, orange and red as it comes lower through more air, and then nothing.
 //
 // The table takes the world to be as wide as the Earth is for its air, whatever size the planet has (see SunAir): that is what gives the edge of night its
-// colours, and near the ground it is right. But by it a moon would stand in the planet's shadow a good part of its way round. So from three depths of air up
-// the sun is asked for by how low its light has really passed over this planet (as SunlightOut did, and RatioOut in SkyBare.cs).
+// colours, and near the ground it is right. But a moon would stand in the planet's shadow a good part of its way round by it, or in the sun where it is in
+// the shadow. So from three depths of air up the sun is asked for by how low its light has really passed over this planet (as SunlightOut did, and RatioOut in
+// SkyBare.cs). The dusk is made longer inside the table, so the angle is made as much larger here. In the air itself the longer of the two dusks is taken; at
+// the air's top, and out in space, the true shadow.
 float3 RecSun(float3 rel)
 {
     float r = length(rel), top = tuneF.y + recTab.z * tuneF.x;
@@ -58,8 +60,9 @@ float3 RecSun(float3 rel)
     [branch] if (at.x > 3.0 && at.y < 0.0)
     {
         float lowest = (r * sqrt(saturate(1.0 - at.y * at.y)) - tuneF.y) / tuneF.x;
-        float s = (recTab.w + lowest) / (recTab.w + at.x), own = -sqrt(saturate(1.0 - s * s));
-        at.y = lerp(at.y, lowest < 0.0 ? at.y : max(own, at.y), smoothstep(3.0, 4.6, at.x));
+        float own = -sin(min(acos(saturate((recTab.w + lowest) / (recTab.w + at.x))) * max(recGrey.w, 1.0), 1.5707963));
+        own = lerp(max(own, at.y), own, smoothstep(8.0, 12.0, at.x));
+        at.y = lerp(at.y, own, smoothstep(3.0, 4.6, at.x));
     }
 
     return RecRead(at, 0);

@@ -69,7 +69,7 @@ namespace WeatherSurfaces
         private sealed class RecCopy
         {
             public float[] Have;
-            public float World;
+            public float World, Dusk;
 
             private Vector4 At(int slice, int row, int column)
             {
@@ -155,7 +155,7 @@ namespace WeatherSurfaces
                         now.On = new Vector4(1f, (float)inAir, (float)(copy.Read(0.0, eye, 4).W * inAir), 0f);
                         now.Tab.W = copy.World;
                         now.Cloud = new Vector4(use.CloudSkyLight, use.CloudSkyColour, use.CloudGroundLight, 1.2f);
-                        now.Grey = new Vector4(use.GreyUnderCloud, use.BrightUnderCloud, 2f, 0f);
+                        now.Grey = new Vector4(use.GreyUnderCloud, use.BrightUnderCloud, 2f, copy.Dusk);
                         LightStatus = "in use" + (_recStep >= 0 ? ", being made anew (" + Math.Min(_recStep, RecRounds + 2) + " of " + (RecRounds + 2) + ")" : string.Empty);
                     }
                     else
@@ -328,7 +328,7 @@ namespace WeatherSurfaces
             Swap(ref _recView, ref _recNextView);
             Swap(ref _recTo, ref _recNextTo);
             _recHas = _recWant;
-            _recCopy = new RecCopy { Have = have, World = _recWant.World.X };
+            _recCopy = new RecCopy { Have = have, World = _recWant.World.X, Dusk = _recWant.DuskIn.X };
             _recStep = -1;
             LightMade++;
         }
@@ -441,9 +441,10 @@ namespace WeatherSurfaces
             double h = MathHelper.Clamp((r - low) / depth, 0.0, RecTop), up = Vector3D.Dot(place, (Vector3D)sun) / place.Length();
             if (h > 3.0 && up < 0.0)
             {
-                double lowest = (r * Math.Sqrt(Math.Max(1.0 - up * up, 0.0)) - low) / depth, s = (copy.World + lowest) / (copy.World + h), own = -Math.Sqrt(Math.Max(1.0 - s * s, 0.0));
-                double t = MathHelper.Clamp((h - 3.0) / 1.6, 0.0, 1.0);
-                up += ((lowest < 0.0 ? up : Math.Max(own, up)) - up) * (t * t * (3.0 - 2.0 * t));
+                double lowest = (r * Math.Sqrt(Math.Max(1.0 - up * up, 0.0)) - low) / depth;
+                double own = -Math.Sin(Math.Min(Math.Acos(MathHelper.Clamp((copy.World + lowest) / (copy.World + h), 0.0, 1.0)) * Math.Max(_recData.Grey.W, 1f), Math.PI / 2.0));
+                own = Math.Max(own, up) + (own - Math.Max(own, up)) * Smoothly((h - 8.0) / 4.0);
+                up += (own - up) * Smoothly((h - 3.0) / 1.6);
             }
 
             return RecRaised(copy.Read(h, up, 0));
@@ -454,6 +455,12 @@ namespace WeatherSurfaces
         {
             double r = place.Length();
             return RecRaised(copy.Read(Math.Max(r - low, 0.0) / depth, Vector3D.Dot(place, (Vector3D)sun) / r, slice));
+        }
+
+        private static double Smoothly(double t)
+        {
+            t = MathHelper.Clamp(t, 0.0, 1.0);
+            return t * t * (3.0 - 2.0 * t);
         }
 
         private static Vector3 RecRaised(Vector4 kept)
