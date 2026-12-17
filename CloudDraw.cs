@@ -105,6 +105,7 @@ namespace WeatherSurfaces
                 Device device = f.Device;
                 _clock += Math.Min(Math.Max(f.Seconds, 0.0), 0.25);
                 double lid = DrawContract.Lid(Math.Max(WeatherState.DrawDetail, 0.05f), f.Width, f.Height);
+                double mapWork;
                 try
                 {
                     Faults.Trip(Faults.NearRays);
@@ -116,6 +117,9 @@ namespace WeatherSurfaces
                         _nearRays = new NearRays(device, f.Width, f.Height, steps);
                         _stepsMade = steps;
                     }
+
+                    // What the last frames cost, and how far off the cloud most of the window shows is (the squares ride along with it).
+                    mapWork = Govern(ref f, lid);
                 }
                 catch (Exception ex)
                 {
@@ -126,7 +130,6 @@ namespace WeatherSurfaces
                 }
 
                 // P: the map's plan on the processor, within its share of the work (section 6: Govern).
-                double mapWork = Govern(ref f, lid);
                 if (WeatherState.DrawShow == 5)
                     mapWork = 0.0;
                 else if (TestDrawWork > 0f)
@@ -207,6 +210,8 @@ namespace WeatherSurfaces
             {
                 if (f.Jumped)
                     NearEase = Math.Max(NearEase, 1f);
+                if (_nearRays != null && !_nearRays.Waits)
+                    _nearRays.Asked(f.Device.ImmediateContext);
                 double near, map;
                 if (_nearRays != null && _nearRays.Work(f.Device.ImmediateContext, out near, out map))
                 {
