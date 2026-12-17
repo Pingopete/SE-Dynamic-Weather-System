@@ -44,8 +44,14 @@ cbuffer CloudPass : register(b6)
 // How far off the cloud is whose place is so far from the point below the camera, metres. (The ground falls away under a line of sight: the more the higher up it begins.)
 float Away(float far) { return sqrt(far * far * (1.0 + passY.w / nestG.x) + passY.w * passY.w); }
 // How wide the spots of the maps are as far out on this square as a place is, metres, were they to get wider evenly from square to square: half of this square's own where the finer one ends, and its own at its edge. (What is drawn cell by
-// cell and what is laid out evenly change over by this: by the square's own width alone the change came all at once, at the square's edge, and showed as a straight line.) `out1`: the larger of its two distances from the middle, as a share of the half width.
-float SpotHere(float out1) { return passX.y * 2.0 / passX.w * clamp(out1 / 0.94, 0.5, 1.0); }
+// cell and what is laid out evenly change over by this: by the square's own width alone the change came all at once, at the square's edge, and showed as a straight line.) `out1`: its distance from the middle, as a share of the half width.
+float SpotHere(float out1) { return passX.y * 2.0 / passX.w * clamp(out1 / NestEnds, 0.5, 1.0); }
+// How fine a thing a place on this square may show, metres: its own spots in the middle, and toward its rim little by little no finer than the next square can hold, whose spots are twice as wide. (What stands out of a cloud by
+// its size alone, the heads, the small balls, the lumps of the outlines, was drawn by the square's own spots right up to its edge: there a third of it was gone from one spot to the next, the cloud beyond was darker and
+// fuller of holes, and from high up that line was a great square round the player.) `passY.y`: the width of a spot of the slices.
+float SpotHolds(float out1) { return passY.y * (passY.x < nestG.z ? 1.0 + smoothstep(0.5, NestEnds, out1) : 1.0); }
+// So far from the middle of this square a way is, as a share of the half width.
+float OutOn(float3 way) { return length(float2(dot(way, passE1.xyz), dot(way, passN1.xyz))) * nestG.x / passX.y; }
 
 struct Drawn
 {
@@ -66,14 +72,14 @@ Drawn VSDomes(uint corner : SV_VertexID, uint which : SV_InstanceID)
     bool ball = one.ball > 0.5, small = radius < (ball ? 1.0 : 0.5) * texel || FarAll(Away(length(way - passC1.xyz) * R)) > 0.999;
     // (A column that the spots can hardly hold goes the same way: as much of it as is taken from it here is laid out evenly in PSFloor, and no more. Both at once, the far cloud was twice as bright as the near.)
     if (!ball)
-        radius *= 1.0 - smoothstep(0.6, 1.0, SpotHere(max(abs(dot(way, passE1.xyz)), abs(dot(way, passN1.xyz))) * R / passX.y) / max(radius, 1.0));
+        radius *= 1.0 - smoothstep(0.6, 1.0, SpotHere(OutOn(way)) / max(radius, 1.0));
     if (ball)
     {
         // (A ball is carried out by its cell's lean as one piece. One that is hardly wider than a spot of the map comes in little by little.)
         float middle = height - radius;
         way += lean * middle / R;
         lean = 0.0;
-        radius *= smoothstep(0.9, 1.6, radius / texel);
+        radius *= smoothstep(0.9, 1.6, radius / SpotHolds(OutOn(way)));
         height = middle + radius;
         reach = min(one.reach + 3.0 * texel, reach);
     }
@@ -196,7 +202,7 @@ Targets PSDomes(Drawn i)
     if (off2 > far * far)
         discard;
     // (Heads that the spots of this square cannot hold are not there, and those that they hardly can come out little by little.)
-    float heads = smoothstep(0.8, 1.9, HeadSize * rv / passY.y), bare = 1.0 - HeadsBare * heads;
+    float holds = SpotHolds(OutOn(i.a.xyz)), heads = smoothstep(0.8, 1.9, HeadSize * rv / holds), bare = 1.0 - HeadsBare * heads;
     // (A shower comes out of the plain column, as the processor has it (CloudFalls.Inside): not out of its heads or the lumps of its outline, which go by how fine the spots of this square are, and so
     // by where the camera is. Its rim is sharp: so many metres from all of it to none, CloudFalls.ShowerRim. Worked out before the lumps below move the place.)
     float rainMost = -1e6, rim = min(0.25 * radius, 60.0 * nestH.z) + 1.0;
@@ -217,8 +223,8 @@ Targets PSDomes(Drawn i)
     [branch] if (plain > 0.01)
     {
         float3 own = frac(i.c.z * float3(1.0, 3.7, 7.3));
-        float lump = VeilNoise.SampleLevel(Tile, off / (2.6 * radius) + own, max(log2(passY.y * 128.0 / (2.6 * radius)), 0.0)).y - 0.47;
-        lump += 0.5 * (VeilNoise.SampleLevel(Tile, off / (1.1 * radius) + own.zxy, max(log2(passY.y * 128.0 / (1.1 * radius)), 0.0)).y - 0.5);
+        float lump = VeilNoise.SampleLevel(Tile, off / (2.6 * radius) + own, max(log2(holds * 128.0 / (2.6 * radius)), 0.0)).y - 0.47;
+        lump += 0.5 * (VeilNoise.SampleLevel(Tile, off / (1.1 * radius) + own.zxy, max(log2(holds * 128.0 / (1.1 * radius)), 0.0)).y - 0.5);
         off *= 1.0 - clamp(2.6 * plain * lump, -0.5, min(0.45, max(i.c.w - nestT.w, 0.0) / radius));
         off2 = dot(off, off);
         offLean = dot(off, i.b.xyz);
@@ -244,7 +250,7 @@ Targets PSDomes(Drawn i)
         [branch] if (ball)
             HeadsOfBall(at, height - radius, radius, heads, margin, asuint(i.c.z), zs, got);
         else
-            HeadsOfColumn(at, float2(dot(i.b.xyz, east), dot(i.b.xyz, north)), radius, height, rv, heads, passY.y, margin, asuint(i.c.z), zs, got);
+            HeadsOfColumn(at, float2(dot(i.b.xyz, east), dot(i.b.xyz, north)), radius, height, rv, heads, holds, margin, asuint(i.c.z), zs, got);
     }
 
     [unroll] for (uint e = 0; e < 7; e++)
@@ -363,7 +369,7 @@ Floors PSFloor(float4 at : SV_Position)
     // (And it rises from its rim inwards, so that the lumps of the cells there stand out of it and its edge is no wall.)
     sheet *= lerp(0.55, 1.0, closing);
     // (Far off, and from far above, no sheet is drawn whole or not at all: there its cover is laid out evenly with the cells', in every degree (below). 0.0018: what looks narrower than that is left out, as in CloudInterval.Join.)
-    float far = length(way - passC1.xyz) * nestG.x, texel = passX.y * 2.0 / nestG.w, least = 0.0018 * Away(far), farOn = FarAll(Away(far));
+    float far = length(way - passC1.xyz) * nestG.x, out2 = length(at.xy / passX.w * 2.0 - 1.0), texel = SpotHolds(out2), least = 0.0018 * Away(far), farOn = FarAll(Away(far));
     o.a = float4(air.Base - nestH.y - 0.2 * rise1 * closing - min(sum.z, 0.04 * nestH.x), sheet + 1.2 * rise1, closing * (farOn < 0.999 ? 1.0 : 0.0) * (passX.z + nestT.w + 400.0 * nestH.z + 0.6 * sheet), max(smoothstep(0.86, 0.99, air.Low), air.Layered * smoothstep(0.5, 0.9, air.Low)));
     // The wind along the maps' own axes.
     float3 east = flat > 1e-6 ? float3(-way.z, 0.0, way.x) / flat : float3(0, 0, 1), north = cross(east, way), wind = east * air.Wind.x + north * air.Wind.y;
@@ -371,8 +377,7 @@ Floors PSFloor(float4 at : SV_Position)
     // What is too far off or too small to be drawn cell by cell: an even share of cloud that hides as much of the sky on the whole.
     float4 even = Curve(MapEven, place);
     float2 drawn = 1.0 - smoothstep(passE.xy * 0.6, passE.xy, far), left = 1.0 - drawn * drawn;     // (they get narrower toward the end of their reach: CellRule.Shape)
-    float2 out2 = abs(at.xy / passX.w * 2.0 - 1.0);
-    left = max(left, smoothstep(0.5, 1.1, SpotHere(max(out2.x, out2.y)) / max(passE.zw, 1.0)));
+    left = max(left, smoothstep(0.5, 1.1, SpotHere(out2) / max(passE.zw, 1.0)));
     // (And those that look too small from here are left out, CloudInterval.Join and CellRule.Domes: a cell's lobes, a little narrower than the usual width, go between one and one and a half times
     // that width over `least`, and its middle piece at about twice. Laid out evenly any sooner, they were there twice over, and from orbit the sky looked nearly twice as full as the weather said.)
     left = max(left, smoothstep(1.2, 3.6, 2.0 * least / max(passE.zw, 1.0)));

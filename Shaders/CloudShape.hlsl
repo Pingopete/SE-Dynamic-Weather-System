@@ -62,6 +62,10 @@ float2 OnMap(float3 w, float level)
     return float2(dot(w, nestE[n].xyz), dot(w, nestN[n].xyz)) * nestG.x - float2(nestN[n].w, nestC[n].w);
 }
 
+// Where one square of the maps ends and the next takes over, as shares of its half width, measured from the middle the same every way: so the line between two of them is a circle and no square. (What they hold is
+// drawn to be alike there: CloudMaps.hlsl, SpotHere and SpotHolds.) A place further out than the second is read from the next square alone.
+static const float NestEases = 0.74, NestEnds = 0.94;
+
 Spot SpotOf(float3 p)
 {
     Spot s;
@@ -69,10 +73,10 @@ Spot SpotOf(float3 p)
     s.w = p / r;
     s.height = r - nestG.x;
     float2 m = OnMap(s.w, 0.0);
-    float far = max(abs(m.x), abs(m.y));
-    s.level = clamp(ceil(log2(max(far, 1.0) / (nestG.y * 0.94))), 0.0, nestG.z);
+    float far = length(m);
+    s.level = clamp(ceil(log2(max(far, 1.0) / (nestG.y * NestEnds))), 0.0, nestG.z);
     s.half = nestG.y * exp2(s.level);
-    s.blend = s.level < nestG.z ? saturate((far / s.half - 0.82) / 0.12) : 0.0;
+    s.blend = s.level < nestG.z ? smoothstep(NestEases, NestEnds, far / s.half) : 0.0;
     s.m = OnMap(s.w, s.level);
     s.on = dot(s.w, nestC[0].xyz) > 0.02 && max(abs(s.m.x), abs(s.m.y)) < s.half;
     return s;
