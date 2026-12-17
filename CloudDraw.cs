@@ -31,7 +31,8 @@ namespace WeatherSurfaces
 
         /// <summary>The map's places are walked so many times finer than the near rays (shorter steps, as many more of them allowed). A photograph is kept
         /// for many frames and each of its places is one line with nothing beside it to even it out: walked as coarsely as a near ray, far cloud came out
-        /// in flecks and holes, and dark wedges where whole bodies were stepped over (the joiner's pictures, 2026-12-16). Four took them away but for a few flecks.</summary>
+        /// in flecks and holes (the joiner's pictures, 16 December), and it was set to 4. But a line may look 160 times at the most, and walked four times finer one in five of those along a deck
+        /// came to its most before it was through: it gave up, and the cloud had holes with sky in them (loose ends 108). At 1 none does, and from 10 km up 1 and 2 are as near the truth (2.06 and 2.03 of 255).</summary>
         public static float TestDrawFine = 1f;
 
         /// <summary>The views of drawShow, for the settings table and the menu.</summary>
