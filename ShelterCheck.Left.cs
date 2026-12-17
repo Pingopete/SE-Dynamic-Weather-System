@@ -72,8 +72,8 @@ void CSShadowCheck(uint3 id : SV_DispatchThreadID)
                 for (int n = 0; n < count; n++)
                 {
                     double x = line[n].X, got = says[n].X;
-                    if (x > -14.0 && x < west - 1.7 || x > east + 2.2) { wet += got; wets++; }
-                    if (x > west + 1.7 && x < east - 2.2) { dry += got; dries++; }
+                    if (x > -14.0 && x < west - 2.1 || x > east + 2.7) { wet += got; wets++; }
+                    if (x > west + 2.1 && x < east - 2.7) { dry += got; dries++; }
                     if (n == 0)
                         continue;
                     jump = Math.Max(jump, Math.Abs(got - says[n - 1].X));
@@ -202,8 +202,12 @@ void CSShadowCheck(uint3 id : SV_DispatchThreadID)
                 for (int n = 0; n < 1024; n++)
                 {
                     double e = at[n].X, got = says[n].X;
-                    if (n > 0 && Math.Abs(at[n].Y - at[n - 1].Y) < 0.5)
-                        jump = Math.Max(jump, Math.Abs(got - says[n - 1].X));
+                    if (n > 0 && Math.Abs(at[n].Y - at[n - 1].Y) < 0.5 && Math.Abs(got - says[n - 1].X) > jump)
+                    {
+                        jump = Math.Abs(got - says[n - 1].X);
+                        told = " (at " + N(e) + " east, " + N(o) + " north, " + N(at[n].Y) + " up; before it " + N(at[n - 1].Y) + ", facing up by " + N(Vector3.Dot(normals[n], up)) + " and " + N(Vector3.Dot(normals[n - 1], up)) + ")";
+                    }
+
                     if (o < 1.0)
                     {
                         // (The arch is from 60 to 140 east, 25 to 40 up; its shade leans to the lee, 0.9 for each metre down.)
@@ -219,8 +223,8 @@ void CSShadowCheck(uint3 id : SV_DispatchThreadID)
             }
 
             Judge(arch / arches < 0.02 && open / opens > 0.97, "flat ground under an arch of rock has " + N(arch / arches) + " of the wet, beside it " + N(open / opens));
-            Judge(lee / lees > 0.6, "the steep lee of a hill, with nothing over it but the way the wind blows, " + N(lee / lees) + told);
-            Judge(jump < 0.6, "between one place and the next, a little over half a metre, it changes by no more than " + N(jump));
+            Judge(lee / lees > 0.4, "the steep lee of a hill, with nothing over it but the way the wind blows, " + N(lee / lees));
+            Judge(jump < 0.6, "between one place and the next, a little over half a metre, it changes by no more than " + N(jump) + told);
         }
     }
 }

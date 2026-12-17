@@ -9,11 +9,12 @@
 //
 // It is of no one material: what lasts of the rain's way is what is falling. Snow or dust with a way of its own, kept the same way, can ask the same.
 
-#define FALL_LEFT_WAVERS 0.15   // how far the drops swing about the mean way: metres to each side for one along it
+#define FALL_LEFT_WAVERS 0.18   // how far the drops swing about the mean way: metres to each side for one along it
 #define FALL_LEFT_ALONG 0.18    // a face turned from the rain, or all but along it, gets what runs and blows along it: how much a line from it leaves it by, at the least
 
-// Where the lines of one place are laid round the mean way: three at first, and the other three only where those do not agree. An even spread within a circle.
-static const float2 FallLeftLines[6] = { float2(0.0, -0.45), float2(0.75, 0.55), float2(-0.75, 0.55), float2(0.0, 1.0), float2(0.85, -0.5), float2(-0.85, -0.5) };
+// Where the lines of one place are laid round the mean way: three along the rim at first, and the six within only where those do not agree. Spread so that seen from
+// any side no two lie close behind one another.
+static const float2 FallLeftLines[9] = { float2(0.17, 0.98), float2(-0.94, -0.34), float2(0.77, -0.64), float2(0.60, 0.23), float2(-0.50, 0.50), float2(-0.10, -0.64), float2(0.28, -0.22), float2(-0.10, 0.22), float2(-0.18, -0.09) };
 
 // The share past the blocks. `lands`: the ground, which is no grid's. `knows`: false for a block that is of no grid known here, and then nothing is said of it.
 float FallLeftBlocks(float3 place, float3 normal, bool lands, bool near, out bool knows)
@@ -40,7 +41,7 @@ float FallLeftBlocks(float3 place, float3 normal, bool lands, bool near, out boo
     float stands = lands ? 1.0 : fallStands[max(own, 0)].w;
     float3 slowly = lands ? float3(0.0, 0.0, 0.0) : fallStands[max(own, 0)].xyz;
 
-    float3 through[2] = { float3(1.0, 1.0, 1.0), float3(1.0, 1.0, 1.0) };
+    float3 through = 1.0, more = 1.0, rest = 1.0;       // what gets past, line by line
     [loop] for (int e = 0; e < count; e++)
     {
         float counts = e == own ? 1.0 : min(stands, fallStands[e].w);
@@ -63,55 +64,67 @@ float FallLeftBlocks(float3 place, float3 normal, bool lands, bool near, out boo
                 cell += leaves * (leans < 0.5 ? 0.125 : 0.0);
             }
 
-            [loop] for (int round = 0; round < 2; round++)
+            // (The six others only where the first do not agree: most of a floor is wholly in the rain or wholly out of it.)
+            int lines = near ? 3 : 1;
+            [loop] for (int n = 0; n < lines; n++)
             {
-                // (The second three only where the first do not agree: most of a floor is wholly in the rain or wholly out of it.)
-                float3 got = through[0];
-                bool agree = round == 1 && (all(got > 0.98) || all(got < 0.02));
-                [loop] for (int n = 0; n < (near ? 3 : 1) && !agree; n++)
-                {
-                    float2 swings = near ? FallLeftLines[round * 3 + n] * FALL_LEFT_WAVERS : 0.0;
-                    float3 way = up + side * swings.x + other * swings.y;
-                    way += normal * max(FALL_LEFT_ALONG - dot(way, normal), 0.0);
-                    way = FallTurned(e, way);
-                    way /= max(max(abs(way.x), max(abs(way.y), abs(way.z))), 1e-6);
-                    through[round][n] *= 1.0 - counts * FallSolidOnLine(e, cell, way, 0.0, 1e5);
-                }
+                float2 swings = near ? FallLeftLines[n] * FALL_LEFT_WAVERS : 0.0;
+                float3 way = up + side * swings.x + other * swings.y;
+                way += normal * max(FALL_LEFT_ALONG - dot(way, normal), 0.0);
+                way = FallTurned(e, way);
+                way /= max(max(abs(way.x), max(abs(way.y), abs(way.z))), 1e-6);
+                float past = 1.0 - counts * FallSolidOnLine(e, cell, way, 0.0, 1e5);
+                int which = n % 3;
+                float3 its = float3(which == 0 ? past : 1.0, which == 1 ? past : 1.0, which == 2 ? past : 1.0);
+                through *= n < 3 ? its : 1.0;
+                more *= n >= 3 && n < 6 ? its : 1.0;
+                rest *= n >= 6 ? its : 1.0;
+                if (n == 2 && any(through < 0.98) && any(through > 0.02))
+                    lines = 9;
             }
         }
     }
 
     if (!near)
-        return through[0].x;
-    float first = dot(through[0], 1.0 / 3.0);
-    return all(through[0] > 0.98) || all(through[0] < 0.02) ? first : 0.5 * first + dot(through[1], 1.0 / 6.0);
+        return through.x;
+    float first = dot(through, 1.0 / 3.0);
+    return all(through > 0.98) || all(through < 0.02) ? first : dot(through + more + rest, 1.0 / 9.0);
 }
 
 // The share past the ground alone, along one of the ways there are maps for, with no step anywhere: the fine map goes over into the coarse one, and
 // that into nothing known, over some way before each ends.
 float FallLeftGround(float3 place, float3 normal, uint way)
 {
-    float says[2] = { 1.0, 1.0 }, trust[2] = { 0.0, 0.0 };
-    [loop] for (uint m = 0; m < 2 && trust[0] < 1.0; m++)
+    float said = 0.0, rest = 1.0;       // (what has been said so far, and how much is left to be said by the maps after)
+    [loop] for (uint map = way * 2; map < way * 2 + 2 && rest > 0.0; map++)
     {
-        uint map = way * 2 + m;
         [branch] if (fallLies[map].x > 0.5)
         {
             float4 from = float4(place + normal * fallLies[map].y, 1.0);
             float3 at = float3(dot(fallMap[map * 3], from), dot(fallMap[map * 3 + 1], from), dot(fallMap[map * 3 + 2], from));
             float2 in_ = min(at.xy, FALL_PLACES - at.xy);
-            trust[m] = saturate((min(in_.x, in_.y) - 1.0) * 0.1);
-            [branch] if (trust[m] > 0.0)
+            float trust = saturate((min(in_.x, in_.y) - 1.0) * 0.1) * rest;
+            [branch] if (trust > 0.0)
             {
-                int2 low = (int2)(at.xy - 0.5);
-                float2 part = at.xy - 0.5 - low;
-                float4 tops = float4(FallGround.Load(int4(low, map, 0)), FallGround.Load(int4(low + int2(1, 0), map, 0)), FallGround.Load(int4(low + int2(0, 1), map, 0)), FallGround.Load(int4(low + int2(1, 1), map, 0)));
-                says[m] = dot(tops > at.z ? 0.0 : 1.0, float4((1.0 - part.x) * (1.0 - part.y), part.x * (1.0 - part.y), (1.0 - part.x) * part.y, part.x * part.y));
+                // (The nine places round about, each by how near it is, going to nothing at a place and a half: so the edge is two or three places wide and has no corners.)
+                int2 middle = (int2)at.xy;
+                float2 off = at.xy - middle - 0.5;
+                float3 x = float3(0.5 * (0.5 - off.x) * (0.5 - off.x), 0.75 - off.x * off.x, 0.5 * (0.5 + off.x) * (0.5 + off.x));
+                float3 y = float3(0.5 * (0.5 - off.y) * (0.5 - off.y), 0.75 - off.y * off.y, 0.5 * (0.5 + off.y) * (0.5 + off.y));
+                float got = 0.0;
+                [unroll] for (int n = 0; n < 3; n++)
+                {
+                    float3 tops = float3(FallGround.Load(int4(middle + int2(-1, n - 1), map, 0)), FallGround.Load(int4(middle + int2(0, n - 1), map, 0)), FallGround.Load(int4(middle + int2(1, n - 1), map, 0)));
+                    got += dot(tops > at.z ? 0.0 : x, 1.0) * (n == 0 ? y.x : n == 1 ? y.y : y.z);
+                }
+
+                said += trust * got;
+                rest -= trust;
             }
         }
     }
 
-    return lerp(lerp(1.0, says[1], trust[1]), says[0], trust[0]);
+    return said + max(rest, 0.0);
 }
 
 // How much of what has fallen landed on this place of a surface, 0 to 1: of the share that a surface facing so has, what nothing over it kept
@@ -123,13 +136,14 @@ float FallLeft(float3 place, float3 normal, bool lands, out bool knows)
     [branch] if (fallHead.y < 0.5 || dot(fallGoes[FALL_LASTING].xyz, fallGoes[FALL_LASTING].xyz) < 1e-6)
         return 1.0;
 
-    // The ground over it. Of a slope that is turned from the rain the map says that the hill itself stands in the way. But the wet side of a
-    // hill and its lee are in the record of the ground already, as far as they are to be seen: so there it is only asked what stands right over the place.
+    // The ground over it. Of a slope that is turned from the rain the map says that the hill itself stands in the way. But no hillside stays dry in the rain for
+    // its slant alone: water runs down it, and the wet side of a hill and its lee are in the record already, as far as they are to be seen. So such a slope keeps
+    // half, where nothing stands right over it. (Flat ground in the lee of a cliff is dry: there the drops are seen not to fall either.)
     float3 goes = fallGoes[FALL_LASTING].xyz;
     float turned = lands ? saturate(-4.0 * dot(normal, goes) / max(length(goes), 1e-3)) : 1.0;
     float past = turned > 0.0 ? FallLeftGround(place, normal, FALL_LASTING) : 0.0;
     [branch] if (past < 1.0 && turned < 1.0)
-        past = lerp(max(past, FallLeftGround(place, normal, FALL_STRAIGHT)), past, turned);
+        past = lerp(max(past, 0.5 * FallLeftGround(place, normal, FALL_STRAIGHT)), past, turned);
 
     float blocks = FallLeftBlocks(place, normal, lands, dot(place, place) < 150.0 * 150.0, knows);
     return past * blocks;
