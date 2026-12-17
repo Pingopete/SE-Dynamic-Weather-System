@@ -156,7 +156,7 @@ namespace WeatherSurfaces
         private View _v;
         private double _rp, _top, _r, _over, _w, _fine, _tx, _ty, _wtx, _wty, _horizonAngle, _cosHorizon, _sinHorizon;
         private Vector3D _up;
-        private int _dirLevel, _netLevel;
+        private int _dirLevel = -1, _netLevel;
 
         /// <summary>The leaves in view this frame, records ready for MapLeaves (Count of them).</summary>
         public readonly MapLeaf[] Leaves = new MapLeaf[MostLeaves];
@@ -323,7 +323,7 @@ namespace WeatherSurfaces
             Ends(_v.Camera, d, _rp, _w, _v.Moving, Pace, _v.Rate, _v.Slide, _v.Fixed, out s3, out s1);
         }
 
-        /// <summary>T (mapPace): the middle time between the last two photographs of the leaves in view, 0.25 to 1 s, moving by a tenth a second at most; 0.5 at first.</summary>
+        /// <summary>T (mapPace): the time between two photographs of a leaf in view, twice the middle age of what is drawn; 0.25 to 1 s, moving by four tenths a second up and one down at most; 0.5 at first.</summary>
         public double Pace = 0.5;
         private readonly List<double> _intervals = new List<double>();
 
@@ -368,8 +368,12 @@ namespace WeatherSurfaces
             if (_over > 0)
                 for (int f = 0; f < 6; f++) Ball(NodeOf(KeyOf(false, f, 0, 0, 0)), ref lowest);
             BallLeaves = _want.Count;
-            // The directions: one level, the coarsest whose places are no wider than a pixel.
-            _dirLevel = Math.Max(0, Math.Min(12, (int)Math.Ceiling(Math.Log(Math.PI / 2 / Side / _w, 2))));
+            // The directions: one level, the coarsest whose places are no wider than 0.8 of `fine`, so a pixel while there is time for it, and two where the camera flies faster than
+            // the photographs can follow. (It was always the one for a pixel: looking along a deck or up from under one nearly all of the map is directions, a thousand leaves of them at
+            // six a frame, and `fine` did nothing for them. The map never caught up, loose ends 105.) A tenth to and fro, so that it does not flip.
+            double asked = Math.Log(Math.PI / 2 / Side / (_w * 0.8 * _fine), 2);
+            int level = Math.Max(0, Math.Min(12, (int)Math.Ceiling(asked - 1e-9)));
+            if (_dirLevel < 0 || Math.Abs(level - _dirLevel) > 1 || Math.Ceiling(asked - 0.14) > _dirLevel || Math.Ceiling(asked + 0.14) < _dirLevel) _dirLevel = level;
             DirectionLevel = _dirLevel;
             for (int f = 0; f < 6; f++) Directions(NodeOf(KeyOf(true, f, 0, 0, 0)));
             DirectionLeaves = _want.Count - BallLeaves;
@@ -395,7 +399,7 @@ namespace WeatherSurfaces
             Phases = string.Format(CultureInfo.InvariantCulture, "walk {0:0.000}, choose {1:0.000}, records {2:0.000} ms", (t1 - t0) * 1000.0 / Stopwatch.Frequency, (t2 - t1) * 1000.0 / Stopwatch.Frequency, (t3 - t2) * 1000.0 / Stopwatch.Frequency) + ChooseSplit;
         }
 
-        // T and `fine` follow what the photographs do, slowly: T by the middle time between photographs of the leaves in view,
+        // T and `fine` follow what the photographs do, slowly: T by the middle age of the photographs of the leaves in view,
         // `fine` (when not given) the smallest between 0.35 and 2.8 with which no more than 900 leaves are in view and the work
         // takes every photograph that is asked for within a third of a second. It begins at 2.8, so an empty store is filled in a few
         // tenths of a second and grows finer from there, and goes back towards it where the camera flies too fast for the work there is.
@@ -405,15 +409,20 @@ namespace WeatherSurfaces
             _intervals.Clear();
             for (int i = 0; i < _want.Count; i++)
             {
-                Shot s = _want[i].Node.Shot;
-                if (s != null && s.Interval > 0) _intervals.Add(s.Interval);
+                // (By how old what is drawn is, and not by the time between the last two photographs of a leaf: those that are taken again and again for being near said a quarter of a second while
+                // most of the picture was two seconds old, and the change came so near that old photographs were drawn where they had long slid.)
+                Want w = _want[i];
+                if (w.Net) continue;
+                Node n = w.Node;
+                for (int up = 0; up < 2 && n != null; up++, n = n.Parent)
+                    if (n.Shot != null) { _intervals.Add(2 * (_v.Time - n.Shot.Taken)); break; }
             }
             double step = 0.1 * dt;
             if (_intervals.Count >= 8)
             {
                 _intervals.Sort();
                 double t = Math.Max(0.25, Math.Min(1.0, _intervals[_intervals.Count / 2]));
-                Pace += Math.Max(-step, Math.Min(step, t - Pace));
+                Pace += Math.Max(-step, Math.Min(4 * step, t - Pace));
             }
             if (_v.Fine > 0) return;
             int leaves = BallLeaves + DirectionLeaves;
@@ -512,6 +521,15 @@ namespace WeatherSurfaces
             _want.Add(new Want { Key = key, Node = n, Net = true, Share = ShareIn(n, _rp) * 0.5, Dist = p.Length(), C = Steepness(n.N) });
         }
 
+        // How far off a line in a direction leaves the weather for good: at its top, or where it comes down to the low ground.
+        private double WayOut(Vector3D d)
+        {
+            double b = Vector3D.Dot(_v.Camera, d), over = b * b - (_r * _r - _top * _top), low = b * b - (_r * _r - _v.Low * _v.Low);
+            if (over <= 0) return 0;
+            if (b < 0 && low > 0 && _r > _v.Low) return Math.Max(0, -b - Math.Sqrt(low));
+            return Math.Max(0, -b + Math.Sqrt(over));
+        }
+
         // How far a line in a direction runs before it is in the weather, and whether it is in it at all.
         private bool ThroughWeather(Vector3D d, out double enter)
         {
@@ -541,6 +559,14 @@ namespace WeatherSurfaces
             if (_want.Count >= MostLeaves) return;
             double enter;
             ThroughWeather(n.N, out enter);
+            // Where every line of it is out of the weather before the map begins to draw, the near rays have all of it: no photograph. (To the side of a ship flying along a deck
+            // that is most of the picture.)
+            if (_v.Cut)
+            {
+                double s3, s1;
+                EndsAt(n.N, out s3, out s1);
+                if (1.15 * Math.Max(Math.Max(WayOut(n.N), Math.Max(WayOut(n.C0), WayOut(n.C1))), Math.Max(WayOut(n.C2), WayOut(n.C3))) < s3) return;
+            }
             _want.Add(new Want { Key = key, Node = n, Dirs = true, Share = ShareDirs(n), Dist = Math.Max(5000, enter + 0.5 * (_top - _rp) + DirsReach()), C = 0 });
         }
 
@@ -641,7 +667,12 @@ namespace WeatherSurfaces
                     while (k.Parent != null)
                     {
                         k = k.Parent; up++;
-                        if (Counts(k.Shot, k, w.Dirs, w.Dist)) { wrong = 0.7 * (1 << up); break; }
+                        // (As wrong as its places are too wide, and as it is itself out of date: without the second, leaves drawn with a parent's photograph waited for ever in fast
+                        // flight, behind the near ones that were taken again and again.)
+                        double off;
+                        if (k.Shot == null) continue;
+                        double late = Judge(k.Shot, k, w.Dirs, w.Dist, out off);
+                        if (off <= MostSlide) { wrong = 0.7 * (1 << up) + late; break; }
                     }
                     if (wrong >= 64) up = 99;
                 }
@@ -957,6 +988,7 @@ namespace WeatherSurfaces
             _splitWas.Clear();
             _lastTime = double.NaN;
             _fineAuto = 2.8;
+            _dirLevel = -1;
         }
 
 
