@@ -46,6 +46,18 @@ namespace WeatherSurfaces
         private const float PathBehind = 9f;            // seconds of its path are laid behind each running drop
         private const int PathPieces = 9, PathCleared = 4;      // and the sitting drops are left out of the first few seconds of it
 
+        // A number from 0 up to 1, quickly: some hundreds of thousands are asked for at once.
+        private static uint _next = 2463534242u;
+        private static float Next()
+        {
+            uint n = _next;
+            n ^= n << 13;
+            n ^= n >> 17;
+            n ^= n << 5;
+            _next = n;
+            return (n >> 8) * (1f / 16777216f);
+        }
+
         private static byte[] _passed;                  // by bucket of the square: how long ago a drop ran through, in twentieths of a second; 0 none has
         private static Instance[] _laid;                // the paths behind the running drops, to be drawn with them
         private static int _laidCount;
@@ -108,9 +120,9 @@ namespace WeatherSurfaces
             {
                 swept[cell] *= room;
                 float x0 = _centre.X - reach + (cell % SoakParts) * part, y0 = _centre.Y - reach + (cell / SoakParts) * part;
-                int count = (int)(running[cell] * room + (float)Rng.NextDouble());
+                int count = (int)(running[cell] * room + Next());
                 for (int n = 0; n < count && plane.MovingCount < MaxMoving; n++)
-                    SetRunning(plane, x0 + part * (float)Rng.NextDouble(), y0 + part * (float)Rng.NextDouble(), sizes[cell], pace, drawn);
+                    SetRunning(plane, x0 + part * Next(), y0 + part * Next(), sizes[cell], pace, drawn);
             }
 
             // Then what sits: at each place what has landed since it was last run over. (For the last moments the paths just laid say when that was.)
@@ -126,28 +138,28 @@ namespace WeatherSurfaces
             {
                 float x0 = _centre.X - reach + (cell % SoakParts) * part, y0 = _centre.Y - reach + (cell / SoakParts) * part;
                 float often = swept[cell], before = Before(often, landed - lately), gone = often > 1e-6f ? 1f - (float)Math.Exp(-often * (landed - lately)) : 0f;
-                int count = (int)(30f * part * part * (lately + before) * share + (float)Rng.NextDouble());
+                int count = (int)(30f * part * part * (lately + before) * share + Next());
                 for (int n = 0; n < count; n++)
                 {
-                    float x = x0 + part * (float)Rng.NextDouble(), y = y0 + part * (float)Rng.NextDouble();
+                    float x = x0 + part * Next(), y = y0 + part * Next();
                     // How much rain has landed since it did.
-                    float age = (float)Rng.NextDouble() * (lately + before);
+                    float age = Next() * (lately + before);
                     if (age > lately)
                         age = lately + (often > 1e-6f ? -(float)Math.Log(1f - (age - lately) / before * gone) / often : age - lately);
                     byte passed = _passed[Bucket(x, y)];
                     if (passed != 0 && age > passed * 0.05f * pace)
                         continue;
 
-                    float pick = (float)Rng.NextDouble();
+                    float pick = Next();
                     pick *= pick;
-                    float r = 0.0012f + Math.Max(0f, (Rng.NextDouble() < _evenDirect ? largest : fine) * _maxR - 0.0012f) * pick * pick;
+                    float r = 0.0012f + Math.Max(0f, (Next() < _evenDirect ? largest : fine) * _maxR - 0.0012f) * pick * pick;
                     r = Math.Min(_maxR, r + Math.Max(grows - loses / r, 0f) * age);
 
                     // Heavy enough to have let go already: it is not there any more.
-                    float grip = 0.6f + 0.8f * (float)Rng.NextDouble();
+                    float grip = 0.6f + 0.8f * Next();
                     Drive(x, y, r, out float wantX, out float wantY, out _, out _);
                     float holds = GripSpeed(r, grip);
-                    if (wantX * wantX + wantY * wantY > holds * holds && (room >= 1f || Rng.NextDouble() < room))
+                    if (wantX * wantX + wantY * wantY > holds * holds && (room >= 1f || Next() < room))
                         continue;
 
                     if (AddSitting(plane, x, y, r, grip))
@@ -187,7 +199,7 @@ namespace WeatherSurfaces
         // A drop on its way, with the path it has come behind it: what is left of its trail, and the lane it has wiped.
         private static void SetRunning(Plane plane, float x, float y, float lets, float pace, float drawn)
         {
-            float r = Math.Min(lets * (0.85f + 0.35f * (float)Rng.NextDouble()), _maxR);
+            float r = Math.Min(lets * (0.85f + 0.35f * Next()), _maxR);
             Drive(x, y, r, out float wantX, out float wantY, out float flat, out float torn);
             float speed = (float)Math.Sqrt(wantX * wantX + wantY * wantY);
             if (speed < 1e-4f)
@@ -196,11 +208,11 @@ namespace WeatherSurfaces
             plane.Moving[plane.MovingCount++] = new Drop
             {
                 X = x, Y = y, R = r, VX = wantX, VY = wantY, Flat = flat, Torn = torn,
-                Grip = 0.6f + 0.8f * (float)Rng.NextDouble(),
-                Pace = 1f + ((float)Rng.NextDouble() - 0.5f) * 0.7f * Math.Min(_vary, 1.5f),
-                Sway = 0.4f + 1.2f * (float)Rng.NextDouble(),
-                Stride = 0.015f + 0.06f * (float)Rng.NextDouble(),
-                Phase = (float)Rng.NextDouble(),
+                Grip = 0.6f + 0.8f * Next(),
+                Pace = 1f + (Next() - 0.5f) * 0.7f * Math.Min(_vary, 1.5f),
+                Sway = 0.4f + 1.2f * Next(),
+                Stride = 0.015f + 0.06f * Next(),
+                Phase = Next(),
             };
 
             float full = Math.Min(1f, r * (1f / FullRadius));
@@ -209,8 +221,8 @@ namespace WeatherSurfaces
             float bucket = _set.Period / _set.HashSide;
             for (int piece = 0; piece < PathPieces; piece++)
             {
-                float angle = ((float)Rng.NextDouble() - 0.5f) * 0.9f * _jag;
-                float cos = (float)Math.Cos(angle), sin = (float)Math.Sin(angle);
+                float angle = (Next() - 0.5f) * 0.9f * _jag;
+                float cos = 1f - 0.5f * angle * angle, sin = angle;       // (near enough for half a radian at the most)
                 float ax = (wantX * cos - wantY * sin) / speed, ay = (wantX * sin + wantY * cos) / speed;
                 float ago = (piece + 0.5f) * PathBehind / PathPieces, left = 1f - ago / PathBehind;
                 float toX = x - ax * length, toY = y - ay * length;

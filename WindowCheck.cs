@@ -233,7 +233,7 @@ namespace WeatherSurfaces
             Judge(Ask(new[] { Pane(new Vector3(0.5f, 0f, 0f), Vector3.Left, 0.6f) }, Vector3.Zero, none) == "X1", "the pane of a cockpit before one's face: the near one alone");
             string slant = Ask(new[] { Pane(new Vector3(0.5f, 0f, 0f), new Vector3(1f, 1f, 0f), 0.6f) }, Vector3.Zero, none);
             Judge(slant == "X1, Y1", "one that slants half way between two axes: " + slant);
-            string other = Ask(new[] { Pane(new Vector3(0f, 0f, 0f), Vector3.Right, 0.6f) }, Vector3.Zero, none, Matrix.CreateRotationY((float)Math.PI / 2f) * Matrix.CreateTranslation(0f, 0f, 0.8f));
+            string other = Ask(new[] { Pane(new Vector3(0f, 0f, 0f), Vector3.Right, 0.6f) }, Vector3.Zero, none, Matrix.CreateRotationY((float)Math.PI / 2f) * Matrix.CreateTranslation(0f, 0f, 0.5f));
             Judge(other == "Z1", "a pane on another grid that stands turned by a quarter: " + other + ", in the axes of the grid the maps belong to");
 
             // At the edge of reach it is not taken up and left off by turns.
@@ -287,7 +287,7 @@ namespace WeatherSurfaces
                 DropSim.Move(DropSim.Main, ref input);
             }
 
-            Judge(Wall.Count > still * 0.6f, "walking along the windows for four seconds: " + Wall.Count);
+            Judge(Wall.Count > still * 0.6f && Wall.Count < still * 1.45f, "walking along the windows for four seconds: " + Wall.Count);
 
             int least = int.MaxValue;
             for (int i = 0; i < 240; i++)
@@ -307,7 +307,7 @@ namespace WeatherSurfaces
             DropSim.Move(DropSim.Main, ref input);
             Judge(Wall.Count > still * 0.5f, "over to another grid, which stands another way: " + Wall.Count);
 
-            // Nine maps wanted at once: they are begun a few at a time, the near ones first, and all are there within a tenth of a second.
+            // Nine maps wanted at once: they are begun one a step, the near ones first, and all are there within an eighth of a second.
             DropSim.Main.Clear();
             input.Wanted = null;
             input.Soaked = 4000f;
@@ -326,7 +326,7 @@ namespace WeatherSurfaces
                     break;
             }
 
-            Judge(steps < 8, "all nine maps begun at once are full after " + (steps + 1) + " steps; the longest step took " + N(longest) + " ms");
+            Judge(steps < 10 && longest < 25, "all nine maps begun at once are full after " + (steps + 1) + " steps; the longest step took " + N(longest) + " ms");
 
             // The rain over, they dry.
             input.Level = 0f;

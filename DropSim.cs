@@ -128,7 +128,7 @@ namespace WeatherSurfaces
             public int Used, FreeCount, Count, Cursor;
             public float Landing;       // rain that has arrived but not yet come to a whole drop
             public bool Placed;         // LastX and LastY hold where the square was last step
-            public float LastX, LastY, Seeding;
+            public float LastX, LastY, Seeding, SeedingRuns;
             public bool Thin;           // it has gone faster than it could be filled, and is short of drops
             public readonly Drop[] Moving = new Drop[MaxMoving];
             public int MovingCount;
@@ -140,7 +140,7 @@ namespace WeatherSurfaces
                 Used = FreeCount = Count = Cursor = MovingCount = 0;
                 Landing = 0f;
                 Placed = Thin = false;
-                Seeding = 0f;
+                Seeding = SeedingRuns = 0f;
             }
         }
 
@@ -481,8 +481,8 @@ float4 PSRub(DropOut i) : SV_Target
                 if (!set.Stepped[map] && !begins)
                     continue;
 
-                // At most two a step: each is some milliseconds. The nearest go first, and the rest are there within a few frames.
-                if (begins && begun++ >= 2)
+                // One a step, as each is some milliseconds of work. The nearest go first, and the rest are there within a few frames.
+                if (begins && begun++ >= 1)
                 {
                     set.Stepped[map] = false;
                     if (plane.Placed)
@@ -1041,20 +1041,7 @@ float4 PSRub(DropOut i) : SV_Target
 
             for (int n = 0; n < seed; n++)
             {
-                float x, y;
-                if (Rng.NextDouble() * area < areaX)
-                {
-                    float into = (float)Rng.NextDouble() * ax;
-                    x = dx > 0f ? _centre.X + reach - into : _centre.X - reach + into;
-                    y = _centre.Y + ((float)Rng.NextDouble() * 2f - 1f) * reach;
-                }
-                else
-                {
-                    float into = (float)Rng.NextDouble() * ay;
-                    y = dy > 0f ? _centre.Y + reach - into : _centre.Y - reach + into;
-                    x = (dx > 0f ? _centre.X - reach : _centre.X - reach + ax) + (float)Rng.NextDouble() * (side - ax);
-                }
-
+                InStrip(ax, ay, areaX, area, dx, dy, out float x, out float y);
                 float r = 0f;
                 for (int tries = 0; tries < 4 && r <= 0f; tries++)
                     r = plane.R[Rng.Next(plane.Used)];
@@ -1063,6 +1050,38 @@ float4 PSRub(DropOut i) : SV_Target
 
                 if (AddSitting(plane, x, y, r, 0.6f + 0.8f * (float)Rng.NextDouble()))
                     Sit(x, y, r, drawn);
+            }
+
+            // And its share of running ones. (With sitting drops alone nothing cleared the new glass until some of its own had let go: walking along a
+            // row of windows one saw half as many drops again as standing before them, and hardly a drip.)
+            plane.SeedingRuns += plane.MovingCount / (side * side) * area;
+            int runs = Math.Min((int)plane.SeedingRuns, 400);
+            plane.SeedingRuns -= (int)plane.SeedingRuns;
+            for (int n = 0, had = plane.MovingCount; n < runs && plane.MovingCount < MaxMoving; n++)
+            {
+                Drop d = plane.Moving[Rng.Next(had)];
+                InStrip(ax, ay, areaX, area, dx, dy, out d.X, out d.Y);
+                d.Phase = (float)Rng.NextDouble();
+                d.KinkLeft = 0f;
+                plane.Moving[plane.MovingCount++] = d;
+            }
+        }
+
+        // Somewhere in the strips a map has newly taken in.
+        private static void InStrip(float ax, float ay, float areaX, float area, float dx, float dy, out float x, out float y)
+        {
+            float reach = _set.Reach, side = 2f * reach;
+            if (Rng.NextDouble() * area < areaX)
+            {
+                float into = (float)Rng.NextDouble() * ax;
+                x = dx > 0f ? _centre.X + reach - into : _centre.X - reach + into;
+                y = _centre.Y + ((float)Rng.NextDouble() * 2f - 1f) * reach;
+            }
+            else
+            {
+                float into = (float)Rng.NextDouble() * ay;
+                y = dy > 0f ? _centre.Y + reach - into : _centre.Y - reach + into;
+                x = (dx > 0f ? _centre.X - reach : _centre.X - reach + ax) + (float)Rng.NextDouble() * (side - ax);
             }
         }
 
