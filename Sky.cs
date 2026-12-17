@@ -3956,6 +3956,7 @@ float4 PSVolumeCopy(VOut i) : SV_Target
             ConditionsCard.Shaders(into);
             CloudMaps.Shaders(into);
             CloudShade.Shaders(into);
+            MoonShaders(into);              // (the shadows by moonlight: MoonShadow.cs, SkyMoon.cs)
             Borders.Shaders(into);          // (the view of where one way of drawing ends and the next begins: Borders.cs)
             CloudDraw.Shaders(into);        // (the new drawing of the cloud: the near rays, the map and the cut, CloudDraw.cs)
         }
@@ -4973,7 +4974,8 @@ float4 PSVolumeCopy(VOut i) : SV_Target
 
                 ShaderResourceView maps = ShadowMaps;
                 Buffer mapSettings = ShadowSettings;
-                bool mapped = maps != null && mapSettings != null && !maps.IsDisposed && !mapSettings.IsDisposed;
+                // (At night they may be drawn towards a moon: MoonShadow.cs. Then they say nothing of the sun, which is down for everything they reach.)
+                bool mapped = maps != null && mapSettings != null && !maps.IsDisposed && !mapSettings.IsDisposed && !MoonShadow.Holds;
                 Constants data = FrameConstants(centre, camera, groundRadius, topRadius, sun, view, projection, exact, scale, turn, nudgeX, nudgeY, smallWide, smallTall, moved, stirred, shaded, cloud, mapped,
                     nearKnown, nearMiddle, nearEast, nearNorth, nearLevel);
 
@@ -8640,6 +8642,7 @@ private static readonly int[][] PixelOrder = MakeOrders(8);
             CloudMaps.Release();
             CloudShade.Release();
             Borders.Release();
+            MoonCloudRelease();
             CloudCells.Clear();
             ConditionsCard.Release();
             TestBehindDone();

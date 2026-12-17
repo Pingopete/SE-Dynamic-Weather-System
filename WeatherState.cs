@@ -339,6 +339,8 @@ namespace WeatherSurfaces
         public static float Overcast;
         public static float AmbientDim = 1f;
         public static string OvercastStatus = "Overhead: not known yet.";
+        public static bool MoonShadows = true;          // at night a planet or a moon in the sky throws shadows (MoonShadow.cs)
+        public static float MoonShadowStrength = 1f;    // how dark they are: 1 none of its light is left in them
         public static float CloudGroundShadow = 1f;   // how dark cloud shadow on the ground is
         public static float CloudRays = 1.4681f;         // shafts of light and shadow in the air under the cloud
         public static float CloudHaze = 2.0742f;         // how much the air between pales far cloud

@@ -878,6 +878,17 @@ namespace WeatherSurfaces
             AddSlider(ref y, "Overcast dimming", 0f, 1f, 2, () => WeatherState.CloudOvercast, v => WeatherState.CloudOvercast = v, 1f, null,
                 "How much thick cloud overhead dims the light of the sky on everything near you: the soft light that fills the shade, not the sun. It does nothing under a clear or lightly clouded sky. It comes in as the model's cloud where you are passes about a third cover, is full at about four fifths or wherever it rains, and eases in and out over a few seconds. At 1, full overcast leaves 15% of the sky's light. The line at the bottom of this page says what it is doing now.");
 
+            AddSection(ref y, "Shadows by moonlight");
+            AddToggle(ref y, "Shadows by moonlight", () => WeatherState.MoonShadows, v => WeatherState.MoonShadows = v,
+                "On: at night the light of a planet or a moon in the sky throws shadows, of ships, blocks, people, trees and hills, and cloud dims it. The game's own shadow maps, which it draws all night for a sun that is down, are drawn towards the moon instead, so it costs little; the sun itself is not touched. They are turned only once the sun is well down for everything near you, some 15 to 30 degrees, and go back to it before it can be seen again. In the dusk between, the shadows are found in a simpler way: blocks within 150 m, hills, and small things close to you. Off: moonlight goes through everything.");
+            AddSlider(ref y, "Strength of shadows by moonlight", 0f, 1f, 2, () => WeatherState.MoonShadowStrength, v => WeatherState.MoonShadowStrength = v, 1f, null,
+                "How dark those shadows are. At 1 none of the moon's light is left in them, as it is in life: what light there is in them comes from the rest of the sky. Lower lets some of it through.");
+            MyGuiControlLabel moonLine = Label(string.Empty, new Vector2(Left, y), 0.48f, "White");
+            moonLine.OriginAlign = MyGuiDrawAlignEnum.HORISONTAL_LEFT_AND_VERTICAL_TOP;
+            Add(moonLine);
+            _readouts.Add(new ReadoutBinding(moonLine, () => "Shadows by moonlight: " + MoonShadow.Status));
+            y += 0.03f;
+
             AddSection(ref y, "Light and shadow in the air");
             AddToggle(ref y, "Air grid", () => WeatherState.AirGrid, v => WeatherState.AirGrid = v,
                 "On: the air, with its haze and the shafts of light and shadow in it, is worked out once each frame for a coarse grid that fills your view, from the light volume, and every pixel reads it from there, blended smoothly. There is no grain in it, so none to smooth away, and nothing of it is joined across the outlines of things. Off: the air is walked afresh along every line of sight, as before. Needs the light volume above, and our own air (Atmosphere). The line under these settings says how the grid is laid out.", Faults.AirGrid);

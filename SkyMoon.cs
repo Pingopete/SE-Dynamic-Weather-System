@@ -1,0 +1,150 @@
+using System;
+using System.Collections.Generic;
+using SharpDX.Direct3D;
+using SharpDX.Direct3D11;
+using SharpDX.DXGI;
+using VRageMath;
+using Device = SharpDX.Direct3D11.Device;
+
+namespace WeatherSurfaces
+{
+    // What cloud and hills leave of the light of a planet or a moon at night (Shaders\MoonCloud.hlsl), for the shadows it throws
+    // (MoonShadow.cs). The same way as Shadow does it for the sun, with the moon in the sun's place, and without the light volume.
+    internal static unsafe partial class Sky
+    {
+        private static Texture2D _moonCloud;
+        private static RenderTargetView _moonCloudTarget;
+        private static ShaderResourceView _moonCloudView;
+        private static PixelShader _moonCloudShader;
+        private static System.Threading.Tasks.Task _moonCloudMaking;
+        private static int _moonCloudWide, _moonCloudTall;
+
+        private static string MoonCloudText => NewText + "\n" + ShaderText.Get("MoonCloud.hlsl");
+
+        internal static void MoonShaders(List<string[]> into)
+        {
+            into.Add(new[] { MoonCloudText, "PSMoonCloud", "ps_5_0" });
+            MoonShadow.Shaders(into);
+        }
+
+        /// <summary>
+        /// Works it out for the picture `depth` is of, half as wide, and plays it into `game`. Null while there is no weather to ask (a moon
+        /// without air, the cloud drawing stopped or not yet set up): the shadow then goes without cloud and far hills. `hills`: ask about them.
+        /// </summary>
+        internal static ShaderResourceView MoonCloud(Device device, DeviceContext game, ShaderResourceView depth, Vector3 moon, Matrix view, Matrix projection, int wide, int tall, bool hills)
+        {
+            if (Faults.Clouds.Stopped || !WeatherState.SkyModel || WeatherState.SkyShow != 0 || InPlanetsSky(Planets.Now) || FarPlanets.Ours <= 0f)
+                return null;
+
+            lock (Gate)
+            {
+                if (!ReferenceEquals(device, _device) || _puffView == null || _shadeContext == null)
+                    return null;
+                int version = -1;
+                if (!WeatherMap.Read(null, ref version, out Vector3D centre, out float groundRadius, out float lowRadius, out Vector3 sun))
+                    return null;
+                if (_moonCloudMaking == null)
+                {
+                    _moonCloudMaking = System.Threading.Tasks.Task.Run(() =>
+                    {
+                        string failed = ShaderBin.CompileEach(new List<string[]> { new[] { MoonCloudText, "PSMoonCloud", "ps_5_0" } });
+                        if (failed != null)
+                            throw new InvalidOperationException(failed);
+                    });
+                }
+
+                if (!_moonCloudMaking.IsCompleted)
+                    return null;
+                if (_moonCloudMaking.IsFaulted)
+                {
+                    string failed = _moonCloudMaking.Exception?.GetBaseException().Message;
+                    _moonCloudMaking = null;
+                    throw new InvalidOperationException("the shader for cloud before the moon would not build: " + failed);
+                }
+
+                if (_moonCloudShader == null)
+                {
+                    using (ShaderBin.Built built = ShaderBin.Compile(MoonCloudText, "PSMoonCloud", "ps_5_0"))
+                        _moonCloudShader = new PixelShader(device, built.Bytecode);
+                }
+
+                int smallWide = (wide + 1) / 2, smallTall = (tall + 1) / 2;
+                if (_moonCloud == null || smallWide != _moonCloudWide || smallTall != _moonCloudTall)
+                {
+                    Dispose(ref _moonCloudView);
+                    Dispose(ref _moonCloudTarget);
+                    Dispose(ref _moonCloud);
+                    Target(device, smallWide, smallTall, Format.R8G8B8A8_UNorm, out _moonCloud, out _moonCloudTarget, out _moonCloudView);
+                    _moonCloudWide = smallWide;
+                    _moonCloudTall = smallTall;
+                }
+
+                Vector3D camera = ShelterFeed.CameraNow;
+                Frame frame = GameFrame(centre, camera, groundRadius, lowRadius, moon, view, projection);
+                frame.ShadowOnly = true;
+                Constants data = Pack(Resolved.Fresh(), ref frame, null);
+                Surroundings(ref data, camera);
+                NewPack(Resolved.Now, ref data, false);
+                data.Shift = new Vector4(hills ? 1f : 0f, 0f, 1f / smallWide, 1f / smallTall);
+
+                DeviceContext context = _shadeContext;
+                try
+                {
+                    GpuTime.Open(context);
+                    context.UpdateSubresource(ref data, _shadeConstants);
+                    context.InputAssembler.PrimitiveTopology = PrimitiveTopology.TriangleList;
+                    context.InputAssembler.InputLayout = null;
+                    context.VertexShader.Set(_vs);
+                    context.Rasterizer.State = _raster;
+                    context.Rasterizer.SetViewport(0, 0, smallWide, smallTall);
+                    context.OutputMerger.SetDepthStencilState(_noDepth);
+                    context.OutputMerger.SetBlendState(null);
+                    context.OutputMerger.SetRenderTargets(_moonCloudTarget);
+                    PixelShaderStage stage = context.PixelShader;
+                    stage.SetConstantBuffer(0, _shadeConstants);
+                    stage.SetSampler(0, _round);
+                    stage.SetSampler(1, _exact);
+                    stage.SetSampler(2, _tile);
+                    stage.SetSampler(3, _smooth);
+                    stage.SetShaderResource(0, _mapView);
+                    stage.SetShaderResource(1, depth);
+                    stage.SetShaderResource(2, _puffView);
+                    stage.SetShaderResource(9, _liftView);
+                    stage.SetShaderResource(10, _blueView);
+                    stage.SetShaderResource(26, _keptView);
+                    stage.SetShaderResource(27, _nearView);
+                    CloudMaps.Bind(stage);      // (as the last frame's drawing left them)
+                    stage.Set(_moonCloudShader);
+                    context.Draw(3, 0);
+                    GpuTime.Close(context, "cloud and hills before the moon");
+                    context.ClearState();
+                    using (CommandList commands = context.FinishCommandList(false))
+                        game.ExecuteCommandList(commands, true);
+                }
+                catch
+                {
+                    // (Whatever was already recorded is thrown away: this context is the sun's cloud shadow's too.)
+                    try
+                    {
+                        context.ClearState();
+                        using (context.FinishCommandList(false)) { }
+                    }
+                    catch { }
+
+                    throw;
+                }
+
+                return _moonCloudView;
+            }
+        }
+
+        private static void MoonCloudRelease()
+        {
+            Dispose(ref _moonCloudView);
+            Dispose(ref _moonCloudTarget);
+            Dispose(ref _moonCloud);
+            Dispose(ref _moonCloudShader);
+            _moonCloudMaking = null;
+        }
+    }
+}

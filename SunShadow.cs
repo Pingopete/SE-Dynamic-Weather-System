@@ -191,6 +191,8 @@ namespace WeatherSurfaces
                 if (!Visor.Camera(out Matrix view, out Matrix projection))
                     return;
 
+                // (Before the cloud's shadow: while the maps are the moon's it writes the picture of where the sun reaches anew.)
+                MoonShadow.Draw(ShelterFeed.CurrentDevice(), context, mask, view, projection);
                 Sky.Shadow(ShelterFeed.CurrentDevice(), context, mask, view, projection);
                 if (!_told)
                 {
