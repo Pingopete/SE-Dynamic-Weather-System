@@ -38,7 +38,7 @@ Texture2D<float4> OneA : register(t70);         // the whole line: light, how mu
 Texture2D<float4> OneB : register(t71);         // where its cloud is, each times how much that body hides: the first body's beginning and middle, the rest's beginning and middle
 Texture2D<float4> OneC : register(t72);         // the first body by itself: light, how much it hides
 Texture2D<float4> OneD : register(t73);         // r: what share of the air on the line is in front of the cloud, times g, how much that counts for; b, a: how bright it shows on the screen before something dark, before something bright
-Texture2D<float> OneE : register(t74);           // how much of the map's far cloud shows past this line's near cloud: what is left to see where the map begins, times the share of the map that is there (NearGives)
+Texture2D<float4> OneE : register(t74);         // how much of the map's far cloud shows past this line's near cloud: what is left to see where the map begins, times the share of the map that is there (NearGives): r where the furthest of the photographs round about begins, g where the nearest does; b: what this line kept between the two
 Texture2D<float4> OneF : register(t75);         // r: 1000 over how far off its first cloud is (0: none); g: by how many pixels it missed the nearest cloud it went past; b: 1000 over how far off the first cloud is that it met or went close by (0: none); a: how far off what was foretold was
 Texture2D<float2> OneSolids : register(t76);    // what the game drew, tile by tile, in the game's own numbers (more: nearer; 0: nothing): r the furthest, g the nearest
 Texture2D<uint> OneCuts : register(t77);        // which squares were cut
@@ -57,7 +57,7 @@ Texture2D<float4> ToldA : register(t90);
 Texture2D<float4> ToldB : register(t91);
 Texture2D<float4> ToldC : register(t92);
 Texture2D<float4> ToldD : register(t93);
-Texture2D<float> ToldE : register(t94);
+Texture2D<float4> ToldE : register(t94);
 Texture2D<float4> ToldF : register(t95);
 Texture2D<float4> WasF : register(t96);
 
@@ -66,8 +66,8 @@ RWTexture2D<float4> OneToB : register(u1);
 RWTexture2D<float4> OneToC : register(u2);
 RWTexture2D<float4> OneToD : register(u3);
 RWTexture2D<float4> OneToF : register(u4);
-RWTexture2D<float> OneToE : register(u5);           // (while the pictures are filled, CSOneSpread)
-RWTexture2D<float> OneToEWalk : register(u7);       // (the same picture, for the walk: u5 and u6 are the counts and the map's answers there)
+RWTexture2D<float4> OneToE : register(u5);          // (while the pictures are filled, CSOneSpread)
+RWTexture2D<float4> OneToEWalk : register(u7);      // (the same picture, for the walk: u5 and u6 are the counts and the map's answers there)
 RWStructuredBuffer<DrawEntry> DrawListTo : register(u6);
 RWByteAddressBuffer OneArgsTo : register(u7);
 
@@ -621,6 +621,7 @@ static float NearMiddle = 0.0;                                  // the middle of
 static float NearFine = 1.0;                                    // the walk's steps made so many times shorter on this line (the map's places: drawPace.w)
 static uint NearKind = 0;                                       // which kind of line this is: 0 a near ray, 1 a place of the map's photograph (near-far-plan.md 2.2)
 static float2 NearEnds = 0.0;                                   // its 1/S3 and 1/S1 (per metre; 0: no map, the near ray has all of the density)
+static float2 NearMost = 0.0;                                   // (a near ray) 1/S3 and 1/S1 of the photograph round about that begins the nearest; NearEnds are those of the one that begins the furthest
 static float NearRipe = 0.0;                                    // (a near ray) the share of the map's photographs that is there to draw with
 
 // The share of what is seen at t (metres from the camera) that a line of this kind keeps: the map's Over(t) for its places, the rest for a near ray where the map is ripe.
@@ -638,6 +639,8 @@ float NearShare(float t)
 
 static float NearHid = 0.0, NearBodyHid = 0.0;                  // how much of what is behind this line's kept share hides, so far; and as it stood when the second body began
 static float NearPast = 1.0;                                    // (a near ray) what is left to see where the map's share begins
+static float NearPastMost = 1.0;                                // the same where the nearest of the photographs round about begins
+static float NearTwice = 0.0;                                   // what this line kept that a photograph which begins the nearest has as well
 static float NearAir = 0.0;                                     // the air in front of what it kept, added up by how much of each step it kept
 
 // One step of the walk (CloudWalk.hlsl): `through` is left of what is behind before it, and it hides `stops` of that. Hands back this line's share of it.
@@ -648,6 +651,12 @@ float NearGives(float t, float through, float stops, float3 airLit)
     NearAir += kept * dot(airLit, OneWeigh);
     [flatten] if (Over(t, NearEnds) <= 0.0)
         NearPast = through * (1.0 - stops);
+    [flatten] if (NearKind == 0 && NearMost.x > 0.0)
+    {
+        float most = Over(t, NearMost);
+        NearTwice += through * stops * max(most - Over(t, NearEnds), 0.0);
+        NearPastMost = most <= 0.0 ? through * (1.0 - stops) : NearPastMost;
+    }
     return share;
 }
 

@@ -289,7 +289,7 @@ namespace WeatherSurfaces
                 {
                     if (only >= 0 && n != only) continue;
                     // (4: E, how much of the map's far cloud shows past the near one, one number.)
-                    l.Tex[n] = new Texture2D(device, Of(across, down, n == 1 ? Format.R32G32B32A32_Float : n == 4 ? Format.R16_Float : Format.R16G16B16A16_Float, BindFlags.ShaderResource | BindFlags.UnorderedAccess));
+                    l.Tex[n] = new Texture2D(device, Of(across, down, n == 1 ? Format.R32G32B32A32_Float : Format.R16G16B16A16_Float, BindFlags.ShaderResource | BindFlags.UnorderedAccess));
                     l.See[n] = new ShaderResourceView(device, l.Tex[n]);
                     l.To[n] = new UnorderedAccessView(device, l.Tex[n]);
                 }

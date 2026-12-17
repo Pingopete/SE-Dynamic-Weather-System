@@ -8,7 +8,7 @@
 
 // ---- the walk, along the lines of the list ----
 
-struct OneAnswers { float4 a; float4 b; float4 c; float4 d; float4 f; float e; };
+struct OneAnswers { float4 a; float4 b; float4 c; float4 d; float4 f; float4 e; };
 
 RWByteAddressBuffer NearCounts : register(u5);       // Sums: for each kind, lines, looks and lines that came to the most looks (words 0 to 2 near rays, 3 to 5 the map's places)
 RWStructuredBuffer<uint4> ShotOut : register(u6);    // the map's places' answers, packed: slot x 5,184 + place
@@ -54,6 +54,7 @@ OneAnswers OneAsked(DrawEntry ask, uint2 corner)
     NearFine = 1.0;
     NearEnds = cut.xy;
     NearRipe = cut.z;
+    NearMost = CutNearest(corner * step - oneGrid.xy);
     [flatten] if (cut.z >= 0.999 && cut.y > 0.0)
         OneTo = min(OneTo > 0.0 ? OneTo : 1e9, 1.0 / cut.y);
     OneReach = step * oneRule.w;
@@ -89,7 +90,7 @@ OneAnswers OneAsked(DrawEntry ask, uint2 corner)
     r.d = float4(share * counts, counts, shown);
     r.f = float4(OneFaceAt > 0.0 ? 1000.0 / OneFaceAt : 0.0, min(OneNearBy / oneRule.w, 1000.0), OneNearFrom > 0.0 ? 1000.0 / max(OneNearFrom, 1.0) : 0.0, lots ? 1.0 : off);      // (two lots: a ray stands here; how far off the foretelling was is reckoned when the pictures are filled)
     // (Nothing of the map's where it is not ripe: this line has kept all of the cloud then.)
-    r.e = saturate((NearPast - 0.02) / 0.98) * NearRipe;
+    r.e = float4(saturate((float2(NearPast, NearPastMost) - 0.02) / 0.98), NearHides(NearTwice), 0.0) * NearRipe;
     return r;
 }
 

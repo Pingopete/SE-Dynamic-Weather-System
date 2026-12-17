@@ -25,7 +25,7 @@ namespace WeatherSurfaces
         public const int CutStep = 16;              // pixels from one corner of Cut to the next
 
         // ---- slots (texture registers of the new drawing's shaders; the near rays' own pictures are theirs, CloudDrawNear.hlsl) ----
-        public const int SlotList = 65, SlotMapShots = 66, SlotCut = 67, SlotFarLight = 68, SlotFarDistance = 69;
+        public const int SlotList = 65, SlotMapShots = 66, SlotCut = 67, SlotFarLight = 68, SlotFarDistance = 69, SlotCutNearest = 98;
         public const int ConstantsSlot = 8;         // DrawConstants, b8
 
         // ---- fault parts (Faults.cs) ----

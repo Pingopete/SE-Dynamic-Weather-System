@@ -148,7 +148,7 @@ bool MapPixel(MapLeaf l, float4 at, float2 size, out float3 d, out float tb, out
 
 // ---------------------------------------------------------------- the far picture
 
-struct MapFarOut { float4 light : SV_Target0; float2 dist : SV_Target1; };
+struct MapFarOut { float4 light : SV_Target0; float4 dist : SV_Target1; };       // (dist: hides x first, hides x middle, where this pixel's photograph begins (1000/S3) x weight, weight)
 
 MapFarOut PSFar(MapV i)
 {
@@ -167,6 +167,7 @@ MapFarOut PSFar(MapV i)
     // at the place that cloud stood when it was taken, carried by the wind since. One round is enough.
     bool any;
     float2 here = dirs ? MapPlace(l, d) - float2(l.layX, l.layY) + 4.0 : MapPlace(l, d * tb) - float2(l.layX, l.layY) + 4.0;
+    float begins = MapEnds(l, here - 4.0).x;
     float s = MapMiddle(l, here, 0.0, any);
     // Where the line meets no cloud at the ball, an outline may still slide over it: the distance of the cloud round about
     // (the second smaller copy, 4 x 4 places) says how far that outline has slid.
@@ -186,13 +187,15 @@ MapFarOut PSFar(MapV i)
     o.light = float4(colour, A.a) * w;
     // Kilometres from the camera now: ball distances are in front of the ball along the line, directions from the camera.
     float2 fromNow = dirs ? B.yx : tb * A.a - B.yx;
-    o.dist = fromNow * w * 0.001;
+    o.dist = float4(fromNow * w * 0.001, begins * w, w);
     return o;
 }
 
 // ---------------------------------------------------------------- the cut on its lattice
 
-float4 PSCut(MapV i) : SV_Target0
+struct MapCutOut { float4 cut : SV_Target0; float4 most : SV_Target1; };        // (most: 1000/S3, 1000/S1 and the same two less than nothing, of which the card keeps the greatest: the nearest beginning of them all, and the furthest)
+
+MapCutOut PSCut(MapV i)
 {
     MapLeaf l = MapLeaves[i.n];
     float3 d;
@@ -204,7 +207,10 @@ float4 PSCut(MapV i) : SV_Target0
         discard;
     // 1/S3 and 1/S1 at the photograph's four corners, between them by the place (as places, carried with the photograph).
     float2 ends = MapEnds(l, MapPlace(l, MapDirs(l) ? d : d * tb) - float2(l.layX, l.layY));
-    return w * float4(ends, l.ripe, 1.0);
+    MapCutOut o;
+    o.cut = w * float4(ends, l.ripe, 1.0);
+    o.most = float4(ends, -ends);
+    return o;
 }
 
 // ---------------------------------------------------------------- putting photographs down

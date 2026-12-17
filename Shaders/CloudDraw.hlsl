@@ -78,6 +78,16 @@ float4 CutAt(float2 px)
     return float4(c.xy * 0.001, saturate(c.z), 1.0);
 }
 
+// The nearest 1000/S3, 1000/S1 of the photographs round about a corner (DrawCut has the furthest): the same where they all begin alike.
+Texture2D<float2> DrawCutNearest : register(t98);
+
+float2 CutNearest(float2 px)
+{
+    [branch] if (cutUse.z < 0.5)
+        return 0.0;
+    return DrawCutNearest.SampleLevel(Smooth, (px / drawGrid.z + 0.5) / drawGrid.xy, 0) * 0.001;
+}
+
 // The map's answer at a place (5.4), packed as CSNear writes it into ShotOut and PSShot reads it.
 //   x = f16(sums.x + 0.14 sums.z saturate(4 noon)) | f16(sums.y) << 16;   y = f16(sums.w) | f16(hides) << 16
 //   z = f16(hides x middle km) | f16(hides x first km) << 16;              w = 1 written and finite, 2 capped at DrawLooksMost, 0 empty

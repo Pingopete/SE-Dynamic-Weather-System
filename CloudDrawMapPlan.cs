@@ -175,7 +175,7 @@ namespace WeatherSurfaces
         /// <summary>How long each step of the last plan took (for the checks).</summary>
         public string Phases = "";
 
-        private struct Want { public long Key; public Node Node; public bool Dirs, Net; public double Share, Dist, C; public Shot Own; public bool Counts; }
+        private struct Want { public long Key; public Node Node; public bool Dirs, Net; public double Share, Dist, C; public Shot Own; public double Good; }
         private struct Cand { public long Key; public Node Node; public bool Dirs; public double Wrong, Order, Dist, Age; }
 
         public MapPlan()
@@ -599,10 +599,15 @@ namespace WeatherSurfaces
 
         private bool Counts(Shot s, Node n, bool dirs, double dist)
         {
-            if (s == null) return false;
-            double slid;
-            Judge(s, n, dirs, dist, out slid);
-            return slid <= MostSlide;
+            return Good(s, n, dirs, dist) > 0;
+        }
+
+        private double Good(Shot s, Node n, bool dirs, double dist)
+        {
+            if (s == null) return 0;
+            double good;
+            Judge(s, n, dirs, dist, out good);
+            return good;
         }
 
         private double Tops(Vector3D dir) => _v.Tops != null ? _v.Tops(dir * _rp) : 0.25 * _v.Depth;
@@ -610,12 +615,15 @@ namespace WeatherSurfaces
         /// <summary>
         /// How wrong a leaf is in pixels if it is left with this photograph (5.2), and how many places its content has slid
         /// since (the wind, and the parallax of its highest cloud; for directions the flow past what was laid ahead): past
-        /// six it no longer counts, since beyond its edge it smears into streaks.
+        /// six it no longer counts, since beyond its edge it smears into streaks. `good`: 1 as long as it can be drawn with, 0 when it no longer counts; it goes from one to the other as the
+        /// camera goes on, never at once, so that the near rays take the leaf over bit by bit and have found their squares there before they draw it alone.
         /// </summary>
-        private double Judge(Shot s, Node n, bool dirs, double dist, out double slid)
+        private double Judge(Shot s, Node n, bool dirs, double dist, out double good)
         {
+            double slid;
             double age = _v.Time - s.Taken, u = 1.5 * Math.Max(1, _v.Rate), t = Math.Max(dist, 1);
-            Vector3D moved = _v.Camera - s.Ck;
+            // (Past cloud that the wind carries, a photograph of directions has gone by as much less as the cloud has gone with it.)
+            Vector3D moved = _v.Camera - s.Ck - (dirs ? s.Wind * age : Vector3D.Zero);
             Vector3D line = dirs ? n.N : (n.N * _rp - _v.Camera) / t;
             double along = Vector3D.Dot(moved, line), across = Math.Sqrt(Math.Max(0, moved.LengthSquared() - along * along));
             // The highest cloud over the leaf, as far in front of the ball along the line as it stands: a flat line meets it
@@ -632,18 +640,22 @@ namespace WeatherSurfaces
             if (dirs)
             {
                 double laid = Math.Sqrt(s.LayX * s.LayX + s.LayY * s.LayY), flowed = across / t / n.PlaceAngle;
-                slid = Math.Max(0, flowed - laid) + wind / Math.Max(1, n.PlaceAngle * t);
+                slid = Math.Max(0, flowed - laid);
                 wrong = Math.Max(wrong, 64 * flowed / (2 * (Edge + laid)));
             }
             else slid = (h * across / t + wind) / s.G;
             // Taken when the map began much nearer than it does now (the camera has sped up since): it holds cloud that goes by too fast to be shown from a photograph. Laid on all
             // the same, the top of a deck close by went to pieces in level slabs for a second after a start (16 December). The near rays have it until it is taken again.
-            if (_v.Cut && slid <= MostSlide)
+            good = Math.Max(0, Math.Min(1, (MostSlide - slid) / (0.25 * MostSlide)));
+            if (_v.Cut && good > 0)
             {
                 double s3, s1, began = 0;
                 EndsAt(dirs ? n.N : line, out s3, out s1);
                 for (int i = 0; i < 8; i += 2) began += (s.Ends[i] - _v.Camera).Length();
-                if (began * 0.25 < NearerThan * s3) slid = 1e9;
+                double nearer = began * 0.25 / Math.Max(s3, 1);
+                good = Math.Min(good, Math.Max(0, Math.Min(1, (nearer - 0.8 * NearerThan) / (0.4 * NearerThan))));
+                // (And it is taken again before it comes to that.)
+                wrong = Math.Max(wrong, 8 * Math.Min(1, (1.6 * NearerThan - nearer) / (0.4 * NearerThan)));
             }
             return wrong;
         }
@@ -665,11 +677,11 @@ namespace WeatherSurfaces
                 double wrong;
                 int up = 0;
                 w.Own = own;
-                double slid = 1e9, judged = 0;
-                if (own != null) judged = Judge(own, w.Node, w.Dirs, w.Dist, out slid);
-                w.Counts = slid <= MostSlide;
+                double good = 0, judged = 0;
+                if (own != null) judged = Judge(own, w.Node, w.Dirs, w.Dist, out good);
+                w.Good = good;
                 _want[i] = w;
-                if (w.Counts) wrong = judged;
+                if (good > 0) wrong = judged;
                 else
                 {
                     wrong = 64;
@@ -682,7 +694,7 @@ namespace WeatherSurfaces
                         double off;
                         if (k.Shot == null) continue;
                         double late = Judge(k.Shot, k, w.Dirs, w.Dist, out off);
-                        if (off <= MostSlide) { wrong = 0.7 * (1 << up) + late; break; }
+                        if (off > 0) { wrong = 0.7 * (1 << up) + late; break; }
                     }
                     if (wrong >= 64) up = 99;
                 }
@@ -786,10 +798,6 @@ namespace WeatherSurfaces
             else if (old != null) { if (old.Was != null) { Free(old.Was); old.Was = null; } Free(old); }
             if (old != null) s.Interval = _v.Time - old.Taken;
             Corners(s, c.Node, c.Dirs);
-            // A new photograph comes in over the old one (Put) only while both begin at much the same distance. Where the camera's speed has changed between the two, one of them
-            // may hold a cloud that the other leaves to the near rays; the near rays can stand only for one distance at a time, and for the 0.12 s of the change
-            // neither had that cloud: whole leaves of it went pale and see-through, one after another (found 16 December, a start from standing to 300 m/s).
-            if (s.Was != null && !SameEnds(s, s.Was)) { Free(s.Was); s.Was = null; }
             s.LayX = (float)(s.WentX - Math.Round(s.WentX));
             s.LayY = (float)(s.WentY - Math.Round(s.WentY));
             if (c.Dirs) LayAhead(s, c.Node, c.Dist);
@@ -802,17 +810,6 @@ namespace WeatherSurfaces
 
         /// <summary>A photograph is drawn with as long as it begins no nearer than this share of where the map begins now: what it holds slides by two pixels and not one in its time.</summary>
         private const double NearerThan = 0.5;
-
-        private bool SameEnds(Shot a, Shot b)
-        {
-            Vector3D blown = b.Wind * (_v.Time - b.Taken);
-            for (int i = 0; i < 8; i++)
-            {
-                double now = (a.Ends[i] - _v.Camera).Length(), was = (b.Ends[i] + blown - _v.Camera).Length();
-                if (now > 1.25 * was || was > 1.25 * now) return false;
-            }
-            return true;
-        }
 
         // S3 and S1 at a photograph's four corners, kept as places: the point S along the corner's line from the camera then.
         private void Corners(Shot s, Node n, bool dirs)
@@ -877,27 +874,29 @@ namespace WeatherSurfaces
                 if (w.Net) { if (w.Node.Shot != null) w.Node.Shot.Seen = _frame; continue; }     // the net is photographed and kept, not laid: it stands as an ancestor
                 Shot own = w.Node.Shot;
                 // (What was taken in this frame counts; what counted before is still the same photograph unless it was replaced.)
-                if (own != null && (own == w.Own ? w.Counts : own.Taken == _v.Time)) { Put(w.Key, w.Node, own, 0); continue; }
+                if (own != null && (own == w.Own ? w.Good > 0 : own.Taken == _v.Time)) { Put(w.Key, w.Node, own, 0, own == w.Own ? w.Good : 1); continue; }
                 // Its four children, if all have one.
                 if (!w.Net && LevelOf(w.Key) < 24)
                 {
-                    bool all = true;
-                    for (int k = 0; k < 4 && all; k++) { Node ch = Kid(w.Node, k); all = Counts(ch.Shot, ch, w.Dirs, w.Dist); }
-                    if (all && Count + 4 <= MostLeaves)
+                    double all = 1;
+                    for (int k = 0; k < 4 && all > 0; k++) { Node ch = Kid(w.Node, k); all = Math.Min(all, Good(ch.Shot, ch, w.Dirs, w.Dist)); }
+                    if (all > 0 && Count + 4 <= MostLeaves)
                     {
-                        for (int k = 0; k < 4; k++) { Node ch = Kid(w.Node, k); Put(ch.Key, ch, ch.Shot, 1); }
+                        for (int k = 0; k < 4; k++) { Node ch = Kid(w.Node, k); Put(ch.Key, ch, ch.Shot, 1, all); }
                         continue;
                     }
                 }
                 // The nearest ancestor that has one.
                 Node a = w.Node;
                 Shot got = null;
+                double still = 0;
                 while (a.Parent != null)
                 {
                     a = a.Parent;
-                    if (Counts(a.Shot, a, w.Dirs, w.Dist)) { got = a.Shot; break; }
+                    still = Good(a.Shot, a, w.Dirs, w.Dist);
+                    if (still > 0) { got = a.Shot; break; }
                 }
-                if (got != null) { got.Seen = _frame; Record(ref Leaves[Count++], w.Key, w.Node, got, 1f, 2); }
+                if (got != null) { got.Seen = _frame; Record(ref Leaves[Count++], w.Key, w.Node, got, 1f, 2, still); }
                 else Record(ref Leaves[Count++], w.Key, w.Node, null, 1f, 3);
                 }
                 finally { Ripen(w.Node, first); }
@@ -916,10 +915,10 @@ namespace WeatherSurfaces
             n.RipeSeen = _frame;
             if (!ripe) { for (int k = first; k < Count; k++) Leaves[k].Ripe = 0; return; }
             double u = Math.Max(0.02, Math.Min(1, (_v.Time - n.RipeFrom) / RipeIn));
-            if (u < 1) for (int k = first; k < Count; k++) Leaves[k].Ripe = (float)u;
+            if (u < 1) for (int k = first; k < Count; k++) Leaves[k].Ripe *= (float)u;
         }
 
-        private void Put(long key, Node n, Shot s, int kind)
+        private void Put(long key, Node n, Shot s, int kind, double good)
         {
             s.Seen = _frame;
             double since = _v.Time - s.Taken;
@@ -927,16 +926,16 @@ namespace WeatherSurfaces
             {
                 float w = (float)(since / ComeIn);
                 s.Was.Seen = _frame;
-                Record(ref Leaves[Count++], key, n, s.Was, 1 - w, kind);
-                Record(ref Leaves[Count++], key, n, s, w, kind);
+                Record(ref Leaves[Count++], key, n, s.Was, 1 - w, kind, good);
+                Record(ref Leaves[Count++], key, n, s, w, kind, good);
                 return;
             }
             if (s.Was != null && since >= ComeIn) { Free(s.Was); s.Was = null; }
-            Record(ref Leaves[Count++], key, n, s, 1f, kind);
+            Record(ref Leaves[Count++], key, n, s, 1f, kind, good);
         }
 
         // A record from the camera now. `s` null: a leaf with nothing yet (weight 0, ripe 0: the near rays draw it).
-        private void Record(ref MapLeaf m, long key, Node leaf, Shot s, float weight, int kind)
+        private void Record(ref MapLeaf m, long key, Node leaf, Shot s, float weight, int kind, double good = 1)
         {
             bool dirs = DirsOf(key);
             int face = FaceOf(key), level = LevelOf(key);
@@ -987,7 +986,7 @@ namespace WeatherSurfaces
             // (An ancestor more than one level coarser than the leaf is not ripe: its places stand four or more times wider apart than the
             // leaf wants, and laid over a deck it showed as a flat grey sheet with the near rays' cut in 16-pixel stairs above it (the gate,
             // 16 December: inside a deck's top at speed, before the map had filled). The near rays draw such a leaf until it has its own.)
-            m.Ripe = kind == 2 && level - pl > 1 ? 0 : 1;
+            m.Ripe = kind == 2 && level - pl > 1 ? 0 : (float)good;
             m.Kind = kind;
             m.Wind = (Vector3)s.Wind;
         }

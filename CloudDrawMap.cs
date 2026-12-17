@@ -51,7 +51,7 @@ namespace WeatherSurfaces
         private Texture2D _farLight, _farDistance;
         private RenderTargetView _farLightInto, _farDistanceInto;
         private int _width, _height;
-        private BlendState _add, _plain;
+        private BlendState _add, _addMost, _plain;
         private RasterizerState _leafRaster, _tileRaster;
         private readonly MapPlan.MapLeaf[] _shotRecords = new MapPlan.MapLeaf[MapPlan.MostShots];
 
@@ -148,6 +148,9 @@ namespace WeatherSurfaces
                     SourceAlphaBlend = BlendOption.One, DestinationAlphaBlend = BlendOption.One, AlphaBlendOperation = BlendOperation.Add, RenderTargetWriteMask = ColorWriteMaskFlags.All,
                 };
             _add = new BlendState(device, add);
+            // (The cut's second picture keeps the greatest of what is laid into it: PSCut.)
+            add.RenderTarget[1].BlendOperation = add.RenderTarget[1].AlphaBlendOperation = BlendOperation.Maximum;
+            _addMost = new BlendState(device, add);
             _plain = new BlendState(device, BlendStateDescription.Default());
             _leafRaster = new RasterizerState(device, new RasterizerStateDescription { CullMode = CullMode.Front, FillMode = FillMode.Solid, IsDepthClipEnabled = false });
             _tileRaster = new RasterizerState(device, new RasterizerStateDescription { CullMode = CullMode.None, FillMode = FillMode.Solid, IsDepthClipEnabled = false });
@@ -173,7 +176,7 @@ namespace WeatherSurfaces
                 Usage = ResourceUsage.Default, BindFlags = BindFlags.ShaderResource | BindFlags.RenderTarget,
             });
             _farLight = Picture(Format.R16G16B16A16_Float);
-            _farDistance = Picture(Format.R16G16_Float);
+            _farDistance = Picture(Format.R16G16B16A16_Float);
             _farLightInto = new RenderTargetView(_device, _farLight);
             _farDistanceInto = new RenderTargetView(_device, _farDistance);
             FarLight = new ShaderResourceView(_device, _farLight);
@@ -214,13 +217,13 @@ namespace WeatherSurfaces
             }
         }
 
-        /// <summary>Pass 3a: the leaves in view into Cut (adding up weight x (1000/S3, 1000/S1, ripe, 1)). The joiner fills what lacks (3b).</summary>
-        internal void Cut(DeviceContext c, RenderTargetView cut)
+        /// <summary>Pass 3a: the leaves in view into Cut (adding up weight x (1000/S3, 1000/S1, ripe, 1)). and into `most` the nearest and the furthest beginning of them. The joiner fills what lacks (3b).</summary>
+        internal void Cut(DeviceContext c, RenderTargetView cut, RenderTargetView most)
         {
             if (Plan.Count == 0) return;
             Pass(c, 0);
-            c.OutputMerger.SetRenderTargets(cut);
-            c.OutputMerger.SetBlendState(_add);
+            c.OutputMerger.SetRenderTargets(null, cut, most);
+            c.OutputMerger.SetBlendState(_addMost);
             c.Rasterizer.State = _leafRaster;
             // (Cut's pixel (i, j) is the window's corner (16 i, 16 j).)
             c.Rasterizer.SetViewport(0.5f, 0.5f, _width / 16f, _height / 16f);
@@ -300,6 +303,7 @@ namespace WeatherSurfaces
             Utilities.Dispose(ref _leaf);
             Utilities.Dispose(ref _tile);
             Utilities.Dispose(ref _cut);
+            Utilities.Dispose(ref _addMost);
             Utilities.Dispose(ref _far);
             Utilities.Dispose(ref _shot);
             Utilities.Dispose(ref _copy);

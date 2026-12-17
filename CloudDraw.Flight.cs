@@ -34,17 +34,17 @@ namespace WeatherSurfaces
             right = up = ahead = turn = 0.0;
             switch (flight)
             {
-                case 1:     // a ship: at rest, up to 100 m/s in three seconds, a little on, and stopped in two
-                    ahead = t < 0.5 ? 0.0 : t < 3.5 ? (t - 0.5) / 3.0 * 100.0 : t < 4.0 ? 100.0 : t < 6.0 ? (6.0 - t) / 2.0 * 100.0 : 0.0;
+                case 1:     // a ship: at rest, up to 100 m/s in two seconds, a little on, and stopped in one; at rest for the last seven tenths (245 pictures)
+                    ahead = t < 0.3 ? 0.0 : t < 2.3 ? (t - 0.3) / 2.0 * 100.0 : t < 2.6 ? 100.0 : t < 3.6 ? (3.6 - t) * 100.0 : 0.0;
                     break;
                 case 2:     // on foot: stands, walks, stands, looks round, runs
-                    ahead = t < 0.7 ? 0.0 : t < 2.2 ? 3.0 : t < 4.2 ? 0.0 : t < 5.5 ? 7.0 : 0.0;
-                    turn = t > 2.7 && t < 3.7 ? 35.0 : 0.0;
+                    ahead = t < 0.4 ? 0.0 : t < 1.4 ? 3.0 : t < 2.8 ? 0.0 : t < 3.8 ? 7.0 : 0.0;
+                    turn = t > 1.6 && t < 2.6 ? 35.0 : 0.0;
                     break;
                 case 3:     // with a jetpack: ahead at 10, at 30, to the side, up
-                    ahead = t < 1.0 ? 10.0 : t < 2.0 ? 10.0 + 20.0 * (t - 1.0) : t < 2.7 ? 30.0 : t < 3.4 ? (3.4 - t) / 0.7 * 30.0 : 0.0;
-                    right = t < 3.0 ? 0.0 : t < 3.5 ? (t - 3.0) * 40.0 : t < 4.2 ? 20.0 : t < 4.6 ? (4.6 - t) / 0.4 * 20.0 : 0.0;
-                    up = t < 4.4 ? 0.0 : t < 4.9 ? (t - 4.4) * 30.0 : 15.0;
+                    ahead = t < 0.7 ? 10.0 : t < 1.4 ? 10.0 + 30.0 * (t - 0.7) : t < 1.9 ? 31.0 : t < 2.4 ? (2.4 - t) * 62.0 : 0.0;
+                    right = t < 2.1 ? 0.0 : t < 2.6 ? (t - 2.1) * 40.0 : t < 3.0 ? 20.0 : t < 3.4 ? (3.4 - t) * 50.0 : 0.0;
+                    up = t < 3.2 ? 0.0 : t < 3.7 ? (t - 3.2) * 30.0 : 15.0;
                     break;
                 case 4:     // carried off 6 km at once after half a second, and flying on from there
                     ahead = t < 0.6 ? 0.0 : 40.0;
@@ -184,8 +184,9 @@ namespace WeatherSurfaces
 
         /// <summary>
         /// What a moving picture has wrong against the same one with a ray for every pixel, square by square (16 pixels wide), in steps of 255. The fault of one square is the mean of the one less the other;
-        /// it JUMPS when that changes by more than four steps from one picture to the next (what the cloud itself does is in both, and cancels), and it STANDS APART when it is more than six steps off the
-        /// middle one of the eight squares round it. Says both as squares to a thousand, on the average over the pictures and in the worst of them; and the same for each half second.
+        /// it JUMPS when that changes by more than four steps from one picture to the next (what the cloud itself does is in both, and cancels), and it STANDS APART when it is more than five steps off the
+        /// middle one of the eight squares round it, though the true picture is even there (all of those nine squares within twenty steps: among lumps every drawing that is softer than the truth stands
+        /// apart, today's too). Says both as squares to a thousand, on the average over the pictures and in the worst of them.
         /// </summary>
         internal static string FlightCompare(string truthPath, string seenPath, bool lines)
         {
@@ -197,7 +198,7 @@ namespace WeatherSurfaces
                 if (truth.Across != seen.Across || truth.Down != seen.Down)
                     return "not the same size";
                 int across = truth.Across, down = truth.Down, sx = across / 4, sy = down / 4, squares = sx * sy, pictures = 0;
-                float[] a = new float[across * down], b = new float[across * down], off = new float[squares], was = new float[squares], rough = new float[squares], round = new float[8];
+                float[] a = new float[across * down], b = new float[across * down], off = new float[squares], was = new float[squares], real = new float[squares], round = new float[8];
                 float[] fine = new float[across * down], fineWas = new float[across * down];
                 double jumps = 0, apart = 0, error = 0, shimmer = 0;
                 double most = 0, mostApart = 0;
@@ -215,11 +216,16 @@ namespace WeatherSurfaces
                     for (int y = 0; y < sy; y++)
                         for (int x = 0; x < sx; x++)
                         {
-                            float s = 0f;
+                            float s = 0f, r = 0f;
                             for (int j = 0; j < 4; j++)
                                 for (int i = 0; i < 4; i++)
+                                {
                                     s += fine[x * 4 + i + (y * 4 + j) * across];
+                                    r += a[x * 4 + i + (y * 4 + j) * across];
+                                }
+
                             off[x + y * sx] = s / 16f;
+                            real[x + y * sx] = r / 16f;
                         }
 
                     int jumped = 0, stood = 0;
@@ -230,11 +236,19 @@ namespace WeatherSurfaces
                             if (pictures > 0 && Math.Abs(off[n] - was[n]) > 4f) jumped++;
                             if (x == 0 || y == 0 || x == sx - 1 || y == sy - 1) continue;
                             int k = 0;
+                            float low = real[n], high = real[n];
                             for (int j = -1; j <= 1; j++)
                                 for (int i = -1; i <= 1; i++)
-                                    if (i != 0 || j != 0) round[k++] = off[n + i + j * sx];
+                                    if (i != 0 || j != 0)
+                                    {
+                                        round[k++] = off[n + i + j * sx];
+                                        low = Math.Min(low, real[n + i + j * sx]);
+                                        high = Math.Max(high, real[n + i + j * sx]);
+                                    }
+
+                            if (high - low > 20f) continue;
                             Array.Sort(round);
-                            if (Math.Abs(off[n] - 0.5f * (round[3] + round[4])) > 6f) stood++;
+                            if (Math.Abs(off[n] - 0.5f * (round[3] + round[4])) > 5f) stood++;
                         }
 
                     double j1000 = jumped * 1000.0 / squares, s1000 = stood * 1000.0 / squares;

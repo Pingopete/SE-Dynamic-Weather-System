@@ -67,9 +67,9 @@ namespace WeatherSurfaces
             private static CloudDrawMap _map;
             private static Buffer _numbers;
             private static DrawConstants _k;
-            private static Texture2D _cutSum, _cut;
-            private static RenderTargetView _cutSumTo, _cutTo;
-            private static ShaderResourceView _cutSumSee, _cutSee;
+            private static Texture2D _cutSum, _cut, _cutMost, _cutNearest;
+            private static RenderTargetView _cutSumTo, _cutTo, _cutMostTo, _cutNearestTo;
+            private static ShaderResourceView _cutSumSee, _cutSee, _cutMostSee, _cutNearestSee;
             private static PixelShader _cutFill;
             private static int _cutWide, _cutTall, _wide, _tall;
             private static double _clock;
@@ -88,12 +88,67 @@ namespace WeatherSurfaces
             /// </summary>
             internal static void Moves(ref DrawFrame f, Vector3D moved, double passed, float speed)
             {
+                // The game moves the camera sixty times a second and the card draws at its own pace: from one picture to the next the camera has gone no step, or one, or two. Reckoned from one picture alone its
+                // speed jumped between nothing and twice what it was. Every photograph of the map taken in a frame `at rest` then began far too near, and in the next frame `at speed` was thrown away again, most
+                // of the map from one picture to the next (16 December, the owner's blocks). So the speed is that of the straight line which fits the camera's places of the last three tenths of a second.
                 double rate = MathHelper.Clamp(speed, 0f, 10f);
                 f.Seconds = Math.Min(passed, 0.25);
                 f.Rate = rate;
                 f.Jumped = passed > 0.5 || moved.LengthSquared() > 2000.0 * 2000.0;
-                f.Velocity = passed > 1e-4 && passed < 0.5 ? -moved / passed : Vector3D.Zero;
+                f.Velocity = Steady(-moved, passed, f.Jumped);
                 f.Wind = (Vector3D)CloudMaps.WindHere * rate;
+            }
+
+            private const int PlacesKept = 64;
+            private const double SpeedOver = 0.3;
+            private static readonly Vector3D[] _placeThen = new Vector3D[PlacesKept];
+            private static readonly double[] _timeThen = new double[PlacesKept];
+            private static int _places;
+            private static Vector3D _speed;
+
+            private static Vector3D Steady(Vector3D went, double passed, bool jumped)
+            {
+                if (passed <= 1e-4 && _places > 0 && !jumped)
+                    return _speed;
+                // (Carried off to another place, or a picture that took half a second: begun again, and until there is something to go by the speed stays what it was.)
+                if (jumped || _places == 0)
+                {
+                    _places = 1;
+                    _placeThen[0] = Vector3D.Zero;
+                    _timeThen[0] = 0.0;
+                    return _speed;
+                }
+
+                // (Places and times are kept as seen from the newest.)
+                int keep = 0;
+                for (int n = 0; n < _places; n++)
+                    if (_timeThen[n] - passed > -SpeedOver && _places - n < PlacesKept)
+                    {
+                        _placeThen[keep] = _placeThen[n] - went;
+                        _timeThen[keep++] = _timeThen[n] - passed;
+                    }
+
+                _placeThen[keep] = Vector3D.Zero;
+                _timeThen[keep++] = 0.0;
+                _places = keep;
+                if (_places < 4)
+                    return _places > 1 && _speed == Vector3D.Zero ? _placeThen[0] / _timeThen[0] : _speed;
+                double middle = 0.0, spread = 0.0;
+                Vector3D place = Vector3D.Zero, along = Vector3D.Zero;
+                for (int n = 0; n < _places; n++)
+                {
+                    middle += _timeThen[n] / _places;
+                    place += _placeThen[n] / _places;
+                }
+
+                for (int n = 0; n < _places; n++)
+                {
+                    double t = _timeThen[n] - middle;
+                    spread += t * t;
+                    along += (_placeThen[n] - place) * t;
+                }
+
+                return _speed = along / Math.Max(spread, 1e-9);
             }
 
             /// <summary>Whether the cloud is drawn the new way this frame.</summary>
@@ -162,16 +217,19 @@ namespace WeatherSurfaces
 
                 // 3: the cut. The map's leaves into the lattice, adding up; then made whole (PSCutFill).
                 c.ClearRenderTargetView(_cutSumTo, new SharpDX.Mathematics.Interop.RawColor4(0f, 0f, 0f, 0f));
+                c.ClearRenderTargetView(_cutMostTo, new SharpDX.Mathematics.Interop.RawColor4(0f, 0f, -2000f, -2000f));
                 if (_mapOn)
-                    MapPass(c, () => _map.Cut(c, _cutSumTo));
+                    MapPass(c, () => _map.Cut(c, _cutSumTo, _cutMostTo));
                 c.OutputMerger.SetBlendState(null);
-                c.OutputMerger.SetRenderTargets(_cutTo);
+                c.OutputMerger.SetRenderTargets(null, _cutTo, _cutNearestTo);
                 c.Rasterizer.SetViewport(0, 0, _cutWide, _cutTall);
                 c.PixelShader.Set(_cutFill);
                 c.PixelShader.SetConstantBuffer(DrawContract.ConstantsSlot, _numbers);
                 c.PixelShader.SetShaderResource(79, _cutSumSee);
+                c.PixelShader.SetShaderResource(80, _cutMostSee);
                 c.Draw(3, 0);
                 c.PixelShader.SetShaderResource(79, null);
+                c.PixelShader.SetShaderResource(80, null);
                 c.OutputMerger.SetRenderTargets((RenderTargetView)null);
 
                 // 4 to 6 and 12: the near rays, with the map's places at the head of their first lot (written by their CSNearDummy, as kind 1 entries).
@@ -256,6 +314,7 @@ namespace WeatherSurfaces
                 _nearRays.Show(c, on);
                 c.PixelShader.SetConstantBuffer(DrawContract.ConstantsSlot, on ? _numbers : null);
                 c.PixelShader.SetShaderResource(DrawContract.SlotCut, on ? _cutSee : null);
+                c.PixelShader.SetShaderResource(DrawContract.SlotCutNearest, on ? _cutNearestSee : null);
                 c.PixelShader.SetShaderResource(DrawContract.SlotFarLight, on && _mapOn ? _map.FarLight : null);
                 c.PixelShader.SetShaderResource(DrawContract.SlotFarDistance, on && _mapOn ? _map.FarDistance : null);
             }
@@ -265,6 +324,7 @@ namespace WeatherSurfaces
             {
                 c.ComputeShader.SetShaderResource(DrawContract.SlotMapShots, on && _mapOn ? _map.ShotsView : null);
                 c.ComputeShader.SetShaderResource(DrawContract.SlotCut, on ? _cutSee : null);
+                c.ComputeShader.SetShaderResource(DrawContract.SlotCutNearest, on ? _cutNearestSee : null);
                 c.ComputeShader.SetConstantBuffer(DrawContract.ConstantsSlot, on ? _numbers : null);
             }
 
@@ -316,11 +376,13 @@ namespace WeatherSurfaces
                         return false;
                     _map.Window(f.Width, f.Height);
                     _map.Lens(f.TanY);
+                    // (The photographs ride along with the cloud they show: the wind that carries the weather's maps, which is told for the middle of the nest. The same for all of them.)
+                    Vector3 wind = (Vector3)f.Wind;
                     var view = new MapPlan.View
                     {
                         Camera = f.CameraFromMiddle, Ahead = f.Ahead, Right = f.Right, Upward = f.Upward, Sun = f.Sun,
                         TanX = f.TanX, TanY = f.TanY, Width = f.Width, Height = f.Height, Low = f.Low, Depth = f.Depth,
-                        Time = _clock, Rate = f.Rate, Hidden = 0.0, Fine = 0.0, Wind = null, Blows = f.Wind.Length(), Tops = null, S3 = null,
+                        Time = _clock, Rate = f.Rate, Hidden = 0.0, Fine = 0.0, Wind = at => wind, Blows = 0.0, Tops = null, S3 = null,
                         Moving = f.Velocity - f.Wind, Slide = WeatherState.DrawSlide, Fixed = WeatherState.DrawFixed * 1000.0, Cut = true,
                     };
                     _map.PlanFrame(f.Context, view, work);
@@ -387,6 +449,8 @@ namespace WeatherSurfaces
                     _cutTall = (tall + DrawContract.CutStep - 1) / DrawContract.CutStep + 1;
                     Target(device, _cutWide, _cutTall, Format.R16G16B16A16_Float, out _cutSum, out _cutSumTo, out _cutSumSee);
                     Target(device, _cutWide, _cutTall, Format.R16G16B16A16_Float, out _cut, out _cutTo, out _cutSee);
+                    Target(device, _cutWide, _cutTall, Format.R16G16B16A16_Float, out _cutMost, out _cutMostTo, out _cutMostSee);
+                    Target(device, _cutWide, _cutTall, Format.R16G16_Float, out _cutNearest, out _cutNearestTo, out _cutNearestSee);
                 }
             }
 
@@ -398,6 +462,12 @@ namespace WeatherSurfaces
                 Dispose(ref _cutSee);
                 Dispose(ref _cutTo);
                 Dispose(ref _cut);
+                Dispose(ref _cutMostSee);
+                Dispose(ref _cutMostTo);
+                Dispose(ref _cutMost);
+                Dispose(ref _cutNearestSee);
+                Dispose(ref _cutNearestTo);
+                Dispose(ref _cutNearest);
                 _wide = _tall = 0;
             }
 
@@ -411,6 +481,8 @@ namespace WeatherSurfaces
                 Dispose(ref _cutFill);
                 Dispose(ref _numbers);
                 _clock = 0.0;
+                _places = 0;
+                _speed = Vector3D.Zero;
                 _frames = 0;
                 _nearWork = _mapWork = 0.0;
                 _mapDearer = 1.3;
