@@ -720,11 +720,12 @@ namespace WeatherSurfaces
             // The controls. Each multiplies one thing the weather does by itself, and its help says what is to be seen of it. (The numbers in them are of the game's 60 km planets, measured: tools\controls-check.ps1.)
             AddSubtitle(ref y, "The weather as a whole");
             AddSlider(ref y, "Moisture (x)", 0f, 3f, 2, () => WeatherState.ModelMoisture, v => WeatherState.ModelMoisture = v, 1f, null,
-                "How much water there is in the air, and so how much cloud, rain and drizzle. At 1, as it is in truth, about a fifth of one of the game's own planets has a clear sky at any time, and the rest has heaps, sheets and some rain. Lower is fair weather: at 0.5 it is clear nearly everywhere, nearly always, and at 0 there is never a cloud. Higher is grey weather: at 2 the sky is closed nearly everywhere, it drizzles over nearly half of the planet, and rain that goes on for hours is twice as common. Like most of these it works on what the weather carries along, the water in the air, which takes hours to come round by itself. So a few seconds after you let go of it, the weather is worked out again as it would be had the slider stood there for the last few hours, and the sky goes over to that in about two seconds: the same clouds grow or shrink where they are, and some are born or die. (On a planet many times as large as the game's own it is only the last part of that, and the rest comes in the weather's own time.)");
+                "How much water there is in the air, and so how much cloud, rain and drizzle. At 1, as it is in truth, about a fifth of one of the game's own planets has a clear sky at any time, and the rest has heaps, sheets and some rain. Lower is fair weather: at 0.5 it is clear nearly everywhere, nearly always, and at 0 there is never a cloud. Higher is grey weather: at 2 the sky is closed nearly everywhere, it drizzles over nearly half of the planet, and rain that goes on for hours is twice as common. (On an earthlike planet the air is as full as it gets at about 1.4: above that nothing more changes.) Like most of these it works on what the weather carries along, the water in the air, which takes hours to come round by itself. So a few seconds after you let go of it, the weather is worked out again as it would be had the slider stood there for the last few hours, and the sky goes over to that in about two seconds: the same clouds grow or shrink where they are, and some are born or die. (On a planet many times as large as the game's own it is only the last part of that, and the rest comes in the weather's own time.)");
             AddSlider(ref y, "Rain and snow (x)", 0f, 3f, 2, () => WeatherState.ModelRain, v => WeatherState.ModelRain = v, 1f, null,
                 "How hard it rains and snows. At 0 the same clouds go over, but nothing falls from them. At 0.5 it falls half as hard, at 2 twice as hard: light rain becomes a downpour. Showers are somewhat fewer when they are heavier, since each one cools the air that would feed the next.");
             AddSlider(ref y, "Wind (x)", 0f, 3f, 2, () => WeatherState.ModelWind, v => WeatherState.ModelWind = v, 1f, null,
-                "How hard it blows, on the ground and up where the clouds are, and so how fast they go over you. At 1 most places have a light or moderate wind, and the great storms a gale. At 0 the air stands still everywhere, clouds stay where they grow, and hardly anything falls from them. At 2 it all blows twice as hard, there is always a gale somewhere, and rain that goes on for hours is about four times as common, since fronts run together harder.");
+                "How hard it blows, on the ground and up where the clouds are, and so how fast they go over you. At 1 most places have a light or moderate wind, and the great storms a gale. At 0 the air stands still everywhere, clouds stay where they grow, and hardly anything falls from them. At 2 it all blows twice as hard, there is always a gale somewhere, and rain that goes on for hours is about four times as common, since fronts run together harder.\n\nThe thin marks beside the handle show how unequal it is from place to place and hour to hour, on the same scale: half the time the wind at a place is between the inner two, and 95 in 100 times between the outer two. A mark that would be off the scale stands at its end.");
+            Marked(SliderMarks.Wind);
             AddSlider(ref y, "Sun's heat (x)", 0f, 3f, 2, () => WeatherState.ModelHeat, v => WeatherState.ModelHeat = v, 1f, null,
                 "How much the sun warms the planet. At 1 the game's own planets have 12 degrees on the average. At 0.5 it is 3 below freezing: most of what falls is snow, great storms are few, and there are a quarter of the showers. At 0 it is an ice planet at 18 below, with hardly a shower and no great storm, and clear over a third of it. At 2 it is a hothouse of over 40 degrees, with twice as many great storms, more than three times the steady rain, three times the showers and many times the thunder. Like Moisture, it shows a few seconds after you let go of it: the weather is worked out again as if the slider had stood there for the last few hours. (Left at a new value for many hours more, the planet goes on warming or cooling a little.)");
             AddSlider(ref y, "High cloud (x)", 0f, 3f, 2, () => WeatherState.ModelHigh, v => WeatherState.ModelHigh = v, 1f, null,
@@ -744,15 +745,19 @@ namespace WeatherSurfaces
             AddSlider(ref y, "Cell size (x)", 0.25f, 3f, 2, () => WeatherState.WxCellSize, v => WeatherState.WxCellSize = v, 1f, null,
                 "How far apart the heaps of cloud stand, and so how wide a single cloud can get, as a multiple of what is real for the depth of the planet's weather: at 1 small heaps are about 900 m apart, middling ones 2.5 km and great ones 6 km on a 60 km planet. Moving it puts other clouds in the sky at once.");
             AddSlider(ref y, "Cell life (x)", 0.1f, 4f, 2, () => WeatherState.WxCellLife, v => WeatherState.WxCellLife = v, 1f, null,
-                "How long a single cloud lives, as a multiple of what is real: at 1 a small heap is there for a quarter of an hour, a middling one for half an hour and a great one for an hour of the planet's own time, which the Time speed below makes shorter for you. Moving it puts other clouds in the sky at once.");
+                "How long a single cloud lives, as a multiple of what is real: at 1 a small heap is there for a quarter of an hour, a middling one for half an hour and a great one for an hour of the planet's own time, which the Time speed below makes shorter for you. Moving it puts other clouds in the sky at once.\n\nNo two clouds live equally long. The thin marks beside the handle show it, on the same scale: half of them live for a time between the inner two, 95 in 100 between the outer two.");
+            Marked(SliderMarks.CellLife);
 
             AddSubtitle(ref y, "Lows, the great storms");
             AddSlider(ref y, "How many lows (x)", 0f, 3f, 2, () => WeatherState.ModelLowsLikely, v => WeatherState.ModelLowsLikely = v, 1f, null,
-                "A low is one of the great storms that wander over the planet: a wheel of cloud with rain that goes on for hours, and a strong wind round its middle. At 1 the game's own planets have about 25 at a time, and each lives for some three hours of the planet's time. At 0 there are none, and less than half the steady rain. At 0.5 there are half as many. At 2 there are half as many again, with nearly half as much steady rain again: there is not room for twice as many.");
+                "A low is one of the great storms that wander over the planet: a wheel of cloud with rain that goes on for hours, and a strong wind round its middle. At 1 the game's own planets have about 25 at a time, and each lives for some three hours of the planet's time. At 0 there are none, and less than half the steady rain. At 0.5 there are half as many, at 2 twice as many, with nearly twice the steady rain. More than that there is no room for: above 2 nothing more changes.\n\nThe number goes up and down by itself. The thin marks beside the handle show by how much, on the same scale: half the time it is between the inner two, and 95 in 100 times between the outer two.");
+            Marked(SliderMarks.LowsLikely);
             AddSlider(ref y, "How wide lows are (x)", 0f, 3f, 2, () => WeatherState.ModelLowsSize, v => WeatherState.ModelLowsSize = v, 1f, null,
-                "How far round its middle a low reaches. At 1 the wind is strongest about 3 km from the middle of an ordinary one, and its cloud and rain go several times as far out. At 0.5 all of that is half as wide, it is over you and gone in half the time, and there is half the steady rain. At 2 it is twice as wide, with more cloud and more steady rain on the planet, and there is room for fewer: 17 in place of 25. At 0 there are as good as none.");
+                "How far round its middle a low reaches. At 1 the wind is strongest about 3 km from the middle of an ordinary one, and its cloud and rain go several times as far out. At 0.5 all of that is half as wide, it is over you and gone in half the time, and there is half the steady rain. At 2 it is twice as wide, with more cloud and more steady rain on the planet, and there is room for fewer: about 18 in place of 25. At 0 there are as good as none.\n\nNo two are equally wide. The thin marks beside the handle show it, on the same scale: half of them get as wide as between the inner two, 95 in 100 as between the outer two. Set high, the middling low falls somewhat short of the number, since wide ones are in each other's way. A mark that would be off the scale stands at its end.");
+            Marked(SliderMarks.LowsSize);
             AddSlider(ref y, "How strong lows are (x)", 0f, 3f, 2, () => WeatherState.ModelLowsStrength, v => WeatherState.ModelLowsStrength = v, 1f, null,
-                "How hard it blows in the lows, and how much cloud and rain they gather. At 1 the strongest reach the wind of a storm, 25 to 30 m/s on the ground. At 0.5 they reach about half of that. At 2 the strongest are hurricanes of 50 m/s, there is always a gale somewhere, and somewhat more steady rain. At 0 they go over without anybody noticing, and there is a third of the steady rain.");
+                "How hard it blows in the lows, and how much cloud and rain they gather. At 1 the strongest reach the wind of a storm, 25 to 30 m/s on the ground. At 0.5 they reach about half of that. At 2 the strongest are hurricanes of 50 m/s, there is always a gale somewhere, and somewhat more steady rain. At 0 they go over without anybody noticing, and there is a third of the steady rain.\n\nNo two are equally strong. The thin marks beside the handle show it, on the same scale: half of them reach a strength between the inner two, 95 in 100 one between the outer two. A mark that would be off the scale stands at its end.");
+            Marked(SliderMarks.LowsStrength);
 
             AddSection(ref y, "Planet weather model");
             AddToggle(ref y, "Weather model", () => WeatherState.SkyModel, v => WeatherState.SkyModel = v,
@@ -916,8 +921,10 @@ namespace WeatherSurfaces
             y += 0.022f;
 
             AddSection(ref y, "Drawing of the cloud");
+            AddToggle(ref y, "New cloud drawing (on trial)", () => WeatherState.CloudDrawNew, v => WeatherState.CloudDrawNew = v,
+                "Draws the cloud in two parts. Cloud near you is looked at afresh every frame, with most lines of sight where its picture needs them, so it cannot smear. Cloud far off is drawn from a map fixed to the planet, which is kept and renewed a piece at a time, so it stands still. The two pass into each other over kilometres, by how fast each piece of cloud slides past you. The aim is steadier cloud at a cost that is the same wherever you are.\nOn trial: it is still being worked on, and may show faults the ordinary drawing does not have. Off: the ordinary drawing, with the draw scale under Cost below. You can switch at any time; the first second after switching on looks coarser while the map fills. The rows below belong to it.", Faults.NearRays);
             AddSlider(ref y, "Detail", 0.25f, 4f, 2, () => WeatherState.DrawDetail, v => WeatherState.DrawDetail = v, 1f, null,
-                "How much work the new drawing of the cloud may do each frame. At 1 it takes about what draw scale 8 took beside a cloud, wherever you are: inside a cloud, beside one or high above. 2 puts twice as many lines of sight where the cloud needs them, and costs about twice as much. (Only used while the new drawing is switched on.)");
+                "How much work the new drawing of the cloud may do each frame. At 1 it takes about what draw scale 8 took beside a cloud, wherever you are: inside a cloud, beside one or high above. 2 puts twice as many lines of sight where the cloud needs them, and costs about twice as much.");
             AddSlider(ref y, "The far map comes nearer", 0.25f, 4f, 2, () => WeatherState.DrawSlide, v => WeatherState.DrawSlide = v, 1f, null,
                 "Far cloud is drawn from a map fixed to the planet, each place of which is looked at now and then and kept for a while; near cloud is looked at afresh every frame. Which of the two draws a piece of cloud goes by how fast it slides past you: what slides less than about a pixel between two looks of the map is drawn from the map. Higher brings the map nearer (cheaper, and near cloud that moves fast may lag a little); lower keeps more of the cloud fresh each frame.");
             AddSlider(ref y, "Fixed change distance (km, 0: off)", 0f, 50f, 1, () => WeatherState.DrawFixed, v => WeatherState.DrawFixed = v, 0f, null,
@@ -1050,8 +1057,12 @@ namespace WeatherSurfaces
                 "How wide drops are drawn as they get further off. A real drop is a couple of millimetres across, which a few metres away is already less than a pixel: so a drop is never drawn thinner than about a pixel for its distance, and is drawn fainter by as much, so that far rain is a fine even veil and does not sparkle. This scales that least width. Higher, and far rain is made of thicker streaks, plainer to see; lower, and it is finer. Drops close to are their true size either way (see Drop thickness).");
             AddSlider(ref y, "Drop distance (m)", 35f, 600f, 0, () => WeatherState.RainStreakFar, v => WeatherState.RainStreakFar = v, 75.2509f, null,
                 "How far off falling drops are drawn. A few metres round you every drop is there; further off there are fewer and fewer, evenly and with no edge to be seen, each drawn the stronger for those it stands for. Beyond this distance only the grey curtain of the distant rain is left. Further costs a little more.");
+            AddSlider(ref y, "Rain past the drops (x)", 0f, 5f, 2, () => WeatherState.RainFill, v => WeatherState.RainFill = v, 1.3f, null,
+                "How much thicker the grey veil of rain is made just where the drops end (see Drop distance), so that heavy rain goes on looking heavy there and does not turn thin all at once. As the drops go out the veil comes in, and over the next three hundred metres it goes back to what it always was: far rain, and a shower seen from outside, are not changed. 0 is none of it; 1 doubles the veil there. It keeps to the dry places as the drops do: none under a roof or in a cave.");
             AddSlider(ref y, "Drop length (x)", 0.1f, 6f, 2, () => WeatherState.RainStreakLength, v => WeatherState.RainStreakLength = v, 0.1f, null,
                 "A scale on how long each falling drop's streak is. At 1 it is as long as the drop goes past your eye in the time of one look (about a thirtieth of a second), and along the way it goes: standing still that is its own fall and the wind, and flying fast through rain the drops come at you from ahead as long lines. The longer a drop is drawn out the fainter it is.");
+            AddSlider(ref y, "Far drops plainer (x)", 0f, 3f, 2, () => WeatherState.DropsFarLong, v => WeatherState.DropsFarLong = v, 1f, null,
+                "How plainly drops more than a few metres away are seen: rain falling past the edge of a large roof, twenty metres off. A far drop is drawn wider than it is, or it could not be seen; this lets it be drawn longer by as much, so that it keeps the shape of the drops close to you and is a streak (at 1 no longer than a falling drop is really seen drawn out in one look, about a quarter of a metre), and gives it some of the light a real drop gathers from all round, so that it shows light before dark ground and dark before bright cloud. At 0 far drops are specks, and the colour of what is behind them. Drops within eight metres are not changed by it, but for their shape from about three.");
             AddSlider(ref y, "Drop speed (x)", 0.05f, 4f, 2, () => WeatherState.RainStreakSpeed, v => WeatherState.RainStreakSpeed = v, 1f, null,
                 "A scale on how fast the drops fall and drift. At 1 they go at the rain's own speed: its fall and the wind. How fast you fly through them adds to that by itself. It changes only what is seen, not the slant or anything else.");
             AddSlider(ref y, "Drop thickness (x)", 0.2f, 8f, 2, () => WeatherState.RainStreakWidth, v => WeatherState.RainStreakWidth = v, 3.241f, null,
@@ -1330,7 +1341,7 @@ namespace WeatherSurfaces
                 return sb.ToString();
             }
 
-            sb.Append("Precipitation: material ").Append(material).Append(WeatherState.TypeAuto ? " (by temperature; ground here " : " (picked by hand; ground here ")
+            sb.Append("Precipitation: material ").Append(material).Append(WeatherState.TypeAuto ? " (by temperature; where you are it is " : " (picked by hand; where you are it is ")
                 .Append(WeatherMap.HereWarmth.ToString("0.0", c)).Append(" degrees). ");
             sb.Append(driving ? "The weather drives it here. " : "The weather is NOT driving it here (model off, or \"Model drives the weather here\" off, or no planet). ");
             sb.Append("Rain falling here ").Append(WeatherState.RainHere.ToString("0.00", c))
@@ -1519,6 +1530,9 @@ namespace WeatherSurfaces
             _sliders.Add(new SliderBinding(slider, valueLabel, decimals, get, set, defaultValue, locked));
             y += SliderRow;
         }
+
+        // Puts the marks of where its outcomes land on the slider that was added last.
+        private void Marked(SliderMarks marks) => _sliders[_sliders.Count - 1].Marks = marks;
 
         // What a setting comes to on this planet, at the right end of the slider's row at `y`.
         private void AddUsed(float y, Func<string> text)
@@ -1752,6 +1766,9 @@ namespace WeatherSurfaces
             /// <summary>What to write beside the slider, where that is not simply the slider's own number.</summary>
             public Func<string> Show;
 
+            /// <summary>The thin marks beside the slider's handle (see SliderMarks).</summary>
+            public SliderMarks Marks { set => _slider.Marks = value; }
+
             public SliderBinding(WsSlider slider, MyGuiControlLabel valueLabel, int decimals, Func<float> get, Action<float> set, float defaultValue, Func<bool> locked)
             {
                 _slider = slider;
@@ -1864,6 +1881,11 @@ namespace WeatherSurfaces
             /// <summary>Greyed out and not draggable; the value is still shown.</summary>
             public bool Locked;
 
+            /// <summary>Where what the slider sets comes out, drawn as thin marks on both sides of the handle. Null: no marks.</summary>
+            public SliderMarks Marks;
+            private static readonly Color InnerMarkColor = new Color(190, 222, 236, 200);
+            private static readonly Color OuterMarkColor = new Color(160, 195, 210, 120);
+
             // Half the height of the band around the track that counts as this slider: 6.5 thousandths
             // of the screen each way, in rows 23 apart, so there is a clear gap between any two.
             private const float GrabHalfHeight = 0.0065f;
@@ -1952,9 +1974,26 @@ namespace WeatherSurfaces
                 if (fillW > 0f)
                     MyGuiManager.DrawRectangle(new Vector2(topLeft.X, trackY), new Vector2(fillW, trackH), ApplyAlpha(Locked ? LockedFillColor : FillColor, transitionAlpha));
 
+                // (Under the handle, so that one right beneath it is hidden by it.)
+                if (Marks != null && Marks.At(Value, out float outerLow, out float innerLow, out float innerHigh, out float outerHigh))
+                {
+                    DrawMark(outerLow, 0.0056f, OuterMarkColor, topLeft.X, midY, transitionAlpha);
+                    DrawMark(outerHigh, 0.0056f, OuterMarkColor, topLeft.X, midY, transitionAlpha);
+                    DrawMark(innerLow, 0.0080f, InnerMarkColor, topLeft.X, midY, transitionAlpha);
+                    DrawMark(innerHigh, 0.0080f, InnerMarkColor, topLeft.X, midY, transitionAlpha);
+                }
+
                 float thumbH = size.Y * ThumbHeightFraction;
                 float thumbY = topLeft.Y + (size.Y - thumbH) * 0.5f;
                 MyGuiManager.DrawRectangle(new Vector2(topLeft.X + fillW - ThumbWidth * 0.5f, thumbY), new Vector2(ThumbWidth, thumbH), ApplyAlpha(Locked ? LockedThumbColor : ThumbColor, transitionAlpha));
+            }
+
+            // One thin mark at `at` of the slider's scale, held at the end of the scale if it lies past it.
+            private void DrawMark(float at, float tall, Color color, float left, float midY, float transitionAlpha)
+            {
+                const float Thin = 0.0012f;
+                float t = Math.Max(0f, Math.Min(1f, (at - MinValue) / Math.Max(MaxValue - MinValue, 1e-6f)));
+                MyGuiManager.DrawRectangle(new Vector2(left + Size.X * t - Thin * 0.5f, midY - tall * 0.5f), new Vector2(Thin, tall), ApplyAlpha(color, transitionAlpha));
             }
 
             private static Color ApplyAlpha(Color color, float transitionAlpha)

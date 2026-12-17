@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Globalization;
 using SharpDX.Direct3D11;
 using SharpDX.DXGI;
@@ -48,9 +49,107 @@ namespace WeatherSurfaces
             return cells;
         }
 
+        // The shelter of TestRoof 3 and 4: forty metres a side, open all round, its underside twenty metres over the camera, which stands under its middle; 3 of blocks, on a post
+        // at each corner, 4 of ground. It is there for what falls and in what is solid in the picture (black, if no ground is drawn with it).
+        private const int ShelterCells = 24;        // the box of it: cells of 2.5 m
+        private static FallShadow.Blocks _testBlocks;
+        private static FallShadow.Ground _testGround;
+        private static float _testRoofFor = -1f;    // which of them those two are of
+
+        // What keeps the rain off in a picture: nothing, or what TestRoof says. `lean`: how far the rain goes east for each metre it falls.
+        private static void TestKeeps(Device device, DeviceContext context, Vector3 east, Vector3 up, Vector3 north, float lean)
+        {
+            var state = new FallShadow.State();
+            for (int way = 0; way < FallShadow.Ways; way++)
+                state.Goes[way] = (east * lean - up) * 8f;
+            if (_testRoofFor != TestRoof)
+            {
+                _testBlocks = null;
+                _testGround = null;
+                _testRoofFor = TestRoof;
+            }
+
+            if (TestRoof > 3.5f)
+            {
+                if (_testGround == null || _testGround.Lean.X != lean)
+                {
+                    var high = new float[RainTops.Side * RainTops.Side];
+                    for (int n = 0; n < high.Length; n++)
+                    {
+                        // (Over each line that meets the slab on its way down: what is met first is its upper side, or one of its sides.)
+                        float e = n % RainTops.Side + 0.5f - RainTops.Side / 2, top = RainTops.None;
+                        for (float u = 24f; u > 20f && top < 0f; u -= 0.25f)
+                            top = Math.Abs(e - lean * u) < 20f && Math.Abs(n / RainTops.Side + 0.5f - RainTops.Side / 2) < 20f ? u : top;
+                        high[n] = top;
+                    }
+
+                    _testGround = new FallShadow.Ground { High = high, Place = 1f, East = east, North = north, Up = up, Lean = new Vector2(lean, 0f), FirstX = -RainTops.Side / 2, FirstY = -RainTops.Side / 2 };
+                }
+
+                state.Grounds[0] = _testGround;
+            }
+            else if (TestRoof > 0.5f)
+            {
+                bool shelter = TestRoof > 2.5f;
+                int side = shelter ? ShelterCells : 16;
+                if (_testBlocks == null)
+                    _testBlocks = new FallShadow.Blocks { Cells = shelter ? TestShelterCells() : TestRoofCells(), X = side, Y = 16, Z = side };
+                // (The camera is at the middle of the box across, and four cells up in it, or at half a cell over the foot of the shelter's posts.)
+                float foot = shelter ? 1f : 4f;
+                MatrixD into = MatrixD.Identity;
+                into.M11 = east.X; into.M21 = east.Y; into.M31 = east.Z; into.M41 = (side / 2 - 0.5) * 2.5;
+                into.M12 = up.X; into.M22 = up.Y; into.M32 = up.Z; into.M42 = (foot - 0.5) * 2.5;
+                into.M13 = north.X; into.M23 = north.Y; into.M33 = north.Z; into.M43 = (side / 2 - 0.5) * 2.5;
+                state.Blocks = _testBlocks;
+                state.Count = 1;
+                state.Grids[0] = new FallShadow.Grid { Id = 1, WorldInv = into, Size = 2.5, Dims = new Vector3I(side, 16, side) };
+            }
+
+            FallShadow.Send(device, context, state);
+            FallShadow.Bind(context.PixelShader);
+        }
+
+
+        private static ulong[] TestShelterCells()
+        {
+            var cells = new ulong[2 * ShelterCells * 16 * ShelterCells];
+            for (int z = 4; z < 20; z++)
+                for (int x = 4; x < 20; x++)
+                    for (int y = 0; y < 10; y++)
+                        if (y == 9 || (x == 4 || x == 19) && (z == 4 || z == 19))
+                            cells[2 * (x + ShelterCells * (y + 16 * z))] = cells[2 * (x + ShelterCells * (y + 16 * z)) + 1] = ulong.MaxValue;
+            return cells;
+        }
+
+        // The shelter in what is solid in the picture: for each pixel one over how far in front of the camera it is, where it is nearer than what is there already.
+        private static void TestRoofSeen(float[] depths, int wide, int tall, float lensX, float lensY, Vector3 right, Vector3 up, Vector3 forward, Vector3 gone, Vector3 east, Vector3 out_, Vector3 north)
+        {
+            var boxes = new List<BoundingBox> { new BoundingBox(new Vector3(-20f, 20f, -20f), new Vector3(20f, TestRoof > 3.5f ? 24f : 22.5f, 20f)) };
+            if (TestRoof < 3.5f)
+            {
+                foreach (float x in new[] { -20f, 17.5f })
+                    foreach (float z in new[] { -20f, 17.5f })
+                        boxes.Add(new BoundingBox(new Vector3(x, -2.5f, z), new Vector3(x + 2.5f, 20f, z + 2.5f)));
+            }
+
+            var from = new Vector3(Vector3.Dot(gone, east), Vector3.Dot(gone, out_), Vector3.Dot(gone, north));
+            for (int y = 0; y < tall; y++)
+                for (int x = 0; x < wide; x++)
+                {
+                    Vector3 line = right * (((x + 0.5f) / wide * 2f - 1f) * lensX) + up * ((1f - (y + 0.5f) / tall * 2f) * lensY) + forward;
+                    var ray = new Ray(from, new Vector3(Vector3.Dot(line, east), Vector3.Dot(line, out_), Vector3.Dot(line, north)));
+                    foreach (BoundingBox box in boxes)
+                    {
+                        float? at = box.Intersects(ray);
+                        if (at > 0.05f)
+                            depths[x + y * wide] = Math.Max(depths[x + y * wide], 1f / at.Value);
+                    }
+                }
+        }
+
         private static string _fallsSaid = "";
         private static Texture2D _testBehind;
-        private static ShaderResourceView _testBehindView, _testRoofView;
+        private static ShaderResourceView _testBehindView;
 
         // What the game's frame would say of the drops (NoteFalls), from the settings.
         private static void TestFalls(Resolved use, ref Frame frame, Instead instead)
@@ -126,7 +225,7 @@ namespace WeatherSurfaces
         }
 
         // The drops themselves, over the finished picture, as DrawHeld does it.
-        private static void TestDropsRun(Device device, DeviceContext context, Resolved use, Texture2D picture, RenderTargetView target, ShaderResourceView solid, ShaderResourceView roof, int kept, Vector2 lens, Vector3[] axes, int shot)
+        private static void TestDropsRun(Device device, DeviceContext context, Resolved use, Texture2D picture, RenderTargetView target, ShaderResourceView solid, int kept, Vector2 lens, Vector3[] axes, int shot)
         {
             if (TestRain <= 0f || TestNoDrops > 0.5f || Faults.Holds(Faults.Drops))
                 return;
@@ -138,7 +237,6 @@ namespace WeatherSurfaces
             Vector3 flow = new Vector3(_testData.Falls.X, _testData.Falls.Y, -1f) * (MathHelper.Lerp(7.5f, 1.5f, snow) * Materials.Seen(use, snow, m => m.Pace));
             RainDrops.Put(new Vector3D(1013.3, 407.1, 4.9) - (Vector3D)flow * (TestFallen / 7.5) + (Vector3D)(speed - flow) * (shot * TestDropStep), flow, speed);
 
-            _testRoofView = roof;
             if (TestShower != 0f)
                 TestRainMap(device, context, use);
             TestCopy(device, context, picture);
@@ -160,6 +258,7 @@ namespace WeatherSurfaces
                 Grows = _testData.FallsUp.W,
                 Far = _testData.FallsAt.W,
                 Length = use.RainStreakLength,
+                FarLong = use.DropsFarLong,
                 Lens = lens,
                 Wide = d.Width,
                 Tall = d.Height,

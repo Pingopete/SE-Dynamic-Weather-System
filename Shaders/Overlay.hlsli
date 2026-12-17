@@ -146,6 +146,10 @@ Texture2DArray<float4> WS_RecordNear : register(t44);
 #define WS_NEAR_WHOLE 44.0          // so many of its cells from the camera a level still counts whole,
 #define WS_NEAR_ENDS 56.0           // and here it has gone over into the level above it. (GroundRecord.NearWhole and NearEnds: keep them alike.)
 
+// What keeps off what falls, blocks and ground: the one shared shadow, the very text the sky's shaders have (FallShadow.cs; its own slots, b11, t84 and
+// t85). The plugin puts the file in place of this line before the game is given any of this (ShaderText.Whole).
+#include "FallShadow.hlsl"
+
 // The camera offset the plugin sends is wrapped to this many metres, so every noise
 // lattice below must repeat on a period that divides it (period = 256 * cells per metre).
 float WS_Hash(float3 cell, float period)

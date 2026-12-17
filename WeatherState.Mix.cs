@@ -74,9 +74,11 @@ namespace WeatherSurfaces
 
         /// <summary>
         /// The same as FadeOf, for what lies on a thing and not on the ground: snow goes by ThinSnowLasts out in the weather, and
-        /// melts within minutes in a sealed room (`sealedIn`); the rest go as FadeOf says. Set by hand (FadeAuto off), as set.
+        /// melts within minutes in a sealed room (`sealedIn`), by how warm it is where the thing is; the rest go as FadeOf says. Set by hand (FadeAuto off), as set.
         /// </summary>
-        public static float ThingFadeOf(Material material, float airPast, bool sealedIn)
+        public static float ThingFadeOf(Material material, float airPast, bool sealedIn) => ThingFadeOf(material, airPast, sealedIn, WeatherMap.HereWarmth);
+
+        public static float ThingFadeOf(Material material, float airPast, bool sealedIn, float warmth)
         {
             if (!FadeAuto || !material.Melts)
                 return FadeOf(material);
@@ -84,7 +86,7 @@ namespace WeatherSurfaces
                 return IndoorsMelts;
             if (!WeatherMap.HereValid)
                 return FadeOf(material);
-            return Math.Max(ThinSnowLasts(WeatherMap.HereWarmth, airPast) / Math.Max(SpeedNow, 1e-4f), ThingLeast);
+            return Math.Max(ThinSnowLasts(warmth, airPast) / Math.Max(SpeedNow, 1e-4f), ThingLeast);
         }
     }
 }

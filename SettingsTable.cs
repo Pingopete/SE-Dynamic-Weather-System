@@ -441,8 +441,8 @@ namespace WeatherSurfaces
             Number("sunsetDepth", nameof(WeatherState.CloudSunset), () => WeatherState.CloudSunset, v => WeatherState.CloudSunset = v, 4f, 0f, 4f).Slider(MenuPage.Atmosphere, "Sunset colour", 0f, 4f, 2);
             Number("sunsetWorld", nameof(WeatherState.SunsetWorld), () => WeatherState.SunsetWorld, v => WeatherState.SunsetWorld = v, 0.02f, 0.01f, 4f).Slider(MenuPage.Atmosphere, "Sunset band (world size)", 0.02f, 2f, 2);
             Number("cloudSharp", nameof(WeatherState.CloudSharp), () => WeatherState.CloudSharp, v => WeatherState.CloudSharp = v, 2f, 1f, 16f).OldOnly();
-            // The new drawing of the cloud (CloudDraw.cs). cloudDrawNew has no row until the gate is passed.
-            Switch("cloudDrawNew", nameof(WeatherState.CloudDrawNew), () => WeatherState.CloudDrawNew, v => WeatherState.CloudDrawNew = v, false);
+            // The new drawing of the cloud (CloudDraw.cs), on trial: off unless the owner switches it on.
+            Switch("cloudDrawNew", nameof(WeatherState.CloudDrawNew), () => WeatherState.CloudDrawNew, v => WeatherState.CloudDrawNew = v, false).Toggle(MenuPage.Settings, "New cloud drawing (on trial)");
             Number("drawDetail", nameof(WeatherState.DrawDetail), () => WeatherState.DrawDetail, v => WeatherState.DrawDetail = v, 1f, 0.25f, 4f).Slider(MenuPage.Settings, "Detail", 0.25f, 4f, 2);
             Number("drawSlide", nameof(WeatherState.DrawSlide), () => WeatherState.DrawSlide, v => WeatherState.DrawSlide = v, 1f, 0.25f, 4f).Slider(MenuPage.Settings, "The far map comes nearer", 0.25f, 4f, 2);
             Number("drawFixed", nameof(WeatherState.DrawFixed), () => WeatherState.DrawFixed, v => WeatherState.DrawFixed = v, 0f, 0f, 50f).Slider(MenuPage.Settings, "Fixed change distance (km, 0: off)", 0f, 50f, 1);
@@ -572,6 +572,8 @@ namespace WeatherSurfaces
             Switch("dropsAuto", nameof(WeatherState.DropsAuto), () => WeatherState.DropsAuto, v => WeatherState.DropsAuto = v, true);
             Number("dropsHand", nameof(WeatherState.DropsHand), () => WeatherState.DropsHand, v => WeatherState.DropsHand = v, 1f, 0f, 1f).Slider(MenuPage.Precipitation, "Rain round you", 0f, 1f, 2).AutoBy(nameof(WeatherState.DropsAuto));
             Number("dropsAmount", nameof(WeatherState.DropsAmount), () => WeatherState.DropsAmount, v => WeatherState.DropsAmount = v, 1f, 0f, 10f).Slider(MenuPage.Precipitation, "Drops in the air (x)", 0f, 10f, 2).In("x");
+            Number("dropsFarLong", nameof(WeatherState.DropsFarLong), () => WeatherState.DropsFarLong, v => WeatherState.DropsFarLong = v, 1f, 0f, 3f).Slider(MenuPage.Precipitation, "Far drops plainer (x)", 0f, 3f, 2).In("x");
+            Number("rainFill", nameof(WeatherState.RainFill), () => WeatherState.RainFill, v => WeatherState.RainFill = v, 1.3f, 0f, 5f).Slider(MenuPage.Precipitation, "Rain past the drops (x)", 0f, 5f, 2).In("x");
             Switch("flakesAuto", nameof(WeatherState.FlakesAuto), () => WeatherState.FlakesAuto, v => WeatherState.FlakesAuto = v, true);
             Number("flakesHand", nameof(WeatherState.FlakesHand), () => WeatherState.FlakesHand, v => WeatherState.FlakesHand = v, 1f, 0f, 1f).Slider(MenuPage.Precipitation, "Snow round you", 0f, 1f, 2).AutoBy(nameof(WeatherState.FlakesAuto));
             Number("flakesAmount", nameof(WeatherState.FlakesAmount), () => WeatherState.FlakesAmount, v => WeatherState.FlakesAmount = v, 1f, 0f, 10f).Slider(MenuPage.Precipitation, "Flakes in the air (x)", 0f, 10f, 2).In("x");

@@ -628,7 +628,7 @@ namespace WeatherSurfaces
 
             public Stream Open(IncludeType type, string fileName, Stream parentStream)
             {
-                return new MemoryStream(Encoding.UTF8.GetBytes(Text));
+                return new MemoryStream(Encoding.UTF8.GetBytes(ShaderText.Whole(Text)));
             }
 
             public void Close(Stream stream)

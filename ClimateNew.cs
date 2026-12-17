@@ -37,9 +37,12 @@ namespace WeatherSurfaces
             return new CountedAir(model);
         }
 
+        /// <summary>The model itself under a weather that is counted, for a count of what is in it and not in what it tells (ClimateMarks.cs).</summary>
+        internal static AirModel ModelOf(ICountedWeather counted) => ((CountedAir)counted)._model._air;
+
         private sealed class CountedAir : ICountedWeather
         {
-            private readonly WeatherMap _model;
+            internal readonly WeatherMap _model;
 
             public CountedAir(WeatherMap model)
             {

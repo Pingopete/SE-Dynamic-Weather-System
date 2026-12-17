@@ -97,5 +97,21 @@ namespace WeatherSurfaces
             NoteFalls(1f / 60f);
             return new[] { WeatherState.RainStreaksNow, WeatherState.RainStreaksAround, CloudHere, DriftHere };
         }
+
+        /// <summary>
+        /// What falls round the camera after twenty seconds with so much rain within reach of it (as the card would say): how many, how much of it is
+        /// snow, whether each goes by the rain where it is, whether anything near keeps it off has to be found out, and how fast it comes down.
+        /// </summary>
+        internal static float[] FallsWith(float around)
+        {
+            for (int n = 0; n < 1200; n++)
+            {
+                _hereTicks = System.Diagnostics.Stopwatch.GetTimestamp();
+                _hereAround = around;
+                NoteFalls(1f / 60f);
+            }
+
+            return new[] { _falls.W, _flakes, _falls.Z, FallsNear ? 1f : 0f, -RainDrops.Flow.Z };
+        }
     }
 }

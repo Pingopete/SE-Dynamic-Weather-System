@@ -7,55 +7,41 @@ using System.Threading;
 using System.Threading.Tasks;
 using Sandbox.Game.Entities;
 using Sandbox.Game.World;
-using SharpDX.Direct3D11;
-using SharpDX.DXGI;
 using VRage.Game.Voxels;
 using VRage.Voxels;
 using VRageMath;
-using Device = SharpDX.Direct3D11.Device;
 
 namespace WeatherSurfaces
 {
     /// <summary>
-    /// What the ground keeps the falling drops off: for each of 128 by 128 places a metre apart round the camera, how high
-    /// over the camera the highest solid ground stands over it. A drop lower than that is in a cave, a tunnel, under an
-    /// overhang or in the lee of a cliff, and is not there. Read from the voxels as they are now, with all that has been dug
-    /// and built in them: rain falls into an open pit, and not into the tunnel that leads off it.
+    /// What the ground keeps the rain off: for each of 128 by 128 places round the camera, how high the highest solid ground
+    /// stands over it. Whatever is lower than that is in a cave, a tunnel, under an overhang or in the lee of a cliff, and no
+    /// rain gets there. Read from the voxels as they are now, with all that has been dug and built in them: rain falls into
+    /// an open pit, and not into the tunnel that leads off it.
     ///
     /// A place here is a line that rain comes down, not a spot on the ground. Rain leans with the wind, so over each place
     /// the ground is looked through along the rain's own way, and a cave mouth has its rain blown in on one side. A line is
-    /// counted by where it crosses the height of the camera: a drop that is `e` metres east of the camera, `n` north and `u`
-    /// up (Sky.NoteFalls: fallsSide, fallsNorth, fallsUp) is on the line that crosses at (e, n) + lean * u, where `lean` is how far
-    /// rain goes sideways for each metre it falls. In a shader:
-    ///
-    ///     float2 line = drop.en + lean * drop.u;
-    ///     int2 at = (int2)floor((line - where.xy) / where.z);            // where.xy is the corner of the first place, not its middle
-    ///     bool dry = where.w > 0.5 &amp;&amp; all(at >= 0) &amp;&amp; all(at &lt; 128) &amp;&amp; drop.u &lt; Tops.Load(int3(at, 0));
+    /// counted by where it crosses the height the map is counted from: what is `e` metres east of there, `n` north and `u`
+    /// up is on the line that crosses at (e, n) + lean * u, where `lean` is how far rain goes sideways for each metre it falls.
+    /// (FallShadow.LayGround has that for the shader and for the processor, and FallShadow.hlsl is how it is asked.)
     ///
     /// The places stand still in the world while the camera goes about among them, so the edge of a dry patch does not crawl.
     ///
+    /// There are two maps for each way of falling that somebody goes by (FallShadow.Wanted): one by the metre for 64 m round
+    /// the camera, and one of every fourth metre for 256 m, read more roughly and less often, for what is further off.
+    /// (There was the near one alone. Drops are drawn out to six hundred metres, the volumes of rain further, and past the side
+    /// of the map all of it fell through the ground: in a long tunnel, in the far end of a great cave.)
+    ///
     /// Three threads: the game's own says which bodies of ground are in reach and hears from them when they are dug; a worker
-    /// reads them, a few thousandths of a second at a time, and hands over a whole map or none; the drawing thread sends the newest
-    /// one to the card and says where it lies for this frame. Nothing is read unless something is falling within reach.
+    /// reads them, a few thousandths of a second at a time, and hands over a whole map or none; the drawing thread takes the newest
+    /// ones (Hand). Nothing is read unless something is falling within reach, or somebody goes by the shadow all the same.
     /// </summary>
     internal static class RainTops
     {
         public const int Side = 128;                // places each way
-        public const float Place = 1f;              // metres from one to the next
         public const float None = -10000f;          // nothing solid over the place
 
-        // A finished map. Never changed once it is handed over.
-        private sealed class Made
-        {
-            public float[] High;                    // metres over `At`, None where nothing stands; the place furthest west and south first, east goes fastest
-            public Vector3D At;                     // what the places are counted from: somewhere the camera was not long ago
-            public Vector3 East, North, Up;
-            public Vector2 Lean;
-            public int FirstX, FirstY;              // the corner of the first place, whole metres east and north of At, where the lines cross At's own height
-            public long Ticks;
-        }
-
-        // What the drawing thread last said of the rain and the camera.
+        // What the drawing thread last said of a way of falling and the camera.
         private struct Asked
         {
             public Vector3D Camera;
@@ -64,30 +50,44 @@ namespace WeatherSurfaces
             public long Ticks;
         }
 
+        // One of the maps, and how far it has got. The game's thread's own, but for what is handed over.
+        private sealed class Map
+        {
+            public int Way;
+            public RainTopsMaker.Scale Scale;
+            public FallShadow.Ground Last;          // the last whole map, and what it was made for
+            public Asked For;
+            public long Began;
+            public volatile bool Dug, Finished = true;      // (Dug: ground within reach has been changed since it was made, or other bodies are in reach)
+            public Vector3D At;                     // what its places are counted from
+            public Vector3 East, North, Up;
+            public double TookMs;                   // how long the last go at it took
+
+            public void Forget()
+            {
+                Last = null;
+                Finished = true;
+                Dug = false;
+                At = Vector3D.Zero;
+            }
+        }
+
         private static readonly object Gate = new object();
-        private static Asked _asked;
-        private static Made _made;
+        private static readonly Asked[] AskedOf = new Asked[FallShadow.Ways];
+        private static readonly FallShadow.Ground[] Made = new FallShadow.Ground[FallShadow.Maps];      // the newest whole ones
+
+        // (In the order they are gone by: each way's fine map and then its coarse one.)
+        private static readonly Map[] All = Maps();
+
+        private static Map[] Maps()
+        {
+            var maps = new Map[FallShadow.Maps];
+            for (int m = 0; m < maps.Length; m++)
+                maps[m] = new Map { Way = m / 2, Scale = (m & 1) == 0 ? RainTopsMaker.Fine : RainTopsMaker.Coarse };
+            return maps;
+        }
 
         // ---- the drawing thread ---------------------------------------------------------------------------------
-
-        private static Texture2D _tops;
-        private static ShaderResourceView _view;
-        private static Vector4 _where;
-        private static Made _sent;
-        private static double _sentOver;
-        private static readonly float[] Over = new float[Side * Side];
-
-        /// <summary>How high over the camera the highest solid ground stands over each place (Texture2D&lt;float&gt;, metres, None where there is none). Null until the sky's pictures are made.</summary>
-        public static ShaderResourceView View => _view;
-
-        /// <summary>x, y = how far east and north of the camera the corner of the first place is (for lines counted by where they cross the camera's height), z = metres to a place, w = 1 when there is something to read.</summary>
-        public static Vector4 Where => _where;
-
-        /// <summary>How far east and north a drop goes for each metre it falls, as the map that is sent was made with: a drop is to be put on its line by this, and not by the lean of the moment, or the
-        /// edge of a dry place would be where neither says (up to the change of lean that has the map made again, times the height).</summary>
-        public static Vector2 Lean => _lean;
-
-        private static Vector2 _lean;
 
         /// <summary>The most a drop is taken to lean for this map, across for one down: past it the edge of a dry place is drawn at this slant. (Snow leans four across in a fresh wind of six metres a second.)</summary>
         public const float LeanMost = 6f;
@@ -100,77 +100,26 @@ namespace WeatherSurfaces
             return most > LeanMost ? lean * (LeanMost / most) : lean;
         }
 
-
-        /// <summary>With the other pictures of the sky (Sky.cs).</summary>
-        public static void Make(Device device)
-        {
-            Release();
-            _tops = new Texture2D(device, new Texture2DDescription
-            {
-                Width = Side,
-                Height = Side,
-                ArraySize = 1,
-                MipLevels = 1,
-                Format = Format.R32_Float,
-                SampleDescription = new SampleDescription(1, 0),
-                Usage = ResourceUsage.Default,
-                BindFlags = BindFlags.ShaderResource,
-            });
-            _view = new ShaderResourceView(device, _tops);
-        }
-
-        public static void Release()
-        {
-            _where = Vector4.Zero;
-            _sent = null;
-            ShaderResourceView view = _view;
-            Texture2D tops = _tops;
-            _view = null;
-            _tops = null;
-            try { view?.Dispose(); } catch { }
-            try { tops?.Dispose(); } catch { }
-        }
-
-        /// <summary>
-        /// Once a frame, when it is known how the rain leans and before any drop is asked about: says where the newest map lies for this
-        /// frame, and sends it to the card if it is another one or the camera has gone up or down. `lean`: how far a drop goes east and north for each metre it falls, as it is drawn.
-        /// </summary>
-        public static void HandOver(DeviceContext context, Vector3D camera, Vector3 east, Vector3 north, Vector3 up, Vector2 lean)
+        /// <summary>Once a frame, for each way of falling that somebody goes by: where the camera is, and how far it goes east and north for each metre down.</summary>
+        public static void Ask(int way, Vector3D camera, Vector3 east, Vector3 north, Vector3 up, Vector2 lean)
         {
             lock (Gate)
-                _asked = new Asked { Camera = camera, East = east, North = north, Up = up, Lean = lean, Ticks = Stopwatch.GetTimestamp() };
+                AskedOf[way] = new Asked { Camera = camera, East = east, North = north, Up = up, Lean = lean, Ticks = Stopwatch.GetTimestamp() };
+        }
 
-            _where = Vector4.Zero;
-            Made made = Volatile.Read(ref _made);
-            if (made == null || _tops == null || context == null)
-                return;
-
-            // (Another planet, or carried half round this one: what is east there is not east here. The next map is made with the new one.)
-            if (Vector3.Dot(made.East, east) < 0.9999f || Vector3.Dot(made.Up, up) < 0.9999f)
-                return;
-
-            Vector3D gone = camera - made.At;
-            double e = Vector3D.Dot(gone, (Vector3D)made.East), n = Vector3D.Dot(gone, (Vector3D)made.North), u = Vector3D.Dot(gone, (Vector3D)made.Up);
-            if (Math.Abs(e) + Math.Abs(n) + Math.Abs(u) > 1000.0)
-                return;
-
-            if (!ReferenceEquals(made, _sent) || Math.Abs(u - _sentOver) > 0.002)
+        /// <summary>Puts the newest maps into the shadow of what falls, for this frame of the drawing (FallShadow.OnFrame).</summary>
+        public static void Hand(FallShadow.State into, Vector3 east, Vector3 up)
+        {
+            for (int m = 0; m < Made.Length; m++)
             {
-                float down = (float)u;
-                for (int k = 0; k < Over.Length; k++)
-                {
-                    float high = made.High[k];
-                    Over[k] = high <= None ? None : high - down;
-                }
+                FallShadow.Ground made = Volatile.Read(ref Made[m]);
 
-                context.UpdateSubresource(Over, _tops, 0, Side * 4);
-                _sent = made;
-                _sentOver = u;
+                // (Another planet, or carried half round this one: what is east there is not east here. The next map is made with the new one. And a way that is not gone by any more has no map kept up.)
+                if (made == null || !FallShadow.Wanted(m / 2) || Vector3.Dot(made.East, east) < 0.9999f || Vector3.Dot(made.Up, up) < 0.9999f
+                    || Vector3D.DistanceSquared(into.Camera, made.At) > 1000.0 * 1000.0)
+                    continue;
+                into.Grounds[m] = made;
             }
-
-            _where = new Vector4((float)(made.FirstX - (e + made.Lean.X * u)), (float)(made.FirstY - (n + made.Lean.Y * u)), Place, 1f);
-            _lean = made.Lean;
-
         }
 
         // ---- the game's thread ----------------------------------------------------------------------------------
@@ -225,7 +174,8 @@ namespace WeatherSurfaces
                 if ((what & MyStorageDataTypeFlags.Content) == 0)
                     return;
                 Changed.Enqueue(new BoundingBoxI(min, max));
-                _dug = true;
+                foreach (Map map in All)
+                    map.Dug = true;
             }
 
             public override bool Read(int lod, Vector3I first, byte[] into)
@@ -261,26 +211,13 @@ namespace WeatherSurfaces
         private static VoxelGround[] _grounds = new VoxelGround[0];
         private static object _session;
         private static Task _work;
-        private static volatile bool _dug, _finished = true;
+        private static Map _working;                // the one being made, or not yet finished
         private static int _tick, _idle;
-        private static Made _last;                  // what the last whole map was made for
-        private static Asked _lastFor;
-        private static bool _lookedElse;            // the bodies in reach are others than it was made with
-        private static Vector3D _at;
-        private static Vector3 _east, _north, _up;
-        private static long _began;
-
-        private const float Moved = 2f, Leant = 0.015f;         // how far the camera may go, and the rain's lean change, before the map is made again (the edge of a dry place is then off the drops' own slant by at most this times its height over them)
-
-        private const double Again = 2.0, AtMost = 0.15;        // seconds: made again at least so often, and at most
-        private const double OneGo = 0.005;                     // seconds of reading to a go
+        private const double OneGo = 0.005;         // seconds of reading to a go
         private const int MostGrounds = 64;
 
         /// <summary>For the menu and the log.</summary>
         public static string Status = "Ground over the rain: not looked at yet.";
-
-        // How long the last go at the last whole map took, milliseconds.
-        private static double _tookMs;
 
         /// <summary>Each game update.</summary>
         public static void Update()
@@ -296,8 +233,8 @@ namespace WeatherSurfaces
                     _session = session;
                 }
 
-                // Only while drops are drawn, or are about to be: that is worked out by the drawing thread, from the rain anywhere within reach of the camera.
-                if (session == null || !Sky.FallsNear)
+                // Only while somebody goes by it: while drops are drawn or are about to be, which is worked out by the drawing thread from the rain anywhere within reach of the camera; or while it is asked to be kept.
+                if (session == null || !FallShadow.WantedAtAll)
                 {
                     if (_grounds.Length > 0 && ++_idle > 600)
                     {
@@ -315,20 +252,41 @@ namespace WeatherSurfaces
                     return;
                 }
 
-                Asked asked;
-                lock (Gate)
-                    asked = _asked;
-                long now = Stopwatch.GetTimestamp();
-                if (asked.Ticks == 0 || now - asked.Ticks > Stopwatch.Frequency)
-                    return;     // (nothing is being drawn that would read it)
-
                 if (_work != null && !_work.IsCompleted)
                     return;
-                if (_tick++ % 30 == 0)
-                    Look(asked);
+                long now = Stopwatch.GetTimestamp();
+                var asked = new Asked[FallShadow.Ways];
+                lock (Gate)
+                    Array.Copy(AskedOf, asked, asked.Length);
+                bool live = false, look = _tick++ % 30 == 0;
+                for (int way = 0; way < asked.Length; way++)
+                {
+                    if (!FallShadow.Wanted(way) || asked[way].Ticks == 0 || now - asked[way].Ticks > Stopwatch.Frequency)
+                        asked[way].Ticks = 0;       // (nothing is being drawn that would go by it)
+                    else if (!live)
+                    {
+                        live = true;
+                        if (look)
+                            Look(asked[way]);
+                    }
+                }
 
-                if (Due(asked, now))
-                    Begin(asked, now);
+                // The one that was begun goes on first; then the first that has to be made again, the fine ones before the coarse.
+                if (_working != null && (_working.Finished || asked[_working.Way].Ticks == 0))
+                {
+                    _working.Finished = true;
+                    _working = null;
+                }
+
+                for (int m = 0; m < All.Length && live && _working == null; m++)
+                {
+                    Map map = All[m < FallShadow.Ways ? m * 2 : (m - FallShadow.Ways) * 2 + 1];
+                    if (asked[map.Way].Ticks != 0 && Due(map, asked[map.Way], now))
+                        _working = map;
+                }
+
+                if (_working != null)
+                    Begin(_working, asked[_working.Way], now);
             }
             catch (Exception ex)
             {
@@ -336,25 +294,23 @@ namespace WeatherSurfaces
             }
         }
 
-        private static bool Due(in Asked asked, long now)
+        private static bool Due(Map map, in Asked asked, long now)
         {
-            if (!_finished)
-                return true;        // (it goes on with what it had no time for)
-            double since = (now - _began) / (double)Stopwatch.Frequency;
-            if (_last == null)
+            if (map.Last == null)
                 return true;
-            if (since < AtMost)
+            double since = (now - map.Began) / (double)Stopwatch.Frequency;
+            if (since < map.Scale.AtMost)
                 return false;
-            return _dug || _lookedElse || since > Again
-                || Vector3D.DistanceSquared(asked.Camera, _lastFor.Camera) > Moved * Moved
-                || (asked.Lean - _lastFor.Lean).LengthSquared() > Leant * Leant
-                || Vector3.Dot(asked.East, _last.East) < 0.99999f || Vector3.Dot(asked.Up, _last.Up) < 0.99999f;
+            return map.Dug || since > map.Scale.Again
+                || Vector3D.DistanceSquared(asked.Camera, map.For.Camera) > map.Scale.Moved * map.Scale.Moved
+                || (asked.Lean - map.For.Lean).LengthSquared() > map.Scale.Leant * map.Scale.Leant
+                || Vector3.Dot(asked.East, map.Last.East) < 0.99999f || Vector3.Dot(asked.Up, map.Last.Up) < 0.99999f;
         }
 
         // Which bodies of ground are within reach: the planet, and whatever stands on it. Their own events say when they are dug.
         private static void Look(in Asked asked)
         {
-            float reach = Side * 0.5f + 16f + RainTopsMaker.High * Math.Max(Math.Abs(asked.Lean.X), Math.Abs(asked.Lean.Y));
+            float reach = Side * 0.5f * RainTopsMaker.Coarse.Place + 16f + RainTopsMaker.Coarse.High * Math.Max(Math.Abs(asked.Lean.X), Math.Abs(asked.Lean.Y));
             var box = new BoundingBoxD(asked.Camera - (Vector3D)new Vector3(reach), asked.Camera + (Vector3D)new Vector3(reach));
             Near.Clear();
             MyGamePruningStructure.GetAllVoxelMapsInBox(ref box, Near);
@@ -409,70 +365,76 @@ namespace WeatherSurfaces
             }
 
             _grounds = found.ToArray();
-            _lookedElse = true;
+            foreach (Map map in All)
+                map.Dug = true;
         }
 
-        private static void Begin(in Asked asked, long now)
+        private static void Begin(Map map, in Asked asked, long now)
         {
             // What the places are counted from stays where it is while the camera goes about near it.
-            if (_at == Vector3D.Zero || Vector3D.DistanceSquared(asked.Camera, _at) > 64.0 * 64.0
-                || Vector3.Dot(asked.East, _east) < 0.99999f || Vector3.Dot(asked.Up, _up) < 0.99999f)
+            if (map.At == Vector3D.Zero || Vector3D.DistanceSquared(asked.Camera, map.At) > 64.0 * 64.0
+                || Vector3.Dot(asked.East, map.East) < 0.99999f || Vector3.Dot(asked.Up, map.Up) < 0.99999f)
             {
-                _at = asked.Camera;
-                _east = asked.East;
-                _north = asked.North;
-                _up = asked.Up;
+                map.At = asked.Camera;
+                map.East = asked.East;
+                map.North = asked.North;
+                map.Up = asked.Up;
             }
 
-            Vector3D gone = asked.Camera - _at;
-            double e = Vector3D.Dot(gone, (Vector3D)_east), n = Vector3D.Dot(gone, (Vector3D)_north), u = Vector3D.Dot(gone, (Vector3D)_up);
-            var made = new Made
+            float place = map.Scale.Place;
+            Vector3D gone = asked.Camera - map.At;
+            double e = Vector3D.Dot(gone, (Vector3D)map.East), n = Vector3D.Dot(gone, (Vector3D)map.North), u = Vector3D.Dot(gone, (Vector3D)map.Up);
+            var made = new FallShadow.Ground
             {
-                At = _at, East = _east, North = _north, Up = _up, Lean = asked.Lean,
-                FirstX = (int)Math.Floor(e + asked.Lean.X * u) - Side / 2, FirstY = (int)Math.Floor(n + asked.Lean.Y * u) - Side / 2,
-                Ticks = now,
+                At = map.At, East = map.East, North = map.North, Up = map.Up, Lean = asked.Lean, Place = place,
+                FirstX = (int)Math.Floor((e + asked.Lean.X * u) / place) - Side / 2, FirstY = (int)Math.Floor((n + asked.Lean.Y * u) / place) - Side / 2,
             };
-            if (_finished)
-                _began = now;
-            _dug = false;
-            _lookedElse = false;
-            _finished = false;
+            if (map.Finished)
+                map.Began = now;
+            map.Dug = false;
+            map.Finished = false;
             VoxelGround[] grounds = _grounds;
             Asked wanted = asked;
-            _work = Task.Run(() => Work(made, grounds, wanted, (float)u));
+            _work = Task.Run(() => Work(map, made, grounds, wanted, (float)u));
         }
 
         // ---- the worker -----------------------------------------------------------------------------------------
 
-        private static void Work(Made made, VoxelGround[] grounds, Asked asked, float over)
+        private static void Work(Map map, FallShadow.Ground made, VoxelGround[] grounds, Asked asked, float over)
         {
             long began = Stopwatch.GetTimestamp();
             try
             {
                 Faults.Trip(Faults.RainTops);
                 var high = new float[Side * Side];
-                if (!Maker.Make(grounds, made.At, made.East, made.North, made.Up, made.Lean, made.FirstX, made.FirstY, over, OneGo, high))
+                if (!Maker.Make(map.Scale, grounds, made.At, made.East, made.North, made.Up, made.Lean, made.FirstX, made.FirstY, over, OneGo, high))
                     return;         // (not all of it read yet: the next go has what this one read)
 
                 made.High = high;
-                _last = made;
-                _lastFor = asked;
-                _tookMs = (Stopwatch.GetTimestamp() - began) * 1000.0 / Stopwatch.Frequency;
+                map.Last = made;
+                map.For = asked;
+                map.TookMs = (Stopwatch.GetTimestamp() - began) * 1000.0 / Stopwatch.Frequency;
                 Status = "Ground over the rain: read from " + grounds.Length + (grounds.Length == 1 ? " body" : " bodies") + " of ground, " + Maker.Pieces.ToString(CultureInfo.InvariantCulture)
-                    + " pieces, the last look " + _tookMs.ToString("0.0", CultureInfo.InvariantCulture) + " ms.";
-                Volatile.Write(ref _made, made);
-                _finished = true;
+                    + " pieces, the last look by the " + (map.Scale.Place > 1f ? map.Scale.Place.ToString("0", CultureInfo.InvariantCulture) + " metres " : "metre ") + map.TookMs.ToString("0.0", CultureInfo.InvariantCulture) + " ms.";
+                Volatile.Write(ref Made[Array.IndexOf(All, map)], made);
+                map.Finished = true;
             }
             catch (Exception ex)
             {
-                _finished = true;
+                map.Finished = true;
                 Stop(ex);
             }
         }
 
+        private static void NoneMade()
+        {
+            for (int m = 0; m < Made.Length; m++)
+                Volatile.Write(ref Made[m], null);
+        }
+
         private static void Stop(Exception ex)
         {
-            Volatile.Write(ref _made, null);
+            NoneMade();
             string then = Faults.Stop(Faults.RainTops, ex);
             Status = "Ground over the rain: " + Faults.Says(Faults.RainTops);
             Plugin.Log("Reading the ground over the rain stopped. " + then + " " + ex);
@@ -487,12 +449,11 @@ namespace WeatherSurfaces
                 ground.Unhook();
             _grounds = new VoxelGround[0];
             Maker = new RainTopsMaker();        // (the old one still has hold of the last ground it went through, a whole planet)
-            Volatile.Write(ref _made, null);
-            _last = null;
-            _finished = true;
-            _dug = _lookedElse = false;
+            NoneMade();
+            foreach (Map map in All)
+                map.Forget();
+            _working = null;
             _tick = _idle = 0;
-            _at = Vector3D.Zero;
         }
 
         /// <summary>Another world, or the plugin unloaded or loaded anew: the events are let go of and the worker has ended when this returns. Game thread.</summary>
@@ -501,7 +462,7 @@ namespace WeatherSurfaces
             Let();
             _session = null;
             lock (Gate)
-                _asked = default;
+                Array.Clear(AskedOf, 0, AskedOf.Length);
         }
     }
 
@@ -546,12 +507,27 @@ namespace WeatherSurfaces
     /// </summary>
     internal sealed class RainTopsMaker
     {
-        public const float High = 64f, Deep = 56f;      // metres over and under the camera looked through finely: a little further than drops are drawn
-        private const float Far = 576f;                 // and how far up for a cliff or the roof of a great cave, roughly
-        private const int FarLod = 3, FarEvery = 4;     // there by samples eight metres apart, for every fourth place
-        private const float Sunk = 0.5f;                // metres taken off each top: within a place of a metre the ground goes up and down, and a drop just over it is not to be lost
+        /// <summary>How finely a map is made, and how often.</summary>
+        internal sealed class Scale
+        {
+            public float Place;                         // metres from one place to the next
+            public int Lod;                             // the ground is read by samples 2 to the power of this many metres apart
+            public float High, Deep;                    // metres over and under the camera looked through so
+            public int FarEvery;                        // and up to Far over it roughly, for every so manieth place
+            public float Sunk;                          // metres taken off each top: within a place the ground goes up and down, and a drop just over it is not to be lost
+            public int Least;                           // bodies of ground no larger than this many metres are left out
+            public float Moved, Leant;                  // how far the camera may go, and the rain's lean change, before the map is made again (the edge of a dry place is then off the drops' own slant by at most this times its height over them)
+            public double Again, AtMost;                // seconds: made again at least so often, and at most
+        }
+
+        // (The near one looks through a little more than the drops close by are drawn in. The far one is for what cannot be told to the metre from where the camera is.)
+        internal static readonly Scale Fine = new Scale { Place = 1f, Lod = 0, High = 64f, Deep = 56f, FarEvery = 4, Sunk = 0.5f, Least = 0, Moved = 2f, Leant = 0.015f, Again = 2.0, AtMost = 0.15 };
+        internal static readonly Scale Coarse = new Scale { Place = 4f, Lod = 2, High = 128f, Deep = 160f, FarEvery = 2, Sunk = 2f, Least = 64, Moved = 12f, Leant = 0.04f, Again = 10.0, AtMost = 1.0 };
+
+        private const float Far = 576f;                 // how far up for a cliff or the roof of a great cave, roughly
+        private const int FarLod = 3;                   // there by samples eight metres apart
         private const double Old = 15.0;                // seconds after which a piece still in use is read again, though nothing was said to have changed
-        private const int KeptMost = 4000;
+        private const int KeptMost = 6000;
 
         private RainGround _ground;
         private int _lod;
@@ -569,15 +545,16 @@ namespace WeatherSurfaces
         /// <summary>How many pieces of ground have been read in all.</summary>
         public int Pieces;
 
-        private float[] _far = new float[(RainTops.Side / FarEvery) * (RainTops.Side / FarEvery)];
+        private readonly float[] _far = new float[RainTops.Side * RainTops.Side];
 
         /// <summary>
         /// The map for these bodies of ground, or false if that took more reading than there was time for (seconds of it): asked again, it goes on from what
-        /// was read. `at`: what heights and places are counted from; `over`: how high the camera is over that; `firstX`, `firstY`: the corner of the first place.
+        /// was read. `at`: what heights and places are counted from; `over`: how high the camera is over that; `firstX`, `firstY`: the corner of the first place, counted in places.
         /// </summary>
-        public bool Make(IReadOnlyList<RainGround> grounds, Vector3D at, Vector3 east, Vector3 north, Vector3 up, Vector2 lean, int firstX, int firstY, float over, double time, float[] into)
+        public bool Make(Scale scale, IReadOnlyList<RainGround> grounds, Vector3D at, Vector3 east, Vector3 north, Vector3 up, Vector2 lean, int firstX, int firstY, float over, double time, float[] into)
         {
-            const int side = RainTops.Side, farSide = side / FarEvery;
+            const int side = RainTops.Side;
+            int every = scale.FarEvery, farSide = side / every;
             _now = Stopwatch.GetTimestamp();
             _reading = 0;
             _readingMost = (long)(time * Stopwatch.Frequency);
@@ -589,22 +566,22 @@ namespace WeatherSurfaces
             foreach (RainGround ground in grounds)
             {
                 Forget(ground);
-                if (ground.Gone)
+                if (ground.Gone || (ground.Top - ground.Low).AbsMax() < scale.Least)
                     continue;
 
                 // Far up first, and roughly: what is found there is higher than anything that could be found after.
                 if ((ground.Top - ground.Low).AbsMax() > 1024)
                 {
-                    for (int k = 0; k < _far.Length; k++)
+                    for (int k = 0; k < farSide * farSide; k++)
                         _far[k] = RainTops.None;
-                    if (!Down(ground, FarLod, FarEvery, farSide, at, east, north, up, lean, firstX, firstY, over + Far, over + High, _far))
+                    if (!Down(ground, FarLod, scale.Place * every, farSide, at, east, north, up, lean, firstX * scale.Place, firstY * scale.Place, over + Far, over + scale.High, _far))
                         return false;
                     for (int y = 0; y < side; y++)
                         for (int x = 0; x < side; x++)
-                            into[y * side + x] = Math.Max(into[y * side + x], _far[y / FarEvery * farSide + x / FarEvery]);
+                            into[y * side + x] = Math.Max(into[y * side + x], _far[y / every * farSide + x / every]);
                 }
 
-                if (!Down(ground, 0, 1, side, at, east, north, up, lean, firstX, firstY, over + High, over - Deep, into))
+                if (!Down(ground, scale.Lod, scale.Place, side, at, east, north, up, lean, firstX * scale.Place, firstY * scale.Place, over + scale.High, over - scale.Deep, into))
                     return false;
                 if (ground.Known.Count > KeptMost)
                     Thin(ground);
@@ -613,18 +590,20 @@ namespace WeatherSurfaces
             for (int k = 0; k < into.Length; k++)
             {
                 if (into[k] > RainTops.None)
-                    into[k] -= Sunk;
+                    into[k] -= scale.Sunk;
             }
 
             return true;
         }
+
+        private static readonly int[] Lods = { Fine.Lod, Coarse.Lod, FarLod };
 
         // What has been dug since it was read is not known any more.
         private static void Forget(RainGround ground)
         {
             while (ground.Changed.TryDequeue(out BoundingBoxI box))
             {
-                foreach (int lod in new[] { 0, FarLod })
+                foreach (int lod in Lods)
                 {
                     // (A sample to each side more: what is dug may show at the sample beside it.)
                     Vector3I min = ((box.Min - 1) >> lod) >> 4, max = ((box.Max + 1) >> lod) >> 4;
@@ -663,8 +642,8 @@ namespace WeatherSurfaces
             return ((long)lod << 60) | ((long)(x & 0xFFFFF) << 40) | ((long)(y & 0xFFFFF) << 20) | (uint)(z & 0xFFFFF);
         }
 
-        // One body, gone down along every `every`th line from `high` to `low` (metres over `at`), for tops higher than those in `tops` already.
-        private bool Down(RainGround ground, int lod, int every, int side, Vector3D at, Vector3 east, Vector3 north, Vector3 up, Vector2 lean, int firstX, int firstY, float high, float low, float[] tops)
+        // One body, gone down along a line every `every` metres from `high` to `low` (metres over `at`), for tops higher than those in `tops` already. `firstX`, `firstY`: metres.
+        private bool Down(RainGround ground, int lod, float every, int side, Vector3D at, Vector3 east, Vector3 north, Vector3 up, Vector2 lean, float firstX, float firstY, float high, float low, float[] tops)
         {
             // Which lines can touch it at all, and how high up: from the corners of its box. (Most bodies are boulders, a few metres of the map.)
             MatrixD outOf = MatrixD.Invert(ground.Into);

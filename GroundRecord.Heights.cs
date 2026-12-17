@@ -71,12 +71,12 @@ namespace WeatherSurfaces
             {
                 // From this height up the fall lays snow. Under it more of it is rain, which takes off more than the rest lays.
                 float lays = falls * by.Player / by.BuildSnow, washes = falls * by.Player / by.BuildRain * by.WashesSnow;
-                float even = washes / (lays + washes), from = rise.Zero - (1.5f - 2f * even) * rise.Degree;
+                float lies = LiesUnder(washes / lays), from = rise.Zero - lies * rise.Degree;
                 if (from < up)
                 {
                     // (What comes down on the ground between that height and the line is told by the cell's own amount, as far as the
                     // cell's ground is among it. Where it is not, the line comes down instead.)
-                    float own = now < 1f ? MathHelper.Clamp((rise.Ground - from) / (2f * (1f - even) * rise.Degree + 0.01f), 0f, 1f) : 0f;
+                    float own = now < 1f ? MathHelper.Clamp((rise.Ground - from) / ((lies - Land.StaysWhole) * rise.Degree + 0.01f), 0f, 1f) : 0f;
                     up += (from - up) * Soon(2f * lays * (1f - own));
                 }
                 else if (was >= 1f && now < 1f)
@@ -136,6 +136,20 @@ namespace WeatherSurfaces
             foot = Out(low, rise);
             line = Out(up, rise);
         }
+
+        // The warmth under which snow comes to lie in a fall (Land.LiesUnder). It goes by how fast rain takes snow off against how fast snow lays it,
+        // which is one number for a whole pass, so the last one found is kept.
+        private static float LiesUnder(float washes)
+        {
+            Lies known = _lies;
+            if (known == null || known.Washes != washes && Math.Abs(known.Washes - washes) > 1e-4f * washes)
+                _lies = known = new Lies { Washes = washes, Warmth = Land.LiesUnder(washes) };
+            return known.Warmth;
+        }
+
+        private sealed class Lies { public float Washes, Warmth; }
+
+        private static volatile Lies _lies;     // (made whole before it is given out, and never changed)
 
         // With the weather model switched off nobody knows how warm it is at any height: what weather set by hand lays, and what goes as
         // everything does that is wet there, is one amount at every height. So a piece of ground it has moved on keeps no foot and no line

@@ -258,11 +258,18 @@ namespace WeatherSurfaces
             Bear();
         }
 
+        /// <summary>
+        /// How many times as many lows have to be born for so many times as many to be there at a time. Those that are there take the room of those
+        /// to come, so twice the births made only 1.65 times the lows, and the control's middle did not go where its number said. Counted on the stock
+        /// planet over 200 hours at each value (tools\marks-count.ps1); at 1 it is 1, to the bit.
+        /// </summary>
+        private static float BirthsFor(float times) => times <= 0f ? 0f : times * (1f + 0.2f * ((float)Math.Pow(times, 1.7) - 1f));
+
         /// <summary>New lows: how ready each part of the planet is for one, and the draw for whether, where and how large. Two draws a step whatever comes of them, and more when one is born.</summary>
         private void Bear()
         {
             // The chance is the same whatever the step: so many in a crossing for so much ready ground.
-            double sum = 0; float per = AirRules.Births * Dt / Crossing / (4f * (float)Math.PI) * By.LowsLikely;
+            double sum = 0; float per = AirRules.Births * Dt / Crossing / (4f * (float)Math.PI) * BirthsFor(By.LowsLikely);
             for (int y = 0; y < CH; y++)
                 for (int x = 0; x < CW; x++)
                 {

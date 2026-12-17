@@ -165,8 +165,6 @@ namespace WeatherSurfaces
         /// (for each, three rows that turn a place from the camera into a cell, and its box: how many cells it is each way and where its map starts in the picture).</summary>
         public static ShaderResourceView SealedView => _view;
 
-        /// <summary>For the rain seen falling: what is solid in the grids near by, as it stands now (RainStops.cs). In the sky's shaders it is Rooms, t12.</summary>
-        public static ShaderResourceView RoomView => RainStops.View;
         public static int RoomCount;
         public static string RoomStatus = "Rooms: not looked at yet.";
         public static readonly float[] RoomData = new float[4 * 16];
@@ -259,6 +257,8 @@ namespace WeatherSurfaces
         {
             Perf.FrameMark();
             CameraNow = camera;
+            if (Ready)
+                FallShadow.OnFrame(null, camera);      // (what keeps the rain off; it stops by itself, and goes on when the rest of this here has stopped)
             if (!Ready || _stopped)
                 return;
 
@@ -1154,7 +1154,7 @@ namespace WeatherSurfaces
 
         private static void BindNow(DeviceContext context)
         {
-
+            FallShadow.Bind(context.PixelShader);
             Buffer constants = _constants;
             if (constants == null)
                 return;
@@ -1254,6 +1254,7 @@ namespace WeatherSurfaces
             try { texture?.Dispose(); } catch { }
             try { constants?.Dispose(); } catch { }
             GroundRecord.Release();
+            FallShadow.Release();
             Visor.Reset();
             DropSim.Reset();
         }

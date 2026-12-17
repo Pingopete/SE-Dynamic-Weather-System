@@ -33,11 +33,10 @@ cbuffer DropFrame : register(b1)
     float4 dropLong;        // how far a drop (x) and a flake (y) goes in one look, metres; how far a drop goes in one look for one who stands still (z), metres; how much fainter a flake (w) is for being drawn out so far
     float4 dropWide;        // half as wide as a drop (x) and a flake (y) is, metres; the least half width either is drawn with, for each metre it is off (z); how strongly they are drawn (w)
     float4 dropSway;        // xy: how far through their swaying the flakes are, as angles; zw: one over the size of the picture in pixels
-    float4 dropTops;        // the map of what stands over each place (RainTops.cs): xy where its first place is, metres east and north of the camera; z metres to a place; w over 0.5: there is one
     uint4 dropMost;         // how many drops (x) and how many lots (y) there is room for; z: how many levels; w: 1 if the pictures of the cloud, the rain and the air on each line are to hand, and 2 besides for the coloured view of what keeps the drops off
     float4 dropCrowd;       // x: how much of a line of sight the drops cover in the heaviest rain, one behind another (1: as much as there is of it); y: nearer than this, metres, a drop is one of the near ones, which are drawn last; z: how many of those there is room for; w: how far a flake's line lies across the way they all go, as a share of its length
     float4 dropFewer;       // what share of the drops (x) and of the flakes (y) is drawn: at speed each is a long line, and fewer of them say as much; z: how much stronger each is for those left out so that the picture is not drawn over too many times; w: the greater of the two shares in use
-    float4 dropLight;       // x: what share of the drops is drawn for the speed alone (as dropFewer.x, before what is left out for the picture's sake); y: the faintest a drop drawn out long is made; zw: how far east and north a drop goes for each metre it falls, as the map of the ground over each place (dropTops) was made with
+    float4 dropLight;       // x: what share of the drops is drawn for the speed alone (as dropFewer.x, before what is left out for the picture's sake); y: the faintest a drop drawn out long is made; z: how long at the most one further off is drawn, metres; w: how much of the light of a real drop it is given, 1 for two fifths of it
     int4 dropBrick[12];     // for each level: the brick of the field the camera is in
     float4 dropHere[12];    // xyz: where in that brick the camera is, metres east, north and up; w: the side of a brick, metres
     float4 dropReach[12];   // x: the nearest distance at which a drop of this level is given up, metres (the furthest is twice that); y: as far as any of it is looked for; z: how many places a brick has in the heaviest rain
@@ -67,7 +66,6 @@ RWStructuredBuffer<Drop> DropsNearOut : register(u4);   // (apart, because they 
 StructuredBuffer<uint2> DropLots : register(t70);
 StructuredBuffer<Drop> DropsIn : register(t71);
 Texture2D<float4> DropSky : register(t72);          // see PSDropSky
-Texture2D<float> DropTops : register(t73);          // the height, over the camera, of the highest solid ground over each place, along the rain's way to the camera's height (-10000: none)
 Texture2D<float4> DropWide : register(t74);         // see PSDropWide
 
 // ---- the light that is the same for all of them ------------------------------------------------------------------------
@@ -148,12 +146,12 @@ float DropRain(float3 p)
 // the lamp), beginning a cell and a half out from the lamp: the lamp is a block itself and its own cell is solid.
 float LampWalled(float3 lamp, float3 place)
 {
-    int count = (int)(rooms.x + 0.5);
+    int count = (int)(fallHead.x + 0.5);
     [loop] for (int e = 0; e < count; e++)
     {
-        float3 cell = InCells(e, lamp), along = InCells(e, place) - cell;
+        float3 cell = FallInCells(e, lamp), along = FallInCells(e, place) - cell;
         float cells = max(abs(along.x), max(abs(along.y), abs(along.z)));
-        if (cells > 1.5 && SolidOnLine(e, cell, along / cells, 1.5, min(cells, 25.5)) > 0.5)
+        if (cells > 1.5 && FallSolidOnLine(e, cell, along / cells, 1.5, min(cells, 25.5)) > 0.5)
             return 1.0;
     }
 
@@ -193,7 +191,7 @@ void CSDropBricks(uint3 id : SV_DispatchThreadID)
     float3 middle = (float3((int3)place - DROP_HALF) + 0.5) * side - dropHere[level].xyz;
 
     // Near enough? (A drop is taken to stand where its middle is, so a brick is given the length of one and its sway besides.)
-    float round = side * 0.8661 + max(dropLong.x, dropLong.y) * 0.7 + 0.1;
+    float round = side * 0.8661 + max(max(dropLong.x, dropLight.z), dropLong.y) * 0.7 + 0.1;
     if (length(middle) - round > dropReach[level].y)
         return;
 
@@ -283,6 +281,17 @@ float3 DropLens(float3 dir, float turn, float3 sky)
     return sum;
 }
 
+// How many times as long a drop so far off is drawn as one close by. It is drawn wider than it is, or it could not be seen; but it was drawn no longer. So
+// twenty metres off, where the rain at the edges of a large roof is, each was a round speck and not a streak, and nobody saw rain falling there. It is
+// drawn as much longer as it is wider, then: the same shape as the ones close by; but no longer than a drop going by is really seen drawn out, dropLight.z.
+// And being longer it need not be so wide to be seen: `least`, the least half width for each metre off, is less for it. `own`: half its own width, metres.
+float DropFar(float away, float own, out float least)
+{
+    float longer = clamp(min(dropWide.z * away / max(own, 1e-5), dropLight.z / max(dropLong.x, 1e-4)), 1.0, 100.0);
+    least = dropWide.z * pow(longer, -0.3);
+    return longer;
+}
+
 // The drop at one place of the field, if there is one to be seen. The tests are in order of what they cost.
 bool DropThere(uint2 lot, uint number, out Drop drop)
 {
@@ -309,17 +318,21 @@ bool DropThere(uint2 lot, uint number, out Drop drop)
     // In sight: not if both its ends are past the same side of the picture.
     float3 at = fallsSide.xyz * p.x + fallsNorth.xyz * p.y + fallsUp.xyz * p.z;
     float longer = 0.65 + 0.7 * vary.z;
+    uint sized = more.x & 255;
+    float own1 = (flake ? dropWide.y : dropWide.x) * DropSize(sized / 255.0, flake), least = dropWide.z, stretched = 1.0;
+    if (!flake)
+        stretched = DropFar(away, own1, least);
+    longer *= stretched;
+    float wide = max(own1, least * away);
     float3 v = DropInView(at), go = DropInView(dropGo.xyz) * ((flake ? dropLong.y : dropLong.x) * longer * 0.5);
     float3 a = v - go, b = v + go;
-    uint sized = more.x & 255;
-    float own1 = (flake ? dropWide.y : dropWide.x) * DropSize(sized / 255.0, flake), wide = max(own1, dropWide.z * away);
     float2 spare = (wide * 1.5) * sqrt(1.0 + lens.xy * lens.xy);
     if (max(a.z, b.z) < 0.2 || any(min(abs(a.xy) * sign(a.xy * b.xy) - lens.xy * a.z, abs(b.xy) - lens.xy * b.z) > spare))
         return false;
 
     // How strongly it shows: less where it is drawn wider than it is, more for each that it stands for.
     float stands = max(away / dropGo.w, 1.0);
-    float shows = min(own1 / wide * stands * stands * dropFewer.z, 1.0) * (0.4 + 0.6 * vary.w) * dropWide.w * (flake ? dropLong.w : 1.0);
+    float shows = min(own1 / wide * stands * stands * dropFewer.z, 1.0) / sqrt(stretched) * (0.4 + 0.6 * vary.w) * dropWide.w * (flake ? dropLong.w : 1.0);
 
     // Whether it rains hard enough there for this one to be there.
     float rains = 1.0;
@@ -345,21 +358,15 @@ bool DropThere(uint2 lot, uint number, out Drop drop)
     if (fades * shows <= 0.003)
         return false;
 
-    // Ground over it: in a cave, under an overhang. (The place it will fall to at the camera's height, or fell through, says which column of the map it is in:
-    // by the lean the map was made with, so that the drop is put on the very line the map has the ground over. By the lean of the moment, as it used to
-    // be, it was a line beside it whenever the wind had changed since, by up to the change times the height.)
+    // Ground over it: in a cave, under an overhang. (What keeps the drops off is the one shared shadow: FallShadow.hlsl.)
     // In the coloured view (dropMost.w & 2) nothing is left out for being sheltered: it is marked, and coloured further down.
     bool view = (dropMost.w & 2u) != 0;
     uint kept = 0;
-    [branch] if (dropTops.w > 0.5)
+    [branch] if (FallPastGround(at, 0.0, FALL_NOW) < 0.5)
     {
-        float2 foot = (p.xy + dropLight.zw * p.z - dropTops.xy) / dropTops.z;
-        if (all(foot >= 0.0) && all(foot < 128.0) && DropTops.Load(int3((int2)foot, 0)) > p.z)
-        {
-            if (!view)
-                return false;
-            kept = 2;
-        }
+        if (!view)
+            return false;
+        kept = 2;
     }
 
     // Behind something: its middle and both its ends.
@@ -374,9 +381,9 @@ bool DropThere(uint2 lot, uint number, out Drop drop)
 
     // Under a roof, or in a room (the grids' own maps). Open work stops a share of the rain: girders what they cover, a grating as much as
     // it is solid. Which drops get by goes by a number of each drop's own, so they are spread evenly and the same ones stay seen as they fall.
-    [branch] if (rooms.x > 0.5)
+    [branch] if (fallHead.x > 0.5)
     {
-        if (RainStopped(at) > ((more.w & 255) + 0.5) / 256.0)
+        if (1.0 - FallPastBlocks(at, fallGoes[FALL_NOW].xyz) > ((more.w & 255) + 0.5) / 256.0)
         {
             if (!view)
                 return false;
@@ -401,7 +408,7 @@ bool DropThere(uint2 lot, uint number, out Drop drop)
         [branch] if (reach > 0.0)
         {
             float lights = reach * reach * (lampHue[n].w > -0.5 ? smoothstep(lampHue[n].w, lampHue[n].w + 0.12, dot(-to / max(far, 1e-3), lampAim[n].xyz)) : 1.0);
-            [branch] if (lights > 0.001 && rooms.x > 0.5)
+            [branch] if (lights > 0.001 && fallHead.x > 0.5)
                 lights *= 1.0 - LampWalled(lampAt[n].xyz, at);
             lamps += lampHue[n].rgb * lights;
         }
@@ -448,7 +455,10 @@ bool DropThere(uint2 lot, uint number, out Drop drop)
         float3 sky = fromSky * sunGives.rgb * (tuneG.x * under * 0.6);
         float3 gathered = DropLens(dir, vary.w * 6.2831853, sky);
         float3 sunDir = normalize(sun.xyz), glint = sunlight * sunGives.rgb * (sunOn * (0.015 + 0.25 * pow(saturate(dot(dir, sunDir)), 12.0)));
-        float s = max(falls2.w, 0.0);
+        // (Drops close to are seen by what they bend, and how much light they carry is set low for them: falls2.w. Past eight metres the bending moves what is
+        // behind a drop by next to nothing, and with so little light of its own it was the very colour of what it fell before: there it carries two fifths of what a drop
+        // really does, all of that from twenty metres on, as much as far drops are to be seen: dropLight.w.)
+        float s = max(max(falls2.w, 0.0), 0.4 * dropLight.w * saturate((away - 8.0) / 12.0));
         gathers = saturate(1.0 - s * (1.0 - 0.88 * 0.3));
         light = (gathered * (0.88 * 0.7) + lerp(gathered, sky, 0.5) * 0.07 + glint) * s + lamps * (0.9 * rainWay.w) + flashes * 0.5;
     }
@@ -557,7 +567,10 @@ DropSeen VSDrop(uint id : SV_VertexID)
 
     // On the picture, a metre ahead of the eye. The strip is never thinner than can be seen, and reaches half its width past both ends: a drop that comes straight at the eye is a dot and not nothing.
     float2 from = a.xy / a.z, to = b.xy / b.z, way = to - from;
-    float reach = length(way), halfA = max(own / a.z, dropWide.z), halfB = max(own / b.z, dropWide.z);
+    float least = dropWide.z;
+    if (!flake)
+        DropFar(away, own, least);
+    float reach = length(way), halfA = max(own / a.z, least), halfB = max(own / b.z, least);
     way = reach > 1e-6 ? way / reach : float2(0.0, 1.0);
     float2 side = float2(way.y, -way.x);
     float across = (corner & 1) ? 1.0 : -1.0, wide = far ? halfB : halfA, z = far ? b.z : a.z, lengthNow = reach / max(0.5 * (halfA + halfB), 1e-6);

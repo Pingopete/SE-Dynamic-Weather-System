@@ -16,10 +16,10 @@ namespace WeatherSurfaces
     /// <summary>
     /// The check of what keeps the falling drops off, without the game (tools\shelter-check.ps1): the map of the ground over
     /// the camera (RainTops.cs) on a made-up ground with a hill, a cave, an overhang, a pit and a tunnel that leads off it; and what
-    /// the shader says of made-up grids (RainStops.cs, RainStopped in Sky.cs). Both are held against the plain truth, found by going
+    /// the shared shadow says, in the shader and on the processor, of made-up grids and a made-up country (FallShadow.cs; ShelterCheck.Shadow.cs). Both are held against the plain truth, found by going
     /// from a place up the way the rain came in small steps and asking at each whether it is in something solid.
     /// </summary>
-    internal static unsafe class ShelterCheck
+    internal static unsafe partial class ShelterCheck
     {
         private static List<string> _said;
         private static CultureInfo Plain => CultureInfo.InvariantCulture;
@@ -41,6 +41,9 @@ namespace WeatherSurfaces
                     Storage();
                     Shapes();
                     Blocks(hardware);
+                    Ways();
+                    ByHand();
+                    Country(hardware);
                 }
                 catch (Exception ex)
                 {
@@ -176,7 +179,7 @@ namespace WeatherSurfaces
                 while (!whole && goes < 2000)
                 {
                     long began = Stopwatch.GetTimestamp();
-                    whole = maker.Make(grounds, at, east, north, up, lean, firstX, firstY, (float)off.Z, 0.005, high);
+                    whole = maker.Make(RainTopsMaker.Fine, grounds, at, east, north, up, lean, firstX, firstY, (float)off.Z, 0.005, high);
                     double ms = (Stopwatch.GetTimestamp() - began) * 1000.0 / Stopwatch.Frequency;
                     most = Math.Max(most, ms);
                     all += ms;
@@ -188,7 +191,7 @@ namespace WeatherSurfaces
                 for (int n = 0; n < 5; n++)
                 {
                     long began = Stopwatch.GetTimestamp();
-                    maker.Make(grounds, at, east, north, up, lean, firstX, firstY, (float)off.Z, 0.005, high);
+                    maker.Make(RainTopsMaker.Fine, grounds, at, east, north, up, lean, firstX, firstY, (float)off.Z, 0.005, high);
                     again = Math.Min(again, (Stopwatch.GetTimestamp() - began) * 1000.0 / Stopwatch.Frequency);
                 }
 
@@ -206,7 +209,7 @@ namespace WeatherSurfaces
                 {
                     goes++;
                 }
-                while (!maker.Make(grounds, at, east, north, up, lean, firstX, firstY, (float)off.Z, 0.005, high) && goes < 2000);
+                while (!maker.Make(RainTopsMaker.Fine, grounds, at, east, north, up, lean, firstX, firstY, (float)off.Z, 0.005, high) && goes < 2000);
                 Say("         (the cave's roof dug away: " + (planet.Reads - before) + " pieces read again in " + goes + " goes)");
                 worstFar = Math.Max(worstFar, Truth(high, at, camera, middle, east, north, up, lean, firstX, firstY, random, "  dug open"));
             }
@@ -218,7 +221,7 @@ namespace WeatherSurfaces
         // Drops taken by chance in the air round the camera: does the map say of each what is so? Gives back how many were wrong that were not at the edge of a dry place.
         private static int Truth(float[] high, Vector3D at, Vector3D camera, Vector3D middle, Vector3 east, Vector3 north, Vector3 up, Vector2 lean, int firstX, int firstY, Random random, string what)
         {
-            // (As the shader has it: see the head of RainTops.cs.)
+            // (The sums of FallShadow.LayGround, put otherwise.)
             Vector3D gone = camera - at;
             double ce = Vector3D.Dot(gone, (Vector3D)east), cn = Vector3D.Dot(gone, (Vector3D)north), cu = Vector3D.Dot(gone, (Vector3D)up);
             double whereX = firstX - (ce + lean.X * cu), whereY = firstY - (cn + lean.Y * cu);
@@ -273,7 +276,7 @@ namespace WeatherSurfaces
             var planet = new MadeUp(Land, into, Vector3I.Zero, new Vector3I(4096), Vector3D.Zero, Vector3.Right, Vector3.Forward, Vector3.Up) { CloseAfter = 40 };
             var high = new float[RainTops.Side * RainTops.Side];
             var maker = new RainTopsMaker();
-            bool whole = maker.Make(new RainGround[] { planet }, Vector3D.Zero, Vector3.Right, Vector3.Forward, Vector3.Up, Vector2.Zero, -64, -64, 2f, 10.0, high);
+            bool whole = maker.Make(RainTopsMaker.Fine, new RainGround[] { planet }, Vector3D.Zero, Vector3.Right, Vector3.Forward, Vector3.Up, Vector2.Zero, -64, -64, 2f, 10.0, high);
             Judge(whole && planet.Gone && planet.Reads == 41, "ground that closes while it is read is left at once and not asked again");
         }
 
@@ -379,7 +382,7 @@ namespace WeatherSurfaces
                 var maker = new RainTopsMaker();
                 var ground = new Stored(storage, into);
                 int firstX = -RainTops.Side / 2, firstY = -RainTops.Side / 2, goes = 1;
-                while (!maker.Make(new RainGround[] { ground }, middle, east, north, up, lean, firstX, firstY, 0f, 0.005, high) && goes < 2000)
+                while (!maker.Make(RainTopsMaker.Fine, new RainGround[] { ground }, middle, east, north, up, lean, firstX, firstY, 0f, 0.005, high) && goes < 2000)
                     goes++;
                 Vector3D rise = Vector3D.TransformNormal((Vector3D)up - (Vector3D)east * lean.X - (Vector3D)north * lean.Y, into);
                 int dry = 0, other = 0, far = 0, beyond = 0;
@@ -656,114 +659,6 @@ namespace WeatherSurfaces
             return new Made { Name = name, World = world, Size = size, Min = new Vector3I(-dims.X / 2, 0, -dims.Z / 2), Dims = dims, Goes = goes, Cells = new ulong[2 * dims.X * dims.Y * dims.Z] };
         }
 
-        private static void Blocks(bool hardware)
-        {
-            Say("The blocks over a drop, as the shader finds them (RainStopped), against the plain truth:");
-            var camera = new Vector3D(-765432.5, 120987.25, 34567.75);
-            Vector3 falls = new Vector3(3.5f, -8f, 1.2f);       // (the rain of a fresh wind; up is the world's here)
-
-            // A hall with a roof of thin panels, open along one side.
-            Made hall = New("hall", camera + new Vector3D(0, -2, 0), new Vector3(0.4f, 0f, 0f), 2.5, new Vector3I(16, 8, 16), Vector3.Zero);
-            hall.Fill(new Vector3I(2, 0, 2), new Vector3I(13, 0, 13));
-            hall.Fill(new Vector3I(2, 4, 2), new Vector3I(13, 4, 13), TopLayer());
-            hall.Fill(new Vector3I(2, 1, 2), new Vector3I(2, 4, 13));
-            hall.Fill(new Vector3I(2, 1, 2), new Vector3I(13, 4, 2));
-            // A bridge sixty metres up.
-            Made bridge = New("bridge", camera + new Vector3D(-20, 60, 10), new Vector3(1.1f, 0.1f, 0f), 2.5, new Vector3I(40, 3, 6), Vector3.Zero);
-            bridge.Fill(new Vector3I(0, 1, 1), new Vector3I(39, 1, 4));
-            // A small ship standing, with wings thinner than its cells.
-            Made small = New("small ship", camera + new Vector3D(18, 3, -22), new Vector3(2.2f, 0.2f, 0.1f), 0.5, new Vector3I(40, 6, 24), Vector3.Zero);
-            small.Fill(new Vector3I(17, 0, 2), new Vector3I(22, 5, 21));
-            small.Fill(new Vector3I(0, 3, 8), new Vector3I(39, 3, 14), TopLayer());
-            // And a large one going past overhead at a hundred metres a second.
-            Made ship = New("ship under way", camera + new Vector3D(10, 22, 30), new Vector3(0.7f, 0f, 0.05f), 2.5, new Vector3I(12, 6, 30), new Vector3(60f, 2f, -80f));
-            ship.Fill(new Vector3I(4, 1, 0), new Vector3I(7, 4, 29));
-            ship.Fill(new Vector3I(0, 2, 10), new Vector3I(11, 2, 16));
-            // A roof of grating 40% solid, and one of girders that cover a sixth, each in the top quarter of its cells, side by side over a yard.
-            Made grating = New("grating roof", camera + new Vector3D(-12, 5, -18), new Vector3(0.2f, 0f, 0f), 2.5, new Vector3I(8, 2, 8), Vector3.Zero);
-            grating.Fill(new Vector3I(0, 1, 0), new Vector3I(7, 1, 7), TopLayer(), 0.40f);
-            Made girders = New("girder roof", camera + new Vector3D(14, 6, 16), new Vector3(-0.3f, 0f, 0f), 2.5, new Vector3I(8, 2, 8), Vector3.Zero);
-            girders.Fill(new Vector3I(0, 1, 0), new Vector3I(7, 1, 7), TopLayer(), 1f / 6f);
-            var made = new[] { hall, bridge, small, ship, grating, girders };
-
-            int wide = 0, high = 1, deep = 1;
-            foreach (Made one in made)
-            {
-                one.AtX = wide;
-                wide += one.Dims.X;
-                high = Math.Max(high, one.Dims.Y);
-                deep = Math.Max(deep, one.Dims.Z);
-            }
-
-            var all = new ulong[2 * wide * high * deep];
-            foreach (Made one in made)
-                for (int z = 0; z < one.Dims.Z; z++)
-                    for (int y = 0; y < one.Dims.Y; y++)
-                        Array.Copy(one.Cells, 2 * one.Dims.X * (y + one.Dims.Y * z), all, 2 * (one.AtX + wide * (y + high * z)), 2 * one.Dims.X);
-
-            var random = new Random(11);
-            var places = new Vector4[65536];
-            for (int n = 0; n < places.Length; n++)
-                places[n] = new Vector4((float)(random.NextDouble() * 100.0 - 50.0), (float)(random.NextDouble() * 60.0 - 8.0), (float)(random.NextDouble() * 100.0 - 50.0), 0f);
-
-            using (var device = new Device(hardware ? DriverType.Hardware : DriverType.Warp, DeviceCreationFlags.None))
-            {
-                // Each by itself, and then all of them at once. (The shader takes six grids at most.)
-                for (int pass = 0; pass <= made.Length; pass++)
-                {
-                    Made[] now = pass < made.Length ? new[] { made[pass] } : made;
-                    for (int n = 0; n < now.Length; n++)
-                        RainStops.Lay(n, MatrixD.Invert(now[n].World), now[n].Size, now[n].Min, now[n].Dims, now[n].AtX, camera, falls - now[n].Goes);
-                    float[] says = Ask(device, now.Length, all, wide, high, deep, places, 1, out _);
-
-                    int dry = 0, wrong = 0, far = 0, under = 0;
-                    double kept = 0.0, said = 0.0;
-                    string first = null;
-                    for (int n = 0; n < places.Length; n++)
-                    {
-                        var place = new Vector3D(places[n].X, places[n].Y, places[n].Z);
-                        double truth = KeptOff(now, camera, place, falls);
-                        dry += truth > 0.99 ? 1 : 0;
-                        if (truth > 0.01 && truth < 0.99)
-                        {
-                            under++;
-                            kept += truth;
-                            said += says[n];
-                        }
-
-                        if (Math.Abs(truth - says[n]) < 0.02)
-                            continue;
-                        wrong++;
-
-                        // (At the very edge of a part the steps of the plain way can go past a corner of it: is it otherwise a hand's breadth to one side?)
-                        bool edge = false;
-                        for (int k = 0; k < 6 && !edge; k++)
-                            edge = Math.Abs(KeptOff(now, camera, place + new Vector3D(k == 0 ? 0.05 : k == 1 ? -0.05 : 0, k == 2 ? 0.05 : k == 3 ? -0.05 : 0, k == 4 ? 0.05 : k == 5 ? -0.05 : 0), falls) - truth) > 0.02;
-                        if (!edge)
-                        {
-                            far++;
-                            first = first ?? "at " + place + " " + N(truth) + " against " + N(says[n]);
-                        }
-                    }
-
-                    string name = pass < made.Length ? made[pass].Name : "all " + made.Length + " together";
-                    Judge(wrong < places.Length / 200 && far == 0 && dry + under > 50, name + ": of " + places.Length + " drops " + N(100.0 * dry / places.Length, "0.0") + "% are kept off wholly, " + N(100.0 * under / places.Length, "0.0") + "% in part, "
-                        + N(100.0 * wrong / places.Length, "0.000") + "% said otherwise, " + far + " of them not at an edge" + (first != null ? " (" + first + ")" : ""));
-                    if (under > 50)
-                        Say("         under open work there " + N(100.0 * (1.0 - kept / under), "0") + "% of the rain gets by (the shader: " + N(100.0 * (1.0 - said / under), "0") + "%)");
-                }
-
-                // What a question costs: all of them, a hundred thousand drops and some, over and over.
-                for (int n = 0; n < made.Length; n++)
-                    RainStops.Lay(n, MatrixD.Invert(made[n].World), made[n].Size, made[n].Min, made[n].Dims, made[n].AtX, camera, falls - made[n].Goes);
-                int rounds = hardware ? 4000 : 100;
-                Ask(device, 0, all, wide, high, deep, places, rounds, out double none);
-                Ask(device, made.Length, all, wide, high, deep, places, rounds, out double took);
-                Say("         a question of a drop with " + made.Length + " grids near: " + N((took - none) * 1e6 / rounds / places.Length, "0.00") + " ns on " + (hardware ? "the graphics card" : "the processor standing in for the card")
-                    + ", so " + N((took - none) / rounds * 100000.0 / places.Length, "0.0000") + " ms for 100,000 drops (" + N(took, "0.0") + " ms for " + rounds + " rounds of " + places.Length + ", " + N(none, "0.0") + " ms with no grid near)");
-            }
-        }
-
         // The plain truth: up the way the rain goes past each grid, a twentieth of a part at a time; each part met lets by what its level does. How much is stopped.
         private static double KeptOff(Made[] grids, Vector3D camera, Vector3D place, Vector3 falls)
         {
@@ -802,77 +697,6 @@ namespace WeatherSurfaces
             }
 
             return 1.0 - through;
-        }
-
-        private const string Question = @"
-StructuredBuffer<float4> StopAsk : register(t70);
-RWStructuredBuffer<float> StopSays : register(u0);
-[numthreads(64, 1, 1)]
-void CSStopCheck(uint3 id : SV_DispatchThreadID)
-{
-    StopSays[id.x] = RainStopped(StopAsk[id.x].xyz);
-}
-";
-
-        // Has the sky's own RainStopped say of each place whether a block stands in the rain's way. `ms`: how long that took, from the first being asked to the last being done.
-        private static float[] Ask(Device device, int grids, ulong[] cells, int wide, int high, int deep, Vector4[] places, int rounds, out double ms)
-        {
-            DeviceContext context = device.ImmediateContext;
-            string text = Sky.NewText + Question;
-            string failed = ShaderBin.CompileEach(new[] { new[] { text, "CSStopCheck", "cs_5_0" } });
-            if (failed != null)
-                throw new InvalidOperationException(failed);
-            byte[] constants = Sky.StopConstants(grids);
-            ComputeShader shader;
-            using (ShaderBin.Built code = ShaderBin.Compile(text, "CSStopCheck", "cs_5_0"))
-                shader = new ComputeShader(device, code.Bytecode);
-            Texture3D rooms;
-            fixed (ulong* from = cells)
-                rooms = new Texture3D(device, new Texture3DDescription { Width = wide, Height = high, Depth = deep, MipLevels = 1, Format = Format.R32G32B32A32_UInt, Usage = ResourceUsage.Immutable, BindFlags = BindFlags.ShaderResource },
-                    new[] { new SharpDX.DataBox((IntPtr)from, wide * 16, wide * high * 16) });
-            Buffer ask, by, says, back;
-            fixed (Vector4* from = places)
-                ask = new Buffer(device, (IntPtr)from, new BufferDescription(places.Length * 16, ResourceUsage.Immutable, BindFlags.ShaderResource, CpuAccessFlags.None, ResourceOptionFlags.BufferStructured, 16));
-            fixed (byte* from = constants)
-                by = new Buffer(device, (IntPtr)from, new BufferDescription(constants.Length, ResourceUsage.Immutable, BindFlags.ConstantBuffer, CpuAccessFlags.None, ResourceOptionFlags.None, 0));
-            says = new Buffer(device, new BufferDescription(places.Length * 4, ResourceUsage.Default, BindFlags.UnorderedAccess, CpuAccessFlags.None, ResourceOptionFlags.BufferStructured, 4));
-            back = new Buffer(device, new BufferDescription(places.Length * 4, ResourceUsage.Staging, BindFlags.None, CpuAccessFlags.Read, ResourceOptionFlags.None, 0));
-            using (var roomsView = new ShaderResourceView(device, rooms))
-            using (var askView = new ShaderResourceView(device, ask))
-            using (var saysView = new UnorderedAccessView(device, says))
-            {
-                context.ComputeShader.Set(shader);
-                context.ComputeShader.SetConstantBuffer(0, by);
-                context.ComputeShader.SetShaderResource(12, roomsView);
-                context.ComputeShader.SetShaderResource(70, askView);
-                context.ComputeShader.SetUnorderedAccessView(0, saysView);
-
-                // (Once before the clock is started: the first use of anything is the dearest.)
-                context.Dispatch(places.Length / 64, 1, 1);
-                context.CopyResource(says, back);
-                context.MapSubresource(back, 0, MapMode.Read, SharpDX.Direct3D11.MapFlags.None);
-                context.UnmapSubresource(back, 0);
-                long began = Stopwatch.GetTimestamp();
-                for (int n = 0; n < rounds; n++)
-                    context.Dispatch(places.Length / 64, 1, 1);
-                context.CopyResource(says, back);
-                SharpDX.DataBox box = context.MapSubresource(back, 0, MapMode.Read, SharpDX.Direct3D11.MapFlags.None);
-                ms = (Stopwatch.GetTimestamp() - began) * 1000.0 / Stopwatch.Frequency;
-                var said = new float[places.Length];
-                System.Runtime.InteropServices.Marshal.Copy(box.DataPointer, said, 0, said.Length);
-                context.UnmapSubresource(back, 0);
-                context.ComputeShader.SetUnorderedAccessView(0, null);
-                context.ComputeShader.SetShaderResource(70, null);
-                context.ComputeShader.SetShaderResource(12, null);
-                context.ComputeShader.Set(null);
-                shader.Dispose();
-                rooms.Dispose();
-                ask.Dispose();
-                by.Dispose();
-                says.Dispose();
-                back.Dispose();
-                return said;
-            }
         }
     }
 }

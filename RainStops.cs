@@ -7,20 +7,17 @@ using Sandbox.Definitions;
 using Sandbox.Game.Entities;
 using Sandbox.Game.Entities.Cube;
 using Sandbox.Game.World;
-using SharpDX.Direct3D11;
-using SharpDX.DXGI;
 using VRage.Collections;
 using VRage.Game;
 using VRage.Game.Entity;
 using VRageMath;
-using Device = SharpDX.Direct3D11.Device;
 
 namespace WeatherSurfaces
 {
     /// <summary>
     /// What the blocks of ships and buildings keep the falling drops off: for each grid near the camera, a picture of which
-    /// parts of it are solid, as it stands now. The shader goes from a drop up the way it came through those pictures
-    /// (RainStopped in Sky.cs), and if it meets a block the drop is not there.
+    /// parts of it are solid, as it stands now. Whoever asks what the rain reaches goes from a place up the way it came
+    /// through those pictures, and if it meets a block the rain is not there (FallShadow.cs, which hands them to the card).
     ///
     /// (That used to be asked of the maps the surface effects go by, Scene.cs. They say something else: how much of the wet
     /// and the snow that lies on a grid each cell has a share in, which changes over minutes, as a room dries out. A roof just
@@ -37,7 +34,7 @@ namespace WeatherSurfaces
     /// a thousandth of a second at a time. Where the grids are is taken each frame at the moment the camera is sent to the
     /// renderer, and the rain is taken as each of them meets it: a ship under way has its dry place behind it.
     ///
-    /// Two threads: the game's does all of the looking at blocks, the drawing one sends a finished picture to the card.
+    /// Two threads: the game's does all of the looking at blocks, the drawing one takes a finished picture (Hand).
     /// </summary>
     internal static class RainStops
     {
@@ -79,28 +76,17 @@ namespace WeatherSurfaces
             public bool Shut;
         }
 
-        // All their pictures side by side. Never changed once handed over.
-        private sealed class Packed
-        {
-            public ulong[] Cells;
-            public int X, Y, Z;
-        }
-
         // What the drawing thread needs of a grid.
         private struct Handed
         {
             public MyCubeGrid Grid;
-            public MatrixD WorldInv;
-            public double Size;
-            public Vector3I Min, Dims;
-            public int AtX;
-            public Vector3 Velocity;
+            public FallShadow.Grid Is;
         }
 
         private static readonly object Gate = new object();
         private static readonly Handed[] Out = new Handed[Most];
         private static int _out;
-        private static Packed _packed;
+        private static FallShadow.Blocks _packed;      // all their pictures side by side
         private static Vector3D _cameraThen;
 
         private static readonly List<One> Grids = new List<One>();
@@ -115,7 +101,7 @@ namespace WeatherSurfaces
 
         // ---- the game's thread ----------------------------------------------------------------------------------
 
-        /// <summary>Each game update. Looks at blocks only while something falls within reach of the camera (Sky.FallsNear), whether or not it falls on the camera itself.</summary>
+        /// <summary>Each game update. Looks at blocks only while something falls within reach of the camera, whether or not it falls on the camera itself, or while somebody goes by the shadow all the same (FallShadow.Wanted).</summary>
         public static void Update()
         {
             try
@@ -129,7 +115,7 @@ namespace WeatherSurfaces
                     _session = session;
                 }
 
-                if (session == null || MySector.MainCamera == null || !Sky.FallsNear || !WeatherState.ShelterEnabled)
+                if (session == null || MySector.MainCamera == null || !FallShadow.WantedAtAll || !WeatherState.ShelterEnabled)
                 {
                     if (Grids.Count > 0 && (++_idle > 600 || !WeatherState.ShelterEnabled))
                         Let();
@@ -468,10 +454,10 @@ namespace WeatherSurfaces
                 deep = z;
             }
 
-            Packed packed = null;
+            FallShadow.Blocks packed = null;
             if (wide > 0)
             {
-                packed = new Packed { Cells = new ulong[2 * wide * high * deep], X = wide, Y = high, Z = deep };
+                packed = new FallShadow.Blocks { Cells = new ulong[2 * wide * high * deep], X = wide, Y = high, Z = deep };
                 foreach (One one in Grids)
                 {
                     if (one.AtX < 0)
@@ -515,8 +501,12 @@ namespace WeatherSurfaces
                     continue;
                 Out[_out++] = new Handed
                 {
-                    Grid = one.Grid, WorldInv = one.Grid.PositionComp.WorldMatrixNormalizedInv, Size = one.Grid.GridSize,
-                    Min = one.Min, Dims = one.Dims, AtX = one.AtX, Velocity = one.Grid.Physics?.LinearVelocity ?? Vector3.Zero,
+                    Grid = one.Grid,
+                    Is = new FallShadow.Grid
+                    {
+                        Id = one.Grid.EntityId, WorldInv = one.Grid.PositionComp.WorldMatrixNormalizedInv, Size = one.Grid.GridSize,
+                        Min = one.Min, Dims = one.Dims, AtX = one.AtX, Velocity = one.Grid.Physics?.LinearVelocity ?? Vector3.Zero,
+                    },
                 };
             }
         }
@@ -528,7 +518,7 @@ namespace WeatherSurfaces
                 if (_cameraThen == Vector3D.Zero || !Scene.CameraHooked)
                     Place(camera);
                 for (int n = 0; n < _out; n++)
-                    Out[n].Velocity = Out[n].Grid.Physics?.LinearVelocity ?? Vector3.Zero;
+                    Out[n].Is.Velocity = Out[n].Grid.Physics?.LinearVelocity ?? Vector3.Zero;
             }
         }
 
@@ -539,7 +529,7 @@ namespace WeatherSurfaces
             {
                 MyCubeGrid grid = Out[n].Grid;
                 if (grid != null && !grid.Closed && grid.PositionComp != null)
-                    Out[n].WorldInv = grid.PositionComp.WorldMatrixNormalizedInv;
+                    Out[n].Is.WorldInv = grid.PositionComp.WorldMatrixNormalizedInv;
             }
         }
 
@@ -815,95 +805,20 @@ namespace WeatherSurfaces
 
         // ---- the drawing thread ---------------------------------------------------------------------------------
 
-        private static Texture3D _texture;
-        private static ShaderResourceView _view;
-        private static Packed _sent;
-        private static readonly Handed[] Mine = new Handed[Most];
-
-        /// <summary>For the shader: the rows that turn a place from the camera into a cell, three to a grid; its box, and where it starts in the picture; and the way up the rain, in its cells.</summary>
-        public static readonly Vector4[] Rows = new Vector4[Most * 3], Boxes = new Vector4[Most], Ways = new Vector4[Most];
-
-        /// <summary>How many grids there are in those.</summary>
-        public static int Count;
-
-        /// <summary>The picture of how much of the rain each part of their cells stops (Texture3D&lt;uint4&gt;: 64 to a cell, two bits each, x fastest, then y; BlockCover.Levels). Null: there is none.</summary>
-        public static ShaderResourceView View => _view;
-
-        /// <summary>Once a frame, before any drop is asked about. `falls`: how the drops go through the world, metres a second, as they are drawn.</summary>
-        public static unsafe void HandOver(Device device, DeviceContext context, Vector3 falls)
+        /// <summary>Puts what is known of the grids near by, where they stood as the camera was sent, into the shadow of what falls (FallShadow.OnFrame). No grid itself goes with
+        /// it: it would be held on to past the world it is of, or by a copy of the plugin that is being replaced.</summary>
+        public static void Hand(FallShadow.State into)
         {
-            int count;
-            Packed packed;
-            Vector3D camera;
             lock (Gate)
             {
-                count = _out;
-                packed = _packed;
-                camera = _cameraThen;
-                Array.Copy(Out, Mine, Most);
-                for (int n = 0; n < Most; n++)
-                    Mine[n].Grid = null;        // (not asked for here, and this list would hold on to the grids of a world that has been left, or for good to those of a copy that is replaced)
+                if (_packed == null || _out == 0)
+                    return;
+                into.Blocks = _packed;
+                into.Count = _out;
+                into.CameraThen = _cameraThen;
+                for (int n = 0; n < _out; n++)
+                    into.Grids[n] = Out[n].Is;
             }
-
-            Count = 0;
-            if (packed == null || count == 0)
-                return;
-
-            if (!ReferenceEquals(packed, _sent) || _texture == null)
-            {
-                Texture3DDescription is_ = _texture?.Description ?? default;
-                if (_texture == null || is_.Width != packed.X || is_.Height != packed.Y || is_.Depth != packed.Z)
-                {
-                    Release();
-                    _texture = new Texture3D(device, new Texture3DDescription
-                    {
-                        Width = packed.X, Height = packed.Y, Depth = packed.Z, MipLevels = 1, Format = Format.R32G32B32A32_UInt,
-                        Usage = ResourceUsage.Default, BindFlags = BindFlags.ShaderResource,
-                    });
-                    _view = new ShaderResourceView(device, _texture);
-                }
-
-                fixed (ulong* cells = packed.Cells)
-                    context.UpdateSubresource(new SharpDX.DataBox((IntPtr)cells, packed.X * 16, packed.X * packed.Y * 16), _texture, 0);
-                _sent = packed;
-            }
-
-            for (int n = 0; n < count; n++)
-                Lay(n, Mine[n].WorldInv, Mine[n].Size, Mine[n].Min, Mine[n].Dims, Mine[n].AtX, camera, falls - Mine[n].Velocity);
-            Count = count;
-        }
-
-        /// <summary>The numbers of one grid for the shader. `meets`: how the rain goes past it, metres a second.</summary>
-        internal static void Lay(int n, in MatrixD worldInv, double size, Vector3I min, Vector3I dims, int atX, Vector3D camera, Vector3 meets)
-        {
-            // (A cell with index i has its middle at i times the cell's size in the grid's own measure, and so goes from half before to half past.)
-            Vector3D here = Vector3D.Transform(camera, worldInv) / size + 0.5 - (Vector3D)min;
-            Rows[n * 3] = new Vector4((float)(worldInv.M11 / size), (float)(worldInv.M21 / size), (float)(worldInv.M31 / size), (float)here.X);
-            Rows[n * 3 + 1] = new Vector4((float)(worldInv.M12 / size), (float)(worldInv.M22 / size), (float)(worldInv.M32 / size), (float)here.Y);
-            Rows[n * 3 + 2] = new Vector4((float)(worldInv.M13 / size), (float)(worldInv.M23 / size), (float)(worldInv.M33 / size), (float)here.Z);
-            Boxes[n] = new Vector4(dims.X, dims.Y, dims.Z, atX);
-
-            // Up the way it comes, a cell at a time along whichever of the grid's sides it goes fastest by.
-            var up = new Vector3(-Row(Rows[n * 3], meets), -Row(Rows[n * 3 + 1], meets), -Row(Rows[n * 3 + 2], meets));
-            float most = up.AbsMax();
-            Ways[n] = most < 1e-6f ? Vector4.Zero : new Vector4(up / most, 0f);
-        }
-
-        private static float Row(Vector4 row, Vector3 way)
-        {
-            return row.X * way.X + row.Y * way.Y + row.Z * way.Z;
-        }
-
-        /// <summary>With the other pictures of the sky (Sky.Release).</summary>
-        public static void Release()
-        {
-            _sent = null;
-            ShaderResourceView view = _view;
-            Texture3D texture = _texture;
-            _view = null;
-            _texture = null;
-            try { view?.Dispose(); } catch { }
-            try { texture?.Dispose(); } catch { }
         }
     }
 }
