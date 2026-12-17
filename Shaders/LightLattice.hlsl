@@ -121,6 +121,8 @@ void main(uint3 i : SV_DispatchThreadID, uint at : SV_GroupIndex)
 
         uint discs = min((uint)(llDiscs.x + 0.5), 8);
         for (j = 0; j < discs; j++)
+            mean += LLLum(llDisc[j * 2 + 1].rgb) * (LLStands(llDisc[j * 2].xyz) * 2.0 * LL_PI * (1.0 - llDisc[j * 2].w));
+        for (j = 0; j < discs; j++)
             sum += llDisc[j * 2 + 1].rgb * (LLStands(llDisc[j * 2].xyz) * 2.0 * LL_PI * (1.0 - llDisc[j * 2].w) * max(dot(llDisc[j * 2].xyz, llUp.xyz), 0.0));
         gLevel = sum;
         gComes = LLSunComes();

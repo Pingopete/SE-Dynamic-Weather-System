@@ -84,7 +84,7 @@ namespace WeatherSurfaces
         internal static Thing Base, Ship;
         internal static readonly List<Thing> Things = new List<Thing>();
         internal static Vector3 Sun, Beam, GroundGives;
-        internal static int Weather;                    // 0 a clear noon, 1 a closed sheet, 2 a low red sun
+        internal static int Weather;                    // 0 a clear noon, 1 a closed sheet, 2 a low red sun, 3 a moon without air with an orange planet in its black sky
         internal static bool Fog;
 
         // The base: 24 x 6 x 20 cells, its floor slab on the ground. West a hangar of 12 x 4 x 14 cells open to the south, beside it a room with a pane to the
@@ -130,11 +130,18 @@ namespace WeatherSurfaces
             GroundGives = new Vector3(0.175f, 0.16f, 0.085f);
             double high = (weather == 2 ? 8.0 : 50.0) * Math.PI / 180.0, round = 200.0 * Math.PI / 180.0;
             Sun = new Vector3((float)(Math.Cos(high) * Math.Sin(round)), (float)Math.Sin(high), (float)(Math.Cos(high) * -Math.Cos(round)));
-            Beam = weather == 0 ? new Vector3(3.14f, 3.0f, 2.85f) * 16f : weather == 2 ? new Vector3(2.2f, 1.0f, 0.35f) * 16f : Vector3.Zero;
+            Beam = weather == 0 ? new Vector3(3.14f, 3.0f, 2.85f) * 16f : weather == 2 ? new Vector3(2.2f, 1.0f, 0.35f) * 16f : Vector3.Zero;      // (the moon's is its night: only the planet)
         }
+
+        // The planet in the moon's sky: twenty degrees to each side of its middle, thirty-five over the ground.
+        private static readonly Vector3 Ball = Vector3.Normalize(new Vector3(0.35f, 0.62f, 0.72f));
+        private static readonly double BallCos = Math.Cos(20.0 * Math.PI / 180.0);
+        private static readonly Vector3 BallGives = new Vector3(0.40f, 0.20f, 0.09f);
 
         internal static Vector3D SkyFrom(Vector3D d)
         {
+            if (Weather == 3)
+                return Vector3D.Dot(d, (Vector3D)Ball) > BallCos ? (Vector3D)BallGives : Vector3D.Zero;
             double up = Math.Max(d.Y, 0.0), near = Math.Max(Vector3D.Dot(d, (Vector3D)Sun), 0.0);
             if (Weather == 1)
                 return new Vector3D(0.95, 0.98, 1.0) * (4.5 * (1.0 + 2.0 * up) / 3.0);
@@ -423,6 +430,15 @@ namespace WeatherSurfaces
             told.Blocks = blocks;
             if (WithLand)
                 told.Land = Ground(camera);
+            if (Weather == 3)
+            {
+                told.Sky = null;
+                told.Bare = true;
+                told.DiscCount = 1;
+                told.Discs[0] = new Vector4(Ball, (float)BallCos);
+                told.Discs[1] = new Vector4(BallGives, 0f);
+            }
+
             return told;
         }
 
@@ -591,6 +607,10 @@ namespace WeatherSurfaces
                 say("on " + (hardware ? "the graphics card" : "the processor standing in for the card") + ", feature level " + device.FeatureLevel);
                 if (what.Contains("points"))
                     Points(device, paths);
+                if (what.Contains("cost"))
+                    Cost(device);
+                if (what.Contains("land"))
+                    Land();
                 if (what.Contains("draw"))
                     Draw(device, hardware, vanilla, folder);
                 LightLattice.Release();
@@ -605,14 +625,142 @@ namespace WeatherSurfaces
             return !_failed;
         }
 
+        // What it takes of the card in a frame while there is much to ask, from nothing known to all worked out; and then with nothing to ask.
+        private static void Cost(Device device)
+        {
+            Build();
+            Light(0);
+            SendSky(device);
+            Vector3D camera = Base.At(48, 10, 90);
+            LightLattice.Release();
+            LightLattice.Told told = Tell(camera);
+            LightLattice.Run(device, told);
+            var all = new List<double>();
+            for (int n = 0; n < 30; n++)
+                all.Add(Timed(device, 7, () => LightLattice.Run(device, told), null));
+            Settle(device, camera);
+            double still = Timed(device, 30, () => LightLattice.Run(device, told), null);
+            _say("   a frame of the lattices: " + F(all.Min(), "0.000") + " to " + F(all.Max(), "0.000") + " ms while points are being asked (" + told.Budget + " points a frame at the most; the middle " + F(all.OrderBy(v => v).ElementAt(15), "0.000") + "), " + F(still, "0.000") + " ms with nothing to ask");
+        }
+
+        // A body of rock made up of numbers, laid slanting in its own axes: hilly ground with a cave in it, and whatever is dug.
+        private sealed class MadeRock : RainGround
+        {
+            public int Reads;
+            public Vector3D Hole = new Vector3D(0, -1e6, 0);
+            private readonly MatrixD _out;
+
+            public MadeRock()
+            {
+                MatrixD world = MatrixD.CreateFromYawPitchRoll(0.4, 0.7, -0.3);
+                world.Translation = new Vector3D(31.7, -11.2, 8.9);
+                _out = MatrixD.Invert(MatrixD.CreateTranslation(-world.Translation) * MatrixD.Transpose(world.GetOrientation()) * MatrixD.CreateTranslation(new Vector3D(512.0)));
+                Into = MatrixD.Invert(_out);
+                Low = Vector3I.Zero;
+                Top = new Vector3I(1024);
+            }
+
+            // Metres under the rock's face (more than nought: in it).
+            public double Deep(Vector3D at)
+            {
+                double ground = 4.0 * Math.Sin(at.X * 0.07) * Math.Cos(at.Z * 0.05) - at.Y;
+                double cave = new Vector2D(at.Y + 6.0, at.Z - 10.0).Length() - 5.0;
+                return Math.Min(Math.Min(ground, cave), (at - Hole).Length() - 6.0);
+            }
+
+            public override bool Read(int lod, Vector3I first, byte[] into)
+            {
+                Reads++;
+                for (int z = 0, n = 0; z < 16; z++)
+                    for (int y = 0; y < 16; y++)
+                        for (int x = 0; x < 16; x++, n++)
+                            into[n] = (byte)MathHelper.Clamp(127.5 + 127.5 * Deep(Vector3D.Transform((Vector3D)(first + new Vector3I(x, y, z)), _out)), 0.0, 255.0);
+                return true;
+            }
+        }
+
+        private static void Land()
+        {
+            void Must(bool good, string what)
+            {
+                _say((good ? "   ok     " : "   WRONG  ") + what);
+                _failed |= !good;
+            }
+
+            var rock = new MadeRock();
+            MatrixD world = MatrixD.CreateRotationY(0.8);
+            world.Translation = new Vector3D(5.0, 2.0, -3.0);
+            LightLand.Plan Plan(Vector3I min, bool afresh) => new LightLand.Plan { Frame = 1, World = world, Inv = MatrixD.Invert(world), Min = min, Grounds = new RainGround[] { rock }, Trees = new LightLand.Tree[0], Colour = 0xff203040u, Afresh = afresh };
+            (int wrong, int off, int solid) Against(LightLattice.LandBox box)
+            {
+                int wrong = 0, off = 0, solid = 0;
+                for (int z = 0; z < box.Parts.Z * 4; z += 3)
+                    for (int y = 0; y < box.Parts.Y * 4; y++)
+                        for (int x = 0; x < box.Parts.X * 4; x += 3)
+                        {
+                            Vector3D at = Vector3D.Transform(((new Vector3D(x, y, z) + 0.5) / 4.0 + (Vector3D)box.Min - 0.5) * box.Size, world);
+                            double deep = rock.Deep(at);
+                            int word = 2 * ((x >> 2) + box.Parts.X * ((y >> 2) + box.Parts.Y * (z >> 2))), part = (x & 3) + 4 * (y & 3) + 16 * (z & 3);
+                            bool full = (box.Parts.Light[word + (part >> 5)] >> (part & 31) * 2 & 3) == 3;
+                            solid += full ? 1 : 0;
+                            if (full != deep > 0.0)
+                            {
+                                wrong++;
+                                off += Math.Abs(deep) > 0.3 ? 1 : 0;
+                            }
+                        }
+
+                return (wrong, off, solid);
+            }
+
+            bool Alike(LightLattice.LandBox a, LightLattice.LandBox b) => a.Parts.Light.SequenceEqual(b.Parts.Light) && a.Parts.Bright.SequenceEqual(b.Parts.Bright);
+            var watch = System.Diagnostics.Stopwatch.StartNew();
+            var at0 = new Vector3I(-32, -14, -32);
+            LightLattice.LandBox first = LightLand.Maker.Make(Plan(at0, true), null);
+            double took = watch.Elapsed.TotalMilliseconds;
+            var said = Against(first);
+            Must(said.off == 0 && said.solid > 10000, "rock with a cave, slanting in its own axes: of " + said.solid + " solid parts looked at " + said.wrong + " are not as they should be, " + said.off + " of them more than 0.3 m from the rock's face; " + F(took, "0") + " ms and " + rock.Reads + " pieces read the first time");
+            Vector3I next = at0 + new Vector3I(4, 0, -4);
+            watch.Restart();
+            LightLattice.LandBox gone = LightLand.Maker.Make(Plan(next, false), first);
+            took = watch.Elapsed.TotalMilliseconds;
+            Must(Alike(gone, LightLand.Maker.Make(Plan(next, true), null)), "gone on by ten metres it is the same as made afresh there (" + F(took, "0") + " ms)");
+            rock.Hole = new Vector3D(3.0, 1.0, -4.0);
+            Vector3D hole = Vector3D.Transform(rock.Hole, rock.Into);
+            rock.Changed.Enqueue(new BoundingBoxI(Vector3I.Floor(hole - 8.0), Vector3I.Ceiling(hole + 8.0)));
+            LightLattice.LandBox dug = LightLand.Maker.Make(Plan(next, true), gone);
+            var after = Against(dug);
+            Must(!Alike(dug, gone) && after.off <= 4, "a hole dug in it is in it: " + after.off + " parts wrong by more than 0.3 m (at the sharp edge it leaves, which the rock's own samples a metre apart round off)");
+            LightLand.Plan wood = Plan(next, true);
+            var tree = new LightLand.Tree { Foot = new Vector3D(20, 4.0, 5), Up = Vector3.Up, Tall = 14f, Half = 4f };
+            wood.Trees = new[] { tree };
+            LightLattice.LandBox grown = LightLand.Maker.Make(wood, null);
+            int leaves = 0;
+            double low = 1e9, high = -1e9;
+            for (int cell = 0; cell < grown.Parts.Bright.Length; cell++)
+                for (int part = 0; part < 64; part++)
+                    if ((grown.Parts.Light[2 * cell + (part >> 5)] >> (part & 31) * 2 & 3) == 1)
+                    {
+                        leaves++;
+                        var c = new Vector3I(cell % grown.Parts.X, cell / grown.Parts.X % grown.Parts.Y, cell / (grown.Parts.X * grown.Parts.Y));
+                        double y = Vector3D.Transform(((new Vector3D(part & 3, part >> 2 & 3, part >> 4) + 0.5) / 4.0 + (Vector3D)c + (Vector3D)grown.Min - 0.5) * grown.Size, world).Y - tree.Foot.Y;
+                        low = Math.Min(low, y);
+                        high = Math.Max(high, y);
+                    }
+
+            // (An egg 9.1 m high and 6.4 wide.)
+            double ought = 4.0 / 3.0 * Math.PI * 4.55 * 3.2 * 3.2 / Math.Pow(grown.Size / 4.0, 3.0);
+            Must(Math.Abs(leaves / ought - 1.0) < 0.15 && low > 4.0 && high < 14.0, "a tree 14 m high has a crown of " + leaves + " parts (" + F(ought, "0") + " thought), from " + F(low, "0.0") + " to " + F(high, "0.0") + " m over its foot");
+        }
+
         private static void Points(Device device, int paths)
         {
             Vector3D camera = Vector3D.Zero;
-            string[] skies = { "clear noon", "closed sheet of cloud", "low red sun" };
+            string[] skies = { "clear noon", "closed sheet of cloud", "low red sun", "night on a moon without air, an orange planet in its sky" };
             Build();
             camera = Base.At(48, 10, 90);
             List<Spot> spots = Spots();
-            foreach (int weather in new[] { 1, 0, 2 })
+            foreach (int weather in new[] { 1, 0, 2, 3 })
             {
                 var watch = System.Diagnostics.Stopwatch.StartNew();
                 Light(weather);
@@ -622,7 +770,8 @@ namespace WeatherSurfaces
                 int frames = Settle(device, camera);
                 Vector4[] got = Answers(device, camera, spots);
                 double open = Lum(Truth(new Vector3D(-900.0, 0.0, 900.0), new Vector3D(0, 1, 0), 20000));
-                Compare("== " + skies[weather] + " (" + LightLattice.Status2 + ", settled after " + frames + " frames; traced in " + F(traced, "0") + " s; open ground gets " + F(open) + ")", spots, got, open, 0.25);
+                Compare("== " + skies[weather] + " (" + LightLattice.Status2 + ", settled after " + frames + " frames; traced in " + F(traced, "0") + " s; open ground gets " + F(open) + ")", spots, got, open,
+                    weather == 3 ? 0.65 : 0.25);      // (One narrow light and nothing else: nine numbers a side cannot draw its edge, and its light runs over into the shade. Measured 0.58; this limit only holds it there.)
             }
         }
     }

@@ -110,8 +110,8 @@ float3 LLStepOut(uint g, float3 p, float3 n, float3 v)
 // `p`: the surface from the camera, in the world's axes; `n`: the way it faces; `r`: the way it mirrors.
 LLLight LLAsk(float3 p, float3 n, float3 r)
 {
-    float3 share = 1.0, shareR = 1.0, flies = 1.0, fliesR = 1.0, rest = 0.0, restR = 0.0;
-    float left = 1.0, room = 0.0, scale = max(LLSky[LL_SAYS + 1].x, 1e-9);
+    float3 shareR = 1.0, flies = 1.0, fliesR = 1.0, rest = 0.0, restR = 0.0;
+    float left = 1.0, room = 0.0, scale = max(LLSky[LL_SAYS + 1].x, 1e-9), least = max(LLSky[LL_SAYS].w * 0.1, 1e-9);
     float3 eye = -p / max(length(p), 1e-3), skyN = LLOpenSky(n);
     uint count = min((uint)(llHead.w + 0.5), LL_FIELDS), was = 99;
     float3 q = 0.0, gn = 0.0, gr = 0.0;
@@ -148,15 +148,18 @@ LLLight LLAsk(float3 p, float3 n, float3 r)
                     float off = max(max(inside.x, max(inside.y, inside.z)), 0.0);
                     open = lerp(skyN, open, saturate(off / (3.2 * llSize[g].y)));
                     float more = w * (1.0 - flying);
-                    flies *= lerp(1.0, v / (open * scale), more);
-                    fliesR *= lerp(1.0, vr / (openR * scale), more);
+                    flies *= lerp(1.0, min(v / (max(open, least) * scale), 2.0), more);
+                    fliesR *= lerp(1.0, min(vr / (max(openR, least) * scale), 2.0), more);
                     flying += more;
                 }
                 else
                 {
                     w *= left;
-                    rest += v / (open * scale) * w;
-                    restR += vr / (openR * scale) * w;
+                    // (What the six sides make of it, and as much of what they miss of the open sky as is left of it here. Not simply a share of the open sky's light: on a side
+                    // turned away from the only light there is, that is next to nothing, and what comes off a wall would be endlessly more.)
+                    v /= scale;
+                    rest += max(v + (skyN - open) * min(v / open, 1.0), 0.0) * w;
+                    restR += vr / (max(openR, least) * scale) * w;
                     left -= w;
                     if (g != LL_LAND)
                         room += w;
@@ -165,10 +168,10 @@ LLLight LLAsk(float3 p, float3 n, float3 r)
         }
     }
 
-    share = (rest + left) * flies;
+    rest = (rest + left * skyN) * flies;
     shareR = (restR + left) * fliesR;
     LLLight got;
-    got.falls = skyN * share;
+    got.falls = rest;
     got.mirrored = shareR;
     got.open = saturate(LLLum(got.falls) / max(LLLum(skyN), 1e-9));
     got.room = room;
