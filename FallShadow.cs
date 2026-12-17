@@ -199,11 +199,11 @@ namespace WeatherSurfaces
 
             try
             {
+                Faults.Trip(Faults.Shadow);
                 device = device ?? ShelterFeed.CurrentDevice();
                 if (device == null)
                     return;
                 long started = Perf.Now();
-                Faults.Trip(Faults.Shadow);
                 Vector3 east = WeatherState.East, north = WeatherState.North, up = WeatherState.Up;
                 Flow(east, north, up, WeatherState.StormHere > 0.01f || Sky.FallsNear);
                 lock (AskGate)

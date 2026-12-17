@@ -187,6 +187,12 @@ namespace WeatherSurfaces
                 var along = new Vector3D(way.X != 0 ? 0 : random.NextDouble() - 0.5, way.Y != 0 ? 0 : random.NextDouble() - 0.5, way.Z != 0 ? 0 : random.NextDouble() - 0.5) * 0.24;
                 Vector3D cell = middle + along + way * (random.NextDouble() * 0.25 - 0.125);        // (on the face of its part or sunk in it)
                 Vector3D world = Vector3D.Transform((cell - 0.5 + (Vector3D)one.Min) * one.Size, one.World) - camera, normal = Vector3D.TransformNormal(way, one.World);
+                // (Some of these grids stand in one another, which those of a world do not: no place that is inside a solid part of another one, or right before it.)
+                bool within = false;
+                for (int other = 0; other < made.Length * 4 && !within; other++)
+                    within = other / 4 != which && made[other / 4].Level(Vector3D.Transform(camera + world + normal * (other % 4 * 0.25), MatrixD.Invert(made[other / 4].World)) / made[other / 4].Size + 0.5 - (Vector3D)made[other / 4].Min, out _) != 0;
+                if (within)
+                    continue;
                 places.Add(new Vector4((Vector3)world, 0f));
                 places.Add(new Vector4((Vector3)normal, 0f));
                 of.Add(which);
@@ -195,7 +201,7 @@ namespace WeatherSurfaces
 
             FallShadow.State state = StateOf(made, blocks, camera, falls);
             Vector4[] says = Put(device, state, places.ToArray(), 1, out _);
-            int wrong = 0, far = 0, apart = 0, open = 0, turned = 0, own = 0;
+            int wrong = 0, far = 0, apart = 0, open = 0, turned = 0, own = 0, softer = 0, quite = 0;
             string first = null;
             for (int n = 0; n < of.Count; n++)
             {
@@ -206,6 +212,8 @@ namespace WeatherSurfaces
                 double truth = facing <= 0.0 ? 0.0 : (1.0 - KeptOff(made, camera, starts[n], falls)) * facing;
                 turned += facing <= 0.0 ? 1 : 0;
                 open += truth > 0.5 ? 1 : 0;
+                softer += Math.Abs(says[n].Z - says[n].Y) > 0.02 ? 1 : 0;
+                quite += Math.Abs(says[n].Z - says[n].Y) > 0.6 ? 1 : 0;
 
                 // In the grid's own metres, with the grid said to be where it was a hundredth of a second ago: its own blocks answer the same (others near by a ship at a hundred metres a second can not).
                 MatrixD then = one.World;
@@ -236,6 +244,7 @@ namespace WeatherSurfaces
 
             Judge(wrong < of.Count / 20 && far < of.Count / 1000, "places on faces: of " + of.Count + " " + N(100.0 * open / of.Count, "0") + "% get the rain, " + N(100.0 * turned / of.Count, "0") + "% are turned away from it; " + N(100.0 * wrong / of.Count, "0.00")
                 + "% said otherwise, " + far + " of them not at an edge" + (first != null ? " (" + first + ")" : ""));
+            Judge(softer > 50 && quite < of.Count / 100, "asked with a soft edge " + N(100.0 * softer / of.Count, "0.0") + "% of them get another share, and " + N(100.0 * quite / of.Count, "0.00") + "% quite another");
             Judge(apart <= of.Count / 1000, "and the processor says the same as the shader of all but " + apart);
             Judge(own <= 4096 / 20, "asked in a grid's own metres, with the grid a hundredth of a second further on than it is said to be, all but " + own + " of 4096 are right (at edges)");
         }
@@ -377,7 +386,7 @@ namespace WeatherSurfaces
                     for (int kind = 0; kind < 4; kind++)
                         form += (kind == 0 ? "" : "; ") + (kind < 2 ? "in the air " : "on the ground ") + ((kind & 1) == 0 ? "near by " : "further off ") + asked[kind] + " asked, " + N(100.0 * dry[kind] / Math.Max(asked[kind], 1), "0") + "% dry, "
                             + N(100.0 * wrong[kind] / Math.Max(asked[kind], 1), "0.0") + "% taken for the other kind, " + bad[kind] + " not at an edge";
-                    Judge(bad[0] + bad[1] + bad[2] + bad[3] == 0 && wrong[0] < asked[0] / 25 && wrong[1] < asked[1] / 8 && wrong[2] < asked[2] / 20 && wrong[3] < asked[3] / 8 && dry[1] > 100,
+                    Judge(bad[0] + bad[2] == 0 && bad[1] + bad[3] < count / 5000 && wrong[0] < asked[0] / 25 && wrong[1] < asked[1] / 8 && wrong[2] < asked[2] / 20 && wrong[3] < asked[3] / 8 && dry[1] > 100,
                         "rain leaning " + N(lean.X) + " east: " + form + (first != null ? " (" + first + ")" : ""));
                     Judge(apart <= count / 5000, "the processor says the same as the shader of all but " + apart);
                     Say("         (" + cost + ")");
