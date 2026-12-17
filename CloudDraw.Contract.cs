@@ -77,8 +77,11 @@ namespace WeatherSurfaces
             return t * t * (3.0 - 2.0 * t);
         }
 
-        /// <summary>The work budget (section 6): the lid at a given detail and window. Work = rays + looks / 55; 109,800 is today's walk at draw scale 8 beside a cloud at the owner's 2740 x 1434.</summary>
-        public static double Lid(double detail, int width, int height) => 109800.0 * detail * (width * (double)height / 3.93e6);
+        public const double LidToday = 109800.0;
+
+        /// <summary>The work budget (section 6): the lid at a given detail and window. Work = rays + looks / 55. 109,800 is today's walk at draw scale 8 beside a cloud at the
+        /// owner's 2740 x 1434; the near rays go in one lot since 16 December and take half the time for the same work, so half as much again is allowed and the whole is still cheaper than that.</summary>
+        public static double Lid(double detail, int width, int height) => LidToday * 1.5 * detail * (width * (double)height / 3.93e6);
     }
 
     /// <summary>The constants of every shader of the new drawing, b8 (the same order as Shaders/CloudDraw.hlsl).</summary>

@@ -5569,7 +5569,7 @@ float4 PSVolumeCopy(VOut i) : SV_Target
         //   TestDump      1: no picture is drawn. The constants its first frame would be handed are written to the picture's path with .constants on the end, as bytes,
         //                 and after them a few answers of the sums that are kept alike on the processor (see DumpMore). For checking that a change to how the constants are
         //                 put together changes none of them (tools\pack-check.ps1; DumpGame writes the same for the game's own drawing).
-        public static float TestRadius = 60000f, TestMountains = 7000f, TestTrue = 0f, TestDump = 0f;
+        public static float TestRadius = 60000f, TestMountains = 7000f, TestTrue = 0f, TestDump = 0f, TestWide = 0f;
         //   TestMoon      km from the planet's middle to the middle of a made-up moon without air, which the camera is then taken to be at (Planets.MadeUp): 0, there is none. The
         //                 picture is of the planet all the same, from the place it is always taken from: it has to be the same picture (tools\planet-check.ps1).
         public static float TestMoon = 0f;
@@ -5697,7 +5697,10 @@ float4 PSVolumeCopy(VOut i) : SV_Target
         private static Vector4 MapAt(float u, float v, int plane)
         {
             int wide = WeatherMap.FineW, tall = WeatherMap.FineH, start = plane * wide * tall * 4;
-            float x = u * wide - 0.5f, y = MathHelper.Clamp(v * tall - 0.5f, 0f, tall - 1.001f);
+            float x = u * wide - 0.5f, y = v * tall - 0.5f;
+            // (Written so that a place that is no number at all comes to 0, and not to a cell far outside the map.)
+            x = Math.Abs(x) < 1e6f ? x : 0f;
+            y = y > 0f ? Math.Min(y, tall - 1.001f) : 0f;
             int x0 = (int)Math.Floor(x), y0 = (int)y;
             float fx = x - x0, fy = y - y0;
             var sum = Vector4.Zero;
@@ -6162,7 +6165,14 @@ float4 PSVolumeCopy(VOut i) : SV_Target
             // The storm views are drawn larger and over more frames, to show the surface of the cloud.
             bool fine = place >= 5;
             int big = Math.Max((int)TestBig, 1);
-            int wide = (fine ? 960 : 640) * big, tall = (fine ? 540 : 360) * big, smallWide = wide / 2, smallTall = tall / 2, rounds = fine ? 28 : 12;
+            int wide = (fine ? 960 : 640) * big, tall = (fine ? 540 : 360) * big;
+            if (TestWide > 0.5f)
+            {
+                wide = (int)TestWide;        // (the owner's window is 2736 x 1432)
+                tall = (int)(TestWide * 1432f / 2736f + 0.5f);
+            }
+
+            int smallWide = wide / 2, smallTall = tall / 2, rounds = fine ? 28 : 12;
             // For measuring how much the picture flickers from frame to frame (TestFlicker: over how many frames, 0: not
             // measured). Then it is built up the way the game builds it, not the way that makes the best still: the size of
             // block the settings ask for (or TestBlock), each pixel's turn coming round once in so many frames, the same
@@ -6830,7 +6840,8 @@ float4 PSVolumeCopy(VOut i) : SV_Target
                             context.PixelShader.SetShaderResource(25, KeptRainView[kept]);
                             context.Draw(3, 0);
                             parts?.Mark("the keeping");
-                            parts?.End(flicker ? shot > 0 : round >= 2);
+                            if (!flicker)
+                                parts?.End(round >= 2);      // (a moving picture's frames are timed to the end of the cloud's lay, below)
                             foreach (int slot in new[] { 3, 4, 5, 6, 11, 16, 17, 18, 19, 20, 23, 24, 25 })
                                 context.PixelShader.SetShaderResource(slot, null);
                             context.OutputMerger.SetRenderTargets((RenderTargetView)null);
@@ -6847,6 +6858,8 @@ float4 PSVolumeCopy(VOut i) : SV_Target
                             BlocksRun(context, KeptView[kept], KeptFarView[kept], KeptUpView[kept], smallWide, smallTall);
                             context.Rasterizer.SetViewport(0, 0, wide, tall);
                         }
+                        if (flicker)
+                            parts?.Mark("the cloud in blocks");
                         // The shadow of the cloud on the made-up ground, as the game lays it on its own (Shadow), with the long way of working it out to measure it by.
                         float[] shadeLaid = null;
                         if (terrainOn && TestShadow > 0.5f)
@@ -6880,6 +6893,10 @@ float4 PSVolumeCopy(VOut i) : SV_Target
                             if (TestTime > 0.5f && shot == shots - 1)
                             {
                                 int times = Math.Max((int)TestTime, 1);
+                                // (The camera stands still while it is timed, so nothing has moved: else the near rays' pattern of a frame ago would be carried a frame's way off in each.)
+                                Vector3 went = drawing.Moved, wasBack = drawing.WasBack;
+                                drawing.Moved = Vector3.Zero;
+                                drawing.WasBack = -forward;
                                 CloudDraw.Timing = true;
                                 try
                                 {
@@ -6899,8 +6916,19 @@ float4 PSVolumeCopy(VOut i) : SV_Target
                                     }
                                 }
                                 finally { CloudDraw.Timing = false; }
+                                drawing.Moved = went;
+                                drawing.WasBack = wasBack;
                             }
+                            // (TestDrawWaits 0: as in the game, what the card found is read some frames later and nothing is waited for, so the parts' times are right.)
+                            CloudDraw.Timing = TestDrawWaits < 0.5f;
+                            if (flicker)
+                                parts?.Mark("(between)");
+                            CloudDraw.Marks = flicker && parts != null ? parts.Mark : (Action<string>)null;
                             drawnNew = CloudDraw.Frame(ref drawing, ref _testData);
+                            CloudDraw.Marks = null;
+                            CloudDraw.Timing = false;
+                            if (flicker)
+                                parts?.Mark("the map laid");
                             context.UpdateSubresource(ref _testData, _constants);
                             context.Rasterizer.SetViewport(0, 0, wide, tall);
                             oneWas = gone;
@@ -6980,6 +7008,8 @@ float4 PSVolumeCopy(VOut i) : SV_Target
                         context.PixelShader.SetShaderResource(4, _farView);
                         context.PixelShader.SetShaderResource(1, solidView);
                         TestBehind(device, context, picture, target);
+                        if (flicker)
+                            parts?.Mark("(between)");
                         if (one)
                         {
                             context.PixelShader.Set(_nearRays.Draw);
@@ -6992,6 +7022,12 @@ float4 PSVolumeCopy(VOut i) : SV_Target
                         }
 
                         context.Draw(3, 0);
+                        if (flicker)
+                        {
+                            parts?.Mark("laid over the world");
+                            parts?.End(shot > 0);
+                        }
+
                         if (one)
                         {
                             _nearRays.Show(context, false);

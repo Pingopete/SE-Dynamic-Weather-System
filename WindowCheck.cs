@@ -12,7 +12,7 @@ namespace WeatherSurfaces
     /// was long in coming, is tried here on the drops as they are worked out in the game. What the drawing does with them (a pane that looks away
     /// from the rain shows fewer) is in the pictures of tools\overlay-check.ps1.
     /// </summary>
-    internal static class WindowCheck
+    internal static partial class WindowCheck
     {
         private static List<string> _said;
         private static CultureInfo Plain => CultureInfo.InvariantCulture;
@@ -37,6 +37,18 @@ namespace WeatherSurfaces
                         return;
                     }
 
+                    if (what == "shadow")
+                    {
+                        Shadows();
+                        return;
+                    }
+
+                    if (what != null && what.StartsWith("list:"))
+                    {
+                        Lists(what.Substring(5));
+                        return;
+                    }
+
                     if (what == "blocks")
                     {
                         Blocks(true);
@@ -50,6 +62,7 @@ namespace WeatherSurfaces
                     Near();
                     Moves();
                     Adds();
+                    Shadows();
                     SeenThrough();
                     Blocks(false);
                 }

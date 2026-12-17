@@ -471,11 +471,13 @@ public static class WsSettingsCheck
             File.WriteAllText(file, key + "=" + (builtIn == key + "=1" ? "0" : "1") + "\r\n");
             now.Load.Invoke(null, null);
             string set = LineOf(now.Text(), key);
-            if (set == builtIn)
+            foreach (string higher in new[] { "2", "100000" })
             {
-                // (Built in at the lowest it can be, and held there: higher, then.)
+                // (Built in at the lowest it can be, and held there: higher, then. The lowest may be over 2: then whatever its highest is.)
+                if (set != builtIn)
+                    break;
                 now.Put(fresh);
-                File.WriteAllText(file, key + "=2\r\n");
+                File.WriteAllText(file, key + "=" + higher + "\r\n");
                 now.Load.Invoke(null, null);
                 set = LineOf(now.Text(), key);
             }

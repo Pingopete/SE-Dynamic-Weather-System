@@ -633,7 +633,10 @@ namespace WeatherSurfaces
 
             _simEntry = -1;
             if (_dropLevel <= 0f && DropSim.DropCount == 0)
+            {
+                PaneShadow.Rest();
                 return;
+            }
 
             int chosen = PickSimEntry(camera);
             bool found = false;
@@ -696,6 +699,7 @@ namespace WeatherSurfaces
                 if (!any)
                 {
                     // (And nothing is looked up by the surfaces drawn, as no entry of the table is said to have drops.)
+                    PaneShadow.Rest();
                     if (DropSim.DropCount > 0)
                         DropSim.Main.Clear();
                     break;
@@ -720,6 +724,9 @@ namespace WeatherSurfaces
                 _simStepped = entry.Id;
                 _simAt = (Vector3)local;
 
+                // What keeps the rain off the glass near by: asked before any drop lands.
+                input.Kept = PaneShadow.For(device, Frame, i, (Vector3)local, input.Seconds, Math.Max(quick, 0.05f), MapsWanted);
+
                 if (DropSim.Step(DropSim.Main, device, ref input))
                 {
                     _simEntry = i;
@@ -735,6 +742,7 @@ namespace WeatherSurfaces
             // window began dry and filled while one looked at it.)
             if (!found && DropSim.Main.Grid != 0)
             {
+                PaneShadow.Rest();
                 DropSim.Main.Clear();
                 DropSim.Main.Grid = 0;
                 _simStepped = 0;
@@ -1163,6 +1171,7 @@ namespace WeatherSurfaces
             context.PixelShader.SetShaderResource(TextureSlot, _view);
             context.PixelShader.SetShaderResource(DropSim.TextureSlot, DropSim.View);
             context.PixelShader.SetSampler(DropSim.SamplerSlot, DropSim.Sampler);
+            context.PixelShader.SetShaderResource(PaneShadow.TextureSlot, PaneShadow.View);
 
             // What lies on the planet's ground. And what is coming down on it, for the one ground fault view that shows that,
             // and only while the view is on: for a while after it goes off the slot is emptied again, and then left alone.
@@ -1256,6 +1265,7 @@ namespace WeatherSurfaces
             GroundRecord.Release();
             FallShadow.Release();
             Visor.Reset();
+            PaneShadow.Drop();
             DropSim.Reset();
         }
 

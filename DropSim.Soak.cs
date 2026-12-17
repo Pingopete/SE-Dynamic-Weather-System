@@ -68,13 +68,13 @@ namespace WeatherSurfaces
         private static void Soak(Plane plane, float soaked, float drawn)
         {
             _laidCount = 0;
-            float landed = soaked * _evenAll;           // on this map's glass
-            if (landed <= 0.5f)
+            float landedOpen = soaked * _evenAll;           // on this map's glass, where nothing keeps it off
+            if (landedOpen <= 0.5f)
                 return;
 
             // (How fast it is falling now, for how many are running at this moment and for what the air takes of the small ones.)
-            float pace = _falling * _rain * _evenAll;
-            float grows = 0.003f * _maxR, reach = _set.Reach, part = 2f * reach / SoakParts;
+            float paceOpen = _falling * _rain * _evenAll;
+            float reach = _set.Reach, part = 2f * reach / SoakParts;
             int side = _set.HashSide, most = (int)(MaxSitting * 0.98f);
             if (_passed == null || _passed.Length < side * side)
                 _passed = new byte[side * side];
@@ -85,7 +85,9 @@ namespace WeatherSurfaces
             var swept = stackalloc float[SoakParts * SoakParts];
             var sizes = stackalloc float[SoakParts * SoakParts];
             var running = stackalloc float[SoakParts * SoakParts];
+            var gets = stackalloc float[SoakParts * SoakParts];         // how much of the rain the best reached place of the part has had
             float runs = 0f;
+            bool shaded = _shadeLate != null;
 
             for (int cell = 0; cell < SoakParts * SoakParts; cell++)
             {
@@ -95,27 +97,21 @@ namespace WeatherSurfaces
                     lets = LetsGo(x, y, 0.75f);     // (so nearly flat that only the ones with the loosest hold ever run)
                 sizes[cell] = lets;
                 swept[cell] = running[cell] = 0f;
-                if (lets <= 0f)
-                    continue;       // it lies too flat for a drop ever to run
-
-                // How much rain brings a drop that has just landed to the size that lets go; and, at the balance, how many let go for each bit of rain and
-                // how often that has a place run over.
-                float until = Math.Max((lets - 0.0013f) / grows, 1f);
-                float width = 1.6f * (lets + 0.0017f), often = 0.02f, go = 0f;
-                for (int round = 0; round < 12; round++)
+                gets[cell] = 1f;
+                if (shaded)
                 {
-                    go = 30f * ((float)Math.Exp(-often * until) + HeavyRuns);
-                    often = 0.5f * (often + go * width * RunsFar);
+                    float best = 0f;
+                    for (int n = 0; n < 9; n++)
+                        best = Math.Max(best, Shade(_shadeLate, x + (n % 3 - 1) * 0.45f * part, y + (n / 3 - 1) * 0.45f * part));
+                    gets[cell] = best < 0.02f ? 0f : best;
                 }
 
-                // Nothing but the few heavy ones runs before the first have grown.
-                float begun = Smooth(0.75f * until, 1.25f * until, landed);
-                swept[cell] = MathHelper.Lerp(30f * HeavyRuns * width * RunsFar, often, begun);
-                go = MathHelper.Lerp(30f * HeavyRuns, go, begun);
-                // The larger a drop has to be before it lets go, the more it has in it, and the further it clears the glass. (How much further is
-                // measured, not reckoned: WindowCheck.cs, Measure, glass lying at every slant.)
-                swept[cell] *= 1.08f + 1.2f * (float)Math.Sqrt(Math.Max(lets / _maxR - 0.65f, 0f));
+                if (lets <= 0f || gets[cell] <= 0f)
+                    continue;       // it lies too flat for a drop ever to run, or under a roof
 
+                float landed = landedOpen * gets[cell], pace = paceOpen * gets[cell];
+
+                swept[cell] = Sweeps(lets, landed, out float go);
                 Drive(x, y, lets, out float wantX, out float wantY, out _, out _);
                 float speed = Math.Max((float)Math.Sqrt(wantX * wantX + wantY * wantY), 0.03f);
                 runs += running[cell] = go * pace * part * part * RunsFor / (speed * _pace);
@@ -128,41 +124,47 @@ namespace WeatherSurfaces
             for (int cell = 0; cell < SoakParts * SoakParts; cell++)
             {
                 swept[cell] *= room;
+                float pace = paceOpen * gets[cell];
                 float x0 = _centre.X - reach + (cell % SoakParts) * part, y0 = _centre.Y - reach + (cell / SoakParts) * part;
                 int count = (int)(running[cell] * room + Next());
                 for (int n = 0; n < count && plane.MovingCount < MaxMoving; n++)
-                    SetRunning(plane, x0 + part * Next(), y0 + part * Next(), sizes[cell], pace, drawn);
+                {
+                    float x = x0 + part * Next(), y = y0 + part * Next();
+                    if (!shaded || Next() * gets[cell] < Shade(_shadeLate, x, y))
+                        SetRunning(plane, x, y, sizes[cell], pace, drawn);
+                }
             }
 
             // Then what sits: at each place what has landed since it was last run over. (For the last moments the paths just laid say when that was.)
-            float lately = Math.Min(PathTimes[PathCleared - 1] * pace, landed), all = 0f, share = 1f;
-            for (int cell = 0; cell < SoakParts * SoakParts; cell++)
-                all += 30f * part * part * (lately + Before(swept[cell], landed - lately));
-            if (all > most)
-                share = most / all;
-
-            float loses = pace > 0.01f ? 4.5e-9f / pace : 0f;
-            float largest = 0.42f, fine = 0.2f;
+            float all = 0f, share = 1f;
             for (int cell = 0; cell < SoakParts * SoakParts; cell++)
             {
+                float landed = landedOpen * gets[cell], lately = Math.Min(PathTimes[PathCleared - 1] * paceOpen * gets[cell], landed);
+                all += 30f * part * part * (lately + Before(swept[cell], landed - lately));
+            }
+
+            if (all > most)
+                share = most / all;
+            for (int cell = 0; cell < SoakParts * SoakParts; cell++)
+            {
+                if (gets[cell] <= 0f)
+                    continue;
+                float landed = landedOpen * gets[cell], pace = paceOpen * gets[cell], lately = Math.Min(PathTimes[PathCleared - 1] * pace, landed), loses = pace > 0.01f ? 4.5e-9f / pace : 0f;
                 float x0 = _centre.X - reach + (cell % SoakParts) * part, y0 = _centre.Y - reach + (cell / SoakParts) * part;
-                float often = swept[cell], before = Before(often, landed - lately), gone = often > 1e-6f ? 1f - (float)Math.Exp(-often * (landed - lately)) : 0f;
+                float often = swept[cell], before = Before(often, landed - lately);
                 int count = (int)(30f * part * part * (lately + before) * share + Next());
                 for (int n = 0; n < count; n++)
                 {
                     float x = x0 + part * Next(), y = y0 + part * Next();
+                    if (shaded && Next() * gets[cell] >= Shade(_shadeLate, x, y))
+                        continue;
                     // How much rain has landed since it did.
-                    float age = Next() * (lately + before);
-                    if (age > lately)
-                        age = lately + (often > 1e-6f ? -(float)Math.Log(1f - (age - lately) / before * gone) / often : age - lately);
+                    float age = Aged(often, lately, before, landed);
                     byte passed = _passed[Bucket(x, y)];
                     if (passed != 0 && age > passed * 0.05f * pace)
                         continue;
 
-                    float pick = Next();
-                    pick *= pick;
-                    float r = 0.0012f + Math.Max(0f, (Next() < _evenDirect ? largest : fine) * _maxR - 0.0012f) * pick * pick;
-                    r = Math.Min(_maxR, r + Math.Max(grows - loses / r, 0f) * age);
+                    float r = Grown(age, loses);
 
                     // Heavy enough to have let go already: it is not there any more.
                     float grip = 0.6f + 0.8f * Next();
@@ -175,6 +177,80 @@ namespace WeatherSurfaces
                         Sit(x, y, r, drawn);
                 }
             }
+        }
+
+        // How often a place is run over, for each bit of rain, where drops let go at such a size and so much has landed; and how many let go.
+        private static float Sweeps(float lets, float landed, out float go)
+        {
+            // How much rain brings a drop that has just landed to the size that lets go; and, at the balance, how many let go for each bit of rain and
+            // how often that has a place run over.
+            float until = Math.Max((lets - 0.0013f) / (0.003f * _maxR), 1f);
+            float width = 1.6f * (lets + 0.0017f), often = 0.02f;
+            go = 0f;
+            for (int round = 0; round < 12; round++)
+            {
+                go = 30f * ((float)Math.Exp(-often * until) + HeavyRuns);
+                often = 0.5f * (often + go * width * RunsFar);
+            }
+
+            // Nothing but the few heavy ones runs before the first have grown.
+            float begun = Smooth(0.75f * until, 1.25f * until, landed);
+            float swept = MathHelper.Lerp(30f * HeavyRuns * width * RunsFar, often, begun);
+            go = MathHelper.Lerp(30f * HeavyRuns, go, begun);
+            // The larger a drop has to be before it lets go, the more it has in it, and the further it clears the glass. (How much further is
+            // measured, not reckoned: WindowCheck.cs, Measure, glass lying at every slant.)
+            return swept * (1.08f + 1.2f * (float)Math.Sqrt(Math.Max(lets / _maxR - 0.65f, 0f)));
+        }
+
+        // What the rain leaves on this map's glass where nothing keeps it off, for a square that lies under a roof and has none to look at: how many sit and
+        // run to a square metre, and how large some of them are. (Glass out in the rain that comes into the square is given them: SeedEntered.)
+        private static void Reckon(Plane plane)
+        {
+            float landed = _soaked * _evenAll, pace = _falling * _rain * _evenAll, x = _centre.X, y = _centre.Y;
+            plane.Dense = plane.DenseRuns = 0f;
+            plane.SizesKnown = 0;
+            if (landed <= 0.5f)
+                return;
+
+            float lets = LetsGo(x, y, 1f), often = 0f;
+            if (lets > 0f)
+            {
+                often = Sweeps(lets, landed, out float go);
+                Drive(x, y, lets, out float wantX, out float wantY, out _, out _);
+                plane.DenseRuns = go * pace * RunsFor / (Math.Max((float)Math.Sqrt(wantX * wantX + wantY * wantY), 0.03f) * _pace);
+            }
+
+            float before = Before(often, landed), loses = pace > 0.01f ? 4.5e-9f / pace : 0f;
+            for (int n = 0; n < plane.Sizes.Length; n++)
+            {
+                float r = Grown(Aged(often, 0f, before, landed), loses);
+                Drive(x, y, r, out float wantX, out float wantY, out _, out _);
+                float holds = GripSpeed(r, 0.6f + 0.8f * Next());
+                if (wantX * wantX + wantY * wantY <= holds * holds)
+                    plane.Sizes[plane.SizesKnown++] = r;
+            }
+
+            plane.Dense = 30f * before * plane.SizesKnown / plane.Sizes.Length;
+        }
+
+        private static float _soaked;
+
+        // How much rain has landed since a drop did that sits there now: one at random.
+        private static float Aged(float often, float lately, float before, float landed)
+        {
+            float age = Next() * (lately + before);
+            if (age <= lately)
+                return age;
+            return lately + (often > 1e-6f ? -(float)Math.Log(1f - (age - lately) / before * (1f - (float)Math.Exp(-often * (landed - lately)))) / often : age - lately);
+        }
+
+        // And how large one is that landed so much rain ago.
+        private static float Grown(float age, float loses)
+        {
+            float pick = Next();
+            pick *= pick;
+            float r = 0.0012f + Math.Max(0f, (Next() < _evenDirect ? 0.42f : 0.2f) * _maxR - 0.0012f) * pick * pick;
+            return Math.Min(_maxR, r + Math.Max(0.003f * _maxR - loses / r, 0f) * age);
         }
 
         // How much rain is still on a place from before the last moments, where it is run over so often.

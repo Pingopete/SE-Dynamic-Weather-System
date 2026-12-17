@@ -38,22 +38,25 @@ uint4 NearPack(float4 sums, float4 where4, float hides, float middle, float firs
 
 OneAnswers OneAsked(DrawEntry ask, uint2 corner)
 {
+    // (In two lots the rays of a lot are of every spacing: each entry says which.)
+    bool lots = oneLast.w > 0.5;
+    float step = lots ? 16.0 / (float)(1u << ((ask.what >> 23) & 7u)) : oneGrid.z;
     OneAnswers r;
     VOut i;
     // (The walk's chance numbers go by the place on the screen. Nothing is built up here that would even them out, so every line has the same.)
     i.pos = float4(32.5, 32.5, 0.0, 1.0);
-    i.uv = (corner * oneGrid.z - oneGrid.xy) * oneSize.zw;
+    i.uv = (corner * step - oneGrid.xy) * oneSize.zw;
     OneFrom = ask.from;
     OneTo = ask.to;
     // (Its share of the density against the map's: from the cut at its corner. Where the map is ripe the line need go no further than S1.)
-    float4 cut = CutAt(corner * oneGrid.z - oneGrid.xy);
+    float4 cut = CutAt(corner * step - oneGrid.xy);
     NearKind = 0;
     NearFine = 1.0;
     NearEnds = cut.xy;
     NearRipe = cut.z;
     [flatten] if (cut.z >= 0.999 && cut.y > 0.0)
         OneTo = min(OneTo > 0.0 ? OneTo : 1e9, 1.0 / cut.y);
-    OneReach = oneGrid.z * oneRule.w;
+    OneReach = step * oneRule.w;
     NearLooksMost = oneLook.x;
     Walked o = WalkLine(i);
     bool some = o.far.a > 2.25;
@@ -74,7 +77,7 @@ OneAnswers OneAsked(DrawEntry ask, uint2 corner)
     float through = 1.0 - whole.a, lit = dot(whole.rgb + light * (share + (1.0 - share) * through), OneWeigh) * oneLight.x;
     float2 shown = float2(OneShown(lit), OneShown(lit + through * oneLight.y));
     float off = 1000.0;
-    [branch] if (oneGrid.w > 0.5)
+    [branch] if (!lots && oneGrid.w > 0.5)
     {
         float2 told = OneD.SampleLevel(Smooth, (corner * (oneGrid.z / oneGrid.w) + 0.5) / oneMany.zw, 0).ba;
         off = max(abs(told.x - shown.x), abs(told.y - shown.y));
@@ -84,7 +87,7 @@ OneAnswers OneAsked(DrawEntry ask, uint2 corner)
     r.b = float4(float2(OneFirstAt, OneMid) * OneBody.a, float2(OneSecondAt, OneRest) * rest);
     r.c = OneBody.a > 0.0 ? OneBody : 0.0;
     r.d = float4(share * counts, counts, shown);
-    r.f = float4(OneFaceAt > 0.0 ? 1000.0 / OneFaceAt : 0.0, min(OneNearBy / oneRule.w, 1000.0), OneNearFrom > 0.0 ? 1000.0 / max(OneNearFrom, 1.0) : 0.0, off);
+    r.f = float4(OneFaceAt > 0.0 ? 1000.0 / OneFaceAt : 0.0, min(OneNearBy / oneRule.w, 1000.0), OneNearFrom > 0.0 ? 1000.0 / max(OneNearFrom, 1.0) : 0.0, lots ? 1.0 : off);      // (two lots: a ray stands here; how far off the foretelling was is reckoned when the pictures are filled)
     // (Nothing of the map's where it is not ripe: this line has kept all of the cloud then.)
     r.e = saturate((NearPast - 0.02) / 0.98) * NearRipe;
     return r;
@@ -176,6 +179,9 @@ void CSNear(uint3 id : SV_DispatchThreadID)
     {
         uint2 corner = uint2(ask.what & 4095, (ask.what >> 12) & 2047) - 16;
         OneAnswers r = OneAsked(ask, corner);
+        // (Two lots: all answers stand at their places among the finest corners.)
+        [flatten] if (oneLast.w > 0.5)
+            corner *= (uint)(16.0 / (float)(1u << ((ask.what >> 23) & 7u)) / oneLast.z + 0.5);
         OneToA[corner] = r.a;
         OneToB[corner] = r.b;
         OneToC[corner] = r.c;
