@@ -499,7 +499,7 @@ namespace WeatherSurfaces
                 AddSlider(ref y, "Dry under cover", 0f, 1f, 2, () => WeatherState.WetKeeps, v => WeatherState.WetKeeps = v, 1f, null,
                     "How far wet ground, wet floors and puddles keep to where the rain really lands. At 1 they end where the rain ends: dry under a canopy, a bridge, a parked ship or an overhang of rock, with a soft, ragged edge, and wet some way in on the side the wind blows from. It goes by the mean of the wind over the last minute and not by each gust, and a ship leaves a dry place only once it has stood there for a while. At 0 the ground is wet under anything, and a floor is dry under any roof however the rain slants. It reaches some 150 m for blocks and 250 m for rock.");
                 AddSlider(ref y, "Reflection in wet surfaces", 0f, 8f, 2, () => WeatherState.SkyMirrorDull, v => WeatherState.SkyMirrorDull = v, 2.5797f, null,
-                    "How bright the sky is mirrored in surfaces that are not standing water: wet rock and earth, paint, worn metal. Each shows it blurred by its own roughness. A scale on what the sky gives. Needs Sky light on the world above 0 (Atmosphere page).");
+                    "How bright the sky is mirrored in surfaces that are not standing water: wet rock and earth, paint, worn metal. Each shows it blurred by its own roughness. A scale on what the sky gives. Needs Sky light on the world above 0 (LIGHTING page).");
 
                 AddSubtitle(ref y, "Puddles");
                 AddSlider(ref y, "Puddles form at", 0f, 3f, 2, () => WeatherState.Puddles, v => WeatherState.Puddles = v, 1f, null,
@@ -509,7 +509,7 @@ namespace WeatherSurfaces
                 AddSlider(ref y, "Puddle size", 0.1f, 20f, 2, () => WeatherState.PuddleSize, v => WeatherState.PuddleSize = v, 4.119f, null,
                     "How big the hollows are that puddles stand in. At 1 they are some three metres across with smaller ones among them; higher gives broad pools, lower many small ones. Coverage stays as set: the same share of the surface, in larger or smaller pieces.");
                 AddSlider(ref y, "Puddle reflection brightness", 0f, 100f, 1, () => WeatherState.SkyMirror, v => WeatherState.SkyMirror = v, 22.4427f, null,
-                    "How bright the sky is mirrored in standing water (and anything else as glossy: drops on glass, polished metal). A scale on what the sky gives, which is itself scaled by Sky light on the world (Atmosphere page): with that at 0.02, about 50 here is the sky at its true brightness. Needs Sky light on the world above 0.");
+                    "How bright the sky is mirrored in standing water (and anything else as glossy: drops on glass, polished metal). A scale on what the sky gives, which is itself scaled by Sky light on the world (LIGHTING page): with that at 0.02, about 50 here is the sky at its true brightness. Needs Sky light on the world above 0.");
                 AddSlider(ref y, "Puddle reflection sharpness", 0.1f, 8f, 2, () => WeatherState.SkyMirrorSharp, v => WeatherState.SkyMirrorSharp = v, 1.0985f, null,
                     "How sharp the sky is in standing water. Where what is mirrored is on the screen it is taken from the finished picture itself, as sharp as the sky is drawn; where it is off the screen (looking steeply down, the sky mirrored is overhead), from a coarse picture of the whole sky, where a cloud's shape shows and its fine edges do not. Lower blurs it.");
             }
@@ -527,7 +527,7 @@ namespace WeatherSurfaces
             if (kind == KindSnow)
             {
                 AddSlider(ref y, "Snow brightness on the ground", 0.6f, 8f, 2, () => WeatherState.SnowBright, v => WeatherState.SnowBright = v, 8f, null,
-                    "How bright snow on terrain is: the planet's own snow and ice (the game's, which is a dull light grey) and the snow this lays over the ground, together. 1 is the game's own colour. Up to about 2.2 it goes into the colour of the snow, which by then is pure white. Past that the snow is lit brighter than white: at 4.4, twice as bright as a white surface in the same light, at 8 over three and a half times. Only pale, colourless ground counts as snow: rock, sand and grass are left alone. (Past 2.2 anything else that is pure white with no colour is brightened with it, white-painted blocks among them. And that part needs Sky light on the world above 0, on the Atmosphere page.) Needs the Shaders button (or a restart) once after it was changed.");
+                    "How bright snow on terrain is: the planet's own snow and ice (the game's, which is a dull light grey) and the snow this lays over the ground, together. 1 is the game's own colour. Up to about 2.2 it goes into the colour of the snow, which by then is pure white. Past that the snow is lit brighter than white: at 4.4, twice as bright as a white surface in the same light, at 8 over three and a half times. Only pale, colourless ground counts as snow: rock, sand and grass are left alone. (Past 2.2 anything else that is pure white with no colour is brightened with it, white-painted blocks among them. And that part needs Sky light on the world above 0, on the LIGHTING page.) Needs the Shaders button (or a restart) once after it was changed.");
             }
 
             // (A material's own rows that the table lays out: Materials.cs, MaterialRows.cs.)
@@ -735,7 +735,7 @@ namespace WeatherSurfaces
             AddSlider(ref y, "High cloud (x)", 0f, 3f, 2, () => WeatherState.ModelHigh, v => WeatherState.ModelHigh = v, 1f, null,
                 "The thin white sheets and streaks of ice cloud, high over all the other cloud. At 0 there are none, and the sky between the heaps is always open. At 2 there are twice as many, and the sun is often behind a veil. They change little else.");
             AddSlider(ref y, "Dust storms (x)", 0f, 3f, 2, () => WeatherState.ModelDust, v => WeatherState.ModelDust = v, 1f, null,
-                "How much dust a strong wind lifts from dry, bare ground. At 0 it lifts none. At 2 it lifts twice as much, a dust storm is twice as thick, and more of it comes to lie on the ground round about. Green and wet country has none at any setting. (Dust in the air is not drawn yet: so far you see what it leaves on the ground, and it is told in the words above and shown on the planet by Show, under Air: dust.)");
+                "How much dust a strong wind lifts from dry, bare ground. At 0 it lifts none. At 2 it lifts twice as much, a dust storm is twice as thick, and more of it comes to lie on the ground round about. Green and wet country has none at any setting. (It is told in the words above as well, and shown on the planet by Show, under Air: dust.)");
             AddSlider(ref y, "Planet's spin (x)", 0f, 3f, 2, () => WeatherState.ModelSpin, v => WeatherState.ModelSpin = v, 1f, null,
                 "How fast the planet goes round, as the wind feels it: the spin is what bends the wind into belts round the planet and into wheels round the lows. It is the mildest of these: between 0.5 and 2 there is little to see but that the lows are fewer, and blow less hard, when it is higher. At 0 the wind goes straight from the cold country to the warm, half as hard again, and where the two meet there is more steady rain, and twice the showers and many times the thunderstorms.");
 
@@ -783,7 +783,7 @@ namespace WeatherSurfaces
             MyGuiControlLabel model = Label(string.Empty, new Vector2(Left, y), 0.48f, "White");
             model.OriginAlign = MyGuiDrawAlignEnum.HORISONTAL_LEFT_AND_VERTICAL_TOP;
             Add(model);
-            // (First the weather in plain words, where the camera is, or that there is no air for any: WeatherWords.cs. Then what the colours on the planet stand for, if any are shown, and the model's own figures. With the new weather the words are up under its switch.)
+            // (First the weather in plain words, where the camera is, or that there is no air for any: WeatherWords.cs. Then what the colours on the planet stand for, if any are shown, and the model's own figures.)
             _readouts.Add(new ReadoutBinding(model, () => { string legend = ConditionViews.Legend(WeatherState.SkyShow); return WeatherFigures(legend.Length > 0 ? legend + "\n" : legend); }));
             y += 0.17f;
         }
@@ -1105,9 +1105,9 @@ namespace WeatherSurfaces
             AddSlider(ref y, "Bolts across the sky", 0f, 1f, 2, () => WeatherState.LightningAcross, v => WeatherState.LightningAcross = v, 0.4062f, null,
                 "Of the flashes that do not come to ground, the share that are seen as a channel all the same: running out sideways just under the cloud base for a kilometre or several, forking as it goes, and ending in the air or the cloud further along. The rest stay hidden inside the cloud and only light it. At 0 none is seen; at 1 every flash that is not a ground bolt is.");
             AddSlider(ref y, "Lightning brightness", 0f, 8f, 2, () => WeatherState.LightningLight, v => WeatherState.LightningLight = v, 0.9294f, null,
-                "How bright a flash is: the glow in the cloud and the rain, the bolt, and the light it throws on the ground, ships and you (that last needs Sky light on the world above 0, on the Atmosphere page).");
+                "How bright a flash is: the glow in the cloud and the rain, the bolt, and the light it throws on the ground, ships and you (that last needs Sky light on the world above 0, on the LIGHTING page).");
             AddSlider(ref y, "Lightning on the ground", 0f, 20f, 2, () => WeatherState.LightningGround, v => WeatherState.LightningGround = v, 0.567f, null,
-                "How much light a flash throws on the ground, grids and characters, apart from everything else it does: a scale on what its brightness and distance give. The glow in the cloud, the rain and the haze, and the bolt, are not changed by this (Lightning brightness scales all of them together, this included). At 0 a flash lights the sky and not the world. Needs Sky light on the world above 0 (Atmosphere page).");
+                "How much light a flash throws on the ground, grids and characters, apart from everything else it does: a scale on what its brightness and distance give. The glow in the cloud, the rain and the haze, and the bolt, are not changed by this (Lightning brightness scales all of them together, this included). At 0 a flash lights the sky and not the world. Needs Sky light on the world above 0 (LIGHTING page).");
             AddSlider(ref y, "Lightning colour", 0f, 2f, 2, () => WeatherState.LightningColour, v => WeatherState.LightningColour = v, 2f, null,
                 "How much colour lightning has. At 0 every flash is plain white. At 1 each has the colour lightning really shows: most a blue-white, a good many plainly violet (blue and violet get through air and rain best, and glowing nitrogen adds its own), now and then a pale yellow one seen through a lot of hazy air. Past 1 the colours are pushed further from white. It colours the glow in the cloud and the rain, the light on the ground, and (less) the bolt itself, which is white-hot.");
             AddToggle(ref y, "Thunder made from each flash", () => WeatherState.ThunderMade, v => WeatherState.ThunderMade = v,
