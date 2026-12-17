@@ -7172,6 +7172,9 @@ float4 PSVolumeCopy(VOut i) : SV_Target
         // (Three fixed directions the made-up hills run across: see the rule in Picture.)
         private static readonly Vector3D HillA = new Vector3D(0.36, 0.48, 0.80), HillB = new Vector3D(-0.60, 0.64, 0.48), HillC = new Vector3D(0.80, -0.36, 0.48);
         private static string _shadowSaid = "";
+
+        /// <summary>For the pictures outside the game, with TestShadow: the pass for cloud before a moon (SkyMoon.cs) is run too, with the sun for the moon, and held against the sun's.</summary>
+        public static float TestMoonCloud = 0f;
         private static string _planetSaid = "";     // the made-up planet's record and the figures the picture took from it, for the picture's report
 
         /// <summary>
@@ -7443,6 +7446,8 @@ float4 PSVolumeCopy(VOut i) : SV_Target
                     SaveLight(stem + "-truth.png", truths[0], depths, wide, tall);
                     SaveLight(stem + "-real.png", truths[1], depths, wide, tall);
                     _shadowSaid = ShadowFigures(laid, truths[0], truths[1], depths, northOf, eastOf, area, farAt, wide * tall, fromVolume, (int)looks);
+                    if (TestMoonCloud > 0.5f)
+                        _shadowSaid += MoonCloudBeside(device, context, solidView, data, ReadPairs(device, context, small, smallWide, smallTall), smallWide, smallTall);
                 }
 
                 // (Left as the drawing that follows expects them.)
