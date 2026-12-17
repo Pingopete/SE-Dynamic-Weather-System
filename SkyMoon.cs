@@ -91,6 +91,8 @@ namespace WeatherSurfaces
                 _moonCloudTall = smallTall;
             }
 
+            // (The volume of light is the sun's, and is not bound here: without its measures the cloud itself is asked.)
+            data.VolUp = data.VolEast = data.VolNorth = data.VolFill = Vector4.Zero;
             data.Shift = new Vector4(hills ? 1f : 0f, 0f, 1f / smallWide, 1f / smallTall);
 
             DeviceContext context = _shadeContext;
