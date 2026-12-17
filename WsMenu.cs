@@ -698,9 +698,9 @@ namespace WeatherSurfaces
             if (rain)
             {
                 AddToggle(ref y, "Detailed surfaces", () => WeatherState.RainDetailedSurfaces, v => WeatherState.RainDetailedSurfaces = v,
-                    "Read which way nearby surfaces really face from the block models, so drops on slanted glass run down the slope and are pushed up it by a head wind. Off: surfaces are taken to face along the grid's axes, except the one pane you are looking at. The status text shows what it costs.");
+                    "Read which way nearby surfaces really face from the block models, so drops on slanted glass run down the slope and are pushed up it by a head wind. Off: surfaces are taken to face along the grid's axes. The status text shows what it costs.");
                 AddToggle(ref y, "Drops on glass only", () => WeatherState.RainGlassOnly, v => WeatherState.RainGlassOnly = v,
-                    "Draw rain drops on glass only. Metal and other surfaces keep the wet look but skip the drops, which costs less. The drops are still simulated everywhere near you; this only saves the drawing.");
+                    "Draw rain drops on glass only. Metal and other surfaces keep the wet look but skip the drops, which costs less: the drops are then worked out only where there is glass within 15 m of you, and not at all where there is none. Off: they are worked out all round you, on every surface.");
             }
 
             AddToggle(ref y, "Keep sealed rooms clear", () => WeatherState.ShelterEnabled, v => WeatherState.ShelterEnabled = v,
@@ -1055,10 +1055,18 @@ namespace WeatherSurfaces
                 "For trying things out: every drop and flake is drawn in a strong colour, and none is left out for being sheltered. Green: it falls there. Red: the blocks of a grid keep it off (a roof, a wall it has to come through, a ship over you). Blue: the ground keeps it off (a cave, an overhang, the lee of a cliff). So the dry places are seen in the world as red and blue, slanting the way the drops slant, and a gap in a roof shows as green inside the red. Best with Rain round you by hand at 1. Turn it off to play.");
             AddSlider(ref y, "Drop size with distance", 0.1f, 6f, 2, () => WeatherState.RainStreakGrow, v => WeatherState.RainStreakGrow = v, 2.2315f, null,
                 "How wide drops are drawn as they get further off. A real drop is a couple of millimetres across, which a few metres away is already less than a pixel: so a drop is never drawn thinner than about a pixel for its distance, and is drawn fainter by as much, so that far rain is a fine even veil and does not sparkle. This scales that least width. Higher, and far rain is made of thicker streaks, plainer to see; lower, and it is finer. Drops close to are their true size either way (see Drop thickness).");
+            AddSlider(ref y, "Dense rain distance (m)", 5f, 40f, 0, () => WeatherState.RainStreakClose, v => WeatherState.RainStreakClose = v, 5f, null,
+                "How far round you the rain is drawn with every drop there. Past this there are fewer and fewer, each drawn the stronger for those it stands for. Higher fills the view with more drops close by, as plain to see as the others; 5 is as it always was. Costs more the further it goes and the heavier the rain is. In very heavy rain it stops short of what you ask for, once there is no room for more drops.");
+            AddSlider(ref y, "Close drops (x)", 1f, 10f, 1, () => WeatherState.RainStreakCrowd, v => WeatherState.RainStreakCrowd = v, 1f, null,
+                "How many times as many drops there are close to you, out to Dense rain distance. The far drops are not made more by it. 1 is as it always was. Costs a little more.");
             AddSlider(ref y, "Drop distance (m)", 35f, 600f, 0, () => WeatherState.RainStreakFar, v => WeatherState.RainStreakFar = v, 75.2509f, null,
                 "How far off falling drops are drawn. A few metres round you every drop is there; further off there are fewer and fewer, evenly and with no edge to be seen, each drawn the stronger for those it stands for. Beyond this distance only the grey curtain of the distant rain is left. Further costs a little more.");
+            AddSlider(ref y, "Rain past the drops (x)", 0f, 5f, 2, () => WeatherState.RainFill, v => WeatherState.RainFill = v, 1.3f, null,
+                "How much thicker the grey veil of rain is made just where the drops end (see Drop distance), so that heavy rain goes on looking heavy there and does not turn thin all at once. As the drops go out the veil comes in, and over the next three hundred metres it goes back to what it always was: far rain, and a shower seen from outside, are not changed. 0 is none of it; 1 doubles the veil there. It keeps to the dry places as the drops do: none under a roof or in a cave.");
             AddSlider(ref y, "Drop length (x)", 0.1f, 6f, 2, () => WeatherState.RainStreakLength, v => WeatherState.RainStreakLength = v, 0.1f, null,
                 "A scale on how long each falling drop's streak is. At 1 it is as long as the drop goes past your eye in the time of one look (about a thirtieth of a second), and along the way it goes: standing still that is its own fall and the wind, and flying fast through rain the drops come at you from ahead as long lines. The longer a drop is drawn out the fainter it is.");
+            AddSlider(ref y, "Far drops plainer (x)", 0f, 3f, 2, () => WeatherState.DropsFarLong, v => WeatherState.DropsFarLong = v, 1f, null,
+                "How plainly drops more than a few metres away are seen: rain falling past the edge of a large roof, twenty metres off. A far drop is drawn wider than it is, or it could not be seen; this lets it be drawn longer by as much, so that it keeps the shape of the drops close to you and is a streak (at 1 no longer than a falling drop is really seen drawn out in one look, about a quarter of a metre), and gives it some of the light a real drop gathers from all round, so that it shows light before dark ground and dark before bright cloud. At 0 far drops are specks, and the colour of what is behind them. Drops within eight metres are not changed by it, but for their shape from about three.");
             AddSlider(ref y, "Drop speed (x)", 0.05f, 4f, 2, () => WeatherState.RainStreakSpeed, v => WeatherState.RainStreakSpeed = v, 1f, null,
                 "A scale on how fast the drops fall and drift. At 1 they go at the rain's own speed: its fall and the wind. How fast you fly through them adds to that by itself. It changes only what is seen, not the slant or anything else.");
             AddSlider(ref y, "Drop thickness (x)", 0.2f, 8f, 2, () => WeatherState.RainStreakWidth, v => WeatherState.RainStreakWidth = v, 3.241f, null,
@@ -1301,7 +1309,7 @@ namespace WeatherSurfaces
         {
             long id = ShelterFeed.SimGrid;
             if (id == 0 || !ShelterFeed.SimRunning)
-                return "Rain drops: on no grid (none within 15 m, or not raining).";
+                return ShelterFeed.DropLevel > 0f && id != 0 && !ShelterFeed.GlassInReach ? "Rain drops: none worked out, as there is no glass within 15 m." : "Rain drops: on no grid (none within 15 m, or not raining).";
 
             string name = "grid " + id;
             string kind = "";
@@ -1318,7 +1326,7 @@ namespace WeatherSurfaces
             }
 
             return "Rain drops: on " + name + kind + (ShelterFeed.SimInside ? ", camera inside its box; " : ", camera outside its box; ")
-                + DropSim.DropCount + " drops, " + DropSim.MovingCount + " moving.";
+                + DropSim.DropCount + " drops, " + DropSim.MovingCount + " moving. Glass here is as wet as " + (ShelterFeed.Soaked / 15f).ToString("0", CultureInfo.InvariantCulture) + " s of the heaviest rain would make it.";
         }
 
         // The whole of how rain gets from the weather to a pane of glass, each step with its figure, so that when
@@ -1398,7 +1406,8 @@ namespace WeatherSurfaces
             sb.AppendLine(DropStatus());
             sb.AppendLine(Visor.Status);
             sb.AppendLine(Lights.Status);
-            sb.AppendLine(Scene.ViewedStatus);
+            if (Scene.GlassStatus.Length > 0)
+                sb.AppendLine(Scene.GlassStatus);
             sb.AppendLine(Scene.SurfaceStatus);
             sb.Append(Scene.Status());
             return sb.ToString();

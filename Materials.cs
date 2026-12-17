@@ -46,12 +46,15 @@ namespace WeatherSurfaces
         // The settings that feed what is seen falling round the camera, each read from the settings as used. Rain's and
         // snow's are different settings; for the few seconds one turns to the other, what is drawn is between the two
         // (Materials.Seen). Dust has none, being not yet drawn falling.
-        public Func<Resolved, float> Many, Size, Shown, Pace, LampLit, Grows, Far;
+        public Func<Resolved, float> Many, Size, Shown, Pace, LampLit, Grows, Far, Close, Crowd;
 
         // The settings that feed the curtains falling from the cloud: how sharp their edges are, their cores and gaps,
         // the gusts' sheets in them, and the fall speed their trail is drawn by. The cloud's map says how much of a
         // curtain is snow, place by place, and what is drawn is between rain's and snow's by that.
         public Func<Resolved, float> CurtainSharp, CurtainDetail, CurtainRipple, CurtainFall;
+
+        // How many times its own thickness is added to the curtain just past where the falling ones seen one by one end, where they leave a gap (Filled in Sky.cs; 0: nothing is added).
+        public Func<Resolved, float> Fills;
 
         // ---- which of them the cold makes ----------------------------------------------------------------------
 
@@ -156,11 +159,14 @@ namespace WeatherSurfaces
             LampLit = use => use.RainStreakLamp,
             Grows = use => use.RainStreakGrow,
             Far = use => use.RainStreakFar,
+            Close = use => use.RainStreakClose,
+            Crowd = use => use.RainStreakCrowd,
             CurtainSharp = use => use.PrecipSharp,
             CurtainDetail = use => use.PrecipDetail,
             CurtainRipple = use => use.PrecipRipple,
             // (Not the 7 above: the curtains have always been drawn by 8, and the two are kept apart so neither look changes.)
             CurtainFall = use => 8f,
+            Fills = use => use.RainFill,
 
             // To snow under half a degree of frost.
             ByTemperature = true,
@@ -199,10 +205,13 @@ namespace WeatherSurfaces
             LampLit = use => use.SnowFlakeLamp,
             Grows = use => use.SnowFlakeGrow,
             Far = use => use.SnowFlakeFar,
+            Close = use => 5f,
+            Crowd = use => 1f,
             CurtainSharp = use => use.SnowSharp,
             CurtainDetail = use => use.SnowDetail,
             CurtainRipple = use => use.SnowRipple,
             CurtainFall = use => use.SnowFallSpeed,
+            Fills = use => 0f,          // (the curtain of snow is several times as thick as rain's and leaves no gap)
 
             // Back to rain over a degree and a half above freezing.
             ByTemperature = true,

@@ -257,7 +257,10 @@ namespace WeatherSurfaces
                 Shown = _testData.Falls3.Y,
                 Grows = _testData.FallsUp.W,
                 Far = _testData.FallsAt.W,
+                Close = TestDropsTrue > 0.5f ? WeatherState.RainStreakClose : 5f,
+                Crowd = TestDropsTrue > 0.5f ? WeatherState.RainStreakCrowd : 1f,
                 Length = use.RainStreakLength,
+                FarLong = use.DropsFarLong,
                 Lens = lens,
                 Wide = d.Width,
                 Tall = d.Height,
@@ -295,7 +298,7 @@ namespace WeatherSurfaces
             if (Faults.Drops.Stopped)
                 return;
             int[] counted = RainDrops.Counted(device, context);
-            _fallsSaid += string.Format(CultureInfo.InvariantCulture, "\n  {0:N0} drops drawn (room for {1:N0}) and {5:N0} near ones, from {2:N0} lots of 128 places (room for {3:N0}); {4}", counted[1], RainDrops.DropsMost, counted[0], RainDrops.LotsMost, RainDrops.Said(), counted[2]);
+            _fallsSaid += string.Format(CultureInfo.InvariantCulture, "\n  {0:N0} drops drawn (room for {1:N0}) and {5:N0} near ones, from {2:N0} lots of 256 places (room for {3:N0}); {4}", counted[1], RainDrops.DropsMost, counted[0], RainDrops.LotsMost, RainDrops.Said(), counted[2]);
             context.OutputMerger.SetRenderTargets(target);
         }
 

@@ -100,7 +100,7 @@ namespace WeatherSurfaces
             string vanillaDir = Path.Combine(MyFileSystem.ShadersBasePath, "Shaders");
             string liveDir = LiveDir;
             _usingDevOverlay = File.Exists(DevOverlayPath);
-            string overlay = ShaderText.Whole(_usingDevOverlay ? File.ReadAllText(DevOverlayPath) : ReadEmbeddedOverlay());
+            string overlay = _usingDevOverlay ? File.ReadAllText(DevOverlayPath) : ReadEmbeddedOverlay();
 
             ShaderOverride.Plan plan = ShaderOverride.Prepare(vanillaDir, liveDir, overlay, out string log);
             if (plan == null)
