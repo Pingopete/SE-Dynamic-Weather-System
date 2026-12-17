@@ -183,7 +183,7 @@ void main(uint3 i : SV_DispatchThreadID)
     float3 sum = 0.0;
     for (uint j = 0; j < 9; j++)
         sum += Sky[who * 9 + j].rgb * (n[j] * LLWide[j]);
-    Sky[LL_SIDES + i.x] = float4(max(sum, 1e-9), 0.0);
+    Sky[LL_SIDES + i.x] = float4(max(sum, max(Sky[who * 9].rgb * (n[0] * LLLeast), 1e-9)), 0.0);
 }
 #endif
 
@@ -501,7 +501,7 @@ void main(uint3 i : SV_DispatchThreadID)
         float3 sum = 0.0;
         [unroll] for (j = 0; j < 9; j++)
             sum += v[j] * sky[j];
-        sum = max(sum, 0.0) * float3(v[12], max(1.0 - 0.2126 * v[12] - 0.0722 * v[13], 0.0) / 0.7152, v[13]) + float3(v[9], v[10], v[11]) * beam;
+        sum = max(sum, max(sky[0] * (v[0] * LLLeast), 0.0)) * float3(v[12], max(1.0 - 0.2126 * v[12] - 0.0722 * v[13], 0.0) / 0.7152, v[13]) + float3(v[9], v[10], v[11]) * beam;
         Lit[at + uint3(k * (uint)(llPicture.w + 0.5), 0, 0)] = good ? max(sum, 0.0) * scale : 0.0;
     }
 }

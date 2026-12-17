@@ -182,6 +182,10 @@ void LLNine(float3 d, out float y[9])
 
 static const float LLWide[9] = { 1.0, 0.6666667, 0.6666667, 0.6666667, 0.25, 0.25, 0.25, 0.25, 0.25 };       // what a surface takes of each, over pi
 
+// The least a side gets, of what its first number comes to. Nine numbers cannot hold one narrow light in a black sky (a planet over a moon): they make the side turned away from it
+// a little less than nothing, and that took away what comes up off the ground there as well: pitch black, where there is a dim light. Under a whole sky this never counts.
+static const float LLLeast = 0.15;
+
 // Where things are in the list of the sky's numbers: nine for the world and for each grid in its own axes; what each of the six sides gets in the open, for
 // the same eight; then (LL_SAYS) the light of the open ground with the mean of the sky in w, the scale the lit picture is kept in, the light on level ground, and how
 // much of the sun comes through the cloud to where the camera is (y: 1 once that is known).

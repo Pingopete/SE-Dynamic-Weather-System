@@ -26,7 +26,7 @@ namespace WeatherSurfaces
             public int Weather;
         }
 
-        private static readonly string[] SkyNames = { "noon", "overcast", "lowsun" };
+        private static readonly string[] SkyNames = { "noon", "overcast", "lowsun", "moon" };
 
         private static void Draw(Device device, bool hardware, string vanilla, string folder)
         {
@@ -48,6 +48,9 @@ namespace WeatherSurfaces
                 new View { Name = "the room with a window", At = Base.At(90, 4, 30) + eye, To = Base.At(56, 8, 48), Wide = 85 },
                 new View { Name = "under the ship", At = Ship.At(-14, 0, -6) + new Vector3D(0, 1.2, 0), To = Ship.At(16, 2, 22), Wide = 70 },
             };
+            Vector3D stands = Ship.At(30, 0, 60) + new Vector3D(Ball.X, 0, Ball.Z) * 14.0;
+            stands.Y = 1.75;
+            views.Add(new View { Name = "back to the planet", At = stands, To = stands - new Vector3D(Ball.X, 0.16, Ball.Z) * 10.0, Wide = 85 });
             string only = Environment.GetEnvironmentVariable("WS_LIGHT_VIEW");
             foreach (int weather in (Environment.GetEnvironmentVariable("WS_LIGHT_SKY") ?? "0,1,2").Split(',').Select(int.Parse))
             {
@@ -117,7 +120,7 @@ namespace WeatherSurfaces
                     [0] = Sent(depth, wide, high, Format.R32_Float, 4), [1] = Sent(colour, wide, high, Format.R8G8B8A8_UNorm_SRgb, 4), [2] = Sent(normal, wide, high, Format.R10G10B10A2_UNorm, 4),
                     [3] = Sent(more, wide, high, Format.R8G8B8A8_UNorm, 4), [4] = Sent(new ushort[wide * high], wide, high, Format.R8G8_UInt, 2), [12] = Sent(new byte[] { 255 }, 1, 1, Format.R8_UNorm, 1),
                     [19] = Sent(sunlit, wide, high, Format.R8_UNorm, 1), [15] = Sent(Lut(), 64, 64, Format.R32G32_Float, 8),
-                    [ShaderOverride.SkyLightSlot] = Sent(SkyCells(), 8, 7, Format.R32G32B32A32_Float, 16), [ShaderOverride.SkySeenSlot] = _skyView,
+                    [ShaderOverride.SkyLightSlot] = Sent(SkyCells(), 8, 7, Format.R32G32B32A32_Float, 16), [ShaderOverride.SkySeenSlot] = Weather == 3 ? null : _skyView,
                 };
 
                 Buffer frame = Buffer.Create(device, Frame(look, tanX, tanY, near, wide, high), new BufferDescription(2048, ResourceUsage.Default, BindFlags.ConstantBuffer, CpuAccessFlags.None, ResourceOptionFlags.None, 0));
@@ -275,6 +278,8 @@ namespace WeatherSurfaces
         {
             const float used = 0.0198f;
             var cells = new Vector4[8 * 7];
+            if (Weather == 3)
+                return cells;       // (no air: none of our sky)
             for (int y = 0; y < 4; y++)
                 for (int x = 0; x < 8; x++)
                 {

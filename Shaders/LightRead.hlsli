@@ -23,7 +23,7 @@ float3 LLOpenSky(float3 n)
     float3 s = 0.0;
     [unroll] for (uint j = 0; j < 9; j++)
         s += LLSky[j].rgb * (b[j] * LLWide[j]);
-    return max(s, 1e-9);
+    return max(s, max(LLSky[0].rgb * (b[0] * LLLeast), 1e-9));
 }
 
 // What the six sides of a grid get in the open, for a surface facing n (in its axes).

@@ -111,8 +111,22 @@ namespace WeatherSurfaces
             return made;
         }
 
-        /// <summary>Each game update.</summary>
+        /// <summary>Each game update. An error in it stops the light by lattices alone (the drawing thread then lets go of it), and not the update it is called from.</summary>
         public static void Update()
+        {
+            try
+            {
+                Follow();
+            }
+            catch (Exception ex)
+            {
+                string then = Faults.Stop(Faults.Lattice, ex);
+                try { Reset(); } catch { }
+                Plugin.Log("Light by lattices stopped, at the rock and the trees: the light from all round is as it was before it. " + then + " " + ex);
+            }
+        }
+
+        private static void Follow()
         {
             object session = MySession.Static;
             if (!ReferenceEquals(session, _session))
