@@ -27,7 +27,7 @@ namespace WeatherSurfaces
         /// </summary>
         /// <summary>For the checks (offline pictures): so many frames of the new drawing are drawn before the picture's own, the camera standing (the map's store fills
         /// in that time); and the work the map may spend a frame, in place of its share of the lid (0: its share). A small picture's lid buys less than one photograph.</summary>
-        public static float TestDrawWarm = 0f, TestDrawWork = 0f, TestDrawWaits = 1f;
+        public static float TestDrawWarm = 0f, TestDrawWind = 0f, TestDrawWork = 0f, TestDrawWaits = 1f;
 
         /// <summary>The map's places are walked so many times finer than the near rays (shorter steps, as many more of them allowed). A photograph is kept
         /// for many frames and each of its places is one line with nothing beside it to even it out: walked as coarsely as a near ray, far cloud came out
@@ -306,7 +306,7 @@ namespace WeatherSurfaces
                     {
                         Camera = f.CameraFromMiddle, Ahead = f.Ahead, Right = f.Right, Upward = f.Upward, Sun = f.Sun,
                         TanX = f.TanX, TanY = f.TanY, Width = f.Width, Height = f.Height, Low = f.Low, Depth = f.Depth,
-                        Time = _clock, Rate = f.Rate, Hidden = 0.0, Fine = 0.0, Wind = null, Tops = null, S3 = null,
+                        Time = _clock, Rate = f.Rate, Hidden = 0.0, Fine = 0.0, Wind = null, Blows = f.Wind.Length(), Tops = null, S3 = null,
                         Moving = f.Velocity - f.Wind, Slide = WeatherState.DrawSlide, Fixed = WeatherState.DrawFixed * 1000.0, Cut = true,
                     };
                     _map.PlanFrame(f.Context, view, work);

@@ -5033,8 +5033,8 @@ float4 PSVolumeCopy(VOut i) : SV_Target
                     {
                         Device = device, Context = _context, Width = width, Height = height, CameraFromMiddle = camera - centre,
                         Ahead = -back, Right = right, Upward = up, Sun = sun, TanX = 1.0 / Math.Abs(projection.M11), TanY = 1.0 / Math.Abs(projection.M22),
-                        Low = data.Planet.W, Depth = Math.Max(CloudMaps.SlabHigh - CloudMaps.SlabLow, 1000f), Seconds = Math.Min(passed, 0.25), Rate = MathHelper.Clamp(WeatherState.SpeedNow / 120f, 0f, 10f),
-                        Velocity = passed > 1e-4 && passed < 0.5 ? -moved / passed : Vector3D.Zero, Wind = Vector3D.Zero, Jumped = passed > 0.5 || moved.LengthSquared() > 2000.0 * 2000.0,
+                        Low = data.Planet.W, Depth = Math.Max(CloudMaps.SlabHigh - CloudMaps.SlabLow, 1000f), Seconds = Math.Min(passed, 0.25), Rate = MathHelper.Clamp(WeatherState.SpeedNow, 0f, 10f),
+                        Velocity = passed > 1e-4 && passed < 0.5 ? -moved / passed : Vector3D.Zero, Wind = (Vector3D)CloudMaps.WindHere * MathHelper.Clamp(WeatherState.SpeedNow, 0f, 10f), Jumped = passed > 0.5 || moved.LengthSquared() > 2000.0 * 2000.0,
                         Depth3D = depth, Maps = mapped ? maps : null, MapSettings = mapped ? mapSettings : null, Moved = (Vector3)moved, WasBack = _wasBack,
                     };
                     drawnNew = CloudDraw.Frame(ref drawing, ref data);
@@ -6113,7 +6113,7 @@ float4 PSVolumeCopy(VOut i) : SV_Target
                 _rainWay = new Vector4(through.LengthSquared() > 0.01f ? Vector3.Normalize(through) : -up,
                     Materials.Seen(use, _flakes, m => m.LampLit));
                 RainDrops.Move(new Vector3(Vector3.Dot(moved, east), Vector3.Dot(moved, north), Vector3.Dot(moved, up)),
-                    new Vector3(leanWhole.X, leanWhole.Y, -1f) * (down * Materials.Seen(use, _flakes, m => m.Pace)), seconds);
+                    new Vector3(leanWhole.X, leanWhole.Y, -1f) * (down * Materials.Seen(use, _flakes, m => m.Pace)), seconds, Materials.Seen(use, _flakes, m => m.Pace), use.RainStreakSlide);
                 // What keeps the drops off is found by going back up the very way they go, as they are moved (RainDrops.Flow, with its own
                 // easing into a gust): so the edge of a dry place slants as the drops at it slant, in a gust too. (It used to be put together
                 // apart from that, from the lean as the rain map has it, and in a gust the two differed for a second or so.)
@@ -6875,7 +6875,7 @@ float4 PSVolumeCopy(VOut i) : SV_Target
                                 Device = device, Context = context, Width = wide, Height = tall, CameraFromMiddle = -middleExact,
                                 Ahead = forward, Right = right, Upward = up, Sun = sunNow, TanX = lensX, TanY = lensY,
                                 Low = _testData.Planet.W, Depth = Math.Max(CloudMaps.SlabHigh - CloudMaps.SlabLow, 1000f), Seconds = 1.0 / 60.0, Rate = 1.0,
-                                Velocity = (Vector3D)(gone - oneWas) * 60.0, Wind = Vector3D.Zero, Jumped = shot == 0,
+                                Velocity = (Vector3D)(gone - oneWas) * 60.0, Wind = (Vector3D)right * TestDrawWind, Jumped = shot == 0,
                                 Depth3D = solidView, Maps = null, MapSettings = null, Moved = oneWas - gone, WasBack = -oneForward,
                             };
                             // (TestDrawWarm: frames before the first, standing, for the map to fill its store.)
