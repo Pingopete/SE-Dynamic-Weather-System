@@ -2,7 +2,7 @@
 // Put into the near rays' text (Sky.NearText) after Shaders/CloudDraw.hlsl and before Shaders/CloudDrawNear.hlsl, through the sky's //@ lines.
 //
 //   PSCutFill   the cut's lattice made whole: what the map's leaves added up into DrawCutSum, divided by its weight; where they lack weight,
-//               a cut that gives everything to the near rays (ripe 0); ripe is the least of the 3 x 3 corners round about
+//               a cut that gives everything to the near rays (ripe 0); ripe comes in over two corners from where it lacks
 //   LayFar      at one pixel: the map's far picture laid behind the near rays' cloud, as part 3 3.1 has it; called by OneTake (CloudDrawNear.hlsl)
 //
 // (In this first whole there is no PSLayNew of its own: the near rays' PSDraw, with OneTake calling LayFar, is the pass over the world.
@@ -26,17 +26,33 @@ float4 DrawCutOne(int2 at)
     float lack = saturate(1.0 - s.w);
     // (Weight a little over one where two leaves overlap at a border: taken as it is. What lacks is given to the near rays.)
     float w = max(s.w, 1.0);
-    return float4((s.xy + lack * 2.2) / w, s.z / w, 1.0);
+    // (Ripe only where leaves that have something to show cover all of it: near the rim of the ball two kinds of leaf share a pixel, and one of them alone is half a cloud.)
+    return float4((s.xy + lack * 2.2) / w, lack > 0.01 ? 0.0 : saturate(s.z / w), 1.0);
 }
 
 float4 PSCutFill(VOut i) : SV_Target0
 {
     int2 at = int2(i.pos.xy);
     float4 c = DrawCutOne(at);
+    // Ripe is nought at a corner that has one not ripe right beside it, half with one two corners off, and whole further in: so wherever the near rays begin to
+    // leave anything to the map, between two corners too, the map has a photograph laid and a cut of its own, and the change goes over 32 pixels.
     float ripe = 1.0;
-    [unroll] for (int n = 0; n < 9; n++)
-        ripe = min(ripe, DrawCutOne(at + int2(n % 3 - 1, n / 3 - 1)).z);
-    return float4(c.xy, ripe, 1.0);
+    // Two photographs side by side may have been taken at different speeds, and so begin at different distances. The line between them is as sharp as a pixel and the cut is
+    // not: over the 16 pixels between two corners the near rays left out what the map did not have yet, and along the border stood a row of dark dashes (loose ends 109).
+    // So round such a border the near rays go as far as the further of the two, and what the map brings besides is taken back where both have the same cloud (LayFar).
+    float2 furthest = c.xy;
+    [unroll] for (int n = 0; n < 25; n++)
+    {
+        int2 off = int2(n % 5, n / 5) - 2;
+        float far = max(abs(off.x), abs(off.y));
+        float4 other = DrawCutOne(at + off);
+        ripe = min(ripe, max(other.z, saturate(0.5 * far - 0.5)));
+        [flatten] if (far < 1.5)
+            furthest = min(furthest, other.xy);
+    }
+    // (Not where it only changes as it does from one line to the next: from a tenth apart, whole at a quarter.)
+    c.xy = lerp(c.xy, furthest, saturate((c.xy / max(furthest, 1e-6) - 1.1) / 0.15));
+    return float4(c.xy, smoothstep(0.0, 1.0, ripe), 1.0);
 }
 
 // ---- the far picture behind the near one ----
@@ -59,9 +75,12 @@ float DrawAirShare(float2 uv, float3 dir, float t)
 }
 
 // `cloud`: the near rays' cloud at this pixel, in front of what is solid there (light, hides); `share`: the share of the air in front of it;
-// `cloudAt`: how far off its middle is (m). The map's far cloud is put behind it: what it hides of the far one is hidden, ripe takes the
-// far one in only where the map has photographs to draw with (the near rays drew the rest), and what is solid in front of it cuts it.
-void LayFar(float2 pos, float2 uv, float3 dir, float solid, inout float4 cloud, inout float share, inout float cloudAt)
+// `cloudAt`: how far off its middle is (m); `past`: how much of the far cloud shows here, as the near rays round about found it (what their near
+// cloud leaves to see where the map begins, times ripe: picture E). The far cloud is ADDED to the near one by that much, not laid under it: the two
+// are shares of one cloud (NearGives, CloudDrawNear.hlsl). What is solid in front of it cuts it.
+// (Until the evening of 16 December it was laid under with 1 - pow(1 - far.a, ripe): where the far cloud hid everything and ripe was nought, pow(0, 0) is no
+// number, and the pixel had no cloud at all: the holes along the belt and the dashed lines round every leaf that was not ripe, loose ends 108 and 109.)
+void LayFar(float2 pos, float2 uv, float3 dir, float solid, float past, inout float4 cloud, inout float share, inout float cloudAt)
 {
     [branch] if (cutUse.z < 0.5)
         return;
@@ -82,17 +101,17 @@ void LayFar(float2 pos, float2 uv, float3 dir, float solid, inout float4 cloud, 
         cloud = far.a <= 0.002 ? float4(0.05, 0, 0, 1) : float4(far.rgb / far.a, 1.0);
         return;
     }
-    [branch] if (far.a <= 0.002 || any(!isfinite(far)))
+    [branch] if (far.a <= 0.002 || any(!isfinite(far)) || !(past > 0.0005))
         return;
     float2 at = FarDistance.Load(px) * 1000.0 / far.a;      // first, middle (m)
-    float ripe = CutAt(pos).z;
-    float hides = 1.0 - pow(saturate(1.0 - far.a), ripe);
-    float4 f = float4(far.rgb * (hides / max(far.a, 1e-4)), hides);
+    float4 f = float4(far.rgb * (min(far.a, 1.0) / far.a), min(far.a, 1.0)) * saturate(past);
     [branch] if (solid < 1e8)
-        f *= at.x < solid ? OneUpTo(at.x, max(at.y, at.x), f.a, solid) : 0.0;
+        f *= at.x < solid ? OneUpTo(at.x, max(at.y, at.x), min(far.a, 1.0), solid) : 0.0;
+    // (The two shares never add up to more than one cloud: near a border of two photographs both may have the same piece, PSCutFill.)
+    f *= saturate((1.0 - cloud.a) / max(f.a, 1e-4));
     [branch] if (f.a <= 0.0005)
         return;
-    float nearW = cloud.a, farW = (1.0 - cloud.a) * f.a;
+    float nearW = cloud.a, farW = f.a;
     share = (share * nearW + DrawAirShare(uv, dir, at.y) * farW) / max(nearW + farW, 1e-6);
     cloudAt = (cloudAt * nearW + at.y * farW) / max(nearW + farW, 1e-6);
     // (drawShow 1: the near rays' part blue and the map's orange, each as bright as it is.)
@@ -102,5 +121,5 @@ void LayFar(float2 pos, float2 uv, float3 dir, float solid, inout float4 cloud, 
         cloud.rgb = nearLit * float3(0.25, 0.45, 1.0);
         f.rgb = farLit * float3(1.0, 0.55, 0.15);
     }
-    cloud = float4(cloud.rgb + (1.0 - cloud.a) * f.rgb, 1.0 - (1.0 - cloud.a) * (1.0 - f.a));
+    cloud = float4(cloud.rgb + f.rgb, min(cloud.a + f.a, 1.0));
 }

@@ -33,7 +33,38 @@ namespace WeatherSurfaces
 
         private static string _newText;
 
-        internal static string NewText => _newText ?? (_newText = "#define CLOUD_IN_SKY 1\n" + Files(ShaderSource));
+        internal static string NewText => _newText ?? (_newText = WithoutNear(WholeText));
+
+        /// <summary>The whole text, with what only the near rays' shaders read in it (between #ifdef NEAR_RAYS and its #else or #endif).</summary>
+        internal static string WholeText => _wholeText ?? (_wholeText = "#define CLOUD_IN_SKY 1\n" + Files(ShaderSource));
+        private static string _wholeText;
+
+        // Every other shader gets the text without the near rays' parts. It would leave them out by itself; but a shader is kept under a name made from its whole text (ShaderBin),
+        // so one word changed in the near rays had all sixty others built again: twenty minutes, or a minute's wait in the game after a hot reload.
+        internal static string WithoutNear(string text)
+        {
+            var kept = new System.Text.StringBuilder(text.Length);
+            int deep = 0;               // how many #if deep in a part of the near rays' (0: not in one)
+            bool skip = false;
+            foreach (string line in text.Split('\n'))
+            {
+                string l = line.TrimStart();
+                if (deep == 0)
+                {
+                    if (l.StartsWith("#ifdef NEAR_RAYS")) { deep = 1; skip = true; }
+                    else if (l.StartsWith("#ifndef NEAR_RAYS")) { deep = 1; skip = false; }
+                    else kept.Append(line).Append('\n');
+                    continue;
+                }
+
+                if (l.StartsWith("#if")) deep++;
+                else if (l.StartsWith("#endif") && --deep == 0) { skip = false; continue; }
+                else if (l.StartsWith("#else") && deep == 1) { skip = !skip; continue; }
+                if (!skip) kept.Append(line).Append('\n');
+            }
+
+            return kept.ToString();
+        }
         private static string Text => NewText;
 
         // Adds a shader to the list of those to be built.

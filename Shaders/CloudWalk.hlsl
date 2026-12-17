@@ -87,6 +87,11 @@
             }
 
             float at = icy ? iceTo : edge, ordinary = stepNear + stepGrow * at;
+#ifdef NEAR_RAYS
+            // (From half the looks a line may have, its steps grow, to five times as long at the last: a line that came to its most gave up where it was and let everything behind it
+            // through, and whole pieces of a deck seen along its top were holes with sky in them, loose ends 108.)
+            ordinary *= 1.0 + 4.0 * saturate(2.0 * looks / NearLooksMost - 1.0);
+#endif
             [branch] if (icy || (!inside && hitAt < 0.0))
             {
                 // Clear air above, below and between clouds: to its end in one go (ClearOn). No step near the cloud goes further than a seventh of the way the line has to go through it.
@@ -362,10 +367,15 @@
                 passed = true;
             }
 
-            sums += through * stops * shade;
-            where4 += through * stops * float4(rel, 1.0);
-            hazed += through * stops * hazes;
-            warm4 += through * stops * bright * float4(warms * looked, 1.0);
+            float adds = through * stops;
+#ifdef NEAR_RAYS
+            // (What this line keeps of the step: the near rays and the map share what is SEEN at each place, not the cloud itself. NearGives, CloudDrawNear.hlsl.)
+            adds *= NearGives(t, through, stops, airLit);
+#endif
+            sums += adds * shade;
+            where4 += adds * float4(rel, 1.0);
+            hazed += adds * hazes;
+            warm4 += adds * bright * float4(warms * looked, 1.0);
             if (gridAir)
             {
                 airFront += max(airLit - prevA, 0.0) * through;
@@ -375,10 +385,10 @@
             }
 
             // (Lightning in the cloud: kept apart, since it is over in a few frames.)
-            float flashes = through * stops * ((0.4 + 0.6 * open) * 3.0 * ground.y);
-            reached += through * stops * t;
+            float flashes = adds * ((0.4 + 0.6 * open) * 3.0 * ground.y);
+            reached += adds * t;
             began = began < 0.0 ? t : began;
-            counted += through * stops;
+            counted += adds;
             through *= 1.0 - stops;
             if (flashes > 0.0 && flashAt[0].w + flashAt[1].w > 0.0)
                 flashed += flashes * FlashLit(p);

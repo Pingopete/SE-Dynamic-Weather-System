@@ -78,6 +78,7 @@ namespace WeatherSurfaces
             public float Flakes;            // how much of what falls is snow, 0 to 1
             public float Size, Shown, Grows, Far;   // how thick, how strongly they show, how wide far ones are drawn (1: about a pixel), how far off they are drawn, metres
             public float Length;            // how long a drop is drawn, as the setting has it
+            public float FarLong;           // how long at the most one further off is drawn, as a share of how far a drop going by is really seen drawn out (0: as Length has it, however far off); and how much light it is given of its own (DropThere)
             public Vector2 Lens;            // the tangent of half the field of view each way
             public int Wide, Tall;          // the picture, pixels
             public Vector3 East, North, Up;
@@ -190,16 +191,17 @@ namespace WeatherSurfaces
         // How much of a line of sight drops so many, so wide, so long and so strong cover between here and as far as they are drawn, one behind another: 1 is as much as there is of it.
         // And how many times over the picture is drawn upon for them (`lays`): by their strips whole, with the pixel more that the card goes over along their edges, and as long as a line that lies any way is seen on the mean.
         // (Added up in steps that grow with the distance; a drop's shape covers half of its strip.)
-        private static double Covers(double near, double full, double far, double own, double least, double pixel, double length, double shown, double stronger, out double lays)
+        private static double Covers(double near, double full, double far, double own, double least, double pixel, double length, double longest, double shown, double stronger, out double lays)
         {
             double sum = 0.0, grows = 1.15;
             lays = 0.0;
             for (double d = 0.4; d < far; d *= grows)
             {
-                double stands = Math.Max(d / full, 1.0), wide = Math.Max(own, least * d), shows = Math.Min(Math.Min(own / wide * stands * stands * stronger, 1.0) * 0.7 * shown, 1.0);
+                double longer = Math.Max(Math.Min(least * d / own, longest / length), 1.0), stands = Math.Max(d / full, 1.0), wide = Math.Max(own, least * d * Math.Pow(longer, -0.3)), shows = Math.Min(Math.Min(own / wide * stands * stands * stronger, 1.0) * 0.7 * shown, 1.0) / Math.Sqrt(longer);
                 double fades = MathHelper.Clamp((float)((1.0 - d / far) / 0.22), 0f, 1f), each = near / (stands * stands) * d * (grows - 1.0), edge = pixel * d;
-                sum += each * wide * (length + wide) * shows * fades;
-                lays += each * (2.0 * wide + edge) * (0.8 * length + 2.0 * wide + edge);
+                double along = length * longer;      // (DropFar in the shader)
+                sum += each * wide * (along + wide) * shows * fades;
+                lays += each * (2.0 * wide + edge) * (0.8 * along + 2.0 * wide + edge);
             }
 
             return sum;
@@ -222,7 +224,8 @@ namespace WeatherSurfaces
             AtSpeed(Math.Min((flakeStill + 2f * flakeWide) / (flake + 2f * flakeWide), 1f), 0.25f, 0.4f, out float fewerFlakes, out float fainterFlakes);
             // (A drop is made fainter for how fast it crosses the picture by itself, in the shader: against how long it is drawn for one standing still, and the share of them drawn for the speed.)
             frame.Long = new Vector4(drop, flake, dropStill, fainterFlakes);
-            frame.Light = new Vector4(fewer, 0.3f, 0f, 0f);
+            float longest = Math.Max(drop, HeldBack(speed * Look, Longest) * want.FarLong);
+            frame.Light = new Vector4(fewer, 0.3f, longest, Math.Min(want.FarLong, 2f));
             // (The least half width: a whole pixel, so that the parts of a drop that fall in neighbouring pixels always come to as much, and it neither crawls nor sparkles as it goes by.)
             frame.Wide = new Vector4(dropWide, flakeWide, Math.Max(2f * want.Lens.Y / Math.Max(want.Tall, 1), 0.0011f * want.Grows), want.Shown);
             frame.Sway = new Vector4((float)_swayOne, (float)_swayTwo, 1f / Math.Max(want.Wide, 1), 1f / Math.Max(want.Tall, 1));
@@ -235,7 +238,7 @@ namespace WeatherSurfaces
             double covers = 0.0;
             for (int again = 0; again < 2; again++)
             {
-                covers = Covers(rain, full, far, dropWide, least, pixel, drop, want.Shown * fainter, stronger, out double lays) + Covers(snow, full, far, flakeWide, least, pixel, flake, want.Shown * fainterFlakes, stronger, out double more);
+                covers = Covers(rain, full, far, dropWide, least, pixel, drop, longest, want.Shown * fainter, stronger, out double lays) + Covers(snow, full, far, flakeWide, least, pixel, flake, flake, want.Shown * fainterFlakes, stronger, out double more);
                 _lays = lays + more;
                 double left = Math.Min(LaysMost / Math.Max(_lays, 1e-6), 1.0);
                 if (left > 0.999)
@@ -573,6 +576,7 @@ namespace WeatherSurfaces
                 Grows = _fallsUp.W,
                 Far = _fallsAt.W,
                 Length = Resolved.Now.RainStreakLength,
+                FarLong = Resolved.Now.DropsFarLong,
                 Lens = new Vector2(data.Lens.X, data.Lens.Y),
                 Wide = width,
                 Tall = height,

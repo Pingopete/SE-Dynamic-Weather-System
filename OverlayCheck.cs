@@ -1075,10 +1075,11 @@ namespace WeatherSurfaces
                     WipeSeconds = WeatherState.RainFrostSeconds,
                     Fall = (Vector3)Vector3D.TransformNormal((Vector3D)WeatherState.FlowOf(Materials.Rain), inverse),
                     Lee = WeatherState.RainLee,
-                    Pane = new Vector3(-1f, 0f, 0f),
+                    Even = true,
+                    Soaked = level > 0f ? 2000f : 0f,       // (it has rained for some minutes already)
                     Slip = 1f / Math.Max(WeatherState.RainFriction, 0.1f),
                 };
-                if (!DropSim.Step(_device, ref input))
+                if (!DropSim.Step(DropSim.Main, _device, ref input))
                     return false;
             }
 
@@ -1247,7 +1248,8 @@ namespace WeatherSurfaces
                         {
                             View view = Views[n];
                             Give(_frameBuffer, MakeFrameConstants(test, view));
-                            Give(_extraBuffer, MakeConstants(test, view));
+                            float[] constants = MakeConstants(test, view);
+                            Give(_extraBuffer, constants);
                             Draw(one_, test, view);
                             sheet[n] = one_.Shown;
                             foreach (float[] picture in one_.Out)
@@ -1261,6 +1263,13 @@ namespace WeatherSurfaces
 
                             Draw(other, test, view);
                             otherSheet[n] = other.Shown;
+
+                            // (One more thing is new on purpose: a pane that meets less of the rain than another along its axis shows fewer drops. It is left out
+                            // of what is compared, by giving no height for the tallest drop: see WS_RainLess.)
+                            constants[ShelterFeed.FlowIndex + 3] = 0f;
+                            Give(_extraBuffer, constants);
+                            if (test.Must == Must.BeSame)
+                                Draw(one_, test, view);
                             // (With only rain about, as it is, on everything but the ground. And in any case all of it, with the two things
                             // put back that are new on purpose: what the specks go by, and which way is up on ground that is some way off.)
                             if (test.Must == Must.BeSame)

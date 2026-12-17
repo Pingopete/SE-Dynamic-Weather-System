@@ -280,21 +280,21 @@ public static class WsFaultCheck
         Say("what keeps the drops off, given to the card:");
         RetryAll();
         object stops = Part("RainStops"), tops = Part("RainTops");
-        Type keptOff = plugin.GetType("WeatherSurfaces.FallShadow", true);
-        object state = Activator.CreateInstance(Need(keptOff.GetNestedType("State", All), "FallShadow.State"), true), packed = Activator.CreateInstance(Need(keptOff.GetNestedType("Blocks", All), "FallShadow.Blocks"), true);
-        object made = Activator.CreateInstance(Need(keptOff.GetNestedType("Ground", All), "FallShadow.Ground"), true);
+        Type shade = plugin.GetType("WeatherSurfaces.FallShadow", true);
+        object state = Activator.CreateInstance(Need(shade.GetNestedType("State", All), "FallShadow.State"), true), packed = Activator.CreateInstance(Need(shade.GetNestedType("Blocks", All), "FallShadow.Blocks"), true);
+        object made = Activator.CreateInstance(Need(shade.GetNestedType("Ground", All), "FallShadow.Ground"), true);
         foreach (string side in new[] { "X", "Y", "Z" }) Need(packed.GetType().GetField(side, All), "Blocks." + side).SetValue(packed, 1);
         Need(packed.GetType().GetField("Cells", All), "Blocks.Cells").SetValue(packed, new ulong[2]);
         Need(made.GetType().GetField("High", All), "Ground.High").SetValue(made, new float[128 * 128]);
         Need(state.GetType().GetField("Blocks", All), "State.Blocks").SetValue(state, packed);
         Need(state.GetType().GetField("Count", All), "State.Count").SetValue(state, 1);
         ((Array)Need(state.GetType().GetField("Grounds", All), "State.Grounds").GetValue(state)).SetValue(made, 0);
-        MethodInfo send = Need(keptOff.GetMethod("Send", All), "FallShadow.Send");
+        MethodInfo send = Need(shade.GetMethod("Send", All), "FallShadow.Send");
         try { send.Invoke(null, new object[] { null, null, state }); } catch (TargetInvocationException) { }      // (its own numbers cannot be handed over without a card either: that stops the whole of it, in FallShadow.OnFrame)
-        Must(Stopped(stops) && Times(stops) == 1 && (int)Need(keptOff.GetProperty("GridsNow", All), "FallShadow.GridsNow").GetValue(null, null) == 0, "an error in the map of the blocks stops that part, and no blocks are counted (" + Message(stops) + ")");
-        Must(Stopped(tops) && Times(tops) == 1 && !(bool)Need(keptOff.GetProperty("GroundNow", All), "FallShadow.GroundNow").GetValue(null, null), "an error in the map of the ground stops that part, and no ground is counted (" + Message(tops) + ")");
+        Must(Stopped(stops) && Times(stops) == 1 && (int)Need(shade.GetProperty("GridsNow", All), "FallShadow.GridsNow").GetValue(null, null) == 0, "an error in the map of the blocks stops that part, and no blocks are counted (" + Message(stops) + ")");
+        Must(Stopped(tops) && Times(tops) == 1 && !(bool)Need(shade.GetProperty("GroundNow", All), "FallShadow.GroundNow").GetValue(null, null), "an error in the map of the ground stops that part, and no ground is counted (" + Message(tops) + ")");
         Fault(31, 1);
-        Need(keptOff.GetMethod("OnFrame", All), "FallShadow.OnFrame").Invoke(null, new object[] { null, Activator.CreateInstance(keptOff.GetMethod("OnFrame", All).GetParameters()[1].ParameterType) });
+        Need(shade.GetMethod("OnFrame", All), "FallShadow.OnFrame").Invoke(null, new object[] { null, Activator.CreateInstance(shade.GetMethod("OnFrame", All).GetParameters()[1].ParameterType) });
         Must(Stopped(Part("Shadow")), "an error in the whole of it stops it, by itself (" + Message(Part("Shadow")) + ")");
         Must(!Stopped(Part("Clouds")) && !Stopped(Part("NewClouds")) && !Stopped(Part("Drops")), "the clouds and the drops are not stopped by either");
         Must(Written() == written, "the settings file would be written the same");

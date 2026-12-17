@@ -566,7 +566,7 @@ namespace WeatherSurfaces
         public float DustInAir, DustHazeHigh, DustSheets, DustSheetDeep, DustSheetFar, DustBright;
 
         // The test controls and amounts of what falls and lands near the camera (WeatherState.Falls.cs).
-        public float DropsHand, DropsAmount, FlakesHand, FlakesAmount, GlassHand, GlassAmount, VisorHand;
+        public float RainFill, DropsFarLong, DropsHand, DropsAmount, FlakesHand, FlakesAmount, GlassHand, GlassAmount, VisorHand;
         public bool DropsAuto, FlakesAuto, GlassAuto, VisorAuto, ShelterView;
 
         // The switches.

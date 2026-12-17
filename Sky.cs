@@ -94,7 +94,7 @@ cbuffer Sky : register(b0)
     float4 fallsUp;     // (w = how wide a far drop is drawn, a scale on about a pixel: see RainDrops.cs)     // xyz = which way up is
     float4 fallsAt;     // w = how far off falling drops are drawn, metres (xyz is free: where the camera is among them is kept by RainDrops.cs)
     float4 rainWay;     // xyz = which way the rain is going through the world (its fall and the wind), whatever the camera is doing; w = how strongly lamps light the drops (1 = as worked out)
-    float4 rooms;       // x = not used, y = how many steps the far air is walked in, z = at the camera's height, what share of the wind the rain is being left behind by for each metre it falls (see Trails), w = 1 if the air has been built up over frames and is to be taken from what is kept (see PSKeep)
+    float4 rooms;       // x = how many times its own thickness is added to the rain past where the drops end (Filled; 0 for snow), y = how many steps the far air is walked in, z = at the camera's height, what share of the wind the rain is being left behind by for each metre it falls (see Trails), w = 1 if the air has been built up over frames and is to be taken from what is kept (see PSKeep)
     float4 roomRow[12]; // for each of up to four: the three rows that turn a place from the camera into a cell of its map
     float4 roomBox[4];  // and its box: xyz = how many cells it is each way, w = where its map starts in the picture of all of them
     float4 falls4;      // x = how far a falling drop bends the view behind it (a scale; 0 = not at all), y = how many lamps follow, w = how far blown snow has drifted on this frame
@@ -1656,6 +1656,31 @@ struct Rained { float4 rain : SV_Target0; float4 more : SV_Target1; };
 // What keeps off what falls: blocks and ground.
 //@FallShadow.hlsl
 
+// How much of the rain on a stretch of a line gets past them, the stretch `from` metres off and `far` long. Near the camera a stretch is
+// twelve metres and more, as long as many a roof is wide: asked about at one place, the rain under a roof and the rain beside it came out
+// mixed together as grain, or a whole stretch of it was caught or missed. So it is asked at two, in each half of the stretch, as far as
+// forty metres off, and again where the veil is made thicker (Filled). More than that is not seen, and it is this that costs: `grain` is
+// where in each half, another place in every pixel, and the mean over a few of them is right.
+float FallenPast(float3 dir, float from, float far, float grain)
+{
+    [branch] if (fallHead.y < 0.5)
+        return 1.0;
+    int looks = from < 40.0 || from < 150.0 && from > 0.7 * fallsAt.w ? 2 : 1;
+    float past = 0.0;
+    [loop] for (int n = 0; n < looks; n++)
+        past += FallReaches(dir * (from + far * (n + grain) / looks), FALL_NOW);
+    return past / looks;
+}
+
+// How many times as thick the rain is drawn so far off. Close by there are drops to be seen falling, and they hide far more of what is
+// behind them than this thin veil does; where they end (fallsAt.w: they go out over the last 22 hundredths of the way) there was only the
+// veil, so heavy rain looked heavy for seventy metres and thin beyond. So just as the drops go out the veil grows thicker by as much, and
+// over the next three hundred metres it comes back to its own thickness: a shower seen from outside, or far off, is what it was.
+float Filled(float at)
+{
+    return 1.0 + rooms.x * saturate((at / fallsAt.w - 0.78) / 0.22) * (1.0 - smoothstep(fallsAt.w, fallsAt.w + 300.0, at));
+}
+
 #ifdef NEAR_RAYS
 static float OneRainAt = -1.0;      // how far off the rain on the line begins (see CloudDrawNear.hlsl)
 #endif
@@ -1731,7 +1756,7 @@ Rained RainOnly(VOut i)
         // (None under a roof: near the camera, the grids' own maps of what is solid in them say whether anything stands in
         // the rain's way, the same as for the drops seen falling. The rain in the air used to fill a hangar like the open.)
         if (drops > 0.0)
-            drops *= FallReaches(p, FALL_NOW);
+            drops *= FallenPast(dir, t, length1, grain);
         if (drops > 0.0)
         {
             // Snow. Falling as hard as rain, there is far more of it in the air at once (it falls so much slower) and each
@@ -1804,7 +1829,7 @@ Rained RainOnly(VOut i)
             // the whole of it to come through. Half, at the most.)
             float inside = 0.5 + 0.5 * exp(-drops * 385.0);
             float3 lights = (Sunlight(rel) * (sunOn * wayNow * shafts + spread) + (skyOn + groundOn) * (2.0 * below * inside)) * dropLight;
-            float taken = 1.0 - exp(-drops * 1.1 * length1);
+            float taken = 1.0 - exp(-drops * 1.1 * length1 * (fallsAt.w > 1.0 ? Filled(at) : 1.0));
             light += through * taken * lights;
             // (And lit by a flash: kept apart, because a flash is over in a few frames and this picture is built up over more.)
             if (flashAt[0].w + flashAt[1].w > 0.0)
@@ -4457,7 +4482,7 @@ float4 PSVolumeCopy(VOut i) : SV_Target
                 FlashAt0 = frame.FlashAt0, FlashAt1 = frame.FlashAt1, FlashTo0 = frame.FlashTo0, FlashTo1 = frame.FlashTo1, FlashHue0 = frame.FlashHue0, FlashHue1 = frame.FlashHue1,
                 RainWay = frame.RainWay,
                 RoomsLit = new Vector4(frame.RoomsLit, FarPlanets.Held, 0f, 0f),
-                Rooms = new Vector4(0f, instead?.AirStepsFar ?? use.AirStepsFar,
+                Rooms = new Vector4(Materials.Seen(use, frame.Flakes, m => m.Fills), instead?.AirStepsFar ?? use.AirStepsFar,
                     instead?.TrailShare ?? TrailShare(use, underBase, Math.Max(underBase, 0f) + frame.OverGround), frame.CloudShown ? 1f : 0f),
                 Falls4 = new Vector4(instead?.StreakBend ?? use.RainStreakBend, frame.NearLamps, 0f, frame.DriftStep),
                 Airy = new Vector4(use.AirHorizon, use.AirMistHeight, use.BaseFollow, use.Shape4Kind),
@@ -6000,11 +6025,13 @@ float4 PSVolumeCopy(VOut i) : SV_Target
                 // the planet's ground far below.)
                 bool bare = !Planets.AirHere, blind = bare || WeatherState.IndoorsHere && FallShadow.GridsNow == 0;
                 Material falling = Materials.Now;
-                // (Set by hand, for trying things out: so much everywhere round the camera, whatever the weather. WeatherState.Falls.cs.)
+                // (Set by hand, for trying things out: so much everywhere round the camera, whatever the weather. WeatherState.Falls.cs.
+                // A dust storm too: it is not seen falling by itself, and by hand the drops used to be put out by it.)
                 bool byHand = WeatherState.FallingByHand(_flakes);
                 float hand = WeatherState.FallingHand(_flakes);
                 float want = blind ? 0f
-                    : falling.SeenFalling ? (byHand ? hand : MathHelper.Clamp(WeatherState.StormHere, 0f, 1f)) * WeatherState.FallingMany(use, _flakes) : 0f;
+                    : byHand ? hand * WeatherState.FallingMany(use, _flakes)
+                    : falling.SeenFalling ? MathHelper.Clamp(WeatherState.StormHere, 0f, 1f) * WeatherState.FallingMany(use, _flakes) : 0f;
                 WeatherState.RainStreaksNow = want;
 
                 // Rain or snow: whichever is falling here (by how cold the ground is, or as picked). One figure drives both,
@@ -6014,7 +6041,9 @@ float4 PSVolumeCopy(VOut i) : SV_Target
                 // are, how big, how far off they are drawn and the rest: what is used is the one's or the other's, or between
                 // the two for the few seconds one is turning to the other.
                 // (Near freezing some of each: the flakes' share of what falls, by the same rule as what lands, WeatherState.FlakesWanted.)
-                float flakesWanted = WeatherState.FlakesWanted;
+                // (Where one of the two is set by hand and the other is not, it is that one that falls, however warm or cold it is: rain by hand came to nothing
+                // wherever the weather had it cold enough for snow.)
+                float flakesWanted = WeatherState.DropsAuto == WeatherState.FlakesAuto ? WeatherState.FlakesWanted : WeatherState.FlakesAuto ? 0f : 1f;
                 bool snowing = flakesWanted > 0f;
                 _flakes += (flakesWanted - _flakes) * Math.Min(1f, seconds * 0.7f);
                 if (_flakes < 0.003f && !snowing)
@@ -6028,7 +6057,7 @@ float4 PSVolumeCopy(VOut i) : SV_Target
                 // handed over is that scale, for as long as it is raining anywhere on the map; the card does the rest.
                 // (Until the card has answered, by the rain at the camera, as it used to be.)
                 bool follows = !blind && !byHand;     // (by the rain where each drop is; only the test control set by hand puts as many everywhere, whatever the weather)
-                float scale = byHand && !blind && falling.SeenFalling ? hand * asMany : want;
+                float scale = byHand && !blind ? hand * asMany : want;
                 if (follows)
                 {
                     bool asked = _hereTicks != 0 && System.Diagnostics.Stopwatch.GetTimestamp() - _hereTicks < System.Diagnostics.Stopwatch.Frequency;
@@ -6041,7 +6070,7 @@ float4 PSVolumeCopy(VOut i) : SV_Target
                 }
 
                 WeatherState.RainStreaksAround = scale;
-                FallsNear = !bare && falling.SeenFalling && asMany > 0f && (byHand ? hand > 0f : true)
+                FallsNear = !bare && asMany > 0f && (byHand ? hand > 0f : falling.SeenFalling)
                     && (byHand || _hereTicks == 0 || System.Diagnostics.Stopwatch.GetTimestamp() - _hereTicks >= System.Diagnostics.Stopwatch.Frequency || _hereAround > 0.002f);
                 _nearLamps = scale > 0f ? Math.Min(Lights.Copy(NearLamps), 8) : 0;
                 _fallsShown += (scale - _fallsShown) * Math.Min(1f, seconds * 3f);
@@ -6068,7 +6097,8 @@ float4 PSVolumeCopy(VOut i) : SV_Target
                 _fallsHad = true;
 
                 // The rain's own fall and the wind, with its gusts: how fast it comes down, and how far it is carried sideways for each metre of that.
-                Vector3 through = WeatherState.GroundFlow;
+                // (By hand it may be another thing than the weather has falling: then by how fast that one falls.)
+                Vector3 through = byHand ? WeatherState.FlowOf(_flakes < 0.5f ? Materials.Rain : Materials.Snow) : WeatherState.GroundFlow;
                 float down = Math.Max(-Vector3.Dot(through, up), 0.5f);
                 var lean = new Vector2(Vector3.Dot(through, east) / down, Vector3.Dot(through, north) / down);
                 // (The lean that the rain is looked up by, in the map of the rain and in what stands over a place, is held to

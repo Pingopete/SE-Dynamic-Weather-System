@@ -42,6 +42,7 @@ namespace WeatherSurfaces
                     Shapes();
                     Blocks(hardware);
                     Ways();
+                    ByHand();
                     Country(hardware);
                 }
                 catch (Exception ex)

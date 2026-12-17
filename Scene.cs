@@ -121,9 +121,6 @@ namespace WeatherSurfaces
             /// <summary>A clock for how drops come and go, in seconds that pass faster the harder it rains (wrapped), and how fast it is running.</summary>
             public float Supply, SupplyRate;
 
-            /// <summary>Which way the surface the camera is looking at faces, world axes; zero when not known. For the rain drop simulation.</summary>
-            public Vector3 ViewedNormal;
-
             /// <summary>
             /// Where the camera was at the moment the entries were taken. An entry's place and the camera's
             /// place must come from the same moment. The game draws a moving ship where it is at draw time,
@@ -137,6 +134,9 @@ namespace WeatherSurfaces
 
             /// <summary>Which way the surfaces around the camera really face, one map for each level of the drop simulation; null when that is switched off, and an entry is null until it is built.</summary>
             public SurfaceMap[] Surfaces;
+
+            /// <summary>All the glass of the grids followed now (Scene.Glass.cs); null until there is any list. The array is never changed, only replaced.</summary>
+            public GlassList[] Glass;
 
             /// <summary>Stopwatch time the drop travel was last added up, so the render side can carry it on to the moment it draws.</summary>
             public long MotionTicks;
@@ -185,6 +185,11 @@ namespace WeatherSurfaces
             /// </summary>
             public volatile bool Changed = true;
 
+            /// <summary>Where this grid's glass is (Scene.Glass.cs), when that was last looked up, and whether a block has changed since.</summary>
+            public GlassList Glass;
+            public long GlassMade;
+            public volatile bool GlassChanged = true;
+
             /// <summary>The grid's doors as they were when the map was last begun, and what they and the rest came to then (see <see cref="Fingerprint"/>).</summary>
             public readonly List<Sandbox.ModAPI.IMyDoor> Doors = new List<Sandbox.ModAPI.IMyDoor>();
             public long Print;
@@ -204,11 +209,13 @@ namespace WeatherSurfaces
             private void BlockChanged(MySlimBlock block)
             {
                 Changed = true;
+                GlassChanged = true;
             }
 
             private void GridsChanged(MyCubeGrid one, MyCubeGrid other)
             {
                 Changed = true;
+                GlassChanged = true;
             }
         }
 
@@ -406,9 +413,9 @@ namespace WeatherSurfaces
                 destination.GroundMovedM = Shared.GroundMovedM; destination.GroundPathM = Shared.GroundPathM; destination.GroundRateM = Shared.GroundRateM;
                 destination.GroundMovedS = Shared.GroundMovedS; destination.GroundPathS = Shared.GroundPathS; destination.GroundRateS = Shared.GroundRateS;
                 destination.Supply = Shared.Supply;
-                destination.ViewedNormal = Shared.ViewedNormal;
                 destination.CameraThen = Shared.CameraThen;
                 destination.Surfaces = Shared.Surfaces;
+                destination.Glass = Shared.Glass;
                 destination.SupplyRate = Shared.SupplyRate;
                 destination.MotionTicks = Shared.MotionTicks;
             }
@@ -439,7 +446,9 @@ namespace WeatherSurfaces
                 float deepest = DeepestRecord();
                 // (Awake for a few seconds after a world is taken up, whatever there is: the grids round the camera are found only
                 // while awake, and until they are, what lies on them counts for nothing here.)
-                bool wanted = WeatherState.StrengthHere > 0f || WeatherState.DebugView || deepest > 0f || now < _wakeUntil;
+                // (And while drops land on glass for any other cause than rain: in cloud, and with the test control. Asleep, no grid was handed to the
+                // drawing thread, and there was no glass for them to be on.)
+                bool wanted = WeatherState.StrengthHere > 0f || WeatherState.DebugView || deepest > 0f || now < _wakeUntil || ShelterFeed.DropsWanted > 0f || ShelterFeed.DropLevel > 0f;
                 if (!wanted)
                 {
                     if (!_idle)
@@ -511,12 +520,9 @@ namespace WeatherSurfaces
                     Perf.Took("scene: packing room maps", t);
                 }
 
-                if (_tick % 10 == 0)
-                {
-                    t = Perf.Now();
-                    FindViewedSurface(camera.Position, camera.ForwardVector);
-                    Perf.Took("scene: viewed surface", t);
-                }
+                t = Perf.Now();
+                UpdateGlass(now);
+                Perf.Took("scene: where the glass is", t);
 
                 t = Perf.Now();
                 UpdateSurfaceMap(cameraPosition, now);
@@ -550,6 +556,8 @@ namespace WeatherSurfaces
             _atlas = null;
             _atlasDirty = false;
             _spareMap = _spareKind = _spareBlock = null;
+            _glassFor = null;
+            GlassBlocks.Clear();
             _session = null;
             _lastDeposit = 0;
             GoIdle();
@@ -1658,8 +1666,9 @@ namespace WeatherSurfaces
             return roofs;
         }
 
-        // Thin glass with the weather right behind it: window blocks of every shape, and cockpit canopies.
-        // Told apart by name, because nothing in a block's definition says how thick its glass is.
+        // Thin glass with the weather right behind it. Windows and cockpits are known by name; for any other block with glass in it, its
+        // model is looked at: whether one can see through (Scene.Glass.cs). Bulletproof glass, the modular bridge, viewports and doors with
+        // a pane in them go by no such name, nor need the windows of mods: from indoors they never showed any rain.
         private static bool IsPane(MySlimBlock block)
         {
             MyCubeBlockDefinition definition = block.BlockDefinition;
@@ -1669,9 +1678,16 @@ namespace WeatherSurfaces
             if (!PaneDefinitions.TryGetValue(definition, out bool pane))
             {
                 string name = definition.Id.SubtypeName ?? string.Empty;
-                pane = name.IndexOf("Window", StringComparison.OrdinalIgnoreCase) >= 0
-                    || name.IndexOf("Cockpit", StringComparison.OrdinalIgnoreCase) >= 0
-                    || name.IndexOf("Canopy", StringComparison.OrdinalIgnoreCase) >= 0;
+                pane = NamedPane(name);
+                if (!pane && block.FatBlock != null)
+                {
+                    // (Half built, a block has another model, with no glass in it yet: it is looked at again.)
+                    if (!block.IsFullIntegrity && block.BuildLevelRatio < 1f)
+                        return false;
+                    try { pane = SeenThrough(block); }
+                    catch { pane = false; }
+                }
+
                 PaneDefinitions[definition] = pane;
             }
 
@@ -2103,143 +2119,6 @@ entry.Id = entityId;
                 Travels.Remove(key);
         }
 
-        private static readonly List<Sandbox.Engine.Physics.MyPhysics.HitInfo> ViewHits = new List<Sandbox.Engine.Physics.MyPhysics.HitInfo>();
-        private static Vector3 _viewedNormal;
-        private static string _viewedBy = "";
-
-        /// <summary>What the search for the viewed surface's slant last found, for the menu.</summary>
-        public static string ViewedStatus = "Viewed surface: not looked for yet.";
-
-        // The rain drop simulation lays its water onto three flat maps, one per grid axis, and knows
-        // nothing of how a surface really slants. For the one surface that matters most, the pane the
-        // camera is looking through, find the slant here so drops on it can be pushed along the glass
-        // the way they really would be. A line is cast both out from the camera and back towards it
-        // (the camera is often inside the cockpit's own collision shape, which a line starting inside
-        // does not hit), and the nearest hit within a few metres is taken.
-        private static void FindViewedSurface(Vector3D camera, Vector3 forward)
-        {
-            try
-            {
-                Vector3D far = camera + (Vector3D)forward * 4.0;
-                Vector3 normal = Vector3.Zero;
-                double best = double.MaxValue;
-
-                // First choice: the block models themselves, triangle by triangle. This sees the glass
-                // as it is drawn, slant and all, where the collision shapes used below are often a
-                // plain box around the block (a cockpit canopy at 45 degrees came back as a flat face).
-                string found = "none";
-
-                // Along the line of sight, both out from the camera and back towards it, step from one
-                // triangle to the next and take the nearest one that is GLASS. Anything else on the way
-                // (a seat, a dashboard, the inside of a cockpit's shell) is passed over: from the pilot's
-                // seat the first thing in the way is usually part of the cockpit, not its canopy. Only if
-                // no glass is found at all is the nearest other triangle used.
-                Vector3 local = Vector3.Zero, otherNormal = Vector3.Zero, otherLocal = Vector3.Zero;
-                double otherBest = double.MaxValue;
-                foreach (TrackedGrid tracked in Tracked)
-                for (int way = 0; way < 2; way++)
-                {
-                    MyCubeGrid grid = tracked.Grid;
-                    if (grid == null || grid.Closed)
-                        continue;
-
-                    Vector3D from = way == 0 ? camera : far, to = way == 0 ? far : camera;
-                    Vector3D along = Vector3D.Normalize(to - from);
-
-                    for (int step = 0; step < 10 && Vector3D.DistanceSquared(from, to) > 0.0025; step++)
-                    {
-                        var sight = new LineD(from, to);
-                        if (!grid.GetIntersectionWithLine(ref sight, out VRage.Game.Models.MyIntersectionResultLineTriangleEx? triangle, VRage.Game.Components.IntersectionFlags.ALL_TRIANGLES) || !triangle.HasValue)
-                            break;
-
-                        Vector3D point = triangle.Value.IntersectionPointInWorldSpace;
-                        double distance = Vector3D.Distance(point, camera);
-
-                        bool glass = false;
-                        try
-                        {
-                            var model = (triangle.Value.Entity as MyEntity)?.Model;
-                            glass = model != null && model.GetDrawTechnique(triangle.Value.Triangle.TriangleIndex) == VRageRender.Import.MyMeshDrawTechnique.GLASS;
-                        }
-                        catch
-                        {
-                            glass = false;
-                        }
-
-                        if (distance > 0.05)
-                        {
-                            Vector3 hitNormal = triangle.Value.NormalInWorldSpace;
-                            Vector3 hitLocal = (Vector3)Vector3D.TransformNormal((Vector3D)hitNormal, grid.PositionComp.WorldMatrixNormalizedInv);
-                            if (glass && distance < best)
-                            {
-                                best = distance;
-                                normal = hitNormal;
-                                local = hitLocal;
-                                found = "glass";
-                            }
-                            else if (!glass && distance < otherBest)
-                            {
-                                otherBest = distance;
-                                otherNormal = hitNormal;
-                                otherLocal = hitLocal;
-                            }
-                        }
-
-                        if (glass)
-                            break;
-
-                        from = point + along * 0.03;
-                    }
-                }
-
-                if (found == "none" && otherNormal.LengthSquared() > 0.5f)
-                {
-                    normal = otherNormal;
-                    local = otherLocal;
-                    found = "model (no glass in the way)";
-                }
-
-                bool fromModel = normal.LengthSquared() > 0.5f;
-
-                for (int pass = 0; pass < 2 && !fromModel; pass++)
-                {
-                    ViewHits.Clear();
-                    if (pass == 0)
-                        Sandbox.Engine.Physics.MyPhysics.CastRay(camera, far, ViewHits, 0);
-                    else
-                        Sandbox.Engine.Physics.MyPhysics.CastRay(far, camera, ViewHits, 0);
-
-                    foreach (Sandbox.Engine.Physics.MyPhysics.HitInfo hit in ViewHits)
-                    {
-                        double distance = Vector3D.Distance(hit.Position, camera);
-                        if (distance > 0.15 && distance < best)
-                        {
-                            best = distance;
-                            normal = hit.HkHitInfo.Normal;
-                            found = "collision shape";
-                        }
-                    }
-                }
-
-                _viewedNormal = normal.LengthSquared() > 0.5f ? Vector3.Normalize(normal) : Vector3.Zero;
-
-                ViewedStatus = found == "none" ? "Viewed surface: not found." : "Viewed surface: slant from " + found
-                    + (found != "collision shape" ? ", facing (" + local.X.ToString("0.00", CultureInfo.InvariantCulture) + ", " + local.Y.ToString("0.00", CultureInfo.InvariantCulture) + ", " + local.Z.ToString("0.00", CultureInfo.InvariantCulture) + ") in its grid." : ".");
-                if (found != _viewedBy)
-                {
-                    _viewedBy = found;
-                    Plugin.Log("Slant of the viewed surface now from: " + found + ". " + ViewedStatus);
-                }
-            }
-            catch
-            {
-                _viewedNormal = Vector3.Zero;
-            }
-
-            lock (Sync)
-                Shared.ViewedNormal = _viewedNormal;
-        }
-
         /// <summary>
         /// Which way the surfaces near the camera really face, for the rain drop simulation.
         ///
@@ -2247,8 +2126,14 @@ entry.Id = entityId;
         /// treats every surface as facing squarely along one of them. This is a coarse companion to
         /// each water map (cells of about 3 cm) holding the true direction of the surface there,
         /// taken from the triangles of the block models themselves, with glass given the say where
-        /// glass and something else share a cell. A drop then runs down the real slope of a slanted
-        /// pane and is pushed up it by a head wind, on every pane at once, in view or not.
+        /// glass and something else share a cell, and between two panes the one nearer the camera. A drop
+        /// then runs down the real slope of a slanted pane and is pushed up it by a head wind, on every
+        /// pane at once, in view or not.
+        ///
+        /// It says how a drop runs and nothing else. (It also said how much rain lands there, by the one way it
+        /// gave for each cell. But a pane has two faces, and every window in the game has both of them in its
+        /// model, the same one always first: a window built the other way round was taken to look away from the
+        /// rain, and got a twelfth of what the one beside it got. And panes behind one another share a cell.)
         ///
         /// Blocks with a model of their own are read (cockpits, windows, doors, machines). Plain
         /// armour is not: it has no model of its own, and stays as "faces along its axis".
@@ -2268,14 +2153,14 @@ entry.Id = entityId;
         private static SurfaceMap[] _surfaces;
         private static long _surfaceTicks;
         private static int _surfaceNext;
-        private static byte[][] _surfaceRank;
+        private static readonly float[][] SurfaceNear = new float[3][];      // while a map is made: how far from the camera, along the axis, what each cell holds is
 
         /// <summary>What the last surface map took to build, for the menu.</summary>
         public static string SurfaceStatus = "Detailed surfaces: off.";
 
         // One triangle of a block's model, in the block's own frame. Read once per model and kept:
         // asking the model for its triangles one by one is slow, and every block of a kind shares them.
-        private struct ModelTriangle
+        internal struct ModelTriangle
         {
             public Vector3 A, B, C;
             public float Size;      // its longest side
@@ -2321,11 +2206,11 @@ entry.Id = entityId;
             public int Level;
             public SurfaceMap Map;
             public MyCubeGrid Grid;
-            public TrackedGrid Mapped;
             public Vector3 Eye;
             public float Cell, Reach;
-            public readonly List<MyCubeBlock> Blocks = new List<MyCubeBlock>();
-            public int NextBlock, NextTriangle;
+            public bool GlassOnly;
+            public readonly List<KeyValuePair<ModelTriangle[], Matrix>> Parts = new List<KeyValuePair<ModelTriangle[], Matrix>>();     // the models near enough, each with its place on the grid
+            public int NextPart, NextTriangle;
             public long Ticks;
         }
 
@@ -2348,7 +2233,7 @@ entry.Id = entityId;
         // hitch every second; it is now spread out a millisecond an update, nearest level first.
         private static void UpdateSurfaceMap(Vector3D camera, long now)
         {
-            if (!WeatherState.RainDetailedSurfaces || WeatherState.WaterShare <= 0f || WeatherState.StrengthHere <= 0f)
+            if (!WeatherState.RainDetailedSurfaces || ShelterFeed.DropsWanted <= 0f && ShelterFeed.DropLevel <= 0f)
             {
                 if (_surfaces != null || !WeatherState.RainDetailedSurfaces)
                     SurfaceStatus = WeatherState.RainDetailedSurfaces ? "Detailed surfaces: waiting for rain." : "Detailed surfaces: off.";
@@ -2361,15 +2246,9 @@ entry.Id = entityId;
 
             long wanted = ShelterFeed.SimGrid;
             MyCubeGrid grid = null;
-            TrackedGrid mapped = null;
             foreach (TrackedGrid tracked in Tracked)
-            {
                 if (tracked.Grid != null && !tracked.Grid.Closed && tracked.Grid.EntityId == wanted)
-                {
                     grid = tracked.Grid;
-                    mapped = tracked;
-                }
-            }
 
             if (grid == null)
             {
@@ -2396,14 +2275,14 @@ entry.Id = entityId;
                 if (due < 0)
                     return;
 
-                BeginSurfaceBuild(due, grid, mapped, eye);
+                BeginSurfaceBuild(due, grid, eye);
             }
 
             if (StepSurfaceBuild())
                 FinishSurfaceBuild(now);
         }
 
-        private static void BeginSurfaceBuild(int level, MyCubeGrid grid, TrackedGrid mapped, Vector3 eye)
+        private static void BeginSurfaceBuild(int level, MyCubeGrid grid, Vector3 eye)
         {
             int n = SurfaceCells;
             if (SurfaceNormals[level] == null)
@@ -2422,35 +2301,51 @@ entry.Id = entityId;
             {
                 Array.Clear(SurfaceNormals[level][use][axis], 0, n * n);
                 Array.Clear(SurfaceKinds[level][use][axis], 0, n * n);
+                if (SurfaceNear[axis] == null)
+                    SurfaceNear[axis] = new float[n * n];
             }
 
             var build = new SurfaceBuild
             {
                 Level = level,
                 Grid = grid,
-                Mapped = mapped,
                 Eye = eye,
                 Cell = DropSim.Period * DropSim.Scales[level] / n,
                 Reach = DropSim.Reach * DropSim.Scales[level] * 1.12f,   // a little past the square in use, so it still serves when the camera has moved some
             };
             build.Map = new SurfaceMap { Grid = grid.EntityId, N = n, Cell = build.Cell, Normals = SurfaceNormals[level][use], Kinds = SurfaceKinds[level][use] };
 
-            // The blocks near enough to matter, noted now: the making is spread over many updates.
-            float reach = build.Reach;
+            // What is near enough to matter, noted now: the making is spread over many updates. With drops on glass only, the glass alone: a
+            // cockpit's panes are some hundreds of triangles out of twenty thousand.
+            build.GlassOnly = WeatherState.RainGlassOnly;
+            MatrixD toGrid = grid.PositionComp.WorldMatrixNormalizedInv;
             foreach (MyCubeBlock fat in grid.GetFatBlocks())
-            {
-                if (fat == null || fat.Closed || fat.Model == null)
-                    continue;
-
-                Vector3 centre = (Vector3)fat.PositionComp.LocalMatrixRef.Translation;
-                float size = fat.PositionComp.LocalVolume.Radius;
-                if (Math.Abs(centre.X - eye.X) > reach + size || Math.Abs(centre.Y - eye.Y) > reach + size || Math.Abs(centre.Z - eye.Z) > reach + size)
-                    continue;
-
-                build.Blocks.Add(fat);
-            }
+                if (fat != null && !fat.Closed)
+                    AddSurfaces(build, fat, ref toGrid, 0);
 
             _building = build;
+        }
+
+        private static void AddSurfaces(SurfaceBuild build, MyEntity entity, ref MatrixD toGrid, int deep)
+        {
+            VRage.Game.Models.MyModel model = entity.Model;
+            if (model != null)
+            {
+                Vector3 centre = (Vector3)Vector3D.Transform(entity.PositionComp.WorldVolume.Center, ref toGrid);
+                float size = (float)entity.PositionComp.WorldVolume.Radius, reach = build.Reach;
+                Vector3 eye = build.Eye;
+                if (Math.Abs(centre.X - eye.X) <= reach + size && Math.Abs(centre.Y - eye.Y) <= reach + size && Math.Abs(centre.Z - eye.Z) <= reach + size)
+                {
+                    ModelTriangle[] triangles = build.GlassOnly ? GlassOf(model)?.Triangles : TrianglesOf(model);
+                    if (triangles != null && triangles.Length > 0)
+                        build.Parts.Add(new KeyValuePair<ModelTriangle[], Matrix>(triangles, PlaceIn(entity, ref toGrid)));
+                }
+            }
+
+            if (deep < 3 && entity.Subparts != null)
+                foreach (KeyValuePair<string, MyEntitySubpart> part in entity.Subparts)
+                    if (part.Value != null && !part.Value.Closed)
+                        AddSurfaces(build, part.Value, ref toGrid, deep + 1);
         }
 
         /// <summary>Continues the map being made for one time slice. True when it is finished.</summary>
@@ -2462,22 +2357,12 @@ entry.Id = entityId;
             int n = map.N;
             float cell = build.Cell, reach = build.Reach;
             Vector3 eye = build.Eye;
-            float gridSize = build.Grid.GridSize;
-            TrackedGrid mapped = build.Mapped;
             int checkedAt = 0;
 
-            while (build.NextBlock < build.Blocks.Count)
+            while (build.NextPart < build.Parts.Count)
             {
-                MyCubeBlock fat = build.Blocks[build.NextBlock];
-                if (fat == null || fat.Closed || fat.Model == null)
-                {
-                    build.NextBlock++;
-                    build.NextTriangle = 0;
-                    continue;
-                }
-
-                ModelTriangle[] triangles = TrianglesOf(fat.Model);
-                Matrix toGrid = (Matrix)fat.PositionComp.LocalMatrixRef;
+                ModelTriangle[] triangles = build.Parts[build.NextPart].Key;
+                Matrix toGrid = build.Parts[build.NextPart].Value;
                 if (build.NextTriangle == 0)
                     map.Blocks++;
 
@@ -2519,17 +2404,6 @@ entry.Id = entityId;
 
                     bool glass = triangle.Glass;
 
-                    // A pane has two faces and its model may give either. How much rain lands on it
-                    // goes by the face that is out in the weather, so turn the direction to the side
-                    // the room maps call open, when they call the other one sealed or under cover.
-                    if (glass && mapped != null && mapped.Map != null)
-                    {
-                        Vector3 centreOf = (a + b + c) / 3f;
-                        Vector3 reach3 = normal * (gridSize * 0.6f);
-                        if (SealedAtLocal(mapped, centreOf + reach3, gridSize) && !SealedAtLocal(mapped, centreOf - reach3, gridSize))
-                            normal = -normal;
-                    }
-
                     byte rank = glass ? (byte)2 : (byte)1;
                     map.Triangles++;
 
@@ -2538,6 +2412,9 @@ entry.Id = entityId;
                     bool small = x1 - x0 <= 1 && y1 - y0 <= 1;
                     byte[] kinds = map.Kinds[axis];
                     Vector3[] normals = map.Normals[axis];
+                    float[] nears = SurfaceNear[axis];
+                    Vector3 away = (a + b + c) / 3f - eye;
+                    float near = Math.Abs(axis == 0 ? away.X : axis == 1 ? away.Y : away.Z);
 
                     for (int y = y0; y <= y1; y++)
                     for (int x = x0; x <= x1; x++)
@@ -2548,17 +2425,18 @@ entry.Id = entityId;
                             continue;
 
                         int at = (x & (n - 1)) + (y & (n - 1)) * n;
-                        if (rank > kinds[at])
+                        if (rank > kinds[at] || rank == kinds[at] && near < nears[at])
                         {
-                            if (glass)
+                            if (glass && kinds[at] != 2)
                                 map.GlassCells++;
                             kinds[at] = rank;
                             normals[at] = normal;
+                            nears[at] = near;
                         }
                     }
                 }
 
-                build.NextBlock++;
+                build.NextPart++;
                 build.NextTriangle = 0;
             }
 
@@ -2592,23 +2470,10 @@ entry.Id = entityId;
                 if (maps[i] == null || maps[i].Grid != build.Grid.EntityId)
                     status.Append("not made yet");
                 else
-                    status.Append(maps[i].Milliseconds.ToString("0.0", CultureInfo.InvariantCulture)).Append(" ms in all (").Append(maps[i].Blocks).Append(" blocks, ").Append(maps[i].GlassCells).Append(" glass cells)");
+                    status.Append(maps[i].Milliseconds.ToString("0.0", CultureInfo.InvariantCulture)).Append(" ms in all (").Append(maps[i].Blocks).Append(" models, ").Append(maps[i].GlassCells).Append(" glass cells)");
             }
 
             SurfaceStatus = status.Append('.').ToString();
-        }
-
-        // Is this spot, given in the grid's own metres, sealed or under cover by the grid's room map?
-        private static bool SealedAtLocal(TrackedGrid tracked, Vector3 local, float gridSize)
-        {
-            Vector3I cell = Vector3I.Round(local / gridSize) - tracked.MapMin;
-            Vector3I dims = tracked.MapDims;
-            if (cell.X < 0 || cell.Y < 0 || cell.Z < 0 || cell.X >= dims.X || cell.Y >= dims.Y || cell.Z >= dims.Z)
-                return false;
-
-            byte[] map = tracked.Map;
-            int at = cell.X + dims.X * (cell.Y + dims.Y * cell.Z);
-            return map != null && at < map.Length && map[at] == ShelterFlood.Sealed;
         }
 
         private static Vector2 SurfaceAcross(Vector3 v, int axis)
