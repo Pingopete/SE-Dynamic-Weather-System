@@ -580,7 +580,7 @@ namespace WeatherSurfaces
             }
 
             _context = new DeviceContext(device);
-            _constants = new Buffer(device, sizeof(Constants), ResourceUsage.Default, BindFlags.ConstantBuffer, CpuAccessFlags.None, ResourceOptionFlags.None, 0);
+            _constants = GpuMemory.Made(new Buffer(device, sizeof(Constants), ResourceUsage.Default, BindFlags.ConstantBuffer, CpuAccessFlags.None, ResourceOptionFlags.None, 0), "MoonShadow.constants");
             _smooth = Sampler(device, Filter.MinMagMipLinear, Comparison.Never);
             _exact = Sampler(device, Filter.MinMagMipPoint, Comparison.Never);
             _nearer = Sampler(device, Filter.ComparisonMinMagLinearMipPoint, Comparison.LessEqual);
@@ -614,11 +614,11 @@ namespace WeatherSurfaces
 
         private static void Picture(Device device, int wide, int tall, out Texture2D picture, out RenderTargetView target, out ShaderResourceView view)
         {
-            picture = new Texture2D(device, new Texture2DDescription
+            picture = GpuMemory.Made(new Texture2D(device, new Texture2DDescription
             {
                 Width = wide, Height = tall, ArraySize = 1, MipLevels = 1, Format = Format.R8_UNorm, SampleDescription = new SampleDescription(1, 0), Usage = ResourceUsage.Default,
                 BindFlags = BindFlags.RenderTarget | BindFlags.ShaderResource,
-            });
+            }), "MoonShadow.Picture (moon passes)");
             target = new RenderTargetView(device, picture);
             view = new ShaderResourceView(device, picture);
         }

@@ -278,24 +278,24 @@ namespace WeatherSurfaces
                     throw new InvalidOperationException("the shadow on far ground: " + failed);
                 using (ShaderBin.Built built = ShaderBin.Compile(Text, "PSShadeMap", "ps_5_0"))
                     _ps = new PixelShader(device, built.Bytecode);
-                _shown = new Texture2D(device, new Texture2DDescription
+                _shown = GpuMemory.Made(new Texture2D(device, new Texture2DDescription
                 {
                     Width = Texels, Height = Texels, ArraySize = Maps, MipLevels = Copies, Format = Format.R16_Float, SampleDescription = new SampleDescription(1, 0),
                     Usage = ResourceUsage.Default, BindFlags = BindFlags.ShaderResource,
-                });
+                }), "CloudShade.shown");
                 _shownView = new ShaderResourceView(device, _shown);
-                _work = new Texture2D(device, new Texture2DDescription
+                _work = GpuMemory.Made(new Texture2D(device, new Texture2DDescription
                 {
                     Width = Texels, Height = Texels, ArraySize = 1, MipLevels = Copies, Format = Format.R16_Float, SampleDescription = new SampleDescription(1, 0),
                     Usage = ResourceUsage.Default, BindFlags = BindFlags.ShaderResource | BindFlags.RenderTarget, OptionFlags = ResourceOptionFlags.GenerateMipMaps,
-                });
+                }), "CloudShade.work");
                 _workView = new ShaderResourceView(device, _work);
                 _workTarget = new RenderTargetView(device, _work, new RenderTargetViewDescription
                 {
                     Format = Format.R16_Float, Dimension = RenderTargetViewDimension.Texture2D, Texture2D = { MipSlice = 0 },
                 });
-                _read = new Buffer(device, 16 * ReadNumbers, ResourceUsage.Default, BindFlags.ConstantBuffer, CpuAccessFlags.None, ResourceOptionFlags.None, 0);
-                _workData = new Buffer(device, sizeof(WorkData), ResourceUsage.Default, BindFlags.ConstantBuffer, CpuAccessFlags.None, ResourceOptionFlags.None, 0);
+                _read = GpuMemory.Made(new Buffer(device, 16 * ReadNumbers, ResourceUsage.Default, BindFlags.ConstantBuffer, CpuAccessFlags.None, ResourceOptionFlags.None, 0), "CloudShade.read");
+                _workData = GpuMemory.Made(new Buffer(device, sizeof(WorkData), ResourceUsage.Default, BindFlags.ConstantBuffer, CpuAccessFlags.None, ResourceOptionFlags.None, 0), "CloudShade.workData");
             }
             catch
             {

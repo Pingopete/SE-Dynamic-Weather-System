@@ -1457,7 +1457,7 @@ float4 PSRub(DropOut i) : SV_Target
         // The maps of the body of water being stepped. Made when it is first used.
         private static void CreateMaps(Device device)
         {
-            _set.Maps = new Texture2D(device, new Texture2DDescription
+            _set.Maps = GpuMemory.Made(new Texture2D(device, new Texture2DDescription
             {
                 Width = _set.Resolution,
                 Height = _set.Resolution,
@@ -1467,7 +1467,7 @@ float4 PSRub(DropOut i) : SV_Target
                 SampleDescription = new SampleDescription(1, 0),
                 Usage = ResourceUsage.Default,
                 BindFlags = BindFlags.RenderTarget | BindFlags.ShaderResource,
-            });
+            }), "DropSim.set.Maps");
 
             _set.Targets = new RenderTargetView[_set.MapCount];
             for (int i = 0; i < _set.MapCount; i++)
@@ -1497,10 +1497,10 @@ float4 PSRub(DropOut i) : SV_Target
                 MaximumLod = float.MaxValue,
             });
 
-            _flatBuffer = new Buffer(device, new BufferDescription(
-                MaxFlat * sizeof(Vertex), ResourceUsage.Dynamic, BindFlags.VertexBuffer, CpuAccessFlags.Write, ResourceOptionFlags.None, 0));
-            _instanceBuffer = new Buffer(device, new BufferDescription(
-                MaxInstances * sizeof(Instance), ResourceUsage.Dynamic, BindFlags.VertexBuffer, CpuAccessFlags.Write, ResourceOptionFlags.None, 0));
+            _flatBuffer = GpuMemory.Made(new Buffer(device, new BufferDescription(
+                MaxFlat * sizeof(Vertex), ResourceUsage.Dynamic, BindFlags.VertexBuffer, CpuAccessFlags.Write, ResourceOptionFlags.None, 0)), "DropSim.flatBuffer");
+            _instanceBuffer = GpuMemory.Made(new Buffer(device, new BufferDescription(
+                MaxInstances * sizeof(Instance), ResourceUsage.Dynamic, BindFlags.VertexBuffer, CpuAccessFlags.Write, ResourceOptionFlags.None, 0)), "DropSim.instanceBuffer");
 
             using (ShaderBin.Built vsFlat = ShaderBin.Compile(ShaderSource, "VSFlat", "vs_5_0"))
             using (ShaderBin.Built vsDrop = ShaderBin.Compile(ShaderSource, "VSDrop", "vs_5_0"))

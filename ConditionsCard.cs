@@ -219,16 +219,16 @@ namespace WeatherSurfaces
                 {
                     foreach (Sent step in Steps)
                     {
-                        step.Map[n] = new Texture2D(device, plain);
+                        step.Map[n] = GpuMemory.Made(new Texture2D(device, plain), "ConditionsCard.step.Map[]");
                         step.View[n] = new ShaderResourceView(device, step.Map[n]);
                     }
 
-                    Shown[n] = new Texture2D(device, shown);
+                    Shown[n] = GpuMemory.Made(new Texture2D(device, shown), "ConditionsCard.Shown[]");
                     ShownView[n] = new ShaderResourceView(device, Shown[n]);
                     ShownTarget[n] = new RenderTargetView(device, Shown[n]);
                 }
 
-                _by = new Buffer(device, 16, ResourceUsage.Default, BindFlags.ConstantBuffer, CpuAccessFlags.None, ResourceOptionFlags.None, 0);
+                _by = GpuMemory.Made(new Buffer(device, 16, ResourceUsage.Default, BindFlags.ConstantBuffer, CpuAccessFlags.None, ResourceOptionFlags.None, 0), "ConditionsCard.by");
                 _round = new SamplerState(device, new SamplerStateDescription
                 {
                     Filter = Filter.MinMagMipLinear,

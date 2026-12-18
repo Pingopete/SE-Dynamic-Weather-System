@@ -480,10 +480,10 @@ namespace WeatherSurfaces
 
             if (_texture == null)
             {
-                _texture = new Texture3D(device, new Texture3DDescription
+                _texture = GpuMemory.Made(new Texture3D(device, new Texture3DDescription
                 {
                     Width = Side, Height = Side, Depth = Side * 3, MipLevels = 1, Format = Format.R8G8B8A8_UNorm, Usage = ResourceUsage.Default, BindFlags = BindFlags.ShaderResource,
-                });
+                }), "PaneShadow.texture");
                 for (int n = 0; n < _dirty.Length; n++)
                     _dirty[n] = true;
             }

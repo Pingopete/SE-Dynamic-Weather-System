@@ -50,11 +50,11 @@ namespace WeatherSurfaces
 
             public Layers(Device device, int side, int layers, int copies, Format format, bool each = false)
             {
-                _texture = new Texture2D(device, new Texture2DDescription
+                _texture = GpuMemory.Made(new Texture2D(device, new Texture2DDescription
                 {
                     Width = side, Height = side, ArraySize = layers, MipLevels = copies, Format = format, SampleDescription = new SampleDescription(1, 0),
                     Usage = ResourceUsage.Default, BindFlags = BindFlags.ShaderResource | BindFlags.RenderTarget,
-                });
+                }), "CloudMaps.texture");
                 View = new ShaderResourceView(device, _texture, new ShaderResourceViewDescription
                 {
                     Format = format, Dimension = ShaderResourceViewDimension.Texture2DArray,
@@ -118,7 +118,7 @@ namespace WeatherSurfaces
                 view?.Dispose();
                 buffer?.Dispose();
                 room = Math.Max(least, wanted + wanted / 4);
-                buffer = new Buffer(device, room * size, ResourceUsage.Default, BindFlags.ShaderResource, CpuAccessFlags.None, ResourceOptionFlags.BufferStructured, size);
+                buffer = GpuMemory.Made(new Buffer(device, room * size, ResourceUsage.Default, BindFlags.ShaderResource, CpuAccessFlags.None, ResourceOptionFlags.BufferStructured, size), "CloudMaps.Fit (structured lists)");
                 view = new ShaderResourceView(device, buffer);
             }
 
@@ -657,10 +657,10 @@ namespace WeatherSurfaces
 
                 if (device == null)
                     return;
-                _veil = new Texture3D(device, new Texture3DDescription
+                _veil = GpuMemory.Made(new Texture3D(device, new Texture3DDescription
                 {
                     Width = VeilSide, Height = VeilSide, Depth = VeilSide, MipLevels = VeilCopies, Format = Format.R8G8_UNorm, Usage = ResourceUsage.Immutable, BindFlags = BindFlags.ShaderResource,
-                }, boxes);
+                }, boxes), "CloudMaps.veil");
                 _veilView = new ShaderResourceView(device, _veil);
             }
             finally
@@ -728,8 +728,8 @@ namespace WeatherSurfaces
                 blend.RenderTarget[0] = new RenderTargetBlendDescription(true, BlendOption.One, BlendOption.One, BlendOperation.Add, BlendOption.One, BlendOption.One, BlendOperation.Add, ColorWriteMaskFlags.All);
                 _add = new BlendState(device, blend);
                 _flat = new RasterizerState(device, new RasterizerStateDescription { CullMode = CullMode.None, FillMode = FillMode.Solid, IsDepthClipEnabled = false });
-                _nest = new Buffer(device, 16 * NestNumbers, ResourceUsage.Default, BindFlags.ConstantBuffer, CpuAccessFlags.None, ResourceOptionFlags.None, 0);
-                _pass = new Buffer(device, sizeof(PassData), ResourceUsage.Default, BindFlags.ConstantBuffer, CpuAccessFlags.None, ResourceOptionFlags.None, 0);
+                _nest = GpuMemory.Made(new Buffer(device, 16 * NestNumbers, ResourceUsage.Default, BindFlags.ConstantBuffer, CpuAccessFlags.None, ResourceOptionFlags.None, 0), "CloudMaps.nest");
+                _pass = GpuMemory.Made(new Buffer(device, sizeof(PassData), ResourceUsage.Default, BindFlags.ConstantBuffer, CpuAccessFlags.None, ResourceOptionFlags.None, 0), "CloudMaps.pass");
                 _slices = new Layers(device, Texels, SliceFirst(Levels), 1, Format.R16G16B16A16_Float);
                 _floor = new Layers(device, FloorTexels, FloorLayers * Levels, 1, Format.R16G16B16A16_Float);
                 _high = new Layers(device, Texels, Levels, 1, Format.R16G16B16A16_Float);
@@ -737,11 +737,11 @@ namespace WeatherSurfaces
                 _swell = new Layers(device, FloorTexels, Levels, 1, Format.R16G16B16A16_Float);
                 _span = new Layers(device, SpanTexels, Levels, SpanCopies, Format.R32G32B32A32_Float);
                 _spanWork = new Layers(device, SpanTexels, 1, SpanCopies, Format.R32G32B32A32_Float, true);
-                _even = new Texture2D(device, new Texture2DDescription
+                _even = GpuMemory.Made(new Texture2D(device, new Texture2DDescription
                 {
                     Width = Conditions.Wide, Height = Conditions.Tall, ArraySize = 1, MipLevels = 1, Format = Format.R32G32B32A32_Float,
                     SampleDescription = new SampleDescription(1, 0), Usage = ResourceUsage.Default, BindFlags = BindFlags.ShaderResource,
-                });
+                }), "CloudMaps.even");
                 _evenView = new ShaderResourceView(device, _even);
                 MakeVeil(device, puff);
             }

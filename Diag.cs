@@ -31,6 +31,9 @@ namespace WeatherSurfaces
     ///     %APPDATA%\SpaceEngineers\WeatherSurfaces\hang-&lt;time&gt;.txt (a loading spell only from two minutes on), in
     ///     case it is the game log that is locked; the game log itself is written from a thread of its own, so the
     ///     watchdog never waits on it.
+    ///   - Video memory (GpuMemory.cs): the card's use and budget, what was pushed out to system memory and the plugin's own
+    ///     textures and buffers, read every five seconds on a thread of its own; once a minute in play, at once when the card
+    ///     is full, and in every hang report and spell's end line (at the start, now, and the highest in the minute before).
     ///
     /// While the game runs well this costs one comparison per update, a few trail writes per frame and a look at a clock
     /// twice a second.
@@ -160,12 +163,17 @@ namespace WeatherSurfaces
             _watchdog.Start();
             _writer = new Thread(WriteLog) { IsBackground = true, Name = "Weather Surfaces watchdog log" };
             _writer.Start();
+            GpuMemory.Start();
         }
 
         public static void Stop()
         {
             _stop = true;
+            GpuMemory.Stop();
         }
+
+        /// <summary>Whether a world was loaded and running at the last update.</summary>
+        internal static bool InWorld => _inWorld;
 
         /// <summary>Game thread, every update; inWorld: a world is loaded and running.</summary>
         public static void Tick(bool inWorld)
@@ -206,6 +214,7 @@ namespace WeatherSurfaces
             public long Drawn;                  // frames begun by then
             public long Managed;
             public int Collections;
+            public GpuMemory.Reading Card, CardBefore;   // video memory at the start, and the highest in the minute before
             public int Reports;
             public bool Counted;                // against the per-load count of hang spells
             public double LastReport;           // seconds into the spell
@@ -258,6 +267,7 @@ namespace WeatherSurfaces
                         {
                             Start = tick, Loading = !_inWorld, Began = DateTime.Now.AddSeconds(-stuck), Drawn = Interlocked.Read(ref _drawn),
                             Managed = GC.GetTotalMemory(false), Collections = GC.CollectionCount(2),
+                            Card = GpuMemory.Last, CardBefore = GpuMemory.Peak(),
                         };
 
                     if (_spell.Seen < SeenMost)
@@ -308,6 +318,9 @@ namespace WeatherSurfaces
             sb.Append("The game thread has not updated for ").Append(stuck.ToString("0.0", inv)).Append(" s (")
                 .Append(spell.Loading ? "loading" : "in play").Append(", report ").Append(spell.Reports).Append(" of at most ").Append(ReportsPerSpell)
                 .Append("). The drawing thread began ").Append(Interlocked.Read(ref _drawn) - spell.Drawn).Append(" frames since. ").AppendLine(Memory());
+            sb.AppendLine(GpuMemory.TellSpell(spell.Card, spell.CardBefore));
+            if (!again)
+                sb.Append("  The plugin's own largest on the card: ").AppendLine(GpuMemory.OwnTop.Length == 0 ? "none counted" : GpuMemory.OwnTop);
             sb.AppendLine(Game.Tell(again ? 4 : 8)).AppendLine(Draw.Tell(again ? 8 : 16)).AppendLine(Weather.Tell(again ? 4 : 8));
             if (!again)
                 sb.AppendLine("  Recent plugin activity, oldest first:").AppendLine(Dump());
@@ -344,7 +357,7 @@ namespace WeatherSurfaces
             {
                 line = "The game thread is updating again after " + seconds.ToString("0.0", inv) + " s (" + (loading ? "loading" : "in play")
                     + "; " + spell.Reports + " hang report" + (spell.Reports == 1 ? "" : "s") + "; the drawing thread began "
-                    + (Interlocked.Read(ref _drawn) - spell.Drawn) + " frames meanwhile).";
+                    + (Interlocked.Read(ref _drawn) - spell.Drawn) + " frames meanwhile).\n" + GpuMemory.TellSpell(spell.Card, spell.CardBefore);
             }
             else
             {
@@ -356,6 +369,8 @@ namespace WeatherSurfaces
                     _playStalls++;
                 line = "The game thread stalled for " + seconds.ToString("0.0", inv) + " s (" + (loading ? "loading" : "in play")
                     + ", between two plugin updates). Recent plugin activity, oldest first:\n" + Dump();
+                if (spell != null)
+                    line += "\n" + GpuMemory.TellSpell(spell.Card, spell.CardBefore);
             }
 
             if (spell != null && spell.Seen > 0 && spell.Counted)
@@ -416,7 +431,7 @@ namespace WeatherSurfaces
         }
 
         // To the game log (never waited for here).
-        private static void Say(string line)
+        internal static void Say(string line)
         {
             ToLog.TryAdd(line);
         }

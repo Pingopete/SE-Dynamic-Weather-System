@@ -112,7 +112,7 @@ namespace WeatherSurfaces
             }
 
             Buffer Structured(int count, int stride, BindFlags bind) =>
-                new Buffer(device, new BufferDescription(count * stride, ResourceUsage.Default, bind, CpuAccessFlags.None, ResourceOptionFlags.BufferStructured, stride));
+                GpuMemory.Made(new Buffer(device, new BufferDescription(count * stride, ResourceUsage.Default, bind, CpuAccessFlags.None, ResourceOptionFlags.BufferStructured, stride)), "CloudDrawMap.Structured (plan)");
             _leaves = Structured(MapPlan.MostLeaves, 160, BindFlags.ShaderResource);
             _leavesView = new ShaderResourceView(device, _leaves);
             _shots = Structured(MapPlan.MostShots, 160, BindFlags.ShaderResource);
@@ -120,13 +120,13 @@ namespace WeatherSurfaces
             _shotOut = Structured(ShotOutPlaces, 16, BindFlags.ShaderResource | BindFlags.UnorderedAccess);
             _shotOutView = new ShaderResourceView(device, _shotOut);
             _shotOutInto = new UnorderedAccessView(device, _shotOut);
-            _pass = new Buffer(device, new BufferDescription(32, ResourceUsage.Default, BindFlags.ConstantBuffer, CpuAccessFlags.None, ResourceOptionFlags.None, 0));
+            _pass = GpuMemory.Made(new Buffer(device, new BufferDescription(32, ResourceUsage.Default, BindFlags.ConstantBuffer, CpuAccessFlags.None, ResourceOptionFlags.None, 0)), "CloudDrawMap.pass");
 
-            Texture2D Store(Format f) => new Texture2D(device, new Texture2DDescription
+            Texture2D Store(Format f) => GpuMemory.Made(new Texture2D(device, new Texture2DDescription
             {
                 Width = StoreWidth, Height = StoreHeight, MipLevels = Copies, ArraySize = 1, Format = f, SampleDescription = new SampleDescription(1, 0),
                 Usage = ResourceUsage.Default, BindFlags = BindFlags.ShaderResource | BindFlags.RenderTarget,
-            });
+            }), "CloudDrawMap.Store");
             _light = Store(Format.R16G16B16A16_Float);
             _distance = Store(Format.R16G16_Float);
             for (int k = 0; k < Copies; k++)
@@ -170,11 +170,11 @@ namespace WeatherSurfaces
             Utilities.Dispose(ref _farDistance);
             _width = width;
             _height = height;
-            Texture2D Picture(Format f) => new Texture2D(_device, new Texture2DDescription
+            Texture2D Picture(Format f) => GpuMemory.Made(new Texture2D(_device, new Texture2DDescription
             {
                 Width = width, Height = height, MipLevels = 1, ArraySize = 1, Format = f, SampleDescription = new SampleDescription(1, 0),
                 Usage = ResourceUsage.Default, BindFlags = BindFlags.ShaderResource | BindFlags.RenderTarget,
-            });
+            }), "CloudDrawMap.Picture");
             _farLight = Picture(Format.R16G16B16A16_Float);
             _farDistance = Picture(Format.R16G16B16A16_Float);
             _farLightInto = new RenderTargetView(_device, _farLight);

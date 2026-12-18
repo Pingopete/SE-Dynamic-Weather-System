@@ -174,7 +174,7 @@ namespace WeatherSurfaces
 
             _recData = now;
             if (_recNow == null)
-                _recNow = new Buffer(device, Marshal.SizeOf(typeof(RecNow)), ResourceUsage.Default, BindFlags.ConstantBuffer, CpuAccessFlags.None, ResourceOptionFlags.None, 0);
+                _recNow = GpuMemory.Made(new Buffer(device, Marshal.SizeOf(typeof(RecNow)), ResourceUsage.Default, BindFlags.ConstantBuffer, CpuAccessFlags.None, ResourceOptionFlags.None, 0), "LightRecord.recNow");
             context.UpdateSubresource(ref _recData, _recNow);
             LightBind(context);
         }
@@ -348,7 +348,7 @@ namespace WeatherSurfaces
             for (int n = 0; n < TableNames.Length; n++)
                 using (ShaderBin.Built built = ShaderBin.Compile(TableText, TableNames[n], "cs_5_0"))
                     RecDo[n] = new ComputeShader(device, built.Bytecode);
-            _recMade = new Buffer(device, Marshal.SizeOf(typeof(RecMade)), ResourceUsage.Default, BindFlags.ConstantBuffer, CpuAccessFlags.None, ResourceOptionFlags.None, 0);
+            _recMade = GpuMemory.Made(new Buffer(device, Marshal.SizeOf(typeof(RecMade)), ResourceUsage.Default, BindFlags.ConstantBuffer, CpuAccessFlags.None, ResourceOptionFlags.None, 0), "LightRecord.recMade");
             _recClamp = Sampler(device, Filter.MinMagMipLinear, TextureAddressMode.Clamp, TextureAddressMode.Clamp);
             RecPicture(device, 512, 256, 1, Format.R32G32B32A32_Float, out _recColumns, out _recColumnsView, out _recColumnsTo);
             RecPicture(device, RecWide, RecTall, 1, Format.R32G32B32A32_Float, out _recSun, out _recSunView, out _recSunTo);
@@ -360,18 +360,18 @@ namespace WeatherSurfaces
             back.BindFlags = BindFlags.None;
             back.Usage = ResourceUsage.Staging;
             back.CpuAccessFlags = CpuAccessFlags.Read;
-            _recBack = new Texture2D(device, back);
+            _recBack = GpuMemory.Made(new Texture2D(device, back), "LightRecord.recBack");
             _recStep = -1;
             _recRounds = false;
         }
 
         private static void RecPicture(Device device, int wide, int tall, int slices, Format format, out Texture2D picture, out ShaderResourceView view, out UnorderedAccessView to)
         {
-            picture = new Texture2D(device, new Texture2DDescription
+            picture = GpuMemory.Made(new Texture2D(device, new Texture2DDescription
             {
                 Width = wide, Height = tall, ArraySize = slices, MipLevels = 1, Format = format,
                 SampleDescription = new SampleDescription(1, 0), Usage = ResourceUsage.Default, BindFlags = BindFlags.ShaderResource | BindFlags.UnorderedAccess,
-            });
+            }), "LightRecord.RecPicture (light record pictures)");
             view = new ShaderResourceView(device, picture);
             to = new UnorderedAccessView(device, picture);
         }

@@ -193,7 +193,7 @@ namespace WeatherSurfaces
                 BodiesStatus = "off";
 
             if (_bodiesNow == null)
-                _bodiesNow = new Buffer(device, Marshal.SizeOf(typeof(BodiesNow)), ResourceUsage.Default, BindFlags.ConstantBuffer, CpuAccessFlags.None, ResourceOptionFlags.None, 0);
+                _bodiesNow = GpuMemory.Made(new Buffer(device, Marshal.SizeOf(typeof(BodiesNow)), ResourceUsage.Default, BindFlags.ConstantBuffer, CpuAccessFlags.None, ResourceOptionFlags.None, 0), "LightBodies.bodiesNow");
             context.UpdateSubresource(ref now, _bodiesNow);
             context.PixelShader.SetConstantBuffer(13, _bodiesNow);
         }

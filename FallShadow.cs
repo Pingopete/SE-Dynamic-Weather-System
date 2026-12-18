@@ -356,7 +356,7 @@ namespace WeatherSurfaces
             GroundNow = ground;
             Lay(Numbers, state, grids, ground);
             if (_constants == null)
-                _constants = new Buffer(device, new BufferDescription(Vectors * 16, ResourceUsage.Default, BindFlags.ConstantBuffer, CpuAccessFlags.None, ResourceOptionFlags.None, 0));
+                _constants = GpuMemory.Made(new Buffer(device, new BufferDescription(Vectors * 16, ResourceUsage.Default, BindFlags.ConstantBuffer, CpuAccessFlags.None, ResourceOptionFlags.None, 0)), "FallShadow.constants");
             context.UpdateSubresource(Numbers, _constants);
         }
 
@@ -368,11 +368,11 @@ namespace WeatherSurfaces
             if (_blocks == null || is_.Width != packed.X || is_.Height != packed.Y || is_.Depth != packed.Z)
             {
                 ReleaseBlocks();
-                _blocks = new Texture3D(device, new Texture3DDescription
+                _blocks = GpuMemory.Made(new Texture3D(device, new Texture3DDescription
                 {
                     Width = packed.X, Height = packed.Y, Depth = packed.Z, MipLevels = 1, Format = Format.R32G32B32A32_UInt,
                     Usage = ResourceUsage.Default, BindFlags = BindFlags.ShaderResource,
-                });
+                }), "FallShadow.blocks");
                 _blocksView = new ShaderResourceView(device, _blocks);
             }
 
@@ -385,11 +385,11 @@ namespace WeatherSurfaces
         {
             if (_ground == null)
             {
-                _ground = new Texture2D(device, new Texture2DDescription
+                _ground = GpuMemory.Made(new Texture2D(device, new Texture2DDescription
                 {
                     Width = RainTops.Side, Height = RainTops.Side, ArraySize = Maps, MipLevels = 1, Format = Format.R32_Float, SampleDescription = new SampleDescription(1, 0),
                     Usage = ResourceUsage.Default, BindFlags = BindFlags.ShaderResource,
-                });
+                }), "FallShadow.ground");
                 _groundView = new ShaderResourceView(device, _ground);
                 Array.Clear(SentGround, 0, SentGround.Length);
             }

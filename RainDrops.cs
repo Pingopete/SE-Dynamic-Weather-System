@@ -450,32 +450,32 @@ namespace WeatherSurfaces
         // What they are written into: made the first time anything falls, since it is some thirty megabytes.
         private static void Make(Device device)
         {
-            _frame = new Buffer(device, new BufferDescription(sizeof(Frame), ResourceUsage.Default, BindFlags.ConstantBuffer, CpuAccessFlags.None, ResourceOptionFlags.None, 0));
-            _counts = new Buffer(device, new BufferDescription(16, ResourceUsage.Default, BindFlags.UnorderedAccess, CpuAccessFlags.None, ResourceOptionFlags.BufferAllowRawViews, 0));
-            _told = new Buffer(device, new BufferDescription(48, ResourceUsage.Default, BindFlags.UnorderedAccess, CpuAccessFlags.None, ResourceOptionFlags.BufferAllowRawViews | ResourceOptionFlags.DrawIndirectArguments, 0));
+            _frame = GpuMemory.Made(new Buffer(device, new BufferDescription(sizeof(Frame), ResourceUsage.Default, BindFlags.ConstantBuffer, CpuAccessFlags.None, ResourceOptionFlags.None, 0)), "RainDrops.frame");
+            _counts = GpuMemory.Made(new Buffer(device, new BufferDescription(16, ResourceUsage.Default, BindFlags.UnorderedAccess, CpuAccessFlags.None, ResourceOptionFlags.BufferAllowRawViews, 0)), "RainDrops.counts");
+            _told = GpuMemory.Made(new Buffer(device, new BufferDescription(48, ResourceUsage.Default, BindFlags.UnorderedAccess, CpuAccessFlags.None, ResourceOptionFlags.BufferAllowRawViews | ResourceOptionFlags.DrawIndirectArguments, 0)), "RainDrops.told");
             _countsInto = new UnorderedAccessView(device, _counts, Raw(4));
             _toldInto = new UnorderedAccessView(device, _told, Raw(12));
-            _lots = new Buffer(device, new BufferDescription(LotsMost * 8, ResourceUsage.Default, BindFlags.UnorderedAccess | BindFlags.ShaderResource, CpuAccessFlags.None, ResourceOptionFlags.BufferStructured, 8));
+            _lots = GpuMemory.Made(new Buffer(device, new BufferDescription(LotsMost * 8, ResourceUsage.Default, BindFlags.UnorderedAccess | BindFlags.ShaderResource, CpuAccessFlags.None, ResourceOptionFlags.BufferStructured, 8)), "RainDrops.lots");
             _lotsInto = new UnorderedAccessView(device, _lots);
             _lotsView = new ShaderResourceView(device, _lots);
-            _drops = new Buffer(device, new BufferDescription(DropsMost * DropBytes, ResourceUsage.Default, BindFlags.UnorderedAccess | BindFlags.ShaderResource, CpuAccessFlags.None, ResourceOptionFlags.BufferStructured, DropBytes));
+            _drops = GpuMemory.Made(new Buffer(device, new BufferDescription(DropsMost * DropBytes, ResourceUsage.Default, BindFlags.UnorderedAccess | BindFlags.ShaderResource, CpuAccessFlags.None, ResourceOptionFlags.BufferStructured, DropBytes)), "RainDrops.drops");
             _dropsInto = new UnorderedAccessView(device, _drops);
             _dropsView = new ShaderResourceView(device, _drops);
-            _dropsNear = new Buffer(device, new BufferDescription(NearMost * DropBytes, ResourceUsage.Default, BindFlags.UnorderedAccess | BindFlags.ShaderResource, CpuAccessFlags.None, ResourceOptionFlags.BufferStructured, DropBytes));
+            _dropsNear = GpuMemory.Made(new Buffer(device, new BufferDescription(NearMost * DropBytes, ResourceUsage.Default, BindFlags.UnorderedAccess | BindFlags.ShaderResource, CpuAccessFlags.None, ResourceOptionFlags.BufferStructured, DropBytes)), "RainDrops.dropsNear");
             _dropsNearInto = new UnorderedAccessView(device, _dropsNear);
             _dropsNearView = new ShaderResourceView(device, _dropsNear);
-            _skyPicture = new Texture2D(device, new Texture2DDescription
+            _skyPicture = GpuMemory.Made(new Texture2D(device, new Texture2DDescription
             {
                 Width = 16, Height = 17, ArraySize = 1, MipLevels = 1, Format = Format.R16G16B16A16_Float,
                 SampleDescription = new SampleDescription(1, 0), Usage = ResourceUsage.Default, BindFlags = BindFlags.RenderTarget | BindFlags.ShaderResource,
-            });
+            }), "RainDrops.skyPicture");
             _skyTarget = new RenderTargetView(device, _skyPicture);
             _skyView = new ShaderResourceView(device, _skyPicture);
-            _widePicture = new Texture2D(device, new Texture2DDescription
+            _widePicture = GpuMemory.Made(new Texture2D(device, new Texture2DDescription
             {
                 Width = WideX, Height = WideY, ArraySize = 1, MipLevels = 1, Format = Format.R16G16B16A16_Float,
                 SampleDescription = new SampleDescription(1, 0), Usage = ResourceUsage.Default, BindFlags = BindFlags.RenderTarget | BindFlags.ShaderResource,
-            });
+            }), "RainDrops.widePicture");
             _wideTarget = new RenderTargetView(device, _widePicture);
             _wideView = new ShaderResourceView(device, _widePicture);
 

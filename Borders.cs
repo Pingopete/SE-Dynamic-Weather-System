@@ -125,7 +125,7 @@ namespace WeatherSurfaces
                     throw new InvalidOperationException("the view of where things end: " + failed);
                 using (ShaderBin.Built built = ShaderBin.Compile(Text, "PSBorders", "ps_5_0"))
                     _ps = new PixelShader(device, built.Bytecode);
-                _data = new Buffer(device, 16 * 3, ResourceUsage.Default, BindFlags.ConstantBuffer, CpuAccessFlags.None, ResourceOptionFlags.None, 0);
+                _data = GpuMemory.Made(new Buffer(device, 16 * 3, ResourceUsage.Default, BindFlags.ConstantBuffer, CpuAccessFlags.None, ResourceOptionFlags.None, 0), "Borders.data");
                 var blend = new BlendStateDescription();
                 blend.RenderTarget[0] = new RenderTargetBlendDescription(true, BlendOption.One, BlendOption.InverseSourceAlpha, BlendOperation.Add, BlendOption.Zero, BlendOption.One, BlendOperation.Add, ColorWriteMaskFlags.All);
                 _over = new BlendState(device, blend);

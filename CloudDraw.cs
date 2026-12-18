@@ -437,7 +437,7 @@ namespace WeatherSurfaces
             private static void Common(Device device, int wide, int tall)
             {
                 if (_numbers == null)
-                    _numbers = new Buffer(device, System.Runtime.InteropServices.Marshal.SizeOf(typeof(DrawConstants)), ResourceUsage.Default, BindFlags.ConstantBuffer, CpuAccessFlags.None, ResourceOptionFlags.None, 0);
+                    _numbers = GpuMemory.Made(new Buffer(device, System.Runtime.InteropServices.Marshal.SizeOf(typeof(DrawConstants)), ResourceUsage.Default, BindFlags.ConstantBuffer, CpuAccessFlags.None, ResourceOptionFlags.None, 0), "CloudDraw.numbers");
                 if (_cutFill == null)
                 {
                     using (ShaderBin.Built built = ShaderBin.Compile(NearText, "PSCutFill", "ps_5_0"))

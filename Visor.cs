@@ -1440,12 +1440,12 @@ float4 PSBake(VOut i) : SV_Target
             {
                 Width = Math.Max(width, 1);
                 Height = Math.Max(height, 1);
-                Texture = new Texture2D(device, new Texture2DDescription
+                Texture = GpuMemory.Made(new Texture2D(device, new Texture2DDescription
                 {
                     Width = Width, Height = Height, ArraySize = 1, MipLevels = 1, Format = format,
                     SampleDescription = new SampleDescription(1, 0), Usage = ResourceUsage.Default,
                     BindFlags = BindFlags.ShaderResource | BindFlags.RenderTarget,
-                });
+                }), "Visor.Texture");
                 Target = new RenderTargetView(device, Texture);
                 View = new ShaderResourceView(device, Texture);
             }
@@ -1568,7 +1568,7 @@ float4 PSBake(VOut i) : SV_Target
                     System.Drawing.Imaging.BitmapData bits = picture.LockBits(whole, System.Drawing.Imaging.ImageLockMode.ReadOnly, System.Drawing.Imaging.PixelFormat.Format32bppArgb);
                     try
                     {
-                        _dirtTexture = new Texture2D(device, new Texture2DDescription
+                        _dirtTexture = GpuMemory.Made(new Texture2D(device, new Texture2DDescription
                         {
                             Width = picture.Width,
                             Height = picture.Height,
@@ -1579,7 +1579,7 @@ float4 PSBake(VOut i) : SV_Target
                             Usage = ResourceUsage.Default,
                             BindFlags = BindFlags.ShaderResource | BindFlags.RenderTarget,
                             OptionFlags = ResourceOptionFlags.GenerateMipMaps,
-                        });
+                        }), "Visor.dirtTexture");
                         device.ImmediateContext.UpdateSubresource(new SharpDX.DataBox(bits.Scan0, bits.Stride, 0), _dirtTexture, 0);
                         _dirtView = new ShaderResourceView(device, _dirtTexture);
                         _dirtFresh = true;
@@ -1992,7 +1992,7 @@ float4 PSBake(VOut i) : SV_Target
                 coarse.MipLevels = 0;
                 coarse.BindFlags = BindFlags.ShaderResource | BindFlags.RenderTarget;
                 coarse.OptionFlags = ResourceOptionFlags.GenerateMipMaps;
-                _copy = new Texture2D(device, coarse);
+                _copy = GpuMemory.Made(new Texture2D(device, coarse), "Visor.copy");
                 readDescription.Texture2D.MipLevels = -1;
                 _copyView = new ShaderResourceView(device, _copy, readDescription);
                 _coarse = true;
@@ -2005,13 +2005,13 @@ float4 PSBake(VOut i) : SV_Target
                 Plugin.Log("Visor rain: no coarser copies of the picture (" + ex.Message + "); drops will not glint.");
                 description.BindFlags = BindFlags.ShaderResource;
                 description.OptionFlags = ResourceOptionFlags.None;
-                _copy = new Texture2D(device, description);
+                _copy = GpuMemory.Made(new Texture2D(device, description), "Visor.copy");
                 readDescription.Texture2D.MipLevels = 1;
                 _copyView = new ShaderResourceView(device, _copy, readDescription);
             }
             // A second copy, for the picture with the water in it, and the blurred ones.
             Texture2DDescription like = _copy.Description;
-            _wet = new Texture2D(device, like);
+            _wet = GpuMemory.Made(new Texture2D(device, like), "Visor.wet");
             var wetRead = new ShaderResourceViewDescription { Format = format, Dimension = ShaderResourceViewDimension.Texture2D };
             wetRead.Texture2D.MostDetailedMip = 0;
             wetRead.Texture2D.MipLevels = _coarse ? -1 : 1;
@@ -2046,8 +2046,8 @@ float4 PSBake(VOut i) : SV_Target
                 _psBake = new PixelShader(device, bake.Bytecode);
             }
 
-            _blurConstants = new Buffer(device, new BufferDescription(16, ResourceUsage.Default, BindFlags.ConstantBuffer, CpuAccessFlags.None, ResourceOptionFlags.None, 0));
-            _constants = new Buffer(device, new BufferDescription(sizeof(Constants), ResourceUsage.Default, BindFlags.ConstantBuffer, CpuAccessFlags.None, ResourceOptionFlags.None, 0));
+            _blurConstants = GpuMemory.Made(new Buffer(device, new BufferDescription(16, ResourceUsage.Default, BindFlags.ConstantBuffer, CpuAccessFlags.None, ResourceOptionFlags.None, 0)), "Visor.blurConstants");
+            _constants = GpuMemory.Made(new Buffer(device, new BufferDescription(sizeof(Constants), ResourceUsage.Default, BindFlags.ConstantBuffer, CpuAccessFlags.None, ResourceOptionFlags.None, 0)), "Visor.constants");
 
             // Laid over the world by how much of the pixel the water takes; the buffer's own alpha is left alone.
             BlendStateDescription blend = BlendStateDescription.Default();
@@ -2074,7 +2074,7 @@ float4 PSBake(VOut i) : SV_Target
             depth.DepthWriteMask = DepthWriteMask.Zero;
             _noDepth = new DepthStencilState(device, depth);
 
-            _grimeTexture = new Texture2D(device, new Texture2DDescription
+            _grimeTexture = GpuMemory.Made(new Texture2D(device, new Texture2DDescription
             {
                 Width = GrimeSide,
                 Height = GrimeSide,
@@ -2084,10 +2084,10 @@ float4 PSBake(VOut i) : SV_Target
                 SampleDescription = new SampleDescription(1, 0),
                 Usage = ResourceUsage.Default,
                 BindFlags = BindFlags.ShaderResource,
-            });
+            }), "Visor.grimeTexture");
             _grimeView = new ShaderResourceView(device, _grimeTexture);
             _grimeChanged = true;       // (a new picture, with nothing in it yet: the grime is to be sent whether or not it has changed)
-            _snowTexture = new Texture2D(device, new Texture2DDescription
+            _snowTexture = GpuMemory.Made(new Texture2D(device, new Texture2DDescription
             {
                 Width = SnowSide,
                 Height = SnowSide,
@@ -2097,10 +2097,10 @@ float4 PSBake(VOut i) : SV_Target
                 SampleDescription = new SampleDescription(1, 0),
                 Usage = ResourceUsage.Default,
                 BindFlags = BindFlags.ShaderResource,
-            });
+            }), "Visor.snowTexture");
             _snowView = new ShaderResourceView(device, _snowTexture);
 
-            _wearTexture = new Texture2D(device, new Texture2DDescription
+            _wearTexture = GpuMemory.Made(new Texture2D(device, new Texture2DDescription
             {
                 Width = WearSide,
                 Height = WearSide,
@@ -2111,7 +2111,7 @@ float4 PSBake(VOut i) : SV_Target
                 Usage = ResourceUsage.Default,
                 BindFlags = BindFlags.ShaderResource | BindFlags.RenderTarget,
                 OptionFlags = ResourceOptionFlags.GenerateMipMaps,
-            });
+            }), "Visor.wearTexture");
             _wearView = new ShaderResourceView(device, _wearTexture);
             var wearTop = new RenderTargetViewDescription { Format = Format.R8G8B8A8_UNorm, Dimension = RenderTargetViewDimension.Texture2D };
             wearTop.Texture2D.MipSlice = 0;

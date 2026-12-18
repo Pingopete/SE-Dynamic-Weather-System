@@ -5341,11 +5341,11 @@ float4 PSVolumeCopy(VOut i) : SV_Target
                             {
                                 _shownView?.Dispose();
                                 _shownTexture?.Dispose();
-                                _shownTexture = new Texture2D(device, new Texture2DDescription
+                                _shownTexture = GpuMemory.Made(new Texture2D(device, new Texture2DDescription
                                 {
                                     Width = d.Width, Height = d.Height, MipLevels = 1, ArraySize = 1, Format = d.Format,
                                     SampleDescription = new SampleDescription(1, 0), Usage = ResourceUsage.Default, BindFlags = BindFlags.ShaderResource,
-                                });
+                                }), "Sky.shownTexture");
                                 _shownView = new ShaderResourceView(device, _shownTexture);
                                 _shownWide = d.Width;
                                 _shownTall = d.Height;
@@ -5399,11 +5399,11 @@ float4 PSVolumeCopy(VOut i) : SV_Target
                         // work at the same time, which costs frames whenever it is the card that is the slower.)
                         for (int n = 0; n < HereCopies.Length; n++)
                         {
-                            HereCopies[n] = new Texture2D(device, new Texture2DDescription
+                            HereCopies[n] = GpuMemory.Made(new Texture2D(device, new Texture2DDescription
                             {
                                 Width = 1, Height = 1, ArraySize = 1, MipLevels = 1, Format = Format.R32G32B32A32_Float,
                                 SampleDescription = new SampleDescription(1, 0), Usage = ResourceUsage.Staging, CpuAccessFlags = CpuAccessFlags.Read,
-                            });
+                            }), "Sky.HereCopies[]");
                         }
 
                         _hereCount = 0;
@@ -7513,11 +7513,11 @@ float4 PSVolumeCopy(VOut i) : SV_Target
                     using (ShaderBin.Built built = ShaderBin.Compile(Text, "PSTruth", "ps_5_0"))
                         truthShader = new PixelShader(device, built.Bytecode);
                     Target(device, wide, tall, Format.R32_Float, out truth, out truthTarget, out truthView);
-                    lift = new Texture2D(device, new Texture2DDescription
+                    lift = GpuMemory.Made(new Texture2D(device, new Texture2DDescription
                     {
                         Width = wide, Height = tall, ArraySize = 1, MipLevels = 1, Format = Format.R32_Float,
                         SampleDescription = new SampleDescription(1, 0), Usage = ResourceUsage.Default, BindFlags = BindFlags.ShaderResource,
-                    });
+                    }), "Sky.lift");
                     liftView = new ShaderResourceView(device, lift);
                     float looks = MathHelper.Clamp(TestTruthLooks, 8f, 1024f), strength = data.TuneE.X;
                     var truths = new float[2][];
@@ -7906,7 +7906,7 @@ float4 PSVolumeCopy(VOut i) : SV_Target
 
             DropsMake(device);
 
-            _constants = new Buffer(device, new BufferDescription(sizeof(Constants), ResourceUsage.Default, BindFlags.ConstantBuffer, CpuAccessFlags.None, ResourceOptionFlags.None, 0));
+            _constants = GpuMemory.Made(new Buffer(device, new BufferDescription(sizeof(Constants), ResourceUsage.Default, BindFlags.ConstantBuffer, CpuAccessFlags.None, ResourceOptionFlags.None, 0)), "Sky.constants");
 
             // What is drawn is the cloud's own light, already cut down by how much of it there is; what is behind is cut by the rest.
             BlendStateDescription blend = BlendStateDescription.Default();
@@ -7938,7 +7938,7 @@ float4 PSVolumeCopy(VOut i) : SV_Target
             };
             _multiply = new BlendState(device, multiply);
             _shadeContext = new DeviceContext(device);
-            _shadeConstants = new Buffer(device, new BufferDescription(sizeof(Constants), ResourceUsage.Default, BindFlags.ConstantBuffer, CpuAccessFlags.None, ResourceOptionFlags.None, 0));
+            _shadeConstants = GpuMemory.Made(new Buffer(device, new BufferDescription(sizeof(Constants), ResourceUsage.Default, BindFlags.ConstantBuffer, CpuAccessFlags.None, ResourceOptionFlags.None, 0)), "Sky.shadeConstants");
 
             RasterizerStateDescription raster = RasterizerStateDescription.Default();
             raster.CullMode = CullMode.None;
@@ -7955,7 +7955,7 @@ float4 PSVolumeCopy(VOut i) : SV_Target
             _tile = Sampler(device, Filter.MinMagMipLinear, TextureAddressMode.Wrap, TextureAddressMode.Wrap);
             _smooth = Sampler(device, Filter.MinMagMipLinear, TextureAddressMode.Clamp, TextureAddressMode.Clamp);
 
-            _map = new Texture2D(device, new Texture2DDescription
+            _map = GpuMemory.Made(new Texture2D(device, new Texture2DDescription
             {
                 Width = WeatherMap.FineW,
                 Height = WeatherMap.FineH,
@@ -7966,9 +7966,9 @@ float4 PSVolumeCopy(VOut i) : SV_Target
                 Usage = ResourceUsage.Default,
                 BindFlags = BindFlags.ShaderResource | BindFlags.RenderTarget,
                 OptionFlags = ResourceOptionFlags.GenerateMipMaps,
-            });
+            }), "Sky.map");
             _mapView = new ShaderResourceView(device, _map);
-            _lift = new Texture2D(device, new Texture2DDescription
+            _lift = GpuMemory.Made(new Texture2D(device, new Texture2DDescription
             {
                 Width = WeatherMap.FineW,
                 Height = WeatherMap.FineH,
@@ -7979,9 +7979,9 @@ float4 PSVolumeCopy(VOut i) : SV_Target
                 Usage = ResourceUsage.Default,
                 BindFlags = BindFlags.ShaderResource | BindFlags.RenderTarget,
                 OptionFlags = ResourceOptionFlags.GenerateMipMaps,
-            });
+            }), "Sky.lift");
             _liftView = new ShaderResourceView(device, _lift);
-            _kept = new Texture2D(device, new Texture2DDescription
+            _kept = GpuMemory.Made(new Texture2D(device, new Texture2DDescription
             {
                 Width = WeatherMap.FineW,
                 Height = WeatherMap.FineH,
@@ -7991,9 +7991,9 @@ float4 PSVolumeCopy(VOut i) : SV_Target
                 SampleDescription = new SampleDescription(1, 0),
                 Usage = ResourceUsage.Default,
                 BindFlags = BindFlags.ShaderResource,
-            });
+            }), "Sky.kept");
             _keptView = new ShaderResourceView(device, _kept);
-            _near = new Texture2D(device, new Texture2DDescription
+            _near = GpuMemory.Made(new Texture2D(device, new Texture2DDescription
             {
                 Width = NearGround.Side,
                 Height = NearGround.Side,
@@ -8003,7 +8003,7 @@ float4 PSVolumeCopy(VOut i) : SV_Target
                 SampleDescription = new SampleDescription(1, 0),
                 Usage = ResourceUsage.Default,
                 BindFlags = BindFlags.ShaderResource,
-            });
+            }), "Sky.near");
             _nearView = new ShaderResourceView(device, _near);
             _nearSent = -2;
             _mapStale = true;
@@ -8016,7 +8016,7 @@ float4 PSVolumeCopy(VOut i) : SV_Target
                 byte* at = halves;
                 for (int side = PuffSide / 2; side > 0; at += side * side * side * 4, side /= 2)
                     boxes.Add(new DataBox((IntPtr)at, side * 4, side * side * 4));
-                _puff = new Texture3D(device, new Texture3DDescription
+                _puff = GpuMemory.Made(new Texture3D(device, new Texture3DDescription
                 {
                     Width = PuffSide,
                     Height = PuffSide,
@@ -8025,7 +8025,7 @@ float4 PSVolumeCopy(VOut i) : SV_Target
                     Format = Format.R8G8B8A8_UNorm,
                     Usage = ResourceUsage.Immutable,
                     BindFlags = BindFlags.ShaderResource,
-                }, boxes.ToArray());
+                }, boxes.ToArray()), "Sky.puff");
             }
 
             _puffView = new ShaderResourceView(device, _puff);
@@ -8033,11 +8033,11 @@ float4 PSVolumeCopy(VOut i) : SV_Target
             byte[] blue = _blueMade ?? (_blueMade = MakeBlue(64));      // (worked out once, off to the side with the block of noise: it takes fifty milliseconds, and all this is made again each time the weathers are switched)
             fixed (byte* pointer = blue)
             {
-                _blue = new Texture2D(device, new Texture2DDescription
+                _blue = GpuMemory.Made(new Texture2D(device, new Texture2DDescription
                 {
                     Width = 64, Height = 64, ArraySize = 1, MipLevels = 1, Format = Format.R8_UNorm,
                     SampleDescription = new SampleDescription(1, 0), Usage = ResourceUsage.Immutable, BindFlags = BindFlags.ShaderResource,
-                }, new DataRectangle((IntPtr)pointer, 64));
+                }, new DataRectangle((IntPtr)pointer, 64)), "Sky.blue");
             }
 
             _blueView = new ShaderResourceView(device, _blue);
@@ -8220,7 +8220,7 @@ private static readonly int[][] PixelOrder = MakeOrders(8);
                     VolumeRelease();
                     for (int n = 0; n < 2; n++)
                     {
-                        Vol[n] = new Texture3D(device, new Texture3DDescription
+                        Vol[n] = GpuMemory.Made(new Texture3D(device, new Texture3DDescription
                         {
                             Width = side,
                             Height = side,
@@ -8229,7 +8229,7 @@ private static readonly int[][] PixelOrder = MakeOrders(8);
                             Format = Format.R16G16B16A16_Float,
                             Usage = ResourceUsage.Default,
                             BindFlags = BindFlags.RenderTarget | BindFlags.ShaderResource,
-                        });
+                        }), "Sky.Vol[]");
                         VolView[n] = new ShaderResourceView(device, Vol[n]);
                         VolLevel[n] = new RenderTargetView[deep];
                         for (int k = 0; k < deep; k++)
@@ -8413,11 +8413,11 @@ private static readonly int[][] PixelOrder = MakeOrders(8);
             if (_shape == null || wide != _shapeWide || tall != _shapeTall)
             {
                 ShapeRelease();
-                _shape = new Texture3D(device, new Texture3DDescription
+                _shape = GpuMemory.Made(new Texture3D(device, new Texture3DDescription
                 {
                     Width = wide, Height = wide, Depth = tall, MipLevels = 1, Format = Format.R8G8B8A8_UNorm,
                     Usage = ResourceUsage.Default, BindFlags = BindFlags.ShaderResource | BindFlags.RenderTarget,
-                });
+                }), "Sky.shape");
                 _shapeView = new ShaderResourceView(device, _shape);
                 _shapeWide = wide;
                 _shapeTall = tall;
@@ -8563,7 +8563,7 @@ private static readonly int[][] PixelOrder = MakeOrders(8);
                         _airSheet[k] = new RenderTargetView[3];
                     for (int n = 0; n < 3; n++)
                     {
-                        AirBox[n] = new Texture3D(device, new Texture3DDescription
+                        AirBox[n] = GpuMemory.Made(new Texture3D(device, new Texture3DDescription
                         {
                             Width = wide,
                             Height = tall,
@@ -8572,7 +8572,7 @@ private static readonly int[][] PixelOrder = MakeOrders(8);
                             Format = Format.R16G16B16A16_Float,
                             Usage = ResourceUsage.Default,
                             BindFlags = BindFlags.RenderTarget | BindFlags.ShaderResource,
-                        });
+                        }), "Sky.AirBox[]");
                         AirBoxView[n] = new ShaderResourceView(device, AirBox[n]);
                         for (int k = 0; k < deep; k++)
                         {
@@ -8657,7 +8657,7 @@ private static readonly int[][] PixelOrder = MakeOrders(8);
 
         private static void Target(Device device, int wide, int tall, Format format, out Texture2D picture, out RenderTargetView target, out ShaderResourceView view)
         {
-            picture = new Texture2D(device, new Texture2DDescription
+            picture = GpuMemory.Made(new Texture2D(device, new Texture2DDescription
             {
                 Width = wide,
                 Height = tall,
@@ -8667,7 +8667,7 @@ private static readonly int[][] PixelOrder = MakeOrders(8);
                 SampleDescription = new SampleDescription(1, 0),
                 Usage = ResourceUsage.Default,
                 BindFlags = BindFlags.RenderTarget | BindFlags.ShaderResource,
-            });
+            }), "Sky.Target (render targets)");
             target = new RenderTargetView(device, picture);
             view = new ShaderResourceView(device, picture);
         }

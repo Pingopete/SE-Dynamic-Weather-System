@@ -62,9 +62,9 @@ namespace WeatherSurfaces
                 _strip = new VertexShader(device, strip.Bytecode);
             }
 
-            _from = new Buffer(device, new BufferDescription((LiveMost + 1) * sizeof(From), ResourceUsage.Dynamic, BindFlags.ShaderResource, CpuAccessFlags.Write, ResourceOptionFlags.BufferStructured, sizeof(From)));
+            _from = GpuMemory.Made(new Buffer(device, new BufferDescription((LiveMost + 1) * sizeof(From), ResourceUsage.Dynamic, BindFlags.ShaderResource, CpuAccessFlags.Write, ResourceOptionFlags.BufferStructured, sizeof(From))), "EdgeDrips.from");
             _fromView = new ShaderResourceView(device, _from);
-            _drips = new Buffer(device, new BufferDescription(LiveMost * DripBytes, ResourceUsage.Default, BindFlags.ShaderResource | BindFlags.UnorderedAccess, CpuAccessFlags.None, ResourceOptionFlags.BufferStructured, DripBytes));
+            _drips = GpuMemory.Made(new Buffer(device, new BufferDescription(LiveMost * DripBytes, ResourceUsage.Default, BindFlags.ShaderResource | BindFlags.UnorderedAccess, CpuAccessFlags.None, ResourceOptionFlags.BufferStructured, DripBytes)), "EdgeDrips.drips");
             _dripsView = new ShaderResourceView(device, _drips);
             _dripsInto = new UnorderedAccessView(device, _drips);
         }

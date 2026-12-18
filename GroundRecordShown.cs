@@ -593,11 +593,11 @@ namespace WeatherSurfaces
 
         internal static Texture2D Make(Device device, out ShaderResourceView view, int wide = Wide, int tall = Tall, int slices = 1)
         {
-            var made = new Texture2D(device, new Texture2DDescription
+            var made = GpuMemory.Made(new Texture2D(device, new Texture2DDescription
             {
                 Width = wide, Height = tall, ArraySize = slices, MipLevels = 1, Format = Format.R16G16B16A16_UNorm, SampleDescription = new SampleDescription(1, 0),
                 Usage = ResourceUsage.Default, BindFlags = BindFlags.ShaderResource,
-            });
+            }), "GroundRecordShown.made");
             view = new ShaderResourceView(device, made);
             return made;
         }

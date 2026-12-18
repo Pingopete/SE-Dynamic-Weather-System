@@ -215,10 +215,10 @@ namespace WeatherSurfaces
                     Level l = Answers(device, steps[k], squaresX * (Widest / steps[k]) + 1, squaresY * (Widest / steps[k]) + 1);
                     if (k < count - 1)
                     {
-                        l.Cut = new Texture2D(device, Of(l.Across, l.Down, Format.R8_UInt, BindFlags.ShaderResource | BindFlags.UnorderedAccess));
+                        l.Cut = GpuMemory.Made(new Texture2D(device, Of(l.Across, l.Down, Format.R8_UInt, BindFlags.ShaderResource | BindFlags.UnorderedAccess)), "CloudDrawNear.l.Cut");
                         l.CutSee = new ShaderResourceView(device, l.Cut);
                         l.CutTo = new UnorderedAccessView(device, l.Cut);
-                        l.Was = new Texture2D(device, Of(l.Across, l.Down, Format.R8_UInt, BindFlags.ShaderResource | BindFlags.UnorderedAccess));
+                        l.Was = GpuMemory.Made(new Texture2D(device, Of(l.Across, l.Down, Format.R8_UInt, BindFlags.ShaderResource | BindFlags.UnorderedAccess)), "CloudDrawNear.l.Was");
                         l.WasSee = new ShaderResourceView(device, l.Was);
                         l.WasTo = new UnorderedAccessView(device, l.Was);
                     }
@@ -230,7 +230,7 @@ namespace WeatherSurfaces
                 {
                     int step = 4 << k;
                     var t = new Tile { Step = step, Across = (wide + step - 1) / step, Down = (tall + step - 1) / step };
-                    t.Tex = new Texture2D(device, Of(t.Across, t.Down, Format.R32G32_Float, BindFlags.ShaderResource | BindFlags.RenderTarget));
+                    t.Tex = GpuMemory.Made(new Texture2D(device, Of(t.Across, t.Down, Format.R32G32_Float, BindFlags.ShaderResource | BindFlags.RenderTarget)), "CloudDrawNear.t.Tex");
                     t.To = new RenderTargetView(device, t.Tex);
                     t.See = new ShaderResourceView(device, t.Tex);
                     _tiles[k] = t;
@@ -242,24 +242,24 @@ namespace WeatherSurfaces
                 Level last = _levels[count - 1];
                 int most = last.Across * last.Down;
                 // (The list of lines, both kinds, as near-far-plan.md 5.2 has it: 524,288 entries of 16 bytes. The counts of the walk, and the map's packed answers, which CSNear writes.)
-                _list = new Buffer(device, new BufferDescription { SizeInBytes = ListMost * 16, Usage = ResourceUsage.Default, BindFlags = BindFlags.ShaderResource | BindFlags.UnorderedAccess, OptionFlags = ResourceOptionFlags.BufferStructured, StructureByteStride = 16 });
-                _sums = new Buffer(device, new BufferDescription { SizeInBytes = 64 * 4, Usage = ResourceUsage.Default, BindFlags = BindFlags.UnorderedAccess, OptionFlags = ResourceOptionFlags.BufferAllowRawViews });
+                _list = GpuMemory.Made(new Buffer(device, new BufferDescription { SizeInBytes = ListMost * 16, Usage = ResourceUsage.Default, BindFlags = BindFlags.ShaderResource | BindFlags.UnorderedAccess, OptionFlags = ResourceOptionFlags.BufferStructured, StructureByteStride = 16 }), "CloudDrawNear.list");
+                _sums = GpuMemory.Made(new Buffer(device, new BufferDescription { SizeInBytes = 64 * 4, Usage = ResourceUsage.Default, BindFlags = BindFlags.UnorderedAccess, OptionFlags = ResourceOptionFlags.BufferAllowRawViews }), "CloudDrawNear.sums");
                 _sumsTo = Raw(device, _sums, 64);
-                _sumsRead = new Buffer(device, new BufferDescription { SizeInBytes = 64 * 4, Usage = ResourceUsage.Staging, CpuAccessFlags = CpuAccessFlags.Read });
-                _shots = new Buffer(device, new BufferDescription { SizeInBytes = 40 * 5184 * 16, Usage = ResourceUsage.Default, BindFlags = BindFlags.ShaderResource | BindFlags.UnorderedAccess, OptionFlags = ResourceOptionFlags.BufferStructured, StructureByteStride = 16 });
+                _sumsRead = GpuMemory.Made(new Buffer(device, new BufferDescription { SizeInBytes = 64 * 4, Usage = ResourceUsage.Staging, CpuAccessFlags = CpuAccessFlags.Read }), "CloudDrawNear.sumsRead");
+                _shots = GpuMemory.Made(new Buffer(device, new BufferDescription { SizeInBytes = 40 * 5184 * 16, Usage = ResourceUsage.Default, BindFlags = BindFlags.ShaderResource | BindFlags.UnorderedAccess, OptionFlags = ResourceOptionFlags.BufferStructured, StructureByteStride = 16 }), "CloudDrawNear.shots");
                 _shotsTo = new UnorderedAccessView(device, _shots);
                 _listSee = new ShaderResourceView(device, _list);
                 _listTo = new UnorderedAccessView(device, _list);
-                _args = new Buffer(device, new BufferDescription { SizeInBytes = 32, Usage = ResourceUsage.Default, BindFlags = BindFlags.ShaderResource | BindFlags.UnorderedAccess, OptionFlags = ResourceOptionFlags.DrawIndirectArguments | ResourceOptionFlags.BufferAllowRawViews });
+                _args = GpuMemory.Made(new Buffer(device, new BufferDescription { SizeInBytes = 32, Usage = ResourceUsage.Default, BindFlags = BindFlags.ShaderResource | BindFlags.UnorderedAccess, OptionFlags = ResourceOptionFlags.DrawIndirectArguments | ResourceOptionFlags.BufferAllowRawViews }), "CloudDrawNear.args");
                 _argsSee = new ShaderResourceView(device, _args, new ShaderResourceViewDescription { Format = Format.R32_Typeless, Dimension = ShaderResourceViewDimension.ExtendedBuffer, BufferEx = new ShaderResourceViewDescription.ExtendedBufferResource { FirstElement = 0, ElementCount = 8, Flags = ShaderResourceViewExtendedBufferFlags.Raw } });
                 _argsTo = Raw(device, _args, 8);
-                _asked = new Buffer(device, new BufferDescription { SizeInBytes = Bins * 4, Usage = ResourceUsage.Default, BindFlags = BindFlags.UnorderedAccess, OptionFlags = ResourceOptionFlags.BufferAllowRawViews });
+                _asked = GpuMemory.Made(new Buffer(device, new BufferDescription { SizeInBytes = Bins * 4, Usage = ResourceUsage.Default, BindFlags = BindFlags.UnorderedAccess, OptionFlags = ResourceOptionFlags.BufferAllowRawViews }), "CloudDrawNear.asked");
                 _toldTo = Raw(device, _asked, Bins);
                 for (int n = 0; n < Late; n++)
-                    _sumsLate[n] = new Buffer(device, new BufferDescription { SizeInBytes = 64 * 4, Usage = ResourceUsage.Staging, CpuAccessFlags = CpuAccessFlags.Read });
+                    _sumsLate[n] = GpuMemory.Made(new Buffer(device, new BufferDescription { SizeInBytes = 64 * 4, Usage = ResourceUsage.Staging, CpuAccessFlags = CpuAccessFlags.Read }), "CloudDrawNear.sumsLate[]");
                 for (int n = 0; n < Late; n++)
-                    _toldRead[n] = new Buffer(device, new BufferDescription { SizeInBytes = Bins * 4, Usage = ResourceUsage.Staging, CpuAccessFlags = CpuAccessFlags.Read });
-                _numbers = new Buffer(device, Marshal.SizeOf(typeof(OneNumbers)), ResourceUsage.Default, BindFlags.ConstantBuffer, CpuAccessFlags.None, ResourceOptionFlags.None, 0);
+                    _toldRead[n] = GpuMemory.Made(new Buffer(device, new BufferDescription { SizeInBytes = Bins * 4, Usage = ResourceUsage.Staging, CpuAccessFlags = CpuAccessFlags.Read }), "CloudDrawNear.toldRead[]");
+                _numbers = GpuMemory.Made(new Buffer(device, Marshal.SizeOf(typeof(OneNumbers)), ResourceUsage.Default, BindFlags.ConstantBuffer, CpuAccessFlags.None, ResourceOptionFlags.None, 0), "CloudDrawNear.numbers");
 
                 _rainWide = (wide + RainCell - 1) / RainCell;
                 _rainTall = (tall + RainCell - 1) / RainCell;
@@ -289,7 +289,7 @@ namespace WeatherSurfaces
                 {
                     if (only >= 0 && n != only) continue;
                     // (4: E, how much of the map's far cloud shows past the near one, one number.)
-                    l.Tex[n] = new Texture2D(device, Of(across, down, n == 1 ? Format.R32G32B32A32_Float : Format.R16G16B16A16_Float, BindFlags.ShaderResource | BindFlags.UnorderedAccess));
+                    l.Tex[n] = GpuMemory.Made(new Texture2D(device, Of(across, down, n == 1 ? Format.R32G32B32A32_Float : Format.R16G16B16A16_Float, BindFlags.ShaderResource | BindFlags.UnorderedAccess)), "CloudDrawNear.l.Tex[]");
                     l.See[n] = new ShaderResourceView(device, l.Tex[n]);
                     l.To[n] = new UnorderedAccessView(device, l.Tex[n]);
                 }
@@ -339,7 +339,7 @@ namespace WeatherSurfaces
             {
                 if (!Waits) return;
                 if (_argsRead == null)
-                    _argsRead = new Buffer(c.Device, new BufferDescription { SizeInBytes = 32, Usage = ResourceUsage.Staging, CpuAccessFlags = CpuAccessFlags.Read });
+                    _argsRead = GpuMemory.Made(new Buffer(c.Device, new BufferDescription { SizeInBytes = 32, Usage = ResourceUsage.Staging, CpuAccessFlags = CpuAccessFlags.Read }), "CloudDrawNear.argsRead");
                 if (Rays == null) Rays = new int[_levels.Length];
                 c.CopyResource(_args, _argsRead);
                 SharpDX.DataBox box = c.MapSubresource(_argsRead, 0, MapMode.Read, MapFlags.None);

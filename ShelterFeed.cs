@@ -272,8 +272,8 @@ namespace WeatherSurfaces
 
                 if (_constants == null)
                 {
-                    _constants = new Buffer(device, new BufferDescription(
-                        sizeof(Constants), ResourceUsage.Default, BindFlags.ConstantBuffer, CpuAccessFlags.None, ResourceOptionFlags.None, 0));
+                    _constants = GpuMemory.Made(new Buffer(device, new BufferDescription(
+                        sizeof(Constants), ResourceUsage.Default, BindFlags.ConstantBuffer, CpuAccessFlags.None, ResourceOptionFlags.None, 0)), "ShelterFeed.constants");
                 }
 
                 Scene.CopyFrame(Frame);
@@ -1045,7 +1045,7 @@ namespace WeatherSurfaces
             fixed (byte* pointer = atlas.Data)
             {
                 var box = new SharpDX.DataBox((IntPtr)pointer, atlas.X, atlas.X * atlas.Y);
-                _texture = new Texture3D(device, description, new[] { box });
+                _texture = GpuMemory.Made(new Texture3D(device, description, new[] { box }), "ShelterFeed.texture");
             }
 
             _view = new ShaderResourceView(device, _texture);
