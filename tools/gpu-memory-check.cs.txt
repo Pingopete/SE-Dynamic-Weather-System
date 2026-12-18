@@ -1,0 +1,85 @@
+using System;
+using System.IO;
+using System.Reflection;
+using System.Threading;
+using SharpDX.Direct3D;
+using SharpDX.Direct3D11;
+using SharpDX.DXGI;
+using D3D = SharpDX.Direct3D11;
+
+// Outside the game: the video memory readings and the plugin's own count, through the hang recorder.
+static class GpuMemoryTest
+{
+    static string Bin = @"C:\Program Files (x86)\Steam\steamapps\common\SpaceEngineers\Bin64";
+    const BindingFlags All = BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static | BindingFlags.Instance;
+    static Type Diag, Gm;
+
+    static int Main(string[] args)
+    {
+        AppDomain.CurrentDomain.AssemblyResolve += (s, e) => { string p = Path.Combine(Bin, new AssemblyName(e.Name).Name + ".dll"); return File.Exists(p) ? Assembly.LoadFrom(p) : null; };
+        return Run(args[0], args[1]);
+    }
+
+    static object Call(Type t, string name, params object[] a) { return t.GetMethod(name, All).Invoke(null, a); }
+
+    static int Run(string dll, string outDir)
+    {
+        var plugin = Assembly.LoadFrom(dll);
+        Diag = plugin.GetType("WeatherSurfaces.Diag"); Gm = plugin.GetType("WeatherSurfaces.GpuMemory");
+        var feed = plugin.GetType("WeatherSurfaces.ShelterFeed");
+        Directory.CreateDirectory(outDir);
+        foreach (var f in Directory.GetFiles(outDir, "hang-*.txt")) File.Delete(f);
+        Diag.GetField("HangFolder", All).SetValue(null, outDir);
+        bool fail = false;
+
+        var dev = new D3D.Device(DriverType.Warp);
+        Func<D3D.Device> get = () => dev;
+        feed.GetField("_device", All).SetValue(null, get);
+
+        var made = Gm.GetMethod("Made", All);
+        var t2 = (Texture2D)made.MakeGenericMethod(typeof(Texture2D)).Invoke(null, new object[] { new Texture2D(dev, new Texture2DDescription { Width = 2048, Height = 2048, MipLevels = 1, ArraySize = 1, Format = Format.R16G16B16A16_Float, SampleDescription = new SampleDescription(1, 0), BindFlags = BindFlags.ShaderResource }), "Test.picture" });
+        var t3 = (Texture3D)made.MakeGenericMethod(typeof(Texture3D)).Invoke(null, new object[] { new Texture3D(dev, new Texture3DDescription { Width = 256, Height = 256, Depth = 256, MipLevels = 1, Format = Format.R8_UNorm, BindFlags = BindFlags.ShaderResource }), "Test.volume" });
+        var tm = (Texture2D)made.MakeGenericMethod(typeof(Texture2D)).Invoke(null, new object[] { new Texture2D(dev, new Texture2DDescription { Width = 1024, Height = 1024, MipLevels = 0, ArraySize = 1, Format = Format.R8G8B8A8_UNorm, SampleDescription = new SampleDescription(1, 0), BindFlags = BindFlags.ShaderResource | BindFlags.RenderTarget, OptionFlags = ResourceOptionFlags.GenerateMipMaps }), "Test.mips" });
+        var b = (D3D.Buffer)made.MakeGenericMethod(typeof(D3D.Buffer)).Invoke(null, new object[] { new D3D.Buffer(dev, new BufferDescription(1 << 20, ResourceUsage.Default, BindFlags.ShaderResource, CpuAccessFlags.None, ResourceOptionFlags.BufferStructured, 16)), "Test.list" });
+        long s2 = (long)Call(Gm, "SizeOf", t2), s3 = (long)Call(Gm, "SizeOf", t3), sm = (long)Call(Gm, "SizeOf", tm), sb = (long)Call(Gm, "SizeOf", b);
+        Console.WriteLine("sizes: picture {0}, volume {1}, mips {2}, list {3}", s2, s3, sm, sb);
+        if (s2 != 2048L * 2048 * 8 || s3 != 256L * 256 * 256 || sm != 5592404 || sb != 1 << 20) { Console.WriteLine("FAIL: sizes"); fail = true; }
+
+        Call(Diag, "Start");
+        Tick(6.5);
+        var last = Gm.GetProperty("Last", All).GetValue(null);
+        Console.WriteLine("reading: " + Call(Gm, "Tell", last));
+        Console.WriteLine("own top: " + Gm.GetProperty("OwnTop", All).GetValue(null));
+        long ours = (long)last.GetType().GetField("Ours").GetValue(last);
+        if (ours != s2 + s3 + sm + sb) { Console.WriteLine("FAIL: own total " + ours); fail = true; }
+
+        Console.WriteLine("a 7-second spell without updates ...");
+        Thread.Sleep(7000);
+        Tick(1.0);
+        t3.Dispose();
+        Tick(6.0);
+        last = Gm.GetProperty("Last", All).GetValue(null);
+        ours = (long)last.GetType().GetField("Ours").GetValue(last);
+        Console.WriteLine("after the volume was disposed: " + Call(Gm, "Tell", last));
+        if (ours != s2 + sm + sb) { Console.WriteLine("FAIL: own total after dispose " + ours); fail = true; }
+        Call(Diag, "Stop");
+        Thread.Sleep(600);
+
+        var files = Directory.GetFiles(outDir, "hang-*.txt");
+        if (files.Length != 1) { Console.WriteLine("FAIL: hang files " + files.Length); return 1; }
+        string text = File.ReadAllText(files[0]);
+        Console.WriteLine("---- " + Path.GetFileName(files[0])); Console.WriteLine(text);
+        foreach (var want in new[] { "Video memory at the start:", "Video memory now:", "Highest in the minute before:", "The plugin's own largest on the card: Test.picture 32 MB", "updating again after" })
+            if (!text.Contains(want)) { Console.WriteLine("FAIL: the hang file lacks " + want); fail = true; }
+        t2.Dispose(); tm.Dispose(); b.Dispose(); dev.Dispose();
+        Console.WriteLine(fail ? "GPU MEMORY TEST FAILED" : "GPU MEMORY TEST PASSED");
+        return fail ? 1 : 0;
+    }
+
+    static void Tick(double seconds)
+    {
+        var tick = Diag.GetMethod("Tick", All);
+        var until = DateTime.Now.AddSeconds(seconds);
+        while (DateTime.Now < until) { tick.Invoke(null, new object[] { true }); Thread.Sleep(16); }
+    }
+}
