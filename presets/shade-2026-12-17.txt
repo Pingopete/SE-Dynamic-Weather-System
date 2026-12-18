@@ -1,0 +1,14 @@
+# The sun, the shade and overcast on the world (light build, stage 3). Load it on top of your own settings: everything not named here stays as it is.
+# What becomes of the older sliders:
+#   skyLight ("Sky light on the world", yours 0.0198) is kept as it is. With the lattices on it no longer sets the light in shade ("Sky light in shadow" does);
+#   it is what is used when that switch is off or has stopped, so 0.0198 keeps the old look there. At 0 the sky's light is off everywhere.
+#   skyMirror and skyMirrorDull (the puddle sliders, yours 22.44 and 2.58) are kept: with the lattices on they are taken as they look with skyLight at 0.0198,
+#   whatever skyLight says, so the puddles look as they did.
+lattice=1
+latticeStrength=1
+latticeFloor=0.0005
+overcastFlat=1
+sunOnWorld=1
+skyShade=1
+lightRecord=1
+cloudLetsDown=1
