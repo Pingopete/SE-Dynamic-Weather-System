@@ -86,3 +86,23 @@ float SkyFill(float3 p, float3 rel, float t, bool inVolume, float shape, float b
     AskHigh = wasHigh;
     return shape * 1.2 * FillLevel * seen / 5.0;
 }
+
+// Where the sun's own beam gets to (`beam`: how much of it, past cloud and ground), the sun outweighs the sky by far and the column straight over the place, which is
+// already known, does as well: the looks are spared from FillSunny up, and given a smooth way over to it.
+static const float2 FillSunny = float2(0.35, 0.75);
+
+// The sky's light at a lit place, as the walk sums it: `column` is what the column over it alone gives (as before), the rest as SkyFill. Then as strong as set
+// where the beam does not get to, and as in life where it does. `groundSeen` and `belowFar` are left as they are where nothing is looked for.
+float SkyFillShade(float column, float3 p, float3 rel, float t, bool icy, bool inVolume, float shape, float below, float beam, inout float groundSeen, inout float belowFar)
+{
+    float sky = column, sunny = smoothstep(FillSunny.x, FillSunny.y, beam);
+    [branch] if (recFill.y > 0.5 && !icy && sunny < 1.0)
+    {
+        float seenUp, farDown;
+        sky = lerp(SkyFill(p, rel, t, inVolume, shape, below, seenUp, farDown), column, sunny);
+        groundSeen = lerp(seenUp, groundSeen, sunny);
+        belowFar = lerp(farDown, belowFar, sunny);
+    }
+
+    return sky * lerp(recFill.x, 1.0, smoothstep(0.02, 0.4, beam));
+}
