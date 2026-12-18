@@ -348,6 +348,7 @@ namespace WeatherSurfaces
                     openAreaItemsCount: 10,
                     toolTip: "The presets saved so far.",
                     originAlign: MyGuiDrawAlignEnum.HORISONTAL_LEFT_AND_VERTICAL_CENTER);
+                SetHint(_presetCombo, "The presets saved so far.");
                 for (int i = 0; i < _presetNames.Count; i++)
                     _presetCombo.AddItem(i, _presetNames[i], null, null, false);
                 if (_presetNames.Count > 0)
@@ -1345,10 +1346,12 @@ namespace WeatherSurfaces
                     Step(1);
             }
 
-            // A different page was asked for, or the material was changed from outside (a chat command).
-            if (_rebuild)
+            // A different page was asked for, or the material was changed from outside (a chat command), or the screen changed
+            // size, which the hints were wrapped for.
+            if (_rebuild || HintRoom() != _hintRoomUsed)
             {
                 _rebuild = false;
+                _hintRoomUsed = HintRoom();
                 WsSlider.LetGo();
                 RecreateControls(false);
                 return result;
@@ -1768,7 +1771,7 @@ namespace WeatherSurfaces
         {
             if (!string.IsNullOrWhiteSpace(text))
             {
-                control.SetToolTip(text);
+                control.SetToolTip(WrappedHint(text));     // (wrapped onto several lines: WsMenuHints.cs)
                 control.TooltipDelay = 250;
             }
         }

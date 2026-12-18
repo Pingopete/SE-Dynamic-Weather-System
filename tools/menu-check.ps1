@@ -77,6 +77,7 @@ public static class WsMenuCheck
         public string Kind, Text, Font, Help;
         public float[] Marks;      // (how far along it the thin marks of where its outcomes land stand, see SliderMarks; null for none)
         public float X0, Y0, X1, Y1, Scale, Along;       // (Along: how far along its line a slider's knob stands, 0 to 1)
+        public float HelpW, HelpH, HelpScale;            // the size the game gives its hint's text (MyToolTips.Size), and the hint's letters' size
         public override string ToString() { return Kind + " '" + (Text ?? "").Replace("\n", " / ") + "' at " + N(X0) + " to " + N(X1) + ", " + N(Y0) + " to " + N(Y1); }
     }
 
@@ -178,8 +179,10 @@ public static class WsMenuCheck
             {
                 var all = new StringBuilder();
                 var lines = Get(tips, "ToolTips") as IEnumerable;
-                if (lines != null) foreach (object tip in lines) all.Append(Convert.ToString(Get(tip, "Text"))).Append('|');
+                if (lines != null) foreach (object tip in lines) { all.Append(Convert.ToString(Get(tip, "Text"))).Append('|'); item.HelpScale = (float)Get(tip, "Scale"); }
                 item.Help = all.ToString();
+                object size2 = Get(tips, "Size");
+                item.HelpW = F(size2, "X"); item.HelpH = F(size2, "Y");
             }
             return item;
         }
@@ -454,7 +457,7 @@ public static class WsMenuCheck
                         }
                         down = shift;
                         gap = false;
-                        if (a[x].Help != b[y].Help && a[x].Kind == "label") helps.Add(a[x].Text);
+                        if (Flat(a[x].Help) != Flat(b[y].Help) && a[x].Kind == "label") helps.Add(a[x].Text);
                         x++; y++;
                     }
                     else if (y >= b.Count || x < a.Count && L[x + 1, y] >= L[x, y + 1])
@@ -489,12 +492,161 @@ public static class WsMenuCheck
         // ---- 5. the lines under the switch
         Lines(now, on.First(p => p.Name == "GLOBAL"));
 
+        // ---- 6. every hint inside the screen, on many screens
+        Hints(now, old, on);
+
         if (_pictures != null)
         {
             Directory.CreateDirectory(_pictures);
             foreach (Page page in on)
                 Draw(page, Path.Combine(_pictures, "menu-" + page.Name.ToLowerInvariant().Replace(' ', '-') + ".png"), now, page.Name == "GLOBAL");
         }
+    }
+
+
+    // (A hint as one line: what it says, whatever lines it was broken into.)
+    static string Flat(string help) { return help == null ? null : System.Text.RegularExpressions.Regex.Replace(help, @"\s+", " ").Trim(); }
+
+    // The screens a hint is laid out for: width, height, and whether the game takes it for three screens side by side.
+    static readonly int[,] Screens = { { 3840, 2160, 0 }, { 2560, 1440, 0 }, { 1920, 1080, 0 }, { 1280, 720, 0 }, { 1024, 768, 0 }, { 1280, 1024, 0 }, { 3440, 1440, 0 }, { 5120, 1440, 0 }, { 1080, 1920, 0 }, { 5760, 1080, 1 } };
+
+    // The game's own screen measures for a screen of that size (MyGuiManager.UpdateScreenSize, the four that a hint goes by).
+    static object[] Screen(int x, int y, bool triple)
+    {
+        Type manager = Assembly.LoadFrom(Path.Combine(_bin, "Sandbox.Graphics.dll")).GetType("Sandbox.Graphics.MyGuiManager", true);
+        string[] names = { "m_fullscreenRectangle", "m_safeGuiRectangle", "m_safeFullscreenRectangle", "m_safeScreenScale" };
+        var was = names.Select(n => manager.GetField(n, All).GetValue(null)).ToArray();
+        Type rect = manager.GetField(names[0], All).FieldType;
+        int gui = Math.Min(x, (int)(y * 1.3333334f)), full = triple ? x / 3 : x;
+        manager.GetField(names[0], All).SetValue(null, Activator.CreateInstance(rect, 0, 0, x, y));
+        manager.GetField(names[1], All).SetValue(null, Activator.CreateInstance(rect, x / 2 - gui / 2, 0, gui, y));
+        manager.GetField(names[2], All).SetValue(null, Activator.CreateInstance(rect, x / 2 - full / 2, 0, full, y));
+        manager.GetField(names[3], All).SetValue(null, y / 1080f);
+        return was;
+    }
+    static void Unscreen(object[] was)
+    {
+        Type manager = Assembly.LoadFrom(Path.Combine(_bin, "Sandbox.Graphics.dll")).GetType("Sandbox.Graphics.MyGuiManager", true);
+        string[] names = { "m_fullscreenRectangle", "m_safeGuiRectangle", "m_safeFullscreenRectangle", "m_safeScreenScale" };
+        for (int n = 0; n < names.Length; n++) manager.GetField(names[n], All).SetValue(null, was[n]);
+    }
+
+    // The room a hint's box has on the screen, as MyToolTips.Draw keeps it (from the safe rectangle, or the whole screen: the
+    // smaller of the two is taken, to hold for either), in the menu's measure.
+    static float[] Room(int x, int y, bool triple)
+    {
+        int gui = Math.Min(x, (int)(y * 1.3333334f)), full = triple ? x / 3 : x;
+        return new[] { (float)full / gui - 0.006f, 1f - 0.006f };
+    }
+
+    // ---- 6. Every hint of every page, laid out for many screens (4K among them): its box (the text and the border round it)
+    // inside the screen, no line of it wider than the hint's width but for a single word, and letters no smaller than the
+    // least the menu allows. The reference's hints are measured the same way, to say how many ran off the screen there.
+    static void Hints(Build now, Build old, List<Page> laid)
+    {
+        float wide = (float)now.Menu.GetField("HintWide", All).GetValue(null);
+        int boxes = 0, lines = 0, most = 0, shrunk = 0, offNow = 0, offRef = 0, refBoxes = 0;
+        float widest = 0f, tallest = 0f, refWidest = 0f;
+        string longest = null;
+        for (int s = 0; s < Screens.GetLength(0); s++)
+        {
+            int sx = Screens[s, 0], sy = Screens[s, 1];
+            bool triple = Screens[s, 2] == 1;
+            float[] room = Room(sx, sy, triple);
+            object[] was = Screen(sx, sy, triple);
+            try
+            {
+                List<Page> pages = AllOf(now, true);
+                foreach (Page page in pages)
+                    foreach (Item i in page.Items.Where(i => i.Help != null))
+                    {
+                        boxes++;
+                        string text = i.Help.TrimEnd('|');
+                        float w = i.HelpW + 0.010f, h = i.HelpH + 0.004f;
+                        int count = text.Split('\n').Length;
+                        lines += count;
+                        if (count > most) { most = count; longest = text; }
+                        widest = Math.Max(widest, w); tallest = Math.Max(tallest, h);
+                        if (i.HelpScale < 0.699f) shrunk++;
+                        if (w > room[0] + 1e-4f || h > room[1] + 1e-4f)
+                        {
+                            offNow++;
+                            Fault(sx + " x " + sy + (triple ? " (three screens)" : "") + ", " + page.Name + ": the hint of " + i + " is " + N(w) + " x " + N(h) + " and the screen has room for " + N(room[0]) + " x " + N(room[1]));
+                        }
+                        foreach (string line in text.Split('\n'))
+                        {
+                            float lw = Measure(line, i.HelpScale)[0];
+                            if (lw > Math.Min(wide, room[0]) + 1e-4f && line.Trim().IndexOf(' ') >= 0)
+                                Fault(sx + " x " + sy + ", " + page.Name + ": a line of the hint of " + i + " is " + N(lw) + " wide: " + line);
+                        }
+                    }
+                if (old != null)
+                    foreach (Page page in AllOf(old, true))
+                        foreach (Item i in page.Items.Where(i => i.Help != null))
+                        {
+                            refBoxes++;
+                            float w = i.HelpW + 0.010f, h = i.HelpH + 0.004f;
+                            refWidest = Math.Max(refWidest, w);
+                            if (w > room[0] + 1e-4f || h > room[1] + 1e-4f) offRef++;
+                        }
+                if (_pictures != null && sx == 3840 && sy == 2160)
+                {
+                    Directory.CreateDirectory(_pictures);
+                    Sheet(pages, Path.Combine(_pictures, "hint-4k-this.png"), sx, sy);
+                    if (old != null) Sheet(AllOf(old, true), Path.Combine(_pictures, "hint-4k-reference.png"), sx, sy);
+                }
+            }
+            finally { Unscreen(was); }
+        }
+        Say("hints on " + Screens.GetLength(0) + " screens (3840 x 2160 among them): " + boxes + " hints, " + lines + " lines in all, at the most " + most + " lines; the widest box "
+            + N(widest) + " and the tallest " + N(tallest) + " (a 16:9 screen has room for 1.327 x 0.994); off the screen " + offNow + "; with smaller letters to fit " + shrunk
+            + (old != null ? "; the reference: " + refBoxes + " hints, the widest " + N(refWidest) + ", off the screen " + offRef : ""));
+        if (longest != null) Say("    the hint with the most lines:\n    " + longest.Replace("\n", "\n    "));
+    }
+
+    // A screen of the given size, at half its pixels each way, with the menu where it stands and
+    // the longest hint of the pages drawn where the game puts it when the mouse is on the left of its row's name.
+    static void Sheet(List<Page> pages, string path, int sx, int sy)
+    {
+        Item pick = null; Page on = null;
+        foreach (Page page in pages) foreach (Item i in page.Items.Where(i => i.Help != null && i.Kind == "label"))
+            if (pick == null || i.HelpW * i.HelpH > pick.HelpW * pick.HelpH) { pick = i; on = page; }
+        if (pick == null) return;
+        const float k = 0.5f;
+        int gui = Math.Min(sx, (int)(sy * 1.3333334f)), left = sx / 2 - gui / 2;
+        Func<float, float> px = nx => (left + nx * gui) * k;
+        Func<float, float> py = ny => ny * sy * k;
+        float across = sx / (float)sy, edge = 0.5f + 0.5f * across * 0.75f, gap = (1f - 0.98f) * 0.5f * 0.75f, centre = edge - gap - 0.26f;
+        using (var map = new Bitmap((int)(sx * k), (int)(sy * k)))
+        using (Graphics g = Graphics.FromImage(map))
+        {
+            g.Clear(Color.FromArgb(70, 92, 110));
+            g.TextRenderingHint = TextRenderingHint.AntiAliasGridFit;
+            using (var brush = new SolidBrush(Color.FromArgb(240, 5, 6, 8))) g.FillRectangle(brush, px(centre - 0.26f), py(0.01f), px(centre + 0.26f) - px(centre - 0.26f), py(0.99f) - py(0.01f));
+            Letters(g, "the menu (" + on.Name + ")", px(centre - 0.24f), py(0.03f), 300 * k * sy / 1080f, 22 * k * sy / 1080f, Color.FromArgb(150, 200, 225));
+            Letters(g, pick.Text, px(centre - 0.24f), py(0.5f) - 10 * k * sy / 1080f, (pick.X1 - pick.X0) * gui * k, 20 * k * sy / 1080f, Color.White);
+            // (MyToolTips.Draw: at the mouse and a little down and right, then moved back inside the screen.)
+            float bw = pick.HelpW + 0.010f, bh = pick.HelpH + 0.004f;
+            float bx = centre - 0.24f + 0.02f + 0.025f - 0.005f, by = 0.5f + 0.03f;
+            float right = (sx - left) / (float)gui - 0.003f, lowest = 1f - 0.003f, leftmost = -left / (float)gui + 0.003f;
+            if (bx + bw > right) bx = right - bw;
+            if (by + bh > lowest) by = lowest - bh;
+            if (bx < leftmost) bx = leftmost;
+            if (by < 0.003f) by = 0.003f;
+            using (var brush = new SolidBrush(Color.FromArgb(235, 30, 44, 52))) g.FillRectangle(brush, px(bx), py(by), px(bx + bw) - px(bx), py(by + bh) - py(by));
+            string[] lines = pick.Help.TrimEnd('|').Split('\n');
+            float y = by + 0.002f;
+            foreach (string line in lines)
+            {
+                float[] one = Measure(line, pick.HelpScale);
+                float lh = pick.HelpH / lines.Length;
+                Letters(g, line, px(bx + 0.005f), py(y), one[0] * gui * k, lh * sy * k * 0.95f, Color.FromArgb(222, 230, 234));
+                y += lh;
+            }
+            using (var pen = new Pen(Color.FromArgb(230, 90, 80), 3f)) g.DrawRectangle(pen, 1, 1, map.Width - 3, map.Height - 3);
+            map.Save(path, System.Drawing.Imaging.ImageFormat.Png);
+        }
+        Say("picture: " + path + " (the hint of '" + pick.Text + "', " + N(pick.HelpW + 0.01f) + " x " + N(pick.HelpH + 0.004f) + ")");
     }
 
     const string NewCloud = "NEW WEATHER SYSTEM: ITS CLOUD";
