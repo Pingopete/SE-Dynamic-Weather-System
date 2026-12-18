@@ -450,7 +450,7 @@ namespace WeatherSurfaces
         public static bool SkyBeforeGlass = false;   // the sky is drawn before the game's see-through things (glass, flames), not over them; not kept
         public static float SkyLightTest = 0f;      // for finding a fault, not kept: 1 = the sky's light is worked out once and then left as it is, 2 = it goes on being worked out but is not handed to the game
         public static float SkyLight = 0.0198f;          // how much of the light of the sky as drawn is given to the game to light surfaces with (0 = none: the game's own even light)
-        public static bool Lattice = true;               // the light from all round finds its way past walls, roofs, rock and trees (LightLattice.cs)
+        public static bool Lattice = false;              // (off as built in until it has been seen in pictures and its cost on the card measured) the light from all round finds its way past walls, roofs, rock and trees (LightLattice.cs)
         public static float LatticeStrength = 1f;        // how much of it is used (1: as worked out)
         public static float LatticeFloor = 0.0005f;      // the least light of a closed room, as a share of what white paint shows in full sun
         public static float LatticeWork = 1f;            // how much is asked anew in a frame (1: some 900 thousand lines)

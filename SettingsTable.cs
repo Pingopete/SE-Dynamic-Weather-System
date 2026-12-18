@@ -326,7 +326,7 @@ namespace WeatherSurfaces
             Number("puddles", nameof(WeatherState.Puddles), () => WeatherState.Puddles, v => WeatherState.Puddles = v, 1f, 0f, 3f).Slider(MenuPage.Surface, "Puddles form at", 0f, 3f, 2);
             Number("wetKeeps", nameof(WeatherState.WetKeeps), () => WeatherState.WetKeeps, v => WeatherState.WetKeeps = v, 1f, 0f, 1f).Slider(MenuPage.Surface, "Dry under cover", 0f, 1f, 2);
             Number("skyLight", nameof(WeatherState.SkyLight), () => WeatherState.SkyLight, v => WeatherState.SkyLight = v, 0.0198f, 0f, 8f).Slider(MenuPage.Lighting, "Sky light on the world", 0f, 0.1f, 4);
-            Switch("lattice", nameof(WeatherState.Lattice), () => WeatherState.Lattice, v => WeatherState.Lattice = v, true).Toggle(MenuPage.Lighting, "Light finds its way indoors");
+            Switch("lattice", nameof(WeatherState.Lattice), () => WeatherState.Lattice, v => WeatherState.Lattice = v, false).Toggle(MenuPage.Lighting, "Light finds its way indoors");
             Number("latticeStrength", nameof(WeatherState.LatticeStrength), () => WeatherState.LatticeStrength, v => WeatherState.LatticeStrength = v, 1f, 0f, 4f).Slider(MenuPage.Lighting, "Sky light in shadow (x)", 0f, 4f, 2).In("x");
             Number("latticeFloor", nameof(WeatherState.LatticeFloor), () => WeatherState.LatticeFloor, v => WeatherState.LatticeFloor = v, 0.0005f, 0f, 0.05f).Slider(MenuPage.Lighting, "Least light in closed rooms", 0f, 0.02f, 4);
             Number("latticeWork", nameof(WeatherState.LatticeWork), () => WeatherState.LatticeWork, v => WeatherState.LatticeWork = v, 1f, 0.1f, 4f).Slider(MenuPage.Lighting, "Work on it each frame (x)", 0.1f, 4f, 2).In("x");
