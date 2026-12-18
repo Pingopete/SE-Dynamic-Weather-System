@@ -981,23 +981,6 @@ namespace WeatherSurfaces
             AddToggle(ref y, "Sky before glass", () => WeatherState.SkyBeforeGlass, v => WeatherState.SkyBeforeGlass = v,
                 "On: glass, drops and flames go over the sky.");
 
-            AddSection(ref y, "Status");
-            // A part that stops on an error is tried again by itself twice (see Faults.cs); after that, and at any time
-            // before, this starts every stopped part again. What stopped, and why, is in the text below.
-            const string retryHint = "Parts stopped by an error. Press to retry.";
-            MyGuiControlLabel stoppedLabel = Label("Stopped parts", new Vector2(Left, y), 0.56f, "White");
-            SetHint(stoppedLabel, retryHint);
-            Add(stoppedLabel);
-            WsButton retry = SmallButton(new Vector2(ButtonX, y), retryHint);
-            Add(retry);
-            _toggles.Add(new ToggleBinding("Retry stopped parts", retry, () => Notify(Faults.RetryAll()), () => Faults.Any ? "RETRY (" + Faults.Count + ")" : "NONE", () => Faults.Any));
-            y += ToggleRow + 0.008f;
-            MyGuiControlLabel status = Label(string.Empty, new Vector2(Left, y - 0.008f), 0.50f, "White");
-            status.OriginAlign = MyGuiDrawAlignEnum.HORISONTAL_LEFT_AND_VERTICAL_TOP;
-            Add(status);
-            _readouts.Add(new ReadoutBinding(status, StatusText, wide: WideStatus));
-            y += 0.33f;
-
             // For trying things out, all in one place at the end, out of the way of play.
             AddSection(ref y, "Testing");
             MyGuiControlLabel fromViewLabel = Label("Wind from view", new Vector2(Left, y), 0.56f, "White");
@@ -1067,6 +1050,23 @@ namespace WeatherSurfaces
                 "Shadow worked out per pixel, not from the volume.");
             AddToggle(ref y, "Far shadow test 2", () => WeatherState.FarShiftOff > 0.5f, v => WeatherState.FarShiftOff = v ? 1f : 0f,
                 "Far ground shift off.");
+
+            AddSection(ref y, "Status");
+            // A part that stops on an error is tried again by itself twice (see Faults.cs); after that, and at any time
+            // before, this starts every stopped part again. What stopped, and why, is in the text below.
+            const string retryHint = "Parts stopped by an error. Press to retry.";
+            MyGuiControlLabel stoppedLabel = Label("Stopped parts", new Vector2(Left, y), 0.56f, "White");
+            SetHint(stoppedLabel, retryHint);
+            Add(stoppedLabel);
+            WsButton retry = SmallButton(new Vector2(ButtonX, y), retryHint);
+            Add(retry);
+            _toggles.Add(new ToggleBinding("Retry stopped parts", retry, () => Notify(Faults.RetryAll()), () => Faults.Any ? "RETRY (" + Faults.Count + ")" : "NONE", () => Faults.Any));
+            y += ToggleRow + 0.008f;
+            MyGuiControlLabel status = Label(string.Empty, new Vector2(Left, y - 0.008f), 0.50f, "White");
+            status.OriginAlign = MyGuiDrawAlignEnum.HORISONTAL_LEFT_AND_VERTICAL_TOP;
+            Add(status);
+            _readouts.Add(new ReadoutBinding(status, StatusText, wide: WideStatus));
+            y += 0.80f;   // (the status runs to some forty lines; it is last on the page, so it can only push the page longer, never lie over a row)
         }
 
         // Everything under PRECIPITATION: the rain seen falling from the cloud at a distance, and the wind near the camera.
