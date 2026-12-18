@@ -349,7 +349,7 @@
                     // (The sky's fill: by how much of the whole sky above the place sees through the cloud round it, not by the column straight over it alone; and as strong
                     // as set where the sun's own beam does not get to. CloudSkyFill.hlsl.)
                     float groundSeen = 1.0, belowFar = below;
-                    shade.y = SkyFillShade(shade.y, p, rel, t, icy, inVolume, shape, below, exp(-between) * sunShows, groundSeen, belowFar);
+                    shade.y = SkyFillShade(shade.y, p, rel, t, icy, inVolume, shape, below, above, d, deep, exp(-between) * sunShows, groundSeen, belowFar);
                     // (Deep under cloud the sky's light has been thrown about so often that it has no colour of its own left, only its brightness: kept apart for WalkTint.)
                     shade.z = shade.y * (recOn.w * recGrey.x * (1.0 - exp(-0.12 * above)));
                     shade.y -= shade.z;

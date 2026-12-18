@@ -8,7 +8,7 @@
 // straight over the place alone, from the light volume: one direction, and coarse.)
 //
 // recFill (LightRecord.hlsl): x how strong the sky's fill is where the sun does not reach (the setting "Sky fill in cloud shade (x)", 1 as in life),
-// y 1 = the seeing is looked for so; 0 = by the light volume's column alone, as before (cheaper).
+// y 1 = the seeing is looked for so; 2 = from how deep the place is under the cloud's face, with no looks (the cheaper way); 0 = by the light volume's column alone, as before.
 
 // The looks: one straight up and four leaning 50 degrees from it, between the way to the sun and across it. Fixed ways, not chance ones: by chance the
 // fill would change from frame to frame and with one built-up frame that is flicker.
@@ -93,10 +93,18 @@ static const float2 FillSunny = float2(0.35, 0.75);
 
 // The sky's light at a lit place, as the walk sums it: `column` is what the column over it alone gives (as before), the rest as SkyFill. Then as strong as set
 // where the beam does not get to, and as in life where it does. `groundSeen` and `belowFar` are left as they are where nothing is looked for.
-float SkyFillShade(float column, float3 p, float3 rel, float t, bool icy, bool inVolume, float shape, float below, float beam, inout float groundSeen, inout float belowFar)
+// The cheaper way (recFill.y 2): no looks at all. How deep the place is under the cloud's nearest face, which the walk's own look has just said (`deep`, metres;
+// `d` how dense it is there), stands for how much cloud lies between it and the sky; the column over it from the light volume does the rest, as before.
+// The side of a tower is near its face and gets the sky, a hollow's floor is too, so this shapes less than the looks: it is the fallback.
+static const float FillLevelNear = 1.1;
+
+float SkyFillShade(float column, float3 p, float3 rel, float t, bool icy, bool inVolume, float shape, float below, float above, float d, float deep, float beam,
+    inout float groundSeen, inout float belowFar)
 {
     float sky = column, sunny = smoothstep(FillSunny.x, FillSunny.y, beam);
-    [branch] if (recFill.y > 0.5 && !icy && sunny < 1.0)
+    [branch] if (recFill.y > 1.5 && !icy)
+        sky = shape * 1.2 * FillLevelNear * FillThrough(0.008 * ground.w * d * max(deep, 0.0)) * FillFar(above, below);
+    else if (recFill.y > 0.5 && !icy && sunny < 1.0)
     {
         float seenUp, farDown;
         sky = lerp(SkyFill(p, rel, t, inVolume, shape, below, seenUp, farDown), column, sunny);
