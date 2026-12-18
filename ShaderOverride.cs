@@ -194,7 +194,8 @@ namespace WeatherSurfaces
                 + "    }\r\n\r\n"
                 + "    [branch] if (llHead.x > 0.5 && (sky.a > 0.5 || llMore.w > 0.5))\r\n    {\r\n"
                 + "        WS_AskLattice(position, normal, view);\r\n"
-                + "        float3 falls = wsLattice.falls * (share * llMore.x);\r\n"
+                + "        // (Shade from the sky: as much of the shade the lattices find as is asked for, the rest the open sky's light for a surface facing so.)\r\n"
+                + "        float3 falls = lerp(LLOpenSky(normal), wsLattice.falls, saturate(llBeam.w)) * (share * llMore.x);\r\n"
                 + "        // (The night's own light, stars and planets and moons, is kept apart from the sky the lattice was told of, and comes in here by how open the place is;\r\n"
                 + "        // the first of the bodies keeps its own shadow. With no air the lattice has them itself.)\r\n"
                 + "        if (llMore.w < 0.5)\r\n"
@@ -208,7 +209,8 @@ namespace WeatherSurfaces
                 + "// because it sees little of the sky, and the sun either reaches it or does not.)\r\n"
                 + "float3 WS_SunOnSnow(float3 lit, float3 albedo, float occluded)\r\n{\r\n"
                 + "    float corner = llHead.x > 0.5 ? lerp(1.0, 1.0 / max(saturate(1.0 - (1.0 - occluded) * frame_.Light.aoDirLight), 0.02), llHead.y) : 1.0;\r\n"
-                + "    return lit * (WS_SnowBoost(albedo) * corner);\r\n}\r\n\r\n"
+                + "    float sunOn = WS_SkyLight.Load(int3(3, 4, 0)).z;\r\n"
+                + "    return lit * (WS_SnowBoost(albedo) * corner * (sunOn > 0.5 ? sunOn - 1.0 : 1.0));     // (and as strong as Sun on the world says)\r\n}\r\n\r\n"
                 + "#define MainDirectionalLight(surface) WS_SunOnSnow(MainDirectionalLight(surface), (surface).albedo, (surface).ao)\r\n\r\n"
                 + "// And what a glossy surface mirrors. The game mirrors a blurred picture of its own background, which has none of this sky in it.\r\n"
                 + "// So a surface is given the sky as it is drawn, in the direction it mirrors: sharp in still water and polished metal, more and\r\n"
@@ -1019,7 +1021,7 @@ float4 WsGrassWaves(float3 local, float4 row0, float4 row1, float4 row2, float3 
             // define it adds for glass) without any shader file changing. A new fingerprint makes the next
             // load check the override again, refill the shader cache and reload the game's shaders, which
             // is the only way already-compiled shaders pick the change up.
-            sb.Append("hooks:6").Append('\0');
+            sb.Append("hooks:7").Append('\0');
 
             foreach (KeyValuePair<string, string> file in files)
                 sb.Append(file.Key).Append('\0').Append(file.Value).Append('\0');

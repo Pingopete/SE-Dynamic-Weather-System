@@ -49,6 +49,7 @@ namespace WeatherSurfaces
             public Vector3 Beam;                        // what the sun gives a surface square to it, over the ground by the camera (pi times what such a white surface shows)
             public Vector3 Ground = new Vector3(0.175f, 0.16f, 0.085f);      // what share of light the open ground throws back
             public float SkyBright = 1f;                // what the sky's picture is multiplied by
+            public float ShadeDepth = 1f;               // how much of the shade the lattices find is shown (1 all of it, 0 the open sky everywhere)
             public float Amount = 1f, Floor, Strength = 1f, MirrorWater = 0.44f, MirrorDull = 0.05f;
             public float Seconds = 1f / 60f;
             public int Budget = 14336;                  // points asked in a frame, of Rays lines each

@@ -513,7 +513,7 @@ namespace WeatherSurfaces
         public float WindAngle, WindSpeed, FallSpeed, BuildSeconds, FadeSeconds, Scatter, Probe, RainDropSize, RainDropAmount, RainBend, RainWindPush, RainPeakWind,
             RainFriction, RainWander, RainVary, RainSpread, RainSmallGrip, RainJag, RainMist, RainFilm, RainFrost, RainFrostSeconds, RainFrostHold, VisorFocus,
             VisorShake, VisorFringe, VisorGrime, VisorGlare, VisorBreathSpread, WetShineFar, PuddleSize, PuddleCover, WetSheen, SkyMirrorDull, Puddles, WetKeeps, EdgeDrips, SkyLight,
-            SkyMirror, SkyMirrorSharp, SkyLightIndoors, SkyLightKeeps, LatticeStrength, LatticeFloor, LatticeWork, LatticeLand, RainStreakGrow, RainStreakFar, RainStreakClose, RainStreakCrowd, RainStreakSlide, VisorBreath, VisorFrame, RainVisorBob, RainVisorScale,
+            SkyMirror, SkyMirrorSharp, SkyLightIndoors, SkyLightKeeps, LatticeStrength, LatticeFloor, LatticeWork, LatticeLand, OvercastFlat, SunOnWorld, SkyShade, RainStreakGrow, RainStreakFar, RainStreakClose, RainStreakCrowd, RainStreakSlide, VisorBreath, VisorFrame, RainVisorBob, RainVisorScale,
             RainVisorBend, RainVisorAmount, RainGlint, RainLee, Lightning, LightningColour, LightningGround, LightningReach, LightningLength, LightningAcross,
             LightningBolts, LightningLight, WindHighGround, ThunderCrack, ThunderPeals, ThunderWidth, ThunderVolume, AirStepsFar, RainVolume, WindVolume,
             Gustiness, GrassBend, SkySpeed, WeatherDepth, WxCellSize, WxCellLife, WxCloudSolid, WxCloudBright, WxUnderlight, SkySteps, CloudGroundShadow, MoonShadowStrength, CloudRays,

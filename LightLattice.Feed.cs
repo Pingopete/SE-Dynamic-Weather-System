@@ -15,11 +15,14 @@ namespace WeatherSurfaces
         private static readonly FallShadow.State Asked2 = new FallShadow.State();
         private static Told _told;
         private static long _frameAt;
+        /// <summary>How far the sun's beam under cloud goes by paper 7's rule this frame (Sky.cs, PSShade): "How flat overcast light is", while this light is shown; else 0.</summary>
+        internal static float Flat;
         private static float _in;           // how far the new light has come in, 0 to 1: over a second, so that the switch does not snap
 
         /// <summary>Once a frame, before anything is drawn. Drawing thread. An error in it stops it alone, and the light from all round is then as it was before.</summary>
         public static void OnFrame(Vector3D camera)
         {
+            Flat = 0f;
             if (!WeatherState.Lattice)
             {
                 if (_device != null)
@@ -79,6 +82,9 @@ namespace WeatherSurfaces
                 Skies(told, camera, sky, bare);
                 told.Seconds = seconds;
                 told.Amount = _in * _in * (3f - 2f * _in);
+                // (The sun's beam under cloud goes by paper 7's rule only while this light is shown: the rest of the cloud's light is in the sky's light here, and
+                // without it a closed deck would leave the land near black. Faded in with it.)
+                Flat = told.Amount * MathHelper.Clamp(WeatherState.OvercastFlat, 0f, 1f);
                 told.Budget = (int)(14336f * MathHelper.Clamp(WeatherState.LatticeWork, 0.1f, 4f));
                 Run(device, told);
                 if (ShelterFeed.MenuOpen() || now - _saidAt > 10 * Stopwatch.Frequency)
@@ -91,6 +97,7 @@ namespace WeatherSurfaces
             }
             catch (Exception ex)
             {
+                Flat = 0f;
                 string then = Faults.Stop(Faults.Lattice, ex);
                 try { Release(); } catch { }
                 _in = 0f;
@@ -125,7 +132,8 @@ namespace WeatherSurfaces
             if (!bare && WeatherState.TintGameSun)
                 gives *= Sky.SunTint;
             float above = MathHelper.Clamp((Vector3.Dot(up, sun) - told.Horizon + 0.005f) / 0.01f, 0f, 1f);
-            told.Beam = gives * ((float)Math.PI * above);
+            told.Beam = gives * ((float)Math.PI * above * Math.Max(WeatherState.SunOnWorld, 0f));
+            told.ShadeDepth = MathHelper.Clamp(WeatherState.SkyShade, 0f, 1f);
             told.Ground = LightLand.Gives();
             told.Floor = WeatherState.LatticeFloor * Math.Max(WeatherState.SunGives.X, Math.Max(WeatherState.SunGives.Y, WeatherState.SunGives.Z));
             told.Strength = WeatherState.LatticeStrength;

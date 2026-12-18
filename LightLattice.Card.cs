@@ -237,7 +237,7 @@ namespace WeatherSurfaces
             Array.Clear(Numbers, 0, Numbers.Length);
             Numbers[1] = new Vector4(told.Sun, 0f);
             Numbers[2] = new Vector4(told.Up, told.Horizon);
-            Numbers[3] = new Vector4(told.Beam, 0f);
+            Numbers[3] = new Vector4(told.Beam, told.ShadeDepth);
             Numbers[4] = new Vector4(told.Ground, told.SkyBright);
             Numbers[5] = new Vector4(1f / Math.Max(_room.X * 6, 1), 1f / Math.Max(_room.Y, 1), 1f / Math.Max(_room.Z, 1), _room.X);
             Numbers[MoreAt] = new Vector4(told.Strength, told.MirrorWater, told.MirrorDull, told.Bare ? 1f : 0f);
