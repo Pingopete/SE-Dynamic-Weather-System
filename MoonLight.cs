@@ -62,68 +62,83 @@ namespace WeatherSurfaces
             int count = 0, first = 0;
             if (frame.Sky != null && (BodiesWanted || TestBall > 0f) && !Faults.Holds(Faults.LightBodies))
             {
-                var middle = new Vector3D(data.Planet.X, data.Planet.Y, data.Planet.Z);
-                var sun = new Vector3D(data.Sun.X, data.Sun.Y, data.Sun.Z);
-                Vector3D eye = frame.Sky.Centre - middle;
-                bool bare = frame.Bare != null;
-                Vector3D over = Vector3D.Normalize(bare ? eye - frame.Bare.Centre : -middle);
-                double sunUp = Vector3D.Dot(over, sun), high = bare ? RecTop : Math.Max(middle.Length() - data.TuneF.Y, 0.0) / data.TuneF.X;
-                foreach (KeyValuePair<double, PlanetFacts> one in BodiesHere(eye))
+                // (Its own part: an error among the planets and moons stops only their light, and the stars' goes on.)
+                try
                 {
-                    if (count == 3)
-                        break;
-                    PlanetFacts body = one.Value;
-                    Vector3D to = (body.Centre - eye) / one.Key;
-                    double sine = Math.Min(body.Radius / one.Key, 0.999), turned = Math.Acos(MathHelper.Clamp(-Vector3D.Dot(to, sun), -1.0, 1.0));
-                    // (A ball that throws light back evenly, lit from so far round: all of it with the sun behind us, a third with half of it lit, none with the sun behind it.)
-                    double phase = (Math.Sin(turned) + (Math.PI - turned) * Math.Cos(turned)) / Math.PI;
-                    Vector3 sends = PlanetColour.FromSpace(body) * (float)(2.0 / 3.0 * sine * sine * Math.Max(phase, 0.0));
-                    float all = Vector3.Dot(sends, new Vector3(0.2126f, 0.7152f, 0.0722f));
-                    if (all < 1e-8f)
-                        continue;
-                    float night = MoonLevel * use.MoonBright * (float)Math.Sqrt(all / 0.01f);
-                    float most = Math.Max(night, all * use.PlanetShine);
-                    Vector3 lit = sends * (most / all);
-                    (&now.At0)[count] = new Vector4((Vector3)to, (float)sine);
-                    (&now.Lit0)[count] = new Vector4(lit, all * use.PlanetShine / most);
-                    count++;
-
-                    double up = Vector3D.Dot(to, over);
-                    Vector4 through = bare ? Vector4.One : copy.Read(high, Math.Max(up, 0.0), 0);
-                    Vector3 here = lit * new Vector3(through.X, through.Y, through.Z) * (float)Smoothly(0.5 + 0.5 * up / Math.Max(sine, 0.01));
-                    float bright = Vector3.Dot(here, new Vector3(0.2126f, 0.7152f, 0.0722f));
-                    main += bright;
-                    if (bright <= strongest)
-                        continue;
-                    strongest = bright;
-                    first = count - 1;
-                    MoonLight.Direction = (Vector3)to;
-                    MoonLight.HalfWidth = (float)Math.Asin(sine);
-                    MoonLight.Colour = here;
-                }
-
-                // (The strongest goes first: the shaders take the moon's shadow (MoonShadow.cs, drawn towards MoonLight.Direction) for the first only.)
-                if (first > 0)
-                {
-                    Vector4 at = (&now.At0)[first], lit = (&now.Lit0)[first];
-                    (&now.At0)[first] = now.At0;
-                    (&now.Lit0)[first] = now.Lit0;
-                    now.At0 = at;
-                    now.Lit0 = lit;
-                }
-
-                if (strongest > 0f)
-                {
-                    double day;
-                    if (bare)
-                        day = Smoothly((sunUp + 0.03) / 0.06);
-                    else
+                    Faults.Trip(Faults.LightBodies);
+                    var middle = new Vector3D(data.Planet.X, data.Planet.Y, data.Planet.Z);
+                    var sun = new Vector3D(data.Sun.X, data.Sun.Y, data.Sun.Z);
+                    Vector3D eye = frame.Sky.Centre - middle;
+                    bool bare = frame.Bare != null;
+                    Vector3D over = Vector3D.Normalize(bare ? eye - frame.Bare.Centre : -middle);
+                    double sunUp = Vector3D.Dot(over, sun), high = bare ? RecTop : Math.Max(middle.Length() - data.TuneF.Y, 0.0) / data.TuneF.X;
+                    foreach (KeyValuePair<double, PlanetFacts> one in BodiesHere(eye))
                     {
-                        Vector3 level = RecRaised(copy.Read(high, sunUp, 2)), straight = RecRaised(copy.Read(high, sunUp, 0)) * (float)Math.Max(sunUp, 0.0);
-                        day = Vector3.Dot(level + straight, new Vector3(0.2126f, 0.7152f, 0.0722f));
+                        if (count == 3)
+                            break;
+                        PlanetFacts body = one.Value;
+                        Vector3D to = (body.Centre - eye) / one.Key;
+                        double sine = Math.Min(body.Radius / one.Key, 0.999), turned = Math.Acos(MathHelper.Clamp(-Vector3D.Dot(to, sun), -1.0, 1.0));
+                        // (A ball that throws light back evenly, lit from so far round: all of it with the sun behind us, a third with half of it lit, none with the sun behind it.)
+                        double phase = (Math.Sin(turned) + (Math.PI - turned) * Math.Cos(turned)) / Math.PI;
+                        Vector3 sends = PlanetColour.FromSpace(body) * (float)(2.0 / 3.0 * sine * sine * Math.Max(phase, 0.0));
+                        float all = Vector3.Dot(sends, new Vector3(0.2126f, 0.7152f, 0.0722f));
+                        if (all < 1e-8f)
+                            continue;
+                        float night = MoonLevel * use.MoonBright * (float)Math.Sqrt(all / 0.01f);
+                        float most = Math.Max(night, all * use.PlanetShine);
+                        Vector3 lit = sends * (most / all);
+                        (&now.At0)[count] = new Vector4((Vector3)to, (float)sine);
+                        (&now.Lit0)[count] = new Vector4(lit, all * use.PlanetShine / most);
+                        count++;
+
+                        double up = Vector3D.Dot(to, over);
+                        Vector4 through = bare ? Vector4.One : copy.Read(high, Math.Max(up, 0.0), 0);
+                        Vector3 here = lit * new Vector3(through.X, through.Y, through.Z) * (float)Smoothly(0.5 + 0.5 * up / Math.Max(sine, 0.01));
+                        float bright = Vector3.Dot(here, new Vector3(0.2126f, 0.7152f, 0.0722f));
+                        main += bright;
+                        if (bright <= strongest)
+                            continue;
+                        strongest = bright;
+                        first = count - 1;
+                        MoonLight.Direction = (Vector3)to;
+                        MoonLight.HalfWidth = (float)Math.Asin(sine);
+                        MoonLight.Colour = here;
                     }
 
-                    MoonLight.Share = (float)Smoothly((1.0 / (1.0 + day / (8.0 * strongest)) - 0.5) / 0.4);
+                    // (The strongest goes first: the shaders take the moon's shadow (MoonShadow.cs, drawn towards MoonLight.Direction) for the first only.)
+                    if (first > 0)
+                    {
+                        Vector4 at = (&now.At0)[first], lit = (&now.Lit0)[first];
+                        (&now.At0)[first] = now.At0;
+                        (&now.Lit0)[first] = now.Lit0;
+                        now.At0 = at;
+                        now.Lit0 = lit;
+                    }
+
+                    if (strongest > 0f)
+                    {
+                        double day;
+                        if (bare)
+                            day = Smoothly((sunUp + 0.03) / 0.06);
+                        else
+                        {
+                            Vector3 level = RecRaised(copy.Read(high, sunUp, 2)), straight = RecRaised(copy.Read(high, sunUp, 0)) * (float)Math.Max(sunUp, 0.0);
+                            day = Vector3.Dot(level + straight, new Vector3(0.2126f, 0.7152f, 0.0722f));
+                        }
+
+                        MoonLight.Share = (float)Smoothly((1.0 / (1.0 + day / (8.0 * strongest)) - 0.5) / 0.4);
+                    }
+                }
+                catch (Exception ex)
+                {
+                    string then = Faults.Stop(Faults.LightBodies, ex);
+                    Plugin.Log("The light of planets and moons in the sky stopped. " + then + " " + ex);
+                    now = new NightNow();
+                    count = 0;
+                    main = 0f;
+                    MoonLight.Share = 0f;
+                    MoonLight.Colour = Vector3.Zero;
                 }
             }
 
