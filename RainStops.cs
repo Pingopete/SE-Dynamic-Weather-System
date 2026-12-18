@@ -55,6 +55,8 @@ namespace WeatherSurfaces
             public ulong[] Cells;                       // two words a cell (BlockCover.Put), x fastest, then y; null until it has been looked at for the first time. Without its doors.
             public Vector3I Min, Dims;
             public int AtX = -1;                        // where it starts in the picture of all of them, -1: not in it
+            public ulong[] Light;                       // the same as light sees them (panes let most of it through), and the colour of each cell; null: nobody goes by it
+            public uint[] Bright;
             public long Made;
             public volatile bool Changed = true;
             public bool Hooked;
@@ -247,6 +249,8 @@ namespace WeatherSurfaces
         private static readonly List<MySlimBlock> Blocks = new List<MySlimBlock>();
         private static readonly List<Door> Doors = new List<Door>();
         private static ulong[] _cells, _spare;      // (the spare: of the last picture that was no different or has been replaced, to work the next one out in. What is handed over is a copy.)
+        private static ulong[] _light;
+        private static uint[] _bright;
         private static Vector3I _min, _dims;
         private static int _block;
         private static double _tookMs;
@@ -267,7 +271,7 @@ namespace WeatherSurfaces
                     }
 
                     long since = now - one.Made;
-                    if ((one.Changed && since > Rest || since > Anyway || Off(one, camera)) && (next == null || one.Made < next.Made))
+                    if ((one.Changed && since > Rest || since > Anyway || (one.Light != null) != LightLattice.Wanted || Off(one, camera)) && (next == null || one.Made < next.Made))
                         next = one;
                 }
 
@@ -282,6 +286,8 @@ namespace WeatherSurfaces
                 if (ReferenceEquals(_cells, _spare))
                     Array.Clear(_cells, 0, _cells.Length);
                 _spare = null;
+                _light = LightLattice.Wanted ? new ulong[_cells.Length] : null;
+                _bright = _light != null ? new uint[_cells.Length / 2] : null;
                 _block = 0;
                 Doors.Clear();
                 Blocks.Clear();
@@ -311,11 +317,14 @@ namespace WeatherSurfaces
             _making = null;
             Blocks.Clear();
             done.Made = now;
-            bool same = done.Cells != null && done.Min == _min && done.Dims == _dims && Same(done.Cells, _cells) && Same(done.Doors, Doors);
+            bool same = done.Cells != null && done.Min == _min && done.Dims == _dims && Same(done.Cells, _cells) && Same(done.Doors, Doors)
+                && (done.Light == null) == (_light == null) && (_light == null || Same(done.Light, _light) && Same(done.Bright, _bright));
             _spare = same ? _cells : done.Cells;
             if (!same)
             {
                 done.Cells = _cells;
+                done.Light = _light;
+                done.Bright = _bright;
                 done.Min = _min;
                 done.Dims = _dims;
                 done.Doors.Clear();
@@ -323,8 +332,20 @@ namespace WeatherSurfaces
                 _repack = true;
             }
 
-            _cells = null;
+            _cells = _light = null;
+            _bright = null;
             _tookMs += (Stopwatch.GetTimestamp() - began) * 1000.0 / Stopwatch.Frequency;
+        }
+
+        private static bool Same(uint[] one, uint[] two)
+        {
+            for (int n = 0; n < one.Length; n++)
+            {
+                if (one[n] != two[n])
+                    return false;
+            }
+
+            return true;
         }
 
         private static bool Same(ulong[] one, ulong[] two)
@@ -388,9 +409,10 @@ namespace WeatherSurfaces
                 return;
             }
 
-            ulong[] shape = Shape(block);
+            ulong[] shape = Shape(block, out ulong[] light);
             if (shape == null)
                 return;
+            uint colour = _light != null ? ColourOf(block) : 0;
             int n = 0;
             for (int z = min.Z; z <= max.Z; z++)
                 for (int y = min.Y; y <= max.Y; y++)
@@ -405,10 +427,25 @@ namespace WeatherSurfaces
                                 int level = BlockCover.Get(shape, n, part);
                                 if (level > 0)
                                     BlockCover.Put(_cells, at, part, level);
+                                if (level > 0 && _light != null)
+                                    BlockCover.Put(_light, at, part, BlockCover.Get(light, n, part));
                             }
                         }
                     }
         }
+
+        // What share of light a block's paint throws back, as the cell's colour in the picture. (Armour is its paint; other blocks are part paint, part bare grey metal.)
+        private static uint ColourOf(MySlimBlock block)
+        {
+            Vector3 paint = VRage.Game.MyColorPickerConstants.HSVOffsetToHSV(block.ColorMaskHSV).HSVtoColor().ToVector3();
+            paint = new Vector3(Straight(paint.X), Straight(paint.Y), Straight(paint.Z)) * 0.75f;
+            if (block.FatBlock != null)
+                paint = (paint + new Vector3(0.22f)) * 0.5f;
+            paint = Vector3.Clamp(paint, new Vector3(0.03f), new Vector3(0.8f));
+            return (uint)(paint.X * 255f + 0.5f) | (uint)(paint.Y * 255f + 0.5f) << 8 | (uint)(paint.Z * 255f + 0.5f) << 16 | 0xff000000u;
+        }
+
+        private static float Straight(float v) => (float)Math.Pow(Math.Max(v, 0f), 2.2);
 
         private static void LookAtDoors()
         {
@@ -460,13 +497,27 @@ namespace WeatherSurfaces
             if (wide > 0)
             {
                 packed = new FallShadow.Blocks { Cells = new ulong[2 * wide * high * deep], X = wide, Y = high, Z = deep };
+                if (LightLattice.Wanted)
+                {
+                    packed.Light = new ulong[packed.Cells.Length];
+                    packed.Bright = new uint[wide * high * deep];
+                }
+
                 foreach (One one in Grids)
                 {
                     if (one.AtX < 0)
                         continue;
                     for (int z = 0; z < one.Dims.Z; z++)
                         for (int y = 0; y < one.Dims.Y; y++)
+                        {
                             Array.Copy(one.Cells, 2 * one.Dims.X * (y + one.Dims.Y * z), packed.Cells, 2 * (one.AtX + wide * (y + high * z)), 2 * one.Dims.X);
+                            if (packed.Light == null)
+                                continue;
+                            Array.Copy(one.Light ?? one.Cells, 2 * one.Dims.X * (y + one.Dims.Y * z), packed.Light, 2 * (one.AtX + wide * (y + high * z)), 2 * one.Dims.X);
+                            if (one.Bright != null)
+                                Array.Copy(one.Bright, one.Dims.X * (y + one.Dims.Y * z), packed.Bright, one.AtX + wide * (y + high * z), one.Dims.X);
+                        }
+
                     foreach (Door door in one.Doors)
                     {
                         if (!door.Shut)
@@ -478,6 +529,11 @@ namespace WeatherSurfaces
                                 {
                                     packed.Cells[2 * (one.AtX + x + wide * (y + high * z))] = ulong.MaxValue;
                                     packed.Cells[2 * (one.AtX + x + wide * (y + high * z)) + 1] = ulong.MaxValue;
+                                    if (packed.Light != null)
+                                    {
+                                        packed.Light[2 * (one.AtX + x + wide * (y + high * z))] = packed.Light[2 * (one.AtX + x + wide * (y + high * z)) + 1] = ulong.MaxValue;
+                                        packed.Bright[one.AtX + x + wide * (y + high * z)] = 0xff383838u;
+                                    }
                                 }
                     }
                 }
@@ -587,10 +643,13 @@ namespace WeatherSurfaces
         }
 
         private static readonly Dictionary<ShapeKey, ulong[]> Shapes = new Dictionary<ShapeKey, ulong[]>();
+        private static readonly Dictionary<ShapeKey, ulong[]> Lights = new Dictionary<ShapeKey, ulong[]>();     // of those that have panes: the same as light sees them
 
         // The cells of a block, two words each (BlockCover.Put), from its own lowest one on, x fastest: the same for every block of the kind that is turned the same way. Null: it keeps nothing off.
-        private static ulong[] Shape(MySlimBlock block)
+        // `light`: as light sees it, where a part that only a pane stands in lets most of it through.
+        private static ulong[] Shape(MySlimBlock block, out ulong[] light)
         {
+            light = null;
             MyCubeBlockDefinition definition = block.BlockDefinition;
             bool armour = definition.CubeDefinition != null && block.FatBlock == null;
 
@@ -615,7 +674,13 @@ namespace WeatherSurfaces
 
             var key = new ShapeKey { What = definition, Turned = turned, Model = model };
             if (Shapes.TryGetValue(key, out ulong[] shape))
+            {
+                if (!Lights.TryGetValue(key, out light))
+                    light = shape;
                 return shape;
+            }
+
+            ulong[] panes = null;
 
             Vector3I dims = block.Max - block.Min + 1;
             int cells = dims.X * dims.Y * dims.Z;
@@ -625,7 +690,7 @@ namespace WeatherSurfaces
                 shape = new[] { low, high };
             }
             else if (!armour && model != null && model.GetTrianglesCount() > 0)
-                shape = Faces(model, (Matrix)block.FatBlock.PositionComp.LocalMatrixRef, block.Min, dims, block.CubeGrid.GridSize);
+                shape = Faces(model, (Matrix)block.FatBlock.PositionComp.LocalMatrixRef, block.Min, dims, block.CubeGrid.GridSize, out panes);
             else
             {
                 shape = new ulong[cells * 2];
@@ -633,6 +698,9 @@ namespace WeatherSurfaces
                     shape[n] = ulong.MaxValue;
             }
 
+            if (panes != null)
+                Lights[key] = panes;
+            light = panes ?? shape;
             return Shapes[key] = shape;
         }
 
@@ -695,9 +763,11 @@ namespace WeatherSurfaces
         // What a block's model covers of each part of its cells (BlockCover). A face of a material that is cut out by a mask (grating, lattice,
         // mesh: the game's alpha-masked kinds, and the cut-out kind its blocks are mostly made of) covers as much as its mask is solid where it lies;
         // decals laid over other faces, holograms and the like cover nothing. A mask that cannot be read counts as solid, as everything used to.
-        private static ulong[] Faces(VRage.Game.Models.MyModel model, Matrix toGrid, Vector3I min, Vector3I dims, float size)
+        private static ulong[] Faces(VRage.Game.Models.MyModel model, Matrix toGrid, Vector3I min, Vector3I dims, float size, out ulong[] light)
         {
+            light = null;
             int count = model.GetTrianglesCount();
+            bool[] pane = null;
             var masks = new BlockCover.Mask[count];
             var skip = new bool[count];
             bool masked = false;
@@ -705,7 +775,9 @@ namespace WeatherSurfaces
             {
                 VRageRender.Import.MyMeshDrawTechnique kind = mesh.Material?.DrawTechnique ?? VRageRender.Import.MyMeshDrawTechnique.MESH;
                 BlockCover.Mask mask = null;
-                bool none = false;
+                bool none = false, glass = kind == VRageRender.Import.MyMeshDrawTechnique.GLASS;
+                if (glass && pane == null)
+                    pane = new bool[count];
                 switch (kind)
                 {
                     case VRageRender.Import.MyMeshDrawTechnique.ALPHA_MASKED:
@@ -733,6 +805,8 @@ namespace WeatherSurfaces
                 {
                     masks[t] = mask;
                     skip[t] = none;
+                    if (glass)
+                        pane[t] = true;
                 }
             }
 
@@ -740,6 +814,7 @@ namespace WeatherSurfaces
             if (masked && model.LoadTexCoordData())
                 uvs = model.TexCoords;
             var measure = new BlockCover.Measure(dims);
+            BlockCover.Measure without = pane != null ? new BlockCover.Measure(dims) : null;     // (and without its panes)
             Vector3 low = (Vector3)min - 0.5f;
             for (int t = 0; t < count; t++)
             {
@@ -750,12 +825,31 @@ namespace WeatherSurfaces
                     c = (Vector3.Transform(model.GetVertex(at.I2), toGrid) / size - low) * Parts;
                 BlockCover.Mask mask = masks[t];
                 if (mask != null && uvs != null && at.I0 < uvs.Length && at.I1 < uvs.Length && at.I2 < uvs.Length)
+                {
                     measure.Add(a, b, c, mask, uvs[at.I0].ToVector2(), uvs[at.I1].ToVector2(), uvs[at.I2].ToVector2());
+                    if (without != null && !pane[t])
+                        without.Add(a, b, c, mask, uvs[at.I0].ToVector2(), uvs[at.I1].ToVector2(), uvs[at.I2].ToVector2());
+                }
                 else
+                {
                     measure.Add(a, b, c, null, default, default, default);
+                    if (without != null && !pane[t])
+                        without.Add(a, b, c, null, default, default, default);
+                }
             }
 
-            return measure.Cells();
+            ulong[] all = measure.Cells();
+            if (without != null)
+            {
+                // (A part with nothing but a pane in it lets most of the light by; one with a frame in it as well is what the frame makes of it.)
+                light = without.Cells();
+                for (int n = 0; n < all.Length / 2; n++)
+                    for (int part = 0; part < 64; part++)
+                        if (BlockCover.Get(all, n, part) > 0 && BlockCover.Get(light, n, part) == 0)
+                            BlockCover.Put(light, n, part, 1);
+            }
+
+            return all;
         }
 
         // The masks read so far, by the path the material gives; and those that could not be (null), so that each is tried once.

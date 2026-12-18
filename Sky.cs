@@ -148,7 +148,7 @@ cbuffer Sky : register(b0)
     float4 airMist;     // rgb = the same of the mist near the ground
     float4 airGlow;     // rgb = what the planet's own wide haze round the sun sends on, per metre (0: it has none), w = how tightly that is sent forward
     float4 airFar;      // rgb = the colour far cloud fades into where our own air is off and the game's is seen
-    float4 roomsLit;    // x = how many grids have a map in roomRow and roomBox, for the game's lighting (PSGather); y = how much of what we draw of the planet's sky is held back, seen from far off, while the game's own air and cloud come in by as much (FarPlanets.cs): 0 none
+    float4 roomsLit;    // x = how many grids have a map in roomRow and roomBox, for the game's lighting (PSGather); y = how much of what we draw of the planet's sky is held back, seen from far off, while the game's own air and cloud come in by as much (FarPlanets.cs): 0 none; z = how strong the sun is on the world (Sun on the world); w = how far the sun's beam under cloud goes by paper 7's rule (LightLattice.Flat)
     float4 dusty;       // dust in the air (DustAir.hlsl, DustAir.cs): x = how much of it is drawn (0 = none, and nothing of it is worked out), y = how deep the sheets blowing along the ground are, metres, z = how high the haze goes, metres, w = how far off the sheets are drawn, metres
     float4 dusty2;      // rgb = the colour dust sends light on in, times how bright it is set, w = how thick the sheets are (a scale)
     float4 dusty3;      // x = the radius of the planet's low ground, metres, which the weather's heights are over
@@ -3210,7 +3210,7 @@ float4 PSGather(VOut i) : SV_Target
     }
 
     if (i.pos.y >= 4.0)
-        return i.pos.x < 1.0 ? float4(planet.xyz + falls4.xyz, bodyMore.y > 0.0 ? tuneF.y : 0.0) : i.pos.x < 2.0 ? float4(sun.xyz, falls3.z) : i.pos.x < 3.0 ? float4(fallsSide.w, fallsNorth.w, falls2.y, 0.0) : float4(roomsLit.x, snowLook.x, 0.0, 0.0);     // (third: how bright the sky is mirrored, and how sharply)
+        return i.pos.x < 1.0 ? float4(planet.xyz + falls4.xyz, bodyMore.y > 0.0 ? tuneF.y : 0.0) : i.pos.x < 2.0 ? float4(sun.xyz, falls3.z) : i.pos.x < 3.0 ? float4(fallsSide.w, fallsNorth.w, falls2.y, 0.0) : float4(roomsLit.x, snowLook.x, 1.0 + roomsLit.z, 0.0);     // (third: how bright the sky is mirrored, and how sharply; fourth, z: one more than how strong the sun is on the world)
 
     float3 facing = ProbeWay(float2(i.uv.x, i.pos.y / 4.0));
     float3 sum = 0.0;
@@ -3278,9 +3278,13 @@ float2 PSShade(VOut i) : SV_Target
     float wide = off * 2.0 * lens.x * shift.z / sqrt(max(abs(dot(dir, upHere)), 0.05));
     float mapped;
     float farLight = ShadeFar(p, wide, mapped);
-    [branch] if (mapped > 0.999)
-        return float2(1.0 - farLight, 1.0);
-    return float2(1.0 - lerp(Passes(ShadeAt(p, 10, true, along)), farLight, mapped), 1.0);
+    float passes = mapped > 0.999 ? farLight : lerp(Passes(ShadeAt(p, 10, true, along)), farLight, mapped);
+    // Under cloud, with the light from all round of the lattices shown (roomsLit.w, How flat overcast light is): only what the cloud does not throw about stays in the
+    // sun's sharp beam (paper 7's rule, CloudBeam); the rest comes from the whole sky, and is in the sky's light there. (The cloud's thickness is had back from what
+    // Passes made of it, so the far pictures are read the same way.)
+    [branch] if (roomsLit.w > 0.0 && recOn.w > 0.5)
+        passes = lerp(passes, CloudBeam((1.0 / max(passes, 1e-4) - 1.0) / 0.144), roomsLit.w);
+    return float2(1.0 - passes, 1.0);
 }
 
 // ...which is then multiplied into the game's own picture of where the sun reaches (1 lit, 0 in
@@ -4032,6 +4036,7 @@ float4 PSVolumeCopy(VOut i) : SV_Target
             ConditionsCard.Shaders(into);
             CloudMaps.Shaders(into);
             CloudShade.Shaders(into);
+            LightLattice.Shaders(into);     // (the light from all round: LightLattice.cs)
             MoonShaders(into);              // (the shadows by moonlight: MoonShadow.cs, SkyMoon.cs)
             Borders.Shaders(into);          // (the view of where one way of drawing ends and the next begins: Borders.cs)
             CloudDraw.Shaders(into);        // (the new drawing of the cloud: the near rays, the map and the cut, CloudDraw.cs)
@@ -4106,6 +4111,9 @@ float4 PSVolumeCopy(VOut i) : SV_Target
         private static ShaderResourceView _shadeView;
         private static int _shadeWide, _shadeTall, _shadeVersion = -1;
         private static long _shadedTicks;       // when cloud shadow last went into the game's own sunlight
+
+        /// <summary>The shadow of cloud on what was in view in the last frame (PSShade: red how much of the sun it keeps off, green how much there is there at all), for the light from all round; null: none was worked out.</summary>
+        internal static ShaderResourceView ShadeSeen => System.Diagnostics.Stopwatch.GetTimestamp() - _shadedTicks < System.Diagnostics.Stopwatch.Frequency / 4 ? _shadeView : null;
         private static readonly object Gate = new object();
         private static RasterizerState _raster;
         private static DepthStencilState _noDepth;
@@ -4563,7 +4571,7 @@ float4 PSVolumeCopy(VOut i) : SV_Target
                 FallsAt = frame.FallsAt,
                 FlashAt0 = frame.FlashAt0, FlashAt1 = frame.FlashAt1, FlashTo0 = frame.FlashTo0, FlashTo1 = frame.FlashTo1, FlashHue0 = frame.FlashHue0, FlashHue1 = frame.FlashHue1,
                 RainWay = frame.RainWay,
-                RoomsLit = new Vector4(frame.RoomsLit, FarPlanets.Held, 0f, 0f),
+                RoomsLit = new Vector4(frame.RoomsLit, FarPlanets.Held, Math.Max(WeatherState.SunOnWorld, 0f), LightLattice.Flat),
                 Rooms = new Vector4(Materials.Seen(use, frame.Flakes, m => m.Fills), instead?.AirStepsFar ?? use.AirStepsFar, 0f, frame.CloudShown ? 1f : 0f),
                 Falls4 = new Vector4(instead?.StreakBend ?? use.RainStreakBend, frame.NearLamps, 0f, frame.DriftStep),
                 Airy = new Vector4(use.AirHorizon, use.AirMistHeight, 0f, 0f),

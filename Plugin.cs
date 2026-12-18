@@ -150,6 +150,7 @@ namespace WeatherSurfaces
             Perf.Took("game: the ground over the rain", t);
             t = Perf.Now();
             RainStops.Update();
+            LightLand.Update();
             Perf.Took("game: the blocks over the rain", t);
             t = Perf.Now();
             EdgeDrips.Update();
@@ -309,6 +310,7 @@ namespace WeatherSurfaces
                 EdgeDrips.Reset();
                 RainTops.Reset();
                 RainStops.Reset();
+                LightLand.Reset();
                 GroundRecord.Reset();
                 DustAir.Reset();
                 CloudShowers.Clear();

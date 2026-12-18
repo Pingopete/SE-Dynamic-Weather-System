@@ -45,6 +45,8 @@ namespace WeatherSurfaces
         internal sealed class Blocks
         {
             public ulong[] Cells;
+            public ulong[] Light;                   // the same for light: panes let most of it through (null: nobody goes by it)
+            public uint[] Bright;                   // and the colour of each cell, red in the lowest byte
             public int X, Y, Z;
         }
 

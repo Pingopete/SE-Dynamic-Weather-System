@@ -1,0 +1,90 @@
+# The check of the light from all round (LightLattice.cs; docs-research/refactor/light). Needs no game.
+# "points": a made-up place, a base with a hangar, a room with a window and a closed one, and a ship, is given to the lattices as the game gives them its own. What the game's
+# lighting would get from them at some two hundred places is held against the truth, light followed path by path on the processor by a tracer that shares nothing with the shaders.
+# "draw": the game's own lighting shader, patched as the plugin patches it, draws that place: how it looks and what it costs.
+#
+# Usage:  powershell -ExecutionPolicy Bypass -File tools\light-check.ps1 [-What points,draw] [-Hardware] [-Pictures <folder for the pictures>] [-Paths 1500]
+# -Hardware only through docs-research/tools/night/card.ps1. The last line is LIGHT CHECK PASSED or LIGHT CHECK FAILED.
+param(
+    [string]$PluginDll = (Join-Path $PSScriptRoot "..\bin\Debug\net48\Weather Surfaces.dll"),
+    [string]$GameBin = "C:\Program Files (x86)\Steam\steamapps\common\SpaceEngineers\Bin64",
+    [string]$What = "points",
+    [switch]$Hardware,
+    [string]$Pictures = "",
+    [int]$Paths = 1500
+)
+
+$ErrorActionPreference = "Stop"
+# No pop-up from Windows if this process dies (the same as tools\storm-check.ps1).
+Add-Type -Namespace WsCheck -Name Quiet -MemberDefinition '[DllImport("kernel32.dll")] public static extern uint SetErrorMode(uint mode);'
+[WsCheck.Quiet]::SetErrorMode(0x8003) | Out-Null
+# The check is compiled here into a small program of its own and run as a separate process, on a thread with a large stack
+# (see tools\fault-check.ps1 for why); the game's assemblies are found by compiled code, never by a script block.
+$driver = @'
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Reflection;
+using System.Runtime.InteropServices;
+using System.Threading;
+
+public static class WsLightCheck
+{
+    [DllImport("kernel32.dll")]
+    static extern uint SetErrorMode(uint mode);
+
+    static string _bin;
+    static readonly Dictionary<string, Assembly> Found = new Dictionary<string, Assembly>();
+
+    static Assembly Resolve(object sender, ResolveEventArgs e)
+    {
+        string name = new AssemblyName(e.Name).Name;
+        Assembly a;
+        if (Found.TryGetValue(name, out a)) return a;
+        Found[name] = null;
+        string p = Path.Combine(_bin, name + ".dll");
+        if (File.Exists(p)) { a = Assembly.LoadFrom(p); Found[name] = a; }
+        return a;
+    }
+
+    public static int Main(string[] args)
+    {
+        SetErrorMode(0x8003);
+        _bin = args[1];
+        AppDomain.CurrentDomain.AssemblyResolve += Resolve;
+        int code = 1;
+        var t = new Thread(() =>
+        {
+            try
+            {
+                Assembly plugin = Assembly.LoadFrom(args[0]);
+                Type plan = plugin.GetType("WeatherSurfaces.LightCheck", true);
+                System.Diagnostics.Process.GetCurrentProcess().PriorityClass = System.Diagnostics.ProcessPriorityClass.BelowNormal;
+                Action<string> say = l => { Console.Out.WriteLine(l); Console.Out.Flush(); };
+                string vanilla = Path.Combine(Path.GetDirectoryName(_bin.TrimEnd('\\')), @"Content\Shaders");
+                var ok = (bool)plan.GetMethod("Run", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static).Invoke(null, new object[] { args[2], args[3] == "1", vanilla, args[4], int.Parse(args[5]), say });
+                code = ok ? 0 : 1;
+            }
+            catch (Exception x) { Console.Out.WriteLine("LIGHT CHECK FAILED: " + (x.InnerException ?? x)); }
+        }, 64 << 20);
+        t.Start();
+        t.Join();
+        return code;
+    }
+}
+'@
+
+$work = Join-Path ([IO.Path]::GetTempPath()) ("ws-light-check-" + [Guid]::NewGuid().ToString("N"))
+if ($work.StartsWith($env:APPDATA, [StringComparison]::OrdinalIgnoreCase)) { throw "the scratch folder is inside the game's data: $work" }
+New-Item -ItemType Directory -Force $work | Out-Null
+$program = Join-Path $work "light-check.exe"
+Add-Type -OutputType ConsoleApplication -OutputAssembly $program -ReferencedAssemblies @("System", "System.Core") -TypeDefinition $driver
+if ($Pictures -eq "") { $Pictures = $work }
+$said = @()
+& $program (Resolve-Path $PluginDll).Path $GameBin $What $(if ($Hardware) { "1" } else { "0" }) $Pictures $Paths | ForEach-Object { Write-Host $_; $said += $_ }
+$passed = $LASTEXITCODE -eq 0 -and $said.Count -gt 0 -and $said[-1] -like "LIGHT CHECK PASSED*"
+Remove-Item -Recurse -Force $work -ErrorAction SilentlyContinue
+if (-not $passed) {
+    if ($said.Count -eq 0 -or $said[-1] -notlike "LIGHT CHECK FAILED*") { Write-Host "LIGHT CHECK FAILED (the check did not finish)" }
+    exit 1
+}

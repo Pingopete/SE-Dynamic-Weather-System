@@ -65,6 +65,7 @@ namespace WeatherSurfaces
         public static readonly Part NearRays = new Part(22, "Rays of the cloud where they are needed", "the cloud is drawn with an even, coarse spacing of rays");
         public static readonly Part CloudMap = new Part(23, "The planet's map of far cloud", "near rays draw the far cloud too");
         public static readonly Part FarPlanets = new Part(25, "Far planets", "other planets are seen without air and cloud, and ours goes out at once at six radii");
+        public static readonly Part Lattice = new Part(36, "Light from all round, by lattices", "the light from all round is as it was before it: alike indoors and out, but for what Sky light indoors says");
         public static readonly Part LightRecord = new Part(41, "One record of light", "the light of sun and sky goes by the sums as they were");
         public static readonly Part LightUnder = new Part(42, "Grey light under cloud", "air and rain under cloud are lit as they were, by a clear sky's light made less");
         public static readonly Part LightBodies = new Part(43, "Light of planets and moons in the sky", "a planet in the sky lights nothing but what the game lets it");
@@ -76,7 +77,7 @@ namespace WeatherSurfaces
         public static readonly Part VisorDrops = new Part(27, "Drops on the visor", "no drops are seen on the visor");
         public static readonly Part OverPicture = new Part(28, "What is laid over the finished picture", "no visor, and no cloud or rain of ours, is drawn");
 
-        public static readonly Part[] All = { LightVolume, AirGrid, Clouds, SunShadow, MoonShadow, Model, Ground, GroundRecord, Showers, RainTops, RainStops, Shadow, Drops, EdgeDrips, WorldKeeping, NewClouds, NewModel, NearRays, CloudMap, FarPlanets, LightRecord, LightUnder, LightBodies, GlassDrops, GlassShadow, VisorDrops, OverPicture, Borders };
+        public static readonly Part[] All = { LightVolume, AirGrid, Clouds, SunShadow, MoonShadow, Model, Ground, GroundRecord, Showers, RainTops, RainStops, Shadow, Drops, EdgeDrips, WorldKeeping, NewClouds, NewModel, NearRays, CloudMap, FarPlanets, LightRecord, LightUnder, LightBodies, GlassDrops, GlassShadow, VisorDrops, OverPicture, Lattice, Borders };
 
         // The waits before a part is tried again by itself: after its first stop and after its second.
         private const double FirstWait = 5.0, SecondWait = 30.0;

@@ -209,6 +209,10 @@ namespace WeatherSurfaces
         private static readonly Role SkyRole = new Role(), GroundRole = new Role();
         private static readonly Dictionary<long, PlanetFacts> Known = new Dictionary<long, PlanetFacts>();
         private static readonly List<PlanetFacts> Here = new List<PlanetFacts>();
+        private static volatile PlanetFacts[] _allNow = new PlanetFacts[0];
+
+        /// <summary>Every planet and moon of the world, as of the last update. Never changed once handed out.</summary>
+        internal static PlanetFacts[] AllNow => _allNow;
         private static readonly List<long> Gone = new List<long>();
         private static long _number;
 
@@ -236,6 +240,7 @@ namespace WeatherSurfaces
                     SunPath.Reset();
                     _heldBefore = null;     // (planets held before a hot reload were another world's, if there is no world now)
                     _now = Empty;
+                    _allNow = new PlanetFacts[0];
                     return;
                 }
 
@@ -247,6 +252,8 @@ namespace WeatherSurfaces
                 frame.Number = _number;
                 frame.Bodies = AllOf(_now.Bodies);
                 World(frame);
+                if (!SameAs(_allNow, Here))
+                    _allNow = Here.ToArray();
                 _now = frame;
                 SayAverage(frame);
             }
@@ -336,6 +343,19 @@ namespace WeatherSurfaces
 
         // The planets of the world, as facts. A planet's facts are read once and kept by its number; they are read
         // again only if the game has a different object under that number or has moved it.
+        private static bool SameAs(PlanetFacts[] had, List<PlanetFacts> now)
+        {
+            if (had.Length != now.Count)
+                return false;
+            for (int n = 0; n < had.Length; n++)
+            {
+                if (!ReferenceEquals(had[n], now[n]))
+                    return false;
+            }
+
+            return true;
+        }
+
         private static void Gather()
         {
             Here.Clear();

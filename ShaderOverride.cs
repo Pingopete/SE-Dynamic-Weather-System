@@ -77,6 +77,16 @@ namespace WeatherSurfaces
             + "    int2 c = (int2)floor(p);\r\n    float2 f = p - floor(p);\r\n"
             + "    return lerp(lerp(WS_SkyLightCell(c), WS_SkyLightCell(c + int2(1, 0)), f.x), lerp(WS_SkyLightCell(c + int2(0, 1)), WS_SkyLightCell(c + int2(1, 1)), f.x), f.y);\r\n}\r\n\r\n";
 
+        // The lattices' own text (Shaders\LightRead.hlsli), and the two things the lighting does with it: asking once for each surface, and the game's corner darkening
+        // (what is near it on the screen), which is taken off again where a lattice knows the walls: there it would count the same corner twice.
+        private static string LatticeReader =>
+              ShaderText.Get("LightRead.hlsli").Replace("\n", "\r\n")
+            + "static LLLight wsLattice = (LLLight)0;\r\nstatic bool wsLatticeAsked = false;\r\n\r\n"
+            + "void WS_AskLattice(float3 position, float3 normal, float3 view)\r\n{\r\n"
+            + "    if (!wsLatticeAsked)\r\n        wsLattice = LLAsk(position, normal, reflect(-view, normal));\r\n    wsLatticeAsked = true;\r\n}\r\n\r\n"
+            + "float WS_CornerLeft(float occluded)\r\n{\r\n"
+            + "    float left = max(saturate(1.0 - (1.0 - occluded) * frame_.Light.aoIndirectLight), 0.02);\r\n"
+            + "    return lerp(left, 1.0, wsLattice.room) / left;\r\n}\r\n\r\n";
         // The game's shadow maps are drawn towards a planet or a moon in the sky at night (MoonShadow.cs). Glass, smoke, billboards,
         // decals and the mirror picture ask them for the sun's shadow through this file, and would take the moon's light for the sun's:
         // a lit billboard is as bright as by day wherever it is told there is no shadow. The maps carry a mark then, the highest bit of
@@ -168,22 +178,40 @@ namespace WeatherSurfaces
                 + "        sum += lit.rgb * (faces * there * max(lit.w, 1.0 / (1.0 + day / (8.0 * bright))) * (k == 0 ? shadow : 1.0));\r\n"
                 + "    }\r\n\r\n"
                 + "    return sum * white.rgb;\r\n}\r\n\r\n"
-                + "float3 WS_AmbientDiffuse(float3 albedo, float3 normal, float farFactor, float3 position)\r\n{\r\n"
+                + "// The light from all round, by lattices (LightLattice.cs): asked once for a surface, by the first that wants it. `occluded`: what the game's corner darkening leaves.\r\n"
+                + LatticeReader
+                + "float3 WS_AmbientDiffuse(float3 albedo, float3 normal, float farFactor, float3 position, float3 view, float occluded)\r\n{\r\n"
                 + "    float3 all = AmbientDiffuse(normal, farFactor);\r\n"
                 + "    float4 sky = WS_SkyLightAt(normal);\r\n"
+                + "    float share = 1.0;\r\n"
                 + "    if (sky.a > 0.5)\r\n    {\r\n"
                 + "        float4 planet = WS_SkyLight.Load(int3(0, 4, 0));\r\n"
                 + "        float3 sunWay = WS_SkyLight.Load(int3(1, 4, 0)).xyz;\r\n"
-                + "        float share = 1.0;\r\n"
+                + "        share = 1.0;\r\n"
                 + "        if (planet.w > 1.0)\r\n"
                 + "            share = min((WS_Daylight(dot(normalize(position - planet.xyz), sunWay)) + 0.02) / (WS_Daylight(dot(normalize(-planet.xyz), sunWay)) + 0.02), 3.0);\r\n"
                 + "        all = (sky.a > 1.001 ? min(all, 1000.0) * (sky.a - 1.0) : 0.0) + (max(sky.rgb, 0.0) * share + WS_NightLight(normal, position, WS_MoonReachesAt(position))) / max(frame_.Light.ambientDiffuseFactor, 1e-3);\r\n"
                 + "    }\r\n\r\n"
+                + "    [branch] if (llHead.x > 0.5 && (sky.a > 0.5 || llMore.w > 0.5))\r\n    {\r\n"
+                + "        WS_AskLattice(position, normal, view);\r\n"
+                + "        // (Shade from the sky: as much of the shade the lattices find as is asked for, the rest the open sky's light for a surface facing so.)\r\n"
+                + "        float3 falls = lerp(LLOpenSky(normal), wsLattice.falls, saturate(llBeam.w)) * (share * llMore.x);\r\n"
+                + "        // (The night's own light, stars and planets and moons, is kept apart from the sky the lattice was told of, and comes in here by how open the place is;\r\n"
+                + "        // the first of the bodies keeps its own shadow. With no air the lattice has them itself.)\r\n"
+                + "        if (llMore.w < 0.5)\r\n"
+                + "            falls += WS_NightLight(normal, position, WS_MoonReachesAt(position)) * wsLattice.open;\r\n"
+                + "        falls = max(falls, llHead.z * wsLattice.room) * WS_CornerLeft(occluded);\r\n"
+                + "        all = lerp(all, falls / max(frame_.Light.ambientDiffuseFactor, 1e-3), llHead.y);\r\n"
+                + "    }\r\n\r\n"
                 + "    return albedo * all * WS_SnowBoost(albedo);\r\n}\r\n\r\n"
-                + "#define AmbientDiffuse(albedo, normal, farFactor) WS_AmbientDiffuse(albedo, normal, farFactor, input.position)\r\n"
-                + "// (And the sun's own light on it likewise.)\r\n"
-                + "float3 WS_SunOnSnow(float3 lit, float3 albedo)\r\n{\r\n    return lit * WS_SnowBoost(albedo);\r\n}\r\n\r\n"
-                + "#define MainDirectionalLight(surface) WS_SunOnSnow(MainDirectionalLight(surface), (surface).albedo)\r\n\r\n"
+                + "#define AmbientDiffuse(albedo, normal, farFactor) WS_AmbientDiffuse(albedo, normal, farFactor, input.position, input.V, input.ao)\r\n"
+                + "// (And the sun's own light on it likewise. The game's corner darkening is taken off it again where the light from all round is ours: a corner is dark\r\n"
+                + "// because it sees little of the sky, and the sun either reaches it or does not.)\r\n"
+                + "float3 WS_SunOnSnow(float3 lit, float3 albedo, float occluded)\r\n{\r\n"
+                + "    float corner = llHead.x > 0.5 ? lerp(1.0, 1.0 / max(saturate(1.0 - (1.0 - occluded) * frame_.Light.aoDirLight), 0.02), llHead.y) : 1.0;\r\n"
+                + "    float sunOn = WS_SkyLight.Load(int3(3, 4, 0)).z;\r\n"
+                + "    return lit * (WS_SnowBoost(albedo) * corner * (sunOn > 0.5 ? sunOn - 1.0 : 1.0));     // (and as strong as Sun on the world says)\r\n}\r\n\r\n"
+                + "#define MainDirectionalLight(surface) WS_SunOnSnow(MainDirectionalLight(surface), (surface).albedo, (surface).ao)\r\n\r\n"
                 + "// And what a glossy surface mirrors. The game mirrors a blurred picture of its own background, which has none of this sky in it.\r\n"
                 + "// So a surface is given the sky as it is drawn, in the direction it mirrors: sharp in still water and polished metal, more and\r\n"
                 + "// more blurred the rougher the surface, until it is the same even light as above. (Sky and cloud and the lit ground only: not ships or hills.)\r\n"
@@ -224,7 +252,7 @@ namespace WeatherSurfaces
                 + "            float3 c = cell + along * (1.5 + j);\r\n"
                 + "            if (all(c >= 0.0) && all(c < box.xyz) && WS_Rooms.Load(int4((int3)c + int3((int)(box.w + 0.5), 0, 0), 0)) > 0.994)\r\n"
                 + "                return 1.0;\r\n        }\r\n    }\r\n\r\n    return 0.0;\r\n}\r\n\r\n"
-                + "float3 WS_AmbientSpecular(float3 f0, float gloss, float3 N, float3 V, float farFactor, float3 position)\r\n{\r\n"
+                + "float3 WS_AmbientSpecular(float3 f0, float gloss, float3 N, float3 V, float farFactor, float3 position, float occluded)\r\n{\r\n"
                 + "    float3 all = AmbientSpecular(f0, gloss, N, V, farFactor);\r\n"
                 + "    float4 sky = WS_SkyLight.Load(int3(0, 0, 0));\r\n"
                 + "    if (sky.a > 0.5)\r\n    {\r\n"
@@ -240,6 +268,7 @@ namespace WeatherSurfaces
                 + "        // (A grid in the way: what shows is its side, lit by the sky it faces, and dark as a building's side is.)\r\n"
                 + "        if (water > 0.01 && WS_GridInWay(position, N, mirrored) > 0.5)\r\n"
                 + "            far3 = WS_SkyLightAt(-mirrored).rgb / max(WS_SkySeenScale(), 1e-5) * 0.35;\r\n"
+                + "        float3 skyOnly = far3;\r\n        float4 screen = 0.0;\r\n"
                 + "        uint shownW, shownH;\r\n"
                 + "        WS_SkyShown.GetDimensions(shownW, shownH);\r\n"
                 + "        if (shownW > 8 && sharp > 0.05)\r\n        {\r\n"
@@ -248,19 +277,35 @@ namespace WeatherSurfaces
                 + "                float2 at = clip.xy / clip.w * float2(0.5, -0.5) + 0.5;\r\n"
                 + "                float2 rim = min(at, 1.0 - at);\r\n"
                 + "                float on = saturate(min(rim.x, rim.y) * 10.0);\r\n"
-                + "                if (on > 0.0)\r\n"
-                + "                    far3 = lerp(far3, min(max(WS_SkyShown.SampleLevel(DefaultSampler, at, 0).rgb, 0.0), 1e4), on);\r\n"
+                + "                if (on > 0.0)\r\n                {\r\n"
+                + "                    screen = float4(min(max(WS_SkyShown.SampleLevel(DefaultSampler, at, 0).rgb, 0.0), 1e4), on);\r\n"
+                + "                    far3 = lerp(far3, screen.rgb, on);\r\n                }\r\n"
                 + "            }\r\n        }\r\n\r\n"
                 + "        float3 seen = lerp(WS_SkyLightAt(mirrored).rgb, far3 * (WS_SkySeenScale() * mirror.x), sharp);\r\n"
-                + "        seen = max(seen, WS_PlanetsSeen(mirrored) * (sharp * WS_MoonReachesAt(position)));\r\n"
+                + "        float3 bodies = WS_PlanetsSeen(mirrored) * (sharp * WS_MoonReachesAt(position));\r\n"
+                + "        seen = max(seen, bodies);\r\n"
                 + "        float4 planet = WS_SkyLight.Load(int3(0, 4, 0));\r\n"
                 + "        float3 sunWay = WS_SkyLight.Load(int3(1, 4, 0)).xyz;\r\n"
                 + "        float share = planet.w > 1.0 ? min((WS_Daylight(dot(normalize(position - planet.xyz), sunWay)) + 0.02) / (WS_Daylight(dot(normalize(-planet.xyz), sunWay)) + 0.02), 3.0) : 1.0;\r\n"
                 + "        float2 brdf = AmbientBRDFTex.Sample(DefaultSampler, float2(gloss, saturate(dot(N, V))));\r\n"
                 + "        all = (sky.a > 1.001 ? min(all, 1000.0) * (sky.a - 1.0) : 0.0) + max(seen, 0.0) * share * (f0 * brdf.x + brdf.y) / max(frame_.Light.ambientSpecularFactor, 1e-3);\r\n"
+                + "        // With the lattices: the sky the way it mirrors, by how much of it gets here from that way. Bare metal shows it as bright as it is; water and wet things as\r\n"
+                + "        // their two sliders have it, which here no longer hang on how much of the sky's light is in use.\r\n"
+                + "        [branch] if (llHead.x > 0.5)\r\n        {\r\n"
+                + "            WS_AskLattice(position, N, V);\r\n"
+                + "            float metal = saturate((max(f0.r, max(f0.g, f0.b)) - 0.08) * 5.0), bright = lerp(lerp(llMore.z, 1.0, metal), llMore.y, water);\r\n"
+                + "            float3 clear = lerp(skyOnly * wsLattice.mirrored, screen.rgb * lerp(1.0, saturate(wsLattice.mirrored), wsLattice.room), screen.w) * bright;\r\n"
+                + "            float3 shine = lerp(LLOpenSky(mirrored) * wsLattice.mirrored * llMore.x, clear, sharp) * (share * WS_CornerLeft(occluded));\r\n"
+                + "            shine = max(shine, bodies * (share * saturate(LLLum(wsLattice.mirrored))));\r\n"
+                + "            all = lerp(all, max(shine, llHead.z * wsLattice.room) * (f0 * brdf.x + brdf.y) / max(frame_.Light.ambientSpecularFactor, 1e-3), llHead.y);\r\n"
+                + "        }\r\n"
                 + "    }\r\n\r\n"
+                + "    // (No air here: the game's own picture of what stands in the sky, by how much of it gets here from that way.)\r\n"
+                + "    [branch] if (sky.a <= 0.5 && llHead.x > 0.5 && llMore.w > 0.5)\r\n    {\r\n"
+                + "        WS_AskLattice(position, N, V);\r\n"
+                + "        all *= lerp(1.0, saturate(LLLum(wsLattice.mirrored)), llHead.y);\r\n    }\r\n\r\n"
                 + "    return all;\r\n}\r\n\r\n"
-                + "#define AmbientSpecular(f0, gloss, N, V, farFactor) WS_AmbientSpecular(f0, gloss, N, V, farFactor, input.position)\r\n\r\n#endif\r\n";
+                + "#define AmbientSpecular(f0, gloss, N, V, farFactor) WS_AmbientSpecular(f0, gloss, N, V, farFactor, input.position, input.ao)\r\n\r\n#endif\r\n";
         }
 
         /// <summary>The game's EnvAmbient.hlsli with the sky's light added to its light from all round. Null if the file is not as expected.</summary>
@@ -593,9 +638,15 @@ float4 WsGrassWaves(float3 local, float4 row0, float4 row1, float4 row2, float3 
                 int ambientAt = plan.Files.FindIndex(file => file.Key == AmbientRelativePath);
                 if (ambientAt >= 0)
                 {
-                    if (TryCompileStage(vanillaShadersDir, stagingDir, LightingShader, "__pixel_shader", "ps_5_0", out string ambientError, "WS_SkyLight"))
+                    // (In every form the game builds it in: with and without shadows, and by samples when its smoothing of edges asks for that.)
+                    string ambientError = null;
+                    bool builds = true;
+                    var lightTime = System.Diagnostics.Stopwatch.StartNew();
+                    foreach (string[] form in LightingForms)
+                        builds = builds && TryCompileStage(vanillaShadersDir, stagingDir, LightingShader, "__pixel_shader", "ps_5_0", out ambientError, "WS_SkyLight", form);
+                    if (builds)
                     {
-                        sb.AppendLine("Lighting shader builds with the sky's light in it, and reads it.");
+                        sb.AppendLine("Lighting shader builds with the sky's light in it, in its " + LightingForms.Length + " forms (" + lightTime.ElapsedMilliseconds + " ms), and reads it.");
                     }
                     else
                     {
@@ -611,9 +662,9 @@ float4 WsGrassWaves(float3 local, float4 row0, float4 row1, float4 row2, float3 
                 {
                     foreach (string[] one in CsmReaders)
                     {
-                        if (TryCompileStage(vanillaShadersDir, stagingDir, one[0], one[1], one[2], out string csmError, null, one.Length > 3 ? one[3] : null))
+                        if (TryCompileStage(vanillaShadersDir, stagingDir, one[0], one[1], one[2], out string csmError, null, one.Length > 3 ? new[] { one[3] } : null))
                             continue;
-                        if (!TryCompileStage(vanillaShadersDir, null, one[0], one[1], one[2], out _, null, one.Length > 3 ? one[3] : null))
+                        if (!TryCompileStage(vanillaShadersDir, null, one[0], one[1], one[2], out _, null, one.Length > 3 ? new[] { one[3] } : null))
                         {
                             sb.AppendLine("skipped (the game's own will not build here either): " + one[0] + " " + one[1]);
                             continue;
@@ -768,15 +819,41 @@ float4 WsGrassWaves(float3 local, float4 row0, float4 row1, float4 row2, float3 
             return "// Generated by the Weather Surfaces plugin from the game's own file. Do not edit; it is rebuilt on load.\r\n" + source + addition;
         }
 
+        private static readonly string[][] LightingForms = { new string[0], new[] { "NO_SHADOWS" }, new[] { "SAMPLE_FREQ_PASS" }, new[] { "SAMPLE_FREQ_PASS", "NO_SHADOWS" } };
+
+        /// <summary>The game's lighting shader as this plugin has it built, for a check outside the game (LightCheck.Draw.cs). `folder`: a scratch folder for the changed files.</summary>
+        internal static byte[] LightingAsPatched(string vanillaDir, string folder, params string[] form)
+        {
+            foreach (string name in new[] { AmbientRelativePath, PostBaseRelativePath })
+            {
+                string at = Path.Combine(folder, name), text = File.ReadAllText(Path.Combine(vanillaDir, name));
+                Directory.CreateDirectory(Path.GetDirectoryName(at));
+                File.WriteAllText(at, name == AmbientRelativePath ? PatchAmbient(text) : PatchPostBase(text));
+            }
+
+            string path = Path.Combine(vanillaDir, LightingShader);
+            using (var include = new IncludeHandler(path, folder, vanillaDir))
+            using (CompilationResult result = ShaderBytecode.Compile(File.ReadAllText(path), "__pixel_shader", "ps_5_0", ShaderFlags.None, EffectFlags.None, MacrosOf(form), include, path))
+                return result.Bytecode ?? throw new InvalidOperationException(result.Message);
+        }
+
+        private static ShaderMacro[] MacrosOf(string[] names)
+        {
+            var macros = new ShaderMacro[names?.Length ?? 0];
+            for (int n = 0; n < macros.Length; n++)
+                macros[n] = new ShaderMacro(names[n], null);
+            return macros;
+        }
+
         // `mustRead`: the name of something the built shader must be found to read (a picture of ours), or it counts as not built:
         // a shader that builds but never got our change is no use, and building alone does not tell the two apart.
-        private static bool TryCompileStage(string vanillaDir, string overrideDir, string file, string entry, string profile, out string error, string mustRead = null, string define = null)
+        private static bool TryCompileStage(string vanillaDir, string overrideDir, string file, string entry, string profile, out string error, string mustRead = null, string[] macros = null)
         {
             string path = Path.Combine(vanillaDir, file);
             try
             {
                 using (var include = new IncludeHandler(path, overrideDir, vanillaDir))
-                using (CompilationResult result = ShaderBytecode.Compile(File.ReadAllText(path), entry, profile, ShaderFlags.None, EffectFlags.None, define == null ? new ShaderMacro[0] : new[] { new ShaderMacro(define, null) }, include, path))
+                using (CompilationResult result = ShaderBytecode.Compile(File.ReadAllText(path), entry, profile, ShaderFlags.None, EffectFlags.None, MacrosOf(macros), include, path))
                 {
                     if (result == null || result.HasErrors || result.Bytecode == null)
                     {
@@ -944,7 +1021,7 @@ float4 WsGrassWaves(float3 local, float4 row0, float4 row1, float4 row2, float3 
             // define it adds for glass) without any shader file changing. A new fingerprint makes the next
             // load check the override again, refill the shader cache and reload the game's shaders, which
             // is the only way already-compiled shaders pick the change up.
-            sb.Append("hooks:5").Append('\0');
+            sb.Append("hooks:7").Append('\0');
 
             foreach (KeyValuePair<string, string> file in files)
                 sb.Append(file.Key).Append('\0').Append(file.Value).Append('\0');

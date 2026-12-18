@@ -49,6 +49,9 @@
     <EmbeddedResource Include="Shaders\FallShadow.hlsl" LogicalName="FallShadow.hlsl" />
     <EmbeddedResource Include="Shaders\FallLeft.hlsl" LogicalName="FallLeft.hlsl" />
     <EmbeddedResource Include="Shaders\Tour.hlsl" LogicalName="Tour.hlsl" />
+    <EmbeddedResource Include="Shaders\LightLattice.hlsli" LogicalName="LightLattice.hlsli" />
+    <EmbeddedResource Include="Shaders\LightRead.hlsli" LogicalName="LightRead.hlsli" />
+    <EmbeddedResource Include="Shaders\LightLattice.hlsl" LogicalName="LightLattice.hlsl" />
   </ItemGroup>
   <ItemGroup>
     <Reference Include="System.Drawing" />

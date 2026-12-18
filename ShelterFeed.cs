@@ -259,7 +259,11 @@ namespace WeatherSurfaces
             Perf.FrameMark();
             CameraNow = camera;
             if (Ready)
+            {
                 FallShadow.OnFrame(null, camera);      // (what keeps the rain off; it stops by itself, and goes on when the rest of this here has stopped)
+                LightLattice.OnFrame(camera);          // (the light from all round: the same)
+            }
+
             if (!Ready || _stopped)
                 return;
 
@@ -1265,6 +1269,7 @@ namespace WeatherSurfaces
             try { constants?.Dispose(); } catch { }
             GroundRecord.Release();
             FallShadow.Release();
+            LightLattice.Release();
             Visor.Reset();
             PaneShadow.Drop();
             DropSim.Reset();
