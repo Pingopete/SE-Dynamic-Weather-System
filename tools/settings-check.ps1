@@ -826,7 +826,7 @@ public static class WsSettingsCheck
             if (!Near(resets, Num(m.Groups[5].Value))) Fault(what + "a right-click puts back " + m.Groups[5].Value + " in the menu, " + Show(resets) + " by the table");
         }
 
-        foreach (Match m in Regex.Matches(source, @"AddToggle\(ref y, ""([^""]*)"", \(\) => WeatherState\.(\w+), v => WeatherState\.(\w+) = v,"))
+        foreach (Match m in Regex.Matches(source, @"AddToggle\(ref y, ""([^""]*)"", \(\) => !?WeatherState\.(\w+), v => WeatherState\.(\w+) = !?v,"))
         {
             string field = m.Groups[3].Value, label = m.Groups[1].Value, page = pageAt(m.Index);
             object def;

@@ -33,22 +33,22 @@ namespace WeatherSurfaces
         {
             return new[]
             {
-                Row(MenuPage.Surface, null, "Dust left on the ground", 0f, 4f, 2, () => WeatherState.GroundDust, v => WeatherState.GroundDust = v, 1f,
-                    "How much of the dust that the wind raises off loose, dry ground comes to lie on the ground round about, the planet over. At 1 it is as the weather gives it: none over wet, snowy or overgrown country, and a thin cover at the edges of deserts after a hard wind, which the wind takes off again and rain washes away. Higher leaves more, at 0 none. Dust that you make fall yourself is not scaled by this."),
+                Row(MenuPage.Surface, null, "Ground dust (x)", 0f, 4f, 2, () => WeatherState.GroundDust, v => WeatherState.GroundDust = v, 1f,
+                    "How much lifted dust settles on the ground."),
 
                 Row(MenuPage.Precipitation, "Dust in the air", "Dust in the air (x)", 0f, 4f, 2, () => WeatherState.DustInAir, v => WeatherState.DustInAir = v, 1f,
-                    "How much of the dust the wind lifts off loose, dry ground is seen in the air and comes onto you, your ships and the things near by. It is the weather's to say where and how much: over deserts and dry, bare country in a strong wind, and more readily where the air is thin. Inside a dust storm it hides what is a few hundred metres off; from far away it is a low brown haze over the desert. At 1 it is as the weather gives it, at 2 twice as thick; at 0 there is none, and nothing of it is drawn. (How much the wind lifts at all is \"Dust storms\" on the GLOBAL page.)"),
-                Row(MenuPage.Precipitation, null, "Dust haze height (x)", 0.1f, 5f, 2, () => WeatherState.DustHazeHigh, v => WeatherState.DustHazeHigh = v, 1f,
-                    "How high the dust in the air stands over the ground: thick at the ground and thinning upwards. On the Earth-like planet a thin haze of it thins to a third by about 200 m, and the thick dust of a storm stands as a wall, to a third by about 800 m; on another planet as much higher or lower as its weather is deeper or shallower. 2 is twice as high."),
+                    "How much lifted dust is seen in the air."),
+                Row(MenuPage.Precipitation, null, "Dust height (x)", 0.1f, 5f, 2, () => WeatherState.DustHazeHigh, v => WeatherState.DustHazeHigh = v, 1f,
+                    "How high dust stands over the ground."),
                 Row(MenuPage.Precipitation, null, "Dust brightness (x)", 0f, 4f, 2, () => WeatherState.DustBright, v => WeatherState.DustBright = v, 1f,
-                    "A scale on how bright dust in the air is. At 1 it is lit as it is: tan in the sun, orange and then red where the sun comes through much of it (low sun, or deep in a storm), and dim in the shade of cloud."),
+                    "How bright dust in the air is."),
 
                 Row(MenuPage.Precipitation, "Blowing dust", "Blowing dust (x)", 0f, 5f, 2, () => WeatherState.DustSheets, v => WeatherState.DustSheets = v, 1f,
-                    "Dust and sand streaming along the ground in the gusts where you are, in a dust storm: a layer a few metres deep, thick right on the ground and in rolling puffs above, coming in waves with the gusts (the same gusts as lay the grass over). A scale on how thick it is; 0 none. It goes by the dust in the air where you are, so there is none outside a dust storm."),
+                    "Dust streaming along the ground. 0: none."),
                 Row(MenuPage.Precipitation, null, "Blowing dust depth (m)", 0.5f, 40f, 1, () => WeatherState.DustSheetDeep, v => WeatherState.DustSheetDeep = v, 6f,
-                    "How deep the layer of blowing dust is in a middling gust, in metres. In a lull it is about half that and in a hard gust half as deep again."),
+                    "How deep the blowing dust is."),
                 Row(MenuPage.Precipitation, null, "Blowing dust distance (m)", 20f, 570f, 0, () => WeatherState.DustSheetFar, v => WeatherState.DustSheetFar = v, 300f,
-                    "How far from you blowing dust is drawn. It is all there out to half this distance and thins away to none at the whole of it; beyond, the dust is the haze. No further than 570 m: it lies on the real ground, which is read from the game for so far round you."),
+                    "How far blowing dust is drawn."),
             };
         }
 

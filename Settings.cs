@@ -59,6 +59,8 @@ namespace WeatherSurfaces
                     Plugin.Log("Settings: snow now has its own settings for the flakes and the curtains; they begin as the rain's were.");
                 }
 
+                AfterReading();
+
                 // Until 2026-12-14 an error in one of these three parts switched its setting off, and the file kept it off
                 // from then on. The file cannot say whether the owner or an error did it, so it is left as it is and said
                 // here. (Now an error stops the part and leaves the setting alone: see Faults.cs.)
@@ -107,6 +109,8 @@ namespace WeatherSurfaces
                 {
                 }
             }
+
+            AfterReading();
         }
 
         private static string PresetDir => Path.Combine(ShaderInstaller.DataDir, "presets");
