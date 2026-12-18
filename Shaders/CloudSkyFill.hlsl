@@ -17,7 +17,7 @@ static const float FillLean = 0.766, FillStand = 0.643;
 static const float FillFirst = 60.0, FillGrow = 4.0;
 // Brought to today's brightness: the shaded parts of the cloud as bright on the whole as they were lit by the column alone (measured on pictures, skyfill
 // build log), only shaped.
-static const float FillLevel = 1.25;
+static const float FillLevel = 2.6;
 
 // How much of the sky's light gets through so much cloud: some straight, and the rest thrown about inside, which fails slowly (CloudSkyPart, the rule
 // fitted to light followed through cloud ray by ray). `tau` is what light loses on the way.
@@ -96,7 +96,7 @@ static const float2 FillSunny = float2(0.35, 0.75);
 // The cheaper way (recFill.y 2): no looks at all. How deep the place is under the cloud's nearest face, which the walk's own look has just said (`deep`, metres;
 // `d` how dense it is there), stands for how much cloud lies between it and the sky; the column over it from the light volume does the rest, as before.
 // The side of a tower is near its face and gets the sky, a hollow's floor is too, so this shapes less than the looks: it is the fallback.
-static const float FillLevelNear = 1.1;
+static const float FillLevelNear = 1.4;
 
 float SkyFillShade(float column, float3 p, float3 rel, float t, bool icy, bool inVolume, float shape, float below, float above, float d, float deep, float beam,
     inout float groundSeen, inout float belowFar)
