@@ -4032,6 +4032,7 @@ float4 PSVolumeCopy(VOut i) : SV_Target
             ConditionsCard.Shaders(into);
             CloudMaps.Shaders(into);
             CloudShade.Shaders(into);
+            MoonShaders(into);              // (the shadows by moonlight: MoonShadow.cs, SkyMoon.cs)
             Borders.Shaders(into);          // (the view of where one way of drawing ends and the next begins: Borders.cs)
             CloudDraw.Shaders(into);        // (the new drawing of the cloud: the near rays, the map and the cut, CloudDraw.cs)
         }
@@ -5053,7 +5054,8 @@ float4 PSVolumeCopy(VOut i) : SV_Target
 
                 ShaderResourceView maps = ShadowMaps;
                 Buffer mapSettings = ShadowSettings;
-                bool mapped = maps != null && mapSettings != null && !maps.IsDisposed && !mapSettings.IsDisposed;
+                // (At night they may be drawn towards a moon: MoonShadow.cs. Then they say nothing of the sun, which is down for everything they reach.)
+                bool mapped = maps != null && mapSettings != null && !maps.IsDisposed && !mapSettings.IsDisposed && !MoonShadow.Holds;
                 Constants data = FrameConstants(centre, camera, groundRadius, topRadius, sun, view, projection, exact, scale, turn, nudgeX, nudgeY, smallWide, smallTall, moved, stirred, shaded, cloud, mapped,
                     nearKnown, nearMiddle, nearEast, nearNorth, nearLevel);
 
@@ -7277,6 +7279,9 @@ float4 PSVolumeCopy(VOut i) : SV_Target
         // (Three fixed directions the made-up hills run across: see the rule in Picture.)
         private static readonly Vector3D HillA = new Vector3D(0.36, 0.48, 0.80), HillB = new Vector3D(-0.60, 0.64, 0.48), HillC = new Vector3D(0.80, -0.36, 0.48);
         private static string _shadowSaid = "";
+
+        /// <summary>For the pictures outside the game, with TestShadow: the pass for cloud before a moon (SkyMoon.cs) is run too, with the sun for the moon, and held against the sun's.</summary>
+        public static float TestMoonCloud = 0f;
         private static string _planetSaid = "";     // the made-up planet's record and the figures the picture took from it, for the picture's report
 
         /// <summary>
@@ -7548,6 +7553,8 @@ float4 PSVolumeCopy(VOut i) : SV_Target
                     SaveLight(stem + "-truth.png", truths[0], depths, wide, tall);
                     SaveLight(stem + "-real.png", truths[1], depths, wide, tall);
                     _shadowSaid = ShadowFigures(laid, truths[0], truths[1], depths, northOf, eastOf, area, farAt, wide * tall, fromVolume, (int)looks);
+                    if (TestMoonCloud > 0.5f)
+                        _shadowSaid += MoonCloudBeside(device, context, solidView, data, ReadPairs(device, context, small, smallWide, smallTall), smallWide, smallTall);
                 }
 
                 // (Left as the drawing that follows expects them.)
@@ -8749,6 +8756,7 @@ private static readonly int[][] PixelOrder = MakeOrders(8);
             CloudMaps.Release();
             CloudShade.Release();
             Borders.Release();
+            MoonCloudRelease();
             CloudCells.Clear();
             ConditionsCard.Release();
             TestBehindDone();

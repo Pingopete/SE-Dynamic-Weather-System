@@ -59,7 +59,7 @@ namespace WeatherSurfaces
             MoonLight.Colour = Vector3.Zero;
             PlanetFrame frame = Planets.Now;
             float strongest = 0f, main = 0f;
-            int count = 0;
+            int count = 0, first = 0;
             if (frame.Sky != null && (BodiesWanted || TestBall > 0f) && !Faults.Holds(Faults.LightBodies))
             {
                 var middle = new Vector3D(data.Planet.X, data.Planet.Y, data.Planet.Z);
@@ -96,9 +96,20 @@ namespace WeatherSurfaces
                     if (bright <= strongest)
                         continue;
                     strongest = bright;
+                    first = count - 1;
                     MoonLight.Direction = (Vector3)to;
                     MoonLight.HalfWidth = (float)Math.Asin(sine);
                     MoonLight.Colour = here;
+                }
+
+                // (The strongest goes first: the shaders take the moon's shadow (MoonShadow.cs, drawn towards MoonLight.Direction) for the first only.)
+                if (first > 0)
+                {
+                    Vector4 at = (&now.At0)[first], lit = (&now.Lit0)[first];
+                    (&now.At0)[first] = now.At0;
+                    (&now.Lit0)[first] = now.Lit0;
+                    now.At0 = at;
+                    now.Lit0 = lit;
                 }
 
                 if (strongest > 0f)
