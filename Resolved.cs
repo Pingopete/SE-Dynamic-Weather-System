@@ -539,6 +539,7 @@ namespace WeatherSurfaces
 
         // The sky's fill on cloud (CloudSkyFill.hlsl).
         public float SkyFillCloud;
+        public bool SkyFillLooks;
         public bool CloudDrawNew;
         public int DrawShow, ShowBorders;
 

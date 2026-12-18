@@ -872,6 +872,8 @@ namespace WeatherSurfaces
                 "(With One record of light on.) How much of the sky's own colour that light has. 0: white, as bright. 1: all of it. Higher: stronger than life.");
             AddSlider(ref y, "Sky fill in cloud shade (x)", 0f, 3f, 2, () => WeatherState.SkyFillCloud, v => WeatherState.SkyFillCloud = v, 1f, null,
                 "(With One record of light on.) How strongly the light of the whole sky above fills the parts of the cloud the sun does not reach: shaded gaps, the dark side of a tower, a tower's shadow on the cloud below. Each place gets it by how much sky it sees, so the lumps show. 1 is as in life, 0 none. The sunlit parts are not changed.");
+            AddToggle(ref y, "Sky fill: look around", () => WeatherState.SkyFillLooks, v => WeatherState.SkyFillLooks = v,
+                "On: each shaded place in the cloud looks a short way toward the sky in five directions to find how much sky it sees. The most shape, and dearer on the graphics card. Off: it goes by how deep the place is under the cloud's face, which is cheaper and a little flatter.");
             AddSlider(ref y, "Ground's light on cloud", 0f, 2f, 2, () => WeatherState.CloudGroundLight, v => WeatherState.CloudGroundLight = v, 0.2f, null,
                 "(With One record of light on.) How strongly the light that the sunlit ground throws up lights the underside of the cloud. 1 is as in life over bare bright ground; lower, and the undersides are darker and the cloud has more shape.");
             AddToggle(ref y, "Grey light under cloud", () => WeatherState.CloudLetsDown, v => WeatherState.CloudLetsDown = v,
