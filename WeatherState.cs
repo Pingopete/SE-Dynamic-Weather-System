@@ -314,6 +314,8 @@ namespace WeatherSurfaces
         public static float StarBright = 1f;            // the light of the stars at night, times the plugin's own measure of it (MoonLight.cs)
         public static float StarBlue = 0.5f;            // and how blue it is
         public static float MoonBright = 1f;            // the light of planets and moons at night, times the plugin's own measure of it
+        // The sky's fill on cloud (CloudSkyFill.hlsl): the light of the whole sky above in the parts of the cloud the sun does not reach.
+        public static float SkyFillCloud = 1f;          // how strong it is there (1 = as in life, 0 = none); the sun's light and the sunlit parts are not changed
 
         public static float CloudAmbientColour = 0.6444f;    // how much of their colour the light of the sky and of the ground give the cloud (0 white, 1 as they are)
         public static bool OwnAir = true;           // the air (sky colour, haze, shafts of light) is drawn by us and the game's own is left out

@@ -19,6 +19,8 @@ cbuffer LightRecordNow : register(b12)
     float4 recStar;         // rgb the light of the stars on level ground; w: 0 none of this is in use, 1 it is, and 1 more for each body that follows
     float4 recMoonAt[3];    // planets and moons in the sky: xyz the way to each, w the sine of half its width
     float4 recMoonLit[3];   // rgb the light of each on what faces it, before the air; w how much of that there is by day
+    // The sky's fill on cloud (CloudSkyFill.hlsl): x how strong it is where the sun does not reach (1 as in life), y 1 = how much sky each place sees is looked for, 0 = the light volume's column alone.
+    float4 recFill;
 };
 Texture2DArray<float4> RecTable : register(t100);   // 0 the sun, white from overhead; 1 twice the mean of the light from all round; 2 on a sheet that looks up; 3 on one that looks down. rgb 4096 times as large as it is; a: by how much it is raised, a power of two
 Texture2D<float4> RecLets : register(t101);         // what the cloud lets down, laid out as the light volume is: r the share of the sky's light, g of the sun's thrown about, b of the sun's straight through, a how much of the sky over the place is cloud

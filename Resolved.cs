@@ -536,6 +536,9 @@ namespace WeatherSurfaces
 
         // The new drawing of the cloud (CloudDraw.cs).
         public float DrawDetail, DrawSlide, DrawFixed;
+
+        // The sky's fill on cloud (CloudSkyFill.hlsl).
+        public float SkyFillCloud;
         public bool CloudDrawNew;
         public int DrawShow, ShowBorders;
 
