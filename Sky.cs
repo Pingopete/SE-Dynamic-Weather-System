@@ -2109,6 +2109,7 @@ float3 WalkTint(float4 sums, float hazed, float4 where4)
         + fromSky * sums.y + fromGround * sums.w) * ground.y * sunGives.rgb;
 }
 
+//@CloudSkyFill.hlsl
 #ifdef NEAR_RAYS
 //@CloudDraw.hlsl
 //@CloudDrawLay.hlsl
