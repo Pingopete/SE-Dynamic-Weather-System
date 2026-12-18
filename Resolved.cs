@@ -516,10 +516,10 @@ namespace WeatherSurfaces
             SkyMirror, SkyMirrorSharp, SkyLightIndoors, SkyLightKeeps, LatticeStrength, LatticeFloor, LatticeWork, LatticeLand, RainStreakGrow, RainStreakFar, RainStreakClose, RainStreakCrowd, RainStreakSlide, VisorBreath, VisorFrame, RainVisorBob, RainVisorScale,
             RainVisorBend, RainVisorAmount, RainGlint, RainLee, Lightning, LightningColour, LightningGround, LightningReach, LightningLength, LightningAcross,
             LightningBolts, LightningLight, WindHighGround, ThunderCrack, ThunderPeals, ThunderWidth, ThunderVolume, AirStepsFar, RainVolume, WindVolume,
-            Gustiness, GrassBend, SkySpeed, WeatherDepth, WxCellSize, WxCellLife, WxCloudSolid, WxCloudBright, WxUnderlight, SkySteps, CloudGroundShadow, CloudRays,
+            Gustiness, GrassBend, SkySpeed, WeatherDepth, WxCellSize, WxCellLife, WxCloudSolid, WxCloudBright, WxUnderlight, SkySteps, CloudGroundShadow, MoonShadowStrength, CloudRays,
             AirBright, AirMist, AirDepth, AirHorizon, AirMistHeight, AirMistSharp, AirMistContrast, AirMistPatchy, OutlineSoftness, OutlineSharpness,
             PixelShare, AirGridWide, AirGridSheets, LightVolSide, LightVolLevels, LightVolFrames, CloudOvercast, CloudHaze, CloudSunset,
-            SunsetWorld, CloudScale, CloudFrames, CloudAmbientColour,
+            SunsetWorld, CloudScale, CloudFrames, CloudAmbientColour, DuskLength, DuskBright, DuskColour, DuskPurple, CloudSkyLight, CloudSkyColour, CloudGroundLight, GreyUnderCloud, BrightUnderCloud, PlanetShine, StarBright, StarBlue, MoonBright,
             StepNear, StepFar, StepFarAt, PrecipDensity, PrecipSharp, PrecipRipple, RainStreakBend, RainStreakLength,
             RainStreakSpeed, RainStreakWidth, RainStreakShow, RainStreaks, RainStreakLamp, RainStreakLight, SnowFlakes, SnowDrift, SnowDriftHeight,
             SnowBright, SnowDriftBright, SnowDriftWhite, SnowDriftLikely, SnowDriftFar, SnowDriftWind, FarRedden, SnowFlakeSize, SnowFlakeGrow,
@@ -547,9 +547,9 @@ namespace WeatherSurfaces
         public bool DropsAuto, FlakesAuto, GlassAuto, VisorAuto, ShelterView, GlassShadow;
 
         // The switches.
-        public bool FallSpeedAuto, WindDirectionAuto, WindSpeedAuto, RainDropAmountAuto, RainDetailedSurfaces, RainVisor, VisorBreathAuto, RoofShelter, SkyModel, KeepWithWorld,
+        public bool FallSpeedAuto, WindDirectionAuto, WindSpeedAuto, RainDropAmountAuto, RainDetailedSurfaces, RainVisor, VisorBreathAuto, RoofShelter, SkyModel, KeepWithWorld, LightRecord, CloudLetsDown,
             HideStock, TypeAuto, IntensityAuto, BuildAuto, FadeAuto, SkyBeforeGlass, RunWhilePaused, ThunderMade, ThunderHeadphones, SkyDrive, OwnAir,
-            TintGameSun, CloudSunShadow, WxEdges, WxShowLooks, LightVolume, GroundShadowFromVolume, TrustKeptStill, SteadyJoin, SmoothThinOutlines, SmoothOutlines,
+            TintGameSun, CloudSunShadow, MoonShadows, WxEdges, WxShowLooks, LightVolume, GroundShadowFromVolume, TrustKeptStill, SteadyJoin, SmoothThinOutlines, SmoothOutlines,
             AirGrid, PrecipSlantAuto, StarFade, RainGlassOnly, VanillaIndoors, ShelterEnabled, TerrainEnabled, DebugView, Lattice;
 
         // The choices: which of a list, counted from 0. (Type is what is falling: WeatherState.TypeSnow and the rest.)

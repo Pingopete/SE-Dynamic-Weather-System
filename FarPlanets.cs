@@ -127,7 +127,7 @@ namespace WeatherSurfaces
         private static bool OneAir(uint atmosphereId, ref float intensityMultiplier)
         {
             if (!_inScene)
-                return true;    // (the light probe's: as the game has it)
+                return !Sky.BodiesOwn;    // (the light probe's: as the game has it, but for a body without air where the light of the planets in its sky is ours: LightBodies.cs)
 
             float share = AirShare(atmosphereId);
             if (share <= 0f)

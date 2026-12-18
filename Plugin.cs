@@ -78,6 +78,7 @@ namespace WeatherSurfaces
                 Visor.Apply(_harmony);
                 StockWeather.Apply(_harmony);
                 SunShadow.Apply(_harmony);
+                MoonShadow.Apply(_harmony);
                 WorldStore.Apply(_harmony);
                 // VanillaWeather.Apply(_harmony) is left out on purpose: the game's own weather is to run
                 // exactly as the game has it for now. The code is still in VanillaWeather.cs.
@@ -298,6 +299,7 @@ namespace WeatherSurfaces
                 Log("unload: menu closed, chat unregistered; removing game patches");
                 _harmony?.UnpatchAll(HarmonyId);
                 Log("unload: patches removed; releasing render resources");
+                MoonShadow.Release();
                 ShelterFeed.Dispose();
                 Scene.Reset();
                 EdgeDrips.Reset();

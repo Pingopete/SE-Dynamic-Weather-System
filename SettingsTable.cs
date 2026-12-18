@@ -388,7 +388,7 @@ namespace WeatherSurfaces
             Number("cloudRays", nameof(WeatherState.CloudRays), () => WeatherState.CloudRays, v => WeatherState.CloudRays = v, 1.4681f, 0f, 12f).Slider(MenuPage.Lighting, "Shafts of light", 0f, 10f, 1);
             Switch("ownAir", nameof(WeatherState.OwnAir), () => WeatherState.OwnAir, v => WeatherState.OwnAir = v, true).Toggle(MenuPage.Atmosphere, "Our own air");
             Switch("tintGameSun", nameof(WeatherState.TintGameSun), () => WeatherState.TintGameSun, v => WeatherState.TintGameSun = v, true).Toggle(MenuPage.Atmosphere, "Sunlight on the world takes the air's colour");
-            Number("airLight", nameof(WeatherState.AirBright), () => WeatherState.AirBright, v => WeatherState.AirBright = v, 1.7f, 0f, 50f).RatioSlider(MenuPage.Atmosphere, "Air brightness", 50f);
+            Number("airLight", nameof(WeatherState.AirBright), () => WeatherState.AirBright, v => WeatherState.AirBright = v, 1.55f, 0f, 50f).RatioSlider(MenuPage.Atmosphere, "Air brightness", 50f);
             Number("airMist", nameof(WeatherState.AirMist), () => WeatherState.AirMist, v => WeatherState.AirMist = v, 9.7353f, 0f, 40f).Slider(MenuPage.Atmosphere, "Haze intensity", 0f, 30f, 1).ByPlanet(PlanetRule.PerMetre);
             Number("airDepth", nameof(WeatherState.AirDepth), () => WeatherState.AirDepth, v => WeatherState.AirDepth = v, 3109.218f, 1000f, 12000f).Slider(MenuPage.Atmosphere, "Air depth (m)", 1000f, 12000f, 0).In("m").ByPlanet(PlanetRule.AirDepth);
             Number("airHorizon", nameof(WeatherState.AirHorizon), () => WeatherState.AirHorizon, v => WeatherState.AirHorizon = v, 12f, 1f, 20f).Slider(MenuPage.Atmosphere, "Density fall off", 1f, 12f, 1);
@@ -397,6 +397,8 @@ namespace WeatherSurfaces
             Number("airMistContrast", nameof(WeatherState.AirMistContrast), () => WeatherState.AirMistContrast, v => WeatherState.AirMistContrast = v, 5f, 0f, 6f).Slider(MenuPage.Atmosphere, "Haze humidity contrast", 0f, 5f, 2);
             Number("airMistPatchy", nameof(WeatherState.AirMistPatchy), () => WeatherState.AirMistPatchy, v => WeatherState.AirMistPatchy = v, 1f, 0f, 1f).Slider(MenuPage.Atmosphere, "Haze extra patchiness", 0f, 1f, 2);
             Switch("cloudSunShadow", nameof(WeatherState.CloudSunShadow), () => WeatherState.CloudSunShadow, v => WeatherState.CloudSunShadow = v, true).Toggle(MenuPage.Lighting, "Shadows in the game's sunlight");
+            Switch("moonShadows", nameof(WeatherState.MoonShadows), () => WeatherState.MoonShadows, v => WeatherState.MoonShadows = v, true).Toggle(MenuPage.Lighting, "Shadows by moonlight");
+            Number("moonShadowStrength", nameof(WeatherState.MoonShadowStrength), () => WeatherState.MoonShadowStrength, v => WeatherState.MoonShadowStrength = v, 1f, 0f, 1f).Slider(MenuPage.Lighting, "Strength of shadows by moonlight", 0f, 1f, 2);
             // The new weather system.
             // The controls of the new weather (WeatherState.Model.cs, AirControls.cs): each multiplies what is real. 1 is the planet as it is, 0 none of it.
             Number("modelMoisture", nameof(WeatherState.ModelMoisture), () => WeatherState.ModelMoisture, v => WeatherState.ModelMoisture = v, 1f, 0f, 3f).Slider(MenuPage.Global, "Moisture (x)", 0f, 3f, 2).In("x");
@@ -415,7 +417,7 @@ namespace WeatherSurfaces
             Number("wxCellSize", nameof(WeatherState.WxCellSize), () => WeatherState.WxCellSize, v => WeatherState.WxCellSize = v, 1f, 0.25f, 4f).Slider(MenuPage.Global, "Cell size (x)", 0.25f, 3f, 2);
             Number("wxCellLife", nameof(WeatherState.WxCellLife), () => WeatherState.WxCellLife, v => WeatherState.WxCellLife = v, 1f, 0.1f, 10f).Slider(MenuPage.Global, "Cell life (x)", 0.1f, 4f, 2);
             Number("wxCloudSolid", nameof(WeatherState.WxCloudSolid), () => WeatherState.WxCloudSolid, v => WeatherState.WxCloudSolid = v, 1f, 0.05f, 10f).Slider(MenuPage.Clouds, "Cloud thickness to light (x)", 0.1f, 4f, 2);
-            Number("wxCloudBright", nameof(WeatherState.WxCloudBright), () => WeatherState.WxCloudBright, v => WeatherState.WxCloudBright = v, 1f, 0f, 8f).Slider(MenuPage.Clouds, "Brightness (x)", 0f, 4f, 2);
+            Number("wxCloudBright", nameof(WeatherState.WxCloudBright), () => WeatherState.WxCloudBright, v => WeatherState.WxCloudBright = v, 0.88f, 0f, 8f).Slider(MenuPage.Clouds, "Brightness (x)", 0f, 4f, 2);
             Number("wxUnderlight", nameof(WeatherState.WxUnderlight), () => WeatherState.WxUnderlight, v => WeatherState.WxUnderlight = v, 1f, 0f, 4f).Slider(MenuPage.Clouds, "Light from sky and ground (x)", 0f, 2f, 2);
             Switch("wxEdges", nameof(WeatherState.WxEdges), () => WeatherState.WxEdges, v => WeatherState.WxEdges = v, true).Toggle(MenuPage.Clouds, "Edges");
             Switch("wxShowLooks", nameof(WeatherState.WxShowLooks), () => WeatherState.WxShowLooks, v => WeatherState.WxShowLooks = v, false).Toggle(MenuPage.Clouds, "Colour each look");
@@ -456,6 +458,22 @@ namespace WeatherSurfaces
             Whole("showBorders", nameof(WeatherState.ShowBorders), () => WeatherState.ShowBorders, v => WeatherState.ShowBorders = v, 0, 7f).Choice(MenuPage.Settings, "Show where things end", Sky.BorderNames);
             Number("cloudScale", nameof(WeatherState.CloudScale), () => WeatherState.CloudScale, v => WeatherState.CloudScale = v, 5.7879f, 1f, 8f).Slider(MenuPage.Settings, "Draw scale (1/x)", 1f, 8f, 0);
             Number("cloudFrames", nameof(WeatherState.CloudFrames), () => WeatherState.CloudFrames, v => WeatherState.CloudFrames = v, 1f, 1f, 256f).Slider(MenuPage.Settings, "Build-up (frames)", 1f, 128f, 0);
+            // The record of light (LightRecord.cs).
+            Switch("lightRecord", nameof(WeatherState.LightRecord), () => WeatherState.LightRecord, v => WeatherState.LightRecord = v, true).Toggle(MenuPage.Lighting, "One record of light");
+            Number("duskLength", nameof(WeatherState.DuskLength), () => WeatherState.DuskLength, v => WeatherState.DuskLength = v, 3f, 0.25f, 12f).Slider(MenuPage.Atmosphere, "Length of the dusk (x)", 1f, 8f, 2);
+            Number("duskBright", nameof(WeatherState.DuskBright), () => WeatherState.DuskBright, v => WeatherState.DuskBright = v, 1f, 0f, 3f).Slider(MenuPage.Atmosphere, "Brightness of the dusk", 0f, 2f, 2);
+            Number("duskColour", nameof(WeatherState.DuskColour), () => WeatherState.DuskColour, v => WeatherState.DuskColour = v, 1.25f, 0f, 4f).Slider(MenuPage.Atmosphere, "Colour of the dusk", 0f, 2.5f, 2);
+            Number("duskPurple", nameof(WeatherState.DuskPurple), () => WeatherState.DuskPurple, v => WeatherState.DuskPurple = v, 1f, 0f, 8f).Slider(MenuPage.Atmosphere, "Purple of the dusk", 0f, 4f, 2);
+            Number("cloudSkyLight", nameof(WeatherState.CloudSkyLight), () => WeatherState.CloudSkyLight, v => WeatherState.CloudSkyLight = v, 0.8f, 0f, 8f).Slider(MenuPage.Lighting, "Sky's light on cloud", 0f, 3f, 2);
+            Number("cloudSkyColour", nameof(WeatherState.CloudSkyColour), () => WeatherState.CloudSkyColour, v => WeatherState.CloudSkyColour = v, 0.8f, 0f, 4f).Slider(MenuPage.Lighting, "Colour of the sky's light on cloud", 0f, 2.5f, 2);
+            Number("cloudGroundLight", nameof(WeatherState.CloudGroundLight), () => WeatherState.CloudGroundLight, v => WeatherState.CloudGroundLight = v, 0.2f, 0f, 8f).Slider(MenuPage.Lighting, "Ground's light on cloud", 0f, 2f, 2);
+            Switch("cloudLetsDown", nameof(WeatherState.CloudLetsDown), () => WeatherState.CloudLetsDown, v => WeatherState.CloudLetsDown = v, true).Toggle(MenuPage.Lighting, "Grey light under cloud");
+            Number("greyUnderCloud", nameof(WeatherState.GreyUnderCloud), () => WeatherState.GreyUnderCloud, v => WeatherState.GreyUnderCloud = v, 0.85f, 0f, 1f).Slider(MenuPage.Lighting, "How grey it is under cloud", 0f, 1f, 2);
+            Number("brightUnderCloud", nameof(WeatherState.BrightUnderCloud), () => WeatherState.BrightUnderCloud, v => WeatherState.BrightUnderCloud = v, 1f, 0f, 8f).Slider(MenuPage.Lighting, "How bright it is under cloud", 0f, 3f, 2);
+            Number("planetShine", nameof(WeatherState.PlanetShine), () => WeatherState.PlanetShine, v => WeatherState.PlanetShine = v, 1f, 0f, 10f).Slider(MenuPage.Lighting, "Light of planets and moons (x)", 0f, 5f, 2);
+            Number("starBright", nameof(WeatherState.StarBright), () => WeatherState.StarBright, v => WeatherState.StarBright = v, 1f, 0f, 20f).Slider(MenuPage.Lighting, "Starlight (x)", 0f, 5f, 2);
+            Number("starBlue", nameof(WeatherState.StarBlue), () => WeatherState.StarBlue, v => WeatherState.StarBlue = v, 0.5f, 0f, 1f).Slider(MenuPage.Lighting, "How blue starlight is", 0f, 1f, 2);
+            Number("moonBright", nameof(WeatherState.MoonBright), () => WeatherState.MoonBright, v => WeatherState.MoonBright = v, 1f, 0f, 20f).Slider(MenuPage.Lighting, "Moonlight at night (x)", 0f, 5f, 2);
             Number("cloudAmbientColour", nameof(WeatherState.CloudAmbientColour), () => WeatherState.CloudAmbientColour, v => WeatherState.CloudAmbientColour = v, 0.6444f, 0f, 4f).Slider(MenuPage.Lighting, "Sky and ground colour on cloud", 0f, 4f, 2);
             Number("stepNear", nameof(WeatherState.StepNear), () => WeatherState.StepNear, v => WeatherState.StepNear = v, 20f, 20f, 500f).Slider(MenuPage.Settings, "Step at your position (m)", 20f, 300f, 0).In("m").ByPlanet(PlanetRule.AirDepthLess);
             Number("stepFar", nameof(WeatherState.StepFar), () => WeatherState.StepFar, v => WeatherState.StepFar = v, 3000f, 20f, 5000f).Slider(MenuPage.Settings, "Step at the far distance (m)", 50f, 3000f, 0).In("m");

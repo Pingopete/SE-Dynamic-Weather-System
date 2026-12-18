@@ -36,11 +36,14 @@ RWStructuredBuffer<float4> Sky : register(u0);
 #if LL_PART == 1
 Texture2D<float4> SkyPicture : register(t0);       // the sky as the plugin draws it all round, 128 x 64 (PSProbe)
 
-// THE ONE PLACE where this asks what light comes from a way. To be given to the one record of light when there is one: whatever says it there goes in here.
+// THE ONE PLACE where this asks what light comes from a way: the sky as the one record of light draws it (Sky.cs, PSProbe). Its alpha is the sky's own share; the rest is
+// planets and moons (LightBodies), which reach a surface by the night's own light (WS_NightLight, with the moon's shadow) times how open the place is, and are left out here
+// so as not to be counted twice.
 float3 LLSkyFrom(float3 way)
 {
     float2 p = float2(atan2(way.z, abs(way.x) + abs(way.z) < 1e-5 ? 1.0 : way.x) / 6.2831853 + 0.5, 0.5 - asin(clamp(way.y, -1.0, 1.0)) / LL_PI) * float2(128.0, 64.0);
-    return max(SkyPicture.Load(int3((int)p.x & 127, clamp((int)p.y, 0, 63), 0)).rgb, 0.0) * llGround.w;
+    float4 seen = SkyPicture.Load(int3((int)p.x & 127, clamp((int)p.y, 0, 63), 0));
+    return max(seen.rgb * saturate(seen.a), 0.0) * llGround.w;
 }
 
 // The shadow of cloud on what was in view in the last frame (Sky.cs, PSShade): the sun that is thrown on from the ground and the walls round here has come through the same cloud.

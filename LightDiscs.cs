@@ -54,7 +54,9 @@ namespace WeatherSurfaces
             PlanetFacts stands = frame.Bare ?? frame.Ground;
             foreach (PlanetFacts ball in Planets.AllNow)
             {
-                if (count >= Most - 2 || ReferenceEquals(ball, stands) || !bare && ReferenceEquals(ball, frame.Sky))
+                // (Where there is air, the planets and moons in its sky come to a surface by the night's own light of the one record (WS_NightLight in
+                // ShaderOverride.cs, with the moon's shadow), times how open the place is: not here as well.)
+                if (!bare || count >= Most - 2 || ReferenceEquals(ball, stands))
                     continue;
                 Vector3D to = ball.Centre - camera;
                 double far = to.Length();

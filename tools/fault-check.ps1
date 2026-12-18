@@ -113,6 +113,16 @@ public static class WsFaultCheck
 
     static void Fault(int part, int times) { SetSky("TestFault", part); SetSky("TestFaultTimes", times); }
 
+    // What switches a part off for the picture to compare with: a test switch of the sky set to 1 ("TestNoRecord"); one that is the part's own when it is not 0
+    // and is put to 0 ("TestBall=12"); or, with none named, the part's own setting.
+    static void Off(string offSwitch, string setting, bool off)
+    {
+        if (offSwitch == "") { Need(_state.GetField(setting, All), "WeatherState." + setting).SetValue(null, !off); return; }
+        int at = offSwitch.IndexOf('=');
+        if (at < 0) SetSky(offSwitch, off ? 1f : 0f);
+        else SetSky(offSwitch.Substring(0, at), off ? 0f : float.Parse(offSwitch.Substring(at + 1), System.Globalization.CultureInfo.InvariantCulture));
+    }
+
     /// <summary>The one argument is a list, a line each: the build, the game's folder, the scratch folder, the settings file, whether to draw on the graphics card.</summary>
     public static int Main(string[] args)
     {
@@ -276,6 +286,15 @@ public static class WsFaultCheck
         SetSky("TestDropsTrue", 0f);
         SetSky("TestRain", 0f);
 
+        // The one record of light, the grey light under cloud and the light of planets and moons (LightRecord.cs, LightBodies.cs): each stops by itself, and the light is
+        // then as it is with that part switched off, never black. (The planets' light is looked at with a great orange ball in the sky, the pictures' own.)
+        Drawn("the record of light", Part("LightRecord"), 41, "LightRecord", "TestNoRecord", written, plain, take);
+        Drawn("the grey light under cloud", Part("LightUnder"), 42, "CloudLetsDown", "", written, plain, take);
+        SetSky("TestBall", 12f);
+        Drawn("the light of planets and moons", Part("LightBodies"), 43, "OwnAir", "TestBall=12", written, take("ball"), take);
+        SetSky("TestBall", 0f);
+        Must(Differing(take("plain-after-light"), plain) == 0, "and with the ball gone, the ordinary picture is the one it was at the start");
+
         // What keeps the drops off is given to the card as the sky is drawn. With no card to give it to, each of the two stops by itself, and the sky goes on.
         Say("what keeps the drops off, given to the card:");
         RetryAll();
@@ -407,9 +426,9 @@ public static class WsFaultCheck
     static void Drawn(string name, object part, int number, string setting, string offSwitch, string written, string plain, Func<string, string> take)
     {
         Say(name + ":");
-        SetSky(offSwitch, 1f);
+        Off(offSwitch, setting, true);
         string off = take(setting + "-off");
-        SetSky(offSwitch, 0f);
+        Off(offSwitch, setting, false);
         int apart = Differing(plain, off);
         Must(apart > 0, "the picture uses it (" + apart + " pixels differ with it switched off)");
 

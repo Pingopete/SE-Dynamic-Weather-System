@@ -25,7 +25,13 @@
                 float sunlight = (0.45 * exp(-between) + 0.4 * exp(-0.35 * between) + 0.15 * exp(-0.1 * between)) * (1.0 - Ridge(p, 6));
                 float3 fromSky, fromGround;
                 AllRound(rel, fromSky, fromGround);
-                float3 shade = (Sunlight(rel) * sunlight + (fromSky * lerp(0.3, 1.0, h) + fromGround * lerp(1.0, 0.3, h)) * tuneC.y) * ground.y * sunGives.rgb;
+                [branch] if (recOn.x > 0.5)
+                {
+                    fromSky = RecColoured(fromSky, recCloud.y) * recCloud.x;
+                    fromGround *= recCloud.z;
+                }
+
+                float3 shade = (Sunlight(rel) * sunlight + (fromSky * lerp(0.3, 1.0, h) + fromGround * lerp(1.0, 0.3, h)) * (recOn.x > 0.5 ? 1.0 : tuneC.y)) * ground.y * sunGives.rgb;
                 float stops = 1.0 - exp(-d * 0.008 * ground.w * stride);
                 light += through * stops * shade;
                 reached += through * stops * (t + 0.5 * stride);

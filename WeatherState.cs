@@ -297,10 +297,28 @@ namespace WeatherSurfaces
         public static float PrecipDensity = 10f, PrecipSlant = 0.4573f;     // falling rain seen from a distance: how thick it is in the air (0 = not drawn), and how much of the wind slants it
         public static bool StarFade = true;         // stars and the far sky fade out when something bright is in view, or behind lit air and cloud
 
+        // The record of light (LightRecord.cs): one table of light thrown about many times, that air, haze, rain, cloud and the sky's light on the world all read.
+        public static bool LightRecord = true;      // off: the sums as they were before it
+        public static float DuskLength = 3f;        // how many times longer the dusk is than in life
+        public static float DuskBright = 1f;        // by how much the light of a low sun and of the dusk is raised (0 = not at all, as in life)
+        public static float DuskColour = 1.25f;     // how strong the colours of a low sun and of the dusk are (1 = as in life, 0 = grey)
+        public static float DuskPurple = 1f;        // how much thin haze there is high up, which is what turns the dusk purple after the sun is down (0 = none)
+        public static float CloudSkyLight = 0.8f;   // how strongly the sky lights the cloud: its tops and sides by day, all of it at dusk
+        public static float CloudSkyColour = 0.8f;  // how much of the sky's colour that light has (0 = white, 1 = all of it)
+        public static float CloudGroundLight = 0.2f;    // how strongly the ground's light lights the cloud's underside
+        public static bool CloudLetsDown = true;    // air, haze, rain and snow under cloud are lit by what the cloud lets down, and not by a clear sky's light made less
+        public static float GreyUnderCloud = 0.85f;     // how grey that light is (0 = the colour the sums give it, 1 = no colour at all by day)
+        public static float BrightUnderCloud = 1f;      // how bright it is (1 = as in life)
+        /// <summary>How strongly planets and moons in the sky light what is here (x): 1 is as much as they really send. 0: not at all, and the game has its own way.</summary>
+        public static float PlanetShine = 1f;
+        public static float StarBright = 1f;            // the light of the stars at night, times the plugin's own measure of it (MoonLight.cs)
+        public static float StarBlue = 0.5f;            // and how blue it is
+        public static float MoonBright = 1f;            // the light of planets and moons at night, times the plugin's own measure of it
+
         public static float CloudAmbientColour = 0.6444f;    // how much of their colour the light of the sky and of the ground give the cloud (0 white, 1 as they are)
         public static bool OwnAir = true;           // the air (sky colour, haze, shafts of light) is drawn by us and the game's own is left out
         public static bool TintGameSun = true;      // the game's own sunlight on the world is given the colour our air gives the sun where the camera is
-        public static float AirBright = 1.7f;         // how bright our air is, as a multiple of what the game's sun gives it (1 = as lit by that sun)
+        public static float AirBright = 1.55f;         // how bright our air is, as a multiple of what the game's sun gives it (1 = as lit by that sun)
         public static float AirMist = 9.7353f;           // mist close to the ground: what shafts of light past ships and ridges show up in
         public static float AirDepth = 3109.218f;       // the height over which the air thins to about a third
         public static float AirHorizon = 12f;        // how much less the air counts looked straight through than looked along: pushes haze out to the horizon (1 = the same)
@@ -323,7 +341,7 @@ namespace WeatherSurfaces
         public static float WxCellSize = 1f;           // how large the cells of rising air are, against what is real for the depth of the weather
         public static float WxCloudSolid = 1f;         // how thick the cloud is: how soon light is lost in it
         public static float WxCellLife = 1f;           // how long they live, the same
-        public static float WxCloudBright = 1f;        // how bright the cloud is, against a white thing lit by the same sun (the old cloud's brightness was set for the old cloud, and is not used)
+        public static float WxCloudBright = 0.88f;        // how bright the cloud is, against a white thing lit by the same sun (the old cloud's brightness was set for the old cloud, and is not used)
         public static float WxUnderlight = 1f;         // how much of the light from the sky and from the ground reaches it, against what is real
         public static bool WxEdges = true;             // the noise that makes the edges of the cloud: off, the bare shape is seen (what each kind of edge is like: CloudLooks)
         public static bool WxShowLooks;                // the cloud coloured by which look it has
@@ -339,6 +357,8 @@ namespace WeatherSurfaces
         public static float Overcast;
         public static float AmbientDim = 1f;
         public static string OvercastStatus = "Overhead: not known yet.";
+        public static bool MoonShadows = true;          // at night a planet or a moon in the sky throws shadows (MoonShadow.cs)
+        public static float MoonShadowStrength = 1f;    // how dark they are: 1 none of its light is left in them
         public static float CloudGroundShadow = 1f;   // how dark cloud shadow on the ground is
         public static float CloudRays = 1.4681f;         // shafts of light and shadow in the air under the cloud
         public static float CloudHaze = 2.0742f;         // how much the air between pales far cloud

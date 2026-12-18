@@ -76,8 +76,16 @@ float4 PSDropSky(VOut i) : SV_Target
     int2 at = int2(i.pos.xy);
     if (at.y >= 16)
     {
-        float3 fromSky, fromGround;
-        AllRound(-planet.xyz, fromSky, fromGround);
+        // (With the record of light: what the cloud over the camera lets down, grey, and not the light of a clear sky.)
+        float3 fromSky, fromGround, mean;
+        [branch] if (recOn.w > 0.5)
+        {
+            RecUnder(-planet.xyz, fromSky, fromGround, mean);
+            fromSky *= airGives.rgb;
+            fromGround *= airGives.rgb;
+        }
+        else
+            AllRound(-planet.xyz, fromSky, fromGround);
         return float4(at.x == 0 ? Sunlight(-planet.xyz) : at.x == 1 ? fromSky : fromGround, 1.0);
     }
 
@@ -361,7 +369,7 @@ float3 DropWater(DropShone on, float3 dir, float turn, float plain, float3 flash
     // The setting for how brightly drops show (falls2.w) goes between the view straight behind (0: the drop only bends
     // what is seen through it) and all of this (1: a real drop), and past 1 makes the drop's own share stronger. Lamps and
     // lightning are apart from it: a drop in a beam is lit from one side against the dark and throws the light back at the eye.
-    float under = 1.0 - 0.85 * trust2.y * (1.0 - on.passes);
+    float under = recOn.w > 0.5 ? 1.0 : 1.0 - 0.85 * trust2.y * (1.0 - on.passes);
     float3 sky = on.fromSky * sunGives.rgb * (tuneG.x * under * 0.6);
     float3 gathered = DropLens(dir, turn * 6.2831853, sky);
     float3 sunDir = normalize(sun.xyz), glint = on.sunlight * sunGives.rgb * (on.sunOn * (0.015 + 0.25 * pow(saturate(dot(dir, sunDir)), 12.0)));
@@ -489,7 +497,7 @@ bool DropThere(uint2 lot, uint number, out Drop drop)
         // the light that falls on it, from the sun where the sun reaches it and from the sky and the ground all round (less
         // under cloud), from lamps near by, and from lightning. Lit as the curtain of snow it is part of is lit, so the
         // flakes close by and the white wall they thicken into further off are one thing.
-        float under = 1.0 - 0.85 * trust2.y * (1.0 - on.passes);
+        float under = recOn.w > 0.5 ? 1.0 : 1.0 - 0.85 * trust2.y * (1.0 - on.passes);
         light = (on.sunlight * (0.75 * on.sunOn) + (on.fromSky + on.fromGround) * (2.0 * under)) * (tuneG.x * 0.25 / 1.1) * sunGives.rgb + on.lamps * (1.4 * rainWay.w) + flashes * 0.6;
     }
     else
