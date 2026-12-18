@@ -8,7 +8,9 @@
 // straight over the place alone, from the light volume: one direction, and coarse.)
 //
 // recFill (LightRecord.hlsl): x how strong the sky's fill is where the sun does not reach (the setting "Sky fill in cloud shade (x)", 1 as in life),
-// y 1 = the seeing is looked for so; 2 = from how deep the place is under the cloud's face, with no looks (the cheaper way); 0 = by the light volume's column alone, as before.
+// y 1 = the seeing is looked for so; 2 = from how deep the place is under the cloud's face, with no looks (the cheaper way, setting skyFillLooks off,
+// "Sky fill: look around"); 0 = by the light volume's column alone, as before (Sky.TestFillOld). The looks cost about 2 ms of the card under a closed deck and
+// 4 ms looking at a tower's shaded side at 3840 wide and draw scale 8 (skyfill build log); the cheaper way costs nothing over the old.
 
 // The looks: one straight up and four leaning 50 degrees from it, between the way to the sun and across it. Fixed ways, not chance ones: by chance the
 // fill would change from frame to frame and with one built-up frame that is flicker.
