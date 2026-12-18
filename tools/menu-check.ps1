@@ -437,6 +437,8 @@ public static class WsMenuCheck
         if (wasOn != null)
         {
             var retired = new HashSet<string>(((IEnumerable)now.Settings.GetField("Retired", All).GetValue(null)).Cast<string>());
+            FieldInfo unlistedField = now.Settings.GetField("Unlisted", All);
+            var unlisted = new HashSet<string>(unlistedField == null ? new string[0] : ((IEnumerable)unlistedField.GetValue(null)).Cast<string>());
             var refDefs = ((IEnumerable)old.Settings.GetField("Table", All).GetValue(null)).Cast<object>().ToList();
             Func<object, string, object> got = (of, name) => of.GetType().GetField(name, All).GetValue(of);
             int same = 0;
@@ -480,7 +482,11 @@ public static class WsMenuCheck
                             // is still read and written; its row is what has gone, and its name is retired with its readers, removal-plan.md step 7.)
                             string rowKey = row == null ? null : (string)got(row, "Key");
                             FieldInfo oldMark = now.Def.GetField("ForOld", All);
-                            bool allowed = row == null || retired.Contains(rowKey)
+                            // (And since the menu was made anew, 18 December: a row whose setting this build still has a row for, under another
+                            // name or on another page (Settings.TableFaults and part 2 above see that it stands there), and a row taken out on
+                            // purpose whose setting is still read and written: Settings.Unlisted.)
+                            bool allowed = row == null || retired.Contains(rowKey) || unlisted.Contains(rowKey)
+                                || defs.Any(d => (string)got(d, "Key") == rowKey && Convert.ToString(got(d, "Row")) != "None")
                                 || oldMark != null && defs.Any(d => (string)got(d, "Key") == rowKey && (bool)oldMark.GetValue(d));
                             gone.Add(on[n].Name + ": " + label + (row == null ? "" : " (" + got(row, "Key") + ")"));
                             if (!allowed) { fine = false; Fault(on[n].Name + ": the row '" + label + "' (" + got(row, "Key") + ") is gone, and its name is not retired"); }

@@ -568,7 +568,6 @@ namespace WeatherSurfaces
                     "How long a flake lasts on the visor.");
             }
 
-
             if (rain)
             {
                 AddSection(ref y, "Rain: drops");
@@ -1000,7 +999,7 @@ namespace WeatherSurfaces
             MyGuiControlLabel fromViewLabel = Label("Wind from view", new Vector2(Left, y), 0.56f, "White");
             SetHint(fromViewLabel, "Sets the wind to blow the way you look. Only with wind AUTO off.");
             Add(fromViewLabel);
-            WsButton fromView = SmallButton(new Vector2(ButtonX, y), "Sets the wind to blow the way you look. Only with wind AUTO off.", 0.10f);
+            WsButton fromView = SmallButton(new Vector2(ButtonX - 0.012f, y), "Sets the wind to blow the way you look. Only with wind AUTO off.", 0.10f);
             fromView.Caption = "FROM VIEW";
             fromView.Plain = true;
             fromView.ButtonClicked += b =>

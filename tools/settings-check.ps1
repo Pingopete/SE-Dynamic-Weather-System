@@ -133,6 +133,30 @@ public static class WsSettingsCheck
         public string Text() { return (string)Serialize.Invoke(null, null); }
         public string Snap() { return (string)Snapshot.Invoke(null, null); }
 
+        // A reference from before 18 December is read as this build means its settings (Settings.Folds, Settings.AlwaysOn): after
+        // whatever it has read, the first of each folded pair is multiplied into the second and set to 1, and the switches that are
+        // always on now are on. Done after each time it reads a file or a preset (Read), as this build does it (Settings.AfterReading).
+        public bool Emulate;
+        public static readonly List<string[]> FoldFields = new List<string[]>();
+        public static readonly List<string> OnFields = new List<string>();
+        public object Read(MethodInfo reading, object on, object[] args)
+        {
+            object said = reading.Invoke(on, args);
+            Mean();
+            return said;
+        }
+
+        public void Mean()
+        {
+            if (!Emulate) return;
+            foreach (string[] f in FoldFields)
+            {
+                float by = (float)Fields[f[0]].GetValue(null);
+                if (by != 1f) { Fields[f[1]].SetValue(null, (float)Fields[f[1]].GetValue(null) * by); Fields[f[0]].SetValue(null, 1f); }
+            }
+            foreach (string f in OnFields) Fields[f].SetValue(null, true);
+        }
+
         // Every value that reading a settings file can change, by name.
         public Dictionary<string, object> Capture()
         {
@@ -291,6 +315,17 @@ public static class WsSettingsCheck
         foreach (object line in found) Fault("table: " + line);
         var defs = new List<object>();
         foreach (object def in (IEnumerable)tableField.GetValue(null)) defs.Add(def);
+        // (The folds and the switches always on, 18 December: a reference that has neither is read as this build means it. See Side.Mean.)
+        FieldInfo foldsAre = now.Settings.GetField("Folds", All), alwaysAre = now.Settings.GetField("AlwaysOn", All);
+        if (old != null && foldsAre != null && old.Settings.GetField("Folds", All) == null)
+        {
+            var fieldOf = new Dictionary<string, string>(StringComparer.Ordinal);
+            foreach (object def in defs) fieldOf[(string)Get(def, "Key")] = (string)Get(def, "Field");
+            foreach (string[] pair in (string[][])foldsAre.GetValue(null)) Side.FoldFields.Add(new[] { fieldOf[pair[0]], fieldOf[pair[1]] });
+            foreach (string key in (string[])alwaysAre.GetValue(null)) Side.OnFields.Add(fieldOf[key]);
+            old.Emulate = true;
+            Say("the reference is read as this build means it: folded " + Side.FoldFields.Count + " pairs (" + string.Join(", ", Side.FoldFields.ConvertAll(f => f[0] + " into " + f[1]).ToArray()) + "), always on " + string.Join(", ", Side.OnFields.ToArray()));
+        }
         Say("table: " + defs.Count + " settings; " + (_faults == before ? "no faults" : (_faults - before) + " faults"));
 
         // ---- 2. the table's copy of the menu's rows
@@ -305,11 +340,11 @@ public static class WsSettingsCheck
             {
                 now.Put(fresh);
                 File.WriteAllText(file, texts[i]);
-                now.Load.Invoke(null, null);
+                now.Read(now.Load, null, null);
                 string first = now.Text();
                 now.Put(fresh);
                 File.WriteAllText(file, first);
-                now.Load.Invoke(null, null);
+                now.Read(now.Load, null, null);
                 if (now.Text() != first) Fault(names[i] + ": what is written does not read back to the same");
             }
             Say("no reference build was given (-RefDll): reading and writing were not compared with an earlier build");
@@ -366,8 +401,8 @@ public static class WsSettingsCheck
 
         // The check must be able to fail: a file that sets something is seen to set it, in both builds.
         File.WriteAllText(file, "windSpeed=33\r\nskyShow=4\r\nmenuScroll3=12.5\r\n");
-        old.Load.Invoke(null, null);
-        now.Load.Invoke(null, null);
+        old.Read(old.Load, null, null);
+        now.Read(now.Load, null, null);
         foreach (Side side in new[] { old, now })
         {
             Dictionary<string, object> got = side.Capture();
@@ -399,6 +434,29 @@ public static class WsSettingsCheck
         }
         Say("known files: " + names.Length + ", each read four ways and saved and loaded as a preset");
 
+        // The folds by themselves, on the known files, against the reference as it reads them itself (not as this build means it):
+        // what is seen, the product of each pair, must be the same, and this build must hold the first of each pair at 1.
+        if (old.Emulate)
+            for (int i = 0; i < names.Length; i++)
+            {
+                old.Put(freshOld); now.Put(fresh);
+                File.WriteAllText(file, texts[i]);
+                MethodInfo raw = old.Load, reads = now.Load;
+                raw.Invoke(null, null);
+                reads.Invoke(null, null);
+                var said = new List<string>();
+                foreach (string[] f in Side.FoldFields)
+                {
+                    float a = (float)old.Fields[f[0]].GetValue(null), b = (float)old.Fields[f[1]].GetValue(null);
+                    float c = (float)now.Fields[f[0]].GetValue(null), d = (float)now.Fields[f[1]].GetValue(null);
+                    if (c != 1f || !Same(b * a, d)) Fault(names[i] + ": " + f[1] + " x " + f[0] + " is " + Show(b) + " x " + Show(a) + " in the reference and " + Show(d) + " x " + Show(c) + " in this build");
+                    said.Add(f[1] + " " + Show(d) + " (was " + Show(b) + " x " + Show(a) + ")");
+                }
+                foreach (string f in Side.OnFields)
+                    if (!(bool)old.Fields[f].GetValue(null)) said.Add(f + " was off, is on");
+                Say("  folded, " + names[i] + ": " + string.Join("; ", said.ToArray()));
+            }
+
         // Made-up files. Their names are every name either build writes, every name in a known file, and the old names.
         old.Put(freshOld); now.Put(fresh);
         foreach (string text in new[] { old.Text(), now.Text() })
@@ -422,8 +480,8 @@ public static class WsSettingsCheck
         // The first difference that is meant: the last page of the menu is remembered.
         old.Put(freshOld); now.Put(fresh);
         File.WriteAllText(file, "menuGroup=6\r\n");
-        old.Load.Invoke(null, null);
-        now.Load.Invoke(null, null);
+        old.Read(old.Load, null, null);
+        now.Read(now.Load, null, null);
         int oldPage = (int)old.Capture()["(menu) page"], nowPage = (int)now.Capture()["(menu) page"];
         Say("menuGroup=6 (the LIGHTING page): the reference opens on page " + oldPage + ", this build on page " + nowPage + (oldPage == nowPage ? "" : "  (a difference that is meant; made-up files never ask for a page past 5)"));
         if (nowPage != 6 || now.Text().IndexOf("menuGroup=6\r\n", StringComparison.Ordinal) < 0) Fault("this build does not remember the LIGHTING page");
@@ -431,8 +489,8 @@ public static class WsSettingsCheck
         // And the second: what the planet shows in false colour goes on past the seven views there were, into the conditions (ConditionViews.cs).
         old.Put(freshOld); now.Put(fresh);
         File.WriteAllText(file, "skyShow=12\r\n");
-        old.Load.Invoke(null, null);
-        now.Load.Invoke(null, null);
+        old.Read(old.Load, null, null);
+        now.Read(now.Load, null, null);
         int oldShow = (int)old.Capture()["SkyShow"], nowShow = (int)now.Capture()["SkyShow"];
         Say("skyShow=12 (a view of the conditions): the reference shows view " + oldShow + ", this build view " + nowShow + (oldShow == nowShow ? "" : "  (a difference that is meant; made-up files never ask for a view past 6)"));
         if (nowShow != 12 || now.Text().IndexOf("skyShow=12\r\n", StringComparison.Ordinal) < 0) Fault("this build does not remember the views of the conditions");
@@ -448,14 +506,14 @@ public static class WsSettingsCheck
             for (int n = 0; n <= 20; n++)
             {
                 File.WriteAllText(file, key + "=" + (was[0] + (was[1] - was[0]) * n / 20f).ToString("R", CultureInfo.InvariantCulture) + "\r\n");
-                old.Load.Invoke(null, null); now.Load.Invoke(null, null);
+                old.Read(old.Load, null, null); now.Read(now.Load, null, null);
                 if (LineOf(old.Text(), key) != LineOf(now.Text(), key)) Fault(key + " inside the reference's range: reference " + LineOf(old.Text(), key) + ", this build " + LineOf(now.Text(), key));
             }
 
             foreach (float[] ask in new[] { new[] { was[1] + (max - was[1]) * 0.5f, was[1] + (max - was[1]) * 0.5f }, new[] { max, max }, new[] { max * 10f + 1f, max }, new[] { min - 1f, min } })
             {
                 File.WriteAllText(file, key + "=" + ask[0].ToString("R", CultureInfo.InvariantCulture) + "\r\n");
-                now.Load.Invoke(null, null);
+                now.Read(now.Load, null, null);
                 string wrote = LineOf(now.Text(), key), must = key + "=" + ask[1].ToString("0.####", CultureInfo.InvariantCulture);
                 if (wrote != must) Fault("a file with " + key + "=" + ask[0].ToString("R", CultureInfo.InvariantCulture) + " is written as " + wrote + " and not " + must);
             }
@@ -469,7 +527,7 @@ public static class WsSettingsCheck
             now.Put(fresh);
             string builtIn = LineOf(now.Text(), key);
             File.WriteAllText(file, key + "=" + (builtIn == key + "=1" ? "0" : "1") + "\r\n");
-            now.Load.Invoke(null, null);
+            now.Read(now.Load, null, null);
             string set = LineOf(now.Text(), key);
             foreach (string higher in new[] { "2", "100000" })
             {
@@ -478,13 +536,13 @@ public static class WsSettingsCheck
                     break;
                 now.Put(fresh);
                 File.WriteAllText(file, key + "=" + higher + "\r\n");
-                now.Load.Invoke(null, null);
+                now.Read(now.Load, null, null);
                 set = LineOf(now.Text(), key);
             }
 
             now.Put(fresh);
             File.WriteAllText(file, set + "\r\n");
-            now.Load.Invoke(null, null);
+            now.Read(now.Load, null, null);
             string again = LineOf(now.Text(), key);
             Say("added name, by itself: built in " + builtIn + "; set by a file and written " + set + "; read back and written " + again);
             if (set == builtIn) Fault("setting " + key + " by a file changes nothing");
@@ -519,14 +577,14 @@ public static class WsSettingsCheck
         Dictionary<string, object> was = now.Capture();
         if (mode == 1)
         {
-            old.Restore.Invoke(null, new object[] { text });
-            now.Restore.Invoke(null, new object[] { text });
+            old.Read(old.Restore, null, new object[] { text });
+            now.Read(now.Restore, null, new object[] { text });
         }
         else
         {
             File.WriteAllText(file, text);
-            old.Load.Invoke(null, null);
-            now.Load.Invoke(null, null);
+            old.Read(old.Load, null, null);
+            now.Read(now.Load, null, null);
         }
 
         Compare(old, now, common, name + ", " + way, text);
@@ -621,8 +679,8 @@ public static class WsSettingsCheck
     static void Presets(Side old, Side now, Dictionary<string, object> freshOld, Dictionary<string, object> fresh, List<string> common, string name, string text)
     {
         old.Put(freshOld); now.Put(fresh);
-        old.Restore.Invoke(null, new object[] { text });
-        now.Restore.Invoke(null, new object[] { text });
+        old.Read(old.Restore, null, new object[] { text });
+        now.Read(now.Restore, null, new object[] { text });
         string path = Path.Combine(Path.Combine(Path.Combine(_work, "WeatherSurfaces"), "presets"), "check.txt");
         byte[][] saved = new byte[2][];
         string[] said = new string[2];
@@ -637,7 +695,7 @@ public static class WsSettingsCheck
         saved[1] = Without(_wider, Without(_added, saved[1]));
         if (saved[0] == null || saved[1] == null || !Equal(saved[0], saved[1]) || said[0] != said[1]) Fault(name + ": the preset saved is not the same file (" + said[0] + " / " + said[1] + ")");
         old.Put(freshOld); now.Put(fresh);
-        string a = (string)old.LoadPreset.Invoke(null, new object[] { "check" }), b = (string)now.LoadPreset.Invoke(null, new object[] { "check" });
+        string a = (string)old.Read(old.LoadPreset, null, new object[] { "check" }), b = (string)now.Read(now.LoadPreset, null, new object[] { "check" });
         if (a != b || a.IndexOf("Preset loaded", StringComparison.Ordinal) < 0) Fault(name + ": loading the preset said '" + a + "' in the reference and '" + b + "' in this build");
         Compare(old, now, common, name + ", saved as a preset and loaded", text);
         if (File.Exists(path)) File.Delete(path);
