@@ -25,9 +25,24 @@ namespace WeatherSurfaces
         private static readonly Vector2 HintPad = new Vector2(0.005f, 0.002f);
         private const float HintBorder = 0.003f;
 
-        // The room a hint's text has on the screen as it is now (both ways, in the menu's measure), which the hints were last
-        // wrapped for. When the screen changes while the menu is open the page is laid out again, and its hints with it.
-        private static Vector2 _hintRoomUsed;
+        // The screen the hints were last wrapped for (see HintScreen). When the screen changes while the menu is open the page
+        // is laid out again, and its hints with it.
+        private static Vector4 _hintRoomUsed;
+
+        // What a hint's wrapping goes by: the room it has (both ways, in the menu's measure) and how large its letters are in that
+        // measure. Two screens with the same room can still have letters of different sizes in it: 1024 x 768 and 1280 x 1024.
+        internal static Vector4 HintScreen()
+        {
+            Vector2 room = HintRoom(), letters = Measure("abcdefghijklmnopqrstuvwxyz", Language());
+            return new Vector4(room.X, room.Y, letters.X, letters.Y);
+        }
+
+        // (The game's letters are larger in some languages. Before a language is loaded it says 0: then as in English.)
+        private static float Language()
+        {
+            float language = new MyColoredText(string.Empty, null, null, HintFont, 1f).ScaleWithLanguage;
+            return language > 0f ? language : 1f;
+        }
 
         // The room a hint's text has: the smaller of the two rectangles the game keeps a hint in (which one it uses depends on
         // a switch of its own), less the box's border and its distance from the screen's edge. Zero where the game has no
@@ -55,8 +70,32 @@ namespace WeatherSurfaces
         internal static MyToolTips WrappedHint(string text)
         {
             Vector2 room = HintRoom();
-            _hintRoomUsed = room;
-            float language = new MyColoredText(string.Empty, null, null, HintFont, 1f).ScaleWithLanguage;
+            float language = Language();
+            Vector4 screen = HintScreen();
+            _hintRoomUsed = screen;
+            // (A page is laid out anew at every change of page: what was wrapped for this screen and language is kept.)
+            if (screen != _wrappedFor)
+            {
+                Wrapped.Clear();
+                _wrappedFor = screen;
+            }
+            KeyValuePair<string, float> kept;
+            if (!Wrapped.TryGetValue(text, out kept))
+            {
+                kept = Fit(text, room, language);
+                Wrapped[text] = kept;
+            }
+            var tips = new MyToolTips();
+            tips.AddToolTip(kept.Key, kept.Value, HintFont);
+            return tips;
+        }
+
+        private static readonly Dictionary<string, KeyValuePair<string, float>> Wrapped = new Dictionary<string, KeyValuePair<string, float>>();
+        private static Vector4 _wrappedFor;
+
+        // The text wrapped for the room, and the size of its letters.
+        private static KeyValuePair<string, float> Fit(string text, Vector2 room, float language)
+        {
             string wrapped = text;
             float scale = HintScale;
             for (; ; scale -= 0.05f)
@@ -76,9 +115,7 @@ namespace WeatherSurfaces
                 if (Measure(wrapped, size).Y <= room.Y || scale - 0.05f < HintSmallest - 1e-4f)
                     break;
             }
-            var tips = new MyToolTips();
-            tips.AddToolTip(wrapped, scale, HintFont);
-            return tips;
+            return new KeyValuePair<string, float>(wrapped, scale);
         }
 
         // The text broken at spaces into lines no wider than `wide`, each paragraph (a line of its own in the text) by itself. A

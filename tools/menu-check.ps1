@@ -269,6 +269,16 @@ public static class WsMenuCheck
         MethodInfo name = hash.GetMethod("GetOrCompute", new[] { typeof(string) });
         foreach (string called in new[] { "White", "Blue", "Red", "Green" }) fonts[name.Invoke(null, new object[] { called })] = one;
         _measure = manager.GetMethod("MeasureString", new[] { typeof(string), typeof(string), typeof(float) });
+        Language(1f);
+    }
+
+    // How much larger than in English the game's language has its letters (MyLanguage.LanguageTextScale: 0 here, where no
+    // language was ever loaded). A hint's letters are that much larger.
+    static void Language(float scale)
+    {
+        Type language = Assembly.LoadFrom(Path.Combine(_bin, "VRage.Game.dll")).GetType("VRage.Game.Localization.MyLanguage", true);
+        object one = language.GetProperty("Instance", All).GetValue(null, null);
+        one.GetType().GetProperty("LanguageTextScale", All).GetSetMethod(true).Invoke(one, new object[] { scale });
     }
 
     static MethodInfo _measure;
@@ -548,8 +558,14 @@ public static class WsMenuCheck
         int boxes = 0, lines = 0, most = 0, shrunk = 0, offNow = 0, offRef = 0, refBoxes = 0;
         float widest = 0f, tallest = 0f, refWidest = 0f;
         string longest = null;
-        for (int s = 0; s < Screens.GetLength(0); s++)
+        var widened = new SortedSet<string>();
+        var each = new List<string>();
+        for (int pass = 0; pass < 2 * Screens.GetLength(0); pass++)
         {
+            // (Each screen twice: in English, and with letters 1.4 times as large, as the largest of the game's languages has them or more.)
+            int s = pass % Screens.GetLength(0);
+            float letters = pass < Screens.GetLength(0) ? 1f : 1.4f;
+            Language(letters);
             int sx = Screens[s, 0], sy = Screens[s, 1];
             bool triple = Screens[s, 2] == 1;
             float[] room = Room(sx, sy, triple);
@@ -557,6 +573,9 @@ public static class WsMenuCheck
             try
             {
                 List<Page> pages = AllOf(now, true);
+                List<Item> mine = pages.SelectMany(p => p.Items).Where(i => i.Help != null).ToList(), theirs = old == null ? null : AllOf(old, true).SelectMany(p => p.Items).Where(i => i.Help != null).ToList();
+                each.Add(sx + " x " + sy + (triple ? " (three)" : "") + (letters > 1f ? " larger letters" : "") + ": at the most " + mine.Max(i => i.Help.Split('\n').Length) + " lines, " + N(mine.Max(i => i.HelpW) + 0.01f) + " x " + N(mine.Max(i => i.HelpH) + 0.004f)
+                    + " of " + N(room[0]) + " x " + N(room[1]) + (theirs == null ? "" : "; the reference: " + theirs.Count(i => i.HelpW + 0.01f > room[0] + 1e-4f || i.HelpH + 0.004f > room[1] + 1e-4f) + " of " + theirs.Count + " off the screen, the widest " + N(theirs.Max(i => i.HelpW) + 0.01f)));
                 foreach (Page page in pages)
                     foreach (Item i in page.Items.Where(i => i.Help != null))
                     {
@@ -565,19 +584,21 @@ public static class WsMenuCheck
                         float w = i.HelpW + 0.010f, h = i.HelpH + 0.004f;
                         int count = text.Split('\n').Length;
                         lines += count;
-                        if (count > most) { most = count; longest = text; }
+                        if (count > most && letters == 1f) { most = count; longest = text; }
                         widest = Math.Max(widest, w); tallest = Math.Max(tallest, h);
                         if (i.HelpScale < 0.699f) shrunk++;
                         if (w > room[0] + 1e-4f || h > room[1] + 1e-4f)
                         {
                             offNow++;
-                            Fault(sx + " x " + sy + (triple ? " (three screens)" : "") + ", " + page.Name + ": the hint of " + i + " is " + N(w) + " x " + N(h) + " and the screen has room for " + N(room[0]) + " x " + N(room[1]));
+                            Fault(sx + " x " + sy + (triple ? " (three screens)" : "") + (letters > 1f ? ", larger letters" : "") + ", " + page.Name + ": the hint of " + i + " is " + N(w) + " x " + N(h) + " and the screen has room for " + N(room[0]) + " x " + N(room[1]));
                         }
                         foreach (string line in text.Split('\n'))
                         {
-                            float lw = Measure(line, i.HelpScale)[0];
-                            if (lw > Math.Min(wide, room[0]) + 1e-4f && line.Trim().IndexOf(' ') >= 0)
-                                Fault(sx + " x " + sy + ", " + page.Name + ": a line of the hint of " + i + " is " + N(lw) + " wide: " + line);
+                            float lw = Measure(line, i.HelpScale * letters)[0];
+                            // (A hint too tall for the screen at its usual width is made wider, up to the screen's width: see WsMenu.WrappedHint.)
+                            if (lw > wide + 1e-4f && line.Trim().IndexOf(' ') >= 0) widened.Add(sx + " x " + sy + (letters > 1f ? ", larger letters" : "") + ": " + page.Name + " '" + i.Text + "'");
+                            if (lw > room[0] + 1e-4f && line.Trim().IndexOf(' ') >= 0)
+                                Fault(sx + " x " + sy + (letters > 1f ? ", larger letters" : "") + ", " + page.Name + ": a line of the hint of " + i + " is " + N(lw) + " wide: " + line);
                         }
                     }
                 if (old != null)
@@ -589,7 +610,7 @@ public static class WsMenuCheck
                             refWidest = Math.Max(refWidest, w);
                             if (w > room[0] + 1e-4f || h > room[1] + 1e-4f) offRef++;
                         }
-                if (_pictures != null && sx == 3840 && sy == 2160)
+                if (_pictures != null && sx == 3840 && sy == 2160 && letters == 1f)
                 {
                     Directory.CreateDirectory(_pictures);
                     Sheet(pages, Path.Combine(_pictures, "hint-4k-this.png"), sx, sy);
@@ -598,9 +619,12 @@ public static class WsMenuCheck
             }
             finally { Unscreen(was); }
         }
-        Say("hints on " + Screens.GetLength(0) + " screens (3840 x 2160 among them): " + boxes + " hints, " + lines + " lines in all, at the most " + most + " lines; the widest box "
+        Language(1f);
+        Say("hints on " + Screens.GetLength(0) + " screens (3840 x 2160 among them), in English and with letters 1.4 times as large: " + boxes + " hints, " + lines + " lines in all, at the most " + most + " lines; the widest box "
             + N(widest) + " and the tallest " + N(tallest) + " (a 16:9 screen has room for 1.327 x 0.994); off the screen " + offNow + "; with smaller letters to fit " + shrunk
             + (old != null ? "; the reference: " + refBoxes + " hints, the widest " + N(refWidest) + ", off the screen " + offRef : ""));
+        foreach (string one in each) Say("    " + one);
+        Say("    made wider than " + N(wide) + " to fit the screen's height: " + (widened.Count == 0 ? "none" : widened.Count + ": " + string.Join("; ", widened.ToArray())));
         if (longest != null) Say("    the hint with the most lines:\n    " + longest.Replace("\n", "\n    "));
     }
 

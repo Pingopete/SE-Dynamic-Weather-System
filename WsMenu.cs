@@ -1348,10 +1348,10 @@ namespace WeatherSurfaces
 
             // A different page was asked for, or the material was changed from outside (a chat command), or the screen changed
             // size, which the hints were wrapped for.
-            if (_rebuild || HintRoom() != _hintRoomUsed)
+            if (_rebuild || HintScreen() != _hintRoomUsed)
             {
                 _rebuild = false;
-                _hintRoomUsed = HintRoom();
+                _hintRoomUsed = HintScreen();
                 WsSlider.LetGo();
                 RecreateControls(false);
                 return result;
