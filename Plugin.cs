@@ -98,7 +98,7 @@ namespace WeatherSurfaces
 
         public void Update()
         {
-            Diag.Tick();
+            Diag.Tick(InWorld());
             Perf.UpdateMark();
             long updateStarted = Perf.Now();
 
@@ -127,17 +127,21 @@ namespace WeatherSurfaces
             long t = Perf.Now();
             WeatherState.UpdateFromGame();
             Perf.Took("game: weather readings", t);
+            Diag.Game.At("Scene.Update");
             t = Perf.Now();
             Scene.Update();
             Perf.Took("game: scene (all of it)", t);
+            Diag.Game.At("Visor.UpdateGame");
             t = Perf.Now();
             Visor.UpdateGame();
             Perf.Took("game: visor", t);
+            Diag.Game.At("WeatherMap.Update, StockWeather, CloudShowers");
             t = Perf.Now();
             WeatherMap.Update();
             StockWeather.Update();
             CloudShowers.Update();
             Perf.Took("game: weather model", t);
+            Diag.Game.At("GroundRecord.Update, rain over ground and blocks, drips, lamps");
             t = Perf.Now();
             GroundRecord.Update();
             Perf.Took("game: ground record", t);
@@ -164,6 +168,7 @@ namespace WeatherSurfaces
             Perf.GameSpent(updateStarted);
             // Last, so that nothing of it is counted: the test that runs by itself. (One flag, in every game that is not one.)
             GameTest.Update();
+            Diag.Game.At("Plugin.Update", true);
         }
 
         // Alt+W toggles the menu. Only while in a world, and only when the game itself has focus (or the menu is
@@ -328,6 +333,19 @@ namespace WeatherSurfaces
             {
                 // (Whatever went wrong above, what was left is still sent: each thing in it stands by itself.)
                 ReloadRecord.Send();
+            }
+        }
+
+        // For the hang recorder: whether a world is loaded and running (a stall before that is loading, counted apart).
+        private static bool InWorld()
+        {
+            try
+            {
+                return Sandbox.Game.World.MySession.Static != null && Sandbox.Game.World.MySession.Static.Ready;
+            }
+            catch
+            {
+                return false;
             }
         }
 

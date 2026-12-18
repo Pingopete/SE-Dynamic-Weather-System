@@ -91,7 +91,10 @@ namespace WeatherSurfaces
         {
             while (generation == _generation)
                 if (!Round(generation) && !Turn(generation))
+                {
+                    Diag.Weather.At("resting");
                     _time.Rest(8);
+                }
         }
 
         // The weather is there (run in, or taken up again): it is given out, and its clock begins to be shown at the present it has.
@@ -135,8 +138,10 @@ namespace WeatherSurfaces
             {
                 if (_worksSince == 0L)
                     _worksSince = now;
+                Diag.Weather.At("WeatherMap.Round: waiting for Stepping");
                 lock (Stepping)
                 {
+                    Diag.Weather.At("WeatherMap.Step");
                     Paced(speed);
                     Told(shown, Eased(speed));
                     Step();
@@ -173,7 +178,9 @@ namespace WeatherSurfaces
             if (generation == _generation && (news && now - _handed >= second / 5 || now - _handed > second / 2))
             {
                 _handed = now;
+                Diag.Weather.At("WeatherMap.HandOver");
                 HandOver();
+                Diag.Weather.At("WeatherMap.HandOver", true);
                 _time.Handed();
                 now = _time.Now;
                 if (_worksSince != 0L)

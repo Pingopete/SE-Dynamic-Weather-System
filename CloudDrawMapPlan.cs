@@ -336,6 +336,7 @@ namespace WeatherSurfaces
         public void Plan(in View v, double work)
         {
             long t0 = Stopwatch.GetTimestamp();
+            Diag.Draw.At("MapPlan.Plan: walk");
             // (A long flight over many places at fine levels: the shapes of the trees are begun again, like a cut.)
             if (_nodes.Count > 300000) Forget();
             _frame++;
@@ -392,12 +393,30 @@ namespace WeatherSurfaces
             NetLeaves = _want.Count - before;
 
             long t1 = Stopwatch.GetTimestamp();
+            Diag.Draw.At("MapPlan.Plan: choose");
             Choose(work);
             Steer(dt, work);
             long t2 = Stopwatch.GetTimestamp();
+            Diag.Draw.At("MapPlan.Plan: records");
             Lay();
             long t3 = Stopwatch.GetTimestamp();
+            Diag.Draw.At("MapPlan.Plan", true);
             Phases = string.Format(CultureInfo.InvariantCulture, "walk {0:0.000}, choose {1:0.000}, records {2:0.000} ms", (t1 - t0) * 1000.0 / Stopwatch.Frequency, (t2 - t1) * 1000.0 / Stopwatch.Frequency, (t3 - t2) * 1000.0 / Stopwatch.Frequency) + ChooseSplit;
+            SayIfLong(t0, t3);
+        }
+
+        // A plan over 50 ms (it is on the drawing thread, every frame): written to the log with how big the trees are, at most once a minute.
+        // (On 17 December the freeze caught the drawing thread here, 15 levels down the net's walk.)
+        private static long _saidLong;
+
+        private void SayIfLong(long t0, long t3)
+        {
+            double ms = (t3 - t0) * 1000.0 / Stopwatch.Frequency;
+            if (ms <= 50.0 || (_saidLong != 0 && t3 - _saidLong < 60 * Stopwatch.Frequency))
+                return;
+            _saidLong = t3;
+            Plugin.Log(string.Format(CultureInfo.InvariantCulture, "Cloud map plan took {0:0.0} ms on the drawing thread: {1} nodes kept, {2} walked this frame, {3} leaves wanted (ball {4}, directions {5}, net {6}), {7} photographs kept, levels: directions {8}, net {9}. {10}",
+                ms, _nodes.Count, Walked, _want.Count, BallLeaves, DirectionLeaves, NetLeaves, _shots.Count, DirectionLevel, NetLevel, Phases));
         }
 
         // T and `fine` follow what the photographs do, slowly: T by the middle age of the photographs of the leaves in view,

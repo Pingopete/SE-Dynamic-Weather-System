@@ -1,7 +1,9 @@
 using System;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Globalization;
+using System.IO;
 using System.Linq;
 using System.Text;
 using System.Threading;
@@ -14,94 +16,129 @@ namespace WeatherSurfaces
     ///   - A short in-memory list of the last things the plugin did (menu clicks, commands,
     ///     shader steps, mapping passes). It costs almost nothing and is only written out when
     ///     something goes wrong.
-    ///   - A stall check on the game thread: when the gap between two updates is long, the gap
-    ///     and that list go to the game log.
-    ///   - A watchdog thread: when the game thread has been stuck for several seconds it logs
-    ///     what that thread is doing right then, so a hard hang still leaves an answer behind.
-    ///   - From a second into such a gap the same thread looks twice a second at what the DRAWING thread is doing, and
-    ///     writes down at the end what it was mostly seen in: the long hangs on going to another place (16 December, 26 and
-    ///     41 s) had the game thread only waiting for that one.
+    ///   - Trails: the game thread, the drawing thread and the weather's stepping thread each write where they are as they
+    ///     enter the big steps of the plugin (Trail.At: two writes into a small ring, no lock). Nobody is ever stopped to be
+    ///     looked at. (Until 17 December the watchdog took stacks by Thread.Suspend; at 20:43 it suspended the drawing thread
+    ///     in the middle of the cloud map's plan and never came back from reading its stack, and a one-second stall became a
+    ///     freeze for good: docs-research/refactor/hangs/2026-12-17-2043-threads.txt.)
+    ///   - A watchdog thread. Each time the game thread stops updating is a "spell". From a second into a spell the
+    ///     watchdog notes twice a second where the drawing thread's trail stands; from five seconds it writes the three
+    ///     trails, the frames begun and the memory, again while the spell lasts; and when the game updates again it writes
+    ///     one line with how long the spell was (a short one gets the recent plugin activity with it).
+    ///   - What is said is counted per spell, and the spells are counted per load, with loading (no world yet at the
+    ///     last update) and play counted apart: on 17 December the 82-s world load spent the old per-session count.
+    ///   - A spell of play that reaches five seconds is also written straight to a file of its own,
+    ///     %APPDATA%\SpaceEngineers\WeatherSurfaces\hang-&lt;time&gt;.txt (a loading spell only from two minutes on), in
+    ///     case it is the game log that is locked; the game log itself is written from a thread of its own, so the
+    ///     watchdog never waits on it.
     ///
-    /// Everything lands in the normal game log with the [WeatherSurfaces] tag.
+    /// While the game runs well this costs one comparison per update, a few trail writes per frame and a look at a clock
+    /// twice a second.
     /// </summary>
     internal static class Diag
     {
         private const int Capacity = 40;
-        private const double StallSeconds = 1.5;       // gaps longer than this are logged once they end
-        private const double HangSeconds = 5.0;        // stuck this long: log the game thread's stack now
-        private const int MaxReports = 25;             // per load, so a bad session cannot flood the log
+        private const double StallSeconds = 1.5;       // spells longer than this get their end line
+        private const double HangSeconds = 5.0;        // stuck this long: the trails are written
+        private const double SeenFrom = 1.0;           // from this far into a spell the drawing thread's trail is sampled
+
+        // Per spell: hang reports at 5, 25, 45, 65, 85 s, then every minute, at most this many. Its end line always.
+        private const int ReportsPerSpell = 9;
+        private const int SeenMost = 400;              // samples of the drawing trail per spell
+        // Per load, play and loading apart: spells that reach five seconds, and shorter stalls (one line each).
+        private const int PlayHangSpells = 30, LoadHangSpells = 12;
+        private const int PlayStalls = 40, LoadStalls = 15;
+        private const double FileLoadingFrom = 120.0;  // a loading spell writes its file only past this
 
         private static readonly object Sync = new object();
         private static readonly string[] Ring = new string[Capacity];
         private static int _next;
 
-        private static Thread _gameThread;
         private static Thread _watchdog;
         private static volatile bool _stop;
         private static long _lastTick;
-        private static int _reports;
-        private static int _stackLoggedForTick;
-        private static long _lastStackTicks;
+        private static volatile bool _inWorld;           // as of the last update
+        private static int _hitchLoggedForTick;
 
-        // ---- the drawing thread during a gap (the watchdog's own, but for the two that Drawing writes) ----
-        private const double SeenFrom = 1.0;            // seconds into a gap
-        private const int SeenMost = 400, SeenReports = 12;
-        private static volatile Thread _drawing;
+        // Gaps that ended, put down by the game thread (only gaps of a second and a half or more), said by the watchdog.
+        private static readonly ConcurrentQueue<KeyValuePair<long, double>> Ended = new ConcurrentQueue<KeyValuePair<long, double>>();
+
+        /// <summary>Where the hang files go. (A check outside the game points it somewhere else.)</summary>
+        internal static string HangFolder = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "SpaceEngineers", "WeatherSurfaces");
+
+        // ---- trails ----
+
+        /// <summary>
+        /// Where one thread is: the last steps it entered, with when. Written by that thread only, read by the watchdog
+        /// without a lock (a torn read costs a wrong age on one line, nothing else).
+        /// </summary>
+        internal sealed class Trail
+        {
+            private const int Size = 16;
+            public readonly string Name;
+            private readonly string[] _where = new string[Size];
+            private readonly long[] _at = new long[Size];
+            private readonly bool[] _done = new bool[Size];
+            private int _next;
+
+            public Trail(string name)
+            {
+                Name = name;
+            }
+
+            /// <summary>Entering `where` (a literal: nothing is made), or with done, having finished it. The same again only moves its time.</summary>
+            public void At(string where, bool done = false)
+            {
+                int n = _next, last = (n - 1) & (Size - 1);
+                long now = Stopwatch.GetTimestamp();
+                if (n > 0 && ReferenceEquals(_where[last], where) && _done[last] == done)
+                {
+                    Volatile.Write(ref _at[last], now);
+                    return;
+                }
+
+                _at[n & (Size - 1)] = now;
+                _where[n & (Size - 1)] = where;
+                _done[n & (Size - 1)] = done;
+                Volatile.Write(ref _next, n + 1);
+            }
+
+            /// <summary>The last step (only during a spell: it makes a string).</summary>
+            public string Last
+            {
+                get
+                {
+                    int n = Volatile.Read(ref _next);
+                    return n == 0 ? null : (_done[(n - 1) & (Size - 1)] ? "done: " : "") + _where[(n - 1) & (Size - 1)];
+                }
+            }
+
+            /// <summary>The trail, oldest first, each with how long ago it was entered.</summary>
+            public string Tell(int most)
+            {
+                int n = Volatile.Read(ref _next);
+                if (n == 0)
+                    return "  The " + Name + " has written nothing yet.";
+                long now = Stopwatch.GetTimestamp();
+                var sb = new StringBuilder();
+                sb.Append("  The ").Append(Name).AppendLine(", the last steps it entered (seconds ago):");
+                for (int i = Math.Max(0, n - Math.Min(most, Size)); i < n; i++)
+                    sb.Append("    ").Append(((now - Volatile.Read(ref _at[i & (Size - 1)])) / (double)Stopwatch.Frequency).ToString("0.000", CultureInfo.InvariantCulture).PadLeft(9))
+                        .Append(_done[i & (Size - 1)] ? "  done: " : "  ").AppendLine(_where[i & (Size - 1)]);
+                return sb.ToString().TrimEnd();
+            }
+        }
+
+        /// <summary>The game thread (Plugin.Update), the drawing thread (each frame of the plugin's drawing), the weather's stepping thread.</summary>
+        public static readonly Trail Game = new Trail("game thread"), Draw = new Trail("drawing thread"), Weather = new Trail("weather stepping thread");
+
         private static long _drawn;                     // frames begun
-        private static readonly Dictionary<string, int> SeenIn = new Dictionary<string, int>(), SeenAt = new Dictionary<string, int>();
-        private static int _seen, _seenReports, _collections;
-        private static long _seenTick, _seenDrawn, _seenMemory;
 
         /// <summary>The drawing thread, as a frame begins.</summary>
         public static void Drawing()
         {
-            if (!ReferenceEquals(_drawing, Thread.CurrentThread))
-                _drawing = Thread.CurrentThread;
             Interlocked.Increment(ref _drawn);
-        }
-
-        // One look at the drawing thread while the game thread is in a gap; and when the gap is over, what was seen.
-        private static void SeeDrawing(double stuck)
-        {
-            long tick = Interlocked.Read(ref _lastTick);
-            if (_seen > 0 && tick != _seenTick)
-                SaySeen();
-            if (stuck < SeenFrom || tick == 0 || _drawing == null || _seen >= SeenMost || _seenReports >= SeenReports)
-                return;
-
-            if (_seen == 0)
-            {
-                _seenTick = tick;
-                _seenDrawn = Interlocked.Read(ref _drawn);
-                _seenMemory = GC.GetTotalMemory(false);
-                _collections = GC.CollectionCount(2);
-            }
-
-            _seen++;
-            string[] frames = CaptureStack(_drawing, 60).Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries);
-            string at = string.Join("\n", frames.Take(12));
-            SeenAt[at] = SeenAt.TryGetValue(at, out int times) ? times + 1 : 1;
-            foreach (string frame in frames.Distinct())
-                SeenIn[frame] = SeenIn.TryGetValue(frame, out times) ? times + 1 : 1;
-        }
-
-        private static void SaySeen()
-        {
-            var inv = CultureInfo.InvariantCulture;
-            var sb = new StringBuilder();
-            sb.Append("What the drawing thread did while the game thread waited: looked at ").Append(_seen).Append(" times; it began ")
-                .Append(Interlocked.Read(ref _drawn) - _seenDrawn).Append(" frames meanwhile; managed memory ").Append((_seenMemory / 1048576.0).ToString("0", inv)).Append(" -> ")
-                .Append((GC.GetTotalMemory(false) / 1048576.0).ToString("0", inv)).Append(" MB, ").Append(GC.CollectionCount(2) - _collections).AppendLine(" full collections.");
-            sb.AppendLine("  In how many of those looks each of these was on its stack:");
-            foreach (var one in SeenIn.OrderByDescending(o => o.Value).Take(40))
-                sb.Append("    ").Append((100.0 * one.Value / _seen).ToString("0", inv).PadLeft(4)).Append(" %  ").AppendLine(one.Key.Trim());
-            foreach (var one in SeenAt.OrderByDescending(o => o.Value).Take(3))
-                sb.Append("  Seen ").Append(one.Value).AppendLine(" times at:").AppendLine(one.Key);
-            _seen = 0;
-            _seenReports++;
-            SeenIn.Clear();
-            SeenAt.Clear();
-            Plugin.Log(sb.ToString().TrimEnd());
+            Draw.At("frame begun (ShelterFeed.OnFrame)");
         }
 
         /// <summary>Notes that something happened. Safe from any thread.</summary>
@@ -117,11 +154,12 @@ namespace WeatherSurfaces
 
         public static void Start()
         {
-            _gameThread = Thread.CurrentThread;
             _stop = false;
             Interlocked.Exchange(ref _lastTick, Stopwatch.GetTimestamp());
             _watchdog = new Thread(Watch) { IsBackground = true, Name = "Weather Surfaces watchdog" };
             _watchdog.Start();
+            _writer = new Thread(WriteLog) { IsBackground = true, Name = "Weather Surfaces watchdog log" };
+            _writer.Start();
         }
 
         public static void Stop()
@@ -129,21 +167,18 @@ namespace WeatherSurfaces
             _stop = true;
         }
 
-        /// <summary>Game thread, every update.</summary>
-        public static void Tick()
+        /// <summary>Game thread, every update; inWorld: a world is loaded and running.</summary>
+        public static void Tick(bool inWorld)
         {
             long now = Stopwatch.GetTimestamp();
             long last = Interlocked.Exchange(ref _lastTick, now);
-            _stackLoggedForTick = 0;
+            _inWorld = inWorld;
             _hitchLoggedForTick = 0;
+            Game.At("Plugin.Update begun");
 
-            double gap = (now - last) / (double)Stopwatch.Frequency;
-            if (gap < StallSeconds || last == 0 || _reports >= MaxReports)
+            if (last == 0 || now - last < (long)(StallSeconds * Stopwatch.Frequency))
                 return;
-
-            _reports++;
-            Plugin.Log("The game thread stalled for " + gap.ToString("0.0", CultureInfo.InvariantCulture)
-                + " s (between two plugin updates). Recent plugin activity, oldest first:\n" + Dump());
+            Ended.Enqueue(new KeyValuePair<long, double>(last, (now - last) / (double)Stopwatch.Frequency));
         }
 
         public static string Dump()
@@ -162,6 +197,29 @@ namespace WeatherSurfaces
             return sb.Length == 0 ? "    (nothing recorded)" : sb.ToString().TrimEnd();
         }
 
+        // ---- one spell: the game thread not updating since Start (the watchdog's own) ----
+        private sealed class Spell
+        {
+            public long Start;                  // the last update before it
+            public bool Loading;                // no world at that update
+            public DateTime Began;
+            public long Drawn;                  // frames begun by then
+            public long Managed;
+            public int Collections;
+            public int Reports;
+            public bool Counted;                // against the per-load count of hang spells
+            public double LastReport;           // seconds into the spell
+            public string File;                 // once it is being written to
+            public StringBuilder Kept;          // what was said, for a file not yet begun
+            public int Seen;
+            public readonly Dictionary<string, int> SeenAt = new Dictionary<string, int>();
+        }
+
+        private static Spell _spell;
+        private static int _playHangs, _loadHangs, _playStalls, _loadStalls;
+        private const int MaxHitches = 8;
+        private static int _hitches;
+
         private static void Watch()
         {
             try
@@ -170,97 +228,214 @@ namespace WeatherSurfaces
                 {
                     // Looking every 20 ms while hitches are being hunted (a few are caught, then it
                     // goes back to twice a second).
-                    bool hunting = Perf.Enabled && _hitchStacks < MaxHitchStacks;
+                    bool hunting = Perf.Enabled && _hitches < MaxHitches;
                     Thread.Sleep(hunting ? 20 : 500);
                     if (_stop)
                         return;
 
-                    double stuck = (Stopwatch.GetTimestamp() - Interlocked.Read(ref _lastTick)) / (double)Stopwatch.Frequency;
-                    SeeDrawing(stuck);
+                    long tick = Interlocked.Read(ref _lastTick);
+                    while (Ended.TryDequeue(out var ended))
+                        End(ended.Key, ended.Value);
+                    if (_spell != null && _spell.Start != tick)
+                        End(_spell.Start, -1);          // (over before a second and a half; nothing to say)
+                    if (tick == 0)
+                        continue;
 
-                    // A short stall: what is the game thread doing 90 ms into an update that should take 16?
-                    if (hunting && stuck > 0.09 && stuck < 1.0 && _hitchLoggedForTick == 0 && Interlocked.Read(ref _lastTick) != 0)
+                    double stuck = (Stopwatch.GetTimestamp() - tick) / (double)Stopwatch.Frequency;
+
+                    // A short stall: where is the game thread 90 ms into an update that should take 16?
+                    if (hunting && stuck > 0.09 && stuck < 1.0 && _hitchLoggedForTick == 0)
                     {
                         _hitchLoggedForTick = 1;
-                        _hitchStacks++;
-                        Plugin.Log("Hitch: " + (stuck * 1000.0).ToString("0", CultureInfo.InvariantCulture) + " ms into a stalled game update, the game thread is in:\n" + CaptureStack(_gameThread, 30));
+                        _hitches++;
+                        Say("Hitch: " + (stuck * 1000.0).ToString("0", CultureInfo.InvariantCulture) + " ms into a stalled game update.\n" + Game.Tell(6) + "\n" + Draw.Tell(6));
                     }
 
-                    if (stuck < HangSeconds || _reports >= MaxReports)
+                    if (stuck < SeenFrom)
                         continue;
+                    if (_spell == null)
+                        _spell = new Spell
+                        {
+                            Start = tick, Loading = !_inWorld, Began = DateTime.Now.AddSeconds(-stuck), Drawn = Interlocked.Read(ref _drawn),
+                            Managed = GC.GetTotalMemory(false), Collections = GC.CollectionCount(2),
+                        };
 
-                    // Said once when it has been stuck five seconds, and then again every twenty for as long as it stays
-                    // stuck, with more of the stack. (It used to be said once and never again until the next update: the
-                    // game hung for good while loading a world, long after the one report had been spent on an ordinary
-                    // slow part of the load, and nothing was written about where it was.)
-                    long nowTicks = Stopwatch.GetTimestamp();
-                    if (_stackLoggedForTick != 0 && (nowTicks - _lastStackTicks) / (double)Stopwatch.Frequency < 20.0)
-                        continue;
+                    if (_spell.Seen < SeenMost)
+                    {
+                        string at = Draw.Last ?? "(nothing yet)";
+                        _spell.Seen++;
+                        _spell.SeenAt[at] = _spell.SeenAt.TryGetValue(at, out int times) ? times + 1 : 1;
+                    }
 
-                    bool again = _stackLoggedForTick != 0;
-                    _stackLoggedForTick = 1;
-                    _lastStackTicks = nowTicks;
-                    _reports++;
-                    Plugin.Log("The game thread has not updated for " + stuck.ToString("0.0", CultureInfo.InvariantCulture)
-                        + " s. It is currently in:\n" + CaptureStack(_gameThread, again ? 45 : 14)
-                        + "\nRecent plugin activity, oldest first:\n" + Dump());
+                    if (stuck >= HangSeconds)
+                        Report(_spell, stuck);
                 }
             }
             catch (Exception ex)
             {
-                Plugin.Log("Watchdog stopped: " + ex.Message);
+                Say("Watchdog stopped: " + ex);
             }
         }
 
-        // Thread.Suspend / StackTrace(Thread) are obsolete because they can deadlock a healthy program; this is
-        // only used once the game thread has already been stuck for seconds, and it is the only in-process way
-        // on .NET Framework to see another thread's stack. (Same approach as the hot-reload hang recorder.)
-#pragma warning disable 618
-        private static string CaptureStack(Thread thread)
+        // Whether this spell may still be written about (it is counted once it has its first hang report).
+        private static bool HangsLeft(Spell spell)
         {
-            return CaptureStack(thread, 14);
+            return spell.Counted || (spell.Loading ? _loadHangs < LoadHangSpells : _playHangs < PlayHangSpells);
         }
 
-        private const int MaxHitchStacks = 8;
-        private static int _hitchStacks, _hitchLoggedForTick;
-
-        private static string CaptureStack(Thread thread, int most)
+        private static void Report(Spell spell, double stuck)
         {
-            if (thread == null)
-                return "    (game thread unknown)";
+            if (spell.Reports >= ReportsPerSpell)
+                return;
+            if (spell.Reports > 0 && stuck - spell.LastReport < (spell.Reports < 5 ? 20.0 : 60.0))
+                return;
+            if (!spell.Counted)
+            {
+                if (!HangsLeft(spell))
+                    return;
+                spell.Counted = true;
+                if (spell.Loading)
+                    _loadHangs++;
+                else
+                    _playHangs++;
+            }
 
-            bool suspended = false;
+            bool again = spell.Reports > 0;
+            spell.Reports++;
+            spell.LastReport = stuck;
+            var inv = CultureInfo.InvariantCulture;
+            var sb = new StringBuilder();
+            sb.Append("The game thread has not updated for ").Append(stuck.ToString("0.0", inv)).Append(" s (")
+                .Append(spell.Loading ? "loading" : "in play").Append(", report ").Append(spell.Reports).Append(" of at most ").Append(ReportsPerSpell)
+                .Append("). The drawing thread began ").Append(Interlocked.Read(ref _drawn) - spell.Drawn).Append(" frames since. ").AppendLine(Memory());
+            sb.AppendLine(Game.Tell(again ? 4 : 8)).AppendLine(Draw.Tell(again ? 8 : 16)).AppendLine(Weather.Tell(again ? 4 : 8));
+            if (!again)
+                sb.AppendLine("  Recent plugin activity, oldest first:").AppendLine(Dump());
+            string text = sb.ToString().TrimEnd();
+
+            if (spell.File == null && (!spell.Loading || stuck >= FileLoadingFrom))
+            {
+                spell.File = Path.Combine(HangFolder, "hang-" + spell.Began.ToString("yyyy-MM-dd_HH-mm-ss", inv) + (spell.Loading ? "-loading" : "") + ".txt");
+                ToFile(spell.File, "Weather Surfaces: the game thread stopped updating at " + spell.Began.ToString("HH:mm:ss", inv)
+                    + (spell.Kept != null ? ". What was said before this file was begun:\n" + spell.Kept : "."));
+                spell.Kept = null;
+            }
+
+            if (spell.File != null)
+                ToFile(spell.File, DateTime.Now.ToString("HH:mm:ss", inv) + "  " + text);
+            else
+                (spell.Kept ?? (spell.Kept = new StringBuilder())).AppendLine(text);
+            Say(text);
+        }
+
+        // A spell is over (seconds < 0: it was shorter than a second and a half, or its length is unknown).
+        private static void End(long start, double seconds)
+        {
+            Spell spell = _spell != null && _spell.Start == start ? _spell : null;
+            if (spell != null)
+                _spell = null;
+            if (seconds < 0)
+                return;
+
+            var inv = CultureInfo.InvariantCulture;
+            bool loading = spell != null ? spell.Loading : !_inWorld;
+            string line;
+            if (spell != null && spell.Reports > 0)
+            {
+                line = "The game thread is updating again after " + seconds.ToString("0.0", inv) + " s (" + (loading ? "loading" : "in play")
+                    + "; " + spell.Reports + " hang report" + (spell.Reports == 1 ? "" : "s") + "; the drawing thread began "
+                    + (Interlocked.Read(ref _drawn) - spell.Drawn) + " frames meanwhile).";
+            }
+            else
+            {
+                if (loading ? _loadStalls >= LoadStalls : _playStalls >= PlayStalls)
+                    return;
+                if (loading)
+                    _loadStalls++;
+                else
+                    _playStalls++;
+                line = "The game thread stalled for " + seconds.ToString("0.0", inv) + " s (" + (loading ? "loading" : "in play")
+                    + ", between two plugin updates). Recent plugin activity, oldest first:\n" + Dump();
+            }
+
+            if (spell != null && spell.Seen > 0 && spell.Counted)
+                line += "\n" + Seen(spell);
+            if (spell != null && spell.File != null)
+                ToFile(spell.File, DateTime.Now.ToString("HH:mm:ss", inv) + "  " + line);
+            Say(line);
+        }
+
+        private static string Seen(Spell spell)
+        {
+            var inv = CultureInfo.InvariantCulture;
+            var sb = new StringBuilder();
+            sb.Append("Where the drawing thread's trail stood while the game thread waited (sampled ").Append(spell.Seen).Append(" times); managed memory ")
+                .Append((spell.Managed / 1048576.0).ToString("0", inv)).Append(" -> ").Append((GC.GetTotalMemory(false) / 1048576.0).ToString("0", inv)).Append(" MB, ")
+                .Append(GC.CollectionCount(2) - spell.Collections).AppendLine(" full collections:");
+            foreach (var one in spell.SeenAt.OrderByDescending(o => o.Value).Take(12))
+                sb.Append("    ").Append((100.0 * one.Value / spell.Seen).ToString("0", inv).PadLeft(4)).Append(" %  ").AppendLine(one.Key);
+            return sb.ToString().TrimEnd();
+        }
+
+        private static string Memory()
+        {
+            var inv = CultureInfo.InvariantCulture;
+            string own;
             try
             {
-                thread.Suspend();
-                suspended = true;
-                var stack = new StackTrace(thread, false);
-                thread.Resume();        // (before its names are looked up: that takes locks which the thread may hold)
-                suspended = false;
-                string[] frames = stack.ToString().Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries);
-                var sb = new StringBuilder();
-                for (int i = 0; i < frames.Length && i < most; i++)
-                    sb.Append("    ").AppendLine(frames[i].Trim());
-                return sb.ToString().TrimEnd();
+                using (var self = Process.GetCurrentProcess())
+                    own = (self.PrivateMemorySize64 / 1048576.0).ToString("0", inv) + " MB";
             }
             catch (Exception ex)
             {
-                return "    (could not capture: " + ex.GetType().Name + ": " + ex.Message + ")";
+                own = "(" + ex.GetType().Name + ")";
             }
-            finally
+
+            return "Process private memory " + own + ", managed " + (GC.GetTotalMemory(false) / 1048576.0).ToString("0", inv) + " MB.";
+        }
+
+        // ---- writing: a file straight away, the game log from a thread of its own ----
+        private static readonly BlockingCollection<string> ToLog = new BlockingCollection<string>();
+        private static Thread _writer;
+        private static int _fileFailures;
+
+        private static void ToFile(string path, string text)
+        {
+            if (_fileFailures >= 3)
+                return;
+            try
             {
-                if (suspended)
+                Directory.CreateDirectory(Path.GetDirectoryName(path));
+                File.AppendAllText(path, text.Replace("\r\n", "\n").Replace("\n", "\r\n") + "\r\n\r\n");
+            }
+            catch (Exception ex)
+            {
+                _fileFailures++;
+                ToLog.TryAdd("Could not write " + path + ": " + ex.Message);
+            }
+        }
+
+        // To the game log (never waited for here).
+        private static void Say(string line)
+        {
+            ToLog.TryAdd(line);
+        }
+
+        private static void WriteLog()
+        {
+            while (true)
+            {
+                try
                 {
-                    try
-                    {
-                        thread.Resume();
-                    }
-                    catch
-                    {
-                    }
+                    if (ToLog.TryTake(out string line, 500))
+                        Plugin.Log(line);
+                    else if (_stop)
+                        return;
+                }
+                catch
+                {
                 }
             }
         }
-#pragma warning restore 618
     }
 }
