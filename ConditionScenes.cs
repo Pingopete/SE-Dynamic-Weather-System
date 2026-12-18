@@ -27,7 +27,7 @@ namespace WeatherSurfaces
         public static readonly string[] Names =
         {
             "today's model", "clear", "fair heaps", "tall heaps", "overcast sheet", "closed cells", "open cells", "rows", "deep rain deck", "front with towers in it",
-            "scattered thunderstorms", "one great storm", "high sheet over heaps", "fog", "mixed", "dust storm",
+            "scattered thunderstorms", "one great storm", "high sheet over heaps", "fog", "mixed", "dust storm", "one rain cell in drier air",
         };
 
         private const float Told = 9000f;       // the depth of the weather the heights here are told for
@@ -263,6 +263,18 @@ namespace WeatherSurfaces
                         here.Dust = 0.3f * into * into * (3f - 2f * into) + 0.65f * wall * wall * (3f - 2f * wall) * side * side * (3f - 2f * side);
                         return here;
                     };
+                }
+
+                case 16:
+                {
+                    // One rain cell under a deck, in air that is not so damp: a square of deep, damp rain deck three kilometres
+                    // across, from two to five kilometres in front of where the storm views stand (TestAway, 9 km short of the
+                    // middle), in a closed but drier sheet. The humidity steps from one to the other at a cell of the map, as the
+                    // model's own map has it round a shower: the owner's "box" in the rain of 17 December.
+                    Condition sheet = Sheet(), cell = RainDeck();
+                    sheet.Dry = 0.3f; sheet.Drizzle = 0f; sheet.Base = cell.Base = 1400f; sheet.Lid = 2200f;
+                    float away = -(Sky.TestAway > 0f ? Sky.TestAway : 9000f);
+                    return (x, y) => Math.Abs(x) < 1500f && y > away + 2000f && y < away + 5000f ? cell : sheet;
                 }
 
                 default:
