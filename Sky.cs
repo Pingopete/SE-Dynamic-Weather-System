@@ -4997,7 +4997,7 @@ float4 PSVolumeCopy(VOut i) : SV_Target
 
                 int smallWide = (width + scale - 1) / scale, smallTall = (height + scale - 1) / scale;
                 if (width != _wide || height != _tall || smallWide != _smallWide || smallTall != _smallTall)
-                    Pictures(device, width, height, smallWide, smallTall);
+                    Pictures(device, width, height, smallWide, smallTall, false);
 
                 Vector3D camera = ShelterFeed.CameraNow;
 
@@ -5134,6 +5134,7 @@ float4 PSVolumeCopy(VOut i) : SV_Target
                     GpuTime.Close(_context, "the new drawing of the cloud: near rays and the planet's map");
                 }
 
+                KeptPictures(device, !drawnNew);       // (the old drawing's full-size pictures: made only while it draws, SkyKept.cs)
                 if (cloud && !drawnNew)
                 {
                     // 0. The rain, by itself (PSRain).
@@ -8065,7 +8066,7 @@ float4 PSVolumeCopy(VOut i) : SV_Target
         }
 
         // The pictures the three goes pass between them, made again whenever the screen or the scale changes.
-        private static void Pictures(Device device, int wide, int tall, int smallWide, int smallTall)
+        private static void Pictures(Device device, int wide, int tall, int smallWide, int smallTall, bool withKept = true)
         {
             ReleasePictures();
             Target(device, smallWide, smallTall, Format.R16G16B16A16_Float, out _now, out _nowTarget, out _nowView);
@@ -8080,15 +8081,8 @@ float4 PSVolumeCopy(VOut i) : SV_Target
             Target(device, smallWide, smallTall, Format.R16G16B16A16_Float, out _blockCloud, out _blockCloudTarget, out _blockCloudView);
             Target(device, smallWide, smallTall, Format.R16G16B16A16_Float, out _blockUp, out _blockUpTarget, out _blockUpView);
             Target(device, smallWide, smallTall, Format.R32G32B32A32_Float, out _blockFar, out _blockFarTarget, out _blockFarView);
-            for (int n = 0; n < 2; n++)
-            {
-                Target(device, wide, tall, Format.R16G16B16A16_Float, out Kept[n], out KeptTarget[n], out KeptView[n]);
-                Target(device, wide, tall, Format.R32G32B32A32_Float, out KeptFar[n], out KeptFarTarget[n], out KeptFarView[n]);
-                Target(device, wide, tall, Format.R16G16B16A16_Float, out KeptUp[n], out KeptUpTarget[n], out KeptUpView[n]);
-                Target(device, wide, tall, Format.R16G16B16A16_Float, out KeptAir[n], out KeptAirTarget[n], out KeptAirView[n]);
-                Target(device, wide, tall, Format.R16G16B16A16_Float, out KeptBehind[n], out KeptBehindTarget[n], out KeptBehindView[n]);
-                Target(device, wide, tall, Format.R16G16B16A16_Float, out KeptRain[n], out KeptRainTarget[n], out KeptRainView[n]);
-            }
+            if (withKept)
+                MakeKept(device, wide, tall);      // (in the game only when the old drawing draws: SkyKept.cs)
 
             _wide = wide;
             _tall = tall;
@@ -8734,27 +8728,7 @@ private static readonly int[][] PixelOrder = MakeOrders(8);
             Dispose(ref _rainSoftView);
             Dispose(ref _rainSoftTarget);
             Dispose(ref _rainSoft);
-            for (int n = 0; n < 2; n++)
-            {
-                Dispose(ref KeptView[n]);
-                Dispose(ref KeptTarget[n]);
-                Dispose(ref Kept[n]);
-                Dispose(ref KeptFarView[n]);
-                Dispose(ref KeptFarTarget[n]);
-                Dispose(ref KeptFar[n]);
-                Dispose(ref KeptUpView[n]);
-                Dispose(ref KeptUpTarget[n]);
-                Dispose(ref KeptUp[n]);
-                Dispose(ref KeptAirView[n]);
-                Dispose(ref KeptAirTarget[n]);
-                Dispose(ref KeptAir[n]);
-                Dispose(ref KeptBehindView[n]);
-                Dispose(ref KeptBehindTarget[n]);
-                Dispose(ref KeptBehind[n]);
-                Dispose(ref KeptRainView[n]);
-                Dispose(ref KeptRainTarget[n]);
-                Dispose(ref KeptRain[n]);
-            }
+            ReleaseKept();
 
             _wide = _tall = _smallWide = _smallTall = 0;
             _keptGood = false;
