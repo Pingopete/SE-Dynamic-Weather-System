@@ -462,7 +462,11 @@ namespace WeatherSurfaces
                     Mark?.Invoke("what is solid, tile by tile");
                 }
 
-                c.PixelShader.SetShaderResource(1, null);
+                // (The rain's walk stops at what the game drew, as the old drawing's did: it reads the depth itself, Solid in RainOnly. Until 17 December
+                // the depth was taken away before this pass, so the rain was walked on through every hill to the smooth ball of the low ground, and only
+                // the rule of thumb in OneTake, from where the rain on a line begins and where its middle is, cut it per pixel: the rain behind a hill
+                // showed on the hill in the shapes of its cells, the owner's boxes and slabs of rain through the terrain.)
+                c.PixelShader.SetShaderResource(1, solid);
                 if (rains)
                 {
                     Put(c);
@@ -479,6 +483,8 @@ namespace WeatherSurfaces
                     for (int n = 0; n < 3; n++) c.PixelShader.SetShaderResource(80 + n, null);
                     Mark?.Invoke("the rain");
                 }
+
+                c.PixelShader.SetShaderResource(1, null);
 
                 Lend(c);
                 Lent?.Invoke(c, true);
