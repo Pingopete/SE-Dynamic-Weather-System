@@ -45,9 +45,13 @@ namespace WeatherSurfaces
         public static float TestDuskSoft = 0f;
         /// <summary>For the checks: 1 = the record is made, but what is drawn goes by the sums as they were.</summary>
         public static float TestNoRecord = 0f;
+        /// <summary>For the pictures: 1 = the sky's fill on cloud goes by the light volume's column alone, as before the fill was looked for (CloudSkyFill.hlsl).</summary>
+        public static float TestFillOld = 0f;
+        /// <summary>For the pictures and the cost: 1 = the sky's fill on cloud goes by how deep each place is under the cloud's face, with no looks (the cheaper way).</summary>
+        public static float TestFillNear = 0f;
 
         [StructLayout(LayoutKind.Sequential)]
-        private struct RecNow { public Vector4 On, Tab, Cloud, Grey; public NightNow Night; }
+        private struct RecNow { public Vector4 On, Tab, Cloud, Grey; public NightNow Night; public Vector4 Fill; }
 
         [StructLayout(LayoutKind.Sequential)]
         private struct RecMade
@@ -157,6 +161,8 @@ namespace WeatherSurfaces
                         now.Tab.W = copy.World;
                         now.Cloud = new Vector4(use.CloudSkyLight, use.CloudSkyColour, use.CloudGroundLight, 1.2f);
                         now.Grey = new Vector4(use.GreyUnderCloud, use.BrightUnderCloud, 2f, copy.Dusk);
+                        // (The sky's fill on cloud, CloudSkyFill.hlsl: how strong in shade, and whether each place's view of the sky is looked for.)
+                        now.Fill = new Vector4(use.SkyFillCloud, TestFillOld > 0.5f ? 0f : TestFillNear > 0.5f || !use.SkyFillLooks ? 2f : 1f, 0f, 0f);
                         now.Night = NightSet(use, ref data, copy, (float)inAir);
                         LightStatus = "in use" + (_recStep >= 0 ? ", being made anew (" + Math.Min(_recStep, RecRounds + 2) + " of " + (RecRounds + 2) + ")" : string.Empty);
                     }

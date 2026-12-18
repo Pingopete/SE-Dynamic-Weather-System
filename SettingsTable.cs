@@ -511,6 +511,8 @@ namespace WeatherSurfaces
             Number("duskPurple", nameof(WeatherState.DuskPurple), () => WeatherState.DuskPurple, v => WeatherState.DuskPurple = v, 1f, 0f, 8f).Slider(MenuPage.Atmosphere, "Dusk purple", 0f, 4f, 2);
             Number("cloudSkyLight", nameof(WeatherState.CloudSkyLight), () => WeatherState.CloudSkyLight, v => WeatherState.CloudSkyLight = v, 0.8f, 0f, 8f).Slider(MenuPage.Lighting, "Sky light on cloud", 0f, 3f, 2);
             Number("cloudSkyColour", nameof(WeatherState.CloudSkyColour), () => WeatherState.CloudSkyColour, v => WeatherState.CloudSkyColour = v, 0.8f, 0f, 4f).Slider(MenuPage.Lighting, "Sky light colour on cloud", 0f, 2.5f, 2);
+            Number("skyFillCloud", nameof(WeatherState.SkyFillCloud), () => WeatherState.SkyFillCloud, v => WeatherState.SkyFillCloud = v, 1f, 0f, 8f).Slider(MenuPage.Lighting, "Sky fill in cloud shade", 0f, 3f, 2);
+            Switch("skyFillLooks", nameof(WeatherState.SkyFillLooks), () => WeatherState.SkyFillLooks, v => WeatherState.SkyFillLooks = v, true).Toggle(MenuPage.Lighting, "Sky fill: look around");
             Number("cloudGroundLight", nameof(WeatherState.CloudGroundLight), () => WeatherState.CloudGroundLight, v => WeatherState.CloudGroundLight = v, 0.2f, 0f, 8f).Slider(MenuPage.Lighting, "Ground light on cloud", 0f, 2f, 2);
             Switch("cloudLetsDown", nameof(WeatherState.CloudLetsDown), () => WeatherState.CloudLetsDown, v => WeatherState.CloudLetsDown = v, true);
             Number("greyUnderCloud", nameof(WeatherState.GreyUnderCloud), () => WeatherState.GreyUnderCloud, v => WeatherState.GreyUnderCloud = v, 0.85f, 0f, 1f).Slider(MenuPage.Lighting, "Grey under cloud", 0f, 1f, 2);
