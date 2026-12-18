@@ -212,6 +212,7 @@ namespace WeatherSurfaces
         /// <summary>The end of a part: the time since the mark before it is counted against `name`.</summary>
         public static void Close(DeviceContext context, string name)
         {
+            Diag.Draw.At(name, true);       // (the drawing thread's trail, for the hang recorder: always, timed or not)
             Mark(context, name);
         }
 

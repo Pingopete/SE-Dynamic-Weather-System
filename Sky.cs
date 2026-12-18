@@ -4289,8 +4289,14 @@ float4 PSVolumeCopy(VOut i) : SV_Target
         public static void Draw(Device device, RenderTargetView target, int width, int height, Matrix view, Matrix projection)
         {
             NoteFrame();
+            Diag.Draw.At("Sky.Draw: waiting for Sky.Gate");
             lock (Gate)
+            {
+                Diag.Draw.At("Sky.DrawHeld");
                 DrawHeld(device, target, width, height, view, projection);
+            }
+
+            Diag.Draw.At("Sky.Draw", true);
         }
 
         // The last lot of bytes of the map: how far the cloud base is raised and how hard the air is rising, four bytes a cell.

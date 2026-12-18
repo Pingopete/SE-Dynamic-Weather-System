@@ -282,9 +282,11 @@ namespace WeatherSurfaces
 
         // If the game thread stops completing Updates after a reload, record WHY instead of leaving a frozen window
         // and a guess. A background thread watches the update counter for 60 s; if it stalls for 8 s it samples the
-        // game thread's managed stack three times (suspend -> StackTrace -> resume) plus per-thread CPU use, and
-        // writes them to %AppData%\SpaceEngineers\WeatherSurfaces\hotreload-hang-<time>.txt. The stack shows what
-        // the game thread is blocked in; the CPU table shows whether another thread is spinning.
+        // game thread's state three times plus per-thread CPU use, and writes them to
+        // %AppData%\SpaceEngineers\WeatherSurfaces\hotreload-hang-<time>.txt. The CPU table shows whether another
+        // thread is spinning. (It took the game thread's stack by Thread.Suspend until 17 December 2026: that froze the
+        // game for good when the watchdog did the same to the drawing thread, so no thread is ever suspended now. The
+        // logic's own watchdog, Diag.cs, says where each thread is from the trails they write themselves.)
         private void ArmHangRecorder()
         {
             if (Interlocked.Exchange(ref _hangRecorderArmed, 1) != 0)
@@ -340,8 +342,7 @@ namespace WeatherSurfaces
             Thread main = _mainThread;
             for (int sample = 1; sample <= 3 && main != null; sample++)
             {
-                report.AppendLine("--- game thread managed stack, sample " + sample + " (state: " + main.ThreadState + ")");
-                report.AppendLine(CaptureStack(main));
+                report.AppendLine("--- game thread, sample " + sample + ": state " + main.ThreadState);
                 Thread.Sleep(400);
             }
 
@@ -390,38 +391,6 @@ namespace WeatherSurfaces
                 Log("HANG after hot reload - could not write report: " + ex.Message);
             }
         }
-
-        // Thread.Suspend / StackTrace(Thread) are obsolete because they can deadlock a healthy program; here the
-        // program is already hung, and this is the only in-process way on .NET Framework to see another thread's stack.
-#pragma warning disable 618
-        private static string CaptureStack(Thread thread)
-        {
-            bool suspended = false;
-            try
-            {
-                thread.Suspend();
-                suspended = true;
-                return new System.Diagnostics.StackTrace(thread, true).ToString();
-            }
-            catch (Exception ex)
-            {
-                return "(could not capture: " + ex.GetType().Name + ": " + ex.Message + ")";
-            }
-            finally
-            {
-                if (suspended)
-                {
-                    try
-                    {
-                        thread.Resume();
-                    }
-                    catch
-                    {
-                    }
-                }
-            }
-        }
-#pragma warning restore 618
 
         // ---- helpers -------------------------------------------------------------------------------------------
 

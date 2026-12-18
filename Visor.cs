@@ -1750,6 +1750,7 @@ float4 PSBake(VOut i) : SV_Target
         // Render thread. The finished picture of the world is in the game's main colour buffer.
         private static void WorldFinished()
         {
+            Diag.Draw.At("Visor.WorldFinished");
             if (Faults.Holds(Faults.OverPicture))
                 return;
 
