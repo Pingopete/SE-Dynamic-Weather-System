@@ -81,7 +81,7 @@ cbuffer Sky : register(b0)
     float4 airy;        // x = how much less the air counts looked straight through than looked along (1 = the same), y = the height over which the mist near the ground thins to about a third, metres, z = how much of the way the cloud base follows broad high ground up, w = which kind of noise the second edge of regular cloud is made of
     float4 sunHere;     // rgb = the colour the game's own sunlight has been given (what our air does to the sun where the camera is), a = 1 if it has been
     float4 eyes;        // x = how far the eye has closed down for what is bright in view (0 not at all, 1 fully: no stars), y = 1 if stars are to fade in bright light at all, z = how sharply the haze near the ground falls off with height (1 = steadily), w = one more than how much humidity counts for where that haze is
-    float4 hazy;        // x = how much the haze near the ground comes and goes in drifting patches (0 = even), y = how many lives a convection cell has in one round of the drifting (0 = cells do not change), z = how far along the noise a cell reads its strength for each new life, w = how many times faster the noise on a tower's sides is carried up than the rest
+    float4 hazy;        // x = how much the haze near the ground comes and goes in drifting patches (0 = even), y = made-up offline scene with no model humidity
     float4 tall;        // x = how much rising it takes to get a tower from a low heap to the top of the weather, y = how thick falling rain is in the air (0 = none is drawn), z = how much of the wind slants it, w = how far an anvil streams downwind (0 to 1)
     float4 lasts;       // x = how many times further off than usual the second noise on a tower's sides is still worked out, y = how sharp the edge of falling rain is, z = how much the gusts show in it, w = how much rain falls in cores with gaps between
     float4 gusty;       // xyz = how far the gusty air near the ground has been carried (metres, brought into 4096), w = how gusty it is (see Gusts.cs)
@@ -169,7 +169,7 @@ Texture2D<float4> UpTo : register(t17);     // small, this frame's: the cloud an
 Texture2D<float4> WasFar : register(t16);   // kept with it, full size: x = how far off what is solid is, y = how far off the middle of the cloud and rain in front of it is (0: none)
 Texture2D<float4> Kept : register(t26); // from the weather model, at each place on the map: r = how much of what falls there is snow (0 rain, 1 snow), g = how much snow lies on the ground, b = how wet the ground is
 Texture2D<float> NearGround : register(t27);    // how high the ground really is round the camera (NearGround.cs): metres over a level (nearEast.w), -10000 where not known
-Texture2D<float4> Lift : register(t9);  // from the weather model, at each place on the map: how far the cloud base is raised, r by high ground (a share of rise.x), g by dry air (a share of rise.y); and b = how hard the air is rising (a share of rise.w)
+Texture2D<float4> Lift : register(t9);  // r = ground height, g = dry rise, b = rising air, a = relative humidity at the ground (0 to 1)
 Texture2D<float2> Lit : register(t7);   // small: cloud shadow on what the game drew, for the game's own sunlight (x: the shadow where there is ground, y: 1 where there is ground)
 Texture2D<float4> RainNow : register(t23);     // small, this frame's: the rain falling under the cloud on each line, as far as whatever is solid (see PSRain): rgb = its light, a = how much it hides
 Texture2D<float4> RainFar : register(t24);     // with it: rgb = lightning's light on that rain (never kept), a = how far off the middle of the rain is (0: none)
@@ -1300,6 +1300,30 @@ float RainIn(float3 rel, float t, float pace, float3 along)
 // behind it, lit by a sky that was not there.)
 // (UnderCloud and UnderBase: in CloudRain.hlsl)
 
+// Only the ground mist follows humidity. Keep its placement identical in the air grid and the direct walk.
+float GroundMist(float3 way, float damp)
+{
+    if (tuneG.y <= 0.01)
+        return damp;
+    float contrast = eyes.w > 0.5 ? eyes.w - 1.0 : 1.0;
+    if (contrast > 0.0)
+    {
+        float wet = saturate((AirDamp(way) - 0.3) / 0.65);
+        damp *= pow(max(wet, 1e-4), 2.0 * contrast);
+    }
+
+    // Optional drifting banks modulate the same layer.
+    if (hazy.x > 0.001)
+    {
+        float turned = sun.w * (6.2831853 / 64.0);
+        float3 under = way * (tuneF.y * scaled2.x) + float3(0.13, 0.57, 0.31) + float3(cos(turned), sin(turned), cos(turned * 2.0)) * 0.3;
+        float4 slow = Puff.SampleLevel(Tile, under, 0);
+        float banks = saturate((slow.r * 0.6 + slow.a * 0.4 - 0.3) * 2.6);
+        damp *= lerp(1.0, banks * banks * 2.0, hazy.x);
+    }
+    return damp;
+}
+
 // The air along a line of sight, from the camera out to `end`: the light it sends towards the
 // camera (the blue of the sky, the paling of far things, the red of dusk) and how much of what
 // is behind it still shows. It is one sum for all of those, and for shafts of light as well:
@@ -1426,40 +1450,7 @@ void AirWalk(float3 dir, float end, float split, float start, bool rains, out fl
         float lit = (near ? (tuneC.w > 0.5 ? SunReaches(p) : 1.0) * overNear : SunPast(ShadeAt(p, 2, false, frac(0.5 + n * 0.618)))) * (1.0 - Ridge(p, 6));
         lit = 1.0 - (1.0 - lit) * rays;
 
-        float noon = dot(rel, sun.xyz) / r;
-        // Mist is water in the air, and there is as much of it as the air is humid: none to speak
-        // of in dry air, more and more quickly as the air nears its fill. How humid goes by the
-        // weather model, taken over a wide patch of its map and read smoothly, so the mist
-        // thickens and thins gradually across the country and has no edges.
-        if (tuneG.y > 0.01)
-        {
-            // (Mostly from a close look at the model's map, three kilometres across, with a little
-            // of a wide one to steady it. The wide one alone gave unbroken bands right round the
-            // planet. The model has damper and drier air side by side within those bands: wet
-            // ground and dry, air that has just given up its water as cloud and air that has
-            // not, damp air carried in on the wind. Read closely, that is what makes the haze
-            // lie in one valley and not the next, and come and go as the weather moves.)
-            float2 where = MapPlace(rel / r);
-            float humid = AirDamp(rel / r);
-            // How much the humidity counts (eyes.w, kept as one more than the setting): at nothing
-            // the haze is the same everywhere; higher and it gathers more and more into the most
-            // humid places and clears from the rest.
-            float wet = saturate((humid - 0.3) / 0.65);
-            damp *= pow(max(wet, 1e-4), 2.0 * (eyes.w > 0.5 ? eyes.w - 1.0 : 1.0));
-
-            // On top of what the model gives, if wanted (it is off unless asked for): noise that
-            // gathers the haze into banks some ten or twenty kilometres across, which drift and
-            // change slowly. This is not from the weather model. (Soft noise on the ground under the
-            // place, the same all the way up, taken slowly round a circle with time so it never jumps.)
-            if (hazy.x > 0.001)
-            {
-                float turned = sun.w * (6.2831853 / 64.0);
-                float3 under = (rel / r) * (tuneF.y * scaled2.x) + float3(0.13, 0.57, 0.31) + float3(cos(turned), sin(turned), cos(turned * 2.0)) * 0.3;
-                float4 slow = Puff.SampleLevel(Tile, under, 0);
-                float banks = saturate((slow.r * 0.6 + slow.a * 0.4 - 0.3) * 2.6);
-                damp *= lerp(1.0, banks * banks * 2.0, hazy.x);
-            }
-        }
+        damp = GroundMist(rel / r, damp);
 
         // Rain. Under cloud that is raining the air is full of falling drops, which scatter and
         // block light as mist does, only far more of them: a grey curtain hanging from the cloud
@@ -1601,21 +1592,7 @@ void AirPiece(float3 dir, float t0, float t1, float at, out float3 given, out fl
         lit *= lerp(1.0, SunReaches(p), saturate((1500.0 - t) / 400.0));
     lit = 1.0 - (1.0 - lit) * rays;
 
-    if (tuneG.y > 0.01)
-    {
-        float2 where = MapPlace(rel / r);
-        float humid = AirDamp(rel / r);
-        float wet = saturate((humid - 0.3) / 0.65);
-        damp *= pow(max(wet, 1e-4), 2.0 * (eyes.w > 0.5 ? eyes.w - 1.0 : 1.0));
-        if (hazy.x > 0.001)
-        {
-            float turned = sun.w * (6.2831853 / 64.0);
-            float3 under = (rel / r) * (tuneF.y * scaled2.x) + float3(0.13, 0.57, 0.31) + float3(cos(turned), sin(turned), cos(turned * 2.0)) * 0.3;
-            float4 slow = Puff.SampleLevel(Tile, under, 0);
-            float banks = saturate((slow.r * 0.6 + slow.a * 0.4 - 0.3) * 2.6);
-            damp *= lerp(1.0, banks * banks * 2.0, hazy.x);
-        }
-    }
+    damp = GroundMist(rel / r, damp);
 
     float3 scatter = (grey * thick + mist * damp) * greyWay * raysOver + airSent * thick + mistSent * damp;
     float3 stops = blue * thick + (grey * thick + mist * damp) * 1.1;
@@ -4556,7 +4533,7 @@ float4 PSVolumeCopy(VOut i) : SV_Target
                 // (An average radius under the low ground is not handed over here, as less than nothing, but in FarOff below: it is dealt with in another way.)
                 Rise = new Vector4(frame.LiftSpan, use.DryLift, Math.Max(frame.AverageUp, 0f), WeatherMap.UpdraftSpan),
                 Eyes = _eyes,
-                Hazy = new Vector4(use.AirMistPatchy, 0f, 0f, 0f),
+                Hazy = new Vector4(use.AirMistPatchy, instead != null && TestScene >= 0.5f ? 1f : 0f, 0f, 0f),
                 Tall = new Vector4(0f, use.PrecipDensity, SlantNow(use), 0f),
                 Lasts = new Vector4(0f, Materials.Rain.CurtainSharp(use), Materials.Rain.CurtainRipple(use), Materials.Rain.CurtainDetail(use)),
                 Gusty = frame.Gusty,
@@ -5804,7 +5781,7 @@ float4 PSVolumeCopy(VOut i) : SV_Target
             return Materials.Rain.CurtainFall(use) / Materials.Seen(use, MathHelper.Clamp(snow, 0f, 1f), m => m.CurtainFall);
         }
 
-        // The second map (ground height, dry rise, rising, climbing) as the shader reads it for
+        // The second map (ground height, dry rise, rising, ground humidity) as the shader reads it for
         // the rising: taken over blocks of four cells by four, and eased from one block to the next.
         // (Four by four on a 60 km planet. On a large one the shader reads a finer copy of the map, and so does this:
         // blocks half or a quarter as wide, PlanetFactors.MapFiner.)

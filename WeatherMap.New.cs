@@ -516,7 +516,7 @@ namespace WeatherSurfaces
         ///   Rain      Falls, above (each step fills it as well, for what lands)
         ///   AirE, AirN   the wind at the height of the cloud
         ///   Updraft   how hard air rises under heaps of cloud, and far harder where they can grow into storms and some do
-        ///   Climb     the part of it that is wind climbing the land
+        ///   GroundHumidity   relative humidity at the ground for mist, as in AirModel.Tell
         ///   Rise      broad rising less sinking (only looked at)
         ///   Warm      how warm the ground is now: the sun's part of it is in it already
         ///   humid     so much that DryShare gives back how far up dry air puts the base of the cloud
@@ -537,12 +537,26 @@ namespace WeatherSurfaces
                     AirN[at] = cells[at].WindN;
                     Rise[at] = air.Lift[at] - air.Sinks[at];
                     Updraft[at] = 0.10f * Math.Min(rises, 1.5f) + 0.30f * Math.Min(rises * air.Breaks[at], 2.5f) * AirModel.Sat(40f * air.Showers[at]);
-                    Climb[at] = 0.8f * AirModel.Sat((air.CloudE[at] * air.RiseE[at] + air.CloudN[at] * air.RiseN[at]) / 1.5f);
+                    // Lift.a used to carry slope lift, which the drawing no longer reads. The cloud's Dry
+                    // mixes in the upper air and would hide a humid valley under a dry layer.
+                    GroundHumidity[at] = (byte)(255f * AirModel.Sat(air.Damp[at] / AirModel.Full(ts)) + 0.5f);
                     Warm[at] = ts;
                     float dry = AirModel.Sat(air.Over[at] * perDry);
                     _humid[at] = (1f - dry) * MathHelper.Clamp(Saturation(ts), 0.05f, 1f);
                     High[at] = _lowShare + Math.Max(_land.Height[at], 0f) * perSpan;
                     Wet[at] = air.AirWater[at] + (1f - air.AirWater[at]) * 0.6f * air.Soil[at];
+                }
+
+                // AirDamp samples the half-size map. Each end row there represents one pole,
+                // so both source rows need a single value all the way round.
+                if (y < 2 || y >= FineH - 2)
+                {
+                    int first = y * FineW, sum = 0;
+                    for (int x = 0; x < FineW; x++)
+                        sum += GroundHumidity[first + x];
+                    byte average = (byte)((sum + FineW / 2) / FineW);
+                    for (int x = 0; x < FineW; x++)
+                        GroundHumidity[first + x] = average;
                 }
             });
         }

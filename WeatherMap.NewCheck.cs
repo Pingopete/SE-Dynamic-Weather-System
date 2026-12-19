@@ -82,8 +82,32 @@ namespace WeatherSurfaces
                 on.Fill(next, 0);
                 double found = Off(before, after, out string byPart), moved = Off(before, next, out string byPartMoved);
                 Line(found < 1.2 * moved, "the map given out before the next step is the last one to " + found.ToString("0.000", CultureInfo.InvariantCulture) + " of 255 on the mean, and the next step moves it by "
-                    + moved.ToString("0.000", CultureInfo.InvariantCulture) + " (cloud, rain, wind e, n, ground, dry, rising, climb, snowing, snow, wet: " + byPart + "; the step: " + byPartMoved + ")");
+                    + moved.ToString("0.000", CultureInfo.InvariantCulture) + " (cloud, rain, wind e, n, ground, dry, rising, ground humidity, snowing, snow, wet: " + byPart + "; the step: " + byPartMoved + ")");
                 Equal(middle, back.Pack(), "and giving it out changed nothing of the state");
+
+                // Four adjacent places on the throwaway map. The wettest at the ground is dry aloft,
+                // and the two half-full places have different temperatures and water content.
+                int mistAt = FN / 2;
+                for (int k = 0; k < 4; k++)
+                {
+                    int i = mistAt + k;
+                    on._air.Ts[i] = k == 2 ? -5f : 15f;
+                    on._air.Damp[i] = AirModel.Full(on._air.Ts[i]) * (k == 0 ? 0f : k == 3 ? 1.1f : 0.5f);
+                    on._air.HighDampF[i] = k < 2 ? 1f : 0f;
+                }
+                on._toldClock = double.NaN;
+                on.Fill(next, 0);
+                int mistByte = FN * 4 + mistAt * 4 + 3;
+                Line(next[mistByte] == 0 && next[mistByte + 4] == 128 && next[mistByte + 8] == 128 && next[mistByte + 12] == 255,
+                    "the ground mist map follows local relative humidity from dry to saturated, independently of humidity aloft");
+                bool poles = true;
+                foreach (int row in new[] { 0, 1, FineH - 2, FineH - 1 })
+                {
+                    int start = FN * 4 + row * FineW * 4 + 3;
+                    for (int x = 1; x < FineW; x++)
+                        poles &= next[start + x * 4] == next[start];
+                }
+                Line(poles, "ground mist at each pole is independent of longitude on the half-size map");
 
                 Array.Clear(begun._air.Warm, 0, FN);
                 Array.Clear(begun._air.WarmKept, 0, FN);

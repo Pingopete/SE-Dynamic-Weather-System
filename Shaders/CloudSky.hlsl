@@ -135,7 +135,15 @@ float4 FloorAt(float3 rel, float which)
 
 // How much of the sky over a place is filled, and how damp its air is (for the haze), 0 to 1: one look each, taken wide.
 float SkyFilled(float3 way) { return CondLow.SampleLevel(CondRound, ConditionPlace(way), 1.0).x; }
-float AirDamp(float3 way) { return 1.0 - CondRising.SampleLevel(CondRound, ConditionPlace(way), 1.0).w; }
+float AirDamp(float3 way)
+{
+    float2 at = ConditionPlace(way);
+    // Made-up weather has only the scene's dryness. The model has actual humidity at the ground,
+    // independent of dry air aloft, on the map that Sky.SlideMap blends between weather steps.
+    [branch] if (hazy.y > 0.5)
+        return 1.0 - CondRising.SampleLevel(CondRound, at, 1.0).w;
+    return Lift.SampleLevel(Round, at, 1.0).a;
+}
 
 // (Which of the smaller copies of the map of what can be passed over was read last: see ClearAhead, and the walk, CloudWalk.hlsl.)
 static float cloudSize = 2.0;

@@ -83,7 +83,7 @@ namespace WeatherSurfaces
         private float[] _humid = new float[FN], _cloud = new float[FN];
         private float[] _spare = new float[FN];
         private readonly float[] Rain = new float[FN], AirE = new float[FN], AirN = new float[FN], Rise = new float[FN];
-        private readonly float[] Climb = new float[FN];      // the part of the rising that is wind climbing a slope, 0 to 1.2 (sinking down a lee slope is 0)
+        private readonly byte[] GroundHumidity = new byte[FN];  // relative humidity for the ground mist, 255 at saturation
         private readonly float[] Updraft = new float[FN];    // all the rising there is at each place: the great risings, the wind climbing slopes, and warm ground setting off its own
         private readonly float[] Looked = new float[FN];
 
@@ -208,7 +208,7 @@ namespace WeatherSurfaces
         /// <summary>
         /// Render thread: the planet the map is of, and the map itself if it has changed since
         /// `version`. Four bytes a cell: cloud, rain, and either the wind (east, north) or the field chosen to look at.
-        /// After all of those, four more bytes a cell: how far the cloud base is raised there by high ground (a share of GroundLift) and by dry air (a share of DryLift), how hard the air is rising there (a share of UpdraftSpan; sinking air is 0), and how much of that is wind climbing a slope (1 = as hard as it is counted).
+        /// After all of those, four more bytes a cell: how far the cloud base is raised there by high ground (a share of GroundLift) and by dry air (a share of DryLift), how hard the air is rising there (a share of UpdraftSpan; sinking air is 0), and the ground mist's relative humidity (1 = saturated).
         /// </summary>
         public static bool Read(byte[] into, ref int version, out Vector3D centre, out float groundRadius, out float topRadius, out Vector3 sun)
         {
@@ -1030,7 +1030,7 @@ namespace WeatherSurfaces
                     {
                         case 1: looked[at] = Wet[at]; break;
                         case 2: looked[at] = (Warm[at] + 30f) / 70f; break;     // as the sun has left it just now
-                        case 3: looked[at] = _humid[at] / 1.2f; break;
+                        case 3: looked[at] = GroundHumidity[at] / (255f * 1.2f); break;
                         case 4: looked[at] = (float)Math.Sqrt(AirE[at] * AirE[at] + AirN[at] * AirN[at]) / 35f; break;
                         case 5: looked[at] = 0.5f + Rise[at] * 0.5f; break;
                         default: looked[at] = High[at]; break;
@@ -1073,7 +1073,7 @@ namespace WeatherSurfaces
                         into[FN * 4 + at * 4] = (byte)(MathHelper.Clamp(ground / liftSpan, 0f, 1f) * 255f);
                         into[FN * 4 + at * 4 + 1] = (byte)(dry / DryLift * 255f);
                         into[FN * 4 + at * 4 + 2] = (byte)(MathHelper.Clamp(Updraft[at] / UpdraftSpan, 0f, 1f) * 255f);
-                        into[FN * 4 + at * 4 + 3] = (byte)(MathHelper.Clamp(Climb[at] / 1.2f, 0f, 1f) * 255f);
+                        into[FN * 4 + at * 4 + 3] = GroundHumidity[at];
                     }
 
                     // And four more: how much of what falls here is snow (by how cold the ground is just now: all of it at
