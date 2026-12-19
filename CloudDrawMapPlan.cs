@@ -217,10 +217,19 @@ namespace WeatherSurfaces
 
         private int _madeNow; private bool _cut; private long _cutAt; public int Cuts;
 
-        /// <summary>True once this frame's walk has made too many places or run too long: from then on it only draws with what it has.</summary>
+        // Guard every root and every child BEFORE NodeOf/Kid. A full request list is a
+        // normal end to the walk. Check elapsed time in batches even on all-cache hits
+        // and on branches that never reach a usable leaf.
+        private bool CanVisit()
+        {
+            if (_cut || _want.Count >= MostLeaves) return false;
+            return (_madeNow < MostMade && (Walked & 31) != 0) || !Cut();
+        }
+
         private bool Cut()
         {
-            if (!_cut && (_madeNow > MostMade || Stopwatch.GetTimestamp() > _cutAt)) {
+            if (!_cut && (_madeNow >= MostMade || Stopwatch.GetTimestamp() >= _cutAt))
+            {
                 _cut = true; Cuts++;
                 if (PerfTrace.On) PerfTrace.Put("cut", "created,visited,wanted", _madeNow, Walked, _want.Count);
             }
@@ -232,7 +241,7 @@ namespace WeatherSurfaces
             Node node;
             if (_nodes.TryGetValue(key, out node)) return node;
             _madeNow++;
-            if (_madeNow == MostMade + 1 && PerfTrace.On)
+            if (_madeNow == MostMade && PerfTrace.On)
                 PerfTrace.Put("node_limit", "visited,wanted,cut,level", Walked, _want.Count, _cut ? 1 : 0, LevelOf(key));
             int f = FaceOf(key), level = LevelOf(key), x = XOf(key), y = YOf(key);
             node = new Node
@@ -386,7 +395,7 @@ namespace WeatherSurfaces
             Walked = 0;
             int lowest = 99;
             if (_over > 0)
-                for (int f = 0; f < 6; f++) Ball(NodeOf(KeyOf(false, f, 0, 0, 0)), ref lowest);
+                for (int f = 0; f < 6 && CanVisit(); f++) Ball(NodeOf(KeyOf(false, f, 0, 0, 0)), ref lowest);
             int ballVisits = Walked;
             BallLeaves = _want.Count;
             // The directions: one level, the coarsest whose places are no wider than 0.8 of `fine`, so a pixel while there is time for it, and two where the camera flies faster than
@@ -396,7 +405,7 @@ namespace WeatherSurfaces
             int level = Math.Max(0, Math.Min(12, (int)Math.Ceiling(asked - 1e-9)));
             if (_dirLevel < 0 || Math.Abs(level - _dirLevel) > 1 || Math.Ceiling(asked - 0.14) > _dirLevel || Math.Ceiling(asked + 0.14) < _dirLevel) _dirLevel = level;
             DirectionLevel = _dirLevel;
-            for (int f = 0; f < 6; f++) Directions(NodeOf(KeyOf(true, f, 0, 0, 0)));
+            for (int f = 0; f < 6 && CanVisit(); f++) Directions(NodeOf(KeyOf(true, f, 0, 0, 0)));
             int directionEnd = Walked;
             DirectionLeaves = _want.Count - BallLeaves;
             // The net: three levels coarser than the coarsest wanted, over the whole visible side, also behind the camera.
@@ -404,12 +413,12 @@ namespace WeatherSurfaces
             if (_over > 0)
             {
                 _netLevel = Math.Max(0, (lowest == 99 ? 3 : lowest) - 3);
-                for (int f = 0; f < 6; f++) Net(NodeOf(KeyOf(false, f, 0, 0, 0)));
+                for (int f = 0; f < 6 && CanVisit(); f++) Net(NodeOf(KeyOf(false, f, 0, 0, 0)));
             }
             else _netLevel = Math.Max(0, _dirLevel - 3);
             int netEnd = Walked;
             int dirNet = Math.Max(0, _dirLevel - 3);
-            for (int f = 0; f < 6; f++) NetDirections(NodeOf(KeyOf(true, f, 0, 0, 0)), dirNet);
+            for (int f = 0; f < 6 && CanVisit(); f++) NetDirections(NodeOf(KeyOf(true, f, 0, 0, 0)), dirNet);
             NetLevel = _netLevel;
             NetLeaves = _want.Count - before;
 
@@ -536,7 +545,7 @@ namespace WeatherSurfaces
             if (level < 24 && g > mark && c > 0.15)
             {
                 _split.Add(key);
-                for (int k = 0; k < 4; k++) Ball(Kid(n, k), ref lowest);
+                for (int k = 0; k < 4 && CanVisit(); k++) Ball(Kid(n, k), ref lowest);
                 return;
             }
             if (c + 0.02 < 0.15) return;        // too flat all over: the directions have it
@@ -566,7 +575,7 @@ namespace WeatherSurfaces
             long key = n.Key;
             int level = LevelOf(key);
             if (_horizonAngle + n.Angle < Math.PI && Vector3D.Dot(n.N, _up) < _cosHorizon * n.CosAngle - _sinHorizon * n.SinAngle) return;
-            if (level < _netLevel) { for (int k = 0; k < 4; k++) Net(Kid(n, k)); return; }
+            if (level < _netLevel) { for (int k = 0; k < 4 && CanVisit(); k++) Net(Kid(n, k)); return; }
             if (_want.Count >= MostLeaves || Cut()) return;
             Vector3D p = n.N * _rp - _v.Camera;
             _want.Add(new Want { Key = key, Node = n, Net = true, Share = ShareIn(n, _rp) * 0.5, Dist = p.Length(), C = Steepness(n.N) });
@@ -606,7 +615,7 @@ namespace WeatherSurfaces
             double sinLeast = cd * n.CosAngle + sd * n.SinAngle >= 1 || sd * n.CosAngle - cd * n.SinAngle <= 0 ? 0 : (cd * n.SinAngle + sd * n.CosAngle <= 0 ? 1 : sd * n.CosAngle - cd * n.SinAngle);
             if (_over > 0 && sinMost * _r < _rp * Math.Sqrt(1 - 0.22 * 0.22)) return;
             if (_r > _top && Math.Min(1, sinLeast) * _r > _top) return;
-            if (level < _dirLevel) { for (int k = 0; k < 4; k++) Directions(Kid(n, k)); return; }
+            if (level < _dirLevel) { for (int k = 0; k < 4 && CanVisit(); k++) Directions(Kid(n, k)); return; }
             if (_want.Count >= MostLeaves || Cut()) return;
             double enter;
             ThroughWeather(n.N, out enter);
@@ -631,7 +640,7 @@ namespace WeatherSurfaces
             double sinLeast = cd * n.CosAngle + sd * n.SinAngle >= 1 || sd * n.CosAngle - cd * n.SinAngle <= 0 ? 0 : (cd * n.SinAngle + sd * n.CosAngle <= 0 ? 1 : sd * n.CosAngle - cd * n.SinAngle);
             if (_over > 0 && sinMost * _r < _rp * Math.Sqrt(1 - 0.22 * 0.22)) return;
             if (_r > _top && Math.Min(1, sinLeast) * _r > _top) return;
-            if (level < netLevel) { for (int k = 0; k < 4; k++) NetDirections(Kid(n, k), netLevel); return; }
+            if (level < netLevel) { for (int k = 0; k < 4 && CanVisit(); k++) NetDirections(Kid(n, k), netLevel); return; }
             if (_want.Count >= MostLeaves || Cut()) return;
             _want.Add(new Want { Key = key, Node = n, Dirs = true, Net = true, Share = ShareDirs(n) * 0.5, Dist = Math.Max(5000, DirsReach()), C = 0 });
         }
@@ -925,14 +934,20 @@ namespace WeatherSurfaces
                 Shot own = w.Node.Shot;
                 // (What was taken in this frame counts; what counted before is still the same photograph unless it was replaced.)
                 if (own != null && (own == w.Own ? w.Good > 0 : own.Taken == _v.Time)) { Put(w.Key, w.Node, own, 0, own == w.Own ? w.Good : 1); continue; }
-                // Its four children, if all have one.
-                if (!w.Net && LevelOf(w.Key) < 24)
+                // A photographed child already exists in this tree. A cache miss must
+                // not allocate more nodes after the walk has used its frame budget.
+                Node[] kids = w.Node.Kids;
+                if (kids != null && LevelOf(w.Key) < 24)
                 {
                     double all = 1;
-                    for (int k = 0; k < 4 && all > 0; k++) { Node ch = Kid(w.Node, k); all = Math.Min(all, Good(ch.Shot, ch, w.Dirs, w.Dist)); }
+                    for (int k = 0; k < 4 && all > 0; k++)
+                    {
+                        Node ch = kids[k];
+                        all = ch == null ? 0 : Math.Min(all, Good(ch.Shot, ch, w.Dirs, w.Dist));
+                    }
                     if (all > 0 && Count + 4 <= MostLeaves)
                     {
-                        for (int k = 0; k < 4; k++) { Node ch = Kid(w.Node, k); Put(ch.Key, ch, ch.Shot, 1, all); }
+                        for (int k = 0; k < 4; k++) { Node ch = kids[k]; Put(ch.Key, ch, ch.Shot, 1, all); }
                         continue;
                     }
                 }
@@ -1154,6 +1169,39 @@ namespace WeatherSurfaces
                         h / 1000, -down, median, worst, plan.Count, plan.BallLeaves, plan.DirectionLeaves, plan.NetLeaves, plan.DirectionLevel, plan.NetLevel, plan.Walked, shots, plan.Stored, plan.Empty) + string.Format(ci, ", fine {0:0.00}, T {1:0.00} s; last: ", plan.FineNow, plan.Pace) + plan.Phases);
                     Must(!twice && !shared, "  no leaf asked twice in a frame, no two leaves of their own on one tile");
                 }
+
+            // The five stalls on 19 December occurred just above the planner sphere.
+            // Recreate their distances, pitch and detail at 4K on a fresh tree. This
+            // exercises both a full ball pass and filling the last slots in the net.
+            bool full = false, usedNet = false;
+            foreach (var sample in new[] {
+                new[] { 67.6974, -0.3588, 1.7566 }, new[] { 25.3321, 0.0364, 0.35 },
+                new[] { 53.4102, 0.1824, 2.2834 }, new[] { 23.4155, -0.1555, 1.8471 },
+                new[] { 7.0776, -0.0329, 2.4577 } })
+            {
+                var plan = new MapPlan();
+                var v = StockView(sample[0], Math.Asin(sample[1]) * 180 / Math.PI, 0);
+                v.Low = 59400; v.Depth = 3387.9061 * 5;
+                v.Camera = Vector3D.Normalize(v.Camera) * (v.Low + 0.2 * v.Depth + sample[0]);
+                v.Width = 3840; v.Height = 2160; v.TanX = v.TanY * v.Width / v.Height;
+                v.Fine = sample[2];
+                plan.Plan(v, 93000);
+                int made = plan._madeNow, visited = plan.Walked, wanted = plan._want.Count;
+                full |= plan.BallLeaves == MostLeaves;
+                usedNet |= plan.NetLeaves > 0 && wanted == MostLeaves;
+                bool bounded = made <= MostMade && visited >= made && visited <= 2 * MostMade && wanted <= MostLeaves &&
+                    plan.Count > 0 && plan.Count <= MostLeaves;
+                v.Time = 1.0 / 60;
+                plan.Plan(v, 93000);
+                Must(bounded && plan._madeNow <= MostMade && plan.Count > 0 && plan.Count <= MostLeaves,
+                    string.Format(ci, "crossing {0:0.00} m, cold {1} visited, {2} made, {3} wanted, warm {4} visited, {5} made",
+                        sample[0], visited, made, wanted, plan.Walked, plan._madeNow));
+            }
+            Must(full && usedNet, "crossings filled the list both before and during the net");
+            var limited = new MapPlan { _madeNow = MostMade, _cutAt = long.MaxValue };
+            Must(!limited.CanVisit() && !limited.CanVisit() && limited.Cuts == 1, "node cap stops before the next child, counted once");
+            var expired = new MapPlan { _cutAt = 0, Walked = 32 };
+            Must(!expired.CanVisit() && expired.Cuts == 1, "deadline stops even a cached walk");
 
             said.Add(faults == 0 ? "MAP PLAN CHECK PASSED" : "MAP PLAN CHECK FAILED (" + faults + ")");
             return said.ToArray();

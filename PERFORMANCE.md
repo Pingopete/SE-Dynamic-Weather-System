@@ -35,8 +35,8 @@ single duration in milliseconds for a named timing.
   The first ray batch contains both. Edge noise and sky fill run inside the
   rays. Compare marked intervals at the same view to estimate their cost.
 - **planner**, **visits**, **tiles** and **levels** describe tree traversal and
-  far map scheduling. **node_limit** reports the first creation above the node
-  budget. **cut** reports the first successful cutoff check. Compare those
+  far map scheduling. **node_limit** reports creation of the last node in the
+  budget. A full tile list ends traversal without a timeout. **cut** reports the first successful cutoff check. Compare those
   counters with the totals at the end of the walk.
 - **view**, **direction**, **weather**, **settings** and **drawing** describe
   the camera and active render options. Altitude is relative to the planet's
