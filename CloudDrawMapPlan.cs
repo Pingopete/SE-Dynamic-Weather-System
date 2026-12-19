@@ -160,6 +160,7 @@ namespace WeatherSurfaces
         private double _rp, _top, _r, _over, _w, _fine, _tx, _ty, _wtx, _wty, _horizonAngle, _cosHorizon, _sinHorizon;
         private Vector3D _up;
         private int _dirLevel = -1, _netLevel;
+        private double _nearOnlyUp;
 
         /// <summary>The leaves in view this frame, records ready for MapLeaves (Count of them).</summary>
         public readonly MapLeaf[] Leaves = new MapLeaf[MostLeaves];
@@ -409,6 +410,7 @@ namespace WeatherSurfaces
             int level = Math.Max(0, Math.Min(12, (int)Math.Ceiling(asked - 1e-9)));
             if (_dirLevel < 0 || Math.Abs(level - _dirLevel) > 1 || Math.Ceiling(asked - 0.14) > _dirLevel || Math.Ceiling(asked + 0.14) < _dirLevel) _dirLevel = level;
             DirectionLevel = _dirLevel;
+            _nearOnlyUp = NearOnlyUp();
             for (int f = 0; f < 6 && CanVisit(); f++) Directions(NodeOf(KeyOf(true, f, 0, 0, 0)));
             int directionEnd = Walked;
             DirectionLeaves = _want.Count - BallLeaves;
@@ -615,6 +617,21 @@ namespace WeatherSurfaces
             return true;
         }
 
+        // For an upward ray the planner sphere cannot be in front of the camera.
+        // In Ends, o = 0 and side >= 0.3 * speed * pace. Thus no photograph
+        // starts before this lower bound for S3. Find the slope at which the ray
+        // is already outside the weather at S3 / 1.15 (the leaf test below).
+        private double NearOnlyUp()
+        {
+            if (!_v.Cut || _w <= 0 || _r <= 0) return 1;
+            double slide = _v.Slide > 0 ? _v.Slide : 1;
+            double first = _v.Fixed > 0 ? _v.Fixed / 3 :
+                Pace * (0.3 * _v.Moving.Length() + 3 * Math.Max(1, _v.Rate)) / (6 * slide * _w);
+            double t = first / 1.15;
+            if (!(t > 0)) return 1;
+            return Math.Max(0, ((_top - _r) * (_top + _r) - t * t) / (2 * _r * t)) + 1e-8;
+        }
+
         private void Directions(Node n)
         {
             Walked++;
@@ -629,6 +646,9 @@ namespace WeatherSurfaces
             double sinLeast = cd * n.CosAngle + sd * n.SinAngle >= 1 || sd * n.CosAngle - cd * n.SinAngle <= 0 ? 0 : (cd * n.SinAngle + sd * n.CosAngle <= 0 ? 1 : sd * n.CosAngle - cd * n.SinAngle);
             if (_over > 0 && sinMost * _r < _rp * Math.Sqrt(1 - 0.22 * 0.22)) return;
             if (_r > _top && Math.Min(1, sinLeast) * _r > _top) return;
+            // The furthest corner bounds the chord to every direction on this cube tile.
+            // Even the lowest dot product must be past the cutoff before pruning a subtree.
+            if (level < _dirLevel && -cd - n.Half > _nearOnlyUp) return;
             if (level < _dirLevel) { for (int k = 0; k < 4 && CanVisit(); k++) Directions(Kid(n, k)); return; }
             if (_want.Count >= MostLeaves || Cut()) return;
             double enter;
@@ -1230,6 +1250,16 @@ namespace WeatherSurfaces
             Must(nadir.BallLeaves > 0 && nadir.NetLevel <= 5 && nadir._want.Count < MostLeaves &&
                 nadir._want.Exists(w => w.Net && !w.Dirs) && nadir._want.Exists(w => w.Net && w.Dirs) && !nadir._cut,
                 "4K straight down at 7 m keeps both background maps within the remaining slots");
+            // A high-detail upward view at speed should not descend through tens of
+            // thousands of directions just to reject every one at its last corner.
+            var upwardPlan = new MapPlan();
+            var upwardView = StockView(7, 90, 0, true);
+            upwardView.Width = 3840; upwardView.Height = 2160;
+            upwardView.TanX = upwardView.TanY * upwardView.Width / upwardView.Height;
+            upwardView.Fine = 0.35;
+            upwardPlan.Plan(upwardView, 93000);
+            Must(!upwardPlan._cut && upwardPlan.DirectionLeaves == 0 && upwardPlan.Walked < MostMade,
+                "near rays cover the upward 4K view before the direction tree reaches its limit");
             var limited = new MapPlan { _madeNow = MostMade, _cutAt = long.MaxValue };
             Must(!limited.CanVisit() && !limited.CanVisit() && limited.Cuts == 1, "node cap stops before the next child, counted once");
             var expired = new MapPlan { _cutAt = 0, Walked = 32 };

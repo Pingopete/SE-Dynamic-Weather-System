@@ -71,6 +71,13 @@ Write-Host ("result: {0}  ({1:n1}s)" -f $ok, $timer.Elapsed.TotalSeconds)
 Write-Host $buildArgs[3]
 if (-not $ok) { $failed = $true }
 else {
+    # Runtime validation can succeed by omitting both lighting overrides. The offline
+    # check must distinguish that safe fallback from a working surface light shader.
+    $post = Join-Path $live 'Postprocess\PostprocessBase.hlsli'
+    if (!(Test-Path -LiteralPath $post) -or !(Select-String -LiteralPath $post -SimpleMatch 'WS_SurfaceSun(' -Quiet)) {
+        $failed = $true
+        Write-Host "The surface sun override is missing after shader validation."
+    }
     Write-Host "patched lines:"
     foreach ($file in "Geometry\Materials\PixelUtilsMaterials.hlsli", "Geometry\TriplanarSampling.hlsli", "Transparent\OIT\Globals.hlsli") {
         Select-String -Path (Join-Path $live $file) -Pattern "WS_|WeatherSurfaces" | ForEach-Object { "  {0}:{1}: {2}" -f (Split-Path $file -Leaf), $_.LineNumber, $_.Line.Trim() }
