@@ -18,6 +18,8 @@ async function test() {
         row(6, "missing", "GPU span not ready"), row(6, "missing", "GPU clock disjoint"),
         row(1, "gpu", "cloud", 7), row(3, "gpu", "cloud", 4), row(3, "gpu", "cloud", 1),
         row(3, "detail", "light", 3), row(3, "detail", "finish", 2), row(4, "gpu", "cloud", 9),
+        row(3, "ray_list", "list", 2, 300000, 0, 524288),
+        row(4, "ray_list", "list", 2, 524390, 102, 524288),
         row(6, "end", "stop", 0)];
     const result = await run(rows);
     const [first, flight, last] = result.groups;
@@ -27,6 +29,8 @@ async function test() {
     check(metric("Frame  interval").p50 === 30 && metric("Frame  interval").p95 === 45, "frame statistics");
     check(metric("GPU    cloud").sum === 14 && metric("GPU    cloud").p50 === 7, "parent sums");
     check(metric("Part   light").sum === 3 && metric("Call   rain").n === 2, "detail and CPU calls");
+    check(metric("Count  peak batch requests").max === 524390 && metric("Count  discarded ray requests").sum === 102, "per-batch limit");
+    check(!first.samples.has("Count  discarded ray requests") && format(result).includes("102 ray requests discarded"), "unknown and overfull batches");
     check(metric("MiB    plugin GPU memory").max === 2 && flight.maps.size === 1, "memory and map refresh");
     check(flight.gcHitches === 1 && flight.gc[0] === 7 && flight.gcSamples === 1, "collection counts");
     check(metric("Count  nodes visited").max === 51 && flight.cuts.size === 1 && flight.limits.size === 1, "planner");
@@ -35,7 +39,7 @@ async function test() {
     const changed = rows.map(line => line.replace("gpu\tcloud\t9\t", "gpu\tcloud\t6\t").replace("3840\t2160", "2560\t1440"));
     const report = format(await run(changed), result);
     check(!report.includes("Part   finish") && report.includes("settings differ") && report.includes("-1.500    -3.000  GPU    cloud"), "comparison");
-    check(report.includes("#4 | 45.00 ms | 1900 m | -30 deg pitch | GC | planner cut | node limit"), "slow frame context");
+    check(report.includes("#4 | 45.00 ms | 1900 m | -30 deg pitch | GC | planner cut | 102 ray requests discarded | node limit"), "slow frame context");
     check(report.includes("largest CPU call 3.00 ms rain | largest GPU pass 6.00 ms cloud"), "slow frame timings");
     const interrupted = await run(rows.slice(0, -1).concat("truncated"));
     check(interrupted.bad === 1 && format(interrupted).includes("no end row"), "incomplete recording");

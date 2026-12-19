@@ -136,6 +136,11 @@ async function analyse(read) {
             case "cut": g.cuts.add(id); break;
             case "node_limit": g.limits.add(id); break;
             case "missing": g.missingEvents++; g.missing.add(id); break;
+            case "ray_list":
+                sample(g, "Count  peak batch requests", b);
+                sample(g, "Count  discarded ray requests", c);
+                if (spike && c > 0) spike.discarded = (spike.discarded || 0) + c;
+                break;
             case "maps":
                 if (a > 0) g.maps.add(id);
                 sample(g, "Count  domes", b);
@@ -194,7 +199,7 @@ function format(current, before) {
     const same = (a, b) => a.label === b.label && a.occurrence === b.occurrence;
     const classes = ["Frame", "GPU", "Part", "CPU", "Call", "Update", "Plan", "Count", "Metres", "m/s", "MiB"];
     const order = key => classes.indexOf(key.split(" ")[0]);
-    const field = x => x.toFixed(3).padStart(10);
+    const field = x => " " + x.toFixed(3).padStart(9);
     function describe(g, prefix) {
         out.push(prefix + g.n + " frames, " + g.gpu.size + " with GPU data, " + g.missing.size + " with timing gaps (" + g.missingEvents + " missing events)",
             "  " + g.hitches + " frames at least 33.33 ms, " + g.gcHitches + " coinciding with GC. Gen 0/1/2 changes "
@@ -216,10 +221,12 @@ function format(current, before) {
             if (name === "Part   finish") continue; // Tails from unrelated parents cannot be ranked as one pass.
             const ref = old && old.samples.get(name);
             let row = String(s.n).padStart(8) + field(s.p50) + field(s.p95) + field(s.max);
-            if (old) row += ref ? String(ref.n).padStart(8) + field(s.p50 - ref.p50) + field(s.p95 - ref.p95)
+            if (old) row += ref ? " " + String(ref.n).padStart(7) + field(s.p50 - ref.p50) + field(s.p95 - ref.p95)
                                : "       -         -         -";
             out.push(row + "  " + name);
         }
+        const losses = g.samples.get("Count  discarded ray requests");
+        if (losses) out.push("Discarded ray requests across " + losses.n + " readings  " + losses.sum);
         out.push("Longest intervals with available readings on the same frame");
         for (const f of [...g.slowest.values()].sort((a, b) => b.ms - a.ms)) {
             const at = ["  #" + f.id, f.ms.toFixed(2) + " ms"];
@@ -227,6 +234,7 @@ function format(current, before) {
             if (Number.isFinite(f.up)) at.push(Math.round(Math.asin(Math.max(-1, Math.min(1, f.up))) * 180 / Math.PI) + " deg pitch");
             if (f.gc) at.push("GC");
             if (g.cuts.has(f.id)) at.push("planner cut");
+            if (f.discarded) at.push(f.discarded + " ray requests discarded");
             if (g.limits.has(f.id)) at.push("node limit");
             if (g.missing.has(f.id)) at.push("timing gap");
             if (Number.isFinite(f.hooks)) at.push("render hooks " + f.hooks.toFixed(2) + " ms");

@@ -73,6 +73,12 @@ single duration in milliseconds for a named timing.
   **rays** reports lines, samples and lines at the sample limit for near and far.
   The first ray batch contains both. Edge noise and sky fill run inside the
   rays. Compare marked intervals at the same view to estimate their cost.
+- **ray_list** reports the number of nonempty batches, the largest requested
+  list, total discarded requests and capacity per batch. These share the
+  delayed source frame used by **rays**. Two batches can together exceed
+  capacity with no loss. A ray hitting its sample limit is a different event.
+  Older recordings omit these counters. Inspect discarded requests while
+  looking directly up and again a fraction of a degree off vertical.
 - **planner**, **visits**, **tiles** and **levels** describe tree traversal and
   far map scheduling. **node_limit** reports creation of the last node in the
   budget. A full tile list ends traversal without a timeout. **cut** reports the first successful cutoff check. Compare those

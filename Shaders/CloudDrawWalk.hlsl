@@ -168,7 +168,16 @@ uint4 MapAsked(DrawEntry ask)
 [numthreads(64, 1, 1)]
 void CSNear(uint3 id : SV_DispatchThreadID)
 {
-    if (id.x >= min(OneArgs.Load(12), DrawListMost))
+    uint requested = OneArgs.Load(12);
+    // Each dispatch has a separate list. The first batch also contains the far map.
+    // Count once per nonempty dispatch, using spare words in the existing readback.
+    [branch] if (id.x == 0 && requested > 0)
+    {
+        NearCounts.InterlockedAdd(72, 1u);
+        NearCounts.InterlockedMax(76, requested);
+        NearCounts.InterlockedAdd(80, requested - min(requested, DrawListMost));
+    }
+    if (id.x >= min(requested, DrawListMost))
         return;
     DrawEntry ask = DrawList[id.x];
     uint kind = ask.what >> 31;

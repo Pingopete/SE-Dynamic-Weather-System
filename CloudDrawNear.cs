@@ -177,7 +177,7 @@ namespace WeatherSurfaces
             private readonly UnorderedAccessView _sumsTo, _shotsTo;
             private readonly ComputeShader _dummy;
             private readonly List<double>[] _lotMs = { new List<double>(), new List<double>(), new List<double>(), new List<double>() };
-            private readonly long[] _counted = new long[18];
+            private readonly long[] _counted = new long[21];
             private int _countedRuns;
             private readonly ShaderResourceView _listSee, _argsSee;
             private readonly UnorderedAccessView _listTo, _argsTo, _toldTo;
@@ -817,10 +817,14 @@ namespace WeatherSurfaces
                 if (traceStart != 0)
                 {
                     uint lines = sums[0], looks = sums[1], capped = sums[2], farLines = sums[3], farLooks = sums[4], farCapped = sums[5];
+                    uint batches = sums[18], largest = sums[19], discarded = sums[20];
+                    long source = _sourceFrame[(Waits ? _runs - 1 : _runs) % Late];
                     reads.UnmapSubresource(from, 0);
                     PerfTrace.Put("cpu", "draw: work readback", PerfTrace.Ms(Perf.Now() - traceStart));
                     PerfTrace.Put("rays", "near,near_looks,near_capped,far,far_looks,far_capped",
-                        lines, looks, capped, farLines, farLooks, farCapped, _sourceFrame[(Waits ? _runs - 1 : _runs) % Late]);
+                        lines, looks, capped, farLines, farLooks, farCapped, source);
+                    PerfTrace.Put("ray_list", "batches,peak_requests,discarded,capacity",
+                        batches / times, largest, discarded / times, ListMost, frame: source);
                 }
                 else reads.UnmapSubresource(from, 0);
                 return true;
@@ -836,8 +840,9 @@ namespace WeatherSurfaces
                 SharpDX.DataBox box = c.MapSubresource(_sumsRead, 0, MapMode.Read, MapFlags.None);
                 uint* sums = (uint*)box.DataPointer;
                 int times = Math.Max((int)TestNearTimes, 1);
-                for (int n = 0; n < 18; n++)
-                    _counted[n] += sums[n] / times;
+                for (int n = 0; n < _counted.Length; n++)
+                    if (n == 19) _counted[n] = Math.Max(_counted[n], (long)sums[n]);
+                    else _counted[n] += sums[n] / times;
                 c.UnmapSubresource(_sumsRead, 0);
                 _countedRuns++;
             }
@@ -856,6 +861,8 @@ namespace WeatherSurfaces
                     said.AppendFormat(inv, "\n  near rays, {0}: {1:0} lines a frame, {2:0.0} looks a line, {3:0.00} % came to the most looks ({4:0})", kind == 0 ? "near rays (kind 0)" : "map's places (kind 1)", lines, lines > 0 ? looks / lines : 0, lines > 0 ? 100.0 * capped / lines : 0, TestNearLooks);
                 }
 
+                said.AppendFormat(inv, "\n  ray lists, {0} batches, peak {1} of {2} requests, {3} discarded",
+                    _counted[18], _counted[19], ListMost, _counted[20]);
                 // (Why places of the map's photographs came to nothing, words 6 to 9 of Sums: CloudDrawWalk.hlsl, MapAsked.)
                 if (_counted[6] + _counted[7] + _counted[8] + _counted[9] > 0)
                     said.AppendFormat(inv, "\n  near rays, map's places with nothing to walk: {0:0} a frame with no record ripe, {1:0} not meeting the weather, {2:0} beginning past their end, {3:0} else",
