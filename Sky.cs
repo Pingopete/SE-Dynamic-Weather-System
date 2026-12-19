@@ -79,7 +79,7 @@ cbuffer Sky : register(b0)
     float4 stormy;      // the first noise that bites into the sides of towers: x = the width of its block, y = how strongly, z = how far in it reaches, w = which kind of noise
     float4 stormy2;     // the second, the same
     float4 airy;        // x = how much less the air counts looked straight through than looked along (1 = the same), y = the height over which the mist near the ground thins to about a third, metres, z = how much of the way the cloud base follows broad high ground up, w = which kind of noise the second edge of regular cloud is made of
-    float4 sunHere;     // rgb = the colour the game's own sunlight has been given (what our air does to the sun where the camera is), a = 1 if it has been
+    float4 sunHere;     // reserved to preserve the constants layout. Direct sunlight is coloured in the surface pass.
     float4 eyes;        // x = how far the eye has closed down for what is bright in view (0 not at all, 1 fully: no stars), y = 1 if stars are to fade in bright light at all, z = how sharply the haze near the ground falls off with height (1 = steadily), w = one more than how much humidity counts for where that haze is
     float4 hazy;        // x = how much the haze near the ground comes and goes in drifting patches (0 = even), y = made-up offline scene with no model humidity
     float4 tall;        // x = how much rising it takes to get a tower from a low heap to the top of the weather, y = how thick falling rain is in the air (0 = none is drawn), z = how much of the wind slants it, w = how far an anvil streams downwind (0 to 1)
@@ -409,29 +409,6 @@ float3 Sunlight(float3 rel)
         return RecSun(rel);
     float here;
     float through = SunAir(rel, here);
-    return exp(-airTakes.rgb * tuneE.w * max(through - here, 0.0));
-}
-
-// The same for something solid that may be well out over the air: a ship, a moon. See RatioOut in SkyBare.cs, which this is kept
-// alike to: near the ground it is Sunlight, and far out the planet is in the way only where it really is.
-float3 SunlightOut(float3 rel)
-{
-    [branch] if (recOn.x > 0.5)
-        return RecSun(rel);
-    float r = length(rel);
-    float up = max(r - tuneF.y, 0.0) / tuneF.x;
-    [branch] if (up <= 3.0)
-        return Sunlight(rel);
-
-    float ratio = lerp(tuneG.w, tuneF.y / tuneF.x, smoothstep(3.0, 4.6, up));
-    float c = dot(rel, sun.xyz) / r, X = ratio + up, here = exp(-up), a = sqrt(1.5707963 * X);
-    float through = here * a / ((a - 1.0) * abs(c) + 1.0);
-    if (c < 0.0)
-    {
-        float s = sqrt(max(1.0 - c * c, 0.0)), lowest = X * s - ratio;
-        through = max(2.0 * exp(-max(lowest, 0.0)) * sqrt(1.5707963 * X * s) - through, 0.0) + max(-lowest, 0.0) * 4000.0;
-    }
-
     return exp(-airTakes.rgb * tuneE.w * max(through - here, 0.0));
 }
 
@@ -3365,23 +3342,6 @@ float3 Reddens(float3 dir, float solid)
     return Evened(clamp(left / max(dot(left, float3(0.3, 0.5, 0.2)), 1e-4), 0.25, 2.5));
 }
 
-// The game lights everything in view with one sun of one colour, and that has been given the
-// colour our air gives the sun where the camera is. That is right for what is near the camera
-// and wrong for what is far from it: from high up or from space the camera is in clear sunlight,
-// white, while the ground it looks down on near the edge of night is in red light, or none. So
-// what the game drew far off is put right here, place by place: multiplied by the colour the
-// sun really has there over the colour the game was given. Near things (ships, the ground under
-// you, anything with lamps on it) are left as they are.
-// (From three depths of air up, RatioOut: the world as wide as it is, and not as wide as the Earth. See SkyBare.cs, which has
-// the same sum for the place the camera is at.)
-float3 SunFix(float3 dir, float solid)
-{
-    if (solid > 1e8 || sunHere.a < 0.5)
-        return 1.0;
-    float3 there = SunlightOut(dir * solid - planet.xyz);
-    return lerp(1.0, clamp(there / max(sunHere.rgb, 0.02), 0.0, 2.0), saturate((solid - 1500.0) / 3000.0));
-}
-
 // How much of the stars and the rest of the far sky is seen. An eye, or a camera, set for
 // sunlit ground or cloud cannot see stars at all: they are many thousand times fainter. So the
 // far sky is faded out, by two things. By what is bright in view as a whole (a sunlit planet
@@ -3818,7 +3778,7 @@ Drawn PSDraw(VOut i)
         float3 warmed = airGrid.y > 0.5 ? 1.0 : lerp(lerp(1.0, warmRain, saturate(rain.a)), warmBehind, saturate(cloudOnly));
         // (And lightning's light on all of it, this frame's: it is not in anything that is built up over frames.)
         float3 added = air.rgb + flash + air.a * rainFlash + air.a * (joined + through * behind.rgb * warmed);
-        float3 tinted = Reddens(dir, solid) * SunFix(dir, solid) * Stars(dir, solid, added);
+        float3 tinted = Reddens(dir, solid) * Stars(dir, solid, added);
 
         // Lightning: the bolt itself, where it is not behind anything solid; dimmed by the air it is seen through, and by
         // the cloud if it is beyond the cloud on this line.
@@ -4339,14 +4299,6 @@ float4 PSVolumeCopy(VOut i) : SV_Target
             _eyes = new Vector4(_eyesClosed, 1f, use.AirMistSharp, use.AirMistContrast + 1f);
         }
 
-        // What the game's sunlight has been given this frame, for the drawing to put right place by place (see SunFix in the shader).
-        private static Vector4 SunHereNow()
-        {
-            bool given = WeatherState.TintGameSun && WeatherState.OwnAir && WeatherState.SkyModel
-                && System.Diagnostics.Stopwatch.GetTimestamp() - SunTintTicks < System.Diagnostics.Stopwatch.Frequency / 2;
-            return given ? new Vector4(SunTint, 1f) : new Vector4(1f, 1f, 1f, 0f);
-        }
-
         // The same sum as SunAir and Sunlight in the shader, for the one place the camera is at.
         private static void NoteSunTint(Vector3D toCentre, float lowRadius, Vector3 sun)
         {
@@ -4557,7 +4509,6 @@ float4 PSVolumeCopy(VOut i) : SV_Target
                 Rooms = new Vector4(Materials.Seen(use, frame.Flakes, m => m.Fills), instead?.AirStepsFar ?? use.AirStepsFar, 0f, frame.CloudShown ? 1f : 0f),
                 Falls4 = new Vector4(instead?.StreakBend ?? use.RainStreakBend, frame.NearLamps, 0f, frame.DriftStep),
                 Airy = new Vector4(use.AirHorizon, use.AirMistHeight, 0f, 0f),
-                SunHere = SunHereNow(),
                 TuneG = new Vector4(use.AirBright, use.AirMist, instead?.StepGrows ?? StepGrows(use), WorldRatio(use, frame.LowRadius)),
                 TuneD = new Vector4(0f, frame.FrameNumber, frame.Kept ? 1f : 0f, frame.KeepShare),
                 TuneE = new Vector4(use.CloudGroundShadow, use.CloudRays, use.CloudHaze, use.CloudSunset),

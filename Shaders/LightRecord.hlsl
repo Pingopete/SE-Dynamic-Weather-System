@@ -28,51 +28,11 @@ Texture2D<float4> RecLets : register(t101);         // what the cloud lets down,
 static const float3 RecSeen = float3(0.2126, 0.7152, 0.0722);
 
 // How high a place is, in depths of air, and how high the sun stands over it (a sine).
-float2 RecAt(float3 rel)
-{
-    float r = length(rel);
-    return float2(clamp((r - tuneF.y) / tuneF.x, 0.0, recTab.z), dot(rel, sun.xyz) / r);
-}
+#include "WorldSun.hlsli"
 
-float3 RecRead(float2 at, int which)
-{
-    float a = asin(clamp(at.y, -1.0, 1.0)) * 0.63661977;
-    float2 uv = (float2(0.5 + 0.5 * sign(a) * sqrt(abs(a)), sqrt(at.x / recTab.z)) * (recTab.xy - 1.0) + 0.5) / recTab.xy;
-    float4 kept = RecTable.SampleLevel(Smooth, float3(uv, which), 0);
-    return kept.rgb * (exp2(kept.a * recOn.y + recOn.z) / 4096.0);
-}
-
-// The sun's light as it gets to a place: white from overhead, yellow, orange and red as it comes lower through more air, and then nothing.
-//
-// The table takes the world to be as wide as the Earth is for its air, whatever size the planet has (see SunAir): that is what gives the edge of night its
-// colours, and near the ground it is right. But a moon would stand in the planet's shadow a good part of its way round by it, or in the sun where it is in
-// the shadow. So from three depths of air up the sun is asked for by how low its light has really passed over this planet (as SunlightOut did, and RatioOut in
-// SkyBare.cs). The dusk is made longer inside the table, so the angle is made as much larger here. In the air itself the longer of the two dusks is taken; at
-// the air's top, and out in space, the true shadow.
-float3 RecSun(float3 rel)
-{
-    float r = length(rel), top = tuneF.y + recTab.z * tuneF.x;
-    [branch] if (r > top)
-    {
-        // (Over the table's top: the light as it is where its line comes into the air, if it does.)
-        float b = dot(rel, sun.xyz), k = b * b - r * r + top * top;
-        if (b >= 0.0 || k <= 0.0)
-            return exp2(recOn.z);
-        rel += sun.xyz * (-b - sqrt(k));
-        r = top;
-    }
-
-    float2 at = RecAt(rel);
-    [branch] if (at.x > 3.0 && at.y < 0.0)
-    {
-        float lowest = (r * sqrt(saturate(1.0 - at.y * at.y)) - tuneF.y) / tuneF.x;
-        float own = -sin(min(acos(saturate((recTab.w + lowest) / (recTab.w + at.x))) * max(recGrey.w, 1.0), 1.5707963));
-        own = lerp(max(own, at.y), own, smoothstep(8.0, 12.0, at.x));
-        at.y = lerp(at.y, own, smoothstep(3.0, 4.6, at.x));
-    }
-
-    return RecRead(at, 0);
-}
+float2 RecAt(float3 rel) { return WS_RecordAtSun(rel, sun.xyz, tuneF.xy, recTab); }
+float3 RecRead(float2 at, int which) { return WS_RecordRead(at, which, recTab, recOn.yz, RecTable, Smooth); }
+float3 RecSun(float3 rel) { return WS_RecordSun(rel, sun.xyz, tuneF.xy, recTab, recOn.yz, recGrey.w, RecTable, Smooth); }
 
 // The light from all round at a place under a clear sky (`which`: 1 twice its mean, 2 on a sheet that looks up, 3 on one that looks down).
 //

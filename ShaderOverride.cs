@@ -184,13 +184,15 @@ namespace WeatherSurfaces
                 + "    float3 all = AmbientDiffuse(normal, farFactor);\r\n"
                 + "    float4 sky = WS_SkyLightAt(normal);\r\n"
                 + "    float share = 1.0;\r\n"
+                + "    float3 night = 0.0;\r\n"
                 + "    if (sky.a > 0.5)\r\n    {\r\n"
                 + "        float4 planet = WS_SkyLight.Load(int3(0, 4, 0));\r\n"
                 + "        float3 sunWay = WS_SkyLight.Load(int3(1, 4, 0)).xyz;\r\n"
                 + "        share = 1.0;\r\n"
                 + "        if (planet.w > 1.0)\r\n"
                 + "            share = min((WS_Daylight(dot(normalize(position - planet.xyz), sunWay)) + 0.02) / (WS_Daylight(dot(normalize(-planet.xyz), sunWay)) + 0.02), 3.0);\r\n"
-                + "        all = (sky.a > 1.001 ? min(all, 1000.0) * (sky.a - 1.0) : 0.0) + (max(sky.rgb, 0.0) * share + WS_NightLight(normal, position, WS_MoonReachesAt(position))) / max(frame_.Light.ambientDiffuseFactor, 1e-3);\r\n"
+                + "        night = WS_NightLight(normal, position, WS_MoonReachesAt(position));\r\n"
+                + "        all = (sky.a > 1.001 ? min(all, 1000.0) * (sky.a - 1.0) : 0.0) + (max(sky.rgb, 0.0) * share + night) / max(frame_.Light.ambientDiffuseFactor, 1e-3);\r\n"
                 + "    }\r\n\r\n"
                 + "    [branch] if (llHead.x > 0.5 && (sky.a > 0.5 || llMore.w > 0.5))\r\n    {\r\n"
                 + "        WS_AskLattice(position, normal, view);\r\n"
@@ -199,7 +201,7 @@ namespace WeatherSurfaces
                 + "        // (The night's own light, stars and planets and moons, is kept apart from the sky the lattice was told of, and comes in here by how open the place is;\r\n"
                 + "        // the first of the bodies keeps its own shadow. With no air the lattice has them itself.)\r\n"
                 + "        if (llMore.w < 0.5)\r\n"
-                + "            falls += WS_NightLight(normal, position, WS_MoonReachesAt(position)) * wsLattice.open;\r\n"
+                + "            falls += night * wsLattice.open;\r\n"
                 + "        falls = max(falls, llHead.z * wsLattice.room) * WS_CornerLeft(occluded);\r\n"
                 + "        all = lerp(all, falls / max(frame_.Light.ambientDiffuseFactor, 1e-3), llHead.y);\r\n"
                 + "    }\r\n\r\n"
@@ -207,11 +209,17 @@ namespace WeatherSurfaces
                 + "#define AmbientDiffuse(albedo, normal, farFactor) WS_AmbientDiffuse(albedo, normal, farFactor, input.position, input.V, input.ao)\r\n"
                 + "// (And the sun's own light on it likewise. The game's corner darkening is taken off it again where the light from all round is ours: a corner is dark\r\n"
                 + "// because it sees little of the sky, and the sun either reaches it or does not.)\r\n"
-                + "float3 WS_SunOnSnow(float3 lit, float3 albedo, float occluded)\r\n{\r\n"
+                + ShaderText.Get("WorldSun.hlsli").Replace("\n", "\r\n")
+                + ShaderText.Get("SurfaceSun.hlsli").Replace("\n", "\r\n")
+                + "float3 WS_Direct(float3 lit, float occluded)\r\n{\r\n"
                 + "    float corner = llHead.x > 0.5 ? lerp(1.0, 1.0 / max(saturate(1.0 - (1.0 - occluded) * frame_.Light.aoDirLight), 0.02), llHead.y) : 1.0;\r\n"
                 + "    float sunOn = WS_SkyLight.Load(int3(3, 4, 0)).z;\r\n"
-                + "    return lit * (WS_SnowBoost(albedo) * corner * (sunOn > 0.5 ? sunOn - 1.0 : 1.0));     // (and as strong as Sun on the world says)\r\n}\r\n\r\n"
-                + "#define MainDirectionalLight(surface) WS_SunOnSnow(MainDirectionalLight(surface), (surface).albedo, (surface).ao)\r\n\r\n"
+                + "    return lit * (corner * (sunOn > 0.5 ? sunOn - 1.0 : 1.0));     // (and as strong as Sun on the world says)\r\n}\r\n\r\n"
+                // Snow brightness affects diffuse reflectance. Wet highlights keep the game's specular intensity.
+                + "#define MainDirectionalLight(surface) WS_Direct(CalculateLight((surface), -frame_.Light.directionalLightVec, "
+                + "WS_SurfaceSun((surface).position, frame_.Light.directionalLightColor), frame_.Light.directionalLightSpecularColor, "
+                + "frame_.Light.directionalLightGlossFactor, frame_.Light.directionalLightDiffuseFactor * WS_SnowBoost((surface).albedo), "
+                + "frame_.Light.directionalLightSpecularFactor), (surface).ao)\r\n\r\n"
                 + "// And what a glossy surface mirrors. The game mirrors a blurred picture of its own background, which has none of this sky in it.\r\n"
                 + "// So a surface is given the sky as it is drawn, in the direction it mirrors: sharp in still water and polished metal, more and\r\n"
                 + "// more blurred the rougher the surface, until it is the same even light as above. (Sky and cloud and the lit ground only: not ships or hills.)\r\n"
@@ -863,11 +871,23 @@ float4 WsGrassWaves(float3 local, float4 row0, float4 row1, float4 row2, float3 
 
                     if (mustRead != null)
                     {
-                        bool reads = false;
+                        bool reads = false, sunTable = false, sunBuffer = false, sunSampler = false;
                         using (var reflection = new ShaderReflection(result.Bytecode))
                         {
                             for (int i = 0; i < reflection.Description.BoundResources; i++)
-                                reads |= reflection.GetResourceBindingDescription(i).Name == mustRead;
+                            {
+                                var binding = reflection.GetResourceBindingDescription(i);
+                                reads |= binding.Name == mustRead;
+                                sunTable |= binding.Name == "WS_SunTable" && binding.BindPoint == 120;
+                                sunBuffer |= binding.Name == "WS_SurfaceLight" && binding.BindPoint == 13;
+                                sunSampler |= binding.Name == "WS_SunClamp" && binding.BindPoint == 13;
+                            }
+                        }
+
+                        if (file == LightingShader && !(sunTable && sunBuffer && sunSampler))
+                        {
+                            error = "Missing the surface sun table, constants or sampler in the directional light shader";
+                            return false;
                         }
 
                         if (!reads)

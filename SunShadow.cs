@@ -27,7 +27,7 @@ namespace WeatherSurfaces
     {
         private static Func<object, DeviceContext> _contextOf;
         private static readonly Dictionary<Type, PropertyInfo> TargetOf = new Dictionary<Type, PropertyInfo>();
-        private static bool _failed, _told, _mapsTold;
+        private static bool _failed, _told, _mapsTold, _worldSunWarned;
         private static FieldInfo _shadows;
         private static readonly Dictionary<string, PropertyInfo> Members = new Dictionary<string, PropertyInfo>();
 
@@ -178,6 +178,22 @@ namespace WeatherSurfaces
                 }
                 catch
                 {
+                }
+                // Independent of ambient sky strength and of the cloud shadow mask.
+                if (context != null)
+                {
+                    try
+                    {
+                        Sky.BindWorldSun(ShelterFeed.CurrentDevice(), context);
+                    }
+                    catch (Exception error)
+                    {
+                        if (!_worldSunWarned)
+                        {
+                            _worldSunWarned = true;
+                            Plugin.Log("Surface sunlight unavailable. Keeping frame lighting. " + error.Message);
+                        }
+                    }
                 }
                 if (mask == null || context == null)
                 {

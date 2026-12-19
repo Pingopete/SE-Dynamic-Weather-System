@@ -487,6 +487,73 @@ namespace WeatherSurfaces
             Dispose(ref _lets);
         }
 
+        [StructLayout(LayoutKind.Sequential)]
+        private struct SurfaceLight
+        {
+            public Vector4 Centre, Sun, Tab, Tune, Raw;
+        }
+
+        private static Buffer _surfaceLight;
+        private static Vector3 _sunBeforeAir;
+        private static long _sunBeforeTicks;
+        private static int _surfaceVersion = -1;
+
+        // The frame hook runs before the game's directional pass. Never divide by a
+        // camera tint to recover these channels. They may already be black at dusk.
+        internal static void NoteWorldSun(Vector3 raw)
+        {
+            lock (Gate)
+            {
+                _sunBeforeAir = raw;
+                _sunBeforeTicks = System.Diagnostics.Stopwatch.GetTimestamp();
+            }
+        }
+
+        private static void SetSurfaceLight(Device device, DeviceContext context, Vector4 centre, Vector4 sun, Vector4 raw, float down)
+        {
+            var data = new SurfaceLight
+            {
+                Centre = centre,
+                Sun = sun,
+                Tab = _recData.Tab,
+                Tune = new Vector4(_recData.On.Y, _recData.On.Z, _recData.Grey.W, down),
+                Raw = raw,
+            };
+            if (_surfaceLight == null)
+                _surfaceLight = GpuMemory.Made(new Buffer(device, Marshal.SizeOf(typeof(SurfaceLight)), ResourceUsage.Default,
+                    BindFlags.ConstantBuffer, CpuAccessFlags.None, ResourceOptionFlags.None, 0), "LightRecord.surfaceLight");
+            context.UpdateSubresource(ref data, _surfaceLight);
+            context.PixelShader.SetShaderResource(120, _recView);
+            context.PixelShader.SetSampler(13, _recClamp);
+            // Enable the lookup last so an interrupted bind keeps the frame's original light.
+            context.PixelShader.SetConstantBuffer(13, _surfaceLight);
+        }
+
+        internal static void BindWorldSun(Device device, DeviceContext context)
+        {
+            context.PixelShader.SetConstantBuffer(13, null);
+            context.PixelShader.SetShaderResource(120, null);
+            context.PixelShader.SetSampler(13, null);
+            if (device == null || !Alive || !FrameFeed.Ready || !WeatherState.TintGameSun || !WeatherState.OwnAir ||
+                !WeatherState.SkyModel || !WeatherState.LightRecord || WeatherState.SkyShow != 0 ||
+                Planets.Now.Bare != null || FarPlanets.Ours <= 0f)
+                return;
+
+            lock (Gate)
+            {
+                if (!ReferenceEquals(device, _recDevice) || _recView == null || _recClamp == null || _recData.On.X < 0.5f ||
+                    _sunBeforeTicks == 0 || System.Diagnostics.Stopwatch.GetTimestamp() - _sunBeforeTicks >= System.Diagnostics.Stopwatch.Frequency / 2)
+                    return;
+                // The sky's texture can be several frames old. Read this frame's centre and sun,
+                // without copying weather cells or using the camera of an earlier sky update.
+                if (!WeatherMap.Read(null, ref _surfaceVersion, out Vector3D centre, out _, out float low, out Vector3 sun))
+                    return;
+                SetSurfaceLight(device, context, new Vector4((Vector3)(centre - ShelterFeed.CameraNow), low),
+                    new Vector4(sun, Resolved.Now.AirDepth), new Vector4(_sunBeforeAir, FarPlanets.Ours),
+                    MathHelper.Clamp(-WeatherMap.AverageUp, 0f, FarDownMost));
+            }
+        }
+
         private static void LightRelease()
         {
             LetsRelease();
@@ -495,6 +562,8 @@ namespace WeatherSurfaces
             _recStep = -1;
             _recRounds = false;
             _recDevice = null;
+            Dispose(ref _surfaceLight);
+            _sunBeforeTicks = 0;
             Dispose(ref _recNow);
             Dispose(ref _recMade);
             Dispose(ref _recClamp);

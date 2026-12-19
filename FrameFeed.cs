@@ -232,11 +232,9 @@ namespace WeatherSurfaces
                     {
                         WeatherState.SunGives = gives;
 
-                        // The game lights the world with one sun of one colour, white, right up to the edge
-                        // of night. Ours is reddened and dimmed by the air it has come through. So that
-                        // rock, ships and cloud are all lit by the same sun, the game's is given the colour
-                        // ours has where the camera is. (After the reading above: the cloud and the air
-                        // work the colour out for themselves, place by place, from the sun as the game has it.)
+                        // Keep the camera tint for glass and the other forward passes. Opaque
+                        // surfaces use the original directional RGB and their own local air.
+                        Sky.NoteWorldSun(new Vector3(s[0], s[1], s[2]));
                         if (WeatherState.TintGameSun && WeatherState.OwnAir && WeatherState.SkyModel
                             && System.Diagnostics.Stopwatch.GetTimestamp() - Sky.SunTintTicks < System.Diagnostics.Stopwatch.Frequency / 2)
                         {

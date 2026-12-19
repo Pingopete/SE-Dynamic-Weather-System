@@ -159,6 +159,48 @@ namespace WeatherSurfaces
                     }
 
                     Judge(apart < 0.03, "the processor's copy says what the card's table says: " + Asked + " places, " + N(apart * 100.0, "0.00") + " % apart at the most (height " + N(30.0 * Math.Pow((apartAt / 4 % Asked + 0.5) / Asked, 2), "0.0") + " depths, sun " + N(Math.Asin(MathHelper.Clamp(card[apartAt + 3], -1f, 1f)) * 180.0 / Math.PI, "0") + ", slice " + apartAt / 4 / Asked + ")");
+                    // Ask the actual opaque helper at the same places with two eye offsets, including the
+                    // old 1.5-4.5 km tint band. A dark camera must not extinguish a sunlit surface.
+                    string surfaceSource = ShaderText.Get("WorldSun.hlsli") + ShaderText.Get("SurfaceSun.hlsli") + @"
+float4 SurfaceProbe(float4 screen : SV_Position) : SV_Target
+{
+    float u = screen.x / 256.0, up = cos(3.14159265 * frac(u * 16.0)), h = 30.0 * u * u;
+    float3 rel = float3(up, sqrt(max(1.0 - up * up, 0.0)), 0.0) * (60000.0 + h * 1200.0);
+    // Row 1 is a fixed point on the terminator. Move the eye along the Z axis.
+    if (screen.y >= 1.0)
+        rel = float3(0.0, 60000.0, 0.0);
+    return float4(WS_SurfaceSun(wsWorldCentre.xyz + rel, float3(0.0, 0.25, 0.5)), 1.0);
+}";
+                    using (ShaderBin.Built compiled = ShaderBin.Compile(surfaceSource, "SurfaceProbe", "ps_5_0"))
+                    using (var surfaceProbe = new PixelShader(device, compiled.Bytecode))
+                    {
+                        double error = 0.0;
+                        var source = new Vector4(0.5f, 1f, 2f, 1f);
+                        float[] firstPoint = null;
+                        foreach (float offset in new[] { 5f, 1500f, 3000f, 4500f, 70000f })
+                        {
+                            SetSurfaceLight(device, context, new Vector4(0f, -Low, -offset, Low), new Vector4(Vector3.Right, Depth), source, 0f);
+                            float[] pixels = Drawn(device, context, surfaceProbe, Asked, 2, null);
+                            if (firstPoint == null)
+                                firstPoint = pixels;
+                            for (int c = Asked * 4; c < Asked * 4 + 3; c++)
+                                error = Math.Max(error, Math.Abs(pixels[c] - firstPoint[c]));
+                            for (int n = 0; n < Asked; n++)
+                                for (int channel = 0; channel < 3; channel++)
+                                {
+                                    int at = 4 * n + channel;
+                                    double expected = card[at] * (channel == 0 ? source.X : channel == 1 ? source.Y : source.Z);
+                                    error = Math.Max(error, Math.Abs(pixels[at] - expected) / Math.Max(1e-3, expected));
+                                }
+                        }
+                        Judge(error < 0.003, "surface and cloud sunlight agree at five camera offsets, maximum difference " + N(error));
+                        context.PixelShader.SetConstantBuffer(13, null);
+                        context.PixelShader.SetShaderResource(120, null);
+                        context.PixelShader.SetSampler(13, null);
+                        float[] fallback = Drawn(device, context, surfaceProbe, 1, 1, null);
+                        Judge(fallback[0] == 0f && fallback[1] == 0.25f && fallback[2] == 0.5f, "no surface record keeps the frame colour");
+                    }
+
                     bool right = true, less = true;
                     for (int n = 0; n < Asked; n++)
                     {
