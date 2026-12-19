@@ -133,8 +133,6 @@ namespace WeatherSurfaces
             public Vector3D Sun;                // the sun then
             public double WentX, WentY;         // how far the lattice has ridden with the wind, places
             public float LayX, LayY;
-            public float[] Cut = new float[8];  // 1000/S3, 1000/S1 at the four corners (M4 fills it)
-            public uint[] Halves = new uint[4]; // the same as halves, two to a number, as the records carry them
             public long Seen;                   // the last frame it was drawn
             public double G, WindSpeed;         // width of its places (m; directions: radians x the reach), its wind's speed
             public long SunFrame;               // the frame the sun's angle since was worked out for
@@ -174,8 +172,12 @@ namespace WeatherSurfaces
         /// <summary>Nodes walked this frame, the level of the directions and of the net (for the menu line and the checks).</summary>
         public int Walked, DirectionLevel, NetLevel, BallLeaves, DirectionLeaves, NetLeaves;
         public double Rp => _rp;
-        /// <summary>How long each step of the last plan took (for the checks).</summary>
-        public string Phases = "";
+        // Record the times every frame. Only the slow-plan log and offline checks need the text.
+        private long _walkTicks, _chooseTicks, _recordsTicks, _judgeTicks, _sortTicks, _takeTicks;
+        private int _candidateCount;
+        public string Phases => _frame == 0 ? "" : string.Format(CultureInfo.InvariantCulture,
+            "walk {0:0.000}, choose {1:0.000}, records {2:0.000} ms",
+            _walkTicks * 1000.0 / Stopwatch.Frequency, _chooseTicks * 1000.0 / Stopwatch.Frequency, _recordsTicks * 1000.0 / Stopwatch.Frequency) + ChooseSplit;
 
         private struct Want { public long Key; public Node Node; public bool Dirs, Net; public double Share, Dist, C; public Shot Own; public double Good; }
         private struct Cand { public long Key; public Node Node; public bool Dirs; public double Wrong, Order, Dist, Age; }
@@ -431,7 +433,9 @@ namespace WeatherSurfaces
             Lay();
             long t3 = Stopwatch.GetTimestamp();
             Diag.Draw.At("MapPlan.Plan", true);
-            Phases = string.Format(CultureInfo.InvariantCulture, "walk {0:0.000}, choose {1:0.000}, records {2:0.000} ms", (t1 - t0) * 1000.0 / Stopwatch.Frequency, (t2 - t1) * 1000.0 / Stopwatch.Frequency, (t3 - t2) * 1000.0 / Stopwatch.Frequency) + ChooseSplit;
+            _walkTicks = t1 - t0;
+            _chooseTicks = t2 - t1;
+            _recordsTicks = t3 - t2;
             if (PerfTrace.On)
             {
                 PerfTrace.Put("visits", "ball,directions,net,net_directions,over_m,lowest", ballVisits,
@@ -810,9 +814,14 @@ namespace WeatherSurfaces
             }
             _purse -= Took;
             long q3 = Stopwatch.GetTimestamp();
-            ChooseSplit = string.Format(CultureInfo.InvariantCulture, " (judge {0:0.000}, sort {1:0.000}, take {2:0.000}; candidates {3})", (q1 - q0) * 1000.0 / Stopwatch.Frequency, (q2 - q1) * 1000.0 / Stopwatch.Frequency, (q3 - q2) * 1000.0 / Stopwatch.Frequency, nc);
+            _judgeTicks = q1 - q0;
+            _sortTicks = q2 - q1;
+            _takeTicks = q3 - q2;
+            _candidateCount = nc;
         }
-        public string ChooseSplit = "";
+        public string ChooseSplit => _frame == 0 ? "" : string.Format(CultureInfo.InvariantCulture,
+            " (judge {0:0.000}, sort {1:0.000}, take {2:0.000}; candidates {3})",
+            _judgeTicks * 1000.0 / Stopwatch.Frequency, _sortTicks * 1000.0 / Stopwatch.Frequency, _takeTicks * 1000.0 / Stopwatch.Frequency, _candidateCount);
 
         // Whether a leaf is already asked for this frame (a parent asked for its children may be wanted itself as well).
         private bool Asks(long key)
