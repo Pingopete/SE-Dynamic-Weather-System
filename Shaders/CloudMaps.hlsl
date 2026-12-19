@@ -94,6 +94,32 @@ Drawn VSDomes(uint corner : SV_VertexID, uint which : SV_InstanceID)
     float2 low = middle1 + min(over, 0.0) - out1, high = middle1 + max(over, 0.0) + out1;
     float2 spot = float2(corner & 1 ? high.x : low.x, corner & 2 ? high.y : low.y) / passX.y;
     bool gone = small || height < 5.0 || dot(way, passC1.xyz) < 0.02 || any(low > passX.y) || any(high < -passX.y);
+    // The fine levels draw the same quad twice, once per half of the height range.
+    // Reject only halves whose every sample would be discarded by PSDomes. Keep the
+    // shared middle sample in both passes and a metre of slack for rounding.
+    if (passY.x < nestF.y)
+    {
+        float split = passE1.w * 0.5 * (SliceA + (1.0 - SliceA) * 0.5);
+        if (ball)
+        {
+            // A head can extend at most (0.74 + (0.2 + 1.26) * 0.34) radii
+            // from the centre vertically. Negative distances are doubled, so
+            // the -2 * reach discard threshold allows one reach beyond it.
+            float extent = 1.30 * radius + reach + 1.0;
+            float delta = height - radius - split;
+            gone = gone || (passY.z > 0.0 ? delta < -extent : delta > extent);
+        }
+        else if (passY.z > 0.0 && radius >= 1.0 && abs(one.waist) <= 0.3)
+        {
+            // Above the top, InsideAt's width is at least 0.49 times its
+            // vertical radius (even with the bare factor). Three margins
+            // therefore cover both the distance field and the rain test.
+            // HeadsOfColumn also rejects rings beyond 1.6 * 0.34 * rv + reach.
+            float rv = min(height, radius);
+            float rim = min(0.25 * radius, 60.0 * nestH.z) + 1.0;
+            gone = gone || split > height + 0.60 * rv + 3.0 * max(reach, rim) + 1.0;
+        }
+    }
     o.at = gone ? float4(2, 2, 2, 1) : float4(spot.x, -spot.y, 0.5, 1.0);
     return o;
 }
