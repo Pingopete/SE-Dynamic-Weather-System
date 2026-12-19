@@ -415,6 +415,14 @@ namespace WeatherSurfaces
             if (_over > 0)
             {
                 _netLevel = Math.Max(0, (lowest == 99 ? 3 : lowest) - 3);
+                // A few metres over the shell the visible tiles can be tiny. Extending that
+                // resolution behind the camera would spend the entire reserve on one patch.
+                // A cap covers (1 - cos(angle))/2 of 6 * 4^level cube tiles on average.
+                // Allow a third more for projection and rim overlap. CanVisit still enforces
+                // the actual limit. Only background requests change, after both visible walks.
+                int room = MostLeaves - before;
+                while (_netLevel > 0 && 4.0 * (1.0 - _cosHorizon) * (1L << (2 * _netLevel)) > room)
+                    _netLevel--;
                 for (int f = 0; f < 6 && CanVisit(); f++) Net(NodeOf(KeyOf(false, f, 0, 0, 0)));
             }
             else _netLevel = Math.Max(0, _dirLevel - 3);
@@ -1207,6 +1215,15 @@ namespace WeatherSurfaces
                         sample[0], visited, made, wanted, plan.Walked, plan._madeNow));
             }
             Must(full && usedNet, "crossings filled the list both before and during the net");
+            // A narrow downward view used to select level 13 even for the unseen horizon.
+            var nadir = new MapPlan();
+            var nv = StockView(7, -90, 0, true);
+            nv.Width = 3840; nv.Height = 2160; nv.TanX = nv.TanY * nv.Width / nv.Height;
+            nv.Fine = 2.8;
+            nadir.Plan(nv, 93000);
+            Must(nadir.BallLeaves > 0 && nadir.NetLevel <= 5 && nadir._want.Count < MostLeaves &&
+                nadir._want.Exists(w => w.Net && !w.Dirs) && nadir._want.Exists(w => w.Net && w.Dirs) && !nadir._cut,
+                "4K straight down at 7 m keeps both background maps within the remaining slots");
             var limited = new MapPlan { _madeNow = MostMade, _cutAt = long.MaxValue };
             Must(!limited.CanVisit() && !limited.CanVisit() && limited.Cuts == 1, "node cap stops before the next child, counted once");
             var expired = new MapPlan { _cutAt = 0, Walked = 32 };
