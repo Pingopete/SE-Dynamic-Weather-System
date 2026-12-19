@@ -185,9 +185,9 @@ Texture2D<float4> LightAbove : register(t29);   // while it is being filled: the
 Texture3D<float4> AirLight : register(t30);    // the air grid, for each place in view: rgb = the light the air between the camera and there sends to the eye
 Texture3D<float4> AirShows : register(t31);    // rgb = how much of what is behind that air shows through it
 Texture3D<float4> AirFlash : register(t32);    // rgb = lightning's light on that air
-Texture2D<float4> AirPrevLight : register(t33);    // while it is being filled: the sheet in front of the one being worked out
-Texture2D<float4> AirPrevShows : register(t34);
-Texture2D<float4> AirPrevFlash : register(t35);
+Texture3D<float4> AirPrevLight : register(t33);    // while it is being filled: the sheet in front of the one being worked out
+Texture3D<float4> AirPrevShows : register(t34);
+Texture3D<float4> AirPrevFlash : register(t35);
 Texture2D<float4> BlockCloud : register(t43);  // the kept cloud by blocks (see PSBlocks): for each block of pixels the walk goes through one of, the mean of the kept picture over it
 Texture2D<float4> BlockUp : register(t44);     // the same of the cloud in front of what is solid
 Texture2D<float4> BlockFar : register(t45);    // and how far off the nearest (r) and the furthest (g) solid thing in the block is
@@ -3941,7 +3941,7 @@ float4 PSVolume(VOut i) : SV_Target
 // of air between that one and this.
 struct AirSheet { float4 light : SV_Target0; float4 shows : SV_Target1; float4 flash : SV_Target2; };
 
-AirSheet PSAirFill(VOut i)
+AirSheet AirStep(VOut i)
 {
     AirSheet o;
     o.light = 0.0;
@@ -3950,7 +3950,7 @@ AirSheet PSAirFill(VOut i)
     float count = airGrid.z, sheet = airGrid.x;
     if (sheet > 0.5)
     {
-        int3 c = int3(i.pos.xy, 0);
+        int4 c = int4(i.pos.xy, 0, 0);
         o.light = AirPrevLight.Load(c);
         o.shows = AirPrevShows.Load(c);
         o.flash = AirPrevFlash.Load(c);
@@ -3977,14 +3977,13 @@ AirSheet PSAirFill(VOut i)
     return o;
 }
 
-// And a sheet, once worked out, copied into its place in the grid.
-AirSheet PSAirCopy(VOut i)
+// Write the grid and the next step's inputs together. Both round to the same half precision.
+AirSheet PSAirFill(VOut i, out float4 nextLight : SV_Target3, out float4 nextShows : SV_Target4, out float4 nextFlash : SV_Target5)
 {
-    AirSheet o;
-    int3 c = int3(i.pos.xy, 0);
-    o.light = AirPrevLight.Load(c);
-    o.shows = AirPrevShows.Load(c);
-    o.flash = AirPrevFlash.Load(c);
+    AirSheet o = AirStep(i);
+    nextLight = o.light;
+    nextShows = o.shows;
+    nextFlash = o.flash;
     return o;
 }
 
@@ -4028,7 +4027,7 @@ float4 PSVolumeCopy(VOut i) : SV_Target
         /// <summary>Every shader this draws with: its text, its name in the text, and what kind it is.</summary>
         internal static void Shaders(System.Collections.Generic.List<string[]> into)
         {
-            foreach (string one in new[] { "VS:vs_5_0", "PSWalk:ps_5_0", "PSKeep:ps_5_0", "PSDraw:ps_5_0", "PSShade:ps_5_0", "PSLay:ps_5_0", "PSProbe:ps_5_0", "PSGather:ps_5_0", "PSHere:ps_5_0", "PSRainMap:ps_5_0", "PSRainMost:ps_5_0", "PSRain:ps_5_0", "PSSoft:ps_5_0", "PSVolume:ps_5_0", "PSVolumeCopy:ps_5_0", "PSAirFill:ps_5_0", "PSAirCopy:ps_5_0", "PSShapeFill:ps_5_0", "PSBlocks:ps_5_0" })
+            foreach (string one in new[] { "VS:vs_5_0", "PSWalk:ps_5_0", "PSKeep:ps_5_0", "PSDraw:ps_5_0", "PSShade:ps_5_0", "PSLay:ps_5_0", "PSProbe:ps_5_0", "PSGather:ps_5_0", "PSHere:ps_5_0", "PSRainMap:ps_5_0", "PSRainMost:ps_5_0", "PSRain:ps_5_0", "PSSoft:ps_5_0", "PSVolume:ps_5_0", "PSVolumeCopy:ps_5_0", "PSAirFill:ps_5_0", "PSShapeFill:ps_5_0", "PSBlocks:ps_5_0" })
                 ShadersOf(one, into);
             LightShaders(into);
             into.Add(new[] { NewText, "PSRainDust", "ps_5_0" });      // (the dust in the air: DustAir.hlsl)
@@ -7903,14 +7902,12 @@ float4 PSVolumeCopy(VOut i) : SV_Target
             using (ShaderBin.Built volume = ShaderBin.Compile(text, "PSVolume", "ps_5_0"))
             using (ShaderBin.Built volumeCopy = ShaderBin.Compile(text, "PSVolumeCopy", "ps_5_0"))
             using (ShaderBin.Built airFill = ShaderBin.Compile(text, "PSAirFill", "ps_5_0"))
-            using (ShaderBin.Built airCopy = ShaderBin.Compile(text, "PSAirCopy", "ps_5_0"))
             using (ShaderBin.Built shapeBuilt = ShaderBin.Compile(text, "PSShapeFill", "ps_5_0"))
             using (ShaderBin.Built blocksBuilt = ShaderBin.Compile(text, "PSBlocks", "ps_5_0"))
             {
                 _blockShader = new PixelShader(device, blocksBuilt.Bytecode);
                 _shapeShader = new PixelShader(device, shapeBuilt.Bytecode);
                 _airFillShader = new PixelShader(device, airFill.Bytecode);
-                _airCopyShader = new PixelShader(device, airCopy.Bytecode);
                 _volShader = new PixelShader(device, volume.Bytecode);
                 _volCopyShader = new PixelShader(device, volumeCopy.Bytecode);
                 _softShader = new PixelShader(device, soft.Bytecode);
@@ -8513,15 +8510,15 @@ private static readonly int[][] PixelOrder = MakeOrders(8);
         // ---- The air grid ----
         //
         // Three pictures with depth (the air's light, how much shows through it, lightning's light on it), all of them
-        // worked out afresh every frame, a sheet at a time from the camera outwards: each sheet into a flat picture, from
-        // the flat picture of the sheet before, and then copied into its place.
+        // worked out afresh every frame from the camera outwards. Each draw writes one slice of each grid and also
+        // a one-slice texture for the next draw to read without binding a grid as both input and output.
         private static readonly Texture3D[] AirBox = new Texture3D[3];
         private static readonly ShaderResourceView[] AirBoxView = new ShaderResourceView[3];
-        private static RenderTargetView[][] _airSheet;      // [sheet][which of the three]
-        private static readonly Texture2D[][] AirFlat = { new Texture2D[3], new Texture2D[3] };
+        private static RenderTargetView[][] _airSheet;      // [sheet][0..2 owned grid views, 3..5 borrowed flat views]
+        private static readonly Texture3D[][] AirFlat = { new Texture3D[3], new Texture3D[3] };
         private static readonly RenderTargetView[][] AirFlatTarget = { new RenderTargetView[3], new RenderTargetView[3] };
         private static readonly ShaderResourceView[][] AirFlatView = { new ShaderResourceView[3], new ShaderResourceView[3] };
-        private static PixelShader _airFillShader, _airCopyShader;
+        private static PixelShader _airFillShader;
         private static int _airWide, _airTall, _airDeep;
         public static string AirStatus = "off";
         public static float TestNoAirGrid;      // for the checks: 1 = the air walked on every line, whatever is set
@@ -8529,9 +8526,10 @@ private static readonly int[][] PixelOrder = MakeOrders(8);
         private static void AirRelease()
         {
             if (_airSheet != null)
-                foreach (RenderTargetView[] three in _airSheet)
-                    foreach (RenderTargetView one in three)
-                        one?.Dispose();
+                foreach (RenderTargetView[] sheet in _airSheet)
+                    if (sheet != null)
+                        for (int n = 0; n < 3; n++)
+                            sheet[n]?.Dispose();
             _airSheet = null;
             for (int n = 0; n < 3; n++)
             {
@@ -8559,7 +8557,7 @@ private static readonly int[][] PixelOrder = MakeOrders(8);
             context.PixelShader.SetShaderResource(30, null);
             context.PixelShader.SetShaderResource(31, null);
             context.PixelShader.SetShaderResource(32, null);
-            bool airWanted = WeatherState.AirGrid && TestNoAirGrid <= 0.5f && _volGood && data.VolNorth.W >= 0.5f && data.TuneC.Z >= 0.5f && _airFillShader != null && _airCopyShader != null;
+            bool airWanted = WeatherState.AirGrid && TestNoAirGrid <= 0.5f && _volGood && data.VolNorth.W >= 0.5f && data.TuneC.Z >= 0.5f && _airFillShader != null;
             if (!airWanted || Faults.Holds(Faults.AirGrid))
             {
                 AirStatus = !WeatherState.AirGrid ? "off" : airWanted ? "stopped" : "not in use (it needs the light volume and our own air)";
@@ -8578,7 +8576,7 @@ private static readonly int[][] PixelOrder = MakeOrders(8);
                     AirRelease();
                     _airSheet = new RenderTargetView[deep][];
                     for (int k = 0; k < deep; k++)
-                        _airSheet[k] = new RenderTargetView[3];
+                        _airSheet[k] = new RenderTargetView[6];
                     for (int n = 0; n < 3; n++)
                     {
                         AirBox[n] = GpuMemory.Made(new Texture3D(device, new Texture3DDescription
@@ -8602,8 +8600,17 @@ private static readonly int[][] PixelOrder = MakeOrders(8);
                             });
                         }
 
+                        var flat = AirBox[n].Description;
+                        flat.Depth = 1;
                         for (int f = 0; f < 2; f++)
-                            Target(device, wide, tall, Format.R16G16B16A16_Float, out AirFlat[f][n], out AirFlatTarget[f][n], out AirFlatView[f][n]);
+                        {
+                            AirFlat[f][n] = GpuMemory.Made(new Texture3D(device, flat), "Sky.AirFlat[]");
+                            AirFlatTarget[f][n] = new RenderTargetView(device, AirFlat[f][n]);
+                            AirFlatView[f][n] = new ShaderResourceView(device, AirFlat[f][n]);
+                        }
+
+                        for (int k = 0; k < deep - 1; k++)
+                            _airSheet[k][3 + n] = AirFlatTarget[k & 1][n];      // the final sheet has no successor
                     }
 
                     _airWide = wide;
@@ -8624,28 +8631,20 @@ private static readonly int[][] PixelOrder = MakeOrders(8);
                     context.PixelShader.SetShaderResource(8, maps);
                 }
 
-                int into = 0;
+                Constants fill = data;
+                context.PixelShader.Set(_airFillShader);
                 for (int k = 0; k < deep; k++)
                 {
-                    Constants fill = data;
                     fill.AirCells = new Vector4(k, 0f, deep, data.AirCells.W);
                     context.UpdateSubresource(ref fill, _constants);
+                    // The previous inputs become this draw's targets. Release them before switching.
                     for (int n = 0; n < 3; n++)
                         context.PixelShader.SetShaderResource(33 + n, null);
-                    context.OutputMerger.SetRenderTargets((DepthStencilView)null, AirFlatTarget[into][0], AirFlatTarget[into][1], AirFlatTarget[into][2]);
-                    context.PixelShader.Set(_airFillShader);
-                    for (int n = 0; n < 3; n++)
-                        context.PixelShader.SetShaderResource(33 + n, AirFlatView[1 - into][n]);
+                    context.OutputMerger.SetRenderTargets((DepthStencilView)null, _airSheet[k]);
+                    if (k > 0)
+                        for (int n = 0; n < 3; n++)
+                            context.PixelShader.SetShaderResource(33 + n, AirFlatView[(k - 1) & 1][n]);
                     context.Draw(3, 0);
-
-                    for (int n = 0; n < 3; n++)
-                        context.PixelShader.SetShaderResource(33 + n, null);
-                    context.OutputMerger.SetRenderTargets((DepthStencilView)null, _airSheet[k][0], _airSheet[k][1], _airSheet[k][2]);
-                    context.PixelShader.Set(_airCopyShader);
-                    for (int n = 0; n < 3; n++)
-                        context.PixelShader.SetShaderResource(33 + n, AirFlatView[into][n]);
-                    context.Draw(3, 0);
-                    into = 1 - into;
                 }
 
                 for (int n = 0; n < 3; n++)
@@ -8772,7 +8771,6 @@ private static readonly int[][] PixelOrder = MakeOrders(8);
             Dispose(ref _blockShader);
             AirRelease();
             Dispose(ref _airFillShader);
-            Dispose(ref _airCopyShader);
             Dispose(ref _volShader);
             Dispose(ref _volCopyShader);
             Dispose(ref _softShader);
