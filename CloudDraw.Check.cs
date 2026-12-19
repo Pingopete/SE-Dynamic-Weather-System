@@ -19,13 +19,13 @@ namespace WeatherSurfaces
     internal static class CloudDrawCheck
     {
         [StructLayout(LayoutKind.Sequential)]
-        private struct Asked { public Vector4 Dir; public Vector4 Ts; }        // the line (xyz), and four distances along it to take Over at
+        private struct Asked { public Vector4 Dir; public Vector4 Ts; }        // the line (xyz), distance for FarAll (w), and four distances to take Over at
 
         [StructLayout(LayoutKind.Sequential)]
         private struct Told { public Vector4 Ends; public Vector4 Over; }
 
         private const string Program = @"
-SamplerState Smooth : register(s3);
+//@CloudShape.hlsl
 //@CloudDraw.hlsl
 struct Asked { float4 dir; float4 ts; };
 struct Told { float4 ends; float4 over; };
@@ -37,7 +37,7 @@ void CSCheck(uint3 id : SV_DispatchThreadID)
     Asked a = Lines[id.x];
     float2 e = Ends(normalize(a.dir.xyz));
     Told t;
-    t.ends = float4(e, 0.0, 0.0);
+    t.ends = float4(e, FarAll(a.dir.w), 0.0);
     t.over = float4(Over(a.ts.x, e), Over(a.ts.y, e), Over(a.ts.z, e), Over(a.ts.w, e));
     Answers[id.x] = t;
 }
@@ -48,9 +48,10 @@ void CSCheck(uint3 id : SV_DispatchThreadID)
         {
             var said = new List<string>();
             var inv = CultureInfo.InvariantCulture;
-            string text = Program.Replace("//@CloudDraw.hlsl", ShaderText.Get("CloudDraw.hlsl"));
+            string text = Program.Replace("//@CloudShape.hlsl", ShaderText.Get("CloudShape.hlsl")).Replace("//@CloudDraw.hlsl", ShaderText.Get("CloudDraw.hlsl"));
             var random = new Random(20261216);
-            double worstEnds = 0, worstOver = 0;
+            double worstEnds = 0, worstOver = 0, worstFade = 0;
+            float[] scales = { 0.25f, 0.5f, 1f, 1.5f, 2f };
             int lines = 0, wrong = 0;
             using (var turn = new System.Threading.Mutex(false, "WeatherSurfacesCard"))
             {
@@ -87,6 +88,9 @@ void CSCheck(uint3 id : SV_DispatchThreadID)
                                     DrawGrid = new Vector4(173f, 91f, 16f, 1f),
                                 };
 
+                                var nest = new Vector4[CloudMaps.NestNumbers];
+                                nest[1].X = (float)depth;
+                                CloudMaps.PackFade(nest, CloudMaps.FarFade((float)low, scales[set]));
                                 var asked = new Asked[64];
                                 var dirs = new Vector3D[50];
                                 var ts = new double[50, 4];
@@ -114,13 +118,17 @@ void CSCheck(uint3 id : SV_DispatchThreadID)
                                     // (Where S3 and S1 are one, at the ball, the share steps there: it is taken a little either side, not on the step itself.)
                                     double[] at = s1 - s3 > 1e-3 * s3 ? new[] { 0.7 * s3, s3 + 0.3 * (s1 - s3), s3 + 0.7 * (s1 - s3), 1.4 * s1 } : new[] { 0.7 * s3, 0.98 * s3, 1.02 * s1, 1.4 * s1 };
                                     for (int m = 0; m < 4; m++) ts[n, m] = (float)at[m];
-                                    asked[n] = new Asked { Dir = new Vector4(f, 0f), Ts = new Vector4((float)at[0], (float)at[1], (float)at[2], (float)at[3]) };
+                                    float away = (float)(n * 0.05 * low * scales[set]);
+                                    asked[n] = new Asked { Dir = new Vector4(f, away), Ts = new Vector4((float)at[0], (float)at[1], (float)at[2], (float)at[3]) };
                                 }
 
-                                Told[] told = Dispatch(device, c, shader, k, asked);
+                                Told[] told = Dispatch(device, c, shader, k, nest, asked);
                                 for (int n = 0; n < 50; n++)
                                 {
                                     Vector2D e = DrawContract.Ends(dirs[n], went, growth, toMiddle, h, rb, w, slide, fixedM, mapOn);
+                                    // At the same fraction of a scaled radius, match the former stock curve at all depths and speeds.
+                                    double stock = DrawContract.SmoothStep(0.016, 0.036, 0.0018 * (n * 0.05 * 60000.0) / 5700.0);
+                                    worstFade = Math.Max(worstFade, Math.Abs(told[n].Ends.Z - stock));
                                     // How far apart S is by the two, as a share of S (S3 and S1 alike).
                                     double off = 0;
                                     if (e.X > 0 || told[n].Ends.X > 0)
@@ -153,14 +161,16 @@ void CSCheck(uint3 id : SV_DispatchThreadID)
 
             said.Add(string.Format(inv, "{0} lines on planets of 10, 60, 1,000 and 6,371 km: S off by {1:0.0e0} of itself at the most (bar 1e-4), Over by {2:0.0e0} (bar 1e-3); {3} over a bar",
                 lines, worstEnds, worstOver, wrong));
-            said.Add(wrong == 0 && lines >= 1000 ? "CLOUD DRAW CHECK PASSED" : "CLOUD DRAW CHECK FAILED");
+            said.Add(string.Format(inv, "Flat far cloud on four radii at 0.25, 0.5, 1, 1.5 and 2x, greatest departure from the stock curve {0:0.0e0} (bar 1e-5)", worstFade));
+            said.Add(wrong == 0 && lines >= 1000 && worstFade <= 1e-5 ? "CLOUD DRAW CHECK PASSED" : "CLOUD DRAW CHECK FAILED");
             return said.ToArray();
         }
 
-        private static Told[] Dispatch(Device device, DeviceContext c, ComputeShader shader, DrawConstants k, Asked[] asked)
+        private static Told[] Dispatch(Device device, DeviceContext c, ComputeShader shader, DrawConstants k, Vector4[] nest, Asked[] asked)
         {
             int n = asked.Length;
             using (var numbers = new Buffer(device, Marshal.SizeOf(typeof(DrawConstants)), ResourceUsage.Default, BindFlags.ConstantBuffer, CpuAccessFlags.None, ResourceOptionFlags.None, 0))
+            using (var shape = Buffer.Create<Vector4>(device, BindFlags.ConstantBuffer, nest))
             using (var lines = Buffer.Create(device, BindFlags.ShaderResource, asked, 0, ResourceUsage.Default, CpuAccessFlags.None, ResourceOptionFlags.BufferStructured, 32))
             using (var answers = new Buffer(device, new BufferDescription(n * 32, ResourceUsage.Default, BindFlags.UnorderedAccess, CpuAccessFlags.None, ResourceOptionFlags.BufferStructured, 32)))
             using (var read = new Buffer(device, new BufferDescription(n * 32, ResourceUsage.Staging, BindFlags.None, CpuAccessFlags.Read, ResourceOptionFlags.None, 0)))
@@ -169,12 +179,14 @@ void CSCheck(uint3 id : SV_DispatchThreadID)
             {
                 c.UpdateSubresource(ref k, numbers);
                 c.ComputeShader.Set(shader);
+                c.ComputeShader.SetConstantBuffer(5, shape);
                 c.ComputeShader.SetConstantBuffer(8, numbers);
                 c.ComputeShader.SetShaderResource(0, linesSee);
                 c.ComputeShader.SetUnorderedAccessView(0, answersTo);
                 c.Dispatch((n + 63) / 64, 1, 1);
                 c.ComputeShader.SetUnorderedAccessView(0, null);
                 c.ComputeShader.SetShaderResource(0, null);
+                c.ComputeShader.SetConstantBuffer(5, null);
                 c.CopyResource(answers, read);
                 var told = new Told[n];
                 SharpDX.DataBox box = c.MapSubresource(read, 0, MapMode.Read, MapFlags.None);

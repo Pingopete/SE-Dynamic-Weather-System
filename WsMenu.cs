@@ -106,6 +106,7 @@ namespace WeatherSurfaces
         // The controls depend on the group and the material. They are rebuilt from Update, never from
         // inside a click, which would pull the list of controls out from under the game's input loop.
         private bool _rebuild;
+        private bool _cloudModeAtLayout;
         private int _builtType = -1;
 
         private readonly List<SliderBinding> _sliders = new List<SliderBinding>();
@@ -237,6 +238,7 @@ namespace WeatherSurfaces
         public override void RecreateControls(bool constructor)
         {
             base.RecreateControls(constructor);
+            _cloudModeAtLayout = WeatherState.CloudDrawNew;
 
             KeepScroll();
             if (_nameBox != null)
@@ -687,7 +689,7 @@ namespace WeatherSurfaces
             // The controls. Each multiplies one thing the weather does by itself, and its help says what is to be seen of it. (The numbers in them are of the game's 60 km planets, measured: tools\controls-check.ps1.)
             AddSubtitle(ref y, "The weather as a whole");
             AddSlider(ref y, "Moisture (x)", 0f, 3f, 2, () => WeatherState.ModelMoisture, v => WeatherState.ModelMoisture = v, 1f, null,
-                "Water in the air: cloud and rain. 0.5: mostly clear. 0: never a cloud.");
+                "Moisture feeds clouds, precipitation and local mist. Clear air stays the same.");
             AddSlider(ref y, "Rain and snow (x)", 0f, 3f, 2, () => WeatherState.ModelRain, v => WeatherState.ModelRain = v, 1f, null,
                 "How hard it falls from the same clouds.");
             AddSlider(ref y, "Wind (x)", 0f, 3f, 2, () => WeatherState.ModelWind, v => WeatherState.ModelWind = v, 1f, null,
@@ -749,6 +751,10 @@ namespace WeatherSurfaces
         // Everything under CLOUDS: how the weather model's map is drawn as cloud (Sky.cs).
         private void CloudsPage(ref float y)
         {
+            AddSection(ref y, "Distant clouds");
+            AddSlider(ref y, "Flat far cloud from (x)", 0.25f, 2f, 2, () => WeatherState.FlatFarCloud, v => WeatherState.FlatFarCloud = v, 1f, null,
+                "At 1, clouds flatten between 0.84 and 1.9 planet radii from the camera. Increase to keep clouds three-dimensional farther away.");
+
             AddSection(ref y, "Edges of the cloud");
             AddToggle(ref y, "Cloud edges", () => WeatherState.WxEdges, v => WeatherState.WxEdges = v,
                 "Off: the bare shape, for judging it.");
@@ -782,9 +788,9 @@ namespace WeatherSurfaces
             AddSlider(ref y, "Mist top", 0.3f, 5f, 2, () => WeatherState.AirMistSharp, v => WeatherState.AirMistSharp = v, 1.3356f, null,
                 "Higher: a layer with a top, like fog.");
             AddSlider(ref y, "Mist by humidity", 0f, 5f, 2, () => WeatherState.AirMistContrast, v => WeatherState.AirMistContrast = v, 5f, null,
-                "How much mist gathers where air is humid.");
+                "At zero, mist spreads evenly. Higher values concentrate it in humid areas near the ground.");
             AddSlider(ref y, "Mist patches", 0f, 1f, 2, () => WeatherState.AirMistPatchy, v => WeatherState.AirMistPatchy = v, 1f, null,
-                "Extra patchiness of the mist.");
+                "Adds drifting patches to the mist layer.");
 
 
             AddSection(ref y, "Dusk");
@@ -902,8 +908,6 @@ namespace WeatherSurfaces
                 "How much the sky shows in glossy floors indoors.");
             AddSlider(ref y, "Game fill light", 0f, 1f, 2, () => WeatherState.SkyLightKeeps, v => WeatherState.SkyLightKeeps = v, 0f, null,
                 "How much of the game's flat light is kept.");
-            AddSlider(ref y, "Sky and ground colour on cloud", 0f, 4f, 2, () => WeatherState.CloudAmbientColour, v => WeatherState.CloudAmbientColour = v, 0.6444f, null,
-                "(Does nothing while One record of light, on the LIGHTING page, is on.) How much of their own colour the light of the sky and the light thrown up by the ground give the cloud. Light from sky and ground (x), on the CLOUDS page, sets how strong that light is; this sets how coloured. At 0 it lights the cloud just as brightly but white. At 1 it has the colour it really has there: blue from a clear sky by day, warm and then red towards the edge of night. Higher pushes that colour further than it is. The sun's own light on the cloud is not changed.");
         }
 
         // Everything under SETTINGS: how the plugin runs and what it costs, the switches for finding faults, and what it is doing now.
@@ -920,48 +924,59 @@ namespace WeatherSurfaces
             _readouts.Add(new ReadoutBinding(kept, () => "Kept with the world: " + (Faults.WorldKeeping.Stopped ? Faults.Brief(Faults.WorldKeeping) : WorldStore.Status), wide: WideSmall));
             y += 0.022f;
 
-            AddSection(ref y, "Drawing of the cloud");
-            AddToggle(ref y, "New cloud drawing", () => WeatherState.CloudDrawNew, v => WeatherState.CloudDrawNew = v,
-                "Draws the cloud in two parts. Cloud near you is looked at afresh every frame, with most lines of sight where its picture needs them, so it cannot smear. Cloud far off is drawn from a map fixed to the planet, which is kept and renewed a piece at a time, so it stands still. The two pass into each other over kilometres, by how fast each piece of cloud slides past you. Nothing is built up over frames near by, and nothing is softened or sharpened afterwards.\nOn trial: when it was first flown, blocks of cloud came and went. That is cured as far as can be seen outside the game, and it has not been flown since. Cloud very near you sparkles a little more as you move than with the ordinary drawing. Off: the ordinary drawing, with the draw scale under Cost below. You can switch at any time; the first second after switching on looks coarser while the map fills. The rows below belong to it.", Faults.NearRays);
-            AddSlider(ref y, "Cloud detail", 0.25f, 4f, 2, () => WeatherState.DrawDetail, v => WeatherState.DrawDetail = v, 1f, null,
-                "How finely near cloud is drawn. Higher costs more.");
-            AddSlider(ref y, "Far map reach", 0.25f, 4f, 2, () => WeatherState.DrawSlide, v => WeatherState.DrawSlide = v, 1f, null,
-                "How near the far map draws cloud. Higher: cheaper, map comes closer.");
-            AddSlider(ref y, "Step near you (m)", 20f, 300f, 0, () => WeatherState.StepNear, v => WeatherState.StepNear = v, 20f, null,
-                "Length of a step through cloud right by you. Shorter: finer near cloud, costs more.");
-            AddSlider(ref y, "Far step (m)", 50f, 3000f, 0, () => WeatherState.StepFar, v => WeatherState.StepFar = v, 3000f, null,
-                "Length of a step at the far distance below.");
-            AddSlider(ref y, "Far step distance (km)", 2f, 150f, 0, () => WeatherState.StepFarAt * 0.001f, v => WeatherState.StepFarAt = v * 1000f, 150f, null,
-                "Where a step reaches the far length.");
-            AddSlider(ref y, "Most steps", 16f, 128f, 0, () => WeatherState.SkySteps, v => WeatherState.SkySteps = v, 64f, null,
-                "Most looks one line of sight may take. Lower: far cloud coarser, cheaper.");
-            MyGuiControlLabel drawn = Label(string.Empty, new Vector2(Left, y), 0.48f, "White");
-            drawn.OriginAlign = MyGuiDrawAlignEnum.HORISONTAL_LEFT_AND_VERTICAL_TOP;
-            Add(drawn);
-            _readouts.Add(new ReadoutBinding(drawn, () => Sky.DrawSaid));
-            y += 0.022f;
+            AddSection(ref y, "Cloud drawing");
+            AddToggle(ref y, "Near and far clouds", () => WeatherState.CloudDrawNew, v => WeatherState.CloudDrawNew = v,
+                "Draws nearby clouds each frame and updates a map for distant clouds. Turn off to use the older drawing controls.", Faults.NearRays);
+            if (WeatherState.CloudDrawNew)
+            {
+                AddSlider(ref y, "Cloud detail", 0.25f, 4f, 2, () => WeatherState.DrawDetail, v => WeatherState.DrawDetail = v, 1f, null,
+                    "Gives nearby clouds more rays as you increase detail. Higher values cost more.");
+                AddSlider(ref y, "Far map reach", 0.25f, 4f, 2, () => WeatherState.DrawSlide, v => { WeatherState.DrawSlide = v; WeatherState.DrawFixed = 0f; }, 1f, null,
+                    "Higher values bring the cached cloud map closer. Moving or resetting this slider clears any fixed test distance from an older settings file.");
+            }
 
-            AddSection(ref y, "Old drawing (to go)");
-            AddSlider(ref y, "Draw scale (1/x)", 1f, 8f, 0, () => WeatherState.CloudScale, v => WeatherState.CloudScale = v, 5.7879f, null,
-                "(Only for the ordinary drawing: it does nothing while New cloud drawing is on.) The cloud is worked out on a picture this many times smaller than the screen each way, and built up to full size over several frames. At 2 a quarter of the pixels are worked out each frame, at 3 a ninth, at 4 a sixteenth. This is the setting that saves the most. 1 works out every pixel every frame.");
-            AddSlider(ref y, "Build-up (frames)", 1f, 128f, 0, () => WeatherState.CloudFrames, v => WeatherState.CloudFrames = v, 1f, null,
-                "(Only for the ordinary drawing: it does nothing while New cloud drawing is on.) How long the picture of the cloud is built up over. One pixel of each block (the draw scale, squared) is worked out each frame, and every pixel keeps a running average of the answers that land on it and right beside it. At a draw scale of 1 or 2 the average reaches back about this many frames; at higher scales, this many times half the scale. More is steadier, above all on thin edges of cloud, and slower to follow cloud that is changing; fewer is quicker and grainier. While the camera is moving fast the average is cut back to about one round of the block, so the picture keeps up.");
-            AddSlider(ref y, "Shared with neighbouring pixels (pixels)", 0f, 2f, 2, () => WeatherState.PixelShare, v => WeatherState.PixelShare = v, 0f, null,
-                "(Only for the ordinary drawing: it does nothing while New cloud drawing is on.) How far the answer worked out for one pixel is shared with the pixels beside it as the picture is built up. At 0 each pixel is built from its own turns alone: the sharpest picture possible, and at a draw scale of 4 a pixel has one turn in sixteen frames, so thin edges of cloud crawl with grain. At 1 a pixel also takes the answers that land one pixel away at about half weight, and those two away at about an eighth: five or six times as much goes into each pixel, grain falls to well under half, and edges are softened by about a pixel. At 2 it is steadier and softer again. Has no effect at a draw scale of 1.");
-            AddToggle(ref y, "Steady clouds at a large draw scale", () => WeatherState.SteadyJoin, v => WeatherState.SteadyJoin = v,
-                "(Only for the ordinary drawing: it does nothing while New cloud drawing is on.) On: stops the whole cloud bobbing a few pixels to and fro at a large draw scale. Each block of pixels has one line of sight walked each frame, through a different pixel of the block every time; its answer belongs to that pixel. Where this frame's answers are joined into the kept picture, each was being taken as if it were at the middle of its block: so the join stood a little to one side, a different way every frame, and the kept picture was carried about with it, once for each round of the block (about twice a second at a draw scale of 8). Here each answer is taken from where its line of sight really went. Off: as it was, for comparing.");
-            AddToggle(ref y, "Keep thin cloud while the camera is still", () => WeatherState.TrustKeptStill, v => WeatherState.TrustKeptStill = v,
-                "(Only for the ordinary drawing: it does nothing while New cloud drawing is on.) On: while the camera is not moving or turning, the kept cloud picture is left as it is between a pixel's own turns. Normally each frame it is pulled in to what that frame's lines of sight found round about, which is what clears away cloud that is no longer there when the view moves. But at a large draw scale there is one line of sight to a block of pixels, through a different pixel of the block each frame: a distant cloud thinner than a block is caught one frame and missed the next, and each time it was missed the kept picture of it was pulled in to nothing. So thin cloud on the horizon came and went and seemed to bob, about twice a second at a draw scale of 8. With the camera moving the pulling in is as it was. Off: as it was, for comparing.");
-            AddToggle(ref y, "Smooth cloud outlines", () => WeatherState.SmoothOutlines, v => WeatherState.SmoothOutlines = v,
-                "(Only for the ordinary drawing: it does nothing while New cloud drawing is on.) On: the outline of the cloud is smoothed as the cloud is laid over the world. With a large draw scale the walk looks along one line of sight for a whole block of pixels each frame; in the body of a cloud that is enough, but at its outline one block catches the cloud and the next misses it, and the outline comes out in squares the size of a block, shifting as each block's turn comes round. Here, wherever the cloud round a pixel differs a good deal in how much it hides, the pixel takes the mean of the cloud about it, out to half a block each way: a soft edge in place of the squares. The body of the cloud is not touched, and cloud in front of a ship is not mixed with cloud in front of the hill behind it. Off: the outline as the walk leaves it.");
-            AddToggle(ref y, "Thin and overlapping outlines too", () => WeatherState.SmoothThinOutlines, v => WeatherState.SmoothThinOutlines = v,
-                "(Only for the ordinary drawing: it does nothing while New cloud drawing is on.) With 'Smooth cloud outlines' on: also smooths the outline of thin, see-through cloud, and of cloud that stands in front of other cloud. The smoothing finds an outline by how much the cloud round a pixel differs in how much it hides. A thin cloud hides little, so its edge was not found; and where one cloud is in front of another, everything behind is hidden already and only the brightness changes. On: a change counts by its share of the cloud that is there, and a sharp change in brightness between blocks counts as an outline as well. It may soften strong shading inside a cloud where one block is much brighter than the next. Off: only where a thick cloud meets sky or ground, as it was.");
-            AddSlider(ref y, "Outline softening", 0f, 3f, 2, () => WeatherState.OutlineSoftness, v => WeatherState.OutlineSoftness = v, 1f, null,
-                "(Only for the ordinary drawing: it does nothing while New cloud drawing is on.) With 'Smooth cloud outlines' on: how much of the smoothing is applied. 0: none, the outline as the walk leaves it, in squares the size of a block. Up to 1: that share of it, so at 0.5 each outline pixel is half its own and half the smoothed value. 1: all of it. Over 1: all of it, and smoothed over a wider stretch as well, for a softer, broader edge. 'Outline sharpness' below then narrows the edge again without bringing the squares back.");
-            AddSlider(ref y, "Outline sharpness", 0f, 4f, 1, () => WeatherState.OutlineSharpness, v => WeatherState.OutlineSharpness = v, 0.4565f, null,
-                "(Only for the ordinary drawing: it does nothing while New cloud drawing is on.) With 'Smooth cloud outlines' on: how firm the smoothed outline is drawn. Smoothed, the outline of a cloud is a soft slope about one block of pixels wide. Here the slope is made steeper about its middle, which stays where it is: the outline keeps its smooth line and comes out narrower and crisper, the way lettering kept small can be drawn large with a clean edge. 0: as soft as it comes. 1: about half as wide. Higher: narrower still; very high, and the rounded shape of the blocks begins to show in the outline and thin wisps get a hard edge.");
+            AddSlider(ref y, "Near step (m)", 20f, 300f, 0, () => WeatherState.StepNear, v => WeatherState.StepNear = v, 20f, null,
+                "Shorter steps reveal more nearby detail and cost more.");
+            AddSlider(ref y, "Far step (m)", 50f, 3000f, 0, () => WeatherState.StepFar, v => WeatherState.StepFar = v, 3000f, null,
+                "Length of each step at the far distance below.");
+            AddSlider(ref y, "Far step distance (km)", 2f, 150f, 0, () => WeatherState.StepFarAt * 0.001f, v => WeatherState.StepFarAt = v * 1000f, 150f, null,
+                "Distance at which the steps reach their far length.");
+            AddSlider(ref y, "Max cloud steps", 16f, 128f, 0, () => WeatherState.SkySteps, v => WeatherState.SkySteps = v, 64f, null,
+                "Limits the steps along each line of sight. Lower values save work and reduce distant detail.");
+            if (WeatherState.CloudDrawNew)
+            {
+                MyGuiControlLabel drawn = Label(string.Empty, new Vector2(Left, y), 0.48f, "White");
+                drawn.OriginAlign = MyGuiDrawAlignEnum.HORISONTAL_LEFT_AND_VERTICAL_TOP;
+                Add(drawn);
+                _readouts.Add(new ReadoutBinding(drawn, () => Sky.DrawSaid));
+                y += 0.022f;
+            }
+            else
+            {
+                AddSection(ref y, "Classic clouds");
+                AddSlider(ref y, "Draw scale (1/x)", 1f, 8f, 0, () => WeatherState.CloudScale, v => WeatherState.CloudScale = v, 5.7879f, null,
+                    "At 1, clouds use full resolution. Larger divisors use fewer pixels per frame.");
+                AddSlider(ref y, "Build-up (frames)", 1f, 128f, 0, () => WeatherState.CloudFrames, v => WeatherState.CloudFrames = v, 1f, null,
+                    "How many frames to blend. More frames smooth the image but can leave trails.");
+                AddSlider(ref y, "Pixel spread (px)", 0f, 2f, 2, () => WeatherState.PixelShare, v => WeatherState.PixelShare = v, 0f, null,
+                    "How far each sample spreads to adjacent pixels. Set to zero to keep samples separate.");
+                AddToggle(ref y, "Stabilize clouds", () => WeatherState.SteadyJoin, v => WeatherState.SteadyJoin = v,
+                    "Reduces wobble at lower cloud resolutions.");
+                AddToggle(ref y, "Keep thin clouds", () => WeatherState.TrustKeptStill, v => WeatherState.TrustKeptStill = v,
+                    "Retains faint cloud detail while the view stays still.");
+                AddToggle(ref y, "Smooth cloud outlines", () => WeatherState.SmoothOutlines, v => WeatherState.SmoothOutlines = v,
+                    "Softens jagged cloud edges in the final picture.");
+                AddToggle(ref y, "Smooth thin clouds", () => WeatherState.SmoothThinOutlines, v => WeatherState.SmoothThinOutlines = v,
+                    "Also smooth thin or overlapping clouds when edge smoothing is on.");
+                AddSlider(ref y, "Outline softening", 0f, 3f, 2, () => WeatherState.OutlineSoftness, v => WeatherState.OutlineSoftness = v, 1f, null,
+                    "How strongly to smooth cloud outlines when smoothing is on.");
+                AddSlider(ref y, "Outline sharpness", 0f, 4f, 1, () => WeatherState.OutlineSharpness, v => WeatherState.OutlineSharpness = v, 0.4565f, null,
+                    "How much edge detail to restore after smoothing.");
+            }
+
+            AddSection(ref y, "Air and performance");
             AddSlider(ref y, "Far air steps", 8f, 64f, 0, () => WeatherState.AirStepsFar, v => WeatherState.AirStepsFar = (float)Math.Round(v), 64f, null,
-                "(With the Air grid on, LIGHTING page, the air on your lines of sight is not walked this way, and this only goes into the light the sky throws on the world.) How many steps the air and haze beyond the nearest stretch are walked in, on each line of sight. This is separate from the cloud's steps. More, and shafts of light and cloud shadow far off in the haze are found and keep their edges; fewer, and they smear into an even dimming. Each step costs the same, so 40 is about twice the work of 20 for that part of the picture.");
+                "More steps keep distant shafts of light sharper when calculating light from the sky.");
 
             y += 0.006f;
             MyGuiControlLabel frames = Label(string.Empty, new Vector2(Left, y), 0.56f, "White");
@@ -1031,10 +1046,9 @@ namespace WeatherSurfaces
                 "Views of the weather's workings in false colour.");
             AddToggle(ref y, "Colour looks (test)", () => WeatherState.WxShowLooks, v => WeatherState.WxShowLooks = v,
                 "Paints each part by its look.");
-            AddSlider(ref y, "Fixed map distance (km, test)", 0f, 50f, 1, () => WeatherState.DrawFixed, v => WeatherState.DrawFixed = v, 0f, null,
-                "Map beyond this, fresh rays nearer. 0: by how fast cloud slides.");
-            AddDropdown(ref y, "Show who draws (test)", Sky.DrawShowNames, () => WeatherState.DrawShow, v => WeatherState.DrawShow = v,
-                "Colours cloud by who drew it.");
+            if (WeatherState.CloudDrawNew)
+                AddDropdown(ref y, "Show who draws (test)", Sky.DrawShowNames, () => WeatherState.DrawShow, v => WeatherState.DrawShow = v,
+                    "Colours cloud by who drew it.");
             AddDropdown(ref y, "Show borders (test)", Sky.BorderNames, () => WeatherState.ShowBorders, v => WeatherState.ShowBorders = v,
                 "Draws where fine and coarse parts meet.");
             AddSlider(ref y, "Sky light test", 0f, 2f, 0, () => WeatherState.SkyLightTest, v => WeatherState.SkyLightTest = (float)Math.Round(v), 0f, null,
@@ -1084,44 +1098,52 @@ namespace WeatherSurfaces
                 return;
             }
 
-            AddSection(ref y, "Rain volumes");
-            CurtainSettings(ref y);
+            AddSection(ref y, "Raindrops");
+            AddSlider(ref y, "Base drop density", 0f, 200f, 1, () => WeatherState.RainStreaks, v => WeatherState.RainStreaks = v, 3.9676f, null,
+                "Sets the base number of visible drops at all distances. Near density multiplies it close to you.");
 
-            AddSection(ref y, "Raindrop field");
-            AddSlider(ref y, "Raindrops", 0f, 200f, 1, () => WeatherState.RainStreaks, v => WeatherState.RainStreaks = v, 3.9676f, null,
-                "How many drops you see in heavy rain. 2: ordinary. 12: a downpour.");
-            AddSlider(ref y, "Edge drips (x)", 0f, 4f, 2, () => WeatherState.EdgeDrips, v => WeatherState.EdgeDrips = v, 1f, null,
-                "Drops falling from roof and rock edges.");
-            AddSlider(ref y, "Far drop size", 0.1f, 6f, 2, () => WeatherState.RainStreakGrow, v => WeatherState.RainStreakGrow = v, 2.2315f, null,
-                "How big far drops are drawn.");
-            AddSlider(ref y, "Full rain distance (m)", 5f, 40f, 0, () => WeatherState.RainStreakClose, v => WeatherState.RainStreakClose = v, 5f, null,
-                "How far round you every drop is drawn.");
-            AddSlider(ref y, "Close drops (x)", 1f, 10f, 1, () => WeatherState.RainStreakCrowd, v => WeatherState.RainStreakCrowd = v, 1f, null,
-                "Extra drops close to you.");
-            AddSlider(ref y, "Drop distance (m)", 35f, 600f, 0, () => WeatherState.RainStreakFar, v => WeatherState.RainStreakFar = v, 75.2509f, null,
-                "How far off drops are drawn.");
-            AddSlider(ref y, "Veil past drops (x)", 0f, 5f, 2, () => WeatherState.RainFill, v => WeatherState.RainFill = v, 1.3f, null,
-                "Thicker rain veil where the drops end.");
-            AddSlider(ref y, "Drop length (x)", 0.1f, 6f, 2, () => WeatherState.RainStreakLength, v => WeatherState.RainStreakLength = v, 0.1f, null,
-                "How long each drop's streak is.");
+            AddSection(ref y, "Near drops");
+            AddSlider(ref y, "Near drop density (x)", 1f, 10f, 1, () => WeatherState.RainStreakCrowd, v => WeatherState.RainStreakCrowd = v, 1f, null,
+                "Multiplies the drop count inside the near range. Distant rain keeps its base density.");
+            AddSlider(ref y, "Near drop range (m)", 5f, 40f, 0, () => WeatherState.RainStreakClose, v => WeatherState.RainStreakClose = v, 5f, null,
+                "Distance over which rain keeps full density before thinning. High density or a short far range can limit it.");
+
+            AddSection(ref y, "Far drops");
+            AddSlider(ref y, "Far drop range (m)", 35f, 600f, 0, () => WeatherState.RainStreakFar, v => WeatherState.RainStreakFar = v, 75.2509f, null,
+                "Outer limit for individual drops. Beyond it, rain appears as a continuous veil.");
+            AddSlider(ref y, "Far drop width (x)", 0.1f, 6f, 2, () => WeatherState.RainStreakGrow, v => WeatherState.RainStreakGrow = v, 2.2315f, null,
+                "Sets the minimum apparent width of distant drops so they stay visible.");
             AddSlider(ref y, "Far drop length (x)", 0f, 3f, 2, () => WeatherState.DropsFarLong, v => WeatherState.DropsFarLong = v, 1f, null,
-                "How long far drops are drawn.");
+                "Controls how much longer distant streaks can grow. Zero keeps the base length.");
+            AddSlider(ref y, "Far rain veil (x)", 0f, 5f, 2, () => WeatherState.RainFill, v => WeatherState.RainFill = v, 1.3f, null,
+                "Strength of the rain curtain where individual drops fade out.");
+
+            AddSection(ref y, "Drop appearance");
             AddSlider(ref y, "Drop speed (x)", 0.05f, 4f, 2, () => WeatherState.RainStreakSpeed, v => WeatherState.RainStreakSpeed = v, 1f, null,
-                "How fast drops are seen to fall.");
-            AddSlider(ref y, "Drop slide (x)", 0f, 2f, 2, () => WeatherState.RainStreakSlide, v => WeatherState.RainStreakSlide = v, 1f, null,
-                "How far near drops slide as you move.");
-            AddSlider(ref y, "Drop thickness (x)", 0.2f, 8f, 2, () => WeatherState.RainStreakWidth, v => WeatherState.RainStreakWidth = v, 3.241f, null,
-                "How thick each streak is.");
+                "Speed of falling drops.");
+            AddSlider(ref y, "Motion slant (x)", 0f, 2f, 2, () => WeatherState.RainStreakSlide, v => WeatherState.RainStreakSlide = v, 1f, null,
+                "How strongly your movement changes the slant of the streaks at low speeds.");
+            AddSlider(ref y, "Base streak length (x)", 0.1f, 6f, 2, () => WeatherState.RainStreakLength, v => WeatherState.RainStreakLength = v, 0.1f, null,
+                "Sets the base streak length. Distant drops can stretch farther.");
+            AddSlider(ref y, "Base streak width (x)", 0.2f, 8f, 2, () => WeatherState.RainStreakWidth, v => WeatherState.RainStreakWidth = v, 3.241f, null,
+                "Sets the base width of each streak. Distant drops also have a minimum visible width.");
             AddSlider(ref y, "Drop opacity (x)", 0f, 4f, 2, () => WeatherState.RainStreakShow, v => WeatherState.RainStreakShow = v, 1.6085f, null,
-                "How solid each streak is.");
+                "How opaque each streak appears.");
             AddSlider(ref y, "Drop bending", 0f, 8f, 2, () => WeatherState.RainStreakBend, v => WeatherState.RainStreakBend = v, 7.2366f, null,
-                "How far a falling drop bends the view.");
+                "How much the view bends through each drop.");
             AddSlider(ref y, "Lamps on drops", 0f, 4f, 2, () => WeatherState.RainStreakLamp, v => WeatherState.RainStreakLamp = v, 1f, null,
                 "How strongly lamps light falling rain.");
             AddSlider(ref y, "Drop brightness", 0f, 4f, 2, () => WeatherState.RainStreakLight, v => WeatherState.RainStreakLight = v, 0.0807f, null,
                 "How much light a drop carries to you.");
-            AddSlider(ref y, "Rain volume", 0f, 2f, 2, () => WeatherState.RainVolume, v => WeatherState.RainVolume = v, 0.6368f, null,
-                "How loud the rain is.");
+
+            AddSection(ref y, "Rain curtains");
+            CurtainSettings(ref y);
+
+            AddSection(ref y, "Drips and sound");
+            AddSlider(ref y, "Edge drips (x)", 0f, 4f, 2, () => WeatherState.EdgeDrips, v => WeatherState.EdgeDrips = v, 1f, null,
+                "Drops falling from roof and rock edges.");
+            AddSlider(ref y, "Rain sound", 0f, 2f, 2, () => WeatherState.RainVolume, v => WeatherState.RainVolume = v, 0.6368f, null,
+                "Loudness of the rain sound.");
             AddSection(ref y, "Lightning");
             AddSlider(ref y, "Lightning (x)", 0f, 100f, 1, () => WeatherState.Lightning, v => WeatherState.Lightning = v, 2.8349f, null,
                 "How often lightning comes. 0: none.");
@@ -1176,11 +1198,11 @@ namespace WeatherSurfaces
         // PRECIPITATION, SNOW: what is snow's own, and then the settings of the curtains that snow goes by as rain does.
         private void SnowPage(ref float y)
         {
-            AddSection(ref y, "Snow volumes");
+            AddSection(ref y, "Snow curtains");
             AddSlider(ref y, "Snow fall speed (m/s)", 0.3f, 8f, 1, () => WeatherState.SnowFallSpeed, v => WeatherState.SnowFallSpeed = v, 1.5f, null,
                 "How fast snow falls. Slower: carried further by wind.");
             AddSlider(ref y, "Snow thickness", 0.25f, 10f, 2, () => WeatherState.SnowDensity, v => WeatherState.SnowDensity = v, 3f, null,
-                "How much falling snow hides. 3: usual.");
+                "How much a snow shower obscures the view compared with rain.");
 
             AddSlider(ref y, "Snow shower edge", 0.25f, 20f, 2, () => WeatherState.SnowSharp, v => WeatherState.SnowSharp = v, 3f, null,
                 "How sharply a snow shower ends.");
@@ -1210,10 +1232,10 @@ namespace WeatherSurfaces
                 "How many flakes you see in heavy snow. 3: ordinary. 15: thick.");
             AddSlider(ref y, "Flake size (x)", 0.2f, 8f, 2, () => WeatherState.SnowFlakeSize, v => WeatherState.SnowFlakeSize = v, 1f, null,
                 "How big each flake is.");
-            AddSlider(ref y, "Far flake size", 0.1f, 6f, 2, () => WeatherState.SnowFlakeGrow, v => WeatherState.SnowFlakeGrow = v, 1f, null,
-                "How big far flakes are drawn.");
-            AddSlider(ref y, "Flake distance (m)", 35f, 600f, 0, () => WeatherState.SnowFlakeFar, v => WeatherState.SnowFlakeFar = v, 85.637f, null,
-                "How far off flakes are drawn.");
+            AddSlider(ref y, "Far flake width (x)", 0.1f, 6f, 2, () => WeatherState.SnowFlakeGrow, v => WeatherState.SnowFlakeGrow = v, 1f, null,
+                "Minimum apparent width of flakes in the distance.");
+            AddSlider(ref y, "Far flake range (m)", 35f, 600f, 0, () => WeatherState.SnowFlakeFar, v => WeatherState.SnowFlakeFar = v, 85.637f, null,
+                "Outer limit for individual snowflakes.");
             AddSlider(ref y, "Flake speed (x)", 0.05f, 4f, 2, () => WeatherState.SnowFlakeSpeed, v => WeatherState.SnowFlakeSpeed = v, 1f, null,
                 "How fast flakes are seen to go by.");
             AddSlider(ref y, "Flake opacity (x)", 0f, 4f, 2, () => WeatherState.SnowFlakeShow, v => WeatherState.SnowFlakeShow = v, 1f, null,
@@ -1223,21 +1245,22 @@ namespace WeatherSurfaces
 
         }
 
-        // The settings of the rain falling from the cloud, on the rain's tab. Amount, Soften far rain and Rain slant are snow's too
-        // (rain and snow have one of each between them); the other three are the rain's, and snow has its own.
+        // The amount, rain slant and classic smoothing also apply to snow.
+        // Snow has separate edge, core and gust controls.
         private void CurtainSettings(ref float y)
         {
             AddSlider(ref y, "Rain and snow amount", 0f, 10f, 2, () => WeatherState.PrecipDensity, v => WeatherState.PrecipDensity = v, 10f, null,
-                "One scale on all that falls: drawn, felt and landing.");
+                "Scales rain and snow together, including the curtains seen in the distance.");
             AddSlider(ref y, "Shower edge", 0.25f, 20f, 2, () => WeatherState.PrecipSharp, v => WeatherState.PrecipSharp = v, 15.4933f, null,
                 "How sharply a shower ends at its sides.");
-            AddSlider(ref y, "Soften far rain", 0f, 2f, 2, () => WeatherState.RainSoften, v => WeatherState.RainSoften = v, 0.3018f, null,
-                "(Only for the ordinary drawing: it does nothing while New cloud drawing is on.) Rain a long way off is made soft, to be rid of its grain: it is seen through all the rain and mist in between, and has no fine detail to keep. Nothing is done to rain within three hundred metres, so a sheet of rain beside you keeps its edge and the bands in it; from there the softening widens with distance, to its full width at two kilometres. 0: none, far rain as sharp and as grainy as it comes. 1: usual. 2: twice as wide, smoother still and with less shape to far curtains.");
+            if (!WeatherState.CloudDrawNew)
+                AddSlider(ref y, "Soften far rain", 0f, 2f, 2, () => WeatherState.RainSoften, v => WeatherState.RainSoften = v, 0.3018f, null,
+                    "Softens grain in distant rain. Starts at 300 m and reaches full strength at 2 km.");
             AddSlider(ref y, "Rain cores", 0f, 1f, 2, () => WeatherState.PrecipDetail, v => WeatherState.PrecipDetail = v, 0.6779f, null,
                 "How much rain falls in heavy cores with gaps.");
-            AddSlider(ref y, "Rain slant", 0f, 1f, 2, () => WeatherState.PrecipSlantAuto ? Sky.SlantWorkedOut() : WeatherState.PrecipSlant, v => WeatherState.PrecipSlant = v, 0.4573f,
+            AddSlider(ref y, "Rain and snow slant", 0f, 1f, 2, () => WeatherState.PrecipSlantAuto ? Sky.SlantWorkedOut() : WeatherState.PrecipSlant, v => WeatherState.PrecipSlant = v, 0.4573f,
                 new AutoSwitch(() => WeatherState.PrecipSlantAuto, v => WeatherState.PrecipSlantAuto = v),
-                "How far falling rain lags its cloud. AUTO: from the wind.");
+                "How far rain and snow trail their cloud. AUTO follows the wind.");
             AddSlider(ref y, "Rain gust sheets", 0f, 3f, 2, () => WeatherState.PrecipRipple, v => WeatherState.PrecipRipple = v, 0.514f, null,
                 "Denser sheets of rain in the gusts.");
         }
@@ -1299,9 +1322,9 @@ namespace WeatherSurfaces
                     Step(1);
             }
 
-            // A different page was asked for, or the material was changed from outside (a chat command), or the screen changed
-            // size, which the hints were wrapped for.
-            if (_rebuild || HintScreen() != _hintRoomUsed)
+            // Rebuild the visible rows after a mode change from the menu, a preset or a chat command.
+            // Screen size changes also require new hint wrapping.
+            if (_rebuild || WeatherState.CloudDrawNew != _cloudModeAtLayout || HintScreen() != _hintRoomUsed)
             {
                 _rebuild = false;
                 _hintRoomUsed = HintScreen();

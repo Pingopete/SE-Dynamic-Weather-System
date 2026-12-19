@@ -4,7 +4,7 @@
 #
 #   1. No two controls of a page lie over each other, no text runs on over its slider or out of the page, and no heading
 #      stands over nothing.
-#   2. Every row of the settings table is on its page.
+#   2. Every table row appears in the appropriate cloud modes, and close and far rain controls are grouped in order.
 #   3. With -RefDll: every page has the same controls as in that build (laid out with its switch "New weather system" on, if it
 #      has one), in the same order, with the same texts and sizes, and at the same places, but for rows whose names this build
 #      has retired (Settings.Retired), which may be gone, with what stood below them moved up. What is gone, what is new and
@@ -198,9 +198,11 @@ public static class WsMenuCheck
         { "ATMOSPHERE", "AtmospherePage", "5", null, "0" }, { "LIGHTING", "LightingPage", "6", null, "0" },
     };
 
-    static List<Page> AllOf(Build build, bool on)
+    static List<Page> AllOf(Build build, bool on, bool nearAndFar = true)
     {
         build.Switch(on);
+        FieldInfo mode = build.T("WeatherState").GetField("CloudDrawNew", All);
+        if (mode != null) mode.SetValue(null, nearAndFar);
         var pages = new List<Page>();
         for (int n = 0; n < Pages.GetLength(0); n++)
             pages.Add(build.Lay(Pages[n, 0], Pages[n, 1], int.Parse(Pages[n, 2]), Pages[n, 3], int.Parse(Pages[n, 4])));
@@ -377,6 +379,7 @@ public static class WsMenuCheck
         }
 
         // (There is one weather. A reference from before the old weather was taken out is laid out with its switch on, as the owner had it.)
+        List<Page> classic = AllOf(now, true, false);
         List<Page> on = AllOf(now, true);
         List<Page> wasOn = null;
         Build old = null;
@@ -388,14 +391,14 @@ public static class WsMenuCheck
 
         // ---- 1. nothing lies over anything else, nothing runs out of the page
         {
-            List<Page> pages = on;
+            List<Page> pages = on.Concat(classic.Where(p => p.Name == "SETTINGS" || p.Name == "PRECIPITATION rain")).ToList();
             int controls = 0, over = 0, wide = 0, empty = 0, known = 0;
             for (int n = 0; n < pages.Count; n++)
             {
                 Page page = pages[n];
                 controls += page.Items.Count;
                 var told = new List<string>();
-                HashSet<string> before = wasOn == null ? new HashSet<string>() : Overlaps(wasOn[n], null), here = Overlaps(page, told);
+                HashSet<string> before = wasOn == null || n >= wasOn.Count ? new HashSet<string>() : Overlaps(wasOn[n], null), here = Overlaps(page, told);
                 foreach (string one in here) if (before.Contains(one)) known++;
                 int k = 0;
                 foreach (string one in here) { if (!before.Contains(one)) { over++; Fault(page.Name + ": over each other: " + told[k]); } k++; }
@@ -417,6 +420,9 @@ public static class WsMenuCheck
         // ---- 2. every row of the table is on its page (but for one marked as the old weather's alone, while such marks are still there)
         int rows = 0;
         var hidden = new List<string>();
+        var classicOnly = new HashSet<string> { "cloudScale", "cloudFrames", "pixelShare", "steadyJoin", "trustKeptStill",
+            "smoothOutlines", "smoothThinOutlines", "outlineSoftness", "outlineSharpness", "rainSoften" };
+        var splitOnly = new HashSet<string> { "drawDetail", "drawSlide", "drawShow" };
         foreach (object def in defs)
         {
             if (Convert.ToString(get(def, "Row")) == "None") continue;
@@ -425,12 +431,35 @@ public static class WsMenuCheck
             FieldInfo oldOnly = def.GetType().GetField("ForOld", All);
             bool forOld = oldOnly != null && (bool)oldOnly.GetValue(def);
             Func<List<Page>, bool> has = pages => pages.Where((p, n) => int.Parse(Pages[n, 2]) == group).Any(p => p.Items.Any(i => i.Kind == "label" && i.Text == label));
-            bool there = has(on);
+            string setting = (string)get(def, "Key");
+            bool inSplit = has(on), inClassic = has(classic);
+            bool there = inSplit || inClassic;
+            bool expectSplit = !classicOnly.Contains(setting), expectClassic = !splitOnly.Contains(setting);
+            if (!forOld && inSplit != expectSplit) Fault("Near and far clouds: incorrect visibility of " + setting);
+            if (!forOld && inClassic != expectClassic) Fault("Classic clouds: incorrect visibility of " + setting);
             rows++;
             if (forOld) { hidden.Add(label); if (there && defs.Count(d => Convert.ToString(get(d, "Row")) != "None" && Convert.ToInt32(get(d, "Page")) == group && (string)get(d, "Label") == label) == 1) Fault("the row '" + label + "' is the old weather's alone, and is there"); }
             else if (!there) Fault("the row '" + label + "' is not on its page");
         }
         Say(rows + " rows of the table looked for on their pages" + (hidden.Count > 0 ? "; left out as the old weather's alone: " + string.Join(", ", hidden.ToArray()) : ""));
+
+        foreach (List<Page> mode in new[] { on, classic })
+        {
+            Page clouds = mode.First(p => p.Name == "CLOUDS");
+            if (clouds.Items.Count(i => i.Kind == "label" && i.Text == "Flat far cloud from (x)") != 1)
+                Fault("Expected one planet-relative flat cloud control");
+            Page rain = mode.First(p => p.Name == "PRECIPITATION rain");
+            int at = -1;
+            foreach (string name in new[] { "Base drop density", "Near drop density (x)", "Near drop range (m)", "Far drop range (m)",
+                "Far drop width (x)", "Far drop length (x)", "Far rain veil (x)" })
+            {
+                int index = rain.Items.FindIndex(i => i.Kind == "label" && i.Text == name);
+                if (index <= at) Fault("Missing or out-of-order rain control: " + name);
+                at = index;
+            }
+            if (mode.Any(p => p.Items.Any(i => i.Text == "Fixed map distance (km, test)" || i.Text == "Sky and ground colour on cloud")))
+                Fault("Obsolete cloud controls are still visible");
+        }
 
         // ---- 3. with -RefDll: each page against the reference's, with its switch on. Only rows whose names this build has retired may be gone;
         // what stands below a row that is gone may have moved up by it, and nowhere else may anything have moved.
@@ -578,7 +607,9 @@ public static class WsMenuCheck
             object[] was = Screen(sx, sy, triple);
             try
             {
+                List<Page> alternate = AllOf(now, true, false);
                 List<Page> pages = AllOf(now, true);
+                pages.AddRange(alternate.Where(p => p.Name == "SETTINGS" || p.Name == "PRECIPITATION rain"));
                 List<Item> mine = pages.SelectMany(p => p.Items).Where(i => i.Help != null).ToList(), theirs = old == null ? null : AllOf(old, true).SelectMany(p => p.Items).Where(i => i.Help != null).ToList();
                 each.Add(sx + " x " + sy + (triple ? " (three)" : "") + (letters > 1f ? " larger letters" : "") + ": at the most " + mine.Max(i => i.Help.Split('\n').Length) + " lines, " + N(mine.Max(i => i.HelpW) + 0.01f) + " x " + N(mine.Max(i => i.HelpH) + 0.004f)
                     + " of " + N(room[0]) + " x " + N(room[1]) + (theirs == null ? "" : "; the reference: " + theirs.Count(i => i.HelpW + 0.01f > room[0] + 1e-4f || i.HelpH + 0.004f > room[1] + 1e-4f) + " of " + theirs.Count + " off the screen, the widest " + N(theirs.Max(i => i.HelpW) + 0.01f)));

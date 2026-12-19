@@ -191,10 +191,10 @@ namespace WeatherSurfaces
         internal static readonly string[] AlwaysOn = { "hideStock", "glassShadow", "thunderMade", "ownAir", "tintGameSun", "lightRecord",
             "cloudLetsDown", "lightVolume", "cloudSunShadow", "airGrid" };
 
-        // Settings whose row was taken out of the menu on 18 December, but which are still read, written and kept: the switches
-        // above, the two folded scales, and four rows that change nothing with the new light and air (offline tests T2 of the
+        // Settings retained in files without a menu row. These include the fixed map test override,
+        // the two folded scales and obsolete controls for lighting and air (offline tests T2 of the
         // revamp table). tools\menu-check.ps1 lets these rows be gone.
-        internal static readonly string[] Unlisted = Concat(AlwaysOn, new[] { "dropsAmount", "flakesAmount", "wxUnderlight", "farRedden", "sunsetDepth", "sunsetWorld" });
+        internal static readonly string[] Unlisted = Concat(AlwaysOn, new[] { "dropsAmount", "flakesAmount", "wxUnderlight", "farRedden", "sunsetDepth", "sunsetWorld", "drawFixed", "cloudAmbientColour" });
 
         private static string[] Concat(string[] a, string[] b)
         {
@@ -380,11 +380,11 @@ namespace WeatherSurfaces
             Number("skyMirrorSharp", nameof(WeatherState.SkyMirrorSharp), () => WeatherState.SkyMirrorSharp, v => WeatherState.SkyMirrorSharp = v, 1.0985f, 0.1f, 8f).Slider(MenuPage.Surface, "Puddle sharpness", 0.1f, 8f, 2);
             Number("skyLightIndoors", nameof(WeatherState.SkyLightIndoors), () => WeatherState.SkyLightIndoors, v => WeatherState.SkyLightIndoors = v, 0.2755f, 0f, 1f).Slider(MenuPage.Lighting, "Sky mirror indoors", 0f, 1f, 2);
             Number("skyLightKeeps", nameof(WeatherState.SkyLightKeeps), () => WeatherState.SkyLightKeeps, v => WeatherState.SkyLightKeeps = v, 0f, 0f, 1f).Slider(MenuPage.Lighting, "Game fill light", 0f, 1f, 2);
-            Number("rainStreakGrow", nameof(WeatherState.RainStreakGrow), () => WeatherState.RainStreakGrow, v => WeatherState.RainStreakGrow = v, 2.2315f, 0.1f, 6f).Slider(MenuPage.Precipitation, "Far drop size", 0.1f, 6f, 2);
-            Number("rainStreakFar", nameof(WeatherState.RainStreakFar), () => WeatherState.RainStreakFar, v => WeatherState.RainStreakFar = v, 75.2509f, 35f, 600f).Slider(MenuPage.Precipitation, "Drop distance (m)", 35f, 600f, 0).In("m");
-            Number("rainStreakClose", nameof(WeatherState.RainStreakClose), () => WeatherState.RainStreakClose, v => WeatherState.RainStreakClose = v, 5f, 5f, 40f).Slider(MenuPage.Precipitation, "Full rain distance (m)", 5f, 40f, 0).In("m");
-            Number("rainStreakCrowd", nameof(WeatherState.RainStreakCrowd), () => WeatherState.RainStreakCrowd, v => WeatherState.RainStreakCrowd = v, 1f, 1f, 10f).Slider(MenuPage.Precipitation, "Close drops (x)", 1f, 10f, 1).In("x");
-            Number("rainStreakSlide", nameof(WeatherState.RainStreakSlide), () => WeatherState.RainStreakSlide, v => WeatherState.RainStreakSlide = v, 1f, 0f, 2f).Slider(MenuPage.Precipitation, "Drop slide (x)", 0f, 2f, 2).In("x");
+            Number("rainStreakGrow", nameof(WeatherState.RainStreakGrow), () => WeatherState.RainStreakGrow, v => WeatherState.RainStreakGrow = v, 2.2315f, 0.1f, 6f).Slider(MenuPage.Precipitation, "Far drop width (x)", 0.1f, 6f, 2);
+            Number("rainStreakFar", nameof(WeatherState.RainStreakFar), () => WeatherState.RainStreakFar, v => WeatherState.RainStreakFar = v, 75.2509f, 35f, 600f).Slider(MenuPage.Precipitation, "Far drop range (m)", 35f, 600f, 0).In("m");
+            Number("rainStreakClose", nameof(WeatherState.RainStreakClose), () => WeatherState.RainStreakClose, v => WeatherState.RainStreakClose = v, 5f, 5f, 40f).Slider(MenuPage.Precipitation, "Near drop range (m)", 5f, 40f, 0).In("m");
+            Number("rainStreakCrowd", nameof(WeatherState.RainStreakCrowd), () => WeatherState.RainStreakCrowd, v => WeatherState.RainStreakCrowd = v, 1f, 1f, 10f).Slider(MenuPage.Precipitation, "Near drop density (x)", 1f, 10f, 1).In("x");
+            Number("rainStreakSlide", nameof(WeatherState.RainStreakSlide), () => WeatherState.RainStreakSlide, v => WeatherState.RainStreakSlide = v, 1f, 0f, 2f).Slider(MenuPage.Precipitation, "Motion slant (x)", 0f, 2f, 2).In("x");
             Number("visorBreath", nameof(WeatherState.VisorBreath), () => WeatherState.VisorBreath, v => WeatherState.VisorBreath = v, 2f, 0f, 6f).Slider(MenuPage.Surface, "Breath mist", 0f, 6f, 2).AutoBy(nameof(WeatherState.VisorBreathAuto));
             Number("visorFrame", nameof(WeatherState.VisorFrame), () => WeatherState.VisorFrame, v => WeatherState.VisorFrame = v, 0.6216f, 0f, 1.5f).Slider(MenuPage.Surface, "Visor frame", 0f, 1.5f, 2);
             Number("rainVisorBob", nameof(WeatherState.RainVisorBob), () => WeatherState.RainVisorBob, v => WeatherState.RainVisorBob = v, 0.4448f, 0f, 2f).Slider(MenuPage.Surface, "Head bob", 0f, 2f, 2);
@@ -419,7 +419,7 @@ namespace WeatherSurfaces
             Number("thunderWidth", nameof(WeatherState.ThunderWidth), () => WeatherState.ThunderWidth, v => WeatherState.ThunderWidth = v, 1.3557f, 0f, 2f).Slider(MenuPage.Precipitation, "Thunder width", 0f, 2f, 2);
             Number("thunderVolume", nameof(WeatherState.ThunderVolume), () => WeatherState.ThunderVolume, v => WeatherState.ThunderVolume = v, 2f, 0f, 2f).Slider(MenuPage.Precipitation, "Thunder volume", 0f, 2f, 2);
             Number("airStepsFar", nameof(WeatherState.AirStepsFar), () => WeatherState.AirStepsFar, v => WeatherState.AirStepsFar = v, 64f, 8f, 64f).Slider(MenuPage.Settings, "Far air steps", 8f, 64f, 0).RoundedOff();
-            Number("rainVolume", nameof(WeatherState.RainVolume), () => WeatherState.RainVolume, v => WeatherState.RainVolume = v, 0.6368f, 0f, 2f).Slider(MenuPage.Precipitation, "Rain volume", 0f, 2f, 2);
+            Number("rainVolume", nameof(WeatherState.RainVolume), () => WeatherState.RainVolume, v => WeatherState.RainVolume = v, 0.6368f, 0f, 2f).Slider(MenuPage.Precipitation, "Rain sound", 0f, 2f, 2);
             Number("windVolume", nameof(WeatherState.WindVolume), () => WeatherState.WindVolume, v => WeatherState.WindVolume = v, 0.6f, 0f, 2f).Slider(MenuPage.Precipitation, "Wind volume", 0f, 2f, 2);
             Number("gustiness", nameof(WeatherState.Gustiness), () => WeatherState.Gustiness, v => WeatherState.Gustiness = v, 1.5559f, 0f, 2f).Slider(MenuPage.Precipitation, "Gusts (x)", 0f, 2f, 2);
             Number("grassBend", nameof(WeatherState.GrassBend), () => WeatherState.GrassBend, v => WeatherState.GrassBend = v, 1.0164f, 0f, 3f).Slider(MenuPage.Precipitation, "Grass bend (x)", 0f, 3f, 2);
@@ -428,7 +428,7 @@ namespace WeatherSurfaces
             Number("weatherDepth", nameof(WeatherState.WeatherDepth), () => WeatherState.WeatherDepth, v => WeatherState.WeatherDepth = v, 1f, 0f, 4f).Slider(MenuPage.Global, "Weather depth (x)", 0f, 2f, 2).In("x");
             Whole("skyShow", nameof(WeatherState.SkyShow), () => WeatherState.SkyShow, v => WeatherState.SkyShow = v, 0, ConditionViews.Names.Length - 1f).Choice(MenuPage.Settings, "Show (test)", ConditionViews.Names);
             Switch("skyDrive", nameof(WeatherState.SkyDrive), () => WeatherState.SkyDrive, v => WeatherState.SkyDrive = v, true).Toggle(MenuPage.Global, "Model drives the weather here");
-            Number("skySteps", nameof(WeatherState.SkySteps), () => WeatherState.SkySteps, v => WeatherState.SkySteps = v, 128f, 8f, 128f).Slider(MenuPage.Settings, "Most steps", 16f, 128f, 0).ResetsTo(64f);
+            Number("skySteps", nameof(WeatherState.SkySteps), () => WeatherState.SkySteps, v => WeatherState.SkySteps = v, 128f, 8f, 128f).Slider(MenuPage.Settings, "Max cloud steps", 16f, 128f, 0).ResetsTo(64f);
             Number("cloudGroundShadow", nameof(WeatherState.CloudGroundShadow), () => WeatherState.CloudGroundShadow, v => WeatherState.CloudGroundShadow = v, 1f, 0f, 1f).Slider(MenuPage.Lighting, "Cloud shadow", 0f, 1f, 2);
             Number("cloudRays", nameof(WeatherState.CloudRays), () => WeatherState.CloudRays, v => WeatherState.CloudRays = v, 1.4681f, 0f, 12f).Slider(MenuPage.Lighting, "Light shafts", 0f, 10f, 1);
             Switch("ownAir", nameof(WeatherState.OwnAir), () => WeatherState.OwnAir, v => WeatherState.OwnAir = v, true);
@@ -465,6 +465,7 @@ namespace WeatherSurfaces
             Number("wxCloudBright", nameof(WeatherState.WxCloudBright), () => WeatherState.WxCloudBright, v => WeatherState.WxCloudBright = v, 0.88f, 0f, 8f).Slider(MenuPage.Clouds, "Cloud brightness (x)", 0f, 4f, 2);
             Number("wxUnderlight", nameof(WeatherState.WxUnderlight), () => WeatherState.WxUnderlight, v => WeatherState.WxUnderlight = v, 1f, 0f, 4f);
             Switch("wxEdges", nameof(WeatherState.WxEdges), () => WeatherState.WxEdges, v => WeatherState.WxEdges = v, true).Toggle(MenuPage.Clouds, "Cloud edges");
+            Number("flatFarCloud", nameof(WeatherState.FlatFarCloud), () => WeatherState.FlatFarCloud, v => WeatherState.FlatFarCloud = v, 1f, 0.25f, 2f).Slider(MenuPage.Clouds, "Flat far cloud from (x)", 0.25f, 2f, 2).In("x");
             Switch("wxShowLooks", nameof(WeatherState.WxShowLooks), () => WeatherState.WxShowLooks, v => WeatherState.WxShowLooks = v, false).Toggle(MenuPage.Settings, "Colour looks (test)");
             // (What the owner sets for each look of the edges. It is kept in CloudLooks and not in WeatherState, so it has no field here; nor does it go by the planet: CloudLooks scales what it multiplies. The menu takes the same labels and ranges from there.)
             for (int k = 0; k < CloudLooks.Looks; k++)
@@ -477,13 +478,13 @@ namespace WeatherSurfaces
 
             Switch("lightVolume", nameof(WeatherState.LightVolume), () => WeatherState.LightVolume, v => WeatherState.LightVolume = v, true);
             Switch("groundShadowFromVolume", nameof(WeatherState.GroundShadowFromVolume), () => WeatherState.GroundShadowFromVolume, v => WeatherState.GroundShadowFromVolume = v, true).Toggle(MenuPage.Lighting, "Sharp cloud shadows");
-            Switch("trustKeptStill", nameof(WeatherState.TrustKeptStill), () => WeatherState.TrustKeptStill, v => WeatherState.TrustKeptStill = v, true).Toggle(MenuPage.Settings, "Keep thin cloud while the camera is still");
-            Switch("steadyJoin", nameof(WeatherState.SteadyJoin), () => WeatherState.SteadyJoin, v => WeatherState.SteadyJoin = v, true).Toggle(MenuPage.Settings, "Steady clouds at a large draw scale");
+            Switch("trustKeptStill", nameof(WeatherState.TrustKeptStill), () => WeatherState.TrustKeptStill, v => WeatherState.TrustKeptStill = v, true).Toggle(MenuPage.Settings, "Keep thin clouds");
+            Switch("steadyJoin", nameof(WeatherState.SteadyJoin), () => WeatherState.SteadyJoin, v => WeatherState.SteadyJoin = v, true).Toggle(MenuPage.Settings, "Stabilize clouds");
             Number("outlineSoftness", nameof(WeatherState.OutlineSoftness), () => WeatherState.OutlineSoftness, v => WeatherState.OutlineSoftness = v, 1f, 0f, 3f).Slider(MenuPage.Settings, "Outline softening", 0f, 3f, 2);
             Number("outlineSharpness", nameof(WeatherState.OutlineSharpness), () => WeatherState.OutlineSharpness, v => WeatherState.OutlineSharpness = v, 0.4565f, 0f, 4f).Slider(MenuPage.Settings, "Outline sharpness", 0f, 4f, 1);
-            Switch("smoothThinOutlines", nameof(WeatherState.SmoothThinOutlines), () => WeatherState.SmoothThinOutlines, v => WeatherState.SmoothThinOutlines = v, false).Toggle(MenuPage.Settings, "Thin and overlapping outlines too");
+            Switch("smoothThinOutlines", nameof(WeatherState.SmoothThinOutlines), () => WeatherState.SmoothThinOutlines, v => WeatherState.SmoothThinOutlines = v, false).Toggle(MenuPage.Settings, "Smooth thin clouds");
             Switch("smoothOutlines", nameof(WeatherState.SmoothOutlines), () => WeatherState.SmoothOutlines, v => WeatherState.SmoothOutlines = v, true).Toggle(MenuPage.Settings, "Smooth cloud outlines");
-            Number("pixelShare", nameof(WeatherState.PixelShare), () => WeatherState.PixelShare, v => WeatherState.PixelShare = v, 0f, 0f, 2f).Slider(MenuPage.Settings, "Shared with neighbouring pixels (pixels)", 0f, 2f, 2);
+            Number("pixelShare", nameof(WeatherState.PixelShare), () => WeatherState.PixelShare, v => WeatherState.PixelShare = v, 0f, 0f, 2f).Slider(MenuPage.Settings, "Pixel spread (px)", 0f, 2f, 2);
             Switch("airGrid", nameof(WeatherState.AirGrid), () => WeatherState.AirGrid, v => WeatherState.AirGrid = v, true);
             Number("airGridWide", nameof(WeatherState.AirGridWide), () => WeatherState.AirGridWide, v => WeatherState.AirGridWide = v, 320f, 64f, 320f).Slider(MenuPage.Lighting, "Air grid size", 64f, 320f, 0);
             Number("airGridSheets", nameof(WeatherState.AirGridSheets), () => WeatherState.AirGridSheets, v => WeatherState.AirGridSheets = v, 128f, 16f, 128f).Slider(MenuPage.Lighting, "Air grid depth", 16f, 128f, 0);
@@ -495,10 +496,10 @@ namespace WeatherSurfaces
             Number("sunsetDepth", nameof(WeatherState.CloudSunset), () => WeatherState.CloudSunset, v => WeatherState.CloudSunset = v, 4f, 0f, 4f);
             Number("sunsetWorld", nameof(WeatherState.SunsetWorld), () => WeatherState.SunsetWorld, v => WeatherState.SunsetWorld = v, 0.02f, 0.01f, 4f);
             // The new drawing of the cloud (CloudDraw.cs), on trial: off unless the owner switches it on.
-            Switch("cloudDrawNew", nameof(WeatherState.CloudDrawNew), () => WeatherState.CloudDrawNew, v => WeatherState.CloudDrawNew = v, false).Toggle(MenuPage.Settings, "New cloud drawing");
+            Switch("cloudDrawNew", nameof(WeatherState.CloudDrawNew), () => WeatherState.CloudDrawNew, v => WeatherState.CloudDrawNew = v, false).Toggle(MenuPage.Settings, "Near and far clouds");
             Number("drawDetail", nameof(WeatherState.DrawDetail), () => WeatherState.DrawDetail, v => WeatherState.DrawDetail = v, 1f, 0.25f, 4f).Slider(MenuPage.Settings, "Cloud detail", 0.25f, 4f, 2);
             Number("drawSlide", nameof(WeatherState.DrawSlide), () => WeatherState.DrawSlide, v => WeatherState.DrawSlide = v, 1f, 0.25f, 4f).Slider(MenuPage.Settings, "Far map reach", 0.25f, 4f, 2);
-            Number("drawFixed", nameof(WeatherState.DrawFixed), () => WeatherState.DrawFixed, v => WeatherState.DrawFixed = v, 0f, 0f, 50f).Slider(MenuPage.Settings, "Fixed map distance (km, test)", 0f, 50f, 1);
+            Number("drawFixed", nameof(WeatherState.DrawFixed), () => WeatherState.DrawFixed, v => WeatherState.DrawFixed = v, 0f, 0f, 50f);
             Whole("drawShow", nameof(WeatherState.DrawShow), () => WeatherState.DrawShow, v => WeatherState.DrawShow = v, 0, 5f).Choice(MenuPage.Settings, "Show who draws (test)", Sky.DrawShowNames);
             Whole("showBorders", nameof(WeatherState.ShowBorders), () => WeatherState.ShowBorders, v => WeatherState.ShowBorders = v, 0, 7f).Choice(MenuPage.Settings, "Show borders (test)", Sky.BorderNames);
             Number("cloudScale", nameof(WeatherState.CloudScale), () => WeatherState.CloudScale, v => WeatherState.CloudScale = v, 5.7879f, 1f, 8f).Slider(MenuPage.Settings, "Draw scale (1/x)", 1f, 8f, 0);
@@ -521,19 +522,19 @@ namespace WeatherSurfaces
             Number("starBright", nameof(WeatherState.StarBright), () => WeatherState.StarBright, v => WeatherState.StarBright = v, 1f, 0f, 20f).Slider(MenuPage.Lighting, "Starlight (x)", 0f, 5f, 2);
             Number("starBlue", nameof(WeatherState.StarBlue), () => WeatherState.StarBlue, v => WeatherState.StarBlue = v, 0.5f, 0f, 1f).Slider(MenuPage.Lighting, "Starlight blue", 0f, 1f, 2);
             Number("moonBright", nameof(WeatherState.MoonBright), () => WeatherState.MoonBright, v => WeatherState.MoonBright = v, 1f, 0f, 20f).Slider(MenuPage.Lighting, "Moonlight (x)", 0f, 5f, 2);
-            Number("cloudAmbientColour", nameof(WeatherState.CloudAmbientColour), () => WeatherState.CloudAmbientColour, v => WeatherState.CloudAmbientColour = v, 0.6444f, 0f, 4f).Slider(MenuPage.Lighting, "Sky and ground colour on cloud", 0f, 4f, 2);
-            Number("stepNear", nameof(WeatherState.StepNear), () => WeatherState.StepNear, v => WeatherState.StepNear = v, 20f, 20f, 500f).Slider(MenuPage.Settings, "Step near you (m)", 20f, 300f, 0).In("m").ByPlanet(PlanetRule.AirDepthLess);
+            Number("cloudAmbientColour", nameof(WeatherState.CloudAmbientColour), () => WeatherState.CloudAmbientColour, v => WeatherState.CloudAmbientColour = v, 0.6444f, 0f, 4f);
+            Number("stepNear", nameof(WeatherState.StepNear), () => WeatherState.StepNear, v => WeatherState.StepNear = v, 20f, 20f, 500f).Slider(MenuPage.Settings, "Near step (m)", 20f, 300f, 0).In("m").ByPlanet(PlanetRule.AirDepthLess);
             Number("stepFar", nameof(WeatherState.StepFar), () => WeatherState.StepFar, v => WeatherState.StepFar = v, 3000f, 20f, 5000f).Slider(MenuPage.Settings, "Far step (m)", 50f, 3000f, 0).In("m");
             Number("stepFarAt", nameof(WeatherState.StepFarAt), () => WeatherState.StepFarAt, v => WeatherState.StepFarAt = v, 150000f, 1000f, 200000f).Slider(MenuPage.Settings, "Far step distance (km)", 2f, 150f, 0).Shown(0.001f).In("km");
             Number("precipDensity", nameof(WeatherState.PrecipDensity), () => WeatherState.PrecipDensity, v => WeatherState.PrecipDensity = v, 10f, 0f, 10f).Slider(MenuPage.Precipitation, "Rain and snow amount", 0f, 10f, 2);
             Number("precipSharp", nameof(WeatherState.PrecipSharp), () => WeatherState.PrecipSharp, v => WeatherState.PrecipSharp = v, 15.4933f, 0.25f, 20f).Slider(MenuPage.Precipitation, "Shower edge", 0.25f, 20f, 2);
             Number("precipRipple", nameof(WeatherState.PrecipRipple), () => WeatherState.PrecipRipple, v => WeatherState.PrecipRipple = v, 0.514f, 0f, 3f).Slider(MenuPage.Precipitation, "Rain gust sheets", 0f, 3f, 2);
             Number("rainStreakBend", nameof(WeatherState.RainStreakBend), () => WeatherState.RainStreakBend, v => WeatherState.RainStreakBend = v, 7.2366f, 0f, 8f).Slider(MenuPage.Precipitation, "Drop bending", 0f, 8f, 2);
-            Number("rainStreakLength", nameof(WeatherState.RainStreakLength), () => WeatherState.RainStreakLength, v => WeatherState.RainStreakLength = v, 0.1f, 0.1f, 6f).Slider(MenuPage.Precipitation, "Drop length (x)", 0.1f, 6f, 2).In("x");
+            Number("rainStreakLength", nameof(WeatherState.RainStreakLength), () => WeatherState.RainStreakLength, v => WeatherState.RainStreakLength = v, 0.1f, 0.1f, 6f).Slider(MenuPage.Precipitation, "Base streak length (x)", 0.1f, 6f, 2).In("x");
             Number("rainStreakSpeed", nameof(WeatherState.RainStreakSpeed), () => WeatherState.RainStreakSpeed, v => WeatherState.RainStreakSpeed = v, 1f, 0.05f, 4f).Slider(MenuPage.Precipitation, "Drop speed (x)", 0.05f, 4f, 2).In("x");
-            Number("rainStreakWidth", nameof(WeatherState.RainStreakWidth), () => WeatherState.RainStreakWidth, v => WeatherState.RainStreakWidth = v, 3.241f, 0.2f, 8f).Slider(MenuPage.Precipitation, "Drop thickness (x)", 0.2f, 8f, 2).In("x");
+            Number("rainStreakWidth", nameof(WeatherState.RainStreakWidth), () => WeatherState.RainStreakWidth, v => WeatherState.RainStreakWidth = v, 3.241f, 0.2f, 8f).Slider(MenuPage.Precipitation, "Base streak width (x)", 0.2f, 8f, 2).In("x");
             Number("rainStreakShow", nameof(WeatherState.RainStreakShow), () => WeatherState.RainStreakShow, v => WeatherState.RainStreakShow = v, 1.6085f, 0f, 4f).Slider(MenuPage.Precipitation, "Drop opacity (x)", 0f, 4f, 2).In("x");
-            Number("rainStreaks", nameof(WeatherState.RainStreaks), () => WeatherState.RainStreaks, v => WeatherState.RainStreaks = v, 3.9676f, 0f, 2000f).Slider(MenuPage.Precipitation, "Raindrops", 0f, 200f, 1);
+            Number("rainStreaks", nameof(WeatherState.RainStreaks), () => WeatherState.RainStreaks, v => WeatherState.RainStreaks = v, 3.9676f, 0f, 2000f).Slider(MenuPage.Precipitation, "Base drop density", 0f, 200f, 1);
             Number("rainStreakLamp", nameof(WeatherState.RainStreakLamp), () => WeatherState.RainStreakLamp, v => WeatherState.RainStreakLamp = v, 1f, 0f, 4f).Slider(MenuPage.Precipitation, "Lamps on drops", 0f, 4f, 2);
             Number("rainStreakLight", nameof(WeatherState.RainStreakLight), () => WeatherState.RainStreakLight, v => WeatherState.RainStreakLight = v, 0.0807f, 0f, 4f).Slider(MenuPage.Precipitation, "Drop brightness", 0f, 4f, 2);
             Number("snowFlakes", nameof(WeatherState.SnowFlakes), () => WeatherState.SnowFlakes, v => WeatherState.SnowFlakes = v, 0.7323f, 0f, 400f).Slider(MenuPage.Precipitation, "Snowflakes", 0f, 40f, 1).WhenRead(() => _snowHasItsOwn = true);
@@ -548,8 +549,8 @@ namespace WeatherSurfaces
             Number("farRedden", nameof(WeatherState.FarRedden), () => WeatherState.FarRedden, v => WeatherState.FarRedden = v, 0.1877f, 0f, 1f);
             Number("planetSky", nameof(WeatherState.PlanetSky), () => WeatherState.PlanetSky, v => WeatherState.PlanetSky = v, 1f, 0f, 2f).Slider(MenuPage.Atmosphere, "Planet's sky colour", 0f, 2f, 2);
             Number("snowFlakeSize", nameof(WeatherState.SnowFlakeSize), () => WeatherState.SnowFlakeSize, v => WeatherState.SnowFlakeSize = v, 1f, 0.2f, 8f).Slider(MenuPage.Precipitation, "Flake size (x)", 0.2f, 8f, 2).In("x");
-            Number("snowFlakeGrow", nameof(WeatherState.SnowFlakeGrow), () => WeatherState.SnowFlakeGrow, v => WeatherState.SnowFlakeGrow = v, 1f, 0.1f, 6f).Slider(MenuPage.Precipitation, "Far flake size", 0.1f, 6f, 2);
-            Number("snowFlakeFar", nameof(WeatherState.SnowFlakeFar), () => WeatherState.SnowFlakeFar, v => WeatherState.SnowFlakeFar = v, 85.637f, 35f, 600f).Slider(MenuPage.Precipitation, "Flake distance (m)", 35f, 600f, 0).In("m");
+            Number("snowFlakeGrow", nameof(WeatherState.SnowFlakeGrow), () => WeatherState.SnowFlakeGrow, v => WeatherState.SnowFlakeGrow = v, 1f, 0.1f, 6f).Slider(MenuPage.Precipitation, "Far flake width (x)", 0.1f, 6f, 2);
+            Number("snowFlakeFar", nameof(WeatherState.SnowFlakeFar), () => WeatherState.SnowFlakeFar, v => WeatherState.SnowFlakeFar = v, 85.637f, 35f, 600f).Slider(MenuPage.Precipitation, "Far flake range (m)", 35f, 600f, 0).In("m");
             Number("snowFlakeSpeed", nameof(WeatherState.SnowFlakeSpeed), () => WeatherState.SnowFlakeSpeed, v => WeatherState.SnowFlakeSpeed = v, 1f, 0.05f, 4f).Slider(MenuPage.Precipitation, "Flake speed (x)", 0.05f, 4f, 2).In("x");
             Number("snowFlakeShow", nameof(WeatherState.SnowFlakeShow), () => WeatherState.SnowFlakeShow, v => WeatherState.SnowFlakeShow = v, 1f, 0f, 4f).Slider(MenuPage.Precipitation, "Flake opacity (x)", 0f, 4f, 2).In("x");
             Number("snowFlakeLamp", nameof(WeatherState.SnowFlakeLamp), () => WeatherState.SnowFlakeLamp, v => WeatherState.SnowFlakeLamp = v, 4f, 0f, 4f).Slider(MenuPage.Precipitation, "Lamps on flakes", 0f, 4f, 2);
@@ -573,7 +574,7 @@ namespace WeatherSurfaces
             Number("rainSoften", nameof(WeatherState.RainSoften), () => WeatherState.RainSoften, v => WeatherState.RainSoften = v, 0.3018f, 0f, 2f).Slider(MenuPage.Precipitation, "Soften far rain", 0f, 2f, 2);
             Number("precipDetail", nameof(WeatherState.PrecipDetail), () => WeatherState.PrecipDetail, v => WeatherState.PrecipDetail = v, 0.6779f, 0f, 1f).Slider(MenuPage.Precipitation, "Rain cores", 0f, 1f, 2);
             Switch("precipSlantAuto", nameof(WeatherState.PrecipSlantAuto), () => WeatherState.PrecipSlantAuto, v => WeatherState.PrecipSlantAuto = v, true);
-            Number("precipSlant", nameof(WeatherState.PrecipSlant), () => WeatherState.PrecipSlant, v => WeatherState.PrecipSlant = v, 0.4573f, 0f, 1f).Slider(MenuPage.Precipitation, "Rain slant", 0f, 1f, 2).AutoBy(nameof(WeatherState.PrecipSlantAuto));
+            Number("precipSlant", nameof(WeatherState.PrecipSlant), () => WeatherState.PrecipSlant, v => WeatherState.PrecipSlant = v, 0.4573f, 0f, 1f).Slider(MenuPage.Precipitation, "Rain and snow slant", 0f, 1f, 2).AutoBy(nameof(WeatherState.PrecipSlantAuto));
             Switch("starFade", nameof(WeatherState.StarFade), () => WeatherState.StarFade, v => WeatherState.StarFade = v, true).Toggle(MenuPage.Atmosphere, "Stars fade");
             Switch("rainGlassOnly", nameof(WeatherState.RainGlassOnly), () => WeatherState.RainGlassOnly, v => WeatherState.RainGlassOnly = v, true).Toggle(MenuPage.Surface, "Drops on glass only");
             Switch("vanillaIndoors", nameof(WeatherState.VanillaIndoors), () => WeatherState.VanillaIndoors, v => WeatherState.VanillaIndoors = v, true);
@@ -596,7 +597,7 @@ namespace WeatherSurfaces
             Number("dropsAmount", nameof(WeatherState.DropsAmount), () => WeatherState.DropsAmount, v => WeatherState.DropsAmount = v, 1f, 0f, 10f);
             Number("dropsFarLong", nameof(WeatherState.DropsFarLong), () => WeatherState.DropsFarLong, v => WeatherState.DropsFarLong = v, 1f, 0f, 3f).Slider(MenuPage.Precipitation, "Far drop length (x)", 0f, 3f, 2).In("x");
             Number("edgeDrips", nameof(WeatherState.EdgeDrips), () => WeatherState.EdgeDrips, v => WeatherState.EdgeDrips = v, 1f, 0f, 4f).Slider(MenuPage.Precipitation, "Edge drips (x)", 0f, 4f, 2).In("x");
-            Number("rainFill", nameof(WeatherState.RainFill), () => WeatherState.RainFill, v => WeatherState.RainFill = v, 1.3f, 0f, 5f).Slider(MenuPage.Precipitation, "Veil past drops (x)", 0f, 5f, 2).In("x");
+            Number("rainFill", nameof(WeatherState.RainFill), () => WeatherState.RainFill, v => WeatherState.RainFill = v, 1.3f, 0f, 5f).Slider(MenuPage.Precipitation, "Far rain veil (x)", 0f, 5f, 2).In("x");
             Switch("flakesAuto", nameof(WeatherState.FlakesAuto), () => WeatherState.FlakesAuto, v => WeatherState.FlakesAuto = v, true);
             Number("flakesHand", nameof(WeatherState.FlakesHand), () => WeatherState.FlakesHand, v => WeatherState.FlakesHand = v, 1f, 0f, 1f).Slider(MenuPage.Settings, "Snow round you (test)", 0f, 1f, 2).AutoBy(nameof(WeatherState.FlakesAuto));
             Number("flakesAmount", nameof(WeatherState.FlakesAmount), () => WeatherState.FlakesAmount, v => WeatherState.FlakesAmount = v, 1f, 0f, 10f);

@@ -29,7 +29,8 @@ namespace WeatherSurfaces
     internal static unsafe class CloudMaps
     {
         public const int Levels = 5;
-        private const int Texels = 512, FloorTexels = 256, SpanTexels = 64, SpanCopies = 5, SliceLayers = 8, FineLayers = 15, FineSquares = 2, FloorLayers = 4, NestNumbers = 45, SetMost = 6, VeilSide = 128, VeilCopies = 6;
+        internal const int NestNumbers = 45;
+        private const int Texels = 512, FloorTexels = 256, SpanTexels = 64, SpanCopies = 5, SliceLayers = 8, FineLayers = 15, FineSquares = 2, FloorLayers = 4, SetMost = 6, VeilSide = 128, VeilCopies = 6;
         private const float StockHalf = 3200f;          // half the innermost square's width where the weather is 5,700 m deep, metres
         private const double Round = 400.0;             // the edge noise rides with the wind for so many seconds of the weather's clock before it begins again
         private const double VeilRound = 1600.0;        // the same for the fibres of the high sheet, which are larger and last longer
@@ -276,7 +277,9 @@ namespace WeatherSurfaces
 
                 // Which squares to draw: the smallest, and one more; or all.
                 // (All too when the height that the bases are kept less has changed: what was drawn with the old one would be read with the new.)
-                bool all = wait || other || !_good || _baseRef != held;
+                // Keep the floor and the domes on the same fade as the walk when the slider or planet changes.
+                Vector2 fade = FarFade(view.Radius, Resolved.Now.FlatFarCloud);
+                bool all = wait || other || !_good || _baseRef != held || fade.X != FlatFrom;
                 // (One square a frame: the innermost every other time, the rest in turn between. What has drifted since a square was drawn is made good where it is read, and nothing grows by more than a hand's breadth in eight frames.)
                 _turn = (_turn + 1) % (2 * (Levels - 1));
                 int due = (_turn & 1) == 0 ? 0 : _turn / 2 + 1;
@@ -293,7 +296,7 @@ namespace WeatherSurfaces
                     Squares[level].Top = Math.Max((_shown.Tops[level] + _shown.TopsGrow[level] * since) * 1.04f + _outward + 40f * big, 0.12f * view.Depth);
                 }
 
-                PutNest(context, view, big, before);
+                PutNest(context, view, big, before, fade);
                 Draw(context, view, since, draw, ground, groundLift, trail);
                 return _good = true;
             }
@@ -375,7 +378,24 @@ namespace WeatherSurfaces
             return t * t * (3f - 2f * t);
         }
 
-        private static void PutNest(DeviceContext context, ConditionsView view, float big, double before)
+        // The former smoothstep(0.016, 0.036, 0.0018 * away / depth) on the stock planet, as shares of its
+        // radius. Use the planet's average radius here, independent of relief, air depth or the height of the observer.
+        internal static Vector2 FarFade(float radius, float scale)
+        {
+            const double unit = CellRule.StockDepth / (0.0018 * PlanetFactors.StockRadius);
+            double size = radius * (double)scale;
+            return new Vector2((float)(size * (0.016 * unit)), (float)(size * (0.036 * unit)));
+        }
+
+        internal static float FlatFrom => Nest[38].Z;
+
+        internal static void PackFade(Vector4[] nest, Vector2 fade)
+        {
+            nest[38].Z = fade.X;
+            nest[38].W = fade.Y;
+        }
+
+        private static void PutNest(DeviceContext context, ConditionsView view, float big, double before, Vector2 fade)
         {
             Turns(_clock, out float one, out float two, out float inTwo);
             Resolved use = Resolved.Now;
@@ -393,12 +413,17 @@ namespace WeatherSurfaces
                 Nest[38 + k] = new Vector4(q.ShearE * since, q.ShearN * since, 0f, 0f);
             }
 
+            PackFade(Nest, fade);
+
             // Which is the first square where some of the cloud is laid out as an even share (PSFloor): where its spots are too coarse for the small cells or for the rim of a deck, where the small cells end, or where it is seen from so far that they are left out.
             int even = Levels;
             for (int k = Levels - 1; k >= 0; k--)
             {
                 double half = _half * (1 << k), far = half * 1.42;
-                if (2.0 * half / Texels > 0.023 * view.Depth || far > 0.6 * _shown.Reach[0] || 0.0018 * Math.Sqrt(far * far + (double)_above * _above) > 0.0095 * view.Depth)
+                // The full-layer fade can start before the small-cell limits on a moon or at a low setting.
+                // Bound Away() at the corners, allowing a chord up to sqrt(2) times the projected distance at the limb.
+                double above2 = (double)_above * _above, away2 = 2.0 * far * far * (1.0 + _above / view.LowGround) + above2;
+                if (away2 >= (double)fade.X * fade.X || 2.0 * half / Texels > 0.023 * view.Depth || far > 0.6 * _shown.Reach[0] || 0.0018 * Math.Sqrt(far * far + above2) > 0.0095 * view.Depth)
                     even = k;
             }
 

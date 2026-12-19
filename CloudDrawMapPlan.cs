@@ -71,6 +71,7 @@ namespace WeatherSurfaces
             public Vector3D Moving;                 // the camera's velocity less the wind of the weather in the middle of the view (m/s): Vrel
             public double Slide;                    // drawSlide: 1 = the change where a piece slides a pixel on the ball (0.25 to 4); 0 taken as 1
             public double Fixed;                    // drawFixed in metres (0: by itself)
+            public float FlatFrom;                  // start of the whole-cell fade baked into each photograph, metres
             public bool Cut;                        // the cut is in force (the near rays draw what is nearer than S3); false: the map draws all
         }
 
@@ -128,6 +129,7 @@ namespace WeatherSurfaces
             public Node Node;
             public int TileAt;
             public double Taken;                // when (the drawing's clock)
+            public float FlatFrom;
             public Vector3D Ck;                 // the camera then, from the planet's middle
             public Vector3D Wind;               // its own wind, m/s
             public Vector3D Sun;                // the sun then
@@ -708,6 +710,9 @@ namespace WeatherSurfaces
                 s.SunDegrees = d > 0.9999999 ? 0 : Math.Acos(Math.Max(-1, d)) * 180 / Math.PI;
             }
             double wrong = ((u + _v.Blows) * age + 0.4 * h * across / t) / (_w * t) + 0.5 * s.SunDegrees;
+            // A change of the flat-cloud slider needs new photographs even from a stationary camera in orbit.
+            // Keep the old ones until their replacement is ready, with the usual budget and cross-fade.
+            if (s.FlatFrom != _v.FlatFrom) wrong = Math.Max(wrong, 8.0);
             if (dirs)
             {
                 double laid = Math.Sqrt(s.LayX * s.LayX + s.LayY * s.LayY), flowed = across / t / n.PlaceAngle;
@@ -856,6 +861,7 @@ namespace WeatherSurfaces
             if (tile < 0) return;
             Shot old = c.Node.Shot;
             var s = new Shot { Key = c.Key, Node = c.Node, TileAt = tile, Taken = _v.Time, Ck = _v.Camera, Sun = _v.Sun, Seen = _frame };
+            s.FlatFrom = _v.FlatFrom;
             Vector3D at = c.Dirs ? c.Node.N * _rp : c.Node.N * _rp;
             s.Wind = _v.Wind != null ? (Vector3D)_v.Wind(at) : Vector3D.Zero;
             s.WindSpeed = s.Wind.Length();
@@ -1228,6 +1234,18 @@ namespace WeatherSurfaces
             Must(!limited.CanVisit() && !limited.CanVisit() && limited.Cuts == 1, "node cap stops before the next child, counted once");
             var expired = new MapPlan { _cutAt = 0, Walked = 32 };
             Must(!expired.CanVisit() && expired.Cuts == 1, "deadline stops even a cached walk");
+
+            // No motion or elapsed time to make a fresh photograph stale. A change in fade alone should queue a
+            // replacement without discarding the usable image while its successor waits for the normal work budget.
+            var orbit = StockView(90000, -90, 0);
+            orbit.FlatFrom = CloudMaps.FarFade((float)orbit.Low, 1f).X;
+            var still = new MapPlan { _v = orbit, _rp = orbit.Low + 0.2 * orbit.Depth, _w = 2 * orbit.TanY / orbit.Height };
+            var leaf = new Node { N = Vector3D.Normalize(orbit.Camera) };
+            var shot = new Shot { Ck = orbit.Camera, Sun = orbit.Sun, G = 100, FlatFrom = orbit.FlatFrom };
+            double fresh = still.Judge(shot, leaf, false, 90000, out _);
+            still._v.FlatFrom = CloudMaps.FarFade((float)orbit.Low, 2f).X;
+            double stale = still.Judge(shot, leaf, false, 90000, out double kept);
+            Must(fresh <= Wanted && stale > Wanted && kept == 1.0, "changing the flat-cloud fade in orbit schedules a replacement and keeps the old image until then");
 
             said.Add(faults == 0 ? "MAP PLAN CHECK PASSED" : "MAP PLAN CHECK FAILED (" + faults + ")");
             return said.ToArray();

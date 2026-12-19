@@ -35,7 +35,7 @@ cbuffer CloudNest : register(b5)
     float4 edgeTwo[EdgeLooks];
     float4 edgeAll[EdgeLooks];      // x: how hard (metres from nothing to solid); y: how fast its noise goes up, m/s; z: what each look has of its own (sheet: how much of its swells its underside has; ice: stretched along the shear so many times; ragged: so many times as wide as high); w: opacity
     float4 nestF;                   // x: the first square on which cloud that is too small or too far to be drawn one by one is laid out as an even share; y: how many of the squares have 43 heights; z: how far the fibres of the high sheet are drawn out, metres; w: how wide a cell of the picture is a metre away, metres
-    float4 nestU[NestMost];         // for each square: how much further the air of the high sheet has gone than the low cloud's since it was drawn, metres east and north; zw free
+    float4 nestU[NestMost];         // xy per square: how much further the high sheet has gone than the low cloud, metres east and north; [0].zw: start and end of the far cloud fade, metres
     float4 nestV;                   // for the high sheet's fibres: x, y: seconds since each copy of their noise was in its place; z: how much of the second; w: free
 };
 
@@ -292,9 +292,8 @@ float CloudPace() { float takes = 0.008 * max(ground.w, 0.01) * CloudFull; retur
 #endif
 
 // How much of the cloud that is so far off is an even share and not whole cells any more, 0 to 1: from high over the planet the largest cells are lumps of a few pixels, and ran together to plates with hard rims.
-// (Over the stock planet from 50 to 115 km off. With a first try, 45 to 95 km, the owner found far cloud from orbit steadier than it had ever been; moved out to 90 to 220 km the cells were drawn one by one again from there, a pixel or two wide
-// each, and the picture changed from frame to frame more than twice as much: Sky.TestFlicker from 90 km.)
-float FarAll(float away) { return smoothstep(0.016, 0.036, 0.0018 * away / nestH.x); }
+// VSDomes, PSFloor and the walk all fade over the same share of the planet's radius (CloudMaps.FarFade).
+float FarAll(float away) { return smoothstep(nestU[0].z, nestU[0].w, away); }
 
 // Cloud too small or too far to be drawn one by one: an even share of it from the base to as high as it stands as a rule, less at both ends.
 // Straight through, it hides as much of what is behind it as the cells would.

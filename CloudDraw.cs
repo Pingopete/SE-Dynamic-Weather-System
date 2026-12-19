@@ -391,6 +391,7 @@ namespace WeatherSurfaces
                         TanX = f.TanX, TanY = f.TanY, Width = f.Width, Height = f.Height, Low = f.Low, Depth = f.Depth,
                         Time = _clock, Rate = f.Rate, Hidden = 0.0, Fine = 0.0, Wind = at => wind, Blows = 0.0, Tops = null, S3 = null,
                         Moving = f.Velocity - f.Wind, Slide = WeatherState.DrawSlide, Fixed = WeatherState.DrawFixed * 1000.0, Cut = true,
+                        FlatFrom = CloudMaps.FlatFrom,
                     };
                     _map.PlanFrame(f.Context, view, work);
                     return _map.Plan.Count > 0;
