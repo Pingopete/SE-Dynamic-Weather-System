@@ -8,7 +8,7 @@
 # Usage:  powershell -ExecutionPolicy Bypass -File tools\sim-check.ps1 [-Out picture.png] [-Hardware]
 
 param(
-    [string]$GameBin = "C:\Program Files (x86)\Steam\steamapps\common\SpaceEngineers\Bin64",
+    [string]$GameBin = "H:\SteamLibrary\steamapps\common\SpaceEngineers\Bin64",
     [string]$PluginDll = (Join-Path $PSScriptRoot "..\bin\Debug\net48\Weather Surfaces.dll"),
     [string]$Out = "",
     [float]$StillSeconds = 8,

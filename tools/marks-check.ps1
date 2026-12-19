@@ -6,7 +6,7 @@
 # The last line is MARKS CHECK PASSED or MARKS CHECK FAILED.
 param(
     [string]$PluginDll = "",
-    [string]$GameBin = "C:\Program Files (x86)\Steam\steamapps\common\SpaceEngineers\Bin64",
+    [string]$GameBin = "H:\SteamLibrary\steamapps\common\SpaceEngineers\Bin64",
     [Parameter(Mandatory = $true)][string]$Ground,
     [double]$Hours = 60,
     [int]$Threads = 3

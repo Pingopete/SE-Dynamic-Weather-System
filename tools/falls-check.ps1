@@ -16,7 +16,7 @@
 # The last line is FALLS CHECK PASSED or FALLS CHECK FAILED.
 param(
     [string]$PluginDll = (Join-Path $PSScriptRoot "..\bin\Debug\net48\Weather Surfaces.dll"),
-    [string]$GameBin = "C:\Program Files (x86)\Steam\steamapps\common\SpaceEngineers\Bin64",
+    [string]$GameBin = "H:\SteamLibrary\steamapps\common\SpaceEngineers\Bin64",
     [string]$Parts = "map,ground,flashes,often,order,mixed,heard,card",
     [string]$SettingsFile = "",     # the settings to run with (a copy of settings.txt); the built-in ones if not given. It is only read.
     [switch]$Hardware

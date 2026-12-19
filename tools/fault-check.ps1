@@ -25,7 +25,7 @@
 # The last line is FAULT CHECK PASSED or FAULT CHECK FAILED.
 param(
     [string]$PluginDll = (Join-Path $PSScriptRoot "..\bin\Debug\net48\Weather Surfaces.dll"),
-    [string]$GameBin = "C:\Program Files (x86)\Steam\steamapps\common\SpaceEngineers\Bin64",
+    [string]$GameBin = "H:\SteamLibrary\steamapps\common\SpaceEngineers\Bin64",
     [string]$SettingsFile = "",    # the settings to start from (a copy of settings.txt); the owner's own file if not given. It is only read.
     [switch]$Hardware,             # draw on the graphics card (far quicker than the processor standing in for one)
     [switch]$Keep                  # leave the scratch folder, with the pictures, afterwards

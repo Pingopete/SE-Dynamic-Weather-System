@@ -19,7 +19,7 @@
 # the sun nearly down).
 param(
     [string]$PluginDll = "",
-    [string]$GameBin = "C:\Program Files (x86)\Steam\steamapps\common\SpaceEngineers\Bin64",
+    [string]$GameBin = "H:\SteamLibrary\steamapps\common\SpaceEngineers\Bin64",
     [string]$Workshop = "C:\Program Files (x86)\Steam\steamapps\workshop\content\244850",
     [string]$Out = "",
     [string]$SettingsFile = "",

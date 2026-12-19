@@ -23,7 +23,7 @@
 # Nothing is written but the pictures and the files asked for.
 param(
     [string]$PluginDll = (Join-Path $PSScriptRoot "..\bin\Debug\net48\Weather Surfaces.dll"),
-    [string]$GameBin = "C:\Program Files (x86)\Steam\steamapps\common\SpaceEngineers\Bin64",
+    [string]$GameBin = "H:\SteamLibrary\steamapps\common\SpaceEngineers\Bin64",
     [string]$ModsFolder = "C:\Program Files (x86)\Steam\steamapps\workshop\content\244850",
     # Satreus, Miasma, Pertam 2.0, Komorebi, and the Cauldron system (Agni, Cauldron, Kor, Tellus).
     [string[]]$Mods = @("2266665708", "3617496051", "2861576305", "3309805284", "3576683005"),

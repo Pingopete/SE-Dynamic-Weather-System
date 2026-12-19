@@ -15,7 +15,7 @@
 # The last line is PACE CHECK PASSED or PACE CHECK FAILED.
 param(
     [string]$PluginDll = (Join-Path $PSScriptRoot "..\bin\Debug\net48\Weather Surfaces.dll"),
-    [string]$GameBin = "C:\Program Files (x86)\Steam\steamapps\common\SpaceEngineers\Bin64",
+    [string]$GameBin = "H:\SteamLibrary\steamapps\common\SpaceEngineers\Bin64",
     [float]$Radius = 60000,
     [string]$Ground = "",
     [switch]$All,

@@ -6,7 +6,7 @@
 #
 # Usage:  powershell -ExecutionPolicy Bypass -File tools\gpu-memory-check.ps1        (prints GPU MEMORY TEST PASSED)
 param(
-    [string]$GameBin = "C:\Program Files (x86)\Steam\steamapps\common\SpaceEngineers\Bin64",
+    [string]$GameBin = "H:\SteamLibrary\steamapps\common\SpaceEngineers\Bin64",
     [string]$PluginDll = (Join-Path $PSScriptRoot "..\bin\Debug\net48\Weather Surfaces.dll"),
     [string]$Work = (Join-Path $env:TEMP "ws-gpu-memory-check")
 )

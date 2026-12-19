@@ -9,7 +9,7 @@
 # Usage:  powershell -ExecutionPolicy Bypass -File tools\check.ps1
 
 param(
-    [string]$GameBin = "C:\Program Files (x86)\Steam\steamapps\common\SpaceEngineers\Bin64",
+    [string]$GameBin = "H:\SteamLibrary\steamapps\common\SpaceEngineers\Bin64",
     [string]$PluginDll = (Join-Path $PSScriptRoot "..\bin\Debug\net48\Weather Surfaces.dll"),
     [string]$Overlay = (Join-Path $PSScriptRoot "..\Shaders\Overlay.hlsli")
 )

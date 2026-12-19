@@ -7,7 +7,7 @@
 # -Hardware only through docs-research/tools/night/card.ps1. The last line is LIGHT CHECK PASSED or LIGHT CHECK FAILED.
 param(
     [string]$PluginDll = (Join-Path $PSScriptRoot "..\bin\Debug\net48\Weather Surfaces.dll"),
-    [string]$GameBin = "C:\Program Files (x86)\Steam\steamapps\common\SpaceEngineers\Bin64",
+    [string]$GameBin = "H:\SteamLibrary\steamapps\common\SpaceEngineers\Bin64",
     [string]$What = "points",
     [switch]$Hardware,
     [string]$Pictures = "",

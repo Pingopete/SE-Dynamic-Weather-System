@@ -21,7 +21,7 @@
 # Usage:  powershell -ExecutionPolicy Bypass -File tools\hotreload-check.ps1
 
 param(
-    [string]$GameBin = "C:\Program Files (x86)\Steam\steamapps\common\SpaceEngineers\Bin64",
+    [string]$GameBin = "H:\SteamLibrary\steamapps\common\SpaceEngineers\Bin64",
     [string]$PluginDll = (Join-Path $PSScriptRoot "..\bin\Debug\net48\Weather Surfaces.dll"),
     [switch]$Deployed       # run the logic deployed for the game, instead of this build's own
 )

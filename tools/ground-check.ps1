@@ -20,7 +20,7 @@
 # The last line is GROUND CHECK PASSED or GROUND CHECK FAILED.
 param(
     [string]$PluginDll = (Join-Path $PSScriptRoot "..\bin\Debug\net48\Weather Surfaces.dll"),
-    [string]$GameBin = "C:\Program Files (x86)\Steam\steamapps\common\SpaceEngineers\Bin64",
+    [string]$GameBin = "H:\SteamLibrary\steamapps\common\SpaceEngineers\Bin64",
     [string]$Out = "",
     [string]$SettingsFile = "",    # the settings to run with (a copy of settings.txt); the built-in ones if not given. It is only read.
     [switch]$New,                  # (taken for old command lines: the weather's own model is always the one that runs)

@@ -31,7 +31,7 @@
 # The last line is CLIMATE COUNTED (with how many of the figures are inside what is wanted) or CLIMATE CHECK FAILED.
 param(
     [string]$PluginDll = (Join-Path $PSScriptRoot "..\bin\Debug\net48\Weather Surfaces.dll"),
-    [string]$GameBin = "C:\Program Files (x86)\Steam\steamapps\common\SpaceEngineers\Bin64",
+    [string]$GameBin = "H:\SteamLibrary\steamapps\common\SpaceEngineers\Bin64",
     [string]$Model = "new",        # which weather model (ClimateCheck.Begin): the weather's own; new-short by its ordinary steps
     [double]$Days = 100,
     [int]$Seed = 1,

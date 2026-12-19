@@ -19,7 +19,7 @@
 # draw scale of 8 the cloud of a smaller picture is that much coarser; on the processor 640 x 360, half a minute or so each. -Big 1, 2 or 3: so many times 640 x 360.
 param(
     [string]$PluginDll = (Join-Path $PSScriptRoot "..\bin\Debug\net48\Weather Surfaces.dll"),
-    [string]$GameBin = "C:\Program Files (x86)\Steam\steamapps\common\SpaceEngineers\Bin64",
+    [string]$GameBin = "H:\SteamLibrary\steamapps\common\SpaceEngineers\Bin64",
     [string]$Ground = "",
     [int]$Steps = 600,
     [string]$Places = "low,cold,warm,rain,equator,high,fog,plain,planet",

@@ -14,7 +14,7 @@
 # The last line is NEAR FAR FLIGHT CHECK PASSED or NEAR FAR FLIGHT CHECK FAILED.
 param(
     [string]$PluginDll = (Join-Path $PSScriptRoot "..\bin\Debug\net48\Weather Surfaces.dll"),
-    [string]$GameBin = "C:\Program Files (x86)\Steam\steamapps\common\SpaceEngineers\Bin64",
+    [string]$GameBin = "H:\SteamLibrary\steamapps\common\SpaceEngineers\Bin64",
     [int]$Flight = 1,
     [string]$Scenes = "9,8,14",      # 9: tall cloud under a high sheet; 8: over a closed deck; 14: 10 km up over a mixed sky, ice before deck before sea
     [int]$Wide = 1368,

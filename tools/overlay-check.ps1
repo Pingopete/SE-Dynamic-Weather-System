@@ -19,7 +19,7 @@
 # Windows puts an error box on the screen.
 param(
     [string]$PluginDll = (Join-Path $PSScriptRoot "..\bin\Debug\net48\Weather Surfaces.dll"),
-    [string]$GameBin = "C:\Program Files (x86)\Steam\steamapps\common\SpaceEngineers\Bin64",
+    [string]$GameBin = "H:\SteamLibrary\steamapps\common\SpaceEngineers\Bin64",
     [string]$Overlay = (Join-Path $PSScriptRoot "..\Shaders\Overlay.hlsli"),
     [string]$Against = "18befa0",       # what to compare with: a file, or a commit whose Shaders\Overlay.hlsli it is. (18befa0 is the overlay as the owner last judged it, before anything was made of more than one material.)
     [string]$Approved = (Join-Path $PSScriptRoot "..\presets\heavy-rain.txt"),            # the settings of the rain the owner judged excellent

@@ -15,7 +15,7 @@
 # The last line is GAME TEST CHECK PASSED or GAME TEST CHECK FAILED.
 param(
     [string]$PluginDll = (Join-Path $PSScriptRoot "..\bin\Debug\net48\Weather Surfaces.dll"),
-    [string]$GameBin = "C:\Program Files (x86)\Steam\steamapps\common\SpaceEngineers\Bin64",
+    [string]$GameBin = "H:\SteamLibrary\steamapps\common\SpaceEngineers\Bin64",
     [string]$Pulsar = (Join-Path ([Environment]::GetFolderPath("Desktop")) "pulsar"),
     [string]$Work = "",            # the scratch folder; a new one in the temp folder if not given
     [switch]$Owner,

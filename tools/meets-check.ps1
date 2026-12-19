@@ -18,7 +18,7 @@
 # The last line is MEETS CHECK PASSED or MEETS CHECK FAILED.
 param(
     [string]$PluginDll = (Join-Path $PSScriptRoot "..\bin\Debug\net48\Weather Surfaces.dll"),
-    [string]$GameBin = "C:\Program Files (x86)\Steam\steamapps\common\SpaceEngineers\Bin64",
+    [string]$GameBin = "H:\SteamLibrary\steamapps\common\SpaceEngineers\Bin64",
     [switch]$Hardware              # on the graphics card, which the game uses, and not the processor standing in for one
 )
 

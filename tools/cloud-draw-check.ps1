@@ -8,7 +8,7 @@
 # The last line is CLOUD DRAW CHECK PASSED or CLOUD DRAW CHECK FAILED.
 param(
     [string]$PluginDll = (Join-Path $PSScriptRoot "..\bin\Debug\net48\Weather Surfaces.dll"),
-    [string]$GameBin = "C:\Program Files (x86)\Steam\steamapps\common\SpaceEngineers\Bin64"
+    [string]$GameBin = "H:\SteamLibrary\steamapps\common\SpaceEngineers\Bin64"
 )
 
 $ErrorActionPreference = "Stop"

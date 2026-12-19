@@ -35,7 +35,7 @@
 # The last line is CONTROLS CHECK PASSED or CONTROLS CHECK FAILED.
 param(
     [string]$PluginDll = (Join-Path $PSScriptRoot "..\bin\Debug\net48\Weather Surfaces.dll"),
-    [string]$GameBin = "C:\Program Files (x86)\Steam\steamapps\common\SpaceEngineers\Bin64",
+    [string]$GameBin = "H:\SteamLibrary\steamapps\common\SpaceEngineers\Bin64",
     [string]$Ground = "",
     [string]$Part = "1,2,3,4",
     [string]$Only = "",

@@ -432,7 +432,7 @@ namespace WeatherSurfaces
 
         // ---- the game's own blocks ----------------------------------------------------------------------------------------------------
 
-        private const string GameAt = @"C:\Program Files (x86)\Steam\steamapps\common\SpaceEngineers\";
+        private const string GameAt = @"H:\SteamLibrary\steamapps\common\SpaceEngineers\";
 
         // The models of every block of the game that has glass in it, read as the game reads them.
         private static void Blocks(bool list)

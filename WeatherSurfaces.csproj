@@ -11,7 +11,7 @@
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <PlatformTarget>x64</PlatformTarget>
     <CopyLocalLockFileAssemblies>false</CopyLocalLockFileAssemblies>
-    <GameBin>C:\Program Files (x86)\Steam\steamapps\common\SpaceEngineers\Bin64</GameBin>
+    <GameBin>H:\SteamLibrary\steamapps\common\SpaceEngineers\Bin64</GameBin>
     <PulsarLocal>C:\Users\Pete\Desktop\pulsar\Legacy\Local\WeatherSurfaces</PulsarLocal>
     <DeployToPulsarOnBuild>true</DeployToPulsarOnBuild>
     <!-- Hot reload: the swappable logic copy the bootstrap (HotReloadBootstrap.cs) loads from bytes. Never

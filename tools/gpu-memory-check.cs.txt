@@ -10,7 +10,7 @@ using D3D = SharpDX.Direct3D11;
 // Outside the game: the video memory readings and the plugin's own count, through the hang recorder.
 static class GpuMemoryTest
 {
-    static string Bin = @"C:\Program Files (x86)\Steam\steamapps\common\SpaceEngineers\Bin64";
+    static string Bin = @"H:\SteamLibrary\steamapps\common\SpaceEngineers\Bin64";
     const BindingFlags All = BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static | BindingFlags.Instance;
     static Type Diag, Gm;
 

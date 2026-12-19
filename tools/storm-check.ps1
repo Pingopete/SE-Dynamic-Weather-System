@@ -6,7 +6,7 @@
 # Settings can be given as name=value pairs of WeatherState fields: -Set "WxCellSize=2,ModelRain=1.5"
 param(
     [string]$PluginDll = (Join-Path $PSScriptRoot "..\bin\Debug\net48\Weather Surfaces.dll"),
-    [string]$GameBin = "C:\Program Files (x86)\Steam\steamapps\common\SpaceEngineers\Bin64",
+    [string]$GameBin = "H:\SteamLibrary\steamapps\common\SpaceEngineers\Bin64",
     [string]$Out = "docs-storm",
     [int]$Steps = 600,
     [string[]]$Set = @(),

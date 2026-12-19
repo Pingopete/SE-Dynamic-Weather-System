@@ -2,7 +2,7 @@
 # Run by the build, before the new plugin is put where the game reads it.
 param(
     [string]$PluginDll = (Join-Path $PSScriptRoot "..\bin\Debug\net48\Weather Surfaces.dll"),
-    [string]$GameBin = "C:\Program Files (x86)\Steam\steamapps\common\SpaceEngineers\Bin64"
+    [string]$GameBin = "H:\SteamLibrary\steamapps\common\SpaceEngineers\Bin64"
 )
 
 $ErrorActionPreference = "Stop"

@@ -16,7 +16,7 @@
 # built-in settings.
 param(
     [string]$PluginDll = (Join-Path $PSScriptRoot "..\bin\Debug\net48\Weather Surfaces.dll"),
-    [string]$GameBin = "C:\Program Files (x86)\Steam\steamapps\common\SpaceEngineers\Bin64",
+    [string]$GameBin = "H:\SteamLibrary\steamapps\common\SpaceEngineers\Bin64",
     [string]$Out = "",
     [string[]]$SettingsFiles = @("", (Join-Path $PSScriptRoot "..\presets\baseline-2026-12-05.txt"), (Join-Path $PSScriptRoot "..\presets\heavy-rain.txt")),
     [string]$Against = "",

@@ -28,7 +28,7 @@ param(
     [string]$Room = "",                 # the test's own folder (2 GB, kept from one test to the next); in the scratch folder of these copies if not given
     [string]$Night = "",                # the folder of card.ps1
     [string]$Pulsar = (Join-Path ([Environment]::GetFolderPath("Desktop")) "pulsar"),
-    [string]$GameBin = "C:\Program Files (x86)\Steam\steamapps\common\SpaceEngineers\Bin64",
+    [string]$GameBin = "H:\SteamLibrary\steamapps\common\SpaceEngineers\Bin64",
     [string]$GameData = (Join-Path $env:APPDATA "SpaceEngineers"),      # the player's data folder: read, never written
     [string]$StandIn = "",
     [switch]$OwnerKnows,

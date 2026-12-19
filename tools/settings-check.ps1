@@ -31,7 +31,7 @@
 param(
     [string]$PluginDll = (Join-Path $PSScriptRoot "..\bin\Debug\net48\Weather Surfaces.dll"),
     [string]$RefDll = "",          # the build whose reading and writing is the standard (a copy of the deployed build, taken before the change)
-    [string]$GameBin = "C:\Program Files (x86)\Steam\steamapps\common\SpaceEngineers\Bin64",
+    [string]$GameBin = "H:\SteamLibrary\steamapps\common\SpaceEngineers\Bin64",
     [int]$Random = 2000,
     [int]$Seed = 20261214,
     [string[]]$Files = @(),        # more settings files to try

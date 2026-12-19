@@ -1,7 +1,7 @@
 # Tries the graphics card timer (GpuTime.cs) on a Direct3D device without the game: thirty frames with one part marked in
 # each, and how many of them could be read back. The processor stands in for a card, or with -Hardware it is the card itself.
 param(
-    [string]$GameBin = "C:\Program Files (x86)\Steam\steamapps\common\SpaceEngineers\Bin64",
+    [string]$GameBin = "H:\SteamLibrary\steamapps\common\SpaceEngineers\Bin64",
     [string]$PluginDll = "$env:APPDATA\SpaceEngineers\WeatherSurfaces\bin\WeatherSurfaces.Logic.dll",
     [switch]$Hardware
 )

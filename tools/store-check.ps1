@@ -35,7 +35,7 @@
 # The last line is STORE CHECK PASSED or STORE CHECK FAILED.
 param(
     [string]$PluginDll = (Join-Path $PSScriptRoot "..\bin\Debug\net48\Weather Surfaces.dll"),
-    [string]$GameBin = "C:\Program Files (x86)\Steam\steamapps\common\SpaceEngineers\Bin64",
+    [string]$GameBin = "H:\SteamLibrary\steamapps\common\SpaceEngineers\Bin64",
     [switch]$Keep,                 # leave the scratch folder afterwards
     [string]$Only = ""             # for working on one part: only this one of the checks below is run, by its name
 )
