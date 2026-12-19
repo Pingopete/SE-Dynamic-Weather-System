@@ -92,6 +92,10 @@ namespace WeatherSurfaces
             {
                 double lat = (0.5 - (y + 0.5) / H) * Math.PI;
                 float east = (float)(2.0 * Math.PI * radius / W * Math.Max(Math.Cos(lat), 0.02));
+                // Meridians converge at high latitudes. Measure the rising-air
+                // gradient over roughly the same distance in both directions,
+                // or tiny east-west changes can move a whole storm.
+                int across = Math.Max(1, Math.Min(W / 8, (int)Math.Round(north / east)));
                 int up = Math.Max(y - 1, 0), down = Math.Min(y + 1, H - 1);
                 fixed (float* v = _all)
                 {
@@ -100,8 +104,8 @@ namespace WeatherSurfaces
                         float* r = v + (x + y * W) * Each;
                         float here = r[RisingAt] + 0.3f;
                         Vector3 way = Conditions.Way(x, y), wind = Conditions.Along(way, r[Condition.FirstWind], r[Condition.FirstWind + 1]);
-                        int left = (x + W - 1) & (W - 1), right = (x + 1) & (W - 1);
-                        r[Condition.Numbers] = (v[(right + y * W) * Each + RisingAt] - v[(left + y * W) * Each + RisingAt]) / (2f * east) / here;
+                        int left = (x + W - across) & (W - 1), right = (x + across) & (W - 1);
+                        r[Condition.Numbers] = (v[(right + y * W) * Each + RisingAt] - v[(left + y * W) * Each + RisingAt]) / (2f * across * east) / here;
                         r[Condition.Numbers + 1] = (v[(x + up * W) * Each + RisingAt] - v[(x + down * W) * Each + RisingAt]) / (Math.Max(down - up, 1) * north) / here;
                         r[Condition.Numbers + 2] = wind.X;
                         r[Condition.Numbers + 3] = wind.Y;
