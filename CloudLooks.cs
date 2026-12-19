@@ -127,11 +127,20 @@ namespace WeatherSurfaces
         /// <summary>What Cell is multiplied by: below 1 sharper and less steady, above 1 the other way.</summary>
         private static float Blur = 1f;
 
-        /// <summary>From the picture that is about to be drawn: how wide a cell is there, how many pixels it is across (0: not known), and what share of the picture one frame is. (Frames built up see more than one: the cells are as much smaller as there are lines in each.)</summary>
-        public static void SeenBy(float wide, float pixels, float share)
+        // Edge filtering must follow the renderer that supplies the rays.
+        // Detail 1 was calibrated at eight pixels (DrawContract.Lid). The
+        // budget scales with area, so linear spacing changes by its square root.
+        public static void SeenBy(float lens, int width, float detail, Vector4 shift, Vector4 real)
         {
-            float lines = pixels > 1f && share > 0f ? MathHelper.Clamp(1f / share, 1f, pixels * pixels) : 1f;
-            Cell = wide * Blur / (float)Math.Sqrt(lines);
+            if (detail > 0f && width > 0)
+            {
+                Cell = 2f * lens * (8f / width) * Blur / (float)Math.Sqrt(detail);
+                return;
+            }
+
+            // Only the classic drawing accumulates samples across frames.
+            float lines = real.X > 1f && real.W > 0f ? MathHelper.Clamp(1f / real.W, 1f, real.X * real.X) : 1f;
+            Cell = 2f * lens * shift.Z * Blur / (float)Math.Sqrt(lines);
         }
 
         /// <summary>The fifteen numbers the shaders want, from `at` on; gives how far an edge can stand out of the bare shape at the most, metres.</summary>

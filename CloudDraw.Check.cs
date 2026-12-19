@@ -162,8 +162,28 @@ void CSCheck(uint3 id : SV_DispatchThreadID)
             said.Add(string.Format(inv, "{0} lines on planets of 10, 60, 1,000 and 6,371 km: S off by {1:0.0e0} of itself at the most (bar 1e-4), Over by {2:0.0e0} (bar 1e-3); {3} over a bar",
                 lines, worstEnds, worstOver, wrong));
             said.Add(string.Format(inv, "Flat far cloud on four radii at 0.25, 0.5, 1, 1.5 and Off, greatest fade error {0:0.0e0} (bar 1e-5)", worstFade));
-            said.Add(wrong == 0 && lines >= 1000 && worstFade <= 1e-5 ? "CLOUD DRAW CHECK PASSED" : "CLOUD DRAW CHECK FAILED");
+            bool edges = CheckEdges();
+            said.Add("Cloud edges follow Detail for near rays and draw scale and build-up for classic rendering: " + (edges ? "ok" : "FAILED"));
+            said.Add(wrong == 0 && lines >= 1000 && worstFade <= 1e-5 && edges ? "CLOUD DRAW CHECK PASSED" : "CLOUD DRAW CHECK FAILED");
             return said.ToArray();
+        }
+
+        private static bool CheckEdges()
+        {
+            foreach (int width in new[] { 1920, 2736, 3840 })
+            foreach (int scale in new[] { 1, 4, 8 })
+            foreach (int frames in new[] { 1, 4, 128 })
+            foreach (float detail in new[] { 0f, 0.25f, 1f, 4f })
+            {
+                var shift = new Vector4(0f, 0f, 1f / (width / scale), 0f);
+                var real = new Vector4(scale, 0f, 0f, 1f / frames);
+                CloudLooks.SeenBy(0.5f, width, detail, shift, real);
+                double pixels = detail == 0f ? scale / Math.Sqrt(Math.Min(frames, scale * scale))
+                    : detail == 0.25f ? 16 : detail == 1f ? 8 : 4;
+                if (!(Math.Abs(CloudLooks.Cell * width - pixels) < 0.00001))
+                    return false;
+            }
+            return true;
         }
 
         private static Told[] Dispatch(Device device, DeviceContext c, ComputeShader shader, DrawConstants k, Vector4[] nest, Asked[] asked)

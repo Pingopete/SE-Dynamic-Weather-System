@@ -105,7 +105,8 @@ namespace WeatherSurfaces
                 try
                 {
                     Faults.Trip(Faults.NewClouds);
-                    CloudLooks.SeenBy(2f * data.Lens.X * data.Shift.Z, data.Real.X, data.Real.W);
+                    float detail = CloudDraw.On && !Faults.NearRays.Stopped ? Math.Max(WeatherState.DrawDetail, 0.05f) : 0f;
+                    CloudLooks.SeenBy(data.Lens.X, _wide, detail, data.Shift, data.Real);
                     good = CloudMaps.Run(device, context, middle / (float)-far, far, _liftView, data.Rise.X, (use.PrecipSlantAuto ? SlantWorkedOut() : use.PrecipSlant) / 8f, PuffBlock(), wait);
                 }
                 catch (Exception ex)
