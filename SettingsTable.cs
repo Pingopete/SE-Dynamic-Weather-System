@@ -348,7 +348,7 @@ namespace WeatherSurfaces
             Number("rainMist", nameof(WeatherState.RainMist), () => WeatherState.RainMist, v => WeatherState.RainMist = v, 0.6574f, 0f, 1f).Slider(MenuPage.Surface, "Glass mist", 0f, 1f, 2);
             Number("rainWarble", nameof(WeatherState.RainFilm), () => WeatherState.RainFilm, v => WeatherState.RainFilm = v, 0f, 0f, 2f);
             Number("rainFrost", nameof(WeatherState.RainFrost), () => WeatherState.RainFrost, v => WeatherState.RainFrost = v, 0.1346f, 0f, 1f).Slider(MenuPage.Surface, "Glass grain", 0f, 1f, 2);
-            Number("rainFrostSeconds", nameof(WeatherState.RainFrostSeconds), () => WeatherState.RainFrostSeconds, v => WeatherState.RainFrostSeconds = v, 9.4892f, 1f, 15f).Slider(MenuPage.Surface, "Mist build time (s)", 1f, 15f, 1).In("s");
+            Number("rainFrostSeconds", nameof(WeatherState.RainFrostSeconds), () => WeatherState.RainFrostSeconds, v => WeatherState.RainFrostSeconds = v, 9.4892f, 1f, 15f).Slider(MenuPage.Surface, "Mist & grain time (s)", 1f, 15f, 1).In("s");
             Number("rainFrostHold", nameof(WeatherState.RainFrostHold), () => WeatherState.RainFrostHold, v => WeatherState.RainFrostHold = v, 3.948f, 0.25f, 6f).Slider(MenuPage.Surface, "Grain wind hold", 0.25f, 6f, 2);
             Switch("rainVisor", nameof(WeatherState.RainVisor), () => WeatherState.RainVisor, v => WeatherState.RainVisor = v, true).Toggle(MenuPage.Surface, "Visor");
             Words("visorDirt", nameof(WeatherState.VisorDirt), () => WeatherState.VisorDirt, v => WeatherState.VisorDirt = v, "Lens dirt 1.jpg").Choice(MenuPage.Surface, "Grime picture");
