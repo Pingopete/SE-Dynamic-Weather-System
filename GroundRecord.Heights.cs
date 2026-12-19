@@ -53,6 +53,24 @@ namespace WeatherSurfaces
             return Math.Max(snow * MathHelper.Clamp((height - foot) / edge + 0.5f, 0f, 1f), MathHelper.Clamp((height - line) / edge + 0.5f, 0f, 1f));
         }
 
+        // If the cell is bare at its own height, its only snow lies above the line. A fall there
+        // can still be cold enough to leave powder, even when the valley receives rain. Use the
+        // warmth at the line as a conservative estimate. AddCell limits the result to the local cover.
+        internal static float StepOnSlope(ref float wet, ref float snow, ref float dust, ref float foot, ref float line,
+            in Weather here, in Rise rise, in Paces by, float loose)
+        {
+            float was = snow;
+            float powder = Step(ref wet, ref snow, ref dust, here, by, loose);
+            Slope(ref foot, ref line, was, snow, here, rise, by);
+            if (snow > 0f || line >= Nowhere || line < rise.Zero || by.Player <= 0f)
+                return powder;
+            float falls = here.Rain + here.Snow;
+            if (loose <= 0f && falls < Trace)
+                return 0f;
+            float warmth = (rise.Zero - line) / rise.Degree;
+            return Powder(loose, falls * Land.Cold(warmth) * Land.Stays(warmth), 1f, by);
+        }
+
         /// <summary>
         /// The foot and the line of the snow on one piece of ground moved on, after Step has moved its Snow on: from `was` to `now`.
         /// </summary>

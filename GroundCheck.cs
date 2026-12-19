@@ -115,7 +115,7 @@ namespace WeatherSurfaces
         {
             GroundRecord.Paces by = Paces(step, clock);
             for (int n = 0, steps = (int)Math.Round(seconds / step); n < steps; n++)
-                GroundRecord.Step(ref from.Wet, ref from.Snow, ref from.Dust, here, by);
+                from.LooseSnow = GroundRecord.Step(ref from.Wet, ref from.Snow, ref from.Dust, here, by, from.LooseSnow);
             return from;
         }
 
@@ -141,6 +141,18 @@ namespace WeatherSurfaces
             Judge(covered.Snow >= 1f && covered.Wet <= 0f, "half a minute of the heaviest snow covers frozen ground: " + Tell(covered));
             Lying later = After(covered, frost, 1000f, 86.4f);
             Judge(later.Snow > 0.97f, "and a day of the planet's later it is still there at five degrees of frost: " + Tell(later));
+            Lying old = new Lying { Snow = 1f };
+            Lying fresh = After(old, blizzard, 2f);
+            Judge(After(old, frost, 10f).LooseSnow == 0f && fresh.Snow == 1f && fresh.LooseSnow > 0.09f && fresh.LooseSnow <= 0.1f,
+                "old cover stays settled and new snowfall on a full cover supplies powder");
+            Judge(After(covered, frost, 10f, 0f).LooseSnow == covered.LooseSnow && later.LooseSnow == 0f && later.Snow > 0.97f,
+                "powder settles on the weather clock and leaves the underlying snow in place");
+            Judge(After(covered, rain, 1f).LooseSnow == 0f && After(covered, mild, 1f).LooseSnow == 0f,
+                "rain and melting both stop powder lifting before all the snow is gone");
+            var mountain = new GroundRecord.Rise { Ground = 0f, Zero = 200f, Degree = 100f, Least = -500f, Most = 1200f };
+            float wetLow = 0f, snowLow = 0f, dustLow = 0f, foot = 700f, line = 700f;
+            float peak = GroundRecord.StepOnSlope(ref wetLow, ref snowLow, ref dustLow, ref foot, ref line, rain, mountain, Paces(1f, 1f), 0f);
+            Judge(wetLow > 0f && snowLow == 0f && peak > 0f, "a fall on a cold peak leaves powder while the valley receives rain");
             Lying light = After(default, flurry, 450f);
             Judge(light.Snow > 0.99f, "a twentieth of that covers it too, in twenty times as long: " + Tell(light));
 
@@ -274,6 +286,19 @@ namespace WeatherSurfaces
             Passes(store, camera, far, new GroundRecord.ByHand { On = true, Falls = Materials.Dust, Strength = 0.5f }, 60f, 1f, 1e6f);
             Lying dusted = GroundRecord.At(camera);
             Judge(snowed.Snow > 0.99f && dusted.Dust > 0.45f && dusted.Snow > 0.9f, "snow set by hand lies on it as snow, and dust on that as dust: " + Tell(snowed) + "; then " + Tell(dusted));
+            // Snow set by hand on the finest grid, then travel beyond both squares and back.
+            store = new GroundRecord.Store { Key = frame.Sky.Key, Radius = frame.Sky.Radius };
+            Passes(store, camera, far, new GroundRecord.ByHand { On = true, Falls = Materials.Snow, Strength = 1f }, 2f, 1f, 120f, GroundRecord.NearMost);
+            float powder = GroundRecord.HereLooseSnow;
+            byte[] packed = GroundRecord.Pack(store);
+            GroundRecord.Store restored = GroundRecord.Unpack(packed, out _);
+            Judge(powder > 0f && restored != null && GroundRecord.Pack(restored).SequenceEqual(packed),
+                "the loose layer survives saving and loading on the planet and both finer grids");
+            Passes(store, -camera, far, still, 0.5f, 1f, 1e6f, GroundRecord.NearMost);
+            float leftBehind = GroundRecord.At(camera).LooseSnow;
+            Passes(store, camera, far, still, 0.5f, 1f, 1e6f, GroundRecord.NearMost);
+            Judge(leftBehind > 0f && Math.Abs(leftBehind - powder) < 0.001f && Math.Abs(GroundRecord.HereLooseSnow - powder) < 0.001f,
+                "moving the squares away and back preserves the powder at its world position");
             GroundRecord.Reset();
         }
 
@@ -409,9 +434,37 @@ namespace WeatherSurfaces
             Planets.MadeUp();
             Vector3D[] ways = Ways(20000, 5);
 
-            Filled((x, y, way) => new Vector3(0.2f, 1f, 0.6f));
+            var settled = Filled((x, y, way) => new Vector3(0.2f, 1f, 0.6f));
+            Judge(GroundRecord.HereLooseSnow == 0f, "seeded snow starts settled");
+            // An older save ends before the optional powder block on this planet without fine squares.
+            byte[] old = GroundRecord.Pack(settled);
+            Judge(GroundRecord.Unpack(old.Take(old.Length - 1).ToArray(), out _) == null,
+                "a partial powder block is refused");
+            Array.Resize(ref old, old.Length - (1 + "powder".Length + sizeof(int) + GroundRecord.Cells * sizeof(float)));
+            GroundRecord.Store legacy = GroundRecord.Unpack(old, out _);
+            Judge(legacy != null && legacy.Snow.All(v => v == 1f) && legacy.LooseSnow.All(v => v == 0f),
+                "snow loaded from a world saved before powder tracking stays settled");
             float worst = ways.Max(way => Worst(GroundRecord.At((Vector3)way), new Vector3(0.2f, 1f, 0.6f)));
             Judge(worst < 1e-5f, "ground with the same on it everywhere reads the same everywhere, at " + N(ways.Length, "#,0") + " places: " + N(worst, "0.0000000") + " out at most");
+
+            settled.Lined = true;
+            for (int at = 0; at < GroundRecord.Cells; at++)
+            {
+                settled.Snow[at] = 0f;
+                settled.Foot[at] = settled.Line[at] = 300f;
+                settled.LooseSnow[at] = 0.5f;
+            }
+            GroundRecord.Show(AskOn(settled, Vector3.Up, settled.Radius * 2.0), GroundRecord.Generation);
+            GroundRecord.Picture peaks = GroundRecord.Take();
+            try
+            {
+                Judge(peaks.HasLooseSnow && GroundRecord.At(peaks, Vector3.Up, 0f).LooseSnow == 0f
+                    && GroundRecord.At(peaks, Vector3.Up, 600f).LooseSnow > 0.49f, "only the snow above the line can lift from a peak over a bare valley");
+            }
+            finally
+            {
+                GroundRecord.Give(peaks);
+            }
 
             // Cells with anything at all in them, each unlike the next: against the same sum worked out another way, over all the cells there are round about.
             Filled((x, y, way) => Chance(x, y));
@@ -1229,11 +1282,11 @@ namespace WeatherSurfaces
                 foreach (Vector3 way in ways)
                 {
                     Lying lies = GroundRecord.At(way);
-                    sound &= number(lies.Wet) && number(lies.Snow) && number(lies.Dust);
+                    sound &= number(lies.Wet) && number(lies.Snow) && number(lies.Dust) && number(lies.LooseSnow);
                 }
 
                 int wet = 0;
-                foreach (float[] field in new[] { store.Wet, store.Snow, store.Dust, store.FromE, store.FromN }.Concat(store.Squares.SelectMany(one => new[] { one.Wet, one.Snow, one.Dust })))
+                foreach (float[] field in new[] { store.Wet, store.Snow, store.Dust, store.LooseSnow, store.FromE, store.FromN }.Concat(store.Squares.SelectMany(one => new[] { one.Wet, one.Snow, one.Dust, one.LooseSnow })))
                     foreach (float held in field)
                     {
                         sound &= !float.IsNaN(held) && !float.IsInfinity(held);
@@ -1279,7 +1332,7 @@ namespace WeatherSurfaces
                 for (int j = 0; j < GroundRecord.Square.Parents; j++)
                 for (int i = 0; i < GroundRecord.Square.Parents; i++)
                 {
-                    double wet = 0.0, dust = 0.0, snow = means[(i + j * GroundRecord.Square.Parents) * 3 + 1];
+                    double wet = 0.0, dust = 0.0, snow = means[(i + j * GroundRecord.Square.Parents) * 4 + 1];
                     for (int c = 0; c < 16; c++)
                     {
                         int from = GroundRecord.Square.At(one.X + i * 4 + c % 4, one.Y + j * 4 + c / 4);

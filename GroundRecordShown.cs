@@ -27,9 +27,11 @@ namespace WeatherSurfaces
         internal sealed class Picture
         {
             public readonly ushort[] Lies = new ushort[Cells * 4];
+            public readonly float[] LooseSnow = new float[Cells];       // CPU only, separate from the terrain texture
             public Heights By;              // what its heights are told by
             public ushort[] Coming;         // what is coming down on each cell in the same form, rain as wet and snow as snow at every height, for the fault view that shows it; or null
             public bool HasComing;
+            public bool HasLooseSnow;       // in sight on the planet, or in the squares near the camera
             public readonly Shown[] Squares = new Shown[NearMost];     // the finer levels round the camera, the coarsest first,
             public int Near;                // and how many of them there are
             public double CameraU, CameraV; // where the camera was, in the planet's cells: what is read of those fades out with how far off it is
@@ -43,6 +45,7 @@ namespace WeatherSurfaces
         {
             public int X, Y, Times;
             public readonly ushort[] Lies = new ushort[Square.Held * 4];
+            public readonly float[] LooseSnow = new float[Square.Held];
             public ushort[] Coming;
         }
 
@@ -86,7 +89,7 @@ namespace WeatherSurfaces
         internal static float DustOf(ushort[] cells, int at) => (cells[at + 2] & 255) / 255f;
 
         // And read again: wet, snow and dust at a height (`part`, as Heights.Part has it; less than nothing: at the cell's own height), by so much of `into`. The shader does the same: WS_CellAt.
-        private static void AddCell(ushort* cell, float part, float perEdge, float counts, ref Vector3 into)
+        private static void AddCell(ushort* cell, float looseSnow, float part, float perEdge, float counts, ref Vector4 into)
         {
             float snow = cell[1] / 65535f;
             if (part >= 0f)
@@ -94,6 +97,8 @@ namespace WeatherSurfaces
             into.X += cell[0] / 65535f * counts;
             into.Y += snow * counts;
             into.Z += (cell[2] & 255) / 255f * counts;
+            // Apply the snow line before blending cells, so bare cells never contribute powder.
+            into.W += Math.Min(looseSnow, snow) * counts;
         }
 
         private static readonly List<Picture> Pool = new List<Picture>();       // used again and again: a megabyte each
@@ -127,7 +132,7 @@ namespace WeatherSurfaces
         public static float InSight;
 
         /// <summary>Where the camera is: how wet the ground is, how much snow and how much dust lies on it (0 to 1), and the bearing that snow came from, degrees from north.</summary>
-        public static float HereWet, HereSnow, HereDust, HereSnowFrom;
+        public static float HereWet, HereSnow, HereLooseSnow, HereDust, HereSnowFrom;
 
         /// <summary>What was coming down on the ground where the camera is when it was last looked at (0 to 1 each), and how warm that ground was.</summary>
         private static Weather _hereComes;
@@ -156,6 +161,8 @@ namespace WeatherSurfaces
             double low = Math.Max(ask.LowRadius, 1f), sight = Math.Acos(Math.Min(low / Math.Max(ask.Far, low), 1.0)) + Math.Acos(Math.Min(low / Math.Max(ask.MaxRadius, low), 1.0)) + Math.PI / Tall * 1.5;
             float seen = (float)Math.Cos(Math.Min(sight, Math.PI)), inSight = 0f, snowy = 0f, wetted = 0f, dusty = 0f, whole = 0f;
             Vector3 camera = ask.Camera;
+            bool powder = false;
+            Array.Copy(store.LooseSnow, into.LooseSnow, Cells);
             fixed (ushort* cells = into.Lies)
             {
                 for (int y = 0; y < Tall; y++)
@@ -169,6 +176,8 @@ namespace WeatherSurfaces
                         // (There may be more of it on the heights of the cell than where it lies on the whole.)
                         if (surveyed && store.Line[at] < Nowhere)
                             most = Math.Max(most, SnowAt(snow, store.Foot[at], store.Line[at], height[at] + relief[at], by.Edge));
+                        if (!powder && store.LooseSnow[at] > 0f && up + level * (LonCos[x] * camera.X + LonSin[x] * camera.Z) > seen)
+                            powder = true;
                         if (most <= 0f)
                             continue;
                         if (most > inSight && up + level * (LonCos[x] * camera.X + LonSin[x] * camera.Z) > seen)
@@ -181,6 +190,7 @@ namespace WeatherSurfaces
             }
 
             bool looked = looks != null && looks.Key == store.Key && looks.Round > 0;
+            into.HasLooseSnow = powder;
             into.HasComing = ask.Coming && looked;
             inSight = Math.Max(inSight, ShowSquares(ask, looks, into));
             if (into.HasComing)
@@ -207,6 +217,7 @@ namespace WeatherSurfaces
             Lying here = At(into, camera, ask.Under);
             HereWet = here.Wet;
             HereSnow = here.Snow;
+            HereLooseSnow = here.LooseSnow;
             HereDust = here.Dust;
             int under = Under(camera);
             HereSnowFrom = (MathHelper.ToDegrees((float)Math.Atan2(store.FromE[under], store.FromN[under])) + 540f) % 360f;       // (the way it came from: against the wind)
@@ -232,6 +243,7 @@ namespace WeatherSurfaces
             Around(ask.Camera, out into.CameraU, out into.CameraV);
             into.Near = 0;
             float deepest = 0f;
+            bool powder = into.HasLooseSnow;
             foreach (Square one in store.Squares)
             {
                 if (!one.There)
@@ -241,11 +253,13 @@ namespace WeatherSurfaces
                 shown.Y = one.Y;
                 shown.Times = one.Times;
                 bool lined = store.Lined;
+                Array.Copy(one.LooseSnow, shown.LooseSnow, Square.Held);
                 fixed (ushort* cells = shown.Lies)
                     for (int at = 0; at < Square.Held; at++)
                     {
                         float wet = one.Wet[at], snow = one.Snow[at], dust = one.Dust[at];
                         PutCell(cells + at * 4, wet, snow, dust, lined ? into.By.Number(one.Foot[at]) : (ushort)0, lined ? into.By.Number(one.Line[at]) : ushort.MaxValue);
+                        powder |= one.LooseSnow[at] > 0f;
                         deepest = Math.Max(deepest, Math.Max(wet, Math.Max(lined && one.Line[at] < Nowhere ? 1f : snow, dust)));
                     }
 
@@ -267,6 +281,7 @@ namespace WeatherSurfaces
                 into.Near++;
             }
 
+            into.HasLooseSnow = powder;
             return deepest;
         }
 
@@ -361,7 +376,7 @@ namespace WeatherSurfaces
         internal static Lying At(Picture from, Vector3 way, float height = float.NaN)
         {
             Around(way, out double u, out double v);
-            Vector3 found = Vector3.Zero;
+            Vector4 found = Vector4.Zero;
             float left = 1f, part = float.IsNaN(height) ? -1f : from.By.Part(height), perEdge = from.By.Span / from.By.Edge;
             for (int n = from.Near - 1; n >= 0 && left > 0f; n--)
             {
@@ -377,29 +392,33 @@ namespace WeatherSurfaces
             }
 
             if (left > 0f)
-                found += At(from.Lies, u, v, part, perEdge) * left;
-            return new Lying { Wet = found.X, Snow = found.Y, Dust = found.Z };
+                found += At(from, u, v, part, perEdge) * left;
+            return new Lying { Wet = found.X, Snow = found.Y, Dust = found.Z, LooseSnow = found.W };
         }
 
         // Between the nine cells of a square nearest to a place in it.
-        private static Vector3 At(Shown from, double u, double v, float part, float perEdge)
+        private static Vector4 At(Shown from, double u, double v, float part, float perEdge)
         {
             int x = (int)Math.Floor(u), y = (int)Math.Floor(v);
-            Vector3 columns = Three((float)(u - x)), rows = Three((float)(v - y)), sum = Vector3.Zero;
+            Vector3 columns = Three((float)(u - x)), rows = Three((float)(v - y));
+            Vector4 sum = Vector4.Zero;
             fixed (ushort* cells = from.Lies)
                 for (int j = 0; j < 3; j++)
                     for (int i = 0; i < 3; i++)
-                        AddCell(cells + Square.At(from.X + x + i - 1, from.Y + y + j - 1) * 4, part, perEdge, columns.GetDim(i) * rows.GetDim(j), ref sum);
+                    {
+                        int at = Square.At(from.X + x + i - 1, from.Y + y + j - 1);
+                        AddCell(cells + at * 4, from.LooseSnow[at], part, perEdge, columns.GetDim(i) * rows.GetDim(j), ref sum);
+                    }
             return sum;
         }
 
         // Between the nine of the planet's cells nearest to a place.
-        private static Vector3 At(ushort[] from, double u, double v, float part, float perEdge)
+        private static Vector4 At(Picture from, double u, double v, float part, float perEdge)
         {
             int x = (int)Math.Floor(u), y = (int)Math.Floor(v);
             Vector3 columns = Three((float)(u - x)), rows = Three((float)(v - y));
-            Vector3 sum = Vector3.Zero;
-            fixed (ushort* cells = from)
+            Vector4 sum = Vector4.Zero;
+            fixed (ushort* cells = from.Lies)
             {
                 for (int j = 0; j < 3; j++)
                 {
@@ -416,7 +435,10 @@ namespace WeatherSurfaces
                     }
 
                     for (int i = 0; i < 3; i++)
-                        AddCell(cells + (((x + i - 1 + over + Wide) & (Wide - 1)) + row * Wide) * 4, part, perEdge, columns.GetDim(i) * rows.GetDim(j), ref sum);
+                    {
+                        int at = ((x + i - 1 + over + Wide) & (Wide - 1)) + row * Wide;
+                        AddCell(cells + at * 4, from.LooseSnow[at], part, perEdge, columns.GetDim(i) * rows.GetDim(j), ref sum);
+                    }
                 }
             }
 

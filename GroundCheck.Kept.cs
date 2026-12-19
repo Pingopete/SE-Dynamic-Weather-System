@@ -116,11 +116,13 @@ namespace WeatherSurfaces
             };
             one(a.Wet, b.Wet);
             one(a.Snow, b.Snow);
+            one(a.LooseSnow, b.LooseSnow);
             one(a.Dust, b.Dust);
             for (int n = 0; n < Math.Min(a.Squares.Length, b.Squares.Length); n++)
             {
                 one(a.Squares[n].Wet, b.Squares[n].Wet);
                 one(a.Squares[n].Snow, b.Squares[n].Snow);
+                one(a.Squares[n].LooseSnow, b.Squares[n].LooseSnow);
                 one(a.Squares[n].Dust, b.Squares[n].Dust);
             }
 

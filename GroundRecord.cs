@@ -12,7 +12,7 @@ namespace WeatherSurfaces
     /// <summary>What lies on the ground at one place, 0 to 1 each.</summary>
     internal struct Lying
     {
-        public float Wet, Snow, Dust;
+        public float Wet, Snow, Dust, LooseSnow;
     }
 
     /// <summary>
@@ -60,6 +60,9 @@ namespace WeatherSurfaces
         private const int Block = 8;        // and which parts of the planet those are is kept by blocks of so many cells each way
         private const float Trace = 0.01f;  // less than this coming down is nothing coming down (Land.Lands)
 
+        // A full cover of powder settles over six weather hours. A dusting settles sooner.
+        private const float PowderSeconds = 6f * 3600f;
+
         // Weather set by hand falls on the ground this far round the camera, as an angle at the planet's middle, and thins
         // away to nothing over this much more: on a 60 km planet twenty kilometres and then twelve.
         private const float HandReach = 1f / 3f, HandFades = 0.2f;
@@ -79,6 +82,9 @@ namespace WeatherSurfaces
             public double Player, Planet;   // up to when it has been moved on, on each of the two clocks (seconds since this copy of the plugin was loaded)
 
             public readonly float[] Wet = new float[Cells], Snow = new float[Cells], Dust = new float[Cells];
+
+            // Only snow retained from a fall can blow away. The cover seeded by Begin starts settled.
+            public readonly float[] LooseSnow = new float[Cells];
 
             /// <summary>The heights between which the snow of a cell is as Snow says: under its foot there is none, from its line up the cover is whole (GroundRecord.Heights.cs). Nothing is in them until Lined.</summary>
             public readonly float[] Foot = new float[Cells], Line = new float[Cells];
@@ -156,14 +162,15 @@ namespace WeatherSurfaces
         /// far as rain that hard can, and takes snow and dust off it; ground under melting snow is wet; what is left to itself
         /// dries, or freezes over if it is cold enough, and dust blows off.
         /// </summary>
-        internal static void Step(ref float wet, ref float snow, ref float dust, in Weather here, in Paces by)
+        internal static float Step(ref float wet, ref float snow, ref float dust, in Weather here, in Paces by, float looseSnow = 0f)
         {
             if (by.Player <= 0f)
-                return;
+                return looseSnow;
 
             float lay = snow, wasWet = wet, wasDust = dust;
             float lasts = by.SnowGoes > 0f ? by.SnowGoes : by.Planet > 0f ? Land.SnowLasts(here.Warmth) * by.Player / by.Planet : float.PositiveInfinity;
-            snow = Land.Lands(snow, here.AsSet || by.SnowGoes > 0f ? here.Snow : here.Snow * Land.Stays(here.Warmth), by.Player, by.BuildSnow, lasts, true);
+            float retained = here.AsSet || by.SnowGoes > 0f ? here.Snow : here.Snow * Land.Stays(here.Warmth);
+            snow = Land.Lands(snow, retained, by.Player, by.BuildSnow, lasts, true);
             float melted = here.Warmth > 0f ? Math.Max(lay - snow, 0f) : 0f;       // (in the cold it goes straight off into the air)
             dust = Land.Lands(dust, here.Dust, by.Player, by.BuildDust, here.Blows);
 
@@ -184,7 +191,20 @@ namespace WeatherSurfaces
                 wet = wasWet;
                 snow = lay;
                 dust = wasDust;
+                return looseSnow;
             }
+
+            // New snow renews the loose layer even on a full cover. Use the same threshold
+            // as Land.Lands. Wet or thawing powder settles and stays settled when it dries.
+            if (snow <= 0f || (looseSnow <= 0f && retained < Trace) || wet >= Trace || melted > 0f)
+                return 0f;
+            return Powder(looseSnow - washes * by.WashesSnow, retained, snow, by);
+        }
+
+        private static float Powder(float loose, float retained, float cover, in Paces by)
+        {
+            float fresh = retained >= Trace ? retained * by.Player / by.BuildSnow : 0f;
+            return Math.Min(cover, Math.Max(0f, loose - by.Planet / PowderSeconds) + fresh);
         }
 
         /// <summary>
@@ -371,7 +391,7 @@ namespace WeatherSurfaces
             _waited = 0;
             _shown = null;
             _lastReach = 0f;
-            InSight = HereWet = HereSnow = HereDust = 0f;
+            InSight = HereWet = HereSnow = HereLooseSnow = HereDust = 0f;
             // (What was coming down is of that visit too. Kept, a world loaded again from a save that has none of it for the planet would
             // go on for some seconds from the rain of the visit before; and it is some megabytes held while no world is open.)
             _looks = null;
@@ -830,6 +850,7 @@ namespace WeatherSurfaces
             Paces alone = paces;        // (with no model: snow goes as everything does that is wet here)
             alone.SnowGoes = ask.HandDries;
             float[] wet = store.Wet, snow = store.Snow, dust = store.Dust, foot = store.Foot, line = store.Line;
+            float[] loose = store.LooseSnow;
             bool lined = model && store.Lined && looks.Surveyed != null, flat = !model && store.Lined;     // (flat: the hand's ground is one amount at every height, Flat)
             for (int y = 0; y < Tall; y++)
             {
@@ -847,6 +868,8 @@ namespace WeatherSurfaces
                     {
                         if (wet[at] > 0f)
                             wet[at] = Math.Max(wet[at] - paces.Player / ask.HandDries, 0f);
+                        if (loose[at] > 0f)
+                            loose[at] = Math.Max(loose[at] - paces.Planet / PowderSeconds, 0f);
                         continue;
                     }
 
@@ -872,20 +895,20 @@ namespace WeatherSurfaces
                             Airs(ask, looks, at);
                         here.Dries = looks.Dries[at];
                         here.Blows = looks.Blows[at];
-                        float was = snow[at];
-                        Step(ref wet[at], ref snow[at], ref dust[at], here, paces);
                         if (lined)
                         {
                             Rise rise = RiseOf(looks, at);
                             SameAllUp(ref rise, hand, by, here);
-                            Slope(ref foot[at], ref line[at], was, snow[at], here, rise, paces);
+                            loose[at] = StepOnSlope(ref wet[at], ref snow[at], ref dust[at], ref foot[at], ref line[at], here, rise, paces, loose[at]);
                         }
+                        else
+                            loose[at] = Step(ref wet[at], ref snow[at], ref dust[at], here, paces, loose[at]);
                     }
                     else
                     {
                         here.Warmth = 0f;
                         here.Dries = here.Blows = ask.HandDries;
-                        Step(ref wet[at], ref snow[at], ref dust[at], here, alone);
+                        loose[at] = Step(ref wet[at], ref snow[at], ref dust[at], here, alone, loose[at]);
                         if (flat)
                             Flat(ref foot[at], ref line[at], snow[at]);
                     }
@@ -903,9 +926,10 @@ namespace WeatherSurfaces
         // it does not know, and takes nothing up if one it needs is missing. Numbers are kept whole, bit for bit. It crosses a
         // hot reload in this form, and is saved with the world in it (GroundRecord.Keep.cs).
         //
-        // Three kinds of block came later, and bytes without them are taken up all the same: the heights the snow lies by (foot and line, and
+        // These blocks came later, and bytes without them are taken up all the same: the heights the snow lies by (foot and line, and
         // "lines." for each square), which are worked out again if they are missing; "owed", how much time had gone since the last pass;
-        // and "looks", what was known to be coming down (GroundRecord.Keep.cs), without which the first pass looks at all of the planet.
+        // "looks", what was known to be coming down (GroundRecord.Keep.cs), without which the first pass looks at all of the planet,
+        // and "powder" and "powder." for the loose snow on the planet and the squares, without which the snow starts settled.
 
         private const int PackMagic = 0x52475357;       // the letters WSGR
         private const int PackLayout = 1;               // goes up when a block changes its meaning or its form
@@ -930,7 +954,7 @@ namespace WeatherSurfaces
         /// <summary>The same where the two clocks stand at other times than the game's (for the checks).</summary>
         internal static byte[] Pack(Store store, double player, double planet)
         {
-            using (var stream = new MemoryStream(Cells * 4 * 10 + Square.Held * 4 * 7 * NearMost + 1024))
+            using (var stream = new MemoryStream(Cells * 4 * 11 + Square.Held * 4 * 8 * NearMost + 1024))
             using (var w = new BinaryWriter(stream, Encoding.UTF8))
             {
                 w.Write(PackMagic);
@@ -947,9 +971,18 @@ namespace WeatherSurfaces
                 PackSquares(store, w);
                 PackOwed(store, player, planet, w);
                 PackLooks(store, w);
+                PackBlock(w, "powder", store.LooseSnow);
                 w.Flush();
                 return stream.ToArray();
             }
+        }
+
+        // Optional blocks keep old saves readable and leave their existing snow settled.
+        private static void ReadPowder(byte[] bytes, float[] into)
+        {
+            int offset = 0;
+            if (bytes.Length != into.Length * 4 || !Take(bytes, ref offset, into))
+                Array.Clear(into, 0, into.Length);
         }
 
         /// <summary>A planet's ground from its bytes, or null and why not. It is taken up as it stood: no time counts as having gone since.</summary>
@@ -974,10 +1007,20 @@ namespace WeatherSurfaces
                     while (r.BaseStream.Position < r.BaseStream.Length)
                     {
                         string name = r.ReadString();
-                        byte[] bytes = r.ReadBytes(r.ReadInt32());
+                        // An optional block may be absent in an older save. Once its header
+                        // exists the payload must be complete, even for an unknown block.
+                        int length = r.ReadInt32();
+                        if (length < 0 || length > r.BaseStream.Length - r.BaseStream.Position)
+                        {
+                            why = "incomplete ground record block: " + name;
+                            return null;
+                        }
+                        byte[] bytes = r.ReadBytes(length);
                         UnpackSquare(store, name, bytes);
                         UnpackOwed(store, name, bytes);
                         UnpackLooks(store, name, bytes);
+                        if (name == "powder")
+                            ReadPowder(bytes, store.LooseSnow);
                         found += UnpackBlock(name, bytes, fields);
                         lined += UnpackBlock(name, bytes, lines);
                     }
