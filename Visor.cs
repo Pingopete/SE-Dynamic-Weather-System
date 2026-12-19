@@ -592,6 +592,7 @@ namespace WeatherSurfaces
                         }
                     }
 
+                    if (_waterStale || !shown) DropSim.RestVisor(seconds);
                     _mist = _frost = 0f;
                     EaseFlow(seconds);
                     UpdateGrime(seconds, 0f, false);

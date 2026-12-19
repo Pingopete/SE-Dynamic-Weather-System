@@ -639,6 +639,7 @@ namespace WeatherSurfaces
             _simEntry = -1;
             if (_dropLevel <= 0f && DropSim.DropCount == 0)
             {
+                DropSim.RestMain(seconds);
                 PaneShadow.Rest();
                 return;
             }
@@ -707,6 +708,7 @@ namespace WeatherSurfaces
                     PaneShadow.Rest();
                     if (DropSim.DropCount > 0)
                         DropSim.Main.Clear();
+                    DropSim.RestMain(seconds);
                     break;
                 }
 
@@ -745,6 +747,7 @@ namespace WeatherSurfaces
             // No grid within reach: nothing is worked out, and nothing need be remembered but how much rain has fallen (above). The next glass to come
             // within reach begins as wet as that has made it. (The drops were left as they were for half a minute, then thrown away, and the next
             // window began dry and filled while one looked at it.)
+            if (!found) DropSim.RestMain(seconds);
             if (!found && DropSim.Main.Grid != 0)
             {
                 PaneShadow.Rest();

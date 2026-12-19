@@ -196,6 +196,7 @@ namespace WeatherSurfaces
             public ShaderResourceView View;
             public long Grid;
             public int Frame;
+            public float IdleSeconds;
             public readonly float[] FadeDebt, Waited, StepSeconds, FadeSteps;
             public readonly bool[] Stepped;     // per map: worked out at this step
             public readonly bool[] Wipe;        // per map: its picture is to be cleared before anything is drawn in it
@@ -388,6 +389,7 @@ float4 PSRub(DropOut i) : SV_Target
                 }
 
                 _set = set;
+                set.IdleSeconds = 0f;
                 if (set.Maps == null)
                     CreateMaps(device);
 
@@ -1582,35 +1584,43 @@ float4 PSRub(DropOut i) : SV_Target
             }
         }
 
+        // Render thread only, before geometry is recorded. Call only once the existing
+        // simulation has stopped displaying this set. Keep the other set, the weather's
+        // accumulated wetness, and the shared drawing state intact. Pauses do not count.
+        internal static void RestMain(float seconds) => RestMaps(_main, seconds);
+        internal static void RestVisor(float seconds) => RestMaps(_visor, seconds);
+
+        private static void RestMaps(Set set, float seconds)
+        {
+            if (set?.Maps == null || seconds <= 0f) return;
+            set.IdleSeconds += seconds;
+            if (set.IdleSeconds < 120f) return;
+
+            long size = (long)set.Resolution * set.Resolution * set.MapCount * 4;
+            ReleaseMaps(set);
+            if (PerfTrace.On) PerfTrace.Put("water_freed", set.Name, size);
+        }
+
+        private static void ReleaseMaps(Set set)
+        {
+            if (set == null) return;
+            set.IdleSeconds = 0;
+            Dispose(ref set.View);
+            if (set.Targets != null)
+            {
+                for (int i = 0; i < set.Targets.Length; i++)
+                    Dispose(ref set.Targets[i]);
+                set.Targets = null;
+            }
+            Dispose(ref set.Maps);
+        }
+
         public static void Release()
         {
-            foreach (Set set in new[] { _main, _visor })
-            {
-                if (set == null)
-                    continue;
-                ShaderResourceView view = set.View;
-                set.View = null;
-                Dispose(ref view);
-                if (set.Targets != null)
-                {
-                    for (int i = 0; i < set.Targets.Length; i++)
-                        Dispose(ref set.Targets[i]);
-                    set.Targets = null;
-                }
-
-                Dispose(ref set.Maps);
-            }
-
+            ReleaseMaps(_main);
+            ReleaseMaps(_visor);
+            if (_set != _main && _set != _visor) ReleaseMaps(_set);
             Dispose(ref _sampler);
-            if (_set?.Targets != null)
-            {
-                for (int i = 0; i < _set.Targets.Length; i++)
-                    Dispose(ref _set.Targets[i]);
-                _set.Targets = null;
-            }
-
-            if (_set != null)
-                Dispose(ref _set.Maps);
             Dispose(ref _flatBuffer);
             Dispose(ref _instanceBuffer);
             Dispose(ref _vsFlat);
