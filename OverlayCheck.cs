@@ -1291,6 +1291,7 @@ namespace WeatherSurfaces
                 Overlay one_ = Keep(held, Make(now)), other = against != null ? Keep(held, Make(was)) : null, quiet = against != null ? Keep(held, Make(asWas)) : null;
                 if (other != null)
                     other.NoHeights = !against.Contains("ws_flat");
+                bool oldDrops = other != null && !against.Contains("float WS_RainLess(");
                 foreach (View view in Views)
                 {
                     view.Surfaces = new Target[6];
@@ -1372,12 +1373,15 @@ namespace WeatherSurfaces
                             Draw(other, test, view);
                             otherSheet[n] = other.Shown;
 
-                            // (One more thing is new on purpose: a pane that meets less of the rain than another along its axis shows fewer drops. It is left out
-                            // of what is compared, by giving no height for the tallest drop: see WS_RainLess.)
-                            constants[ShelterFeed.FlowIndex + 3] = 0f;
-                            Give(_extraBuffer, constants);
-                            if (test.Must == Must.BeSame)
-                                Draw(one_, test, view);
+                            // Only the historical overlay lacks per-pane thinning. A current reference
+                            // must get the same tallest-drop height as the candidate, even in a self-test.
+                            if (oldDrops)
+                            {
+                                constants[ShelterFeed.FlowIndex + 3] = 0f;
+                                Give(_extraBuffer, constants);
+                                if (test.Must == Must.BeSame)
+                                    Draw(one_, test, view);
+                            }
                             // (With only rain about, as it is, on everything but the ground. And in any case all of it, with the two things
                             // put back that are new on purpose: what the specks go by, and which way is up on ground that is some way off.)
                             if (test.Must == Must.BeSame)
