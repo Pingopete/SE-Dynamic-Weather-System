@@ -1,0 +1,54 @@
+// Run with node tools/check-perf-report.js. All data stay in memory.
+"use strict";
+
+const { analyse, format } = require("./perf-report.js");
+function check(ok, reason) { if (!ok) throw Error(reason); }
+const header = "elapsed_ms\tframe\tthread\tkind\tname\ta\tb\tc\td\te\tf";
+const row = (id, kind, name, ...values) => [1, id, 2, kind, name, ...values, ...Array(6 - values.length).fill("")].join("\t");
+const run = rows => analyse(async visit => rows.forEach(visit));
+
+async function test() {
+    const rows = [header, row(1, "start", "test"), row(1, "frame", "f", 20, 1, 1, 0, 0),
+        row(2, "frame", "f", 900, 9, 7, 0, 0), row(2, "mark", "flight"), row(2, "gpu", "cloud", 900),
+        row(3, "frame", "f", 15, 1.5, 1, 0, 0), row(4, "frame", "f", 45, 2, 8, 1, 1),
+        row(4, "cpu", "rain", 2), row(4, "cpu", "rain", 3), row(4, "planner", "p", 1, 2, 3, 4, 51, 6),
+        row(4, "node_limit", "n"), row(4, "cut", "c"), row(4, "maps", "m", 3, 101),
+        row(4, "memory", "bytes", 2097152), row(4, "view", "v", 1900, 60000, 45, 3840, 2160),
+        row(4, "direction", "d", 0, 1, 0, -0.5), row(5, "mark", "flight"), row(6, "frame", "f", 12, 1, 8, 1, 1),
+        row(6, "missing", "GPU span not ready"), row(6, "missing", "GPU clock disjoint"),
+        row(1, "gpu", "cloud", 7), row(3, "gpu", "cloud", 4), row(3, "gpu", "cloud", 1),
+        row(3, "detail", "light", 3), row(3, "detail", "finish", 2), row(4, "gpu", "cloud", 9),
+        row(6, "end", "stop", 0)];
+    const result = await run(rows);
+    const [first, flight, last] = result.groups;
+    const metric = key => flight.samples.get(key);
+    check(result.groups.length === 3 && result.unpaired === 1 && flight.n === 2, "boundary frames");
+    check(first.samples.get("GPU    cloud").p50 === 7 && last.occurrence === 2, "late answers and repeated labels");
+    check(metric("Frame  interval").p50 === 30 && metric("Frame  interval").p95 === 45, "frame statistics");
+    check(metric("GPU    cloud").sum === 14 && metric("GPU    cloud").p50 === 7, "parent sums");
+    check(metric("Part   light").sum === 3 && metric("Call   rain").n === 2, "detail and CPU calls");
+    check(metric("MiB    plugin GPU memory").max === 2 && flight.maps.size === 1, "memory and map refresh");
+    check(flight.gcHitches === 1 && flight.gc[0] === 7 && flight.gcSamples === 1, "collection counts");
+    check(metric("Count  nodes visited").max === 51 && flight.cuts.size === 1 && flight.limits.size === 1, "planner");
+    check(last.missing.size === 1 && last.missingEvents === 2 && !last.samples.has("GPU    cloud"), "gaps stay unknown");
+
+    const changed = rows.map(line => line.replace("gpu\tcloud\t9\t", "gpu\tcloud\t6\t").replace("3840\t2160", "2560\t1440"));
+    const report = format(await run(changed), result);
+    check(!report.includes("Part   finish") && report.includes("settings differ") && report.includes("-1.500    -3.000  GPU    cloud"), "comparison");
+    check(report.includes("#4 | 45.00 ms | 1900 m | -30 deg pitch | GC | planner cut | node limit"), "slow frame context");
+    check(report.includes("largest CPU call 3.00 ms rain | largest GPU pass 6.00 ms cloud"), "slow frame timings");
+    const interrupted = await run(rows.slice(0, -1).concat("truncated"));
+    check(interrupted.bad === 1 && format(interrupted).includes("no end row"), "incomplete recording");
+    const lost = await run(rows.slice(0, -1).concat(row(6, "end", "size limit", 32)));
+    check(format(lost).includes("32 dropped"), "dropped events");
+    const long = [header];
+    for (let i = 1; i <= 100; i++) long.push(row(i, "frame", "f", i));
+    const intervals = (await run(long)).groups[0].samples.get("Frame  interval");
+    check(intervals.p50 === 50.5 && intervals.p95 === 95, "nearest-rank P95");
+    let rejected = false;
+    try { await run(["wrong file"]); } catch { rejected = true; }
+    check(rejected, "header validation");
+    console.log("PERFORMANCE REPORT CHECK PASSED");
+}
+
+test().catch(error => { console.error(error); process.exitCode = 1; });

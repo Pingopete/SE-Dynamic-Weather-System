@@ -1,0 +1,273 @@
+// Usage: node tools/perf-report.js flight.tsv [candidate.tsv]
+// Read locally. No game, graphics device or third-party packages needed.
+"use strict";
+
+const header = "elapsed_ms\tframe\tthread\tkind\tname\ta\tb\tc\td\te\tf";
+const numeric = value => value !== "" && Number.isFinite(+value) ? +value : NaN;
+const safe = value => value.replace(/[\x00-\x1f\x7f-\x9f]/g, " ");
+const count = n => Number.isSafeInteger(n) && n >= 0;
+
+function section(label, occurrence) {
+    return {
+        label, occurrence, n: 0, hitches: 0, gcHitches: 0, gcSamples: 0, gc: [0, 0, 0],
+        gpu: new Set(), missing: new Set(), missingEvents: 0, cuts: new Set(), limits: new Set(), maps: new Set(),
+        samples: new Map(), config: new Set(), timings: new Map(), slowest: new Map()
+    };
+}
+
+function sample(group, label, value) {
+    if (!Number.isFinite(value)) return;
+    let values = group.samples.get(label);
+    if (!values) group.samples.set(label, values = []);
+    values.push(value);
+}
+
+function summary(values) {
+    values.sort((a, b) => a - b);
+    const n = values.length, middle = n >> 1;
+    return { n, sum: values.reduce((a, b) => a + b, 0),
+        p50: n % 2 ? values[middle] : (values[middle - 1] + values[middle]) / 2,
+        p95: values[Math.ceil(n * 0.95) - 1], max: values[n - 1] };
+}
+
+// Pass one indexes completed frames. Marks can arrive before or after the frame row.
+// Exclude the boundary frame, since it may contain work from both sides of a mark.
+async function analyse(read) {
+    const frames = new Map(), marks = [], groups = [], seen = new Map();
+    const result = { groups, end: null, bad: 0, start: false, unpaired: 0 };
+    let lines = 0;
+    await read(line => {
+        if (!lines++) {
+            if (line.replace(/^\uFEFF/, "") !== header) throw Error("Unexpected flight TSV header");
+            return;
+        }
+        const row = line.split("\t"), id = numeric(row[1]), kind = row[3];
+        if (row.length !== 11 || !count(id) || !kind) { result.bad++; return; }
+        const a = numeric(row[5]);
+        if (kind === "start") result.start = true;
+        if (kind === "end" && count(a)) result.end = { reason: safe(row[4]), dropped: a };
+        if (kind === "mark") marks.push({ id, name: safe(row[4]) });
+        if (kind !== "frame") return;
+        if (!(a > 0) || frames.has(id)) { result.bad++; return; }
+        frames.set(id, { ms: a, hooks: numeric(row[6]), gc: row.slice(7, 10).map(numeric) });
+    });
+    if (!frames.size) throw Error("No complete frame intervals found");
+    marks.sort((a, b) => a.id - b.id);
+    function open(name) {
+        const nth = (seen.get(name) || 0) + 1;
+        seen.set(name, nth);
+        const group = section(name, nth);
+        groups.push(group);
+        return group;
+    }
+    let group = open(null), m = 0, previousId = -2, previous;
+    for (const id of [...frames.keys()].sort((a, b) => a - b)) {
+        while (m < marks.length && marks[m].id < id) group = open(marks[m++].name);
+        if (m < marks.length && marks[m].id === id) { frames.delete(id); continue; }
+        const f = frames.get(id);
+        group.n++;
+        sample(group, "Frame  interval", f.ms);
+        sample(group, "CPU    render hooks", f.hooks);
+        const slow = f.ms >= 1000 / 30;
+        if (slow) group.hitches++;
+        let gc;
+        if (previousId === id - 1 && previous.group === group &&
+            f.gc.every((v, i) => count(v) && count(previous.gc[i]) && v >= previous.gc[i])) {
+            group.gcSamples++;
+            let changed = false;
+            for (let k = 0; k < 3; k++) {
+                const diff = f.gc[k] - previous.gc[k];
+                group.gc[k] += diff;
+                if (diff) changed = true;
+            }
+            gc = changed;
+            if (slow && changed) group.gcHitches++;
+        }
+        const worst = group.slowest;
+        if (worst.size < 3 || f.ms > Math.min(...Array.from(worst.values(), v => v.ms))) {
+            worst.set(id, { id, ms: f.ms, hooks: f.hooks, gc });
+            if (worst.size > 3) {
+                let best;
+                for (const frame of worst.values()) if (!best || frame.ms < best.ms) best = frame;
+                worst.delete(best.id);
+            }
+        }
+        previousId = id;
+        previous = { group, gc: f.gc };
+        frames.set(id, group);
+    }
+    // Pass two uses source frame IDs, never the order in which queries returned.
+    // Keep CPU calls separate. Only like-named GPU spans are combined per frame.
+    await read(line => {
+        const row = line.split("\t");
+        if (row.length !== 11) return;
+        const id = numeric(row[1]), kind = row[3], g = frames.get(id);
+        if (!g) {
+            if (kind === "gpu" || kind === "detail") result.unpaired++;
+            return;
+        }
+        const a = numeric(row[5]), b = numeric(row[6]), c = numeric(row[7]);
+        const spike = g.slowest.get(id);
+        switch (kind) {
+            case "gpu":
+            case "detail": {
+                if (!(a >= 0)) { result.bad++; g.missing.add(id); break; }
+                const key = (kind === "gpu" ? "GPU    " : "Part   ") + safe(row[4]);
+                let spans = g.timings.get(key);
+                if (!spans) g.timings.set(key, spans = new Map());
+                spans.set(id, (spans.get(id) || 0) + a);
+                if (kind === "gpu") g.gpu.add(id);
+                break;
+            }
+            case "cpu":
+            case "update":
+                if (a >= 0) {
+                    sample(g, (kind === "cpu" ? "Call   " : "Update ") + safe(row[4]), a);
+                    if (spike && kind === "cpu" && (!spike.call || a > spike.call.ms))
+                        spike.call = { name: safe(row[4]), ms: a };
+                } else result.bad++;
+                break;
+            case "planner":
+                sample(g, "Plan   walk", a);
+                sample(g, "Plan   choose", b);
+                sample(g, "Plan   records", c);
+                sample(g, "Count  nodes visited", numeric(row[9]));
+                break;
+            case "cut": g.cuts.add(id); break;
+            case "node_limit": g.limits.add(id); break;
+            case "missing": g.missingEvents++; g.missing.add(id); break;
+            case "maps":
+                if (a > 0) g.maps.add(id);
+                sample(g, "Count  domes", b);
+                break;
+            case "view":
+                if (spike) spike.alt = a;
+                sample(g, "Metres altitude", a);
+                if (c >= 0) sample(g, "m/s    speed", c);
+                g.config.add(safe(row[8] + "x" + row[9]));
+                break;
+            case "direction":
+                if (spike) spike.up = numeric(row[8]);
+                break;
+            case "drawing":
+                g.config.add("scale " + a + ", reach " + b + ", fixed km " + c +
+                    ", split " + numeric(row[8]) + ", debug " + numeric(row[9]) + ", air width " + numeric(row[10]));
+                break;
+            case "settings":
+                g.config.add("detail " + a + ", edges " + b + ", sky looks " + c +
+                    ", fill " + numeric(row[8]) + ", lattice " + numeric(row[9]) + ", air sheets " + numeric(row[10]));
+                break;
+            case "memory":
+                if (a >= 0) sample(g, "MiB    plugin GPU memory", a / 1048576);
+                break;
+        }
+    });
+    result.groups = groups.filter(g => g.n);
+    if (!result.groups.length) throw Error("All frames fall on mark boundaries");
+    for (const g of result.groups) {
+        for (const [name, byFrame] of g.timings) {
+            g.samples.set(name, Array.from(byFrame.values()));
+            if (name.startsWith("GPU ")) for (const spike of g.slowest.values()) {
+                const ms = byFrame.get(spike.id);
+                if (ms !== undefined && (!spike.gpu || ms > spike.gpu.ms))
+                    spike.gpu = { name: name.slice(7), ms };
+            }
+        }
+        g.timings.clear();
+        for (const [name, values] of g.samples) g.samples.set(name, summary(values));
+    }
+    return result;
+}
+
+function format(current, before) {
+    const out = [];
+    function notes(run, title) {
+        out.push(title + "  " + (run.end ? run.end.reason + ", " + run.end.dropped + " dropped" : "no end row, incomplete capture")
+            + ", " + run.bad + " invalid rows, " + run.unpaired + " spans outside selected frames");
+        if (!run.start || !run.end || run.end.dropped || run.bad) out.push("Warning - incomplete data. Treat comparisons as provisional.");
+    }
+    if (before) notes(before, "Reference");
+    notes(current, before ? "Candidate" : "Flight");
+    out.push("Times in ms. Parts are inside GPU passes. CPU calls may overlap. Missing rows stay unknown.",
+             "GPU samples count frames reporting each pass. Call and update samples count individual events.");
+    const title = g => g.label === null ? "Unmarked" : g.label + (g.occurrence > 1 ? " #" + g.occurrence : "");
+    const same = (a, b) => a.label === b.label && a.occurrence === b.occurrence;
+    const classes = ["Frame", "GPU", "Part", "CPU", "Call", "Update", "Plan", "Count", "Metres", "m/s", "MiB"];
+    const order = key => classes.indexOf(key.split(" ")[0]);
+    const field = x => x.toFixed(3).padStart(10);
+    function describe(g, prefix) {
+        out.push(prefix + g.n + " frames, " + g.gpu.size + " with GPU data, " + g.missing.size + " with timing gaps (" + g.missingEvents + " missing events)",
+            "  " + g.hitches + " frames at least 33.33 ms, " + g.gcHitches + " coinciding with GC. Gen 0/1/2 changes "
+                + g.gc.join("/") + " across " + g.gcSamples + " consecutive pairs",
+            "  Map refresh frames " + g.maps.size + ", planner cut frames " + g.cuts.size + ", node limit frames " + g.limits.size);
+        if (g.config.size) out.push("  " + [...g.config].slice(0, 6).join(" | ") + (g.config.size > 6 ? " | additional settings" : ""));
+    }
+    for (const g of current.groups) {
+        const old = before && before.groups.find(ref => same(g, ref));
+        out.push("", "[" + title(g) + "]");
+        if (old) describe(old, "Reference  ");
+        else if (before) out.push("No matching reference section.");
+        describe(g, before ? "Candidate  " : "");
+        if (old && (old.config.size !== g.config.size || [...g.config].some(k => !old.config.has(k))))
+            out.push("Warning - resolution or recorded drawing settings differ.");
+        out.push(" Samples    Median       P95      Peak" + (old ? "   Ref N    dMedian      dP95" : "") + "  Measurement");
+        const sorted = [...g.samples].sort(([a, x], [b, y]) => order(a) - order(b) || y.sum - x.sum);
+        for (const [name, s] of sorted) {
+            if (name === "Part   finish") continue; // Tails from unrelated parents cannot be ranked as one pass.
+            const ref = old && old.samples.get(name);
+            let row = String(s.n).padStart(8) + field(s.p50) + field(s.p95) + field(s.max);
+            if (old) row += ref ? String(ref.n).padStart(8) + field(s.p50 - ref.p50) + field(s.p95 - ref.p95)
+                               : "       -         -         -";
+            out.push(row + "  " + name);
+        }
+        out.push("Longest intervals with available readings on the same frame");
+        for (const f of [...g.slowest.values()].sort((a, b) => b.ms - a.ms)) {
+            const at = ["  #" + f.id, f.ms.toFixed(2) + " ms"];
+            if (Number.isFinite(f.alt)) at.push(Math.round(f.alt) + " m");
+            if (Number.isFinite(f.up)) at.push(Math.round(Math.asin(Math.max(-1, Math.min(1, f.up))) * 180 / Math.PI) + " deg pitch");
+            if (f.gc) at.push("GC");
+            if (g.cuts.has(f.id)) at.push("planner cut");
+            if (g.limits.has(f.id)) at.push("node limit");
+            if (g.missing.has(f.id)) at.push("timing gap");
+            if (Number.isFinite(f.hooks)) at.push("render hooks " + f.hooks.toFixed(2) + " ms");
+            if (f.call) at.push("largest CPU call " + f.call.ms.toFixed(2) + " ms " + f.call.name);
+            if (f.gpu) at.push("largest GPU pass " + f.gpu.ms.toFixed(2) + " ms " + f.gpu.name);
+            out.push(at.join(" | "));
+        }
+        if (old) for (const name of old.samples.keys()) {
+            if (name !== "Part   finish" && !g.samples.has(name)) out.push("No candidate samples for " + name);
+        }
+    }
+    if (before) for (const old of before.groups) {
+        if (!current.groups.some(g => same(g, old))) out.push("No candidate section for " + title(old));
+    }
+    return out.join("\n");
+}
+
+async function loadFile(path) {
+    const fs = require("node:fs"), readline = require("node:readline");
+    const start = fs.statSync(path);
+    const data = await analyse(async visit => {
+        const stream = fs.createReadStream(path, { encoding: "utf8" });
+        const input = readline.createInterface({ input: stream, crlfDelay: Infinity });
+        try { for await (const line of input) visit(line); }
+        finally { input.close(); stream.destroy(); }
+    });
+    const finish = fs.statSync(path);
+    if (start.size !== finish.size || start.mtimeMs !== finish.mtimeMs)
+        throw Error("Recording changed while reading. Finish the capture and try again.");
+    return data;
+}
+
+async function main(args) {
+    if (args.length < 1 || args.length > 2)
+        throw Error("Usage - node tools/perf-report.js flight.tsv [candidate.tsv]");
+    const first = await loadFile(args[0]);
+    console.log(args.length === 1 ? format(first) : format(await loadFile(args[1]), first));
+}
+
+module.exports = { analyse, format };
+if (require.main === module) main(process.argv.slice(2)).catch(error => {
+    console.error(error.message);
+    process.exitCode = 1;
+});

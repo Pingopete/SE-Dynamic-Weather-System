@@ -12,6 +12,45 @@ starts with recording off. The last row says why the recording ended and how
 many events were dropped. The writer flushes about five times per second and
 stops around 256 MiB. Treat an absent end row as an interrupted capture.
 
+## Comparing marked flights
+
+Run the report locally with Node.js once a flight has stopped. Pass one
+recording for a breakdown or two in reference and candidate order. The tool
+reads the files twice and prints to the terminal. It does not upload a log.
+
+```powershell
+node tools/perf-report.js "$flight"
+node tools/perf-report.js "$before" "$after"
+node tools/check-perf-report.js
+```
+
+Use the same mark names in both flights. The report matches repeated names
+by occurrence and skips the frame containing a mark. It associates delayed
+GPU answers with their original frame. Within each section it gives the
+median, nearest-rank 95th percentile, peak and sample count. The two-file
+report adds differences in median and P95, calculated as candidate minus
+reference. Negative time differences indicate faster samples. Check the
+number of samples and the drawing settings before comparing.
+
+- **GPU** shows the time for each pass on frames that reported it. Repeated
+  spans of the same name in one frame are added together. A missing pass
+  contributes no sample. An intermittent pass can be costly when it runs.
+- **Part** breaks down GPU passes. The report omits generic `finish` rows
+  because they include tails from different passes. Adding subpass times to
+  parent timings counts work twice.
+- **Call** and **Update** count individual CPU events. They can overlap the
+  render hooks or each other. **Plan** gives the three planner intervals.
+  Timings within each category are ordered by total observed time.
+- The three longest intervals in each section include the largest measured
+  GPU pass and CPU call when available, plus the camera height, pitch and
+  planner limits. A positive pitch looks up. GC flags come from changes
+  in collection counts between consecutive frames. Events on the same frame
+  are leads for investigation. An individual event may have started earlier.
+
+The built-in synthetic check exercises delayed queries, duplicate marks,
+partial captures, missing samples, per-frame sums and comparisons. Real
+recordings can contain private mark names. Keep them out of the repository.
+
 ## Reading a file
 
 Use tab separation and decimal points. Group events by frame. The elapsed time
