@@ -106,7 +106,9 @@ namespace WeatherSurfaces
         // The controls depend on the group and the material. They are rebuilt from Update, never from
         // inside a click, which would pull the list of controls out from under the game's input loop.
         private bool _rebuild;
-        private bool _cloudModeAtLayout;
+        private bool _cloudModeAtLayout, _statusDetails;
+        private int _statusTick;
+        private string _statusCache;
         private int _builtType = -1;
 
         private readonly List<SliderBinding> _sliders = new List<SliderBinding>();
@@ -251,6 +253,7 @@ namespace WeatherSurfaces
             _sliders.Clear();
             _toggles.Clear();
             _readouts.Clear();
+            _statusCache = null;
             _dropdowns.Clear();
 
             float y = -Height * 0.5f + 0.040f;
@@ -1066,6 +1069,9 @@ namespace WeatherSurfaces
                 "Far ground shift off.");
 
             AddSection(ref y, "Status");
+            AddToggle(ref y, "Full diagnostics", () => _statusDetails,
+                v => { _statusDetails = v; _statusCache = null; _rebuild = true; },
+                "Show detailed readings until the menu closes. Warnings stay visible in both views.");
             // A part that stops on an error is tried again by itself twice (see Faults.cs); after that, and at any time
             // before, this starts every stopped part again. What stopped, and why, is in the text below.
             const string retryHint = "Parts stopped by an error. Press to retry.";
@@ -1080,7 +1086,8 @@ namespace WeatherSurfaces
             status.OriginAlign = MyGuiDrawAlignEnum.HORISONTAL_LEFT_AND_VERTICAL_TOP;
             Add(status);
             _readouts.Add(new ReadoutBinding(status, StatusText, wide: WideStatus));
-            y += 0.80f;   // (the status runs to some forty lines; it is last on the page, so it can only push the page longer, never lie over a row)
+            // Warnings can wrap over several lines. Leave room when a system is stopped.
+            y += _statusDetails || Faults.Any ? 0.80f : 0.25f;
         }
 
         // Everything under PRECIPITATION: the rain seen falling from the cloud at a distance, and the wind near the camera.
@@ -1416,7 +1423,19 @@ namespace WeatherSurfaces
             return sb.ToString();
         }
 
-        private static string StatusText()
+        // The menu polls every frame. Assemble these strings at most four times a second.
+        private string StatusText()
+        {
+            int tick = System.Environment.TickCount;
+            if (_statusCache == null || unchecked((uint)(tick - _statusTick)) >= 250u)
+            {
+                _statusCache = ReadStatus(_statusDetails);
+                _statusTick = tick;
+            }
+            return _statusCache;
+        }
+
+        private static string ReadStatus(bool details)
         {
             var sb = new StringBuilder();
             // (First, what the owner most needs to know: a part that has stopped, and a test switch left on.)
@@ -1432,6 +1451,24 @@ namespace WeatherSurfaces
                 sb.AppendLine("Frame feed NOT active; see the game log.");
             if (!ShelterFeed.Ready)
                 sb.AppendLine("Render pass hooks NOT active; only the simple fallback look is drawn.");
+            if (WeatherState.DrawFixed > 0f && WeatherState.CloudDrawNew)
+                sb.AppendLine("Fixed map test active. Move Far map reach to clear it.");
+            if (!details)
+            {
+                var culture = CultureInfo.InvariantCulture;
+                sb.AppendLine(Planets.Line());
+                if (Planets.AirHere && WeatherMap.HereValid)
+                {
+                    sb.Append(WeatherMap.HereWarmth.ToString("0.0", culture)).Append(" C, wind ")
+                        .Append(WeatherState.WindSpeedNow.ToString("0.0", culture)).Append(" m/s");
+                    if (WeatherState.RainHere > 0f)
+                        sb.Append(", ").Append(Materials.Now.Key).Append(" ").Append((WeatherState.RainHere * 100f).ToString("0", culture)).Append("%");
+                    sb.AppendLine();
+                }
+                sb.Append(WeatherState.CloudDrawNew ? "Near and far clouds" : "Classic clouds")
+                    .Append(PerfTrace.On ? "  |  Recording performance" : "  |  Performance recording off");
+                return sb.ToString();
+            }
             sb.AppendLine(Planets.Line());
             sb.AppendLine(PlanetFactors.Line());
             sb.Append("Weather kept with the world: ").AppendLine(WorldStore.Status);
