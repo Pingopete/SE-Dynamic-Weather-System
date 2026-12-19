@@ -128,6 +128,10 @@ namespace WeatherSurfaces
         private sealed class NearRays : IDisposable
         {
             private const int Bins = 192, Late = 4, RainCell = 4;
+            // Read-only inputs to UpdateSubresource and SetShaderResources. The driver copies them on each call.
+            private static readonly int[] EmptySums = new int[64], EmptyBins = new int[Bins];
+            private static readonly int[] EmptyArgs = { 0, 1, 1, 0, 6, 0, 0, 0 };    // zero groups and rows, six corners per row
+            private static readonly ShaderResourceView[] NoInputs = new ShaderResourceView[64];
             private readonly int Widest;                        // how wide the first squares are, pixels
 
             // One picture of the answers: a place for each corner there can be at one spacing.
@@ -438,7 +442,7 @@ namespace WeatherSurfaces
                 if (MapPlaces > 0)
                     _n.Look = new Vector4(_n.Look.X, MapPlaces, 0f, 1f);
                 int dummies = (int)_n.Look.Y, dummyLot = TestNearDummyLot > 0.5f && MapPlaces <= 0 ? _levels.Length - 1 : 0;
-                c.UpdateSubresource(new int[64], _sums);
+                c.UpdateSubresource(EmptySums, _sums);
                 c.PixelShader.SetConstantBuffer(7, _numbers);
                 c.ComputeShader.SetConstantBuffer(7, _numbers);
 
@@ -493,7 +497,6 @@ namespace WeatherSurfaces
                 Lent?.Invoke(c, true);
                 if (lots)
                     Lots(c, dummies, ride);
-                var none = new[] { 0, 1, 1, 0, 6, 0, 0, 0 };        // (groups of rays to compute, 1, 1; how many rays; six corners to a row, how many rows to draw, 0, 0)
                 for (int k = 0; k < _levels.Length && !lots; k++)
                 {
                     Level l = _levels[k], before = k > 0 ? _levels[k - 1] : null;
@@ -519,7 +522,7 @@ namespace WeatherSurfaces
                     Solids(c, TileOf(l.Step * 2));
                     Put(c);
                     // (For proof R1: the first lot begins with the made-up lines of the map's kind; the near rays are put after them.)
-                    c.UpdateSubresource(k == dummyLot && dummies > 0 ? new[] { (dummies + 63) / 64, 1, 1, dummies, 6, 0, 0, 0 } : none, _args);
+                    c.UpdateSubresource(k == dummyLot && dummies > 0 ? new[] { (dummies + 63) / 64, 1, 1, dummies, 6, 0, 0, 0 } : EmptyArgs, _args);
                     See(c, before);
                     To(c, l, true);
                     if (k == dummyLot && dummies > 0)
@@ -553,7 +556,7 @@ namespace WeatherSurfaces
                     {
                         // How far off the cloud is, for the squares to go along with it.
                         See(c, l);
-                        c.UpdateSubresource(new int[Bins], _asked);
+                        c.UpdateSubresource(EmptyBins, _asked);
                         c.ComputeShader.SetUnorderedAccessView(7, _toldTo);
                         c.ComputeShader.Set(_far);
                         c.Dispatch((l.Across + 7) / 8, (l.Down + 7) / 8, 1);
@@ -565,7 +568,7 @@ namespace WeatherSurfaces
                 // Nothing of ours left bound.
                 See(c, null);
                 c.ComputeShader.SetShaderResource(76, null);
-                c.ComputeShader.SetShaderResources(0, new ShaderResourceView[64]);
+                c.ComputeShader.SetShaderResources(0, NoInputs);
                 c.ComputeShader.SetConstantBuffer(7, null);
                 Lent?.Invoke(c, false);
                 c.ComputeShader.Set(null);
@@ -642,7 +645,7 @@ namespace WeatherSurfaces
                 GpuTime.Detail(c, "first rays incl. far");
 
                 // Judged by those, spacing by spacing; the pictures filled as far as they are known, and the rays that are wanted besides put in the list.
-                c.UpdateSubresource(new[] { 0, 1, 1, 0, 6, 0, 0, 0 }, _args);
+                c.UpdateSubresource(EmptyArgs, _args);
                 for (int k = 0; k < _levels.Length; k++)
                 {
                     Level l = _levels[k], before = k > 0 ? _levels[k - 1] : null;
@@ -755,7 +758,7 @@ namespace WeatherSurfaces
             private void Far(DeviceContext c, Level l)
             {
                 See(c, l);
-                c.UpdateSubresource(new int[Bins], _asked);
+                c.UpdateSubresource(EmptyBins, _asked);
                 c.ComputeShader.SetUnorderedAccessView(7, _toldTo);
                 c.ComputeShader.Set(_far);
                 c.Dispatch((l.Across + 7) / 8, (l.Down + 7) / 8, 1);
