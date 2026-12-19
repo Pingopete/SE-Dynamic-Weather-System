@@ -5014,6 +5014,7 @@ float4 PSVolumeCopy(VOut i) : SV_Target
                 NoteBare((float)Math.Min(passed, 0.1));
                 if (InPlanetsSky(Planets.Now))
                 {
+                    RainDrops.TrimIdle(false, false, now);
                     // (Nothing is drawn, and the game's own air is kept out as it is when ours is drawn.)
                     _keptGood = false;
                     _drawnTicks = now;
@@ -5024,6 +5025,7 @@ float4 PSVolumeCopy(VOut i) : SV_Target
                 // (From six of its radii out the game draws the planet's own air and cloud in place of ours: FarPlanets.cs.)
                 if (FarPlanets.Ours <= 0f)
                 {
+                    RainDrops.TrimIdle(false, false, now);
                     Status = "Clouds: not drawn this far out; the game's own air and cloud of the planet are seen.";
                     return;
                 }
@@ -5354,6 +5356,7 @@ float4 PSVolumeCopy(VOut i) : SV_Target
                 // It is the picture already drawn, at its full size, so a puddle shows the clouds as sharply as the sky does.
                 // And for the drops seen falling, which are drawn after it, to bend.
                 bool drips = DripsWanted(device, data), dropping = DropsWanted(device) | drips, mirrored = WeatherState.SkyLight > 0.00001f && WeatherState.SkyMirror > 0.001f, copied = false;
+                RainDrops.TrimIdle(dropping && _falls.W > 0.001f, drips, now);
                 _shownReady = false;
                 if ((mirrored || dropping) && !_shownFailed)
                 {

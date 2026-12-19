@@ -389,6 +389,7 @@ namespace WeatherSurfaces
         private static int _levelsNow;
         private static double _lays;
         private static Frame _last;
+        private static long _idleSince, _particlesIdleSince;
 
         private static string After(string sky) => sky + "\n" + ShaderText.Get("RainDrops.hlsl");
         private static readonly string[] Names = { "PSDropSky:ps_5_0", "CSDropBricks:cs_5_0", "CSDropOrders:cs_5_0", "CSDropPlaces:cs_5_0", "VSDrop:vs_5_0", "PSDrop:ps_5_0", "PSDropWide:ps_5_0" };
@@ -447,23 +448,10 @@ namespace WeatherSurfaces
             }
         }
 
-        // What they are written into: made the first time anything falls, since it is some thirty megabytes.
+        // Shared lighting is also used by edge drips. They need none of the large rain particle buffers.
         private static void Make(Device device)
         {
             _frame = GpuMemory.Made(new Buffer(device, new BufferDescription(sizeof(Frame), ResourceUsage.Default, BindFlags.ConstantBuffer, CpuAccessFlags.None, ResourceOptionFlags.None, 0)), "RainDrops.frame");
-            _counts = GpuMemory.Made(new Buffer(device, new BufferDescription(16, ResourceUsage.Default, BindFlags.UnorderedAccess, CpuAccessFlags.None, ResourceOptionFlags.BufferAllowRawViews, 0)), "RainDrops.counts");
-            _told = GpuMemory.Made(new Buffer(device, new BufferDescription(48, ResourceUsage.Default, BindFlags.UnorderedAccess, CpuAccessFlags.None, ResourceOptionFlags.BufferAllowRawViews | ResourceOptionFlags.DrawIndirectArguments, 0)), "RainDrops.told");
-            _countsInto = new UnorderedAccessView(device, _counts, Raw(4));
-            _toldInto = new UnorderedAccessView(device, _told, Raw(12));
-            _lots = GpuMemory.Made(new Buffer(device, new BufferDescription(LotsMost * 8, ResourceUsage.Default, BindFlags.UnorderedAccess | BindFlags.ShaderResource, CpuAccessFlags.None, ResourceOptionFlags.BufferStructured, 8)), "RainDrops.lots");
-            _lotsInto = new UnorderedAccessView(device, _lots);
-            _lotsView = new ShaderResourceView(device, _lots);
-            _drops = GpuMemory.Made(new Buffer(device, new BufferDescription(DropsMost * DropBytes, ResourceUsage.Default, BindFlags.UnorderedAccess | BindFlags.ShaderResource, CpuAccessFlags.None, ResourceOptionFlags.BufferStructured, DropBytes)), "RainDrops.drops");
-            _dropsInto = new UnorderedAccessView(device, _drops);
-            _dropsView = new ShaderResourceView(device, _drops);
-            _dropsNear = GpuMemory.Made(new Buffer(device, new BufferDescription(NearMost * DropBytes, ResourceUsage.Default, BindFlags.UnorderedAccess | BindFlags.ShaderResource, CpuAccessFlags.None, ResourceOptionFlags.BufferStructured, DropBytes)), "RainDrops.dropsNear");
-            _dropsNearInto = new UnorderedAccessView(device, _dropsNear);
-            _dropsNearView = new ShaderResourceView(device, _dropsNear);
             _skyPicture = GpuMemory.Made(new Texture2D(device, new Texture2DDescription
             {
                 Width = 16, Height = 17, ArraySize = 1, MipLevels = 1, Format = Format.R16G16B16A16_Float,
@@ -493,6 +481,24 @@ namespace WeatherSurfaces
                 RenderTargetWriteMask = ColorWriteMaskFlags.Red | ColorWriteMaskFlags.Green | ColorWriteMaskFlags.Blue,
             };
             _over = new BlendState(device, blend);
+        }
+
+        // Made only when rain or snow is actually searched for: about 60 MiB at the maximum counts.
+        private static void MakeParticles(Device device)
+        {
+            _counts = GpuMemory.Made(new Buffer(device, new BufferDescription(16, ResourceUsage.Default, BindFlags.UnorderedAccess, CpuAccessFlags.None, ResourceOptionFlags.BufferAllowRawViews, 0)), "RainDrops.counts");
+            _told = GpuMemory.Made(new Buffer(device, new BufferDescription(48, ResourceUsage.Default, BindFlags.UnorderedAccess, CpuAccessFlags.None, ResourceOptionFlags.BufferAllowRawViews | ResourceOptionFlags.DrawIndirectArguments, 0)), "RainDrops.told");
+            _countsInto = new UnorderedAccessView(device, _counts, Raw(4));
+            _toldInto = new UnorderedAccessView(device, _told, Raw(12));
+            _lots = GpuMemory.Made(new Buffer(device, new BufferDescription(LotsMost * 8, ResourceUsage.Default, BindFlags.UnorderedAccess | BindFlags.ShaderResource, CpuAccessFlags.None, ResourceOptionFlags.BufferStructured, 8)), "RainDrops.lots");
+            _lotsInto = new UnorderedAccessView(device, _lots);
+            _lotsView = new ShaderResourceView(device, _lots);
+            _drops = GpuMemory.Made(new Buffer(device, new BufferDescription(DropsMost * DropBytes, ResourceUsage.Default, BindFlags.UnorderedAccess | BindFlags.ShaderResource, CpuAccessFlags.None, ResourceOptionFlags.BufferStructured, DropBytes)), "RainDrops.drops");
+            _dropsInto = new UnorderedAccessView(device, _drops);
+            _dropsView = new ShaderResourceView(device, _drops);
+            _dropsNear = GpuMemory.Made(new Buffer(device, new BufferDescription(NearMost * DropBytes, ResourceUsage.Default, BindFlags.UnorderedAccess | BindFlags.ShaderResource, CpuAccessFlags.None, ResourceOptionFlags.BufferStructured, DropBytes)), "RainDrops.dropsNear");
+            _dropsNearInto = new UnorderedAccessView(device, _dropsNear);
+            _dropsNearView = new ShaderResourceView(device, _dropsNear);
         }
 
         private static UnorderedAccessViewDescription Raw(int words)
@@ -538,6 +544,8 @@ namespace WeatherSurfaces
         /// </summary>
         internal static void Find(DeviceContext context)
         {
+            if (_counts == null)
+                MakeParticles(_device);
             ComputeShaderStage card = context.ComputeShader;
             context.ClearUnorderedAccessView(_countsInto, new SharpDX.Mathematics.Interop.RawInt4(0, 0, 0, 0));
             card.SetConstantBuffer(1, _frame);
@@ -618,6 +626,7 @@ namespace WeatherSurfaces
         /// <summary>For pictures outside the game: how many lots of places were looked at and how many drops drawn, of the last frame. (Waits for the card.)</summary>
         internal static int[] Counted(Device device, DeviceContext context)
         {
+            if (_counts == null) return new int[3];      // a drips-only offline picture has no rain buffers
             using (var read = new Buffer(device, new BufferDescription(16, ResourceUsage.Staging, BindFlags.None, CpuAccessFlags.Read, ResourceOptionFlags.None, 0)))
             {
                 context.CopyResource(_counts, read);
@@ -629,18 +638,46 @@ namespace WeatherSurfaces
             }
         }
 
-        /// <summary>Lets go of everything on the card. (Where the camera is in the field is kept.)</summary>
-        internal static void Release()
+        /// <summary>On the render thread, keep a ten-second reserve across short gaps in a shower. Shaders and
+        /// field motion survive; the next rain recreates only its storage. Edge drips keep their shared lighting.</summary>
+        internal static void TrimIdle(bool rain, bool drips, long now)
+        {
+            if (rain) _particlesIdleSince = 0;
+            else if (_counts != null && IdleLongEnough(ref _particlesIdleSince, now)) ReleaseParticles();
+            if (rain || drips) _idleSince = 0;
+            else if (_frame != null && IdleLongEnough(ref _idleSince, now)) ReleaseStorage();
+        }
+
+        private static bool IdleLongEnough(ref long since, long now)
+        {
+            if (since == 0) since = now;
+            return now - since >= 10L * System.Diagnostics.Stopwatch.Frequency;
+        }
+
+        private static void ReleaseStorage()
         {
             Drop(ref _over);
             Drop(ref _skyView); Drop(ref _skyTarget); Drop(ref _skyPicture);
             Drop(ref _wideView); Drop(ref _wideTarget); Drop(ref _widePicture);
+            ReleaseParticles();
+            Drop(ref _frame);
+            _idleSince = 0;
+        }
+
+        private static void ReleaseParticles()
+        {
             Drop(ref _dropsNearView); Drop(ref _dropsNearInto); Drop(ref _dropsNear);
             Drop(ref _dropsView); Drop(ref _dropsInto); Drop(ref _drops);
             Drop(ref _lotsView); Drop(ref _lotsInto); Drop(ref _lots);
             Drop(ref _toldInto); Drop(ref _told);
             Drop(ref _countsInto); Drop(ref _counts);
-            Drop(ref _frame);
+            _particlesIdleSince = 0;
+        }
+
+        /// <summary>Lets go of everything on the card. (Where the camera is in the field is kept.)</summary>
+        internal static void Release()
+        {
+            ReleaseStorage();
             Drop(ref _wide); Drop(ref _draw); Drop(ref _strip); Drop(ref _places); Drop(ref _orders); Drop(ref _bricks); Drop(ref _sky);
             _device = null;
         }

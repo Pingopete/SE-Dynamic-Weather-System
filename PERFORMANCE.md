@@ -51,3 +51,29 @@ itself adds cost. Compare with a separate ordinary timing run if needed.
 
 The offline check in `tools/perf-trace-check.ps1` uses software Direct3D.
 It checks frame alignment and timing sums. It cannot predict hardware cost.
+
+## Idle memory and settings checks
+
+Rain and snow particle storage is allocated only when the renderer searches for
+particles. Edge drips alone need only the shared lighting resources. After ten
+seconds without rain or snow being requested, their buffers (about 60 MiB) are
+released. Shared lighting is released once edge drips have also been absent for
+ten seconds. Shaders and the field's motion remain ready. A shower returning
+after that interval allocates fresh storage; a shorter gap keeps it. Drawing
+rules, particle limits and shaders are unchanged. Driver memory readings may
+lag resource disposal.
+
+The once-a-second settings check compares saved values before formatting any
+text. Changed values still use the same file format and synchronous atomic save;
+this does not remove the cost of writing a genuinely changed setting. Failed
+writes remain eligible for retry.
+
+`python tools/perf-maintenance-check.py` needs Python 3 and the .NET 8 SDK
+(`--dotnet <path>` selects another SDK executable). It compiles the actual settings
+source against fixture definitions, checks save/restore and failed-write retry,
+and measures allocations for unchanged checks. It compiles the rain lifetime
+methods with disposable stand-ins to check the grace period and cleanup. It also
+parses the C# sources. It does not build the plugin against the game, use Direct3D,
+or establish visual equivalence or FPS gains. On Windows, build the plugin and
+run `tools/settings-check.ps1 -RefDll <previous build>`, then use the existing
+falling-drops and GPU-memory checks and a dry/rain/drips/dry in-game transition.

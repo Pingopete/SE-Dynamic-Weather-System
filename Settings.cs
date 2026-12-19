@@ -328,7 +328,9 @@ namespace WeatherSurfaces
             }
 
             public bool Same(in SavedValue other) =>
-                _number.Equals(other._number) && _whole == other._whole && _words == other._words;
+                // Signed zero can produce different text on some runtimes; compare without allocating.
+                BitConverter.DoubleToInt64Bits(_number) == BitConverter.DoubleToInt64Bits(other._number)
+                && _whole == other._whole && _words == other._words;
 
             public string Format(SettingKind kind)
             {
