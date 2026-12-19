@@ -369,6 +369,9 @@ public static class WsSettingsCheck
         }
 
         Dictionary<string, object> freshOld = old.Capture();
+        CheckIdle(old, file);
+        CheckIdle(now, file);
+        old.Put(freshOld); now.Put(fresh);
         // (Names this build has added: this build writes them and the reference does not, and that is the other difference
         // allowed. Whether each does what a setting should is asked at the end.)
         var written = new HashSet<string>(StringComparer.Ordinal);
@@ -599,6 +602,29 @@ public static class WsSettingsCheck
         Dictionary<string, object> after = now.Capture();
         foreach (string key in common) if (!Same(was[key], after[key])) return true;
         return false;
+    }
+
+    // This runs only after both paths have been checked against the scratch folder.
+    static void CheckIdle(Side side, string file)
+    {
+        var save = (Action)Delegate.CreateDelegate(typeof(Action), side.SaveNow);
+        save();
+        if (!File.Exists(file) || File.ReadAllText(file) != side.Text()) { Fault(side.Name + " initial save mismatch"); return; }
+        for (int n = 0; n < 10; n++) save();
+        DateTime stamp = File.GetLastWriteTimeUtc(file);
+        var watch = System.Diagnostics.Stopwatch.StartNew();
+        for (int n = 0; n < 1000; n++) save();
+        watch.Stop();
+        Say(side.Name + " unchanged settings, microseconds per check " +
+            (watch.Elapsed.TotalMilliseconds).ToString("0.00", CultureInfo.InvariantCulture));
+        if (File.GetLastWriteTimeUtc(file) != stamp) Fault(side.Name + " rewrote unchanged settings");
+        foreach (string pair in new[] { "drawDetail=0.625", "skyFillLooks=0", "visorDirt=offline.jpg", "drawDetail=1" })
+        {
+            string[] parts = pair.Split('=');
+            side.Apply.Invoke(null, new object[] { parts[0], parts[1] });
+            save();
+            if (File.ReadAllText(file) != side.Text()) Fault(side.Name + " missed " + pair);
+        }
     }
 
     static byte[] Written(Side side, string file)

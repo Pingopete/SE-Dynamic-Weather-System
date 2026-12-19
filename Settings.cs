@@ -69,6 +69,7 @@ namespace WeatherSurfaces
                         + (WeatherState.AirGrid ? "" : " Air grid;") + " an earlier build switched these off by itself after an error. If that was not your choice, switch them on again in the menu.");
 
                 _lastWritten = Serialize();
+                _checkedValues = false;
             }
             catch (Exception ex)
             {
@@ -198,13 +199,30 @@ namespace WeatherSurfaces
         {
             try
             {
-                string text = Serialize();
-                if (text == _lastWritten)
-                    return;
-
-                Directory.CreateDirectory(ShaderInstaller.DataDir);
-                Put(text);
-                _lastWritten = text;
+                // Poll the actual values, including changes made outside the menu. Only
+                // format the file when something changed, using the same captured values.
+                bool changed = !_checkedValues || _lastWritten == null;
+                _checkedValues = false; // any failure must retry, including a failed disk flush
+                if (_values == null) _values = new SavedValue[Table.Count];
+                for (int i = 0; i < Table.Count; i++)
+                {
+                    SettingDef def = Table[i];
+                    if (!def.Saved) continue;
+                    var next = new SavedValue(def);
+                    if (!changed && !next.Same(_values[i])) changed = true;
+                    _values[i] = next;
+                }
+                if (changed)
+                {
+                    string text = WriteValues(_values);
+                    if (text != _lastWritten)
+                    {
+                        Directory.CreateDirectory(ShaderInstaller.DataDir);
+                        Put(text);
+                        _lastWritten = text;
+                    }
+                }
+                _checkedValues = true;
             }
             catch (Exception ex)
             {
@@ -272,33 +290,60 @@ namespace WeatherSurfaces
         }
 
         /// <summary>The whole settings file as text: a line for each saved setting, in the table's order.</summary>
-        private static string Serialize()
+        private static string Serialize() => WriteValues(null);
+
+        private static string WriteValues(SavedValue[] values)
         {
             var sb = new StringBuilder();
-            foreach (SettingDef def in Table)
+            for (int i = 0; i < Table.Count; i++)
+            {
+                SettingDef def = Table[i];
                 if (def.Saved)
-                    sb.Append(def.Key).Append('=').AppendLine(Written(def));
-
+                    sb.Append(def.Key).Append('=').AppendLine(values == null ? Written(def) : values[i].Format(def.Kind));
+            }
             return sb.ToString();
         }
 
-        // A setting's value as it is written in the file.
-        private static string Written(SettingDef def)
+        private static bool _checkedValues;
+        private static SavedValue[] _values;
+
+        // All saved fields are a number, a whole value or text. Use the same
+        // getters and formatting for presets, the normal save and the idle check.
+        private readonly struct SavedValue
         {
-            switch (def.Kind)
+            private readonly float _number;
+            private readonly int _whole;
+            private readonly string _words;
+
+            public SavedValue(SettingDef def) : this()
             {
-                case SettingKind.Number:
-                    return Text((def.WriteNumber ?? def.GetNumber)());
-                case SettingKind.Switch:
-                    return def.GetSwitch() ? "1" : "0";
-                case SettingKind.Whole:
-                    return def.GetWhole().ToString(CultureInfo.InvariantCulture);
-                case SettingKind.Material:
-                    return Materials.Of(def.GetWhole()).Key;
-                default:
-                    return def.GetWords() ?? "";
+                switch (def.Kind)
+                {
+                    case SettingKind.Number: _number = (def.WriteNumber ?? def.GetNumber)(); break;
+                    case SettingKind.Switch: _whole = def.GetSwitch() ? 1 : 0; break;
+                    case SettingKind.Whole:
+                    case SettingKind.Material: _whole = def.GetWhole(); break;
+                    default: _words = def.GetWords() ?? ""; break;
+                }
+            }
+
+            public bool Same(in SavedValue other) =>
+                _number.Equals(other._number) && _whole == other._whole && _words == other._words;
+
+            public string Format(SettingKind kind)
+            {
+                switch (kind)
+                {
+                    case SettingKind.Number: return Text(_number);
+                    case SettingKind.Switch: return _whole != 0 ? "1" : "0";
+                    case SettingKind.Whole: return _whole.ToString(CultureInfo.InvariantCulture);
+                    case SettingKind.Material: return Materials.Of(_whole).Key;
+                    default: return _words;
+                }
             }
         }
+
+        private static string Written(SettingDef def) => new SavedValue(def).Format(def.Kind);
 
         private static string Text(float value)
         {
