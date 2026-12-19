@@ -990,7 +990,8 @@ namespace WeatherSurfaces
                     }
                     if (all > 0 && Count + 4 <= MostLeaves)
                     {
-                        for (int k = 0; k < 4; k++) { Node ch = kids[k]; Put(ch.Key, ch, ch.Shot, 1, all); }
+                        // Each remaining child needs one record before a fade can spend a second.
+                        for (int k = 0; k < 4; k++) { Node ch = kids[k]; Put(ch.Key, ch, ch.Shot, 1, all, 3 - k); }
                         continue;
                     }
                 }
@@ -1026,11 +1027,11 @@ namespace WeatherSurfaces
             if (u < 1) for (int k = first; k < Count; k++) Leaves[k].Ripe *= (float)u;
         }
 
-        private void Put(long key, Node n, Shot s, int kind, double good)
+        private void Put(long key, Node n, Shot s, int kind, double good, int reserve = 0)
         {
             s.Seen = _frame;
             double since = _v.Time - s.Taken;
-            if (s.Was != null && since < ComeIn && Count + 2 <= MostLeaves)
+            if (s.Was != null && since < ComeIn && Count + 2 + reserve <= MostLeaves)
             {
                 float w = (float)(since / ComeIn);
                 s.Was.Seen = _frame;
@@ -1264,6 +1265,30 @@ namespace WeatherSurfaces
             Must(!limited.CanVisit() && !limited.CanVisit() && limited.Cuts == 1, "node cap stops before the next child, counted once");
             var expired = new MapPlan { _cutAt = 0, Walked = 32 };
             Must(!expired.CanVisit() && expired.Cuts == 1, "deadline stops even a cached walk");
+
+            // A missing parent can be drawn from four children, all halfway through a fade.
+            // Only the spare records may be spent on the children's older photographs.
+            var crowded = new MapPlan { _w = 0.001, _v = new View { Time = ComeIn * 0.5 } };
+            Node parent = crowded.NodeOf(KeyOf(true, 4, 5, 16, 16));
+            for (int k = 0; k < 4; k++)
+            {
+                Node child = crowded.Kid(parent, k);
+                var old = new Shot { Key = child.Key, Node = child, TileAt = k + 4, Taken = -1 };
+                child.Shot = new Shot { Key = child.Key, Node = child, TileAt = k, Was = old };
+            }
+            var blank = new Want { Node = new Node() };
+            for (int room = 4; room <= 8; room++)
+            {
+                crowded._want.Clear();
+                while (crowded._want.Count < MostLeaves - room) crowded._want.Add(blank);
+                crowded._want.Add(new Want { Key = parent.Key, Node = parent, Dirs = true, Dist = 10000 });
+                crowded.Lay();
+                var weights = new float[4];
+                for (int i = MostLeaves - room; i < crowded.Count; i++)
+                    weights[crowded.Leaves[i].TileAt & 3] += crowded.Leaves[i].Weight;
+                Must(crowded.Count == MostLeaves && Array.TrueForAll(weights, w => w == 1f),
+                    "four children keep full coverage while fading with " + room + " records left");
+            }
 
             // Reproject the outer ray of a 10 km cloud as MapHere does. The camera
             // travels 50 m relative to the cloud on each axis between photographs.
