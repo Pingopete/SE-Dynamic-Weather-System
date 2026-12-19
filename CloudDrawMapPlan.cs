@@ -1289,6 +1289,22 @@ namespace WeatherSurfaces
             Must(still.Judge(shot, leaf, false, 90000, out _) > Wanted,
                 "turning distance flattening back on refreshes old photographs");
 
+            int reuseMask = 0;
+            for (int turn = 0; turn < 8; turn++)
+                if (CloudMaps.CanReuseFine(turn, true, 0.05, 1.0, 0f, 3200f))
+                    reuseMask |= 1 << turn;
+            Must(reuseMask == ((1 << 2) | (1 << 6)), "steady cadence halves fine rebuilds and preserves outer updates");
+            Must(CloudMaps.CanReuseFine(2, true, 0.1, 1.0, 6.25f * 6.25f, 3200f) &&
+                !CloudMaps.CanReuseFine(2, true, 0.05, 1.0, 40f, 3200f) &&
+                !CloudMaps.CanReuseFine(2, true, 0.05, 1.0, 10f, 1600f),
+                "fine reuse stops at half a texel for each map size");
+            Must(!CloudMaps.CanReuseFine(6, false, 0.05, 1.0, 0f, 3200f) &&
+                !CloudMaps.CanReuseFine(6, true, 0.101, 1.0, 0f, 3200f) &&
+                !CloudMaps.CanReuseFine(6, true, -0.01, 1.0, 0f, 3200f) &&
+                !CloudMaps.CanReuseFine(6, true, 0.05, 2.0, 0f, 3200f) &&
+                !CloudMaps.CanReuseFine(6, true, double.NaN, 1.0, 0f, 3200f),
+                "changed inputs, old maps, clock jumps and fast weather keep the fine rebuild");
+
             said.Add(faults == 0 ? "MAP PLAN CHECK PASSED" : "MAP PLAN CHECK FAILED (" + faults + ")");
             return said.ToArray();
         }

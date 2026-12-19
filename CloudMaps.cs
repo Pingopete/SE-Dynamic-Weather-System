@@ -21,8 +21,8 @@ namespace WeatherSurfaces
     /// Shaders\CloudShape.hlsl reads them). They are drawn from the domes of the cells (CloudCells.cs), which are carried on and
     /// grown from frame to frame by the card itself.
     ///
-    /// The smallest square is drawn every frame and one of the others in its turn; what was drawn a few frames ago is read
-    /// where the wind has carried it since. All of them are drawn at once where the weather runs fast, when a new square is needed and for the checks.
+    /// The smallest square is drawn every other frame, or every fourth in steady views. The others take turns in between.
+    /// Older squares are read where the wind has carried them since. Fast weather can force extra draws.
     ///
     /// Render thread only. An error is the caller's to catch (Faults.cs); Release lets go of everything.
     /// </summary>
@@ -178,6 +178,10 @@ namespace WeatherSurfaces
         private static float _half, _outward, _baseRef, _above;     // (_above: how high the camera is over the lowest clouds, metres)
         private static double _clock;
         private static int _turn;
+        // Inputs at the last actual draw of the innermost square. Keep these fixed during reuse.
+        private static Vector3 _fineFoot;
+        private static float _fineHeight, _fineOutward, _fineTrail, _fineLift;
+        private static long _fineInterval, _fineEven;
         private static bool _good;
 
         /// <summary>True when there are maps to be read: all five squares have been drawn since the last Release.</summary>
@@ -236,6 +240,16 @@ namespace WeatherSurfaces
                 into.Add(new[] { Text, one.Split(':')[0], one.Split(':')[1] });
         }
 
+        // Pay for at least one fine rebuild in four frames, leaving every outer turn alone.
+        // At stock size, half a texel is 6.25 m. Test total displacement since the draw,
+        // including vertical motion, and cap age in weather seconds even at low frame rates.
+        internal static bool CanReuseFine(int turn, bool same, double age, double rate, float moveSquared, float half)
+        {
+            float limit = half / Texels;
+            return (turn & 3) == 2 && same && age >= 0.0 && age <= 0.1 && rate >= 0.0 && rate <= 1.001
+                && moveSquared <= limit * limit;
+        }
+
         // ---- each frame -----------------------------------------------------------------------------------------------
 
         /// <summary>
@@ -275,15 +289,28 @@ namespace WeatherSurfaces
                 Slab(view, big);
                 float since = (float)MathHelper.Clamp(_clock - _shown.From, 0.0, 1.25 * (_shown.To - _shown.From));
 
-                // Which squares to draw: the smallest, and one more; or all.
+                // Which squares to draw this frame.
                 // (All too when the height that the bases are kept less has changed: what was drawn with the old one would be read with the new.)
                 // Keep the floor and the domes on the same fade as the walk when the slider or planet changes.
-                Vector2 fade = FarFade(view.Radius, Resolved.Now.FlatFarCloud);
+                float flat = Resolved.Now.FlatFarCloud;
+                Vector2 fade = FarFade(view.Radius, flat);
                 bool all = wait || other || !_good || _baseRef != held || fade.X != FlatFrom;
-                // (One square a frame: the innermost every other time, the rest in turn between. What has drifted since a square was drawn is made good where it is read, and nothing grows by more than a hand's breadth in eight frames.)
+                // Turns 0 and 4 always refresh the innermost map. Only 2 and 6 can reuse it.
+                // PutNest still advances wind and shear every frame, even on an empty draw mask.
                 _turn = (_turn + 1) % (2 * (Levels - 1));
                 int due = (_turn & 1) == 0 ? 0 : _turn / 2 + 1;
                 _outward = CloudLooks.On ? CloudLooks.Put(Nest, 22, view.Depth) : Bare(view.Depth);
+                bool reused = false;
+                if (due == 0 && !all && Squares[0].Good && _clock >= before)
+                {
+                    bool same = _fineInterval == _shown.Number && _fineEven == _evenOf && _fineOutward == _outward
+                        && _fineTrail == trail && _fineLift == groundLift;
+                    float climb = height - _fineHeight;
+                    float moved = (foot - _fineFoot).LengthSquared() * view.LowGround * view.LowGround + climb * climb;
+                    reused = CanReuseFine(_turn, same, _clock - Squares[0].Drawn, view.Rate, moved, half);
+                    if (reused)
+                        due = -1;
+                }
                 uint draw = 0u;
                 for (int level = 0; level < Levels; level++)
                 {
@@ -295,6 +322,20 @@ namespace WeatherSurfaces
                     Squares[level].Drawn = _clock;
                     Squares[level].Top = Math.Max((_shown.Tops[level] + _shown.TopsGrow[level] * since) * 1.04f + _outward + 40f * big, 0.12f * view.Depth);
                 }
+
+                if ((draw & 1u) != 0)
+                {
+                    _fineFoot = foot;
+                    _fineHeight = height;
+                    _fineInterval = _shown.Number;
+                    _fineEven = _evenOf;
+                    _fineOutward = _outward;
+                    _fineTrail = trail;
+                    _fineLift = groundLift;
+                }
+                if (PerfTrace.On)
+                    PerfTrace.Put("map_policy", "flat_scale,flat_off,reused_l0,age_weather_s",
+                        flat, FlatFadeOff(flat) ? 1 : 0, reused ? 1 : 0, Math.Max(0.0, _clock - Squares[0].Drawn));
 
                 PutNest(context, view, big, before, fade);
                 Draw(context, view, since, draw, ground, groundLift, trail);

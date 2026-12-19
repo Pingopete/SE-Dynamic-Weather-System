@@ -6,11 +6,13 @@ const header = "elapsed_ms\tframe\tthread\tkind\tname\ta\tb\tc\td\te\tf";
 const numeric = value => value !== "" && Number.isFinite(+value) ? +value : NaN;
 const safe = value => value.replace(/[\x00-\x1f\x7f-\x9f]/g, " ");
 const count = n => Number.isSafeInteger(n) && n >= 0;
+const mapPass = "GPU    the maps of the new cloud";
 
 function section(label, occurrence) {
     return {
         label, occurrence, n: 0, hitches: 0, gcHitches: 0, gcSamples: 0, gc: [0, 0, 0],
         gpu: new Set(), missing: new Set(), missingEvents: 0, gaps: new Map(), cuts: new Set(), limits: new Set(), maps: new Map(),
+        reused: new Set(), flat: new Set(), reusedL0: new Set(),
         samples: new Map(), config: new Set(), timings: new Map(), slowest: new Map()
     };
 }
@@ -150,9 +152,23 @@ async function analyse(read) {
                 if (spike && c > 0) spike.discarded = (spike.discarded || 0) + c;
                 break;
             case "maps":
-                if (count(a) && a > 0) g.maps.set(id, (g.maps.get(id) || 0) | a);
+                if (count(a) && a > 0) {
+                    g.maps.set(id, (g.maps.get(id) || 0) | a);
+                    g.reused.delete(id);
+                } else if (a === 0 && !g.maps.has(id)) g.reused.add(id);
                 sample(g, "Count  domes", b);
                 break;
+            case "map_policy": {
+                const age = numeric(row[8]);
+                if (!(a >= 0.25 && a <= 2) || ![0, 1].includes(b) || ![0, 1].includes(c) || !(age >= 0)) {
+                    result.bad++;
+                    break;
+                }
+                g.flat.add(a + "x" + (b ? " (fade off)" : ""));
+                if (c) g.reusedL0.add(id);
+                sample(g, "s      L0 weather age", age);
+                break;
+            }
             case "view":
                 if (spike) spike.alt = a;
                 sample(g, "Metres altitude", a);
@@ -180,7 +196,7 @@ async function analyse(read) {
     for (const g of result.groups) {
         for (const [name, byFrame] of g.timings) {
             g.samples.set(name, Array.from(byFrame.values()));
-            if (name === "GPU    the maps of the new cloud") {
+            if (name === mapPass) {
                 for (const [id, ms] of byFrame) {
                     const mask = g.maps.get(id);
                     if (!mask) continue;
@@ -215,14 +231,19 @@ function format(current, before) {
              "GPU samples count frames reporting each pass. Call and update samples count individual events.");
     const title = g => g.label === null ? "Unmarked" : g.label + (g.occurrence > 1 ? " #" + g.occurrence : "");
     const same = (a, b) => a.label === b.label && a.occurrence === b.occurrence;
-    const classes = ["Frame", "GPU", "Map", "Part", "CPU", "Call", "Update", "Plan", "Count", "Metres", "m/s", "MiB"];
+    const classes = ["Frame", "GPU", "Map", "Part", "CPU", "Call", "Update", "Plan", "Count", "Metres", "m/s", "MiB", "s"];
     const order = key => classes.indexOf(key.split(" ")[0]);
     const field = x => " " + x.toFixed(3).padStart(9);
     function describe(g, prefix) {
         out.push(prefix + g.n + " frames, " + g.gpu.size + " with GPU data, " + g.missing.size + " with timing gaps (" + g.missingEvents + " missing events)",
             "  " + g.hitches + " frames at least 33.33 ms, " + g.gcHitches + " coinciding with GC. Gen 0/1/2 changes "
                 + g.gc.join("/") + " across " + g.gcSamples + " consecutive pairs",
-            "  Map refresh frames " + g.maps.size + ", planner cut frames " + g.cuts.size + ", node limit frames " + g.limits.size);
+            "  Map refresh frames " + g.maps.size + ", map reuse frames " + g.reused.size +
+                ", planner cut frames " + g.cuts.size + ", node limit frames " + g.limits.size);
+        const map = g.samples.get(mapPass);
+        if (map) out.push("  Mean map GPU time " + (map.sum / map.n).toFixed(3) + " ms across " + map.n + " measured frames including reuse");
+        if (g.flat.size) out.push("  Flat far cloud " + [...g.flat].slice(0, 6).join(", ") + (g.flat.size > 6 ? ", ..." : "") +
+            ", L0 rebuilds skipped " + g.reusedL0.size);
         if (g.config.size) out.push("  " + [...g.config].slice(0, 6).join(" | ") + (g.config.size > 6 ? " | additional settings" : ""));
         const gaps = [...g.gaps].sort((a, b) => b[1].size - a[1].size).slice(0, 5);
         if (gaps.length) out.push("  Most frequent gaps by affected frame  " + gaps.map(([key, ids]) => key + " (" + ids.size + ")").join(", "));
@@ -233,7 +254,8 @@ function format(current, before) {
         if (old) describe(old, "Reference  ");
         else if (before) out.push("No matching reference section.");
         describe(g, before ? "Candidate  " : "");
-        if (old && (old.config.size !== g.config.size || [...g.config].some(k => !old.config.has(k))))
+        if (old && (old.config.size !== g.config.size || [...g.config].some(k => !old.config.has(k)) ||
+            (old.flat.size && g.flat.size && (old.flat.size !== g.flat.size || [...g.flat].some(k => !old.flat.has(k))))))
             out.push("Warning - resolution or recorded drawing settings differ.");
         out.push(" Samples    Median       P95      Peak" + (old ? "   Ref N    dMedian      dP95" : "") + "  Measurement");
         const sorted = [...g.samples].sort(([a, x], [b, y]) => order(a) - order(b) || y.sum - x.sum);

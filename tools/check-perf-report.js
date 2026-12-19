@@ -57,6 +57,18 @@ async function test() {
     const group = split.groups[0];
     check(group.samples.get("Map    refresh 0").n === 1 && group.samples.get("Map    refresh 0+2").sum === 1, "map mask");
     check(format(split).includes("0 = 75.0%, 0+2 = 25.0%") && format(split).includes("light (1)"), "time shares and gaps");
+    const policy = "flat_scale,flat_off,reused_l0,age_weather_s";
+    const reuse = await run([header, row(1, "frame", "f", 12), row(2, "frame", "f", 13), row(3, "frame", "f", 14),
+        row(1, "maps", "m", 1), row(2, "maps", "m", 0), row(3, "maps", "m", 0),
+        row(1, "map_policy", policy, 1, 0, 0, 0), row(2, "map_policy", policy, 2, 1, 1, 0.05),
+        row(3, "map_policy", policy, 2, 1, 1, 0.1), row(3, "missing", map),
+        row(2, "gpu", map, 0.25), row(1, "gpu", map, 3), row(1, "gpu", map, 1)]);
+    const reused = reuse.groups[0], compared = format(reuse, split);
+    check(compared.includes("Map refresh frames 1, map reuse frames 2") && compared.includes("0 = 100.0%"), "reuse excluded from refreshes");
+    check(compared.includes("Mean map GPU time 2.125 ms across 2 measured frames") &&
+        compared.includes("Mean map GPU time 2.000 ms across 2 measured frames"), "timed reuse included, missing timer excluded");
+    check(compared.includes("Flat far cloud 1x, 2x (fade off), L0 rebuilds skipped 2") &&
+        reused.samples.get("s      L0 weather age").p50 === 0.05 && !format(split).includes("L0 rebuilds skipped"), "optional map policy");
     let rejected = false;
     try { await run(["wrong file"]); } catch { rejected = true; }
     check(rejected, "header validation");

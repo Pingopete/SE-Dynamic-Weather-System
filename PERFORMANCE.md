@@ -12,6 +12,24 @@ starts with recording off. The last row says why the recording ended and how
 many events were dropped. The writer flushes about five times per second and
 stops around 256 MiB. Treat an absent end row as an interrupted capture.
 
+## Checking the nearest cloud map
+
+Hold a view for 20 seconds with `/ws perf mark steady`, then use
+`/ws perf mark flight` and fly through it. At normal weather speed the
+nearest map can refresh every fourth frame during a steady view. It keeps
+its usual two-frame schedule when the camera has moved more than half a
+map texel since the last draw, the cloud inputs change or the weather
+clock advances too far. Wind and shear still move the map between draws.
+The other levels keep their turns. Compare the mean map time and the
+frame P95 together. A skipped draw saves work but does not shorten the
+draws that remain.
+
+In orbit, the rightmost **Off** position of **Flat far cloud from (x)**
+disables distance flattening. Smaller values scale the fade by planet
+radius. Very small clouds still contribute combined coverage when the
+map cannot resolve them individually. Wait for the distant tiles to
+update before comparing views.
+
 ## Comparing marked flights
 
 Run the report locally with Node.js once a flight has stopped. Pass one
@@ -42,6 +60,9 @@ number of samples and the drawing settings before comparing.
   nearest. A combined update such as 0+2 is listed once. The percentages
   divide timed refresh work among these groups, excluding frames without
   a matching map timer. They are shares of map time only.
+  **Mean map GPU time** averages the whole pass across measured frames,
+  including the cost of reusing maps. A missing timer is never counted as
+  zero. Compare this mean and the sample count at the same view and settings.
 - The report lists the five most frequent gaps by affected frame. A missing
   timestamp can affect several measurements, so those counts can overlap.
 - **Call** and **Update** count individual CPU events. They can overlap the
@@ -76,7 +97,11 @@ single duration in milliseconds for a named timing.
   interval until the parent ends. **missing** identifies gaps. Engine work and
   changes inside shared shaders cannot be separately timed here.
 - **maps** includes a bit mask of refreshed levels and the current input counts.
-  **rays** reports lines, samples and lines at the sample limit for near and far.
+  A zero mask counts as a reuse frame. Only positive masks count as refreshes.
+- **map_policy**, when present, records the saved flat cloud scale, whether
+  the distance fade is disabled, whether the nearest map skipped its scheduled
+  rebuild, and the age of its weather in seconds. Age is zero on a refresh.
+- **rays** reports lines, samples and lines at the sample limit for near and far.
   The first ray batch contains both. Edge noise and sky fill run inside the
   rays. Compare marked intervals at the same view to estimate their cost.
 - **ray_list** reports the number of nonempty batches, the largest requested
