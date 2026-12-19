@@ -166,9 +166,16 @@ void HeadOn(float d2, float z1, float r1, float4 zs[7], inout float4 got[7])
 void HeadsOfBall(float2 at, float middle, float radius, float heads, float margin, uint own, float4 zs[7], inout float4 got[7])
 {
     float size = HeadSize * radius * heads;
+    // A head's centre differs from the nominal ring radius by at most 0.06 * radius.
+    // Its own radius is at most 1.26 * size. Keep the original half-margin and
+    // round outwards before rejecting a whole ring, regardless of the head angles.
+    float radial = length(at);
+    float band = 0.06 * radius + 1.26 * size - 0.5 * margin + 0.001 * (radius + abs(margin) + 1.0);
     [loop] for (uint ring = 0; ring < 4; ring++)
     {
         float t = (ring + 0.5) * HeadsApart, wide = radius * sin(t), z = middle + HeadsOut * radius * cos(t);
+        if (abs(radial - HeadsOut * wide) > band)
+            continue;
         float many = max(round(6.2831853 * wide / (HeadsApart * 1.04 * radius)), 3.0), turn = HeadTurn(own, ring), first = HeadFirst(at, turn, many);
         [loop] for (uint one = 0; one < (many < 5.0 ? 3u : 2u); one++)
         {
@@ -188,6 +195,9 @@ void HeadsOfColumn(float2 at, float2 lean, float radius, float height, float rv,
 {
     float side = height - rv, apart = HeadsApart * rv / sqrt(0.5 * (radius * radius + rv * rv)), size = HeadSize * rv * heads;
     uint rings = min((uint)(1.5707963 / apart + max(side, 0.0) / (HeadsApart * rv)) + 1, 20);
+    // Same bound in the leaning ring's own plane. Its jitter uses rv and
+    // the per-head test allows 1.1 * r1, including the smaller heads.
+    float band = 0.06 * rv + (1.1 * 1.26) * size - 0.5 * margin + 0.001 * (radius + abs(margin) + 1.0);
     [loop] for (uint ring = 0; ring < rings; ring++)
     {
         float t = (ring + 0.5) * apart, down = max(t - 1.5707963, 0.0) * rv, round1 = min(t, 1.5707963), up = saturate((side - down) / height);
@@ -196,6 +206,8 @@ void HeadsOfColumn(float2 at, float2 lean, float radius, float height, float rv,
         if (z < 0.3 * size || z - 1.6 * size + margin > zs[6].w || z + 1.6 * size - margin < zs[0].x)
             continue;
         float2 v = at - lean * z;
+        if (abs(length(v) - HeadsOut * wide) > band)
+            continue;
         float many = max(round(6.2831853 * wide / (HeadsApart * 1.04 * rv)), 3.0), turn = HeadTurn(own, ring), first = HeadFirst(v, turn, many);
         [loop] for (uint one = 0; one < (many < 5.0 ? 3u : 2u); one++)
         {

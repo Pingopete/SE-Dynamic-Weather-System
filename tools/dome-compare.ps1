@@ -1,6 +1,7 @@
 # Compare the actual VSDomes/PSDomes outputs on WARP with a previous build.
 # The coverage probe replaces the pixel shader only to count rasterized test pixels.
-param([Parameter(Mandatory=$true)][string]$Before,[string]$After,
+# Use -PixelOnly for changes inside PSDomes that keep the same vertex coverage.
+param([Parameter(Mandatory=$true)][string]$Before,[string]$After,[switch]$PixelOnly,
       [string]$GameBin='H:\SteamLibrary\steamapps\common\SpaceEngineers\Bin64')
 $ErrorActionPreference='Stop'
 if (!$After) { $After=Join-Path $PSScriptRoot '..\bin\Debug\net48\Weather Surfaces.dll' }
@@ -9,8 +10,8 @@ $refs=foreach($name in 'SharpDX','SharpDX.DXGI','SharpDX.Direct3D11','SharpDX.D3
     [Reflection.Assembly]::LoadFrom($dll) | Out-Null
     $dll
 }
-$refs+=@('System.Runtime','System.Runtime.InteropServices','System.IO','System.Collections','System.Threading','System.Runtime.Extensions','System.Reflection','System.ComponentModel','System.Diagnostics.Debug','System.Text.Encoding') | ForEach-Object {Join-Path ([Runtime.InteropServices.RuntimeEnvironment]::GetRuntimeDirectory()) "$_.dll"}
-Add-Type -ReferencedAssemblies $refs -TypeDefinition @'
+$refs+=@('System.Runtime','System.Runtime.InteropServices','System.IO','System.Collections','System.Threading','System.Runtime.Extensions','System.Reflection','System.ComponentModel','System.Diagnostics.Debug','System.Text.Encoding','System.Console') | ForEach-Object {Join-Path ([Runtime.InteropServices.RuntimeEnvironment]::GetRuntimeDirectory()) "$_.dll"}
+Add-Type -CompilerOptions '/nowarn:1701' -ReferencedAssemblies $refs -TypeDefinition @'
 using System;
 using System.IO;
 using System.Reflection;
@@ -40,7 +41,7 @@ public static class DomeCheck {
         c.UnmapSubresource(staging,0);
         return bytes;
     }
-    public static void Run(string before,string after) {
+    public static void Run(string before,string after,bool pixelOnly) {
         string[] src = {Source(before),Source(after)};
         if (src[0]==src[1]) throw new Exception("Expected different shader sources");
         using (var d = new Device(DriverType.Warp)) {
@@ -130,11 +131,13 @@ public static class DomeCheck {
                     }
                 }
             }
-            if(nonempty==0||covered[1]==0||covered[1]>=covered[0]) throw new Exception("Missing coverage or no pixels skipped");
+            if(nonempty==0||covered[1]==0) throw new Exception("Missing coverage");
+            if(pixelOnly ? covered[1]!=covered[0] : covered[1]>=covered[0])
+                throw new Exception(pixelOnly ? "Vertex coverage changed" : "No pixels skipped");
             Console.WriteLine("Matched {0} targets, {1} nonzero metadata bytes. Synthetic quad coverage {2} -> {3} pixels",maps,nonempty,covered[0],covered[1]);
             c.ClearState();
         }
     }
 }
 '@
-[DomeCheck]::Run((Resolve-Path -LiteralPath $Before).Path,(Resolve-Path -LiteralPath $After).Path)
+[DomeCheck]::Run((Resolve-Path -LiteralPath $Before).Path,(Resolve-Path -LiteralPath $After).Path,[bool]$PixelOnly)

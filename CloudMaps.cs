@@ -480,9 +480,8 @@ namespace WeatherSurfaces
         {
             float half = _half * (1 << level), texel = 2f * half / Texels, depth = view.Depth, margin = Math.Max(8f * half / Texels, 1.15f * _outward) + 10f;
             ref Square q = ref Squares[level];
-            Condition air = view.At(q.Middle);
-            Vector3 shear = Conditions.Along(q.Middle, air.ShearE, air.ShearN);
-            var lean = new Vector2(Vector3.Dot(shear, q.East), Vector3.Dot(shear, q.North));
+            // Place already projected this view's shear for every level drawn this frame.
+            var lean = new Vector2(q.ShearE, q.ShearN);
             lean = lean.LengthSquared() > 1e-4f ? Vector2.Normalize(lean) : new Vector2(1f, 0f);
             var data = new PassData
             {
@@ -492,7 +491,18 @@ namespace WeatherSurfaces
             context.UpdateSubresource(ref data, _pass);
         }
 
-        private static void Into(DeviceContext context, int texels, params RenderTargetView[] targets)
+        // Render thread only. SetTargets consumes the array at the call.
+        private static readonly RenderTargetView[] SingleTarget = new RenderTargetView[1];
+        private static readonly RenderTargetView[] DomeTargets = new RenderTargetView[SliceLayers];
+        private static readonly RenderTargetView[] FloorTargets = new RenderTargetView[FloorLayers + 1];
+
+        private static void Into(DeviceContext context, int texels, RenderTargetView target)
+        {
+            SingleTarget[0] = target;
+            Into(context, texels, SingleTarget);
+        }
+
+        private static void Into(DeviceContext context, int texels, RenderTargetView[] targets)
         {
             context.OutputMerger.SetTargets((DepthStencilView)null, targets);
             context.Rasterizer.SetViewport(0, 0, texels, texels);
@@ -547,7 +557,7 @@ namespace WeatherSurfaces
                     continue;
                 // The domes: the greatest of them all, in eight pictures at once; the nearest squares have twice as many heights and are gone over twice.
                 int first = SliceFirst(level), what = SliceCount(level) - 1;
-                var targets = new RenderTargetView[SliceLayers];
+                var targets = DomeTargets;
                 targets[SliceLayers - 1] = _slices.Targets[first + what];
                 context.ClearRenderTargetView(targets[SliceLayers - 1], new RawColor4(0f, 0f, 0f, 0f));
                 context.OutputMerger.SetBlendState(_most);
@@ -570,14 +580,16 @@ namespace WeatherSurfaces
                 Squared(context, _vsSwells, _psSwells, 58, _shown.Swells, _shown.SwellCount);
 
                 // What comes from the conditions, with the high sheet's own share; and on top of that the anvils.
-                Into(context, FloorTexels, _floor.Targets[level * FloorLayers], _floor.Targets[level * FloorLayers + 1], _floor.Targets[level * FloorLayers + 2], _floor.Targets[level * FloorLayers + 3], _highSum.Targets[0]);
+                Array.Copy(_floor.Targets, level * FloorLayers, FloorTargets, 0, FloorLayers);
+                FloorTargets[FloorLayers] = _highSum.Targets[0];
+                Into(context, FloorTexels, FloorTargets);
                 context.OutputMerger.SetBlendState(null);
                 context.PixelShader.SetShaderResource(62, _swell.View);
                 context.PixelShader.SetShaderResource(64, _evenView);
                 Full(context, _psFloor);
                 context.PixelShader.SetShaderResource(62, null);
                 context.ClearRenderTargetView(_highSum.Targets[1], new RawColor4(0f, 0f, 0f, 0f));
-                Into(context, FloorTexels, _highSum.Targets[0], _highSum.Targets[1]);
+                Into(context, FloorTexels, _highSum.Targets);
                 context.OutputMerger.SetBlendState(_add);
                 Squared(context, _vsSwells, _psAnvils, 58, _shown.Anvils, _shown.AnvilCount);
                 context.OutputMerger.SetBlendState(null);
@@ -613,7 +625,9 @@ namespace WeatherSurfaces
 
                 for (int m = 0; m < SpanCopies; m++)
                 {
-                    PutPass(context, view, level, since, SpanTexels >> m, groundLift, trail);
+                    // PSSpanHalf left the full-size constants in place for copy zero.
+                    if (m != 0)
+                        PutPass(context, view, level, since, SpanTexels >> m, groundLift, trail);
                     Into(context, SpanTexels >> m, _span.Targets[level * SpanCopies + m]);
                     context.PixelShader.SetShaderResource(63, _spanWork.Each[m]);
                     Full(context, _psSpanRound);
@@ -779,6 +793,9 @@ namespace WeatherSurfaces
             SlabLow = SlabHigh = BaseHigh = BaseHere = 0f;
             Big = 1f;
             Array.Clear(Squares, 0, Squares.Length);
+            Array.Clear(SingleTarget, 0, SingleTarget.Length);
+            Array.Clear(DomeTargets, 0, DomeTargets.Length);
+            Array.Clear(FloorTargets, 0, FloorTargets.Length);
             Dispose(ref _shown); Dispose(ref _next);
             Dispose(ref _slices); Dispose(ref _floor); Dispose(ref _high); Dispose(ref _highSum); Dispose(ref _swell); Dispose(ref _span); Dispose(ref _spanWork);
             Dispose(ref _evenView); Dispose(ref _even); Dispose(ref _veilView); Dispose(ref _veil);
