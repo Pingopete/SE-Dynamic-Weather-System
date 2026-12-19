@@ -10,7 +10,7 @@ const count = n => Number.isSafeInteger(n) && n >= 0;
 function section(label, occurrence) {
     return {
         label, occurrence, n: 0, hitches: 0, gcHitches: 0, gcSamples: 0, gc: [0, 0, 0],
-        gpu: new Set(), missing: new Set(), missingEvents: 0, cuts: new Set(), limits: new Set(), maps: new Set(),
+        gpu: new Set(), missing: new Set(), missingEvents: 0, gaps: new Map(), cuts: new Set(), limits: new Set(), maps: new Map(),
         samples: new Map(), config: new Set(), timings: new Map(), slowest: new Map()
     };
 }
@@ -135,14 +135,22 @@ async function analyse(read) {
                 break;
             case "cut": g.cuts.add(id); break;
             case "node_limit": g.limits.add(id); break;
-            case "missing": g.missingEvents++; g.missing.add(id); break;
+            case "missing": {
+                g.missingEvents++;
+                g.missing.add(id);
+                // One unavailable timestamp can invalidate several adjacent spans.
+                const name = safe(row[4]);
+                if (!g.gaps.has(name)) g.gaps.set(name, new Set());
+                g.gaps.get(name).add(id);
+                break;
+            }
             case "ray_list":
                 sample(g, "Count  peak batch requests", b);
                 sample(g, "Count  discarded ray requests", c);
                 if (spike && c > 0) spike.discarded = (spike.discarded || 0) + c;
                 break;
             case "maps":
-                if (a > 0) g.maps.add(id);
+                if (count(a) && a > 0) g.maps.set(id, (g.maps.get(id) || 0) | a);
                 sample(g, "Count  domes", b);
                 break;
             case "view":
@@ -172,6 +180,16 @@ async function analyse(read) {
     for (const g of result.groups) {
         for (const [name, byFrame] of g.timings) {
             g.samples.set(name, Array.from(byFrame.values()));
+            if (name === "GPU    the maps of the new cloud") {
+                for (const [id, ms] of byFrame) {
+                    const mask = g.maps.get(id);
+                    if (!mask) continue;
+                    // A timing spanning several levels belongs to the combination once.
+                    const levels = [];
+                    for (let bit = 0; bit < 32; bit++) if (mask & (1 << bit)) levels.push(bit);
+                    sample(g, "Map    refresh " + levels.join("+"), ms);
+                }
+            }
             if (name.startsWith("GPU ")) for (const spike of g.slowest.values()) {
                 const ms = byFrame.get(spike.id);
                 if (ms !== undefined && (!spike.gpu || ms > spike.gpu.ms))
@@ -197,7 +215,7 @@ function format(current, before) {
              "GPU samples count frames reporting each pass. Call and update samples count individual events.");
     const title = g => g.label === null ? "Unmarked" : g.label + (g.occurrence > 1 ? " #" + g.occurrence : "");
     const same = (a, b) => a.label === b.label && a.occurrence === b.occurrence;
-    const classes = ["Frame", "GPU", "Part", "CPU", "Call", "Update", "Plan", "Count", "Metres", "m/s", "MiB"];
+    const classes = ["Frame", "GPU", "Map", "Part", "CPU", "Call", "Update", "Plan", "Count", "Metres", "m/s", "MiB"];
     const order = key => classes.indexOf(key.split(" ")[0]);
     const field = x => " " + x.toFixed(3).padStart(9);
     function describe(g, prefix) {
@@ -206,6 +224,8 @@ function format(current, before) {
                 + g.gc.join("/") + " across " + g.gcSamples + " consecutive pairs",
             "  Map refresh frames " + g.maps.size + ", planner cut frames " + g.cuts.size + ", node limit frames " + g.limits.size);
         if (g.config.size) out.push("  " + [...g.config].slice(0, 6).join(" | ") + (g.config.size > 6 ? " | additional settings" : ""));
+        const gaps = [...g.gaps].sort((a, b) => b[1].size - a[1].size).slice(0, 5);
+        if (gaps.length) out.push("  Most frequent gaps by affected frame  " + gaps.map(([key, ids]) => key + " (" + ids.size + ")").join(", "));
     }
     for (const g of current.groups) {
         const old = before && before.groups.find(ref => same(g, ref));
@@ -225,6 +245,11 @@ function format(current, before) {
                                : "       -         -         -";
             out.push(row + "  " + name);
         }
+        const refresh = [...g.samples].filter(([key]) => key.startsWith("Map    refresh "));
+        const observed = refresh.reduce((sum, [, s]) => sum + s.sum, 0);
+        if (observed > 0) out.push("Share of timed map refreshes by level (0 is nearest)",
+            "  " + refresh.sort((a, b) => b[1].sum - a[1].sum)
+                .map(([key, s]) => key.slice(15) + " = " + (s.sum * 100 / observed).toFixed(1) + "%").join(", "));
         const losses = g.samples.get("Count  discarded ray requests");
         if (losses) out.push("Discarded ray requests across " + losses.n + " readings  " + losses.sum);
         out.push("Longest intervals with available readings on the same frame");

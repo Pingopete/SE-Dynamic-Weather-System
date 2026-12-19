@@ -49,6 +49,14 @@ async function test() {
     for (let i = 1; i <= 100; i++) long.push(row(i, "frame", "f", i));
     const intervals = (await run(long)).groups[0].samples.get("Frame  interval");
     check(intervals.p50 === 50.5 && intervals.p95 === 95, "nearest-rank P95");
+    const map = "the maps of the new cloud";
+    const split = await run([header, row(1, "frame", "f", 22), row(2, "frame", "f", 23), row(3, "frame", "f", 24),
+        row(1, "maps", "m", 1), row(2, "maps", "m", 5), row(3, "maps", "m", 1),
+        row(3, "missing", "light"), row(3, "missing", "light"),
+        row(2, "gpu", map, 1), row(1, "gpu", map, 3)]);
+    const group = split.groups[0];
+    check(group.samples.get("Map    refresh 0").n === 1 && group.samples.get("Map    refresh 0+2").sum === 1, "map mask");
+    check(format(split).includes("0 = 75.0%, 0+2 = 25.0%") && format(split).includes("light (1)"), "time shares and gaps");
     let rejected = false;
     try { await run(["wrong file"]); } catch { rejected = true; }
     check(rejected, "header validation");

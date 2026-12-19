@@ -38,6 +38,12 @@ number of samples and the drawing settings before comparing.
 - **Part** breaks down GPU passes. The report omits generic `finish` rows
   because they include tails from different passes. Adding subpass times to
   parent timings counts work twice.
+- **Map** breaks down the cloud-map pass by refreshed level. Level 0 is
+  nearest. A combined update such as 0+2 is listed once. The percentages
+  divide timed refresh work among these groups, excluding frames without
+  a matching map timer. They are shares of map time only.
+- The report lists the five most frequent gaps by affected frame. A missing
+  timestamp can affect several measurements, so those counts can overlap.
 - **Call** and **Update** count individual CPU events. They can overlap the
   render hooks or each other. **Plan** gives the three planner intervals.
   Timings within each category are ordered by total observed time.
