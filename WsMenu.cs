@@ -609,10 +609,10 @@ namespace WeatherSurfaces
                 AddSlider(ref y, "Lamp glints", 0f, 5f, 2, () => WeatherState.RainGlint, v => WeatherState.RainGlint = v, 5f, null,
                     "How strongly drops on glass catch lamps.");
                 AddSlider(ref y, "Glass mist", 0f, 1f, 2, () => WeatherState.RainMist, v => WeatherState.RainMist = v, 0.6574f, null,
-                    "Fog on wet glass between the drops. 0: none.");
+                    "Soft blur between drops where rain reaches the glass. 0 turns it off.");
                 AddSlider(ref y, "Glass grain", 0f, 1f, 2, () => WeatherState.RainFrost, v => WeatherState.RainFrost = v, 0.1346f, null,
-                    "Fine frosted grain on wet glass. 0: none.");
-                AddSlider(ref y, "Mist build time (s)", 1f, 15f, 1, () => WeatherState.RainFrostSeconds, v => WeatherState.RainFrostSeconds = v, 9.4892f, null,
+                    "Fine ripple distortion between drops on wet glass. 0 turns it off.");
+                AddSlider(ref y, "Mist & grain time (s)", 1f, 15f, 1, () => WeatherState.RainFrostSeconds, v => WeatherState.RainFrostSeconds = v, 9.4892f, null,
                     "Seconds for mist and grain to gather.");
                 AddSlider(ref y, "Grain wind hold", 0.25f, 6f, 2, () => WeatherState.RainFrostHold, v => WeatherState.RainFrostHold = v, 3.948f, null,
                     "How much wind the grain survives. 1 is normal.");
@@ -1419,7 +1419,8 @@ namespace WeatherSurfaces
                 .Append(", in air ").Append(WeatherState.StormHere.ToString("0.00", c))
                 .Append(" -> drops: level ").Append(ShelterFeed.DropLevel.ToString("0.00", c))
                 .Append(", amount ").Append(WeatherState.RainDropAmountNow.ToString("0.0", c)).Append(WeatherState.RainDropAmountAuto ? " (auto)" : " (by hand)")
-                .Append("; frost built ").Append(ShelterFeed.FrostBuiltRaw.ToString("0.00", c))
+                .Append("; glass grain ").Append(ShelterFeed.GlassGrainBuilt.ToString("0.00", c))
+                .Append(", mist ").Append(ShelterFeed.GlassMistBuilt.ToString("0.00", c))
                 .Append("; deepest on any ground in sight ").Append(GroundRecord.InSight.ToString("0.00", c)).Append('.');
             sb.AppendLine().Append("  ").Append(GroundRecord.SaysHere());
             return sb.ToString();

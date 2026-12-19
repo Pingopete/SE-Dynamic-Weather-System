@@ -26,10 +26,22 @@ namespace WeatherSurfaces
         // for ten minutes, which fills even a pane that gets only a little spray.
         private const float SoakedFull = 9000f;
 
+        // Open-glass supply before the same face and shelter corrections as individual drops.
+        internal static float LandingRate(float level, float amount) => Falling(level) * MathHelper.Clamp(amount, 0f, 20f);
+
+        // Limit the grain and mist between drops by the water delivered to the glass. The normal
+        // automatic downpour supplies 15. Dry the fine droplets within the 10-20 s life of the beads.
+        internal static float GlassSupplyAfter(float prior, float seconds, float level, float amount, float buildSeconds)
+        {
+            float target = MathHelper.Clamp(LandingRate(level, amount) / 15f, 0f, 1f);
+            float speed = target > prior ? 3f / Math.Max(buildSeconds, 0.5f) : 1f / 3f;
+            return prior + (target - prior) * MathHelper.Clamp(seconds * speed, 0f, 1f);
+        }
+
         /// <summary>How much rain has landed on what is out in it: what it was, and what this moment adds or the air takes.</summary>
         public static float Soaking(float soaked, float seconds, float level, float amount)
         {
-            soaked = Math.Min(soaked + seconds * Falling(level) * MathHelper.Clamp(amount, 0f, 20f), SoakedFull);
+            soaked = Math.Min(soaked + seconds * LandingRate(level, amount), SoakedFull);
             // The rain over, the drops dry from the outside in and are all gone in ten to twenty seconds. (The sum is left to go with them: were it
             // kept, a window come up to a minute after the rain would be the one wet thing about.)
             float dries = Dries(level) + Boils;

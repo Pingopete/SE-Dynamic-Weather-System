@@ -1265,9 +1265,7 @@ float4 WS_RainDrops(float2 st, float amount, float wiped, float inside, float di
 static const float WS_RAIN_RANGE = 15.0;
 static const float WS_RAIN_FADE = 5.0;
 
-// Mist and frost on glass cost little and carry further: in full to 20 m, gone at 25.
-static const float WS_HAZE_RANGE = 25.0;
-static const float WS_HAZE_FADE = 5.0;
+// Glass grain and mist use the same map footprint and fade as the drops.
 
 // The water maps come in three nested sets, each this many times wider than the first, with
 // drops as many times larger. Must match DropSim.Scales.
@@ -1277,8 +1275,8 @@ static const float3 WS_SIM_SCALES = float3(1.0, 2.85, 8.11);
 //   lean  = which way the water's surface tilts there, in world space (0 on top of a drop,
 //           about 1 at its rim)
 //   extra = x: how much of this spot a drop or its fresh path has wiped clean (for mist and
-//           frost on glass); y: how much of a film of water lies over it; z: how frosted it is;
-//           w: how much of the mist a face in full rain has, this face has by now for its angle to the rain, 0 to 1
+//           frost on glass); y: strength of the film; z: grain before a wipe;
+//           w: the share of the incoming mist that reaches this pane before a wipe
 //   open  = how exposed the surface is: 0 in a sealed room, 1 in the open
 //   frost = the frost setting, for glass; 0 for anything else
 //
@@ -1346,14 +1344,14 @@ float4 WS_PaneKept(float3 camRel, float3 n)
 float WS_Rain(float3 camRel, float3 geomN, bool terrain, float open, float frost, out float3 lean, out float4 extra)
 {
     lean = float3(0, 0, 0);
-    extra = float4(0, 0, 0, 1);
+    extra = float4(0, 0, 0, 0);
     float water = 0.0;
     float dist = length(camRel);
     float level = ws_simOrigin.w;
     float4 storm = WS_Storm();
 
     [branch]
-    if (open > 0.02 && dist < WS_HAZE_RANGE && (level > 0.005 || frost > 0.0 || ws_sim.w > -0.5))
+    if (open > 0.02 && dist < WS_RAIN_RANGE && (level > 0.005 || frost > 0.0 || ws_sim.w > -0.5))
     {
         float3 pos, ax, ay, az;
         int index;
@@ -1415,7 +1413,7 @@ float WS_Rain(float3 camRel, float3 geomN, bool terrain, float open, float frost
         float standWind = shear * 4.0;
         float amount = reached * level / (1.0 + standWind * standWind);     // for the film of water only
         float close = saturate((WS_RAIN_RANGE - dist) / WS_RAIN_FADE);    // drops, trails, film
-        float hazy = saturate((WS_HAZE_RANGE - dist) / WS_HAZE_FADE);     // frost (and, in the glass part, mist)
+        float paneShare = 0.0;
 
         float2 slope = float2(0, 0);    // along e1, e2
         float3 leanL = float3(0, 0, 0); // extra tilt worked out in the object's axes
@@ -1541,6 +1539,9 @@ float WS_Rain(float3 camRel, float3 geomN, bool terrain, float open, float frost
                 }
 
                 water = mapped;
+                // The shadowed face already includes the rain that got past its roof.
+                // forDrops divides out the map's own shadow. Grain needs the absolute exposure.
+                paneShare = exposure * openDrops * inside * close * mapsStill;
                 wiped = here.g * smoothstep(0.0, 0.5, rainShare) * inside * close * mapsStill;
             }
         }
@@ -1563,37 +1564,13 @@ float WS_Rain(float3 camRel, float3 geomN, bool terrain, float open, float frost
                 + (float2(WS_Noise2(fine, 53.0), WS_Noise2(fine, 54.0)) - 0.5) * 0.5) * (0.3 * film * close);
         }
 
-        // Frost: fine, rough grain over the whole of a wet pane, like frosted glass. A drop and
-        // its fresh path are clear of it.
-        // How much frost there is has been built up by the plugin over time (it gathers as rain
-        // lands and is stripped by fast air; see ShelterFeed.RunDrops) and arrives in `frost`. Here it
-        // is only thinned on the faces the air is crossing fastest right now, so a pane out of the
-        // wind keeps what it has. It drifts the way the drops go, as fast as the slowest of the small drops.
-        //
-        // The thinning by face is immediate both ways: a pane the air stops crossing shows at once
-        // whatever frost the ship still has built up.
+        // Grain follows the same incident water as the drops, including spray on a lee face.
+        // Keep its pre-wipe amount for the even blend over billboards behind this pane.
         float frostHold = ws_more.x > 0.01 ? ws_more.x : 1.0;
         float frostWind = shear * 4.0 / (frostHold * frostHold);
-        // Frost, like mist, gathers with the water that reaches the face: most where the rain
-        // falls square on, a share of it where only spray gets round.
-        //
-        // They gather at the rate the rain reaches the face. The plugin keeps how far frost and
-        // mist have got on a face that takes all of the rain (ws_last.y, ws_last.z); a face that
-        // takes a share of it is where that one would be after the same share of the time:
-        //   built on this face = 1 - (1 - built in full rain) ^ share
-        // So a face turned from the rain frosts over later, and in the end as fully. What comes
-        // out here is that as a fraction of the full-rain figure the caller already has.
-        float share = max(exposure, 0.02);
-        float builtFrost = saturate(ws_last.y), builtMist = saturate(ws_last.z);
-        float frostShare = ws_last.w > 0.5 ? (1.0 - pow(1.0 - builtFrost, share)) / max(builtFrost, 1e-3) : sqrt(exposure);
-        float hazeShare = ws_last.w > 0.5 ? (1.0 - pow(1.0 - builtMist, share)) / max(builtMist, 1e-3) : sqrt(exposure);
-        frostShare = saturate(frostShare);
-        hazeShare = saturate(hazeShare);
-
-        // A path a drop has wiped fills in again at the same rate: slowly on a face that gets little.
-        wiped = pow(saturate(wiped), share);
-
-        float frosted = frost * reached * frostShare / (1.0 + frostWind * frostWind) * (1.0 - max(wiped, water)) * hazy;
+        float grain = frost * paneShare / (1.0 + frostWind * frostWind);
+        wiped = pow(saturate(wiped), max(exposure, 0.02));
+        float frosted = grain * (1.0 - max(wiped, water));
 
         [branch]
         if (frosted > 0.01)
@@ -1612,7 +1589,7 @@ float WS_Rain(float3 camRel, float3 geomN, bool terrain, float open, float frost
             slope += (lerp(rough0, rough1, coarser - step0) - 0.5) * (1.1 * frosted);
         }
 
-        extra = float4(max(wiped, water), smoothstep(0.0, 0.15, film) * close, frosted, hazeShare);
+        extra = float4(max(wiped, water), smoothstep(0.0, 0.15, film) * close, grain, paneShare);
 
         leanL += e1 * slope.x + e2 * slope.y;
         leanL -= nL * dot(leanL, nL);
@@ -2107,12 +2084,12 @@ void WS_ApplyGlass(PixelInterface pixel, inout float4 color, out float weight)
             TextureRefraction.GetDimensions(size.x, size.y);
             bool hasScene = size.x > 1.0;
 
-            float seen = saturate((WS_HAZE_RANGE - length(camRel)) / WS_HAZE_FADE);
-            // Mist is built up over time by the plugin (ws_more.w), like frost.
-            float mistSet = saturate(WS_Storm().z) * saturate(ws_more.w);
-            float mist = hasScene ? mistSet * saturate(ws_simOrigin.w * 3.0) * (0.6 + 0.4 * saturate(ws_simOrigin.w)) * (1.0 - extra.x) * seen * (1.0 - shelter.x) * extra.w : 0.0;
+            // Both effects share the water map's reach and this face's incoming rain. Never
+            // extend a trace of grain on one exposed window to the whole ship.
+            float mistFace = hasScene ? saturate(WS_Storm().z) * saturate(ws_more.w) * extra.w : 0.0;
+            float mist = mistFace * (1.0 - extra.x);
             float film = hasScene ? extra.y : 0.0;
-            float frost = hasScene ? smoothstep(0.0, 0.1, extra.z) : 0.0;
+            float frost = hasScene ? smoothstep(0.0, 0.1, extra.z * (1.0 - extra.x)) : 0.0;
 
             // How much of this pixel the water takes over from the bare pane.
             float cover = saturate(max(max(water, frost), max(mist, film)));
@@ -2124,8 +2101,8 @@ void WS_ApplyGlass(PixelInterface pixel, inout float4 color, out float weight)
             // every billboard behind the glass, in reverse. So a pane that has mist, frost or film
             // anywhere on it is taken over by the same share all over, wiped paths included: the
             // billboard then shows evenly through it, dimmed, and the streaks are only in the mist.
-            float wholePane = max(max(mistSet * saturate(ws_simOrigin.w * 3.0), ws_simInfo.w), film) * (1.0 - shelter.x);
-            float even = hasScene ? 0.65 * smoothstep(0.0, 0.05, wholePane) * seen : 0.0;
+            float wholePane = max(max(mistFace, smoothstep(0.0, 0.1, extra.z)), film);
+            float even = hasScene ? 0.65 * wholePane : 0.0;
             cover = max(cover, even);
 
             [branch]

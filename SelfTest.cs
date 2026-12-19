@@ -26,9 +26,29 @@ namespace WeatherSurfaces
             ok &= Check(sb, "build-up: snow on a thing goes sooner than on the ground when it is warm, stays in hard frost, and melts within minutes in a sealed room", ThingsGo());
             ok &= Check(sb, "build-up: near freezing some rain and some snow fall, by the ground's own rule, unless the material is picked by hand", Mix());
             ok &= Check(sb, "object table is written where the shader reads it", TableLayout());
+            ok &= Check(sb, "glass grain and mist follow the drop supply and dry after rain", GlassSupply());
 
             report = sb.ToString();
             return ok;
+        }
+
+        private static string GlassSupply()
+        {
+            foreach (int hz in new[] { 15, 60, 144 })
+            {
+                float full = 0f, little = 0f, drying = 1f, step = 1f / hz;
+                for (int i = 0; i < 10 * hz; i++)
+                {
+                    full = DropSim.GlassSupplyAfter(full, step, 1f, 15f, 10f);
+                    little = DropSim.GlassSupplyAfter(little, step, 1f, 1.5f, 10f);
+                    drying = DropSim.GlassSupplyAfter(drying, step, 1f, 0f, 10f);
+                }
+                if (Math.Abs(full - 0.95f) > 0.003f || Math.Abs(little - full / 10f) > 1e-5f)
+                    return "inconsistent buildup at " + hz + " Hz";
+                if (drying >= 0.04f || drying <= 0f || DropSim.GlassSupplyAfter(0f, step, 0f, 20f, 10f) != 0f)
+                    return "residual supply with no rain or no drops at " + hz + " Hz";
+            }
+            return null;
         }
 
         private static bool Check(StringBuilder sb, string name, string failure)

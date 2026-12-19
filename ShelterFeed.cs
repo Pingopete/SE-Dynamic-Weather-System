@@ -422,7 +422,9 @@ namespace WeatherSurfaces
             return _sceneColor != null ? _sceneColor() : null;
         }
         private static long _lastDrops;
-        private static float _frostBuilt, _mistBuilt;
+        private static float _frostBuilt, _mistBuilt, _glassSupply;
+        internal static float GlassGrainBuilt => Math.Min(_frostBuilt, _glassSupply);
+        internal static float GlassMistBuilt => Math.Min(_mistBuilt, _glassSupply);
 
         /// <summary>How much of the mist on glass has gathered, 0 to 1. Like frost it builds while it rains; unlike frost, wind does not take it.</summary>
         internal static float MistBuilt => _mistBuilt * AirHaze;
@@ -464,6 +466,7 @@ namespace WeatherSurfaces
             _frostBuilt = frost;
 
             _mistBuilt = mist;
+            _glassSupply = Math.Max(frost, mist); // the test supplies the two final amounts directly
             _loose = loose;
         }
 
@@ -632,6 +635,8 @@ namespace WeatherSurfaces
             // window the player comes up to, however fast and from wherever, to be as wet as the storm has made it. (The drops themselves are
             // worked out only where there is glass within reach, and there they begin with what this says.)
             float amount = DropAmount;
+            // Glass amount, cloud wetting and manual rain affect the panes, independently of the visor.
+            _glassSupply = DropSim.GlassSupplyAfter(_glassSupply, seconds, _dropLevel, amount, WeatherState.RainFrostSeconds);
             _soaked = DropSim.Soaking(_soaked, seconds, _dropLevel, amount);
             if (SoakHere(ref _soaked, ref _soakAsk, ref _soakPlace, camera, seconds, _dropLevel, GroundRecord.HereWet))
                 DropSim.Main.Clear();
@@ -831,7 +836,9 @@ namespace WeatherSurfaces
             // The shader does nothing at all when this is 0. It used to be the deepest build-up alone, so
             // once the wetness under them had dried, whatever drops, mist and frost were still fading
             // went in one frame. They keep it alive now until they are gone themselves.
-            float stillFading = Math.Max(_mistBuilt * AirHaze * WeatherState.RainMist, WeatherState.RainFrost * _frostBuilt * AirHaze) * Math.Min(_dropLevel * 3f, 1f);
+            float grain = GlassGrainBuilt * AirHaze * WeatherState.RainFrost;
+            float mist = GlassMistBuilt * AirHaze;
+            float stillFading = Math.Max(mist * WeatherState.RainMist, grain);
             if (_simEntry >= 0 && DropSim.DropCount > 0)
                 stillFading = Math.Max(stillFading, 0.01f);
             // (And the deepest of what lies on any ground that can be seen from here.)
@@ -882,7 +889,7 @@ namespace WeatherSurfaces
             f[SimIndex + 8] = DropSim.Period;
             f[SimIndex + 9] = DropSim.Reach;
             f[SimIndex + 10] = DropSim.Period / DropSim.Resolution;
-            f[SimIndex + 11] = WeatherState.RainFrost * _frostBuilt * AirHaze;
+            f[SimIndex + 11] = grain;
             f[MoreIndex] = WeatherState.RainFrostHold;
 
             // Lamps near the camera, for glints in drops on glass: where each is from the camera, how
@@ -918,10 +925,10 @@ namespace WeatherSurfaces
             }
             f[MoreIndex + 1] = lamps;
             f[MoreIndex + 2] = WeatherState.RainGlint;
-            f[MoreIndex + 3] = _mistBuilt * AirHaze;
+            f[MoreIndex + 3] = mist;
             f[LastIndex] = WeatherState.RainLee;
-            f[LastIndex + 1] = _frostBuilt;
-            f[LastIndex + 2] = _mistBuilt;
+            f[LastIndex + 1] = GlassGrainBuilt;
+            f[LastIndex + 2] = GlassMistBuilt;
             f[LastIndex + 3] = 1f;
 
             f[WetIndex] = use.WetShineFar;

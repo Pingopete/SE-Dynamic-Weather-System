@@ -27,6 +27,7 @@ param(
     [string]$Out = "",          # a folder for the pictures; none are kept if it is left out
     [string]$Only = "",         # only the scenes with this in their name
     [switch]$Both,              # keep sheets of the overlay compared with as well ("-was")
+    [switch]$WithoutGlassHaze,  # isolate the drops, film and lighting on both sides of a grain/mist change
     [switch]$NoGame,            # leave out part 2 (it takes a minute or two) and the layout in part 3, which needs it
     [switch]$Hardware           # the graphics card itself, and the ground's shader timed on it; without it the processor stands in for one
 )
@@ -128,6 +129,16 @@ if ($Against) {
 }
 $approvedText = [IO.File]::ReadAllText((Resolve-Path $Approved).Path)
 $settingsText = $(if ($Settings) { [IO.File]::ReadAllText((Resolve-Path $Settings).Path) } else { $null })
+if ($WithoutGlassHaze) {
+    # Only the two preset strings in memory. The normal comparison still checks all effects.
+    function Get-PresetWithoutGlassHaze([string]$text) {
+        $text = $text -replace '(?im)^\s*rain(?:Mist|Frost)\s*=.*$', ''
+        return $text + "`r`nrainMist=0`r`nrainFrost=0`r`n"
+    }
+    $approvedText = Get-PresetWithoutGlassHaze $approvedText
+    $settingsText = Get-PresetWithoutGlassHaze $settingsText
+    Write-Host "Glass mist and grain disabled on both sides for this comparison."
+}
 $folder = $null
 if ($Out) {
     New-Item -ItemType Directory -Force $Out | Out-Null
