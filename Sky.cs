@@ -1649,18 +1649,18 @@ float Filled(float at)
 #ifdef NEAR_RAYS
 static float OneRainAt = -1.0;      // how far off the rain on the line begins (see CloudDrawNear.hlsl)
 #endif
-Rained RainOnly(VOut i)
+// The blowing snow is walked once before the rain. Its opacity becomes the visible
+// share after the rain walk. Both drawing paths add its light in DriftOn.
+struct DriftProfile { float at, hides, lying, grain; };
+static DriftProfile blowingNow = (DriftProfile)0;
+
+Rained RainWalk(VOut i, float3 dir, float solid)
 {
     Rained o;
-    o.rain = 0.0;
-    o.more = 0.0;
+    o.rain = float4(0.0, 0.0, 0.0, blowingNow.hides);
+    o.more = float4(0.0, 0.0, 0.0, blowingNow.at / scaled.z);
     if (tall.y <= 0.001)
         return o;
-
-    float2 uv = i.uv + shift.xy;
-    float stretch;
-    float3 dir = Line(uv, stretch);
-    float solid = Solid(dir, uv, stretch);
 
     // Under the highest any base can be (and as far above that as rain is drawn inside the cloud), and no further than
     // what is solid, or the planet taken as a smooth ball.
@@ -1799,16 +1799,21 @@ Rained RainOnly(VOut i)
             float inside = 0.5 + 0.5 * exp(-drops * 385.0);
             float3 lights = (Sunlight(rel) * (sunOn * wayNow * shafts + spread) + evenly * (2.0 * inside)) * dropLight;
             float taken = 1.0 - exp(-drops * 1.1 * length1 * (fallsAt.w > 1.0 ? Filled(at) : 1.0));
-            light += through * taken * lights;
+            // Attenuate only the part of this step behind the drift. Keep the raw
+            // transmission for the next rain step and the total opacity.
+            float visible = through * taken;
+            [branch] if (blowingNow.hides > 0.0)
+                visible *= 1.0 - blowingNow.hides * saturate((t + length1 - blowingNow.at) / length1);
+            light += visible * lights;
             // (And lit by a flash: kept apart, because a flash is over in a few frames and this picture is built up over more.)
             if (flashAt[0].w + flashAt[1].w > 0.0)
-                flashed += through * taken * (tuneG.x * 0.6) * FlashLit(p);
+                flashed += visible * (tuneG.x * 0.6) * FlashLit(p);
 #ifdef NEAR_RAYS
-            if (OneRainAt < 0.0 && taken > 0.0005)
+            if ((OneRainAt < 0.0 || t < OneRainAt) && taken > 0.0005)
                 OneRainAt = t;
 #endif
-            reached += through * taken * at;
-            counted += through * taken;
+            reached += visible * at;
+            counted += visible;
             through *= 1.0 - taken;
         }
 
@@ -1820,6 +1825,17 @@ Rained RainOnly(VOut i)
     // scaled.z metres, one metre on a planet of 60 km or less and more on a larger one, where rain is drawn further off;
     // whoever reads RainFar multiplies by it again.)
     o.more = float4(flashed, counted > 0.001 ? min(reached / counted / scaled.z, 60000.0) : 0.0);
+    [branch] if (blowingNow.hides > 0.0)
+    {
+        // The existing opacity curve maps the first 0.98 of extinction to 0..1.
+        // Apply that same scale to the visible rain and its distance moment.
+        float scale = 1.0 / max(1.0 - through, 0.98);
+        float rain = min(counted * scale, o.rain.a);
+        float both = o.rain.a + (1.0 - o.rain.a) * blowingNow.hides;
+        blowingNow.hides = both - rain;
+        o.more.a = (min(reached * scale / scaled.z, 60000.0 * rain) + blowingNow.at / scaled.z * blowingNow.hides) / both;
+        o.rain.a = both;
+    }
     return o;
 }
 
@@ -1874,7 +1890,7 @@ float DriftBillow(float3 q)
     return 0.62 * GustNoise(set / 16.0, 256.0) + 0.38 * GustNoise(set / 4.0, 1024.0);
 }
 
-float Drift(float3 q, float over, float blows)
+float Drift(float3 q, float over)
 {
     float3 set = q + herePos.xyz - gusty.xyz;
     float sheets = 0.6 * GustNoise(set / 128.0, 32.0) + 0.4 * GustNoise(set / 32.0, 128.0);
@@ -1904,21 +1920,24 @@ float Drift(float3 q, float over, float blows)
 
 //@DustAir.hlsl
 
-// The blown snow, put behind what is on the line already. (On its own, so that the near rays' picture of the rain has it as well:
-// PSOneRain in CloudDrawNear.hlsl. It was inside the function below, which the new drawing does not go by, and with that
-// on there was no snow blowing over the ground, and its sliders did nothing but move the flakes.)
-void DriftOn(VOut i, inout Rained o)
+// Fade what each stretch contributes, including its distance moment. Fading
+// density instead leaves a long grazing ray opaque until the very last metres.
+void DriftGather(float t, float thick, float limit, inout float through, inout float gathered, inout float middle, inout float first)
 {
-    if (drifty.x <= 0.001)
-        return;
+    float took = 1.0 - exp(-thick);
+    float visible = through * took * (1.0 - smoothstep(0.5 * limit, limit, t));
+    gathered += visible;
+    middle += visible * t;
+    if (first < 0.0 && gathered > 0.0005)
+        first = t;
+    through *= 1.0 - took;
+}
 
-    float2 uv = i.uv + shift.xy;
-    float stretch;
-    float3 dir = Line(uv, stretch);
-    float solid = Solid(dir, uv, stretch);
+void DriftWalk(VOut i, float3 dir, float solid)
+{
     // (Only round the camera. It was drawn on all the ground in sight, and on a mountain some kilometres off each of its
     // billows, a few metres across, came out as a pale blotch the size of a field.)
-    float reach = min(solid, min(drifty.w, nearAt.w * 0.96));
+    float limit = min(drifty.w, nearAt.w * 0.96), reach = min(solid, limit);
     if (reach < 3.0)
         return;
 
@@ -1927,14 +1946,12 @@ void DriftOn(VOut i, inout Rained o)
     float3 aloft = rel / length(rel);
     float2 at = MapPlace(aloft);
     float lying = saturate(Kept.SampleLevel(Round, at, 0.0).g * 2.5);
-    float4 about = float4(0.0, 0.0, ConditionWinds(ConditionPlace(aloft), 0.0).xy / 80.0 + 0.5);
-    float blows = length((about.ba - 0.5) * 80.0) * 0.5;       // (near the ground: about half the wind up at the cloud)
-    if (lying <= 0.05 || drifty2.y * drifty2.z * 1.45 * (1.0 + 0.8 * gusty.w) < drifty.z)
+    if (lying <= 0.05)
         return;
 
     float grain = frac(Blue.Load(int3((int2(i.pos.xy) + int2(41, 23)) & 63, 0)) + tuneD.y * 0.61803399);
     float thicken = 0.035 * drifty.x * lying;
-    float through = 1.0, gathered = 0.0, middle = 0.0;
+    float through = 1.0, gathered = 0.0, middle = 0.0, first = -1.0;
     float deepest = drifty.y * 1.55;
 
     // It is a real layer of the air, a few metres deep, lying on the real ground, and it is walked as one: all along the
@@ -1944,7 +1961,8 @@ void DriftOn(VOut i, inout Rained o)
     // the ground all round the camera: see NearGround. It was guessed from what is on the screen, which knows nothing of
     // ground that is hidden behind a rise and takes a tree for ground: so there was none against the far hills, and the
     // trees were white to their tops.)
-    float fine = solid < reach + 1.0 ? min(deepest / max(abs(dot(dir, aloft)), 0.04), solid * 0.5) : 0.0;
+    // Let the fine stretch shrink continuously as the surface approaches the cutoff.
+    float fine = min(min(deepest / max(abs(dot(dir, aloft)), 0.04), solid * 0.5), max(limit - solid, 0.0));
     float last = reach - fine;
     if (last > 3.0)
     {
@@ -1957,18 +1975,13 @@ void DriftOn(VOut i, inout Rained o)
             if (over > deepest || over < -3.0)
                 continue;
 
-            float some = Drift(q, max(over, 0.0), blows) * thicken * saturate((drifty.w - t) / max(drifty.w * 0.5, 1.0));
-            float took = 1.0 - exp(-some * pace);
-            gathered += through * took;
-            middle += through * took * t;
-            through *= 1.0 - took;
+            DriftGather(t, Drift(q, max(over, 0.0)) * thicken * pace, limit, through, gathered, middle, first);
         }
     }
 
     // And the last of a line that comes down onto something: walked finely, since the layer is thin.
     if (fine > 0.0)
     {
-        float fades = saturate((drifty.w - solid) / max(drifty.w * 0.5, 1.0));
         [unroll] for (int n = 0; n < 5; n++)
         {
             float t = solid - fine * (4.0 - n + grain) / 5.0;
@@ -1977,27 +1990,57 @@ void DriftOn(VOut i, inout Rained o)
             if (over > deepest || over < -3.0)
                 continue;
 
-            float some = Drift(q, max(over, 0.0), blows) * thicken * fades;
-            float took = 1.0 - exp(-some * fine / 5.0);
-            gathered += through * took;
-            middle += through * took * t;
-            through *= 1.0 - took;
+            DriftGather(t, Drift(q, max(over, 0.0)) * thicken * fine / 5.0, limit, through, gathered, middle, first);
         }
     }
 
     if (gathered <= 0.002)
         return;
 
+    blowingNow.at = middle / gathered;
+    blowingNow.hides = saturate(gathered);
+    blowingNow.lying = lying;
+    blowingNow.grain = grain;
+#ifdef NEAR_RAYS
+    OneRainAt = min(first, blowingNow.at);
+#endif
+}
+
+// PSOneRain and the classic pass share this walk, including the same depth lookup.
+// DustOn then sees the combined opacity and puts dust behind both.
+Rained RainOnly(VOut i)
+{
+    blowingNow = (DriftProfile)0;
+    bool blows = drifty.x > 0.001 && nearAt.w * 0.96 >= 3.0 && drifty2.y * drifty2.z * 1.45 * (1.0 + 0.8 * gusty.w) >= drifty.z;
+    if (tall.y <= 0.001 && !blows)
+        return (Rained)0;
+
+    float2 uv = i.uv + shift.xy;
+    float stretch;
+    float3 dir = Line(uv, stretch);
+    float solid = Solid(dir, uv, stretch);
+    [branch] if (blows)
+        DriftWalk(i, dir, solid);
+    return RainWalk(i, dir, solid);
+}
+
+void DriftOn(VOut i, inout Rained o)
+{
+    if (blowingNow.hides <= 0.0)
+        return;
+
+    float stretch;
+    float3 dir = Line(i.uv + shift.xy, stretch);
     // Lit as falling snow is: by the sun where cloud and near things let it through, and by the sky and the ground.
     // (Not by the weather's own rough shape of the hills, which the falling snow is shaded by far off: that shape is
     // smoother than the ground, and a place right on the ground is as often as not just inside it, and in its shadow.)
-    float where = middle / gathered;
+    float where = blowingNow.at;
     float3 p = dir * where, relP = p - planet.xyz;
-    float shade = ShadeAt(p, 4, false, grain);
+    float shade = ShadeAt(p, 4, false, blowingNow.grain);
     float sunOn = exp(-shade);
     if (tuneC.w > 0.5 && where < 1500.0)
         sunOn *= lerp(1.0, SunReaches(p), saturate((1500.0 - where) / 400.0));
-    float3 evenly = SnowDiffuse(LitUnder(relP, about.r, shade), lying, 1.0);
+    float3 evenly = SnowDiffuse(LitUnder(relP, 0.0, shade), blowingNow.lying, 1.0);
     float way = 0.75 + 0.25 * min(0.4224 / pow(max(1.5776 - 1.52 * dot(dir, sun.xyz), 0.002), 1.5), 12.0);
     float spread = SpreadIn(shade, 0.0);
     float3 lights = (Sunlight(relP) * (sunOn * way + spread) + evenly * 2.0) * (tuneG.x * 0.25 / 1.1) * sunGives.rgb;
@@ -2005,14 +2048,10 @@ void DriftOn(VOut i, inout Rained o)
     // the shade it is the blue of the sky.)
     lights = lerp(lights, dot(lights, float3(0.3, 0.5, 0.2)), saturate(drifty2.w)) * nearNorth.w;
 
-    // Behind whatever rain or snow is falling on the line. (It is near the ground, and nearly always the last thing.)
-    float seen = 1.0 - o.rain.a, both = o.rain.a + seen * gathered;
-    o.rain.rgb += seen * gathered * lights;
-    o.more.a = (o.more.a * o.rain.a + where / scaled.z * seen * gathered) / max(both, 1e-4);
-    o.rain.a = both;
+    o.rain.rgb += blowingNow.hides * lights;
 }
 
-// The rain on each line, and the blown snow behind it; with `dust`, the dust in the air between them (DustAir.hlsl).
+// Falling and blowing snow share the rain picture. Dust lies behind it (DustAir.hlsl).
 Rained RainAndDrift(VOut i, bool dust)
 {
     Rained o = RainOnly(i);

@@ -481,7 +481,7 @@ OneRained PSOneRain(VOut i)
     // (And the dust in the air, behind the rain: DustAir.hlsl. It needs no rain: this is drawn while there is dust too, CloudDrawNear.cs.)
     [branch] if (dusty.x > 0.0)
         DustOn(i, r);
-    // (And the snow the wind lifts off the ground, behind them both, as the ordinary drawing has it.)
+    // RainOnly has already resolved visibility. Add only the exposed drift light here.
     [branch] if (drifty.x > 0.001)
         DriftOn(i, r);
     o.rain = r.rain;
