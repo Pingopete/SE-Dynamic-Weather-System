@@ -110,9 +110,10 @@ public static class WsMenuCheck
         }
 
         // A menu that was never opened, with the page's own code run on it.
-        public Page Lay(string name, string function, int group, string kindField, int kind)
+        public Page Lay(string name, string function, int group, string kindField, int kind, bool details = false)
         {
             object menu = FormatterServices.GetUninitializedObject(Menu);
+            if (details) Menu.GetField("_statusDetails", All).SetValue(menu, true);
             foreach (string list in new[] { "_sliders", "_toggles", "_readouts", "_dropdowns" })
             {
                 FieldInfo f = Menu.GetField(list, All);
@@ -381,6 +382,26 @@ public static class WsMenuCheck
         // (There is one weather. A reference from before the old weather was taken out is laid out with its switch on, as the owner had it.)
         List<Page> classic = AllOf(now, true, false);
         List<Page> on = AllOf(now, true);
+        // Exercise both sizes and the actual line wrapper, without calling game-only readouts.
+        {
+            Page fullStatus = now.Lay("SETTINGS", "SettingsPage", 2, null, 0, true);
+            if (fullStatus.Tall < on.First(p => p.Name == "SETTINGS").Tall + 0.5f)
+                Fault("Full diagnostics did not expand the status area");
+            MethodInfo append = now.Menu.GetMethod("AppendCompactStatus", All);
+            MethodInfo wrap = now.Menu.GetNestedType("ReadoutBinding", BindingFlags.NonPublic).GetMethod("Wrap", All);
+            object columns = now.Menu.GetField("WideStatus", All).GetValue(null);
+            for (int mask = 0; mask < 16; mask++)
+            {
+                bool air = (mask & 1) != 0, here = (mask & 2) != 0, split = (mask & 4) != 0, recording = (mask & 8) != 0;
+                var statusText = new StringBuilder();
+                append.Invoke(null, new object[] { statusText, air, here, -125.5f, 123.5f, 1f, split, recording });
+                string shown = (string)wrap.Invoke(null, new object[] { statusText.ToString(), columns });
+                if (shown.Split('\n').Length != 2 || shown.Contains("precipitation 100%") != (air && here)
+                    || !shown.Contains(split ? "Near and far clouds" : "Classic clouds")
+                    || !shown.Contains(recording ? "Recording performance" : "Recording off"))
+                    Fault("Unexpected compact status for case " + mask + " " + shown);
+            }
+        }
         List<Page> wasOn = null;
         Build old = null;
         if (reference != null)

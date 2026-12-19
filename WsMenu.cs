@@ -106,7 +106,7 @@ namespace WeatherSurfaces
         // The controls depend on the group and the material. They are rebuilt from Update, never from
         // inside a click, which would pull the list of controls out from under the game's input loop.
         private bool _rebuild;
-        private bool _cloudModeAtLayout, _statusDetails;
+        private bool _cloudModeAtLayout, _statusDetails, _faultAtLayout;
         private int _statusTick;
         private string _statusCache;
         private int _builtType = -1;
@@ -1087,7 +1087,8 @@ namespace WeatherSurfaces
             Add(status);
             _readouts.Add(new ReadoutBinding(status, StatusText, wide: WideStatus));
             // Warnings can wrap over several lines. Leave room when a system is stopped.
-            y += _statusDetails || Faults.Any ? 0.80f : 0.25f;
+            _faultAtLayout = Faults.Any;
+            y += _statusDetails || _faultAtLayout ? 0.80f : 0.25f;
         }
 
         // Everything under PRECIPITATION: the rain seen falling from the cloud at a distance, and the wind near the camera.
@@ -1331,7 +1332,8 @@ namespace WeatherSurfaces
 
             // Rebuild the visible rows after a mode change from the menu, a preset or a chat command.
             // Screen size changes also require new hint wrapping.
-            if (_rebuild || WeatherState.CloudDrawNew != _cloudModeAtLayout || HintScreen() != _hintRoomUsed)
+            if (_rebuild || WeatherState.CloudDrawNew != _cloudModeAtLayout || HintScreen() != _hintRoomUsed
+                || (_builtGroup == GroupStatus && !_statusDetails && Faults.Any != _faultAtLayout))
             {
                 _rebuild = false;
                 _hintRoomUsed = HintScreen();
@@ -1435,6 +1437,26 @@ namespace WeatherSurfaces
             return _statusCache;
         }
 
+        private static void AppendCompactStatus(StringBuilder sb, bool air, bool here, float warmth, float wind,
+            float precipitation, bool split, bool recording)
+        {
+            if (!air)
+                sb.AppendLine("No air here.");
+            else if (!here)
+                sb.AppendLine("Waiting for local weather.");
+            else
+            {
+                var culture = CultureInfo.InvariantCulture;
+                sb.Append(warmth.ToString("0.0", culture)).Append(" °C, wind ")
+                    .Append(wind.ToString("0.0", culture)).Append(" m/s");
+                if (precipitation > 0f)
+                    sb.Append(", precipitation ").Append((precipitation * 100f).ToString("0", culture)).Append("%");
+                sb.AppendLine();
+            }
+            sb.Append(split ? "Near and far clouds" : "Classic clouds")
+                .Append(recording ? "  |  Recording performance" : "  |  Recording off");
+        }
+
         private static string ReadStatus(bool details)
         {
             var sb = new StringBuilder();
@@ -1455,18 +1477,8 @@ namespace WeatherSurfaces
                 sb.AppendLine("Fixed map test active. Move Far map reach to clear it.");
             if (!details)
             {
-                var culture = CultureInfo.InvariantCulture;
-                sb.AppendLine(Planets.Line());
-                if (Planets.AirHere && WeatherMap.HereValid)
-                {
-                    sb.Append(WeatherMap.HereWarmth.ToString("0.0", culture)).Append(" C, wind ")
-                        .Append(WeatherState.WindSpeedNow.ToString("0.0", culture)).Append(" m/s");
-                    if (WeatherState.RainHere > 0f)
-                        sb.Append(", ").Append(Materials.Now.Key).Append(" ").Append((WeatherState.RainHere * 100f).ToString("0", culture)).Append("%");
-                    sb.AppendLine();
-                }
-                sb.Append(WeatherState.CloudDrawNew ? "Near and far clouds" : "Classic clouds")
-                    .Append(PerfTrace.On ? "  |  Recording performance" : "  |  Performance recording off");
+                AppendCompactStatus(sb, Planets.AirHere, WeatherMap.HereValid, WeatherMap.HereWarmth,
+                    WeatherState.WindSpeedNow, WeatherState.RainHere, WeatherState.CloudDrawNew, PerfTrace.On);
                 return sb.ToString();
             }
             sb.AppendLine(Planets.Line());
