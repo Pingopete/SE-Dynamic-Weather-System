@@ -834,7 +834,7 @@ namespace WeatherSurfaces
     internal sealed partial class WsMenu
     {
         /// <summary>For the test in the game: the text of the status page, without the menu.</summary>
-        internal static string StatusNow() => StatusText();
+        internal static string StatusNow() => ReadStatus(true);
     }
 
     internal static partial class Settings

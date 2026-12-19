@@ -78,8 +78,8 @@ if ($New) {
     if ($Ground) { $sky.GetField("TestGround", $all).SetValue($null, (Resolve-Path $Ground).Path) }
     # (The new weather keeps its carried fields every second step. Copied out just after that it has nothing put in since, and the check could not see that forgotten: so one step more, if it is not told how many.)
     if (-not $PSBoundParameters.ContainsKey("First")) { $First++ }
-    # (Five fewer than with the switch: nothing is switched on and off any more, and no old weather takes the place of a stopped one.)
-    $wanted = 40
+    # Includes two humidity probes for ground mist and polar averaging.
+    $wanted = 42
     Write-Output "The NEW weather."
 }
 
@@ -90,5 +90,5 @@ $lines = @($said -split "`n" | Where-Object { $_ })
 $lines | ForEach-Object { Write-Output $_ }
 $faults = @($lines | Where-Object { $_ -match "^\s*FAULT" }).Count
 $passes = @($lines | Where-Object { $_ -match "^\s*ok" }).Count
-# (Thirteen things are looked at, and forty-eight of the new weather. Fewer lines than that means the check stopped part of the way.)
+# Reject a run that stopped before all expected checks reported.
 if ($faults -eq 0 -and $passes -ge $wanted) { Write-Output "STATE CHECK PASSED" } else { Write-Output "STATE CHECK FAILED ($faults faults, $passes of $wanted passed)"; exit 1 }

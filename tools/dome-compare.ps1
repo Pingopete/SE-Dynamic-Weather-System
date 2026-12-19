@@ -87,6 +87,9 @@ public static class DomeCheck {
                 float since=batch%8, reach=70+batch%5*50, split=last*0.3625f;
                 float[] cloud=new float[Instances*20], b=new float[45*4];
                 b[0]=R;b[1]=3200;b[2]=4;b[3]=512;b[4]=16940;b[6]=2.97f;b[11]=reach*0.7f;b[37*4+1]=2;
+                // Supply the legacy fade endpoints to isolate dome work from the separate
+                // planet-radius change. The cloud draw check tests that change directly.
+                b[38*4+2]=0.016f*b[4]/0.0018f;b[38*4+3]=0.036f*b[4]/0.0018f;
                 b[(4+level)*4]=1;b[(4+level)*4+3]=last;b[(10+level)*4+1]=1;b[(16+level)*4+2]=1;
                 for(int i=0;i<Instances;i++) {
                     int j=i*20;

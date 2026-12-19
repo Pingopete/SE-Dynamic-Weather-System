@@ -868,6 +868,12 @@ public static class WsSettingsCheck
         const string within = @"(?:(?!Add\w+\(ref y).)*?";       // (anything, but not on into the next row)
         int rows = 0, before = _faults;
 
+        // Far map reach also clears the old fixed-distance test. Match that exact pair
+        // before applying the ordinary label, bounds, unit and reset checks below.
+        const string reach = "v => { WeatherState.DrawSlide = v; WeatherState.DrawFixed = 0f; }";
+        if (!source.Contains(reach)) Fault("Far map reach must clear the fixed distance when moved or reset");
+        source = source.Replace(reach, "v => WeatherState.DrawSlide = v");
+
         foreach (Match m in Regex.Matches(source, @"AddSlider\(ref y, ""([^""]*)"", " + num + ", " + num + @", (\d),\s*\(\) => " + within + @",\s*v => WeatherState\.(\w+) = (" + within + "), " + num + @",\s*(null|new AutoSwitch\(\(\) => WeatherState\.(\w+))", RegexOptions.Singleline))
         {
             string field = m.Groups[5].Value, label = m.Groups[1].Value, page = pageAt(m.Index);
