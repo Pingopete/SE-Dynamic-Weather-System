@@ -51,3 +51,41 @@ itself adds cost. Compare with a separate ordinary timing run if needed.
 
 The offline check in `tools/perf-trace-check.ps1` uses software Direct3D.
 It checks frame alignment and timing sums. It cannot predict hardware cost.
+
+## Offline comparisons
+
+Run each build in its own Windows PowerShell process. Use the same local
+settings snapshot, camera, scene and resolution. Keep hardware runs short,
+one at a time with the game closed. On the development machine, use the
+project's card window and picture wrapper for hardware tests.
+
+For a flight through thunderstorms at dusk, pass the following overrides to
+the picture harness for place 5 with 5 weather steps. Use separate tags
+such as `-before` and `-after`, with the same output folder.
+
+```text
+Sky.TestTrue=1,Sky.TestWide=2736,Sky.TestScene=10,Sky.TestWarm=8,Sky.TestFlicker=12,Sky.TestKeep=1,Sky.TestParts=1,Sky.TestMove=36,Sky.TestPan=0.3,Sky.TestDusk=1,Sky.TestHeight=1900
+```
+
+Compare the numbered PNGs from the two runs. With the output in
+`docs-storm`, run this in the project folder.
+
+```powershell
+.\tools\compare-cloud-frames.ps1 -Before docs-storm\storm-before -After docs-storm\storm-after -Frames 12
+```
+
+Repeat the baseline first to check reproducibility. Look at any differing
+frames and compare the same pass across runs. The first measured image is
+excluded from the GPU timings, leaving 11 samples. A short run is a check
+for regressions. Confirm any speedup in real play at the target resolution.
+
+For a CPU-only test, run this for each build with its logic DLL path.
+
+```powershell
+powershell -NoProfile -File tools\cloud-interval-check.ps1 -PluginDll "$dll" -Measure
+```
+
+The test compares active dome, swell and anvil records from reused and
+fresh intervals. Compare the printed hashes across builds too. It measures
+managed bytes allocated per storm interval over 20 runs after warmup,
+including worker threads. Retained scratch space and GPU memory are separate.
