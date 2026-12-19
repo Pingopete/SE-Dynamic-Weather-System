@@ -195,6 +195,7 @@ namespace WeatherSurfaces
         }
 
         internal static readonly int Threads = MathHelper.Clamp(Environment.ProcessorCount / 4, 1, 4);
+        [ThreadStatic] private static int[] _near;
 
         /// <summary>Every cell within reach of a place at the moment of `air`. `reach`: metres along the ground, for each size of patch.</summary>
         public void Find(CellField air, Vector3 foot, float[] reach, CellSet into)
@@ -222,7 +223,8 @@ namespace WeatherSurfaces
                 // (The large ones are done first: the rest ask how strong the large ones near them are.)
                 Parallel.For(0, Threads, part =>
                 {
-                    var near = new int[512];
+                    // Boxes.Near fills the first entries and returns exactly how many to read.
+                    int[] near = _near ?? (_near = new int[512]);
                     for (int n = (int)((long)count * part / Threads); n < (int)((long)count * (part + 1) / Threads); n++)
                     {
                         Shape(air, into, ref cells[n], k == 2, foot, near);

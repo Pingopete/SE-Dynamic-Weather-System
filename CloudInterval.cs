@@ -25,6 +25,8 @@ namespace WeatherSurfaces
         public readonly float[] Tops = new float[8], TopsGrow = new float[8];      // for each square of the maps: the greatest height over the base that anything in it gets to, metres, and how fast that changes
         public readonly CellSet A = new CellSet(), B = new CellSet();       // the cells themselves at both moments, in the same order
 
+        // Each parallel part has its own two work arrays. All parts finish before the next kind starts.
+        private readonly Dome[][] _fromDomes = new Dome[CellRule.Threads][], _toDomes = new Dome[CellRule.Threads][];
         private readonly Dome[][] _parts = new Dome[CellRule.Threads][];
         private readonly int[] _made = new int[CellRule.Threads];
 
@@ -45,7 +47,7 @@ namespace WeatherSurfaces
                 Parallel.For(0, parts, part =>
                 {
                     _made[part] = 0;
-                    Join(rule, from, k, (int)((long)count * part / parts), (int)((long)count * (part + 1) / parts), above, ref _parts[part], ref _made[part]);
+                    Join(rule, from, k, (int)((long)count * part / parts), (int)((long)count * (part + 1) / parts), above, part);
                 });
                 for (int part = 0; part < parts; part++)
                 {
@@ -200,10 +202,15 @@ namespace WeatherSurfaces
             };
         }
 
-        private void Join(CellRule rule, CellField air, int kind, int first, int end, float above, ref Dome[] into, ref int made)
+        private void Join(CellRule rule, CellField air, int kind, int first, int end, float above, int part)
         {
-            var a = new Dome[CellRule.DomesMost];
-            var b = new Dome[CellRule.DomesMost];
+            if (first == end)
+                return;
+            ref Dome[] into = ref _parts[part];
+            ref int made = ref _made[part];
+            // Domes resets every entry up to the count it returns. Ignore the rest, as between cells.
+            Dome[] a = _fromDomes[part] ?? (_fromDomes[part] = new Dome[CellRule.DomesMost]);
+            Dome[] b = _toDomes[part] ?? (_toDomes[part] = new Dome[CellRule.DomesMost]);
             float seconds = (float)Math.Max(To - From, 1e-3);
             int per = CellRule.DomesOf(kind);
             if (into == null)
