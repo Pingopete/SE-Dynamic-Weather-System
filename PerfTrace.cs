@@ -1,0 +1,219 @@
+using System;
+using System.Diagnostics;
+using System.Globalization;
+using System.IO;
+using System.Text;
+using System.Threading;
+
+namespace WeatherSurfaces
+{
+    // One optional recording per logic generation. Render and game hooks only enqueue numeric
+    // events. No file I/O, waits for GPU results or formatting under the producer lock.
+    internal static class PerfTrace
+    {
+        private static Session _active;
+        private static volatile string _status = "No recording yet.";
+        private static long _frame;
+        internal static bool On => Volatile.Read(ref _active) != null;
+        internal static long Frame => Interlocked.Read(ref _frame);
+        internal static double Ms(long ticks) => ticks * 1000.0 / Stopwatch.Frequency;
+
+        internal static string Command(string option, string[] args)
+        {
+            Session s = Volatile.Read(ref _active);
+            switch (option)
+            {
+                case "start":
+                    if (s != null) return "Already recording " + s.Name;
+                    return Start(Path.Combine(DataFolder.Weather, "perf"));
+                case "mark":
+                    if (s == null) return "Start with /ws perf start.";
+                    string label = args.Length > 2 ? string.Join(" ", args, 2, args.Length - 2) : "mark";
+                    label = label.Substring(0, Math.Min(100, label.Length)).Replace('\t', ' ').Replace('\r', ' ').Replace('\n', ' ');
+                    s.Add(new Entry { Frame = Frame, Kind = "mark", Name = label });
+                    return "Marked " + label;
+                case "status":
+                    return s == null ? _status : "Recording " + s.Name + " (dropped " + s.Dropped + ")";
+                case "stop":
+                    return Stop("stop");
+                default:
+                    return "Use /ws perf start, mark <text>, status, stop, on or off.";
+            }
+        }
+
+        internal static string Start(string directory)
+        {
+            var s = new Session();
+            if (Interlocked.CompareExchange(ref _active, s, null) != null) return "Already recording.";
+            try
+            {
+                Perf.Enabled = true;
+                s.Begin(directory);
+                return "Recording to WeatherSurfaces\\perf\\" + s.Name + ". Use /ws perf stop to finish.";
+            }
+            catch
+            {
+                if (ReferenceEquals(Interlocked.CompareExchange(ref _active, null, s), s)) Perf.Enabled = s.WasEnabled;
+                throw;
+            }
+        }
+
+        internal static string Stop(string reason)
+        {
+            var s = Interlocked.Exchange(ref _active, null);
+            if (s == null) return _status;
+            Perf.Enabled = s.WasEnabled;
+            _status = "Finishing " + s.Name;
+            s.Finish(reason);
+            return "Recording stopped. " + s.Name + " (dropped " + s.Dropped + ")";
+        }
+
+        // FrameMark runs before any passes. A frame's interval is known at the NEXT mark.
+        internal static void Next(long now, long previous, long spent)
+        {
+            long id = Interlocked.Increment(ref _frame);
+            Session s = Volatile.Read(ref _active);
+            if (s == null || previous < s.Started) return;
+            Put("frame", "interval_ms,render_hooks_ms,gen0,gen1,gen2", Ms(now - previous), Ms(spent),
+                GC.CollectionCount(0), GC.CollectionCount(1), GC.CollectionCount(2), frame: id - 1);
+        }
+
+        internal static void Put(string kind, string name, double a = double.NaN, double b = double.NaN,
+            double c = double.NaN, double d = double.NaN, double e = double.NaN, double f = double.NaN, long frame = -1)
+        {
+            var s = Volatile.Read(ref _active);
+            if (s == null) return;
+            long id = frame < 0 ? Frame : frame;
+            if (id < s.FirstFrame) return; // stale GPU answers from a previous session
+            s.Add(new Entry { Frame = id, Kind = kind, Name = name, A = a, B = b, C = c, D = d, E = e, F = f });
+        }
+
+        private struct Entry
+        {
+            public long Frame, Tick;
+            public int Thread;
+            public string Kind, Name;
+            public double A, B, C, D, E, F;
+        }
+
+        private sealed class Session
+        {
+            internal readonly long Started = Stopwatch.GetTimestamp(), FirstFrame = Frame + 1;
+            internal readonly bool WasEnabled = Perf.Enabled;
+            internal readonly string Name = "flight-" + DateTime.UtcNow.ToString("yyyyMMdd-HHmmss-fff", CultureInfo.InvariantCulture)
+                + "-" + Guid.NewGuid().ToString("N").Substring(0, 8) + ".tsv";
+            private readonly object _gate = new object();
+            private Entry[] _pending = new Entry[8192], _batch = new Entry[8192];
+            private int _count;
+            private string _end;
+            internal int Dropped;
+            private const long Limit = 256L * 1024 * 1024;
+
+            internal void Begin(string directory)
+            {
+                Directory.CreateDirectory(directory);
+                var output = new FileStream(Path.Combine(directory, Name), FileMode.CreateNew, FileAccess.Write, FileShare.Read, 65536);
+                try
+                {
+                    Add(new Entry { Frame = Frame, Kind = "start", Name = Plugin.BuildStamp ?? "offline", A = Plugin.LoadGeneration });
+                    new Thread(() => Write(output)) { IsBackground = true, Name = "Weather Surfaces performance log",
+                        Priority = ThreadPriority.BelowNormal }.Start();
+                }
+                catch { output.Dispose(); throw; }
+            }
+
+            internal void Add(Entry row)
+            {
+                lock (_gate)
+                {
+                    if (_end != null) return;
+                    if (_count == _pending.Length) { Dropped++; return; }
+                    row.Tick = Stopwatch.GetTimestamp();
+                    row.Thread = Thread.CurrentThread.ManagedThreadId;
+                    _pending[_count++] = row;
+                }
+            }
+
+            internal void Finish(string reason)
+            {
+                lock (_gate) { _end = reason; Monitor.Pulse(_gate); }
+            }
+
+            // No per-sample numeric strings on the .NET Framework. Four fractional digits in ms.
+            private readonly char[] _digits = new char[32];
+            private void Number(TextWriter writer, double value)
+            {
+                if (double.IsNaN(value) || Math.Abs(value) > 9e14) return;
+                long n = (long)Math.Round(Math.Abs(value) * 10000);
+                if (value < 0 && n != 0) writer.Write('-');
+                int pos = _digits.Length;
+                if (n % 10000 != 0)
+                {
+                    for (int i = 0; i < 4; i++, n /= 10) _digits[--pos] = (char)('0' + n % 10);
+                    _digits[--pos] = '.';
+                }
+                else n /= 10000;
+                do { _digits[--pos] = (char)('0' + n % 10); n /= 10; } while (n != 0);
+                writer.Write(_digits, pos, _digits.Length - pos);
+            }
+
+            private void Line(TextWriter w, in Entry r)
+            {
+                Number(w, Ms(r.Tick - Started)); w.Write('\t'); Number(w, r.Frame); w.Write('\t');
+                Number(w, r.Thread); w.Write('\t'); w.Write(r.Kind); w.Write('\t'); w.Write(r.Name);
+                w.Write('\t'); Number(w, r.A); w.Write('\t'); Number(w, r.B); w.Write('\t'); Number(w, r.C);
+                w.Write('\t'); Number(w, r.D); w.Write('\t'); Number(w, r.E); w.Write('\t'); Number(w, r.F);
+                w.WriteLine();
+            }
+
+            private void Write(FileStream output)
+            {
+                string result;
+                try
+                {
+                    using (output)
+                    using (var w = new StreamWriter(output, new UTF8Encoding(false), 32768))
+                    {
+                        w.WriteLine("elapsed_ms\tframe\tthread\tkind\tname\ta\tb\tc\td\te\tf");
+                        long lastMemory = 0;
+                        while (true)
+                        {
+                            int n;
+                            string end;
+                            lock (_gate)
+                            {
+                                if (_end == null) Monitor.Wait(_gate, 200);
+                                var swap = _pending; _pending = _batch; _batch = swap;
+                                n = _count; _count = 0; end = _end;
+                            }
+                            for (int i = 0; i < n; i++) Line(w, in _batch[i]);
+                            var m = GpuMemory.Last;
+                            if (m != null && lastMemory != m.Stamp)
+                            {
+                                lastMemory = m.Stamp;
+                                Line(w, new Entry { Tick = Stopwatch.GetTimestamp(), Frame = Frame, Kind = "memory",
+                                    Name = "own_bytes,local_bytes,budget_bytes,shared_bytes,private_bytes,age_ms",
+                                    A = m.Ours, B = m.Card ? m.LocalUsed : -1, C = m.Card ? m.LocalBudget : -1,
+                                    D = m.Card ? m.SharedUsed : -1, E = m.Private, F = Ms(Stopwatch.GetTimestamp() - m.Stamp) });
+                            }
+                            w.Flush();
+                            if (end == null && output.Position < Limit) continue;
+                            if (end == null)
+                            {
+                                end = "size limit";
+                                lock (_gate) { _end = end; Dropped += _count; }
+                            }
+                            Line(w, new Entry { Tick = Stopwatch.GetTimestamp(), Frame = Frame, Kind = "end", Name = end, A = Dropped });
+                            result = "Saved " + Name + " (" + end + ", dropped " + Dropped + ").";
+                            break;
+                        }
+                    }
+                }
+                catch (Exception ex) { result = "Recording failed: " + ex.Message; }
+                if (ReferenceEquals(Interlocked.CompareExchange(ref _active, null, this), this)) Perf.Enabled = WasEnabled;
+                _status = result;
+                try { Plugin.Log(result); } catch { }
+            }
+        }
+    }
+}

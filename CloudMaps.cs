@@ -518,8 +518,18 @@ namespace WeatherSurfaces
             context.VertexShader.SetShaderResource(slot, null);
         }
 
+        private static readonly string[] DomeLabels = { "domes L0", "domes L1", "domes L2", "domes L3", "domes L4" };
+        private static readonly string[] SheetLabels = { "sheets L0", "sheets L1", "sheets L2", "sheets L3", "sheets L4" };
+        private static readonly string[] SpanLabels = { "spans L0", "spans L1", "spans L2", "spans L3", "spans L4" };
+
         private static void Draw(DeviceContext context, ConditionsView view, float since, uint draw, ShaderResourceView ground, float groundLift, float trail)
         {
+            if (PerfTrace.On)
+            {
+                PerfTrace.Put("maps", "level_mask,domes,swells,anvils,half_m,cell_build_ms", draw, _shown.DomeCount,
+                    _shown.SwellCount, _shown.AnvilCount, _half, CloudCells.TookMs);
+                GpuTime.Detail(context, "map inputs");
+            }
             Unbind(context.PixelShader);
             context.InputAssembler.InputLayout = null;
             context.Rasterizer.State = _flat;
@@ -551,6 +561,7 @@ namespace WeatherSurfaces
                     Squared(context, _vsDomes, _psDomes, 46, _shown.Domes, _shown.DomeCount);
                 }
 
+                GpuTime.Detail(context, DomeLabels[level]);
                 // The swells of the even sheet, and where the base hangs lower: added up.
                 PutPass(context, view, level, since, FloorTexels, groundLift, trail);
                 context.ClearRenderTargetView(_swell.Targets[level], new RawColor4(0f, 0f, 0f, 0f));
@@ -576,6 +587,7 @@ namespace WeatherSurfaces
                 Into(context, Texels, _high.Targets[level]);
                 context.PixelShader.SetShaderResource(60, _highSum.View);
                 Full(context, _psVeil);
+                GpuTime.Detail(context, SheetLabels[level]);
                 context.PixelShader.SetShaderResource(60, null);
             }
 
@@ -606,6 +618,7 @@ namespace WeatherSurfaces
                     context.PixelShader.SetShaderResource(63, _spanWork.Each[m]);
                     Full(context, _psSpanRound);
                 }
+                GpuTime.Detail(context, SpanLabels[level]);
 
                 context.OutputMerger.SetRenderTargets((RenderTargetView)null);
                 context.PixelShader.SetShaderResource(63, null);

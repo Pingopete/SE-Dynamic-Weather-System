@@ -175,12 +175,26 @@ $state1 = New-Object byte[] 50000
 Expect "a part registered in the store of the first copy, in a made-up world, has nothing to go on from" ($null -eq [WsTestWorld]::Register($asm1, $state1))
 
 Write-Host "`n== 3. hot reload ==" -ForegroundColor Cyan
+$trace = Get-WsType $asm1 "PerfTrace"
+if ($trace) {
+    $trace.GetMethod("Start", $all).Invoke($null, @([string]$work)) | Out-Null
+    Expect "recording active before swap" ($trace.GetProperty("On", $all).GetValue($null))
+}
 $pt1.GetMethod("RequestHotReload").Invoke($null, @())
 # (The reload by itself, without the update that comes before it in a frame: that would find the made-up world gone.)
 $bt.GetMethod("PollReload", $all).Invoke($boot, @()) | Out-Null
 $core2 = $bt.GetField("_core", $all).GetValue($boot)
 $asm2 = $bt.GetField("_coreAssembly", $all).GetValue($boot)
 Expect "a new logic instance from a new assembly copy is running" (($null -ne $core2) -and (-not [object]::ReferenceEquals($core1, $core2)) -and (-not [object]::ReferenceEquals($asm1, $asm2)))
+if ($trace) {
+    $record = Get-ChildItem -LiteralPath $work -Filter "flight-*.tsv" | Select-Object -First 1
+    for ($i=0; $i -lt 50; $i++) {
+        if ((Get-Content -LiteralPath $record.FullName -Tail 1) -match "end\thot reload\t") { break }
+        Start-Sleep -Milliseconds 20
+    }
+    Expect "recording closed on hot reload" ($i -lt 50 -and -not $trace.GetProperty("On", $all).GetValue($null))
+    Expect "new copy starts with tracing off" (-not (Get-WsType $asm2 "PerfTrace").GetProperty("On", $all).GetValue($null))
+}
 $pt2 = $asm2.GetType("WeatherSurfaces.Plugin")
 Expect ("new copy reports load #2 (got #" + $pt2.GetProperty("LoadGeneration").GetValue($null) + ")") ($pt2.GetProperty("LoadGeneration").GetValue($null) -eq 2)
 $p2 = @(Get-WsPatches)

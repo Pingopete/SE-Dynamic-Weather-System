@@ -144,7 +144,9 @@ namespace WeatherSurfaces
                     Diag.Weather.At("WeatherMap.Step");
                     Paced(speed);
                     Told(shown, Eased(speed));
+                    long traceStep = PerfTrace.On ? Perf.Now() : 0;
                     Step();
+                    if (traceStep != 0) PerfTrace.Put("cpu", "worker: weather step", PerfTrace.Ms(Perf.Now() - traceStep));
                     _time.Stepped();
                     now = _time.Now;
                     Owe(now);
@@ -179,7 +181,9 @@ namespace WeatherSurfaces
             {
                 _handed = now;
                 Diag.Weather.At("WeatherMap.HandOver");
+                long traceHand = PerfTrace.On ? Perf.Now() : 0;
                 HandOver();
+                if (traceHand != 0) PerfTrace.Put("cpu", "worker: handover", PerfTrace.Ms(Perf.Now() - traceHand));
                 Diag.Weather.At("WeatherMap.HandOver", true);
                 _time.Handed();
                 now = _time.Now;

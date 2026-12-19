@@ -260,6 +260,22 @@ namespace WeatherSurfaces
                     break;
 
                 case "perf":
+                    if (option == "stop" || option == "start" || option == "mark" || option == "status")
+                    {
+                        Say(PerfTrace.Command(option, args));
+                        break;
+                    }
+                    if (option != null && option != "on" && option != "off")
+                    {
+                        Say("Use /ws perf on, off, start, mark <text>, status or stop.");
+                        break;
+                    }
+                    if (PerfTrace.On && option != "on")
+                    {
+                        Say(PerfTrace.Stop("off"));
+                        Perf.Enabled = false;
+                        break;
+                    }
                     Perf.Enabled = option == null ? !Perf.Enabled : option == "on";
                     Say(Perf.Enabled ? "Timing on: slow work, late frames and late game updates go to the game log, with a summary every ten seconds, and the graphics card's time on each part of the plugin's drawing." : "Timing off.");
                     break;

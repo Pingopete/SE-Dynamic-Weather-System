@@ -185,6 +185,7 @@ namespace WeatherSurfaces
             private readonly string _text;                      // what the shaders are built from
             private OneNumbers _n;
             private int _runs;
+            private readonly long[] _sourceFrame = new long[Late];
             private readonly Level _wasFar;                     // the widest squares' distances, a frame ago (picture 5 alone)
             private Vector4 _wasRight, _wasUp, _wasBack;        // the camera of the last frame, and where the squares' first corner stood then
             private bool _was;
@@ -460,6 +461,7 @@ namespace WeatherSurfaces
                     c.OutputMerger.SetRenderTargets((RenderTargetView)null);
                     c.PixelShader.SetShaderResource(76, null);
                     Mark?.Invoke("what is solid, tile by tile");
+                    GpuTime.Detail(c, "depth tiles");
                 }
 
                 // (The rain's walk stops at what the game drew, as the old drawing's did: it reads the depth itself, Solid in RainOnly. Until 17 December
@@ -482,6 +484,7 @@ namespace WeatherSurfaces
                     c.OutputMerger.SetRenderTargets((RenderTargetView)null);
                     for (int n = 0; n < 3; n++) c.PixelShader.SetShaderResource(80 + n, null);
                     Mark?.Invoke("the rain");
+                    GpuTime.Detail(c, "volume rain");
                 }
 
                 c.PixelShader.SetShaderResource(1, null);
@@ -573,6 +576,7 @@ namespace WeatherSurfaces
                 _wasBack = data.Back;
                 _was = lots;
                 // What the walk counted: for the governor, some frames late (Work).
+                _sourceFrame[_runs % Late] = PerfTrace.On ? PerfTrace.Frame : 0;
                 c.CopyResource(_sums, _sumsLate[_runs % Late]);
                 _runs++;
                 if (Waits && ride) Asked(c);
@@ -632,8 +636,10 @@ namespace WeatherSurfaces
                 c.ComputeShader.SetShaderResource(97, null);
                 c.ComputeShader.SetShaderResource(96, null);
                 Mark?.Invoke("which rays, as a frame ago");
+                GpuTime.Detail(c, "select rays");
                 Lot(c, 0);
                 Mark?.Invoke("the rays, the first lot");
+                GpuTime.Detail(c, "first rays incl. far");
 
                 // Judged by those, spacing by spacing; the pictures filled as far as they are known, and the rays that are wanted besides put in the list.
                 c.UpdateSubresource(new[] { 0, 1, 1, 0, 6, 0, 0, 0 }, _args);
@@ -662,6 +668,7 @@ namespace WeatherSurfaces
 
                 c.ComputeShader.SetShaderResource(77, null);
                 Mark?.Invoke("judged");
+                GpuTime.Detail(c, "judge");
                 if (TestNearLots < 1.5f && _n.WasBack.W > 0.5f)
                 {
                     Told(c, false);
@@ -678,6 +685,7 @@ namespace WeatherSurfaces
 
                 Lot(c, 1);
                 Mark?.Invoke("the rays, the second lot");
+                GpuTime.Detail(c, "extra selection and rays");
                 for (int k = 1; k < _levels.Length; k++)
                 {
                     c.ComputeShader.SetShaderResource(77, _levels[k - 1].CutSee);
@@ -687,6 +695,7 @@ namespace WeatherSurfaces
                 c.ComputeShader.SetShaderResource(77, null);
                 Told(c, false);
                 Mark?.Invoke("filled");
+                GpuTime.Detail(c, "fill");
             }
 
             private void Grids(Level l, Level before)
@@ -795,13 +804,22 @@ namespace WeatherSurfaces
                 near = map = 0.0;
                 if (_runs < (Waits ? 1 : Late)) return false;
                 Buffer from = _sumsLate[(Waits ? _runs - 1 : _runs) % Late];
+                long traceStart = PerfTrace.On ? Perf.Now() : 0;
                 SharpDX.DataBox box = reads.MapSubresource(from, 0, MapMode.Read, MapFlags.None);      // (filled four frames ago, so it is there)
                 if (box.DataPointer == IntPtr.Zero) return false;
                 uint* sums = (uint*)box.DataPointer;
                 int times = Waits ? Math.Max((int)TestNearTimes, 1) : 1;
                 near = (sums[0] + sums[1] / 55.0) / times;
                 map = (sums[3] + sums[4] / 55.0) / times;
-                reads.UnmapSubresource(from, 0);
+                if (traceStart != 0)
+                {
+                    uint lines = sums[0], looks = sums[1], capped = sums[2], farLines = sums[3], farLooks = sums[4], farCapped = sums[5];
+                    reads.UnmapSubresource(from, 0);
+                    PerfTrace.Put("cpu", "draw: work readback", PerfTrace.Ms(Perf.Now() - traceStart));
+                    PerfTrace.Put("rays", "near,near_looks,near_capped,far,far_looks,far_capped",
+                        lines, looks, capped, farLines, farLooks, farCapped, _sourceFrame[(Waits ? _runs - 1 : _runs) % Late]);
+                }
+                else reads.UnmapSubresource(from, 0);
                 return true;
             }
 
@@ -866,8 +884,10 @@ namespace WeatherSurfaces
             {
                 int which = Waits ? (_runs - 1) % Late : _runs % Late;
                 if (!Waits && _runs < Late) return;
+                long traceStart = PerfTrace.On ? Perf.Now() : 0;
                 SharpDX.DataBox box = reads.MapSubresource(_toldRead[which], 0, MapMode.Read, MapFlags.None);      // (four frames old: it is there; asked for without waiting, some drivers refuse every time)
                 if (box.DataPointer == IntPtr.Zero) return;
+                long mapTicks = traceStart != 0 ? Perf.Now() - traceStart : 0;
                 int* bins = (int*)box.DataPointer;
                 long all = 0, sum = 0;
                 for (int n = 0; n < Bins; n++) all += bins[n];
@@ -884,6 +904,7 @@ namespace WeatherSurfaces
                 }
 
                 reads.UnmapSubresource(_toldRead[which], 0);
+                if (traceStart != 0) PerfTrace.Put("cpu", "draw: distance readback", PerfTrace.Ms(mapTicks));
             }
 
             // The squares go along with the cloud that most of the window shows: by as much as that has moved over the screen since the last frame. So each ray meets the place of the cloud it met before.

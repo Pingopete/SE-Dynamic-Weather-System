@@ -24,12 +24,14 @@ namespace WeatherSurfaces
     /// </summary>
     internal static class GpuTime
     {
-        private const int Marks = 40, Frames = 6;
+        private const int Marks = 96, Frames = 6;
 
         private sealed class Frame
         {
             public readonly Query[] At = new Query[Marks];
             public readonly string[] Name = new string[Marks];
+            public readonly long[] Times = new long[Marks], Source = new long[Marks];
+            public readonly bool[] Detail = new bool[Marks];
             public Query Whole;
             public int Count;
             public bool Asked;
@@ -116,7 +118,6 @@ namespace WeatherSurfaces
                     }
                     else if ((ticks - _lastReport) / (double)System.Diagnostics.Stopwatch.Frequency >= 10.0)
                     {
-                        _empty = _notWhole = _disjoint = _notMark = 0;
                         _lastReport = ticks;
                         var sb = new StringBuilder();
                         double all = 0.0;
@@ -129,6 +130,7 @@ namespace WeatherSurfaces
 
                         Plugin.Log("Graphics card time, the plugin's own drawing, a frame (mean of " + _counted + " frames; in all "
                             + all.ToString("0.00", CultureInfo.InvariantCulture) + " ms" + (Note.Length > 0 ? "; " + Note : "") + (_notMark > 0 ? "; not counted, the card gave no answer for it: " + _notMarkName : "") + "):" + sb);
+                        _empty = _notWhole = _disjoint = _notMark = 0;
                         Sums.Clear();
                         Order.Clear();
                         _counted = 0;
@@ -152,12 +154,14 @@ namespace WeatherSurfaces
 
             if (!immediate.GetData(frame.Whole, AsynchronousFlags.DoNotFlush, out Span whole))
             {
+                PerfTrace.Put("missing", "GPU span not ready", frame: frame.Source[0]);
                 _notWhole++;
                 return;
             }
 
             if (whole.Disjoint != 0 || whole.Frequency <= 0)
             {
+                PerfTrace.Put("missing", "GPU clock disjoint", frame: frame.Source[0]);
                 _disjoint++;
                 return;
             }
@@ -165,26 +169,35 @@ namespace WeatherSurfaces
             // A mark the card has no answer for only loses the parts on either side of it, not the whole frame. (One part of the
             // drawing is handed to the game by a way the card never answers for: with the whole frame thrown away for it, no
             // frame was ever read.)
-            var times = new long[frame.Count];
+            var times = frame.Times;
             for (int m = 0; m < frame.Count; m++)
             {
                 if (!immediate.GetData(frame.At[m], AsynchronousFlags.DoNotFlush, out long at))
                 {
                     _notMark++;
                     _notMarkName = frame.Name[m] ?? (m + 1 < frame.Count ? frame.Name[m + 1] : "a start");
+                    PerfTrace.Put("missing", _notMarkName, frame: frame.Source[m]);
                     at = 0;
                 }
 
                 times[m] = at;
             }
 
+            // Extra timestamps partition a parent. Preserve the original endpoints for the
+            // ten-second totals, even if an intermediate timestamp is missing.
+            int parent = 0;
             for (int m = 1; m < frame.Count; m++)
             {
                 string name = frame.Name[m];
-                if (name == null || times[m] == 0 || times[m - 1] == 0)
-                    continue;
-
-                double ms = (times[m] - times[m - 1]) * 1000.0 / whole.Frequency;
+                int begin = parent;
+                if (!frame.Detail[m]) parent = m;
+                if (name == null) continue;
+                if (PerfTrace.On && (frame.Detail[m] || frame.Detail[m - 1]))
+                    Record(frame, m - 1, m, whole.Frequency, "detail", frame.Detail[m] ? name : "finish");
+                if (frame.Detail[m]) continue;
+                if (PerfTrace.On) Record(frame, begin, m, whole.Frequency, "gpu", name);
+                if (times[m] == 0 || times[begin] == 0) continue;
+                double ms = (times[m] - times[begin]) * 1000.0 / whole.Frequency;
                 if (ms < 0.0 || ms > 1000.0)
                     continue;
                 if (!Sums.ContainsKey(name))
@@ -216,7 +229,22 @@ namespace WeatherSurfaces
             Mark(context, name);
         }
 
-        private static void Mark(DeviceContext context, string name)
+        private static void Record(Frame frame, int begin, int end, long frequency, string kind, string name)
+        {
+            long id = frame.Source[end];
+            double ms = (frame.Times[end] - frame.Times[begin]) * 1000.0 / frequency;
+            if (frame.Times[begin] == 0 || frame.Times[end] == 0 || frame.Source[begin] != id || ms < 0 || ms > 1000)
+                PerfTrace.Put("missing", name, frame: id);
+            else
+                PerfTrace.Put(kind, name, ms, frame: id);
+        }
+
+        internal static void Detail(DeviceContext context, string name)
+        {
+            if (PerfTrace.On) Mark(context, name, true);
+        }
+
+        private static void Mark(DeviceContext context, string name, bool detail = false)
         {
             if (!On || context == null)
                 return;
@@ -229,7 +257,12 @@ namespace WeatherSurfaces
                         return;
                     Frame frame = Ring[_now];
                     if (frame.Count >= Marks)
+                    {
+                        PerfTrace.Put("missing", "GPU timestamp limit");
                         return;
+                    }
+                    frame.Source[frame.Count] = PerfTrace.Frame;
+                    frame.Detail[frame.Count] = detail;
                     frame.Name[frame.Count] = name;
                     context.End(frame.At[frame.Count]);
                     frame.Count++;
@@ -260,9 +293,11 @@ namespace WeatherSurfaces
             {
                 for (int n = 0; n < 30; n++)
                 {
+                    if (PerfTrace.On) PerfTrace.Next(Perf.Now(), 0, 0);
                     NewFrame(device);
                     Open(context);
                     context.ClearRenderTargetView(target, new SharpDX.Mathematics.Interop.RawColor4(1, 0, 0, 1));
+                    Detail(context, "test subpass");
                     Close(context, "a test part");
                     using (CommandList commands = context.FinishCommandList(false))
                         device.ImmediateContext.ExecuteCommandList(commands, true);

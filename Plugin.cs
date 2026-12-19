@@ -277,6 +277,7 @@ namespace WeatherSurfaces
                 return;
 
             _disposed = true;
+            PerfTrace.Stop(_unloadingForReload ? "hot reload" : "unload");
 
             try
             {
@@ -306,6 +307,7 @@ namespace WeatherSurfaces
                 Log("unload: patches removed; releasing render resources");
                 MoonShadow.Release();
                 ShelterFeed.Dispose();
+                GpuTime.Release();
                 Scene.Reset();
                 EdgeDrips.Reset();
                 RainTops.Reset();

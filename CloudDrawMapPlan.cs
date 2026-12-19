@@ -220,7 +220,10 @@ namespace WeatherSurfaces
         /// <summary>True once this frame's walk has made too many places or run too long: from then on it only draws with what it has.</summary>
         private bool Cut()
         {
-            if (!_cut && (_madeNow > MostMade || Stopwatch.GetTimestamp() > _cutAt)) { _cut = true; Cuts++; }
+            if (!_cut && (_madeNow > MostMade || Stopwatch.GetTimestamp() > _cutAt)) {
+                _cut = true; Cuts++;
+                if (PerfTrace.On) PerfTrace.Put("cut", "created,visited,wanted", _madeNow, Walked, _want.Count);
+            }
             return _cut;
         }
 
@@ -229,6 +232,8 @@ namespace WeatherSurfaces
             Node node;
             if (_nodes.TryGetValue(key, out node)) return node;
             _madeNow++;
+            if (_madeNow == MostMade + 1 && PerfTrace.On)
+                PerfTrace.Put("node_limit", "visited,wanted,cut,level", Walked, _want.Count, _cut ? 1 : 0, LevelOf(key));
             int f = FaceOf(key), level = LevelOf(key), x = XOf(key), y = YOf(key);
             node = new Node
             {
@@ -382,6 +387,7 @@ namespace WeatherSurfaces
             int lowest = 99;
             if (_over > 0)
                 for (int f = 0; f < 6; f++) Ball(NodeOf(KeyOf(false, f, 0, 0, 0)), ref lowest);
+            int ballVisits = Walked;
             BallLeaves = _want.Count;
             // The directions: one level, the coarsest whose places are no wider than 0.8 of `fine`, so a pixel while there is time for it, and two where the camera flies faster than
             // the photographs can follow. (It was always the one for a pixel: looking along a deck or up from under one nearly all of the map is directions, a thousand leaves of them at
@@ -391,6 +397,7 @@ namespace WeatherSurfaces
             if (_dirLevel < 0 || Math.Abs(level - _dirLevel) > 1 || Math.Ceiling(asked - 0.14) > _dirLevel || Math.Ceiling(asked + 0.14) < _dirLevel) _dirLevel = level;
             DirectionLevel = _dirLevel;
             for (int f = 0; f < 6; f++) Directions(NodeOf(KeyOf(true, f, 0, 0, 0)));
+            int directionEnd = Walked;
             DirectionLeaves = _want.Count - BallLeaves;
             // The net: three levels coarser than the coarsest wanted, over the whole visible side, also behind the camera.
             int before = _want.Count;
@@ -400,6 +407,7 @@ namespace WeatherSurfaces
                 for (int f = 0; f < 6; f++) Net(NodeOf(KeyOf(false, f, 0, 0, 0)));
             }
             else _netLevel = Math.Max(0, _dirLevel - 3);
+            int netEnd = Walked;
             int dirNet = Math.Max(0, _dirLevel - 3);
             for (int f = 0; f < 6; f++) NetDirections(NodeOf(KeyOf(true, f, 0, 0, 0)), dirNet);
             NetLevel = _netLevel;
@@ -415,6 +423,16 @@ namespace WeatherSurfaces
             long t3 = Stopwatch.GetTimestamp();
             Diag.Draw.At("MapPlan.Plan", true);
             Phases = string.Format(CultureInfo.InvariantCulture, "walk {0:0.000}, choose {1:0.000}, records {2:0.000} ms", (t1 - t0) * 1000.0 / Stopwatch.Frequency, (t2 - t1) * 1000.0 / Stopwatch.Frequency, (t3 - t2) * 1000.0 / Stopwatch.Frequency) + ChooseSplit;
+            if (PerfTrace.On)
+            {
+                PerfTrace.Put("visits", "ball,directions,net,net_directions,over_m,lowest", ballVisits,
+                    directionEnd - ballVisits, netEnd - directionEnd, Walked - netEnd, _over, lowest == 99 ? -1 : lowest);
+                PerfTrace.Put("planner", "walk_ms,choose_ms,records_ms,created,visited,kept",
+                    PerfTrace.Ms(t1 - t0), PerfTrace.Ms(t2 - t1), PerfTrace.Ms(t3 - t2), _madeNow, Walked, _nodes.Count);
+                PerfTrace.Put("tiles", "ball,directions,net,shots,empty,cut", BallLeaves, DirectionLeaves, NetLeaves,
+                    ShotCount, Empty, _cut ? 1 : 0);
+                PerfTrace.Put("levels", "directions,net,detail,pace,stored,work", DirectionLevel, NetLevel, FineNow, Pace, Stored, work);
+            }
             SayIfLong(t0, t3);
         }
 

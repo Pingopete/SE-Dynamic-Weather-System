@@ -5079,6 +5079,21 @@ float4 PSVolumeCopy(VOut i) : SV_Target
                     GpuTime.Note = width + "x" + height + ", cloud walked at " + smallWide + "x" + smallTall + " with up to " + ((int)data.More.Y) + " steps, camera "
                         + ((camera - centre).Length() - groundRadius).ToString("0", System.Globalization.CultureInfo.InvariantCulture) + " m over the planet's lowest ground, cloud at the camera "
                         + CloudHere.ToString("0.00", System.Globalization.CultureInfo.InvariantCulture);
+                if (PerfTrace.On)
+                {
+                    var radial = camera - centre;
+                    PerfTrace.Put("view", "altitude_m,radius_m,speed_m_s,width,height,cloud_here",
+                        radial.Length() - groundRadius, groundRadius, passed > 0 ? moved.Length() / passed : -1, width, height, CloudHere);
+                    PerfTrace.Put("direction", "x,y,z,up_dot,sun_dot,weather_speed", -back.X, -back.Y, -back.Z,
+                        -Vector3D.Dot(back, radial) / Math.Max(1, radial.Length()), -Vector3D.Dot(back, sun), WeatherState.SpeedNow);
+                    PerfTrace.Put("weather", "cover,low,rain,damp,warmth,ground", WeatherMap.HereCloud,
+                        WeatherMap.HereLow, WeatherMap.HereRain, WeatherMap.HereDamp, WeatherMap.HereWarmth, WeatherMap.HereGround);
+                    PerfTrace.Put("settings", "detail,edges,sky_looks,sky_fill,lattice,air_sheets", WeatherState.DrawDetail,
+                        CloudLooks.On ? 1 : 0, WeatherState.SkyFillLooks ? 1 : 0, WeatherState.SkyFillCloud,
+                        WeatherState.Lattice ? 1 : 0, WeatherState.AirGrid ? WeatherState.AirGridSheets : 0);
+                    PerfTrace.Put("drawing", "scale,slide,fixed_km,new,show,air_width", WeatherState.CloudScale, WeatherState.DrawSlide,
+                        WeatherState.DrawFixed, CloudDraw.On ? 1 : 0, WeatherState.DrawShow, WeatherState.AirGridWide);
+                }
                 GpuTime.NewFrame(device);
                 GpuTime.Open(_context);
                 _context.UpdateSubresource(ref data, _constants);

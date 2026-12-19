@@ -28,7 +28,7 @@ namespace WeatherSurfaces
         private static int _gc0, _gc1, _gc2;
 
         /// <summary>Off unless asked for with "/ws perf on". Off, each timer is one test and nothing is logged.</summary>
-        public static bool Enabled;
+        public static volatile bool Enabled;
 
         public static long Now()
         {
@@ -43,6 +43,7 @@ namespace WeatherSurfaces
 
             long now = Stopwatch.GetTimestamp();
             double ms = (now - started) * 1000.0 / Stopwatch.Frequency;
+            if (PerfTrace.On) PerfTrace.Put("cpu", name, ms);
             bool report = false;
             lock (Sync)
             {
@@ -97,6 +98,7 @@ namespace WeatherSurfaces
 
             long spent = Stopwatch.GetTimestamp() - started;
             _gameSpent += spent;
+            if (PerfTrace.On) PerfTrace.Put("update", "plugin_ms", PerfTrace.Ms(spent));
             if (TestTally.On)
                 TestTally.Update(spent * 1000.0 / Stopwatch.Frequency);
         }
@@ -132,6 +134,7 @@ namespace WeatherSurfaces
             long last = _lastFrame;
             _lastFrame = now;
             long spent = System.Threading.Interlocked.Exchange(ref _renderSpent, 0);
+            PerfTrace.Next(now, last, spent);
             if (last == 0)
                 return;
 

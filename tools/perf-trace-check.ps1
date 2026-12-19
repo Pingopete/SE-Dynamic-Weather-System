@@ -1,0 +1,48 @@
+# Offline integration check. The software device runs the same deferred-query ring as the game.
+param(
+    [string]$GameBin = "H:\SteamLibrary\steamapps\common\SpaceEngineers\Bin64",
+    [string]$PluginDll = (Join-Path $PSScriptRoot "..\bin\Debug\net48\Weather Surfaces.dll")
+)
+$ErrorActionPreference = 'Stop'
+foreach ($name in 'SharpDX','SharpDX.DXGI','SharpDX.Direct3D11','VRage.Math','VRage.Library','VRage','VRage.Render') {
+    [Reflection.Assembly]::LoadFrom((Join-Path $GameBin "$name.dll")) | Out-Null
+}
+$plugin = [Reflection.Assembly]::Load([IO.File]::ReadAllBytes((Resolve-Path $PluginDll).Path))
+$all = [Reflection.BindingFlags]'Public,NonPublic,Static'
+$trace = $plugin.GetType('WeatherSurfaces.PerfTrace')
+$timer = $plugin.GetType('WeatherSurfaces.GpuTime')
+$perf = $plugin.GetType('WeatherSurfaces.Perf')
+$dir = Join-Path $env:TEMP ("ws-perf-check-" + [Guid]::NewGuid().ToString('N'))
+$device = New-Object SharpDX.Direct3D11.Device ([SharpDX.Direct3D.DriverType]::Warp)
+try {
+    foreach ($run in 1,2) {
+        $base = $trace.GetProperty('Frame',$all).GetValue($null)
+        $trace.GetMethod('Start',$all).Invoke($null,@([string]$dir))
+        $trace.GetMethod('Command',$all).Invoke($null,@('mark',[string[]]@('perf','mark',"check`tmarker"))) | Out-Null
+        $timer.GetMethod('SelfCheck',$all).Invoke($null,@($device.PSObject.BaseObject))
+        $perf.GetMethod('Took',$all).Invoke($null,@('draw: test',[long][Diagnostics.Stopwatch]::GetTimestamp(),[double]500))
+        $trace.GetMethod('Stop',$all).Invoke($null,@('stop'))
+        if ($perf.GetField('Enabled',$all).GetValue($null)) { throw 'Timing state not restored' }
+        $file = Get-ChildItem -LiteralPath $dir | Sort-Object LastWriteTimeUtc -Descending | Select-Object -First 1
+        for ($i=0; $i -lt 100; $i++) {
+            if ((Get-Content -LiteralPath $file.FullName -Tail 1) -match 'end\tstop\t') { break }
+            Start-Sleep -Milliseconds 20
+        }
+        $rows = Import-Csv -Delimiter ([char]9) -LiteralPath $file.FullName
+        $gpu = @($rows | Where-Object kind -eq 'gpu')
+        $detail = @($rows | Where-Object kind -eq 'detail')
+        if ($rows[-1].kind -ne 'end' -or $rows[-1].a -ne '0') { throw 'Incomplete recording' }
+        if ($gpu.Count -lt 10 -or $detail.Count -ne 2*$gpu.Count) { throw 'Missing timing data' }
+        if (@($rows | Where-Object kind -eq 'cpu').Count -ne 1 -or @($rows | Where-Object kind -eq 'mark').Count -ne 1) { throw 'Missing CPU or marker' }
+        foreach ($g in $gpu) {
+            $parts = @($detail | Where-Object frame -eq $g.frame)
+            if ([long]$g.frame -le $base -or [long]$g.frame -gt ($base + 24)) { throw 'Wrong GPU source frame' }
+            if ($parts.Count -ne 2 -or [Math]::Abs([double]$g.a - [double]$parts[0].a - [double]$parts[1].a) -gt 0.0002) { throw 'Subpass totals disagree' }
+        }
+        Write-Host "Run $run matched $($gpu.Count) GPU frames and $($detail.Count) subpasses"
+    }
+} finally {
+    $timer.GetMethod('Release',$all).Invoke($null,@())
+    $device.Dispose()
+}
+Write-Host 'PERF TRACE CHECK PASSED'

@@ -232,6 +232,7 @@ namespace WeatherSurfaces
                 c.PixelShader.SetShaderResource(80, null);
                 c.OutputMerger.SetRenderTargets((RenderTargetView)null);
 
+                GpuTime.Detail(c, "far map setup and cut");
                 // 4 to 6 and 12: the near rays, with the map's places at the head of their first lot (written by their CSNearDummy, as kind 1 entries).
                 try
                 {
@@ -263,11 +264,13 @@ namespace WeatherSurfaces
                     MapPass(c, () =>
                     {
                         _map.Put(c);
+                        GpuTime.Detail(c, "store far tiles");
                         // (The far picture asks the cut what the near rays have twice: MapTwice.)
                         c.PixelShader.SetConstantBuffer(DrawContract.ConstantsSlot, _numbers);
                         c.PixelShader.SetShaderResource(DrawContract.SlotCut, _cutSee);
                         c.PixelShader.SetShaderResource(DrawContract.SlotCutNearest, _cutNearestSee);
                         _map.Lay(c);
+                        GpuTime.Detail(c, "lay far tiles");
                     });
                 }
 
