@@ -927,15 +927,15 @@ namespace WeatherSurfaces
             }
         }
 
-        // Directions are laid ahead by half of what will flow until the next photograph, in whole places, 4 at the most.
+        // MapHere adds camera travel minus cloud drift when looking back into the
+        // photograph. Centre its spare border on that lookup halfway to the next shot.
         private void LayAhead(Shot s, Node n, double dist)
         {
             Vector3D ex, ey;
             Axes(FaceOf(s.Key), n, out ex, out ey);
-            Vector3D v = _v.Moving;
-            double pace = 0.5, flowX = -Vector3D.Dot(v, ex) / dist / n.PlaceAngle * pace * 0.5, flowY = -Vector3D.Dot(v, ey) / dist / n.PlaceAngle * pace * 0.5;
-            s.LayX += (float)Math.Max(-4, Math.Min(4, Math.Round(flowX)));
-            s.LayY += (float)Math.Max(-4, Math.Min(4, Math.Round(flowY)));
+            Vector3D travel = _v.Moving * (0.5 * Pace / (dist * n.PlaceAngle));
+            s.LayX += (float)MathHelper.Clamp(Math.Round(Vector3D.Dot(travel, ex)), -Edge, Edge);
+            s.LayY += (float)MathHelper.Clamp(Math.Round(Vector3D.Dot(travel, ey)), -Edge, Edge);
         }
 
 
@@ -1264,6 +1264,26 @@ namespace WeatherSurfaces
             Must(!limited.CanVisit() && !limited.CanVisit() && limited.Cuts == 1, "node cap stops before the next child, counted once");
             var expired = new MapPlan { _cutAt = 0, Walked = 32 };
             Must(!expired.CanVisit() && expired.Cuts == 1, "deadline stops even a cached walk");
+
+            // Reproject the outer ray of a 10 km cloud as MapHere does. The camera
+            // travels 50 m relative to the cloud on each axis between photographs.
+            foreach (int sign in new[] { -1, 1 })
+            {
+                var moving = new MapPlan { Pace = 0.75 };
+                moving._v.Moving = new Vector3D(sign, -sign, 0) * (50.0 / moving.Pace);
+                const int face = 4; // +Z, with tile axes +X and +Y
+                Node tile = moving.NodeOf(KeyOf(true, face, 5, 16, 16));
+                var photo = new Shot { Key = tile.Key };
+                moving.LayAhead(photo, tile, 10000);
+                double x = sign > 0 ? Side - 0.5 : 0.5;
+                Vector3D ray = PointOf(face, tile.A0, tile.B0, tile.Scale, tile.N, 1, x, Side - x);
+                Vector3D previous = Vector3D.Normalize(ray * 10000 + moving._v.Moving * moving.Pace);
+                PlaceOf(face, tile.A0, tile.B0, tile.Scale, tile.N, 1, previous, out double px, out double py);
+                px += Edge - photo.LayX;
+                py += Edge - photo.LayY;
+                Must(px >= 0.5 && px <= Tile - 0.5 && py >= 0.5 && py <= Tile - 0.5,
+                    "directional tile keeps the reprojected corner inside its border, motion sign " + sign);
+            }
 
             // No motion or elapsed time to make a fresh photograph stale. A change in fade alone should queue a
             // replacement without discarding the usable image while its successor waits for the normal work budget.

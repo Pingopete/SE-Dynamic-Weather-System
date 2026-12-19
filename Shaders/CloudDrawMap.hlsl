@@ -69,10 +69,12 @@ bool MapMine(MapLeaf l, float3 n)
     return f == (l.what & 15u) && all(at == uint2(l.x, l.y));
 }
 
-// Where a tile's place lies in the store (copy 0's coordinates, 0 to 1), held inside the tile.
-float2 MapTileUv(uint tile, float2 place)
+// Keep both bilinear footprints inside the tile. Half a texel in the
+// coarser copy is up to four places in the full-size store (mips 0..3).
+float2 MapTileUv(uint tile, float2 place, float copy)
 {
-    return (float2(tile % 64u, tile / 64u) * 72.0 + clamp(place, 0.5, 71.5)) / float2(4608.0, 2304.0);
+    float edge = 0.5 * exp2(min(ceil(copy), 3.0));
+    return (float2(tile % 64u, tile / 64u) * 72.0 + clamp(place, edge, 72.0 - edge)) / float2(4608.0, 2304.0);
 }
 
 // The tile's place of a point: the photograph's place plus the edge, less the lay.
@@ -91,7 +93,7 @@ float2 MapHere(MapLeaf l, float3 x)
 
 float MapMiddle(MapLeaf l, float2 place, float copy, out bool any)
 {
-    float2 uv = MapTileUv(l.tile, place);
+    float2 uv = MapTileUv(l.tile, place, copy);
     float hides = StoreLight.SampleLevel(Smooth, uv, copy).a, d = StoreDistance.SampleLevel(Smooth, uv, copy).r;
     any = hides > 0.004;
     return 1000.0 * d / max(hides, 0.004);
@@ -190,9 +192,7 @@ MapFarOut PSFar(MapV i)
     // Which copy: both sides of a border of levels as wide as the coarse side's rays stood apart, never wider (2.4).
     float v = dirs ? l.g / MapWindow.z : l.g * sqrt(max(c, 0.1)) / (MapWindow.z * tb), f = l.fine;
     float copy = v >= f * 0.5 ? saturate((0.6 * f - v) / (0.1 * f)) : 1.0 + log2(f / (2.0 * v));
-    // (Held inside the tile by half a texel of the copy read, so that no copy reads its neighbour's tile.)
-    float edge = 0.5 * exp2(ceil(copy));
-    float2 uv = (float2(l.tile % 64u, l.tile / 64u) * 72.0 + clamp(here, edge, 72.0 - edge)) / float2(4608.0, 2304.0);
+    float2 uv = MapTileUv(l.tile, here, copy);
     float4 A = StoreLight.SampleLevel(Smooth, uv, copy);
     float2 B = StoreDistance.SampleLevel(Smooth, uv, copy) * 1000.0;     // hides x middle, hides x first, metres
     float3 colour = A.a > 1e-4 ? A.rgb : 0.0;      // (lit in colour already by the walk: the contract's PackShot)
