@@ -224,13 +224,16 @@ float EdgeMoves(float3 rel, float3 wind, float3 up, float4 edge, float rise, flo
     float mean = edge.w < 0.5 ? EdgeMean.x : edge.w < 1.5 ? EdgeMean.y : edge.w < 2.5 ? EdgeMean.z : EdgeMean.w;
     float3 carried = wind + up * rise;
     float one = 0.0, two = 0.0, t = nestT.z, blur = log2(max(EdgeCell * 128.0 / edge.x, 1.0));
+    // (Streaks are where two noises are alike, and blurred ones are alike everywhere: they go as they blur.)
+    if (edge.w > 2.5)
+        seen *= saturate(1.5 - 0.5 * blur);
+    // Once this layer has faded away, neither of its noise samples can move the edge.
+    [branch] if (seen == 0.0 || edge.y == 0.0 || edge.z == 0.0)
+        return 0.0;
     [branch] if (t < 0.999)
         one = EdgeBite(Puff.SampleLevel(Tile, (rel - carried * nestT.x) / edge.x + off, blur), edge.w) - mean;
     [branch] if (t > 0.001)
         two = EdgeBite(Puff.SampleLevel(Tile, (rel - carried * nestT.y) / edge.x + off.yzx + 0.37, blur), edge.w) - mean;
-    // (Streaks are where two noises are alike, and blurred ones are alike everywhere: they go as they blur.)
-    if (edge.w > 2.5)
-        seen *= saturate(1.5 - 0.5 * blur);
     float bite = (one * (1.0 - t) + two * t) / sqrt(max((1.0 - t) * (1.0 - t) + t * t, 0.25));
     return -clamp(bite * edge.y, -1.0, 1.0) * edge.z * 0.2 * edge.x * seen;
 }

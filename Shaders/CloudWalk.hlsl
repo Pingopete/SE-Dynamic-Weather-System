@@ -249,31 +249,6 @@
                 lit = !icy;
                 tally.z += 1.0;
 
-                // How much cloud is between here and the sun: three looks, each standing for a stretch more than twice as long as the last and asking how much of
-                // it is in cloud, not whether one point is; and everything beyond the last of them from the light volume. (Without the volume, eight looks. In the high sheet one long one.)
-                float between = 0.0, reach = (icy ? 290.0 : 60.0) * scaled3.x, gone = 0.0;
-                float climbs = dot(sun.xyz, rel) / length(rel);
-                int sunLooks = byVolume ? (icy ? 1 : 3) : 8;
-                AskHigh = icy || !byVolume;
-                [loop] for (int j = 0; j < sunLooks; j++)
-                {
-                    float h2, r2, o2;
-                    LookWide = reach;
-                    LookRise = reach * abs(climbs);
-                    LookWay = sun.xyz * (climbs < 0.0 ? -reach : reach);
-                    LookPlain = j > 1;
-                    between += Cloud(p + sun.xyz * (gone + reach * 0.5), false, t, h2, r2, o2) * reach * (1.0 + 1.2 * r2);
-                    gone += reach;
-                    reach *= 2.2;
-                }
-
-                LookWide = 0.0;
-                LookRise = 0.0;
-                LookPlain = false;
-                between *= 0.008 * ground.w;
-                if (byVolume)
-                    between += max(VolShade(p + sun.xyz * gone), 0.0);
-
                 // Whether the sun gets here at all, past what is solid: the game's own shadow near by, the map of the ground further off (as for the old cloud).
                 float gameShadow = tuneC.w > 0.5 && t < 4000.0 ? lerp(1.0, SunReaches(p), saturate(2.0 - t / 2000.0)) : 1.0;
                 float3 stored = 0.0;
@@ -291,6 +266,36 @@
                 else
                     ridged = Ridge(p, 12);
                 float sunShows = (1.0 - ridged) * gameShadow;
+
+                // How much cloud is between here and the sun: three looks, each standing for a stretch more than twice as long as the last and asking how much of
+                // it is in cloud, not whether one point is; and everything beyond the last of them from the light volume. (Without the volume, eight looks. In the high sheet one long one.)
+                // Both uses of the sunward depth are scaled by sunShows. Keep the sky and ground lighting below.
+                float between = 0.0;
+                AskHigh = icy || !byVolume;
+                [branch] if (sunShows != 0.0)
+                {
+                    float reach = (icy ? 290.0 : 60.0) * scaled3.x, gone = 0.0;
+                    float climbs = dot(sun.xyz, rel) / length(rel);
+                    int sunLooks = byVolume ? (icy ? 1 : 3) : 8;
+                    [loop] for (int j = 0; j < sunLooks; j++)
+                    {
+                        float h2, r2, o2;
+                        LookWide = reach;
+                        LookRise = reach * abs(climbs);
+                        LookWay = sun.xyz * (climbs < 0.0 ? -reach : reach);
+                        LookPlain = j > 1;
+                        between += Cloud(p + sun.xyz * (gone + reach * 0.5), false, t, h2, r2, o2) * reach * (1.0 + 1.2 * r2);
+                        gone += reach;
+                        reach *= 2.2;
+                    }
+                    between *= 0.008 * ground.w;
+                    if (byVolume)
+                        between += max(VolShade(p + sun.xyz * gone), 0.0);
+                }
+
+                LookWide = 0.0;
+                LookRise = 0.0;
+                LookPlain = false;
 
                 // (Light straight from the sun, and light that has been thrown about once, twice, many times, each further in and fainter: the same sum as for the old cloud.)
                 float soft = 0.9 + 0.1 * phase + 0.12 * max(-towards, 0.0);
