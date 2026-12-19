@@ -156,14 +156,18 @@ float4 HeadDraw(uint h) { return float4(h & 255, (h >> 8) & 255, (h >> 16) & 255
 float HeadTurn(uint own, uint ring) { return (HeadMix(own + ring * 0x9E3779B9u + 0x7A87448Bu) & 255) / 255.0; }
 float HeadFirst(float2 at, float turn, float many) { return floor(frac(atan2(at.y, at.x + 1e-5) / 6.2831853 + turn + 1.0) * many - 0.5); }
 
-void HeadOn(float d2, float z1, float r1, float4 zs[7], inout float4 got[7])
+// The seven render targets overlap by one height. Six groups of four
+// hold the 22 distinct heights, with the last height repeated for padding.
+static const uint DomeGroups = 6;
+
+void HeadOn(float d2, float z1, float r1, float4 zs[DomeGroups], inout float4 got[DomeGroups])
 {
-    [unroll] for (uint q = 0; q < 7; q++)
+    [unroll] for (uint q = 0; q < DomeGroups; q++)
         got[q] = max(got[q], r1 - sqrt(d2 + (zs[q] - z1) * (zs[q] - z1)));
 }
 
 // The heads of a round one whose middle is so far to the side of here and so high.
-void HeadsOfBall(float2 at, float middle, float radius, float heads, float margin, uint own, float4 zs[7], inout float4 got[7])
+void HeadsOfBall(float2 at, float middle, float radius, float heads, float margin, uint own, float4 zs[DomeGroups], inout float4 got[DomeGroups])
 {
     float size = HeadSize * radius * heads;
     // A head's centre differs from the nominal ring radius by at most 0.06 * radius.
@@ -191,7 +195,7 @@ void HeadsOfBall(float2 at, float middle, float radius, float heads, float margi
 }
 
 // The heads of a column, the same from its crown down its side: on their own axis where it leans.
-void HeadsOfColumn(float2 at, float2 lean, float radius, float height, float rv, float heads, float texel, float margin, uint own, float4 zs[7], inout float4 got[7])
+void HeadsOfColumn(float2 at, float2 lean, float radius, float height, float rv, float heads, float texel, float margin, uint own, float4 zs[DomeGroups], inout float4 got[DomeGroups])
 {
     float side = height - rv, apart = HeadsApart * rv / sqrt(0.5 * (radius * radius + rv * rv)), size = HeadSize * rv * heads;
     uint rings = min((uint)(1.5707963 / apart + max(side, 0.0) / (HeadsApart * rv)) + 1, 20);
@@ -203,7 +207,7 @@ void HeadsOfColumn(float2 at, float2 lean, float radius, float height, float rv,
         float t = (ring + 0.5) * apart, down = max(t - 1.5707963, 0.0) * rv, round1 = min(t, 1.5707963), up = saturate((side - down) / height);
         float wide = radius * sin(round1) * (1.0 - 0.3 * up * up), z = side + HeadsOut * rv * cos(round1) - down;
         // (None hangs out at the foot, which is level. And none that is out of reach of the heights drawn now.)
-        if (z < 0.3 * size || z - 1.6 * size + margin > zs[6].w || z + 1.6 * size - margin < zs[0].x)
+        if (z < 0.3 * size || z - 1.6 * size + margin > zs[DomeGroups - 1].y || z + 1.6 * size - margin < zs[0].x)
             continue;
         float2 v = at - lean * z;
         if (abs(length(v) - HeadsOut * wide) > band)
@@ -241,16 +245,23 @@ Targets PSDomes(Drawn i)
         discard;
     // (Heads that the spots of this square cannot hold are not there, and those that they hardly can come out little by little.)
     float holds = SpotHolds(OutOn(i.a.xyz)), heads = smoothstep(0.8, 1.9, HeadSize * rv / holds), bare = 1.0 - HeadsBare * heads;
+    float4 fractions[DomeGroups], zs[DomeGroups], got[DomeGroups];
+    float count = 3.0 * SliceLayers(passY.x);
+    [unroll] for (uint n = 0; n < DomeGroups; n++)
+    {
+        float4 slices = min(float4(0, 1, 2, 3) + n * 4.0, 21.0) + passY.z * 3.0;
+        float4 x = slices / count;
+        fractions[n] = x;
+        zs[n] = last * x * (SliceA + (1.0 - SliceA) * x);
+    }
     // (A shower comes out of the plain column, as the processor has it (CloudFalls.Inside): not out of its heads or the lumps of its outline, which go by how fine the spots of this square are, and so
     // by where the camera is. Its rim is sharp: so many metres from all of it to none, CloudFalls.ShowerRim. Worked out before the lumps below move the place.)
     float rainMost = -1e6, rim = min(0.25 * radius, 60.0 * nestH.z) + 1.0;
     [branch] if (i.d.z > 0.0 && !ball)
     {
-        float4 k4 = float4(0, 1, 2, 3);
-        float count4 = 3.0 * SliceLayers(passY.x);
-        [unroll] for (uint r = 0; r < 7; r++)
+        [unroll] for (uint r = 0; r < DomeGroups; r++)
         {
-            float4 x4 = (k4 + (r + passY.z) * 3.0) / count4, inRain = InsideAt(last * x4 * (SliceA + (1.0 - SliceA) * x4), off2, offLean, lean2, radius, height, rv, i.c.y, i.c.z);
+            float4 inRain = InsideAt(zs[r], off2, offLean, lean2, radius, height, rv, i.c.y, i.c.z);
             rainMost = max(rainMost, max(max(inRain.x, inRain.y), max(inRain.z, inRain.w)));
         }
     }
@@ -269,12 +280,10 @@ Targets PSDomes(Drawn i)
     }
 
     Targets o;
-    float4 k = float4(0, 1, 2, 3), got[7], zs[7];
-    float most = -1e6, top = 0.0, count = 3.0 * SliceLayers(passY.x);
-    [unroll] for (uint n = 0; n < 7; n++)
+    float most = -1e6, top = 0.0;
+    [unroll] for (uint n = 0; n < DomeGroups; n++)
     {
-        float4 x = (k + (n + passY.z) * 3.0) / count, z = last * x * (SliceA + (1.0 - SliceA) * x);
-        zs[n] = z;
+        float4 z = zs[n];
         if (ball)
             got[n] = radius * bare - sqrt(off2 + (z - height + radius) * (z - height + radius));
         else
@@ -291,9 +300,9 @@ Targets PSDomes(Drawn i)
             HeadsOfColumn(at, float2(dot(i.b.xyz, east), dot(i.b.xyz, north)), radius, height, rv, heads, holds, margin, asuint(i.c.z), zs, got);
     }
 
-    [unroll] for (uint e = 0; e < 7; e++)
+    [unroll] for (uint e = 0; e < DomeGroups; e++)
     {
-        float4 inside = got[e], x = (k + (e + passY.z) * 3.0) / count;
+        float4 inside = got[e], x = fractions[e];
         // (Outside a ball the distance is made to grow twice as fast, so that what it stands on has taken over again before its own square ends: it needs no wide one.)
         if (ball)
             inside *= inside < 0.0 ? 2.0 : 1.0;
@@ -305,7 +314,14 @@ Targets PSDomes(Drawn i)
 
     if (most <= margin && rainMost <= -rim)
         discard;
-    o.s0 = got[0]; o.s1 = got[1]; o.s2 = got[2]; o.s3 = got[3]; o.s4 = got[4]; o.s5 = got[5]; o.s6 = got[6];
+    // Restore the shared endpoints expected by the map readers.
+    o.s0 = got[0];
+    o.s1 = float4(got[0].w, got[1].xyz);
+    o.s2 = float4(got[1].zw, got[2].xy);
+    o.s3 = float4(got[2].yzw, got[3].x);
+    o.s4 = got[3];
+    o.s5 = float4(got[3].w, got[4].xyz);
+    o.s6 = float4(got[4].zw, got[5].xy);
     // (What a cell is like goes on as far outside it as its edges can stand out, or the edge would end in a wall there. The rain is only under the cell itself. Vigour and firmness: the greatest of the cells there.)
     float there = saturate((most - margin) / (0.3 * -margin)), under = saturate(1.0 + rainMost / rim);
     o.what = float4(min(top, height + passX.z), i.d.x * there, (1.0 - i.d.y) * there, i.d.z * under);
