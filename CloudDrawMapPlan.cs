@@ -1277,6 +1277,18 @@ namespace WeatherSurfaces
             double stale = still.Judge(shot, leaf, false, 90000, out double kept);
             Must(fresh <= Wanted && stale > Wanted && kept == 1.0, "changing the flat-cloud fade in orbit schedules a replacement and keeps the old image until then");
 
+            // A camera 107 km up on a 60 km world looks through the former fade band at the limb.
+            // Keep the last numeric position distinct and invalidate the cache in both directions.
+            var numeric = CloudMaps.FarFade(60000f, 1.99f);
+            var off = CloudMaps.FarFade(60000f, 2f);
+            double limb = Math.Sqrt(167000.0 * 167000.0 - 60000.0 * 60000.0);
+            Must(numeric.X < limb && limb < numeric.Y && off.X > limb && off.Y > off.X && !float.IsInfinity(off.Y),
+                "maximum removes distance flattening at the limb while 1.99 still fades");
+            shot.FlatFrom = off.X;
+            still._v.FlatFrom = numeric.X;
+            Must(still.Judge(shot, leaf, false, 90000, out _) > Wanted,
+                "turning distance flattening back on refreshes old photographs");
+
             said.Add(faults == 0 ? "MAP PLAN CHECK PASSED" : "MAP PLAN CHECK FAILED (" + faults + ")");
             return said.ToArray();
         }

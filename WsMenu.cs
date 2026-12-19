@@ -756,7 +756,9 @@ namespace WeatherSurfaces
         {
             AddSection(ref y, "Distant clouds");
             AddSlider(ref y, "Flat far cloud from (x)", 0.25f, 2f, 2, () => WeatherState.FlatFarCloud, v => WeatherState.FlatFarCloud = v, 1f, null,
-                "At 1, clouds flatten between 0.84 and 1.9 planet radii from the camera. Increase to keep clouds three-dimensional farther away.");
+                "At 1, clouds flatten between 0.84 and 1.9 planet radii from the camera. Fully right turns distance flattening off, including at the horizon. Very small clouds still blend together.");
+            _sliders[_sliders.Count - 1].Show = () => CloudMaps.FlatFadeOff(WeatherState.FlatFarCloud)
+                ? "Off" : WeatherState.FlatFarCloud.ToString("F2", CultureInfo.InvariantCulture);
 
             AddSection(ref y, "Edges of the cloud");
             AddToggle(ref y, "Cloud edges", () => WeatherState.WxEdges, v => WeatherState.WxEdges = v,

@@ -378,10 +378,18 @@ namespace WeatherSurfaces
             return t * t * (3f - 2f * t);
         }
 
+        internal static bool FlatFadeOff(float scale) => scale >= 2f;
+
         // The former smoothstep(0.016, 0.036, 0.0018 * away / depth) on the stock planet, as shares of its
         // radius. Use the planet's average radius here, independent of relief, air depth or the height of the observer.
         internal static Vector2 FarFade(float radius, float scale)
         {
+            // Off means no distance-based replacement, including tangent rays from orbit.
+            // Keep smoothstep's bounds finite and ordered, beyond any finite float length
+            // computed from a squared distance. PSFloor still supplies unresolved small cells.
+            if (FlatFadeOff(scale))
+                return new Vector2(1e20f, 2e20f);
+
             const double unit = CellRule.StockDepth / (0.0018 * PlanetFactors.StockRadius);
             double size = radius * (double)scale;
             return new Vector2((float)(size * (0.016 * unit)), (float)(size * (0.036 * unit)));

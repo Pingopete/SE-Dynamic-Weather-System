@@ -126,8 +126,8 @@ void CSCheck(uint3 id : SV_DispatchThreadID)
                                 for (int n = 0; n < 50; n++)
                                 {
                                     Vector2D e = DrawContract.Ends(dirs[n], went, growth, toMiddle, h, rb, w, slide, fixedM, mapOn);
-                                    // At the same fraction of a scaled radius, match the former stock curve at all depths and speeds.
-                                    double stock = DrawContract.SmoothStep(0.016, 0.036, 0.0018 * (n * 0.05 * 60000.0) / 5700.0);
+                                    // The maximum is an off position. Test it past the former full fade too (up to 4.9 radii).
+                                    double stock = set == 4 ? 0.0 : DrawContract.SmoothStep(0.016, 0.036, 0.0018 * (n * 0.05 * 60000.0) / 5700.0);
                                     worstFade = Math.Max(worstFade, Math.Abs(told[n].Ends.Z - stock));
                                     // How far apart S is by the two, as a share of S (S3 and S1 alike).
                                     double off = 0;
@@ -161,7 +161,7 @@ void CSCheck(uint3 id : SV_DispatchThreadID)
 
             said.Add(string.Format(inv, "{0} lines on planets of 10, 60, 1,000 and 6,371 km: S off by {1:0.0e0} of itself at the most (bar 1e-4), Over by {2:0.0e0} (bar 1e-3); {3} over a bar",
                 lines, worstEnds, worstOver, wrong));
-            said.Add(string.Format(inv, "Flat far cloud on four radii at 0.25, 0.5, 1, 1.5 and 2x, greatest departure from the stock curve {0:0.0e0} (bar 1e-5)", worstFade));
+            said.Add(string.Format(inv, "Flat far cloud on four radii at 0.25, 0.5, 1, 1.5 and Off, greatest fade error {0:0.0e0} (bar 1e-5)", worstFade));
             said.Add(wrong == 0 && lines >= 1000 && worstFade <= 1e-5 ? "CLOUD DRAW CHECK PASSED" : "CLOUD DRAW CHECK FAILED");
             return said.ToArray();
         }
