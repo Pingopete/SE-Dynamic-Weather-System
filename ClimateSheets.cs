@@ -284,12 +284,14 @@ namespace WeatherSurfaces
         // What must be said, and what must not be, of the middle of each made-up scene (ConditionScenes.Names), and what most hours there must be counted as.
         private static readonly string[] Must =
         {
-            "", "Clear", "Scattered|heaps", "tall heaps|towers", "Overcast", "closed cells", "Open rings", "rows along the wind", "heavy rain", "front", "thunder", "thunder", "high", "Fog", ""
+            "", "Clear", "Scattered|heaps", "tall heaps|towers", "Overcast", "closed cells", "Open rings", "rows along the wind", "heavy rain", "front", "thunder", "thunder", "high", "Fog", "",
+            "", "", "heavy snow", "Overcast"
         };
 
         private static readonly WeatherKind?[] MustCount =
         {
-            null, WeatherKind.Clear, WeatherKind.Scattered, null, WeatherKind.Drizzle, WeatherKind.Overcast, null, null, WeatherKind.Steady, null, null, WeatherKind.ManyThunder, null, WeatherKind.Fog, null
+            null, WeatherKind.Clear, WeatherKind.Scattered, null, WeatherKind.Drizzle, WeatherKind.Overcast, null, null, WeatherKind.Steady, null, null, WeatherKind.ManyThunder, null, WeatherKind.Fog, null,
+            null, null, WeatherKind.Snow, WeatherKind.Overcast
         };
 
         private static void Words()

@@ -329,8 +329,12 @@ float3 WS_Three(float part)
 float WS_HighAt(float3 camRel, float3 from)
 {
     float out0 = length(from), over = out0 - ws_flat.x, high = over, reach = length(camRel);
+    // No point in the search can move more than 4 * abs(over). Beyond the 70 km plateau
+    // (plus a metre for roundoff), every step raises low. Keep the exact 14-step midpoint.
     [branch]
-    if (reach + 4.0 * abs(over) > 30000.0)
+    if (reach - 4.0 * abs(over) > 70001.0)
+        high = over * (5.0 - 2.0 / 16384.0);
+    else if (reach + 4.0 * abs(over) > 30000.0)
     {
         // (So far up or down from where it is drawn that it is 4 t times as high as drawn; at t = 0 the game has taken off too little to
         // have drawn it there, and at t = 1 too much.)
@@ -723,6 +727,15 @@ float WS_DustShare(float2 both)
     return both.y <= 0.0 ? 0.0 : both.x <= 0.0 ? 1.0 : both.y / (both.x + both.y);
 }
 
+// Each octave costs eight hashes. Once faded out, its value is exactly the mean.
+float WS_LayerNoise(float3 p, float period, float fade)
+{
+    [branch]
+    if (fade > 0.0)
+        return lerp(0.5, WS_Noise(p, period), fade);
+    return 0.5;
+}
+
 // Step 2 of 2, for what lies on a surface and hides it: turn the amounts of snow and dust into how covered this spot is
 // (0 to 1), and what the cover looks like there. The two lie mixed, by how much there is of each: one layer, one pattern.
 //   lies     = how much snow (x) and dust (y) lies here
@@ -748,10 +761,11 @@ float WS_Layer(float3 camRel, float3 n, float2 lies, float2 loose, float wet, fl
     // (The larger ones too, further off: lumps of a metre and of four metres are less than a pixel on a hillside a
     // kilometre away. Left in, a far slope under snow was a shimmer of specks; faded to their average, it is covered
     // evenly from where enough has fallen, with a soft edge where less has.)
-    float nLarge = lerp(0.5, WS_Noise(p * 0.25, 64.0), saturate(1.0 - (dist - 400.0) / 1200.0));
-    float nMid = lerp(0.5, WS_Noise(p, 256.0), saturate(1.0 - (dist - 150.0) / 450.0));
-    float nFine = lerp(0.5, WS_Noise(p * 4.0, 1024.0), saturate(1.0 - dist / 150.0));
-    float nGrain = lerp(0.5, WS_Noise(p * 16.0, 4096.0), saturate(1.0 - dist / 30.0));
+    float lumps = saturate(1.0 - (dist - 400.0) / 1200.0);
+    float nLarge = WS_LayerNoise(p * 0.25, 64.0, lumps);
+    float nMid = WS_LayerNoise(p, 256.0, saturate(1.0 - (dist - 150.0) / 450.0));
+    float nFine = WS_LayerNoise(p * 4.0, 1024.0, saturate(1.0 - dist / 150.0));
+    float nGrain = WS_LayerNoise(p * 16.0, 4096.0, saturate(1.0 - dist / 30.0));
     float noise = nLarge * 0.35 + nMid * 0.30 + nFine * 0.20 + nGrain * 0.15;
 
     // Finer detail: two more octaves, at twice and four times the resolution of the finest one
@@ -759,16 +773,8 @@ float WS_Layer(float3 camRel, float3 n, float2 lies, float2 loose, float wet, fl
     // rather than mixed into it, so the shapes and sizes of the patches stay exactly where they
     // were and only their edges and surface gain detail. Both fade out with distance, where they
     // would be smaller than a pixel and would only shimmer.
-    float microFade = saturate(1.0 - dist / 16.0);
-    float nMicro = 0.5;
-    float nNano = 0.5;
-
-    [branch]
-    if (microFade > 0.0)
-    {
-        nMicro = lerp(0.5, WS_Noise(p * 32.0, 8192.0), microFade);
-        nNano = lerp(0.5, WS_Noise(p * 64.0, 16384.0), saturate(1.0 - dist / 8.0));
-    }
+    float nMicro = WS_LayerNoise(p * 32.0, 8192.0, saturate(1.0 - dist / 16.0));
+    float nNano = WS_LayerNoise(p * 64.0, 16384.0, saturate(1.0 - dist / 8.0));
 
     float detail = (nMicro - 0.5) * 0.14 + (nNano - 0.5) * 0.07;
 
@@ -791,18 +797,22 @@ float WS_Layer(float3 camRel, float3 n, float2 lies, float2 loose, float wet, fl
     // is given the share of the ground the patches would have covered at this depth: nothing below a fifth, all of it from
     // about six tenths, and evenly more between. So the edge of a fall of snow seen on a far mountain is as soft as the edge
     // of the curtain that laid it.
-    float lumps = saturate(1.0 - (dist - 400.0) / 1200.0);
     cover = lerp(smoothstep(0.2, 0.62, depth) * saturate(0.8 + crevice * sooner) / 0.8, cover, lumps);
     cover = saturate(cover);
 
     // Loose scatter on the sides that are not collecting: sparse specks that thicken as the storm does, and are gone soon
     // after it, whatever still lies on the sides that did collect. (Each speck is of what is falling, not of what lies.)
-    float nSpeck = WS_Noise(p * 3.0, 768.0) * 0.65 + nGrain * 0.35 + detail * 0.6;
-    float speckFrom = lerp(0.95, 0.55, tScatter * saturate(around));
-    float speck = smoothstep(speckFrom, speckFrom + 0.06, nSpeck);
-    speck *= saturate(0.75 + 0.25 * dot(n, up)) * saturate(1.0 - dist / 120.0) * step(0.001, tScatter) * step(0.002, around);
-    isDust = speck * 0.8 > cover ? WS_DustShare(loose) : isDust;
-    cover = max(cover, speck * 0.8);
+    float speckFade = saturate(1.0 - dist / 120.0) * step(0.001, tScatter) * step(0.002, around);
+    [branch]
+    if (speckFade > 0.0)
+    {
+        float nSpeck = WS_Noise(p * 3.0, 768.0) * 0.65 + nGrain * 0.35 + detail * 0.6;
+        float speckFrom = lerp(0.95, 0.55, tScatter * saturate(around));
+        float speck = smoothstep(speckFrom, speckFrom + 0.06, nSpeck);
+        speck *= saturate(0.75 + 0.25 * dot(n, up)) * speckFade;
+        isDust = speck * 0.8 > cover ? WS_DustShare(loose) : isDust;
+        cover = max(cover, speck * 0.8);
+    }
 
     // The layer's own surface texture gets the finer grain too.
     float grain = lerp(0.88, 1.0, saturate(nGrain * 0.55 + nMicro * 0.30 + nNano * 0.15));

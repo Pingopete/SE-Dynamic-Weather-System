@@ -71,6 +71,7 @@ Texture2D<float4> DropWide : register(t74);         // see PSDropWide
 // ---- the light that is the same for all of them ------------------------------------------------------------------------
 
 // Sixteen by sixteen places round the camera, as far out as drops are drawn: how much of the sun's light comes past the cloud. And in a row under them: the sunlight, the light of the sky, and the light off the ground.
+// Texel 3 of that row holds the mean diffuse light for all nearby flakes.
 float4 PSDropSky(VOut i) : SV_Target
 {
     int2 at = int2(i.pos.xy);
@@ -86,11 +87,24 @@ float4 PSDropSky(VOut i) : SV_Target
         }
         else
             AllRound(-planet.xyz, fromSky, fromGround);
+        if (at.x == 3)
+        {
+            float lying = saturate(Kept.SampleLevel(Round, MapPlace(normalize(-planet.xyz)), 0.0).g * 2.5);
+            return float4(0.5 * SnowDiffuse(fromSky + fromGround, lying, 1.0), 1.0);
+        }
         return float4(at.x == 0 ? Sunlight(-planet.xyz) : at.x == 1 ? fromSky : fromGround, 1.0);
     }
 
     float2 off = ((at + 0.5) / 8.0 - 1.0) * fallsAt.w;
     return Passes(Shade(fallsSide.xyz * off.x + fallsNorth.xyz * off.y, 4));
+}
+
+float3 DropSnowLight()
+{
+    // Keep the old half-float rounding for offline comparisons. In play this takes one read.
+    [branch] if (snowLook.y <= 0.0)
+        return DropSky.Load(int3(1, 16, 0)).rgb + DropSky.Load(int3(2, 16, 0)).rgb;
+    return 2.0 * DropSky.Load(int3(3, 16, 0)).rgb;
 }
 
 // The picture behind the drops, made small (64 by 36): what a drop shows of the world round it is a wide cone of it, so
@@ -303,13 +317,13 @@ float DropFar(float away, float own, out float least)
 // What shines on a place `at` from the camera (`p`: the same, metres east, north and up of it).
 struct DropShone
 {
-    float3 sunlight, fromSky, fromGround, lamps;
+    float3 sunlight, fromSky, lamps;
     float passes, sunOn;        // how much of the sun's light comes past the cloud there, and past everything
 };
 
 DropShone DropLitAt(float3 at, float3 p)
 {
-    float3 sunlight = DropSky.Load(int3(0, 16, 0)).rgb, fromSky = DropSky.Load(int3(1, 16, 0)).rgb, fromGround = DropSky.Load(int3(2, 16, 0)).rgb;
+    float3 sunlight = DropSky.Load(int3(0, 16, 0)).rgb, fromSky = DropSky.Load(int3(1, 16, 0)).rgb;
     float passes = DropSky.SampleLevel(Smooth, clamp(8.0 + p.xy / fallsAt.w * 8.0, 0.5, 15.5) / float2(16.0, 17.0), 0).r;
     float sunOn = passes;
     [branch] if (tuneC.w > 0.5)
@@ -333,7 +347,6 @@ DropShone DropLitAt(float3 at, float3 p)
     DropShone on;
     on.sunlight = sunlight;
     on.fromSky = fromSky;
-    on.fromGround = fromGround;
     on.lamps = lamps;
     on.passes = passes;
     on.sunOn = sunOn;
@@ -498,7 +511,7 @@ bool DropThere(uint2 lot, uint number, out Drop drop)
         // under cloud), from lamps near by, and from lightning. Lit as the curtain of snow it is part of is lit, so the
         // flakes close by and the white wall they thicken into further off are one thing.
         float under = recOn.w > 0.5 ? 1.0 : 1.0 - 0.85 * trust2.y * (1.0 - on.passes);
-        light = (on.sunlight * (0.75 * on.sunOn) + (on.fromSky + on.fromGround) * (2.0 * under)) * (tuneG.x * 0.25 / 1.1) * sunGives.rgb + on.lamps * (1.4 * rainWay.w) + flashes * 0.6;
+        light = (on.sunlight * (0.75 * on.sunOn) + DropSnowLight() * (2.0 * under)) * (tuneG.x * 0.25 / 1.1) * sunGives.rgb + on.lamps * (1.4 * rainWay.w) + flashes * 0.6;
     }
     else
     {
@@ -631,7 +644,7 @@ DropSeen VSDrop(uint id : SV_VertexID)
         o.more.x *= clamp((still + 2.0) / (lengthNow + 2.0) / max(dropLight.x, 0.05), dropLight.y, 1.0);
     }
     if (flake)
-        o.bends = float4((DropSky.Load(int3(0, 16, 0)).rgb * 0.75 + (DropSky.Load(int3(1, 16, 0)).rgb + DropSky.Load(int3(2, 16, 0)).rgb) * 2.0) * (tuneG.x * 0.25 / 1.1) * sunGives.rgb,
+        o.bends = float4((DropSky.Load(int3(0, 16, 0)).rgb * 0.75 + DropSnowLight() * 2.0) * (tuneG.x * 0.25 / 1.1) * sunGives.rgb,
             lerp(1.15, 1.5, saturate(1.0 - away / 50.0)));
     else
     {

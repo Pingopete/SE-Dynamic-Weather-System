@@ -5,7 +5,7 @@ using VRageMath;
 namespace WeatherSurfaces
 {
     /// <summary>
-    /// Made-up weather for the pictures drawn outside the game: fourteen scenes, each laid out round a spot on the offline
+    /// Made-up weather for the pictures drawn outside the game: eighteen scenes, each laid out round a spot on the offline
     /// planet as the camera there sees it (Sky.TestScene picks one; 0 is today's model as it stands). What is drawn from the
     /// conditions is drawn from them exactly as from the model's own, so a scene shows what a part of the drawing makes of a
     /// kind of weather without waiting for the model to come up with it.
@@ -19,7 +19,7 @@ namespace WeatherSurfaces
     /// where the sky is full, ice above the height of freezing for that air. tools\conditions-check.ps1 holds them to that.
     ///
     /// (A cell of the map is 740 m wide on a planet of 60 km and 12 km on one of 1,000 km. So on a very large planet the scenes that
-    /// are the same all over, 1 to 8, 10, 12 and 13, are as they are told here, but the front, the great storm and the mixed scene come
+    /// are the same all over, 1 to 8, 10, 12, 13, 17 and 18, are as they are told here, but the front, the great storm and the mixed scene come
     /// out blurred, as a model on that map would have them.)
     /// </summary>
     internal static class ConditionScenes
@@ -28,6 +28,7 @@ namespace WeatherSurfaces
         {
             "today's model", "clear", "fair heaps", "tall heaps", "overcast sheet", "closed cells", "open cells", "rows", "deep rain deck", "front with towers in it",
             "scattered thunderstorms", "one great storm", "high sheet over heaps", "fog", "mixed", "dust storm", "one rain cell in drier air",
+            "heavy snowfall", "blowing snow under overcast",
         };
 
         private const float Told = 9000f;       // the depth of the weather the heights here are told for
@@ -275,6 +276,21 @@ namespace WeatherSurfaces
                     sheet.Dry = 0.3f; sheet.Drizzle = 0f; sheet.Base = cell.Base = 1400f; sheet.Lid = 2200f;
                     float away = -(Sky.TestAway > 0f ? Sky.TestAway : 9000f);
                     return (x, y) => Math.Abs(x) < 1500f && y > away + 2000f && y < away + 5000f ? cell : sheet;
+                }
+
+                case 17:
+                {
+                    Condition snow = RainDeck();
+                    snow.Air = -8f;
+                    return (x, y) => snow;
+                }
+
+                case 18:
+                {
+                    // No falling snow here. TestLying and TestBlown supply the snow and wind near the camera.
+                    Condition cold = Sheet();
+                    cold.Air = -8f; cold.Drizzle = 0f; cold.WindE = 18f;
+                    return (x, y) => cold;
                 }
 
                 default:

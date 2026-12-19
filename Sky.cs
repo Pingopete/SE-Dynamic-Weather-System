@@ -111,7 +111,7 @@ cbuffer Sky : register(b0)
     float4 nearAt;      // the ground round the camera, as the game has it (NearGround): xyz = the middle of that square from the camera, w = half its side in metres (0 = there is none)
     float4 nearEast;    // xyz = which way east runs along it, w = the level its heights are over (metres from the planet's middle)
     float4 nearNorth;   // xyz = which way north runs along it, w = how bright blown snow is (a scale)
-    float4 snowLook;    // x = how many times brighter than white snow on the ground is lit (1 = no brighter): handed on to the game's lighting
+    float4 snowLook;    // x = how many times brighter than white snow on the ground is lit (1 = no brighter): handed on to the game's lighting, y = diffuse correction for airborne snow
     float4 snowy;       // snow's own, where rain has lasts.y, lasts.w and lasts.z: x = how sharp the edge of falling snow is, y = how much of it falls in cores with gaps between, z = how much the gusts show in it; and w = how much far cloud and rain are reddened by the air in front of them (0 not at all, 1 in full)
     float4 volUp;       // the light volume (see VolShade): xyz = which way up is at its middle (from the planet's middle), w = how far out from there it reaches, metres along the cloud base
     float4 volEast;     // xyz = which way east runs at its middle, w = the distance over which its cells are about twice as wide as at the middle, metres
@@ -1812,6 +1812,11 @@ Rained RainOnly(VOut i)
             // match, as they do.
             // (With the record of light that is what the cloud over the place lets down, grey: LitUnder has both.)
             float3 evenly = LitUnder(rel, round4.r, shade);
+            [branch] if (snowing > 0.0)
+            {
+                float lying = saturate(Kept.SampleLevel(Round, place, 0.0).g * 2.5);
+                evenly = SnowDiffuse(evenly, lying, snowing);
+            }
             // (And a fall thick enough to hide what is behind it is lit from this side only: the light from beyond it has
             // the whole of it to come through. Half, at the most.)
             float inside = 0.5 + 0.5 * exp(-drops * 385.0);
@@ -2015,7 +2020,7 @@ void DriftOn(VOut i, inout Rained o)
     float sunOn = exp(-shade);
     if (tuneC.w > 0.5 && where < 1500.0)
         sunOn *= lerp(1.0, SunReaches(p), saturate((1500.0 - where) / 400.0));
-    float3 evenly = LitUnder(relP, about.r, shade);
+    float3 evenly = SnowDiffuse(LitUnder(relP, about.r, shade), lying, 1.0);
     float way = 0.75 + 0.25 * min(0.4224 / pow(max(1.5776 - 1.52 * dot(dir, sun.xyz), 0.002), 1.5), 12.0);
     float spread = SpreadIn(shade, 0.0);
     float3 lights = (Sunlight(relP) * (sunOn * way + spread) + evenly * 2.0) * (tuneG.x * 0.25 / 1.1) * sunGives.rgb;
@@ -4589,7 +4594,7 @@ float4 PSVolumeCopy(VOut i) : SV_Target
             data.NearEast = frame.NearEast;
             data.NearNorth = new Vector4(frame.NearNorth, instead?.DriftBright ?? use.SnowDriftBright);
             // (How bright snow on the ground is: up to 2.2 times goes into its colour, in the ground's own shader; the rest is lit brighter.)
-            data.SnowLook = new Vector4(instead?.SnowLit ?? Math.Max(use.SnowBright / 2.2f, 1f), 0f, 0f, 0f);
+            data.SnowLook = new Vector4(instead?.SnowLit ?? Math.Max(use.SnowBright / 2.2f, 1f), 1f, 0f, 0f);
             DustAir.Pack(use, ref data.Dusty, ref data.Dusty2, ref data.Dusty3);
             data.Snowy = new Vector4(Materials.Snow.CurtainSharp(use), Materials.Snow.CurtainDetail(use), Materials.Snow.CurtainRipple(use), use.FarRedden);
             data.Trust2 = new Vector4(use.SnowDensity, use.CloudOvercast, instead?.RainSoften ?? use.RainSoften, Materials.Snow.CurtainFall(use));         // the air is built up over frames in the keeping, and taken from there
@@ -5630,6 +5635,8 @@ float4 PSVolumeCopy(VOut i) : SV_Target
         /// </summary>
         /// <summary>The made-up storm of the storm views: how far across it is (metres, to where it has thinned to about a third) and how hard it rains at its middle (0 to 1).</summary>
         public static float TestStormWide = 5000f, TestStormRain = 0.9f, TestStormLift = 0.9f, TestDrift = 0.3f, TestNight = 0f, TestRain = 0f, TestRoof = 0f, TestProbe = 0f, TestSnow = 0f, TestHeight = 0f, TestPitch = -999f, TestLying = 0f, TestBlown = 0f, TestFlicker = 0f, TestWarm = 160f, TestBlock = 0f, TestOldBlend = 0f;
+        // Offline comparison of diffuse light on airborne snow (0 for the previous tint, 1 for play).
+        public static float TestSnowDiffuse = 1f;
         // More for trying things without the game, all off as they stand (the pictures are then what they always were):
         //   TestHardware  1: drawn by the graphics card, not by the processor standing in for one (far quicker; not the same to the last bit).
         //   TestMove, TestSide  metres the camera goes forward / to its right between one measured frame and the next (TestFlicker frames).
@@ -5665,7 +5672,7 @@ float4 PSVolumeCopy(VOut i) : SV_Target
         //   TestMoon      km from the planet's middle to the middle of a made-up moon without air, which the camera is then taken to be at (Planets.MadeUp): 0, there is none. The
         //                 picture is of the planet all the same, from the place it is always taken from: it has to be the same picture (tools\planet-check.ps1).
         public static float TestMoon = 0f;
-        //   TestScene     what the weather is, for whatever is drawn from the conditions (Conditions.cs): 0 today's model as it stands, 1 to 14 the made-up scenes (ConditionScenes.Names).
+        //   TestScene     what the weather is, for whatever is drawn from the conditions (Conditions.cs): 0 today's model as it stands, 1 to 18 the made-up scenes (ConditionScenes.Names).
         //   TestSceneClock  the weather's clock of a scene, seconds: the same scene so much later.  TestShow  over 0: that view of the conditions in false colour in place of the cloud (ConditionViews).
         public static float TestScene = 0f, TestSceneClock = 100000f, TestShow = 0f;
         // For checking what happens when a part stops on an error (Faults.cs; tools\fault-check.ps1). All off as they stand.
@@ -6590,6 +6597,7 @@ float4 PSVolumeCopy(VOut i) : SV_Target
                             if (TestDropsTrue > 0.5f)
                                 TestFalls(use, ref frame, instead);
                             Constants data = Pack(use, ref frame, instead);
+                            data.SnowLook.Y = MathHelper.Clamp(TestSnowDiffuse, 0f, 1f);
                             TestLamps(ref data);
                             // For trying the rain's shadow without the game: a made-up grid of 2.5 m cells round the camera with a roof over one half of it.
                             data.RoomA0 = new Vector4(east / 2.5f, 8f);

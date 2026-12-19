@@ -149,6 +149,15 @@ float3 LitUnder(float3 rel, float cover, float shade)
     return (skyOn + groundOn) * min(UnderCloud(rel, cover), 1.0 - 0.85 * trust2.y * (1.0 - Passes(shade)));
 }
 
+// Multiple scattering in snow softens the blue of the sky, especially over lying snow.
+// Keep some blue and the same luminance. Direct sunlight, lamps and flashes are added separately.
+float3 SnowDiffuse(float3 ambient, float lying, float snowing)
+{
+    float blue = saturate((ambient.b - max(ambient.r, ambient.g)) / max(0.25 * ambient.b, 1e-6));
+    float share = blue * lerp(0.45, 0.75, lying) * saturate(snowing) * snowLook.y;
+    return lerp(ambient, dot(ambient, RecSeen), share);
+}
+
 // How much of the sun's light comes through cloud and then through so much of rain or snow thrown about, from every side (Passes less what comes straight):
 // with the record only what the fall itself throws about, since what the cloud does is in the light from all round already.
 float SpreadIn(float shade, float own)
