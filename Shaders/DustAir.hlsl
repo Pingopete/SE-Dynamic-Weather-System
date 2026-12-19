@@ -43,7 +43,8 @@ float2 DustAt(float3 rel)
 // How high a place (from the camera) is over the ground: the real ground near by, where the game has said; else the weather's.
 float DustOver(float3 q, float coarse)
 {
-    float over = OverGround(q);
+    float unused;
+    float over = OverGround(q, unused);
     return over < 1e5 ? over : coarse;
 }
 
@@ -52,18 +53,16 @@ float DustOver(float3 q, float coarse)
 float DustSheet(float3 q, float over, float dust)
 {
     float3 set = q + herePos.xyz - gusty.xyz;
-    float sheets = 0.6 * GustNoise(set / 128.0, 32.0) + 0.4 * GustNoise(set / 32.0, 128.0);
-    float gust = (0.55 + 0.9 * sheets) * (1.0 + 0.8 * gusty.w * (sheets * 2.0 - 1.0));
-    // (More dust, more of each sheet has some: a little blows in the strongest gusts alone, a storm fills nearly all.)
-    float from = clamp(0.62 - 0.35 * dust, 0.2, 0.62);
-    float lifts = saturate(dust * 3.0 * gust) * smoothstep(from, from + 0.2, sheets);
+    float gust = WsWindScale(set, gusty.w);
+    // The model already includes the steady wind in the local dust supply.
+    float lifts = saturate(dust * 3.0 * gust);
     if (lifts <= 0.01)
         return 0.0;
 
     float deep = dusty.y * (0.45 + 1.1 * lifts), high = over / deep;
     if (high >= 1.5 || high < -0.3)
         return 0.0;
-    float billow = 0.62 * GustNoise(set / 16.0, 256.0) + 0.38 * GustNoise(set / 4.0, 1024.0);
+    float billow = DriftBillow(set);
     return exp(-2.6 * max(high, 0.0)) * saturate((billow - 0.24 - 0.3 * high) * 3.0) * lifts;
 }
 

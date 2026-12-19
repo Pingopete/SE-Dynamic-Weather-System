@@ -4,25 +4,16 @@ using VRageMath;
 
 namespace WeatherSurfaces
 {
-    /// <summary>
-    /// The wind close to the camera is not one steady flow. It comes in gusts: patches of faster
-    /// and slower air some tens of metres across, carried along by the wind itself, so that a gust
-    /// is seen coming, passes over and goes on downwind. This is that pattern: one function of
-    /// place and time that everything near the camera reads, so that the grass, the water running
-    /// on surfaces and the falling rain all answer to the same gust at the same moment.
-    ///
-    /// The pattern is smooth noise fixed in the air; the air is moved by the wind (Drift is how far
-    /// it has gone). How strong the gusts are against the steady wind (Strength) goes by the
-    /// weather: slight in settled air, strong under rain, where falling rain drags air down with it
-    /// and it spreads out along the ground.
-    ///
-    /// The grass shader and the sky shader work out the same noise for themselves (Random.hlsli as
-    /// patched by ShaderOverride, and Sky.cs): the three must be kept alike.
-    /// </summary>
+    // One moving wind field, in metres in the world's axes. The renderer takes
+    // one step per frame. Camera motion only changes where we sample the field.
     internal static class Gusts
     {
-        /// <summary>How far the air has been carried, metres, never wrapped.</summary>
+        public const double Wrap = 4096.0;
+        private static readonly object Gate = new object();
         private static Vector3D _drift;
+        private static double _clock;
+        private static long _planet;
+        private static bool _modelClock;
         private static long _last;
 
         /// <summary>How strong the gusts are: the wind goes between 1 - this and 1 + this times its steady speed.</summary>
@@ -34,54 +25,62 @@ namespace WeatherSurfaces
         /// <summary>The gust at the camera just now, -1 (a lull) to 1 (a gust).</summary>
         public static float Here;
 
-        /// <summary>The same without its smallest patches: the swell of the gust, which is what is heard. -1 to 1.</summary>
-        public static float HereBroad;
-
-        /// <summary>Carries the air on by the steady wind (m/s), and works out the gust at the camera.</summary>
         public static void Update(Vector3 wind, Vector3D camera)
         {
             long now = Stopwatch.GetTimestamp();
-            float dt = _last == 0 ? 0f : Math.Min((now - _last) / (float)Stopwatch.Frequency, 0.1f);
+            bool model = Conditions.TryClock(now, out long planet, out double clock);
+            double seconds = 0.0;
+            if (model && _modelClock && planet == _planet)
+                seconds = Math.Max(0.0, clock - _clock);
+            else if (!model && !_modelClock && _last != 0)
+                seconds = (now - _last) / (double)Stopwatch.Frequency * WeatherState.SpeedNow;
             _last = now;
-            if (WeatherState.Held)
-                dt = 0f;        // (the game is paused and the weather held: the gusts stand where they are)
-            if (wind.X == wind.X && wind.Y == wind.Y && wind.Z == wind.Z)
-                _drift += (Vector3D)(wind * dt);
+            _modelClock = model;
+            _clock = clock;
+            _planet = planet;
+            if (seconds > 0.0 && seconds < double.PositiveInfinity && wind.LengthSquared() < float.PositiveInfinity && !WeatherState.Held)
+                lock (Gate)
+                    _drift += (Vector3D)wind * seconds;
 
-            // How gusty it is comes of the weather here, and the setting only scales it:
-            //   a little always (air over ground is never quite steady), the least on a calm settled day;
-            //   more where the air is rising (warm ground sending up bubbles of air stirs the wind near it);
-            //   more under rain, where the air the rain drags down strikes the ground;
-            //   most at the edge of a storm's cold air where that is going over, which comes before the rain and is the hardest gust of all.
-            // (Until the weather's cloud has said what is here, the model's own map stands in for it, without the edge.)
-            Natural = 0.1f;
-            Sky.HereNew here = Sky.NewHere;
-            if (!Planets.AirHere)
-            {
-                Natural = 0f;           // no air, no gusts
-            }
-            else if (here != null)
-            {
-                Natural = MathHelper.Clamp(0.1f
-                    + 0.25f * MathHelper.Clamp(here.Rising, 0f, 1f)
-                    + 0.5f * MathHelper.Clamp(WeatherState.RainHere * 3f, 0f, 1f)
-                    + 0.6f * here.Outflow, 0f, 1f);
-            }
-            else if (WeatherState.SkyModel && WeatherMap.HereValid)
-            {
-                Natural = MathHelper.Clamp(0.1f
-                    + 0.25f * MathHelper.Clamp(WeatherMap.HereRising, 0f, 1f)
-                    + 0.5f * MathHelper.Clamp(Math.Max(WeatherMap.HereRain, WeatherState.RainHere) * 3f, 0f, 1f), 0f, 1f);
-            }
-            else
-            {
-                Natural = 0.35f;        // no weather model to say: a middling gustiness
-            }
-
+            Natural = Forcing(Planets.AirHere, Sky.NewHere);
             Strength = MathHelper.Clamp(WeatherState.Gustiness, 0f, 2f) * Natural;
-            Vector3 at = Wrapped(camera, Wrap) - DriftWrapped(Wrap);
-            Here = Near(at) * 2f - 1f;
-            HereBroad = (0.5f * Noise(at / 128f, 8) + 0.35f * Noise(at / 32f, 32)) / 0.85f * 2f - 1f;
+            Here = Strength > 0f ? At(camera) : 0f;
+        }
+
+        // The physical rain rate precedes the visual curtain, density and
+        // gust controls. A darker rain sheet cannot strengthen its own wind.
+        internal static float Forcing(bool air, Sky.HereNew here)
+        {
+            if (!air)
+                return 0f;
+            if (here == null && !(WeatherState.SkyModel && WeatherMap.HereValid))
+                return 0.35f;
+
+            float rising = here?.Rising ?? WeatherMap.HereRising;
+            float rain = here?.GroundRain ?? WeatherMap.HereRain;
+            return MathHelper.Clamp(0.1f + 0.25f * MathHelper.Clamp(rising, 0f, 1f)
+                + 0.5f * MathHelper.Clamp(rain * 3f, 0f, 1f) + 0.6f * (here?.Outflow ?? 0f), 0f, 1f);
+        }
+
+        // Rain also samples this on the game thread. Copy the three doubles together.
+        public static float At(Vector3D place)
+        {
+            Vector3D drift;
+            lock (Gate)
+                drift = _drift;
+            return Signal(Wrapped(place - drift, Wrap));
+        }
+
+        public static float Speed(float steady, float signal) => steady * Math.Max(0.1f, 1f + Strength * signal);
+
+        // Match WsGustSignal in Gusts.hlsli. Only the material uses the
+        // smaller 16 m and 4 m billows. They never add force to the wind.
+        internal static float Billow(Vector3 p) => 0.62f * Noise(p / 16f, 256) + 0.38f * Noise(p / 4f, 1024);
+
+        internal static float Signal(Vector3 p)
+        {
+            float field = 0.6f * Noise(p / 128f, 32) + 0.4f * Noise(p / 32f, 128);
+            return MathHelper.Clamp((field - 0.5f) * 3f, -1f, 1f);
         }
 
         /// <summary>How far the air has gone, each part brought into 0 to `wrap` metres (the noise repeats over that).</summary>
@@ -98,9 +97,6 @@ namespace WeatherSurfaces
                 (float)(value.Z - Math.Floor(value.Z / wrap) * wrap));
         }
 
-        /// <summary>The pattern repeats over this many metres.</summary>
-        public const double Wrap = 1024.0;
-
         /// <summary>
         /// What the grass shader is to take off a blade's place (which it has from the camera, with the camera's own place
         /// brought into `cameraWrap` metres added on) to get where that blade is in the gusty air: so far has the air gone,
@@ -110,17 +106,6 @@ namespace WeatherSurfaces
         {
             Vector3 wrapped = Wrapped(camera, cameraWrap);
             return Wrapped(_drift - camera + (Vector3D)wrapped, Wrap);
-        }
-
-        /// <summary>
-        /// The pattern near the ground, 0 to 1: gusts some 128 m across, with patches of 32 m on them and ripples of 8 m on
-        /// those. Repeats every 1024 m. (It was patches of 32 m and 8 m only, repeating every 256 m. In a fresh wind those
-        /// went by in a second or less, too quick for a gust to be felt as one, and the whole pattern came round again
-        /// every eight seconds or so.)
-        /// </summary>
-        public static float Near(Vector3 p)
-        {
-            return 0.5f * Noise(p / 128f, 8) + 0.35f * Noise(p / 32f, 32) + 0.15f * Noise(p / 8f, 128);
         }
 
         public static float Noise(Vector3 p, int period)
@@ -141,7 +126,9 @@ namespace WeatherSurfaces
         {
             unchecked
             {
-                uint ux = (uint)(((x % period) + period) % period), uy = (uint)(((y % period) + period) % period), uz = (uint)(((z % period) + period) % period);
+                // All four noise periods are powers of two.
+                uint mask = (uint)period - 1;
+                uint ux = (uint)x & mask, uy = (uint)y & mask, uz = (uint)z & mask;
                 uint h = ux * 374761393u + uy * 668265263u + uz * 2246822519u;
                 h = (h ^ (h >> 13)) * 1274126177u;
                 return ((h ^ (h >> 16)) & 0xFFFF) / 65535f;

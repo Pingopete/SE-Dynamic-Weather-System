@@ -832,7 +832,7 @@ namespace WeatherSurfaces
             // in the lull after it (see Gusts). Everything near the camera goes by the gusty one.
             WindAngleNow = angle;
             WindSpeedSteady = Math.Max(0f, speed);
-            WindSpeedNow = WindSpeedSteady * Math.Max(0.1f, 1f + Gusts.Strength * Gusts.Here);
+            WindSpeedNow = Gusts.Speed(WindSpeedSteady, Gusts.Here);
             WindDirection = DirectionFromAngle(angle);
             GroundFlow = WindDirection * WindSpeedNow - Up * FallSpeedNow;
             DustAir.Update(position, OverGround, 6f / 60f);     // (every sixth update of the game)

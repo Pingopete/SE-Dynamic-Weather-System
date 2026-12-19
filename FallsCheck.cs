@@ -54,6 +54,7 @@ namespace WeatherSurfaces
                             case "order": Order(); break;
                             case "heard": Heard(); break;
                             case "mixed": Mixed(); break;
+                            case "gusts": GustField(); break;
                             default: Judge(false, "there is no part \"" + part + "\""); break;
                         }
 
@@ -91,6 +92,7 @@ namespace WeatherSurfaces
                     continue;
                 }
 
+                Judge(told.GustError < 0.0001f, "gusts, wind speed and billows match the shader at 256 places, worst difference " + N(told.GustError, "0.0000000"));
                 foreach (string line in told.Lines)
                     Say("         " + line);
                 // (In the game the processor is asked where the camera is. Far off, where a spot of the maps is a hundred metres wide, the edge of a shower or of the cores in it can be told otherwise: there a few may.)
@@ -575,6 +577,64 @@ namespace WeatherSurfaces
                 Say("         in words, under a shower: " + under);
                 Say("         in words, beside it:      " + beside);
                 Judge(under.Contains("shower here") && !beside.Contains("shower here") && under.Contains("thunderstorm") && beside.Contains("thunderstorm"), "the words know of the shower overhead and of the nearest storm");
+            }
+        }
+
+        private static void GustField()
+        {
+            Scene(10, Middle, CellRule.StockDepth);
+            var start = new Vector3D(4095.75, -32.5, 128.25);
+            var wind = new Vector3(10f, 0f, 0f);
+            var marker = start + (Vector3D)wind * 15.0;
+            var air = new Sky.HereNew { Rising = 0.2f, GroundRain = 0.1f, Outflow = 0.1f };
+            float rain = WeatherState.RainHere, ripple = WeatherState.PrecipRipple, gusts = WeatherState.Gustiness;
+            Sky.HereNew previous = Sky.NewHere;
+            try
+            {
+                Sky.PretendNewHere(air);
+                WeatherState.Gustiness = 1f;
+                WeatherState.RainHere = WeatherState.PrecipRipple = 0f;
+                Conditions.HoldClock(100.0, 0.0);
+                Gusts.Update(wind, start);
+                float here = Gusts.At(start), there = Gusts.At(marker), strength = Gusts.Strength;
+                Judge(strength > 0f && Math.Abs(here - there) > 0.01f && here == Gusts.Here,
+                    "the camera and a point 150 m away have distinct gusts");
+                WeatherState.RainHere = WeatherState.PrecipRipple = 1f;
+                Gusts.Update(wind, marker);
+                Judge(Gusts.Strength == strength && Gusts.At(start) == here && Gusts.Here == there,
+                    "moving the camera and changing the rain sheets leave the paused field fixed");
+                Conditions.HoldClock(115.0, 1.0);
+                Gusts.Update(wind, marker);
+                Judge(Math.Abs(Gusts.Here - here) < 0.0001f && Math.Abs(Gusts.At(start) - here) > 0.01f,
+                    "the gust travels 150 m in 15 weather seconds through the wrap boundary");
+                Vector3 grass = Gusts.Wrapped(marker, 256.0) - Gusts.DriftFor(marker, 256.0);
+                Judge(Math.Abs(Gusts.Signal(grass) - here) < 0.0001f &&
+                    Math.Abs(Gusts.At(marker + new Vector3D(-4096, 4096, 0)) - here) < 0.0001f,
+                    "grass and world coordinates agree across positive and negative repeats");
+                WeatherState.Gustiness = 0f;
+                Gusts.Update(wind, marker);
+                Judge(Gusts.Speed(10f, -1f) == 10f && Gusts.Speed(10f, 1f) == 10f && Gusts.Forcing(false, air) == 0f,
+                    "zero gusts give steady wind and airless worlds have no forcing");
+                Judge(NearGround.Holds(0, 0, 0, 0) == 1f && NearGround.Holds(0, 100, 0, 0) == 0f
+                    && NearGround.Holds(0, 0, NearGround.Unknown, 0) == 0f,
+                    "level ground holds snow while cliffs and unsurveyed slopes cannot supply it");
+                var grid = new Vector2[NearGround.Side * NearGround.Side];
+                for (int y = 0; y < NearGround.Side; y++)
+                    grid[y * NearGround.Side + NearGround.Side / 2].Y = 1f;
+                Vector3 half = Vector3.Right * (NearGround.Cell * 0.5f);
+                Judge(NearGround.LooseAt(grid, half, Vector3.Right, Vector3.Up) == 1f
+                    && NearGround.LooseAt(grid, -half, Vector3.Right, Vector3.Up) == 0f
+                    && NearGround.LooseAt(grid, Vector3.Zero, Vector3.Right, Vector3.Up) == 0.5f
+                    && NearGround.LooseAt(grid, half * 3f, Vector3.Right, Vector3.Up) == 0f,
+                    "one snowy column has a smooth edge with bare ground on both sides");
+            }
+            finally
+            {
+                WeatherState.RainHere = rain;
+                WeatherState.PrecipRipple = ripple;
+                WeatherState.Gustiness = gusts;
+                Sky.PretendNewHere(previous);
+                Conditions.Clear();
             }
         }
 

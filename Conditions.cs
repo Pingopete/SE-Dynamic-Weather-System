@@ -479,6 +479,24 @@ namespace WeatherSurfaces
             }
         }
 
+        // Render-time advection only needs the displayed time. Avoid allocating
+        // and holding a ConditionsView for each frame.
+        internal static bool TryClock(long ticks, out long key, out double clock)
+        {
+            lock (Gate)
+            {
+                if (Stand(ticks, out Standing now) && now.Old.Weather)
+                {
+                    key = now.Old.Key;
+                    clock = now.Clock;
+                    return true;
+                }
+                key = 0;
+                clock = 0.0;
+                return false;
+            }
+        }
+
         // Where things stand at a moment. (Holding Gate.) False if there is no weather.
         private static bool Stand(long ticks, out Standing now)
         {

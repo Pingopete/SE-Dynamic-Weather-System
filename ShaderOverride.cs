@@ -341,43 +341,23 @@ namespace WeatherSurfaces
                 + source.Substring(at);
         }
         private const string GrassShader = @"Foliage\Foliage.hlsl";
-        private const string GrassBlock = @"
+        private static readonly string GrassBlock = @"
 // ---- Weather Surfaces: gusts in the grass --------------------------------------------------------
 #include <Math/Math.hlsli>
 #ifndef WS_GUSTS_H
 #define WS_GUSTS_H
 
-float WsGustHash(float3 c, float period)
-{
-    c -= period * floor(c / period);
-    uint3 u = (uint3)c;
-    uint h = u.x * 374761393u + u.y * 668265263u + u.z * 2246822519u;
-    h = (h ^ (h >> 13)) * 1274126177u;
-    return ((h ^ (h >> 16)) & 0xFFFF) / 65535.0;
-}
-
-float WsGustNoise(float3 p, float period)
-{
-    float3 c = floor(p), f = p - c;
-    f = f * f * (3.0 - 2.0 * f);
-    float a = lerp(WsGustHash(c, period), WsGustHash(c + float3(1, 0, 0), period), f.x);
-    float b = lerp(WsGustHash(c + float3(0, 1, 0), period), WsGustHash(c + float3(1, 1, 0), period), f.x);
-    float d = lerp(WsGustHash(c + float3(0, 0, 1), period), WsGustHash(c + float3(1, 0, 1), period), f.x);
-    float e = lerp(WsGustHash(c + float3(0, 1, 1), period), WsGustHash(c + float3(1, 1, 1), period), f.x);
-    return lerp(lerp(a, b, f.y), lerp(d, e, f.y), f.z);
-}
-
+" + ShaderText.Get("Gusts.hlsli") + @"
 // What the grass multiplies the wind by at one blade (as four numbers, of which it takes the mean).
 // `local` is where the blade is in its patch of ground, `rows` that patch's place in the world from
 // the camera, `camera` the camera's own place (brought into 256 m) and `gone` what to take off the sum
-// of those to get the blade's place in the gusty air (Gusts.DriftFor; the pattern repeats over 1024 m), `strength` how gusty it is, `ripple` what the game's own ripple was fed.
+// of those to get the blade's place in the gusty air (Gusts.DriftFor; the pattern repeats over 4096 m), `strength` how gusty it is, `ripple` what the game's own ripple was fed.
 float4 WsGrassWaves(float3 local, float4 row0, float4 row1, float4 row2, float3 camera, float3 gone, float strength, float4 ripple)
 {
     // (If the patch's place is not to be had at this stage of drawing, the blade's place in its patch has to do.)
     float3 world = any(row0.xyz) ? float3(dot(row0, float4(local, 1)), dot(row1, float4(local, 1)), dot(row2, float4(local, 1))) : local;
     float3 at = world + camera - gone;
-    float gust = 0.5 * WsGustNoise(at / 128.0, 8.0) + 0.35 * WsGustNoise(at / 32.0, 32.0) + 0.15 * WsGustNoise(at / 8.0, 128.0);
-    float blows = max(1.0 + strength * (gust * 2.0 - 1.0), 0.1);
+    float blows = WsWindScale(at, strength);
     float4 flutter = abs(frac(ripple + 0.5) * 2.0 - 1.0);
     flutter = flutter * flutter * (3.0 - 2.0 * flutter);
     return blows * (0.7 + 0.3 * flutter);

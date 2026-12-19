@@ -2,9 +2,9 @@
 // They stand after Trails and its statics in the sky's text, which they use.
 
 // How hard it is raining out of the cloud that the drops at a place set out from: see the old one for what each is.
-float RainSetsOut(float3 rel, float t, out float3 from, out float fallen, out float dries, out float snow)
+float RainSetsOut(float3 rel, float t, out float3 from, out float fallen, out float dries, out float snow, out float3 landing)
 {
-    from = rel;
+    from = landing = rel;
     fallen = 0.0;
     dries = 0.0;
     snow = 0.0;
@@ -32,7 +32,12 @@ float RainSetsOut(float3 rel, float t, out float3 from, out float fallen, out fl
     float3 wind = WindAt(s);
     snow = dry.y;
     float slower = 8.0 / lerp(8.0, max(trust2.w, 0.3), snow);
-    from = rel + wind * (Trails(fallen, base - dry.z) * slower);
+    float depth = base - dry.z;
+    from = rel + wind * (Trails(fallen, depth) * slower);
+    // Project the whole curtain along its existing trajectory onto the ground.
+    // At ground level the two wind offsets cancel, so drops and surface gusts agree.
+    landing = from - wind * (Trails(max(depth, 0.0), depth) * slower)
+        + normalize(rel) * (dry.z - s.height);
     dries = saturate((dry.x - 0.35) / 0.65);
     return Rains(from, snow);
 }

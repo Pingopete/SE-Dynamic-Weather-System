@@ -92,24 +92,16 @@ namespace WeatherSurfaces
                 bool on = setting > 0.001f && WeatherMap.Running;      // (silent too while the model is stopped on an error)
                 if (on)
                 {
-                    // The gust as the ear has it: the swell of a gust over a second or so, not every small patch of the
-                    // pattern as the camera goes through it (Gusts.HereBroad leaves the smallest out: flying through
-                    // those at speed the sound chopped like rotor blades).
-                    //
-                    // And not at all when the camera is itself going fast. The gusts are patches standing in the air, some
-                    // tens of metres across: walking, one comes over in a few seconds, as a gust does. Flying through them at
-                    // a hundred metres a second they go by several a second, and the loudness went up and down with each: a
-                    // rapid chopping. That is not a gust any more (nothing hears a gust three times a second), so the faster
-                    // the camera goes the less of the gusts is in the sound, and from about thirty metres a second it is the
-                    // steady wind alone.
+                    // The same gust as the drops. Smooth fast crossings more
+                    // strongly so the wind still swells without rapid chopping.
                     Vector3D at = ShelterFeed.CameraNow;
                     float going = _wasAtSet ? (float)Math.Min((at - _wasAt).Length() * 60.0, 2000.0) : 0f;
                     _wasAt = at;
                     _wasAtSet = true;
                     _going += (going - _going) * 0.1f;
-                    float gusts = MathHelper.Clamp(1f - (_going - 8f) / 22f, 0f, 1f);
-                    _gust += (Gusts.HereBroad * gusts - _gust) * 0.15f;
-                    speed = WeatherState.WindSpeedSteady * Math.Max(0.1f, 1f + Gusts.Strength * _gust);
+                    float response = MathHelper.Lerp(0.15f, 0.035f, MathHelper.Clamp((_going - 8f) / 22f, 0f, 1f));
+                    _gust += (Gusts.Here - _gust) * response;
+                    speed = Gusts.Speed(WeatherState.WindSpeedSteady, _gust);
 
                     // Nothing in still air; all of it in a gale; and in between nearly in step with the wind. (With the
                     // sandstorm's roar for a recording it was kept to nothing under a fresh breeze and rose steeply after:

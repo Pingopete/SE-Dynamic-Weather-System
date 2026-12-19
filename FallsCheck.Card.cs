@@ -31,6 +31,7 @@ namespace WeatherSurfaces
             }
 
             public readonly Group Near = new Group(), Far = new Group();
+            public float GustError;
             public int Storms;
             public double StormsOff;
             public readonly List<string> Lines = new List<string>();
@@ -63,10 +64,19 @@ FallsTold PSFallsCheck(VOut i)
     float over = CloudOver(uv, s.level, s.half, falls.xy);
     o.one = float4(Rains(at, 0.0), over, shower * over, falls.z);
     rainNearToo = true;
-    float3 setOut;
+    float3 setOut, landing;
     float fallen, dries, snow;
-    float rate = RainSetsOut(at, 0.0, setOut, fallen, dries, snow);
+    float rate = RainSetsOut(at, 0.0, setOut, fallen, dries, snow, landing);
     o.two = float4(RainIn(at, 0.0, 1.0, float3(0.0, 0.0, 0.0)) / 1.2e-3, rate, length(setOut - at), s.level);
+    return o;
+}
+
+FallsTold PSGustCheck(VOut i)
+{
+    float3 p = FallsAt.Load(int3(int2(i.pos.xy), 0)).xyz;
+    FallsTold o;
+    o.one = float4(WsGustSignal(p), WsWindScale(p, 1.5), WsWindScale(p, 0.0), DriftBillow(p));
+    o.two = 0.0;
     return o;
 }
 ";
@@ -152,6 +162,30 @@ FallsTold PSFallsCheck(VOut i)
             return 1e9f;
         }
 
+        // Sample both signs and either side of the repeat in the real shader.
+        private static float GustError(Device device, DeviceContext context, string text)
+        {
+            var places = new Vector3[256];
+            for (int n = 0; n < places.Length; n++)
+                places[n] = new Vector3(4096f + (n - 128) * 0.25f, n * 37.25f - 4608f, -n * 17.5f);
+            using (ShaderBin.Built built = ShaderBin.Compile(text, "PSGustCheck", "ps_5_0"))
+            using (var shader = new PixelShader(device, built.Bytecode))
+            {
+                float[] got = AskShaders(device, context, shader, places);
+                float worst = 0f;
+                for (int n = 0; n < places.Length; n++)
+                {
+                    Vector3 p = places[n];
+                    float signal = Gusts.Signal(p);
+                    worst = Math.Max(worst, Math.Abs(got[n * 8] - signal));
+                    worst = Math.Max(worst, Math.Abs(got[n * 8 + 1] - Math.Max(0.1f, 1f + 1.5f * signal)));
+                    worst = Math.Max(worst, Math.Abs(got[n * 8 + 2] - 1f));
+                    worst = Math.Max(worst, Math.Abs(got[n * 8 + 3] - Gusts.Billow(p)));
+                }
+                return worst;
+            }
+        }
+
         // (Called by Picture once the maps are drawn.) `camera`: from the planet's middle, which is where the world's is here.
         private static string FallsRun(Device device, DeviceContext context, Vector3D camera, float low)
         {
@@ -162,7 +196,7 @@ FallsTold PSFallsCheck(VOut i)
                 return "the check's shader did not build: " + unbuilt;
             TellRainPlanet();
             Resolved use = Resolved.Now;
-            var told = new FallsTold();
+            var told = new FallsTold { GustError = GustError(device, context, text) };
             using (ShaderBin.Built built = ShaderBin.Compile(text, "PSFallsCheck", "ps_5_0"))
             using (var shader = new PixelShader(device, built.Bytecode))
             {

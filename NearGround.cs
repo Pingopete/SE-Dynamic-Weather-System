@@ -26,8 +26,12 @@ namespace WeatherSurfaces
         private const int PerUpdate = 160;
 
         private static readonly object Gate = new object();
-        private static readonly float[] High = new float[Side * Side];
-        private static readonly float[] Spare = new float[Side * Side];
+        // Height and liftable snow travel together. No extra terrain queries or shader fetches.
+        private static readonly Vector2 Empty = new Vector2(Unknown, 0f);
+        private static readonly Vector2[] High = new Vector2[Side * Side];
+        private static readonly Vector2[] Spare = new Vector2[Side * Side];
+        private static long _planet, _picture;
+        private static int _loose, _nextCover, _remaining;
         private static Vector3D _anchor;
         private static Vector3 _east, _north;
         private static double _level;
@@ -57,7 +61,7 @@ namespace WeatherSurfaces
                 lock (Gate)
                 {
                     double far = Cell * (Side + 1.0);
-                    if (!_laid || Vector3D.DistanceSquared(camera, _anchor) > far * far)
+                    if (!_laid || planet.EntityId != _planet || Vector3D.DistanceSquared(camera, _anchor) > far * far)
                     {
                         Vector3 east = WeatherState.East, north = WeatherState.North;
                         if (east.LengthSquared() < 0.5f || north.LengthSquared() < 0.5f)
@@ -67,9 +71,11 @@ namespace WeatherSurfaces
                         _north = north;
                         _level = (camera - middle).Length();
                         _cx = _cy = 0;
-                        _next = 0;
+                        _planet = planet.EntityId;
+                        _next = _loose = _nextCover = 0;
+                        _remaining = High.Length;
                         for (int n = 0; n < High.Length; n++)
-                            High[n] = Unknown;
+                            High[n] = Empty;
                         _laid = true;
                         _allKnown = false;
                         _version++;
@@ -82,12 +88,17 @@ namespace WeatherSurfaces
                     if (Math.Abs(dx) >= 2 || Math.Abs(dy) >= 2)
                     {
                         Array.Copy(High, Spare, High.Length);
+                        _loose = 0;
+                        _remaining = High.Length;
                         for (int j = 0; j < Side; j++)
                         {
                             for (int i = 0; i < Side; i++)
                             {
                                 int si = i + dx, sj = j + dy;
-                                High[i + j * Side] = si >= 0 && sj >= 0 && si < Side && sj < Side ? Spare[si + sj * Side] : Unknown;
+                                Vector2 sample = si >= 0 && sj >= 0 && si < Side && sj < Side ? Spare[si + sj * Side] : Empty;
+                                High[i + j * Side] = sample;
+                                if (sample.Y > 0f)
+                                    _loose++;
                             }
                         }
 
@@ -103,12 +114,12 @@ namespace WeatherSurfaces
                     // nearly five thousand questions a second to the game for the same answers, with the drawing kept
                     // waiting for them. Four a update still goes round the whole square in under a minute.)
                     float average = planet.AverageRadius;
-                    int asked = 0, again = 0;
+                    int asked = 0, again = 0, start = _next;
                     bool changed = false;
                     for (int look = 0; look < High.Length && asked < PerUpdate; look++)
                     {
-                        int n = (_next + look) % High.Length;
-                        bool known = High[n] > Unknown * 0.5f;
+                        int n = (start + look) % High.Length;
+                        bool known = High[n].X > Unknown * 0.5f;
                         if (known && again >= Again)
                         {
                             if (_allKnown)
@@ -116,12 +127,12 @@ namespace WeatherSurfaces
                             continue;
                         }
 
-                        Vector3D place = _anchor + (Vector3D)(_east * ((_cx + n % Side - Side * 0.5f + 0.5f) * Cell) + _north * ((_cy + n / Side - Side * 0.5f + 0.5f) * Cell));
+                        Vector3D place = Place(n);
                         Vector3 outward = (Vector3)(Vector3D.Normalize(place - middle) * average);
                         Vector3D surface = planet.GetClosestSurfacePointLocal(ref outward);
                         float high = (float)(surface.Length() - _level);
-                        changed |= Math.Abs(high - High[n]) > 0.01f;
-                        High[n] = high;
+                        changed |= Math.Abs(high - High[n].X) > 0.01f;
+                        High[n].X = high;
                         asked++;
                         if (known)
                         {
@@ -134,6 +145,9 @@ namespace WeatherSurfaces
                     // (All known, if a whole look round found nothing more to ask than the few asked again.)
                     _allKnown = asked <= again;
                     if (changed)
+                        _remaining = High.Length;
+                    changed |= RefreshSnow(middle);
+                    if (changed)
                         _version++;     // (only then: the drawing sends the whole square to the card again each time this moves on)
                 }
             }
@@ -144,11 +158,98 @@ namespace WeatherSurfaces
             }
         }
 
+        private static Vector3D Place(int n) => _anchor + (Vector3D)(_east * ((_cx + n % Side - Side * 0.5f + 0.5f) * Cell) + _north * ((_cy + n / Side - Side * 0.5f + 0.5f) * Cell));
+
+        // Follow the same slope limits as the snow overlay. Never treat an
+        // unknown neighbour as a cliff or let it supply material.
+        internal static float Holds(float west, float east, float south, float north)
+        {
+            if (Math.Min(Math.Min(west, east), Math.Min(south, north)) < Unknown * 0.5f)
+                return 0f;
+            float dx = (east - west) / (2f * Cell), dy = (north - south) / (2f * Cell);
+            float up = 1f / (float)Math.Sqrt(1f + dx * dx + dy * dy);
+            Material snow = Materials.Snow;
+            return MathHelper.Clamp((up - snow.SlopeNone) / (snow.SlopeFull - snow.SlopeNone), 0f, 1f);
+        }
+
+        private static bool RefreshSnow(Vector3D middle)
+        {
+            GroundRecord.Picture record = GroundRecord.Take();
+            try
+            {
+                if (record == null || record.Key != _planet || !record.HasLooseSnow)
+                {
+                    if (_loose == 0)
+                        return false;
+                    for (int n = 0; n < High.Length; n++)
+                        High[n].Y = 0f;
+                    _loose = 0;
+                    return true;
+                }
+
+                // Two rows per update, only while the terrain or record changes.
+                // Keep moving even when records arrive faster than a full sweep.
+                if (_picture != record.Number)
+                {
+                    _picture = record.Number;
+                    _remaining = High.Length;
+                }
+                bool changed = false;
+                int count = Math.Min(2 * Side, _remaining);
+                _remaining -= count;
+                for (int i = 0; i < count; i++)
+                {
+                    int n = _nextCover;
+                    _nextCover = (n + 1) % High.Length;
+                    float loose = 0f;
+                    if (High[n].X > Unknown * 0.5f && n >= Side && n < High.Length - Side && n % Side != 0 && n % Side != Side - 1)
+                    {
+                        float holds = Holds(High[n - 1].X, High[n + 1].X, High[n - Side].X, High[n + Side].X);
+                        if (holds > 0f)
+                        {
+                            float height = (float)(_level - record.By.LowRadius) + High[n].X;
+                            Lying cover = GroundRecord.At(record, (Vector3)(Place(n) - middle), height);
+                            loose = Math.Min(1f, cover.LooseSnow * holds * 2.5f);
+                        }
+                    }
+
+                    // Avoid uploading the whole texture for imperceptible changes.
+                    loose = loose > 0.05f ? (float)Math.Round(loose * 255f) / 255f : 0f;
+                    if (loose == High[n].Y)
+                        continue;
+                    if (High[n].Y > 0f) _loose--;
+                    if (loose > 0f) _loose++;
+                    High[n].Y = loose;
+                    changed = true;
+                }
+                return changed;
+            }
+            finally
+            {
+                GroundRecord.Give(record);
+            }
+        }
+
+        // Sample the uploaded grid as OverGround does. The visor and local
+        // deposition must see the same slope and supply as the visible flakes.
+        internal static float LooseAt(Vector2[] grid, Vector3 offset, Vector3 east, Vector3 north)
+        {
+            float x = Vector3.Dot(offset, east) / Cell + (Side - 1) * 0.5f;
+            float y = Vector3.Dot(offset, north) / Cell + (Side - 1) * 0.5f;
+            if (!(x >= 0f && x < Side - 1 && y >= 0f && y < Side - 1))
+                return 0f;
+            int n = (int)x + (int)y * Side;
+            float u = x - (int)x, v = y - (int)y;
+            Vector2 sample = Vector2.Lerp(Vector2.Lerp(grid[n], grid[n + 1], u),
+                Vector2.Lerp(grid[n + Side], grid[n + Side + 1], u), v);
+            return sample.X < -3000f ? 0f : sample.Y;
+        }
+
         /// <summary>
         /// For the drawing: the heights (copied only if they have changed since `version`), the middle of the square in the
         /// world, which way east and north run along it, and the level the heights are over. False if there is none.
         /// </summary>
-        public static bool Read(float[] into, ref int version, out Vector3D centre, out Vector3 east, out Vector3 north, out float level)
+        public static bool Read(Vector2[] into, ref int version, out Vector3D centre, out Vector3 east, out Vector3 north, out float level, out bool loose)
         {
             lock (Gate)
             {
@@ -156,6 +257,7 @@ namespace WeatherSurfaces
                 east = _east;
                 north = _north;
                 level = (float)_level;
+                loose = _laid && _loose > 0;
                 if (!_laid)
                     return false;
                 if (version != _version)

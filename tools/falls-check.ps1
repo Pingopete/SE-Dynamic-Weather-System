@@ -9,6 +9,7 @@
 #   often     and how often at places taken anywhere under the model's own weather
 #   order     what comes first at a place in a storm's way: the gusts, the rain, the flashes overhead, the still air behind
 #   mixed     nothing of the new weather while the old one runs, nothing without air, no storm that is not there
+#   gusts     local wind, camera motion, weather time, grass coordinates, snow slopes and visual rain controls
 #   heard     how large the drops are and how loud the rain sounds under drizzle, steady rain and showers
 #
 # Usage:  powershell -ExecutionPolicy Bypass -File tools\falls-check.ps1 [-Parts card,map,...] [-SettingsFile <file>] [-Hardware]
@@ -17,7 +18,7 @@
 param(
     [string]$PluginDll = (Join-Path $PSScriptRoot "..\bin\Debug\net48\Weather Surfaces.dll"),
     [string]$GameBin = "H:\SteamLibrary\steamapps\common\SpaceEngineers\Bin64",
-    [string]$Parts = "map,ground,flashes,often,order,mixed,heard,card",
+    [string]$Parts = "map,ground,flashes,often,order,mixed,heard,card,gusts",
     [string]$SettingsFile = "",     # the settings to run with (a copy of settings.txt); the built-in ones if not given. It is only read.
     [switch]$Hardware
 )

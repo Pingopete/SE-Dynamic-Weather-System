@@ -201,20 +201,23 @@ namespace WeatherSurfaces
             if (!CloudAsk.Over(falls.From, out CloudHere over))
                 return false;
             Condition air = falls.Air;
-            rate = NewRains(use, over, falls.From * falls.Low, falls.Wind, falls.Clock, air.Snow) * CloudFalls.Ramp(ref air, over.Swell, falls.Depth, falls.Over) * (float)Math.Exp(-falls.Fallen * Sat((air.Dry - 0.35f) / 0.65f) / (400f * use.Planet.RainHeights));
+            rate = NewRains(use, over, falls.From * falls.Low, falls.Wind, falls.Clock, air.Snow) * CloudFalls.Ramp(ref air, over.Swell, falls.Depth, falls.Over) * SurvivingRain(use, ref falls);
 
-            // (The gusts' sheets, as the old has them.)
-            float ripples = WeatherSurfaces.Gusts.Strength * Materials.Seen(use, air.Snow, m => m.CurtainRipple);
+            float ripples = Gusts.Strength * Materials.Seen(use, air.Snow, m => m.CurtainRipple);
             if (ripples > 0.001f && rate > 0f)
             {
-                Vector3 set = WeatherSurfaces.Gusts.Wrapped(place + (Vector3D)falls.Blown, 4096.0) - WeatherSurfaces.Gusts.DriftWrapped(4096.0);
-                float sheets = 0.6f * WeatherSurfaces.Gusts.Noise(set / 128f, 32) + 0.4f * WeatherSurfaces.Gusts.Noise(set / 32f, 128);
-                rate = Sat(rate * Math.Max(1f + ripples * 1.6f * (sheets * 2f - 1f), 0f));
+                float depth = air.Base - falls.Ground;
+                Vector3 landing = falls.Blown - falls.Wind * (Trails(use, Math.Max(depth, 0f), depth) * Slower(air.Snow))
+                    + falls.Way * (falls.Fallen - falls.Over - depth);
+                rate = Sat(rate * Math.Max(1f + ripples * 1.6f * Gusts.At(place + (Vector3D)landing), 0f));
             }
 
             rate = Sat(rate * use.PrecipDensity);
             return true;
         }
+
+        private static float SurvivingRain(Resolved use, ref Falling falls) =>
+            (float)Math.Exp(-falls.Fallen * Sat((falls.Air.Dry - 0.35f) / 0.65f) / (400f * use.Planet.RainHeights));
 
         // Where what falls at a place in the world has come from. The wind has carried it along on its way down, so it set out from under another part of the cloud than stands over the place.
         private struct Falling
@@ -223,6 +226,7 @@ namespace WeatherSurfaces
             public Vector3 Blown, Wind;     // how far it was carried, metres; the wind at the cloud, m/s
             public Condition Air;           // at the place
             public double Clock;
+            public float Ground;           // terrain height over low ground, metres
             public float Fallen;            // how far it has fallen, metres
             public float Over;              // how far over the cloud's base the place is, metres: nought under it (CloudFalls.Ramp)
             public float Depth;             // of the weather, metres
@@ -249,7 +253,7 @@ namespace WeatherSurfaces
             }
 
             float u = (float)(Math.Atan2(way.Z, way.X) / (Math.PI * 2.0) + 0.5), v = (float)(0.5 - Math.Asin(MathHelper.Clamp(way.Y, -1f, 1f)) / Math.PI);
-            float ground = LiftEased(u, v).X * WeatherMap.GroundLift;
+            float ground = falls.Ground = LiftEased(u, v).X * WeatherMap.GroundLift;
             falls.Fallen = falls.Low + falls.Air.Base - r;
             falls.Over = Math.Max(-falls.Fallen, 0f);
             falls.Fallen = Math.Max(falls.Fallen, 0f);
@@ -263,6 +267,7 @@ namespace WeatherSurfaces
         /// <summary>What the new weather is doing where the camera is, for whatever goes by it on the game's thread: how gusty it is, the wind, how overcast, how large the drops are. Never changed after it is given out.</summary>
         internal sealed class HereNew
         {
+            public float GroundRain;                    // physical rate under the cloud, before visual controls
             public float Rising;                        // how hard the air rises here (Condition.Rising)
             public float Cover;                         // how much of the sky overhead is low cloud, 0 to 1
             public float Steady, Shower, Drizzle;       // how hard each kind of rain comes out of the cloud that what falls here has come from, 0 to 1
@@ -285,12 +290,18 @@ namespace WeatherSurfaces
             if (Planets.AirHere && CloudCells.Now != null && !Faults.NewClouds.Stopped)
                 try
                 {
-                    if (FallsFrom(Resolved.Now, camera, out Falling falls) && CloudAsk.Over(falls.Way, out CloudHere over) && CloudAsk.Over(falls.From, out CloudHere comes))
+                    Resolved use = Resolved.Now;
+                    if (FallsFrom(use, camera, out Falling falls) && CloudAsk.Over(falls.Way, out CloudHere over) && CloudAsk.Over(falls.From, out CloudHere comes))
+                    {
+                        float ramp = CloudFalls.Ramp(ref falls.Air, comes.Swell, falls.Depth, falls.Over);
                         now = new HereNew
                         {
                             Rising = over.Air.Rising, Cover = over.Cover, Outflow = over.Outflow, OutflowWay = over.OutflowWay,
-                            Steady = comes.Steady, Shower = comes.Shower, Drizzle = comes.Drizzle, Drops = comes.Rain > 0.002f && CloudFalls.Ramp(ref falls.Air, comes.Swell, falls.Depth, falls.Over) > 0f ? comes.Drops : 0f,
+                            GroundRain = comes.Rain * ramp * SurvivingRain(use, ref falls),
+                            Steady = comes.Steady, Shower = comes.Shower, Drizzle = comes.Drizzle,
+                            Drops = comes.Rain > 0.002f && ramp > 0f ? comes.Drops : 0f,
                         };
+                    }
                 }
                 catch (Exception ex)
                 {

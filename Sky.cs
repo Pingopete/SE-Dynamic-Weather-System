@@ -168,7 +168,7 @@ Texture2D<float4> Flash : register(t21);    // small, this frame's: rgb = lightn
 Texture2D<float4> UpTo : register(t17);     // small, this frame's: the cloud and rain as far as what the game drew (see PSWalk)
 Texture2D<float4> WasFar : register(t16);   // kept with it, full size: x = how far off what is solid is, y = how far off the middle of the cloud and rain in front of it is (0: none)
 Texture2D<float4> Kept : register(t26); // from the weather model, at each place on the map: r = how much of what falls there is snow (0 rain, 1 snow), g = how much snow lies on the ground, b = how wet the ground is
-Texture2D<float> NearGround : register(t27);    // how high the ground really is round the camera (NearGround.cs): metres over a level (nearEast.w), -10000 where not known
+Texture2D<float2> NearGround : register(t27);   // terrain height above nearEast.w (-10000 unknown), and snow available to lift
 Texture2D<float4> Lift : register(t9);  // r = ground height, g = dry rise, b = rising air, a = relative humidity at the ground (0 to 1)
 Texture2D<float2> Lit : register(t7);   // small: cloud shadow on what the game drew, for the game's own sunlight (x: the shadow where there is ground, y: 1 where there is ground)
 Texture2D<float4> RainNow : register(t23);     // small, this frame's: the rain falling under the cloud on each line, as far as whatever is solid (see PSRain): rgb = its light, a = how much it hides
@@ -581,26 +581,12 @@ static float stepHere = 0.0;
 // towers push up through their own anvil before the air falls back.
 static const float CeilingAt = 0.93;
 
-// The gusts (the same pattern as Gusts.cs and the grass shader have): smooth noise, 0 to 1, that
-// repeats every `period` of its cells.
-float GustHash(float3 c, float period)
-{
-    c -= period * floor(c / period);
-    uint3 u = (uint3)c;
-    uint h = u.x * 374761393u + u.y * 668265263u + u.z * 2246822519u;
-    h = (h ^ (h >> 13)) * 1274126177u;
-    return ((h ^ (h >> 16)) & 0xFFFF) / 65535.0;
-}
+//@Gusts.hlsli
 
-float GustNoise(float3 p, float period)
+// Fine detail belongs to the lifted material, independent of wind speed.
+float DriftBillow(float3 p)
 {
-    float3 c = floor(p), f = p - c;
-    f = f * f * (3.0 - 2.0 * f);
-    float a = lerp(GustHash(c, period), GustHash(c + float3(1, 0, 0), period), f.x);
-    float b = lerp(GustHash(c + float3(0, 1, 0), period), GustHash(c + float3(1, 1, 0), period), f.x);
-    float d = lerp(GustHash(c + float3(0, 0, 1), period), GustHash(c + float3(1, 0, 1), period), f.x);
-    float e = lerp(GustHash(c + float3(0, 1, 1), period), GustHash(c + float3(1, 1, 1), period), f.x);
-    return lerp(lerp(a, b, f.y), lerp(d, e, f.y), f.z);
+    return 0.62 * WsGustNoise(p / 16.0, 256u) + 0.38 * WsGustNoise(p / 4.0, 1024u);
 }
 
 // ---- lightning -------------------------------------------------------------------------------------
@@ -640,7 +626,7 @@ float BoltNoise(float x, float seed, float lane)
 {
     float whole = floor(x), part = x - whole;
     part = part * part * (3.0 - 2.0 * part);
-    return lerp(GustHash(float3(whole, seed, lane), 4096.0), GustHash(float3(whole + 1.0, seed, lane), 4096.0), part) - 0.5;
+    return lerp(WsGustHash(float3(whole, seed, lane), 4096u), WsGustHash(float3(whole + 1.0, seed, lane), 4096u), part) - 0.5;
 }
 
 float2 BoltWander(float s, float seed, float lane)
@@ -707,13 +693,13 @@ float Bolt(float3 dir, float3 a, float3 b, float seed, float grown, out float fa
         [loop] for (int fork = 0; fork < 5; fork++)
         {
             float lane = 10.0 + fork * 8.0;
-            float begins = 0.1 + 0.62 * GustHash(float3(fork, seed, 3.0), 4096.0);
+            float begins = 0.1 + 0.62 * WsGustHash(float3(fork, seed, 3.0), 4096u);
             if (down <= begins)
                 continue;
 
-            float turn = 6.2831853 * GustHash(float3(fork, seed, 5.0), 4096.0);
-            float3 goes = ab * (0.16 + 0.2 * GustHash(float3(fork, seed, 7.0), 4096.0))
-                + (side * cos(turn) + other * sin(turn)) * (span * (0.12 + 0.16 * GustHash(float3(fork, seed, 9.0), 4096.0)));
+            float turn = 6.2831853 * WsGustHash(float3(fork, seed, 5.0), 4096u);
+            float3 goes = ab * (0.16 + 0.2 * WsGustHash(float3(fork, seed, 7.0), 4096u))
+                + (side * cos(turn) + other * sin(turn)) * (span * (0.12 + 0.16 * WsGustHash(float3(fork, seed, 9.0), 4096u)));
             float2 start2 = BoltWander(begins, seed, 0.0) * (span * 0.22 * saturate(begins * 6.0) * saturate((1.0 - begins) * 10.0));
             float3 root = a + ab * begins + side * start2.x + other * start2.y;
             float out1 = saturate((down - begins) / max(1.0 - begins, 0.05) * 1.6);       // how far along itself it has got
@@ -1207,7 +1193,8 @@ float RainRough(float3 rel, float t)
 {
     float3 from;
     float fallen, dries, snow;
-    float rate = RainSetsOut(rel, t, from, fallen, dries, snow);
+    float3 landing;
+    float rate = RainSetsOut(rel, t, from, fallen, dries, snow, landing);
     if (rate <= 0.0)
         return 0.0;
 
@@ -1216,10 +1203,10 @@ float RainRough(float3 rel, float t)
 
 float RainIn(float3 rel, float t, float pace, float3 along)
 {
-    float r = length(rel);
     float3 from;
     float fallen, dries;
-    float rate = RainSetsOut(rel, t, from, fallen, dries, snowHere);
+    float3 landing;
+    float rate = RainSetsOut(rel, t, from, fallen, dries, snowHere, landing);
     if (rate <= 0.0)
         return 0.0;
 
@@ -1235,15 +1222,7 @@ float RainIn(float3 rel, float t, float pace, float3 along)
     float ramp = rainRamp;      // (kept here: the looks at the cloud below ask nothing of the rain, but it is as well not to count on that)
     float rain = rate * 1.2e-3 * tall.y * ramp * exp(-fallen * dries / 400.0 * scaled3.z);
 
-    // Gusts. A gust carries the rain it meets along with it and leaves the air behind
-    // it thinner of rain: so rain does not fall evenly, it comes down in denser
-    // sheets with lighter air between, which sweep along with the wind. The
-    // pattern is the gusts' own, carried by the wind as they are. (Left out where
-    // a step of the walk is too long to show it.)
-    // (Read on the cloud base over where the drops set out, the same for every height they fall
-    // through: a sheet is a curtain from the cloud to the ground, leaning as the rain leans.
-    // It was read at the place itself, height and all, so it was denser in round patches
-    // hanging in the air, like balls, and not in curtains.)
+    // Every height in a slanted rain sheet samples the gust at its foot.
     float ripples = gusty.w * lerp(lasts.z, snowy.z, snowHere) * saturate(2.0 - pace / 80.0);
     if (ripples > 0.001)
     {
@@ -1253,15 +1232,13 @@ float RainIn(float3 rel, float t, float pace, float3 along)
         // step happened to fall, which is different in every pixel and every frame. Standing beside a curtain of rain it
         // boiled. The mean over the step is what the step really holds, and is the same wherever the step falls.)
         int places = (int)clamp(ceil(length(along) / 16.0), 1.0, 6.0);
-        float sheets = 0.0;
+        float signal = 0.0;
+        float3 set = landing + planet.xyz + herePos.xyz - gusty.xyz;
+        float3 up = normalize(rel);
+        float3 across = along - up * dot(along, up);
         [loop] for (int s = 0; s < places; s++)
-        {
-            float3 set = normalize(from + along * ((s + 0.5) / places - 0.5)) * nestG.x + planet.xyz + herePos.xyz - gusty.xyz;
-            sheets += 0.6 * GustNoise(set / 128.0, 32.0) + 0.4 * GustNoise(set / 32.0, 128.0);
-        }
-
-        sheets /= places;
-        rain *= max(1.0 + ripples * 1.6 * (sheets * 2.0 - 1.0), 0.0);
+            signal += WsGustSignal(set + across * ((s + 0.5) / places - 0.5));
+        rain *= max(1.0 + ripples * 1.6 * signal / places, 0.0);
     }
 
     return rain;
@@ -1651,7 +1628,7 @@ static float OneRainAt = -1.0;      // how far off the rain on the line begins (
 #endif
 // The blowing snow is walked once before the rain. Its opacity becomes the visible
 // share after the rain walk. Both drawing paths add its light in DriftOn.
-struct DriftProfile { float at, hides, lying, grain; };
+struct DriftProfile { float at, hides, grain; };
 static DriftProfile blowingNow = (DriftProfile)0;
 
 Rained RainWalk(VOut i, float3 dir, float solid)
@@ -1852,17 +1829,20 @@ Rained RainWalk(VOut i, float3 dir, float solid)
 // it lies on is drawn: the last few metres of each line of sight that ends on snowy ground.
 // How high a place (from the camera) is over the ground: the real ground, as the game has it, near the camera. A great
 // height where that is not known (further off than the square of ground that is kept, or not asked about yet).
-float OverGround(float3 q)
+float OverGround(float3 q, out float loose)
 {
+    loose = 0.0;
     if (nearAt.w < 1.0)
         return 1e6;
     float3 d = q - nearAt.xyz;
     float2 at = float2(dot(d, nearEast.xyz), dot(d, nearNorth.xyz)) / (2.0 * nearAt.w) + 0.5;
     if (any(at < 0.01) || any(at > 0.99))
         return 1e6;
-    float high = NearGround.SampleLevel(Smooth, at, 0);
+    float2 surface = NearGround.SampleLevel(Smooth, at, 0);
+    float high = surface.x;
     if (high < -3000.0)
         return 1e6;
+    loose = surface.y;
     float r = length(q - planet.xyz);
     // (On a large planet from the camera's own height: a layer of blown snow a few metres deep was cut into steps of six to twelve centimetres.)
     [branch] if (farOff.y > 0.5)
@@ -1870,52 +1850,24 @@ float OverGround(float3 q)
     return r - (nearEast.w + high);
 }
 
-// How much blown snow there is at a place near the ground. `q`: the place, from the camera; `over`: how high it is over the
-// ground under it; `blows`: the wind near the ground there. Nothing where the wind is not up to it: it is a thing of the
-// gusts, and lies in the sheets of faster air and not between them.
-// (Its two parts that do not go by height, each on its own: how far the wind lifts it at a place, and the billows it is
-// in. The map of what is falling round the camera carries these, and each flake settles its own height by them.)
-float DriftLifts(float3 q)
+// The same threshold drives the near flakes and the volume. Ease changes
+// the threshold, while the gust control alone changes the wind speed.
+float DriftLifts(float3 set)
 {
-    float3 set = q + herePos.xyz - gusty.xyz;
-    float sheets = 0.6 * GustNoise(set / 128.0, 32.0) + 0.4 * GustNoise(set / 32.0, 128.0);
-    float gust = drifty2.y * drifty2.z * (0.55 + 0.9 * sheets) * (1.0 + 0.8 * gusty.w * (sheets * 2.0 - 1.0));
-    float sheetFrom = clamp(0.62 - 0.2 * drifty2.z, 0.05, 0.9);
-    return smoothstep(0.0, 1.0, saturate((gust - drifty.z) / max(drifty.z * 0.8, 2.0))) * smoothstep(sheetFrom, sheetFrom + 0.2, sheets);
+    float speed = drifty2.y * drifty2.z * WsWindScale(set, gusty.w);
+    return smoothstep(drifty.z, drifty.z + max(drifty.z * 0.8, 2.0), speed);
 }
 
-float DriftBillow(float3 q)
+float Drift(float3 q, float over, float loose)
 {
     float3 set = q + herePos.xyz - gusty.xyz;
-    return 0.62 * GustNoise(set / 16.0, 256.0) + 0.38 * GustNoise(set / 4.0, 1024.0);
-}
-
-float Drift(float3 q, float over)
-{
-    float3 set = q + herePos.xyz - gusty.xyz;
-    float sheets = 0.6 * GustNoise(set / 128.0, 32.0) + 0.4 * GustNoise(set / 32.0, 128.0);
-    // (The wind is the wind near the ground where the camera is, as the weather has it: the model's wind for the place,
-    // slowed as the ground slows it, with what the weather near by draws in or throws out. The same wind as leans the
-    // grass and the falling snow and is heard. It used to be taken as half the wind up at the cloud, read off the map,
-    // which is not the same thing and is often a good deal more. All this is within a few hundred metres of the camera,
-    // so the one wind does for all of it; the gusts in it differ from place to place, and are added here.)
-    //
-    // It comes in gradually as that wind rises through the speed set (drifty.z) and is all there at not quite twice it;
-    // and only in the sheets of faster air. drifty2.z says how readily: it scales the wind as it is counted here, and
-    // widens or narrows how much of each sheet has any.
-    float gust = drifty2.y * drifty2.z * (0.55 + 0.9 * sheets) * (1.0 + 0.8 * gusty.w * (sheets * 2.0 - 1.0));
-    float sheetFrom = clamp(0.62 - 0.2 * drifty2.z, 0.05, 0.9);
-    float lifts = smoothstep(0.0, 1.0, saturate((gust - drifty.z) / max(drifty.z * 0.8, 2.0))) * smoothstep(sheetFrom, sheetFrom + 0.2, sheets);
+    float lifts = DriftLifts(set) * loose;
     if (lifts <= 0.01)
         return 0.0;
-
-    float deep = drifty.y * (0.45 + 1.1 * lifts), high = over / deep;
-    if (high >= 1.0 || high < -0.3)
+    float high = over / (drifty.y * (0.45 + 1.1 * lifts));
+    if (high >= 1.0)
         return 0.0;
-
-    // (Billows, carried along with the gusty air: dense and nearly unbroken on the surface, separate puffs higher up.)
-    float billow = 0.62 * GustNoise(set / 16.0, 256.0) + 0.38 * GustNoise(set / 4.0, 1024.0);
-    return exp(-3.2 * max(high, 0.0)) * saturate((billow - 0.28 - 0.36 * high) * 3.0) * lifts;
+    return exp(-3.2 * high) * saturate((DriftBillow(set) - 0.28 - 0.36 * high) * 3.0) * lifts;
 }
 
 //@DustAir.hlsl
@@ -1941,16 +1893,9 @@ void DriftWalk(VOut i, float3 dir, float solid)
     if (reach < 3.0)
         return;
 
-    // Snow lying hereabouts (as the weather model has kept it), and wind that could lift it.
-    float3 rel = dir * min(reach, drifty.w * 0.5) - planet.xyz;
-    float3 aloft = rel / length(rel);
-    float2 at = MapPlace(aloft);
-    float lying = saturate(Kept.SampleLevel(Round, at, 0.0).g * 2.5);
-    if (lying <= 0.05)
-        return;
-
+    float3 aloft = normalize(dir * min(reach, drifty.w * 0.5) - planet.xyz);
     float grain = frac(Blue.Load(int3((int2(i.pos.xy) + int2(41, 23)) & 63, 0)) + tuneD.y * 0.61803399);
-    float thicken = 0.035 * drifty.x * lying;
+    float thicken = 0.035 * drifty.x;
     float through = 1.0, gathered = 0.0, middle = 0.0, first = -1.0;
     float deepest = drifty.y * 1.55;
 
@@ -1971,11 +1916,12 @@ void DriftWalk(VOut i, float3 dir, float solid)
         {
             float t = 2.0 * exp(span * (k + grain) / 22.0), pace = t * span / 22.0;
             float3 q = dir * t;
-            float over = OverGround(q);
-            if (over > deepest || over < -3.0)
+            float loose;
+            float over = OverGround(q, loose);
+            if (loose <= 0.05 || over > deepest || over < -3.0)
                 continue;
 
-            DriftGather(t, Drift(q, max(over, 0.0)) * thicken * pace, limit, through, gathered, middle, first);
+            DriftGather(t, Drift(q - aloft * over, max(over, 0.0), loose) * thicken * pace, limit, through, gathered, middle, first);
         }
     }
 
@@ -1986,11 +1932,12 @@ void DriftWalk(VOut i, float3 dir, float solid)
         {
             float t = solid - fine * (4.0 - n + grain) / 5.0;
             float3 q = dir * t;
-            float over = OverGround(q);
-            if (over > deepest || over < -3.0)
+            float loose;
+            float over = OverGround(q, loose);
+            if (loose <= 0.05 || over > deepest || over < -3.0)
                 continue;
 
-            DriftGather(t, Drift(q, max(over, 0.0)) * thicken * fine / 5.0, limit, through, gathered, middle, first);
+            DriftGather(t, Drift(q - aloft * over, max(over, 0.0), loose) * thicken * fine / 5.0, limit, through, gathered, middle, first);
         }
     }
 
@@ -1999,7 +1946,6 @@ void DriftWalk(VOut i, float3 dir, float solid)
 
     blowingNow.at = middle / gathered;
     blowingNow.hides = saturate(gathered);
-    blowingNow.lying = lying;
     blowingNow.grain = grain;
 #ifdef NEAR_RAYS
     OneRainAt = min(first, blowingNow.at);
@@ -2011,7 +1957,7 @@ void DriftWalk(VOut i, float3 dir, float solid)
 Rained RainOnly(VOut i)
 {
     blowingNow = (DriftProfile)0;
-    bool blows = drifty.x > 0.001 && nearAt.w * 0.96 >= 3.0 && drifty2.y * drifty2.z * 1.45 * (1.0 + 0.8 * gusty.w) >= drifty.z;
+    bool blows = drifty.x > 0.001 && nearAt.w * 0.96 >= 3.0 && drifty2.y * drifty2.z * (1.0 + gusty.w) > drifty.z;
     if (tall.y <= 0.001 && !blows)
         return (Rained)0;
 
@@ -2040,7 +1986,9 @@ void DriftOn(VOut i, inout Rained o)
     float sunOn = exp(-shade);
     if (tuneC.w > 0.5 && where < 1500.0)
         sunOn *= lerp(1.0, SunReaches(p), saturate((1500.0 - where) / 400.0));
-    float3 evenly = SnowDiffuse(LitUnder(relP, 0.0, shade), blowingNow.lying, 1.0);
+    // Total cover colours the light. Only the loose fraction supplies particles.
+    float lying = saturate(Kept.SampleLevel(Round, MapPlace(normalize(relP)), 0.0).g * 2.5);
+    float3 evenly = SnowDiffuse(LitUnder(relP, 0.0, shade), lying, 1.0);
     float way = 0.75 + 0.25 * min(0.4224 / pow(max(1.5776 - 1.52 * dot(dir, sun.xyz), 0.002), 1.5), 12.0);
     float spread = SpreadIn(shade, 0.0);
     float3 lights = (Sunlight(relP) * (sunOn * way + spread) + evenly * 2.0) * (tuneG.x * 0.25 / 1.1) * sunGives.rgb;
@@ -3075,23 +3023,19 @@ float4 PSRainMap(VOut i) : SV_Target
     // slope the map is under the ground and counted as lying on it, and down the slope it is high in clear air. So on
     // a hillside the flakes were all up the slope from the camera, at every height there, and there were none at the
     // camera or below it, however the camera moved.
-    float over = OverGround(place);
+    float loose;
+    float over = OverGround(place, loose);
     if (over > 1e5)
         over = drifty2.x;
     float lifted = 0.0, billows = 0.0;
-    if (drifty.x > 0.001)
+    if (drifty.x > 0.001 && loose > 0.05)
     {
-        float3 spot = normalize(place - planet.xyz);
-        float lying = saturate(Kept.SampleLevel(Round, MapPlace(spot), 0.0).g * 2.5);
-        if (lying > 0.05)
-        {
-            float3 onGround = place - spot * over;
-            lifted = DriftLifts(onGround) * lying;
-            if (lifted > 0.01)
-                billows = DriftBillow(onGround);
-            else
-                lifted = 0.0;
-        }
+        float3 onGround = place - normalize(place - planet.xyz) * over + herePos.xyz - gusty.xyz;
+        lifted = DriftLifts(onGround) * loose;
+        if (lifted > 0.01)
+            billows = DriftBillow(onGround);
+        else
+            lifted = 0.0;
     }
 
     return float4(falling, lifted, over, billows);
@@ -4105,7 +4049,7 @@ float4 PSVolumeCopy(VOut i) : SV_Target
         private static ShaderResourceView _liftView;
         private static Texture2D _near;                 // how high the ground really is round the camera (NearGround)
         private static ShaderResourceView _nearView;
-        private static readonly float[] NearHigh = new float[NearGround.Side * NearGround.Side];
+        private static readonly VRageMath.Vector2[] NearHigh = new VRageMath.Vector2[NearGround.Side * NearGround.Side];
         private static int _nearVersion = -1, _nearSent = -2;
         private static Texture2D _kept;                 // how much of what falls is snow at each place on the map, and what lies on the ground there
         private static ShaderResourceView _keptView;
@@ -4652,8 +4596,8 @@ float4 PSVolumeCopy(VOut i) : SV_Target
                 SunGives = WeatherState.SunGives,
                 LiftSpan = WeatherMap.GroundLift,
                 AverageUp = WeatherMap.AverageUp,
-                Gusty = new Vector4(WeatherSurfaces.Gusts.DriftWrapped(4096.0), WeatherSurfaces.Gusts.Strength),
-                HerePos = new Vector4(WeatherSurfaces.Gusts.Wrapped(camera, 4096.0), 0f),
+                Gusty = new Vector4(Gusts.DriftWrapped(Gusts.Wrap), Gusts.Strength),
+                HerePos = new Vector4(Gusts.Wrapped(camera, Gusts.Wrap), 0f),
                 Falls = _falls,
                 Falls2 = _falls2,
                 FallsSide = new Vector3(_fallsSide.X, _fallsSide.Y, _fallsSide.Z),
@@ -4969,6 +4913,7 @@ float4 PSVolumeCopy(VOut i) : SV_Target
                 NoteBare((float)Math.Min(passed, 0.1));
                 if (InPlanetsSky(Planets.Now))
                 {
+                    _driftHere = 0f;
                     RainDrops.TrimIdle(false, false, now);
                     // (Nothing is drawn, and the game's own air is kept out as it is when ours is drawn.)
                     _keptGood = false;
@@ -4980,6 +4925,7 @@ float4 PSVolumeCopy(VOut i) : SV_Target
                 // (From six of its radii out the game draws the planet's own air and cloud in place of ours: FarPlanets.cs.)
                 if (FarPlanets.Ours <= 0f)
                 {
+                    _driftHere = 0f;
                     RainDrops.TrimIdle(false, false, now);
                     Status = "Clouds: not drawn this far out; the game's own air and cloud of the planet are seen.";
                     return;
@@ -5013,10 +4959,12 @@ float4 PSVolumeCopy(VOut i) : SV_Target
                 if (!WeatherState.CloudDrawNew && ShelterFeed.MenuOpen())
                     PixelStatus = "one pixel in " + (scale * scale) + " walked each frame" + (evenly ? "" : " (the screen does not divide evenly by " + scale + ")");
                 // (The ground round the camera, as the game has it: for the blown snow to lie on.)
-                bool nearKnown = NearGround.Read(NearHigh, ref _nearVersion, out Vector3D nearMiddle, out Vector3 nearEast, out Vector3 nearNorth, out float nearLevel) && _near != null;
+                bool nearKnown = NearGround.Read(NearHigh, ref _nearVersion, out Vector3D nearMiddle, out Vector3 nearEast, out Vector3 nearNorth, out float nearLevel, out bool hasLooseSnow) && _near != null;
+                NoteDrift((float)Math.Min(passed, 0.1), nearKnown && hasLooseSnow
+                    ? NearGround.LooseAt(NearHigh, (Vector3)(camera - nearMiddle), nearEast, nearNorth) : 0f);
                 if (nearKnown && _nearVersion != _nearSent)
                 {
-                    _context.UpdateSubresource(NearHigh, _near, 0, NearGround.Side * 4);
+                    _context.UpdateSubresource(NearHigh, _near, 0, NearGround.Side * 8);
                     _nearSent = _nearVersion;
                 }
 
@@ -5026,6 +4974,8 @@ float4 PSVolumeCopy(VOut i) : SV_Target
                 bool mapped = maps != null && mapSettings != null && !maps.IsDisposed && !mapSettings.IsDisposed && !MoonShadow.Holds;
                 Constants data = FrameConstants(centre, camera, groundRadius, topRadius, sun, view, projection, true, scale, turn, nudgeX, nudgeY, smallWide, smallTall, moved, stirred, shaded, cloud, mapped,
                     nearKnown, nearMiddle, nearEast, nearNorth, nearLevel);
+                if (!nearKnown || !hasLooseSnow)
+                    data.Drifty.X = 0f;
 
                 // (With the timings, what they are timings of: the same view at another size or with other settings costs another amount.)
                 if (Perf.Enabled && (_frame & 63) == 0)
@@ -5873,7 +5823,7 @@ float4 PSVolumeCopy(VOut i) : SV_Target
         public static float DriftHere => Planets.AirHere ? _driftHere : 0f;
         private static float _driftHere;
 
-        private static void NoteDrift(float seconds)
+        private static void NoteDrift(float seconds, float lying)
         {
             Resolved use = Resolved.Now;
             float now = 0f;
@@ -5881,23 +5831,21 @@ float4 PSVolumeCopy(VOut i) : SV_Target
             {
                 bool can = Materials.Now.SnowBlows && !WeatherState.IndoorsHere && WeatherState.WeatherAir > 0.05f && WeatherMap.HereValid;
                 float amount = use.SnowDrift;
-                float lying = Sat(GroundRecord.HereSnow * 2.5f);
                 if (can && amount > 0.001f && lying > 0.05f)
                 {
                     float likely = use.SnowDriftLikely;
                     float blows = Math.Max(WeatherState.WindSpeedSteady, 0f) * likely, begins = use.SnowDriftWind;
-                    Vector3 set = WeatherSurfaces.Gusts.Wrapped(ShelterFeed.CameraNow, 4096.0) - WeatherSurfaces.Gusts.DriftWrapped(4096.0);
-                    float sheets = 0.6f * WeatherSurfaces.Gusts.Noise(set / 128f, 32) + 0.4f * WeatherSurfaces.Gusts.Noise(set / 32f, 128);
-                    float gust = blows * (0.55f + 0.9f * sheets) * (1f + 0.8f * WeatherSurfaces.Gusts.Strength * (sheets * 2f - 1f));
-                    float inSheet = Sat((sheets - MathHelper.Clamp(0.62f - 0.2f * likely, 0.05f, 0.9f)) / 0.2f);
-                    float rises = Sat((gust - begins) / Math.Max(begins * 0.8f, 2f));
-                    float lifts = rises * rises * (3f - 2f * rises) * inSheet * inSheet * (3f - 2f * inSheet);
+                    Vector3D ground = ShelterFeed.CameraNow - (Vector3D)WeatherState.Up * Math.Max(WeatherState.OverGround, 0f);
+                    Vector3 set = Gusts.Wrapped(ground, Gusts.Wrap) - Gusts.DriftWrapped(Gusts.Wrap);
+                    float speed = Gusts.Speed(blows, Gusts.Signal(set));
+                    float rises = Sat((speed - begins) / Math.Max(begins * 0.8f, 2f));
+                    float lifts = rises * rises * (3f - 2f * rises) * lying;
                     float deep = use.SnowDriftHeight * (0.45f + 1.1f * lifts);
                     float high = Math.Max(WeatherState.OverGround, 0f) / Math.Max(deep, 0.1f);
                     if (lifts > 0.01f && high < 1f)
                     {
-                        float billow = 0.62f * WeatherSurfaces.Gusts.Noise(set / 16f, 256) + 0.38f * WeatherSurfaces.Gusts.Noise(set / 4f, 1024);
-                        now = (float)Math.Exp(-3.2f * high) * Sat((billow - 0.28f - 0.36f * high) * 3f) * lifts * lying * Math.Min(amount, 1.5f);
+                        float billow = Gusts.Billow(set);
+                        now = (float)Math.Exp(-3.2f * high) * Sat((billow - 0.28f - 0.36f * high) * 3f) * lifts * Math.Min(amount, 1.5f);
                     }
                 }
             }
@@ -5924,7 +5872,6 @@ float4 PSVolumeCopy(VOut i) : SV_Target
         private static void NoteFalls(float seconds)
         {
             Resolved use = Resolved.Now;
-            NoteDrift(seconds);
             try
             {
                 // How many: on auto, by how hard it is raining here (the heaviest rain is two drops to a
@@ -6010,7 +5957,8 @@ float4 PSVolumeCopy(VOut i) : SV_Target
 
                 // The rain's own fall and the wind, with its gusts: how fast it comes down, and how far it is carried sideways for each metre of that.
                 // (By hand it may be another thing than the weather has falling: then by how fast that one falls.)
-                Vector3 through = byHand ? WeatherState.FlowOf(_flakes < 0.5f ? Materials.Rain : Materials.Snow) : WeatherState.GroundFlow;
+                float fallingSpeed = byHand ? WeatherState.FallOf(_flakes < 0.5f ? Materials.Rain : Materials.Snow) : WeatherState.FallSpeedNow;
+                Vector3 through = WeatherState.WindDirection * Gusts.Speed(WeatherState.WindSpeedSteady, Gusts.Here) - up * fallingSpeed;
                 float down = Math.Max(-Vector3.Dot(through, up), 0.5f);
                 var lean = new Vector2(Vector3.Dot(through, east) / down, Vector3.Dot(through, north) / down);
                 // (The lean that the rain is looked up by, in the map of the rain and in what stands over a place, is held to
@@ -6261,6 +6209,13 @@ float4 PSVolumeCopy(VOut i) : SV_Target
                     context.UpdateSubresource(Cells, _map, 0, WeatherMap.FineW * 4);
                     context.GenerateMips(_mapView);
                     UploadLift(context);
+                    if (TestBlown > 0f)
+                    {
+                        var level = new VRageMath.Vector2[NearHigh.Length];
+                        for (int n = 0; n < level.Length; n++)
+                            level[n].Y = Sat(TestLying * 2.5f);
+                        context.UpdateSubresource(level, _near, 0, NearGround.Side * 8);
+                    }
 
                     // Where the camera is: over (or under) a spot on the planet, looking along its east.
                     int cell = place == 3 ? thickest : (WeatherMap.W / 3 + (WeatherMap.H * 2 / 5) * WeatherMap.W);
@@ -7972,7 +7927,7 @@ float4 PSVolumeCopy(VOut i) : SV_Target
                 Height = NearGround.Side,
                 ArraySize = 1,
                 MipLevels = 1,
-                Format = Format.R32_Float,
+                Format = Format.R32G32_Float,
                 SampleDescription = new SampleDescription(1, 0),
                 Usage = ResourceUsage.Default,
                 BindFlags = BindFlags.ShaderResource,
