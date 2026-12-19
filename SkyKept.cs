@@ -4,12 +4,10 @@ using Device = SharpDX.Direct3D11.Device;
 
 namespace WeatherSurfaces
 {
-    // The old drawing's kept pictures at full size: the cloud, where it is, what is in front of what is solid, the air before and
-    // beyond it and the rain, two of each, built up over frames by PSKeep. Only the old drawing (the walk and the keeping) draws
-    // into them or reads them; with the new drawing on (cloudDrawNew) they are bound for its pass over the world but its PSDraw
-    // (NEAR_RAYS) reads none of them. At 3840 x 2160 they are 112 bytes a pixel, 930 MB of video memory that nothing used, on a
-    // card that was full in the game. So in the game they are made when the old drawing is about to draw, and let go once the
-    // new one has drawn for a while (outside the game, Picture makes them with the rest, as before).
+    // The classic walk, rain and outline passes use 112 bytes per reduced-resolution pixel.
+    // PSKeep uses another 112 bytes per full-resolution pixel for its two sets of history.
+    // The near and far renderer supplies its own inputs to PSDraw. Keep both classic sets
+    // together so it can fall back on the same frame without allocating them at startup.
     internal static unsafe partial class Sky
     {
         // Frames the new drawing must have drawn in a row before the kept pictures are let go: a frame where it fails now and then
@@ -26,7 +24,7 @@ namespace WeatherSurfaces
                 // (Made new, they hold nothing yet: the frame before was the new drawing's, or there was none, and either way
                 // _keptGood is already false, so the keeping begins again from nothing, as after a change of screen size.)
                 if (Kept[0] == null && _wide > 0 && _tall > 0)
-                    MakeKept(device, _wide, _tall);
+                    MakeKept(device, _wide, _tall, _smallWide, _smallTall);
                 return;
             }
 
@@ -37,8 +35,21 @@ namespace WeatherSurfaces
             }
         }
 
-        private static void MakeKept(Device device, int wide, int tall)
+        private static void MakeKept(Device device, int wide, int tall, int smallWide, int smallTall)
         {
+            Target(device, smallWide, smallTall, Format.R16G16B16A16_Float, out _now, out _nowTarget, out _nowView);
+            Target(device, smallWide, smallTall, Format.R32G32B32A32_Float, out _far, out _farTarget, out _farView);
+            Target(device, smallWide, smallTall, Format.R16G16B16A16_Float, out _air, out _airTarget, out _airView);
+            Target(device, smallWide, smallTall, Format.R16G16B16A16_Float, out _behind, out _behindTarget, out _behindView);
+            Target(device, smallWide, smallTall, Format.R16G16B16A16_Float, out _upTo, out _upToTarget, out _upToView);
+            Target(device, smallWide, smallTall, Format.R16G16B16A16_Float, out _flash, out _flashTarget, out _flashView);
+            Target(device, smallWide, smallTall, Format.R16G16B16A16_Float, out _rainNow, out _rainNowTarget, out _rainNowView);
+            Target(device, smallWide, smallTall, Format.R16G16B16A16_Float, out _rainFar, out _rainFarTarget, out _rainFarView);
+            Target(device, smallWide, smallTall, Format.R16G16B16A16_Float, out _rainSoft, out _rainSoftTarget, out _rainSoftView);
+            Target(device, smallWide, smallTall, Format.R16G16B16A16_Float, out _blockCloud, out _blockCloudTarget, out _blockCloudView);
+            Target(device, smallWide, smallTall, Format.R16G16B16A16_Float, out _blockUp, out _blockUpTarget, out _blockUpView);
+            Target(device, smallWide, smallTall, Format.R32G32B32A32_Float, out _blockFar, out _blockFarTarget, out _blockFarView);
+
             for (int n = 0; n < 2; n++)
             {
                 Target(device, wide, tall, Format.R16G16B16A16_Float, out Kept[n], out KeptTarget[n], out KeptView[n]);
@@ -54,6 +65,37 @@ namespace WeatherSurfaces
 
         private static void ReleaseKept()
         {
+            Dispose(ref _blockCloudView); Dispose(ref _blockCloudTarget); Dispose(ref _blockCloud);
+            Dispose(ref _blockUpView); Dispose(ref _blockUpTarget); Dispose(ref _blockUp);
+            Dispose(ref _blockFarView); Dispose(ref _blockFarTarget); Dispose(ref _blockFar);
+            Dispose(ref _nowView);
+            Dispose(ref _nowTarget);
+            Dispose(ref _now);
+            Dispose(ref _farView);
+            Dispose(ref _farTarget);
+            Dispose(ref _far);
+            Dispose(ref _behindView);
+            Dispose(ref _behindTarget);
+            Dispose(ref _behind);
+            Dispose(ref _airView);
+            Dispose(ref _airTarget);
+            Dispose(ref _air);
+            Dispose(ref _upToView);
+            Dispose(ref _upToTarget);
+            Dispose(ref _upTo);
+            Dispose(ref _flashView);
+            Dispose(ref _flashTarget);
+            Dispose(ref _flash);
+            Dispose(ref _rainNowView);
+            Dispose(ref _rainNowTarget);
+            Dispose(ref _rainNow);
+            Dispose(ref _rainFarView);
+            Dispose(ref _rainFarTarget);
+            Dispose(ref _rainFar);
+            Dispose(ref _rainSoftView);
+            Dispose(ref _rainSoftTarget);
+            Dispose(ref _rainSoft);
+
             for (int n = 0; n < 2; n++)
             {
                 Dispose(ref KeptView[n]);

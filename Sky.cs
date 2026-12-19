@@ -5103,7 +5103,7 @@ float4 PSVolumeCopy(VOut i) : SV_Target
                     GpuTime.Close(_context, "the new drawing of the cloud: near rays and the planet's map");
                 }
 
-                KeptPictures(device, !drawnNew);       // (the old drawing's full-size pictures: made only while it draws, SkyKept.cs)
+                KeptPictures(device, !drawnNew);       // Classic targets are also needed on the first frame of a fallback.
                 if (cloud && !drawnNew)
                 {
                     // 0. The rain, by itself (PSRain).
@@ -8033,20 +8033,8 @@ float4 PSVolumeCopy(VOut i) : SV_Target
         private static void Pictures(Device device, int wide, int tall, int smallWide, int smallTall, bool withKept = true)
         {
             ReleasePictures();
-            Target(device, smallWide, smallTall, Format.R16G16B16A16_Float, out _now, out _nowTarget, out _nowView);
-            Target(device, smallWide, smallTall, Format.R32G32B32A32_Float, out _far, out _farTarget, out _farView);
-            Target(device, smallWide, smallTall, Format.R16G16B16A16_Float, out _air, out _airTarget, out _airView);
-            Target(device, smallWide, smallTall, Format.R16G16B16A16_Float, out _behind, out _behindTarget, out _behindView);
-            Target(device, smallWide, smallTall, Format.R16G16B16A16_Float, out _upTo, out _upToTarget, out _upToView);
-            Target(device, smallWide, smallTall, Format.R16G16B16A16_Float, out _flash, out _flashTarget, out _flashView);
-            Target(device, smallWide, smallTall, Format.R16G16B16A16_Float, out _rainNow, out _rainNowTarget, out _rainNowView);
-            Target(device, smallWide, smallTall, Format.R16G16B16A16_Float, out _rainFar, out _rainFarTarget, out _rainFarView);
-            Target(device, smallWide, smallTall, Format.R16G16B16A16_Float, out _rainSoft, out _rainSoftTarget, out _rainSoftView);
-            Target(device, smallWide, smallTall, Format.R16G16B16A16_Float, out _blockCloud, out _blockCloudTarget, out _blockCloudView);
-            Target(device, smallWide, smallTall, Format.R16G16B16A16_Float, out _blockUp, out _blockUpTarget, out _blockUpView);
-            Target(device, smallWide, smallTall, Format.R32G32B32A32_Float, out _blockFar, out _blockFarTarget, out _blockFarView);
             if (withKept)
-                MakeKept(device, wide, tall);      // (in the game only when the old drawing draws: SkyKept.cs)
+                MakeKept(device, wide, tall, smallWide, smallTall);    // Offline pictures always run the classic passes.
 
             _wide = wide;
             _tall = tall;
@@ -8661,9 +8649,6 @@ float4 PSVolumeCopy(VOut i) : SV_Target
 
         private static void ReleasePictures()
         {
-            Dispose(ref _blockCloudView); Dispose(ref _blockCloudTarget); Dispose(ref _blockCloud);
-            Dispose(ref _blockUpView); Dispose(ref _blockUpTarget); Dispose(ref _blockUp);
-            Dispose(ref _blockFarView); Dispose(ref _blockFarTarget); Dispose(ref _blockFar);
             _skyLightReady = false;
             _shownReady = false;
             _shownView?.Dispose(); _shownTexture?.Dispose();
@@ -8686,33 +8671,6 @@ float4 PSVolumeCopy(VOut i) : SV_Target
             _probeView?.Dispose(); _probeTarget?.Dispose(); _probe?.Dispose();
             _skyLightView?.Dispose(); _skyLightTarget?.Dispose(); _skyLight?.Dispose();
             _probe = null; _probeTarget = null; _probeView = null; _skyLight = null; _skyLightTarget = null; _skyLightView = null;
-            Dispose(ref _nowView);
-            Dispose(ref _nowTarget);
-            Dispose(ref _now);
-            Dispose(ref _farView);
-            Dispose(ref _farTarget);
-            Dispose(ref _far);
-            Dispose(ref _behindView);
-            Dispose(ref _behindTarget);
-            Dispose(ref _behind);
-            Dispose(ref _airView);
-            Dispose(ref _airTarget);
-            Dispose(ref _air);
-            Dispose(ref _upToView);
-            Dispose(ref _upToTarget);
-            Dispose(ref _upTo);
-            Dispose(ref _flashView);
-            Dispose(ref _flashTarget);
-            Dispose(ref _flash);
-            Dispose(ref _rainNowView);
-            Dispose(ref _rainNowTarget);
-            Dispose(ref _rainNow);
-            Dispose(ref _rainFarView);
-            Dispose(ref _rainFarTarget);
-            Dispose(ref _rainFar);
-            Dispose(ref _rainSoftView);
-            Dispose(ref _rainSoftTarget);
-            Dispose(ref _rainSoft);
             ReleaseKept();
 
             _wide = _tall = _smallWide = _smallTall = 0;
