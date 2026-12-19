@@ -115,3 +115,58 @@ The test compares active dome, swell and anvil records from reused and
 fresh intervals. Compare the printed hashes across builds too. It measures
 managed bytes allocated per storm interval over 20 runs after warmup,
 including worker threads. Retained scratch space and GPU memory are separate.
+
+## Checking the cloud and lighting changes
+
+Start with a separate build with deployment disabled. Use the compiled DLL
+from `5a16235` as the reference. Keep both DLLs and all images outside the
+installed plugin. Use a fresh PowerShell process for each check.
+
+- Run `tools/state-check.ps1 -New` for the weather state, including the four
+  humidity cases and the polar rows. Use the simulated weather for mist checks.
+  A scripted storm does not reproduce the model's ground humidity.
+- Run `tools/menu-check.ps1` without a reference DLL for the layout in both
+  cloud modes and the order of the near and far rain controls.
+- Run `tools/check.ps1` against the matching game shaders. A successful
+  fallback that leaves out the surface sunlight override fails this check.
+- In PowerShell 7, run
+  `./tools/dome-compare.ps1 -Before $previous -After $candidate -PixelOnly`
+  with the two DLL paths. The expected result is identical dome map pixels
+  and unchanged raster coverage. This checks the work skipped within the
+  pixel shader. It cannot measure how much time the card saves.
+- Run `node tools/check-overlay-snow.js` to check terrain height, fading
+  and snow luminance before texture storage.
+
+### Snow comparisons
+
+Use the candidate DLL for both pictures. With `tools/storm-check.ps1`,
+pass `-Places 5 -Steps 5 -Live -SettingsFile $snapshot` using a private
+copy of the settings. Give each run a different `-Tag`. For the first run
+use these overrides with `-Set`.
+
+```text
+Sky.TestTrue=1,Sky.TestScene=17,Sky.TestAway=9000,Sky.TestHeight=3,Sky.TestPitch=6,Sky.TestSnow=1,Sky.TestLying=1,Sky.TestRain=0.5,Sky.TestDropsTrue=1,Sky.TestBlown=18,Sky.TestSunUp=26,Sky.TestSnowDiffuse=0,Sky.TestFlicker=3,Sky.TestWarm=5,Sky.TestKeep=1
+```
+
+Repeat with only `Sky.TestSnowDiffuse=1` changed. Repeat the pair with
+`Sky.TestScene=18` and `Sky.TestRain=0` for dry blowing snow. Compare the same
+frame number in each pair. Check shaded flakes, distant curtains and drifting
+snow against the ground. Sunlit flakes and nearby lamps should retain their
+colour. These short runs are for visual inspection.
+
+### In-game checks
+
+- Fly toward the same snowy ridge at sunset with a dry slope, wet ground
+  and white painted blocks in view. Cross the 30–70 km terrain adjustment
+  and the former 1.5–4.5 km transition in both directions. Watch for flashes,
+  dark bands and colour changes on wet reflections. Repeat with the sun up.
+  Check a lamp beside a white hull as well. The brightness control still
+  estimates snow from pale surface colour.
+- Compare `Flat far cloud from (x)` at 0.5, 1 and 2 on two planet sizes.
+  At 1 the fade spans about 0.84–1.9 planet radii from the camera. Leave
+  `Far map reach` unchanged and let cached tiles refresh between trials.
+- Record level flight, a straight-up view, a downward view near cloud base
+  and a fast climb through the horizon. Repeat in clear sky and overcast.
+  Use separate performance marks. Check the planner during turns and rapid
+  altitude changes as well as frame times. Inspect the horizon for gaps,
+  rings and late tiles before accepting any reduction in background work.

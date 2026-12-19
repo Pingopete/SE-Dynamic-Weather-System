@@ -4910,23 +4910,7 @@ float4 PSVolumeCopy(VOut i) : SV_Target
                     Create(device, _puffMaking.Result);
                 }
 
-                int scale = MathHelper.Clamp((int)(Resolved.Now.CloudScale + 0.5f), 1, 8);
-                // (Walking real pixels: a cell of the small picture has to be a whole number of pixels each way, so the
-                // scale nearest the one set that divides the screen evenly is used. If none does, the one set, and the
-                // pixels that are then never walked themselves take a little of each frame's joined-up picture.)
-                bool exact = true, evenly = false;
-                if (exact)
-                {
-                    foreach (int tried in new[] { scale, scale + 1, scale - 1, scale + 2, scale - 2 })
-                    {
-                        if (tried >= 1 && tried <= 8 && width % tried == 0 && height % tried == 0)
-                        {
-                            scale = tried;
-                            evenly = true;
-                            break;
-                        }
-                    }
-                }
+                int scale = SelectPixelScale(Resolved.Now.CloudScale, width, height, out bool evenly);
 
                 int smallWide = (width + scale - 1) / scale, smallTall = (height + scale - 1) / scale;
                 if (width != _wide || height != _tall || smallWide != _smallWide || smallTall != _smallTall)
@@ -4973,15 +4957,11 @@ float4 PSVolumeCopy(VOut i) : SV_Target
                 if (passed > 0.5 || moved.LengthSquared() > 2000.0 * 2000.0 || !cloud)
                     _keptGood = false;
 
-                // A different nudge each frame, going round a set of sixteen that fill a pixel of the small picture evenly.
+                // Advance to the centre of the next real pixel in each block.
                 _frame = (_frame + 1) % 1024;
-                float nudgeX = (Spread(_frame % 16 + 1, 2) - 0.5f) / smallWide, nudgeY = (Spread(_frame % 16 + 1, 3) - 0.5f) / smallTall;
                 int turn = PixelOrder[scale][_frame % (scale * scale)];
-                if (exact)
-                {
-                    nudgeX = ((turn % scale + 0.5f) / scale - 0.5f) / smallWide;
-                    nudgeY = ((turn / scale + 0.5f) / scale - 0.5f) / smallTall;
-                }
+                float nudgeX = ((turn % scale + 0.5f) / scale - 0.5f) / smallWide;
+                float nudgeY = ((turn / scale + 0.5f) / scale - 0.5f) / smallTall;
 
                 float stirred = MathHelper.Clamp((1f - Vector3.Dot(back, _wasBack)) * 4000f + (float)moved.Length() / 15f, 0f, 1f);
 
@@ -4991,8 +4971,8 @@ float4 PSVolumeCopy(VOut i) : SV_Target
 
                 NoteSunTint(centre - camera, topRadius, sun);
                 NoteEyes(centre - camera, topRadius, sun, view);
-                if (ShelterFeed.MenuOpen())
-                    PixelStatus = exact ? "one pixel in " + (scale * scale) + " walked each frame" + (evenly ? "" : " (the screen does not divide evenly by " + scale + ")") : "off";
+                if (!WeatherState.CloudDrawNew && ShelterFeed.MenuOpen())
+                    PixelStatus = "one pixel in " + (scale * scale) + " walked each frame" + (evenly ? "" : " (the screen does not divide evenly by " + scale + ")");
                 // (The ground round the camera, as the game has it: for the blown snow to lie on.)
                 bool nearKnown = NearGround.Read(NearHigh, ref _nearVersion, out Vector3D nearMiddle, out Vector3 nearEast, out Vector3 nearNorth, out float nearLevel) && _near != null;
                 if (nearKnown && _nearVersion != _nearSent)
@@ -5005,7 +4985,7 @@ float4 PSVolumeCopy(VOut i) : SV_Target
                 Buffer mapSettings = ShadowSettings;
                 // (At night they may be drawn towards a moon: MoonShadow.cs. Then they say nothing of the sun, which is down for everything they reach.)
                 bool mapped = maps != null && mapSettings != null && !maps.IsDisposed && !mapSettings.IsDisposed && !MoonShadow.Holds;
-                Constants data = FrameConstants(centre, camera, groundRadius, topRadius, sun, view, projection, exact, scale, turn, nudgeX, nudgeY, smallWide, smallTall, moved, stirred, shaded, cloud, mapped,
+                Constants data = FrameConstants(centre, camera, groundRadius, topRadius, sun, view, projection, true, scale, turn, nudgeX, nudgeY, smallWide, smallTall, moved, stirred, shaded, cloud, mapped,
                     nearKnown, nearMiddle, nearEast, nearNorth, nearLevel);
 
                 // (With the timings, what they are timings of: the same view at another size or with other settings costs another amount.)
@@ -5969,12 +5949,13 @@ float4 PSVolumeCopy(VOut i) : SV_Target
                 if (_fallsShown < 0.003f && scale <= 0f)
                     _fallsShown = 0f;
                 _fallsFollow = follows;
-                FallsStatus = bare ? "Falling drops: none, there is no air here."
-                    : blind ? "Falling drops: off (indoors, with no map of the grid to go by)."
-                    : byHand ? "Falling drops: set by hand (AUTO off), " + hand.ToString("0.00", System.Globalization.CultureInfo.InvariantCulture) + " of the heaviest rain everywhere round you, whatever the clouds do."
-                    : follows ? "Falling drops: each goes by the rain where it is. Rain at the camera " + _hereRain.ToString("0.00", System.Globalization.CultureInfo.InvariantCulture)
-                        + ", the most within reach " + _hereAround.ToString("0.00", System.Globalization.CultureInfo.InvariantCulture) + " (each is the rain times Amount)."
-                    : "Falling drops: by the rain at the camera only (the graphics card has not answered with its map of the rain).";
+                if (ShelterFeed.MenuOpen())
+                    FallsStatus = bare ? "Falling drops: none, there is no air here."
+                        : blind ? "Falling drops: off (indoors, with no map of the grid to go by)."
+                        : byHand ? "Falling drops: set by hand (AUTO off), " + hand.ToString("0.00", System.Globalization.CultureInfo.InvariantCulture) + " of the heaviest rain everywhere round you, whatever the clouds do."
+                        : follows ? "Falling drops: each goes by the rain where it is. Rain at the camera " + _hereRain.ToString("0.00", System.Globalization.CultureInfo.InvariantCulture)
+                            + ", the most within reach " + _hereAround.ToString("0.00", System.Globalization.CultureInfo.InvariantCulture) + " (each includes the rain amount setting)."
+                        : "Falling drops: by the rain at the camera only (the graphics card has not answered with its map of the rain).";
 
                 // How far the camera has gone since the last frame, in metres east, north and up: RainDrops.Move adds
                 // that up, and it is what the rain is fixed to. Counted this way, and not from the middle of the
@@ -6076,15 +6057,7 @@ float4 PSVolumeCopy(VOut i) : SV_Target
             float trueFrames = use.CloudFrames;
             if (settingsTrue && !flicker)
             {
-                block = MathHelper.Clamp((int)((TestBlock > 0.5f ? TestBlock : use.CloudScale) + 0.5f), 1, 8);
-                foreach (int tried in new[] { block, block + 1, block - 1, block + 2, block - 2 })
-                {
-                    if (tried >= 1 && tried <= 8 && wide % tried == 0 && tall % tried == 0)
-                    {
-                        block = tried;
-                        break;
-                    }
-                }
+                block = SelectPixelScale(TestBlock > 0.5f ? TestBlock : use.CloudScale, wide, tall, out _);
 
                 smallWide = (wide + block - 1) / block;
                 smallTall = (tall + block - 1) / block;
@@ -8064,9 +8037,28 @@ float4 PSVolumeCopy(VOut i) : SV_Target
         public static float TestNoExact;        // likewise: 1 = lines nudged anywhere in a cell, not through real pixels
         public static string PixelStatus = "off";
 
-        // Which pixel of a block is walked in each frame of its round, for blocks of one, two, three and four pixels each
-        // way (numbered along the rows): each as far as can be from the ones just before it.
-private static readonly int[][] PixelOrder = MakeOrders(8);
+        // Preserve the order of the old tie break. If no scale fits, keep the requested
+        // size and use the joined picture for the extra pixels at the edge.
+        private static readonly int[] PixelScaleOffsets = { 0, 1, -1, 2, -2 };
+
+        private static int SelectPixelScale(float requested, int width, int height, out bool evenly)
+        {
+            int scale = MathHelper.Clamp((int)(requested + 0.5f), 1, 8);
+            foreach (int offset in PixelScaleOffsets)
+            {
+                int tried = scale + offset;
+                if (tried >= 1 && tried <= 8 && width % tried == 0 && height % tried == 0)
+                {
+                    evenly = true;
+                    return tried;
+                }
+            }
+            evenly = false;
+            return scale;
+        }
+
+        // Visit each pixel of the block once, with consecutive samples spaced apart.
+        private static readonly int[][] PixelOrder = MakeOrders(8);
 
         private static int[][] MakeOrders(int most)
         {

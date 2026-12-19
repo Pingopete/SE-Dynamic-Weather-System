@@ -887,11 +887,11 @@ namespace WeatherSurfaces
             AddSlider(ref y, "Starlight blue", 0f, 1f, 2, () => WeatherState.StarBlue, v => WeatherState.StarBlue = v, 0.5f, null,
                 "0: grey. 1: strong blue.");
             AddSlider(ref y, "Sky light on the world", 0f, 0.1f, 4, () => WeatherState.SkyLight, v => WeatherState.SkyLight = v, 0.0198f, null,
-                "The game lights everything, besides its sun, with one even light from all round that knows nothing of this sky: so at sunset the ground is black under a sky half full of blazing cloud. With this, the sky as it is drawn (cloud, air and the lit ground, all round you) lights the ground, ships and characters: each surface by the part of the sky it faces, so what faces the red cloud is red and what faces the dark side stays dark. With the switch \"Light finds its way indoors\" on (it is off as built in) this no longer sets how strong that light is: \"Sky light in shadow\" does, and this is only what is used when that switch is off or has stopped (0.02 is the look of before). At 0 the game's own light is left as it is, and the sky's light is off everywhere. The puddle sliders no longer go with it. Needs the Shaders button (or a restart) once after this was added.");
+                "Sets the sky light on surfaces when indoor lighting is off. With indoor lighting on, use Sky light (x) for brightness. Zero here disables sky light in both modes.");
             AddToggle(ref y, "Light finds its way indoors", () => WeatherState.Lattice, v => WeatherState.Lattice = v,
                 "On: the light from all round is worked out for each place. Round every ship and base near you, and over the ground about you, lies a lattice of points, and each finds out how much of the sky it sees past walls, roofs, rock and trees, and what light comes to it off them, in their colours. So a hangar is light at its mouth and dark at its back, a room is lit by its window, the ground under a parked ship is dark, and the sky's own colour fills every shade as strongly as it truly does, which is far more than before. Windows let light through; opening a door lights the room behind it within a second. At a moon without air, a planet standing in its sky lights the ground from its side. Nothing is remembered from picture to picture, and a ship carries its own light along. Off (as built in, for now): one light from all round for everything, as before, with the two sliders below for indoors; and overcast keeps its sharp shadows. It takes some 200 megabytes of the card's memory while on. Needs the Shaders button (or a restart) once after this was added.", Faults.Lattice);
             AddSlider(ref y, "Sky light (x)", 0f, 4f, 2, () => WeatherState.LatticeStrength, v => WeatherState.LatticeStrength = v, 1f, null,
-                "How strong the sky's soft light is. Lower: darker shadows.");
+                "Controls soft light on surfaces while Light finds its way indoors is on. Lower values darken shadows.");
             AddSlider(ref y, "Least light indoors", 0f, 0.02f, 4, () => WeatherState.LatticeFloor, v => WeatherState.LatticeFloor = v, 0.0005f, null,
                 "Light left in a room no light reaches.");
             AddSlider(ref y, "Sunlight (x)", 0f, 3f, 2, () => WeatherState.SunOnWorld, v => WeatherState.SunOnWorld = v, 1f, null,
@@ -992,7 +992,7 @@ namespace WeatherSurfaces
             MyGuiControlLabel clouds = Label(string.Empty, new Vector2(Left, y), 0.48f, "White");
             clouds.OriginAlign = MyGuiDrawAlignEnum.HORISONTAL_LEFT_AND_VERTICAL_TOP;
             Add(clouds);
-            _readouts.Add(new ReadoutBinding(clouds, () => Sky.Status + "\nReal pixels: " + Sky.PixelStatus + "\n" + WeatherState.OvercastStatus, wide: WideSmall));
+            _readouts.Add(new ReadoutBinding(clouds, () => Sky.Status + (WeatherState.CloudDrawNew ? string.Empty : "\nReal pixels: " + Sky.PixelStatus) + "\n" + WeatherState.OvercastStatus, wide: WideSmall));
             y += 0.13f;
 
             AddSection(ref y, "Drawing order");
