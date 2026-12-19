@@ -37,7 +37,9 @@ namespace WeatherSurfaces
         public const int Tile = 72;                 // Side + 2 Edge
         public const int TilesAcross = 64, TilesDown = 32, Tiles = TilesAcross * TilesDown;    // the store, 4,608 x 2,304
         public const int MostShots = 40;            // photographs a frame at the most (MapShots)
-        public const int MostLeaves = 1400;         // leaves in view at the most (MapLeaves)
+        public const int MostLeaves = 1400;
+        public const int MostMade = 40000;          // new places of the trees made in one frame at the most: past it, or past MostWalkMs, the walk stops and draws with what it has
+        public const double MostWalkMs = 30;        // (18 Dec: a walk ran away for 28 s, making nodes without end, and the game stood waiting on it)         // leaves in view at the most (MapLeaves)
         public const int PlacesInTile = Tile * Tile;    // 5,184 rays a photograph
         public const double Wanted = 0.35;          // a leaf less wrong than this many pixels is left alone
         public const double ComeIn = 0.12;          // seconds over which a new photograph is laid over the old one
@@ -213,10 +215,20 @@ namespace WeatherSurfaces
             y = Math.Min((int)(Math.Max(0, Math.Min(1, b * 0.5 + 0.5)) * side), (int)side - 1);
         }
 
+        private int _madeNow; private bool _cut; private long _cutAt; public int Cuts;
+
+        /// <summary>True once this frame's walk has made too many places or run too long: from then on it only draws with what it has.</summary>
+        private bool Cut()
+        {
+            if (!_cut && (_madeNow > MostMade || Stopwatch.GetTimestamp() > _cutAt)) { _cut = true; Cuts++; }
+            return _cut;
+        }
+
         private Node NodeOf(long key)
         {
             Node node;
             if (_nodes.TryGetValue(key, out node)) return node;
+            _madeNow++;
             int f = FaceOf(key), level = LevelOf(key), x = XOf(key), y = YOf(key);
             node = new Node
             {
@@ -340,6 +352,7 @@ namespace WeatherSurfaces
             // (A long flight over many places at fine levels: the shapes of the trees are begun again, like a cut.)
             if (_nodes.Count > 300000) Forget();
             _frame++;
+            _madeNow = 0; _cut = false; _cutAt = t0 + (long)(Stopwatch.Frequency * MostWalkMs / 1000);
             _v = v;
             _rp = v.Low + 0.2 * v.Depth;
             _top = v.Low + v.Depth;
@@ -517,7 +530,7 @@ namespace WeatherSurfaces
                 if (_v.S3 != null) s3 = _v.S3(dir); else EndsAt(dir, out s3, out s1);
                 if (Far(n) < s3) return;
             }
-            if (_want.Count >= MostLeaves) return;
+            if (_want.Count >= MostLeaves || Cut()) return;
             lowest = Math.Min(lowest, level);
             _want.Add(new Want { Key = key, Node = n, Share = ShareIn(n, _rp), Dist = dist, C = c });
         }
@@ -536,7 +549,7 @@ namespace WeatherSurfaces
             int level = LevelOf(key);
             if (_horizonAngle + n.Angle < Math.PI && Vector3D.Dot(n.N, _up) < _cosHorizon * n.CosAngle - _sinHorizon * n.SinAngle) return;
             if (level < _netLevel) { for (int k = 0; k < 4; k++) Net(Kid(n, k)); return; }
-            if (_want.Count >= MostLeaves) return;
+            if (_want.Count >= MostLeaves || Cut()) return;
             Vector3D p = n.N * _rp - _v.Camera;
             _want.Add(new Want { Key = key, Node = n, Net = true, Share = ShareIn(n, _rp) * 0.5, Dist = p.Length(), C = Steepness(n.N) });
         }
@@ -576,7 +589,7 @@ namespace WeatherSurfaces
             if (_over > 0 && sinMost * _r < _rp * Math.Sqrt(1 - 0.22 * 0.22)) return;
             if (_r > _top && Math.Min(1, sinLeast) * _r > _top) return;
             if (level < _dirLevel) { for (int k = 0; k < 4; k++) Directions(Kid(n, k)); return; }
-            if (_want.Count >= MostLeaves) return;
+            if (_want.Count >= MostLeaves || Cut()) return;
             double enter;
             ThroughWeather(n.N, out enter);
             // Where every line of it is out of the weather before the map begins to draw, the near rays have all of it: no photograph. (To the side of a ship flying along a deck
@@ -601,7 +614,7 @@ namespace WeatherSurfaces
             if (_over > 0 && sinMost * _r < _rp * Math.Sqrt(1 - 0.22 * 0.22)) return;
             if (_r > _top && Math.Min(1, sinLeast) * _r > _top) return;
             if (level < netLevel) { for (int k = 0; k < 4; k++) NetDirections(Kid(n, k), netLevel); return; }
-            if (_want.Count >= MostLeaves) return;
+            if (_want.Count >= MostLeaves || Cut()) return;
             _want.Add(new Want { Key = key, Node = n, Dirs = true, Net = true, Share = ShareDirs(n) * 0.5, Dist = Math.Max(5000, DirsReach()), C = 0 });
         }
 
