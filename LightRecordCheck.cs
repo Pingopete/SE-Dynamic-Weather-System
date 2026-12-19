@@ -194,8 +194,10 @@ float4 SurfaceProbe(float4 screen : SV_Position) : SV_Target
                                 }
                         }
                         Judge(error < 0.003, "surface and cloud sunlight agree at five camera offsets, maximum difference " + N(error));
-                        context.PixelShader.SetConstantBuffer(13, null);
                         context.PixelShader.SetShaderResource(120, null);
+                        float[] missing = Drawn(device, context, surfaceProbe, 1, 1, null);
+                        Judge(missing[0] == 0f && missing[1] == 0.25f && missing[2] == 0.5f, "missing surface texture keeps the frame colour even with constants bound");
+                        context.PixelShader.SetConstantBuffer(13, null);
                         context.PixelShader.SetSampler(13, null);
                         float[] fallback = Drawn(device, context, surfaceProbe, 1, 1, null);
                         Judge(fallback[0] == 0f && fallback[1] == 0.25f && fallback[2] == 0.5f, "no surface record keeps the frame colour");

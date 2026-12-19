@@ -550,7 +550,7 @@ namespace WeatherSurfaces
                     return;
                 SetSurfaceLight(device, context, new Vector4((Vector3)(centre - ShelterFeed.CameraNow), low),
                     new Vector4(sun, Resolved.Now.AirDepth), new Vector4(_sunBeforeAir, FarPlanets.Ours),
-                    MathHelper.Clamp(-WeatherMap.AverageUp, 0f, FarDownMost));
+                    WeatherState.FarShiftOff > 0.5f ? 0f : MathHelper.Clamp(-WeatherMap.AverageUp, 0f, FarDownMost));
             }
         }
 

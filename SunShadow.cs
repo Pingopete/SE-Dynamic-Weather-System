@@ -130,34 +130,11 @@ namespace WeatherSurfaces
         private static void BeforeLighting(object __0, object __2)
         {
             NoteShadowMaps();
-            if (_failed || __0 == null || __2 == null)
+            if (__0 == null)
                 return;
 
             try
             {
-                Type kind = __2.GetType();
-                PropertyInfo target;
-                lock (TargetOf)
-                {
-                    if (!TargetOf.TryGetValue(kind, out target))
-                    {
-                        // The picture is handed over as something to read, but it is one that can be drawn into as well.
-                        target = kind.GetProperty("Rtv", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance);
-                        if (target == null)
-                        {
-                            foreach (Type face in kind.GetInterfaces())
-                            {
-                                target = face.GetProperty("Rtv");
-                                if (target != null)
-                                    break;
-                            }
-                        }
-
-                        TargetOf[kind] = target;
-                    }
-                }
-
-                var mask = target?.GetValue(__2, null) as RenderTargetView;
                 DeviceContext context = _contextOf(__0);
 
                 // The light of our own sky, for the game's lighting to use in place of its even
@@ -195,6 +172,34 @@ namespace WeatherSurfaces
                         }
                     }
                 }
+
+                // NO_SHADOWS still needs fresh lighting, even when no mask was provided.
+                if (_failed || __2 == null)
+                    return;
+
+                Type kind = __2.GetType();
+                PropertyInfo target;
+                lock (TargetOf)
+                {
+                    if (!TargetOf.TryGetValue(kind, out target))
+                    {
+                        // The picture is handed over as something to read, but it is one that can be drawn into as well.
+                        target = kind.GetProperty("Rtv", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance);
+                        if (target == null)
+                        {
+                            foreach (Type face in kind.GetInterfaces())
+                            {
+                                target = face.GetProperty("Rtv");
+                                if (target != null)
+                                    break;
+                            }
+                        }
+
+                        TargetOf[kind] = target;
+                    }
+                }
+
+                var mask = target?.GetValue(__2, null) as RenderTargetView;
                 if (mask == null || context == null)
                 {
                     if (!_told)
@@ -220,8 +225,9 @@ namespace WeatherSurfaces
             }
             catch (Exception ex)
             {
+                if (!_failed)
+                    Plugin.Log("Cloud shadow: stopped: " + ex);
                 _failed = true;
-                Plugin.Log("Cloud shadow: stopped: " + ex);
             }
         }
     }

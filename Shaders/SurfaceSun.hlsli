@@ -16,6 +16,12 @@ float3 WS_SurfaceSun(float3 position, float3 fallback)
     [branch] if (wsWorldRaw.w <= 0.0 || wsWorldCentre.w <= 0.0 || wsWorldSun.w <= 0.0)
         return fallback;
 
+    // Another game pass may clear the texture slot without clearing our constants.
+    uint wide, tall, layers;
+    WS_SunTable.GetDimensions(wide, tall, layers);
+    [branch] if (wide != (uint)wsWorldTab.x || tall != (uint)wsWorldTab.y || layers == 0)
+        return fallback;
+
     float3 rel = position - wsWorldCentre.xyz;
     // Undo the game's distant ground lowering, exactly as Stood does for air and shadows.
     float down = wsWorldTune.w;
