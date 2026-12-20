@@ -13,6 +13,7 @@ param(
     [string]$Tag = "",
     [string]$Places = "5,6,7",
     [switch]$Live,      # start from the settings saved by the game (settings.txt), not the built-in ones
+    [switch]$PrivateCache, # isolate offline shader compiles under obj
     [string]$SettingsFile = ""     # with -Live: read this copy of settings.txt instead (the game changes its own as it is played)
 )
 
@@ -45,6 +46,10 @@ foreach ($name in "SharpDX", "SharpDX.DXGI", "SharpDX.Direct3D11", "SharpDX.D3DC
 Add-Type -AssemblyName System.Drawing
 $plugin = [Reflection.Assembly]::Load([IO.File]::ReadAllBytes((Resolve-Path $PluginDll).Path))
 $all = [Reflection.BindingFlags]"Public,NonPublic,Static,Instance"
+if ($PrivateCache) {
+    $cache = [IO.Directory]::CreateDirectory((Join-Path $PSScriptRoot '..\obj\test-shaders')).FullName
+    $plugin.GetType("WeatherSurfaces.ShaderBin").GetField('_folder', $all).SetValue($null, $cache)
+}
 $state = $plugin.GetType("WeatherSurfaces.WeatherState")
 if ($Live) {
     # (Read here line by line: the plugin finds the file through the game, which is not running.)

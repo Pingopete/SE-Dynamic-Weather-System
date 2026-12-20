@@ -72,6 +72,7 @@ namespace WeatherSurfaces
         {
             public Vector3 Middle, East, North;     // its middle (a way out from the planet's middle) and its own axes
             public Vector3 Sun;                    // direction used to draw all rows
+            public int Began;                      // update at which the first row was drawn
             public Vector2 Drift;                   // how far the wind has carried its places from where they were laid out, metres along its axes
             public float Half, Key;                 // half its width, metres; the radius the light is taken at
             public bool Good;
@@ -91,7 +92,15 @@ namespace WeatherSurfaces
         private static PixelShader _ps;
         private static Buffer _read, _workData;
         private static Device _device;
-        private static int _working = -1, _row, _turn;
+        private static int _working = -1, _row, _turn, _update;
+        private static bool _bindingDiscarded;
+
+        // For an offline sequence, count from the first row of the published map, including build latency.
+        internal static int PictureAge(int k, out bool usable)
+        {
+            usable = Read[k].W > 0f;
+            return Shown[k].Good ? unchecked(_update - Shown[k].Began) : -1;
+        }
         private static CloudSun _sun;
         private static double _clock = double.NaN;
 
@@ -119,6 +128,7 @@ namespace WeatherSurfaces
                 if (!ReferenceEquals(device, _device) || _shown == null)
                     Make(device);
 
+                unchecked { _update++; }
                 float radius = view.LowGround, big = CloudMaps.Big;
                 var foot = Vector3.Normalize(new Vector3(-planet.X, -planet.Y, -planet.Z));
 
@@ -240,6 +250,7 @@ namespace WeatherSurfaces
             f.Half = half;
             f.Key = key;
             f.Sun = _sun.Direction;
+            f.Began = _update;
             f.Good = true;
             Work[k] = f;
             _working = k;
@@ -285,25 +296,52 @@ namespace WeatherSurfaces
 
         private static void PutRead(DeviceContext context, float radius, float big, Vector4 sun)
         {
-            var current = new Vector3(sun.X, sun.Y, sun.Z);
-            bool any = false;
             for (int k = 0; k < Maps; k++)
             {
                 Frame f = Shown[k];
-                // Each scale is refreshed in turn. Hide old shadows after the sun
-                // moves, without resetting the schedule when the sun keeps moving.
-                bool use = f.Good && CloudSun.Matches(f.Sun, current);
-                any |= use;
-                Read[k] = new Vector4(f.East, use ? f.Half : 0f);
+                Read[k] = new Vector4(f.East, 0f);
                 Read[Maps + k] = new Vector4(f.North, 2f * f.Half / Texels);
                 Read[2 * Maps + k] = new Vector4(f.Middle, f.Key);
                 Read[3 * Maps + k] = new Vector4(f.Drift.X, f.Drift.Y, radius, Copies - 1);
             }
 
             // (It takes over from the light volume between 4 and 6 km from under the camera where the weather is as deep as the stock planet's: the volume's cells are some hundred metres wide there.)
-            Read[4 * Maps] = new Vector4(4000f * big, 6000f * big, any ? 1f : 0f, 0f);
-            fixed (Vector4* p = Read)
-                context.UpdateSubresource(new DataBox((IntPtr)p), _read);
+            Read[4 * Maps] = new Vector4(4000f * big, 6000f * big, 0f, 0f);
+            Visibility(context, sun, true);
+        }
+
+        private static void Visibility(DeviceContext context, Vector4 sun, bool upload)
+        {
+            var current = new Vector3(sun.X, sun.Y, sun.Z);
+            bool any = false;
+            for (int k = 0; k < Maps; k++)
+            {
+                Frame f = Shown[k];
+                float half = f.Good && CloudSun.Matches(f.Sun, current) ? f.Half : 0f;
+                any |= half > 0f;
+                upload |= Read[k].W != half;
+                Read[k].W = half;
+            }
+            Read[4 * Maps].Z = any ? 1f : 0f;
+            if (upload || _bindingDiscarded)
+            {
+                fixed (Vector4* p = Read)
+                    context.UpdateSubresource(new DataBox((IntPtr)p), _read);
+                _bindingDiscarded = false;
+            }
+        }
+
+        // A discarded deferred list never uploaded its change to Read.
+        internal static void BindingDiscarded() => _bindingDiscarded = true;
+
+        // The directional pass can see a newer sun than the last cloud draw.
+        // Recheck each scale at consumption, keeping its rows and refresh order.
+        internal static void BindForSun(DeviceContext context, Vector4 sun)
+        {
+            if (_read == null)
+                return;
+            Visibility(context, sun, false);
+            Bind(context.PixelShader);
         }
 
         /// <summary>Puts the pictures where PSShade reads them. Whatever is bound when there are none says so (shadeK.z = 0).</summary>
@@ -372,7 +410,10 @@ namespace WeatherSurfaces
         {
             Array.Clear(Shown, 0, Maps);
             Array.Clear(Work, 0, Maps);
+            Array.Clear(Read, 0, Read.Length);
             _working = -1;
+            _update = 0;
+            _bindingDiscarded = false;
             _row = 0;
             _clock = double.NaN;
             Dispose(ref _workTarget); Dispose(ref _workView); Dispose(ref _work);

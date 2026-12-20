@@ -4814,7 +4814,7 @@ float4 PSVolumeCopy(VOut i) : SV_Target
                     context.PixelShader.SetShaderResource(2, _puffView);
                     context.PixelShader.SetShaderResource(10, _blueView);
                     CloudMaps.Bind(context.PixelShader);       // (as the last frame's drawing left them)
-                    CloudShade.Bind(context.PixelShader);
+                    CloudShade.BindForSun(context, data.Sun);
                     context.PixelShader.SetShaderResource(28, fromVolume ? VolView[_volNow] : null);
                     context.Draw(3, 0);
                     CloudMaps.Unbind(context.PixelShader);
@@ -4844,6 +4844,7 @@ float4 PSVolumeCopy(VOut i) : SV_Target
                 }
                 catch (Exception ex)
                 {
+                    CloudShade.BindingDiscarded();
                     // (Whatever of the pass was already recorded is thrown away. The part is tried again later, and what
                     // was left on the recording context would then be run ahead of the next good pass, with this frame's
                     // targets.)
@@ -6094,6 +6095,9 @@ float4 PSVolumeCopy(VOut i) : SV_Target
                 // (That only showed when the shaders were not already kept on disc, as with a build nobody had warmed.)
                 var wanted = new System.Collections.Generic.List<string[]>();
                 Shaders(wanted);
+                // A classic sunset sweep never dispatches the optional near ray shader.
+                if (TestSunset > 0.5f && !CloudDraw.On && TestNear < 0.5f)
+                    wanted.RemoveAll(shader => shader[1] == "CSNear");
                 // (The long way of working out ground shadow is built only for a picture that asks for it.)
                 if (TestShadow > 0.5f && TestTerrain > 0.5f)
                     wanted.Add(new[] { NewText, "PSTruth", "ps_5_0" });
@@ -6345,6 +6349,9 @@ float4 PSVolumeCopy(VOut i) : SV_Target
 
                     if (tour != null)
                         sun = tour.Sun;
+                    bool sequence = TestSunset > 0.5f;
+                    if (sequence && (!flicker || TestSunUp <= -900f || TestShadow < 0.5f || TestScene < 0.5f || TestStart != 0f))
+                        throw new ArgumentException("Sunset sequence needs TestFlicker, TestSunUp, TestShadow, a held TestScene and TestStart=0.");
 
                     bool floaty = TestGain > 0f || TestScreen > 0.5f, wall = TestWall > 0f, solid = wall || terrainOn || tour != null || TestRoof > 2.5f;
                     // The block of sky the cloud's shape is kept in, if one is asked for: over the made-up storm, as tall as the weather.
@@ -6370,6 +6377,7 @@ float4 PSVolumeCopy(VOut i) : SV_Target
                     copy.BindFlags = BindFlags.None;
                     copy.CpuAccessFlags = CpuAccessFlags.Read;
 
+                    using (var sunset = sequence ? new SunsetProbe(device, path, out_, right, low, shots) : null)
                     using (var picture = new Texture2D(device, colour))
                     using (var target = new RenderTargetView(device, picture))
                     using (var empty = new Texture2D(device, nothing))
@@ -6426,7 +6434,15 @@ float4 PSVolumeCopy(VOut i) : SV_Target
                         forward = TurnedAbout(startForward, out_, turned);
                         right = TurnedAbout(startRight, out_, turned);
                         up = TurnedAbout(startUp, out_, turned);
-                        float stirredNow = shot == 0 || (flight == null && TestMove == 0f && TestSide == 0f && TestPan == 0f) ? 0f : MathHelper.Clamp((1f - Vector3.Dot(forward, wasForwardNow)) * 4000f + (wasGone - gone).Length() / 15f, 0f, 1f);
+                        double seconds = flight != null && shot > 0 ? flight[shot].Passed : 1.0 / 60.0;
+                        float weatherRate = Math.Max(TestClockRate, 0f);
+                        if (sunset != null)
+                        {
+                            weatherRate = sunset.Step(shot, seconds, ref sun);
+                            if (TestExcursion > 0f)
+                                sunset.Move(height, ref gone, ref forward, ref right, ref up);
+                        }
+                        float stirredNow = shot == 0 || ((sunset == null || TestExcursion <= 0f) && flight == null && TestMove == 0f && TestSide == 0f && TestPan == 0f) ? 0f : MathHelper.Clamp((1f - Vector3.Dot(forward, wasForwardNow)) * 4000f + (wasGone - gone).Length() / 15f, 0f, 1f);
                         if (wall)
                         {
                             // The wall, as the game would hand it over: for each pixel, one over how far in front of the camera it is (0: nothing).
@@ -6579,8 +6595,10 @@ float4 PSVolumeCopy(VOut i) : SV_Target
                             parts?.Begin();
                             context.UpdateSubresource(ref data, _constants);
                             // (The weather's clock goes on from one measured frame to the next if it is asked to: TestClockRate. While it does, and while the camera moves, the maps are drawn turn by turn, as in the game.)
-                            if (TestClockRate > 0f)
-                                Conditions.HoldClock(TestSceneClock + TestClockRate * (flight != null ? flight[shot].Time : (shot + TestStart) / 60.0), TestClockRate);
+                            if (sunset != null)
+                                Conditions.HoldClock(sunset.Clock, weatherRate);
+                            else if (weatherRate > 0f)
+                                Conditions.HoldClock(TestSceneClock + weatherRate * (flight != null ? flight[shot].Time : (shot + TestStart) / 60.0), weatherRate);
                             if (TestBall > 0f)
                             {
                                 double ballUp = TestBallUp * Math.PI / 180.0, ballSide = TestBallSide * Math.PI / 180.0;
@@ -6599,7 +6617,7 @@ float4 PSVolumeCopy(VOut i) : SV_Target
                             }
                             parts?.Mark("the cloud's maps");
                             // (The light volume, all of it at once on the first go: there are no frames here to spread it over.)
-                            VolumeRun(device, context, ref data, new Vector3D(data.Planet.X, data.Planet.Y, data.Planet.Z), Vector3D.Zero, ballRadius, round == 0);
+                            VolumeRun(device, context, ref data, new Vector3D(data.Planet.X, data.Planet.Y, data.Planet.Z), Vector3D.Zero, ballRadius, round == 0, sunset);
                             parts?.Mark("the light volume");
                             LightUnder(device, context);
                             parts?.Mark("what light the cloud lets down");
@@ -6766,13 +6784,13 @@ float4 PSVolumeCopy(VOut i) : SV_Target
                             {
                                 Device = device, Context = context, Width = wide, Height = tall, CameraFromMiddle = -middleExact,
                                 Ahead = forward, Right = right, Upward = up, Sun = sunNow, TanX = lensX, TanY = lensY,
-                                Low = _testData.Planet.W, Depth = Math.Max(CloudMaps.SlabHigh - CloudMaps.SlabLow, 1000f), Seconds = 1.0 / 60.0, Rate = Math.Max(TestClockRate, 0f),
+                                Low = _testData.Planet.W, Depth = Math.Max(CloudMaps.SlabHigh - CloudMaps.SlabLow, 1000f), Seconds = seconds, Rate = weatherRate,
                                 Velocity = (Vector3D)(gone - oneWas) * 60.0, Wind = (Vector3D)right * TestDrawWind, Jumped = shot == 0,
                                 Depth3D = solidView, Maps = null, MapSettings = null, Moved = oneWas - gone, WasBack = -oneForward,
                             };
-                            if (flight != null)
+                            if (flight != null || sunset != null)
                             {
-                                CloudDraw.Moves(ref drawing, (Vector3D)(oneWas - gone), shot > 0 ? flight[shot].Passed : 1.0 / 60.0, TestClockRate);       // (the same sum as in the game)
+                                CloudDraw.Moves(ref drawing, (Vector3D)(oneWas - gone), seconds, weatherRate);       // (the same sum as in the game)
                                 drawing.Jumped |= shot == 0;
                             }
 
@@ -7093,6 +7111,7 @@ float4 PSVolumeCopy(VOut i) : SV_Target
                         }
 
                         context.UnmapSubresource(read, 0);
+                        sunset?.Measure(device, context, wide, tall);
                         }
 
                         if (parts != null)
@@ -7454,7 +7473,7 @@ float4 PSVolumeCopy(VOut i) : SV_Target
                 context.PixelShader.SetShaderResource(2, _puffView);
                 context.PixelShader.SetShaderResource(10, _blueView);
                 context.PixelShader.SetShaderResource(28, fromVolume ? VolView[_volNow] : null);
-                CloudShade.Bind(context.PixelShader);
+                CloudShade.BindForSun(context, data.Sun);
                 context.Draw(3, 0);
                 CloudShade.Unbind(context.PixelShader);
 
@@ -8155,7 +8174,7 @@ float4 PSVolumeCopy(VOut i) : SV_Target
         /// Works out some more of the light volume (all of it if there is none yet, or `all`), and sets what the shaders need
         /// to read the one in use. To be called with the cloud's constants, samplers and vertex shader already set on `context`.
         /// </summary>
-        private static void VolumeRun(Device device, DeviceContext context, ref Constants data, Vector3D centre, Vector3D camera, float groundRadius, bool all)
+        private static void VolumeRun(Device device, DeviceContext context, ref Constants data, Vector3D centre, Vector3D camera, float groundRadius, bool all, SunsetProbe sunset = null)
         {
             data.VolUp = data.VolEast = data.VolNorth = data.VolFill = new Vector4(0f, 0f, 0f, 0f);
             data.FarOff.W = 0f;
@@ -8231,6 +8250,7 @@ float4 PSVolumeCopy(VOut i) : SV_Target
                     int into = 1 - _volNow;
                     if (_volSun.Begin(data.Sun, CloudMaps.DrawnClock, _volNext < 0))
                     {
+                        sunset?.BeginVolume(_volSun.Direction);
                         // A new one begun. Laid out where the camera is now: as far out as cloud can be seen from there (the
                         // top of the weather, over the edge of the ground), and as the one in use is laid out if the camera
                         // has not gone far from that one's middle, so that its cells stay where they were on the planet.
@@ -8319,6 +8339,7 @@ float4 PSVolumeCopy(VOut i) : SV_Target
                         _volBend = _fillBend;
                         _volSpread = _fillSpread;
                         _volGood = true;
+                        sunset?.ShowVolume();
                     }
                 }
 
