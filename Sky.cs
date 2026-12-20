@@ -2498,7 +2498,11 @@ float4 WasSharp(float2 uv)
         + Was.SampleLevel(Smooth, float2(t3.x, t12.y), 0) * (w3.x * w12.y)
         + Was.SampleLevel(Smooth, float2(t12.x, t3.y), 0) * (w12.x * w3.y);
     float all = w12.x * w0.y + w0.x * w12.y + w12.x * w12.y + w3.x * w12.y + w12.x * w3.y;
-    return max(sum / all, 0.0);
+    // The outer taps can have negative weights. At a thin gap they can push opacity above one,
+    // making the transmitted light negative. Keep the full HDR range of the cloud's light.
+    float4 history = max(sum / all, 0.0);
+    history.a = min(history.a, 1.0);
+    return history;
 }
 
 // Where a place (from the camera, now) was on the screen a frame ago. False if it was not on it.
