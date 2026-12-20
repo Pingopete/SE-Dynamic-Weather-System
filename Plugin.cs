@@ -265,6 +265,7 @@ namespace WeatherSurfaces
             {
                 Diag.Mark("shaders: reload requested (by hand, overlay unchanged)");
                 MyRenderProxy.ReloadEffects();
+                ShaderInstaller.NoteLoaded();
                 return "Nothing changed in the overlay; the game's shaders were reloaded.";
             }
 

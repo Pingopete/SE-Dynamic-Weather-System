@@ -19,7 +19,7 @@ namespace WeatherSurfaces
     /// This class deliberately uses no game types so it can also be run outside the game
     /// (see tools/check.ps1).
     /// </summary>
-    internal static class ShaderOverride
+    internal static partial class ShaderOverride
     {
         public const string TargetRelativePath = @"Geometry\Materials\PixelUtilsMaterials.hlsli";
         public const string OverlayRelativePath = @"WeatherSurfaces\Overlay.hlsli";

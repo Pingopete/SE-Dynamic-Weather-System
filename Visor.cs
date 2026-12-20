@@ -879,6 +879,19 @@ float3 Framed(float3 color, float2 fromMiddle)
     return color * (1.0 - shows * (0.55 * shade * shade + 0.45 * smoothstep(0.97, 1.08, rim)));
 }
 
+// At 4K a texel near level 9 covers hundreds of pixels. A bad average must
+// never replace a clear sightline with a tile of invalid light. Keep signed
+// differences for the focus pass and leave valid HDR values alone.
+float3 VisorFinite(float3 value, float3 fallback)
+{
+    return (asuint(value) & 0x7f800000u) == 0x7f800000u ? fallback : value;
+}
+
+float4 VisorOutput(float3 value, float3 original)
+{
+    return float4(clamp(VisorFinite(value, VisorFinite(original, 0.0)), 0.0, 60000.0), 1.0);
+}
+
 // What the visor took away at a spot, held to a limit. Where a drop sits over a lamp it shows
 // something else there, so the difference is the whole brightness of the lamp, taken away; and a
 // lamp is many times brighter than anything else in view. Blurred, that spread a dark patch round
@@ -887,7 +900,7 @@ float3 Framed(float3 color, float2 fromMiddle)
 float3 Added(float2 uv)
 {
     float3 added = Scene.SampleLevel(Clamped, uv, blurStep.z).rgb - World.SampleLevel(Clamped, uv, blurStep.z).rgb;
-    float3 limit = World.SampleLevel(Clamped, uv, 8.5).rgb * 1.2 + 0.002;
+    float3 limit = VisorFinite(World.SampleLevel(Clamped, uv, 8.5).rgb, 0.0) * 1.2 + 0.002;
     return max(added, -limit);
 }
 
@@ -896,7 +909,7 @@ float4 PSBlur(VOut i) : SV_Target
     float3 sum = Scene.SampleLevel(Clamped, i.uv, blurStep.z).rgb * GAUSS[0];
     for (int k = 1; k < 5; k++)
         sum += (Scene.SampleLevel(Clamped, i.uv + blurStep.xy * k, blurStep.z).rgb + Scene.SampleLevel(Clamped, i.uv - blurStep.xy * k, blurStep.z).rgb) * GAUSS[k];
-    return float4(sum, 1.0);
+    return float4(clamp(VisorFinite(sum, 0.0), -60000.0, 60000.0), 1.0);
 }
 
 // The same, of the difference between two pictures: what the water added to the world.
@@ -906,7 +919,7 @@ float4 PSDiff(VOut i) : SV_Target
     for (int k = 1; k < 5; k++)
         sum += (Added(i.uv + blurStep.xy * k) + Added(i.uv - blurStep.xy * k)) * GAUSS[k];
 
-    return float4(sum, 1.0);
+    return float4(clamp(VisorFinite(sum, 0.0), -60000.0, 60000.0), 1.0);
 }
 
 float4 PS(VOut i) : SV_Target
@@ -1003,7 +1016,7 @@ float4 PS(VOut i) : SV_Target
         float squeeze = 1.0 + 2.0 * look.z;
         float coarse = clamp(log2(squeeze) + 0.5, 1.5, 6.0);
         float3 lit = Scene.SampleLevel(Clamped, at + bend, coarse).rgb;
-        float3 wide = Scene.SampleLevel(Clamped, at + bend, 8.0).rgb;
+        float3 wide = VisorFinite(Scene.SampleLevel(Clamped, at + bend, 8.0).rgb, lit);
         float3 spark = max(lit - wide * 1.5, 0.0);
         color += spark * (0.8 * squeeze * more.z * water * saturate(reach * 80.0));
     }
@@ -1051,7 +1064,7 @@ float4 PS(VOut i) : SV_Target
 
             float3 sharp = Scene.SampleLevel(Clamped, at + turned, min(length(turned) * 40.0, 2.5)).rgb;
             float3 soft = lerp(Light.SampleLevel(Clamped, at + turned, 0).rgb, Wide.SampleLevel(Clamped, at + turned, 0).rgb, 0.65);
-            float3 whole = Scene.SampleLevel(Clamped, at, 8.5).rgb;
+            float3 whole = VisorFinite(Scene.SampleLevel(Clamped, at, 8.5).rgb, soft);
             float all = dot(whole, float3(0.3, 0.5, 0.2)), near = dot(soft, float3(0.3, 0.5, 0.2));
             float3 pale = (all * 0.5 + near * 0.5) * float3(0.86, 0.93, 1.0);
 
@@ -1101,7 +1114,7 @@ float4 PS(VOut i) : SV_Target
             float middle = smoothstep(edge, edge + soften, rough) * lerp(0.6, 1.0, saturate(snowA.w)) * (1.0 - water);
 
             float3 soft = lerp(Light.SampleLevel(Clamped, at, 0).rgb, Wide.SampleLevel(Clamped, at, 0).rgb, 0.7);
-            float all = dot(Scene.SampleLevel(Clamped, at, 8.5).rgb, float3(0.3, 0.5, 0.2)), near = dot(soft, float3(0.3, 0.5, 0.2));
+            float all = dot(VisorFinite(Scene.SampleLevel(Clamped, at, 8.5).rgb, soft), float3(0.3, 0.5, 0.2)), near = dot(soft, float3(0.3, 0.5, 0.2));
             color = lerp(color, soft * 0.94 + all * 0.05, smear * 0.85);
             // (How much light gets through: nearly all of it through a single flake, a sixth through a deep clump. And a
             // little relief, from which way its face slopes.)
@@ -1121,7 +1134,7 @@ float4 PS(VOut i) : SV_Target
     // itself a bright thing for the grime and the scratches around it to catch.
     float3 world = Scene.SampleLevel(Clamped, at, 0).rgb;
     color = lerp(world, color, cover);
-    return float4(color, 1.0);
+    return VisorOutput(color, world);
 }
 
 // The second pass: the visor's own glass. `Scene` here is the picture with the water already on it.
@@ -1142,7 +1155,8 @@ float4 PSGlass(VOut i) : SV_Target
     float coarse = more.z;
     float3 color = float3(Scene.SampleLevel(Clamped, at + fringe, 0).r, Scene.SampleLevel(Clamped, at, 0).g, Scene.SampleLevel(Clamped, at - fringe, 0).b);
 
-    float3 whole = Scene.SampleLevel(Clamped, at, 8.5).rgb;     // how bright the view is at large
+    float3 original = color;
+    float3 whole = VisorFinite(Scene.SampleLevel(Clamped, at, 8.5).rgb, original);
     float2 round = float2(lens.y / lens.x, 1.0);                // a circle in the picture's coordinates
 
     // ---- grime: dust on the outside. How much is left at this spot comes from the plugin
@@ -1218,7 +1232,7 @@ float4 PSGlass(VOut i) : SV_Target
     if (focus.x <= 0.001)
         color = Framed(color, fromMiddle);
 
-    return float4(color, 1.0);
+    return VisorOutput(color, original);
 }
 
 // The last pass, when the visor is out of focus. The eye is set on the world, far off, so
@@ -1228,11 +1242,12 @@ float4 PSFinal(VOut i) : SV_Target
 {
     float2 at = Bent(i.uv);
     float2 fringe = Fringe(i.uv);
-    float3 color = max(float3(
-        World.SampleLevel(Clamped, at + fringe, 0).r + Diff.SampleLevel(Clamped, at + fringe, 0).r,
-        World.SampleLevel(Clamped, at, 0).g + Diff.SampleLevel(Clamped, at, 0).g,
-        World.SampleLevel(Clamped, at - fringe, 0).b + Diff.SampleLevel(Clamped, at - fringe, 0).b), 0.0);
-    return float4(Framed(color, (i.uv - 0.5) * 2.0), 1.0);
+    float3 original = float3(World.SampleLevel(Clamped, at + fringe, 0).r,
+                             World.SampleLevel(Clamped, at, 0).g, World.SampleLevel(Clamped, at - fringe, 0).b);
+    float3 change = float3(Diff.SampleLevel(Clamped, at + fringe, 0).r,
+                           Diff.SampleLevel(Clamped, at, 0).g, Diff.SampleLevel(Clamped, at - fringe, 0).b);
+    float3 color = max(original + VisorFinite(change, 0.0), 0.0);
+    return VisorOutput(Framed(color, (i.uv - 0.5) * 2.0), original);
 }";
 
         /// <summary>One copy of the visor's wear covers this many metres of the dome's map, then repeats.</summary>

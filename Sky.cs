@@ -550,7 +550,9 @@ bool Slab(float3 dir, out float from, out float to, out float again, out float u
 
 float2 MapPlace(float3 spot)
 {
-    return float2(atan2(spot.z, spot.x) / 6.2831853 + 0.5, 0.5 - asin(clamp(spot.y, -1.0, 1.0)) / 3.1415927);
+    // Longitude is arbitrary at the pole. Keep atan2(0, 0) out of the texture coordinates.
+    float x = abs(spot.x) + abs(spot.z) < 1e-9 ? 1.0 : spot.x;
+    return float2(atan2(spot.z, x) / 6.2831853 + 0.5, 0.5 - asin(clamp(spot.y, -1.0, 1.0)) / 3.1415927);
 }
 
 // Whether the walk's steps are short enough at a distance to find noise of a size (cellFill.y: how strictly; 0: not
@@ -3306,6 +3308,13 @@ struct Drawn
     float4 shows : SV_Target1;
 };
 
+// One invalid HDR sample can spread across several levels of bloom. Test the stored bits
+// so even fast-math builds catch NaN, both infinities and values beyond the packed target.
+bool BadWeatherPixel(float4 value)
+{
+    return any((asuint(value) & 0x7fffffffu) > asuint(60000.0));
+}
+
 Drawn Lay(float3 light, float shows, float3 tint)
 {
     // (Seen from far off only so much of it is laid over: the rest of the game's picture shows as it is, the game's own air
@@ -3314,6 +3323,15 @@ Drawn Lay(float3 light, float shows, float3 tint)
     Drawn o;
     o.light = float4(light * ours, (1.0 - shows) * ours);
     o.shows = float4(shows * tint * ours + (1.0 - ours), shows * ours + (1.0 - ours));
+    // Dual-source blending is light + scene * shows. Reject both together so an
+    // invalid ray leaves the original scene visible, even where the tint was valid.
+    // This is a multiplier, not radiance. Reddens peaks at 2.5. A corrupt
+    // finite gain can overflow the scene even when the gain itself fits.
+    if (BadWeatherPixel(o.light) || any((asuint(o.shows) & 0x7fffffffu) > asuint(4.0)))
+    {
+        o.light = 0.0;
+        o.shows = 1.0;
+    }
     return o;
 }
 

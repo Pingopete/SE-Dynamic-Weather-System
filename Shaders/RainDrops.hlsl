@@ -117,7 +117,8 @@ float4 PSDropWide(VOut i) : SV_Target
     [unroll] for (int y = 0; y < 8; y++)
         [unroll] for (int x = 0; x < 8; x++)
             sum += BehindRain.SampleLevel(Smooth, corner + (float2(x, y) + 0.5) * (cell / 8.0), 0).rgb;
-    return float4(sum / 64.0, 1.0);
+    float4 average = float4(sum / 64.0, 1.0);
+    return BadWeatherPixel(average) ? float4(0.0, 0.0, 0.0, 1.0) : average;
 }
 
 // ---- where the drops are -----------------------------------------------------------------------------------------------
@@ -530,6 +531,10 @@ bool DropThere(uint2 lot, uint number, out Drop drop)
         flake = false;
     }
 
+    // Half-float packing happens before rasterization. Skip an invalid drop here
+    // so interpolation cannot carry an infinity to the whole strip.
+    if (BadWeatherPixel(float4(light, gathers)))
+        return false;
     drop.at = at;
     drop.shows = f32tof16(shows) | (f32tof16(fades) << 16);
 
@@ -678,7 +683,8 @@ float4 PSDrop(DropSeen i) : SV_Target
         // make it (and no dimmer than that background, however bright).
         float hides = saturate(middle * middle * 1.35 * ends * i.more.x) * i.more.y * clear;
         float3 behind = BehindRain.SampleLevel(Smooth, uv, 0).rgb;
-        float3 lifted = max(behind * i.bends.w, min(behind * 1.7 + 0.0005, i.bends.rgb));
+        // A flake in front of the sun or a bolt can add at most its own daylight.
+        float3 lifted = max(behind + min(behind * (i.bends.w - 1.0), i.bends.rgb), min(behind * 1.7 + 0.0005, i.bends.rgb));
         result = float4(max(i.light.rgb, lifted) * hides, hides);
     }
     else
@@ -688,5 +694,10 @@ float4 PSDrop(DropSeen i) : SV_Target
         result = float4((seen * i.light.w + i.light.rgb) * hides, hides);
     }
 
-    return result;
+    // Premultiplied blending. A bad drop contributes neither light nor opacity.
+    // Bounding light by coverage also keeps overlapping translucent drops in range.
+    if (BadWeatherPixel(result))
+        return 0.0;
+    float alpha = saturate(result.a);
+    return float4(clamp(result.rgb, 0.0, 60000.0 * alpha), alpha);
 }

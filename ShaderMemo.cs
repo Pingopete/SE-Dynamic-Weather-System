@@ -91,6 +91,13 @@ namespace WeatherSurfaces
         /// <summary>Game thread, every update: closes the window when its time is up and says how it went.</summary>
         public static void Tick()
         {
+            // Confirm selection by the game separately from offline preparation or warm-up.
+            if (!_notedBloom && _normalBloomSeen && _antiBloomSeen)
+            {
+                _notedBloom = true;
+                Plugin.Log("Bloom input guard selected for both game prefilters.");
+            }
+
             if (!_serving || Stopwatch.GetTimestamp() < Interlocked.Read(ref _serveUntil))
                 return;
 
@@ -103,6 +110,29 @@ namespace WeatherSurfaces
             _serving = false;
             _recording = false;
             Store.Clear();
+        }
+
+        private static volatile ShaderOverride.BloomPair _bloom;
+        private static volatile bool _normalBloomSeen, _antiBloomSeen;
+        private static bool _notedBloom;
+
+        internal static bool PrepareBloom(string vanillaDir)
+        {
+            if (!Ready)
+                return false;
+            try
+            {
+                _normalBloomSeen = _antiBloomSeen = _notedBloom = false;
+                _bloom = new ShaderOverride.BloomPair(vanillaDir);
+                Plugin.Log("Bloom input guard ready for both prefilter variants.");
+                return true;
+            }
+            catch (Exception ex)
+            {
+                _bloom = null;
+                Plugin.Log("Bloom input guard unavailable, keeping the game shader: " + ex.Message);
+                return false;
+            }
         }
 
         private const string GlassPixelShader = @"\Geometry\Materials\Glass\Pixel.hlsl";
@@ -133,6 +163,24 @@ namespace WeatherSurfaces
             }
             catch
             {
+            }
+
+            var bloom = _bloom;
+            if (bloom != null && ShaderInstaller.Active)
+            {
+                byte[] guarded = bloom.Match(filepath, macros, __args[2]);
+                if (guarded != null)
+                {
+                    if (!_recording)
+                    {
+                        if (macros == null || macros.Length == 0)
+                            _normalBloomSeen = true;
+                        else
+                            _antiBloomSeen = true;
+                    }
+                    __result = guarded;
+                    return false;
+                }
             }
 
             if (!_serving)

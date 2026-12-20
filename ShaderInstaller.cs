@@ -110,7 +110,9 @@ namespace WeatherSurfaces
                 return false;
             }
 
-            Fingerprint = plan.Fingerprint;
+            // The bloom variants only exist in memory. Include them in the reload
+            // decision without invalidating the on-disk material override.
+            Fingerprint = plan.Fingerprint + (ShaderMemo.PrepareBloom(vanillaDir) ? "/bloom1" : "");
             if (plan.AlreadyLive)
             {
                 SetIncludeFolder(true);
