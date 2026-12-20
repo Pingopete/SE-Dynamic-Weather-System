@@ -1531,11 +1531,19 @@ namespace WeatherSurfaces
             Must(still.Judge(shot, leaf, false, 90000, out _) > Wanted,
                 "turning distance flattening back on refreshes old photographs");
 
+            Must(Sky.WeatherPixelStep(1920, 1080) == 2 && Sky.WeatherPixelStep(2560, 1440) == 2 &&
+                Sky.WeatherPixelStep(3840, 2160) == 3 && Sky.WeatherPixelStep(3841, 2161) == 3 &&
+                Sky.WeatherPixelStep(2160, 3840) == 3, "at UHD use a steady grid for shadow and rain");
             int reuseMask = 0;
             for (int turn = 0; turn < 8; turn++)
                 if (CloudMaps.CanReuseFine(turn, true, 0.05, 1.0, 0f, 3200f))
                     reuseMask |= 1 << turn;
-            Must(reuseMask == ((1 << 2) | (1 << 6)), "steady cadence halves fine rebuilds and preserves outer updates");
+            Must(reuseMask == ((1 << 2) | (1 << 4) | (1 << 6)), "steady cadence preserves turn zero and outer updates");
+            Must(CloudMaps.CanReuseFine(4, true, 0.065, 1.0, 3.125f * 3.125f, 3200f) &&
+                !CloudMaps.CanReuseFine(4, true, 0.066, 1.0, 0f, 3200f) &&
+                !CloudMaps.CanReuseFine(4, true, 0.05, 1.0, 10f, 3200f) &&
+                !CloudMaps.CanReuseFine(4, false, 0.05, 1.0, 0f, 3200f),
+                "mid-cycle reuse needs the same weather, age headroom and a quarter-texel motion limit");
             Must(CloudMaps.CanReuseFine(2, true, 0.1, 1.0, 6.25f * 6.25f, 3200f) &&
                 !CloudMaps.CanReuseFine(2, true, 0.05, 1.0, 40f, 3200f) &&
                 !CloudMaps.CanReuseFine(2, true, 0.05, 1.0, 10f, 1600f),

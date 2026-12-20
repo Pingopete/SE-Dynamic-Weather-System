@@ -35,6 +35,7 @@ cbuffer CloudPass : register(b6)
     float4 passY;       // x: which square; y: how wide a spot of the maps is, metres; z: the first of the seven layers of slices that are drawn now (0, or 7 in a square with 43 heights); w: how high the camera is over the lowest clouds, metres
     float4 passS;       // xy: the shear at the middle, along the maps' axes, one long; z: how far what falls is left behind, metres for each metre it falls and each m/s of wind, as rain; w: the ground's height where the map of it reads 1, metres
     float4 passE;       // how far out the small and the medium cells are drawn one by one, metres (xy), and how wide they usually are (zw)
+    float4 passEye;     // xyz: spectator or player camera relative to the planet centre, metres. w: flat far cloud disabled.
 };
 
 #define passE1 nestE[(uint)passY.x]
@@ -45,7 +46,8 @@ cbuffer CloudPass : register(b6)
 float Away(float far) { return sqrt(far * far * (1.0 + passY.w / nestG.x) + passY.w * passY.w); }
 // How wide the spots of the maps are as far out on this square as a place is, metres, were they to get wider evenly from square to square: half of this square's own where the finer one ends, and its own at its edge. (What is drawn cell by
 // cell and what is laid out evenly change over by this: by the square's own width alone the change came all at once, at the square's edge, and showed as a straight line.) `out1`: its distance from the middle, as a share of the half width.
-float SpotHere(float out1) { return passX.y * 2.0 / passX.w * clamp(out1 / NestEnds, 0.5, 1.0); }
+// The floor target is half as wide as the slice target. Both decisions must use the slice footprint.
+float SpotHere(float out1) { return passY.y * clamp(out1 / NestEnds, 0.5, 1.0); }
 // How fine a thing a place on this square may show, metres: its own spots in the middle, and toward its rim little by little no finer than the next square can hold, whose spots are twice as wide. (What stands out of a cloud by
 // its size alone, the heads, the small balls, the lumps of the outlines, was drawn by the square's own spots right up to its edge: there a third of it was gone from one spot to the next, the cloud beyond was darker and
 // fuller of holes, and from high up that line was a great square round the player.) `passY.y`: the width of a spot of the slices.
@@ -286,27 +288,49 @@ Targets PSDomes(Drawn i)
         offLean = dot(off, i.b.xyz);
     }
 
-    Targets o;
-    float most = -1e6, top = 0.0;
-    [unroll] for (uint n = 0; n < DomeGroups; n++)
-    {
-        float4 z = zs[n];
-        if (ball)
-            got[n] = radius * bare - sqrt(off2 + (z - height + radius) * (z - height + radius));
-        else
-            got[n] = InsideAt(z, off2, offLean, lean2, radius * bare, height - (1.0 - bare) * rv, rv * bare, i.c.y, i.c.z);
-    }
-
+    float2 at = 0.0, lean = 0.0;
     [branch] if (heads > 0.0)
     {
         float3 way = i.a.xyz, east = normalize(float3(-way.z, 0.0, way.x + 1e-6)), north = cross(east, way);
-        float2 at = float2(dot(off, east), dot(off, north));
-        [branch] if (ball)
-            HeadsOfBall(at, height - radius, radius, heads, margin, asuint(i.c.z), zs, got);
-        else
-            HeadsOfColumn(at, float2(dot(i.b.xyz, east), dot(i.b.xyz, north)), radius, height, rv, heads, holds, margin, asuint(i.c.z), zs, got);
+        at = float2(dot(off, east), dot(off, north));
+        lean = float2(dot(i.b.xyz, east), dot(i.b.xyz, north));
     }
 
+    [branch] if (ball)
+    {
+        // Test the closest height in this pass before evaluating the slices and rings.
+        // Negative ball distances double, so only one reach beyond the shape counts.
+        // The core uses the full offset, heads its tangent projection, and the foot
+        // keeps its original distance from before the outline noise.
+        float dz = max(max(zs[0].x - centre, centre - zs[DomeGroups - 1].y), 0.0);
+        // Pad outwards for rounding, including the subtraction of tall slice heights.
+        float reach = i.c.w + 0.001 * (last + height + radius + i.c.w + 1.0);
+        float core = radius * bare + reach;
+        // Ring centres are HeadsOut radii from the centre before radial and
+        // vertical jitter. Add both jitter bounds and the largest head radius.
+        float outer = (HeadsOut + 0.06) * radius + (0.2 + 1.26) * HeadSize * radius * heads + reach;
+        if (off2 + dz * dz > core * core && (heads <= 0.0 || dot(at, at) + dz * dz > outer * outer)
+            && (passY.z > 0.0 || foot < -reach) && rainMost <= -rim)
+            discard;
+
+        [unroll] for (uint n = 0; n < DomeGroups; n++)
+        {
+            float4 z = zs[n];
+            got[n] = radius * bare - sqrt(off2 + (z - height + radius) * (z - height + radius));
+        }
+        [branch] if (heads > 0.0)
+            HeadsOfBall(at, centre, radius, heads, margin, asuint(i.c.z), zs, got);
+    }
+    else
+    {
+        [unroll] for (uint n = 0; n < DomeGroups; n++)
+            got[n] = InsideAt(zs[n], off2, offLean, lean2, radius * bare, height - (1.0 - bare) * rv, rv * bare, i.c.y, i.c.z);
+        [branch] if (heads > 0.0)
+            HeadsOfColumn(at, lean, radius, height, rv, heads, holds, margin, asuint(i.c.z), zs, got);
+    }
+
+    Targets o;
+    float most = -1e6, top = 0.0;
     // Only the lower pass contains the base. Keep the shared middle slice intact.
     if (passY.z == 0.0)
         got[0].x = foot;
@@ -414,6 +438,14 @@ float4 Curve(Texture2D<float4> map, float2 place)
          + (map.SampleLevel(Round, float2(a.x, b.y), 0) * before.x + map.SampleLevel(Round, float2(b.x, b.y), 0) * after.x) * after.y;
 }
 
+// Elevation of the eye above a layer's *local* tangent plane, expressed as a sine.
+// Using the tangent at the cloud, rather than at the camera, also catches the limb from orbit.
+float LayerSlope(float3 way, float altitude)
+{
+    float3 toEye = passEye.xyz - way * (nestG.x + altitude);
+    return dot(toEye, way) * rsqrt(max(dot(toEye, toEye), 1.0));
+}
+
 struct Floors { float4 a : SV_Target0; float4 b : SV_Target1; float4 c : SV_Target2; float4 d : SV_Target3; float4 high : SV_Target4; };
 
 Floors PSFloor(float4 at : SV_Position)
@@ -446,8 +478,17 @@ Floors PSFloor(float4 at : SV_Position)
     // (And those that look too small from here are left out, CloudInterval.Join and CellRule.Domes: a cell's lobes, a little narrower than the usual width, go between one and one and a half times
     // that width over `least`, and its middle piece at about twice. Laid out evenly any sooner, they were there twice over, and from orbit the sky looked nearly twice as full as the weather said.)
     left = max(left, smoothstep(1.2, 3.6, 2.0 * least / max(passE.zw, 1.0)));
+    // Even without the distance fade, unresolved small cells used to make a continuous
+    // slab. In Off mode keep their aggregate coverage only when looking down from above
+    // the weather. Apply the weight after the nonlinear noise and opacity calculation.
+    float retain = 1.0;
+    if (passEye.w > 0.5)
+    {
+        float overhead = smoothstep(0.25, 0.65, LayerSlope(way, air.Base + 0.5 * sheet));
+        retain = overhead * smoothstep(0.75, 1.75, passY.w / nestH.x);
+    }
     float fill = dot(even.xz, left), high = dot(even.xz * even.yw, left) / max(fill, 1e-4), cells = max(1.0 - exp(-fill), farOn * air.Low), deck = farOn * smoothstep(0.6, 0.97, air.Low) * min(air.Low, 0.985);
-    [branch] if (max(cells, deck) > 0.002)
+    [branch] if (retain > 0.0 && max(cells, deck) > 0.002)
     {
         high = max(lerp(high, sheet, saturate(deck / max(cells, 0.01))), 0.04 * nestH.x);      // (no thinner than that: where there is hardly any cloud its height is next to nothing, and between two spots a thick share and a great height came together)
         // (What fills half the sky is not half as thick everywhere, it is lumps of the size of its cells with gaps between, and a deck has thin places: the noise here is as fine as those, stands on the planet and
@@ -474,10 +515,15 @@ Floors PSFloor(float4 at : SV_Position)
     }
 
     // (Looked through from above it hides 1 - exp(-fill): so it is fill thick over its whole height, whatever that is.)
+    fill *= retain;
     o.c = float4(fill / max(high * nestX.x, 1e-3) * step(1e-3, fill), high, air.Steady * saturate(1.0 + 0.9 * swell), air.Drizzle * saturate(1.0 + 0.5 * swell));
     o.d = float4(air.Dry, air.Snow, Ground.SampleLevel(Round, place, 0).r * passS.w, air.Dust);
     // The high sheet's own share. (Laid down as thickness, so that what is added to it adds up.)
     float amount = -log(1.0 - min(air.High, 0.95));
+    // Grazing rays can turn even wispy background ice into a second bright rim.
+    // Fade just that contribution. Tower anvils are added separately by PSAnvils.
+    if (passEye.w > 0.5)
+        amount *= smoothstep(0.08, 0.32, abs(LayerSlope(way, air.HighBase + 0.5 * air.HighDeep)));
     o.high = float4(amount, amount * air.HighBase * 0.001, amount * air.HighDeep * 0.001, 0.0);
     return o;
 }

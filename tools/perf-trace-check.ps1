@@ -36,6 +36,8 @@ try {
         if (@($rows | Where-Object kind -eq 'cpu').Count -ne 1 -or @($rows | Where-Object kind -eq 'mark').Count -ne 1) { throw 'Missing CPU or marker' }
         foreach ($g in $gpu) {
             $parts = @($detail | Where-Object frame -eq $g.frame)
+            $windows = @($rows | Where-Object { $_.kind -eq 'window' -and $_.frame -eq $g.frame })
+            if ($windows.Count -ne 2 -or $windows[0].name -ne 'frame start to after test' -or $windows[1].name -ne 'after test to next frame') { throw 'Wrong GPU window attribution' }
             if ([long]$g.frame -le $base -or [long]$g.frame -gt ($base + 24)) { throw 'Wrong GPU source frame' }
             if ($parts.Count -ne 2 -or [Math]::Abs([double]$g.a - [double]$parts[0].a - [double]$parts[1].a) -gt 0.0002) { throw 'Subpass totals disagree' }
         }

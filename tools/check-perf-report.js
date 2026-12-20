@@ -18,6 +18,7 @@ async function test() {
         row(6, "missing", "GPU span not ready"), row(6, "missing", "GPU clock disjoint"),
         row(1, "gpu", "cloud", 7), row(3, "gpu", "cloud", 4), row(3, "gpu", "cloud", 1),
         row(3, "detail", "light", 3), row(3, "detail", "finish", 2), row(4, "gpu", "cloud", 9),
+        row(3, "window", "sky end to next frame", 12), row(3, "shadow", "mode", 1920, 1080, 0, 1),
         row(3, "ray_list", "list", 2, 300000, 0, 524288),
         row(4, "ray_list", "list", 2, 524390, 102, 524288),
         row(6, "end", "stop", 0)];
@@ -28,6 +29,8 @@ async function test() {
     check(first.samples.get("GPU    cloud").p50 === 7 && last.occurrence === 2, "late answers and repeated labels");
     check(metric("Frame  interval").p50 === 30 && metric("Frame  interval").p95 === 45, "frame statistics");
     check(metric("GPU    cloud").sum === 14 && metric("GPU    cloud").p50 === 7, "parent sums");
+    check(metric("Window sky end to next frame").sum === 12 && flight.gpu.size === 2 &&
+        format(result).includes("shadow 1920x1080, volume used 0, sharp requested 1"), "GPU windows stay separate from passes");
     check(metric("Part   light").sum === 3 && metric("Call   rain").n === 2, "detail and CPU calls");
     check(metric("Count  peak batch requests").max === 524390 && metric("Count  discarded ray requests").sum === 102, "per-batch limit");
     check(!first.samples.has("Count  discarded ray requests") && format(result).includes("102 ray requests discarded"), "unknown and overfull batches");

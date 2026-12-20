@@ -32,6 +32,7 @@ namespace WeatherSurfaces
             public readonly string[] Name = new string[Marks];
             public readonly long[] Times = new long[Marks], Source = new long[Marks];
             public readonly bool[] Detail = new bool[Marks];
+            public readonly string[] Window = new string[Marks];
             public Query Whole;
             public int Count;
             public bool Asked;
@@ -65,13 +66,15 @@ namespace WeatherSurfaces
         private static bool On => Perf.Enabled && !_failed;
 
         /// <summary>Once a frame, on the drawing thread, before the plugin's own drawing is handed over.</summary>
-        public static void NewFrame(Device device)
+        public static void NewFrame(Device device = null)
         {
-            if (!On || device == null)
+            if (!On)
                 return;
 
             try
             {
+                device = device ?? ShelterFeed.CurrentDevice();
+                if (device == null) return;
                 lock (Sync)
                 {
                     if (!ReferenceEquals(device, _device))
@@ -91,7 +94,10 @@ namespace WeatherSurfaces
                     DeviceContext immediate = device.ImmediateContext;
                     if (_now >= 0)
                     {
-                        immediate.End(Ring[_now].Whole);
+                        Frame previous = Ring[_now];
+                        if (previous.Count > 0 && previous.Window[0] != null)
+                            Mark(immediate, null, window: "next frame", source: previous.Source[0]);
+                        immediate.End(previous.Whole);
                         Ring[_now].Asked = true;
                     }
 
@@ -104,6 +110,7 @@ namespace WeatherSurfaces
                     old.Count = 0;
                     _now = next;
                     immediate.Begin(old.Whole);
+                    Boundary(immediate, "frame start");
 
                     long ticks = System.Diagnostics.Stopwatch.GetTimestamp();
                     if (_lastReport == 0)
@@ -175,7 +182,7 @@ namespace WeatherSurfaces
                 if (!immediate.GetData(frame.At[m], AsynchronousFlags.DoNotFlush, out long at))
                 {
                     _notMark++;
-                    _notMarkName = frame.Name[m] ?? (m + 1 < frame.Count ? frame.Name[m + 1] : "a start");
+                    _notMarkName = frame.Window[m] ?? frame.Name[m] ?? (m + 1 < frame.Count ? frame.Name[m + 1] : "a start");
                     PerfTrace.Put("missing", _notMarkName, frame: frame.Source[m]);
                     at = 0;
                 }
@@ -185,9 +192,19 @@ namespace WeatherSurfaces
 
             // Extra timestamps partition a parent. Preserve the original endpoints for the
             // ten-second totals, even if an intermediate timestamp is missing.
+            // Immediate-context boundaries bracket the game's work too. Never add
+            // them to plugin totals. A missing mark leaves both neighbours unknown.
+            int boundary = frame.Window[0] == null ? -1 : 0;
             int parent = 0;
             for (int m = 1; m < frame.Count; m++)
             {
+                if (frame.Window[m] != null)
+                {
+                    if (PerfTrace.On && boundary >= 0)
+                        Record(frame, boundary, m, whole.Frequency, "window", frame.Window[boundary] + " to " + frame.Window[m]);
+                    boundary = m;
+                    continue;
+                }
                 string name = frame.Name[m];
                 int begin = parent;
                 if (!frame.Detail[m]) parent = m;
@@ -244,7 +261,12 @@ namespace WeatherSurfaces
             if (PerfTrace.On) Mark(context, name, true);
         }
 
-        private static void Mark(DeviceContext context, string name, bool detail = false)
+        internal static void Boundary(DeviceContext context, string point)
+        {
+            if (PerfTrace.On) Mark(context, null, window: point);
+        }
+
+        private static void Mark(DeviceContext context, string name, bool detail = false, string window = null, long source = -1)
         {
             if (!On || context == null)
                 return;
@@ -261,7 +283,8 @@ namespace WeatherSurfaces
                         PerfTrace.Put("missing", "GPU timestamp limit");
                         return;
                     }
-                    frame.Source[frame.Count] = PerfTrace.Frame;
+                    frame.Source[frame.Count] = source < 0 ? PerfTrace.Frame : source;
+                    frame.Window[frame.Count] = window;
                     frame.Detail[frame.Count] = detail;
                     frame.Name[frame.Count] = name;
                     context.End(frame.At[frame.Count]);
@@ -301,6 +324,7 @@ namespace WeatherSurfaces
                     Close(context, "a test part");
                     using (CommandList commands = context.FinishCommandList(false))
                         device.ImmediateContext.ExecuteCommandList(commands, true);
+                    Boundary(device.ImmediateContext, "after test");
                     device.ImmediateContext.CopyResource(picture, copy);
                     device.ImmediateContext.MapSubresource(copy, 0, MapMode.Read, SharpDX.Direct3D11.MapFlags.None);
                     device.ImmediateContext.UnmapSubresource(copy, 0);

@@ -16,19 +16,28 @@ stops around 256 MiB. Treat an absent end row as an interrupted capture.
 
 Hold a view for 20 seconds with `/ws perf mark steady`, then use
 `/ws perf mark flight` and fly through it. At normal weather speed the
-nearest map can refresh every fourth frame during a steady view. It keeps
-its usual two-frame schedule when the camera has moved more than half a
-map texel since the last draw, the cloud inputs change or the weather
-clock advances too far. Wind and shear still move the map between draws.
+nearest map always refreshes at the start of an eight-frame cycle.
+At the midpoint, reuse requires at most 65 ms of weather age and a
+quarter texel of camera motion since the last draw. At turns two and
+six the limits are 100 ms and half a texel. Changed inputs or accelerated
+weather force a refresh on the next fine turn. Wind and shear still
+move the map between draws.
 The other levels keep their turns. Compare the mean map time and the
 frame P95 together. A skipped draw saves work but does not shorten the
 draws that remain.
 
 In orbit, the rightmost **Off** position of **Flat far cloud from (x)**
 disables distance flattening. Smaller values scale the fade by planet
-radius. Very small clouds still contribute combined coverage when the
-map cannot resolve them individually. Wait for the distant tiles to
-update before comparing views.
+radius. In Off mode, combined coverage from unresolved cells fades out
+near the surface and at grazing angles. It remains visible looking down
+from orbit. Background ice fades separately. Wait for the distant tiles
+to update before comparing views.
+
+At 3840 × 2160 the cloud sunlight mask uses 1280 × 720 samples. Near and
+far clouds use a 640 × 360 buffer for rain shafts, dust and drift. Both
+grids stay fixed while the display resolution stays the same. Check for
+softer shadow transitions and rain at the horizon. Individual drops and
+cloud edge reconstruction retain their original resolution.
 
 ## Comparing marked flights
 
@@ -56,6 +65,10 @@ number of samples and the drawing settings before comparing.
 - **Part** breaks down GPU passes. The report omits generic `finish` rows
   because they include tails from different passes. Adding subpass times to
   parent timings counts work twice.
+- **Window** measures the elapsed GPU time between frame, shadow and sky
+  boundaries, including game work and waits. These intervals overlap the
+  GPU pass totals. Use them to locate a slow stage before attributing a
+  delay to a particular effect. Older recordings lack these measurements.
 - **Map** breaks down the cloud-map pass by refreshed level. Level 0 is
   nearest. A combined update such as 0+2 is listed once. The percentages
   divide timed refresh work among these groups, excluding frames without
@@ -98,6 +111,8 @@ single duration in milliseconds for a named timing.
   changes inside shared shaders cannot be separately timed here.
 - **maps** includes a bit mask of refreshed levels and the current input counts.
   A zero mask counts as a reuse frame. Only positive masks count as refreshes.
+- **shadow** gives the mask width and height, volume use, sharp shadow
+  request, eye altitude in metres and whether flat far clouds are off.
 - **map_policy**, when present, records the saved flat cloud scale, whether
   the distance fade is disabled, whether the nearest map skipped its scheduled
   rebuild, and the age of its weather in seconds. Age is zero on a refresh.

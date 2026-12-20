@@ -38,7 +38,7 @@ namespace WeatherSurfaces
         [StructLayout(LayoutKind.Sequential)]
         private struct PassData
         {
-            public Vector4 X, Y, S, E;
+            public Vector4 X, Y, S, E, Eye;
         }
 
         // A picture of many layers, each a target of its own, and all of them to be read together.
@@ -180,6 +180,7 @@ namespace WeatherSurfaces
         private static int _turn;
         // Inputs at the last actual draw of the innermost square. Keep these fixed during reuse.
         private static Vector3 _fineFoot;
+        private static Vector4 _mapEye;
         private static float _fineHeight, _fineOutward, _fineTrail, _fineLift;
         private static long _fineInterval, _fineEven;
         private static bool _good;
@@ -243,14 +244,15 @@ namespace WeatherSurfaces
                 into.Add(new[] { Text, one.Split(':')[0], one.Split(':')[1] });
         }
 
-        // Pay for at least one fine rebuild in four frames, leaving every outer turn alone.
-        // At stock size, half a texel is 6.25 m. Test total displacement since the draw,
-        // including vertical motion, and cap age in weather seconds even at low frame rates.
+        // Keep the outer turns and the once-per-cycle refresh. Skip the mid-cycle
+        // rebuild only for a steady view with spare time before the 100 ms age cap.
+        // Measure motion since the last actual draw, including vertical motion.
         internal static bool CanReuseFine(int turn, bool same, double age, double rate, float moveSquared, float half)
         {
-            float limit = half / Texels;
-            return (turn & 3) == 2 && same && age >= 0.0 && age <= 0.1 && rate >= 0.0 && rate <= 1.001
-                && moveSquared <= limit * limit;
+            bool middle = turn == 4;
+            float limit = (middle ? 0.5f : 1f) * half / Texels;
+            return (middle || (turn & 3) == 2) && same && age >= 0.0 && age <= (middle ? 0.065 : 0.1)
+                && rate >= 0.0 && rate <= 1.001 && moveSquared <= limit * limit;
         }
 
         // ---- each frame -----------------------------------------------------------------------------------------------
@@ -298,8 +300,10 @@ namespace WeatherSurfaces
                 // Keep the floor and the domes on the same fade as the walk when the slider or planet changes.
                 float flat = Resolved.Now.FlatFarCloud;
                 Vector2 fade = FarFade(view.Radius, flat);
+                // All levels use the actual eye, not their individually snapped map centres.
+                _mapEye = new Vector4(foot * (float)far, FlatFadeOff(flat) ? 1f : 0f);
                 bool all = wait || other || !_good || _baseRef != held || fade.X != FlatFrom;
-                // Turns 0 and 4 always refresh the innermost map. Only 2 and 6 can reuse it.
+                // Turn zero refreshes the innermost map. The other even turns may reuse it.
                 // PutNest still advances wind and shear every frame, even on an empty draw mask.
                 _turn = (_turn + 1) % (2 * (Levels - 1));
                 int due = (_turn & 1) == 0 ? 0 : _turn / 2 + 1;
@@ -431,7 +435,7 @@ namespace WeatherSurfaces
         {
             // Off means no distance-based replacement, including tangent rays from orbit.
             // Keep smoothstep's bounds finite and ordered, beyond any finite float length
-            // computed from a squared distance. PSFloor still supplies unresolved small cells.
+            // computed from a squared distance. PSFloor still supplies unresolved cells in downward orbital views.
             if (FlatFadeOff(scale))
                 return new Vector2(1e20f, 2e20f);
 
@@ -564,6 +568,7 @@ namespace WeatherSurfaces
             var data = new PassData
             {
                 X = new Vector4(since, half, margin, texels), Y = new Vector4(level, texel, from, _above), S = new Vector4(lean.X, lean.Y, trail, groundLift),
+                Eye = _mapEye,
                 E = new Vector4(_shown.Reach[0], _shown.Reach[1], 0.3f * 0.16f * depth, 0.3f * 0.45f * depth),
             };
             context.UpdateSubresource(ref data, _pass);

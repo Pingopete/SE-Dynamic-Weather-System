@@ -260,6 +260,8 @@ namespace WeatherSurfaces
             CameraNow = camera;
             if (Ready)
             {
+                // Start the disjoint query before the first GPU work, including light and shadow.
+                GpuTime.NewFrame();
                 FallShadow.OnFrame(null, camera);      // (what keeps the rain off; it stops by itself, and goes on when the rest of this here has stopped)
                 LightLattice.OnFrame(camera);          // (the light from all round: the same)
             }

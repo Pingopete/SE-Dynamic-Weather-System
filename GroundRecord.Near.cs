@@ -366,17 +366,25 @@ namespace WeatherSurfaces
                             continue;
                         }
 
-                        // (What the conditions give, between the four nearest of their cells, as they stand between two of the model's steps.)
-                        int west = seen.West[i], east = seen.East[i], up = seen.Up[j], under = seen.Under[j];
-                        float across = seen.Across[i], below = seen.Below[j], steady = 0f, drizzle = 0f, low = 0f;
-                        for (int c = 0; c < 4; c++)
+                        // CloudAsk reads the conditions at the spot itself. Only the checks need the
+                        // separate interpolation between the four cells nearest this square's cell.
+                        if (!ask.NewCloud)
                         {
-                            int from = (c < 2 ? up : under) + ((c & 1) == 0 ? west : east);
-                            float counts = ((c & 1) == 0 ? 1f - across : across) * (c < 2 ? 1f - below : below);
-                            ref Condition a = ref old[from], b = ref next[from];
-                            steady += (a.Steady + (b.Steady - a.Steady) * share) * counts;
-                            drizzle += (a.Drizzle + (b.Drizzle - a.Drizzle) * share) * counts;
-                            low += (a.Low + (b.Low - a.Low) * share) * counts;
+                            int west = seen.West[i], east = seen.East[i], up = seen.Up[j], under = seen.Under[j];
+                            float across = seen.Across[i], below = seen.Below[j], steady = 0f, drizzle = 0f, low = 0f;
+                            for (int c = 0; c < 4; c++)
+                            {
+                                int from = (c < 2 ? up : under) + ((c & 1) == 0 ? west : east);
+                                float counts = ((c & 1) == 0 ? 1f - across : across) * (c < 2 ? 1f - below : below);
+                                ref Condition a = ref old[from], b = ref next[from];
+                                steady += (a.Steady + (b.Steady - a.Steady) * share) * counts;
+                                drizzle += (a.Drizzle + (b.Drizzle - a.Drizzle) * share) * counts;
+                                low += (a.Low + (b.Low - a.Low) * share) * counts;
+                            }
+
+                            places.Steady[count] = steady;
+                            places.Drizzle[count] = drizzle;
+                            places.Low[count] = low;
                         }
 
                         places.Ways[count] = new Vector3(seen.SpotLatCos[j] * seen.SpotLonCos[i], seen.SpotLatSin[j], seen.SpotLatCos[j] * seen.SpotLonSin[i]);
@@ -384,14 +392,12 @@ namespace WeatherSurfaces
                         places.Into[count] = at;
                         places.Ease[count] = fresh ? 1f : 0.5f;      // (eased over two looks or so, as on the planet's cells)
                         places.Snowy[count] = Land.Cold(WarmthOn(looks, seen, i, j));
-                        places.Steady[count] = steady;
-                        places.Drizzle[count] = drizzle;
-                        places.Low[count++] = low;
+                        count++;
                     }
 
                     if (count == 0)
                         continue;
-                    ComesOn(ask, looks, places, count, amount, view.Depth);
+                    ComesOn(ask, looks, places, count, amount, view);
                     looks.AskedFor += count;
                     for (int c = 0; c < count; c++)
                     {
@@ -435,17 +441,18 @@ namespace WeatherSurfaces
         //
         // (The map of the new cloud's showers for the whole planet, which Comes goes by, is as coarse as the planet's own cells, and a
         // shower's track would come out as a row of those here. So under the new cloud these places are asked of the cells of the cloud
-        // themselves, all of a row in one: CloudAsk. `depth`: of the weather, metres.)
-        private static void ComesOn(Ask ask, Looks looks, Places places, int count, float amount, float depth)
+        // themselves, one row at a time: CloudAsk.)
+        private static void ComesOn(Ask ask, Looks looks, Places places, int count, float amount, ConditionsView view)
         {
-            if (ask.NewCloud && CloudAsk.Over(places.Ways, places.Here, count, false))
+            if (ask.NewCloud)
             {
+                CloudAsk.OverGround(view, looks.Showers, places.Ways, places.Here, count);
                 GroundSurvey survey = looks.Surveyed;
                 for (int n = 0; n < count; n++)
                 {
                     ref CloudHere here = ref places.Here[n];
                     float over = survey != null ? survey.Height[places.Cell[n]] - here.Air.Base : 0f;
-                    places.Falls[n] = Sound(here.Rain * amount * CloudFalls.Ramp(ref here.Air, here.Swell, depth, over));
+                    places.Falls[n] = Sound(here.Rain * amount * CloudFalls.Ramp(ref here.Air, here.Swell, view.Depth, over));
                 }
 
                 return;

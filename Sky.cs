@@ -3229,7 +3229,11 @@ float2 PSShade(VOut i) : SV_Target
     float wide = off * 2.0 * lens.x * shift.z / sqrt(max(abs(dot(dir, upHere)), 0.05));
     float mapped;
     float farLight = ShadeFar(p, wide, mapped);
-    float passes = mapped > 0.999 ? farLight : lerp(Passes(ShadeAt(p, 10, true, along)), farLight, mapped);
+    // The conditional expression compiled to a select *after* the ten cloud samples.
+    // Do no local march when the far pictures have already covered this pixel.
+    float passes = farLight;
+    [branch] if (mapped <= 0.999)
+        passes = lerp(Passes(ShadeAt(p, 10, true, along)), farLight, mapped);
     // Under cloud, with the light from all round of the lattices shown (roomsLit.w, How flat overcast light is): only what the cloud does not throw about stays in the
     // sun's sharp beam (paper 7's rule, CloudBeam); the rest comes from the whole sky, and is in the sky's light there. (The cloud's thickness is had back from what
     // Passes made of it, so the far pictures are read the same way.)
@@ -4107,6 +4111,14 @@ float4 PSVolumeCopy(VOut i) : SV_Target
         private static RenderTargetView _shadeTarget;
         private static ShaderResourceView _shadeView;
         private static int _shadeWide, _shadeTall, _shadeVersion = -1;
+
+        // Bound the two smooth screen-space lighting buffers by pixel count.
+        // Preserve half resolution through 1440p. At UHD each shadow sample covers
+        // 3x3 pixels. Use the same grid for the whole session at a fixed resolution.
+        internal static int WeatherPixelStep(int width, int height)
+        {
+            return Math.Max(2, (int)Math.Round(Math.Sqrt((double)width * height / (1280.0 * 720.0))));
+        }
         private static long _shadedTicks;       // when cloud shadow last went into the game's own sunlight
 
         /// <summary>The shadow of cloud on what was in view in the last frame (PSShade: red how much of the sun it keeps off, green how much there is there at all), for the light from all round; null: none was worked out.</summary>
@@ -4783,7 +4795,8 @@ float4 PSVolumeCopy(VOut i) : SV_Target
                         tall = picture.Description.Height;
                     }
 
-                    int smallWide = (wide + 1) / 2, smallTall = (tall + 1) / 2;
+                    int step = WeatherPixelStep(wide, tall);
+                    int smallWide = (wide + step - 1) / step, smallTall = (tall + step - 1) / step;
                     if (_shade == null || smallWide != _shadeWide || smallTall != _shadeTall)
                     {
                         Dispose(ref _shadeView);
@@ -4814,7 +4827,10 @@ float4 PSVolumeCopy(VOut i) : SV_Target
                     data.Shift = new Vector4(0f, 0f, 1f / smallWide, 1f / smallTall);
 
                     DeviceContext context = _shadeContext;
-                    GpuTime.Open(context);
+                    if (PerfTrace.On)
+                        PerfTrace.Put("shadow", "width,height,volume,sharp,eye_m,flat_off", smallWide, smallTall,
+                            fromVolume ? 1 : 0, WeatherState.GroundShadowFromVolume ? 0 : 1,
+                            (shadeCamera - centre).Length() - groundRadius, CloudMaps.FlatFadeOff(WeatherState.FlatFarCloud) ? 1 : 0);
                     context.UpdateSubresource(ref data, _shadeConstants);
                     context.InputAssembler.PrimitiveTopology = PrimitiveTopology.TriangleList;
                     context.InputAssembler.InputLayout = null;
@@ -4865,9 +4881,16 @@ float4 PSVolumeCopy(VOut i) : SV_Target
                     context.PixelShader.SetShaderResource(1, null);
                     context.OutputMerger.SetRenderTargets((RenderTargetView)null);
 
-                    GpuTime.Close(context, "cloud shadow for the game's own sunlight");
+                    // Time submission on the consuming context. Timestamp queries recorded
+                    // inside this deferred list never returned on the affected game build.
                     using (CommandList commands = context.FinishCommandList(false))
+                    {
+                        GpuTime.Boundary(gameContext, "shadow start");
+                        GpuTime.Open(gameContext);
                         gameContext.ExecuteCommandList(commands, true);
+                        GpuTime.Close(gameContext, "cloud shadow for the game's own sunlight");
+                        GpuTime.Boundary(gameContext, "shadow end");
+                    }
 
                     _shadedTicks = System.Diagnostics.Stopwatch.GetTimestamp();
                 }
@@ -5077,7 +5100,7 @@ float4 PSVolumeCopy(VOut i) : SV_Target
                     PerfTrace.Put("drawing", "scale,slide,fixed_km,new,show,air_width", WeatherState.CloudScale, WeatherState.DrawSlide,
                         WeatherState.DrawFixed, CloudDraw.On ? 1 : 0, WeatherState.DrawShow, WeatherState.AirGridWide);
                 }
-                GpuTime.NewFrame(device);
+                GpuTime.Boundary(device.ImmediateContext, "sky start");
                 GpuTime.Open(_context);
                 _context.UpdateSubresource(ref data, _constants);
                 if (_mapStale)
@@ -5508,6 +5531,7 @@ float4 PSVolumeCopy(VOut i) : SV_Target
                 GpuTime.Close(_context, "the sky's light for the world (most frames none: it is worked out one frame in four)");
                 using (CommandList commands = _context.FinishCommandList(false))
                     device.ImmediateContext.ExecuteCommandList(commands, true);
+                GpuTime.Boundary(device.ImmediateContext, "sky end");
 
                 if (cloud)
                 {

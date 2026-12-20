@@ -1,4 +1,5 @@
 using System;
+using System.Threading;
 using VRageMath;
 
 namespace WeatherSurfaces
@@ -91,10 +92,60 @@ namespace WeatherSurfaces
             }
         }
 
-        // (`now` is held by whoever calls this.)
+        // The ground pass already holds its weather and shower map. Give game-thread readers a chance
+        // between small groups of cells, while the worker reads the next group's conditions.
+        internal static void OverGround(ConditionsView view, CloudShowers.Map showers, Vector3[] ways, CloudHere[] into, int count)
+        {
+            const int group = 8;
+            for (int attempt = 0; attempt < 2; attempt++)
+            {
+                CloudInterval now = CloudCells.Now;
+                if (now == null)
+                    break;
+                long number = Volatile.Read(ref now.Number);
+                int first = 0;
+                while (first < count)
+                {
+                    int end = Math.Min(first + group, count);
+                    for (int n = first; n < end; n++)
+                        into[n] = new CloudHere { Air = view.At(ways[n]) };
+
+                    // The three intervals are reused. Check both identity and generation under the gate
+                    // before reading any cells. A change discards the entire partial row.
+                    if (CloudCells.Now != now)
+                        break;  // Don't queue behind a worker already rebuilding this interval.
+                    lock (now.Gate)
+                    {
+                        if (CloudCells.Now != now || Volatile.Read(ref now.Number) != number || now.Rule?.Radius != view.LowGround)
+                            break;
+                        for (int n = first; n < end; n++)
+                            Fill(view, showers, now, ways[n], false, ref into[n]);
+                    }
+
+                    first = end;
+                }
+
+                if (first == count)
+                    return;
+            }
+
+            // No cells, or a second change during the same row. Use the planet's map for all of it.
+            for (int n = 0; n < count; n++)
+            {
+                into[n] = new CloudHere { Air = view.At(ways[n]) };
+                Fill(view, showers, null, ways[n], false, ref into[n]);
+            }
+        }
+
         private static bool Over(ConditionsView view, CloudInterval now, Vector3 way, bool lumps, out CloudHere here)
         {
             here = new CloudHere { Air = view.At(way) };
+            return Fill(view, CloudShowers.Now, now, way, lumps, ref here);
+        }
+
+        // The caller holds the interval's gate and supplies a fresh result with Air filled in.
+        private static bool Fill(ConditionsView view, CloudShowers.Map showers, CloudInterval now, Vector3 way, bool lumps, ref CloudHere here)
+        {
             CellRule rule = now?.Rule;
             if (now != null && (now.Foot == Vector3.Zero || rule == null))
                 now = null;
@@ -127,8 +178,8 @@ namespace WeatherSurfaces
             }
 
             here.Cover = Math.Max(Sat(here.Air.Low), sum.Heap);
-            if (beyond > 0f)
-                here.Shower = beyond * CloudShowers.At(view, way);
+            if (beyond > 0f && showers != null && showers.SamePlace(view))
+                here.Shower = beyond * CloudShowers.On(showers, way);
             here.Outflow = sum.Outflow;
             here.OutflowWay = sum.OutflowWay;
             here.Swell = sum.Swells / Math.Max(sum.Weight, 0.35f);

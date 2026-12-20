@@ -127,7 +127,7 @@ namespace WeatherSurfaces
 
         private sealed class NearRays : IDisposable
         {
-            private const int Bins = 192, Late = 4, RainCell = 4;
+            private const int Bins = 192, Late = 4;
             // Read-only inputs to UpdateSubresource and SetShaderResources. The driver copies them on each call.
             private static readonly int[] EmptySums = new int[64], EmptyBins = new int[Bins];
             private static readonly int[] EmptyArgs = { 0, 1, 1, 0, 6, 0, 0, 0 };    // zero groups and rows, six corners per row
@@ -185,7 +185,7 @@ namespace WeatherSurfaces
             private readonly Texture2D[] _rainTex = new Texture2D[6];
             private readonly RenderTargetView[] _rainTo = new RenderTargetView[6];
             private readonly ShaderResourceView[] _rainSee = new ShaderResourceView[6];
-            private readonly int _rainWide, _rainTall;
+            private readonly int _rainWide, _rainTall, _rainCell;
             private readonly string _text;                      // what the shaders are built from
             private OneNumbers _n;
             private int _runs;
@@ -270,8 +270,12 @@ namespace WeatherSurfaces
                 }
                 _numbers = GpuMemory.Made(new Buffer(device, Marshal.SizeOf(typeof(OneNumbers)), ResourceUsage.Default, BindFlags.ConstantBuffer, CpuAccessFlags.None, ResourceOptionFlags.None, 0), "CloudDrawNear.numbers");
 
-                _rainWide = (wide + RainCell - 1) / RainCell;
-                _rainTall = (tall + RainCell - 1) / RainCell;
+                // Rain shafts, dust and drift already average 4x4 jittered walks. Keep
+                // their ray count near 640x360 at 4K, independently of frame rate.
+                // Individual drops and the cloud edge reconstruction stay full size.
+                _rainCell = Sky.WeatherPixelStep(wide, tall) * 2;
+                _rainWide = (wide + _rainCell - 1) / _rainCell;
+                _rainTall = (tall + _rainCell - 1) / _rainCell;
                 for (int n = 0; n < 6; n++)
                     Target(device, _rainWide, _rainTall, n % 3 == 1 ? Format.R32G32B32A32_Float : Format.R16G16B16A16_Float, out _rainTex[n], out _rainTo[n], out _rainSee[n]);
 
@@ -436,7 +440,7 @@ namespace WeatherSurfaces
                     Rule = new Vector4(tolerance, grain, layerTop, pixel),
                     Light = new Vector4(0.8f / sunny, 0.5f, lightning ? 1f : 0f, solid != null ? 1f : 0f),
                     Last = new Vector4(last.Across, last.Down, last.Step, lots ? 1f : 0f),
-                    Rain = new Vector4(rains ? _rainWide : 0f, _rainTall, RainCell, 0f),
+                    Rain = new Vector4(rains ? _rainWide : 0f, _rainTall, _rainCell, 0f),
                     Look = new Vector4(Math.Max(TestNearLooks, 1f), Math.Max(Math.Min(TestNearDummy, 400000f), 0f), TestNearDummyLong, 0f),
                     WasRight = _wasRight,
                     WasUp = _wasUp,

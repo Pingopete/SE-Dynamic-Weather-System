@@ -59,7 +59,7 @@ public static class DomeCheck {
             desc.Usage=ResourceUsage.Staging; desc.BindFlags=BindFlags.None; desc.CpuAccessFlags=CpuAccessFlags.Read;
             var staging = new Texture2D(d,desc);
             var nest = new Buffer(d,45*16,ResourceUsage.Default,BindFlags.ConstantBuffer,CpuAccessFlags.None,ResourceOptionFlags.None,0);
-            var pass = new Buffer(d,4*16,ResourceUsage.Default,BindFlags.ConstantBuffer,CpuAccessFlags.None,ResourceOptionFlags.None,0);
+            var pass = new Buffer(d,5*16,ResourceUsage.Default,BindFlags.ConstantBuffer,CpuAccessFlags.None,ResourceOptionFlags.None,0);
             var input = new Buffer(d,Instances*80,ResourceUsage.Default,BindFlags.ShaderResource,CpuAccessFlags.None,ResourceOptionFlags.BufferStructured,80);
             var srv=new ShaderResourceView(d,input);
             c.VertexShader.SetConstantBuffer(5,nest);c.VertexShader.SetConstantBuffer(6,pass);
@@ -107,7 +107,7 @@ public static class DomeCheck {
                 }
                 c.UpdateSubresource(b,nest);c.UpdateSubresource(cloud,input);
                 for(int start=0;start<(level<2?14:7);start+=7) {
-                    c.UpdateSubresource(new float[]{since,half,reach,N,level,2*half/512,start,0,1,0,0,1,0,0,0,0},pass);
+                    c.UpdateSubresource(new float[]{since,half,reach,N,level,2*half/N,start,0,1,0,0,1,0,0,0,0,0,0,R,0},pass);
                     var old = new byte[8][];
                     for(int version=0;version<2;version++) {
                         c.OutputMerger.SetRenderTargets((DepthStencilView)null,views);
