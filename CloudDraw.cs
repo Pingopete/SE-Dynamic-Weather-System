@@ -91,7 +91,7 @@ namespace WeatherSurfaces
                 // The game moves the camera sixty times a second and the card draws at its own pace: from one picture to the next the camera has gone no step, or one, or two. Reckoned from one picture alone its
                 // speed jumped between nothing and twice what it was. Every photograph of the map taken in a frame `at rest` then began far too near, and in the next frame `at speed` was thrown away again, most
                 // of the map from one picture to the next (16 December, the owner's blocks). So the speed is that of the straight line which fits the camera's places of the last three tenths of a second.
-                double rate = MathHelper.Clamp(speed, 0f, 10f);
+                double rate = Math.Max(0f, speed);
                 f.Seconds = Math.Min(passed, 0.25);
                 f.Rate = rate;
                 f.Jumped = passed > 0.5 || moved.LengthSquared() > 2000.0 * 2000.0;
@@ -383,17 +383,20 @@ namespace WeatherSurfaces
                         return false;
                     _map.Window(f.Width, f.Height);
                     _map.Lens(f.TanY);
-                    // (The photographs ride along with the cloud they show: the wind that carries the weather's maps, which is told for the middle of the nest. The same for all of them.)
-                    Vector3 wind = (Vector3)f.Wind;
                     var view = new MapPlan.View
                     {
                         Camera = f.CameraFromMiddle, Ahead = f.Ahead, Right = f.Right, Upward = f.Upward, Sun = f.Sun,
                         TanX = f.TanX, TanY = f.TanY, Width = f.Width, Height = f.Height, Low = f.Low, Depth = f.Depth,
-                        Time = _clock, Rate = f.Rate, Hidden = 0.0, Fine = 0.0, Wind = at => wind, Blows = 0.0, Tops = null, S3 = null,
-                        Moving = f.Velocity - f.Wind, Slide = WeatherState.DrawSlide, Fixed = WeatherState.DrawFixed * 1000.0, Cut = true,
+                        Time = _clock, WeatherTime = CloudMaps.DrawnClock, Rate = f.Rate, Jumped = f.Jumped,
+                        CameraWind = f.Wind, Moving = f.Velocity - f.Wind, Slide = WeatherState.DrawSlide, Fixed = WeatherState.DrawFixed * 1000.0, Cut = true,
                         FlatFrom = CloudMaps.FlatFrom,
                     };
-                    _map.PlanFrame(f.Context, view, work);
+                    // One snapshot for the batch. Only freshly drawn tiles sample a wind.
+                    using (ConditionsView air = Conditions.Take())
+                    {
+                        view.Air = air;
+                        _map.PlanFrame(f.Context, view, work);
+                    }
                     return _map.Plan.Count > 0;
                 }
                 catch (Exception ex)
@@ -409,7 +412,7 @@ namespace WeatherSurfaces
             // The contract's constants (b8) for this frame.
             private static void Numbers(ref DrawFrame f, double lid)
             {
-                double pace = _mapOn ? _map.Plan.Pace : 0.5, rate = Math.Min(Math.Max(f.Rate, 0.0), 10.0);
+                double pace = _mapOn ? _map.Plan.Pace : 0.5, rate = Math.Max(1.0, f.Rate);
                 double rb = f.Low + 0.2 * f.Depth, h = f.CameraFromMiddle.Length() - rb;
                 Vector3D went = (f.Velocity - f.Wind) * pace, toMiddle = -f.CameraFromMiddle;
                 double w = 2.0 * f.TanY / Math.Max(f.Height, 1);
@@ -430,7 +433,7 @@ namespace WeatherSurfaces
             private static string Tell(ref DrawFrame f, double lid, double mapWork)
             {
                 var inv = CultureInfo.InvariantCulture;
-                string map = _mapOn ? _map.Tell() : Faults.CloudMap.Stopped ? "map: " + Faults.Brief(Faults.CloudMap) : WeatherState.DrawShow == 4 ? "map: off (Show who draws what)" : "map: nothing in view";
+                string map = _mapOn ? _map.Tell() : Faults.CloudMap.Stopped ? "map: " + Faults.Brief(Faults.CloudMap) : WeatherState.DrawShow == 4 ? "map: off (Show who draws what)" : _map != null && _map.Plan.Live ? "map: live rays during time change" : "map: nothing in view";
                 Vector2D ends = DrawContract.Ends(f.Ahead, new Vector3D(_k.CutWent.X, _k.CutWent.Y, _k.CutWent.Z), _k.CutWent.W, -f.CameraFromMiddle, _k.CutBall.W, _k.CutMore.X,
                     _k.CutMore.Y, WeatherState.DrawSlide, WeatherState.DrawFixed * 1000.0, _mapOn);
                 string change = ends.X > 0 ? string.Format(inv, "change straight ahead at {0:0.0} to {1:0.0} km", 0.001 / ends.X, 0.001 / ends.Y) : "near rays draw all of it";

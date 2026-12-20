@@ -116,7 +116,7 @@ namespace WeatherSurfaces
             public double Low, Depth;                   // the slab cloud is looked for in: its floor's radius and its depth
             public double Seconds;                      // since the last frame
             public double Clock;                        // the drawing's own clock, seconds (frames added up; never the wall clock)
-            public double Rate;                         // the weather clock's speed against the game's, at most 10
+            public double Rate;                         // the weather clock's speed against the game's
             public Vector3D Velocity;                   // the camera's own (m/s)
             public Vector3D Wind;                       // the weather's wind in the middle of the view (m/s)
             public bool Jumped;                         // the camera jumped: nothing of the last frame counts

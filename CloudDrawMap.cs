@@ -189,6 +189,7 @@ namespace WeatherSurfaces
         internal void PlanFrame(DeviceContext c, in MapPlan.View view, double work)
         {
             Plan.Plan(view, work);
+            if (Plan.Count == 0 && Plan.ShotCount == 0) return;
             Diag.Draw.At("CloudDrawMap.PlanFrame: handing the plan to the card");
             c.UpdateSubresource(Plan.Leaves, _leaves);
             for (int i = 0; i < Plan.ShotCount; i++) _shotRecords[i] = Plan.Shots[i].Record;

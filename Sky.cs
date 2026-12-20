@@ -5050,7 +5050,7 @@ float4 PSVolumeCopy(VOut i) : SV_Target
                         Low = data.Planet.W, Depth = Math.Max(CloudMaps.SlabHigh - CloudMaps.SlabLow, 1000f),
                         Depth3D = depth, Maps = mapped ? maps : null, MapSettings = mapped ? mapSettings : null, Moved = (Vector3)moved, WasBack = _wasBack,
                     };
-                    CloudDraw.Moves(ref drawing, moved, passed, WeatherState.SpeedNow);
+                    CloudDraw.Moves(ref drawing, moved, passed, CloudMaps.DrawnRate);
                     drawnNew = CloudDraw.Frame(ref drawing, ref data);
                     _context.UpdateSubresource(ref data, _constants);
                     _context.Rasterizer.SetViewport(0, 0, width, height);

@@ -61,11 +61,13 @@ namespace WeatherSurfaces
             public int Width, Height;               // the window, pixels
             public double Low, Depth;               // the low ground's radius and the weather's depth, metres
             public double Time;                     // seconds of the drawing's own clock (Sky.TestPace offline): never the wall clock
-            public double Rate;                     // the weather clock's speed against the game's (growth of cloud), 1 at most 10
+            public double Rate;                     // weather seconds per second of drawing
+            public double? WeatherTime;             // clock used to position the domes (offline geometry tests use Time)
+            public bool Jumped;                     // camera cut or long interruption
+            public Vector3D CameraWind;            // wind already subtracted from Moving
+            public ConditionsView Air;              // borrowed only for the plan, never held by a tile
             public double Hidden;                   // share of the near rays' first rays that hid everything, three frames late
             public double Fine;                     // width of a place in pixels wanted; 0: the plan's own (1.4)
-            public Func<Vector3D, Vector3> Wind;    // the weather's wind at a place on the ball (m/s); null: none
-            public double Blows;                    // where `Wind` is null: how fast the cloud is carried all the same (m/s). A photograph then does not go along with it, and is wrong by as much as it has gone
             public Func<Vector3D, double> Tops;     // how far the highest cloud over a place stands off the ball (m); null: a quarter of the depth
             public Func<Vector3D, double> S3;       // (checks) where the map begins along a line, instead of the plan's own cut; null: the plan's own
             public Vector3D Moving;                 // the camera's velocity less the wind of the weather in the middle of the view (m/s): Vrel
@@ -128,7 +130,8 @@ namespace WeatherSurfaces
             public long Key;
             public Node Node;
             public int TileAt;
-            public double Taken;                // when (the drawing's clock)
+            public double Taken;                // when (the drawing's clock, for cross-fades)
+            public double Weather;              // same instant on the weather clock, for displacement
             public float FlatFrom;
             public Vector3D Ck;                 // the camera then, from the planet's middle
             public Vector3D Wind;               // its own wind, m/s
@@ -154,6 +157,9 @@ namespace WeatherSurfaces
         private long _frame;
         private Vector3D _lastAhead;
         private double _lastTime = double.NaN;
+        private double _weather, _sunTime = double.NaN, _liveUntil = double.NegativeInfinity;
+        private Vector3D _sunStart;
+        public bool Live { get; private set; }
 
         // This frame.
         private View _v;
@@ -368,9 +374,32 @@ namespace WeatherSurfaces
         {
             long t0 = Stopwatch.GetTimestamp();
             Diag.Draw.At("MapPlan.Plan: walk");
+            // Tile RGB already includes the sun. During a time jump, let the existing
+            // adaptive rays cover the whole view until new tiles can agree again.
+            // This spends no rays rebuilding an atlas that will be stale next frame.
+            double weather = v.WeatherTime ?? v.Time;
+            bool clockCut = !double.IsNaN(_lastTime) &&
+                (weather < _weather || weather - _weather > Math.Max(1.0, 10.0 * (v.Time - _lastTime) + 0.25));
+            _weather = weather;
+            if (TimeChanging(v, clockCut))
+            {
+                if (_shots.Count > 0) ForgetShots(false);
+                Live = true;
+                _lastTime = v.Time;
+                Count = ShotCount = BallLeaves = DirectionLeaves = NetLeaves = Walked = 0;
+                Asked = Took = 0;
+                Empty = 1;
+                return;
+            }
+            if (Live)
+            {
+                _liveUntil = v.Time; // also starts the blend back from live rays
+                _lastTime = double.NaN;
+            }
+            Live = false;
             double rp = v.Low + 0.2 * v.Depth;
             if (_nodes.Count > 300000) Forget();
-            else if (_rp != rp && _shots.Count > 0) ForgetBallShots();
+            else if (_rp != rp && _shots.Count > 0) ForgetShots(true);
             _frame++;
             _madeNow = 0; _cut = false; _cutAt = t0 + (long)(Stopwatch.Frequency * MostWalkMs / 1000);
             _v = v;
@@ -417,7 +446,9 @@ namespace WeatherSurfaces
             DirectionLeaves = _want.Count - BallLeaves;
             // The net: three levels coarser than the coarsest wanted, over the whole visible side, also behind the camera.
             int before = _want.Count;
-            if (_over > 0)
+            // Without visible leaves the renderer skips the entire map pass.
+            // Never reserve an atlas slot for pixels it will not write.
+            if (before > 0 && _over > 0)
             {
                 _netLevel = Math.Max(0, (lowest == 99 ? 3 : lowest) - 3);
                 // A few metres over the shell the visible tiles can be tiny. Extending that
@@ -433,13 +464,14 @@ namespace WeatherSurfaces
             else _netLevel = Math.Max(0, _dirLevel - 3);
             int netEnd = Walked;
             int dirNet = Math.Max(0, _dirLevel - 3);
-            for (int f = 0; f < 6 && CanVisit(); f++) NetDirections(NodeOf(KeyOf(true, f, 0, 0, 0)), dirNet);
+            for (int f = 0; before > 0 && f < 6 && CanVisit(); f++) NetDirections(NodeOf(KeyOf(true, f, 0, 0, 0)), dirNet);
             NetLevel = _netLevel;
             NetLeaves = _want.Count - before;
 
             long t1 = Stopwatch.GetTimestamp();
             Diag.Draw.At("MapPlan.Plan: choose");
             Choose(work);
+            _v.Air = null;
             Steer(dt, work);
             long t2 = Stopwatch.GetTimestamp();
             Diag.Draw.At("MapPlan.Plan: records");
@@ -715,7 +747,7 @@ namespace WeatherSurfaces
         private double Judge(Shot s, Node n, bool dirs, double dist, out double good)
         {
             double slid;
-            double age = _v.Time - s.Taken, u = 1.5 * Math.Max(1, _v.Rate), t = Math.Max(dist, 1);
+            double age = _weather - s.Weather, t = Math.Max(dist, 1);
             // (Past cloud that the wind carries, a photograph of directions has gone by as much less as the cloud has gone with it.)
             Vector3D moved = _v.Camera - s.Ck - (dirs ? s.Wind * age : Vector3D.Zero);
             Vector3D line = dirs ? n.N : (n.N * _rp - _v.Camera) / t;
@@ -730,15 +762,18 @@ namespace WeatherSurfaces
                 double d = Vector3D.Dot(s.Sun, _v.Sun);
                 s.SunDegrees = d > 0.9999999 ? 0 : Math.Acos(Math.Max(-1, d)) * 180 / Math.PI;
             }
-            double wrong = ((u + _v.Blows) * age + 0.4 * h * across / t) / (_w * t) + 0.5 * s.SunDegrees;
+            double wrong = (1.5 * age + 0.4 * h * across / t) / (_w * t) + 0.5 * s.SunDegrees;
             // A change of the flat-cloud slider needs new photographs even from a stationary camera in orbit.
             // Keep the old ones until their replacement is ready, with the usual budget and cross-fade.
             if (s.FlatFrom != _v.FlatFrom) wrong = Math.Max(wrong, 8.0);
             if (dirs)
             {
-                double laid = Math.Sqrt(s.LayX * s.LayX + s.LayY * s.LayY), flowed = across / t / n.PlaceAngle;
-                slid = Math.Max(0, flowed - laid);
-                wrong = Math.Max(wrong, 64 * flowed / (2 * (Edge + laid)));
+                // A border reserved ahead buys no space in a reversal. Measure the
+                // actual two signed lookup offsets in the tile's own coordinates.
+                TileTravel(n, moved, t, out double x, out double y);
+                double offset = Math.Max(Math.Abs(x - s.LayX), Math.Abs(y - s.LayY));
+                slid = offset;
+                wrong = Math.Max(wrong, 8 * Math.Max(Math.Abs(x), Math.Abs(y)));
             }
             else slid = (h * across / t + wind) / s.G;
             // Taken when the map began much nearer than it does now (the camera has sped up since): it holds cloud that goes by too fast to be shown from a photograph. Laid on all
@@ -797,6 +832,9 @@ namespace WeatherSurfaces
                 }
                 if (!w.Net) { drawn++; if (up >= 2) empty++; }
                 if (wrong <= Wanted) continue;
+                // Replacing a tile again during the blend drops its older image
+                // immediately. Finish the current fade while the tile is usable.
+                if (good >= 1 && own.Was != null && _v.Time - own.Taken < ComeIn) continue;
                 double age = own != null ? _v.Time - own.Taken : 1e9;
                 // While a leaf has nothing within a level of its own (it is not ripe then, and the near rays draw it), its parent is asked for and not it: that covers four times as
                 // much for the same rays, so the map is whole in a quarter of the time, and each leaf gets its own after that. (The net, which only stands in behind those, waits: an
@@ -876,6 +914,18 @@ namespace WeatherSurfaces
             return PlacesInTile * (1 + 250 * r * Math.Sqrt(r) / 357.5);        // (x to the 0.75)
         }
 
+        // A direction tile is indexed by a view ray, not a point on the planet.
+        // Sample halfway through the weather along that ray. A grazing tile's
+        // centre can miss altogether, in which case use its closest approach.
+        private Vector3D CloudDirection(Vector3D ray, bool dirs)
+        {
+            if (!dirs) return ray;
+            double distance = ThroughWeather(ray, out double enter)
+                ? 0.5 * (enter + WayOut(ray)) : Math.Max(0, -Vector3D.Dot(_v.Camera, ray));
+            Vector3D spot = _v.Camera + ray * distance;
+            return spot.LengthSquared() > 1 ? Vector3D.Normalize(spot) : _up;
+        }
+
         private void Take(Cand c, double cost)
         {
             int tile = NewTile();
@@ -883,18 +933,23 @@ namespace WeatherSurfaces
             Shot old = c.Node.Shot;
             var s = new Shot { Key = c.Key, Node = c.Node, TileAt = tile, Taken = _v.Time, Ck = _v.Camera, Sun = _v.Sun, Seen = _frame };
             s.FlatFrom = _v.FlatFrom;
-            Vector3D at = c.Dirs ? c.Node.N * _rp : c.Node.N * _rp;
-            s.Wind = _v.Wind != null ? (Vector3D)_v.Wind(at) : Vector3D.Zero;
+            s.Weather = _weather;
+            if (_v.Air != null && _v.Air.Weather)
+            {
+                Vector3 way = (Vector3)CloudDirection(c.Node.N, c.Dirs);
+                Condition air = _v.Air.At(way);
+                s.Wind = Conditions.Along(way, air.WindE, air.WindN);
+            }
             s.WindSpeed = s.Wind.Length();
             s.G = c.Dirs ? c.Node.PlaceAngle * c.Dist : Math.PI / 2 * _rp / (Side * (double)(1 << LevelOf(c.Key)));
             if (old != null && Counts(old, c.Node, c.Dirs, c.Dist))
             {
                 // The lattice rides with the wind from photograph to photograph, so the same rays meet the same cloud again.
-                double age = _v.Time - old.Taken, g = c.Dirs ? c.Node.PlaceAngle * c.Dist : Math.PI / 2 * _rp / (Side * (double)(1 << LevelOf(c.Key)));
-                Vector3D ex, ey;
-                Axes(FaceOf(c.Key), c.Node, out ex, out ey);
-                s.WentX = old.WentX + Vector3D.Dot(old.Wind, ex) * age / g;
-                s.WentY = old.WentY + Vector3D.Dot(old.Wind, ey) * age / g;
+                Vector3D shift = old.Wind * (_weather - old.Weather);
+                if (c.Dirs) shift -= _v.Camera - old.Ck;
+                TileTravel(c.Node, shift, c.Dirs ? c.Dist : _rp, out double x, out double y);
+                s.WentX = old.WentX + x;
+                s.WentY = old.WentY + y;
                 s.Was = old;
                 if (old.Was != null) { Free(old.Was); old.Was = null; }
             }
@@ -932,19 +987,22 @@ namespace WeatherSurfaces
         // photograph. Centre its spare border on that lookup halfway to the next shot.
         private void LayAhead(Shot s, Node n, double dist)
         {
-            Vector3D ex, ey;
-            Axes(FaceOf(s.Key), n, out ex, out ey);
-            Vector3D travel = _v.Moving * (0.5 * Pace / (dist * n.PlaceAngle));
-            s.LayX += (float)MathHelper.Clamp(Math.Round(Vector3D.Dot(travel, ex)), -Edge, Edge);
-            s.LayY += (float)MathHelper.Clamp(Math.Round(Vector3D.Dot(travel, ey)), -Edge, Edge);
+            Vector3D relative = _v.Moving;
+            if (_v.Air != null) relative += _v.CameraWind - s.Wind * _v.Rate;
+            TileTravel(n, relative * (0.5 * Pace), dist, out double x, out double y);
+            s.LayX += (float)MathHelper.Clamp(Math.Round(x), 1 - Edge, Edge - 1);
+            s.LayY += (float)MathHelper.Clamp(Math.Round(y), 1 - Edge, Edge - 1);
         }
 
-
-        // Unit directions along the face's two place axes at a node's middle.
-        private static void Axes(int face, Node n, out Vector3D ex, out Vector3D ey)
+        // Differential of MapPlaceOf at the tile centre. The cube's two angle
+        // axes are not orthogonal away from face centres.
+        private static void TileTravel(Node n, Vector3D shift, double distance, out double x, out double y)
         {
-            ex = Vector3D.Normalize(FX[face] - n.N * Vector3D.Dot(FX[face], n.N));
-            ey = Vector3D.Normalize(FY[face] - n.N * Vector3D.Dot(FY[face], n.N));
+            int face = FaceOf(n.Key);
+            double dz = Vector3D.Dot(shift, FZ[face]);
+            double scale = n.Scale / (distance * Vector3D.Dot(n.N, FZ[face]));
+            x = (Vector3D.Dot(shift, FX[face]) - n.A0 * dz) * scale / (1 + n.A0 * n.A0);
+            y = (Vector3D.Dot(shift, FY[face]) - n.B0 * dz) * scale / (1 + n.B0 * n.B0);
         }
 
         private int NewTile()
@@ -1024,7 +1082,7 @@ namespace WeatherSurfaces
             else if (double.IsNaN(n.RipeFrom)) n.RipeFrom = n.RipeSeen == _frame - 1 ? _v.Time : double.NegativeInfinity;
             n.RipeSeen = _frame;
             if (!ripe) { for (int k = first; k < Count; k++) Leaves[k].Ripe = 0; return; }
-            double u = Math.Max(0.02, Math.Min(1, (_v.Time - n.RipeFrom) / RipeIn));
+            double u = Math.Max(0.02, Math.Min(1, (_v.Time - Math.Max(n.RipeFrom, _liveUntil)) / RipeIn));
             if (u < 1) for (int k = first; k < Count; k++) Leaves[k].Ripe *= (float)u;
         }
 
@@ -1032,13 +1090,26 @@ namespace WeatherSurfaces
         {
             s.Seen = _frame;
             double since = _v.Time - s.Taken;
-            if (s.Was != null && since < ComeIn && Count + 2 + reserve <= MostLeaves)
+            if (since < ComeIn && Count + 2 + reserve <= MostLeaves)
             {
-                float w = (float)(since / ComeIn);
-                s.Was.Seen = _frame;
-                Record(ref Leaves[Count++], key, n, s.Was, 1 - w, kind, good);
-                Record(ref Leaves[Count++], key, n, s, w, kind, good);
-                return;
+                // When a coarse tile gives way to four children, keep sampling
+                // that same parent during each child's first fade. It retains
+                // ownership of its slot and may be evicted between frames.
+                Shot prior = s.Was ?? (kind == 0 ? n.Parent?.Shot : null);
+                if (prior != null)
+                {
+                    bool dirs = DirsOf(key);
+                    double dist = dirs ? s.G / n.PlaceAngle : (n.N * _rp - _v.Camera).Length();
+                    double usable = Good(prior, prior.Node, dirs, dist);
+                    if (usable > 0)
+                    {
+                        float before = (float)((1 - since / ComeIn) * usable);
+                        prior.Seen = _frame;
+                        Record(ref Leaves[Count++], key, n, prior, before, prior == s.Was ? kind : 2, good);
+                        Record(ref Leaves[Count++], key, n, s, 1 - before, kind, good);
+                        return;
+                    }
+                }
             }
             if (s.Was != null && since >= ComeIn) { Free(s.Was); s.Was = null; }
             Record(ref Leaves[Count++], key, n, s, 1f, kind, good);
@@ -1078,14 +1149,14 @@ namespace WeatherSurfaces
             m.LayY = s.LayY;
             m.From = (Vector3)(_v.Camera - s.Ck);
             m.Weight = weight;
-            m.Blown = (Vector3)(s.Wind * age);
+            Vector3D blown = s.Wind * (_weather - s.Weather);
+            m.Blown = (Vector3)blown;
             m.TileAt = (uint)s.TileAt;
             m.ShotLevel = (uint)pl;
             m.Age = (float)age;
             // The cut as places, seen from the camera now (the photograph's own wind carried along): 1000/S, as halves.
             if (_v.Cut)
             {
-                Vector3D blown = s.Wind * age;
                 float Inv(int i) { double l = (s.Ends[i] + blown - _v.Camera).Length(); return (float)(1000 / Math.Max(l, 1)); }
                 m.Cut01 = Halves(Inv(0), Inv(1));
                 m.Cut23 = Halves(Inv(2), Inv(3));
@@ -1119,16 +1190,31 @@ namespace WeatherSurfaces
 
         [StructLayout(LayoutKind.Explicit)] private struct Bits { [FieldOffset(0)] public float F; [FieldOffset(0)] public uint U; }
 
+        // The first half-degree of error is already a quarter pixel in Judge.
+        // Measure it across a fade, so small repeated sun steps count too.
+        private bool TimeChanging(in View v, bool clockCut)
+        {
+            bool turned = !double.IsNaN(_sunTime) && (v.Sun - _sunStart).LengthSquared() > 0.000076154;
+            if (turned || double.IsNaN(_sunTime) || v.Time - _sunTime >= RipeIn || v.Time < _sunTime)
+            {
+                _sunStart = v.Sun;
+                _sunTime = v.Time;
+            }
+            if (v.Rate > 10 || turned || clockCut || (v.Jumped && _shots.Count > 0))
+                _liveUntil = v.Time + RipeIn;
+            return v.Time < _liveUntil;
+        }
+
         // A step in CloudMaps.Slab can move the sphere. Ball photographs store distances from
         // that sphere, so PSFar cannot read them after it moves. Direction photographs use
         // distances from the camera. Keep those and the trees, whose geometry is on a unit sphere.
-        private void ForgetBallShots()
+        private void ForgetShots(bool ballOnly)
         {
             // Before Choose, the sorting scratch space is free for all Tiles keys.
             int count = 0;
             foreach (Shot s in _shots.Values)
             {
-                if (DirsOf(s.Key)) continue;
+                if (ballOnly && DirsOf(s.Key)) continue;
                 _sortKeys[count++] = s.Key;
                 s.Node.Shot = null;
                 Free(s);
@@ -1149,6 +1235,9 @@ namespace WeatherSurfaces
             _lastTime = double.NaN;
             _fineAuto = 2.8;
             _dirLevel = -1;
+            _sunTime = double.NaN;
+            _liveUntil = double.NegativeInfinity;
+            Live = false;
         }
 
 
@@ -1285,6 +1374,72 @@ namespace WeatherSurfaces
             var expired = new MapPlan { _cutAt = 0, Walked = 32 };
             Must(!expired.CanVisit() && expired.Cuts == 1, "deadline stops even a cached walk");
 
+            Must(upwardPlan.Count != 0 || upwardPlan.ShotCount == 0, "no unwritten reserve tiles in a near-only view");
+
+            foreach (double height in new[] { -900.0, 34000.0 })
+            {
+                var timePlan = new MapPlan();
+                View v = StockView(height, height > 0 ? -90 : 1, 0, true);
+                v.Fine = 2.8;
+                v.Moving = Vector3D.Zero;
+                v.WeatherTime = 100;
+                timePlan.Plan(v, 200000);
+                Must(timePlan.Stored > 0 && timePlan.Count > 0, "cached view before a jump at " + height);
+                v.Time += 0.02;
+                v.Sun = -v.Sun;
+                timePlan.Plan(v, 200000);
+                Must(timePlan.Live && timePlan.Stored == 0 && timePlan.Count == 0 && timePlan.ShotCount == 0,
+                    "a sun jump leaves no previous lighting at " + height);
+                v.Time += 0.1;
+                timePlan.Plan(v, 200000);
+                Must(timePlan.Live, "hold live rays through a short gap between sun steps");
+                v.Time += 0.3;
+                timePlan.Plan(v, 200000);
+                Must(!timePlan.Live && timePlan.Stored > 0, "resume the cache after the sun settles");
+                for (int i = 0; i < timePlan.Count; i++)
+                    Must(timePlan.Leaves[i].Age == 0 && timePlan.Leaves[i].Ripe <= 0.021f, "fresh tiles fade in after the jump");
+                v.Rate = 120;
+                v.Time += 0.02;
+                timePlan.Plan(v, 200000);
+                Must(timePlan.Live && timePlan.Stored == 0 && timePlan.ShotCount == 0, "accelerated weather spends no atlas rays");
+                v.Rate = 1;
+                v.Time += 0.02;
+                v.WeatherTime += 2.4;
+                timePlan.Plan(v, 200000);
+                Must(timePlan.Live, "last fast clock step after slowing down");
+                v.Time += 0.3;
+                v.WeatherTime += 0.3;
+                timePlan.Plan(v, 200000);
+                Must(!timePlan.Live && timePlan.Stored > 0, "normal weather rebuilds a fresh cache");
+                v.Time += 0.02;
+                v.WeatherTime += 5;
+                timePlan.Plan(v, 200000);
+                Must(timePlan.Live && timePlan.Stored == 0, "weather clock jump independent of reported speed");
+            }
+
+            var parked = new MapPlan { _weather = 12, _v = new View { Time = 10 }, _rp = 61140, _fine = 2, _w = 0.001 };
+            Node edgeTile = parked.Kid(parked.NodeOf(KeyOf(true, 4, 4, 15, 0)), 1);
+            var parkedShot = new Shot { Key = edgeTile.Key, Node = edgeTile, Weather = 12, Taken = 8, Wind = new Vector3D(12, 0, 0) };
+            MapLeaf held = default;
+            parked.Record(ref held, edgeTile.Key, edgeTile, parkedShot, 1, 0);
+            Must(held.Blown == Vector3.Zero && held.Age == 2, "paused weather holds the cloud while the drawing clock advances");
+            parked._weather += 0.5;
+            parked.Record(ref held, edgeTile.Key, edgeTile, parkedShot, 1, 0);
+            Must(held.Blown.X == 6, "only elapsed weather seconds carry the cloud");
+            Vector3D shift = new Vector3D(0.5, -0.2, 0.1);
+            TileTravel(edgeTile, shift, 10000, out double travelX, out double travelY);
+            PlaceOf(4, edgeTile.A0, edgeTile.B0, edgeTile.Scale, edgeTile.N, 1, edgeTile.N + shift / 10000,
+                out double edgeX, out double edgeY);
+            Must(Math.Abs(travelX - (edgeX - 32)) < 0.0001 && Math.Abs(travelY - (edgeY - 32)) < 0.0001,
+                "signed travel near a cube corner agrees with the shader lookup");
+            Node coarse = edgeTile.Parent;
+            coarse.Shot = new Shot { Key = coarse.Key, Node = coarse, Weather = 12.5, Taken = 9, TileAt = 4 };
+            parkedShot.Taken = 10 - 0.5 * ComeIn;
+            parkedShot.G = edgeTile.PlaceAngle * 10000;
+            parked.Put(edgeTile.Key, edgeTile, parkedShot, 0, 1);
+            Must(parked.Count == 2 && parked.Leaves[0].TileAt == 4 && Math.Abs(parked.Leaves[0].Weight - 0.5f) < 0.0001f
+                && parked.Leaves[0].Weight + parked.Leaves[1].Weight == 1, "halfway through refinement the parent still contributes half");
+
             // A stationary camera in orbit sees both the planet and its rim. Move only the
             // slab ceiling by one stock step, then leave it still for another frame.
             var slab = new MapPlan();
@@ -1316,7 +1471,7 @@ namespace WeatherSurfaces
             {
                 Node child = crowded.Kid(parent, k);
                 var old = new Shot { Key = child.Key, Node = child, TileAt = k + 4, Taken = -1 };
-                child.Shot = new Shot { Key = child.Key, Node = child, TileAt = k, Was = old };
+                child.Shot = new Shot { Key = child.Key, Node = child, TileAt = k, Was = old, G = child.PlaceAngle * 10000 };
             }
             var blank = new Want { Node = new Node() };
             for (int room = 4; room <= 8; room++)

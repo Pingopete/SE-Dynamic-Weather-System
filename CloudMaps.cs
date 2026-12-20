@@ -186,6 +186,9 @@ namespace WeatherSurfaces
 
         /// <summary>True when there are maps to be read: all five squares have been drawn since the last Release.</summary>
         public static bool Ready => _good;
+        // The same instant that positioned the domes, including held weather.
+        internal static double DrawnClock => _clock;
+        internal static float DrawnRate { get; private set; }
 
         /// <summary>The heights the cloud's slab goes between, metres over the low ground: the lowest base there is on the planet and the highest top, with their edges, held still for as long as they will do (the light volume is laid out between them).</summary>
         public static float SlabLow, SlabHigh;
@@ -283,6 +286,7 @@ namespace WeatherSurfaces
 
                 double before = _clock;
                 _clock = view.Clock;
+                DrawnRate = (float)view.Rate;
                 Big = big;
                 BaseHere = view.At(foot).Base;
                 float held = _baseRef;

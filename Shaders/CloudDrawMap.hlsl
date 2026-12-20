@@ -180,8 +180,11 @@ MapFarOut PSFar(MapV i)
     // Looked up by the cloud's own place (4.1): its middle distance where the line meets the ball, then the photograph
     // at the place that cloud stood when it was taken, carried by the wind since. One round is enough.
     bool any;
-    float2 here = dirs ? MapPlace(l, d) - float2(l.layX, l.layY) + 4.0 : MapPlace(l, d * tb) - float2(l.layX, l.layY) + 4.0;
-    float begins = MapEnds(l, here - 4.0).x;
+    // MapLine evaluates the cut at the ray, including its sampling offset.
+    // Subtract that offset only when going back to texture coordinates.
+    float2 ray = MapPlace(l, dirs ? d : d * tb);
+    float begins = MapEnds(l, ray).x;
+    float2 here = ray - float2(l.layX, l.layY) + 4.0;
     float s = MapMiddle(l, here, 0.0, any);
     // Where the line meets no cloud at the ball, an outline may still slide over it: the distance of the cloud round about
     // (the second smaller copy, 4 x 4 places) says how far that outline has slid.
@@ -219,7 +222,7 @@ MapCutOut PSCut(MapV i)
     if (l.ripe <= 0.0 || !MapPixel(l, at, MapWindow.xy, d, tb, c, w))
         discard;
     // 1/S3 and 1/S1 at the photograph's four corners, between them by the place (as places, carried with the photograph).
-    float2 ends = MapEnds(l, MapPlace(l, MapDirs(l) ? d : d * tb) - float2(l.layX, l.layY));
+    float2 ends = MapEnds(l, MapPlace(l, MapDirs(l) ? d : d * tb));
     MapCutOut o;
     o.cut = w * float4(ends, l.ripe, 1.0);
     o.most = float4(ends, -ends);
