@@ -21,7 +21,7 @@ namespace WeatherSurfaces
     /// Shaders\CloudShape.hlsl reads them). They are drawn from the domes of the cells (CloudCells.cs), which are carried on and
     /// grown from frame to frame by the card itself.
     ///
-    /// The smallest square is drawn every other frame, or every fourth in steady views. The others take turns in between.
+    /// The smallest square is drawn every other frame, or every fourth or eighth in steady views. The others take turns in between.
     /// Older squares are read where the wind has carried them since. Fast weather can force extra draws.
     ///
     /// Render thread only. An error is the caller's to catch (Faults.cs); Release lets go of everything.
@@ -78,6 +78,12 @@ namespace WeatherSurfaces
                         Format = format, Dimension = ShaderResourceViewDimension.Texture2DArray,
                         Texture2DArray = { ArraySize = 1, FirstArraySlice = 0, MipLevels = 1, MostDetailedMip = m },
                     });
+            }
+
+            public void PublishFine(DeviceContext context, Layers combined)
+            {
+                for (int i = 0; i < FineLayers; i++)
+                    context.CopySubresourceRegion(_texture, i, null, combined._texture, i);
             }
 
             public void Dispose()
@@ -183,6 +189,15 @@ namespace WeatherSurfaces
         private static Vector4 _mapEye;
         private static float _fineHeight, _fineOutward, _fineTrail, _fineLift;
         private static long _fineInterval, _fineEven;
+        // At rest borrow the last outer turn for half of the next fine draw.
+        // Neither the slices nor their MAX-blended metadata are visible until complete.
+        private static Layers _fineWork;
+        private static RasterizerState _clipped;
+        private static Square _prepared;
+        private static float _preparedSince, _preparedAbove;
+        private static double _published, _preparedRate;
+        private static bool _pending, _idleSix;
+        internal static int PublishedPairs { get; private set; }
         private static bool _good;
 
         /// <summary>True when there are maps to be read: all five squares have been drawn since the last Release.</summary>
@@ -247,12 +262,19 @@ namespace WeatherSurfaces
         // Keep the outer turns and the once-per-cycle refresh. Skip the mid-cycle
         // rebuild only for a steady view with spare time before the 100 ms age cap.
         // Measure motion since the last actual draw, including vertical motion.
-        internal static bool CanReuseFine(int turn, bool same, double age, double rate, float moveSquared, float half)
+        internal static bool CanReuseFine(int turn, bool same, double age, double rate, float moveSquared, float half, double preparation = 0)
         {
             bool middle = turn == 4;
             float limit = (middle ? 0.5f : 1f) * half / Texels;
-            return (middle || (turn & 3) == 2) && same && age >= 0.0 && age <= (middle ? 0.065 : 0.1)
+            return (middle || (turn & 3) == 2) && same && age >= 0.0 && age <= 0.1
+                && (!middle || age - preparation <= 0.065)
                 && rate >= 0.0 && rate <= 1.001 && moveSquared <= limit * limit;
+        }
+
+        internal static bool CanSplitFine(int turn, bool previous, bool same, double dt, double rate, float moved)
+        {
+            return previous && same && (turn == 7 || turn == 0) && dt >= 0 && dt <= 0.025 &&
+                rate >= 0 && rate <= 1.001 && moved == 0f;
         }
 
         // ---- each frame -----------------------------------------------------------------------------------------------
@@ -308,17 +330,23 @@ namespace WeatherSurfaces
                 _turn = (_turn + 1) % (2 * (Levels - 1));
                 int due = (_turn & 1) == 0 ? 0 : _turn / 2 + 1;
                 _outward = CloudLooks.On ? CloudLooks.Put(Nest, 22, view.Depth) : Bare(view.Depth);
-                bool reused = false;
-                if (due == 0 && !all && Squares[0].Good && _clock >= before)
+                bool reused = false, prepare = false, finish = false;
+                if ((due == 0 || _turn == 7) && !all && Squares[0].Good && _clock >= before)
                 {
                     bool same = _fineInterval == _shown.Number && _fineEven == _evenOf && _fineOutward == _outward
                         && _fineTrail == trail && _fineLift == groundLift;
                     float climb = height - _fineHeight;
                     float moved = (foot - _fineFoot).LengthSquared() * view.LowGround * view.LowGround + climb * climb;
-                    reused = CanReuseFine(_turn, same, _clock - Squares[0].Drawn, view.Rate, moved, half);
+                    reused = CanReuseFine(_turn, same, _clock - Squares[0].Drawn, view.Rate, moved, half,
+                        _published - Squares[0].Drawn);
                     if (reused)
                         due = -1;
+                    prepare = _turn == 7 && CanSplitFine(_turn, _idleSix, same, _clock - before, view.Rate, moved);
+                    finish = _turn == 0 && _prepared.Drawn == before && _preparedRate == view.Rate &&
+                        CanSplitFine(_turn, _pending, same, _clock - before, view.Rate, moved);
                 }
+                _idleSix = _turn == 6 && reused;
+                _pending = false;
                 uint draw = 0u;
                 for (int level = 0; level < Levels; level++)
                 {
@@ -326,6 +354,11 @@ namespace WeatherSurfaces
                     if (!(all || level == due || !Squares[level].Good || Math.Abs(_clock - Squares[level].Drawn) > 10.0))
                         continue;
                     draw |= 1u << level;
+                    if (level == 0 && finish)
+                    {
+                        Squares[0] = _prepared;
+                        continue;
+                    }
                     Place(ref Squares[level], foot, half * (1 << level), view, all && !_good || other);
                     Squares[level].Drawn = _clock;
                     Squares[level].Top = Math.Max((_shown.Tops[level] + _shown.TopsGrow[level] * since) * 1.04f + _outward + 40f * big, 0.12f * view.Depth);
@@ -333,6 +366,7 @@ namespace WeatherSurfaces
 
                 if ((draw & 1u) != 0)
                 {
+                    _published = _clock;
                     _fineFoot = foot;
                     _fineHeight = height;
                     _fineInterval = _shown.Number;
@@ -342,11 +376,33 @@ namespace WeatherSurfaces
                     _fineLift = groundLift;
                 }
                 if (PerfTrace.On)
-                    PerfTrace.Put("map_policy", "flat_scale,flat_off,reused_l0,age_weather_s",
-                        flat, FlatFadeOff(flat) ? 1 : 0, reused ? 1 : 0, Math.Max(0.0, _clock - Squares[0].Drawn));
+                    PerfTrace.Put("map_policy", "flat_scale,flat_off,reused_l0,age_weather_s,split_half",
+                        flat, FlatFadeOff(flat) ? 1 : 0, reused ? 1 : 0, Math.Max(0.0, _clock - Squares[0].Drawn),
+                        finish ? 2 : prepare && (draw & 1u) == 0 ? 1 : 0);
 
+                if (prepare && (draw & 1u) == 0)
+                {
+                    _prepared = Squares[0];
+                    Place(ref _prepared, foot, half, view, false);
+                    _prepared.Drawn = _clock;
+                    _prepared.Top = Math.Max((_shown.Tops[0] + _shown.TopsGrow[0] * since) * 1.04f + _outward + 40f * big, 0.12f * view.Depth);
+                    _preparedSince = since;
+                    _preparedAbove = _above;
+                    _preparedRate = view.Rate;
+                    Square visible = Squares[0];
+                    try
+                    {
+                        Squares[0] = _prepared;
+                        PutNest(context, view, big, before, fade);
+                        BindMapInputs(context, ground);
+                        DrawDomes(context, view, 0, since, groundLift, trail, 1);
+                        GpuTime.Detail(context, "domes L0 first half");
+                        _pending = true;
+                    }
+                    finally { Squares[0] = visible; }
+                }
                 PutNest(context, view, big, before, fade);
-                Draw(context, view, since, draw, ground, groundLift, trail);
+                Draw(context, view, since, draw, ground, groundLift, trail, finish);
                 return _good = true;
             }
         }
@@ -558,7 +614,7 @@ namespace WeatherSurfaces
         private static int SliceFirst(int level) => level < FineSquares ? level * FineLayers : FineSquares * (FineLayers - SliceLayers) + level * SliceLayers;
         private static int SliceCount(int level) => level < FineSquares ? FineLayers : SliceLayers;
 
-        private static void PutPass(DeviceContext context, ConditionsView view, int level, float since, int texels, float groundLift, float trail, int from = 0)
+        private static void PutPass(DeviceContext context, ConditionsView view, int level, float since, int texels, float groundLift, float trail, int from = 0, bool prepared = false)
         {
             float half = _half * (1 << level), texel = 2f * half / Texels, depth = view.Depth, margin = Math.Max(8f * half / Texels, 1.15f * _outward) + 10f;
             ref Square q = ref Squares[level];
@@ -567,7 +623,7 @@ namespace WeatherSurfaces
             lean = lean.LengthSquared() > 1e-4f ? Vector2.Normalize(lean) : new Vector2(1f, 0f);
             var data = new PassData
             {
-                X = new Vector4(since, half, margin, texels), Y = new Vector4(level, texel, from, _above), S = new Vector4(lean.X, lean.Y, trail, groundLift),
+                X = new Vector4(since, half, margin, texels), Y = new Vector4(level, texel, from, prepared ? _preparedAbove : _above), S = new Vector4(lean.X, lean.Y, trail, groundLift),
                 Eye = _mapEye,
                 E = new Vector4(_shown.Reach[0], _shown.Reach[1], 0.3f * 0.16f * depth, 0.3f * 0.45f * depth),
             };
@@ -615,14 +671,48 @@ namespace WeatherSurfaces
         private static readonly string[] SheetLabels = { "sheets L0", "sheets L1", "sheets L2", "sheets L3", "sheets L4" };
         private static readonly string[] SpanLabels = { "spans L0", "spans L1", "spans L2", "spans L3", "spans L4" };
 
-        private static void Draw(DeviceContext context, ConditionsView view, float since, uint draw, ShaderResourceView ground, float groundLift, float trail)
+        // A split uses exactly the original viewport, including SV_Position. Clip
+        // both height passes to the same half, clearing each target only once.
+        private static void DrawDomes(DeviceContext context, ConditionsView view, int level, float since, float groundLift, float trail, int part)
         {
-            if (PerfTrace.On)
+            bool split = part != 0;
+            Layers output = split ? _fineWork : _slices;
+            int first = SliceFirst(level), what = SliceCount(level) - 1;
+            var targets = DomeTargets;
+            targets[SliceLayers - 1] = output.Targets[first + what];
+            if (part != 2)
+                context.ClearRenderTargetView(targets[SliceLayers - 1], new RawColor4(0f, 0f, 0f, 0f));
+            context.OutputMerger.SetBlendState(_most);
+            if (split)
             {
-                PerfTrace.Put("maps", "level_mask,domes,swells,anvils,half_m,cell_build_ms", draw, _shown.DomeCount,
-                    _shown.SwellCount, _shown.AnvilCount, _half, CloudCells.TookMs);
-                GpuTime.Detail(context, "map inputs");
+                context.Rasterizer.State = _clipped;
+                context.Rasterizer.SetScissorRectangle((part - 1) * (Texels / 2), 0, part * (Texels / 2), Texels);
             }
+            float nothing = -4000f * view.Depth / CellRule.StockDepth;
+            for (int from = 0; from < what; from += SliceLayers - 1)
+            {
+                PutPass(context, view, level, since, Texels, groundLift, trail, from, split);
+                Array.Copy(output.Targets, first + from, targets, 0, SliceLayers - 1);
+                if (part != 2)
+                    for (int n = 0; n < SliceLayers - 1; n++)
+                        context.ClearRenderTargetView(targets[n], new RawColor4(nothing, nothing, nothing, nothing));
+                Into(context, Texels, targets);
+                Squared(context, _vsDomes, _psDomes, 46, _shown.Domes, _shown.DomeCount);
+            }
+            if (split)
+            {
+                context.OutputMerger.SetRenderTargets((RenderTargetView)null);
+                context.Rasterizer.State = _flat;
+                if (part == 2)
+                {
+                    _fineWork.PublishFine(context, _slices);
+                    PublishedPairs++;
+                }
+            }
+        }
+
+        private static void BindMapInputs(DeviceContext context, ShaderResourceView ground)
+        {
             Unbind(context.PixelShader);
             context.InputAssembler.InputLayout = null;
             context.Rasterizer.State = _flat;
@@ -633,26 +723,24 @@ namespace WeatherSurfaces
             ConditionsCard.Bind(context.PixelShader);
             context.PixelShader.SetShaderResource(9, ground);
             context.PixelShader.SetShaderResource(59, _veilView);
-            float nothing = -4000f * view.Depth / CellRule.StockDepth;
+        }
+
+        private static void Draw(DeviceContext context, ConditionsView view, float now, uint draw, ShaderResourceView ground, float groundLift, float trail, bool finish)
+        {
+            if (PerfTrace.On)
+            {
+                PerfTrace.Put("maps", "level_mask,domes,swells,anvils,half_m,cell_build_ms", draw, _shown.DomeCount,
+                    _shown.SwellCount, _shown.AnvilCount, _half, CloudCells.TookMs);
+                GpuTime.Detail(context, "map inputs");
+            }
+            BindMapInputs(context, ground);
             for (int level = 0; level < Levels; level++)
             {
                 if ((draw >> level & 1u) == 0u)
                     continue;
-                // The domes: the greatest of them all, in eight pictures at once; the nearest squares have twice as many heights and are gone over twice.
-                int first = SliceFirst(level), what = SliceCount(level) - 1;
-                var targets = DomeTargets;
-                targets[SliceLayers - 1] = _slices.Targets[first + what];
-                context.ClearRenderTargetView(targets[SliceLayers - 1], new RawColor4(0f, 0f, 0f, 0f));
-                context.OutputMerger.SetBlendState(_most);
-                for (int from = 0; from < what; from += SliceLayers - 1)
-                {
-                    PutPass(context, view, level, since, Texels, groundLift, trail, from);
-                    Array.Copy(_slices.Targets, first + from, targets, 0, SliceLayers - 1);
-                    for (int n = 0; n < SliceLayers - 1; n++)
-                        context.ClearRenderTargetView(targets[n], new RawColor4(nothing, nothing, nothing, nothing));
-                    Into(context, Texels, targets);
-                    Squared(context, _vsDomes, _psDomes, 46, _shown.Domes, _shown.DomeCount);
-                }
+                bool completing = level == 0 && finish;
+                float since = completing ? _preparedSince : now;
+                DrawDomes(context, view, level, since, groundLift, trail, completing ? 2 : 0);
 
                 GpuTime.Detail(context, DomeLabels[level]);
                 // The swells of the even sheet, and where the base hangs lower: added up.
@@ -695,6 +783,7 @@ namespace WeatherSurfaces
             {
                 if ((draw >> level & 1u) == 0u)
                     continue;
+                float since = level == 0 && finish ? _preparedSince : now;
                 PutPass(context, view, level, since, SpanTexels, groundLift, trail);
                 Into(context, SpanTexels, _spanWork.Targets[0]);
                 Full(context, _psSpan);
@@ -838,6 +927,8 @@ namespace WeatherSurfaces
                 blend.RenderTarget[0] = new RenderTargetBlendDescription(true, BlendOption.One, BlendOption.One, BlendOperation.Add, BlendOption.One, BlendOption.One, BlendOperation.Add, ColorWriteMaskFlags.All);
                 _add = new BlendState(device, blend);
                 _flat = new RasterizerState(device, new RasterizerStateDescription { CullMode = CullMode.None, FillMode = FillMode.Solid, IsDepthClipEnabled = false });
+                _clipped = new RasterizerState(device, new RasterizerStateDescription { CullMode = CullMode.None, FillMode = FillMode.Solid, IsDepthClipEnabled = false, IsScissorEnabled = true });
+                _fineWork = new Layers(device, Texels, FineLayers, 1, Format.R16G16B16A16_Float);
                 _nest = GpuMemory.Made(new Buffer(device, 16 * NestNumbers, ResourceUsage.Default, BindFlags.ConstantBuffer, CpuAccessFlags.None, ResourceOptionFlags.None, 0), "CloudMaps.nest");
                 _pass = GpuMemory.Made(new Buffer(device, sizeof(PassData), ResourceUsage.Default, BindFlags.ConstantBuffer, CpuAccessFlags.None, ResourceOptionFlags.None, 0), "CloudMaps.pass");
                 _slices = new Layers(device, Texels, SliceFirst(Levels), 1, Format.R16G16B16A16_Float);
@@ -871,6 +962,8 @@ namespace WeatherSurfaces
         public static void Release()
         {
             _good = false;
+            _pending = _idleSix = false;
+            _published = 0;
             _evenOf = -1;
             _half = 0f;
             SlabLow = SlabHigh = BaseHigh = BaseHere = 0f;
@@ -880,6 +973,7 @@ namespace WeatherSurfaces
             Array.Clear(DomeTargets, 0, DomeTargets.Length);
             Array.Clear(FloorTargets, 0, FloorTargets.Length);
             Dispose(ref _shown); Dispose(ref _next);
+            Dispose(ref _fineWork); Dispose(ref _clipped);
             Dispose(ref _slices); Dispose(ref _floor); Dispose(ref _high); Dispose(ref _highSum); Dispose(ref _swell); Dispose(ref _span); Dispose(ref _spanWork);
             Dispose(ref _evenView); Dispose(ref _even); Dispose(ref _veilView); Dispose(ref _veil);
             Dispose(ref _vsDomes); Dispose(ref _vsSwells); Dispose(ref _vsFull);

@@ -72,6 +72,11 @@ async function test() {
         compared.includes("Mean map GPU time 2.000 ms across 2 measured frames"), "timed reuse included, missing timer excluded");
     check(compared.includes("Flat far cloud 1x, 2x (fade off), L0 rebuilds skipped 2") &&
         reused.samples.get("s      L0 weather age").p50 === 0.05 && !format(split).includes("L0 rebuilds skipped"), "optional map policy");
+    const staged = await run([header, row(1, "frame", "f", 12), row(2, "frame", "f", 13),
+        row(1, "map_policy", policy + ",split_half", 2, 1, 0, 0.08, 1),
+        row(2, "map_policy", policy + ",split_half", 2, 1, 0, 0.01, 2)]);
+    check(format(staged).includes("Split L0 preparations 1, publications 1") &&
+        !format(reuse).includes("Split L0"), "split refresh timestamps and legacy rows");
     let rejected = false;
     try { await run(["wrong file"]); } catch { rejected = true; }
     check(rejected, "header validation");

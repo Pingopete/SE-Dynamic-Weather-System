@@ -1539,6 +1539,19 @@ namespace WeatherSurfaces
                 if (CloudMaps.CanReuseFine(turn, true, 0.05, 1.0, 0f, 3200f))
                     reuseMask |= 1 << turn;
             Must(reuseMask == ((1 << 2) | (1 << 4) | (1 << 6)), "steady cadence preserves turn zero and outer updates");
+            Must(CloudMaps.CanSplitFine(7, true, true, 0.0125, 1, 0f) &&
+                CloudMaps.CanSplitFine(0, true, true, 0.025, 1, 0f) &&
+                !CloudMaps.CanSplitFine(0, false, true, 0.0125, 1, 0f) &&
+                !CloudMaps.CanSplitFine(0, true, false, 0.0125, 1, 0f) &&
+                !CloudMaps.CanSplitFine(0, true, true, -0.01, 1, 0f) &&
+                !CloudMaps.CanSplitFine(0, true, true, 0.026, 1, 0f) &&
+                !CloudMaps.CanSplitFine(7, true, true, 0.0125, 5, 0f) &&
+                !CloudMaps.CanSplitFine(0, true, true, 0.0125, 1, 0.001f) &&
+                !CloudMaps.CanSplitFine(1, true, true, 0.0125, 1, 0f),
+                "split only on turns seven and zero with matching inputs and a short forward step");
+            Must(CloudMaps.CanReuseFine(4, true, 0.075, 1, 0f, 3200f, 0.015) &&
+                !CloudMaps.CanReuseFine(6, true, 0.101, 1, 0f, 3200f, 0.015),
+                "midpoint cadence follows publication while the age limit includes both halves");
             Must(CloudMaps.CanReuseFine(4, true, 0.065, 1.0, 3.125f * 3.125f, 3200f) &&
                 !CloudMaps.CanReuseFine(4, true, 0.066, 1.0, 0f, 3200f) &&
                 !CloudMaps.CanReuseFine(4, true, 0.05, 1.0, 10f, 3200f) &&

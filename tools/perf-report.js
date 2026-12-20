@@ -12,7 +12,7 @@ function section(label, occurrence) {
     return {
         label, occurrence, n: 0, hitches: 0, gcHitches: 0, gcSamples: 0, gc: [0, 0, 0],
         gpu: new Set(), missing: new Set(), missingEvents: 0, gaps: new Map(), cuts: new Set(), limits: new Set(), maps: new Map(),
-        reused: new Set(), flat: new Set(), reusedL0: new Set(),
+        reused: new Set(), flat: new Set(), reusedL0: new Set(), preparedL0: new Set(), completedL0: new Set(),
         samples: new Map(), config: new Set(), timings: new Map(), slowest: new Map()
     };
 }
@@ -160,13 +160,15 @@ async function analyse(read) {
                 sample(g, "Count  domes", b);
                 break;
             case "map_policy": {
-                const age = numeric(row[8]);
-                if (!(a >= 0.25 && a <= 2) || ![0, 1].includes(b) || ![0, 1].includes(c) || !(age >= 0)) {
+                const age = numeric(row[8]), part = row[9] === "" ? 0 : numeric(row[9]);
+                if (!(a >= 0.25 && a <= 2) || ![0, 1].includes(b) || ![0, 1].includes(c) || !(age >= 0) || ![0, 1, 2].includes(part)) {
                     result.bad++;
                     break;
                 }
                 g.flat.add(a + "x" + (b ? " (fade off)" : ""));
                 if (c) g.reusedL0.add(id);
+                if (part === 1) g.preparedL0.add(id);
+                if (part === 2) g.completedL0.add(id);
                 sample(g, "s      L0 weather age", age);
                 break;
             }
@@ -249,6 +251,8 @@ function format(current, before) {
         if (map) out.push("  Mean map GPU time " + (map.sum / map.n).toFixed(3) + " ms across " + map.n + " measured frames including reuse");
         if (g.flat.size) out.push("  Flat far cloud " + [...g.flat].slice(0, 6).join(", ") + (g.flat.size > 6 ? ", ..." : "") +
             ", L0 rebuilds skipped " + g.reusedL0.size);
+        if (g.preparedL0.size || g.completedL0.size) out.push("  Split L0 preparations " + g.preparedL0.size +
+            ", publications " + g.completedL0.size);
         if (g.config.size) out.push("  " + [...g.config].slice(0, 6).join(" | ") + (g.config.size > 6 ? " | additional settings" : ""));
         const gaps = [...g.gaps].sort((a, b) => b[1].size - a[1].size).slice(0, 5);
         if (gaps.length) out.push("  Most frequent gaps by affected frame  " + gaps.map(([key, ids]) => key + " (" + ids.size + ")").join(", "));

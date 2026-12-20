@@ -1,9 +1,13 @@
 # Compare the actual VSDomes/PSDomes outputs on WARP with a previous build.
 # The coverage probe replaces the pixel shader only to count rasterized test pixels.
 # Use -PixelOnly for changes inside PSDomes that keep the same vertex coverage.
+# Use -SplitAcrossFrames to compare one full draw with two scissored draws at the
+# same weather instant. In this mode -After defaults to the same DLL as -Before.
 param([Parameter(Mandatory=$true)][string]$Before,[string]$After,[switch]$PixelOnly,
-      [string]$GameBin='H:\SteamLibrary\steamapps\common\SpaceEngineers\Bin64')
+      [string]$GameBin='H:\SteamLibrary\steamapps\common\SpaceEngineers\Bin64',
+      [switch]$SplitAcrossFrames)
 $ErrorActionPreference='Stop'
+if ($SplitAcrossFrames -and !$After) { $After=$Before }
 if (!$After) { $After=Join-Path $PSScriptRoot '..\bin\Debug\net48\Weather Surfaces.dll' }
 $refs=foreach($name in 'SharpDX','SharpDX.DXGI','SharpDX.Direct3D11','SharpDX.D3DCompiler'){
     $dll=Join-Path $GameBin "$name.dll"
@@ -41,9 +45,62 @@ public static class DomeCheck {
         c.UnmapSubresource(staging,0);
         return bytes;
     }
-    public static void Run(string before,string after,bool pixelOnly) {
+    // Match the production slice layout: two groups of seven in a fine square,
+    // one in a coarse square, and a single MAX-blended metadata target for both.
+    // Keep the full viewport in both frames so SV_Position and WayOf are unchanged.
+    static void CompareSplit(DeviceContext c, Buffer pass, Texture2D[] tex, RenderTargetView[] views,
+            Texture2D staging, RasterizerState full, RasterizerState clipped, VertexShader[] vs,
+            PixelShader[] ps, PixelShader probe, int batch, int level, float since, float half,
+            float reach, float radius, long[] covered, ref int maps, ref int nonempty) {
+        int groups = level < 2 ? 2 : 1, metadata = 7 * groups;
+        // The last two targets count coverage separately for each height group.
+        var expected = new byte[metadata + 1 + groups][];
+        var mrt = new RenderTargetView[8];
+        mrt[7] = views[metadata];
+        for (int version = 0; version < 2; version++) {
+            c.Rasterizer.State = version == 0 ? full : clipped;
+            c.VertexShader.Set(vs[version]);
+            // These private targets survive the midpoint. Clear each one exactly once.
+            for (int i = 0; i < expected.Length; i++)
+                c.ClearRenderTargetView(views[i], i < metadata ? new Color(-12000,-12000,-12000,-12000) : new Color(0,0,0,0));
+            byte[] emptySlice = version == 1 ? Read(c,tex[0],staging) : null;
+            for (int part = 0; part <= version; part++) {
+                if (version == 1) c.Rasterizer.SetScissorRectangle(part*N/2,0,(part+1)*N/2,N);
+                for (int group = 0; group < groups; group++) {
+                    int start = group*7;
+                    c.UpdateSubresource(new float[]{since,half,reach,N,level,2*half/N,start,0,1,0,0,1,0,0,0,0,0,0,radius,0},pass);
+                    c.OutputMerger.SetRenderTargets((DepthStencilView)null,views[metadata+1+group]);
+                    c.PixelShader.Set(probe);
+                    c.DrawInstanced(4,Instances,0,0);
+                    Array.Copy(views,start,mrt,0,7);
+                    c.OutputMerger.SetRenderTargets((DepthStencilView)null,mrt);
+                    c.PixelShader.Set(ps[version]);
+                    c.DrawInstanced(4,Instances,0,0);
+                }
+                c.OutputMerger.ResetTargets();
+                // Read back before continuing. At the midpoint the left half must
+                // match the full map and the untouched right half must still be clear.
+                bool halfway = version == 1 && part == 0;
+                for (int i = 0; i < expected.Length; i++) {
+                    byte[] pix = Read(c,tex[i],staging);
+                    if (!halfway && i > metadata)
+                        for (int j = 1; j < pix.Length; j += 8) if (pix[j] != 0) covered[version]++;
+                    if (version == 0) { expected[i] = pix; continue; }
+                    for (int j = 0; j < pix.Length; j++) {
+                        bool untouched = halfway && (j / 8) % N >= N/2;
+                        byte want = untouched ? (i < metadata ? emptySlice[j] : (byte)0) : expected[i][j];
+                        if (pix[j] != want)
+                            throw new Exception("Split difference in batch "+batch+", part "+part+", target "+i+", byte "+j);
+                        if (!halfway && i == metadata && pix[j] != 0) nonempty++;
+                    }
+                    if (!halfway && i <= metadata) maps++;
+                }
+            }
+        }
+    }
+    public static void Run(string before,string after,bool pixelOnly,bool splitAcrossFrames) {
         string[] src = {Source(before),Source(after)};
-        if (src[0]==src[1]) throw new Exception("Expected different shader sources");
+        if (!splitAcrossFrames && src[0]==src[1]) throw new Exception("Expected different shader sources");
         using (var d = new Device(DriverType.Warp)) {
             var c = d.ImmediateContext;
             var vs = new VertexShader[2]; var ps = new PixelShader[2];
@@ -52,10 +109,10 @@ public static class DomeCheck {
                 ps[i]=new PixelShader(d,Compile(src[i],"PSDomes","ps_5_0"));
             }
             var probe=new PixelShader(d,Compile("float4 Probe():SV_Target{return 1;}","Probe","ps_5_0"));
-            var tex = new Texture2D[8]; var views = new RenderTargetView[8];
+            var tex = new Texture2D[splitAcrossFrames ? 17 : 8]; var views = new RenderTargetView[tex.Length];
             var desc = new Texture2DDescription {Width=N,Height=N,MipLevels=1,ArraySize=1,SampleDescription=new SampleDescription(1,0),
                 Format=Format.R16G16B16A16_Float,BindFlags=BindFlags.RenderTarget,Usage=ResourceUsage.Default};
-            for(int i=0;i<8;i++) {tex[i]=new Texture2D(d,desc);views[i]=new RenderTargetView(d,tex[i]);}
+            for(int i=0;i<tex.Length;i++) {tex[i]=new Texture2D(d,desc);views[i]=new RenderTargetView(d,tex[i]);}
             desc.Usage=ResourceUsage.Staging; desc.BindFlags=BindFlags.None; desc.CpuAccessFlags=CpuAccessFlags.Read;
             var staging = new Texture2D(d,desc);
             var nest = new Buffer(d,45*16,ResourceUsage.Default,BindFlags.ConstantBuffer,CpuAccessFlags.None,ResourceOptionFlags.None,0);
@@ -68,7 +125,11 @@ public static class DomeCheck {
             var blend=BlendStateDescription.Default();
             blend.RenderTarget[0]=new RenderTargetBlendDescription(true,BlendOption.One,BlendOption.One,BlendOperation.Maximum,BlendOption.One,BlendOption.One,BlendOperation.Maximum,ColorWriteMaskFlags.All);
             c.OutputMerger.SetBlendState(new BlendState(d,blend));
-            c.Rasterizer.State=new RasterizerState(d,new RasterizerStateDescription{CullMode=CullMode.None,FillMode=FillMode.Solid,IsDepthClipEnabled=false});
+            var raster = new RasterizerStateDescription{CullMode=CullMode.None,FillMode=FillMode.Solid,IsDepthClipEnabled=false};
+            var full = new RasterizerState(d,raster);
+            raster.IsScissorEnabled = true;
+            var clipped = splitAcrossFrames ? new RasterizerState(d,raster) : null;
+            c.Rasterizer.State=full;
             c.Rasterizer.SetViewport(0,0,N,N);
             c.InputAssembler.PrimitiveTopology=PrimitiveTopology.TriangleStrip;
             var random = new Random(123);
@@ -106,6 +167,10 @@ public static class DomeCheck {
                     cloud[j+16]=0.8f;cloud[j+17]=0.3f;cloud[j+18]=i%3==0?0.75f:0;cloud[j+19]=i%2*reach;
                 }
                 c.UpdateSubresource(b,nest);c.UpdateSubresource(cloud,input);
+                if (splitAcrossFrames) {
+                    CompareSplit(c,pass,tex,views,staging,full,clipped,vs,ps,probe,batch,level,since,half,reach,R,covered,ref maps,ref nonempty);
+                    continue;
+                }
                 for(int start=0;start<(level<2?14:7);start+=7) {
                     c.UpdateSubresource(new float[]{since,half,reach,N,level,2*half/N,start,0,1,0,0,1,0,0,0,0,0,0,R,0},pass);
                     var old = new byte[8][];
@@ -138,9 +203,12 @@ public static class DomeCheck {
             if(pixelOnly ? covered[1]!=covered[0] : covered[1]>=covered[0])
                 throw new Exception(pixelOnly ? "Vertex coverage changed" : "No pixels skipped");
             Console.WriteLine("Matched {0} targets, {1} nonzero metadata bytes. Synthetic quad coverage {2} -> {3} pixels",maps,nonempty,covered[0],covered[1]);
+            if (splitAcrossFrames) Console.WriteLine("Both scissored halves matched, including the midpoint clear region and shared metadata.");
             c.ClearState();
+            clipped?.Dispose();
+            full.Dispose();
         }
     }
 }
 '@
-[DomeCheck]::Run((Resolve-Path -LiteralPath $Before).Path,(Resolve-Path -LiteralPath $After).Path,[bool]$PixelOnly)
+[DomeCheck]::Run((Resolve-Path -LiteralPath $Before).Path,(Resolve-Path -LiteralPath $After).Path,[bool]($PixelOnly -or $SplitAcrossFrames),[bool]$SplitAcrossFrames)

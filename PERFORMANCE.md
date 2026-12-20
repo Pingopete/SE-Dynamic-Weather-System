@@ -115,7 +115,15 @@ single duration in milliseconds for a named timing.
   request, eye altitude in metres and whether flat far clouds are off.
 - **map_policy**, when present, records the saved flat cloud scale, whether
   the distance fade is disabled, whether the nearest map skipped its scheduled
-  rebuild, and the age of its weather in seconds. Age is zero on a refresh.
+  rebuild, and the age of its weather in seconds. The optional fifth value
+  `split_half` is 1 for preparation, 2 for publication and 0 otherwise.
+  With a stationary eye and stable weather, turn seven can draw the first
+  half of the nearest domes into a 30 MiB scratch texture. Turn zero
+  finishes the other half or falls back to a whole refresh if inputs changed.
+  Map age counts from preparation. Only publication sets bit zero of
+  `level_mask` for a split. Count both frames when comparing GPU cost.
+  Use `tools/dome-compare.ps1 -Before <old> -After <new> -SplitAcrossFrames`
+  to compare the two scissored halves against a whole draw on WARP.
 - **rays** reports lines, samples and lines at the sample limit for near and far.
   The first ray batch contains both. Edge noise and sky fill run inside the
   rays. Compare marked intervals at the same view to estimate their cost.
