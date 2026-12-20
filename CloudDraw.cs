@@ -74,6 +74,7 @@ namespace WeatherSurfaces
             private static int _cutWide, _cutTall, _wide, _tall;
             private static double _clock;
             private static bool _mapOn;
+            private static int _idle;
 
             /// <summary>(Offline, TestTime: the frames being timed; nothing is waited for inside them.)</summary>
             internal static bool Timing;
@@ -480,9 +481,21 @@ namespace WeatherSurfaces
                 _wide = _tall = 0;
             }
 
-            /// <summary>Lets go of everything on the card (Sky.Release: hot reload, device lost, the other weather). The near rays are Sky's own (_nearRays).</summary>
+            // Count only frames with the option off. A transient fallback or an
+            // empty sky should leave the near rays and far map ready for use.
+            internal static void KeepWhileRequested(bool requested)
+            {
+                if (requested)
+                    _idle = 0;
+                else if ((_numbers != null || _nearRays != null || _map != null) && ++_idle >= KeptIdleMost)
+                    Release();
+            }
+
+            /// <summary>Drop all near and far GPU resources on shutdown, device change or prolonged disuse.</summary>
             internal static void Release()
             {
+                _idle = 0;
+                Dispose(ref _nearRays);
                 _map?.Release();
                 _map = null;
                 _mapOn = false;

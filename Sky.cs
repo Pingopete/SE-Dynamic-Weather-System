@@ -5083,7 +5083,9 @@ float4 PSVolumeCopy(VOut i) : SV_Target
                 int into = 1 - _keptNow;
                 // The new drawing of the cloud (cloudDrawNew; CloudDraw.cs): near rays of this frame and the planet's map, in place of the walk and the keeping.
                 bool drawnNew = false;
-                if (cloud && CloudDraw.On)
+                bool requested = CloudDraw.On;
+                CloudDraw.KeepWhileRequested(requested);
+                if (cloud && requested)
                 {
                     var drawing = new DrawFrame
                     {
@@ -8646,7 +8648,6 @@ float4 PSVolumeCopy(VOut i) : SV_Target
             LightRelease();
             BodiesRelease();
             CloudDraw.Release();
-            Dispose(ref _nearRays);
             ReleasePictures();
             CloudMaps.Release();
             CloudShade.Release();
