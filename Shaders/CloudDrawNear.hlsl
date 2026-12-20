@@ -477,7 +477,7 @@ OneRained PSOneRain(VOut i)
 {
     OneRained o;
     i.uv = i.pos.xy * oneRain.z * oneSize.zw;       // (its cells are so many pixels wide, whether or not the window is a whole number of them across)
-    Rained r = RainOnly(i, oneRain.z * oneSize.zw * 0.46);
+    Rained r = RainOnly(i);
     // (And the dust in the air, behind the rain: DustAir.hlsl. It needs no rain: this is drawn while there is dust too, CloudDrawNear.cs.)
     [branch] if (dusty.x > 0.0)
         DustOn(i, r);
@@ -485,42 +485,149 @@ OneRained PSOneRain(VOut i)
     [branch] if (drifty.x > 0.001 || localWeather.z > 0.0)
         DriftOn(i, r);
     o.rain = r.rain;
-    o.at = float4(float2(max(OneRainAt, 0.0), max(r.more.a * scaled.z, 0.5)) * r.rain.a, blowingNow.hides, 0.0);
+    o.at = float4(float2(max(OneRainAt, 0.0), max(r.more.a * scaled.z, 0.5)) * r.rain.a, blowingNow.hides, weatherEnd);
     o.flash = float4(r.more.rgb, 0.0);
     return o;
 }
 
-// (The walk through the rain begins another sixteenth of a step in, in each of the sixteen cells of a square of four by four: the mean over any such square has the whole step in it, and no grain.)
+// Carry the endpoint even for empty rays. Never let the light, opacity
+// and first two distance moments come from different sides of an edge.
+float FallMatch(float a, float b)
+{
+    return 1.0 - smoothstep(0.025, 0.12, abs(a-b) / max(min(a,b), 4.0));
+}
+
 OneRained PSOneRainSoft(VOut i)
 {
-    OneRained o;
-    o.rain = 0.0; o.at = 0.0; o.flash = 0.0;
-    // A sliding box on sparse drift samples leaves rows and columns
-    // visible against the sky. A separable binomial filter [1 5 10 10 5 1]
-    // has the same centre and uses nine bilinear taps at weather resolution.
-    // Filter premultiplied light, opacity and moments with identical weights.
-    [branch] if ((drifty.x > 0.001 || localWeather.z > 0.0) && nearAt.w > 1.0)
+    int2 cell = int2(i.pos.xy);
+    float z = OneFallAt.Load(int3(cell, 0)).w;
+    OneRained o = (OneRained)0;
+    float sum = 0.0;
+    bool drift = (drifty.x > 0.001 || localWeather.z > 0.0) && nearAt.w > 1.0;
+    // Centred 1 2 2 2 1 gives every phase of the 4x4 jitter equal weight.
+    // For powder use a smoother binomial kernel. Centre is always valid.
+    [loop] for (int y = -2; y <= 2; ++y)
+    [unroll] for (int x = -2; x <= 2; ++x)
     {
-        [unroll] for (int k = 0; k < 9; k++)
-        {
-            float2 offset = float2(k % 3, k / 3) - 1.0;
-            float2 weight = (10.0 - 7.0 * abs(offset)) / 16.0;
-            float2 uv = (floor(i.pos.xy) + 1.0 + offset * (5.0 / 3.0)) / oneRain.xy;
-            o.rain += OneFall.SampleLevel(Smooth, uv, 0) * weight.x * weight.y;
-            o.at += OneFallAt.SampleLevel(Smooth, uv, 0) * weight.x * weight.y;
-            o.flash += OneFallLit.SampleLevel(Smooth, uv, 0) * weight.x * weight.y;
-        }
-        return o;
+        int2 d = int2(x, y);
+        int3 p = int3(clamp(cell + d, 0, int2(oneRain.xy) - 1), 0);
+        float4 a = OneFallAt.Load(p);
+        float2 k = drift ? 6.0 - 2.0 * abs(d) - step(1.5, abs(d)) : 2.0 - step(1.5, abs(d));
+        float w = k.x * k.y * FallMatch(z, a.w);
+        sum += w;
+        o.rain += OneFall.Load(p) * w;
+        o.at.xyz += a.xyz * w;
+        if (oneLight.z > 0.5) o.flash += OneFallLit.Load(p) * w;
     }
-    [unroll] for (int n = 0; n < 4; n++)
-    {
-        float2 at = (floor(i.pos.xy) + 2.0 * float2(n & 1, n >> 1)) / oneRain.xy;
-        o.rain += OneFall.SampleLevel(Smooth, at, 0) * 0.25;
-        o.at += OneFallAt.SampleLevel(Smooth, at, 0) * 0.25;
-        o.flash += OneFallLit.SampleLevel(Smooth, at, 0) * 0.25;
-    }
-
+    float norm = rcp(max(sum, 1e-5));
+    o.rain *= norm;
+    o.at = float4(o.at.xyz * norm, z);
+    o.flash *= norm;
     return o;
+}
+
+// Regular surfaces use hardware interpolation. At a break, use only walks
+// reaching this surface. If a branch falls between all four walks, retain
+// their moments for the per-pixel truncation below.
+OneRained FallAtPixel(float2 pos, float z, bool struck)
+{
+    float2 grid = pos / oneRain.z;
+    float2 uv = grid / oneRain.xy;
+    float4 ends = OneFallAt.GatherAlpha(Smooth, uv);
+    OneRained o = (OneRained)0;
+    [branch] if (max(abs(z - OneMost(ends)), abs(z - OneLeast(ends))) > 0.025 * max(min(z, OneLeast(ends)), 4.0))
+    {
+        float2 part = frac(grid - 0.5);
+        int2 base = int2(floor(grid - 0.5));
+        float sum = 0.0;
+        [unroll] for (int i = 0; i < 4; ++i)
+        {
+            int2 d = int2(i & 1, i >> 1);
+            int3 p = int3(clamp(base + d, 0, int2(oneRain.xy) - 1), 0);
+            float4 a = OneFallAt.Load(p);
+            float2 k = lerp(1.0 - part, part, d);
+            float w = k.x * k.y * FallMatch(z, a.w);
+            o.rain += OneFall.Load(p) * w;
+            o.at += a * w;
+            if (struck) o.flash += OneFallLit.Load(p) * w;
+            sum += w;
+        }
+        // A narrow gap or a single twig can miss all four samples. Look
+        // one ring farther out before falling back to the depth moments.
+        [branch] if (sum <= 1e-5)
+        {
+            [loop] for (int j = 0; j < 16; j++)
+            {
+                int2 d = int2(j & 3, j >> 2) - 1;
+                if (all(d >= 0) && all(d <= 1)) continue;
+                int3 p = int3(clamp(base + d, 0, int2(oneRain.xy) - 1), 0);
+                float4 a = OneFallAt.Load(p);
+                float w = FallMatch(z, a.w) / (1.0 + dot(part - d, part - d));
+                o.rain += OneFall.Load(p) * w;
+                o.at += a * w;
+                if (struck) o.flash += OneFallLit.Load(p) * w;
+                sum += w;
+            }
+        }
+        if (sum > 1e-5)
+        {
+            o.rain /= sum;
+            o.at /= sum;
+            o.flash /= sum;
+            return o;
+        }
+    }
+    o.rain = OneFall.SampleLevel(Smooth, uv, 0);
+    o.at = OneFallAt.SampleLevel(Smooth, uv, 0);
+    if (struck) o.flash = OneFallLit.SampleLevel(Smooth, uv, 0);
+    return o;
+}
+
+// Far summit powder. A single analytic chord per candidate, no extra
+// volume walk or history. The 32-bit list belongs to this screen tile.
+// The same slot holds the separate close ridges only during PSOneRain.
+void SummitSnow(float2 uv, float3 dir, float solid, inout float4 cloud, inout float share, inout float cloudAt)
+{
+    int2 tile = clamp(int2(uv * float2(64,36)), int2(0,0), int2(63,35));
+    uint2 words = (uint2)RidgePlumes.Load(int3(tile.x,tile.y+2,0)).xy;
+    uint bits = words.x | (words.y << 16);
+    float mass = 0.0, weighted = 0.0;
+    [loop] while (bits != 0u)
+    {
+        uint n = firstbitlow(bits);
+        bits &= bits - 1u;
+        float4 src = RidgePlumes.Load(int3(n,0,0)), wind = RidgePlumes.Load(int3(n,1,0));
+        float3 up = normalize(src.xyz - planet.xyz), side = cross(up, wind.xyz);
+        float3 extent = wind.w * float3(1.0, 0.4, 0.22);
+        float3 centre = src.xyz + wind.xyz * extent.x * 0.75 + up * extent.z * 0.52;
+        float3 eye = -float3(dot(centre,wind.xyz),dot(centre,side),dot(centre,up)) / extent;
+        float3 ray = float3(dot(dir,wind.xyz),dot(dir,side),dot(dir,up)) / extent;
+        float2 span = PlumeInterval(eye, ray, solid);
+        [branch] if (span.y <= span.x) continue;
+        float t = 0.5 * (span.x + span.y);
+        float3 q = eye + t * ray;
+        float phase = RidgePlumes.Load(int3(n,38,0)).x;
+        float grain = WsGustNoise(q * float3(2.5,2,2) - float3(phase,0,0),64u);
+        float core = saturate(1.0 - dot(q,q));
+        float w = src.w * core * (1.0 - 0.55 * q.x) * smoothstep(0.1,0.85,grain)
+            * min((span.y - span.x) / extent.y, 2.0) * 0.42;
+        mass += w;
+        weighted += w * t;
+    }
+    [branch] if (mass < 0.001) return;
+    float t = weighted / mass;
+    float3 rel = dir * t - planet.xyz;
+    float shade = ShadeAt(dir * t, 2, false, 0.5);
+    float3 light = (Sunlight(rel) * exp(-shade) + 2.0 * LitUnder(rel, 0.0, shade))
+        * (tuneG.x * 0.25 / 1.1) * sunGives.rgb * nearNorth.w * AirShowsTo(dir,uv,t);
+    float opacity = 1.0 - exp(-mass);
+    float front = cloudAt > 0.0 ? smoothstep(-100.0,100.0,cloudAt - t) : 0.0;
+    float keep = 1.0 - opacity * front;
+    float snow = opacity * (1.0 - cloud.a * (1.0 - front));
+    cloud = cloud * keep + float4(light,1.0) * snow;
+    float fraction = snow / max(cloud.a,1e-6);
+    share = lerp(share, DrawAirShare(uv,dir,t), fraction);
+    cloudAt = lerp(cloudAt, t, fraction);
 }
 
 // ---- for one pixel of the window: everything PSDraw wants to know ----
@@ -537,7 +644,7 @@ void OneTake(float2 pos, float2 uv, float3 dir, float solid, out float4 cloud, o
     cloud = OneA.SampleLevel(Smooth, at, 0);
     float2 part = OneD.SampleLevel(Smooth, at, 0).rg;
     float share = part.g > 0.003 ? saturate(part.r / part.g) : 0.5, lost = 1.0;
-    [branch] if ((firm || struck || oneRain.x > 0.5) && cloud.a > 0.002)
+    [branch] if ((firm || struck || oneRain.x > 0.5 || ridgeFlow.w > 0.0) && cloud.a > 0.002)
     {
         float4 place = OneB.SampleLevel(Smooth, at, 0), body = OneC.SampleLevel(Smooth, at, 0);
         cloudAt = (place.y + place.w) / cloud.a;
@@ -551,20 +658,23 @@ void OneTake(float2 pos, float2 uv, float3 dir, float solid, out float4 cloud, o
 
     // The map's far cloud behind the near one (the joiner's, Shaders/CloudDrawLay.hlsl; nothing while the map is off).
     LayFar(pos, uv, dir, solid, OneE.SampleLevel(Smooth, at, 0), cloud, share, cloudAt);
+    [branch] if (ridgeFlow.w > 0.0 && solid > 1800.0)
+        SummitSnow(uv, dir, solid, cloud, share, cloudAt);
 
     [branch] if (oneRain.x > 0.5)
     {
-        float2 to = (pos / oneRain.z - 0.5) / oneRain.xy;
-        rain = OneFall.SampleLevel(Smooth, to, 0);
+        OneRained fall = FallAtPixel(pos, solid, struck);
+        rain = fall.rain;
         [branch] if (rain.a > 0.002)
         {
-            float3 moments = OneFallAt.SampleLevel(Smooth, to, 0).rgb;
+            float3 moments = fall.at.xyz;
             float2 where = moments.rg / rain.a;
             driftOpacity = moments.b;
-            if (struck)
-                rainFlash = OneFallLit.SampleLevel(Smooth, to, 0).rgb;
+            rainFlash = fall.flash.rgb;
             rainAt = where.y;
-            if (firm)
+            // The matched ray already stopped at the surface. Only clip
+            // when this pixel is closer, e.g. a sub-cell leaf or railing.
+            if (firm && solid < 0.975 * fall.at.w)
             {
                 float much = OneUpTo(where.x, where.y, rain.a, solid);
                 rain *= much;

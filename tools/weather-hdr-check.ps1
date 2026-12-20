@@ -69,7 +69,8 @@ struct Rained { float distance; };
 struct DriftProfile { float at, sun, hides; };
 static float4 localWeather=float4(120,1,0,1);
 static const float4 ridgeFlow=float4(1,0,0,0), gusty=0, herePos=0;
-static float OneRainAt=-1;
+static float OneRainAt=-1, weatherEnd=1e9;
+static const float4 dusty=0;
 float WsGustNoise(float3 p,uint period){return 0.5;}
 float DriftLifts(float3 p,float gain){return 1;}
 float4 TestRidge(int3 loc){
@@ -94,7 +95,9 @@ float SunReaches(float3 p){return VolumeSun(p,false);}
  +(volumes ? Part(sky,"float LocalWeight(")+Part(sky,"float WeatherSun(")+Part(sky,"float InteriorFill(")
     +Part(sky,"float2 PlumeInterval(")+Part(sky,"float RidgeBlend(")+Part(sky,"void RidgeWalk(").Replace("RidgePlumes.Load(","TestRidge(") : "")
  +Part(sky,"Rained RainOnly(").Replace("Depth.SampleLevel(Exact, saturate(uv + off * footprint), 0)","DepthAt(saturate(uv + off * footprint))")
- +Part(Regex.Replace(near,@"float OneUpTo\([^\n]*;",""),"float OneUpTo(")+Part(sky,"float DriftFlakes(")+Part(sky,"float RainWith(")
+ +(sky.Contains("Rained RainOnly(VOut i)") ? "float EndAt(VOut i) { RainOnly(i); return weatherEnd; }" :
+    "float EndAt(VOut i) { return RainOnly(i,0.0).distance; }")
++Part(Regex.Replace(near,@"float OneUpTo\([^\n]*;",""),"float OneUpTo(")+Part(sky,"float DriftFlakes(")+Part(sky,"float RainWith(")
  +Part(sky,"float RainFull(")+Part(sky,"void DriftGather(")+Part(sky,"float3 WindColours(")
  +Part(rain,"float SnowGlint(")+@"
 float RainReach(){return 100;}
@@ -172,10 +175,11 @@ void WeatherProbe(uint x) {
     Output[uint2(x,16)]=float4(halfCount, standard, twice, off-DropsFor(0.5));
     edge=0.5;
     VOut i; i.uv=float2(0.46,0.5);
-    float gap=RainOnly(i,0.1).distance;
-    float classic=RainOnly(i,0.0).distance;
+    float branchZ=EndAt(i);
+i.uv.x=0.54;
+float gap=EndAt(i);
     i.uv.x=0.2;
-    Output[uint2(x,13)]=float4(gap>1e8,classic,RainOnly(i,0.1).distance,RainWith(bank,-8));
+    Output[uint2(x,13)]=float4(gap>1e8,branchZ,EndAt(i),RainWith(bank,-8));
     float f=OneUpTo(1,6,0.65,5);
     Output[uint2(x,14)]=float4(OneUpTo(10,20,0.65,5),OneUpTo(10,20,0.65,gap), f>0 && f<1,opening>0.35 && opening<0.65);
     Output[uint2(x,12)]=float4(WindColours(4),WindColours(30).x);

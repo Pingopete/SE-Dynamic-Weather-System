@@ -152,7 +152,7 @@ cbuffer Sky : register(b0)
     float4 dusty;       // dust in the air (DustAir.hlsl, DustAir.cs): x = how much of it is drawn (0 = none, and nothing of it is worked out), y = how deep the sheets blowing along the ground are, metres, z = how high the haze goes, metres, w = how far off the sheets are drawn, metres
     float4 dusty2;      // rgb = the colour dust sends light on in, times how bright it is set, w = how thick the sheets are (a scale)
     float4 localWeather; // close shadow range, cloud interior depth, active ridge range and strength
-    float4 ridgeFlow;    // tangent wind direction and spare
+    float4 ridgeFlow;    // tangent wind direction and count of distant summits
     float4 dusty3;      // x = the radius of the planet's low ground, metres, which the weather's heights are over
 };
 
@@ -2137,38 +2137,22 @@ void RidgeWalk(float2 uv, float3 dir, float solid)
 
 // PSOneRain and the classic pass share this walk, including the same depth lookup.
 // DustOn then sees the combined opacity and puts dust behind both.
-Rained RainOnly(VOut i, float2 footprint)
+static float weatherEnd = 1e9;
+Rained RainOnly(VOut i)
 {
     blowingNow = (DriftProfile)0;
     bool blows = drifty.x > 0.001 && nearAt.w * 0.96 >= 3.0;
     bool ridges = localWeather.z > 0.0;
-    if (tall.y <= 0.001 && !blows && !ridges)
+    if (tall.y <= 0.001 && !blows && !ridges && dusty.x <= 0.0)
         return (Rained)0;
 
     float2 uv = i.uv + shift.xy;
     float stretch;
     float3 dir = Line(uv, stretch);
     float solid = Solid(dir, uv, stretch);
-    // A weather pixel spans several branches and gaps. If it hit a
-    // foreground silhouette, use the deeper ray of that footprint for
-    // the shared volume. OneTake clips it to each full-resolution leaf.
-    // Leave continuous ground and the classic temporal path unchanged.
-    [branch] if ((blows || ridges) && footprint.x > 0.0 && solid < max(drifty.w, localWeather.z))
-    {
-        float farthest = solid;
-        [unroll] for (int n = 0; n < 8; n++)
-        {
-            float2 off = float2((n + (n >= 4)) % 3, (n + (n >= 4)) / 3) - 1.0;
-            float raw = Depth.SampleLevel(Exact, saturate(uv + off * footprint), 0);
-            float z = raw > 0.0 ? abs(lens.w / (raw + lens.z)) * stretch : 1e9;
-            farthest = max(farthest, z);
-        }
-        if (farthest > solid + max(1.0, 0.12 * solid))
-        {
-            float2 earth = Meets(dir, ground.x);
-            solid = earth.y >= earth.x && earth.x > 0.0 ? min(farthest, earth.x) : farthest;
-        }
-    }
+    // Every walk ends at its own surface, including empty samples. The
+    // reconstruction keeps the two sides of silhouettes separate.
+    weatherEnd = solid;
     [branch] if (blows)
         DriftWalk(i, dir, solid);
     [branch] if (ridges && solid > 0.5 * drifty.w)
@@ -2206,7 +2190,7 @@ void DriftOn(VOut i, inout Rained o)
 // Falling and blowing snow share the rain picture. Dust lies behind it (DustAir.hlsl).
 Rained RainAndDrift(VOut i, bool dust)
 {
-    Rained o = RainOnly(i, 0.0);
+    Rained o = RainOnly(i);
     if (dust)
         DustOn(i, o);
     DriftOn(i, o);
@@ -3804,7 +3788,7 @@ float SunOpening(float2 uv)
     float2 pos = uv * oneSize.xy;
     float2 at = ((pos + oneGrid.xy) / oneLast.z + 0.5) / oneLast.xy;
     float cloud = OneA.SampleLevel(Smooth, at, 0).a;
-    float rain = oneRain.x > 0.5 ? OneFall.SampleLevel(Smooth, (pos / oneRain.z - 0.5) / max(oneRain.xy, 1.0), 0).a : 0.0;
+    float rain = oneRain.x > 0.5 ? OneFall.SampleLevel(Smooth, pos / (oneRain.z * max(oneRain.xy, 1.0)), 0).a : 0.0;
 #else
     float cloud = Was.SampleLevel(Smooth, uv, 0).a;
     float rain = rooms.w > 0.5 ? WasRain.SampleLevel(Smooth, uv, 0).a : RainNow.SampleLevel(Smooth, uv - shift.xy, 0).a;
@@ -5437,6 +5421,7 @@ float4 PSVolumeCopy(VOut i) : SV_Target
                 // Use the same field selection in PSDraw and in the history decision, even during a menu change.
                 data.Ground.Z = skyShow;
                 int plumes = PackRidges(device, camera, ref data);
+                int peaks = cloud && CloudDraw.On ? PackPeaks(device, camera, ref data) : 0;
                 // Skip the extra flake lookups too when even the strongest gust
                 // cannot lift snow. Dust can still use the terrain heights.
                 if (!nearKnown || !hasLooseSnow || data.DriftMore.Y * data.DriftMore.Z * (1f + maxGain) * (1f + data.Gusty.W) <= data.Drifty.Z)
@@ -5450,6 +5435,7 @@ float4 PSVolumeCopy(VOut i) : SV_Target
                 if (PerfTrace.On)
                 {
                     var radial = camera - centre;
+                    PerfTrace.Put("peaks", "range_km,visible", Resolved.Now.HorizonPlumeKm, peaks);
                     PerfTrace.Put("volume_light", "range_m,interior,ridge_m,plumes,shadow_maps,local_powder",
                         data.LocalWeather.X, data.LocalWeather.Y, data.LocalWeather.Z, plumes, mapped ? 1 : 0, data.Drifty.X);
                     PerfTrace.Put("view", "altitude_m,radius_m,speed_m_s,width,height,cloud_here",
@@ -5708,7 +5694,10 @@ float4 PSVolumeCopy(VOut i) : SV_Target
                 _context.PixelShader.SetShaderResource(21, _flashView);
                 _context.PixelShader.SetShaderResource(24, _rainFarView);
                 _context.PixelShader.SetShaderResource(25, KeptRainView[into]);
+                // The near rain pass has finished using slot 88 for its own ridge data.
+                if (drawnNew && peaks > 0) _context.PixelShader.SetShaderResource(88, _peakView);
                 _context.Draw(3, 0);
+                if (drawnNew && peaks > 0) _context.PixelShader.SetShaderResource(88, null);
                 if (drawnNew)
                 {
                     CloudDraw.Lay(_context, false);
@@ -9180,6 +9169,8 @@ float4 PSVolumeCopy(VOut i) : SV_Target
             Dispose(ref _puff);
             Dispose(ref _ridgeView);
             Dispose(ref _ridgeTex);
+            Dispose(ref _peakView);
+            Dispose(ref _peakTex);
             Dispose(ref _nearView);
             Dispose(ref _near);
             FallShadow.Release();

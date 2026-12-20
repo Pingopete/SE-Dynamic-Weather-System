@@ -214,6 +214,12 @@ void HeadsOfColumn(float2 at, float2 lean, float radius, float height, float rv,
     // Same bound in the leaning ring's own plane. Its jitter uses rv and
     // the per-head test allows 1.1 * r1, including the smaller heads.
     float band = 0.06 * rv + (1.1 * 1.26) * size - 0.5 * margin + 0.001 * (radius + abs(margin) + 1.0);
+    // Every eligible ring centre lies on this segment. Reject the whole
+    // set before the loop if even a full-radius ring cannot reach us.
+    float axisZ = clamp(dot(at,lean) / max(dot(lean,lean),1e-16), 0.0, height);
+    float2 gap = at - lean * axisZ;
+    float limit = HeadsOut * radius + band + 0.001 * (height + 1.0);
+    [branch] if (dot(gap,gap) > limit * limit) return;
     [loop] for (uint ring = 0; ring < rings; ring++)
     {
         float t = (ring + 0.5) * apart, down = max(t - 1.5707963, 0.0) * rv, round1 = min(t, 1.5707963), up = saturate((side - down) / height);
@@ -269,7 +275,16 @@ Targets PSDomes(Drawn i)
     // (A shower comes out of the plain column, as the processor has it (CloudFalls.Inside): not out of its heads or the lumps of its outline, which go by how fine the spots of this square are, and so
     // by where the camera is. Its rim is sharp: so many metres from all of it to none, CloudFalls.ShowerRim. Worked out before the lumps below move the place.)
     float rainMost = -1e6, rim = min(0.25 * radius, 60.0 * nestH.z) + 1.0;
-    [branch] if (i.d.z > 0.0 && !ball)
+    // Outside the plain column, -InsideAt is at least (d / wide - 1)
+    // times min(wide,rv), up to its rounding epsilon. Test the closest
+    // point on the entire sampled axis before doing 22 rain distances.
+    float widthMax = radius * (1.0 + abs(i.c.y));
+    float lastZ = zs[DomeGroups - 1].y;
+    float nearest = clamp(offLean / max(lean2,1e-16), 0.0, lastZ);
+    float3 toAxis = off - nearest * i.b.xyz;
+    float rainReach = widthMax + (rim + 1.0) * max(1.0, widthMax / rv)
+        + 0.002 * (lastZ * sqrt(lean2) + widthMax + 1.0);
+    [branch] if (i.d.z > 0.0 && !ball && dot(toAxis,toAxis) <= rainReach * rainReach)
     {
         [unroll] for (uint r = 0; r < DomeGroups; r++)
         {

@@ -341,6 +341,7 @@ namespace WeatherSurfaces
 
                 // (And what the ground of the whole planet is like, which the model goes by: Survey.cs. Its turn at the detail is after the first reading.)
                 GroundSurvey.Update(planet, model._started);
+            PeakPlumes.Update(planet, middle, camera);
 
                 if (!model._started)
                 {
@@ -458,6 +459,7 @@ namespace WeatherSurfaces
         private static void Stop(string status)
         {
             NearGround.Reset();
+            PeakPlumes.Reset();
             // (The stepping thread is told to end before the world is given its weather to keep. While a weather is run in, that thread
             // takes the lock round its steps again as soon as it has let go of it, and the game waited a tenth of a second and more for its turn.)
             WeatherMap model = _now;

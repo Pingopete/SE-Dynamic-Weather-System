@@ -158,7 +158,7 @@ namespace WeatherSurfaces
         public bool FrostKnown;
 
         /// <summary>The lowest cloud base and the highest top of anything, over the whole planet (metres over the low ground). Worked out by Publish.</summary>
-        public float Floor, Ceiling;
+        public float Floor, Ceiling, MaxSheet;
 
         /// <summary>Which one this is, counted from 1 as they are given out. Never used twice, though the object is.</summary>
         public long Number;
@@ -758,7 +758,7 @@ namespace WeatherSurfaces
         // A row of cells to work in, for each thread that wants one.
         private static readonly ConcurrentBag<Condition[]> Rows = new ConcurrentBag<Condition[]>();
 
-        private readonly float[] _rowFloor = new float[Tall], _rowCeiling = new float[Tall];
+        private readonly float[] _rowFloor = new float[Tall], _rowCeiling = new float[Tall], _rowSheet = new float[Tall];
         private readonly int[] _rowBroken = new int[Tall], _rowHeld = new int[Tall], _rowFirst = new int[Tall];
 
         /// <summary>
@@ -782,7 +782,7 @@ namespace WeatherSurfaces
             Broken = Held = 0;
             FirstBroken = string.Empty;
             Floor = float.MaxValue;
-            Ceiling = 0f;
+            Ceiling = MaxSheet = 0f;
             for (int y = 0; y < Tall; y++)
             {
                 if (_rowBroken[y] > 0 && Broken == 0)
@@ -791,6 +791,7 @@ namespace WeatherSurfaces
                 Held += _rowHeld[y];
                 Floor = Math.Min(Floor, _rowFloor[y]);
                 Ceiling = Math.Max(Ceiling, _rowCeiling[y]);
+                MaxSheet = Math.Max(MaxSheet, _rowSheet[y]);
             }
 
             if (Broken > 0 && !_brokenSaid)
@@ -837,16 +838,19 @@ namespace WeatherSurfaces
                 if (last || reach >= 1)
                     EvenRow(start, spare, y, last ? -1 : reach);
 
-                float floor = float.MaxValue, ceiling = 0f;
+                float floor = float.MaxValue, ceiling = 0f, sheet = 0f;
                 for (int x = 0; x < Wide; x++)
                 {
                     Condition* one = start + x;
                     floor = Math.Min(floor, one->Base);
+                    // PSFloor uses a convex mix of these two thicknesses.
+                    sheet = Math.Max(sheet, Math.Max(0.86f * (one->Lid - one->Base), 0.88f * one->Deck));
                     ceiling = Math.Max(ceiling, Math.Max(one->Top, Math.Max(one->Base + one->Deck, one->HighBase + one->HighDeep)));
                 }
 
                 _rowFloor[y] = floor;
                 _rowCeiling[y] = ceiling;
+                _rowSheet[y] = sheet;
             }
 
             _rowBroken[y] = broken;
@@ -1050,7 +1054,7 @@ namespace WeatherSurfaces
         public readonly float Radius, LowGround, Depth;
 
         /// <summary>The lowest cloud base and the highest top of anything over the whole planet, metres over the low ground.</summary>
-        public readonly float Floor, Ceiling;
+        public readonly float Floor, Ceiling, MaxSheet;
 
         private int _given;
 
@@ -1069,6 +1073,7 @@ namespace WeatherSurfaces
             Depth = old.Depth + (next.Depth - old.Depth) * share;
             Floor = Math.Min(old.Floor, next.Floor);
             Ceiling = Math.Max(old.Ceiling, next.Ceiling);
+            MaxSheet = Math.Max(Math.Max(old.MaxSheet, next.MaxSheet), 0.02f * Depth);
         }
 
         /// <summary>What the weather is like in a direction from the planet's middle (the world's axes; any length).</summary>

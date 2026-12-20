@@ -93,7 +93,9 @@ namespace WeatherSurfaces
 
         private static float _slabLow, _slabHigh;
 
-        // The new cloud's maps, in the place of the old weather's tables of cells: made, handed to every shader that follows on this context, and the constants that go with them.
+        private static int _cloudGeneration;
+
+        // Prepare the current planet's maps and the constants used by later passes.
         private static void CloudsRun(Device device, DeviceContext context, ref Constants data, bool wait, bool picture)
         {
             Resolved use = Resolved.Now;
@@ -116,6 +118,16 @@ namespace WeatherSurfaces
                     CloudMaps.Release();
                     CloudCells.Clear();
                 }
+            }
+
+            // A different planet can have exactly the same radius and slab.
+            // Its previous images and shadows must not be reused during arrival.
+            if (_cloudGeneration != CloudMaps.Generation)
+            {
+                _cloudGeneration = CloudMaps.Generation;
+                _volGood = _keptGood = false;
+                CloudShade.Release();
+                CloudDraw.ForgetPlanet();
             }
 
             // (What drawing the maps has changed on the context, set as the passes after this expect it.)

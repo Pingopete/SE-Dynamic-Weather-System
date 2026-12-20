@@ -30,6 +30,8 @@ namespace WeatherSurfaces
         private static CellField _from, _to;        // the conditions at both ends of what is being made: fifteen megabytes each
         private static double _took = 0.04;                 // how long the last one took, seconds
         private static long _numbers;
+        internal static long Building => _making?.Number ?? 0;
+        private static bool _changingWorld;
         private static long _turned;                        // the last time the weather was brought round to a moved control that is in what was made (WeatherTurned)
 
         // The share of the sky that the cells fill where they are too small or too far off to be drawn one by one (CellRule.Even), and the highest cloud base there is, for the whole planet: worked out with the cells, once for each step of the weather.
@@ -74,10 +76,18 @@ namespace WeatherSurfaces
             {
                 // Another planet, another depth, or a setting moved: other cells altogether. (On the same planet what there is stays in the sky until they are
                 // worked out, so that a slider being moved, or the new model taking over, does not hold the picture up.)
-                if (_rule == null || asked.Key != _asked.Key || asked.Low != _asked.Low)
+                if (_rule == null || asked.Key != _asked.Key || asked.Low != _asked.Low || asked.Seed != _asked.Seed)
                 {
-                    Finish(true, false);
+                    // The outgoing worker owns the scratch fields until it exits.
+                    // Retire its results immediately and drain it without a render-thread wait.
+                    _changingWorld |= _rule != null;
                     Volatile.Write(ref _now, null);
+                    _rule = null;
+                    _evenSpare = _evenSpare ?? _even;
+                    _even = null;
+                    _baseHigh = 0f;
+                    Finish(wait, false);
+                    if (_work != null) return null;
                 }
 
                 _rule = new CellRule(asked.Low, asked.Depth, (uint)(asked.Seed ^ (asked.Seed >> 32)), MathHelper.Clamp(asked.Size, 0.25f, 4f), MathHelper.Clamp(asked.Life, 0.1f, 10f));
@@ -91,6 +101,12 @@ namespace WeatherSurfaces
 
             Finish(false, true);
             CloudInterval now = _now;
+            if (now == null && _changingWorld && !wait)
+            {
+                if (_work == null) Begin(view, foot, above, false);
+                return null;
+            }
+            _changingWorld = false;
             double clock = view.Clock, length = now == null ? 0.0 : now.To - now.From;
             float moved = now == null ? float.MaxValue : (now.Foot - foot).Length() * _rule.Radius, reach = Reach(0);
             bool lost = now == null || moved > 0.25f * reach;
@@ -134,6 +150,7 @@ namespace WeatherSurfaces
             float[] reach = { SmallReach(above), Reach(1), Reach(2) };
             double rate = view.Rate, clock = view.Clock;
             long planet = view.Key;
+            ulong seed = view.Seed;
             // How long it is good for: half a second of the player's time, and never under ten seconds of the weather's (over a longer one the straight lines that join its
             // two ends show), nor so short that the next is not ready in time.
             // The interval can represent a death and the next birth, never a
@@ -164,7 +181,7 @@ namespace WeatherSurfaces
                     {
                         // (Between the look that began this and now the planet may have been left or another reached: then there is no weather yet, or another's, which these cells
                         // are not for. Nothing is made, and it is asked again at the next frame. It stopped the cloud with an error in the game on 16 December, on the way to Pertam.)
-                        if (!first.Weather || first.Key != planet)
+                        if (!first.Weather || first.Key != planet || first.Seed != seed || first.LowGround != rule.Radius)
                             return false;
                         // Anchor both reads before building either field. Otherwise
                         // the CPU time spent building the first advances the second
@@ -263,6 +280,7 @@ namespace WeatherSurfaces
 
             Volatile.Write(ref _now, null);
             _rule = null;
+            _changingWorld = false;
             _even = _evenSpare = null;
             _from = _to = null;
             _evenOf = -1;

@@ -218,6 +218,11 @@ namespace WeatherSurfaces
         private static float _preparedSince, _preparedAbove;
         private static double _published, _preparedRate;
         private static bool _pending;
+        private static float _resizeHalf;
+        private static long _owner;
+        private static ulong _seed;
+        private static float _ownerLow;
+        internal static int Generation { get; private set; }
         internal static int PublishedPairs { get; private set; }
         private static bool _good;
 
@@ -329,14 +334,32 @@ namespace WeatherSurfaces
                     return _good = false;
                 if (!ReferenceEquals(device, _device) || _slices == null)
                     Make(device, puff);
+                if (_owner != view.Key || _seed != view.Seed || _ownerLow != view.LowGround)
+                {
+                    _owner = view.Key;
+                    _seed = view.Seed;
+                    _ownerLow = view.LowGround;
+                    Generation++;
+                    _good = _pending = false;
+                    _evenOf = -1;
+                    _half = _resizeHalf = 0f;
+                    SlabLow = SlabHigh = BaseHigh = 0f;
+                    Array.Clear(Squares, 0, Squares.Length);
+                }
                 if (!ConditionsCard.Run(device, context, view))
                     return _good = false;
 
                 float big = view.Depth / CellRule.StockDepth, height = (float)(far - view.LowGround), half = HalfFor(view, far, big);
+                float oldHalf = _half;
                 bool other = half != _half;
                 _half = half;
                 _above = Math.Max(height - view.Floor, 0f);
-                CloudInterval now = CloudCells.Step(view, foot, _above, half, Levels, wait || !_good);
+                long start = PerfTrace.On ? System.Diagnostics.Stopwatch.GetTimestamp() : 0;
+                CloudInterval now = CloudCells.Step(view, foot, _above, half, Levels, wait);
+                if (start != 0)
+                    PerfTrace.Put("map_world", "generation,radius_m,interval,worker,shown,step_ms",
+                        Generation, view.LowGround, now?.Number ?? 0, CloudCells.Building, _good ? _shown.Number : 0,
+                        (System.Diagnostics.Stopwatch.GetTimestamp() - start) * 1000.0 / System.Diagnostics.Stopwatch.Frequency);
                 if (now == null)
                     return _good = false;
                 SendOn(device, context, now, wait || !_good);
@@ -367,15 +390,28 @@ namespace WeatherSurfaces
                 // PutNest still advances wind and shear every frame, even on an empty draw mask.
                 _turn = (_turn + 1) % (2 * (Levels - 1));
                 int due = (_turn & 1) == 0 ? 0 : _turn / 2 + 1;
-                _outward = CloudLooks.On ? CloudLooks.Put(Nest, 22, view.Depth) : Bare(view.Depth);
+                _outward = CloudLooks.On ? CloudLooks.PutBounded(Nest, 22, view.Depth, view.MaxSheet) : Bare(view.Depth);
+                bool same = _fineInterval == _shown.Number && _fineEven == _evenOf && _fineOutward == _outward
+                    && _fineTrail == trail && _fineLift == groundLift;
+                // For a single quarter-octave resize on small planets keep the
+                // complete prior maps live for one frame while filling L0 scratch.
+                bool resize = other && big < 0.5f && _good && !wait && _baseRef == held && fade.X == FlatFrom &&
+                    half >= oldHalf * 0.83f && half <= oldHalf * 1.20f && _shown.Number == now.Number &&
+                    CanSplitFine(0, same, _clock - before, view.Rate, (eye - lastEye).LengthSquared(),
+                        (float)far - lastEye.Length(), half);
+                bool stage = resize && _resizeHalf == 0f && _cooldown == 0;
+                bool publish = resize && _resizeHalf == half && _prepared.Drawn == before &&
+                    _preparedRate == view.Rate && _preparedFade == fade && _preparedDepth == view.Depth;
+                if (PerfTrace.On)
+                    PerfTrace.Put("map_bounds", "sheet_m,edge_m,resize,stage,publish,owner",
+                        view.MaxSheet, _outward, other ? 1 : 0, stage ? 1 : 0, publish ? 1 : 0, Generation);
+                _resizeHalf = 0f;
                 bool reused = false, prepare = false, finish = false;
                 int next = (_turn + 1) % (2 * (Levels - 1));
                 _nextLoad = next == 1 ? Load.Second : Load.Normal;
                 if (_cooldown > 0) _cooldown--;
                 if (!all && Squares[0].Good && _clock >= before)
                 {
-                    bool same = _fineInterval == _shown.Number && _fineEven == _evenOf && _fineOutward == _outward
-                        && _fineTrail == trail && _fineLift == groundLift;
                     float climb = height - _fineHeight;
                     float moved = (foot - _fineFoot).LengthSquared() * view.LowGround * view.LowGround + climb * climb;
                     reused = CanReuseFine(_turn, same, _clock - Squares[0].Drawn, view.Rate, moved, half,
@@ -401,10 +437,12 @@ namespace WeatherSurfaces
                 }
                 // Back off for a cycle rather than repeatedly wasting halves during erratic motion.
                 bool abandoned = _pending && !finish;
+                finish |= publish;
+                prepare |= stage;
                 if (abandoned) _cooldown = 8;
                 _pending = false;
                 uint draw = 0u;
-                for (int level = 0; level < Levels; level++)
+                for (int level = 0; !stage && level < Levels; level++)
                 {
                     // (And one whose turn has not come, when the weather has gone on so far since it was drawn that its clouds have grown: at a high time speed.)
                     if (!(all || level == due || !Squares[level].Good || Math.Abs(_clock - Squares[level].Drawn) > 10.0))
@@ -439,7 +477,7 @@ namespace WeatherSurfaces
                 if (prepare && (draw & 1u) == 0)
                 {
                     _prepared = Squares[0];
-                    Place(ref _prepared, foot, half, view, false);
+                    Place(ref _prepared, foot, half, view, stage);
                     _prepared.Drawn = _clock;
                     _prepared.Top = Math.Max((_shown.Tops[0] + _shown.TopsGrow[0] * since) * 1.04f + _outward + 40f * big, 0.12f * view.Depth);
                     _preparedFoot = foot;
@@ -458,15 +496,20 @@ namespace WeatherSurfaces
                         Squares[0] = _prepared;
                         PutNest(context, view, big, before, fade);
                         BindMapInputs(context, ground);
-                        DrawDomes(context, view, 0, since, groundLift, trail, 1);
-                        GpuTime.Detail(context, "domes L0 first half");
-                        _pending = true;
+                        DrawDomes(context, view, 0, since, groundLift, trail, stage ? 3 : 1);
+                        GpuTime.Detail(context, stage ? "domes L0 resize" : "domes L0 first half");
+                        if (stage) _resizeHalf = half;
+                        else _pending = true;
                         _nextLoad = Load.Split;
                     }
-                    finally { Squares[0] = visible; }
+                    finally
+                    {
+                        Squares[0] = visible;
+                        if (stage) _half = oldHalf;
+                    }
                 }
                 PutNest(context, view, big, before, fade);
-                Draw(context, view, since, draw, ground, groundLift, trail, finish);
+                Draw(context, view, since, draw, ground, groundLift, trail, finish, publish);
                 if (PerfTrace.On)
                     PerfTrace.Put("map_schedule", "turn,next_load,abandoned,dt_s,cooldown", _turn, (int)_nextLoad,
                         abandoned ? 1 : 0, _clock - before, _cooldown);
@@ -750,7 +793,7 @@ namespace WeatherSurfaces
             if (part != 2)
                 context.ClearRenderTargetView(targets[SliceLayers - 1], new RawColor4(0f, 0f, 0f, 0f));
             context.OutputMerger.SetBlendState(_most);
-            if (split)
+            if (part == 1 || part == 2)
             {
                 context.Rasterizer.State = _clipped;
                 context.Rasterizer.SetScissorRectangle((part - 1) * (Texels / 2), 0, part * (Texels / 2), Texels);
@@ -792,7 +835,7 @@ namespace WeatherSurfaces
             context.PixelShader.SetShaderResource(59, _veilView);
         }
 
-        private static void Draw(DeviceContext context, ConditionsView view, float now, uint draw, ShaderResourceView ground, float groundLift, float trail, bool finish)
+        private static void Draw(DeviceContext context, ConditionsView view, float now, uint draw, ShaderResourceView ground, float groundLift, float trail, bool finish, bool publish)
         {
             if (PerfTrace.On)
             {
@@ -807,7 +850,10 @@ namespace WeatherSurfaces
                     continue;
                 bool completing = level == 0 && finish;
                 float since = completing ? _preparedSince : now;
-                DrawDomes(context, view, level, since, groundLift, trail, completing ? 2 : 0);
+                if (completing && publish)
+                    _fineWork.PublishFine(context, _slices);
+                else
+                    DrawDomes(context, view, level, since, groundLift, trail, completing ? 2 : 0);
 
                 GpuTime.Detail(context, DomeLabels[level]);
                 // The swells of the even sheet, and where the base hangs lower: added up.
@@ -1030,6 +1076,7 @@ namespace WeatherSurfaces
         {
             _good = false;
             _pending = false;
+            _resizeHalf = _ownerLow = 0f;
             _cooldown = 0;
             _nextLoad = Load.Normal;
             _published = 0;

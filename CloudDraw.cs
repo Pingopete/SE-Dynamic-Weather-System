@@ -367,7 +367,7 @@ namespace WeatherSurfaces
             // P: the map made if it is not, and its plan for this frame. False: no map this frame (it is off, stopped, or has nothing in view).
             private static bool MapPlan(ref DrawFrame f, double work)
             {
-                if (Faults.Holds(Faults.CloudMap))
+                if (!CloudMaps.Ready || Faults.Holds(Faults.CloudMap))
                     return false;
                 try
                 {
@@ -481,6 +481,16 @@ namespace WeatherSurfaces
                 _wide = _tall = 0;
             }
 
+            internal static void ForgetPlanet()
+            {
+                _map?.Release();
+                _map = null;
+                _mapOn = false;
+                _places = 0;
+                _speed = Vector3D.Zero;
+                Array.Clear(MapTook, 0, MapTook.Length);
+            }
+
             // Count only frames with the option off. A transient fallback or an
             // empty sky should leave the near rays and far map ready for use.
             internal static void KeepWhileRequested(bool requested)
@@ -496,15 +506,11 @@ namespace WeatherSurfaces
             {
                 _idle = 0;
                 Dispose(ref _nearRays);
-                _map?.Release();
-                _map = null;
-                _mapOn = false;
+                ForgetPlanet();
                 ReleaseCut();
                 Dispose(ref _cutFill);
                 Dispose(ref _numbers);
                 _clock = 0.0;
-                _places = 0;
-                _speed = Vector3D.Zero;
                 _frames = 0;
                 _nearWork = _mapWork = 0.0;
                 _mapDearer = 1.3;

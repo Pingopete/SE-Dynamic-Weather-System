@@ -166,6 +166,7 @@ namespace WeatherSurfaces
         public static float SnowDriftFlakes = 1f;
         public static float SnowDriftLife = 1f;
         public static float RidgeSnowRange = 0f;
+        public static float HorizonPlumeKm = 0f;
         public static float LocalShadowRange = 120f;
         public static float CloudInterior = 1f;
         public static float SnowFlakeBright = 1f;

@@ -169,6 +169,11 @@ namespace WeatherSurfaces
         /// <summary>The fifteen numbers the shaders want, from `at` on; gives how far an edge can stand out of the bare shape at the most, metres.</summary>
         public static float Put(Vector4[] into, int at, float depth)
         {
+            return PutBounded(into, at, depth, float.MaxValue);
+        }
+
+        internal static float PutBounded(Vector4[] into, int at, float depth, float sheet)
+        {
             bool on = On;
             Work(on);
             float big = depth / CellRule.StockDepth, root = (float)Math.Sqrt(big), fine = Math.Min(root, 1f), most = 0f;
@@ -183,7 +188,16 @@ namespace WeatherSurfaces
                 // (Ice is bitten inside its own sheet and never stands out of it; what is torn off a dying cloud stands out no further than the heads of the others, or everything would have to be looked for that far off.
                 // 1.34: from near there is a third size, of the second one's making: CloudAt.)
                 if (k < 3)
-                    most = Math.Max(most, Outward(into[at + k]) + 1.34f * Outward(into[at + BodyLooks + k]));
+                {
+                    float reach = Outward(into[at + k]) + 1.34f * Outward(into[at + BodyLooks + k]);
+                    // Sheet only. CloudShape clamps both octaves together to
+                    // 0.30 of thickness. PSFloor adds <= 1.2 * 0.16 * swell,
+                    // with swell <= 1.5 even extrapolated to 1.25 intervals.
+                    // Round 0.30 * 1.288 up, allowing for half-float maps.
+                    if (k == 0 && big < 0.5f && sheet > 0f)
+                        reach = Math.Min(reach, 16f * (float)Math.Ceiling((0.40f * sheet + 8f) / 16f));
+                    most = Math.Max(most, reach);
+                }
             }
 
             return most;

@@ -1245,7 +1245,9 @@ namespace WeatherSurfaces
             AddSlider(ref y, "Blowing snow distance (m)", 20f, 570f, 0, () => WeatherState.SnowDriftFar, v => WeatherState.SnowDriftFar = v, 300f, null,
                 "Range of detailed local snow. Distant ridge plumes have their own range.");
             AddSlider(ref y, "Ridge plume range (m)", 0f, 2400f, 0, () => WeatherState.RidgeSnowRange, v => WeatherState.RidgeSnowRange = v, 0f, null,
-                "Optional distant snow on exposed crests. Set above the local distance to blend it in. Zero keeps only local snow.");
+                "Nearby exposed crests. Set above the local distance to blend them in. Zero disables this layer.");
+            AddSlider(ref y, "Distant plumes (km)", 0f, 100f, 0, () => WeatherState.HorizonPlumeKm, v => WeatherState.HorizonPlumeKm = v, 0f, null,
+                "Lightweight wind streaks on snowy peaks beyond 2 km. Try 30 to 100 km. Zero disables them.");
             AddSlider(ref y, "Blowing snow wind (m/s)", 1f, 20f, 1, () => WeatherState.SnowDriftWind, v => WeatherState.SnowDriftWind = v, 7f, null,
                 "Wind at which snow starts to lift.");
 
