@@ -48,7 +48,7 @@ namespace WeatherSurfaces
                 }
                 Strength = MathHelper.Clamp(WeatherState.Gustiness, 0f, 2f) * Natural;
             }
-            Here = Strength > 0f ? At(camera) : 0f;
+            Here = Strength > 0f ? LocalSignal(Wrapped(camera - _drift, Wrap), WeatherState.WindGain) : 0f;
         }
 
         // The physical rain rate precedes the visual curtain, density and
@@ -94,9 +94,14 @@ namespace WeatherSurfaces
         // smaller 16 m and 4 m billows. They never add force to the wind.
         internal static float Billow(Vector3 p) => 0.62f * Noise(p / 16f, 256) + 0.38f * Noise(p / 4f, 1024);
 
-        internal static float Signal(Vector3 p)
+        internal static float Signal(Vector3 p) => LocalSignal(p, 0f);
+
+        // At exposed crests, give the short gusts more weight. Same moving
+        // features and same two noise evaluations, more frequent peaks.
+        internal static float LocalSignal(Vector3 p, float gain)
         {
-            float field = 0.6f * Noise(p / 128f, 32) + 0.4f * Noise(p / 32f, 128);
+            float broad = Noise(p / 128f, 32), fine = Noise(p / 32f, 128);
+            float field = 0.6f * broad + 0.4f * fine + 0.8f * Math.Max(gain, 0f) * (fine - broad);
             return MathHelper.Clamp((field - 0.5f) * 3f, -1f, 1f);
         }
 

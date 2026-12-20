@@ -282,7 +282,7 @@ namespace WeatherSurfaces
                 Gusts.Update(WeatherState.WindDirection * WeatherState.WindSpeedSteady, camera);
                 if (_windVec >= 0)
                 {
-                    float lean = MathHelper.Clamp(WeatherState.WindSpeedSteady / 25f, 0f, 1f) * 0.9f * MathHelper.Clamp(WeatherState.GrassBend, 0f, 3f);
+                    float lean = MathHelper.Clamp(WeatherState.WindSpeedLocal / 25f, 0f, 1f) * 0.9f * MathHelper.Clamp(WeatherState.GrassBend, 0f, 3f);
                     float* v = (float*)(b + _windVec);
                     v[0] = WeatherState.WindDirection.X * lean;
                     v[1] = WeatherState.WindDirection.Y * lean;

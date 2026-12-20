@@ -19,11 +19,14 @@ float WsGustNoise(float3 p, uint period)
     return lerp(lerp(a, b, f.y), lerp(d, e, f.y), f.z);
 }
 
-float WsGustSignal(float3 p)
+float WsGustSignal(float3 p, float gain)
 {
-    float field = 0.6 * WsGustNoise(p / 128.0, 32u) + 0.4 * WsGustNoise(p / 32.0, 128u);
+    float broad = WsGustNoise(p / 128.0, 32u), fine = WsGustNoise(p / 32.0, 128u);
+    float field = 0.6 * broad + 0.4 * fine + 0.8 * max(gain, 0.0) * (fine - broad);
     return clamp((field - 0.5) * 3.0, -1.0, 1.0);
 }
+
+float WsGustSignal(float3 p) { return WsGustSignal(p, 0.0); }
 
 float WsWindScale(float3 p, float strength)
 {

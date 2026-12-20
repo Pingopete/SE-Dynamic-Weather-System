@@ -76,7 +76,7 @@ FallsTold PSGustCheck(VOut i)
     float3 p = FallsAt.Load(int3(int2(i.pos.xy), 0)).xyz;
     FallsTold o;
     o.one = float4(WsGustSignal(p), WsWindScale(p, 1.5), WsWindScale(p, 0.0), DriftBillow(p));
-    o.two = 0.0;
+    o.two = float4(WsGustSignal(p, 0.25), WsGustSignal(p, 0.42), WsGustSignal(p, -0.5), 0.0);
     return o;
 }
 ";
@@ -181,6 +181,9 @@ FallsTold PSGustCheck(VOut i)
                     worst = Math.Max(worst, Math.Abs(got[n * 8 + 1] - Math.Max(0.1f, 1f + 1.5f * signal)));
                     worst = Math.Max(worst, Math.Abs(got[n * 8 + 2] - 1f));
                     worst = Math.Max(worst, Math.Abs(got[n * 8 + 3] - Gusts.Billow(p)));
+                    worst = Math.Max(worst, Math.Abs(got[n * 8 + 4] - Gusts.LocalSignal(p, 0.25f)));
+                    worst = Math.Max(worst, Math.Abs(got[n * 8 + 5] - Gusts.LocalSignal(p, 0.42f)));
+                    worst = Math.Max(worst, Math.Abs(got[n * 8 + 6] - Gusts.LocalSignal(p, -0.5f)));
                 }
                 return worst;
             }

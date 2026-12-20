@@ -101,7 +101,7 @@ namespace WeatherSurfaces
                     _going += (going - _going) * 0.1f;
                     float response = MathHelper.Lerp(0.15f, 0.035f, MathHelper.Clamp((_going - 8f) / 22f, 0f, 1f));
                     _gust += (Gusts.Here - _gust) * response;
-                    speed = Gusts.Speed(WeatherState.WindSpeedSteady, _gust);
+                    speed = Gusts.Speed(WeatherState.WindSpeedLocal, _gust);
 
                     // Nothing in still air; all of it in a gale; and in between nearly in step with the wind. (With the
                     // sandstorm's roar for a recording it was kept to nothing under a fresh breeze and rose steeply after:
@@ -138,8 +138,8 @@ namespace WeatherSurfaces
 
                 var c = System.Globalization.CultureInfo.InvariantCulture;
                 Status = "Wind sound: " + (said.Length > 0 ? said.ToString() : "silent (no wind to speak of, no air, or turned off)")
-                    + ". Wind " + WeatherState.WindSpeedNow.ToString("0.0", c) + " m/s here (" + WeatherState.WindSpeedSteady.ToString("0.0", c) + " steady, "
-                    + (WeatherState.WindShareHere * 100f).ToString("0", c) + "% of the " + WeatherState.WindAloft.ToString("0.0", c) + " m/s up at the cloud). You are "
+                    + ". Wind " + WeatherState.WindSpeedNow.ToString("0.0", c) + " m/s here (" + WeatherState.WindSpeedLocal.ToString("0.0", c) + " steady, terrain " + WeatherState.WindGain.ToString("+0%;-0%;0%", c) + "). Height factor "
+                    + (WeatherState.WindShareHere * 100f).ToString("0", c) + "%, cloud wind " + WeatherState.WindAloft.ToString("0.0", c) + " m/s. You are "
                     + WeatherState.OverGround.ToString("0", c) + " m over ground that is " + WeatherState.GroundHigh.ToString("0", c) + " m over the planet's low ground, at "
                     + (WeatherMap.HereValid ? WeatherMap.HereWarmth.ToString("0", c) : "?") + " degrees." + (_hushed ? " The game's own wind loop is turned down." : "");
             }

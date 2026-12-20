@@ -22,11 +22,12 @@ namespace WeatherSurfaces
             _time = double.NaN;
         }
 
-        public bool Step(Vector2[] ground, bool supply, int x, int y, Vector3 east, Vector3 north,
-                         Vector3D drift, double seconds, float wind, float threshold, float strength, Vector3D anchor)
+        public bool Step(Vector4[] ground, bool supply, int x, int y, Vector3 east, Vector3 north,
+                         Vector3D drift, double seconds, float wind, float threshold, float strength, Vector3D anchor,
+                         float maxGain = WindExposure.MaxGain)
         {
             bool had = Active;
-            if (wind * (1f + strength) <= threshold || (!supply && !had))
+            if (wind * (1f + maxGain) * (1f + strength) <= threshold || (!supply && !had))
             {
                 Clear();
                 return had;
@@ -49,7 +50,7 @@ namespace WeatherSurfaces
             float u = left - dx, v = down - dy;
             // A lull can pass over fresh powder without picking any up. Only
             // sample the field if a lull and a gust could straddle the threshold.
-            bool local = Gusts.Speed(wind, -1f, strength) <= threshold;
+            float minimum = Gusts.Speed(wind, -1f, strength), maximum = Gusts.Speed(wind, 1f, strength);
             Vector3 origin = Gusts.Wrapped(anchor - drift, Gusts.Wrap);
             Vector3 up = Vector3.Cross(north, east);
             bool any = false, changed = false;
@@ -62,11 +63,17 @@ namespace WeatherSurfaces
                 {
                     int n = j * Side + i;
                     float lifted = ground[n].Y;
-                    if (local && lifted > 0f)
+                    if (lifted > 0f)
                     {
-                        Vector3 p = first + east * ((x + i - Side * 0.5f + 0.5f) * Cell) + up * ground[n].X;
-                        if (Gusts.Speed(wind, Gusts.Signal(p), strength) <= threshold)
+                        float gain = ground[n].Z, scale = 1f + gain;
+                        if (maximum * scale <= threshold)
                             lifted = 0f;
+                        else if (minimum * scale <= threshold)
+                        {
+                            Vector3 p = first + east * ((x + i - Side * 0.5f + 0.5f) * Cell) + up * ground[n].X;
+                            if (Gusts.Speed(wind * scale, Gusts.LocalSignal(p, gain), strength) <= threshold)
+                                lifted = 0f;
+                        }
                     }
                     int column = i + dx;
                     if (inside && column >= 0 && column < Side - 1 && lifted < keep && ground[n].X > NearGround.Unknown * 0.5f)
@@ -102,7 +109,7 @@ namespace WeatherSurfaces
             return changed;
         }
 
-        public void AddTo(Vector2[] picture)
+        public void AddTo(Vector4[] picture)
         {
             if (!Active)
                 return;

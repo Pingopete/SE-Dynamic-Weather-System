@@ -18,7 +18,7 @@ namespace WeatherSurfaces
     /// asked for a hundred and sixty cells each update, round and round, so the whole of it is
     /// gone over about once a second; a cell not yet asked about is marked as not known.
     /// </summary>
-    internal static class NearGround
+    internal static partial class NearGround
     {
         public const int Side = 96;
         public const float Cell = 12.5f;
@@ -28,10 +28,10 @@ namespace WeatherSurfaces
         private const int PerUpdate = 160;
 
         private static readonly object Gate = new object();
-        // Height and liftable snow travel together. No extra terrain queries or shader fetches.
-        private static readonly Vector2 Empty = new Vector2(Unknown, 0f);
-        private static readonly Vector2[] High = new Vector2[Side * Side];
-        private static readonly Vector2[] Spare = new Vector2[Side * Side];
+        // Height, liftable snow and local wind gain travel in a single filtered sample.
+        private static readonly Vector4 Empty = new Vector4(Unknown, 0f, 0f, 0f);
+        private static readonly Vector4[] High = new Vector4[Side * Side];
+        private static readonly Vector4[] Spare = new Vector4[Side * Side];
         private static readonly PowderTrail Trail = new PowderTrail();
         private static long _planet, _picture;
         private static int _loose, _nextCover, _remaining;
@@ -40,6 +40,10 @@ namespace WeatherSurfaces
         private static double _level;
         private static int _cx, _cy, _next, _version;
         private static bool _laid;
+        private static WindExposure _wind;
+        private static int _nextWind, _windRemaining;
+        private static float _windMax, _sweepMax;
+        internal static bool Enabled => WeatherState.TerrainEnabled && WeatherState.SnowDrift > 0.001f;
 
         public static void Reset()
         {
@@ -48,6 +52,7 @@ namespace WeatherSurfaces
                 if (!_laid)
                     return;
                 _laid = false;
+                Native.Reset();
                 _version++;
             }
         }
@@ -68,7 +73,7 @@ namespace WeatherSurfaces
         {
             try
             {
-                if (planet == null || !WeatherState.TerrainEnabled || WeatherState.SnowDrift <= 0.001f)
+                if (planet == null || !Enabled)
                 {
                     Reset();
                     return;
@@ -90,6 +95,9 @@ namespace WeatherSurfaces
                         _planet = planet.EntityId;
                         _next = _loose = _nextCover = 0;
                         Trail.Clear();
+                        Native.Reset();
+                        _windMax = 0f;
+                        _windRemaining = High.Length;
                         _remaining = High.Length;
                         for (int n = 0; n < High.Length; n++)
                             High[n] = Empty;
@@ -105,20 +113,22 @@ namespace WeatherSurfaces
                     if (Math.Abs(dx) >= 2 || Math.Abs(dy) >= 2)
                     {
                         Array.Copy(High, Spare, High.Length);
-                        _loose = 0;
+                        _loose = Native.Snowy = 0;
                         _remaining = High.Length;
                         for (int j = 0; j < Side; j++)
                         {
                             for (int i = 0; i < Side; i++)
                             {
                                 int si = i + dx, sj = j + dy;
-                                Vector2 sample = si >= 0 && sj >= 0 && si < Side && sj < Side ? Spare[si + sj * Side] : Empty;
+                                Vector4 sample = si >= 0 && sj >= 0 && si < Side && sj < Side ? Spare[si + sj * Side] : Empty;
                                 High[i + j * Side] = sample;
                                 if (sample.Y > 0f)
                                     _loose++;
+                                if (sample.W > 0f) Native.Snowy++;
                             }
                         }
 
+                        _windRemaining = High.Length;
                         _cx = wantX;
                         _cy = wantY;
                         _allKnown = false;
@@ -148,7 +158,11 @@ namespace WeatherSurfaces
                         Vector3 outward = (Vector3)(Vector3D.Normalize(place - middle) * average);
                         Vector3D surface = planet.GetClosestSurfacePointLocal(ref outward);
                         float high = (float)(surface.Length() - _level);
-                        changed |= Math.Abs(high - High[n].X) > 0.01f;
+                        if (Math.Abs(high - High[n].X) > 0.01f)
+                        {
+                            if (known) Native.Invalidate(n);
+                            changed = true;
+                        }
                         High[n].X = high;
                         asked++;
                         if (known)
@@ -163,6 +177,9 @@ namespace WeatherSurfaces
                     _allKnown = asked <= again;
                     if (changed)
                         _remaining = High.Length;
+                    bool moved = Math.Abs(dx) >= 2 || Math.Abs(dy) >= 2;
+                    bool cleared = Native.Update(planet, middle, camera, changed || moved);
+                    changed |= RefreshWind(changed) || cleared;
                     changed |= RefreshSnow(middle);
                     if (_loose > 0 || Trail.Active)
                     {
@@ -170,7 +187,7 @@ namespace WeatherSurfaces
                         Resolved use = Resolved.Now;
                         float wind = Materials.Now.SnowBlows ? WeatherState.WindSpeedSteady * use.SnowDriftLikely : 0f;
                         changed |= Trail.Step(High, _loose > 0, _cx, _cy, _east, _north, drift, seconds,
-                            wind, use.SnowDriftWind, strength, _anchor);
+                            wind, use.SnowDriftWind, strength, _anchor, _windMax);
                     }
                     if (changed)
                         _version++;     // (only then: the drawing sends the whole square to the card again each time this moves on)
@@ -184,6 +201,65 @@ namespace WeatherSurfaces
         }
 
         private static Vector3D Place(int n) => _anchor + (Vector3D)(_east * ((_cx + n % Side - Side * 0.5f + 0.5f) * Cell) + _north * ((_cy + n / Side - Side * 0.5f + 0.5f) * Cell));
+
+        // Heights and wind direction change far less often than the gusts.
+        // Spread the work across updates. Avoid uploading wind-only changes
+        // when there is no powder for the renderer to lift.
+        private static bool RefreshWind(bool heightsChanged)
+        {
+            Vector3 wind = WeatherState.WindDirection;
+            Vector2 flow = new Vector2(Vector3.Dot(wind, _east), Vector3.Dot(wind, _north));
+            if (_wind.Turned(flow))
+            {
+                _wind = new WindExposure(flow);
+                _windRemaining = High.Length;
+            }
+            if (heightsChanged)
+                _windRemaining = High.Length;
+            if (_windRemaining == High.Length)
+                _sweepMax = 0f;
+            int count = Math.Min(4 * Side, _windRemaining);
+            _windRemaining -= count;
+            bool changed = false;
+            for (int k = 0; k < count; k++)
+            {
+                int n = _nextWind;
+                if (++_nextWind == High.Length)
+                    _nextWind = 0;
+                float gain = _wind.At(High, n);
+                if (gain > _sweepMax)
+                    _sweepMax = gain;
+                if (High[n].Z != gain)
+                {
+                    High[n].Z = gain;
+                    changed = true;
+                }
+            }
+            // Keep the previous bound until all old values have been visited.
+            _windMax = _windRemaining == 0 ? _sweepMax : Math.Max(_sweepMax, _windMax);
+            return changed && (_loose > 0 || Trail.Active);
+        }
+
+        // On the game thread, with the camera's existing height measurement.
+        // Without a snow grid only the three points along this profile are needed.
+        internal static float WindAt(MyPlanet planet, Vector3D ground, Vector3D middle, double radius)
+        {
+            if (Enabled)
+            {
+                if (!_laid || _planet != planet.EntityId)
+                    return 0f;
+                Vector3 centre = _east * (_cx * Cell) + _north * (_cy * Cell);
+                return Sample(High, (Vector3)(ground - _anchor) - centre, _east, _north).Z;
+            }
+
+            float Slope(float metres)
+            {
+                Vector3D point = ground + (Vector3D)WeatherState.WindDirection * metres;
+                double height = (planet.GetClosestSurfacePointGlobal(ref point) - middle).Length();
+                return (float)(radius - height) / Math.Abs(metres);
+            }
+            return WindExposure.Gain(Slope(-4 * Cell), Slope(-12 * Cell), Slope(4 * Cell));
+        }
 
         // Follow the same slope limits as the snow overlay. Never treat an
         // unknown neighbour as a cliff or let it supply material.
@@ -205,12 +281,21 @@ namespace WeatherSurfaces
             return Math.Min(t * t * (3f - 2f * t), powder * holds * 2.5f);
         }
 
+        internal static float Available(Lying cover, float holds, bool native)
+        {
+            // A visible layer of settled snow covers the native surface too.
+            // Never count buried powder a second time or lift wet native snow.
+            if (native && cover.Snow < 0.2f && cover.Wet < 0.01f && cover.Dust < 0.2f)
+                return holds;
+            return Supply(cover.Snow, cover.LooseSnow, holds);
+        }
+
         private static bool RefreshSnow(Vector3D middle)
         {
             GroundRecord.Picture record = GroundRecord.Take();
             try
             {
-                if (record == null || record.Key != _planet || !record.HasLooseSnow)
+                if (record == null || record.Key != _planet || (!record.HasLooseSnow && Native.Snowy == 0))
                 {
                     if (_loose == 0)
                         return false;
@@ -238,11 +323,11 @@ namespace WeatherSurfaces
                     if (High[n].X > Unknown * 0.5f && n >= Side && n < High.Length - Side && n % Side != 0 && n % Side != Side - 1)
                     {
                         float holds = Holds(High[n - 1].X, High[n + 1].X, High[n - Side].X, High[n + Side].X);
-                        if (holds > 0f)
+                        if (holds > 0f && (record.HasLooseSnow || High[n].W > 0f))
                         {
                             float height = (float)(_level - record.By.LowRadius) + High[n].X;
                             Lying cover = GroundRecord.At(record, (Vector3)(Place(n) - middle), height);
-                            loose = Supply(cover.Snow, cover.LooseSnow, holds);
+                            loose = Available(cover, holds, High[n].W > 0f);
                         }
                     }
 
@@ -265,7 +350,7 @@ namespace WeatherSurfaces
 
         // Sample the uploaded grid as OverGround does. The visor and local
         // deposition must see the same slope and supply as the visible flakes.
-        internal static Vector2 Sample(Vector2[] grid, Vector3 offset, Vector3 east, Vector3 north)
+        internal static Vector4 Sample(Vector4[] grid, Vector3 offset, Vector3 east, Vector3 north)
         {
             float x = Vector3.Dot(offset, east) / Cell + (Side - 1) * 0.5f;
             float y = Vector3.Dot(offset, north) / Cell + (Side - 1) * 0.5f;
@@ -273,8 +358,8 @@ namespace WeatherSurfaces
                 return Empty;
             int n = (int)x + (int)y * Side;
             float u = x - (int)x, v = y - (int)y;
-            Vector2 sample = Vector2.Lerp(Vector2.Lerp(grid[n], grid[n + 1], u),
-                Vector2.Lerp(grid[n + Side], grid[n + Side + 1], u), v);
+            Vector4 sample = Vector4.Lerp(Vector4.Lerp(grid[n], grid[n + 1], u),
+                Vector4.Lerp(grid[n + Side], grid[n + Side + 1], u), v);
             return sample.X < -3000f ? Empty : sample;
         }
 
@@ -282,7 +367,7 @@ namespace WeatherSurfaces
         /// For the drawing: the heights (copied only if they have changed since `version`), the middle of the square in the
         /// world, which way east and north run along it, and the level the heights are over. False if there is none.
         /// </summary>
-        public static bool Read(Vector2[] into, ref int version, out Vector3D centre, out Vector3 east, out Vector3 north, out float level, out bool loose)
+        public static bool Read(Vector4[] into, ref int version, out Vector3D centre, out Vector3 east, out Vector3 north, out float level, out bool loose, out float windMax)
         {
             lock (Gate)
             {
@@ -290,6 +375,7 @@ namespace WeatherSurfaces
                 east = _east;
                 north = _north;
                 level = (float)_level;
+                windMax = _windMax;
                 loose = _laid && (_loose > 0 || Trail.Active);
                 if (!_laid)
                     return false;

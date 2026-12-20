@@ -43,8 +43,8 @@ float2 DustAt(float3 rel)
 // How high a place (from the camera) is over the ground: the real ground near by, where the game has said; else the weather's.
 float DustOver(float3 q, float coarse)
 {
-    float unused;
-    float over = OverGround(q, unused);
+    float unused, gain;
+    float over = OverGround(q, unused, gain);
     return over < 1e5 ? over : coarse;
 }
 

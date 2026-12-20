@@ -618,13 +618,41 @@ namespace WeatherSurfaces
                 Judge(NearGround.Holds(0, 0, 0, 0) == 1f && NearGround.Holds(0, 100, 0, 0) == 0f
                     && NearGround.Holds(0, 0, NearGround.Unknown, 0) == 0f,
                     "level ground holds snow while cliffs and unsurveyed slopes cannot supply it");
+                foreach (int step in new[] { 1, 3, 9, -1, -3, -9 })
+                {
+                    byte[] density = new byte[27], surface = new byte[27];
+                    density[13 - step] = 255;
+                    surface[13 - step] = 7;
+                    bool good = NearGround.Surface(density, surface, step) == 7;
+                    density[13] = 255;
+                    surface[13] = 8;
+                    good &= NearGround.Surface(density, surface, step) == 255;
+                    surface[13] = 7;
+                    good &= NearGround.Surface(density, surface, step) == 7;
+                    density[13 + step] = 255;
+                    surface[13 + step] = 7;
+                    good &= NearGround.Surface(density, surface, step) == 255;
+                    density[13 - step] = density[13] = density[13 + step] = 0;
+                    density[0] = 255;
+                    surface[0] = 7;
+                    Judge(good && NearGround.Surface(density, surface, step) == 255,
+                        "native snow needs an exposed, unmixed central crossing on storage axis " + step);
+                }
+                Judge(NearGround.IsSnow("Snow") && NearGround.IsSnow("AlienSnow") && !NearGround.IsSnow(null)
+                    && !NearGround.IsSnow("Ice") && !NearGround.IsSnow("SnowyRock"),
+                    "only recognized snow definitions can provide native powder");
+                Judge(NearGround.Available(default, 1, true) == 1 && NearGround.Available(default, 1, false) == 0
+                    && NearGround.Available(default, 0, true) == 0 && NearGround.Available(new Lying { Wet = 1 }, 1, true) == 0
+                    && NearGround.Available(new Lying { Snow = 1 }, 1, true) == 0
+                    && NearGround.Available(new Lying { Snow = 1, LooseSnow = 0.1f }, 1, true) == 0.25f,
+                    "native supply respects slope, moisture and the top coat without double counting it");
                 Judge(NearGround.InReach(61199.0 * 61199.0, 60000f) && !NearGround.InReach(66000.0 * 66000.0, 60000f)
                     && NearGround.Holds(-6500, -6500, -6500, -6500) == 1f,
                     "the survey starts before descent reaches the layer, skips orbit and recognizes measured valleys");
                 Judge(NearGround.Supply(0.1f, 0.1f, 1f) == 0f && NearGround.Supply(1f, 0.1f, 1f) == 0.25f
                     && NearGround.Supply(1f, 1f, 0.1f) == 0f && NearGround.Supply(1f, 0f, 1f) == 0f,
                     "a trace of fresh powder can lift on deep cover but not on bare ground or a steep slope");
-                var grid = new Vector2[NearGround.Side * NearGround.Side];
+                var grid = new Vector4[NearGround.Side * NearGround.Side];
                 for (int y = 0; y < NearGround.Side; y++)
                     grid[y * NearGround.Side + NearGround.Side / 2].Y = 1f;
                 Vector3 half = Vector3.Right * (NearGround.Cell * 0.5f);
@@ -634,6 +662,7 @@ namespace WeatherSurfaces
                     && NearGround.Sample(grid, half * 3f, Vector3.Right, Vector3.Up).Y == 0f,
                     "one snowy column has a smooth edge with bare ground on both sides");
                 CheckTrail(grid);
+                CheckExposure();
             }
             finally
             {
@@ -645,13 +674,67 @@ namespace WeatherSurfaces
             }
         }
 
-        private static void CheckTrail(Vector2[] strip)
+        private static void CheckExposure()
+        {
+            const int side = NearGround.Side, centre = (side / 2) * side + side / 2;
+            var grid = new Vector4[side * side];
+            var east = new WindExposure(Vector2.UnitX);
+            var west = new WindExposure(-Vector2.UnitX);
+            Judge(east.At(grid, centre) == 0f, "a flat plain has its prevailing wind");
+            for (int i = 0; i < grid.Length; i++)
+                grid[i].X = 100f - Math.Abs(i % side - side / 2) * NearGround.Cell * 0.5f;
+
+            float face = east.At(grid, centre - 12), peak = east.At(grid, centre), lee = east.At(grid, centre + 12);
+            Judge(peak > face && face > 0f && lee < 0f && west.At(grid, centre - 12) == lee && west.At(grid, centre + 12) == face
+                && new WindExposure(Vector2.UnitY).At(grid, centre) == 0f,
+                "reversing the wind swaps the two slopes. Speed factors on approach, crest and lee: "
+                + N(1f + face) + ", " + N(1f + peak) + ", " + N(1f + lee));
+
+            // Same incident wind through one full repeat. Count distinct gust
+            // arrivals relative to the local mean as well as snow pickup.
+            int Profile(float gain, out int lifts)
+            {
+                int count = 0;
+                lifts = 0;
+                bool was = false;
+                for (int i = 0; i < 2048; i++)
+                {
+                    float signal = Gusts.LocalSignal(new Vector3(i * 2f, -32.5f, 128.25f), gain);
+                    if (!was && signal > 0.4f) count++;
+                    was = signal > 0.4f;
+                    if (Gusts.Speed(6f * (1f + gain), signal, 0.5f) > 7f) lifts++;
+                }
+                return count;
+            }
+
+            int flat = Profile(0f, out int plain), exposed = Profile(peak, out int top);
+            Profile(lee, out int sheltered);
+            Judge(exposed > flat && top > plain && plain > sheltered,
+                "over 4096 m, gusts exceeding local wind by 20%: " + flat + " plain, " + exposed
+                + " crest. Above 7 m/s of 2048 samples: " + plain + " plain, " + top + " crest, " + sheltered + " lee");
+
+            var trail = new PowderTrail();
+            bool Lifts(float gain, float wind)
+            {
+                grid[centre].Y = 1f;
+                grid[centre].Z = gain;
+                trail.Clear();
+                trail.Step(grid, true, 0, 0, Vector3.Right, Vector3.Up, Vector3D.Zero, 0, wind, 7f, 0f, Vector3D.Zero);
+                return trail.Active;
+            }
+            Judge(Lifts(peak, 6f) && !Lifts(0f, 6f) && !Lifts(lee, 10f),
+                "a crest can release a puff in a moderate breeze and a sheltered slope can keep it in a stronger one");
+            grid[centre - 4].X = grid[centre - 12].X = NearGround.Unknown;
+            Judge(east.At(grid, centre) == 0f, "missing upwind heights cannot accelerate the wind");
+        }
+
+        private static void CheckTrail(Vector4[] strip)
         {
             const int side = NearGround.Side, centre = (side / 2) * side + side / 2;
             var trail = new PowderTrail();
-            var picture = new Vector2[strip.Length];
-            var bare = new Vector2[strip.Length];
-            float Sample(Vector2[] ground, int shift, float cells, double clock, float wind = 12.5f)
+            var picture = new Vector4[strip.Length];
+            var bare = new Vector4[strip.Length];
+            float Sample(Vector4[] ground, int shift, float cells, double clock, float wind = 12.5f)
             {
                 trail.Step(ground, ground == strip, shift, 0, Vector3.Right, Vector3.Up,
                     new Vector3D(cells * NearGround.Cell, 0, 0), clock, wind, 7f, 0f, Vector3D.Zero);
@@ -665,7 +748,7 @@ namespace WeatherSurfaces
                 "a lull crossing the snow strip leaves no material behind");
             // At the origin both noise bands give a lull despite possible
             // strong gusts nearby. New wind downwind cannot lift from bare rock.
-            var spot = new Vector2[strip.Length];
+            var spot = new Vector4[strip.Length];
             spot[centre].Y = 1f;
             trail.Step(spot, true, 0, 0, Vector3.Right, Vector3.Up, Vector3D.Zero, 1, 8f, 7f, 0.5f,
                 new Vector3D(-NearGround.Cell / 2, -NearGround.Cell / 2, 0));

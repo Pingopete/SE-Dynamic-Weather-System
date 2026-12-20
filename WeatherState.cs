@@ -133,7 +133,9 @@ namespace WeatherSurfaces
         // ---- the planet-wide weather model (WeatherMap.cs) and how its map is shown (Sky.cs) ----
         public static bool SkyModel = true;
         public static bool HideStock = true;        // the game's own clouds and weather put out of sight (StockWeather.cs)
-        public static float WindSpeedSteady;        // the wind here without its gusts, m/s
+        public static float WindSpeedSteady;        // regional wind carrying the gust pattern, m/s
+        internal static float WindGain { get; private set; }
+        public static float WindSpeedLocal => WindSpeedSteady * (1f + WindGain);
         public static float Gustiness = 1.5559f;         // how gusty the wind near the camera is (0 = steady)
         public static float GrassBend = 1.0164f;         // how far the wind lays the grass over
         public static float SkySpeed = 1f;        // planet time against the player's (1: the weather goes at its real pace, on a planet of any size)
@@ -832,7 +834,7 @@ namespace WeatherSurfaces
             // in the lull after it (see Gusts). Everything near the camera goes by the gusty one.
             WindAngleNow = angle;
             WindSpeedSteady = Math.Max(0f, speed);
-            WindSpeedNow = Gusts.Speed(WindSpeedSteady, Gusts.Here);
+            WindSpeedNow = Gusts.Speed(WindSpeedLocal, Gusts.Here);
             WindDirection = DirectionFromAngle(angle);
             GroundFlow = WindDirection * WindSpeedNow - Up * FallSpeedNow;
             DustAir.Update(position, OverGround, 6f / 60f);     // (every sixth update of the game)
@@ -871,6 +873,7 @@ namespace WeatherSurfaces
         // How high the camera is over the ground under it, metres.
         private static float HeightOverGround(Vector3D position)
         {
+            float gain = 0f;
             try
             {
                 // (On the body this update's record has the camera standing on; out of all gravity, on the sky planet;
@@ -879,15 +882,19 @@ namespace WeatherSurfaces
                 if (planet != null)
                 {
                     Vector3D ground = planet.GetClosestSurfacePointGlobal(ref position);
-                    double out0 = (position - planet.PositionComp.GetPosition()).Length(), out1 = (ground - planet.PositionComp.GetPosition()).Length();
+                    Vector3D middle = planet.PositionComp.GetPosition();
+                    double out0 = (position - middle).Length(), out1 = (ground - middle).Length();
                     _overGround = (float)Math.Max(out0 - out1, 0.0);
                     GroundHigh = (float)(out1 - planet.MinimumRadius);
+                    if (_overGround < 150f && SkyModel && Planets.AirHere && WindSpeedSteady > 0f)
+                        gain = NearGround.WindAt(planet, ground, middle, out1) * Math.Min(1f, (150f - _overGround) / 140f);
                 }
             }
             catch
             {
             }
 
+            WindGain = gain;
             return _overGround;
         }
 
