@@ -927,9 +927,10 @@ namespace WeatherSurfaces
                 _context.Draw(3, 0);
                 float[] p = ReadFloats(_made[0]);
                 bool match = p[0] == 0f && p[1] == 0f && p[2] == 0f && p[4] > 0.99f && p[5] > 0.99f
+                    && p[3] == 1f && p[7] == 1f && p[11] == 1f && p[15] == 0f
                     && p[8] == 0f && (carried > 0f ? p[12] > 0.5f : p[12] == 0f);
                 said.AppendFormat(CultureInfo.InvariantCulture,
-                    "  foliage, carried {0}, valley {1:F2}, loose {2:F2}, mountain {3:F2}, underside {4:F2}, hull {5:F2} {6}",
+                    "  local sky on leaves only, carried {0}, valley {1:F2}, loose {2:F2}, mountain {3:F2}, underside {4:F2}, hull {5:F2} {6}",
                     carried, p[0], p[2], p[4], p[8], p[12], match ? "OK" : "FAILED").AppendLine();
                 ok &= match;
             }

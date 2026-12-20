@@ -250,7 +250,7 @@ float4 PSFoliage(float4 at : SV_Position) : SV_Target
     float3 laid, most, shelter;
     float2 loose;
     WS_Amount(p, n, n, false, laid, most, loose, shelter);
-    return float4(laid.y, most.y, loose.x, shelter.x);
+    return float4(laid.y, most.y, loose.x, wsLocalPlant ? 1.0 : 0.0);
 }
 #endif
 

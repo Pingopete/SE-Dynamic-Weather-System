@@ -210,7 +210,9 @@ float4 SurfaceProbe(float4 screen : SV_Position) : SV_Target
         {
             float3 upAt, skyAt, groundAt;
             float level;
-            bool lit = WS_LocalSky(peak, true, upAt, skyAt, groundAt, level);
+            // The second column is a tree at the true site (no voxel flattening).
+            bool plant = screen.x > 1.0;
+            bool lit = WS_LocalSky(plant ? grid : peak, plant ? 1.0 / 3.0 : 1.0, upAt, skyAt, groundAt, level);
             return float4(screen.y < 4.0 ? skyAt : groundAt, lit ? 1.0 : 0.0);
         }
         return float4(WS_SurfacePoint(peak, true).y, WS_SurfacePoint(grid, false).y, 0.0, 1.0);
@@ -254,20 +256,21 @@ float4 SurfaceProbe(float4 screen : SV_Position) : SV_Target
                         {
                             SetSurfaceLight(device, context, new Vector4(0f, -62700f - distance, 0f, 60700f),
                                 new Vector4(Vector3.Right, Depth), source, 60000f);
-                            float[] sample = Drawn(device, context, surfaceProbe, 1, 5, null);
+                            float[] sample = Drawn(device, context, surfaceProbe, 2, 5, null);
                             for (int row = 3; row <= 4; row++)
+                            for (int column = 0; column < 2; column++)
                             {
-                                int index = 4 * row;
+                                int index = 4 * (2 * row + column);
                                 var actual = new Vector3(sample[index], sample[index + 1], sample[index + 2]);
                                 var expected = row == 3 ? expectedSky : expectedGround;
                                 localError = Math.Max(localError, sample[index + 3] == 1f
                                     ? (actual - expected).Length() / Math.Max(expected.Length(), 1e-6f) : 1.0);
                             }
-                            reliefError = Math.Max(reliefError, Math.Abs(sample[8] - 62700f));
-                            gridError = Math.Max(gridError, Math.Abs(sample[9] - 62700f));
+                            reliefError = Math.Max(reliefError, Math.Abs(sample[16] - 62700f));
+                            gridError = Math.Max(gridError, Math.Abs(sample[17] - 62700f));
                         }
                         Judge(localError < 0.003 && expectedSky.Length() > 0f && expectedGround.Length() > 0f,
-                            "sky and ground light at the same summit from 5 m to 100 km, maximum relative difference " + N(localError, "0.000000"));
+                            "sky and ground light on foliage and voxels at the same summit from 5 m to 100 km, maximum relative difference " + N(localError, "0.000000"));
                         Judge(reliefError < 0.4 && gridError < 0.01, "sun samples the original summit and grid from 5 m to 100 km, at most "
                             + N(reliefError) + " m and " + N(gridError) + " m off");
                         CheckCloudHeight(device, context, constants, data, smooth, asks, surfaceProbe, Judge);

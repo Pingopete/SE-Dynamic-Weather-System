@@ -89,13 +89,15 @@ float3 WS_Cover(float3 up, float radius)
 
 // Sky and ground irradiance at the surface, before the two lighting paths'
 // separate strength settings. The probe still provides reflections and rooms.
-bool WS_LocalSky(float3 position, bool terrain, out float3 up, out float3 sky, out float3 groundLight, out float day)
+// Normal alpha is 0 for ordinary objects, 1/3 for foliage, 1 for terrain.
+// Leaves sample the same irradiance as their slope at their own elevation.
+bool WS_LocalSky(float3 position, float kind, out float3 up, out float3 sky, out float3 groundLight, out float day)
 {
     up = sky = groundLight = 0.0;
     day = 1.0;
-    [branch] if (!terrain || wsWeather.x <= 0.0 || wsWeather.w < 0.0)
+    [branch] if (kind < 0.15 || wsWeather.x <= 0.0 || wsWeather.w < 0.0)
         return false;
-    WS_AskPoint(position, terrain);
+    WS_AskPoint(position, kind > 0.5);
     [branch] if (wsSlices < 4)
         return false;
 

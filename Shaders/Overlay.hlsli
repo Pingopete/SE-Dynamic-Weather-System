@@ -585,6 +585,13 @@ bool WS_Active(bool terrain)
 // which draws what lies over the ground apart from the wet.)
 static float3 WS_landNow = float3(0.0, 0.0, 0.0);
 
+// Only a surviving, unowned plant pixel can ask for the local outdoor
+// sky in LightDir. A tracked grid with cutouts still has its room lighting.
+#if defined(WS_OPAQUE_PASS) && defined(ALPHA_MASKED) && !defined(USE_VOXEL_DATA)
+#define WS_MARK_FOLIAGE
+static bool wsLocalPlant = false;
+#endif
+
 // (And how wet it would be there with nothing to keep the rain off, x, and the deepest side of the same thing, y.)
 static float2 WS_wetWhole = float2(0.0, 0.0);
 
@@ -635,7 +642,12 @@ void WS_Amount(float3 camRel, float3 n, float3 geomN, bool terrain, out float3 l
             float snow = 0.0;
             [branch]
             if (distance(camRel, ws_planet.xyz) < ws_planet.w)
+            {
+#ifdef WS_MARK_FOLIAGE
+                wsLocalPlant = true;
+#endif
                 snow = WS_Landed(camRel).y;
+            }
             float facingUp = saturate(dot(n, WS_UpAt(camRel)));
             most.y = snow;
             laid.y = snow * facingUp * facingUp;
