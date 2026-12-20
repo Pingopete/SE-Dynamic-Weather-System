@@ -44,10 +44,11 @@ namespace WeatherSurfaces
             for (int kind = 2; kind >= 0; kind--)
             {
                 int count = Math.Min(A.Count[kind], B.Count[kind]), k = kind, parts = CellRule.Threads;
+                A.Of(kind).AddArrivals(A.Cells[kind], B.Cells[kind], count);
                 Parallel.For(0, parts, part =>
                 {
                     _made[part] = 0;
-                    Join(rule, from, k, (int)((long)count * part / parts), (int)((long)count * (part + 1) / parts), above, part);
+                    Join(rule, from, to, k, (int)((long)count * part / parts), (int)((long)count * (part + 1) / parts), above, part);
                 });
                 for (int part = 0; part < parts; part++)
                 {
@@ -100,9 +101,12 @@ namespace WeatherSurfaces
             float share = (float)MathHelper.Clamp((clock - From) / Math.Max(To - From, 1e-3), 0.0, 1.25);
             if (a.Round != b.Round)
             {
-                float left = (float)Math.Max(a.Ends - From, 0.05), gone = (float)(clock - From);
-                Cell one = gone < left ? a : b;
-                float there = gone < left ? 1f - gone / left : MathHelper.Clamp((float)((clock - b.Born) / Math.Max(To - b.Born, 0.05)), 0f, 1f);
+                bool old = clock < a.Ends;
+                Cell one = old ? a : b;
+                float elapsed = (float)(MathHelper.Clamp(clock, From, To + 0.25 * (To - From)) - (old ? From : To));
+                one.Way = Vector3.Normalize(one.Way + one.Drift * elapsed);
+                float there = old ? Math.Max(0f, 1f - elapsed / (float)Math.Max(a.Ends - From, 0.05))
+                    : MathHelper.Clamp(1f + elapsed / (float)Math.Max(To - b.Born, 0.05), 0f, 1f);
                 one.Radius *= there;
                 one.Rain *= there;
                 one.Charge *= there;
@@ -153,10 +157,10 @@ namespace WeatherSurfaces
             bool same = a.Round == b.Round;
             if (SwellCount + 3 > Swells.Length)
                 Array.Resize(ref Swells, Swells.Length * 2);
-            Vector3 moves = same ? (b.Way - a.Way) / seconds : air.Wind(a.Way) / rule.Radius;
+            Vector3 moves = same ? (b.Way - a.Way) / seconds : a.Drift;
             Swells[SwellCount++] = new Swell { At = a.Way, Moves = moves, Radius = wide, More = a.Even, MoreGrows = ((same ? b.Even : 0f) - a.Even) / seconds, Stretch = 1f };
             if (!same)
-                Swells[SwellCount++] = new Swell { At = b.Way - moves * seconds, Moves = moves, Radius = wide, More = 0f, MoreGrows = b.Even / seconds, Stretch = 1f };
+                Swells[SwellCount++] = new Swell { At = b.Way - b.Drift * seconds, Moves = b.Drift, Radius = wide, More = 0f, MoreGrows = b.Even / seconds, Stretch = 1f };
 
             // Where it rains the base hangs lower: the air under it is cold and damp.
             if (a.Rain > 0.02f)
@@ -202,7 +206,7 @@ namespace WeatherSurfaces
             };
         }
 
-        private void Join(CellRule rule, CellField air, int kind, int first, int end, float above, int part)
+        private void Join(CellRule rule, CellField air, CellField later, int kind, int first, int end, float above, int part)
         {
             if (first == end)
                 return;
@@ -219,6 +223,11 @@ namespace WeatherSurfaces
             {
                 ref Cell one = ref A.Cells[kind][i];
                 ref Cell two = ref B.Cells[kind][i];
+                if (one.Round != two.Round)
+                {
+                    one.Drift = air.Wind(one.Way) / rule.Radius;
+                    two.Drift = later.Wind(two.Way) / rule.Radius;
+                }
                 if (one.Radius < 9f && two.Radius < 9f && one.Spread < 9f && two.Spread < 9f)
                     continue;
                 // (A dome under about three points of the screen across is left out, fading as it gets there.)
@@ -227,7 +236,8 @@ namespace WeatherSurfaces
                     Array.Resize(ref into, into.Length * 2);
                 // (A ball is drawn only where the maps' spots are no wider than its half: they are a two hundredth of the distance wide at the least.)
                 // (The small bumps that are only seen from near come last: where there are none of them, what the arrays hold there is another cell's.)
-                int manyA = rule.Domes(ref one, least, 2.4f * least, a), manyB = rule.Domes(ref two, least, 2.4f * least, b), many = Math.Max(manyA, manyB);
+                float nextLeast = one.Round == two.Round ? least : 0.0018f * (float)Math.Sqrt((two.Way - Foot).LengthSquared() * rule.Radius * rule.Radius + above * above);
+                int manyA = rule.Domes(ref one, least, 2.4f * least, a), manyB = rule.Domes(ref two, nextLeast, 2.4f * nextLeast, b), many = Math.Max(manyA, manyB);
                 if (one.Round == two.Round)
                 {
                     for (int n = 0; n < many; n++)
@@ -252,14 +262,13 @@ namespace WeatherSurfaces
                 }
 
                 // One cell's time is up within the interval and the patch's next begins: each is a straight line, which the clamp at nothing in the vertex shader cuts off at that moment.
-                Vector3 moves = air.Wind(one.Way) / rule.Radius;
                 float left = (float)Math.Max(one.Ends - From, 0.05), lived = (float)Math.Max(To - two.Born, 0.05);
                 for (int n = 0; n < many; n++)
                 {
                     if (n < manyA && a[n].Radius > 0f)
                     {
                         Dome d = a[n];
-                        d.Moves = moves;
+                        d.Moves = one.Drift;
                         d.RadiusGrows = -d.Radius / left;
                         into[made++] = d;
                     }
@@ -267,8 +276,8 @@ namespace WeatherSurfaces
                     if (n < manyB && b[n].Radius > 0f)
                     {
                         Dome d = b[n];
-                        d.At -= moves * seconds;
-                        d.Moves = moves;
+                        d.At -= two.Drift * seconds;
+                        d.Moves = two.Drift;
                         d.RadiusGrows = d.Radius / lived;
                         d.Radius -= d.RadiusGrows * seconds;
                         into[made++] = d;

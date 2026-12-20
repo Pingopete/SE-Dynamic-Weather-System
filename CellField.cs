@@ -49,6 +49,7 @@ namespace WeatherSurfaces
         public float Power;             // organisers: square metres added to its distance squared while it comes and goes
         public float Pool, PoolRadius;  // large ones: the cold air that comes down with its rain and runs out over the ground round it: how much, 0 to 1, and how far it has got, metres
         public Vector3 Lean;            // metres sideways for each metre up
+        public Vector3 Drift;          // direction per weather second at a change of lifetime
         public float Base, Freeze;      // metres over the low ground: the cloud base here, and freezing
     }
 
@@ -87,7 +88,11 @@ namespace WeatherSurfaces
                 }
             });
 
+            // Rising air attracts a whole storm. A one-texel derivative lets
+            // sub-kilometre fluctuations move a multi-kilometre tower in seconds.
+            // Keep the same four reads, separated on the scale of the weather.
             float north = (float)(Math.PI * radius / H);
+            int span = Math.Max(1, Math.Min(H / 8, (int)Math.Round(0.75f * Depth / north)));
             Parallel.For(0, H, y =>
             {
                 double lat = (0.5 - (y + 0.5) / H) * Math.PI;
@@ -95,8 +100,8 @@ namespace WeatherSurfaces
                 // Meridians converge at high latitudes. Measure the rising-air
                 // gradient over roughly the same distance in both directions,
                 // or tiny east-west changes can move a whole storm.
-                int across = Math.Max(1, Math.Min(W / 8, (int)Math.Round(north / east)));
-                int up = Math.Max(y - 1, 0), down = Math.Min(y + 1, H - 1);
+                int across = Math.Max(1, Math.Min(W / 8, (int)Math.Round(span * north / east)));
+                int up = Math.Max(y - span, 0), down = Math.Min(y + span, H - 1);
                 fixed (float* v = _all)
                 {
                     for (int x = 0; x < W; x++)
@@ -165,7 +170,7 @@ namespace WeatherSurfaces
     internal sealed class Boxes
     {
         private int[] _head = new int[4096], _next = new int[4096];
-        private int _mask = 4095;
+        private int _mask = 4095, _count;
         private float _per;
 
         public void Fill(Cell[] cells, int count, float radius, float box)
@@ -176,6 +181,7 @@ namespace WeatherSurfaces
             if (_head.Length != size)
                 _head = new int[size];
             _mask = size - 1;
+            _count = count;
             for (int n = 0; n < size; n++)
                 _head[n] = -1;
             if (_next.Length < count)
@@ -187,6 +193,22 @@ namespace WeatherSurfaces
                 int at = Hash((int)Math.Floor(p.X), (int)Math.Floor(p.Y), (int)Math.Floor(p.Z));
                 _next[n] = _head[at];
                 _head[at] = n;
+            }
+        }
+
+        // A new lifetime starts elsewhere, potentially many boxes away.
+        // Give just those arrivals a second entry in the existing lookup.
+        // The cell index is shared so the caller can deduplicate as usual.
+        public void AddArrivals(Cell[] before, Cell[] after, int count)
+        {
+            for (int n = 0; n < count; n++)
+            {
+                if (before[n].Round == after[n].Round) continue;
+                if (_next.Length < 2 * _count) Array.Resize(ref _next, 2 * _count);
+                Vector3 p = after[n].Way * _per;
+                int at = Hash((int)Math.Floor(p.X), (int)Math.Floor(p.Y), (int)Math.Floor(p.Z));
+                _next[n + _count] = _head[at];
+                _head[at] = n + _count;
             }
         }
 
@@ -204,7 +226,7 @@ namespace WeatherSurfaces
                 for (int j = -1; j <= 1; j++)
                     for (int i = -1; i <= 1; i++)
                         for (int n = _head[Hash(x + i, y + j, z + k)]; n >= 0 && got < into.Length; n = _next[n])
-                            into[got++] = n;
+                            into[got++] = n < _count ? n : n - _count;
             return got;
         }
     }

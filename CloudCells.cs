@@ -136,7 +136,9 @@ namespace WeatherSurfaces
             long planet = view.Key;
             // How long it is good for: half a second of the player's time, and never under ten seconds of the weather's (over a longer one the straight lines that join its
             // two ends show), nor so short that the next is not ready in time.
-            double length = Math.Max(10.0, Math.Min(Math.Max(0.5, 5.0 * _took) * rate, 400.0));
+            // The interval can represent a death and the next birth, never a
+            // whole third lifetime. This matters at high rates and short lives.
+            double length = Math.Min(0.75 * rule.Life[0], Math.Max(10.0, Math.Min(Math.Max(0.5, 5.0 * _took) * rate, 400.0)));
             // (Where the weather has just been brought round to a moved control and what is shown glides over to it, no longer than to the end of the glide, which is no straight line.)
             _turned = WeatherTurned.Number;
             length = WeatherTurned.Within(clock, length);
@@ -157,19 +159,25 @@ namespace WeatherSurfaces
                 {
                     // The conditions at both ends. (The shown clock runs a step behind the model, so what the later end has is known already. Where the weather stands still
                     // both ends have the same conditions, and the cells go on living by the clock given here, should it start again.)
-                    using (ConditionsView first = Conditions.Take())
+                    long start = Stopwatch.GetTimestamp();
+                    using (ConditionsView first = Conditions.Take(start))
                     {
                         // (Between the look that began this and now the planet may have been left or another reached: then there is no weather yet, or another's, which these cells
                         // are not for. Nothing is made, and it is asked again at the next frame. It stopped the cloud with an error in the game on 16 December, on the way to Pertam.)
                         if (!first.Weather || first.Key != planet)
                             return false;
-                        (_from ?? (_from = new CellField())).Make(first, first.Clock);
-                        if (even != null)
-                            MakeEven(rule, first.New, even);
-                        double end = first.Clock + length;
-                        long ticks = Stopwatch.GetTimestamp() + (long)(length / Math.Max(rate, 1e-3) * Stopwatch.Frequency);
-                        using (ConditionsView last = rate > 1e-3 ? Conditions.Take(ticks) : Conditions.Take())
-                            (_to ?? (_to = new CellField())).Make(last.Weather && last.Key == first.Key ? last : first, end);
+                        // Anchor both reads before building either field. Otherwise
+                        // the CPU time spent building the first advances the second
+                        // by that duration multiplied by the simulation speed.
+                        long ahead = (long)(length / Math.Max(first.Rate, 1e-3) * Stopwatch.Frequency);
+                        using (ConditionsView last = first.Rate > 1e-3 ? Conditions.Take(start + ahead) : null)
+                        {
+                            bool valid = last != null && last.Weather && last.Key == first.Key && last.Seed == first.Seed;
+                            (_from ?? (_from = new CellField())).Make(first, first.Clock);
+                            if (even != null)
+                                MakeEven(rule, first.New, even);
+                            (_to ?? (_to = new CellField())).Make(valid ? last : first, first.Clock + length);
+                        }
                     }
 
                     into.Rule = rule;

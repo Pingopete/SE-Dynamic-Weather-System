@@ -84,6 +84,34 @@ try {
     $clear = New-CloudField 1 100120
     Test-CloudInterval 'storm' $storm $later $wide 1900
     if (!$reused.DomeCount -or !$reused.SwellCount -or !$reused.AnvilCount) { throw 'Storm did not exercise all three buffers' }
+    # At a handover the replacement can be far from its predecessor. Check
+    # that the same lookup used by rain finds it, and that both parts move.
+    $births = 0
+    $moving = 0
+    $near = [int[]]::new(512)
+    for ($kind = 0; $kind -lt 3; $kind++) {
+        $index = $reused.A.Of($kind)
+        for ($i = 0; $i -lt $reused.A.Count[$kind]; $i++) {
+            $a = $reused.A.Cells[$kind][$i]
+            $b = $reused.B.Cells[$kind][$i]
+            if ($a.Round -eq $b.Round) { continue }
+            $births++
+            $got = $index.Near($b.Way, $near)
+            if ([Array]::IndexOf($near, $i, 0, $got) -lt 0) { throw "Birth missing from lookup $kind / $i" }
+            foreach ($node in $a, $b) {
+                $old = $node.Round -eq $a.Round
+                $at = if ($old) { $reused.From } else { $reused.To }
+                $mid = ($a.Ends + $at) / 2.0
+                $sample = $reused.At($kind, $i, $mid)
+                if ($sample.Round -ne $node.Round) { throw 'Wrong cell at midpoint' }
+                $expected = [VRageMath.Vector3]::Normalize($node.Way + $node.Drift * [float]($mid - $at))
+                if (($sample.Way - $expected).Length() -gt 1e-6) { throw 'Midpoint motion differs' }
+                if (($node.Way - $expected).Length() -gt 1e-5) { $moving++ }
+            }
+        }
+    }
+    if (!$births -or !$moving) { throw 'Scene did not exercise lifetime handovers' }
+    Write-Host "Found $births replacement cells, verified $moving moving half intervals"
     Test-CloudInterval 'clearing' $later $clear @(2500, 5000, 10000) 30000
     Test-CloudInterval 'empty' $storm $later @(0, 0, 0) 1900
     if ($reused.DomeCount -or $reused.SwellCount -or $reused.AnvilCount) { throw 'Expected no patches' }

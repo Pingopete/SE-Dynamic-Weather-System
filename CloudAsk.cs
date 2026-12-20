@@ -164,7 +164,7 @@ namespace WeatherSurfaces
             // (The small ones never rain; there is only cloud of theirs for steady rain to come out of.)
             for (int kind = 2; kind >= (steady ? 0 : 1); kind--)
             {
-                // (By where the cells were as the interval began: they have not gone a box's width since.)
+                // Includes the far end of a patch that changed lifetime.
                 int got = now.A.Of(kind).Near(way, near), count = Math.Min(now.A.Count[kind], now.B.Count[kind]);
                 for (int i = 0; i < got; i++)
                 {
@@ -208,7 +208,7 @@ namespace WeatherSurfaces
                         var storm = new Storm
                         {
                             Way = one.Way, Charge = one.Charge, Base = one.Base, Height = one.Height, Radius = one.Radius, Lean = one.Lean,
-                            Moves = now.A.Cells[kind][n].Round == now.B.Cells[kind][n].Round ? (now.B.Cells[kind][n].Way - now.A.Cells[kind][n].Way) * (rule.Radius / (float)Math.Max(now.To - now.From, 1e-3)) : Vector3.Zero,
+                            Moves = now.A.Cells[kind][n].Round == now.B.Cells[kind][n].Round ? (now.B.Cells[kind][n].Way - now.A.Cells[kind][n].Way) * (rule.Radius / (float)Math.Max(now.To - now.From, 1e-3)) : one.Drift * rule.Radius,
                         };
                         // (With no room left the weakest makes way for it, or it is passed over. What was in the caller's array before is never looked at: it used to be taken for a storm of now.)
                         bool full = found == into.Length;
