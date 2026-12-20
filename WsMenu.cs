@@ -42,7 +42,7 @@ namespace WeatherSurfaces
         // systems that will come to drive them. Kept while the game runs.
         // (The numbers are the settings table's list of pages, which is also what the settings file keeps the page by.)
         private const int GroupSurface = (int)MenuPage.Surface, GroupWeather = (int)MenuPage.Global, GroupStatus = (int)MenuPage.Settings, GroupClouds = (int)MenuPage.Clouds,
-            GroupPrecip = (int)MenuPage.Precipitation, GroupAtmosphere = (int)MenuPage.Atmosphere, GroupLighting = (int)MenuPage.Lighting;
+            GroupPrecip = (int)MenuPage.Precipitation, GroupAtmosphere = (int)MenuPage.Atmosphere, GroupLighting = (int)MenuPage.Lighting, GroupPlayer = (int)MenuPage.Player;
         private static int _group = GroupSurface;
 
         // PRECIPITATION has a page for each thing that falls.
@@ -65,6 +65,13 @@ namespace WeatherSurfaces
             set { _surfaceKind = value < KindRain || value > KindDust ? KindRain : value; }
         }
 
+        private static int _playerKind = KindRain;
+        public static int SavedPlayerKind
+        {
+            get { return _playerKind; }
+            set { _playerKind = value < KindRain || value > KindDust ? KindRain : value; }
+        }
+
         // Whether a material is the one in use now: 0 no, 1 picked by hand, 2 chosen by the temperature.
         private static int InUse(int kind)
         {
@@ -75,14 +82,14 @@ namespace WeatherSurfaces
 
         // How far down each group's page is scrolled. Both are kept in the settings file, so the menu
         // opens where it was left, in the next game run too.
-        private static readonly float[] ScrollAt = new float[8];       // (one for each page: more than there are, so that a new page cannot run off the end)
+        private static readonly float[] ScrollAt = new float[GroupPlayer + 1];
         private MyGuiControlScrollablePanel _scroll;
         private MyGuiControls _target;      // where Add puts a control: the screen itself, or the scrolling page
 
         public static int SavedGroup
         {
             get { return _group; }
-            set { _group = value < 0 || value > GroupLighting ? GroupSurface : value; }
+            set { _group = value < 0 || value > GroupPlayer ? GroupSurface : value; }
         }
 
         public static float GetSavedScroll(int group)
@@ -269,57 +276,8 @@ namespace WeatherSurfaces
             _readouts.Add(new ReadoutBinding(heading, () => { string warning = Faults.Heading(); return build + (warning.Length > 0 ? warning : Planets.AirHere ? "Alt+W closes" : "NO AIR HERE, SO NO WEATHER"); },
                 () => Faults.Heading().Length > 0 ? "Red" : "White"));
 
-            // The two groups of pages. The lit one is the heading of everything below it.
             y += 0.034f;
-            // (Six of them, in two rows of three: in one row their names would not fit.)
-            const float tabWide = 0.1537f, tabStep = 0.1597f, tabFirst = -0.1662f;
-            AddTab(new Vector2(tabFirst, y), tabWide, "SURFACE", GroupSurface, "Surface effects. Rain, snow and dust on surfaces: what you see on grids, glass, characters and terrain.");
-            AddTab(new Vector2(tabFirst + tabStep, y), tabWide, "PRECIPITATION", GroupPrecip, "Precipitation volumes. Rain falling from the cloud, seen from any distance, the raindrop field round you, lightning, and the local wind and gusts that drive them.");
-            AddTab(new Vector2(tabFirst + 2f * tabStep, y), tabWide, "CLOUDS", GroupClouds, "How the clouds look: their edges and the light in them. (Where they sit, how tall they stand and how many there are is the weather's to say: GLOBAL.)");
-            y += 0.032f;
-            // (And four in the second row, each a little narrower: the names there are shorter.)
-            const float tabWide4 = 0.1138f, tabStep4 = 0.1198f, tabFirst4 = tabFirst - (tabWide - tabWide4) * 0.5f;
-            AddTab(new Vector2(tabFirst4, y), tabWide4, "ATMOSPHERE", GroupAtmosphere, "The air: the blue of the sky, the haze over far things and near the ground, and the colours of sunset. (Shafts of light in it are under LIGHTING.)");
-            AddTab(new Vector2(tabFirst4 + tabStep4, y), tabWide4, "LIGHTING", GroupLighting, "Light and shadow, for everything at once: the one record of where cloud shadow falls that the cloud, the air, the rain and the snow all read, the shadow on the ground, the shafts in the air, and the light of the sky on the world.");
-            AddTab(new Vector2(tabFirst4 + 2f * tabStep4, y), tabWide4, "GLOBAL", GroupWeather, "The planet as a whole. The model of the planet's weather that the clouds, the precipitation and the surface effects are driven by.");
-            AddTab(new Vector2(tabFirst4 + 3f * tabStep4, y), tabWide4, "SETTINGS", GroupStatus, "How the plugin runs: whether the weather goes on while the game is paused, what the sky costs to draw, the switches for finding faults, and what the plugin is doing right now.");
-            y += 0.030f;
-
-            // SURFACE and PRECIPITATION each have a page for rain, one for snow and one for dust: a third row, fixed under the
-            // tabs while the page below it scrolls. It is set a little in from the tabs, under a thin line that carries the
-            // name of the group it belongs to, so it reads as part of that group and not as three more groups. The material
-            // in use just now has a bar along the foot of its button (steady if picked by hand, breathing if the temperature
-            // chose it).
-            if (_group == GroupSurface || _group == GroupPrecip)
-            {
-                bool surface = _group == GroupSurface;
-                float thin = 0.0011f;
-                try
-                {
-                    int tallPixels = Sandbox.MySandboxGame.ScreenSize.Y;
-                    if (tallPixels > 0)
-                        thin = 1.2f / tallPixels;
-                }
-                catch
-                {
-                }
-
-                float ruleAt = y - 0.013f;
-                var rule = new MyGuiControlParent(position: new Vector2(tabFirst + tabStep, ruleAt), size: new Vector2(3f * tabStep - (tabStep - tabWide), thin), backgroundColor: new Vector4(0.30f, 0.55f, 0.64f, 0.55f), toolTip: null);
-                rule.OriginAlign = MyGuiDrawAlignEnum.HORISONTAL_CENTER_AND_VERTICAL_CENTER;
-                Add(rule);
-                y += 0.003f;
-
-                const float inset = 0.012f;
-                float subWide = tabWide - inset * 2f / 3f, subStep = tabStep - inset * 2f / 3f, subFirst = tabFirst + inset * 2f / 3f;
-                AddSub(new Vector2(subFirst, y), subWide, Materials.OnPage(KindRain).Tab, KindRain, surface,
-                    surface ? "Surface, rain: wetting, puddles, drops on surfaces and glass, and rain on the visor." : "Precipitation, rain: the curtains falling from the cloud, the raindrop field round you, and (for now) the lightning and the local wind.");
-                AddSub(new Vector2(subFirst + subStep, y), subWide, Materials.OnPage(KindSnow).Tab, KindSnow, surface,
-                    surface ? "Surface, snow: the layer of snow that builds up on surfaces." : "Precipitation, snow: the curtains of it falling from the cloud, and the flakes round you. Where the ground is freezing, what falls is snow.");
-                AddSub(new Vector2(subFirst + 2f * subStep, y), subWide, Materials.OnPage(KindDust).Tab, KindDust, surface,
-                    surface ? "Surface, dust: the layer of dust that builds up on surfaces." : "Precipitation, dust: dust in the air, the haze of a dust storm and dust blowing along the ground.");
-                y += 0.031f;
-            }
+            MainTabs(ref y);
 
             // Undo and redo, and the presets.
             var small = new Vector2(0.062f, 0.026f);
@@ -388,11 +346,16 @@ namespace WeatherSurfaces
             var content = new MyGuiControlParent(position: Vector2.Zero, size: new Vector2(Width - 0.03f, 0.1f), backgroundColor: new Vector4(0f, 0f, 0f, 0f), toolTip: null);
             content.OriginAlign = MyGuiDrawAlignEnum.HORISONTAL_CENTER_AND_VERTICAL_CENTER;
             _target = content.Controls;
+            _afterPicker = 0f;
             y = 0.022f;
 
             _builtType = WeatherState.Type;
             _builtGroup = _group;
-            if (_group == GroupSurface)
+            if (_group == GroupPlayer)
+            {
+                PlayerPage(ref y);
+            }
+            else if (_group == GroupSurface)
             {
                 SurfacePage(ref y);
             }
@@ -456,8 +419,130 @@ namespace WeatherSurfaces
             Sync();
         }
 
-        // Everything under SURFACE EFFECTS. Intensity and the material are shared; what follows
-        // depends on the material.
+        private void MainTabs(ref float y)
+        {
+            const float tabWide4 = 0.1138f, tabStep4 = 0.1198f, tabFirst4 = -0.18615f;
+            AddTab(new Vector2(tabFirst4, y), tabWide4, "PLAYER", GroupPlayer, "Helmet, breathing, head movement and weather sounds. Select a material for its visor settings.");
+            AddTab(new Vector2(tabFirst4 + tabStep4, y), tabWide4, "SURFACE", GroupSurface, "Rain, snow and dust on terrain, blocks, glass and characters.");
+            AddTab(new Vector2(tabFirst4 + 2f * tabStep4, y), tabWide4, "PRECIPITATION", GroupPrecip, "Local wind, lightning, showers, flakes and airborne dust.");
+            AddTab(new Vector2(tabFirst4 + 3f * tabStep4, y), tabWide4, "CLOUDS", GroupClouds, "Cloud edges and lighting. Global controls where clouds form and how tall they grow.");
+            y += 0.032f;
+            AddTab(new Vector2(tabFirst4, y), tabWide4, "ATMOSPHERE", GroupAtmosphere, "The air: the blue of the sky, the haze over far things and near the ground, and the colours of sunset. (Shafts of light in it are under LIGHTING.)");
+            AddTab(new Vector2(tabFirst4 + tabStep4, y), tabWide4, "LIGHTING", GroupLighting, "Light and shadow, for everything at once: the one record of where cloud shadow falls that the cloud, the air, the rain and the snow all read, the shadow on the ground, the shafts in the air, and the light of the sky on the world.");
+            AddTab(new Vector2(tabFirst4 + 2f * tabStep4, y), tabWide4, "GLOBAL", GroupWeather, "The planet as a whole. The model of the planet's weather that the clouds, the precipitation and the surface effects are driven by.");
+            AddTab(new Vector2(tabFirst4 + 3f * tabStep4, y), tabWide4, "SETTINGS", GroupStatus, "How the plugin runs: whether the weather goes on while the game is paused, what the sky costs to draw, the switches for finding faults, and what the plugin is doing right now.");
+            y += 0.030f;
+        }
+
+        private void PlayerPage(ref float y)
+        {
+            AddSection(ref y, "Helmet visor");
+            AddToggle(ref y, "Visor", () => WeatherState.RainVisor, v => WeatherState.RainVisor = v,
+                "The helmet visor in first person. Off: none of it.");
+            AddSlider(ref y, "Visor frame", 0f, 1.5f, 2, () => WeatherState.VisorFrame, v => WeatherState.VisorFrame = v, 0.6216f, null,
+                "How strongly the visor's frame and tint show.");
+            AddSlider(ref y, "Visor blur", 0f, 5f, 2, () => WeatherState.VisorFocus, v => WeatherState.VisorFocus = v, 0.2439f, null,
+                "How out of focus things on the visor are.");
+            AddSlider(ref y, "Visor shake", 0f, 4f, 2, () => WeatherState.VisorShake, v => WeatherState.VisorShake = v, 1.7556f, null,
+                "Trembling of the visor in strong wind.");
+            AddSlider(ref y, "Colour fringe", 0f, 3f, 2, () => WeatherState.VisorFringe, v => WeatherState.VisorFringe = v, 0.2076f, null,
+                "Colour fringes towards the visor's edge. 0: none.");
+            AddSlider(ref y, "Visor scratches", 0f, 3f, 2, () => WeatherState.VisorGlare, v => WeatherState.VisorGlare = v, 0.177f, null,
+                "Fine scratches that light up round lamps. 0: none.");
+            AddSlider(ref y, "Breath mist", 0f, 6f, 2, () => WeatherState.VisorBreathAuto ? WeatherState.VisorBreathNow : WeatherState.VisorBreath, v => WeatherState.VisorBreath = v, 2f,
+                new AutoSwitch(() => WeatherState.VisorBreathAuto, v => WeatherState.VisorBreathAuto = v),
+                "Your breath fogging the visor. AUTO: by how damp the air is.");
+            AddSlider(ref y, "Breath mist reach", 0f, 1f, 2, () => WeatherState.VisorBreathSpread, v => WeatherState.VisorBreathSpread = v, 0f, null,
+                "0: a patch at the mouth. 1: the whole visor.");
+            AddSlider(ref y, "Visor scale", 0.55f, 3f, 2, () => WeatherState.RainVisorScale, v => WeatherState.RainVisorScale = v, 0.9097f, null,
+                "How large drops and grime on the visor look.");
+            AddSlider(ref y, "Head bob", 0f, 2f, 2, () => WeatherState.RainVisorBob, v => WeatherState.RainVisorBob = v, 0.4448f, null,
+                "How much the visor moves as your head moves.");
+            AddSlider(ref y, "Visor weather (test)", 0f, 1f, 2, () => WeatherState.VisorHand, v => WeatherState.VisorHand = v, 1f,
+                new AutoSwitch(() => WeatherState.VisorAuto, v => WeatherState.VisorAuto = v),
+                "AUTO: as it falls on you. Off: this much, for trying things.");
+
+            AddSection(ref y, "Wind and thunder");
+            AddSlider(ref y, "Wind volume", 0f, 2f, 2, () => WeatherState.WindVolume, v => WeatherState.WindVolume = v, 0.6f, null,
+                "How loud the wind is.");
+            AddSlider(ref y, "High wind sound from (m)", 0f, 12000f, 0, () => WeatherState.WindHighGround, v => WeatherState.WindHighGround = v, 3000f, null,
+                "Ground height where wind sounds bare.");
+            AddToggle(ref y, "Headphones", () => WeatherState.ThunderHeadphones, v => WeatherState.ThunderHeadphones = v,
+                "On: thunder made for headphones. Off: for speakers.");
+            AddSlider(ref y, "Thunder crack", 0f, 3f, 2, () => WeatherState.ThunderCrack, v => WeatherState.ThunderCrack = v, 1f, null,
+                "How sharp near thunder starts.");
+            AddSlider(ref y, "Thunder peals", 0f, 3f, 2, () => WeatherState.ThunderPeals, v => WeatherState.ThunderPeals = v, 1.0042f, null,
+                "How much thunder comes in claps.");
+            AddSlider(ref y, "Thunder width", 0f, 2f, 2, () => WeatherState.ThunderWidth, v => WeatherState.ThunderWidth = v, 1.3557f, null,
+                "How wide thunder sounds.");
+            AddSlider(ref y, "Thunder volume", 0f, 2f, 2, () => WeatherState.ThunderVolume, v => WeatherState.ThunderVolume = v, 2f, null,
+                "How loud thunder is.");
+
+            MaterialPicker(ref y);
+            if (_playerKind == KindRain)
+            {
+                AddSection(ref y, "Rain: on the visor");
+                AddSlider(ref y, "Visor rain (x)", 0f, 5f, 2, () => WeatherState.RainVisorAmount, v => WeatherState.RainVisorAmount = v, 5f, null,
+                    "How much rain lands on the visor. 1 is normal.");
+                AddSlider(ref y, "Visor bending", 0f, 20f, 1, () => WeatherState.RainVisorBend, v => WeatherState.RainVisorBend = v, 9.5948f, null,
+                    "How far water on the visor bends the view. 0: none.");
+                AddSlider(ref y, "Rain sound", 0f, 2f, 2, () => WeatherState.RainVolume, v => WeatherState.RainVolume = v, 0.6368f, null,
+                    "Loudness of the rain sound.");
+            }
+            else if (_playerKind == KindSnow)
+            {
+                AddSection(ref y, "Visor: snowflakes");
+                AddSlider(ref y, "Visor snow (x)", 0f, 3f, 2, () => WeatherState.VisorSnow, v => WeatherState.VisorSnow = v, 3f, null,
+                    "How much snow lands on the visor. Set to zero to clear it.");
+                AddSlider(ref y, "Visor snow thickness", 0.3f, 3f, 2, () => WeatherState.VisorSnowDeep, v => WeatherState.VisorSnowDeep = v, 2.1964f, null,
+                    "How thick each flake lies on the visor.");
+                AddSlider(ref y, "Visor flake size", 0.3f, 4f, 2, () => WeatherState.VisorSnowSize, v => WeatherState.VisorSnowSize = v, 0.5711f, null,
+                    "Changing size clears old deposits so new flakes show at the selected size.");
+                AddSlider(ref y, "Visor flake sharpness", 0f, 1f, 2, () => WeatherState.VisorSnowSharp, v => WeatherState.VisorSnowSharp = v, 1f, null,
+                    "0: soft smears. 1: white with a crisp edge.");
+                AddSlider(ref y, "Visor flake melt (s)", 2f, 600f, 0, () => WeatherState.VisorSnowMelt, v => WeatherState.VisorSnowMelt = v, 600f, null,
+                    "How long a flake lasts on the visor.");
+                AddSlider(ref y, "Snow hiss", 0f, 2f, 2, () => WeatherState.SnowVolume, v => WeatherState.SnowVolume = v, 0.4f, null,
+                    "Soft hiss of flakes reaching you and snow blowing past your feet. Zero mutes it.");
+
+                AddSection(ref y, "Visor: frost");
+                AddSlider(ref y, "Visor ice", 0f, 2f, 2, () => WeatherState.VisorIce, v => WeatherState.VisorIce = v, 1.2904f, null,
+                    "Ice growing on the visor in the cold. 0: none.");
+                AddSlider(ref y, "Ice build time (s)", 2f, 600f, 0, () => WeatherState.VisorIceSeconds, v => WeatherState.VisorIceSeconds = v, 60f, null,
+                    "Seconds for ice to cover the visor.");
+                AddDropdown(ref y, "Ice kind", new[] { "By the conditions", "Ferns only", "Plates only", "Rime only" },
+                    () => WeatherState.IceKind, choice => WeatherState.IceKind = choice,
+                    "What the visor ice grows as.");
+                AddSlider(ref y, "Ice cloudiness", 0f, 1.5f, 2, () => WeatherState.IceOpacity, v => WeatherState.IceOpacity = v, 0.7962f, null,
+                    "How much the ice clouds the view.");
+                AddSlider(ref y, "Ice bending", 0f, 5f, 2, () => WeatherState.IceDistortion, v => WeatherState.IceDistortion = v, 1f, null,
+                    "How far the ice bends the view. 0: none.");
+                AddSlider(ref y, "Crystal size", 0.25f, 4f, 2, () => WeatherState.IceCrystal, v => WeatherState.IceCrystal = v, 1f, null,
+                    "Size of the ice crystals.");
+                AddSlider(ref y, "Rime", 0f, 2f, 2, () => WeatherState.IcePatches, v => WeatherState.IcePatches = v, 1f, null,
+                    "Fine frosted patches between crystals. 0: none.");
+            }
+            else
+            {
+                AddSection(ref y, "Visor dust");
+                string[] dirtFiles = Visor.DirtNames();
+                var dirtNames = new string[dirtFiles.Length + 1];
+                dirtNames[0] = "Built-in pattern";
+                for (int i = 0; i < dirtFiles.Length; i++)
+                    dirtNames[i + 1] = System.IO.Path.GetFileNameWithoutExtension(dirtFiles[i]);
+                AddDropdown(ref y, "Grime picture", dirtNames,
+                    () =>
+                    {
+                        int at = Array.FindIndex(dirtFiles, f => string.Equals(f, WeatherState.VisorDirt, StringComparison.OrdinalIgnoreCase));
+                        return at + 1;
+                    },
+                    choice => WeatherState.VisorDirt = choice <= 0 || choice > dirtFiles.Length ? "" : dirtFiles[choice - 1],
+                    "Picture the grime is drawn from. Add your own to the LensDirt folder.");
+                AddSlider(ref y, "Visor grime", 0f, 2f, 2, () => WeatherState.VisorGrime, v => WeatherState.VisorGrime = v, 1.4619f, null,
+                    "Dust on the visor around bright lights. This pattern remains visible in any weather.");
+            }
+        }
+
         private void SurfacePage(ref float y)
         {
             int kind = _surfaceKind;
@@ -465,10 +550,20 @@ namespace WeatherSurfaces
             Material material = Materials.OnPage(kind);
             string kindName = material.Key;
 
+            AddSection(ref y, "Surface coverage");
             AddSlider(ref y, "Strength", 0f, 1f, 2, () => WeatherState.Intensity, v => WeatherState.Intensity = v, 0f,
                 new AutoSwitch(() => WeatherState.IntensityAuto, v => WeatherState.IntensityAuto = v),
                 "How hard it is falling here, 0 to 1. AUTO: from the weather where you stand. Off: set by hand, for trying things.");
+            AddToggle(ref y, "Rain or snow by warmth", () => WeatherState.TypeAuto, v => WeatherState.TypeAuto = v,
+                "Snow at freezing and under, rain above. Off: what you picked stays.");
+            AddToggle(ref y, "Sealed rooms dry", () => WeatherState.ShelterEnabled, v => WeatherState.ShelterEnabled = v,
+                "Nothing collects inside airtight rooms.");
+            AddToggle(ref y, "Roofs keep it off", () => WeatherState.RoofShelter, v => WeatherState.RoofShelter = v,
+                "Anything under a block stays dry.");
+            AddToggle(ref y, "On terrain too", () => WeatherState.TerrainEnabled, v => WeatherState.TerrainEnabled = v,
+                "Draw rain, snow and dust on the ground too.");
 
+            MaterialPicker(ref y);
             AddToggle(ref y, "Use " + kindName, () => Materials.Now == material, v =>
                 {
                     if (v)
@@ -488,9 +583,6 @@ namespace WeatherSurfaces
                     }
                 },
                 "Make this what falls now, whatever the warmth. Turns \"Rain or snow by warmth\" off.");
-            AddToggle(ref y, "Rain or snow by warmth", () => WeatherState.TypeAuto, v => WeatherState.TypeAuto = v,
-                "Snow at freezing and under, rain above. Off: what you picked stays.");
-
             AddSection(ref y, material.BuildUpHeading);
             AddSlider(ref y, "Cover time (s)", 2f, 300f, 0, () => WeatherState.BuildOf(material), v => WeatherState.BuildSeconds = v, 59.3357f,
                 new AutoSwitch(() => WeatherState.BuildAuto, v => WeatherState.BuildAuto = v),
@@ -539,40 +631,6 @@ namespace WeatherSurfaces
             // (A material's own rows that the table lays out: Materials.cs, MaterialRows.cs.)
             Rows(ref y, material, MenuPage.Surface);
 
-            // The snow page's own: what the cold and the snow put on the visor. Up here, near the top of the page, and not down
-            // among the helmet's general settings where they were.
-            if (kind == KindSnow)
-            {
-                AddSection(ref y, "Visor: frost");
-                AddSlider(ref y, "Visor ice", 0f, 2f, 2, () => WeatherState.VisorIce, v => WeatherState.VisorIce = v, 1.2904f, null,
-                    "Ice growing on the visor in the cold. 0: none.");
-                AddSlider(ref y, "Ice build time (s)", 2f, 600f, 0, () => WeatherState.VisorIceSeconds, v => WeatherState.VisorIceSeconds = v, 60f, null,
-                    "Seconds for ice to cover the visor.");
-                AddDropdown(ref y, "Ice kind", new[] { "By the conditions", "Ferns only", "Plates only", "Rime only" },
-                    () => WeatherState.IceKind, choice => WeatherState.IceKind = choice,
-                    "What the visor ice grows as.");
-                AddSlider(ref y, "Ice cloudiness", 0f, 1.5f, 2, () => WeatherState.IceOpacity, v => WeatherState.IceOpacity = v, 0.7962f, null,
-                    "How much the ice clouds the view.");
-                AddSlider(ref y, "Ice bending", 0f, 5f, 2, () => WeatherState.IceDistortion, v => WeatherState.IceDistortion = v, 1f, null,
-                    "How far the ice bends the view. 0: none.");
-                AddSlider(ref y, "Crystal size", 0.25f, 4f, 2, () => WeatherState.IceCrystal, v => WeatherState.IceCrystal = v, 1f, null,
-                    "Size of the ice crystals.");
-                AddSlider(ref y, "Rime", 0f, 2f, 2, () => WeatherState.IcePatches, v => WeatherState.IcePatches = v, 1f, null,
-                    "Fine frosted patches between crystals. 0: none.");
-
-                AddSection(ref y, "Visor: snowflakes");
-                AddSlider(ref y, "Visor snow (x)", 0f, 3f, 2, () => WeatherState.VisorSnow, v => WeatherState.VisorSnow = v, 3f, null,
-                    "How much snow lands on the visor. Set to zero to clear it.");
-                AddSlider(ref y, "Visor snow thickness", 0.3f, 3f, 2, () => WeatherState.VisorSnowDeep, v => WeatherState.VisorSnowDeep = v, 2.1964f, null,
-                    "How thick each flake lies on the visor.");
-                AddSlider(ref y, "Visor flake size", 0.3f, 4f, 2, () => WeatherState.VisorSnowSize, v => WeatherState.VisorSnowSize = v, 0.5711f, null,
-                    "Changing size clears old deposits so new flakes show at the selected size.");
-                AddSlider(ref y, "Visor flake sharpness", 0f, 1f, 2, () => WeatherState.VisorSnowSharp, v => WeatherState.VisorSnowSharp = v, 1f, null,
-                    "0: soft smears. 1: white with a crisp edge.");
-                AddSlider(ref y, "Visor flake melt (s)", 2f, 600f, 0, () => WeatherState.VisorSnowMelt, v => WeatherState.VisorSnowMelt = v, 600f, null,
-                    "How long a flake lasts on the visor.");
-            }
-
             if (rain)
             {
                 AddSection(ref y, "Rain: drops");
@@ -616,71 +674,11 @@ namespace WeatherSurfaces
                     "Seconds for mist and grain to gather.");
                 AddSlider(ref y, "Grain wind hold", 0.25f, 6f, 2, () => WeatherState.RainFrostHold, v => WeatherState.RainFrostHold = v, 3.948f, null,
                     "How much wind the grain survives. 1 is normal.");
-            }
-
-            // The visor is there whatever the weather; only what lands on it depends on the material.
-            AddSection(ref y, "Helmet visor");
-            AddToggle(ref y, "Visor", () => WeatherState.RainVisor, v => WeatherState.RainVisor = v,
-                "The helmet visor in first person. Off: none of it.");
-            AddSlider(ref y, "Visor frame", 0f, 1.5f, 2, () => WeatherState.VisorFrame, v => WeatherState.VisorFrame = v, 0.6216f, null,
-                "How strongly the visor's frame and tint show.");
-            string[] dirtFiles = Visor.DirtNames();
-            var dirtNames = new string[dirtFiles.Length + 1];
-            dirtNames[0] = "Built-in pattern";
-            for (int i = 0; i < dirtFiles.Length; i++)
-                dirtNames[i + 1] = System.IO.Path.GetFileNameWithoutExtension(dirtFiles[i]);
-            AddDropdown(ref y, "Grime picture", dirtNames,
-                () =>
-                {
-                    int at = Array.FindIndex(dirtFiles, f => string.Equals(f, WeatherState.VisorDirt, StringComparison.OrdinalIgnoreCase));
-                    return at + 1;
-                },
-                choice => WeatherState.VisorDirt = choice <= 0 || choice > dirtFiles.Length ? "" : dirtFiles[choice - 1],
-                "Picture the grime is drawn from. Add your own to the LensDirt folder.");
-            AddSlider(ref y, "Visor grime", 0f, 2f, 2, () => WeatherState.VisorGrime, v => WeatherState.VisorGrime = v, 1.4619f, null,
-                "Dust on the visor, seen round bright lights.");
-            AddSlider(ref y, "Visor blur", 0f, 5f, 2, () => WeatherState.VisorFocus, v => WeatherState.VisorFocus = v, 0.2439f, null,
-                "How out of focus things on the visor are.");
-            AddSlider(ref y, "Visor shake", 0f, 4f, 2, () => WeatherState.VisorShake, v => WeatherState.VisorShake = v, 1.7556f, null,
-                "Trembling of the visor in strong wind.");
-            AddSlider(ref y, "Colour fringe", 0f, 3f, 2, () => WeatherState.VisorFringe, v => WeatherState.VisorFringe = v, 0.2076f, null,
-                "Colour fringes towards the visor's edge. 0: none.");
-            AddSlider(ref y, "Visor scratches", 0f, 3f, 2, () => WeatherState.VisorGlare, v => WeatherState.VisorGlare = v, 0.177f, null,
-                "Fine scratches that light up round lamps. 0: none.");
-            AddSlider(ref y, "Breath mist", 0f, 6f, 2, () => WeatherState.VisorBreathAuto ? WeatherState.VisorBreathNow : WeatherState.VisorBreath, v => WeatherState.VisorBreath = v, 2f,
-                new AutoSwitch(() => WeatherState.VisorBreathAuto, v => WeatherState.VisorBreathAuto = v),
-                "Your breath fogging the visor. AUTO: by how damp the air is.");
-            AddSlider(ref y, "Breath mist reach", 0f, 1f, 2, () => WeatherState.VisorBreathSpread, v => WeatherState.VisorBreathSpread = v, 0f, null,
-                "0: a patch at the mouth. 1: the whole visor.");
-            AddSlider(ref y, "Visor scale", 0.55f, 3f, 2, () => WeatherState.RainVisorScale, v => WeatherState.RainVisorScale = v, 0.9097f, null,
-                "How large drops and grime on the visor look.");
-            AddSlider(ref y, "Head bob", 0f, 2f, 2, () => WeatherState.RainVisorBob, v => WeatherState.RainVisorBob = v, 0.4448f, null,
-                "How much the visor moves as your head moves.");
-
-            if (rain)
-            {
-                AddSection(ref y, "Rain: on the visor");
-                AddSlider(ref y, "Visor rain (x)", 0f, 5f, 2, () => WeatherState.RainVisorAmount, v => WeatherState.RainVisorAmount = v, 5f, null,
-                    "How much rain lands on the visor. 1 is normal.");
-                AddSlider(ref y, "Visor bending", 0f, 20f, 1, () => WeatherState.RainVisorBend, v => WeatherState.RainVisorBend = v, 9.5948f, null,
-                    "How far water on the visor bends the view. 0: none.");
-            }
-
-            AddSection(ref y, "Surfaces");
-            if (rain)
-            {
                 AddToggle(ref y, "Exact surface angles", () => WeatherState.RainDetailedSurfaces, v => WeatherState.RainDetailedSurfaces = v,
                     "Read which way glass really faces. Off: cheaper, grid axes only.");
                 AddToggle(ref y, "Drops on glass only", () => WeatherState.RainGlassOnly, v => WeatherState.RainGlassOnly = v,
                     "Draw drops only on glass. Cheaper.");
             }
-
-            AddToggle(ref y, "Sealed rooms dry", () => WeatherState.ShelterEnabled, v => WeatherState.ShelterEnabled = v,
-                "Nothing collects inside airtight rooms.");
-            AddToggle(ref y, "Roofs keep it off", () => WeatherState.RoofShelter, v => WeatherState.RoofShelter = v,
-                "Anything under a block stays dry.");
-            AddToggle(ref y, "On terrain too", () => WeatherState.TerrainEnabled, v => WeatherState.TerrainEnabled = v,
-                "Draw rain, snow and dust on the ground too.");
         }
 
         // Everything under WEATHER SYSTEMS. Clouds and storm systems will be set up here.
@@ -1037,9 +1035,6 @@ namespace WeatherSurfaces
             AddSlider(ref y, "Rain on glass (test)", 0f, 1f, 2, () => WeatherState.GlassHand, v => WeatherState.GlassHand = v, 1f,
                 new AutoSwitch(() => WeatherState.GlassAuto, v => WeatherState.GlassAuto = v),
                 "AUTO: as it rains here. Off: this much, 0 to 1, for trying things.");
-            AddSlider(ref y, "Visor weather (test)", 0f, 1f, 2, () => WeatherState.VisorHand, v => WeatherState.VisorHand = v, 1f,
-                new AutoSwitch(() => WeatherState.VisorAuto, v => WeatherState.VisorAuto = v),
-                "AUTO: as it falls on you. Off: this much, for trying things.");
             AddSlider(ref y, "Rain round you (test)", 0f, 1f, 2, () => WeatherState.DropsHand, v => WeatherState.DropsHand = v, 1f,
                 new AutoSwitch(() => WeatherState.DropsAuto, v => WeatherState.DropsAuto = v),
                 "AUTO: by the rain where each drop is. Off: everywhere, this much.");
@@ -1095,6 +1090,39 @@ namespace WeatherSurfaces
         // Everything under PRECIPITATION: the rain seen falling from the cloud at a distance, and the wind near the camera.
         private void PrecipPage(ref float y)
         {
+            AddSection(ref y, "Local wind");
+            AddSlider(ref y, "Gusts (x)", 0f, 2f, 2, () => WeatherState.Gustiness, v => WeatherState.Gustiness = v, 1.5559f, null,
+                "How gusty the wind is.");
+            AddSlider(ref y, "Grass bend (x)", 0f, 3f, 2, () => WeatherState.GrassBend, v => WeatherState.GrassBend = v, 1.0164f, null,
+                "How far wind lays the grass.");
+            AddSection(ref y, "Rain and snow");
+            AddSlider(ref y, "Rain and snow amount", 0f, 10f, 2, () => WeatherState.PrecipDensity, v => WeatherState.PrecipDensity = v, 10f, null,
+                "Scales rain and snow together, including the curtains seen in the distance.");
+            AddSlider(ref y, "Rain and snow slant", 0f, 1f, 2, () => WeatherState.PrecipSlantAuto ? Sky.SlantWorkedOut() : WeatherState.PrecipSlant, v => WeatherState.PrecipSlant = v, 0.4573f,
+                new AutoSwitch(() => WeatherState.PrecipSlantAuto, v => WeatherState.PrecipSlantAuto = v),
+                "How far rain and snow trail their cloud. AUTO follows the wind.");
+            if (!WeatherState.CloudDrawNew)
+                AddSlider(ref y, "Soften far rain", 0f, 2f, 2, () => WeatherState.RainSoften, v => WeatherState.RainSoften = v, 0.3018f, null,
+                    "Softens grain in distant rain. Starts at 300 m and reaches full strength at 2 km.");
+            AddSection(ref y, "Lightning");
+            AddSlider(ref y, "Lightning (x)", 0f, 100f, 1, () => WeatherState.Lightning, v => WeatherState.Lightning = v, 2.8349f, null,
+                "How often lightning comes. 0: none.");
+            AddSlider(ref y, "Lightning clouds (x)", 0.25f, 8f, 2, () => WeatherState.LightningReach, v => WeatherState.LightningReach = v, 1.3561f, null,
+                "Which storms make lightning. Higher: lesser storms too.");
+            AddSlider(ref y, "Ground bolts", 0f, 1f, 2, () => WeatherState.LightningBolts, v => WeatherState.LightningBolts = v, 0.0569f, null,
+                "Share of flashes that strike the ground.");
+            AddSlider(ref y, "Flash length (x)", 0.2f, 5f, 2, () => WeatherState.LightningLength, v => WeatherState.LightningLength = v, 0.6008f, null,
+                "How long a flash lasts.");
+            AddSlider(ref y, "Sky bolts", 0f, 1f, 2, () => WeatherState.LightningAcross, v => WeatherState.LightningAcross = v, 0.4062f, null,
+                "Share of cloud flashes seen as a channel.");
+            AddSlider(ref y, "Flash brightness", 0f, 8f, 2, () => WeatherState.LightningLight, v => WeatherState.LightningLight = v, 0.9294f, null,
+                "How bright a flash is.");
+            AddSlider(ref y, "Flash on the ground", 0f, 20f, 2, () => WeatherState.LightningGround, v => WeatherState.LightningGround = v, 0.567f, null,
+                "How much a flash lights the ground and ships.");
+            AddSlider(ref y, "Flash colour", 0f, 2f, 2, () => WeatherState.LightningColour, v => WeatherState.LightningColour = v, 2f, null,
+                "0: white. 1: real colours.");
+
+            MaterialPicker(ref y);
             if (_kind == KindSnow)
             {
                 SnowPage(ref y);
@@ -1146,52 +1174,15 @@ namespace WeatherSurfaces
                 "How much light a drop carries to you.");
 
             AddSection(ref y, "Rain curtains");
-            CurtainSettings(ref y);
-
-            AddSection(ref y, "Drips and sound");
+            AddSlider(ref y, "Shower edge", 0.25f, 20f, 2, () => WeatherState.PrecipSharp, v => WeatherState.PrecipSharp = v, 15.4933f, null,
+                "How sharply a shower ends at its sides.");
+            AddSlider(ref y, "Rain cores", 0f, 1f, 2, () => WeatherState.PrecipDetail, v => WeatherState.PrecipDetail = v, 0.6779f, null,
+                "How much rain falls in heavy cores with gaps.");
+            AddSlider(ref y, "Rain gust sheets", 0f, 3f, 2, () => WeatherState.PrecipRipple, v => WeatherState.PrecipRipple = v, 0.514f, null,
+                "Denser sheets of rain in the gusts.");
+            AddSection(ref y, "Roof runoff");
             AddSlider(ref y, "Edge drips (x)", 0f, 4f, 2, () => WeatherState.EdgeDrips, v => WeatherState.EdgeDrips = v, 1f, null,
                 "Drops falling from roof and rock edges.");
-            AddSlider(ref y, "Snow hiss", 0f, 2f, 2, () => WeatherState.SnowVolume, v => WeatherState.SnowVolume = v, 0.4f, null,
-                "Soft hiss of flakes reaching you and snow blowing past your feet. Zero mutes it.");
-            AddSlider(ref y, "Rain sound", 0f, 2f, 2, () => WeatherState.RainVolume, v => WeatherState.RainVolume = v, 0.6368f, null,
-                "Loudness of the rain sound.");
-            AddSection(ref y, "Lightning");
-            AddSlider(ref y, "Lightning (x)", 0f, 100f, 1, () => WeatherState.Lightning, v => WeatherState.Lightning = v, 2.8349f, null,
-                "How often lightning comes. 0: none.");
-            AddSlider(ref y, "Lightning clouds (x)", 0.25f, 8f, 2, () => WeatherState.LightningReach, v => WeatherState.LightningReach = v, 1.3561f, null,
-                "Which storms make lightning. Higher: lesser storms too.");
-            AddSlider(ref y, "Ground bolts", 0f, 1f, 2, () => WeatherState.LightningBolts, v => WeatherState.LightningBolts = v, 0.0569f, null,
-                "Share of flashes that strike the ground.");
-            AddSlider(ref y, "Flash length (x)", 0.2f, 5f, 2, () => WeatherState.LightningLength, v => WeatherState.LightningLength = v, 0.6008f, null,
-                "How long a flash lasts.");
-            AddSlider(ref y, "Sky bolts", 0f, 1f, 2, () => WeatherState.LightningAcross, v => WeatherState.LightningAcross = v, 0.4062f, null,
-                "Share of cloud flashes seen as a channel.");
-            AddSlider(ref y, "Flash brightness", 0f, 8f, 2, () => WeatherState.LightningLight, v => WeatherState.LightningLight = v, 0.9294f, null,
-                "How bright a flash is.");
-            AddSlider(ref y, "Flash on the ground", 0f, 20f, 2, () => WeatherState.LightningGround, v => WeatherState.LightningGround = v, 0.567f, null,
-                "How much a flash lights the ground and ships.");
-            AddSlider(ref y, "Flash colour", 0f, 2f, 2, () => WeatherState.LightningColour, v => WeatherState.LightningColour = v, 2f, null,
-                "0: white. 1: real colours.");
-            AddToggle(ref y, "Headphones", () => WeatherState.ThunderHeadphones, v => WeatherState.ThunderHeadphones = v,
-                "On: thunder made for headphones. Off: for speakers.");
-            AddSlider(ref y, "Thunder crack", 0f, 3f, 2, () => WeatherState.ThunderCrack, v => WeatherState.ThunderCrack = v, 1f, null,
-                "How sharp near thunder starts.");
-            AddSlider(ref y, "Thunder peals", 0f, 3f, 2, () => WeatherState.ThunderPeals, v => WeatherState.ThunderPeals = v, 1.0042f, null,
-                "How much thunder comes in claps.");
-            AddSlider(ref y, "Thunder width", 0f, 2f, 2, () => WeatherState.ThunderWidth, v => WeatherState.ThunderWidth = v, 1.3557f, null,
-                "How wide thunder sounds.");
-            AddSlider(ref y, "Thunder volume", 0f, 2f, 2, () => WeatherState.ThunderVolume, v => WeatherState.ThunderVolume = v, 2f, null,
-                "How loud thunder is.");
-
-            AddSection(ref y, "Local wind");
-            AddSlider(ref y, "Gusts (x)", 0f, 2f, 2, () => WeatherState.Gustiness, v => WeatherState.Gustiness = v, 1.5559f, null,
-                "How gusty the wind is.");
-            AddSlider(ref y, "Wind volume", 0f, 2f, 2, () => WeatherState.WindVolume, v => WeatherState.WindVolume = v, 0.6f, null,
-                "How loud the wind is.");
-            AddSlider(ref y, "High wind sound from (m)", 0f, 12000f, 0, () => WeatherState.WindHighGround, v => WeatherState.WindHighGround = v, 3000f, null,
-                "Ground height where wind sounds bare.");
-            AddSlider(ref y, "Grass bend (x)", 0f, 3f, 2, () => WeatherState.GrassBend, v => WeatherState.GrassBend = v, 1.0164f, null,
-                "How far wind lays the grass.");
         }
 
         // The rows of a material's tab on one page that the material table lays out (MaterialRows), each section under its heading, in the table's order.
@@ -1263,26 +1254,6 @@ namespace WeatherSurfaces
 
         }
 
-        // The amount, rain slant and classic smoothing also apply to snow.
-        // Snow has separate edge, core and gust controls.
-        private void CurtainSettings(ref float y)
-        {
-            AddSlider(ref y, "Rain and snow amount", 0f, 10f, 2, () => WeatherState.PrecipDensity, v => WeatherState.PrecipDensity = v, 10f, null,
-                "Scales rain and snow together, including the curtains seen in the distance.");
-            AddSlider(ref y, "Shower edge", 0.25f, 20f, 2, () => WeatherState.PrecipSharp, v => WeatherState.PrecipSharp = v, 15.4933f, null,
-                "How sharply a shower ends at its sides.");
-            if (!WeatherState.CloudDrawNew)
-                AddSlider(ref y, "Soften far rain", 0f, 2f, 2, () => WeatherState.RainSoften, v => WeatherState.RainSoften = v, 0.3018f, null,
-                    "Softens grain in distant rain. Starts at 300 m and reaches full strength at 2 km.");
-            AddSlider(ref y, "Rain cores", 0f, 1f, 2, () => WeatherState.PrecipDetail, v => WeatherState.PrecipDetail = v, 0.6779f, null,
-                "How much rain falls in heavy cores with gaps.");
-            AddSlider(ref y, "Rain and snow slant", 0f, 1f, 2, () => WeatherState.PrecipSlantAuto ? Sky.SlantWorkedOut() : WeatherState.PrecipSlant, v => WeatherState.PrecipSlant = v, 0.4573f,
-                new AutoSwitch(() => WeatherState.PrecipSlantAuto, v => WeatherState.PrecipSlantAuto = v),
-                "How far rain and snow trail their cloud. AUTO follows the wind.");
-            AddSlider(ref y, "Rain gust sheets", 0f, 3f, 2, () => WeatherState.PrecipRipple, v => WeatherState.PrecipRipple = v, 0.514f, null,
-                "Denser sheets of rain in the gusts.");
-        }
-
         private void AddTab(Vector2 position, float width, string caption, int group, string tooltip)
         {
             WsButton button = SmallButton(position, tooltip, width);
@@ -1292,31 +1263,45 @@ namespace WeatherSurfaces
             _toggles.Add(new ToggleBinding(caption, button, () => { _group = group; _rebuild = true; }, () => caption, () => _group == group));
         }
 
-        private void AddSub(Vector2 position, float width, string caption, int kind, bool surface, string tooltip)
-        {
-            WsButton button = SmallButton(position, tooltip + " A bar along the foot of the button marks the material in use now: steady if picked by hand, slowly breathing if the temperature chose it.", width);
-            button.Size = new Vector2(width, 0.026f);
-            button.CaptionScale = 0.50f;
-            button.Sub = true;
-            button.Mark = () => InUse(kind);
-            Add(button);
-            _toggles.Add(new ToggleBinding((surface ? "Surface " : "Precipitation ") + caption, button, () =>
-            {
-                if (surface)
-                {
-                    if (_surfaceKind != kind)
-                        ScrollAt[GroupSurface] = 0f;    // another page: from its top
-                    _surfaceKind = kind;
-                }
-                else
-                {
-                    if (_kind != kind)
-                        ScrollAt[GroupPrecip] = 0f;
-                    _kind = kind;
-                }
+        // Put the selector in the scrolling page. Keep the position of the
+        // shared rows when switching material and never change the weather.
+        private static int SelectedKind(int page) =>
+            page == GroupPlayer ? _playerKind : page == GroupSurface ? _surfaceKind : _kind;
 
-                _rebuild = true;
-            }, () => caption, () => (surface ? _surfaceKind : _kind) == kind));
+        private float _afterPicker;
+
+        private void MaterialPicker(ref float y)
+        {
+            int page = _group;
+            y += 0.004f;
+            Add(new WsRule(y, true));
+            y += 0.021f;
+            for (int k = KindRain; k <= KindDust; k++)
+            {
+                int kind = k;
+                string caption = Materials.OnPage(kind).Tab;
+                string scope = page == GroupPlayer ? "helmet and sound" : page == GroupSurface ? "surface" : "precipitation";
+                string hint = "Show " + caption.ToLowerInvariant() + " " + scope +
+                    " controls below. The bar marks the active weather. It pulses in automatic mode.";
+                WsButton button = SmallButton(new Vector2((kind - 1) * 0.162f, y), hint, 0.156f);
+                button.Size = new Vector2(0.156f, 0.027f);
+                button.CaptionScale = 0.51f;
+                button.Sub = true;
+                button.Mark = () => InUse(kind);
+                Add(button);
+                _toggles.Add(new ToggleBinding(((MenuPage)page) + " " + caption, button, () =>
+                {
+                    if (SelectedKind(page) == kind) return;
+                    if (page == GroupPlayer) _playerKind = kind;
+                    else if (page == GroupSurface) _surfaceKind = kind;
+                    else _kind = kind;
+                    _rebuild = true;
+                }, () => caption, () => SelectedKind(page) == kind));
+            }
+            y += 0.021f;
+            Add(new WsRule(y, true));
+            y += 0.019f;
+            _afterPicker = y;
         }
 
         private void AddMaterial(Vector2 position, string caption, Material material)
@@ -1541,28 +1526,33 @@ namespace WeatherSurfaces
 
         // ---- rows ----------------------------------------------------------------------------------------------
 
-        /// <summary>A heading inside a section, over a group of sliders that belong together: a thin line across, then the name, larger than the names of the settings under it.</summary>
-        private void AddSubtitle(ref float y, string title)
+        // Draw the line explicitly. A parent with only a background colour
+        // can be invisible on UI skins with no default panel texture.
+        private sealed class WsRule : MyGuiControlParent
         {
-            y += 0.006f;
-            float thin = 0.0011f;       // about one pixel
-            try
+            private readonly Color _ink;
+            public WsRule(float y, bool partition = false)
+                : base(position: new Vector2(0f, y), size: new Vector2(Width - 0.04f, 0.0014f), toolTip: null)
             {
-                int tall = Sandbox.MySandboxGame.ScreenSize.Y;
-                if (tall > 0)
-                    thin = 1.2f / tall;
-            }
-            catch
-            {
+                OriginAlign = MyGuiDrawAlignEnum.HORISONTAL_CENTER_AND_VERTICAL_CENTER;
+                _ink = partition ? new Color(88, 200, 210, 220) : new Color(97, 155, 181, 182);
             }
 
-            var line = new MyGuiControlParent(
-                position: new Vector2(0f, y),
-                size: new Vector2(Width - 0.05f, thin),
-                backgroundColor: new Vector4(0.55f, 0.72f, 0.80f, 0.45f),
-                toolTip: null);
-            line.OriginAlign = MyGuiDrawAlignEnum.HORISONTAL_CENTER_AND_VERTICAL_CENTER;
-            Add(line);
+            public override void Draw(float transitionAlpha, float backgroundTransitionAlpha)
+            {
+                if (!Visible) return;
+                Vector2 size = Size;
+                int height = Sandbox.MySandboxGame.ScreenSize.Y;
+                if (height > 0) size.Y = Math.Max(size.Y, 1.25f / height);
+                var ink = new Color(_ink.R, _ink.G, _ink.B, (byte)(_ink.A * MathHelper.Clamp(transitionAlpha, 0f, 1f)));
+                MyGuiManager.DrawRectangle(GetPositionAbsoluteTopLeft(), size, ink);
+            }
+        }
+
+        private void AddSubtitle(ref float y, string title)
+        {
+            y += 0.005f;
+            Add(new WsRule(y));
             y += 0.014f;
             Add(Label(title, new Vector2(Left, y), 0.68f, "Blue"));
             y += 0.024f;
@@ -1570,17 +1560,22 @@ namespace WeatherSurfaces
 
         private void AddSection(ref float y, string title)
         {
+            if (y > 0.023f && y != _afterPicker)
+            {
+                Add(new WsRule(y));
+                y += 0.008f;
+            }
             y += SectionGap;
             var panel = new MyGuiControlParent(
                 position: new Vector2(0f, y),
-                size: new Vector2(Width - 0.05f, 0.024f),
+                size: new Vector2(Width - 0.04f, 0.024f),
                 backgroundColor: Accent,
                 toolTip: null);
             panel.OriginAlign = MyGuiDrawAlignEnum.HORISONTAL_CENTER_AND_VERTICAL_CENTER;
             Add(panel);
 
             var stripe = new MyGuiControlParent(
-                position: new Vector2(-(Width - 0.05f) * 0.5f, y),
+                position: new Vector2(Left, y),
                 size: new Vector2(0.006f, 0.024f),
                 backgroundColor: new Vector4(Accent.X, Accent.Y, Accent.Z, 1f),
                 toolTip: null);

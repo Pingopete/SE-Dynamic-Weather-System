@@ -75,6 +75,7 @@ public static class WsMenuCheck
     class Item
     {
         public string Kind, Text, Font, Help;
+        public bool Lit;
         public float[] Marks;      // (how far along it the thin marks of where its outcomes land stand, see SliderMarks; null for none)
         public float X0, Y0, X1, Y1, Scale, Along;       // (Along: how far along its line a slider's knob stands, 0 to 1)
         public float HelpW, HelpH, HelpScale;            // the size the game gives its hint's text (MyToolTips.Size), and the hint's letters' size
@@ -122,7 +123,7 @@ public static class WsMenuCheck
             FieldInfo target = Menu.GetField("_target", All);
             object controls = Activator.CreateInstance(target.FieldType, All, null, new object[] { null }, null);
             target.SetValue(menu, controls);
-            Menu.GetField("_group", All).SetValue(null, group);
+            Menu.GetField("_group", All).SetValue(null, function == "MainTabs" ? 7 : group);
             if (kindField != null) Menu.GetField(kindField, All).SetValue(null, kind);
             var at = new object[] { 0.022f };
             Menu.GetMethod(function, All).Invoke(menu, at);
@@ -161,10 +162,15 @@ public static class WsMenuCheck
             float left = align.Contains("HORISONTAL_LEFT") ? x : align.Contains("HORISONTAL_RIGHT") ? x - w : x - w * 0.5f;
             float top = align.Contains("VERTICAL_TOP") ? y : align.Contains("VERTICAL_BOTTOM") ? y - h : y - h * 0.5f;
             string type = control.GetType().Name;
-            string kind = type.Contains("Label") ? "label" : type.Contains("Slider") ? "slider" : type.Contains("Button") ? "button" : type.Contains("Combo") ? "list" : type.Contains("Parent") ? "panel" : type;
+            string kind = type.Contains("Label") ? "label" : type.Contains("Slider") ? "slider" : type.Contains("Button") ? "button" : type.Contains("Combo") ? "list" : (type.Contains("Parent") || type == "WsRule") ? "panel" : type;
             var item = new Item { Kind = kind, X0 = left, X1 = left + w, Y0 = top, Y1 = top + h };
             if (kind == "label") { item.Text = Get(control, "Text") as string; item.Font = Get(control, "Font") as string; item.Scale = (float)Get(control, "TextScale"); }
-            if (kind == "button") item.Text = Get(control, "Caption") as string;
+            if (kind == "button")
+            {
+                item.Text = Get(control, "Caption") as string;
+                item.Scale = (float)Get(control, "CaptionScale");
+                item.Lit = (bool)Get(control, "Lit");
+            }
             if (kind == "slider")
             {
                 float least = (float)Get(control, "MinValue"), most = (float)Get(control, "MaxValue");
@@ -197,6 +203,8 @@ public static class WsMenuCheck
         { "GLOBAL", "WeatherPage", "1", null, "0" }, { "SETTINGS", "SettingsPage", "2", null, "0" }, { "CLOUDS", "CloudsPage", "3", null, "0" },
         { "PRECIPITATION rain", "PrecipPage", "4", "_kind", "0" }, { "PRECIPITATION snow", "PrecipPage", "4", "_kind", "1" }, { "PRECIPITATION dust", "PrecipPage", "4", "_kind", "2" },
         { "ATMOSPHERE", "AtmospherePage", "5", null, "0" }, { "LIGHTING", "LightingPage", "6", null, "0" },
+        { "PLAYER rain", "PlayerPage", "7", "_playerKind", "0" }, { "PLAYER snow", "PlayerPage", "7", "_playerKind", "1" }, { "PLAYER dust", "PlayerPage", "7", "_playerKind", "2" },
+        { "TABS", "MainTabs", "-2", null, "0" },
     };
 
     static List<Page> AllOf(Build build, bool on, bool nearAndFar = true)
@@ -206,7 +214,13 @@ public static class WsMenuCheck
         if (mode != null) mode.SetValue(null, nearAndFar);
         var pages = new List<Page>();
         for (int n = 0; n < Pages.GetLength(0); n++)
-            pages.Add(build.Lay(Pages[n, 0], Pages[n, 1], int.Parse(Pages[n, 2]), Pages[n, 3], int.Parse(Pages[n, 4])));
+        {
+            // Older reference DLLs predate Player and the separate tab layout.
+            if (build.T("WsMenu").GetMethod(Pages[n, 1], All) == null && (Pages[n, 2] == "7" || Pages[n, 2] == "-2"))
+                pages.Add(new Page { Name = Pages[n, 0] });
+            else
+                pages.Add(build.Lay(Pages[n, 0], Pages[n, 1], int.Parse(Pages[n, 2]), Pages[n, 3], int.Parse(Pages[n, 4])));
+        }
         return pages;
     }
 
@@ -466,6 +480,35 @@ public static class WsMenuCheck
 
         foreach (List<Page> mode in new[] { on, classic })
         {
+            Page tabs = mode.First(p => p.Name == "TABS");
+            if (string.Join(",", tabs.Items.Select(i => i.Text).ToArray()) != "PLAYER,SURFACE,PRECIPITATION,CLOUDS,ATMOSPHERE,LIGHTING,GLOBAL,SETTINGS")
+                Fault("Incorrect main tab order");
+            foreach (Item tab in tabs.Items)
+                if (Measure(tab.Text, tab.Scale)[0] > tab.X1 - tab.X0 - 0.006f) Fault("Tab caption too wide: " + tab.Text);
+
+            foreach (string group in new[] {"PLAYER", "SURFACE", "PRECIPITATION"})
+            {
+                string common = null;
+                foreach (string kind in new[] {"rain", "snow", "dust"})
+                {
+                    Page material = mode.First(p => p.Name == group + " " + kind);
+                    List<Item> items = material.Items;
+                    int split = items.FindIndex(i => i.Kind == "button" && string.Equals(i.Text, "rain", StringComparison.OrdinalIgnoreCase));
+                    if (split < 1 || items.Count <= split + 4 || items[split - 1].Kind != "panel" || items[split + 3].Kind != "panel" ||
+                        string.Join(",", items.Skip(split).Take(3).Select(i => i.Text).ToArray()).ToUpperInvariant() != "RAIN,SNOW,DUST")
+                    { Fault("Missing material partition on " + material.Name); continue; }
+                    string above = string.Join("|", items.Take(split).Select(i => i.Kind + i.Text).ToArray());
+                    if (common != null && above != common) Fault("Shared controls changed on " + material.Name);
+                    common = above;
+                    Func<string,bool> hasLabel = name => items.Any(i => i.Kind == "label" && i.Text == name);
+                    bool player = group == "PLAYER";
+                    if (hasLabel("Visor") != player || hasLabel("Visor weather (test)") != player ||
+                        hasLabel("Visor rain (x)") != (player && kind == "rain") || hasLabel("Rain sound") != (player && kind == "rain") ||
+                        hasLabel("Snow hiss") != (player && kind == "snow") || hasLabel("Visor ice") != (player && kind == "snow") ||
+                        hasLabel("Visor snow (x)") != (player && kind == "snow") || hasLabel("Grime picture") != (player && kind == "dust"))
+                        Fault("Misplaced player controls on " + material.Name);
+                }
+            }
             Page clouds = mode.First(p => p.Name == "CLOUDS");
             if (clouds.Items.Count(i => i.Kind == "label" && i.Text == "Flat far cloud from (x)") != 1)
                 Fault("Expected one planet-relative flat cloud control");
@@ -840,8 +883,13 @@ public static class WsMenuCheck
                 }
                 else if (i.Kind == "button" || i.Kind == "list")
                 {
-                    using (var brush = new SolidBrush(Color.FromArgb(36, 50, 56))) g.FillRectangle(brush, box);
-                    if (!string.IsNullOrEmpty(i.Text)) Letters(g, i.Text, box.X + 8, box.Y + 3, box.Width - 16, box.Height - 6, Color.White);
+                    using (var brush = new SolidBrush(i.Lit ? Color.FromArgb(46, 150, 176) : Color.FromArgb(30, 36, 40))) g.FillRectangle(brush, box);
+                    if (!string.IsNullOrEmpty(i.Text))
+                    {
+                        float[] extent = Measure(i.Text, i.Scale);
+                        float textW = Math.Min(box.Width - 8, extent[0] * per), textH = Math.Min(box.Height - 2, extent[1] * 1080f);
+                        Letters(g, i.Text, box.X + (box.Width - textW) / 2, box.Y + (box.Height - textH) / 2, textW, textH, Color.White);
+                    }
                 }
                 else if (i.Kind == "label")
                 {

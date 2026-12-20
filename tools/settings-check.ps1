@@ -166,6 +166,8 @@ public static class WsSettingsCheck
             all["(menu) page"] = Group.GetValue(null);
             all["(menu) precipitation page"] = Kind.GetValue(null);
             all["(menu) surface page"] = SurfaceKind.GetValue(null);
+            FieldInfo playerKind = Menu.GetField("_playerKind", All);
+            if (playerKind != null) all["(menu) player page"] = playerKind.GetValue(null);
             float[] scroll = (float[])ScrollAt.GetValue(null);
             for (int i = 0; i < scroll.Length; i++) all["(menu) scroll " + i] = scroll[i];
             for (int k = 0; k < Looks.Length; k++)
@@ -184,6 +186,8 @@ public static class WsSettingsCheck
             Group.SetValue(null, all["(menu) page"]);
             Kind.SetValue(null, all["(menu) precipitation page"]);
             SurfaceKind.SetValue(null, all["(menu) surface page"]);
+            FieldInfo playerKind = Menu.GetField("_playerKind", All);
+            if (playerKind != null) playerKind.SetValue(null, all["(menu) player page"]);
             float[] scroll = (float[])ScrollAt.GetValue(null);
             for (int i = 0; i < scroll.Length; i++) scroll[i] = (float)all["(menu) scroll " + i];
             for (int k = 0; k < Looks.Length; k++)
@@ -395,6 +399,9 @@ public static class WsSettingsCheck
         foreach (string name in fresh.Keys) { if (freshOld.ContainsKey(name)) common.Add(name); else onlyNow.Add(name); }
         foreach (string name in freshOld.Keys) if (!fresh.ContainsKey(name)) onlyOld.Add(name);
         foreach (object def in wider) common.Remove((string)Get(def, "Field"));
+        // The old eight-slot array had an unused slot at index 7.
+        // Only compare the persisted position when both builds have Player.
+        if (!freshOld.ContainsKey("(menu) player page")) common.Remove("(menu) scroll 7");
         common.Sort(StringComparer.Ordinal);
         if (onlyNow.Count > 0) Say("fields only this build has (not compared): " + string.Join(", ", onlyNow.ToArray()));
         if (onlyOld.Count > 0) Say("fields only the reference has (not compared): " + string.Join(", ", onlyOld.ToArray()));
@@ -488,6 +495,16 @@ public static class WsSettingsCheck
         int oldPage = (int)old.Capture()["(menu) page"], nowPage = (int)now.Capture()["(menu) page"];
         Say("menuGroup=6 (the LIGHTING page): the reference opens on page " + oldPage + ", this build on page " + nowPage + (oldPage == nowPage ? "" : "  (a difference that is meant; made-up files never ask for a page past 5)"));
         if (nowPage != 6 || now.Text().IndexOf("menuGroup=6\r\n", StringComparison.Ordinal) < 0) Fault("this build does not remember the LIGHTING page");
+        File.WriteAllText(file, "menuGroup=7\r\nmenuPlayerKind=2\r\nmenuScroll7=0.125\r\nmenuSurfaceKind=1\r\nmenuPrecipKind=0\r\n");
+        now.Read(now.Load, null, null);
+        File.WriteAllText(file, now.Text());
+        now.Put(fresh);
+        now.Read(now.Load, null, null);
+        var saved = now.Capture();
+        if ((int)saved["(menu) page"] != 7 || (int)saved["(menu) player page"] != 2 ||
+            (int)saved["(menu) surface page"] != 1 || (int)saved["(menu) precipitation page"] != 0 ||
+            !Same(saved["(menu) scroll 7"], 0.125f)) Fault("Player and material tabs did not round-trip");
+        now.Put(fresh);
 
         // And the second: what the planet shows in false colour goes on past the seven views there were, into the conditions (ConditionViews.cs).
         old.Put(freshOld); now.Put(fresh);
@@ -517,7 +534,9 @@ public static class WsSettingsCheck
             {
                 File.WriteAllText(file, key + "=" + ask[0].ToString("R", CultureInfo.InvariantCulture) + "\r\n");
                 now.Read(now.Load, null, null);
-                string wrote = LineOf(now.Text(), key), must = key + "=" + ask[1].ToString("0.####", CultureInfo.InvariantCulture);
+                // Index settings truncate the clamped value, including half-page inputs.
+                float expected = Convert.ToString(Get(def, "Kind")) == "Whole" ? (int)ask[1] : ask[1];
+                string wrote = LineOf(now.Text(), key), must = key + "=" + expected.ToString("0.####", CultureInfo.InvariantCulture);
                 if (wrote != must) Fault("a file with " + key + "=" + ask[0].ToString("R", CultureInfo.InvariantCulture) + " is written as " + wrote + " and not " + must);
             }
 
@@ -845,7 +864,7 @@ public static class WsSettingsCheck
     static void Rows(List<object> defs, string source)
     {
         // Which page a place in the menu's text belongs to: the page function it is in.
-        string[,] pages = { { "SurfacePage", "Surface" }, { "WeatherPage", "Global" }, { "CloudsPage", "Clouds" }, { "AtmospherePage", "Atmosphere" }, { "LightingPage", "Lighting" }, { "SettingsPage", "Settings" }, { "PrecipPage", "Precipitation" }, { "SnowPage", "Precipitation" } };
+        string[,] pages = { { "PlayerPage", "Player" }, { "SurfacePage", "Surface" }, { "WeatherPage", "Global" }, { "CloudsPage", "Clouds" }, { "AtmospherePage", "Atmosphere" }, { "LightingPage", "Lighting" }, { "SettingsPage", "Settings" }, { "PrecipPage", "Precipitation" }, { "SnowPage", "Precipitation" } };
         var starts = new List<KeyValuePair<int, string>>();
         for (int i = 0; i < pages.GetLength(0); i++)
         {
