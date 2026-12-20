@@ -29,6 +29,7 @@ namespace WeatherSurfaces
         private const int HeadAt = 0, RowsAt = 6, LowAt = RowsAt + Grids * 3, CellsAt = LowAt + Grids, SizeAt = CellsAt + Grids, TurnAt = SizeAt + Grids, FromAt = TurnAt + 1,
             ManyAt = FromAt + Fields, PlaceAt = ManyAt + Fields, WrapAt = PlaceAt + Fields, OrderAt = WrapAt + Fields, MoreAt = OrderAt + 4, Vectors = MoreAt + 1;
         private static readonly Vector4[] Numbers = new Vector4[Vectors];
+        private static readonly Vector4[] Discs = new Vector4[1 + LightDiscs.Most * 2];
 
         internal static void Shaders(List<string[]> into)
         {
@@ -62,10 +63,9 @@ namespace WeatherSurfaces
             Lay(told);
 
             _context.UpdateSubresource(Numbers, _numbers);
-            var discs = new Vector4[1 + LightDiscs.Most * 2];
-            discs[0] = new Vector4(told.DiscCount, told.Around.X, told.Around.Y, told.Around.Z);
-            Array.Copy(told.Discs, 0, discs, 1, told.Discs.Length);
-            _context.UpdateSubresource(discs, _discs);
+            Discs[0] = new Vector4(told.DiscCount, told.Around.X, told.Around.Y, told.Around.Z);
+            Array.Copy(told.Discs, 0, Discs, 1, told.DiscCount * 2);
+            _context.UpdateSubresource(Discs, _discs);
             stage.SetConstantBuffer(NumbersSlot, _numbers);
             stage.SetConstantBuffer(RunSlot, _run);
             stage.SetConstantBuffer(DiscsSlot, _discs);
@@ -110,8 +110,9 @@ namespace WeatherSurfaces
                     Parts[part] = new ComputeShader(device, built.Bytecode);
             _numbers = new Buffer(device, new BufferDescription(Vectors * 16, ResourceUsage.Default, BindFlags.ConstantBuffer, CpuAccessFlags.None, ResourceOptionFlags.None, 0));
             _run = new Buffer(device, new BufferDescription(48, ResourceUsage.Default, BindFlags.ConstantBuffer, CpuAccessFlags.None, ResourceOptionFlags.None, 0));
-            _discs = new Buffer(device, new BufferDescription(17 * 16, ResourceUsage.Default, BindFlags.ConstantBuffer, CpuAccessFlags.None, ResourceOptionFlags.None, 0));
-            _context.UpdateSubresource(new Vector4[17], _discs);
+            _discs = new Buffer(device, new BufferDescription(Discs.Length * 16, ResourceUsage.Default, BindFlags.ConstantBuffer, CpuAccessFlags.None, ResourceOptionFlags.None, 0));
+            Array.Clear(Discs, 0, Discs.Length);
+            _context.UpdateSubresource(Discs, _discs);
             _sky = new Buffer(device, new BufferDescription(SkyList * 16, ResourceUsage.Default, BindFlags.ShaderResource | BindFlags.UnorderedAccess, CpuAccessFlags.None, ResourceOptionFlags.BufferStructured, 16));
             _skyView = new ShaderResourceView(device, _sky);
             _skyTo = new UnorderedAccessView(device, _sky);

@@ -55,7 +55,7 @@ namespace WeatherSurfaces
             foreach (PlanetFacts ball in Planets.AllNow)
             {
                 // (Where there is air, the planets and moons in its sky come to a surface by the night's own light of the one record (WS_NightLight in
-                // ShaderOverride.cs, with the moon's shadow), times how open the place is: not here as well.)
+                // SurfaceSky.hlsli, with the moon's shadow), times how open the place is: not here as well.)
                 if (!bare || count >= Most - 2 || ReferenceEquals(ball, stands))
                     continue;
                 Vector3D to = ball.Centre - camera;
@@ -76,28 +76,38 @@ namespace WeatherSurfaces
             if (bare)
                 told.Around = new Vector3(0.00002f, 0.00002f, 0.000025f) * Math.Max(WeatherState.SunGives.Y, 0.1f);      // (the stars)
 
-            // Lightning, as it has been on every surface (Sky.cs, PSGather): most from its own side, a quarter from all round.
+            told.DiscCount = count;
             if (!bare && Lightning.Active)
             {
                 Lightning.Fill(camera, out Vector4 at0, out _, out Vector4 hue0, out Vector4 at1, out _, out Vector4 hue1);
                 float bright = 0.5f * Math.Max(WeatherState.SunGives.X, Math.Max(WeatherState.SunGives.Y, WeatherState.SunGives.Z)) * 1.3f * Resolved.Now.WxCloudBright;
-                const float wide = 0.906f;       // (a half width of 25 degrees: the cloud it lights)
-                for (int n = 0; n < 2; n++)
-                {
-                    Vector4 at = n == 0 ? at0 : at1, hue = n == 0 ? hue0 : hue1;
-                    if (at.W <= 0f)
-                        continue;
-                    var to = new Vector3(at.X, at.Y, at.Z);
-                    float far = Math.Max(to.Length(), 1f);
-                    Vector3 light = new Vector3(hue.X, hue.Y, hue.Z) * (at.W * bright / (1f + far * far / (2500f * 2500f)));
-                    told.Discs[count * 2] = new Vector4(to / far, wide);
-                    told.Discs[count * 2 + 1] = new Vector4(light * (0.75f / (2f * (1f - wide))), 0f);
-                    told.Around += light * 0.25f;
-                    count++;
-                }
+                SurfaceFlashes(ref at0, ref at1);
+                AddFlash(told, at0, hue0, bright);
+                AddFlash(told, at1, hue1, bright);
             }
+        }
 
-            told.DiscCount = count;
+        // Scale copies for both the surface probe and the indoor lighting. The bolt and cloud keep their own brightness.
+        internal static void SurfaceFlashes(ref Vector4 first, ref Vector4 second)
+        {
+            float gain = Resolved.Now.LightningGround;
+            first.W *= gain;
+            second.W *= gain;
+        }
+
+        // Same falloff and split as PSGather. Spread the directional part across a disc with a 25 degree half angle.
+        internal static void AddFlash(LightLattice.Told told, Vector4 at, Vector4 hue, float bright)
+        {
+            if (at.W <= 0f)
+                return;
+            const float wide = 0.906f;
+            var to = new Vector3(at.X, at.Y, at.Z);
+            float far = Math.Max(to.Length(), 1f);
+            Vector3 light = new Vector3(hue.X, hue.Y, hue.Z) * (at.W * bright / (1f + far * far / (2500f * 2500f)));
+            int index = told.DiscCount++ * 2;
+            told.Discs[index] = new Vector4(to / far, wide);
+            told.Discs[index + 1] = new Vector4(light * (0.75f / (2f * (1f - wide))), 0f);
+            told.Around += light * 0.25f;
         }
     }
 }

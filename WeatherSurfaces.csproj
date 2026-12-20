@@ -23,6 +23,7 @@
     <EmbeddedResource Include="Shaders\Conditions.hlsl" LogicalName="Conditions.hlsl" />
     <EmbeddedResource Include="Shaders\WorldSun.hlsli" LogicalName="WorldSun.hlsli" />
     <EmbeddedResource Include="Shaders\SurfaceSun.hlsli" LogicalName="SurfaceSun.hlsli" />
+    <EmbeddedResource Include="Shaders\SurfaceSky.hlsli" LogicalName="SurfaceSky.hlsli" />
     <EmbeddedResource Include="Shaders\TerrainHeight.hlsli" LogicalName="TerrainHeight.hlsli" />
     <EmbeddedResource Include="Shaders\LightRecord.hlsl" LogicalName="LightRecord.hlsl" />
     <EmbeddedResource Include="Shaders\LightUnder.hlsl" LogicalName="LightUnder.hlsl" />

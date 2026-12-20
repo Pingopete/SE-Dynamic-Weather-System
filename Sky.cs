@@ -445,8 +445,10 @@ void AllRound(float3 rel, out float3 fromSky, out float3 fromGround)
     [branch] if (recOn.x > 0.5)
     {
         // (The record: what falls on a sheet that looks up, and on one that looks down.)
-        fromSky = RecLight(rel, 2) * airGives.rgb;
-        fromGround = RecLight(rel, 3) * airGives.rgb;
+        float3 mean;
+        RecAmbient(rel, RecAt(rel), fromSky, fromGround, mean);
+        fromSky *= airGives.rgb;
+        fromGround *= airGives.rgb;
         return;
     }
 
@@ -2037,10 +2039,11 @@ float3 WalkTint(float4 sums, float hazed, float4 where4)
     {
         // (The record: the sky's light and the ground's, each with a strength of its own, and the sky's with one for its colour. How much of each there is at
         // a place in the cloud goes by how much cloud stands over it and how much under it: see the walk.)
-        fromSky = RecLight(rel, 2);
+        float3 mean;
+        RecAmbient(rel, RecAt(rel), fromSky, fromGround, mean);
         float3 greyed = GreyedTint(fromSky, dot(normalize(rel), sun.xyz)) * (dot(fromSky, RecSeen) * recCloud.x);
         fromSky = RecColoured(fromSky, recCloud.y) * (recCloud.x * airGives.rgb);
-        fromGround = RecLight(rel, 3) * (recCloud.z * airGives.rgb);
+        fromGround *= recCloud.z * airGives.rgb;
         return (sunColour * (sums.x + airFar.rgb * (0.55 * hazed)) + fromSky * sums.y + greyed * sums.z + fromGround * sums.w) * ground.y * sunGives.rgb;
     }
 
@@ -3122,9 +3125,7 @@ float4 PSGather(VOut i) : SV_Target
         else
         {
             float up = saturate(dot(normalize(here), recMoonAt[n].xyz)), thick = (1.0 / max(lets.r, 0.03) - 1.0) / 0.11;
-            float a = asin(up) * 0.63661977;
-            float2 uv = (float2(0.5 + 0.5 * sqrt(a), sqrt(clamp((length(here) - tuneF.y) / tuneF.x, 0.0, recTab.z) / recTab.z)) * (recTab.xy - 1.0) + 0.5) / recTab.xy;
-            lit.rgb *= RecTable.SampleLevel(Smooth, float3(uv, 0), 0).rgb / 4096.0 * CloudAll(thick / max(up, 0.3), max(up, 0.3));
+            lit.rgb *= RecMoonThrough(RecAt(here).x, up) * CloudAll(thick / max(up, 0.3), max(up, 0.3));
         }
 
         return lit;
@@ -5437,11 +5438,7 @@ float4 PSVolumeCopy(VOut i) : SV_Target
                     around.Falls4 = new Vector4((Vector3)(origin - camera), 0f);
                     BodiesSet(device, _context, origin, WeatherState.SkyLight > 0.00001f ? _skyReaches : 0f);
                     around.Falls3.W += (1f - around.Falls3.W) * (1f - _skyReaches);
-                    // (How much light lightning throws on the ground and everything on it is its own setting: the flashes are
-                    // handed to this working-out, and to this one only, that much brighter or dimmer.)
-                    float onWorld = Resolved.Now.LightningGround;
-                    around.FlashAt0.W *= onWorld;
-                    around.FlashAt1.W *= onWorld;
+                    LightDiscs.SurfaceFlashes(ref around.FlashAt0, ref around.FlashAt1);
                     _context.UpdateSubresource(ref around, _constants);
                     _context.OutputMerger.SetBlendState(null);
                     _context.PixelShader.SetShaderResource(0, _mapView);

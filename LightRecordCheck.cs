@@ -113,8 +113,9 @@ namespace WeatherSurfaces
                 const int Asked = 256;
                 string ask = NewText + "\nstatic const int Asked = " + Asked + ";\nfloat4 PSRecAsk(VOut i) : SV_Target\n{\n    int n = (int)i.pos.x, which = (int)i.pos.y;\n    float u = (n + 0.5) / Asked, up = cos(3.14159265 * frac(u * 16.0)), h = 30.0 * u * u;\n"
                     + "    float3 rel = float3(up, sqrt(max(1.0 - up * up, 0.0)), 0.0) * (tuneF.y + h * tuneF.x);\n"
-                    + "    if (which == 5) { float thick = 60.0 * u * u, high = frac(u * 16.0); return float4(CloudBeam(thick), CloudAll(thick, high), CloudSkyPart(thick * high), high); }\n"
-                    + "    return float4(which == 0 ? RecSun(rel) : RecLight(rel, which), up);\n}\n";
+                    + "    if (which == 4) { float thick = 60.0 * u * u, high = frac(u * 16.0); return float4(CloudBeam(thick), CloudAll(thick, high), CloudSkyPart(thick * high), high); }\n"
+                    + "    float3 down, groundLit, mean; RecAmbient(rel, RecAt(rel), down, groundLit, mean);\n"
+                    + "    return float4(which == 0 ? RecSun(rel) : which == 1 ? mean : which == 2 ? down : groundLit, up);\n}\n";
                 float[] card;
                 using (ShaderBin.Built vs = ShaderBin.Compile(NewText, "VS", "vs_5_0"))
                 using (ShaderBin.Built ps = ShaderBin.Compile(ask, "PSRecAsk", "ps_5_0"))
@@ -139,7 +140,7 @@ namespace WeatherSurfaces
                     }
 
                     Ready();
-                    card = Drawn(device, context, asks, Asked, 6, null);
+                    card = Drawn(device, context, asks, Asked, 5, null);
                     double apart = 0.0, beamed = 0.0;
                     int apartAt = 0;
                     for (int n = 0; n < Asked; n++)
@@ -159,6 +160,33 @@ namespace WeatherSurfaces
                     }
 
                     Judge(apart < 0.03, "the processor's copy says what the card's table says: " + Asked + " places, " + N(apart * 100.0, "0.00") + " % apart at the most (height " + N(30.0 * Math.Pow((apartAt / 4 % Asked + 0.5) / Asked, 2), "0.0") + " depths, sun " + N(Math.Asin(MathHelper.Clamp(card[apartAt + 3], -1f, 1f)) * 180.0 / Math.PI, "0") + ", slice " + apartAt / 4 / Asked + ")");
+                    // Red moon below the horizon, green high, blue half visible. Check all three outputs of RecAmbient
+                    // against the raw transmission table and the measured day contribution at a point on the night side.
+                    NightNow previousNight = _recData.Night;
+                    _recData.Night = new NightNow
+                    {
+                        Star = new Vector4(0.1f, 0f, 0f, 4f),
+                        At0 = new Vector4(1f, 0f, 0f, 0.02f), At1 = new Vector4(-1f, 0f, 0f, 0.02f), At2 = new Vector4(0f, 0f, 1f, 0.02f),
+                        Lit0 = new Vector4(1f, 0f, 0f, 0f), Lit1 = new Vector4(0f, 1f, 0f, 0f), Lit2 = new Vector4(0f, 0f, 1f, 0f)
+                    };
+                    context.UpdateSubresource(ref _recData, _recNow);
+                    float[] moon = Drawn(device, context, asks, Asked, 4, null);
+                    _recData.Night = previousNight;
+                    context.UpdateSubresource(ref _recData, _recNow);
+                    const int Sample = Asked / 2 - 1;       // end of the eighth sweep from noon to midnight
+                    double height = 30.0 * Math.Pow((Sample + 0.5) / Asked, 2.0), highMoon = -card[Sample * 4 + 3];
+                    double green = copy.Read(height, highMoon, 0).Y, blue = copy.Read(height, 0.0, 0).Z * 0.5;
+                    double moonError = 0.0;
+                    for (int row = 1; row <= 3; row++)
+                    {
+                        int at = (row * Asked + Sample) * 4;
+                        double[] expected = row == 1 ? new[] { 0.118, green * 0.5, blue * 0.5 } : row == 2
+                            ? new[] { 0.1, green * (0.25 + 0.75 * highMoon), blue * 0.25 } : new[] { 0.018, green * 0.18 * highMoon, 0.0 };
+                        for (int c = 0; c < 3; c++)
+                            moonError = Math.Max(moonError, Math.Abs(moon[at + c] - Math.Sqrt(card[at + c] * card[at + c] + expected[c] * expected[c])));
+                    }
+                    Judge(moonError < 0.003, "sky, ground and mean moonlight at three elevations, maximum error " + N(moonError));
+
                     // Ask the actual opaque helper at the same places with five eye offsets, including the
                     // old 1.5-4.5 km tint band. A dark camera must not extinguish a sunlit surface.
                     string surfaceSource = ShaderText.Get("WorldSun.hlsli") + ShaderText.Get("SurfaceSun.hlsli") + @"
@@ -225,7 +253,7 @@ float4 SurfaceProbe(float4 screen : SV_Position) : SV_Target
                     bool right = true, less = true;
                     for (int n = 0; n < Asked; n++)
                     {
-                        int k = (5 * Asked + n) * 4;
+                        int k = (4 * Asked + n) * 4;
                         right &= card[k] >= 0f && card[k] <= 1.0001f && card[k + 1] <= 1.0001f && card[k + 1] >= card[k] * 0.999f && card[k + 2] <= 1.0001f && card[k + 2] > 0f;
                         beamed = Math.Max(beamed, card[k + 1]);
                         if (n % 16 == 15 && n > 16)
@@ -233,6 +261,36 @@ float4 SurfaceProbe(float4 screen : SV_Position) : SV_Target
                     }
 
                     Judge(right && less, "what comes through cloud is never more than goes in, at the least what comes straight through, and less with more cloud (" + N(beamed, "0.000") + " with next to none)");
+
+                    // Two opposing flashes, both at half brightness from distance alone. Compare the open probe with the
+                    // directional and ambient shares given to the indoor light field, including when ground light is off.
+                    float previousGain = WeatherState.LightningGround;
+                    Constants saved = data;
+                    foreach (float gain in new[] { 0f, 0.567f, 2f })
+                    {
+                        WeatherState.LightningGround = gain;
+                        Resolved.Fresh();
+                        data.Ground.Y = 2f;
+                        data.FlashAt0 = new Vector4(0f, 2500f, 0f, 2f);
+                        data.FlashAt1 = new Vector4(0f, -2500f, 0f, 2f);
+                        data.FlashHue0 = new Vector4(1f, 0f, 0f, 0f);
+                        data.FlashHue1 = new Vector4(0f, 1f, 0f, 0f);
+                        LightDiscs.SurfaceFlashes(ref data.FlashAt0, ref data.FlashAt1);
+                        Ready();
+                        float[] probeLight = Drawn(device, context, gathers, 8, 4, null);
+                        var told = new LightLattice.Told();
+                        LightDiscs.AddFlash(told, data.FlashAt0, data.FlashHue0, 1f);
+                        LightDiscs.AddFlash(told, data.FlashAt1, data.FlashHue1, 1f);
+                        float fromAbove = told.Discs[1].X * 2f * (1f - told.Discs[0].W);
+                        float fromBelow = told.Discs[3].Y * 2f * (1f - told.Discs[2].W);
+                        double facing = Math.Cos(Math.PI / 8);
+                        Judge(told.DiscCount == (gain > 0f ? 2 : 0) && Math.Abs(fromAbove - gain * 0.75f) < 1e-5 && Math.Abs(fromBelow - fromAbove) < 1e-5
+                            && Math.Abs(probeLight[0] - (told.Around.X + facing * fromAbove)) < 1e-4 && Math.Abs(probeLight[1] - told.Around.Y) < 1e-4,
+                            "surface probe and indoor lighting agree at ground flash gain " + N(gain));
+                    }
+                    data = saved;
+                    WeatherState.LightningGround = previousGain;
+                    Resolved.Fresh();
 
                     // ---- planets and moons ----
                     double lon = (7.5 / 8.0 - 0.5) * Math.PI * 2.0, lat = (0.5 - 1.5 / 4.0) * Math.PI;

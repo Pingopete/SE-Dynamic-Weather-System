@@ -10,6 +10,7 @@ StructuredBuffer<float4> LLSky : register(t118);        // the sky's numbers of 
 
 struct LLLight
 {
+    float3 unobstructed; // light on this normal before the local geometry shades it
     float3 falls;       // the light falling on the surface from all round, as a white surface would show it
     float3 mirrored;    // how much of the open sky's light comes from the way it mirrors
     float open;         // how much of the open sky's light gets to it, 0 to 1
@@ -171,6 +172,7 @@ LLLight LLAsk(float3 p, float3 n, float3 r)
     rest = (rest + left * skyN) * flies;
     shareR = (restR + left) * fliesR;
     LLLight got;
+    got.unobstructed = skyN;
     got.falls = rest;
     got.mirrored = shareR;
     got.open = saturate(LLLum(got.falls) / max(LLLum(skyN), 1e-9));

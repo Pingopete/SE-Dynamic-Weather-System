@@ -34,31 +34,40 @@ float2 RecAt(float3 rel) { return WS_RecordAtSun(rel, sun.xyz, tuneF.xy, recTab)
 float3 RecRead(float2 at, int which) { return WS_RecordRead(at, which, recTab, recOn.yz, RecTable, Smooth); }
 float3 RecSun(float3 rel) { return WS_RecordSun(rel, sun.xyz, tuneF.xy, recTab, recOn.yz, recGrey.w, RecTable, Smooth); }
 
-// The light from all round at a place under a clear sky (`which`: 1 twice its mean, 2 on a sheet that looks up, 3 on one that looks down).
-//
-// The light of the night, of stars and of planets and moons in the sky, is in it. Whichever is the greater counts, day's or night's, with a smooth change from one to the other:
-// so nothing is added by day, and as dusk goes out the night is there already, with no black between.
-float3 NightWith(float3 day, float3 rel, int which)
+// Moonlight passes through the same air as the sun, without the exposure adjustment for the eye.
+float3 RecMoonThrough(float height, float up)
 {
-    [branch] if (recStar.w < 0.5)
-        return day;
-    float3 night = recStar.rgb * (which == 1 ? 1.18 : which == 2 ? 1.0 : 0.18);
-    [loop] for (int n = 0; n < (int)(recStar.w - 0.5); n++)
-    {
-        float r = length(rel), up = dot(rel, recMoonAt[n].xyz) / r, there = smoothstep(0.0, 1.0, 0.5 + 0.5 * up / max(recMoonAt[n].w, 0.01));
-        if (there <= 0.0)
-            continue;
-        // (Through the air as the sun's light comes through it: the table's first slice, without the raise for the eye.)
-        float a = asin(clamp(up, 0.0, 1.0)) * 0.63661977;
-        float2 uv = (float2(0.5 + 0.5 * sqrt(a), sqrt(clamp((r - tuneF.y) / tuneF.x, 0.0, recTab.z) / recTab.z)) * (recTab.xy - 1.0) + 0.5) / recTab.xy;
-        float3 lit = recMoonLit[n].rgb * RecTable.SampleLevel(Smooth, float3(uv, 0), 0).rgb * (there / 4096.0);
-        night += lit * (which == 1 ? 0.5 : which == 2 ? 0.25 + 0.75 * saturate(up) : 0.18 * saturate(up));
-    }
-
-    return sqrt(day * day + night * night);
+    return WS_RecordRead(float2(height, saturate(up)), 0, recTab, float2(0.0, 0.0), RecTable, Smooth);
 }
 
-float3 RecLight(float3 rel, int which) { return NightWith(RecRead(RecAt(rel), which), rel, which); }
+// Sky light, ground light and twice the mean over all directions share the same path through the air.
+// Evaluate each moon once. The compiler drops any unused outputs and their table reads.
+void RecAmbient(float3 rel, float2 at, out float3 down, out float3 up, out float3 mean)
+{
+    down = RecRead(at, 2);
+    up = RecRead(at, 3);
+    mean = RecRead(at, 1);
+    [branch] if (recStar.w < 0.5)
+        return;
+
+    float3 sky = recStar.rgb, groundLight = recStar.rgb * 0.18, allRound = recStar.rgb * 1.18;
+    float r = max(length(rel), 1e-4);
+    [loop] for (int n = 0; n < (int)(recStar.w - 0.5); n++)
+    {
+        float high = dot(rel, recMoonAt[n].xyz) / r, there = smoothstep(0.0, 1.0, 0.5 + 0.5 * high / max(recMoonAt[n].w, 0.01));
+        if (there <= 0.0)
+            continue;
+        float3 lit = recMoonLit[n].rgb * RecMoonThrough(at.x, high) * there;
+        sky += lit * (0.25 + 0.75 * saturate(high));
+        groundLight += lit * (0.18 * saturate(high));
+        allRound += lit * 0.5;
+    }
+
+    // Smoothly hand over from daylight to starlight without an extra contribution in full sun.
+    down = sqrt(down * down + sky * sky);
+    up = sqrt(up * up + groundLight * groundLight);
+    mean = sqrt(mean * mean + allRound * allRound);
+}
 
 float3 Sunlight(float3 rel);    // (further on in the sky's text)
 

@@ -81,9 +81,7 @@ float4 LetsDown(float3 rel)
 void RecUnder(float3 rel, out float3 down, out float3 up, out float3 mean)
 {
     float2 at = RecAt(rel);
-    down = NightWith(RecRead(at, 2), rel, 2);
-    up = NightWith(RecRead(at, 3), rel, 3);
-    mean = NightWith(RecRead(at, 1), rel, 1);
+    RecAmbient(rel, at, down, up, mean);
     [branch] if (recOn.w > 0.5)
     {
         float4 lets = LetsDown(rel);

@@ -32,7 +32,7 @@ namespace WeatherSurfaces
     /// look, chosen: it goes with the root of what it would be, so that a small moon and a thin one still give some, and is as it would be by day, where
     /// only a planet that fills a good part of the sky can be seen to light anything.
     ///
-    /// All of it goes the way the rest of the light goes: into the record's answers (RecLight, RecUnder: cloud, haze, rain, snow) and, on the game's own ground and ships,
+    /// All of it goes the way the rest of the light goes: into the record's answers (RecAmbient, RecUnder: cloud, haze, rain, snow) and, on the game's own ground and ships,
     /// through the small picture of the sky's light (its eighth row) to WS_NightLight in the game's lighting.
     /// </summary>
     internal static unsafe partial class Sky
@@ -149,7 +149,7 @@ namespace WeatherSurfaces
         }
 
         /// <summary>
-        /// WS_NightLight of the game's lighting (ShaderOverride.cs), word for word, for the pictures and the checks outside the game: `row`: the eighth row of the small
+        /// WS_NightLight of the game's lighting (SurfaceSky.hlsli), word for word, for the pictures and the checks outside the game: `row`: the eighth row of the small
         /// picture of the sky's light; `n`: the way a surface faces; `up`: straight up there (nought: on a body without air); `day`: how much light there is on level ground by day's sums.
         /// </summary>
         private static Vector3 NightOn(Vector4[] row, Vector3 n, Vector3 up, float day, float shadow = 1f)
