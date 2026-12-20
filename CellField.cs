@@ -63,6 +63,8 @@ namespace WeatherSurfaces
         private const int W = Conditions.Wide, H = Conditions.Tall, Extra = 5, Each = Condition.Numbers + Extra;
         private const int RisingAt = 8;         // (Condition.Rising is its ninth number)
         private readonly float[] _all = new float[W * H * Each];
+        private int _stormScale;
+        private float[] _mediumWind, _largeWind;
         public double Clock;
         public float LowGround, Depth;      // metres
 
@@ -93,31 +95,95 @@ namespace WeatherSurfaces
             // Keep the same four reads, separated on the scale of the weather.
             float north = (float)(Math.PI * radius / H);
             int span = Math.Max(1, Math.Min(H / 8, (int)Math.Round(0.75f * Depth / north)));
-            Parallel.For(0, H, y =>
+
+            // Each time we reconstruct a trajectory, today's wind carries it all the way
+            // from midlife. A local gust can thus get applied to half an hour of travel.
+            // Advect larger cells with winds averaged over the weather depth. Keep
+            // the point wind for small cells, local readings and the direction of rows.
+            // The pitch is about one weather depth for large cells, half for medium.
+            _stormScale = 1;
+            while (_stormScale < H / 16 && 1.5f * _stormScale * north < Depth)
+                _stormScale *= 2;
+            int medium = Math.Max(_stormScale / 2, 1);
+            if (medium > 1)
+                EnsureWind(ref _mediumWind, medium);
+            if (_stormScale > 1)
+                EnsureWind(ref _largeWind, _stormScale);
+
+            // One worker owns a complete band. Reduce the rows while hot, in a
+            // fixed order independent of the camera's reach and thread scheduling.
+            Parallel.For(0, H / _stormScale, band =>
             {
-                double lat = (0.5 - (y + 0.5) / H) * Math.PI;
-                float east = (float)(2.0 * Math.PI * radius / W * Math.Max(Math.Cos(lat), 0.02));
-                // Meridians converge at high latitudes. Measure the rising-air
-                // gradient over roughly the same distance in both directions,
-                // or tiny east-west changes can move a whole storm.
-                int across = Math.Max(1, Math.Min(W / 8, (int)Math.Round(span * north / east)));
-                int up = Math.Max(y - span, 0), down = Math.Min(y + span, H - 1);
-                fixed (float* v = _all)
-                {
-                    for (int x = 0; x < W; x++)
-                    {
-                        float* r = v + (x + y * W) * Each;
-                        float here = r[RisingAt] + 0.3f;
-                        Vector3 way = Conditions.Way(x, y), wind = Conditions.Along(way, r[Condition.FirstWind], r[Condition.FirstWind + 1]);
-                        int left = (x + W - across) & (W - 1), right = (x + across) & (W - 1);
-                        r[Condition.Numbers] = (v[(right + y * W) * Each + RisingAt] - v[(left + y * W) * Each + RisingAt]) / (2f * across * east) / here;
-                        r[Condition.Numbers + 1] = (v[(x + up * W) * Each + RisingAt] - v[(x + down * W) * Each + RisingAt]) / (Math.Max(down - up, 1) * north) / here;
-                        r[Condition.Numbers + 2] = wind.X;
-                        r[Condition.Numbers + 3] = wind.Y;
-                        r[Condition.Numbers + 4] = wind.Z;
-                    }
-                }
+                int first = band * _stormScale;
+                for (int y = first; y < first + _stormScale; y++)
+                    MakeRow(y, span, north);
+                if (medium > 1)
+                    AverageWind(_all, W, Each, medium, first, _stormScale, _mediumWind);
+                if (_stormScale > 1)
+                    AverageWind(medium > 1 ? _mediumWind : _all, W / medium, medium > 1 ? 3 : Each, 2, first / medium, 2, _largeWind);
             });
+        }
+
+        private void MakeRow(int y, int span, float north)
+        {
+            double lat = (0.5 - (y + 0.5) / H) * Math.PI;
+            float east = (float)(2.0 * Math.PI * LowGround / W * Math.Max(Math.Cos(lat), 0.02));
+            // Meridians converge at high latitudes. Measure the rising-air
+            // gradient over roughly the same distance in both directions,
+            // or tiny east-west changes can move a whole storm.
+            int across = Math.Max(1, Math.Min(W / 8, (int)Math.Round(span * north / east)));
+            int up = Math.Max(y - span, 0), down = Math.Min(y + span, H - 1);
+            fixed (float* v = _all)
+            {
+                for (int x = 0; x < W; x++)
+                {
+                    float* r = v + (x + y * W) * Each;
+                    float here = r[RisingAt] + 0.3f;
+                    Vector3 way = Conditions.Way(x, y), wind = Conditions.Along(way, r[Condition.FirstWind], r[Condition.FirstWind + 1]);
+                    int left = (x + W - across) & (W - 1), right = (x + across) & (W - 1);
+                    r[Condition.Numbers] = (v[(right + y * W) * Each + RisingAt] - v[(left + y * W) * Each + RisingAt]) / (2f * across * east) / here;
+                    r[Condition.Numbers + 1] = (v[(x + up * W) * Each + RisingAt] - v[(x + down * W) * Each + RisingAt]) / (Math.Max(down - up, 1) * north) / here;
+                    r[Condition.Numbers + 2] = wind.X;
+                    r[Condition.Numbers + 3] = wind.Y;
+                    r[Condition.Numbers + 4] = wind.Z;
+                }
+            }
+        }
+
+        private static void EnsureWind(ref float[] into, int by)
+        {
+            int length = W * H / (by * by) * 3;
+            if (into == null || into.Length != length)
+                into = new float[length];
+        }
+
+        // Each source record ends in a world-space wind vector. Local east and
+        // north would point in different directions within a block near a pole.
+        private static void AverageWind(float[] from, int width, int stride, int by, int first, int rows, float[] into)
+        {
+            float share = 1f / (by * by);
+            fixed (float* data = from)
+            {
+                int n = first / by * (width / by) * 3;
+                for (int y = first; y < first + rows; y += by)
+                    for (int x = 0; x < width; x += by)
+                    {
+                        float a = 0f, b = 0f, c = 0f;
+                        for (int j = 0; j < by; j++)
+                        {
+                            float* p = data + ((y + j) * width + x + 1) * stride - 3;
+                            for (int i = 0; i < by; i++, p += stride)
+                            {
+                                a += p[0];
+                                b += p[1];
+                                c += p[2];
+                            }
+                        }
+                        into[n++] = a * share;
+                        into[n++] = b * share;
+                        into[n++] = c * share;
+                    }
+            }
         }
 
         /// <summary>The conditions at a place, by the same curve as Conditions.At. `pullEast`, `pullNorth`: how fast rising air gets stronger that way, a metre, against how strong it is.</summary>
@@ -145,17 +211,23 @@ namespace WeatherSurfaces
         }
 
         /// <summary>The wind at cloud height at a place, as a way in the world, m/s.</summary>
-        public Vector3 Wind(Vector3 way)
+        public Vector3 Wind(Vector3 way) => Transport(way, 0);
+
+        public Vector3 Transport(Vector3 way, int kind)
         {
-            Conditions.Spot at = Conditions.Find(way);
+            int scale = kind == 2 ? _stormScale : kind == 1 ? _stormScale / 2 : 1;
+            bool local = scale <= 1;
+            Conditions.Spot at = local ? Conditions.Find(way) : Conditions.Find(way, W / scale, H / scale);
+            int stride = local ? Each : 3;
             float x = 0f, y = 0f, z = 0f;
-            fixed (float* v = _all)
+            fixed (float* data = local ? _all : kind == 1 ? _mediumWind : _largeWind)
             {
+                float* v = data + stride - 3;
                 for (int j = 0; j < 3; j++)
                 {
                     int row = j == 0 ? at.Y0 : j == 1 ? at.Y1 : at.Y2;
                     float down = j == 0 ? at.B0 : j == 1 ? at.B1 : at.B2, a = down * at.A0, b = down * at.A1, c = down * at.A2;
-                    float* p = v + (row + at.X0) * Each + Condition.Numbers + 2, q = v + (row + at.X1) * Each + Condition.Numbers + 2, r = v + (row + at.X2) * Each + Condition.Numbers + 2;
+                    float* p = v + (row + at.X0) * stride, q = v + (row + at.X1) * stride, r = v + (row + at.X2) * stride;
                     x += p[0] * a + q[0] * b + r[0] * c;
                     y += p[1] * a + q[1] * b + r[1] * c;
                     z += p[2] * a + q[2] * b + r[2] * c;

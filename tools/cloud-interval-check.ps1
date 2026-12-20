@@ -82,6 +82,53 @@ try {
     $storm = New-CloudField 10 100000
     $later = New-CloudField 10 100060
     $clear = New-CloudField 1 100120
+    # One 740 m gust affects a small heap much more than a 6 km storm.
+    # A sustained flow over the whole region should still move all three.
+    $weather = $scenes.GetMethod('Make').Invoke($null, @([int]10, $foot, $right, $radius, $depth))
+    $conditions = $plugin.GetType('WeatherSurfaces.Conditions', $true)
+    $width = $conditions.GetField('Wide').GetValue($null)
+    $x = [int]($width * 3 / 4)
+    $y = [int]($width / 4)
+    $point = $conditions.GetMethod('Way').Invoke($null, @($x, $y))
+    $testField = [Activator]::CreateInstance($fieldType)
+    $cells = $weather.Cells
+    [Array]::Clear($cells, 0, $cells.Length)
+    $i = $x + $y * $width
+    $one = $cells[$i]
+    $one.WindE = 16
+    $cells[$i] = $one
+    # Reuse the field across planets, including both the raw and reduced grids.
+    foreach ($low in 60000, 120000, 180000, 600000, 12000, 60000) {
+        $weather.LowGround = $low
+        $view = $viewConstructor.Invoke(@($weather, $weather, [float]0, [double]100000, [double]1))
+        $testField.Make($view, 100000)
+        $local = $testField.Wind($point)
+        $small = $testField.Transport($point, 0)
+        $medium = $testField.Transport($point, 1)
+        $large = $testField.Transport($point, 2)
+        if ($small -ne $local -or [Math]::Abs($local.Length() - 9) -gt 0.001) { throw 'Local wind changed' }
+        if (!($large.Length() -gt 0 -and $large.Length() -le $medium.Length() -and $medium.Length() -le $small.Length())) {
+            throw "Wrong transport scale for $low"
+        }
+        if ($low -eq 600000 -and ($medium -ne $small -or $large -ne $small)) { throw 'Coarse planet retained a previous grid' }
+        if ($low -eq 60000 -and !($large.Length() -gt 0 -and $large.Length() -lt 0.12 -and
+            $medium.Length() -gt $large.Length() -and $medium.Length() -lt 0.6)) { throw 'Local gust moved a whole storm' }
+    }
+    $one.WindE = -16
+    for ($j = $y - 16; $j -lt $y + 16; $j++) {
+        for ($k = -16; $k -lt 16; $k++) {
+            $cells[$j * $width + $x + $k] = $one
+            $cells[$j * $width + (($width + $k) % $width)] = $one
+        }
+    }
+    $testField.Make($view, 100000)
+    for ($kind = 0; $kind -lt 3; $kind++) {
+        if (!($testField.Transport($point, $kind).X -gt 15.9)) { throw 'Lost the regional wind reversal' }
+        $east = $testField.Transport([VRageMath.Vector3]::new(-1, 0, 0.000001), $kind)
+        $west = $testField.Transport([VRageMath.Vector3]::new(-1, 0, -0.000001), $kind)
+        if (!($east.Z -gt 15.9 -and ($east - $west).Length() -lt 0.001)) { throw 'Wind jumps at date line' }
+    }
+    Write-Host 'Transport wind passed local gust, planet size, date line and regional reversal checks'
     Test-CloudInterval 'storm' $storm $later $wide 1900
     if (!$reused.DomeCount -or !$reused.SwellCount -or !$reused.AnvilCount) { throw 'Storm did not exercise all three buffers' }
     # At a handover the replacement can be far from its predecessor. Check
@@ -101,6 +148,9 @@ try {
             foreach ($node in $a, $b) {
                 $old = $node.Round -eq $a.Round
                 $at = if ($old) { $reused.From } else { $reused.To }
+                $source = if ($old) { $storm } else { $later }
+                $wind = $source.Transport($node.Way, $kind)
+                if (($node.Drift * $radius - $wind).Length() -gt 1e-5) { throw 'Handover wind differs from transport' }
                 $mid = ($a.Ends + $at) / 2.0
                 $sample = $reused.At($kind, $i, $mid)
                 if ($sample.Round -ne $node.Round) { throw 'Wrong cell at midpoint' }

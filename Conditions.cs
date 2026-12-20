@@ -243,11 +243,14 @@ namespace WeatherSurfaces
             public float A0, A1, A2, B0, B1, B2;
         }
 
-        internal static Spot Find(Vector3 way)
+        internal static Spot Find(Vector3 way) => Find(way, Wide, Tall);
+
+        // Also used by CellField for winds averaged over larger patches of the same grid.
+        internal static Spot Find(Vector3 way, int width, int height)
         {
             double flat = Math.Sqrt((double)way.X * way.X + (double)way.Z * way.Z);
-            double x = (Math.Atan2(way.Z, flat > 1e-12 ? way.X : 1.0) / (2.0 * Math.PI) + 0.5) * Wide - 0.5;
-            double y = (0.5 - Math.Atan2(way.Y, flat) / Math.PI) * Tall - 0.5;
+            double x = (Math.Atan2(way.Z, flat > 1e-12 ? way.X : 1.0) / (2.0 * Math.PI) + 0.5) * width - 0.5;
+            double y = (0.5 - Math.Atan2(way.Y, flat) / Math.PI) * height - 0.5;
             if (double.IsNaN(x + y))
                 x = y = 0.0;        // (a direction that is none: somewhere rather than nowhere)
 
@@ -255,8 +258,8 @@ namespace WeatherSurfaces
             float s = (float)(x - column), t = (float)(y - row);        // -0.5 to 0.5 from the middle of the nearest cell
             return new Spot
             {
-                X0 = (column - 1) & (Wide - 1), X1 = column & (Wide - 1), X2 = (column + 1) & (Wide - 1),        // (round and round the planet: the map is a power of two wide)
-                Y0 = MathHelper.Clamp(row - 1, 0, Tall - 1) * Wide, Y1 = MathHelper.Clamp(row, 0, Tall - 1) * Wide, Y2 = MathHelper.Clamp(row + 1, 0, Tall - 1) * Wide,
+                X0 = (column - 1) & (width - 1), X1 = column & (width - 1), X2 = (column + 1) & (width - 1),        // (round and round the planet: the map is a power of two wide)
+                Y0 = MathHelper.Clamp(row - 1, 0, height - 1) * width, Y1 = MathHelper.Clamp(row, 0, height - 1) * width, Y2 = MathHelper.Clamp(row + 1, 0, height - 1) * width,
                 A0 = 0.5f * (0.5f - s) * (0.5f - s), A1 = 0.75f - s * s, A2 = 0.5f * (0.5f + s) * (0.5f + s),
                 B0 = 0.5f * (0.5f - t) * (0.5f - t), B1 = 0.75f - t * t, B2 = 0.5f * (0.5f + t) * (0.5f + t),
             };

@@ -182,13 +182,14 @@ namespace WeatherSurfaces
         }
 
         // Where the air that is at a place now will be so many seconds later (or was, if it is under nought), by the wind as it stands.
-        private Vector3 Carried(CellField air, Vector3 way, float seconds, int steps)
+        private Vector3 Carried(CellField air, Vector3 way, float seconds, int kind)
         {
+            int steps = kind == 0 ? 2 : 3;
             float dt = seconds / steps / Radius;
             for (int n = 0; n < steps; n++)
             {
-                Vector3 half = Vector3.Normalize(way + air.Wind(way) * (0.5f * dt));
-                way = Vector3.Normalize(way + air.Wind(half) * dt);
+                Vector3 half = Vector3.Normalize(way + air.Transport(way, kind) * (0.5f * dt));
+                way = Vector3.Normalize(way + air.Transport(half, kind) * dt);
             }
 
             return way;
@@ -321,7 +322,7 @@ namespace WeatherSurfaces
                     way = Vector3.Normalize(way + (east * pullE + north * pullN) * (0.45f * spacing * spacing / Radius / (1f + pull)));
             }
 
-            return Carried(air, way, (age - 0.5f) * (float)period, kind == 0 ? 2 : 3);
+            return Carried(air, way, (age - 0.5f) * (float)period, kind);
         }
 
         // How far a place is from the nearest rim between two large patches' own ground, metres, and how much the strong large cells near it hold it down.

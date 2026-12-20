@@ -194,7 +194,7 @@ namespace WeatherSurfaces
                 Array.Resize(ref Anvils, Anvils.Length * 2);
             ref AnvilShape one = ref atX ? ref x : ref y;
             bool both = atX && atY;
-            Vector3 moves = both ? (y.Way - x.Way) / seconds : air.Wind(one.Way) / rule.Radius;
+            Vector3 moves = both ? (y.Way - x.Way) / seconds : air.Transport(one.Way, 2) / rule.Radius;
             Anvils[AnvilCount++] = new Swell
             {
                 At = atX ? x.Way : Vector3.Normalize(y.Way - moves * seconds), Moves = moves, Along = one.Along, Stretch = one.Stretch,
@@ -225,8 +225,8 @@ namespace WeatherSurfaces
                 ref Cell two = ref B.Cells[kind][i];
                 if (one.Round != two.Round)
                 {
-                    one.Drift = air.Wind(one.Way) / rule.Radius;
-                    two.Drift = later.Wind(two.Way) / rule.Radius;
+                    one.Drift = air.Transport(one.Way, kind) / rule.Radius;
+                    two.Drift = later.Transport(two.Way, kind) / rule.Radius;
                 }
                 if (one.Radius < 9f && two.Radius < 9f && one.Spread < 9f && two.Spread < 9f)
                     continue;
