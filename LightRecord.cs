@@ -403,6 +403,7 @@ namespace WeatherSurfaces
                     if (_volGood)
                     {
                         context.PixelShader.SetShaderResource(101, null);
+                        context.PixelShader.SetShaderResource(121, null);
                         context.OutputMerger.SetBlendState(null);
                         context.OutputMerger.SetRenderTargets(_letsTarget);
                         context.Rasterizer.SetViewport(0, 0, LetsWide, LetsWide);
@@ -491,6 +492,8 @@ namespace WeatherSurfaces
         private struct SurfaceLight
         {
             public Vector4 Centre, Sun, Tab, Tune, Raw;
+            public Vector4 Gives, VolUp, VolEast, VolNorth, Weather, Grey;
+            public Vector4 FlashAt0, FlashAt1, FlashHue0, FlashHue1;
         }
 
         private static Buffer _surfaceLight;
@@ -511,6 +514,10 @@ namespace WeatherSurfaces
 
         private static void SetSurfaceLight(Device device, DeviceContext context, Vector4 centre, Vector4 sun, Vector4 raw, float terrainRadius)
         {
+            // PSLets was drawn using the last completed volume. Its axes and
+            // scale stay fixed until VolumeRun swaps in a completed volume.
+            bool cover = _recData.On.W > 0.5f && _volGood && CloudMaps.Ready && _letsView != null;
+            var use = Resolved.Now;
             var data = new SurfaceLight
             {
                 Centre = centre,
@@ -520,12 +527,26 @@ namespace WeatherSurfaces
                 // During hot reload neither version should use the other's units.
                 Tune = new Vector4(_recData.On.Y, _recData.On.Z, _recData.Grey.W, -terrainRadius),
                 Raw = raw,
+                Gives = new Vector4(WeatherState.SunGives, 1.3f * use.WxCloudBright),
+                VolUp = new Vector4(_volUp, _volRange),
+                VolEast = new Vector4(_volEast, _volBend),
+                VolNorth = new Vector4(_volNorth, cover ? 1f : 0f),
+                Weather = new Vector4(centre.W + CloudMaps.SlabLow, 0.3f * CellRule.StockDepth * CloudMaps.Big,
+                    _volSpread, Math.Abs(WeatherState.SkyLightTest - 1f) < 0.5f ? -1f : cover ? 1f : 0f),
+                Grey = new Vector4(_recData.Grey.X, _recData.Grey.Y, use.AirBright * _skyReaches, _recData.Grey.W),
             };
+            if (WeatherSurfaces.Lightning.Active)
+            {
+                WeatherSurfaces.Lightning.Fill(ShelterFeed.CameraNow, out data.FlashAt0, out _, out data.FlashHue0,
+                    out data.FlashAt1, out _, out data.FlashHue1);
+                LightDiscs.SurfaceFlashes(ref data.FlashAt0, ref data.FlashAt1);
+            }
             if (_surfaceLight == null)
                 _surfaceLight = GpuMemory.Made(new Buffer(device, Marshal.SizeOf(typeof(SurfaceLight)), ResourceUsage.Default,
                     BindFlags.ConstantBuffer, CpuAccessFlags.None, ResourceOptionFlags.None, 0), "LightRecord.surfaceLight");
             context.UpdateSubresource(ref data, _surfaceLight);
             context.PixelShader.SetShaderResource(120, _recView);
+            context.PixelShader.SetShaderResource(121, cover ? _letsView : null);
             context.PixelShader.SetSampler(13, _recClamp);
             // Enable the lookup last so an interrupted bind keeps the frame's original light.
             context.PixelShader.SetConstantBuffer(13, _surfaceLight);
@@ -535,6 +556,7 @@ namespace WeatherSurfaces
         {
             context.PixelShader.SetConstantBuffer(13, null);
             context.PixelShader.SetShaderResource(120, null);
+            context.PixelShader.SetShaderResource(121, null);
             context.PixelShader.SetSampler(13, null);
             if (device == null || !Alive || !FrameFeed.Ready || !WeatherState.TintGameSun || !WeatherState.OwnAir ||
                 !WeatherState.SkyModel || !WeatherState.LightRecord || WeatherState.SkyShow != 0 ||

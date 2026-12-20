@@ -200,6 +200,13 @@ float4 SurfaceProbe(float4 screen : SV_Position) : SV_Target
     {
         float3 grid = wsWorldCentre.xyz + float3(0.0, 62700.0, 0.0);
         float3 peak = grid - float3(0.0, 2700.0 * clamp((length(grid) - 30000.0) / 50000.0, 0.0, 0.8), 0.0);
+        if (screen.y >= 3.0)
+        {
+            float3 upAt, skyAt, groundAt;
+            float level;
+            bool lit = WS_LocalSky(peak, true, upAt, skyAt, groundAt, level);
+            return float4(screen.y < 4.0 ? skyAt : groundAt, lit ? 1.0 : 0.0);
+        }
         return float4(WS_SurfacePoint(peak, true).y, WS_SurfacePoint(grid, false).y, 0.0, 1.0);
     }
     // Row 1 is a fixed point on the terminator. Move the eye along the Z axis.
@@ -230,15 +237,31 @@ float4 SurfaceProbe(float4 screen : SV_Position) : SV_Target
                                 }
                         }
                         Judge(error < 0.003, "surface and cloud sunlight agree at five camera offsets, maximum difference " + N(error));
-                        double reliefError = 0, gridError = 0;
+                        double reliefError = 0, gridError = 0, localError = 0;
+                        // A 2700 m summit at sunset. Check both hemispheres against the
+                        // CPU record through the actual b13 packing and terrain inversion.
+                        var site = new Vector3D(0, 62700, 0);
+                        var gain = WeatherState.SunGives * (Resolved.Now.AirBright * _skyReaches);
+                        var expectedSky = RecLightAt(copy, site, 60700, Depth, Vector3.Right, 2) * gain;
+                        var expectedGround = RecLightAt(copy, site, 60700, Depth, Vector3.Right, 3) * gain;
                         foreach (float distance in new[] { 5f, 30000f, 50000f, 70000f, 100000f })
                         {
                             SetSurfaceLight(device, context, new Vector4(0f, -62700f - distance, 0f, 60700f),
                                 new Vector4(Vector3.Right, Depth), source, 60000f);
-                            float[] sample = Drawn(device, context, surfaceProbe, 1, 3, null);
+                            float[] sample = Drawn(device, context, surfaceProbe, 1, 5, null);
+                            for (int row = 3; row <= 4; row++)
+                            {
+                                int index = 4 * row;
+                                var actual = new Vector3(sample[index], sample[index + 1], sample[index + 2]);
+                                var expected = row == 3 ? expectedSky : expectedGround;
+                                localError = Math.Max(localError, sample[index + 3] == 1f
+                                    ? (actual - expected).Length() / Math.Max(expected.Length(), 1e-6f) : 1.0);
+                            }
                             reliefError = Math.Max(reliefError, Math.Abs(sample[8] - 62700f));
                             gridError = Math.Max(gridError, Math.Abs(sample[9] - 62700f));
                         }
+                        Judge(localError < 0.003 && expectedSky.Length() > 0f && expectedGround.Length() > 0f,
+                            "sky and ground light at the same summit from 5 m to 100 km, maximum relative difference " + N(localError, "0.000000"));
                         Judge(reliefError < 0.4 && gridError < 0.01, "sun samples the original summit and grid from 5 m to 100 km, at most "
                             + N(reliefError) + " m and " + N(gridError) + " m off");
                         context.PixelShader.SetShaderResource(120, null);

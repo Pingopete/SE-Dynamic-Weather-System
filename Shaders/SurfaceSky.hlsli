@@ -122,6 +122,18 @@ float3 WS_NightLight(float3 N, float3 up, float day, float shadow)
     return sum * white.rgb;
 }
 
+#include "WorldSun.hlsli"
+#include "SurfaceSun.hlsli"
+#if !defined(WS_PLANET_TERRAIN)
+#define WS_TERRAIN false
+#elif !defined(MS_SAMPLE_COUNT)
+#define WS_TERRAIN (Gbuffer1[uint2(vertex.position.xy)].a > 0.5)
+#elif defined(PIXEL_FREQ_PASS)
+#define WS_TERRAIN (Gbuffer1.Load(uint2(vertex.position.xy), 0).a > 0.5)
+#else
+#define WS_TERRAIN (Gbuffer1.Load(uint2(vertex.position.xy), sample_index).a > 0.5)
+#endif
+
 #include "LightRead.hlsli"
 
 // Both ambient calls in LightDir concern the same surface. Either can be the first
@@ -133,24 +145,48 @@ static float wsShare = 1.0;
 static float wsMoon = 1.0;
 static float3 wsNight = 0.0;
 
-void WS_AskSky(float3 position, float3 normal, float3 view)
+static bool wsLocal = false;
+static float3 wsZenith = 0.0, wsLower = 0.0, wsUp = 0.0;
+static float3 wsFlash = 0.0;
+
+float3 WS_FacingSky(float3 normal)
+{
+    return lerp(wsLower, wsZenith, saturate(0.5 + 0.5 * dot(wsUp, normal)));
+}
+
+void WS_AskSky(float3 position, float3 normal, float3 view, bool terrain)
 {
     if (wsAsked)
         return;
 
     wsAsked = true;
-    wsSky = WS_SkyLightAt(normal);
-    [branch] if (llHead.x > 0.5 && (wsSky.a > 0.5 || llMore.w > 0.5))
-        wsLattice = LLAsk(position, normal, reflect(-view, normal));
-
+    // LightDir also asks for the direct beam on every opaque pixel.
+    WS_AskPoint(position, terrain);
+    // The probe's alpha is uniform. Keep its controls and night sources,
+    // but never copy the colour of a cloud above the eye onto a mountain.
+    wsSky.a = WS_SkyLight.Load(int3(0, 0, 0)).a;
     [branch] if (wsSky.a > 0.5)
     {
-        float3 up;
-        float day;
-        wsShare = WS_Daylight(position, up, day);
+        // The moon shadow is a screen image. Project the drawn point.
         wsMoon = WS_MoonReachesAt(position);
-        wsNight = WS_NightLight(normal, up, day, wsMoon);
+        float day;
+        wsLocal = WS_LocalSky(position, terrain, wsUp, wsZenith, wsLower, day);
+        [branch] if (wsLocal)
+        {
+            position = wsWorldCentre.xyz + wsRelative;
+            wsFlash = WS_LocalFlash(position, normal);
+            wsSky.rgb = WS_FacingSky(normal) * WS_SkySeenScale() + wsFlash;
+        }
+        else
+        {
+            wsSky.rgb = WS_SkyLightAt(normal).rgb;
+            wsShare = WS_Daylight(position, wsUp, day);
+        }
+        wsNight = WS_NightLight(normal, wsUp, day, wsMoon);
     }
+
+    [branch] if (llHead.x > 0.5 && (wsSky.a > 0.5 || llMore.w > 0.5))
+        wsLattice = LLAsk(position, normal, reflect(-view, normal));
 }
 
 float WS_CornerLeft(float occluded)
@@ -159,9 +195,9 @@ float WS_CornerLeft(float occluded)
     return lerp(left, 1.0, wsLattice.room) / left;
 }
 
-float3 WS_AmbientDiffuse(float3 albedo, float3 normal, float farFactor, float3 position, float3 view, float occluded)
+float3 WS_AmbientDiffuse(float3 albedo, float3 normal, float farFactor, float3 position, float3 view, float occluded, bool terrain)
 {
-    WS_AskSky(position, normal, view);
+    WS_AskSky(position, normal, view, terrain);
     float3 all = AmbientDiffuse(normal, farFactor);
     if (wsSky.a > 0.5)
         all = (wsSky.a > 1.001 ? min(all, 1000.0) * (wsSky.a - 1.0) : 0.0)
@@ -170,7 +206,13 @@ float3 WS_AmbientDiffuse(float3 albedo, float3 normal, float farFactor, float3 p
     [branch] if (llHead.x > 0.5 && (wsSky.a > 0.5 || llMore.w > 0.5))
     {
         // (Shade from the sky: as much of the shade the lattices find as is asked for, the rest the open sky's light for a surface facing so.)
-        float3 falls = lerp(wsLattice.unobstructed, wsLattice.falls, saturate(llBeam.w)) * (wsShare * llMore.x);
+        // On terrain the lattice supplies visibility. Its absolute irradiance
+        // includes the camera's sky and strike discs, already replaced above.
+        float3 falls;
+        [branch] if (wsLocal)
+            falls = (WS_FacingSky(normal) + wsFlash) * (lerp(1.0, wsLattice.open, saturate(llBeam.w)) * llMore.x);
+        else
+            falls = lerp(wsLattice.unobstructed, wsLattice.falls, saturate(llBeam.w)) * (wsShare * llMore.x);
         // (The night's own light, stars and planets and moons, is kept apart from the sky the lattice was told of, and comes in here by how open the place is;
         // the first of the bodies keeps its own shadow. With no air the lattice has them itself.)
         if (llMore.w < 0.5)
@@ -182,11 +224,9 @@ float3 WS_AmbientDiffuse(float3 albedo, float3 normal, float farFactor, float3 p
     return albedo * all * WS_SnowBoost(albedo);
 }
 
-#define AmbientDiffuse(albedo, normal, farFactor) WS_AmbientDiffuse(albedo, normal, farFactor, input.position, input.V, input.ao)
+#define AmbientDiffuse(albedo, normal, farFactor) WS_AmbientDiffuse(albedo, normal, farFactor, input.position, input.V, input.ao, WS_TERRAIN)
 // (And the sun's own light on it likewise. The game's corner darkening is taken off it again where the light from all round is ours: a corner is dark
 // because it sees little of the sky, and the sun either reaches it or does not.)
-#include "WorldSun.hlsli"
-#include "SurfaceSun.hlsli"
 float3 WS_Direct(float3 lit, float occluded)
 {
     float corner = llHead.x > 0.5 ? lerp(1.0, 1.0 / max(saturate(1.0 - (1.0 - occluded) * frame_.Light.aoDirLight), 0.02), llHead.y) : 1.0;
@@ -194,15 +234,6 @@ float3 WS_Direct(float3 lit, float occluded)
     return lit * (corner * (sunOn > 0.5 ? sunOn - 1.0 : 1.0));     // (and as strong as Sun on the world says)
 }
 
-#if !defined(WS_PLANET_TERRAIN)
-#define WS_TERRAIN false
-#elif !defined(MS_SAMPLE_COUNT)
-#define WS_TERRAIN (Gbuffer1[uint2(vertex.position.xy)].a > 0.5)
-#elif defined(PIXEL_FREQ_PASS)
-#define WS_TERRAIN (Gbuffer1.Load(uint2(vertex.position.xy), 0).a > 0.5)
-#else
-#define WS_TERRAIN (Gbuffer1.Load(uint2(vertex.position.xy), sample_index).a > 0.5)
-#endif
 #define MainDirectionalLight(surface) WS_Direct(CalculateLight((surface), -frame_.Light.directionalLightVec, WS_SurfaceSun((surface).position, frame_.Light.directionalLightColor, WS_TERRAIN), frame_.Light.directionalLightSpecularColor, frame_.Light.directionalLightGlossFactor, frame_.Light.directionalLightDiffuseFactor * WS_SnowBoost((surface).albedo), frame_.Light.directionalLightSpecularFactor), (surface).ao)
 
 // And what a glossy surface mirrors. The game mirrors a blurred picture of its own background, which has none of this sky in it.
@@ -269,9 +300,9 @@ float WS_GridInWay(float3 from, float3 facing, float3 way)
     return 0.0;
 }
 
-float3 WS_AmbientSpecular(float3 f0, float gloss, float3 N, float3 V, float farFactor, float3 position, float occluded)
+float3 WS_AmbientSpecular(float3 f0, float gloss, float3 N, float3 V, float farFactor, float3 position, float occluded, bool terrain)
 {
-    WS_AskSky(position, N, V);
+    WS_AskSky(position, N, V, terrain);
     float3 all = AmbientSpecular(f0, gloss, N, V, farFactor);
     if (wsSky.a > 0.5)
     {
@@ -311,7 +342,9 @@ float3 WS_AmbientSpecular(float3 f0, float gloss, float3 N, float3 V, float farF
             }
         }
 
-        float3 seen = lerp(WS_SkyLightAt(mirrored).rgb, far3 * (WS_SkySeenScale() * mirror.x), sharp);
+        float3 rough = wsLocal ? WS_FacingSky(mirrored) : 0.0;
+        float3 soft = wsLocal ? rough * WS_SkySeenScale() + wsFlash : WS_SkyLightAt(mirrored).rgb;
+        float3 seen = lerp(soft, far3 * (WS_SkySeenScale() * mirror.x), sharp);
         float3 bodies = WS_SkySeenAt(mirrored, true) * (sharp * wsMoon);
         seen = max(seen, bodies);
         float2 brdf = AmbientBRDFTex.Sample(DefaultSampler, float2(gloss, saturate(dot(N, V))));
@@ -322,7 +355,7 @@ float3 WS_AmbientSpecular(float3 f0, float gloss, float3 N, float3 V, float farF
         {
             float metal = saturate((max(f0.r, max(f0.g, f0.b)) - 0.08) * 5.0), bright = lerp(lerp(llMore.z, 1.0, metal), llMore.y, water);
             float3 clear = lerp(skyOnly * wsLattice.mirrored, screen.rgb * lerp(1.0, saturate(wsLattice.mirrored), wsLattice.room), screen.w) * bright;
-            float3 shine = lerp(LLOpenSky(mirrored) * wsLattice.mirrored * llMore.x, clear, sharp) * (wsShare * WS_CornerLeft(occluded));
+            float3 shine = lerp((wsLocal ? rough + wsFlash : LLOpenSky(mirrored)) * wsLattice.mirrored * llMore.x, clear, sharp) * (wsShare * WS_CornerLeft(occluded));
             shine = max(shine, bodies * (wsShare * saturate(LLLum(wsLattice.mirrored))));
             all = lerp(all, max(shine, llHead.z * wsLattice.room) * (f0 * brdf.x + brdf.y) / max(frame_.Light.ambientSpecularFactor, 1e-3), llHead.y);
         }
@@ -337,6 +370,6 @@ float3 WS_AmbientSpecular(float3 f0, float gloss, float3 N, float3 V, float farF
     return all;
 }
 
-#define AmbientSpecular(f0, gloss, N, V, farFactor) WS_AmbientSpecular(f0, gloss, N, V, farFactor, input.position, input.ao)
+#define AmbientSpecular(f0, gloss, N, V, farFactor) WS_AmbientSpecular(f0, gloss, N, V, farFactor, input.position, input.ao, WS_TERRAIN)
 
 #endif
