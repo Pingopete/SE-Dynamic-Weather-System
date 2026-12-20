@@ -368,12 +368,13 @@ namespace WeatherSurfaces
         {
             long t0 = Stopwatch.GetTimestamp();
             Diag.Draw.At("MapPlan.Plan: walk");
-            // (A long flight over many places at fine levels: the shapes of the trees are begun again, like a cut.)
+            double rp = v.Low + 0.2 * v.Depth;
             if (_nodes.Count > 300000) Forget();
+            else if (_rp != rp && _shots.Count > 0) ForgetBallShots();
             _frame++;
             _madeNow = 0; _cut = false; _cutAt = t0 + (long)(Stopwatch.Frequency * MostWalkMs / 1000);
             _v = v;
-            _rp = v.Low + 0.2 * v.Depth;
+            _rp = rp;
             _top = v.Low + v.Depth;
             _r = v.Camera.Length();
             _over = _r - _rp;
@@ -1118,6 +1119,24 @@ namespace WeatherSurfaces
 
         [StructLayout(LayoutKind.Explicit)] private struct Bits { [FieldOffset(0)] public float F; [FieldOffset(0)] public uint U; }
 
+        // A step in CloudMaps.Slab can move the sphere. Ball photographs store distances from
+        // that sphere, so PSFar cannot read them after it moves. Direction photographs use
+        // distances from the camera. Keep those and the trees, whose geometry is on a unit sphere.
+        private void ForgetBallShots()
+        {
+            // Before Choose, the sorting scratch space is free for all Tiles keys.
+            int count = 0;
+            foreach (Shot s in _shots.Values)
+            {
+                if (DirsOf(s.Key)) continue;
+                _sortKeys[count++] = s.Key;
+                s.Node.Shot = null;
+                Free(s);
+                if (s.Was != null) Free(s.Was);
+            }
+            for (int i = 0; i < count; i++) _shots.Remove(_sortKeys[i]);
+        }
+
         /// <summary>Forgets every photograph (another planet, another depth of weather, a hot reload).</summary>
         public void Forget()
         {
@@ -1265,6 +1284,29 @@ namespace WeatherSurfaces
             Must(!limited.CanVisit() && !limited.CanVisit() && limited.Cuts == 1, "node cap stops before the next child, counted once");
             var expired = new MapPlan { _cutAt = 0, Walked = 32 };
             Must(!expired.CanVisit() && expired.Cuts == 1, "deadline stops even a cached walk");
+
+            // A stationary camera in orbit sees both the planet and its rim. Move only the
+            // slab ceiling by one stock step, then leave it still for another frame.
+            var slab = new MapPlan();
+            var above = StockView(34000, -90, 0, true);
+            above.Fine = 2.8;
+            above.Moving = Vector3D.Zero;
+            for (int frame = 0; frame < 6; frame++)
+            {
+                above.Time = frame / 60.0;
+                if (frame == 4) above.Depth *= 1.05;
+                slab.Plan(above, 200000);
+                if (frame < 3) continue;
+                int oldBall = 0, oldDirs = 0;
+                for (int i = 0; i < slab.Count; i++)
+                {
+                    if (slab.Leaves[i].Age <= 0) continue;
+                    if ((slab.Leaves[i].What & 1024) == 0) oldBall++;
+                    else oldDirs++;
+                }
+                Must(oldDirs > 0 && (frame == 4 ? oldBall == 0 : oldBall > 0),
+                    "sphere " + slab.Rp.ToString("0", ci) + " m, earlier records: " + oldBall + " ball, " + oldDirs + " directions");
+            }
 
             // A missing parent can be drawn from four children, all halfway through a fade.
             // Only the spare records may be spent on the children's older photographs.
