@@ -6422,7 +6422,7 @@ float4 PSVolumeCopy(VOut i) : SV_Target
                         forward = TurnedAbout(startForward, out_, turned);
                         right = TurnedAbout(startRight, out_, turned);
                         up = TurnedAbout(startUp, out_, turned);
-                        float stirredNow = shot == 0 || (TestMove == 0f && TestSide == 0f && TestPan == 0f) ? 0f : MathHelper.Clamp((1f - Vector3.Dot(forward, wasForwardNow)) * 4000f + (wasGone - gone).Length() / 15f, 0f, 1f);
+                        float stirredNow = shot == 0 || (flight == null && TestMove == 0f && TestSide == 0f && TestPan == 0f) ? 0f : MathHelper.Clamp((1f - Vector3.Dot(forward, wasForwardNow)) * 4000f + (wasGone - gone).Length() / 15f, 0f, 1f);
                         if (wall)
                         {
                             // The wall, as the game would hand it over: for each pixel, one over how far in front of the camera it is (0: nothing).
@@ -6631,6 +6631,10 @@ float4 PSVolumeCopy(VOut i) : SV_Target
                             context.PixelShader.Set(_walk);
                             context.PixelShader.SetShaderResource(23, _rainNowView);
                             context.PixelShader.SetShaderResource(24, _rainFarView);
+                            // PSWalk uses last frame's cloud and rain to split the air, as in the live pass.
+                            context.PixelShader.SetShaderResource(5, KeptView[kept]);
+                            context.PixelShader.SetShaderResource(16, KeptFarView[kept]);
+                            context.PixelShader.SetShaderResource(25, KeptRainView[kept]);
                             context.PixelShader.SetShaderResource(0, _mapView);
                     context.PixelShader.SetShaderResource(9, _liftView);
                     context.PixelShader.SetShaderResource(26, _keptView);
@@ -6723,7 +6727,9 @@ float4 PSVolumeCopy(VOut i) : SV_Target
                             context.Draw(3, 0);
                             parts?.Mark("the keeping");
                             if (!flicker)
-                                parts?.End(round >= 2);      // (a moving picture's frames are timed to the end of the cloud's lay, below)
+                                parts?.End(round >= 2);
+                            else if (round + 1 < upTo)
+                                parts?.End(false);  // Only the last warm-up round continues through the final draw.
                             foreach (int slot in new[] { 3, 4, 5, 6, 11, 16, 17, 18, 19, 20, 23, 24, 25 })
                                 context.PixelShader.SetShaderResource(slot, null);
                             context.OutputMerger.SetRenderTargets((RenderTargetView)null);
