@@ -22,12 +22,14 @@ namespace WeatherSurfaces
         private bool _restarted;
         public Vector3 Direction { get; private set; }
 
+        internal static bool ClockJump(double elapsed) => elapsed < 0.0 || elapsed > 600.0;
+
         public bool Begin(Vector4 sun, double clock, bool fresh)
         {
             var current = new Vector3(sun.X, sun.Y, sun.Z);
             // Squared chord for half a degree, as for the far cloud pictures.
             bool jumped = (current - _previous).LengthSquared() > 0.000076154f
-                || clock < _clock || clock - _clock > 600.0;
+                || ClockJump(clock - _clock);
             _previous = current;
             _clock = clock;
             if (!fresh && (!jumped || _restarted)) return false;
@@ -119,18 +121,14 @@ namespace WeatherSurfaces
                 float radius = view.LowGround, big = CloudMaps.Big;
                 var foot = Vector3.Normalize(new Vector3(-planet.X, -planet.Y, -planet.Z));
 
-                // (The wind carries every picture on, the one being worked out too. Not back, and not over a gap of ten minutes of the weather's clock: then they are laid out afresh.)
-                double since = double.IsNaN(_clock) ? 0.0 : view.Clock - _clock;
-                _clock = view.Clock;
-                for (int k = 0; k < Maps; k++)
+                if (!Advance(view, all))
                 {
-                    if (since < 0.0 || since > 600.0)
-                        Shown[k].Good = Work[k].Good = false;
-                    Carry(ref Shown[k], view, (float)since);
-                    Carry(ref Work[k], view, (float)since);
+                    // ShadeFar gives the light volume full weight while scrubbing.
+                    PutRead(context, radius, big);
+                    return;
                 }
 
-                if (all || since < 0.0 || since > 600.0)
+                if (all)
                     _working = -1;
                 int levels = all ? Maps : 1;
                 for (int done = 0; done < levels; done++)
@@ -149,6 +147,30 @@ namespace WeatherSurfaces
 
                 PutRead(context, radius, big);
             }
+        }
+
+        // The wind carries every picture, including the one being drawn. A clock
+        // discontinuity invalidates both sets. During repeated jumps there is no
+        // point drawing the first 64 rows over and over. Resume on the first
+        // steady frame, or immediately if the caller builds whole maps at once.
+        private static bool Advance(ConditionsView view, bool all)
+        {
+            double since = double.IsNaN(_clock) ? 0.0 : view.Clock - _clock;
+            _clock = view.Clock;
+            if (CloudSun.ClockJump(since))
+            {
+                Array.Clear(Shown, 0, Maps);
+                Array.Clear(Work, 0, Maps);
+                _working = -1;
+                _any = false;
+                return all;
+            }
+            for (int k = 0; k < Maps; k++)
+            {
+                Carry(ref Shown[k], view, (float)since);
+                Carry(ref Work[k], view, (float)since);
+            }
+            return true;
         }
 
         // Which picture is renewed next: one that is not there or has fallen behind the camera first, else each in its turn.
