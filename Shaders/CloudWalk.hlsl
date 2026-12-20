@@ -161,7 +161,9 @@
             LookSeeks = !inside && !icy;
             AskLow = !icy;
             AskHigh = icy;
+            IceView = icy;
             float d = Cloud(p, through > 0.25 && (inside || icy || hitAt >= 0.0), t, h, rainy, open), deep = CloudIn;
+            IceView = false;
             LookSeeks = false;
             float3 looked = LookTint;
             LookRise = 0.0;
@@ -172,7 +174,7 @@
                     continue;
                 // (Its light is asked for in the middle of what it has of the sheet, or, where the ice is so thick that it is not seen through, half as far in as hides a thing: by the
                 // towers an anvil was dark from above. From orbit the middle of the stretch itself is kilometres over the sheet or under it, by turns: the sheet had bright rings round the point below the camera.)
-                float halfIn = 0.5 * IceLong * stride, seenTo = 0.35 * max(IceLong, 0.01) / (0.008 * ground.w * d), off = IceOff * upward - max(halfIn - seenTo, 0.0) / stride;
+                float halfIn = 0.5 * IceLong * stride, seenTo = 0.35 * max(IceLong, 0.01) / (0.008 * ground.w * d), off = clamp(IceOff * upward - max(halfIn - seenTo, 0.0) / stride, -0.5, 0.5);
                 p += LookWay * (off * upward);
                 rel += LookWay * (off * upward);
                 t += stride * off;

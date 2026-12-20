@@ -136,6 +136,14 @@ float3 WayOf(float2 at, out float2 m)
     return passE1.xyz * m.x + passN1.xyz * m.y + passC1.xyz * sqrt(saturate(1.0 - dot(m, m)));
 }
 
+// Roughen the distance from the leaning axis. Scaling the entire offset
+// from the foot can move the centre of a tall column by several radii.
+float3 RoughOffset(float3 off, float3 lean, float offLean, float lean2, float height, float warp)
+{
+    float alongAxis = clamp(offLean / max(lean2, 1e-8), 0.0, height);
+    return off - (off - lean * alongAxis) * warp;
+}
+
 // How far inside a column of cloud four heights are, metres (less than nothing outside): it stands on the base, a little tucked in at its foot,
 // gets narrower upward, is pinched in and out by `waist`, and has a round top.
 float4 InsideAt(float4 z, float off2, float offLean, float lean2, float radius, float height, float rv, float waist, float turn)
@@ -283,7 +291,8 @@ Targets PSDomes(Drawn i)
         float3 own = frac(i.c.z * float3(1.0, 3.7, 7.3));
         float lump = VeilNoise.SampleLevel(Tile, off / (2.6 * radius) + own, max(log2(holds * 128.0 / (2.6 * radius)), 0.0)).y - 0.47;
         lump += 0.5 * (VeilNoise.SampleLevel(Tile, off / (1.1 * radius) + own.zxy, max(log2(holds * 128.0 / (1.1 * radius)), 0.0)).y - 0.5);
-        off *= 1.0 - clamp(2.6 * plain * lump, -0.5, min(0.45, max(i.c.w - nestT.w, 0.0) / radius));
+        float warp = clamp(2.6 * plain * lump, -0.5, min(0.45, max(i.c.w - nestT.w, 0.0) / radius));
+        off = RoughOffset(off, i.b.xyz, offLean, lean2, height, warp);
         off2 = dot(off, off);
         offLean = dot(off, i.b.xyz);
     }
@@ -528,6 +537,16 @@ Floors PSFloor(float4 at : SV_Position)
     return o;
 }
 
+float FibreDensity(float3 rel, float3 carried, float3 along, float drawn, float3 way, float filled, float spot, float4 look, float softness)
+{
+    float a = 0.0, b = 0.0;
+    [branch] if (nestV.z < 0.999)
+        a = VeilAt(rel - carried * nestV.x, along, drawn, way, filled, spot, look.x, look.y, look.w, look.z, softness, float3(0.13, 0.71, 0.47));
+    [branch] if (nestV.z > 0.001)
+        b = VeilAt(rel - carried * nestV.y, along, drawn, way, filled, spot, look.x, look.y, look.w, look.z, softness, float3(0.83, 0.29, 0.61));
+    return lerp(a, b, nestV.z);
+}
+
 // The high sheet and the anvils as they are drawn: heads, fibres and veils (CloudVeil.hlsl). After the sums of a square are there.
 float4 PSVeil(float4 at : SV_Position) : SV_Target
 {
@@ -538,13 +557,13 @@ float4 PSVeil(float4 at : SV_Position) : SV_Target
     // (Where there is none its height and depth are still the weather's, so that what is read between two spots is right.)
     float4 high = ConditionHigh(place, 0.0);
     float known = saturate(sum.x * 100.0), share = 1.0 - exp(-sum.x), least = max(sum.x, 1e-4);
-    float4 o = float4(0.0, lerp(high.y, sum.y / least * 1000.0, known), max(lerp(high.z, sum.z / least * 1000.0, known), 1.0), share);
+    float4 o = float4(0.0, lerp(high.y, sum.y / least * 1000.0, known), max(lerp(high.z, sum.z / least * 1000.0, known), 1.0), 0.0);
     [branch] if (share < 0.004)
         return o;
 
     // How much of the ice there is an anvil's, and how near its tower: thicker there by far.
     float anvil = saturate(flow.z / least), near = flow.w / least;
-    float thick = smoothstep(0.0, 1.0, share);
+    float thick = smoothstep(0.0, 1.0, share), head = anvil * thick;
     [branch] if (nestH.w > 0.5)
     {
         // (The fibres' way is the wind's as it goes over as much of the sheet as can be seen from one place, a third of the planet's radius: four looks at a smaller copy of the wind, round the place. The wind at each spot
@@ -569,18 +588,22 @@ float4 PSVeil(float4 at : SV_Position) : SV_Target
         float3 rel = way * (nestG.x + o.y);
         // (Ice and nothing but ice is blown along by the wind up there; what an anvil is made of goes with its tower.)
         float3 carried = lerp(wind, ConditionAlong(way, winds.xy), anvil);
-        float one = edgeOne[3].x, two = edgeTwo[3].x, strong = edgeOne[3].y / 1.2, spot = passX.y * 2.0 / passX.w, filled = min(share, 0.985);
-        float a = 0.0, b = 0.0;
-        [branch] if (nestV.z < 0.999)
-            a = VeilAt(rel - carried * nestV.x, along, drawn, way, filled, spot, one, two, nestF.z, strong, float3(0.13, 0.71, 0.47));
-        [branch] if (nestV.z > 0.001)
-            b = VeilAt(rel - carried * nestV.y, along, drawn, way, filled, spot, one, two, nestF.z, strong, float3(0.83, 0.29, 0.61));
-        thick = lerp(a, b, nestV.z);
-        // (By its tower an anvil is solid ice, with no gaps.)
-        thick = lerp(thick, 1.0, saturate(near * near * 1.3));
+        float spot = passX.y * 2.0 / passX.w, filled = min(share, 0.985);
+        // Mix contributions, never the noise coordinates. At equal settings the
+        // map needs just one evaluation, even where both sources coexist.
+        bool same = all(cirrusLook == anvilLook) && highSoft.x == highSoft.y;
+        float veil = 0.0;
+        [branch] if (anvil < 1.0 || same)
+            veil = FibreDensity(rel, carried, along, drawn, way, filled, spot, cirrusLook, highSoft.x);
+        float cap = veil;
+        [branch] if (anvil > 0.0 && !same)
+            cap = FibreDensity(rel, carried, along, drawn, way, filled, spot, anvilLook, highSoft.y);
+        float core = saturate(near * near * 1.3);
+        head = lerp(anvil * cap, 1.0, core);
+        thick = head + (1.0 - core) * (1.0 - anvil) * veil;
     }
 
-    o.x = thick * (1.0 + 3.0 * near * near);
+    o.xw = float2(thick, head) * (1.0 + 3.0 * near * near);
     return o;
 }
 
@@ -607,7 +630,7 @@ float4 PSSpan(float4 at : SV_Position) : SV_Target
             if (t > 0.0)
                 span.xy = float2(max(span.x, ground.x + t + nestT.w), min(span.y, ground.x - 0.25 * nestT.w));
             float4 high = CloudHigh.SampleLevel(Smooth, float3(spot, passY.x), 0);
-            if (high.w > 0.004)
+            if (high.x > 0.0)
                 span.zw = float2(max(span.z, high.y - nestH.y + high.z), min(span.w, high.y - nestH.y));
         }
 

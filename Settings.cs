@@ -32,14 +32,7 @@ namespace WeatherSurfaces
                 if (!File.Exists(FilePath))
                     return;
 
-                foreach (string line in File.ReadAllLines(FilePath))
-                {
-                    int split = line.IndexOf('=');
-                    if (split <= 0)
-                        continue;
-
-                    Apply(line.Substring(0, split).Trim(), line.Substring(split + 1).Trim());
-                }
+                ApplyLines(File.ReadAllLines(FilePath), false);
 
                 // Settings saved before snow had its own: snow was going by the rain's, so whatever the rain's are now is what
                 // the snow has been looking like. It keeps that, as its own, and the rain's can be put back without touching it.
@@ -96,22 +89,45 @@ namespace WeatherSurfaces
             if (string.IsNullOrEmpty(text))
                 return;
 
-            foreach (string line in text.Split('\n'))
+            ApplyLines(text.Split('\n'), true);
+            AfterReading();
+        }
+
+        private static void ApplyLines(string[] lines, bool preset)
+        {
+            var edges = new HashSet<string>(StringComparer.Ordinal);
+            foreach (string line in lines)
             {
                 int split = line.IndexOf('=');
-                if (split <= 0 || line.StartsWith("menu", StringComparison.Ordinal))
+                if (split <= 0 || (preset && line.StartsWith("menu", StringComparison.Ordinal)))
                     continue;
 
+                string key = line.Substring(0, split).Trim();
                 try
                 {
-                    Apply(line.Substring(0, split).Trim(), line.Substring(split + 1).Trim());
+                    Apply(key, line.Substring(split + 1).Trim());
+                    if (key.StartsWith("wxEdge", StringComparison.Ordinal))
+                        edges.Add(key);
                 }
-                catch
+                catch when (preset)
                 {
                 }
             }
 
-            AfterReading();
+            // The old Ice sliders now edit cirrus. Seed missing controls from the
+            // same file only, after parsing so an explicit key always wins.
+            for (int i = 0; i < CloudLooks.Sliders; i++)
+            {
+                string suffix = CloudLooks.SetKey(CloudLooks.Cirrus, i);
+                string ice = "wxEdgeIce" + suffix;
+                if (!edges.Contains(ice))
+                    continue;
+                float value = ByKey[ice].GetNumber();
+                if (!edges.Contains("wxEdgeAnvil" + suffix))
+                    ByKey["wxEdgeAnvil" + suffix].SetNumber(value);
+                if (i < 3 && !edges.Contains("wxEdgeCrown" + suffix))
+                    ByKey["wxEdgeCrown" + suffix].SetNumber(value);
+            }
         }
 
         private static string PresetDir => Path.Combine(ShaderInstaller.DataDir, "presets");

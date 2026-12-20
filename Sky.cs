@@ -3877,6 +3877,18 @@ Drawn SunView(float3 light, float3 dir, float solid, float shows, float3 tint)
     return Lay(light + added, shows, tint);
 }
 
+// Both depths are centres of visible opacity. When they overlap the rough depth can
+// fluctuate between adjacent rays. Keep a dead band and use the local base only there.
+float RainFrontWeight(float rainAt, float cloudAt, float below, bool powder)
+{
+    if (rainAt <= 0.0) return 0.0;
+    float fallback = powder ? 1.0 : smoothstep(-90.0, 90.0, below);
+    if (cloudAt <= 0.0) return fallback;
+    float gap = cloudAt - rainAt;
+    float width = max(32.0, 0.24 * min(cloudAt, rainAt));
+    return lerp(fallback, step(0.0, gap), smoothstep(0.25, 1.0, abs(gap) / width));
+}
+
 Drawn PSDraw(VOut i)
 {
     float stretch;
@@ -4074,35 +4086,18 @@ Drawn PSDraw(VOut i)
     }
 #endif
 
-    // The rain and the cloud, as one thing to put between the air in front and the air beyond: whichever is nearer on this
-    // line in front of the other. Seen from the ground the rain is nearer than the cloud it falls from; from up in the cloud
-    // or over it, the cloud is.
-    //
-    // (Which is nearer was told by whether the camera was below the LOWEST a cloud base can be, a height over the planet's
-    // lowest ground. On high ground the camera is above that height and under the cloud all the same, where the base has
-    // been raised over the high country: there the cloud was put in front of the rain. Against the sky the rain was hidden
-    // behind its own cloud; in front of a hill, where there is no cloud to hide it, it showed. So a mountain in rain stood
-    // out pale and bright against a dark sky, with a hard outline, as if cut out and stuck on.)
+    // Resolve the order on this ray. Use the same premultiplied weights before
+    // and after atmospheric extinction, including the near powder bank.
     float cloudOnly = cloud.a;
     float3 cloudLight = cloud.rgb;
-    // (By where the camera is: under the cloud base over it, the rain is in front of the cloud on every line, since rain
-    // is only ever below its cloud; up in the cloud or over it, the cloud is in front. One answer for the whole picture.
-    // For a while it was asked for each pixel, by whether the rain or the cloud was nearer on its line: but how far off the
-    // cloud is comes from this frame's rough picture and is different in every pixel and frame, and wherever the two were
-    // about as far off as each other, under any rain cloud, each pixel put the rain in front or the cloud in front by
-    // turns. White rain over dark cloud in one pixel, dark cloud over white rain in the next: a stipple over the whole of
-    // the rain, that no building up over frames could touch, because it was made afresh after all of that.)
-    // Above cloud base a bank of airborne powder can still be in front
-    // of the entire distant deck. Keep the old ordering for ordinary rain.
 #ifdef NEAR_RAYS
-    bool localBank = driftOpacity > 0.001 && (cloudAt <= 0.0 || rainAt < cloudAt);
+    bool localBank = driftOpacity > 0.001;
 #else
-    bool localBank = (drifty.x > 0.001 || localWeather.z > 0.0) && rainAt <= max(drifty.w, localWeather.z) && (cloudAt <= 0.0 || rainAt < cloudAt);
+    bool localBank = (drifty.x > 0.001 || localWeather.z > 0.0) && rainAt <= max(drifty.w, localWeather.z);
 #endif
-    bool rainFirst = rainAt > 0.0 && (localBank || cloudOnly < 0.01 || UnderBase(-planet.xyz) > 0.0);
-    cloud = rainFirst
-        ? float4(rain.rgb + (1.0 - rain.a) * cloud.rgb, 1.0 - (1.0 - rain.a) * (1.0 - cloud.a))
-        : float4(cloud.rgb + (1.0 - cloud.a) * rain.rgb, 1.0 - (1.0 - rain.a) * (1.0 - cloud.a));
+    float frontRain = RainFrontWeight(rainAt, cloudAt, UnderBase(-planet.xyz), localBank);
+    float showRain = 1.0 - cloudOnly * (1.0 - frontRain), showCloud = 1.0 - rain.a * frontRain;
+    cloud = float4(rain.rgb * showRain + cloudLight * showCloud, 1.0 - (1.0 - rain.a) * (1.0 - cloudOnly));
 
     // Cloud shadow laid over the picture: only if the game's own sunlight could not be given it.
     float shaded = 1.0 - shadow * tuneE.x * (1.0 - tuneF.w);
@@ -4147,9 +4142,7 @@ Drawn PSDraw(VOut i)
         // as it used to be: the cloud has had it done step by step in the walk, and the rain has it here, colour by
         // colour, from the grid.)
         float3 warmRain = rain.a > 0.001 && rainAt > 0.0 ? (airGrid.y > 0.5 ? AirShowsTo(dir, i.uv, rainAt) : lerp(1.0, Reddens(dir, rainAt), snowy.w)) : 1.0;
-        float3 joined = rainFirst
-            ? rain.rgb * warmRain + (1.0 - rain.a) * cloudLight * warmCloud
-            : cloudLight * warmCloud + (1.0 - cloudOnly) * rain.rgb * warmRain;
+        float3 joined = rain.rgb * warmRain * showRain + cloudLight * warmCloud * showCloud;
         // (And what is beyond them both, by the air in front of the cloud if there is cloud, of the rain if not.)
         // (Only as far as they are in the way. A wisp of cloud an eighth solid used to give the whole of its colour to the
         // sky seen through it: the sky just round the edge of every far cloud was tinted as the cloud was, and the sky a

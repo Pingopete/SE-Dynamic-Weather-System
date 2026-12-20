@@ -697,9 +697,9 @@ namespace WeatherSurfaces
                 "How hard it blows, low and high.");
             Marked(SliderMarks.Wind);
             AddSlider(ref y, "Warmth (x)", 0f, 3f, 2, () => WeatherState.ModelHeat, v => WeatherState.ModelHeat = v, 1f, null,
-                "How much the sun warms the planet. 0.5: mostly snow.");
+                "Increases solar heating. With low moisture, stronger heating can leave warm regions too dry for storms.");
             AddSlider(ref y, "High cloud (x)", 0f, 3f, 2, () => WeatherState.ModelHigh, v => WeatherState.ModelHigh = v, 1f, null,
-                "Thin ice cloud high over all else.");
+                "Sets how much background cirrus forms. Adjust its fibres under Clouds, High clouds.");
             AddSlider(ref y, "Dust storms (x)", 0f, 3f, 2, () => WeatherState.ModelDust, v => WeatherState.ModelDust = v, 1f, null,
                 "Dust lifted from dry ground.");
             AddSlider(ref y, "Planet spin (x)", 0f, 3f, 2, () => WeatherState.ModelSpin, v => WeatherState.ModelSpin = v, 1f, null,
@@ -726,7 +726,7 @@ namespace WeatherSurfaces
                 "How wide each great storm is.");
             Marked(SliderMarks.LowsSize);
             AddSlider(ref y, "Low strength (x)", 0f, 3f, 2, () => WeatherState.ModelLowsStrength, v => WeatherState.ModelLowsStrength = v, 1f, null,
-                "How hard the great storms blow.");
+                "Stronger lows drive faster winds and can favour storms along fronts, even over cold terrain.");
             Marked(SliderMarks.LowsStrength);
 
             AddSection(ref y, "Planet weather model");
@@ -760,7 +760,7 @@ namespace WeatherSurfaces
 
             AddSection(ref y, "Edges of the cloud");
             AddToggle(ref y, "Cloud edges", () => WeatherState.WxEdges, v => WeatherState.WxEdges = v,
-                "Off: the bare shape, for judging it.");
+                "Enables the shape controls below, including high clouds. Turn off to see the underlying cloud shapes.");
             LookRows(ref y);
 
             AddSection(ref y, "Light in the cloud");
@@ -1058,7 +1058,7 @@ namespace WeatherSurfaces
                 () => WeatherState.SkyShow, choice => WeatherState.SkyShow = choice,
                 "Views of the weather's workings in false colour.");
             AddToggle(ref y, "Colour looks (test)", () => WeatherState.WxShowLooks, v => WeatherState.WxShowLooks = v,
-                "Paints each part by its look.");
+                "Orange marks tower crowns, light blue marks cirrus and pink marks spreading anvils. Colours blend where cloud types overlap.");
             if (WeatherState.CloudDrawNew)
                 AddDropdown(ref y, "Show who draws (test)", Sky.DrawShowNames, () => WeatherState.DrawShow, v => WeatherState.DrawShow = v,
                     "Colours cloud by who drew it.");

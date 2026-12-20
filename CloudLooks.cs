@@ -5,9 +5,9 @@ using VRageMath;
 namespace WeatherSurfaces
 {
     /// <summary>
-    /// What the edges of cloud look like: five looks, each made of two sizes of noise and how hard, how fast
-    /// and how thick it is. Which look a place has comes from the weather there (LooksAt in CloudShape.hlsl): an even sheet,
-    /// a heap, the side of a tower, ice, or scraps of a cloud that is dying. Between two looks their amounts are blended, never their sizes.
+    /// Five cloud body looks are blended by LooksAt in CloudShape.hlsl. The two high
+    /// looks belong to the cirrus and storm contributions in PSVeil, even at the
+    /// same height as a tower crown. They have their own noise scales.
     ///
     /// What each look is made of is Built, and is not for the owner. He has four sliders a look (Set), each a multiple of what is
     /// built in: so a change to Built is seen by everybody, whatever is in their settings file.
@@ -16,13 +16,19 @@ namespace WeatherSurfaces
     /// </summary>
     internal static class CloudLooks
     {
-        public const int Looks = 5, Numbers = 12, Sliders = 4;
-        public static readonly string[] Names = { "Grey sheet", "Fair-weather heap", "Tower", "Ice", "Dying cloud" };
-        public static readonly string[] Colours = { "yellow", "green", "red", "light blue", "violet" };      // in the view that colours them: TintOf in CloudShape.hlsl
-        public static readonly string[] Keys = { "Sheet", "Heap", "Tower", "Ice", "Scrap" };
+        private const int BodyLooks = 5;
+        // Keep the five saved slider slots in their historical order. Only the
+        // shader's body slot 3 now reads the new Crown controls instead of Ice.
+        internal const int Cirrus = 3, Crown = 5, Anvil = 6;
+        internal static readonly int[] MenuOrder = { 0, 1, 2, Crown, 4, Cirrus, Anvil };
+        private static int BodyLook(int k) => k == 3 ? Crown : k;
+        public const int Looks = 7, Numbers = 12, Sliders = 4;
+        public static readonly string[] Names = { "Grey sheet", "Fair-weather heap", "Tower", "Cirrus wisps", "Dying cloud", "Tower crown", "Anvil head" };
+        public static readonly string[] Colours = { "yellow", "green", "red", "light blue", "violet", "orange", "pink" };
+        public static readonly string[] Keys = { "Sheet", "Heap", "Tower", "Ice", "Scrap", "Crown", "Anvil" };
 
         // size (metres to a block of noise: its lumps are a fifth of that), strength, reach (in lumps), kind (0 rounded heads, 1 broad lobes, 2 soft swells, 3 streaks); the same for the second;
-        // metres from nothing to solid; m/s the noise goes up; what the look has of its own (the sheet: how much of its swells its underside has; ice: drawn out along the wind so many times; scraps: so many times as wide as high); how thick (1: light loses a fortieth in a metre, a cloud that can be seen into; heaped cloud is thicker, and has a hard face)
+        // metres from nothing to solid; m/s the noise goes up; what the look has of its own (the sheet: how much of its swells its underside has; scraps: so many times as wide as high); how thick (1: light loses a fortieth in a metre, a cloud that can be seen into; heaped cloud is thicker, and has a hard face)
         public static readonly float[][] Built =
         {
             new[] { 1300f, 2.0f, 0.5f, 2f, 420f, 1.8f, 0.4f, 2f, 40f, 0f, 1f, 1f },
@@ -35,16 +41,16 @@ namespace WeatherSurfaces
         // ---- the owner's sliders: each multiplies what is built in. 1 is as built, 0 none of it.
 
         private static readonly string[] SetKeys = { "Strength", "Size", "Soft" };
-        private static readonly string[] OwnKeys = { "Under", "Small", "Small", "Long", "Small" };       // the fourth, which is another thing for each look
+        private static readonly string[] OwnKeys = { "Under", "Small", "Small", "Long", "Small", "Small", "Long" };
         private static readonly string[] SetLabels = { "Strength (x)", "Size (x)", "Softness (x)" };
-        private static readonly string[] OwnLabels = { "Swells underneath (x)", "Small heads (x)", "Small heads (x)", "Length along the wind (x)", "Fine shreds (x)" };
+        private static readonly string[] OwnLabels = { "Swells underneath (x)", "Small heads (x)", "Small heads (x)", "Length along wind (x)", "Fine shreds (x)", "Fine swells (x)", "Length along wind (x)" };
         public static readonly float[] Least = { 0f, 0.2f, 0f, 0f }, Most = { 3f, 4f, 4f, 3f };
 
         public static string SetKey(int look, int n) => n < 3 ? SetKeys[n] : OwnKeys[look];
         public static string Label(int look, int n) => n < 3 ? SetLabels[n] : OwnLabels[look];
 
         /// <summary>What the owner has set, for each look: strength, size, softness, and the look's own. (The settings table reads and writes these: wxEdge...)</summary>
-        public static readonly float[][] Set = { Ones(), Ones(), Ones(), Ones(), Ones() };
+        public static readonly float[][] Set = { Ones(), Ones(), Ones(), Ones(), Ones(), Ones(), Ones() };
 
         /// <summary>The numbers in use: what is built in with what is set worked into it. Put sees to that, each time.</summary>
         public static readonly float[][] Now = Copy(Built);
@@ -96,12 +102,12 @@ namespace WeatherSurfaces
 
         private static void Work(bool on)
         {
-            for (int k = 0; k < Looks; k++)
+            for (int k = 0; k < BodyLooks; k++)
             {
-                // (Without edges the numbers are the built-in ones, whatever the sliders say: the high sheet's ice takes its softness from them, and with the switch off and with every strength at 0 it must be one and the same bare picture.)
-                float[] built = Built[k], set = on ? Set[k] : Unset, now = Now[k];
+                // (Without edges the numbers are the built-in ones, whatever the sliders say: all strengths at zero should give the same picture as the switch being off.)
+                float[] built = Built[k], set = on ? Set[BodyLook(k)] : Unset, now = Now[k];
                 // (Up to 1 the strength is how hard the noise bites, and past that how far it goes: past 1 a bite cannot get harder, only flat-topped.)
-                float bites = Math.Min(set[0], 1f), goes = Math.Max(set[0], 1f), small = k == 1 || k == 2 || k == 4 ? set[3] : 1f;
+                float bites = Math.Min(set[0], 1f), goes = Math.Max(set[0], 1f), small = k != 0 ? set[3] : 1f;
                 now[0] = built[0] * set[1];
                 now[1] = built[1] * bites;
                 now[2] = built[2] * goes;
@@ -112,7 +118,7 @@ namespace WeatherSurfaces
                 now[7] = built[7];
                 now[8] = built[8] * set[2];
                 now[9] = built[9];
-                now[10] = k == 0 || k == 3 ? built[10] * set[3] : built[10];
+                now[10] = k == 0 ? built[10] * set[3] : built[10];
                 // (A look that is turned down to nothing is bare cloud, and as thick as that.)
                 now[11] = 1f - (1f - built[11]) * bites;
             }
@@ -143,24 +149,41 @@ namespace WeatherSurfaces
             Cell = 2f * lens * shift.Z * Blur / (float)Math.Sqrt(lines);
         }
 
+        // High sheets have fibres on a map, independent of the five body slots.
+        private static Vector4 Fibre(float[] set, float big, float root)
+        {
+            return new Vector4(2400f * set[1] * root, 600f * set[1] * Math.Min(root, 1f),
+                set[0], 1750f * Math.Max(4f * set[3], 0.2f) * big);
+        }
+
+        internal static void PutHigh(Vector4[] into, int at, float big)
+        {
+            bool on = On;
+            float[] veil = on ? Set[Cirrus] : Unset, head = on ? Set[Anvil] : Unset;
+            float root = (float)Math.Sqrt(big);
+            into[at] = Fibre(veil, big, root);
+            into[at + 1] = Fibre(head, big, root);
+            into[at + 2] = new Vector4(veil[2], head[2], 220f * root * veil[2], 220f * root * head[2]);
+        }
+
         /// <summary>The fifteen numbers the shaders want, from `at` on; gives how far an edge can stand out of the bare shape at the most, metres.</summary>
         public static float Put(Vector4[] into, int at, float depth)
         {
             bool on = On;
             Work(on);
             float big = depth / CellRule.StockDepth, root = (float)Math.Sqrt(big), fine = Math.Min(root, 1f), most = 0f;
-            for (int k = 0; k < Looks; k++)
+            for (int k = 0; k < BodyLooks; k++)
             {
                 float[] v = Now[k];
                 into[at + k] = new Vector4(v[0] * root, v[1], v[2], v[3]);
-                into[at + Looks + k] = new Vector4(v[4] * fine, v[5], v[6], v[7]);
+                into[at + BodyLooks + k] = new Vector4(v[4] * fine, v[5], v[6], v[7]);
                 // (And as hard as bare cloud, which is 15 m from nothing to solid: CloudAt.)
                 float soft = Math.Max(v[8] * root, 1f), bare = 15f * big;
-                into[at + 2 * Looks + k] = new Vector4(bare * (float)Math.Pow(soft / bare, Math.Min(on ? Set[k][0] : 1f, 1f)), v[9], v[10], v[11]);
+                into[at + 2 * BodyLooks + k] = new Vector4(bare * (float)Math.Pow(soft / bare, Math.Min(on ? Set[BodyLook(k)][0] : 1f, 1f)), v[9], v[10], v[11]);
                 // (Ice is bitten inside its own sheet and never stands out of it; what is torn off a dying cloud stands out no further than the heads of the others, or everything would have to be looked for that far off.
                 // 1.34: from near there is a third size, of the second one's making: CloudAt.)
                 if (k < 3)
-                    most = Math.Max(most, Outward(into[at + k]) + 1.34f * Outward(into[at + Looks + k]));
+                    most = Math.Max(most, Outward(into[at + k]) + 1.34f * Outward(into[at + BodyLooks + k]));
             }
 
             return most;

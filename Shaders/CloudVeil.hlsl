@@ -36,7 +36,7 @@ float VeilTails(float3 at, float3 along, float3 aside, float size, float tail, f
 
 // How thick the sheet is at a place, 0 to about 1. rel: the place from the planet's middle, at the sheet's height, carried back by the wind already; along: the way its fibres are drawn, one long; drawn: 1 where they are, 0 where the air has no way there; up;
 // share: of the sky that is filled there; spot: how wide a spot of the map is, metres (nothing finer is drawn); one, two: metres to a block of the long fibres' heads and of the fine ones'.
-float VeilAt(float3 rel, float3 along, float drawn, float3 up, float share, float spot, float one, float two, float tail, float strong, float3 off)
+float VeilAt(float3 rel, float3 along, float drawn, float3 up, float share, float spot, float one, float two, float tail, float strong, float softness, float3 off)
 {
     float3 aside = cross(up, along);
     // (Great patches: here the fibres are long, there small heads stand by themselves in flocks; here the sheet is thicker, there thinner; and the tails bend one way or the other. All of them
@@ -52,7 +52,7 @@ float VeilAt(float3 rel, float3 along, float drawn, float3 up, float share, floa
     float b = (VeilTails(at, along, aside, two, 0.4 * tail * longer, bend, 0.13 * two, spot, off.yzx + 0.21) - fine.x) / fine.y;
     // (The fuller the sky, the more even the sheet: a full one is a veil with faint fibres in it, and no net with holes.)
     float even = 1.0 - 0.5 * share * share;
-    float f = (strong * lerp(0.62 * a + 0.34 * b, 0.35 * a + 0.5 * b + 0.25, flocks) + 0.55 * patches) * even;
+    float f = (strong * lerp(0.62 * a + 0.34 * b, 0.35 * a + 0.5 * b + 0.25, flocks) + 0.55 * saturate(strong) * patches) * even * (2.0 / (1.0 + softness));
     // (How much of it has to be there for that share of the sky to be filled. It comes out of nothing softly, over a long way: ice has no edge.)
     float least = -0.62 * log(share / (1.0 - share)) - 0.3, over = log(1.0 + exp(2.6 * min(f - least, 12.0))) / 2.6;
     return over * over / (over * over + 3.2) * lerp(0.75, 1.15, share);

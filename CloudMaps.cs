@@ -29,7 +29,7 @@ namespace WeatherSurfaces
     internal static unsafe partial class CloudMaps
     {
         public const int Levels = 5;
-        internal const int NestNumbers = 45;
+        internal const int NestNumbers = 48;
         private const int Texels = 512, FloorTexels = 256, SpanTexels = 64, SpanCopies = 5, SliceLayers = 8, FineLayers = 15, FineSquares = 2, FloorLayers = 4, SetMost = 6, VeilSide = 128, VeilCopies = 6;
         private const float StockHalf = 3200f;          // half the innermost square's width where the weather is 5,700 m deep, metres
         private const double Round = 400.0;             // the edge noise rides with the wind for so many seconds of the weather's clock before it begins again
@@ -607,12 +607,12 @@ namespace WeatherSurfaces
                     even = k;
             }
 
-            // (The fibres of the high sheet are drawn out to some six kilometres where the weather is as deep as the stock planet's: the number is the Ice look's, how many times its streaks are as long as wide.)
-            Nest[37] = new Vector4(even, FineSquares, 1750f * Math.Max(CloudLooks.Now[3][10], 0.2f) * big, 0f);
+            Nest[37] = new Vector4(even, FineSquares, 0f, 0f);
             Turns(_clock, VeilRound, 0.35f, out one, out two, out inTwo);
             Nest[44] = new Vector4(one, two, inTwo, 0f);
 
             Nest[37].W = CloudLooks.Cell;
+            CloudLooks.PutHigh(Nest, 45, big);
             fixed (Vector4* p = Nest)
                 context.UpdateSubresource(new DataBox((IntPtr)p), _nest);
         }

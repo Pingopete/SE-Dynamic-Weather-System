@@ -537,7 +537,7 @@ void OneTake(float2 pos, float2 uv, float3 dir, float solid, out float4 cloud, o
     cloud = OneA.SampleLevel(Smooth, at, 0);
     float2 part = OneD.SampleLevel(Smooth, at, 0).rg;
     float share = part.g > 0.003 ? saturate(part.r / part.g) : 0.5, lost = 1.0;
-    [branch] if ((firm || struck || (oneRain.x > 0.5 && (drifty.x > 0.001 || localWeather.z > 0.0))) && cloud.a > 0.002)
+    [branch] if ((firm || struck || oneRain.x > 0.5) && cloud.a > 0.002)
     {
         float4 place = OneB.SampleLevel(Smooth, at, 0), body = OneC.SampleLevel(Smooth, at, 0);
         cloudAt = (place.y + place.w) / cloud.a;

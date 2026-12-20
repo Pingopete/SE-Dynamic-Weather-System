@@ -45,6 +45,15 @@ void ProbeCS() {
     answers[uint2(0,0)] = float4(f.c.x, f.a.z, f.high.x, anvil.sum.x);
     answers[uint2(1,0)] = float4(LayerSlope(way, 1430), LayerSlope(way, 4500), f.c.z, f.c.w);
     answers[uint2(2,0)] = float4(SpotHere(0), SpotHere(0.75 * NestEnds), SpotHere(1), SpotHere(OutOn(way)));
+    // A 200 m radius column with 500 m of drift per kilometre of rise.
+    // The old warp put the axis 500 m outside its expected position.
+    float3 lean = float3(0.5,0,0), axis = 2000 * lean;
+    float3 moved = RoughOffset(axis,lean,dot(axis,lean),dot(lean,lean),3000,-0.5);
+    float3 side = float3(0,100,0);
+    answers[uint2(3,0)] = float4(length(moved-axis),
+        InsideAt(2000,dot(moved,moved),dot(moved,lean),dot(lean,lean),200,3000,200,0,0).x > 0.0,
+        RoughOffset(side,0,0,0,3000,-0.5).y,
+        RoughOffset(axis+side,lean,dot(axis,lean),dot(lean,lean),3000,0.45).y);
 }";
     static void Near(string name, float got, double expected, double tolerance = 1e-5) {
         if (!(Math.Abs(got - expected) <= tolerance))
@@ -57,13 +66,13 @@ void ProbeCS() {
             Width=1, Height=1, ArraySize=1, MipLevels=1, Format=Format.R32G32B32A32_Float,
             SampleDescription=new SampleDescription(1,0), BindFlags=BindFlags.ShaderResource
         };
-        var output=tex; output.Width=3; output.BindFlags=BindFlags.UnorderedAccess;
+        var output=tex; output.Width=4; output.BindFlags=BindFlags.UnorderedAccess;
         var copy=output; copy.Usage=ResourceUsage.Staging; copy.BindFlags=BindFlags.None; copy.CpuAccessFlags=CpuAccessFlags.Read;
         using (var device = new Device(SharpDX.Direct3D.DriverType.Warp))
         using (var c = device.ImmediateContext)
         using (var code = ShaderBytecode.Compile(source + "\n" + Probe, "ProbeCS", "cs_5_0"))
         using (var shader = new ComputeShader(device,code.Bytecode))
-        using (var nest = new Buffer(device,45*16,ResourceUsage.Default,BindFlags.ConstantBuffer,CpuAccessFlags.None,ResourceOptionFlags.None,0))
+        using (var nest = new Buffer(device,48*16,ResourceUsage.Default,BindFlags.ConstantBuffer,CpuAccessFlags.None,ResourceOptionFlags.None,0))
         using (var pass = new Buffer(device,5*16,ResourceUsage.Default,BindFlags.ConstantBuffer,CpuAccessFlags.None,ResourceOptionFlags.None,0))
         using (var point = new Buffer(device,16,ResourceUsage.Default,BindFlags.ConstantBuffer,CpuAccessFlags.None,ResourceOptionFlags.None,0))
         using (var results = new Texture2D(device,output))
@@ -98,7 +107,7 @@ void ProbeCS() {
 
             // Last square, 512 slice texels and 256 floor texels. The eye is on +Z.
             const float R=60000, Half=51200, Depth=5700, Orbit=18000;
-            var b=new float[45*4];
+            var b=new float[48*4];
             b[0]=R; b[1]=3200; b[2]=4; b[3]=512; b[4]=Depth; b[6]=1; b[12]=0.025f;
             b[(4+4)*4]=1; b[(10+4)*4+1]=1; b[(16+4)*4+2]=1;
             // Pick a place where the eye has a specified signed elevation sine over a layer.
@@ -118,7 +127,7 @@ void ProbeCS() {
                 c.Dispatch(1,1,1);
                 c.CopyResource(results,stage);
                 var data=c.MapSubresource(stage,0,MapMode.Read,SharpDX.Direct3D11.MapFlags.None);
-                float[] a=new float[12];
+                float[] a=new float[16];
                 try { Marshal.Copy(data.DataPointer,a,0,a.Length); }
                 finally { c.UnmapSubresource(stage,0); }
                 return a;
@@ -129,6 +138,10 @@ void ProbeCS() {
             var on=Sample(false,Orbit,limb);
             var off=Sample(true,Orbit,limb);
             if (!(on[residual]>0 && on[closed]>0 && on[anvil]>0)) throw new Exception("Empty reference cloud");
+            Near("Tilted axis stays fixed",on[12],0);
+            Near("Solid tilted core",on[13],1);
+            Near("Upright variation",on[14],150);
+            Near("Leaning side variation",on[15],55);
             Near("Limb slope",off[highSlope],0);
             Near("Limb residual",off[residual],0);
             Near("Limb ice",off[ice],0);
@@ -169,7 +182,7 @@ void ProbeCS() {
             Near("Broken cloud overhead",Sample(true,Orbit)[residual],on[residual]);
             Near("Broken cloud with flattening enabled",Sample(false,Orbit,limb)[residual],on[residual]);
             c.ClearState();
-            Console.WriteLine("Passed horizon slopes, residual coverage, overcast, ice, anvils, rain and slice/floor spot widths.");
+            Console.WriteLine("Passed tilted cores, horizon slopes, residual coverage, overcast, ice, anvils, rain and slice/floor spot widths.");
         }
     }
 }

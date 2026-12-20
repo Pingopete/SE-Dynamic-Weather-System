@@ -446,7 +446,7 @@ float4 SurfaceProbe(float4 screen : SV_Position) : SV_Target
                 VolUp = data.VolUp, VolEast = data.VolEast, VolNorth = data.VolNorth,
                 Weather = new Vector4(data.Planet.W, 0.3f * depth, 0f, 1f)
             };
-            var nest = new Vector4[45];
+            var nest = new Vector4[CloudMaps.NestNumbers];
             nest[0] = new Vector4(low, 10000, 0, 1);
             nest[1] = new Vector4(depth, slab, 1, 0);
             nest[4] = Vector4.UnitX;

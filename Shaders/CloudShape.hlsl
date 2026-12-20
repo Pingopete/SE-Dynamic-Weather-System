@@ -17,7 +17,7 @@ Texture3D<float4> Puff : register(t2);
 
 Texture2DArray<float4> CloudSlices : register(t47);     // 8 to a level: 0 to 6 how far inside the nearest cloud a place is, metres, at 22 heights (four to a layer, neighbours share one); 7: top, vigour, ragged, rain
 Texture2DArray<float4> CloudFloor  : register(t48);     // 4 to a level: 0 base (less nestH.y), height of the even sheet over it, how far the sheet is closed (metres), how even the cloud is; 1 wind along the maps' axes (m/s), height of freezing over the base, the sheet's swells (-1 to 1); 2 the even share: how thick, how high; steady rain, drizzle; 3 how dry the air is, how much of what falls is snow, height of the ground (over the low ground, metres), dust
-Texture2DArray<float4> CloudHigh   : register(t49);     // 1 to a level: the high sheet and the anvils as they are drawn (CloudVeil.hlsl): how thick, fibres and all (1: a full sheet; more by a tower); base over the low ground and depth, metres; share of the sky they fill there
+Texture2DArray<float4> CloudHigh   : register(t49);     // 1 to a level: the high sheet and the anvils as they are drawn (CloudVeil.hlsl): how thick, fibres and all (1: a full sheet; more by a tower); base over the low ground and depth, metres; thickness contributed by anvils
 Texture2DArray<float4> CloudSpan   : register(t56);     // 1 to a level, with smaller copies: the greatest height that low cloud reaches in a block and all round it, and the least that it begins at; the same two for the high sheet
 
 #define EdgeLooks 5
@@ -31,12 +31,14 @@ cbuffer CloudNest : register(b5)
     float4 nestE[NestMost];         // for each square: east at its middle; w: the height of its last slice over the base, metres
     float4 nestN[NestMost];         // north; w: how far the air has gone east since it was drawn, metres
     float4 nestC[NestMost];         // its middle, a direction; w: how far north
-    float4 edgeOne[EdgeLooks];      // sheet, heap, tower, ice, ragged: size (metres to a block of noise), strength, reach (in lumps: a fifth of the size), kind
+    float4 edgeOne[EdgeLooks];      // sheet, heap, tower, crown, ragged: size (metres to a block of noise), strength, reach (in lumps: a fifth of the size), kind
     float4 edgeTwo[EdgeLooks];
-    float4 edgeAll[EdgeLooks];      // x: how hard (metres from nothing to solid); y: how fast its noise goes up, m/s; z: what each look has of its own (sheet: how much of its swells its underside has; ice: stretched along the shear so many times; ragged: so many times as wide as high); w: opacity
-    float4 nestF;                   // x: the first square on which cloud that is too small or too far to be drawn one by one is laid out as an even share; y: how many of the squares have 43 heights; z: how far the fibres of the high sheet are drawn out, metres; w: how wide a cell of the picture is a metre away, metres
+    float4 edgeAll[EdgeLooks];      // x: how hard (metres from nothing to solid); y: how fast its noise goes up, m/s; z: what each look has of its own (sheet: how much of its swells its underside has; ragged: so many times as wide as high); w: opacity
+    float4 nestF;                   // x: the first square on which cloud that is too small or too far to be drawn one by one is laid out as an even share; y: how many of the squares have 43 heights; z: reserved; w: how wide a cell of the picture is a metre away, metres
     float4 nestU[NestMost];         // xy per square: how much further the high sheet has gone than the low cloud, metres east and north; [0].zw: start and end of the far cloud fade, metres
     float4 nestV;                   // for the high sheet's fibres: x, y: seconds since each copy of their noise was in its place; z: how much of the second; w: free
+    float4 cirrusLook, anvilLook;  // large and fine scales in metres, strength, length in metres
+    float4 highSoft;               // softness of cirrus, anvils, then corresponding widths in metres
 };
 
 // The heights of a square's slices: close together near the base and further apart higher up.
@@ -254,10 +256,10 @@ void LooksAt(Place a, out float looks[EdgeLooks])
     looks[0] = even; looks[1] = left - tower; looks[2] = tower; looks[3] = ice; looks[4] = ragged;
 }
 
-// The colours of the looks, for the view that shows which is where. (The menu names them: yellow, green, red, light blue, violet.)
+// The colours of the looks, for the view that shows which is where. (The menu names them: yellow, green, red, orange, violet.)
 float3 TintOf(float looks[EdgeLooks])
 {
-    return looks[0] * float3(1.0, 0.82, 0.15) + looks[1] * float3(0.25, 1.0, 0.3) + looks[2] * float3(1.0, 0.25, 0.15) + looks[3] * float3(0.25, 0.85, 1.0) + looks[4] * float3(0.85, 0.0, 1.0);
+    return looks[0] * float3(1.0, 0.82, 0.15) + looks[1] * float3(0.25, 1.0, 0.3) + looks[2] * float3(1.0, 0.25, 0.15) + looks[3] * float3(1.0, 0.52, 0.04) + looks[4] * float3(0.85, 0.0, 1.0);
 }
 
 // ---- the density ------------------------------------------------------------------------------------------------------
@@ -589,39 +591,55 @@ float4 HighMap(float3 p)
 }
 
 // Where on the asker's stretch the sheet was found by the last HighAt: so much of LookWay on from its middle, -0.5 to 0.5; and how much of the stretch lies in it.
-static float IceOff = 0.0, IceLong = 1.0;
+static float IceOff = 0.0, IceLong = 1.0, IceAnvil = 0.0;
+static bool IceView = false;
 
-// The high sheet and the anvils at a place: how thick, 1 a full sheet. Ice: it is thinner than cloud of drops (nestX.y). One look at a map, where its fibres are drawn already (PSVeil).
+// Even a level ray crosses the curved underside of an anvil. Integrate
+// in sheet coordinates. Return mean density, position, fraction inside
+// and density contributed by the anvil over this half of the step.
+float4 HighPart(float4 a, float4 b, float ra, float rb)
+{
+    if (max(a.x, b.x) <= 0.0) return 0.0;
+    // Keep a clear endpoint from pulling the rim towards an unrelated height.
+    if (a.x <= 0.0) a.yz = b.yz;
+    if (b.x <= 0.0) b.yz = a.yz;
+    float u = (ra - a.y) / max(a.z, 1.0), v = (rb - b.y) / max(b.z, 1.0);
+    float lo = saturate(min(u, v)), hi = saturate(max(u, v)), span = hi - lo;
+    if (span <= 0.0 && (u <= 0.0 || u >= 1.0)) return 0.0;
+    float mid = 0.5 * (lo + hi), dy = abs(v - u);
+    float inside = dy > 1e-5 ? saturate(span / dy) : 1.0;
+    float at = dy > 1e-5 ? saturate((mid - u) / (v - u)) : 0.5;
+    float profile = span > 0.01 ? (HighUpTo(hi) - HighUpTo(lo)) / span
+        : saturate(mid * 4.0) * saturate((1.0 - mid) * 2.0);
+    float2 mass = lerp(a.xw, b.xw, at) * (inside * profile);
+    return float4(mass.x, at, inside, mass.y);
+}
+
 float HighAt(float3 p)
 {
     IceOff = 0.0;
     IceLong = 1.0;
     float4 h = HighMap(p);
-    float high = length(p) - nestG.x, deep = max(h.z, 1.0), y = (high - h.y) / deep, rises = 0.5 * LookRise / deep, from = saturate(y - rises), to = saturate(y + rises);
-    [branch] if (rises > 0.01 && to > from)
+    float high = length(p) - nestG.x;
+    [branch] if (IceView)
     {
-        // (From high up a stretch is kilometres long and the sheet is thin: it is asked for where the stretch goes through it, not at the stretch's middle far over it or under it.)
-        IceOff = (0.5 * (from + to) - y) / (2.0 * rises);
-        [branch] if (LookWide <= 0.0 && abs(IceOff) * length(LookWay) > 25.0 * nestH.z)
-        {
-            // (Not for the looks toward the sun: they are short, and stand for more than the spot they fall on.)
-            h = HighMap(p + LookWay * IceOff);
-            deep = max(h.z, 1.0);
-            y = (high - h.y) / deep;
-            rises = 0.5 * LookRise / deep;
-            from = saturate(y - rises);
-            to = saturate(y + rises);
-            IceOff = (0.5 * (from + to) - y) / (2.0 * rises);
-        }
-
-        IceLong = saturate((to - from) / (2.0 * rises));
+        // Sample the actual planet and sheet at both ends, even if the middle missed.
+        float3 a = p - 0.5 * LookWay, b = p + 0.5 * LookWay;
+        float4 left = HighPart(HighMap(a), h, length(a) - nestG.x, high);
+        float4 right = HighPart(h, HighMap(b), high, length(b) - nestG.x);
+        float total = left.x + right.x, safe = max(total, 1e-8);
+        IceOff = 0.5 * (left.x * (left.y - 1.0) + right.x * right.y) / safe;
+        IceLong = 0.5 * (left.z + right.z);
+        IceAnvil = saturate((left.w + right.w) / safe);
+        return 0.5 * total;
     }
 
-    // (It is cloud too: no going over it because the nearest low cloud is far off.)
-    if (h.w > 0.002)
+    // Short light and probe samples keep the single map lookup.
+    IceAnvil = saturate(h.w / max(h.x, 1e-8));
+    float deep = max(h.z, 1.0), y = (high - h.y) / deep, rises = 0.5 * LookRise / deep;
+    float from = saturate(y - rises), to = saturate(y + rises);
+    if (h.x > 0.0)
         CloudFree = min(CloudFree, max(max(high - h.y - deep, h.y - high), 0.0));
-    [branch] if (h.x <= 0.0001 || to <= 0.0 || from >= 1.0)
-        return 0.0;
-    // (Coming up over its lowest quarter, going over its upper half: at the place, or the mean over the stretch.)
+    if (h.x <= 0.0001 || to <= 0.0 || from >= 1.0) return 0.0;
     return h.x * (rises > 0.01 ? (HighUpTo(to) - HighUpTo(from)) / (2.0 * rises) : saturate(y * 4.0) * saturate((1.0 - y) * 2.0));
 }

@@ -51,6 +51,7 @@ public static class WeatherHdrCheck {
         // deterministic incident lighting and a shadow ending 4 m from the eye.
         bool flakes=rain.Contains("float SnowGlint(");
         bool volumes=sky.Contains("float LocalWeight(");
+        bool sheet=sky.Contains("float4 HighPart(") && sky.Contains("float RainFrontWeight(");
         bool mountain=flakes && sky.Contains("Drawn SunView(");
         string near=mountain ? (string)a.GetType("WeatherSurfaces.Sky",true).GetProperty("NearText",flags).GetValue(null,null) : "";
         string extra=mountain ? @"
@@ -89,6 +90,7 @@ float SunReaches(float3 p){return VolumeSun(p,false);}
 "+Regex.Replace(Regex.Replace(Part(near,"float SunOpening("),@"float cloud = OneA[^\n]*","float cloud = 1.0-visibility;"),
         @"float rain = oneRain[^\n]*","float rain = 0;")
  +Part(sky,"float SunVisible(")+Part(sky,"Drawn SunView(")
+ +(sheet ? Regex.Match(sky,@"(?m)^float HighUpTo\([^\n]+").Value+"\n"+Part(sky,"float4 HighPart(")+Part(sky,"float RainFrontWeight(") : "")
  +(volumes ? Part(sky,"float LocalWeight(")+Part(sky,"float WeatherSun(")+Part(sky,"float InteriorFill(")
     +Part(sky,"float2 PlumeInterval(")+Part(sky,"float RidgeBlend(")+Part(sky,"void RidgeWalk(").Replace("RidgePlumes.Load(","TestRidge(") : "")
  +Part(sky,"Rained RainOnly(").Replace("Depth.SampleLevel(Exact, saturate(uv + off * footprint), 0)","DepthAt(saturate(uv + off * footprint))")
@@ -144,6 +146,15 @@ void WeatherProbe(uint x) {
         Output[uint2(x,10)]=float4(hidden,blowingNow.hides>0.01,blowingNow.sun,RidgeBlend(1800,570,1800));
         localWeather.z=0;
     }
+    " : "")+(sheet ? @"
+    // Cross cloud base in front of a far cloud and behind a near one.
+    if(x==5) Output[uint2(x,10)]=float4(RainFrontWeight(1500,6500,-5,false),RainFrontWeight(1500,6500,5,false),
+        RainFrontWeight(6500,1500,5,false),RainFrontWeight(6500,1500,-5,false));
+    float4 low=float4(1,2000,1000,0.25), high=float4(1,3000,1000,0.25);
+    // Horizontal line entering a sloping sheet, and the reverse walk.
+    if(x==6) Output[uint2(x,10)]=HighPart(high,low,2500,2500);
+    if(x==7) Output[uint2(x,10)]=float4(HighPart(low,high,2500,2500).x, HighPart(low,low,2500,2500).x,
+        RainFrontWeight(1500,1501,0,false),RainFrontWeight(1500,1499,0,true));
     " : "")+@"
     edge=1;
     float blocked=SunView(0,dir,30,1,1).light.x;
@@ -285,6 +296,12 @@ void CS(uint3 id : SV_DispatchThreadID) {
                 Check(pixels,10,2,1,1,1,1);
                 Check(pixels,10,3,5,6,0,1);
                 Check(pixels,10,4,0,1,1,0);
+                if(sheet) {
+                    Check(pixels,10,5,1,1,0,0);
+                    Check(pixels,10,6,0.375f,0.75f,0.5f,0.09375f);
+                    Check(pixels,10,7,0.375f,1,0.5f,1);
+                    Console.WriteLine("Passed rain order across cloud base, near powder and level rays through a sloping anvil.");
+                }
                 Console.WriteLine("Passed local shadow edge, cloud depth and light, clipped ridge 63, near and far fades.");
             }
             float partial=pixels[11*N*4+2];

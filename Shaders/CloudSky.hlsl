@@ -42,10 +42,10 @@ float Cloud(float3 p, bool wisps, float away, out float h, out float rainy, out 
         open = 1.0;
         // (Ice has no surface to look for: it thins out to nothing over hundreds of metres.)
         CloudIn = 0.0;
-        CloudHard = max(edgeAll[3].x, 1.0);
+        CloudHard = max(lerp(highSoft.z, highSoft.w, IceAnvil), 1.0);
         CloudFull = max(ice, 0.05);
         if (nestX.z > 0.5)
-            LookTint = float3(0.25, 0.85, 1.0);     // (the colour of ice: TintOf)
+            LookTint = lerp(float3(0.25, 0.85, 1.0), float3(1.0, 0.12, 0.55), IceAnvil);
     }
 
     return d + ice * (1.0 - d);

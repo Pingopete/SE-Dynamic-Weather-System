@@ -2,7 +2,7 @@ using VRageMath;
 
 namespace WeatherSurfaces
 {
-    // The five blocks of sliders at the top of the CLOUDS page, one for each look that the new cloud's edges can have (CloudLooks.cs).
+    // Appearance sliders on the CLOUDS page, one for each look that the new cloud's edges can have (CloudLooks.cs).
     internal sealed partial class WsMenu
     {
         // What each slider does that all looks have, said for each look by what will be seen of it; and the fourth, which is the look's own.
@@ -31,10 +31,10 @@ namespace WeatherSurfaces
             },
             new[]
             {
-                "How strongly the high thin cloud is drawn into fibres, and how uneven the icy top of a tower is. 0: an even veil.",
-                "How wide the fibres are. Lower gives fine hair, higher broad bands.",
-                "How softly ice ends where it is the top of a tower. Lower is firmer, higher fades away over a longer way.",
-                "How long the fibres are along the wind. Lower: short tufts. Higher: long streaks right across the sky.",
+                "Controls the contrast of thin high cloud away from storms. At zero the veil is even.",
+                "Sets the width of cirrus fibres. Lower values give finer strands.",
+                "Higher values blend strands into a softer veil.",
+                "Stretches wisps along the high wind. Lower values give shorter tufts.",
             },
             new[]
             {
@@ -43,12 +43,28 @@ namespace WeatherSurfaces
                 "How softly the shreds end. Lower is crisp, higher is smoke.",
                 "How much there is of the finest shreds on the edges of the larger ones. 0: the rags have smooth edges.",
             },
+            new[]
+            {
+                "Shapes the rounded icy top of a climbing cloud. The spreading anvil above has its own controls.",
+                "Higher values give the crown broader swells.",
+                "Higher values soften the boundary of the crown.",
+                "Adds smaller swells to the crown. At zero only the broad shapes remain.",
+            },
+            new[]
+            {
+                "Controls the fibres spreading out from a storm. The centre stays solid where it meets the tower.",
+                "Sets the width of the fibres at the anvil rim.",
+                "Higher values soften the transitions between fibres at the rim.",
+                "Stretches the fibres downwind across the anvil.",
+            },
         };
 
         private void LookRows(ref float y)
         {
-            for (int k = 0; k < CloudLooks.Looks; k++)
+            foreach (int k in CloudLooks.MenuOrder)
             {
+                if (k == CloudLooks.Cirrus)
+                    AddSection(ref y, "High clouds");
                 AddSubtitle(ref y, CloudLooks.Names[k] + " (" + CloudLooks.Colours[k] + ")");
                 for (int n = 0; n < CloudLooks.Sliders; n++)
                 {

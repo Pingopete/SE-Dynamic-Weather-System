@@ -115,7 +115,7 @@ public static class DomeCheck {
             for(int i=0;i<tex.Length;i++) {tex[i]=new Texture2D(d,desc);views[i]=new RenderTargetView(d,tex[i]);}
             desc.Usage=ResourceUsage.Staging; desc.BindFlags=BindFlags.None; desc.CpuAccessFlags=CpuAccessFlags.Read;
             var staging = new Texture2D(d,desc);
-            var nest = new Buffer(d,45*16,ResourceUsage.Default,BindFlags.ConstantBuffer,CpuAccessFlags.None,ResourceOptionFlags.None,0);
+            var nest = new Buffer(d,48*16,ResourceUsage.Default,BindFlags.ConstantBuffer,CpuAccessFlags.None,ResourceOptionFlags.None,0);
             var pass = new Buffer(d,5*16,ResourceUsage.Default,BindFlags.ConstantBuffer,CpuAccessFlags.None,ResourceOptionFlags.None,0);
             var input = new Buffer(d,Instances*80,ResourceUsage.Default,BindFlags.ShaderResource,CpuAccessFlags.None,ResourceOptionFlags.BufferStructured,80);
             var srv=new ShaderResourceView(d,input);
@@ -146,7 +146,7 @@ public static class DomeCheck {
                 int level=batch%3;
                 float half=3200*(1<<level), R=59400, last=1500+batch*117;
                 float since=batch%8, reach=70+batch%5*50, split=last*0.3625f;
-                float[] cloud=new float[Instances*20], b=new float[45*4];
+                float[] cloud=new float[Instances*20], b=new float[48*4];
                 b[0]=R;b[1]=3200;b[2]=4;b[3]=512;b[4]=16940;b[6]=2.97f;b[11]=reach*0.7f;b[37*4+1]=2;
                 // Supply the legacy fade endpoints to isolate dome work from the separate
                 // planet-radius change. The cloud draw check tests that change directly.

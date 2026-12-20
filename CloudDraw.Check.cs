@@ -164,10 +164,72 @@ void CSCheck(uint3 id : SV_DispatchThreadID)
             said.Add(string.Format(inv, "Flat far cloud on four radii at 0.25, 0.5, 1, 1.5 and Off, greatest fade error {0:0.0e0} (bar 1e-5)", worstFade));
             bool edges = CheckEdges();
             said.Add("Cloud edges follow Detail for near rays and draw scale and build-up for classic rendering: " + (edges ? "ok" : "FAILED"));
+            bool looks = CheckLooks();
+            said.Add("Legacy ice presets, independent cirrus, crown and anvil controls, bare cloud switch: " + (looks ? "ok" : "FAILED"));
             bool sun = CheckSun();
             said.Add("One sun per light volume or shadow map, bounded restart on sun and clock jumps: " + (sun ? "ok" : "FAILED"));
-            said.Add(wrong == 0 && lines >= 1000 && worstFade <= 1e-5 && edges && sun ? "CLOUD DRAW CHECK PASSED" : "CLOUD DRAW CHECK FAILED");
+            said.Add(wrong == 0 && lines >= 1000 && worstFade <= 1e-5 && edges && looks && sun ? "CLOUD DRAW CHECK PASSED" : "CLOUD DRAW CHECK FAILED");
             return said.ToArray();
+        }
+
+        private static Vector4[] PackedLooks()
+        {
+            Resolved.Fresh();
+            var packed = new Vector4[CloudMaps.NestNumbers];
+            CloudLooks.Put(packed, 22, CellRule.StockDepth);
+            CloudLooks.PutHigh(packed, 45, 1f);
+            return packed;
+        }
+
+        private static bool CheckLooks()
+        {
+            string prior = Settings.Snapshot();
+            try
+            {
+                const string old = "wxEdges=1\nwxEdgeIceSize=0.5\nwxEdgeIceStrength=0.75\nwxEdgeIceSoft=2\nwxEdgeIceLong=1.5";
+                Settings.Restore(old);
+                Vector4[] a = PackedLooks();
+                if (a[45] != a[46] || a[45] != new Vector4(1200, 300, 0.75f, 10500)
+                    || a[25].X != 1200 || a[47].X != 2 || a[47].Y != 2) return false;
+
+                // Explicit keys win on either side of the old keys. A new
+                // snapshot must restore exactly after loading an old preset.
+                Settings.Restore("wxEdgeCrownSize=2\nwxEdgeAnvilSize=3\n" + old + "\nwxEdgeAnvilSoft=1");
+                string saved = Settings.Snapshot();
+                Settings.Restore(old);
+                Settings.Restore(saved);
+                Vector4[] b = PackedLooks();
+                if (b[25].X != 4800 || b[45].X != 1200 || b[46].X != 7200 || b[47].Y != 1) return false;
+                foreach (int k in CloudLooks.MenuOrder)
+                {
+                    if (k != CloudLooks.Crown && k != CloudLooks.Cirrus && k != CloudLooks.Anvil) continue;
+                    for (int j = 0; j < CloudLooks.Sliders; j++)
+                    {
+                        float value = CloudLooks.Set[k][j];
+                        CloudLooks.Set[k][j] = 0.35f;
+                        Vector4[] changed = PackedLooks();
+                        CloudLooks.Set[k][j] = value;
+                        bool moved = false;
+                        for (int i = 0; i < changed.Length; i++)
+                        {
+                            if (changed[i] == b[i]) continue;
+                            if (k == CloudLooks.Crown ? (i != 25 && i != 30 && i != 35) :
+                                (i != (k == CloudLooks.Cirrus ? 45 : 46) && i != 47)) return false;
+                            moved = true;
+                        }
+                        if (!moved || (k == CloudLooks.Cirrus && changed[47].Y != b[47].Y)
+                            || (k == CloudLooks.Anvil && changed[47].X != b[47].X)) return false;
+                    }
+                }
+                Settings.Restore("wxEdges=0");
+                Vector4[] bare = PackedLooks();
+                return bare[45] == bare[46] && bare[45] == new Vector4(2400, 600, 1, 7000);
+            }
+            finally
+            {
+                Settings.Restore(prior);
+                Resolved.Fresh();
+            }
         }
 
         private static bool CheckSun()
