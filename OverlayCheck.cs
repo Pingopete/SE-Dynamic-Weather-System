@@ -899,6 +899,43 @@ namespace WeatherSurfaces
             overlay.Shown = ReadShown();
         }
 
+        // Exercise the material path without relying on a change being visible in the scene pictures.
+        private static bool Foliage(string stub, string overlay, Overlay current, StringBuilder said)
+        {
+            var probe = new Built
+            {
+                Name = "foliage", Entry = "PSFoliage", Profile = "ps_5_0", Overlay = overlay,
+                Macros = new[] { new ShaderMacro("STUB_WITH_OVERLAY", "1"), new ShaderMacro("RENDERING_PASS", "0"),
+                    new ShaderMacro("STUB_KIND", "1"), new ShaderMacro("STUB_FOLIAGE", "1"), new ShaderMacro("ALPHA_MASKED", "1") }
+            };
+            Compile(stub, new List<Built> { probe });
+            if (probe.Error != null)
+                throw new InvalidOperationException(probe.Error);
+
+            bool ok = true;
+            using (var ps = new PixelShader(_device, probe.Code))
+            foreach (float carried in new[] { 1f, 0f })
+            {
+                var test = new Case { Falling = Materials.Snow, Snow = carried, Falls = carried, SnowLine = 600f };
+                SetWeather(test);
+                MakeRecord(test);
+                Give(_frameBuffer, MakeFrameConstants(test, Views[0]));
+                Give(_extraBuffer, MakeConstants(test, Views[0]));
+                Pass(ps, new[] { _made[0] });
+                _context.Rasterizer.SetViewport(0, 0, 4, 1);
+                Reads(current, test);
+                _context.Draw(3, 0);
+                float[] p = ReadFloats(_made[0]);
+                bool match = p[0] == 0f && p[1] == 0f && p[2] == 0f && p[4] > 0.99f && p[5] > 0.99f
+                    && p[8] == 0f && (carried > 0f ? p[12] > 0.5f : p[12] == 0f);
+                said.AppendFormat(CultureInfo.InvariantCulture,
+                    "  foliage, carried {0}, valley {1:F2}, loose {2:F2}, mountain {3:F2}, underside {4:F2}, hull {5:F2} {6}",
+                    carried, p[0], p[2], p[4], p[8], p[12], match ? "OK" : "FAILED").AppendLine();
+                ok &= match;
+            }
+            return ok;
+        }
+
         private static float[] ReadFloats(Target target)
         {
             var read = new float[Wide * Tall * 4];
@@ -1426,13 +1463,25 @@ namespace WeatherSurfaces
                     }
                 }
 
+                bool probeFoliage = string.IsNullOrEmpty(only) || string.Equals(only, "foliage", StringComparison.OrdinalIgnoreCase);
+                if (probeFoliage)
+                {
+                    Settings.Restore(builtIn);
+                    Settings.Restore(settings);
+                    if (!Foliage(stub, overlay, one_, said))
+                    {
+                        Settings.Restore(builtIn);
+                        return said.ToString();
+                    }
+                }
+
                 if (hardware && string.IsNullOrEmpty(only))
                     SayTimes(said, one_, other, settings);
                 Settings.Restore(builtIn);
                 said.AppendLine("  " + drawn + " scenes drawn" + (other != null ? " twice and compared" : "") + " in " + watch.Elapsed.TotalSeconds.ToString("0.0", CultureInfo.InvariantCulture) + " s, on " + Card());
-                if (other != null)
+                if (other != null && compared > 0)
                     said.AppendLine(failed == 0 ? "All " + compared + " scenes that must not change are the same." : failed + " of the " + compared + " scenes that must not change are DIFFERENT.");
-                passed = failed == 0 && drawn > 0;
+                passed = failed == 0 && (drawn > 0 || probeFoliage);
                 return said.ToString();
             }
             catch (Exception ex)

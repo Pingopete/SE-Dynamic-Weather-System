@@ -261,7 +261,8 @@ static const bool WS_SKINNED = false;
 //   shelter.y = 1 when inside a mapped grid
 //   shelter.z = 1 when the surface is part of a window pane (its far side shows through)
 //   most      = the deepest side of the same record, for each of the three
-float3 WS_Lookup(float3 camRel, float3 n, float3 geomN, float probe, bool terrain, bool shelterOn, out float3 shelter, out float3 most);
+//   owned     = this point is inside a tracked object's bounds
+float3 WS_Lookup(float3 camRel, float3 n, float3 geomN, float probe, bool terrain, bool shelterOn, out float3 shelter, out float3 most, out bool owned);
 
 // Which way is up on the planet's ground at a place. The one the game gives (WS_UP) is up where the camera is, and the
 // ground goes by its own: a kilometre off on a planet of ten it is already six degrees out, which is more than a puddle may
@@ -435,7 +436,7 @@ float2 WS_Holds(float3 camRel, float3 geomN)
     return saturate((dot(geomN, WS_UpAt(camRel)) - ws_slopes.xz) * ws_slopes.yw);
 }
 
-float3 WS_Lookup(float3 camRel, float3 n, float3 geomN, float probe, bool terrain, bool shelterOn, out float3 shelter, out float3 most)
+float3 WS_Lookup(float3 camRel, float3 n, float3 geomN, float probe, bool terrain, bool shelterOn, out float3 shelter, out float3 most, out bool owned)
 {
     shelter = float3(0, 0, 0);
     WS_onlyCovered = 1.0;
@@ -452,7 +453,7 @@ float3 WS_Lookup(float3 camRel, float3 n, float3 geomN, float probe, bool terrai
     // ship parked in a hangar, the answer then came from a grid that knows nothing of the room:
     // a screen on a subgrid indoors was rained on, and a pane of the base inside a subgrid's box
     // was not known to be a pane.)
-    bool owned = false;
+    owned = false;
 
     [loop]
     for (int i = 0; i < count; i++)
@@ -604,7 +605,8 @@ void WS_Amount(float3 camRel, float3 n, float3 geomN, bool terrain, out float3 l
     [branch]
     if (fed)
     {
-        laid = WS_Lookup(camRel, n, geomN, tProbe, terrain, shelterOn, shelter, most);
+        bool owned;
+        laid = WS_Lookup(camRel, n, geomN, tProbe, terrain, shelterOn, shelter, most, owned);
         loose = ws_loose.yz;
 
         // The ground is as the planet's record has it, place by place: wet where a shower has passed and dry beside it,
@@ -624,6 +626,22 @@ void WS_Amount(float3 camRel, float3 n, float3 geomN, bool terrain, out float3 l
             laid = float3(WS_landNow.x * share, 0.0, 0.0);
             most = float3(WS_landNow.x, 0.0, 0.0);
         }
+#ifdef WS_OPAQUE_PASS
+        // Trees and shrubs have no tracked accumulation. Slot zero follows the camera and
+        // can still be snowbound after a flight into the desert. Use the planet's record at
+        // this leaf or branch instead. Keep the upward side's squared weight (WS_SideBlend).
+        else if (!owned && !WS_SKINNED && ws_planet.w > 0.0)
+        {
+            float snow = 0.0;
+            [branch]
+            if (distance(camRel, ws_planet.xyz) < ws_planet.w)
+                snow = WS_Landed(camRel).y;
+            float facingUp = saturate(dot(n, WS_UpAt(camRel)));
+            most.y = snow;
+            laid.y = snow * facingUp * facingUp;
+            loose.x = min(loose.x, snow);
+        }
+#endif
     }
     else
     {

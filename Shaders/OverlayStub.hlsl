@@ -233,6 +233,27 @@ struct StubKept
 
 #if defined(STUB_KIND)
 
+#ifdef STUB_FOLIAGE
+// Two untracked surfaces below and above the same snow line, a downward
+// facing branch, and a tracked hull whose snow must stay on the ship.
+float4 PSFoliage(float4 at : SV_Position) : SV_Target
+{
+    StubBegin();
+    float3 up = stub_up.xyz;
+    float3 p = ws_planet.xyz + up * (stub_up.w + (at.x < 1 ? 100 : 1200));
+    float3 n = at.x > 2 ? -up : up;
+    if (at.x > 3)
+    {
+        p = stub_ship[3].xyz;
+        n = stub_ship[1].xyz;
+    }
+    float3 laid, most, shelter;
+    float2 loose;
+    WS_Amount(p, n, n, false, laid, most, loose, shelter);
+    return float4(laid.y, most.y, loose.x, shelter.x);
+}
+#endif
+
 StubKept PSSolid(float4 at : SV_Position)
 {
     StubBegin();
