@@ -24,12 +24,13 @@ namespace WeatherSurfaces
 
         internal static bool ClockJump(double elapsed) => elapsed < 0.0 || elapsed > 600.0;
 
+        // Squared chord for half a degree, as for the far cloud pictures.
+        internal static bool Matches(Vector3 a, Vector3 b) => (a - b).LengthSquared() <= 0.000076154f;
+
         public bool Begin(Vector4 sun, double clock, bool fresh)
         {
             var current = new Vector3(sun.X, sun.Y, sun.Z);
-            // Squared chord for half a degree, as for the far cloud pictures.
-            bool jumped = (current - _previous).LengthSquared() > 0.000076154f
-                || ClockJump(clock - _clock);
+            bool jumped = !Matches(current, _previous) || ClockJump(clock - _clock);
             _previous = current;
             _clock = clock;
             if (!fresh && (!jumped || _restarted)) return false;
@@ -70,6 +71,7 @@ namespace WeatherSurfaces
         private struct Frame
         {
             public Vector3 Middle, East, North;     // its middle (a way out from the planet's middle) and its own axes
+            public Vector3 Sun;                    // direction used to draw all rows
             public Vector2 Drift;                   // how far the wind has carried its places from where they were laid out, metres along its axes
             public float Half, Key;                 // half its width, metres; the radius the light is taken at
             public bool Good;
@@ -92,7 +94,6 @@ namespace WeatherSurfaces
         private static int _working = -1, _row, _turn;
         private static CloudSun _sun;
         private static double _clock = double.NaN;
-        private static bool _any;
 
         private static string Text => Sky.NewText + "\n" + ShaderText.Get("CloudShade.hlsl");
 
@@ -124,7 +125,7 @@ namespace WeatherSurfaces
                 if (!Advance(view, all))
                 {
                     // ShadeFar gives the light volume full weight while scrubbing.
-                    PutRead(context, radius, big);
+                    PutRead(context, radius, big, sun);
                     return;
                 }
 
@@ -145,7 +146,7 @@ namespace WeatherSurfaces
                         Finish(context);
                 }
 
-                PutRead(context, radius, big);
+                PutRead(context, radius, big, sun);
             }
         }
 
@@ -162,7 +163,6 @@ namespace WeatherSurfaces
                 Array.Clear(Shown, 0, Maps);
                 Array.Clear(Work, 0, Maps);
                 _working = -1;
-                _any = false;
                 return all;
             }
             for (int k = 0; k < Maps; k++)
@@ -239,6 +239,7 @@ namespace WeatherSurfaces
 
             f.Half = half;
             f.Key = key;
+            f.Sun = _sun.Direction;
             f.Good = true;
             Work[k] = f;
             _working = k;
@@ -250,7 +251,7 @@ namespace WeatherSurfaces
             Frame f = Work[_working];
             var data = new WorkData
             {
-                Sun = new Vector4(_sun.Direction, 0f),
+                Sun = new Vector4(f.Sun, 0f),
                 E = new Vector4(f.East, f.Half),
                 N = new Vector4(f.North, 2f * f.Half / Texels),
                 C = new Vector4(f.Middle, f.Key),
@@ -280,22 +281,27 @@ namespace WeatherSurfaces
             Shown[_working] = Work[_working];
             Work[_working].Good = false;
             _working = -1;
-            _any = true;
         }
 
-        private static void PutRead(DeviceContext context, float radius, float big)
+        private static void PutRead(DeviceContext context, float radius, float big, Vector4 sun)
         {
+            var current = new Vector3(sun.X, sun.Y, sun.Z);
+            bool any = false;
             for (int k = 0; k < Maps; k++)
             {
                 Frame f = Shown[k];
-                Read[k] = new Vector4(f.East, f.Good ? f.Half : 0f);
+                // Each scale is refreshed in turn. Hide old shadows after the sun
+                // moves, without resetting the schedule when the sun keeps moving.
+                bool use = f.Good && CloudSun.Matches(f.Sun, current);
+                any |= use;
+                Read[k] = new Vector4(f.East, use ? f.Half : 0f);
                 Read[Maps + k] = new Vector4(f.North, 2f * f.Half / Texels);
                 Read[2 * Maps + k] = new Vector4(f.Middle, f.Key);
                 Read[3 * Maps + k] = new Vector4(f.Drift.X, f.Drift.Y, radius, Copies - 1);
             }
 
             // (It takes over from the light volume between 4 and 6 km from under the camera where the weather is as deep as the stock planet's: the volume's cells are some hundred metres wide there.)
-            Read[4 * Maps] = new Vector4(4000f * big, 6000f * big, _any ? 1f : 0f, 0f);
+            Read[4 * Maps] = new Vector4(4000f * big, 6000f * big, any ? 1f : 0f, 0f);
             fixed (Vector4* p = Read)
                 context.UpdateSubresource(new DataBox((IntPtr)p), _read);
         }
@@ -369,7 +375,6 @@ namespace WeatherSurfaces
             _working = -1;
             _row = 0;
             _clock = double.NaN;
-            _any = false;
             Dispose(ref _workTarget); Dispose(ref _workView); Dispose(ref _work);
             Dispose(ref _shownView); Dispose(ref _shown);
             Dispose(ref _ps); Dispose(ref _read); Dispose(ref _workData);

@@ -172,6 +172,11 @@ void CSCheck(uint3 id : SV_DispatchThreadID)
 
         private static bool CheckSun()
         {
+            // A slow sweep can invalidate an old map even when the individual
+            // steps are small. Check the limit against the captured direction.
+            Vector3 held = new Vector3(0f, 1f, 0f);
+            if (!CloudSun.Matches(held, new Vector3(0.008f, 0.999968f, 0f))
+                || CloudSun.Matches(held, new Vector3(0.009f, 0.9999595f, 0f))) return false;
             foreach (int steps in new[] { 8, 64 })
             {
                 var build = new CloudSun();
