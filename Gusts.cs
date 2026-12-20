@@ -11,7 +11,7 @@ namespace WeatherSurfaces
         public const double Wrap = 4096.0;
         private static readonly object Gate = new object();
         private static Vector3D _drift;
-        private static double _clock;
+        private static double _clock, _elapsed;
         private static long _planet;
         private static bool _modelClock;
         private static long _last;
@@ -38,12 +38,16 @@ namespace WeatherSurfaces
             _modelClock = model;
             _clock = clock;
             _planet = planet;
-            if (seconds > 0.0 && seconds < double.PositiveInfinity && wind.LengthSquared() < float.PositiveInfinity && !WeatherState.Held)
-                lock (Gate)
-                    _drift += (Vector3D)wind * seconds;
-
             Natural = Forcing(Planets.AirHere, Sky.NewHere);
-            Strength = MathHelper.Clamp(WeatherState.Gustiness, 0f, 2f) * Natural;
+            lock (Gate)
+            {
+                if (seconds > 0.0 && seconds < double.PositiveInfinity && wind.LengthSquared() < float.PositiveInfinity && !WeatherState.Held)
+                {
+                    _drift += (Vector3D)wind * seconds;
+                    _elapsed += seconds;
+                }
+                Strength = MathHelper.Clamp(WeatherState.Gustiness, 0f, 2f) * Natural;
+            }
             Here = Strength > 0f ? At(camera) : 0f;
         }
 
@@ -71,7 +75,20 @@ namespace WeatherSurfaces
             return Signal(Wrapped(place - drift, Wrap));
         }
 
-        public static float Speed(float steady, float signal) => steady * Math.Max(0.1f, 1f + Strength * signal);
+        // The ground worker follows the same displacement as grass and billows,
+        // including pauses and wind changes between successive ground updates.
+        internal static Vector3D Travel(out double seconds, out float strength)
+        {
+            lock (Gate)
+            {
+                strength = Strength;
+                seconds = _elapsed;
+                return _drift;
+            }
+        }
+
+        public static float Speed(float steady, float signal) => Speed(steady, signal, Strength);
+        internal static float Speed(float steady, float signal, float strength) => steady * Math.Max(0.1f, 1f + strength * signal);
 
         // Match WsGustSignal in Gusts.hlsli. Only the material uses the
         // smaller 16 m and 4 m billows. They never add force to the wind.

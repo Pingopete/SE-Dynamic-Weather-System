@@ -334,8 +334,10 @@ namespace WeatherSurfaces
 
                 // (And the ground close round the camera, in detail: for what lies on it. It is this planet's ground, so not from a
                 // moon or a planet without air, where the ground close by is another's and nothing blows over it.)
-                if (Planets.Now.Bare == null)
+                if (Planets.Now.Bare == null && NearGround.InReach(Vector3D.DistanceSquared(camera, middle), sky.MaxRadius))
                     NearGround.Update(planet, middle, camera);
+                else
+                    NearGround.Reset();
 
                 // (And what the ground of the whole planet is like, which the model goes by: Survey.cs. Its turn at the detail is after the first reading.)
                 GroundSurvey.Update(planet, model._started);
@@ -455,6 +457,7 @@ namespace WeatherSurfaces
 
         private static void Stop(string status)
         {
+            NearGround.Reset();
             // (The stepping thread is told to end before the world is given its weather to keep. While a weather is run in, that thread
             // takes the lock round its steps again as soon as it has let go of it, and the game waited a tenth of a second and more for its turn.)
             WeatherMap model = _now;

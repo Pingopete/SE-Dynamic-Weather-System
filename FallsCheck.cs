@@ -618,15 +618,22 @@ namespace WeatherSurfaces
                 Judge(NearGround.Holds(0, 0, 0, 0) == 1f && NearGround.Holds(0, 100, 0, 0) == 0f
                     && NearGround.Holds(0, 0, NearGround.Unknown, 0) == 0f,
                     "level ground holds snow while cliffs and unsurveyed slopes cannot supply it");
+                Judge(NearGround.InReach(61199.0 * 61199.0, 60000f) && !NearGround.InReach(66000.0 * 66000.0, 60000f)
+                    && NearGround.Holds(-6500, -6500, -6500, -6500) == 1f,
+                    "the survey starts before descent reaches the layer, skips orbit and recognizes measured valleys");
+                Judge(NearGround.Supply(0.1f, 0.1f, 1f) == 0f && NearGround.Supply(1f, 0.1f, 1f) == 0.25f
+                    && NearGround.Supply(1f, 1f, 0.1f) == 0f && NearGround.Supply(1f, 0f, 1f) == 0f,
+                    "a trace of fresh powder can lift on deep cover but not on bare ground or a steep slope");
                 var grid = new Vector2[NearGround.Side * NearGround.Side];
                 for (int y = 0; y < NearGround.Side; y++)
                     grid[y * NearGround.Side + NearGround.Side / 2].Y = 1f;
                 Vector3 half = Vector3.Right * (NearGround.Cell * 0.5f);
-                Judge(NearGround.LooseAt(grid, half, Vector3.Right, Vector3.Up) == 1f
-                    && NearGround.LooseAt(grid, -half, Vector3.Right, Vector3.Up) == 0f
-                    && NearGround.LooseAt(grid, Vector3.Zero, Vector3.Right, Vector3.Up) == 0.5f
-                    && NearGround.LooseAt(grid, half * 3f, Vector3.Right, Vector3.Up) == 0f,
+                Judge(NearGround.Sample(grid, half, Vector3.Right, Vector3.Up).Y == 1f
+                    && NearGround.Sample(grid, -half, Vector3.Right, Vector3.Up).Y == 0f
+                    && NearGround.Sample(grid, Vector3.Zero, Vector3.Right, Vector3.Up).Y == 0.5f
+                    && NearGround.Sample(grid, half * 3f, Vector3.Right, Vector3.Up).Y == 0f,
                     "one snowy column has a smooth edge with bare ground on both sides");
+                CheckTrail(grid);
             }
             finally
             {
@@ -636,6 +643,69 @@ namespace WeatherSurfaces
                 Sky.PretendNewHere(previous);
                 Conditions.Clear();
             }
+        }
+
+        private static void CheckTrail(Vector2[] strip)
+        {
+            const int side = NearGround.Side, centre = (side / 2) * side + side / 2;
+            var trail = new PowderTrail();
+            var picture = new Vector2[strip.Length];
+            var bare = new Vector2[strip.Length];
+            float Sample(Vector2[] ground, int shift, float cells, double clock, float wind = 12.5f)
+            {
+                trail.Step(ground, ground == strip, shift, 0, Vector3.Right, Vector3.Up,
+                    new Vector3D(cells * NearGround.Cell, 0, 0), clock, wind, 7f, 0f, Vector3D.Zero);
+                Array.Copy(ground, picture, ground.Length);
+                trail.AddTo(picture);
+                return picture[centre - shift].Y;
+            }
+
+            Sample(strip, 0, 0, 0, 1f);
+            Judge(!trail.Active && Sample(bare, 0, 1, 1) == 0f && picture[centre + 1].Y == 0f,
+                "a lull crossing the snow strip leaves no material behind");
+            // At the origin both noise bands give a lull despite possible
+            // strong gusts nearby. New wind downwind cannot lift from bare rock.
+            var spot = new Vector2[strip.Length];
+            spot[centre].Y = 1f;
+            trail.Step(spot, true, 0, 0, Vector3.Right, Vector3.Up, Vector3D.Zero, 1, 8f, 7f, 0.5f,
+                new Vector3D(-NearGround.Cell / 2, -NearGround.Cell / 2, 0));
+            Sample(bare, 0, 1, 2);
+            Judge(!trail.Active && picture[centre + 1].Y == 0f, "a local lull cannot supply a later gust on bare ground");
+            Sample(strip, 0, 0, 2);
+            float at = Sample(strip, 0, 1, 3);
+            float passing = picture[centre + 1].Y;
+            Judge(at == 1f && passing > 0.5f && passing < 0.52f && picture[centre - 1].Y == 0f && strip[centre + 1].Y == 0f,
+                "powder crosses downwind onto bare terrain without depositing there or appearing upwind");
+            Sample(bare, 2, 1, 3);
+            Judge(picture[centre - 1].Y == passing, "a paused puff stays in world space as the ground grid moves");
+            Sample(bare, 2, 2, 4);
+            Judge(picture[centre].Y > 0f && picture[centre].Y < passing,
+                "a detached puff travels and thins after the source is gone");
+            Sample(bare, 2, 7, 9);
+            Judge(!trail.Active && picture[centre + 5].Y == 0f, "an old puff expires across a weather jump");
+            Sample(strip, 0, 0, 10);
+            Sample(bare, 0, -0.5f, 10.5);
+            Judge(Math.Abs(picture[centre].Y - picture[centre - 1].Y) < 0.001f && picture[centre - 1].Y > 0.3f
+                && picture[centre + 1].Y == 0f, "a half-cell westward step interpolates without reversing direction");
+            trail.Clear();
+            Sample(strip, 0, 0, 11);
+            for (int step = 1; step <= 8; step++)
+                Sample(bare, 0, step * 0.25f, 11.0 + step * 0.25);
+            float mass = 0f, moment = 0f;
+            for (int i = 0; i < side; i++)
+            {
+                float carried = picture[side * (side / 2) + i].Y;
+                mass += carried;
+                moment += carried * (i - side / 2);
+            }
+            float distance = moment * NearGround.Cell / Math.Max(mass, 0.001f);
+            Judge(Math.Abs(distance - 25f) < 1.5f, "at quarter-second cadence the visible puff centre travels " + N(distance, "0.00") + " m in two seconds at 12.5 m/s");
+            trail.Clear();
+            Sample(strip, 0, 0, 14);
+            for (int j = 0; j < side; j++)
+                bare[j * side + side / 2 - 1].X = NearGround.Unknown;
+            Sample(bare, 0, -1, 15);
+            Judge(picture[centre - 1].Y == 0f && !trail.Active, "unknown terrain cannot receive or relay a puff");
         }
 
         private static void Mixed()

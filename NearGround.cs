@@ -22,7 +22,9 @@ namespace WeatherSurfaces
     {
         public const int Side = 96;
         public const float Cell = 12.5f;
-        public const float Unknown = -10000f;
+        // Distinct from measured valleys, including those over 5 km below
+        // the survey plane. Remain finite under bilinear interpolation.
+        public const float Unknown = -1e8f;
         private const int PerUpdate = 160;
 
         private static readonly object Gate = new object();
@@ -30,6 +32,7 @@ namespace WeatherSurfaces
         private static readonly Vector2 Empty = new Vector2(Unknown, 0f);
         private static readonly Vector2[] High = new Vector2[Side * Side];
         private static readonly Vector2[] Spare = new Vector2[Side * Side];
+        private static readonly PowderTrail Trail = new PowderTrail();
         private static long _planet, _picture;
         private static int _loose, _nextCover, _remaining;
         private static Vector3D _anchor;
@@ -42,6 +45,8 @@ namespace WeatherSurfaces
         {
             lock (Gate)
             {
+                if (!_laid)
+                    return;
                 _laid = false;
                 _version++;
             }
@@ -50,13 +55,24 @@ namespace WeatherSurfaces
         private const int Again = 4;       // how many places already known are asked about again each update
         private static bool _allKnown;
 
+        // At most half a grid of ground can be visible in the drifting layer.
+        // Start filling a whole grid out so descent has time to populate it.
+        internal static bool InReach(double distanceSquared, float maxRadius)
+        {
+            double outer = (double)maxRadius + Side * Cell;
+            return distanceSquared <= outer * outer;
+        }
+
         /// <summary>Each game update: keeps the square under the camera and asks the game about some more of it.</summary>
         public static void Update(MyPlanet planet, Vector3D middle, Vector3D camera)
         {
             try
             {
-                if (planet == null || WeatherState.SnowDrift <= 0.001f)
+                if (planet == null || !WeatherState.TerrainEnabled || WeatherState.SnowDrift <= 0.001f)
+                {
+                    Reset();
                     return;
+                }
 
                 lock (Gate)
                 {
@@ -73,6 +89,7 @@ namespace WeatherSurfaces
                         _cx = _cy = 0;
                         _planet = planet.EntityId;
                         _next = _loose = _nextCover = 0;
+                        Trail.Clear();
                         _remaining = High.Length;
                         for (int n = 0; n < High.Length; n++)
                             High[n] = Empty;
@@ -147,6 +164,14 @@ namespace WeatherSurfaces
                     if (changed)
                         _remaining = High.Length;
                     changed |= RefreshSnow(middle);
+                    if (_loose > 0 || Trail.Active)
+                    {
+                        Vector3D drift = Gusts.Travel(out double seconds, out float strength);
+                        Resolved use = Resolved.Now;
+                        float wind = Materials.Now.SnowBlows ? WeatherState.WindSpeedSteady * use.SnowDriftLikely : 0f;
+                        changed |= Trail.Step(High, _loose > 0, _cx, _cy, _east, _north, drift, seconds,
+                            wind, use.SnowDriftWind, strength, _anchor);
+                    }
                     if (changed)
                         _version++;     // (only then: the drawing sends the whole square to the card again each time this moves on)
                 }
@@ -170,6 +195,14 @@ namespace WeatherSurfaces
             float up = 1f / (float)Math.Sqrt(1f + dx * dx + dy * dy);
             Material snow = Materials.Snow;
             return MathHelper.Clamp((up - snow.SlopeNone) / (snow.SlopeFull - snow.SlopeNone), 0f, 1f);
+        }
+
+        // Limit pickup by visible coverage at the scale of a survey cell.
+        // WS_Layer uses this same average across the smaller surface patches.
+        internal static float Supply(float snow, float powder, float holds)
+        {
+            float t = MathHelper.Clamp((snow * holds - 0.2f) / (0.62f - 0.2f), 0f, 1f);
+            return Math.Min(t * t * (3f - 2f * t), powder * holds * 2.5f);
         }
 
         private static bool RefreshSnow(Vector3D middle)
@@ -209,7 +242,7 @@ namespace WeatherSurfaces
                         {
                             float height = (float)(_level - record.By.LowRadius) + High[n].X;
                             Lying cover = GroundRecord.At(record, (Vector3)(Place(n) - middle), height);
-                            loose = Math.Min(1f, cover.LooseSnow * holds * 2.5f);
+                            loose = Supply(cover.Snow, cover.LooseSnow, holds);
                         }
                     }
 
@@ -232,17 +265,17 @@ namespace WeatherSurfaces
 
         // Sample the uploaded grid as OverGround does. The visor and local
         // deposition must see the same slope and supply as the visible flakes.
-        internal static float LooseAt(Vector2[] grid, Vector3 offset, Vector3 east, Vector3 north)
+        internal static Vector2 Sample(Vector2[] grid, Vector3 offset, Vector3 east, Vector3 north)
         {
             float x = Vector3.Dot(offset, east) / Cell + (Side - 1) * 0.5f;
             float y = Vector3.Dot(offset, north) / Cell + (Side - 1) * 0.5f;
             if (!(x >= 0f && x < Side - 1 && y >= 0f && y < Side - 1))
-                return 0f;
+                return Empty;
             int n = (int)x + (int)y * Side;
             float u = x - (int)x, v = y - (int)y;
             Vector2 sample = Vector2.Lerp(Vector2.Lerp(grid[n], grid[n + 1], u),
                 Vector2.Lerp(grid[n + Side], grid[n + Side + 1], u), v);
-            return sample.X < -3000f ? 0f : sample.Y;
+            return sample.X < -3000f ? Empty : sample;
         }
 
         /// <summary>
@@ -257,12 +290,13 @@ namespace WeatherSurfaces
                 east = _east;
                 north = _north;
                 level = (float)_level;
-                loose = _laid && _loose > 0;
+                loose = _laid && (_loose > 0 || Trail.Active);
                 if (!_laid)
                     return false;
                 if (version != _version)
                 {
                     Array.Copy(High, into, High.Length);
+                    Trail.AddTo(into);
                     version = _version;
                 }
 

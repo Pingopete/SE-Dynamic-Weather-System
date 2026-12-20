@@ -4960,8 +4960,10 @@ float4 PSVolumeCopy(VOut i) : SV_Target
                     PixelStatus = "one pixel in " + (scale * scale) + " walked each frame" + (evenly ? "" : " (the screen does not divide evenly by " + scale + ")");
                 // (The ground round the camera, as the game has it: for the blown snow to lie on.)
                 bool nearKnown = NearGround.Read(NearHigh, ref _nearVersion, out Vector3D nearMiddle, out Vector3 nearEast, out Vector3 nearNorth, out float nearLevel, out bool hasLooseSnow) && _near != null;
-                NoteDrift((float)Math.Min(passed, 0.1), nearKnown && hasLooseSnow
-                    ? NearGround.LooseAt(NearHigh, (Vector3)(camera - nearMiddle), nearEast, nearNorth) : 0f);
+                VRageMath.Vector2 surface = nearKnown && hasLooseSnow
+                    ? NearGround.Sample(NearHigh, (Vector3)(camera - nearMiddle), nearEast, nearNorth) : VRageMath.Vector2.Zero;
+                float above = surface.Y > 0f ? Math.Max(0f, (float)((camera - centre).Length() - nearLevel) - surface.X) : 0f;
+                NoteDrift((float)Math.Min(passed, 0.1), surface.Y, above);
                 if (nearKnown && _nearVersion != _nearSent)
                 {
                     _context.UpdateSubresource(NearHigh, _near, 0, NearGround.Side * 8);
@@ -4974,7 +4976,9 @@ float4 PSVolumeCopy(VOut i) : SV_Target
                 bool mapped = maps != null && mapSettings != null && !maps.IsDisposed && !mapSettings.IsDisposed && !MoonShadow.Holds;
                 Constants data = FrameConstants(centre, camera, groundRadius, topRadius, sun, view, projection, true, scale, turn, nudgeX, nudgeY, smallWide, smallTall, moved, stirred, shaded, cloud, mapped,
                     nearKnown, nearMiddle, nearEast, nearNorth, nearLevel);
-                if (!nearKnown || !hasLooseSnow)
+                // Skip the extra flake lookups too when even the strongest gust
+                // cannot lift snow. Dust can still use the terrain heights.
+                if (!nearKnown || !hasLooseSnow || data.DriftMore.Y * data.DriftMore.Z * (1f + data.Gusty.W) <= data.Drifty.Z)
                     data.Drifty.X = 0f;
 
                 // (With the timings, what they are timings of: the same view at another size or with other settings costs another amount.)
@@ -5823,7 +5827,7 @@ float4 PSVolumeCopy(VOut i) : SV_Target
         public static float DriftHere => Planets.AirHere ? _driftHere : 0f;
         private static float _driftHere;
 
-        private static void NoteDrift(float seconds, float lying)
+        private static void NoteDrift(float seconds, float lying, float above)
         {
             Resolved use = Resolved.Now;
             float now = 0f;
@@ -5835,13 +5839,13 @@ float4 PSVolumeCopy(VOut i) : SV_Target
                 {
                     float likely = use.SnowDriftLikely;
                     float blows = Math.Max(WeatherState.WindSpeedSteady, 0f) * likely, begins = use.SnowDriftWind;
-                    Vector3D ground = ShelterFeed.CameraNow - (Vector3D)WeatherState.Up * Math.Max(WeatherState.OverGround, 0f);
+                    Vector3D ground = ShelterFeed.CameraNow - (Vector3D)WeatherState.Up * above;
                     Vector3 set = Gusts.Wrapped(ground, Gusts.Wrap) - Gusts.DriftWrapped(Gusts.Wrap);
                     float speed = Gusts.Speed(blows, Gusts.Signal(set));
                     float rises = Sat((speed - begins) / Math.Max(begins * 0.8f, 2f));
                     float lifts = rises * rises * (3f - 2f * rises) * lying;
                     float deep = use.SnowDriftHeight * (0.45f + 1.1f * lifts);
-                    float high = Math.Max(WeatherState.OverGround, 0f) / Math.Max(deep, 0.1f);
+                    float high = above / Math.Max(deep, 0.1f);
                     if (lifts > 0.01f && high < 1f)
                     {
                         float billow = Gusts.Billow(set);
