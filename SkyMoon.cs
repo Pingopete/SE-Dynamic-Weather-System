@@ -98,7 +98,6 @@ namespace WeatherSurfaces
             DeviceContext context = _shadeContext;
             try
             {
-                GpuTime.Open(context);
                 context.UpdateSubresource(ref data, _shadeConstants);
                 context.InputAssembler.PrimitiveTopology = PrimitiveTopology.TriangleList;
                 context.InputAssembler.InputLayout = null;
@@ -124,10 +123,13 @@ namespace WeatherSurfaces
                 CloudMaps.Bind(stage);      // (as the last frame's drawing left them)
                 stage.Set(_moonCloudShader);
                 context.Draw(3, 0);
-                GpuTime.Close(context, "cloud and hills before the moon");
                 context.ClearState();
                 using (CommandList commands = context.FinishCommandList(false))
+                {
+                    GpuTime.Open(game);
                     game.ExecuteCommandList(commands, true);
+                    GpuTime.Close(game, "cloud and hills before the moon");
+                }
             }
             catch
             {

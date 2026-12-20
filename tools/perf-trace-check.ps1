@@ -37,7 +37,10 @@ try {
         foreach ($g in $gpu) {
             $parts = @($detail | Where-Object frame -eq $g.frame)
             $windows = @($rows | Where-Object { $_.kind -eq 'window' -and $_.frame -eq $g.frame })
-            if ($windows.Count -ne 2 -or $windows[0].name -ne 'frame start to after test' -or $windows[1].name -ne 'after test to next frame') { throw 'Wrong GPU window attribution' }
+            $expected = if (([long]$g.frame - $base - 1) % 5 -eq 0) {
+                'frame start to before test|before test to after test|after test to next frame'
+            } else { 'frame start to after test|after test to next frame' }
+            if (($windows.name -join '|') -ne $expected) { throw "Wrong GPU window attribution at $($g.frame)" }
             if ([long]$g.frame -le $base -or [long]$g.frame -gt ($base + 24)) { throw 'Wrong GPU source frame' }
             if ($parts.Count -ne 2 -or [Math]::Abs([double]$g.a - [double]$parts[0].a - [double]$parts[1].a) -gt 0.0002) { throw 'Subpass totals disagree' }
         }

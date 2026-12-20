@@ -483,7 +483,6 @@ namespace WeatherSurfaces
             };
 
             DeviceContext context = _context;
-            GpuTime.Open(context);
             context.UpdateSubresource(ref data, _constants);
             context.InputAssembler.PrimitiveTopology = PrimitiveTopology.TriangleList;
             context.InputAssembler.InputLayout = null;
@@ -517,10 +516,13 @@ namespace WeatherSurfaces
             stage.SetShaderResource(3, _rawView);
             stage.Set(_layShader);
             context.Draw(3, 0);
-            GpuTime.Close(context, "shadows by moonlight");
             context.ClearState();
             using (CommandList commands = context.FinishCommandList(false))
+            {
+                GpuTime.Open(game);
                 game.ExecuteCommandList(commands, true);
+                GpuTime.Close(game, "shadows by moonlight");
+            }
 
             _said = !now.Holds ? "by a walk to the moon (the sun still reaches things near by)" : now.Maps > 0.99f ? "from the game's own shadow maps" : "going over to the game's own shadow maps";
             return _moonView;

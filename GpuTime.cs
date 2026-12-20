@@ -29,12 +29,17 @@ namespace WeatherSurfaces
         private sealed class Frame
         {
             public readonly Query[] At = new Query[Marks];
+            // A deferred pass can leave an unanswered query in its slot. Keep the
+            // stage boundaries in a separate pool so changing passes cannot move
+            // the next frame's sky or shadow boundary onto that same query.
+            public readonly Query[] Stages = new Query[12];
+            public readonly Query[] Submitted = new Query[Marks];
             public readonly string[] Name = new string[Marks];
             public readonly long[] Times = new long[Marks], Source = new long[Marks];
             public readonly bool[] Detail = new bool[Marks];
             public readonly string[] Window = new string[Marks];
             public Query Whole;
-            public int Count;
+            public int Count, StageCount;
             public bool Asked;
         }
 
@@ -86,6 +91,8 @@ namespace WeatherSurfaces
                             Ring[f] = new Frame { Whole = new Query(device, new QueryDescription { Type = QueryType.TimestampDisjoint }) };
                             for (int m = 0; m < Marks; m++)
                                 Ring[f].At[m] = new Query(device, new QueryDescription { Type = QueryType.Timestamp });
+                            for (int m = 0; m < Ring[f].Stages.Length; m++)
+                                Ring[f].Stages[m] = new Query(device, new QueryDescription { Type = QueryType.Timestamp });
                         }
 
                         _now = -1;
@@ -108,6 +115,7 @@ namespace WeatherSurfaces
                         Read(immediate, old);
                     old.Asked = false;
                     old.Count = 0;
+                    old.StageCount = 0;
                     _now = next;
                     immediate.Begin(old.Whole);
                     Boundary(immediate, "frame start");
@@ -179,7 +187,7 @@ namespace WeatherSurfaces
             var times = frame.Times;
             for (int m = 0; m < frame.Count; m++)
             {
-                if (!immediate.GetData(frame.At[m], AsynchronousFlags.DoNotFlush, out long at))
+                if (!immediate.GetData(frame.Submitted[m], AsynchronousFlags.DoNotFlush, out long at))
                 {
                     _notMark++;
                     _notMarkName = frame.Window[m] ?? frame.Name[m] ?? (m + 1 < frame.Count ? frame.Name[m + 1] : "a start");
@@ -193,13 +201,15 @@ namespace WeatherSurfaces
             // Extra timestamps partition a parent. Preserve the original endpoints for the
             // ten-second totals, even if an intermediate timestamp is missing.
             // Immediate-context boundaries bracket the game's work too. Never add
-            // them to plugin totals. A missing mark leaves both neighbours unknown.
-            int boundary = frame.Window[0] == null ? -1 : 0;
+            // them to plugin totals. Span missing boundaries with the actual
+            // endpoint names, leaving the narrower intervals unknown.
+            int boundary = frame.Window[0] == null || times[0] == 0 ? -1 : 0;
             int parent = 0;
             for (int m = 1; m < frame.Count; m++)
             {
                 if (frame.Window[m] != null)
                 {
+                    if (times[m] == 0) continue;
                     if (PerfTrace.On && boundary >= 0)
                         Record(frame, boundary, m, whole.Frequency, "window", frame.Window[boundary] + " to " + frame.Window[m]);
                     boundary = m;
@@ -278,7 +288,7 @@ namespace WeatherSurfaces
                     if (_now < 0)
                         return;
                     Frame frame = Ring[_now];
-                    if (frame.Count >= Marks)
+                    if (frame.Count >= Marks || (window != null && frame.StageCount >= frame.Stages.Length))
                     {
                         PerfTrace.Put("missing", "GPU timestamp limit");
                         return;
@@ -287,7 +297,9 @@ namespace WeatherSurfaces
                     frame.Window[frame.Count] = window;
                     frame.Detail[frame.Count] = detail;
                     frame.Name[frame.Count] = name;
-                    context.End(frame.At[frame.Count]);
+                    Query query = window == null ? frame.At[frame.Count] : frame.Stages[frame.StageCount++];
+                    frame.Submitted[frame.Count] = query;
+                    context.End(query);
                     frame.Count++;
                 }
             }
@@ -318,6 +330,8 @@ namespace WeatherSurfaces
                 {
                     if (PerfTrace.On) PerfTrace.Next(Perf.Now(), 0, 0);
                     NewFrame(device);
+                    // A multiple of five shifts these slots on reuse of the six-frame ring.
+                    if (n % 5 == 0) Boundary(device.ImmediateContext, "before test");
                     Open(context);
                     context.ClearRenderTargetView(target, new SharpDX.Mathematics.Interop.RawColor4(1, 0, 0, 1));
                     Detail(context, "test subpass");
@@ -441,6 +455,8 @@ namespace WeatherSurfaces
                     {
                         Ring[f].Whole?.Dispose();
                         foreach (Query one in Ring[f].At)
+                            one?.Dispose();
+                        foreach (Query one in Ring[f].Stages)
                             one?.Dispose();
                     }
                     catch

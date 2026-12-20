@@ -215,6 +215,7 @@ namespace WeatherSurfaces
                     return;
 
                 // (Before the cloud's shadow: while the maps are the moon's it writes the picture of where the sun reaches anew.)
+                GpuTime.Boundary(context, "lighting start");
                 MoonShadow.Draw(ShelterFeed.CurrentDevice(), context, mask, view, projection);
                 Sky.Shadow(ShelterFeed.CurrentDevice(), context, mask, view, projection);
                 if (!_told)
