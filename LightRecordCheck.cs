@@ -159,17 +159,25 @@ namespace WeatherSurfaces
                     }
 
                     Judge(apart < 0.03, "the processor's copy says what the card's table says: " + Asked + " places, " + N(apart * 100.0, "0.00") + " % apart at the most (height " + N(30.0 * Math.Pow((apartAt / 4 % Asked + 0.5) / Asked, 2), "0.0") + " depths, sun " + N(Math.Asin(MathHelper.Clamp(card[apartAt + 3], -1f, 1f)) * 180.0 / Math.PI, "0") + ", slice " + apartAt / 4 / Asked + ")");
-                    // Ask the actual opaque helper at the same places with two eye offsets, including the
+                    // Ask the actual opaque helper at the same places with five eye offsets, including the
                     // old 1.5-4.5 km tint band. A dark camera must not extinguish a sunlit surface.
                     string surfaceSource = ShaderText.Get("WorldSun.hlsli") + ShaderText.Get("SurfaceSun.hlsli") + @"
 float4 SurfaceProbe(float4 screen : SV_Position) : SV_Target
 {
     float u = screen.x / 256.0, up = cos(3.14159265 * frac(u * 16.0)), h = 30.0 * u * u;
     float3 rel = float3(up, sqrt(max(1.0 - up * up, 0.0)), 0.0) * (60000.0 + h * 1200.0);
+    // Simulate the vertex shader flattening a summit towards average radius.
+    // A grid standing beside it stays at the same physical height.
+    if (screen.y >= 2.0)
+    {
+        float3 grid = wsWorldCentre.xyz + float3(0.0, 62700.0, 0.0);
+        float3 peak = grid - float3(0.0, 2700.0 * clamp((length(grid) - 30000.0) / 50000.0, 0.0, 0.8), 0.0);
+        return float4(WS_SurfacePoint(peak, true).y, WS_SurfacePoint(grid, false).y, 0.0, 1.0);
+    }
     // Row 1 is a fixed point on the terminator. Move the eye along the Z axis.
     if (screen.y >= 1.0)
         rel = float3(0.0, 60000.0, 0.0);
-    return float4(WS_SurfaceSun(wsWorldCentre.xyz + rel, float3(0.0, 0.25, 0.5)), 1.0);
+    return float4(WS_SurfaceSun(wsWorldCentre.xyz + rel, float3(0.0, 0.25, 0.5), false), 1.0);
 }";
                     using (ShaderBin.Built compiled = ShaderBin.Compile(surfaceSource, "SurfaceProbe", "ps_5_0"))
                     using (var surfaceProbe = new PixelShader(device, compiled.Bytecode))
@@ -194,6 +202,17 @@ float4 SurfaceProbe(float4 screen : SV_Position) : SV_Target
                                 }
                         }
                         Judge(error < 0.003, "surface and cloud sunlight agree at five camera offsets, maximum difference " + N(error));
+                        double reliefError = 0, gridError = 0;
+                        foreach (float distance in new[] { 5f, 30000f, 50000f, 70000f, 100000f })
+                        {
+                            SetSurfaceLight(device, context, new Vector4(0f, -62700f - distance, 0f, 60700f),
+                                new Vector4(Vector3.Right, Depth), source, 60000f);
+                            float[] sample = Drawn(device, context, surfaceProbe, 1, 3, null);
+                            reliefError = Math.Max(reliefError, Math.Abs(sample[8] - 62700f));
+                            gridError = Math.Max(gridError, Math.Abs(sample[9] - 62700f));
+                        }
+                        Judge(reliefError < 0.4 && gridError < 0.01, "sun samples the original summit and grid from 5 m to 100 km, at most "
+                            + N(reliefError) + " m and " + N(gridError) + " m off");
                         context.PixelShader.SetShaderResource(120, null);
                         float[] missing = Drawn(device, context, surfaceProbe, 1, 1, null);
                         Judge(missing[0] == 0f && missing[1] == 0.25f && missing[2] == 0.5f, "missing surface texture keeps the frame colour even with constants bound");

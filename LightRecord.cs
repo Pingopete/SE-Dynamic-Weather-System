@@ -509,14 +509,16 @@ namespace WeatherSurfaces
             }
         }
 
-        private static void SetSurfaceLight(Device device, DeviceContext context, Vector4 centre, Vector4 sun, Vector4 raw, float down)
+        private static void SetSurfaceLight(Device device, DeviceContext context, Vector4 centre, Vector4 sun, Vector4 raw, float terrainRadius)
         {
             var data = new SurfaceLight
             {
                 Centre = centre,
                 Sun = sun,
                 Tab = _recData.Tab,
-                Tune = new Vector4(_recData.On.Y, _recData.On.Z, _recData.Grey.W, down),
+                // The previous shader read a positive W as a small offset.
+                // During hot reload neither version should use the other's units.
+                Tune = new Vector4(_recData.On.Y, _recData.On.Z, _recData.Grey.W, -terrainRadius),
                 Raw = raw,
             };
             if (_surfaceLight == null)
@@ -550,7 +552,7 @@ namespace WeatherSurfaces
                     return;
                 SetSurfaceLight(device, context, new Vector4((Vector3)(centre - ShelterFeed.CameraNow), low),
                     new Vector4(sun, Resolved.Now.AirDepth), new Vector4(_sunBeforeAir, FarPlanets.Ours),
-                    WeatherState.FarShiftOff > 0.5f ? 0f : MathHelper.Clamp(-WeatherMap.AverageUp, 0f, FarDownMost));
+                    WeatherState.FarShiftOff > 0.5f ? 0f : (Planets.Now.Sky?.Radius ?? 0f));
             }
         }
 
