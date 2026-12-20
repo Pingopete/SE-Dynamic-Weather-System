@@ -515,7 +515,7 @@ namespace WeatherSurfaces
             VisorShake, VisorFringe, VisorGrime, VisorGlare, VisorBreathSpread, WetShineFar, PuddleSize, PuddleCover, WetSheen, SkyMirrorDull, Puddles, WetKeeps, EdgeDrips, SkyLight,
             SkyMirror, SkyMirrorSharp, SkyLightIndoors, SkyLightKeeps, LatticeStrength, LatticeFloor, LatticeWork, LatticeLand, OvercastFlat, SunOnWorld, SkyShade, RainStreakGrow, RainStreakFar, RainStreakClose, RainStreakCrowd, RainStreakSlide, VisorBreath, VisorFrame, RainVisorBob, RainVisorScale,
             RainVisorBend, RainVisorAmount, RainGlint, RainLee, Lightning, LightningColour, LightningGround, LightningReach, LightningLength, LightningAcross,
-            LightningBolts, LightningLight, WindHighGround, ThunderCrack, ThunderPeals, ThunderWidth, ThunderVolume, AirStepsFar, RainVolume, WindVolume,
+            LightningBolts, LightningLight, WindHighGround, ThunderCrack, ThunderPeals, ThunderWidth, ThunderVolume, AirStepsFar, RainVolume, WindVolume, SnowVolume, SnowSparkle, SunGlare,
             Gustiness, GrassBend, SkySpeed, WeatherDepth, WxCellSize, WxCellLife, WxCloudSolid, WxCloudBright, WxUnderlight, SkySteps, CloudGroundShadow, MoonShadowStrength, CloudRays,
             AirBright, AirMist, AirDepth, AirHorizon, AirMistHeight, AirMistSharp, AirMistContrast, AirMistPatchy, OutlineSoftness, OutlineSharpness,
             PixelShare, AirGridWide, AirGridSheets, LightVolSide, LightVolLevels, LightVolFrames, CloudOvercast, CloudHaze, CloudSunset,

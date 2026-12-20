@@ -262,7 +262,7 @@ namespace WeatherSurfaces
                 // back from third person, it starts dry and wets as the rain lands on it. (It used to be
                 // kept going all the time it rained, seen or not.)
                 // The visor itself (its frame, grime, glare, breath) shows whenever it is down, rain or not.
-                _wanted = WeatherState.WaterShare > 0f;
+                _wanted = WeatherState.FlakesAuto && WeatherState.WaterShare > 0f;
                 _shown = helmet && firstPerson;
 
                 MyEntity carried = (session.ControlledEntity?.Entity as MyEntity)?.GetTopMostParent() ?? character;
@@ -274,24 +274,7 @@ namespace WeatherSurfaces
                 // a second. Anything solid within 40 m (a roof, the canopy of the cockpit the player is
                 // seated in, a cave) keeps it off.
                 if (++_tick % 12 == 0)
-                {
-                    Vector3 fall = WeatherState.Air - WeatherState.Up * Math.Max(WeatherState.FallSpeedNow, 0.5f);
-                    Vector3D from = camera.Position + (Vector3D)WeatherState.Up * 0.2;
-                    Vector3D to = from - Vector3D.Normalize((Vector3D)fall) * 40.0;
-                    Hits.Clear();
-                    MyPhysics.CastRay(from, to, Hits, 0);
-                    bool blocked = false;
-                    foreach (MyPhysics.HitInfo hit in Hits)
-                    {
-                        if (!(hit.HkHitInfo.GetHitEntity() is MyCharacter))
-                        {
-                            blocked = true;
-                            break;
-                        }
-                    }
-
-                    _open = blocked ? 0f : 1f;
-                }
+                    _open = OpenAt(camera.Position) ? 1f : 0f;
 
                 // (For the menu alone: put together only while it is open, not at every update as it was. And the water
                 // is no longer kept going with the visor out of view, so it no longer says how many drops are kept.)
@@ -331,18 +314,56 @@ namespace WeatherSurfaces
         // Which materials land on the visor as flakes, and which add to the frost on a cold one (each one's entry in Materials.cs).
         private static readonly Func<Material, bool> FlakesLand = m => m.FlakesOnVisor, FrostFrom = m => m.FrostsVisor;
 
+        // Game thread only. Both snow impacts and the hiss must respect roofs.
+        internal static bool OpenAt(Vector3D position)
+        {
+            Vector3 fall = WeatherState.Air - WeatherState.Up * Math.Max(WeatherState.FallSpeedNow, 0.5f);
+            if (fall.LengthSquared() < 1e-6f)
+                fall = -WeatherState.Up;
+            Vector3D from = position + (Vector3D)WeatherState.Up * 0.2;
+            Vector3D to = from - Vector3D.Normalize((Vector3D)fall) * 40.0;
+            Hits.Clear();
+            MyPhysics.CastRay(from, to, Hits, 0);
+            foreach (MyPhysics.HitInfo hit in Hits)
+                if (!(hit.HkHitInfo.GetHitEntity() is MyCharacter))
+                    return false;
+            return true;
+        }
+
+        private static float _flakeSize;
+        private static void ClearSnow()
+        {
+            if (_snowAny)
+                Array.Clear(SnowAt, 0, SnowAt.Length);
+            _snowAny = false;
+            _snowOwed = _snowOn = 0f;
+            // Keep _snowShown until the last texture upload clears the GPU copy.
+        }
+
+        private static float Thickness => MathHelper.Clamp(WeatherState.VisorSnowDeep, 0.3f, 3f);
+
         private static void GrowSnow(float seconds)
         {
+            // Existing deposits have no independent flake geometry to resize.
+            if (WeatherState.VisorSnow <= 0f || _flakeSize != WeatherState.VisorSnowSize)
+            {
+                ClearSnow();
+                _flakeSize = WeatherState.VisorSnowSize;
+                if (WeatherState.VisorSnow <= 0f)
+                    return;
+            }
             _snowOpen += MathHelper.Clamp(_open - _snowOpen, -seconds / 0.4f, seconds / 0.4f);
             bool snowing = WeatherState.WeatherAir > 0.05f && !WeatherState.IndoorsHere;
             // (By hand, for trying things out: as hard as the visor's test control says, whatever the weather. WeatherState.Falls.cs.)
             float storm = WeatherState.VisorAuto ? MathHelper.Clamp(WeatherState.StormHere, 0f, 1f) : MathHelper.Clamp(WeatherState.VisorHand, 0f, 1f);
-            float falls = snowing ? storm * WeatherState.ShareWhere(FlakesLand) : 0f;
+            float requested = WeatherState.FlakesAuto ? storm * WeatherState.ShareWhere(FlakesLand)
+                : WeatherState.VisorAuto ? MathHelper.Clamp(WeatherState.FlakesHand, 0f, 1f) : storm;
+            float falls = snowing ? requested : 0f;
 
             float driven = MathHelper.Clamp(_easedAir.Length() / 10f, 0f, 1f);
             // (And the snow the wind is throwing about along the ground, when you are standing in a gust of it: with no snow
             // falling at all, a ground blizzard still plasters the side of the visor it comes at.)
-            float blown = Materials.Now.SnowBlows ? Sky.DriftHere : 0f;
+            float blown = snowing && WeatherState.FlakesAuto && Materials.Now.SnowBlows ? Sky.DriftHere : 0f;
             float lands = MathHelper.Clamp((falls * (0.45f + 0.55f * driven) + blown * 0.9f) * _snowOpen, 0f, 1f) * MathHelper.Clamp(WeatherState.VisorSnow, 0f, 3f);
             _snowOn += (MathHelper.Clamp(lands, 0f, 1f) - _snowOn) * Math.Min(1f, seconds * 2f);
 
@@ -350,7 +371,7 @@ namespace WeatherSurfaces
             // deep clump outlasts a single flake many times over.
             float warmth = WeatherMap.HereValid ? WeatherMap.HereWarmth : -5f;
             float melts = MathHelper.Clamp(1f + 0.15f * warmth, 0.25f, 4f) / MathHelper.Clamp(WeatherState.VisorSnowMelt, 2f, 600f);
-            float off = seconds * melts * 0.45f;        // (a flake where it lies thickest is about that deep)
+            float off = seconds * melts * 0.45f / Thickness;        // (a flake where it lies thickest is about that deep)
             // (Only if there is any on it: `_snowAny` is what the last pass found, and is set whenever flakes land. The
             // whole picture, some hundred and fifty thousand places, used to be gone through every frame, snow or none.)
             bool any = false;
@@ -423,12 +444,12 @@ namespace WeatherSurfaces
                 int cx = (int)(x * toCell + SnowSide * 0.5f), cy = (int)(y * toCell + SnowSide * 0.5f);
                 if (cx < 0 || cy < 0 || cx >= SnowSide || cy >= SnowSide)
                     continue;
-                float there = SnowAt[cx + cy * SnowSide];
+                float there = SnowAt[cx + cy * SnowSide] * Thickness;
                 if (r.NextDouble() > 0.42 + 0.58 * MathHelper.Clamp(there * 2.5f, 0f, 1f))
                     continue;
 
                 float wide = (0.0026f + 0.0034f * (float)r.NextDouble()) * size;
-                float deep = (0.28f + 0.32f * (float)r.NextDouble()) * (there > 0.12f ? 1.3f : 1f) * MathHelper.Clamp(WeatherState.VisorSnowDeep, 0.3f, 3f);
+                float deep = (0.28f + 0.32f * (float)r.NextDouble()) * (there > 0.12f ? 1.3f : 1f);
                 int lumps = 1 + r.Next(3);
                 for (int l = 0; l < lumps; l++)
                 {
@@ -445,7 +466,7 @@ namespace WeatherSurfaces
                             if (q >= 1f)
                                 continue;
                             int at = px + py * SnowSide;
-                            SnowAt[at] = Math.Min(SnowAt[at] + deep * (1f - q) * (1f - q), 3f);
+                            SnowAt[at] = Math.Min(SnowAt[at] + deep * (1f - q) * (1f - q), 3f / Thickness);
                         }
                     }
                 }
@@ -1852,8 +1873,9 @@ float4 PSBake(VOut i) : SV_Target
                 if (_snowAny || _snowShown)
                 {
                     // (Once more after the last of it has gone, so the picture on the card is clear too.)
+                    float thickness = Thickness;
                     for (int g = 0; g < SnowBytes.Length; g++)
-                        SnowBytes[g] = (byte)(Math.Min(SnowAt[g], 3f) * 85f);
+                        SnowBytes[g] = (byte)(Math.Min(SnowAt[g] * thickness, 3f) * 85f);
                     _context.UpdateSubresource(SnowBytes, _snowTexture, 0, SnowSide);
                     _snowShown = _snowAny;
                 }

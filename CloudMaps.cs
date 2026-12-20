@@ -191,6 +191,13 @@ namespace WeatherSurfaces
         private static long _fineInterval, _fineEven;
         // At rest borrow the last outer turn for half of the next fine draw.
         // Neither the slices nor their MAX-blended metadata are visible until complete.
+        // Keep the measured single-frame policy until the split has live
+        // rain pacing results. Test builds can opt into its scratch layers.
+#if WS_SPLIT_FINE
+        private static readonly bool SplitFine = true;
+#else
+        private static readonly bool SplitFine = false;
+#endif
         private static Layers _fineWork;
         private static RasterizerState _clipped;
         private static Square _prepared;
@@ -341,7 +348,7 @@ namespace WeatherSurfaces
                         _published - Squares[0].Drawn);
                     if (reused)
                         due = -1;
-                    prepare = _turn == 7 && CanSplitFine(_turn, _idleSix, same, _clock - before, view.Rate, moved);
+                    prepare = SplitFine && _turn == 7 && CanSplitFine(_turn, _idleSix, same, _clock - before, view.Rate, moved);
                     finish = _turn == 0 && _prepared.Drawn == before && _preparedRate == view.Rate &&
                         CanSplitFine(_turn, _pending, same, _clock - before, view.Rate, moved);
                 }
@@ -927,8 +934,11 @@ namespace WeatherSurfaces
                 blend.RenderTarget[0] = new RenderTargetBlendDescription(true, BlendOption.One, BlendOption.One, BlendOperation.Add, BlendOption.One, BlendOption.One, BlendOperation.Add, ColorWriteMaskFlags.All);
                 _add = new BlendState(device, blend);
                 _flat = new RasterizerState(device, new RasterizerStateDescription { CullMode = CullMode.None, FillMode = FillMode.Solid, IsDepthClipEnabled = false });
-                _clipped = new RasterizerState(device, new RasterizerStateDescription { CullMode = CullMode.None, FillMode = FillMode.Solid, IsDepthClipEnabled = false, IsScissorEnabled = true });
-                _fineWork = new Layers(device, Texels, FineLayers, 1, Format.R16G16B16A16_Float);
+                if (SplitFine)
+                {
+                    _clipped = new RasterizerState(device, new RasterizerStateDescription { CullMode = CullMode.None, FillMode = FillMode.Solid, IsDepthClipEnabled = false, IsScissorEnabled = true });
+                    _fineWork = new Layers(device, Texels, FineLayers, 1, Format.R16G16B16A16_Float);
+                }
                 _nest = GpuMemory.Made(new Buffer(device, 16 * NestNumbers, ResourceUsage.Default, BindFlags.ConstantBuffer, CpuAccessFlags.None, ResourceOptionFlags.None, 0), "CloudMaps.nest");
                 _pass = GpuMemory.Made(new Buffer(device, sizeof(PassData), ResourceUsage.Default, BindFlags.ConstantBuffer, CpuAccessFlags.None, ResourceOptionFlags.None, 0), "CloudMaps.pass");
                 _slices = new Layers(device, Texels, SliceFirst(Levels), 1, Format.R16G16B16A16_Float);

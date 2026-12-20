@@ -184,12 +184,25 @@ namespace WeatherSurfaces
         // ---- rain and lightning, asked of the cells -------------------------------------------------------------------------
 
         // How hard it rains at a place, as drawn: RainAt for the new weather. The same steps as the shaders take (RainSetsOut and RainIn).
-        private static bool NewRainAt(Vector3D place, out float rate)
+        private static bool NewRainAt(Vector3D place, out float rate) =>
+            NewRainAt(place, out rate, out _, true);
+
+        // A detached camera can be on the other side of a shower, even
+        // inside the normal 60 m camera readback allowance.
+        internal static float FallingSnowAt(Vector3D place)
         {
+            if (!NewRainAt(place, out float rate, out float snow, false))
+                return 0f;
+            return rate * (WeatherState.Mixes ? Sat(snow) : WeatherState.SnowShare);
+        }
+
+        private static bool NewRainAt(Vector3D place, out float rate, out float snow, bool camera)
+        {
+            snow = 0f;
             Resolved use = Resolved.Now;
             rate = 0f;
             long hereTicks = _hereTicks;
-            if (hereTicks != 0 && System.Diagnostics.Stopwatch.GetTimestamp() - hereTicks < System.Diagnostics.Stopwatch.Frequency && Vector3D.DistanceSquared(place, _hereAt) < 60.0 * 60.0)
+            if (camera && hereTicks != 0 && System.Diagnostics.Stopwatch.GetTimestamp() - hereTicks < System.Diagnostics.Stopwatch.Frequency && Vector3D.DistanceSquared(place, _hereAt) < 60.0 * 60.0)
             {
                 rate = Sat(_hereRain);
                 return true;
@@ -202,6 +215,7 @@ namespace WeatherSurfaces
             if (!CloudAsk.Over(falls.From, out CloudHere over))
                 return false;
             Condition air = falls.Air;
+            snow = air.Snow;
             rate = NewRains(use, over, falls.From * falls.Low, falls.Wind, falls.Clock, air.Snow) * CloudFalls.Ramp(ref air, over.Swell, falls.Depth, falls.Over) * SurvivingRain(use, ref falls);
 
             float ripples = Gusts.Strength * Materials.Seen(use, air.Snow, m => m.CurtainRipple);

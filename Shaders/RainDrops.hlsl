@@ -155,12 +155,14 @@ float DropSolid(float2 uv)
 // How hard it rains or snows at a place `p` metres east, north and up of the camera, as a share of the hardest. What is
 // falling is asked where the curtain it belongs to crosses the camera's height; snow blown along the ground is asked
 // straight under the place itself, with how high the place is: it goes by the ground there.
-float DropRain(float3 p)
+float DropRain(float3 p, out float driftShare)
 {
     float scale = 1.0 / (2.0 * RainReach());
     float4 fallen = RainMap.SampleLevel(Smooth, saturate(0.5 + (p.xy - falls.xy * (p.z * 0.9 * rooms.z)) * scale), 0);
     float4 blown = RainMap.SampleLevel(Smooth, saturate(0.5 + p.xy * scale), 0);
-    return saturate(RainWith(float4(fallen.r, blown.gba), p.z) / max(tall.y, 0.01));
+    float total = RainWith(float4(fallen.r, blown.gba), p.z);
+    driftShare = saturate((total - fallen.r) / max(total, 1e-6));
+    return saturate(total / max(tall.y, 0.01));
 }
 
 // Whether a grid's blocks stand between a lamp and a place its light would fall (both from the
@@ -328,7 +330,7 @@ DropShone DropLitAt(float3 at, float3 p)
     float passes = DropSky.SampleLevel(Smooth, clamp(8.0 + p.xy / fallsAt.w * 8.0, 0.5, 15.5) / float2(16.0, 17.0), 0).r;
     float sunOn = passes;
     [branch] if (tuneC.w > 0.5)
-        sunOn *= SunReaches(at);
+        sunOn *= VolumeSun(at, true);
 
     float3 lamps = 0.0;
     int count = (int)(falls4.y + 0.5);
@@ -396,6 +398,18 @@ float3 DropWater(DropShone on, float3 dir, float turn, float plain, float3 flash
 }
 
 // The drop at one place of the field, if there is one to be seen. The tests are in order of what they cost.
+// Flakes tumble with the two continuous, wrapped sway phases. Integer
+// harmonics avoid a flash at a clock wrap. No per-frame random numbers.
+float SnowGlint(float3 direction, float3 sunlight, float sunOn, float2 seed, float2 phase, float away)
+{
+    float beam = smoothstep(0.12, 0.94, sunOn) * saturate(dot(sunlight, float3(0.3, 0.5, 0.2)) * 2.0);
+    float facing = saturate(dot(direction, sun.xyz));
+    float side = sin(phase.y + seed.y * 6.2831853);
+    float turn = cos(phase.x * (2.0 + floor(seed.y * 3.0)) + seed.x * 6.2831853 + side * 0.65);
+    float flash = smoothstep(0.944, 1.0, turn) * smoothstep(0.20, 0.85, side);
+    return weatherLook.z * beam * flash * (0.30 + 2.10 * pow(facing, 10.0)) * (1.0 - smoothstep(18.0, 54.0, away));
+}
+
 bool DropThere(uint2 lot, uint number, out Drop drop)
 {
     drop = (Drop)0;
@@ -413,7 +427,11 @@ bool DropThere(uint2 lot, uint number, out Drop drop)
 
     uint4 more = DropChance(chance.wxyz);
     float4 vary = (more >> 8) * (1.0 / 16777216.0);
-    bool flake = vary.x < trust.z;
+    // Wind-borne powder stays snow even if the local shower is rain.
+    float rains = 1.0, driftShare = 0.0;
+    [branch] if (falls.z > 0.5)
+        rains = DropRain(p, driftShare);
+    bool flake = vary.x < lerp(trust.z, 1.0, driftShare);
     // (A flake does not come straight down as a drop does: it is light and flat, and slides a few centimetres from side to side, each in its own time.)
     if (flake)
         p.xy += float2(sin(dropSway.x + vary.y * 6.2831853), cos(dropSway.y + vary.y * 6.2831853)) * 0.035;
@@ -439,9 +457,6 @@ bool DropThere(uint2 lot, uint number, out Drop drop)
     float shows = min(own1 / wide * stands * stands * dropFewer.z, 1.0) / sqrt(stretched) * (0.4 + 0.6 * vary.w) * dropWide.w * (flake ? dropLong.w : 1.0);
 
     // Whether it rains hard enough there for this one to be there.
-    float rains = 1.0;
-    [branch] if (falls.z > 0.5)
-        rains = DropRain(p);
     float places = dropReach[level].z * (flake ? dropFewer.y : dropFewer.x), many = falls.z > 0.5 ? DropsFor(rains) : 1.0;
     fades *= saturate((places * many - (number + own.y)) / max(places * 0.1, 1e-3));
     if (fades * shows <= 0.003)
@@ -507,12 +522,27 @@ bool DropThere(uint2 lot, uint number, out Drop drop)
     float gathers = 0.0;
     if (flake)
     {
-        // A flake is not clear water and does nothing a lens does: it is white, it hides what is behind it, and it is seen by
-        // the light that falls on it, from the sun where the sun reaches it and from the sky and the ground all round (less
-        // under cloud), from lamps near by, and from lightning. Lit as the curtain of snow it is part of is lit, so the
-        // flakes close by and the white wall they thicken into further off are one thing.
+        // Ice scatters the direct beam, sky bounce, lamps and lightning.
         float under = recOn.w > 0.5 ? 1.0 : 1.0 - 0.85 * trust2.y * (1.0 - on.passes);
-        light = (on.sunlight * (0.75 * on.sunOn) + DropSnowLight() * (2.0 * under)) * (tuneG.x * 0.25 / 1.1) * sunGives.rgb + on.lamps * (1.4 * rainWay.w) + flashes * 0.6;
+        // Direct light tracks the visibility at the particle. Indirect light
+        // remains in shade. Keep lamp and flash contributions independent.
+        float3 beam = on.sunlight * sunGives.rgb;
+        light = (beam * (1.25 * on.sunOn) + DropSnowLight() * sunGives.rgb * (1.65 * under))
+            * (tuneG.x * 0.25 / 1.1) + on.lamps * (1.4 * rainWay.w) + flashes * 0.6;
+        // Flakes can use the spare transmission channel in the water layout.
+        [branch] if (weatherLook.z > 0.0 && on.sunOn > 0.12)
+        {
+            gathers = SnowGlint(dir, on.sunlight, on.sunOn, float2(own.y, vary.y), dropSway.xy, away);
+            light += beam * (gathers * 2.8);
+        }
+        // A backlit crystal transmits part of the bright surroundings.
+        // Use one local mean per flake so a sub-pixel edge does not flicker.
+        // Preserve the colour of the shaded side and its darker silhouette.
+        float3 local = DropWide.SampleLevel(Smooth, saturate(uv), 0).rgb;
+        float3 luma = float3(0.3, 0.5, 0.2);
+        float outside = max(dot(local, luma), 0.0);
+        float contrast = saturate((outside - dot(light, luma)) / max(outside, 0.001));
+        fades *= 1.0 - 0.72 * smoothstep(0.20, 0.96, contrast);
     }
     else
     {
@@ -595,7 +625,7 @@ struct DropSeen
     float3 on : TEXCOORD0;                              // across the strip, -1 to 1; along it, in half widths from the drop's one end; how far ahead of the camera
     nointerpolation float4 light : TEXCOORD1;           // the light it sends to the eye, and how much of what is straight behind it is seen through it
     nointerpolation float4 more : TEXCOORD2;            // how strongly its middle shows; what is left of that; how long it is, in half widths; 1 for a flake
-    nointerpolation float4 bends : TEXCOORD3;           // a drop: how far it moves what is seen through it, for the side of its middle (xy) and for all of it (z), as shares of the picture.  A flake: how bright full daylight would make it (rgb), and how much brighter than what is behind it it is at least (w)
+    nointerpolation float4 bends : TEXCOORD3;           // a drop: how far it moves what is seen through it, for the side of its middle (xy) and for all of it (z), as shares of the picture.  Flakes carry the glint strength in light.w instead.
 };
 
 DropSeen VSDrop(uint id : SV_VertexID)
@@ -649,8 +679,7 @@ DropSeen VSDrop(uint id : SV_VertexID)
         o.more.x *= clamp((still + 2.0) / (lengthNow + 2.0) / max(dropLight.x, 0.05), dropLight.y, 1.0);
     }
     if (flake)
-        o.bends = float4((DropSky.Load(int3(0, 16, 0)).rgb * 0.75 + DropSnowLight() * 2.0) * (tuneG.x * 0.25 / 1.1) * sunGives.rgb,
-            lerp(1.15, 1.5, saturate(1.0 - away / 50.0)));
+        o.bends = 0.0;
     else
     {
         // What is seen through a drop is not what is straight behind it: a drop bends the view like a lens, turned over and pulled in from the sides (falls4.x: how far).
@@ -677,15 +706,24 @@ float4 PSDrop(DropSeen i) : SV_Target
     float4 result;
     [branch] if (i.more.w > 0.5)
     {
-        // A flake is never darker than what is behind it. It is white, and thin: under the same light as the ground it is seen
-        // against it is the brighter of the two, and against a bright sky or a wall of lit mist the light comes on through it.
-        // So it is at least a clear step brighter than what is behind it, the near ones most, up to what full daylight would
-        // make it (and no dimmer than that background, however bright).
+        // A shaded flake can silhouette against a lit slope. Its opacity
+        // already transmits the scene, so don't force it above that scene.
         float hides = saturate(middle * middle * 1.35 * ends * i.more.x) * i.more.y * clear;
-        float3 behind = BehindRain.SampleLevel(Smooth, uv, 0).rgb;
-        // A flake in front of the sun or a bolt can add at most its own daylight.
-        float3 lifted = max(behind + min(behind * (i.bends.w - 1.0), i.bends.rgb), min(behind * 1.7 + 0.0005, i.bends.rgb));
-        result = float4(max(i.light.rgb, lifted) * hides, hides);
+        float3 light = i.light.rgb;
+        [branch] if (i.light.w > 0.01)
+        {
+            // Sample up to three pixels toward the sun on a glinting facet.
+            // Bound the pickup by local illumination, including in HDR.
+            float3 solar = float3(dot(sun.xyz, right.xyz), dot(sun.xyz, up.xyz), -dot(sun.xyz, back.xyz));
+            float2 delta = float2(solar.x, -solar.y) / lens.xy - (2.0 * uv - 1.0) * solar.z;
+            delta *= rsqrt(max(dot(delta, delta), 1e-6));
+            float2 bent = saturate(uv + delta * dropSway.zw * (1.0 + 2.0 * middle));
+            float3 incident = BehindRain.SampleLevel(Smooth, bent, 0).rgb;
+            float3 behind = BehindRain.SampleLevel(Smooth, uv, 0).rgb;
+            float pickup = saturate(i.light.w) * middle * saturate(solar.z);
+            light += min(max(incident - behind, 0.0), light) * pickup;
+        }
+        result = float4(light * hides, hides);
     }
     else
     {

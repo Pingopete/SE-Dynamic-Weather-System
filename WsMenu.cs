@@ -562,11 +562,11 @@ namespace WeatherSurfaces
 
                 AddSection(ref y, "Visor: snowflakes");
                 AddSlider(ref y, "Visor snow (x)", 0f, 3f, 2, () => WeatherState.VisorSnow, v => WeatherState.VisorSnow = v, 3f, null,
-                    "How much snow lands on the visor.");
+                    "How much snow lands on the visor. Set to zero to clear it.");
                 AddSlider(ref y, "Visor snow thickness", 0.3f, 3f, 2, () => WeatherState.VisorSnowDeep, v => WeatherState.VisorSnowDeep = v, 2.1964f, null,
                     "How thick each flake lies on the visor.");
                 AddSlider(ref y, "Visor flake size", 0.3f, 4f, 2, () => WeatherState.VisorSnowSize, v => WeatherState.VisorSnowSize = v, 0.5711f, null,
-                    "Size of each flake on the visor.");
+                    "Changing size clears old deposits so new flakes show at the selected size.");
                 AddSlider(ref y, "Visor flake sharpness", 0f, 1f, 2, () => WeatherState.VisorSnowSharp, v => WeatherState.VisorSnowSharp = v, 1f, null,
                     "0: soft smears. 1: white with a crisp edge.");
                 AddSlider(ref y, "Visor flake melt (s)", 2f, 600f, 0, () => WeatherState.VisorSnowMelt, v => WeatherState.VisorSnowMelt = v, 600f, null,
@@ -888,6 +888,8 @@ namespace WeatherSurfaces
                 "Faint light of the stars at night. 0: black.");
             AddSlider(ref y, "Starlight blue", 0f, 1f, 2, () => WeatherState.StarBlue, v => WeatherState.StarBlue = v, 0.5f, null,
                 "0: grey. 1: strong blue.");
+            AddSlider(ref y, "Sun glare", 0f, 2f, 2, () => WeatherState.SunGlare, v => WeatherState.SunGlare = v, 1f, null,
+                "Bright sun centre and glow through clear sky. Zero keeps the original sun.");
             AddSlider(ref y, "Sky light on the world", 0f, 0.1f, 4, () => WeatherState.SkyLight, v => WeatherState.SkyLight = v, 0.0198f, null,
                 "Sets the sky light on surfaces when indoor lighting is off. With indoor lighting on, use Sky light (x) for brightness. Zero here disables sky light in both modes.");
             AddToggle(ref y, "Light finds its way indoors", () => WeatherState.Lattice, v => WeatherState.Lattice = v,
@@ -1041,9 +1043,6 @@ namespace WeatherSurfaces
             AddSlider(ref y, "Rain round you (test)", 0f, 1f, 2, () => WeatherState.DropsHand, v => WeatherState.DropsHand = v, 1f,
                 new AutoSwitch(() => WeatherState.DropsAuto, v => WeatherState.DropsAuto = v),
                 "AUTO: by the rain where each drop is. Off: everywhere, this much.");
-            AddSlider(ref y, "Snow round you (test)", 0f, 1f, 2, () => WeatherState.FlakesHand, v => WeatherState.FlakesHand = v, 1f,
-                new AutoSwitch(() => WeatherState.FlakesAuto, v => WeatherState.FlakesAuto = v),
-                "AUTO: by the snow where each flake is.");
             AddToggle(ref y, "Shelter colours (test)", () => WeatherState.ShelterView, v => WeatherState.ShelterView = v,
                 "Green falls, red blocked by grids, blue by ground.");
             AddDropdown(ref y, "Show (test)", ConditionViews.Names,
@@ -1152,6 +1151,8 @@ namespace WeatherSurfaces
             AddSection(ref y, "Drips and sound");
             AddSlider(ref y, "Edge drips (x)", 0f, 4f, 2, () => WeatherState.EdgeDrips, v => WeatherState.EdgeDrips = v, 1f, null,
                 "Drops falling from roof and rock edges.");
+            AddSlider(ref y, "Snow hiss", 0f, 2f, 2, () => WeatherState.SnowVolume, v => WeatherState.SnowVolume = v, 0.4f, null,
+                "Soft hiss of flakes reaching you and snow blowing past your feet. Zero mutes it.");
             AddSlider(ref y, "Rain sound", 0f, 2f, 2, () => WeatherState.RainVolume, v => WeatherState.RainVolume = v, 0.6368f, null,
                 "Loudness of the rain sound.");
             AddSection(ref y, "Lightning");
@@ -1231,7 +1232,7 @@ namespace WeatherSurfaces
             AddSlider(ref y, "Blowing snow brightness", 0f, 5f, 2, () => WeatherState.SnowDriftBright, v => WeatherState.SnowDriftBright = v, 1f, null,
                 "How bright blown snow is.");
             AddSlider(ref y, "Blowing snow whiteness", 0f, 1f, 2, () => WeatherState.SnowDriftWhite, v => WeatherState.SnowDriftWhite = v, 0.6f, null,
-                "0: the light's colour. 1: white.");
+                "Neutralises blue sky bounce in the shade. Direct sunlight retains its sunset colour.");
             AddSlider(ref y, "Blowing snow distance (m)", 20f, 570f, 0, () => WeatherState.SnowDriftFar, v => WeatherState.SnowDriftFar = v, 300f, null,
                 "How far blown snow is drawn.");
             AddSlider(ref y, "Blowing snow wind (m/s)", 1f, 20f, 1, () => WeatherState.SnowDriftWind, v => WeatherState.SnowDriftWind = v, 7f, null,
@@ -1239,7 +1240,14 @@ namespace WeatherSurfaces
 
             AddSection(ref y, "Snowflake field");
             AddSlider(ref y, "Snowflakes", 0f, 40f, 1, () => WeatherState.SnowFlakes, v => WeatherState.SnowFlakes = v, 0.7323f, null,
-                "How many flakes you see in heavy snow. 3: ordinary. 15: thick.");
+                "Density scale for the local snowfall. 3 is ordinary and 15 is thick.");
+            AddSlider(ref y, "Snowfall intensity", 0f, 1f, 2,
+                () => WeatherState.FlakesAuto ? SnowSound.AtPlayer : WeatherState.FlakesHand,
+                v => WeatherState.FlakesHand = v, 1f,
+                new AutoSwitch(() => WeatherState.FlakesAuto, v => WeatherState.FlakesAuto = v),
+                "AUTO follows falling snow at the player. Turn it off to test snow, visor impacts and hiss even under clear skies. Return to AUTO for natural weather.");
+            AddSlider(ref y, "Sunlit flake sparkle", 0f, 2f, 2, () => WeatherState.SnowSparkle, v => WeatherState.SnowSparkle = v, 1f, null,
+                "Glints on tumbling flakes. Strongest looking towards the sun. Zero disables them.");
             AddSlider(ref y, "Flake size (x)", 0.2f, 8f, 2, () => WeatherState.SnowFlakeSize, v => WeatherState.SnowFlakeSize = v, 1f, null,
                 "How big each flake is.");
             AddSlider(ref y, "Far flake width (x)", 0.1f, 6f, 2, () => WeatherState.SnowFlakeGrow, v => WeatherState.SnowFlakeGrow = v, 1f, null,
@@ -1501,6 +1509,7 @@ namespace WeatherSurfaces
                 .Append((Gusts.Strength * 100f).ToString("0", CultureInfo.InvariantCulture)).AppendLine("%.");
             sb.AppendLine(WindSound.Status);
             sb.AppendLine(RainSound.Status);
+            sb.AppendLine(SnowSound.Status);
             sb.AppendLine(Sky.FallsStatus);
             sb.AppendLine(EdgeDrips.Status);
             sb.AppendLine(Lightning.Status);

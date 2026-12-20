@@ -158,6 +158,10 @@ namespace WeatherSurfaces
         public static float LightningBolts = 0.0569f;     // the share of flashes that come to ground as a bolt (the rest stay in the cloud)
         public static float Lightning = 2.8349f, LightningLight = 0.9294f, ThunderVolume = 2f;     // lightning: how often (a scale on what the weather gives; 0 = none), how bright, and how loud its thunder
         public static float AirStepsFar = 64f;      // how many steps the air beyond the nearest stretch is walked in
+        public static volatile int WindMap;             // session only: 1 ground speed, 2 loose snow lifted
+        public static float SunGlare = 1f;
+        public static float SnowSparkle = 1f;
+        public static float SnowVolume = 0.4f;
         public static float RainVolume = 0.6368f;      // how loud the rain is (0 = no rain sound)
         public static float WindVolume = 0.6f;      // how loud the wind is (0 = no wind sound)
 
@@ -273,7 +277,7 @@ namespace WeatherSurfaces
         public static float SnowDriftHeight = 5f;   // how deep the layer of it is, metres, in a middling gust
         public static float SnowBright = 8f;      // how bright snow on the ground is: the game's own and what is laid over it (1 = the game's own colour for it)
         public static float SnowDriftBright = 1f;   // how bright blown snow is, as a scale
-        public static float SnowDriftWhite = 0.6f;  // how white it is: 0 the colour of the light on it (blue, in the shade), 1 white
+        public static float SnowDriftWhite = 0.6f;  // how much of the diffuse sky colour to neutralise
         public static float SnowDriftLikely = 1f;   // how readily a given wind near the ground lifts snow: a scale on that wind as it is counted for this (1 = as it is)
         public static float SnowDriftFar = 300f;    // how far from the camera it is drawn, metres
         public static float SnowDriftWind = 7f;     // the wind near the ground it begins at, m/s
@@ -713,6 +717,7 @@ namespace WeatherSurfaces
         {
             WindSound.Update();
             RainSound.Update();
+            SnowSound.Update();
             WeatherSurfaces.Lightning.Update(ShelterFeed.CameraNow);
             if (++_tick % 6 != 0)
                 return;

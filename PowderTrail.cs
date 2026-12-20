@@ -62,7 +62,9 @@ namespace WeatherSurfaces
                 for (int i = 0; i < Side; i++)
                 {
                     int n = j * Side + i;
-                    float lifted = ground[n].Y;
+                    // Only measured terrain can emit. Advection below is independent
+                    // of this test so detached powder may cross bare ground.
+                    float lifted = supply && ground[n].X > NearGround.Unknown * 0.5f ? ground[n].Y : 0f;
                     if (lifted > 0f)
                     {
                         float gain = ground[n].Z, scale = 1f + gain;
@@ -108,6 +110,8 @@ namespace WeatherSurfaces
             Active = any;
             return changed;
         }
+
+        internal float At(int n) => Active && _air[n] > 0.05f ? _air[n] : 0f;
 
         public void AddTo(Vector4[] picture)
         {

@@ -301,6 +301,7 @@ namespace WeatherSurfaces
                 StockWeather.Reset();
                 WindSound.Stop();
                 RainSound.Stop();
+            SnowSound.Stop();
                 Lightning.Stop();
                 WeatherMap.Shutdown();
                 Log("unload: menu closed, chat unregistered; removing game patches");

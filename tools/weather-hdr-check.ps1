@@ -47,15 +47,45 @@ public static class WeatherHdrCheck {
         string glass=visor.Contains("float3 VisorFinite(")
             ? Part(visor,"float3 VisorFinite(")+Part(visor,"float4 VisorOutput(")
             : "float4 VisorOutput(float3 v,float3 original){return float4(v,1);}\n";
+        // Test the actual flake, near extinction and glare functions against
+        // deterministic incident lighting and a shadow ending 4 m from the eye.
+        bool mountain=rain.Contains("float SnowGlint(");
+        string extra=mountain ? @"
+static const float4 weatherLook=1, sunGives=1, planet=0, drifty=float4(1,10,4,200), tall=0, tuneC=1;
+float3 Sunlight(float3 p){return float3(1,0.5,0.25);}
+float VolumeSun(float3 p,bool filtered){return step(4.0,p.z);}
+"+Part(sky,"float3 SolarGlare(")+Part(sky,"float DriftFlakes(")+Part(sky,"float RainWith(")
+ +Part(sky,"float RainFull(")+Part(sky,"void DriftGather(")+Part(sky,"float3 WindColours(")
+ +Part(rain,"float SnowGlint(")+@"
+void WeatherProbe(uint x) {
+    float3 dir=float3(0,0,1);
+    float2 phase=float2(-0.325,1.57079633);
+    float4 bank=float4(0,1,0,1);
+    Output[uint2(x,8)]=float4(SnowGlint(dir,1,0,0,phase,2),SnowGlint(dir,1,1,0,phase,2),
+        SnowGlint(-dir,1,1,0,phase,2),SnowGlint(dir,0,1,0,phase,2));
+    Output[uint2(x,9)]=float4(RainWith(bank,0),RainWith(bank,16),RainFull(bank),RainWith(0,0));
+    float visible=1, mass=0, middle=0, first=-1;
+    float3 light=0;
+    DriftGather(2,log(2.0),200,visible,mass,middle,first,dir,light);
+    DriftGather(6,log(2.0),200,visible,mass,middle,first,dir,light);
+    Output[uint2(x,10)]=float4(mass,light.x,visible,first);
+    float3 direct=SolarGlare(dir,1e9,1);
+    Output[uint2(x,11)]=float4(SolarGlare(dir,30,1).x,SolarGlare(dir,1e9,0).x,
+        SolarGlare(dir,1e9,0.25).x/direct.x,direct.x>direct.y && direct.y>direct.z ? 1:0);
+    Output[uint2(x,12)]=float4(WindColours(4),WindColours(30).x);
+}" : "void WeatherProbe(uint x){}";
         string hlsl=@"Texture2D<float4> BehindRain : register(t5);
 SamplerState Smooth : register(s3);
 RWTexture2D<float4> Output : register(u0);
 static const float4 roomsLit=0, falls4=0;
+static const float4 sun=float4(0,0,1,0), lens=1;
+static const float4 right=float4(1,0,0,0), up=float4(0,1,0,0), back=float4(0,0,-1,0);
 static const float4 dropSway=float4(0,0,0.125,0.125);
 float DropSolid(float2 uv){return 5;}
-"+Part(sky,"struct Drawn","};")+finite+Part(sky,"Drawn Lay(")+Part(rain,"struct DropSeen","};")+drop+glass+@"
+"+extra+Part(sky,"struct Drawn","};")+finite+Part(sky,"Drawn Lay(")+Part(rain,"struct DropSeen","};")+drop+glass+@"
 [numthreads(1,1,1)]
 void CS(uint3 id : SV_DispatchThreadID) {
+    WeatherProbe(id.x);
     float x=BehindRain.Load(int3(id.x,0,0)).r;
     float3 scene=float3(2,4,8);
     float3 add=float3(x,2,4);
@@ -73,6 +103,9 @@ void CS(uint3 id : SV_DispatchThreadID) {
     Output[uint2(id.x,3)]=PSDrop(i);
     i.more.w=1;
     i.bends=float4(2,2,2,1.5);
+    // Dark flakes must be allowed to silhouette against bright snow.
+    // Also exercise the refracted sample for a glint on the last case.
+    if(id.x==7)i.light.w=1;
     Output[uint2(id.x,4)]=PSDrop(i);
     Output[uint2(id.x,5)]=VisorOutput(add,scene);
     i.more.w=0;
@@ -92,9 +125,10 @@ void CS(uint3 id : SV_DispatchThreadID) {
             SampleDescription=new SampleDescription(1,0), Usage=ResourceUsage.Default,
             BindFlags=BindFlags.ShaderResource
         };
-        var target=desc;target.Width=N;target.Height=N;target.BindFlags=BindFlags.UnorderedAccess;
+        int rows=mountain ? 13 : N;
+        var target=desc;target.Width=N;target.Height=rows;target.BindFlags=BindFlags.UnorderedAccess;
         var stage=target;stage.Usage=ResourceUsage.Staging;stage.BindFlags=BindFlags.None;stage.CpuAccessFlags=CpuAccessFlags.Read;
-        var pixels=new float[N*N*4];
+        var pixels=new float[N*rows*4];
         using(var d=new Device(SharpDX.Direct3D.DriverType.Warp,DeviceCreationFlags.None))
         using(var c=d.ImmediateContext)
         using(var bytecode=ShaderBytecode.Compile(hlsl,"CS","cs_5_0"))
@@ -115,7 +149,7 @@ void CS(uint3 id : SV_DispatchThreadID) {
             c.ComputeShader.SetUnorderedAccessView(0,uav);c.Dispatch(N,1,1);
             c.ClearState();c.CopyResource(output,staging);
             var map=c.MapSubresource(staging,0,MapMode.Read,SharpDX.Direct3D11.MapFlags.None);
-            try {for(int j=0;j<N;j++)Marshal.Copy(IntPtr.Add(map.DataPointer,j*map.RowPitch),pixels,j*N*4,N*4);}
+            try {for(int j=0;j<rows;j++)Marshal.Copy(IntPtr.Add(map.DataPointer,j*map.RowPitch),pixels,j*N*4,N*4);}
             finally {c.UnmapSubresource(staging,0);}
         }
         int bad=0;
@@ -136,7 +170,16 @@ void CS(uint3 id : SV_DispatchThreadID) {
             Check(pixels,7,i,0,0,0,0);
         }
         Check(pixels,3,4,2,1,2,0.5f);
-        Check(pixels,4,4,501,501,501,0.5f);
+        if(mountain) {
+            Check(pixels,8,0,0,2.4f,0.3f,0);
+            Check(pixels,9,0,0.01f,0,0.01f,0);
+            Check(pixels,10,0,0.75f,0.25f,0.25f,2);
+            Check(pixels,11,0,0,0,0.25f,1);
+            Check(pixels,12,0,0,0.76f,1,1);
+            Console.WriteLine("Passed backlighting, shadow, dry drift, glare occlusion, warm tint and wind colour checks.");
+            Check(pixels,4,4,2,1,2,0.5f);
+            Check(pixels,4,7,0.5f,1,2,0.5f);
+        } else Check(pixels,4,4,501,501,501,0.5f);
         Check(pixels,5,3,60000,2,4,1);
         Check(pixels,5,4,4,2,4,1);
         Check(pixels,6,4,7500,7500,7500,0.25f);

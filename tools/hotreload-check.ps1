@@ -23,6 +23,8 @@
 param(
     [string]$GameBin = "H:\SteamLibrary\steamapps\common\SpaceEngineers\Bin64",
     [string]$PluginDll = (Join-Path $PSScriptRoot "..\bin\Debug\net48\Weather Surfaces.dll"),
+    [string]$BootstrapDll,   # optional installed loader, copied into the test directory
+    [string]$PreviousDll,    # optional starting build for a cross-version handover
     [switch]$Deployed       # run the logic deployed for the game, instead of this build's own
 )
 
@@ -34,7 +36,9 @@ $testStart = Get-Date
 $work = Join-Path ([IO.Path]::GetTempPath()) ("ws-hotreload-" + [Guid]::NewGuid().ToString("N"))
 New-Item -ItemType Directory -Force $work | Out-Null
 $pluginCopy = Join-Path $work "plugin.dll"
-Copy-Item (Resolve-Path $PluginDll).Path $pluginCopy -Force
+if ($Deployed -and $PreviousDll) { throw "-PreviousDll requires an isolated test" }
+if (!$BootstrapDll) { $BootstrapDll = $PluginDll }
+Copy-Item (Resolve-Path $BootstrapDll).Path $pluginCopy -Force
 
 # (No error box from Windows if this process dies: it would wait on the screen to be clicked.)
 Add-Type -Namespace WsCheck -Name Quiet -MemberDefinition '[DllImport("kernel32.dll")] public static extern uint SetErrorMode(uint mode);'
@@ -127,7 +131,8 @@ Write-Host "`n== 2. first start ==" -ForegroundColor Cyan
 $bt = $pluginAsm.GetType("WeatherSurfaces.BootstrapPlugin")
 if (-not $Deployed) {
     $ownLogic = Join-Path $work "logic.dll"
-    Copy-Item $pluginCopy $ownLogic -Force
+    $firstBuild = if ($PreviousDll) { $PreviousDll } else { $PluginDll }
+    Copy-Item -LiteralPath (Resolve-Path $firstBuild).Path -Destination $ownLogic -Force
     $bt.GetField("LogicPath").SetValue($null, [string]$ownLogic)
 }
 $logicPath = $bt.GetField("LogicPath").GetValue($null)
@@ -179,6 +184,10 @@ $trace = Get-WsType $asm1 "PerfTrace"
 if ($trace) {
     $trace.GetMethod("Start", $all).Invoke($null, @([string]$work)) | Out-Null
     Expect "recording active before swap" ($trace.GetProperty("On", $all).GetValue($null))
+}
+if ($PreviousDll) {
+    Copy-Item -LiteralPath (Resolve-Path $PluginDll).Path -Destination $ownLogic -Force
+    Expect "the requested upgrade was staged in the private folder" ((Get-FileHash $ownLogic).Hash -eq (Get-FileHash $PluginDll).Hash)
 }
 $pt1.GetMethod("RequestHotReload").Invoke($null, @())
 # (The reload by itself, without the update that comes before it in a frame: that would find the made-up world gone.)

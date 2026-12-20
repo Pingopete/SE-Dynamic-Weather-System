@@ -280,6 +280,24 @@ namespace WeatherSurfaces
                     Say(Perf.Enabled ? "Timing on: slow work, late frames and late game updates go to the game log, with a summary every ten seconds, and the graphics card's time on each part of the plugin's drawing." : "Timing off.");
                     break;
 
+                case "windmap":
+                    if (option == null) WeatherState.WindMap = WeatherState.WindMap == 0 ? 1 : 0;
+                    else if (option == "on" || option == "speed") WeatherState.WindMap = 1;
+                    else if (option == "lift") WeatherState.WindMap = 2;
+                    else if (option == "off") WeatherState.WindMap = 0;
+                    else if (option != "status")
+                    {
+                        Say("Use /ws windmap [speed | lift | status | off]");
+                        break;
+                    }
+                    Say(WeatherState.WindMap == 0 ? "Wind map off." : WeatherState.WindMap == 1
+                        ? "Ground wind in m/s. Blue 0, cyan 4, green 7, yellow 12, red 20, white 30+. Use /ws windmap lift for snow."
+                        : "Snow lift. Blue none, green weak, red strong, white full. Includes loose snow and local gusts.");
+                    Say("Local wind " + Number(WeatherState.WindSpeedNow, "0.0") + " m/s. Snow lifts above "
+                        + Number(Resolved.Now.SnowDriftWind / Math.Max(Resolved.Now.SnowDriftLikely, 0.001f), "0.0") + " m/s. "
+                        + (WeatherState.TerrainEnabled ? "Unmapped ground keeps its normal colour." : "Terrain is off."));
+                    break;
+
                 case "debug":
                     WeatherState.DebugView = option == null ? !WeatherState.DebugView : option == "on";
                     Say(WeatherState.DebugView ? "Debug view on: red sealed, green open, blue outside any mapped grid." : "Debug view off.");

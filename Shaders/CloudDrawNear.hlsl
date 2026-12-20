@@ -485,7 +485,7 @@ OneRained PSOneRain(VOut i)
     [branch] if (drifty.x > 0.001)
         DriftOn(i, r);
     o.rain = r.rain;
-    o.at = float4(float2(max(OneRainAt, 0.0), max(r.more.a * scaled.z, 0.5)) * r.rain.a, 0.0, 0.0);
+    o.at = float4(float2(max(OneRainAt, 0.0), max(r.more.a * scaled.z, 0.5)) * r.rain.a, blowingNow.hides, 0.0);
     o.flash = float4(r.more.rgb, 0.0);
     return o;
 }
@@ -495,6 +495,23 @@ OneRained PSOneRainSoft(VOut i)
 {
     OneRained o;
     o.rain = 0.0; o.at = 0.0; o.flash = 0.0;
+    // A sliding box on sparse drift samples leaves rows and columns
+    // visible against the sky. A separable binomial filter [1 5 10 10 5 1]
+    // has the same centre and uses nine bilinear taps at weather resolution.
+    // Filter premultiplied light, opacity and moments with identical weights.
+    [branch] if (drifty.x > 0.001 && nearAt.w > 1.0)
+    {
+        [unroll] for (int k = 0; k < 9; k++)
+        {
+            float2 offset = float2(k % 3, k / 3) - 1.0;
+            float2 weight = (10.0 - 7.0 * abs(offset)) / 16.0;
+            float2 uv = (floor(i.pos.xy) + 1.0 + offset * (5.0 / 3.0)) / oneRain.xy;
+            o.rain += OneFall.SampleLevel(Smooth, uv, 0) * weight.x * weight.y;
+            o.at += OneFallAt.SampleLevel(Smooth, uv, 0) * weight.x * weight.y;
+            o.flash += OneFallLit.SampleLevel(Smooth, uv, 0) * weight.x * weight.y;
+        }
+        return o;
+    }
     [unroll] for (int n = 0; n < 4; n++)
     {
         float2 at = (floor(i.pos.xy) + 2.0 * float2(n & 1, n >> 1)) / oneRain.xy;
@@ -511,15 +528,16 @@ OneRained PSOneRainSoft(VOut i)
 // `solid`: how far off what the game drew there is (from 1e8 on: nothing). The cloud and the rain handed back are what is in front of
 // that. `air`: the air in front of them both, with what is between the two seen past the nearer; `behind`: the air beyond, and how much
 // of the world shows through all of it. `cloudAt`: how far off the middle of the cloud is.
-void OneTake(float2 pos, float2 uv, float3 dir, float solid, out float4 cloud, out float4 rain, out float rainAt, out float4 air, out float4 behind, out float3 flash, out float3 rainFlash, out float cloudAt)
+void OneTake(float2 pos, float2 uv, float3 dir, float solid, out float4 cloud, out float4 rain, out float rainAt, out float4 air, out float4 behind, out float3 flash, out float3 rainFlash, out float cloudAt, out float driftOpacity)
 {
+    driftOpacity = 0.0;
     rain = 0.0; rainAt = 0.0; air = float4(0.0, 0.0, 0.0, 1.0); behind = float4(0.0, 0.0, 0.0, 1.0); flash = 0.0; rainFlash = 0.0; cloudAt = 0.0;
     bool firm = solid < 1e8, struck = oneLight.z > 0.5;
     float2 at = ((pos + oneGrid.xy) / oneLast.z + 0.5) / oneLast.xy;
     cloud = OneA.SampleLevel(Smooth, at, 0);
     float2 part = OneD.SampleLevel(Smooth, at, 0).rg;
     float share = part.g > 0.003 ? saturate(part.r / part.g) : 0.5, lost = 1.0;
-    [branch] if ((firm || struck) && cloud.a > 0.002)
+    [branch] if ((firm || struck || (oneRain.x > 0.5 && drifty.x > 0.001)) && cloud.a > 0.002)
     {
         float4 place = OneB.SampleLevel(Smooth, at, 0), body = OneC.SampleLevel(Smooth, at, 0);
         cloudAt = (place.y + place.w) / cloud.a;
@@ -540,7 +558,9 @@ void OneTake(float2 pos, float2 uv, float3 dir, float solid, out float4 cloud, o
         rain = OneFall.SampleLevel(Smooth, to, 0);
         [branch] if (rain.a > 0.002)
         {
-            float2 where = OneFallAt.SampleLevel(Smooth, to, 0).rg / rain.a;
+            float3 moments = OneFallAt.SampleLevel(Smooth, to, 0).rgb;
+            float2 where = moments.rg / rain.a;
+            driftOpacity = moments.b;
             if (struck)
                 rainFlash = OneFallLit.SampleLevel(Smooth, to, 0).rgb;
             rainAt = where.y;
@@ -549,6 +569,7 @@ void OneTake(float2 pos, float2 uv, float3 dir, float solid, out float4 cloud, o
                 float much = OneUpTo(where.x, where.y, rain.a, solid);
                 rain *= much;
                 rainFlash *= much;
+                driftOpacity *= much;
                 rainAt = min(rainAt, 0.5 * (where.x + max(solid, where.x)));
             }
         }

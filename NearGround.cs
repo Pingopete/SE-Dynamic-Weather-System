@@ -43,7 +43,7 @@ namespace WeatherSurfaces
         private static WindExposure _wind;
         private static int _nextWind, _windRemaining;
         private static float _windMax, _sweepMax;
-        internal static bool Enabled => WeatherState.TerrainEnabled && WeatherState.SnowDrift > 0.001f;
+        internal static bool Enabled => WeatherState.TerrainEnabled && (WeatherState.SnowDrift > 0.001f || WeatherState.WindMap != 0);
 
         public static void Reset()
         {
@@ -205,6 +205,7 @@ namespace WeatherSurfaces
         // Heights and wind direction change far less often than the gusts.
         // Spread the work across updates. Avoid uploading wind-only changes
         // when there is no powder for the renderer to lift.
+        private static bool _showWind;
         private static bool RefreshWind(bool heightsChanged)
         {
             Vector3 wind = WeatherState.WindDirection;
@@ -237,7 +238,9 @@ namespace WeatherSurfaces
             }
             // Keep the previous bound until all old values have been visited.
             _windMax = _windRemaining == 0 ? _sweepMax : Math.Max(_sweepMax, _windMax);
-            return changed && (_loose > 0 || Trail.Active);
+            bool newlyVisible = !_showWind && WeatherState.WindMap != 0;
+            _showWind = WeatherState.WindMap != 0;
+            return newlyVisible || (changed && (_showWind || _loose > 0 || Trail.Active));
         }
 
         // On the game thread, with the camera's existing height measurement.
@@ -350,7 +353,24 @@ namespace WeatherSurfaces
 
         // Sample the uploaded grid as OverGround does. The visor and local
         // deposition must see the same slope and supply as the visible flakes.
-        internal static Vector4 Sample(Vector4[] grid, Vector3 offset, Vector3 east, Vector3 north)
+        internal static Vector4 Sample(Vector4[] grid, Vector3 offset, Vector3 east, Vector3 north) =>
+            Sample(grid, offset, east, north, null);
+
+        internal static bool PowderAt(Vector3D position, out Vector4 sample, out float level)
+        {
+            lock (Gate)
+            {
+                level = (float)_level;
+                sample = Empty;
+                if (!_laid || (_loose == 0 && !Trail.Active))
+                    return false;
+                Vector3 centre = _east * (_cx * Cell) + _north * (_cy * Cell);
+                sample = Sample(High, (Vector3)(position - _anchor) - centre, _east, _north, Trail);
+                return sample.Y > 0.05f;
+            }
+        }
+
+        private static Vector4 Sample(Vector4[] grid, Vector3 offset, Vector3 east, Vector3 north, PowderTrail trail)
         {
             float x = Vector3.Dot(offset, east) / Cell + (Side - 1) * 0.5f;
             float y = Vector3.Dot(offset, north) / Cell + (Side - 1) * 0.5f;
@@ -358,8 +378,15 @@ namespace WeatherSurfaces
                 return Empty;
             int n = (int)x + (int)y * Side;
             float u = x - (int)x, v = y - (int)y;
-            Vector4 sample = Vector4.Lerp(Vector4.Lerp(grid[n], grid[n + 1], u),
-                Vector4.Lerp(grid[n + Side], grid[n + Side + 1], u), v);
+            Vector4 ReadCell(int i)
+            {
+                Vector4 cell = grid[i];
+                if (trail != null)
+                    cell.Y = Math.Max(cell.Y, trail.At(i));
+                return cell;
+            }
+            Vector4 sample = Vector4.Lerp(Vector4.Lerp(ReadCell(n), ReadCell(n + 1), u),
+                Vector4.Lerp(ReadCell(n + Side), ReadCell(n + Side + 1), u), v);
             return sample.X < -3000f ? Empty : sample;
         }
 
@@ -383,6 +410,10 @@ namespace WeatherSurfaces
                 {
                     Array.Copy(High, into, High.Length);
                     Trail.AddTo(into);
+                    // W belongs to the native survey only on the CPU. Expose
+                    // the pre-transport source separately for the lift view.
+                    for (int n = 0; n < High.Length; n++)
+                        into[n].W = High[n].Y;
                     version = _version;
                 }
 

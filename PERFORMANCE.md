@@ -117,6 +117,8 @@ single duration in milliseconds for a named timing.
   the distance fade is disabled, whether the nearest map skipped its scheduled
   rebuild, and the age of its weather in seconds. The optional fifth value
   `split_half` is 1 for preparation, 2 for publication and 0 otherwise.
+  Split refresh requires the `WS_SPLIT_FINE` build symbol. The default build
+  uses the original schedule and allocates no scratch layers for the split.
   With a stationary eye and stable weather, turn seven can draw the first
   half of the nearest domes into a 30 MiB scratch texture. Turn zero
   finishes the other half or falls back to a whole refresh if inputs changed.

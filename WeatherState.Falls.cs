@@ -28,6 +28,11 @@ namespace WeatherSurfaces
         public static float FlakesHand = 1f;
         public static float FlakesAmount = 1f;
 
+        // Instantaneous falling snow only. Intensity can include drifting
+        // powder and a long release, so use the direct measurement in Auto.
+        public static float LocalSnow => WeatherAir > 0.05f && !IndoorsHere
+            ? MathHelper.Clamp((_rainDriving ? RainHere : StrengthHere) * SnowShare, 0f, 1f) : 0f;
+
         // Drops on glass: how hard it rains on the panes (AUTO: as hard as at the camera), and how many land for that.
         public static bool GlassAuto = true;
         public static float GlassHand = 1f;

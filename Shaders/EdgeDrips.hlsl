@@ -58,7 +58,8 @@ void CSDrips(uint3 id : SV_DispatchThreadID)
         // (Each gathers its light along ways turned by an angle of its own, as any drop does: from how wide it is, which is its own.)
         // (And it carries four fifths of the light a drop really does, at any distance: one drop by itself is seen by that, or not at all. The rain is seen by there being thousands.)
         float3 light = DropWater(on, dir, frac(from.wide * 977.0), 2.0, Flashes(at) * ground.y, gathers);
-        float left = DropLeft(dir, saturate(uv), away, falls.z > 0.5 ? DropRain(p) : 0.0);
+        float driftShare = 0.0;
+        float left = DropLeft(dir, saturate(uv), away, falls.z > 0.5 ? DropRain(p, driftShare) : 0.0);
         drip.shows = f32tof16(from.shows) | (f32tof16(left) << 16);
         drip.light = f32tof16(light.r) | (f32tof16(light.g) << 16);
         drip.more = f32tof16(light.b) | (f32tof16(gathers) << 16);

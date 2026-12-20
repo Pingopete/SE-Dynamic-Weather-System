@@ -749,7 +749,10 @@ namespace WeatherSurfaces
             // At the origin both noise bands give a lull despite possible
             // strong gusts nearby. New wind downwind cannot lift from bare rock.
             var spot = new Vector4[strip.Length];
-            spot[centre].Y = 1f;
+            spot[centre] = new Vector4(NearGround.Unknown, 1f, 0f, 0f);
+            trail.Step(spot, true, 0, 0, Vector3.Right, Vector3.Up, Vector3D.Zero, 0.5, 12f, 7f, 0f, Vector3D.Zero);
+            Judge(!trail.Active, "an unmeasured cell cannot start a plume even with stale snow supply");
+            spot[centre].X = 0f;
             trail.Step(spot, true, 0, 0, Vector3.Right, Vector3.Up, Vector3D.Zero, 1, 8f, 7f, 0.5f,
                 new Vector3D(-NearGround.Cell / 2, -NearGround.Cell / 2, 0));
             Sample(bare, 0, 1, 2);
