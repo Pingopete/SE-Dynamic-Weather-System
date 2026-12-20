@@ -40,8 +40,19 @@ float4 PSLets(VOut i) : SV_Target
     float turn = along / planet.w;
     float3 n = volUp.xyz * cos(turn) + (volEast.xyz * c.x + volNorth.xyz * c.y) / max(rho, 1e-5) * sin(turn);
     float3 east = normalize(cross(abs(n.y) < 0.9 ? float3(0.0, 1.0, 0.0) : float3(1.0, 0.0, 0.0), n)), north = cross(n, east);
-    float high = dot(n, sun.xyz), wide = max(nestH.y, 0.1 * nestH.x) * recGrey.z;
-    float4 sum = 0.0;
+    // Use the cloud base from the rain and cloud maps. The volume floor can
+    // be kilometres below it when there is fog elsewhere on the planet.
+    Spot spot = SpotOf(n * planet.w);
+    float baseHeight, land = 0.0;
+    [branch] if (spot.on)
+    {
+        baseHeight = FloorIn(spot, 0.0).x;
+        land = FloorIn(spot, 3.0).z;
+    }
+    else
+        baseHeight = WideBase(n);
+    float high = dot(n, sun.xyz), wide = max(baseHeight + nestH.y - land, 0.1 * nestH.x) * recGrey.z;
+    float3 sum = 0.0;
     float all = 0.0;
     [loop] for (int k = 0; k < 24; k++)
     {
@@ -52,11 +63,11 @@ float4 PSLets(VOut i) : SV_Target
         if (inside < 0.5)
             continue;
         float slant = up / max(high, 0.05), beam = CloudBeam(slant);
-        sum += w * float4(CloudSkyPart(up), high > 0.0 ? max(CloudAll(slant, max(high, 0.05)) - beam, 0.0) : 0.0, beam, 1.0 - exp(-0.5 * up));
+        sum += w * float3(CloudSkyPart(up), high > 0.0 ? max(CloudAll(slant, max(high, 0.05)) - beam, 0.0) : 0.0, beam);
         all += w;
     }
 
-    return all > 0.0 ? sum / all : float4(1.0, 0.0, 1.0, 0.0);
+    return float4(all > 0.0 ? sum / all : float3(1.0, 0.0, 1.0), baseHeight);
 }
 
 // The same for a place (from the planet's middle): out past the light volume it goes by how full the weather's map says the sky is there.
@@ -70,11 +81,12 @@ float4 LetsDown(float3 rel)
     else
     {
         float full = saturate((SkyFilled(rel / r) - 0.3) / 0.5), high = max(dot(rel, sun.xyz) / r, 0.05);
-        lets = lerp(lets, float4(CloudSkyPart(12.0), max(CloudAll(12.0 / high, high) - CloudBeam(12.0 / high), 0.0), 0.0, 1.0), full);
+        lets.rgb = lerp(lets.rgb, float3(CloudSkyPart(12.0), max(CloudAll(12.0 / high, high) - CloudBeam(12.0 / high), 0.0), 0.0), full);
+        lets.a = WideBase(rel / r);
     }
 
-    // (Over the cloud base it goes back to the open sky over a third of the weather's depth, as UnderCloud has it.)
-    return lerp(float4(1.0, 0.0, 1.0, 0.0), lets, saturate(1.0 - (r - nestG.x - nestH.y) / max(0.3 * nestH.x, 1.0)));
+    float below = WS_CloudBelow(r - nestG.x - nestH.y, lets.a, 0.3 * nestH.x);
+    return float4(lerp(float3(1.0, 0.0, 1.0), lets.rgb, below), lets.a);
 }
 
 // The light from all round at a place in the air, cloud and all: on a sheet that looks up, on one that looks down, and twice the mean over all ways.

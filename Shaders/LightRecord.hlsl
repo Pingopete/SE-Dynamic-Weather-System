@@ -23,7 +23,7 @@ cbuffer LightRecordNow : register(b12)
     float4 recFill;
 };
 Texture2DArray<float4> RecTable : register(t100);   // 0 the sun, white from overhead; 1 twice the mean of the light from all round; 2 on a sheet that looks up; 3 on one that looks down. rgb 4096 times as large as it is; a: by how much it is raised, a power of two
-Texture2D<float4> RecLets : register(t101);         // what the cloud lets down, laid out as the light volume is: r the share of the sky's light, g of the sun's thrown about, b of the sun's straight through, a how much of the sky over the place is cloud
+Texture2D<float4> RecLets : register(t101);         // r sky transmission, g scattered sun, b direct sun, a local cloud base in metres above the volume floor
 
 static const float3 RecSeen = float3(0.2126, 0.7152, 0.0722);
 

@@ -67,8 +67,7 @@ float3 WS_SurfaceSun(float3 position, float3 fallback, bool terrain)
 float3 WS_Cover(float3 up, float radius)
 {
     const float3 clear = float3(1.0, 0.0, 1.0);
-    float below = saturate(1.0 - (radius - wsWeather.x) / max(wsWeather.y, 1.0));
-    [branch] if (wsWeather.w < 0.5 || wsVolNorth.w < 0.5 || below <= 0.0)
+    [branch] if (wsWeather.w < 0.5 || wsVolNorth.w < 0.5)
         return clear;
     uint width, height;
     WS_CloudLets.GetDimensions(width, height);
@@ -83,8 +82,9 @@ float3 WS_Cover(float3 up, float radius)
     [branch] if (rho >= 1.0)
         return clear;
     float2 uv = 0.5 + 0.48 * rho * flat / max(sine, 1e-6);
-    float3 lets = WS_CloudLets.SampleLevel(WS_SunClamp, uv, 0).rgb;
-    return lerp(clear, lets, below * (1.0 - smoothstep(0.95, 1.0, rho)));
+    float4 lets = WS_CloudLets.SampleLevel(WS_SunClamp, uv, 0);
+    float below = WS_CloudBelow(radius - wsWeather.x, lets.a, wsWeather.y);
+    return lerp(clear, lets.rgb, below * (1.0 - smoothstep(0.95, 1.0, rho)));
 }
 
 // Sky and ground irradiance at the surface, before the two lighting paths'

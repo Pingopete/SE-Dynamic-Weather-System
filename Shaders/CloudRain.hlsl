@@ -42,11 +42,18 @@ float RainSetsOut(float3 rel, float t, out float3 from, out float fallen, out fl
     return Rains(from, snow);
 }
 
+// The base in metres over the volume floor at the same coarse level as SkyFilled.
+float WideBase(float3 way)
+{
+    return CondHeights.SampleLevel(CondRound, ConditionPlace(way), 1.0).x * 1000.0 - nestH.y;
+}
+
 // How much of the light from all round reaches the air at a place under the cloud: by how full the sky over it is. `cover` is not used.
 float UnderCloud(float3 rel, float cover)
 {
-    float r = length(rel), over = (r - nestG.x - nestH.y) / max(0.3 * nestH.x, 1.0);
-    return 1.0 - 0.85 * trust2.y * saturate((SkyFilled(rel / r) - 0.3) / 0.5) * saturate(1.0 - over);
+    float r = length(rel);
+    float below = WS_CloudBelow(r - nestG.x - nestH.y, WideBase(rel / r), 0.3 * nestH.x);
+    return 1.0 - 0.85 * trust2.y * saturate((SkyFilled(rel / r) - 0.3) / 0.5) * below;
 }
 
 // How far below the cloud base over it a place is, metres (under nought: it is above the base).

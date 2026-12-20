@@ -1,3 +1,10 @@
+// The volume begins below the lowest cloud anywhere on the planet. The local
+// base in PSLets.a and the receiver's height are both measured from that floor.
+float WS_CloudBelow(float height, float baseHeight, float fadeDepth)
+{
+    return saturate(1.0 - (height - baseHeight) / max(fadeDepth, 1.0));
+}
+
 // Shared by the cloud walk and the game's opaque lighting. airSize = depth, low radius. lift = local and eye exposure.
 float2 WS_RecordAtSun(float3 rel, float3 sunWay, float2 airSize, float4 tab)
 {

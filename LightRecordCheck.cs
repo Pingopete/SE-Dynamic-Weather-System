@@ -112,6 +112,8 @@ namespace WeatherSurfaces
                 // ---- the card's own answers ----
                 const int Asked = 256;
                 string ask = NewText + "\nstatic const int Asked = " + Asked + ";\nfloat4 PSRecAsk(VOut i) : SV_Target\n{\n    int n = (int)i.pos.x, which = (int)i.pos.y;\n    float u = (n + 0.5) / Asked, up = cos(3.14159265 * frac(u * 16.0)), h = 30.0 * u * u;\n"
+                    + "    if (which == 5) return LetsDown(float3(0, n == 0 ? 62000 : 62500 + (n-1)*855, 0));\n"
+                    + "    if (which == 6) { float3 p = float3(62000,0,0); return float4(LetsDown(p).rgb, UnderCloud(p, 0)); }\n"
                     + "    float3 rel = float3(up, sqrt(max(1.0 - up * up, 0.0)), 0.0) * (tuneF.y + h * tuneF.x);\n"
                     + "    if (which == 4) { float thick = 60.0 * u * u, high = frac(u * 16.0); return float4(CloudBeam(thick), CloudAll(thick, high), CloudSkyPart(thick * high), high); }\n"
                     + "    float3 down, groundLit, mean; RecAmbient(rel, RecAt(rel), down, groundLit, mean);\n"
@@ -192,6 +194,10 @@ namespace WeatherSurfaces
                     string surfaceSource = ShaderText.Get("WorldSun.hlsli") + ShaderText.Get("SurfaceSun.hlsli") + @"
 float4 SurfaceProbe(float4 screen : SV_Position) : SV_Target
 {
+    if (screen.y >= 6.0)
+        return float4(WS_Cover(float3(1,0,0), 62000), 1);
+    if (screen.y >= 5.0)
+        return float4(WS_Cover(float3(0,1,0), screen.x < 1 ? 62000 : 62500 + ((int)screen.x-1)*855), 1);
     float u = screen.x / 256.0, up = cos(3.14159265 * frac(u * 16.0)), h = 30.0 * u * u;
     float3 rel = float3(up, sqrt(max(1.0 - up * up, 0.0)), 0.0) * (60000.0 + h * 1200.0);
     // Simulate the vertex shader flattening a summit towards average radius.
@@ -264,6 +270,8 @@ float4 SurfaceProbe(float4 screen : SV_Position) : SV_Target
                             "sky and ground light at the same summit from 5 m to 100 km, maximum relative difference " + N(localError, "0.000000"));
                         Judge(reliefError < 0.4 && gridError < 0.01, "sun samples the original summit and grid from 5 m to 100 km, at most "
                             + N(reliefError) + " m and " + N(gridError) + " m off");
+                        CheckCloudHeight(device, context, constants, data, smooth, asks, surfaceProbe, Judge);
+                        Ready();
                         context.PixelShader.SetShaderResource(120, null);
                         float[] missing = Drawn(device, context, surfaceProbe, 1, 1, null);
                         Judge(missing[0] == 0f && missing[1] == 0.25f && missing[2] == 0.5f, "missing surface texture keeps the frame colour even with constants bound");
@@ -415,6 +423,98 @@ float4 SurfaceProbe(float4 screen : SV_Position) : SV_Target
         }
 
         private static string Three(Vector3 v) => string.Format(CultureInfo.InvariantCulture, "{0:0.00000} {1:0.00000} {2:0.00000}", v.X, v.Y, v.Z);
+
+        // A 2 km summit and a 2.5 km cloud base at sunset. A lower cloud elsewhere
+        // puts the volume floor at -285 m. Run the real writer and both readers.
+        private static void CheckCloudHeight(Device device, DeviceContext context, Buffer constants, Constants data,
+            SamplerState smooth, PixelShader air, PixelShader terrain, Action<bool, string> judge)
+        {
+            const float low = 60000f, slab = -285f, depth = 5700f;
+            data.Planet.W = low + slab;
+            data.More.X = depth;
+            data.Ground.W = 1f;
+            data.Trust2.Y = 1f;
+            data.VolUp = new Vector4(0, 1, 0, 50000);
+            data.VolEast = new Vector4(1, 0, 0, 2000);
+            data.VolNorth = new Vector4(0, 0, 1, 1);
+            data.VolFill.Y = 1f;
+            var surface = new SurfaceLight
+            {
+                VolUp = data.VolUp, VolEast = data.VolEast, VolNorth = data.VolNorth,
+                Weather = new Vector4(data.Planet.W, 0.3f * depth, 0f, 1f)
+            };
+            var nest = new Vector4[45];
+            nest[0] = new Vector4(low, 10000, 0, 1);
+            nest[1] = new Vector4(depth, slab, 1, 0);
+            nest[4] = Vector4.UnitX;
+            nest[10] = Vector4.UnitZ;
+            nest[16] = Vector4.UnitY;
+            RecPicture(device, 1, 1, 4, Format.R32G32B32A32_Float, out var floor, out var floorView, out var floorTo);
+            Target(device, 1, 1, Format.R16G16B16A16_Float, out var map, out var mapTo, out var mapView);
+            Target(device, 1, 1, Format.R32_Float, out var bases, out var basesTo, out var basesView);
+            Target(device, 1, 1, Format.R32_Float, out var cover, out var coverTo, out var coverView);
+            using (floor) using (floorView) using (floorTo)
+            using (map) using (mapTo) using (mapView)
+            using (bases) using (basesTo) using (basesView)
+            using (cover) using (coverTo) using (coverView)
+            using (var cells = Buffer.Create(device, BindFlags.ConstantBuffer, nest))
+            using (var receiver = Buffer.Create(device, BindFlags.ConstantBuffer, new[] { surface }))
+            using (var volume = new Texture3D(device, new Texture3DDescription
+            {
+                Width = 1, Height = 1, Depth = 1, MipLevels = 1, Format = Format.R32G32B32A32_Float,
+                BindFlags = BindFlags.ShaderResource | BindFlags.UnorderedAccess
+            }))
+            using (var volumeView = new ShaderResourceView(device, volume))
+            using (var volumeTo = new UnorderedAccessView(device, volume))
+            using (var made = ShaderBin.Compile(NewText, "PSLets", "ps_5_0"))
+            using (var writer = new PixelShader(device, made.Bytecode))
+            {
+                context.UpdateSubresource(ref data, constants);
+                context.PixelShader.SetConstantBuffer(13, receiver);
+                context.PixelShader.SetConstantBuffer(5, cells);
+                context.ClearUnorderedAccessView(floorTo, new SharpDX.Mathematics.Interop.RawVector4(2500f - slab, 0, 0, 0));
+                context.PixelShader.SetShaderResource(48, floorView);
+                // Outside the light volume, the air has a coarse map in kilometres.
+                context.ClearRenderTargetView(basesTo, new SharpDX.Mathematics.Interop.RawColor4(2.5f, 0, 0, 0));
+                context.ClearRenderTargetView(coverTo, new SharpDX.Mathematics.Interop.RawColor4(1, 0, 0, 0));
+                context.PixelShader.SetSampler(5, smooth);
+                context.PixelShader.SetShaderResource(50, basesView);
+                context.PixelShader.SetShaderResource(51, coverView);
+                foreach (float thick in new[] { 20f, 0f })
+                {
+                    context.ClearUnorderedAccessView(volumeTo, new SharpDX.Mathematics.Interop.RawVector4(0, thick, 0, 0));
+                    context.PixelShader.SetShaderResource(28, volumeView);
+                    Drawn(device, context, writer, 1, 1, null, mapTo);
+                    context.PixelShader.SetShaderResource(28, null);
+                    context.PixelShader.SetShaderResource(101, mapView);
+                    context.PixelShader.SetShaderResource(121, mapView);
+                    var sky = Drawn(device, context, air, 4, 7, null);
+                    var land = Drawn(device, context, terrain, 4, 7, null);
+                    context.PixelShader.SetShaderResource(101, null);
+                    context.PixelShader.SetShaderResource(121, null);
+                    const int summit = 5 * 4 * 4, outside = 6 * 4 * 4;
+                    float error = 0;
+                    for (int n = 0; n < 4; n++)
+                    {
+                        // Summit, cloud base, half way through the fade, above it.
+                        float expected = 1f - (1f - 1f / (1f + 0.11f * thick)) * Math.Min(1f, (3 - n) * 0.5f);
+                        int i = summit + n * 4;
+                        error = Math.Max(error, Math.Max(Math.Abs(sky[i] - expected), Math.Abs(land[i] - expected)));
+                    }
+                    judge(error < 0.002f, (thick > 0f ? "local deck" : "clear sky") + " over a 2 km summit, air and terrain transmission "
+                        + sky[summit].ToString("0.0000", CultureInfo.InvariantCulture) + " and " + land[summit].ToString("0.0000", CultureInfo.InvariantCulture));
+                    if (thick > 0)
+                        judge(Math.Abs(sky[outside] - 1f / 2.32f) < 0.002f && Math.Abs(sky[outside + 3] - 0.15f) < 0.002f
+                            && land[outside] == 1f, "beyond the volume the air uses the regional deck and the terrain clears");
+                }
+                context.PixelShader.SetShaderResource(48, null);
+                context.PixelShader.SetShaderResource(50, null);
+                context.PixelShader.SetShaderResource(51, null);
+                context.PixelShader.SetSampler(5, null);
+                context.PixelShader.SetConstantBuffer(5, null);
+                context.PixelShader.SetConstantBuffer(13, _surfaceLight);
+            }
+        }
 
         // One picture drawn, and what is in it (or, given a target, left there).
         private static float[] Drawn(Device device, DeviceContext context, PixelShader with, int wide, int tall, ShaderResourceView probe, RenderTargetView into = null)
