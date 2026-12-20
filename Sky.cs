@@ -3982,7 +3982,7 @@ float4 PSVolumeCopy(VOut i) : SV_Target
         private static ShaderResourceView _probeView, _skyLightView;
         private static int _probeTurn;
 
-        // The rain where the camera is, as the graphics card draws it, read back a frame late.
+        // Rain and cloud at the camera come back through three staging textures.
         private static PixelShader _hereShader, _rainMapShader, _rainMostShader;
         private static Texture2D _rainMost;
         private static RenderTargetView _rainMostTarget;
@@ -3994,16 +3994,56 @@ float4 PSVolumeCopy(VOut i) : SV_Target
 
         /// <summary>How thick the cloud is where the camera is, 0 (clear air) to 1, as drawn; 0 if it is not known just now, and where there is no air for cloud.</summary>
         public static float CloudHere => Planets.AirHere && _hereTicks != 0 && System.Diagnostics.Stopwatch.GetTimestamp() - _hereTicks < System.Diagnostics.Stopwatch.Frequency ? _hereCloud : 0f;
-        private static Texture2D _here, _hereCopy;
+        private static Texture2D _here;
         private static RenderTargetView _hereTarget;
         private static ShaderResourceView _hereView;
-        private static bool _hereAsked;
         private static readonly Texture2D[] HereCopies = new Texture2D[3];
-        private static readonly Vector3D[] HereAskedAt = new Vector3D[3];
-        private static int _hereCount;
-        private static Vector3D _hereAskedAt, _hereAt;
+        private static readonly Query[] HereDone = new Query[HereCopies.Length];
+        private static readonly Vector3D[] HereAskedAt = new Vector3D[HereCopies.Length];
+        private static readonly long[] HereIssued = new long[HereCopies.Length];
+        private static int _hereSlot;
+        private static Vector3D _hereAt;
         private static volatile float _hereRain;
         private static long _hereTicks;
+        // The copies are recorded on a deferred context. The immediate context must
+        // see the event after the copy before it maps the staging resource. Poll once
+        // without flushing. Some drivers reject a non-waiting Map even after a copy.
+        private static bool CopyReady(DeviceContext reads, Query done)
+        {
+            return reads.GetData(done, AsynchronousFlags.DoNotFlush, out int ready) && ready != 0;
+        }
+
+        private static bool ReadHere(DeviceContext reads, int slot)
+        {
+            long issued = HereIssued[slot];
+            if (issued == 0) return true;
+            if (!CopyReady(reads, HereDone[slot])) return false;
+            if (System.Diagnostics.Stopwatch.GetTimestamp() - issued >= System.Diagnostics.Stopwatch.Frequency)
+                return true;
+
+            Texture2D from = HereCopies[slot];
+            DataBox box = reads.MapSubresource(from, 0, MapMode.Read, SharpDX.Direct3D11.MapFlags.None);
+            if (box.DataPointer == IntPtr.Zero) return true;
+            try
+            {
+                float* sample = (float*)box.DataPointer;
+                float rain = sample[0], around = sample[1], cloud = sample[2];
+                if (!float.IsNaN(rain) && !float.IsInfinity(rain))
+                {
+                    _hereRain = Math.Max(rain, 0f);
+                    _hereAround = float.IsNaN(around) || float.IsInfinity(around) ? 0f : Math.Max(around, 0f);
+                    _hereCloud = float.IsNaN(cloud) || float.IsInfinity(cloud) ? 0f : MathHelper.Clamp(cloud, 0f, 1f);
+                    _hereAt = HereAskedAt[slot];
+                    _hereTicks = issued;
+                }
+            }
+            finally
+            {
+                reads.UnmapSubresource(from, 0);
+            }
+            return true;
+        }
+
         private static volatile bool _skyLightReady;
 
         /// <summary>For the status page: how many times the sky's light has been worked out, and how many times it has been handed to the game's lighting.</summary>
@@ -5322,16 +5362,12 @@ float4 PSVolumeCopy(VOut i) : SV_Target
 
                 BordersOver(device, _context, target, depth, data.SunGives);
 
-                // The rain where the camera is, as drawn: last frame's answer is read, and this frame's asked for.
-                if (_hereShader != null)
+                // Keep the last sample while the oldest copy is still in flight.
+                if (_hereShader != null && ReadHere(device.ImmediateContext, _hereSlot))
                 {
                     if (_here == null)
                     {
                         Target(device, 1, 1, Format.R32G32B32A32_Float, out _here, out _hereTarget, out _hereView);
-                        // (Three to copy into, in turn: the one read each frame is the one filled three frames ago, which
-                        // the card has long since finished. With one, read the frame after it was filled, the read waited
-                        // for the card to finish all of the last frame's drawing: the game and the card could no longer
-                        // work at the same time, which costs frames whenever it is the card that is the slower.)
                         for (int n = 0; n < HereCopies.Length; n++)
                         {
                             HereCopies[n] = GpuMemory.Made(new Texture2D(device, new Texture2DDescription
@@ -5339,40 +5375,7 @@ float4 PSVolumeCopy(VOut i) : SV_Target
                                 Width = 1, Height = 1, ArraySize = 1, MipLevels = 1, Format = Format.R32G32B32A32_Float,
                                 SampleDescription = new SampleDescription(1, 0), Usage = ResourceUsage.Staging, CpuAccessFlags = CpuAccessFlags.Read,
                             }), "Sky.HereCopies[]");
-                        }
-
-                        _hereCount = 0;
-                    }
-
-                    int hereSlot = _hereCount % HereCopies.Length;
-                    if (_hereAsked && _hereCount >= HereCopies.Length)
-                    {
-                        try
-                        {
-                            DataBox box = device.ImmediateContext.MapSubresource(HereCopies[hereSlot], 0, MapMode.Read, SharpDX.Direct3D11.MapFlags.None);       // (waited for: it was asked for a frame ago, so it is there; asked for without waiting, some drivers refuse every time)
-                            // (When the answer is not ready the card hands back nothing at all, with no error: nothing is read then.
-                            // It was read regardless, which threw, and that stopped the clouds being drawn at all.)
-                            float got = float.NaN, around = 0f;
-                            if (box.DataPointer != IntPtr.Zero)
-                            {
-                                got = BitConverter.ToSingle(BitConverter.GetBytes(System.Runtime.InteropServices.Marshal.ReadInt32(box.DataPointer)), 0);
-                                around = BitConverter.ToSingle(BitConverter.GetBytes(System.Runtime.InteropServices.Marshal.ReadInt32(box.DataPointer, 4)), 0);
-                                float inCloud = BitConverter.ToSingle(BitConverter.GetBytes(System.Runtime.InteropServices.Marshal.ReadInt32(box.DataPointer, 8)), 0);
-                                _hereCloud = float.IsNaN(inCloud) || float.IsInfinity(inCloud) ? 0f : MathHelper.Clamp(inCloud, 0f, 1f);
-                                device.ImmediateContext.UnmapSubresource(HereCopies[hereSlot], 0);
-                            }
-
-                            if (!float.IsNaN(got) && !float.IsInfinity(got))
-                            {
-                                _hereRain = Math.Max(got, 0f);
-                                _hereAround = float.IsNaN(around) || float.IsInfinity(around) ? 0f : Math.Max(around, 0f);
-                                _hereAt = HereAskedAt[hereSlot];
-                                _hereTicks = System.Diagnostics.Stopwatch.GetTimestamp();
-                            }
-                        }
-                        catch (Exception)
-                        {
-                            // (Not ready yet: the last answer stands.)
+                            HereDone[n] = new Query(device, new QueryDescription { Type = QueryType.Event });
                         }
                     }
 
@@ -5384,11 +5387,11 @@ float4 PSVolumeCopy(VOut i) : SV_Target
                     _context.Draw(3, 0);
                     _context.PixelShader.SetShaderResource(15, null);
                     _context.OutputMerger.SetRenderTargets((RenderTargetView)null);
-                    _context.CopyResource(_here, HereCopies[hereSlot]);
-                    HereAskedAt[hereSlot] = camera;
-                    _hereCount++;
-                    _hereAsked = true;
-                    _hereAskedAt = camera;
+                    _context.CopyResource(_here, HereCopies[_hereSlot]);
+                    _context.End(HereDone[_hereSlot]);
+                    HereAskedAt[_hereSlot] = camera;
+                    HereIssued[_hereSlot] = System.Diagnostics.Stopwatch.GetTimestamp();
+                    _hereSlot = (_hereSlot + 1) % HereCopies.Length;
                 }
 
                 GpuTime.Close(_context, "rain and cloud at the camera, read back");
@@ -8610,21 +8613,21 @@ float4 PSVolumeCopy(VOut i) : SV_Target
             _shownReady = false;
             _shownView?.Dispose(); _shownTexture?.Dispose();
             _shownView = null; _shownTexture = null; _shownFilled = false;
-            _hereAsked = false;
-            _hereCount = 0;
+            _hereSlot = 0;
             for (int n = 0; n < HereCopies.Length; n++)
             {
-                HereCopies[n]?.Dispose();
-                HereCopies[n] = null;
+                Dispose(ref HereCopies[n]);
+                Dispose(ref HereDone[n]);
+                HereIssued[n] = 0;
             }
             _hereTicks = 0;
-            _hereView?.Dispose(); _hereTarget?.Dispose(); _here?.Dispose(); _hereCopy?.Dispose();
+            _hereView?.Dispose(); _hereTarget?.Dispose(); _here?.Dispose();
             _rainMapView?.Dispose(); _rainMapTarget?.Dispose(); _rainMap?.Dispose();
             _rainMap = null; _rainMapTarget = null; _rainMapView = null;
             _rainMostView?.Dispose(); _rainMostTarget?.Dispose(); _rainMost?.Dispose();
             _rainMost = null; _rainMostTarget = null; _rainMostView = null;
             _hereAround = 0f;
-            _here = null; _hereTarget = null; _hereView = null; _hereCopy = null;
+            _here = null; _hereTarget = null; _hereView = null;
             _probeView?.Dispose(); _probeTarget?.Dispose(); _probe?.Dispose();
             _skyLightView?.Dispose(); _skyLightTarget?.Dispose(); _skyLight?.Dispose();
             _probe = null; _probeTarget = null; _probeView = null; _skyLight = null; _skyLightTarget = null; _skyLightView = null;

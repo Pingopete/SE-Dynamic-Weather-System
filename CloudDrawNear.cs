@@ -190,6 +190,8 @@ namespace WeatherSurfaces
             private OneNumbers _n;
             private int _runs;
             private readonly long[] _sourceFrame = new long[Late];
+            private readonly Query[] _copied = new Query[Late];
+            private readonly bool[] _hasDistance = new bool[Late];
             private readonly Level _wasFar;                     // the widest squares' distances, a frame ago (picture 5 alone)
             private Vector4 _wasRight, _wasUp, _wasBack;        // the camera of the last frame, and where the squares' first corner stood then
             private bool _was;
@@ -261,9 +263,11 @@ namespace WeatherSurfaces
                 _asked = GpuMemory.Made(new Buffer(device, new BufferDescription { SizeInBytes = Bins * 4, Usage = ResourceUsage.Default, BindFlags = BindFlags.UnorderedAccess, OptionFlags = ResourceOptionFlags.BufferAllowRawViews }), "CloudDrawNear.asked");
                 _toldTo = Raw(device, _asked, Bins);
                 for (int n = 0; n < Late; n++)
+                {
+                    _copied[n] = new Query(device, new QueryDescription { Type = QueryType.Event });
                     _sumsLate[n] = GpuMemory.Made(new Buffer(device, new BufferDescription { SizeInBytes = 64 * 4, Usage = ResourceUsage.Staging, CpuAccessFlags = CpuAccessFlags.Read }), "CloudDrawNear.sumsLate[]");
-                for (int n = 0; n < Late; n++)
                     _toldRead[n] = GpuMemory.Made(new Buffer(device, new BufferDescription { SizeInBytes = Bins * 4, Usage = ResourceUsage.Staging, CpuAccessFlags = CpuAccessFlags.Read }), "CloudDrawNear.toldRead[]");
+                }
                 _numbers = GpuMemory.Made(new Buffer(device, Marshal.SizeOf(typeof(OneNumbers)), ResourceUsage.Default, BindFlags.ConstantBuffer, CpuAccessFlags.None, ResourceOptionFlags.None, 0), "CloudDrawNear.numbers");
 
                 _rainWide = (wide + RainCell - 1) / RainCell;
@@ -332,6 +336,7 @@ namespace WeatherSurfaces
                 foreach (IDisposable d in new IDisposable[] { _tile, _nextTile, _rain, _rainSoft, Draw, _cut, _spread, _walkList, _far, _numbers, _listSee, _listTo, _argsSee, _argsTo, _toldTo, _list, _args, _asked, _dummy, _sumsTo, _sums, _sumsRead, _shotsTo, _shots }) d?.Dispose();
                 foreach (Buffer b in _toldRead) b.Dispose();
                 foreach (Buffer b in _sumsLate) b.Dispose();
+                foreach (Query done in _copied) done?.Dispose();
                 _argsRead?.Dispose();
                 for (int n = 0; n < 6; n++) { _rainSee[n].Dispose(); _rainTo[n].Dispose(); _rainTex[n].Dispose(); }
             }
@@ -579,8 +584,13 @@ namespace WeatherSurfaces
                 _wasBack = data.Back;
                 _was = lots;
                 // What the walk counted: for the governor, some frames late (Work).
-                _sourceFrame[_runs % Late] = PerfTrace.On ? PerfTrace.Frame : 0;
-                c.CopyResource(_sums, _sumsLate[_runs % Late]);
+                int slot = _runs % Late;
+                _sourceFrame[slot] = PerfTrace.On ? PerfTrace.Frame : 0;
+                _hasDistance[slot] = ride;
+                c.CopyResource(_sums, _sumsLate[slot]);
+                // The event covers the histogram and the counts. Drop late feedback
+                // together so the governor never pairs it with another frame's cost.
+                c.End(_copied[slot]);
                 _runs++;
                 if (Waits && ride) Asked(c);
                 if (Waits)
@@ -806,9 +816,15 @@ namespace WeatherSurfaces
             {
                 near = map = 0.0;
                 if (_runs < (Waits ? 1 : Late)) return false;
-                Buffer from = _sumsLate[(Waits ? _runs - 1 : _runs) % Late];
+                int slot = (Waits ? _runs - 1 : _runs) % Late;
+                if (!Waits)
+                {
+                    if (!CopyReady(reads, _copied[slot])) return false;
+                    if (_hasDistance[slot]) Asked(reads);
+                }
+                Buffer from = _sumsLate[slot];
                 long traceStart = PerfTrace.On ? Perf.Now() : 0;
-                SharpDX.DataBox box = reads.MapSubresource(from, 0, MapMode.Read, MapFlags.None);      // (filled four frames ago, so it is there)
+                SharpDX.DataBox box = reads.MapSubresource(from, 0, MapMode.Read, MapFlags.None);
                 if (box.DataPointer == IntPtr.Zero) return false;
                 uint* sums = (uint*)box.DataPointer;
                 int times = Waits ? Math.Max((int)TestNearTimes, 1) : 1;
@@ -890,12 +906,12 @@ namespace WeatherSurfaces
             }
 
             /// <summary>The middle one of what the widest squares' rays found, from some frames ago. (On the context that the card's answers are read on.)</summary>
-            public void Asked(DeviceContext reads)
+            private void Asked(DeviceContext reads)
             {
                 int which = Waits ? (_runs - 1) % Late : _runs % Late;
                 if (!Waits && _runs < Late) return;
                 long traceStart = PerfTrace.On ? Perf.Now() : 0;
-                SharpDX.DataBox box = reads.MapSubresource(_toldRead[which], 0, MapMode.Read, MapFlags.None);      // (four frames old: it is there; asked for without waiting, some drivers refuse every time)
+                SharpDX.DataBox box = reads.MapSubresource(_toldRead[which], 0, MapMode.Read, MapFlags.None);
                 if (box.DataPointer == IntPtr.Zero) return;
                 long mapTicks = traceStart != 0 ? Perf.Now() - traceStart : 0;
                 int* bins = (int*)box.DataPointer;

@@ -293,8 +293,6 @@ namespace WeatherSurfaces
             {
                 if (f.Jumped)
                     NearEase = Math.Max(NearEase, 1f);
-                if (_nearRays != null && !_nearRays.Waits)
-                    _nearRays.Asked(f.Device.ImmediateContext);
                 double near, map;
                 if (_nearRays != null && _nearRays.Work(f.Device.ImmediateContext, out near, out map))
                 {
