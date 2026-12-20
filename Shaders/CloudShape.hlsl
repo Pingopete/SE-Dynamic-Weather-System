@@ -387,7 +387,8 @@ float CloudAt(float3 p, bool fine, float away, out Place a, out float free, out 
     CloudIn = min(a.inside, a.z) - most;
     // (Where cells are going over into the even share the walk's steps are no longer than through cloud a seventh as thick as it is: by what is left of it they were longer than the cell is deep.)
     CloudFull = max(whole, 0.15);
-    [branch] if (CloudIn > 4.0 * hard + 0.5 * wide)
+    float core = CloudIn - 0.5 * wide;
+    [branch] if (core > 4.0 * hard)
         return WithThin(whole, thin, a, s);
 
     MoreOf(s, a);
@@ -470,6 +471,18 @@ float CloudAt(float3 p, bool fine, float away, out Place a, out float free, out 
     // (The underside is level: edges move it by a quarter of what they move the rest; that of an even sheet, which has nothing else to show, by as much as its look says. Never further down than cloud is looked for.)
     moves = min(moves, most);
     float inside = min(a.inside + moves, a.z + min(lerp(0.25, edgeAll[0].z, looks[0]) * moves, 0.25 * most));
+    // The whole sample now lies beyond the furthest edge. Bring the detailed
+    // look to the same density, shading and step size as the deep shortcut.
+    // Otherwise crossing its boundary instantly loses all rain and creases.
+    [branch] if (core > 0.0)
+    {
+        float blend = core / (4.0 * CloudHard);
+        crease *= 1.0 - blend;
+        a.what.w *= 1.0 - blend;
+        opacity = lerp(opacity, whole, blend);
+        inside = lerp(inside, CloudIn, blend);
+        hard = lerp(hard, CloudHard, blend);
+    }
     CloudIn = inside;
     CloudHard = hard;
     CloudFull = max(opacity, 0.15);

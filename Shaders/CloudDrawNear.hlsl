@@ -696,7 +696,8 @@ void OneClear(float t, float off)
 {
     if (off < OneReach * t)
         OneNear(t, t + off);
-    if (OneFaceAt >= 0.0)
+    // At the camera itself a miss has no angular width. The first probe can be at zero inside the weather shell.
+    if (OneFaceAt >= 0.0 || t <= 0.0)
         return;
     float by = off / t;
     if (by > OnePassBy * 1.1 + 2.0 / t)

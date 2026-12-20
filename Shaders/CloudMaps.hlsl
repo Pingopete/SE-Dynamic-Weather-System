@@ -69,7 +69,7 @@ Drawn VSDomes(uint corner : SV_VertexID, uint which : SV_InstanceID)
     float since = passX.x, R = nestG.x, texel = passY.y;
     float3 way = one.at + one.moves * since, lean = one.leans;
     float radius = max(one.radius + one.radiusGrows * since, 0.0), height = max(one.height + one.heightGrows * since, 0.0), reach = passX.z;
-    bool ball = one.ball > 0.5, small = radius < (ball ? 1.0 : 0.5) * texel || FarAll(Away(length(way - passC1.xyz) * R)) > 0.999;
+    bool ball = one.ball > 0.5, small = (ball && radius < texel) || FarAll(Away(length(way - passC1.xyz) * R)) > 0.999;
     // (A column that the spots can hardly hold goes the same way: as much of it as is taken from it here is laid out evenly in PSFloor, and no more. Both at once, the far cloud was twice as bright as the near.)
     if (!ball)
         radius *= 1.0 - smoothstep(0.6, 1.0, SpotHere(OutOn(way)) / max(radius, 1.0));
@@ -93,7 +93,9 @@ Drawn VSDomes(uint corner : SV_VertexID, uint which : SV_InstanceID)
     float out1 = radius * (1.0 + one.waist) + reach;
     float2 low = middle1 + min(over, 0.0) - out1, high = middle1 + max(over, 0.0) + out1;
     float2 spot = float2(corner & 1 ? high.x : low.x, corner & 2 ? high.y : low.y) / passX.y;
-    bool gone = small || height < 5.0 || dot(way, passC1.xyz) < 0.02 || any(low > passX.y) || any(high < -passX.y);
+    // Test the radius after both fades. A sub-texel remnant could leave a tall sliver,
+    // or even reach InsideAt with zero width while its margin still covered pixels.
+    bool gone = small || radius < 0.5 * texel || height < 5.0 || dot(way, passC1.xyz) < 0.02 || any(low > passX.y) || any(high < -passX.y);
     // The fine levels draw the same quad twice, once per half of the height range.
     // Reject only halves whose every sample would be discarded by PSDomes. Keep the
     // shared middle sample in both passes and a metre of slack for rounding.
