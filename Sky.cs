@@ -5365,7 +5365,10 @@ float4 PSVolumeCopy(VOut i) : SV_Target
                 BordersOver(device, _context, target, depth, data.SunGives);
 
                 // Keep the last sample while the oldest copy is still in flight.
-                if (_hereShader != null && ReadHere(device.ImmediateContext, _hereSlot))
+                Diag.Draw.At("poll camera weather copy");
+                bool takeSample = _hereShader != null && ReadHere(device.ImmediateContext, _hereSlot);
+                Diag.Draw.At("poll camera weather copy", true);
+                if (takeSample)
                 {
                     if (_here == null)
                     {
@@ -5496,7 +5499,20 @@ float4 PSVolumeCopy(VOut i) : SV_Target
                 // (Whichever weather is drawn: there is no other drawing to fall back on. The weather's own cloud, its maps and cells, stops
                 // by itself in CloudsRun, and then the sky is drawn without cloud.)
                 string then = Faults.Stop(Faults.Clouds, ex);
-                Plugin.Log("Cloud drawing stopped. " + then + " " + ex);
+                // A failed command list can report device removal without saying
+                // why. Ask the device before releasing the draw resources.
+                string reason = "";
+                if (ex is SharpDX.SharpDXException && !device.IsDisposed)
+                {
+                    try
+                    {
+                        var result = device.DeviceRemovedReason;
+                        if (result.Failure)
+                            reason = " Device removal reason 0x" + result.Code.ToString("X8") + ".";
+                    }
+                    catch (Exception) { } // Preserve the original failure if the device is unavailable.
+                }
+                Plugin.Log("Cloud drawing stopped. " + then + reason + " " + ex);
                 Status = "Clouds: " + Faults.Says(Faults.Clouds);
                 Forget();
             }
