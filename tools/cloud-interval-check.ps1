@@ -129,6 +129,42 @@ try {
         if (!($east.Z -gt 15.9 -and ($east - $west).Length() -lt 0.001)) { throw 'Wind jumps at date line' }
     }
     Write-Host 'Transport wind passed local gust, planet size, date line and regional reversal checks'
+    # A narrow band of wind crossing each pole must give the same storm
+    # vector from any longitude, even after averaging into 8 x 8 blocks.
+    [Array]::Clear($cells, 0, $cells.Length)
+    $height = [int]($cells.Length / $width)
+    for ($j = 0; $j -lt 8; $j++) {
+        for ($k = -4; $k -lt 4; $k++) {
+            $one.WindE = -16
+            $cells[$j * $width + $x + $k] = $one
+            $one.WindE = 16
+            $cells[($height - 1 - $j) * $width + $x + $k] = $one
+        }
+    }
+    $testField.Make($view, 100000)
+    foreach ($sign in -1, 1) {
+        $a = $testField.Transport([VRageMath.Vector3]::new(0, $sign, 0.000001), 2)
+        $b = $testField.Transport([VRageMath.Vector3]::new(0, $sign, -0.000001), 2)
+        if (!(($a - $b).Length() -lt 0.001 -and [Math]::Abs($a.X * $sign - 128.0 / $width) -lt 0.001)) {
+            throw "Inconsistent storm wind at pole $sign"
+        }
+    }
+
+    # On a compressed row a single coarse column reaches across the date
+    # line. At the equator the same gust stays inside the original footprint.
+    [Array]::Clear($cells, 0, $cells.Length)
+    $one.WindE = -16
+    for ($j = 0; $j -lt $height; $j++) {
+        for ($k = 0; $k -lt 8; $k++) { $cells[$j * $width + $k] = $one }
+    }
+    $testField.Make($view, 100000)
+    $high = $conditions.GetMethod('Way').Invoke($null, @(($width - 12), 20))
+    $low = $conditions.GetMethod('Way').Invoke($null, @(($width - 12), $y))
+    if (!($testField.Transport($high, 2).Z -gt 0.5 -and $testField.Transport($low, 2).Length() -eq 0 -and
+        $testField.Wind($high).Length() -eq 0 -and $testField.Transport($high, 1).Length() -eq 0)) {
+        throw 'Unexpected reach of storm wind across the date line'
+    }
+    Write-Host 'Storm wind passed pole and high-latitude footprint checks'
     Test-CloudInterval 'storm' $storm $later $wide 1900
     if (!$reused.DomeCount -or !$reused.SwellCount -or !$reused.AnvilCount) { throw 'Storm did not exercise all three buffers' }
     # At a handover the replacement can be far from its predecessor. Check

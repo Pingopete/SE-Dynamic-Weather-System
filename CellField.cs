@@ -120,8 +120,52 @@ namespace WeatherSurfaces
                 if (medium > 1)
                     AverageWind(_all, W, Each, medium, first, _stormScale, _mediumWind);
                 if (_stormScale > 1)
+                {
                     AverageWind(medium > 1 ? _mediumWind : _all, W / medium, medium > 1 ? 3 : Each, 2, first / medium, 2, _largeWind);
+                    EvenStormRow(_largeWind, W / _stormScale, H / _stormScale, band);
+                }
             });
+        }
+
+        // A storm replays up to half a lifetime through this one wind field.
+        // Where meridians converge, one narrow gust can steer the whole path.
+        // The quadratic sampler already reaches 1.5 columns each way. Widen
+        // that support to at least one north-south pitch on compressed rows.
+        // As in Conditions.Even, give each polar row one wind all the way round.
+        private static void EvenStormRow(float[] wind, int width, int height, int y)
+        {
+            double pitch = Math.Sin((y + 0.5) * Math.PI / height);
+            float radius = (float)(1.0 / pitch - 1.5);
+            if (radius <= 0f)
+                return;
+
+            // Each worker owns its band. Slide over the original world
+            // components and give the outermost pair its fractional weight.
+            bool pole = y == 0 || y == height - 1;
+            int reach = (int)radius, mask = width - 1;
+            float part = radius - reach;
+            float* row = stackalloc float[width];
+            for (int c = 0; c < 3; c++)
+            {
+                int first = y * width * 3 + c;
+                double sum = 0.0;
+                for (int n = pole ? 0 : -reach; n <= (pole ? width - 1 : reach); n++)
+                    sum += wind[first + 3 * (n & mask)];
+                for (int x = 0; x < width; x++)
+                {
+                    if (pole)
+                        row[x] = (float)(sum / width);
+                    else
+                    {
+                        double right = wind[first + 3 * ((x + reach + 1) & mask)];
+                        double left = wind[first + 3 * ((x - reach - 1) & mask)];
+                        row[x] = (float)((sum + part * (left + right)) / (2.0 * radius + 1.0));
+                        sum += right - wind[first + 3 * ((x - reach) & mask)];
+                    }
+                }
+                for (int x = 0; x < width; x++)
+                    wind[first + 3 * x] = row[x];
+            }
         }
 
         private void MakeRow(int y, int span, float north)
