@@ -11,6 +11,10 @@ async function test() {
     const rows = [header, row(1, "start", "test"), row(1, "frame", "f", 20, 1, 1, 0, 0),
         row(2, "frame", "f", 900, 9, 7, 0, 0), row(2, "mark", "flight"), row(2, "gpu", "cloud", 900),
         row(3, "frame", "f", 15, 1.5, 1, 0, 0), row(4, "frame", "f", 45, 2, 8, 1, 1),
+        row(4, "sky_history", "classic", 0, 1, 0, 1, 1, 40),
+        row(3, "sky_history", "classic", 5, 1, 0, 0, 0, 0),
+        row(4, "light_schedule", "light", 1, 14336, 0, 7168, 7168, 60000),
+        row(4, "map_schedule", "schedule", 0, 3, 1, 0.017, 8),
         row(4, "cpu", "rain", 2), row(4, "cpu", "rain", 3), row(4, "planner", "p", 1, 2, 3, 4, 51, 6),
         row(4, "node_limit", "n"), row(4, "cut", "c"), row(4, "maps", "m", 3, 101),
         row(4, "memory", "bytes", 2097152), row(4, "view", "v", 1900, 60000, 45, 3840, 2160),
@@ -27,6 +31,9 @@ async function test() {
     const metric = key => flight.samples.get(key);
     check(result.groups.length === 3 && result.unpaired === 1 && flight.n === 2, "boundary frames");
     check(first.samples.get("GPU    cloud").p50 === 7 && last.occurrence === 2, "late answers and repeated labels");
+    check(metric("Call   create classic history").max === 40 && metric("Count  near renderer fallbacks").n === 1 &&
+        metric("Count  classic walks in field views").max === 0 && metric("Count  light budget deferred").max === 7168 &&
+        metric("Count  abandoned first halves").n === 1, "history, lighting and split schedule");
     check(metric("Frame  interval").p50 === 30 && metric("Frame  interval").p95 === 45, "frame statistics");
     check(metric("GPU    cloud").sum === 14 && metric("GPU    cloud").p50 === 7, "parent sums");
     check(metric("Window sky end to next frame").sum === 12 && flight.gpu.size === 2 &&

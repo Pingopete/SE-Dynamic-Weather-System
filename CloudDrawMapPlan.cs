@@ -1539,16 +1539,38 @@ namespace WeatherSurfaces
                 if (CloudMaps.CanReuseFine(turn, true, 0.05, 1.0, 0f, 3200f))
                     reuseMask |= 1 << turn;
             Must(reuseMask == ((1 << 2) | (1 << 4) | (1 << 6)), "steady cadence preserves turn zero and outer updates");
-            Must(CloudMaps.CanSplitFine(7, true, true, 0.0125, 1, 0f) &&
-                CloudMaps.CanSplitFine(0, true, true, 0.025, 1, 0f) &&
-                !CloudMaps.CanSplitFine(0, false, true, 0.0125, 1, 0f) &&
-                !CloudMaps.CanSplitFine(0, true, false, 0.0125, 1, 0f) &&
-                !CloudMaps.CanSplitFine(0, true, true, -0.01, 1, 0f) &&
-                !CloudMaps.CanSplitFine(0, true, true, 0.026, 1, 0f) &&
-                !CloudMaps.CanSplitFine(7, true, true, 0.0125, 5, 0f) &&
-                !CloudMaps.CanSplitFine(0, true, true, 0.0125, 1, 0.001f) &&
-                !CloudMaps.CanSplitFine(1, true, true, 0.0125, 1, 0f),
-                "split only on turns seven and zero with matching inputs and a short forward step");
+            Must(CloudMaps.CanSplitFine(0, true, 0.0125, 1, 0f, 0f, 3200f) &&
+                CloudMaps.CanSplitFine(4, true, 0.025, 1, 10000f, 6.25f, 3200f) &&
+                CloudMaps.CanSplitFine(6, true, 0.0125, 1, 625f, -2f, 3200f) &&
+                !CloudMaps.CanSplitFine(0, false, 0.0125, 1, 0f, 0f, 3200f) &&
+                !CloudMaps.CanSplitFine(0, true, -0.01, 1, 0f, 0f, 3200f) &&
+                !CloudMaps.CanSplitFine(0, true, 0.026, 1, 0f, 0f, 3200f) &&
+                !CloudMaps.CanSplitFine(0, true, 0.0125, 5, 0f, 0f, 3200f) &&
+                !CloudMaps.CanSplitFine(0, true, 0.0125, 1, 10001f, 0f, 3200f) &&
+                !CloudMaps.CanSplitFine(0, true, 0.0125, 1, 0f, -6.26f, 3200f) &&
+                !CloudMaps.CanSplitFine(2, true, 0.0125, 1, 0f, 0f, 3200f) &&
+                !CloudMaps.CanSplitFine(1, true, 0.0125, 1, 0f, 0f, 3200f),
+                "borrow only light outer turns with matching inputs, bounded motion and a short forward step");
+            Must(!LightLattice.MayWait(false, false, 0, true) &&
+                !LightLattice.MayWait(false, false, 1, false) &&
+                !LightLattice.MayWait(false, true, 1, true) &&
+                LightLattice.MayWait(true, false, 0, true) &&
+                LightLattice.MayWait(false, false, 1, true), "new points, first edits and links must not wait");
+            foreach (int budget in new[] { 1433, 14336, 24260, 57344 })
+            {
+                int owed = 0, total = 0;
+                bool conserved = true;
+                for (int i = 0; i < 256; i++)
+                {
+                    var load = (CloudMaps.Load)((i / 3) % 4);
+                    int deferred = LightLattice.Reserve(budget, owed, load);
+                    conserved &= deferred >= 0 && deferred <= budget / 2 && (owed == 0 || deferred == 0);
+                    total += budget + owed - deferred;
+                    owed = deferred;
+                    conserved &= total + owed == (i + 1) * budget;
+                }
+                Must(conserved, "repay lighting budget on the next turn at " + budget + " points");
+            }
             Must(CloudMaps.CanReuseFine(4, true, 0.075, 1, 0f, 3200f, 0.015) &&
                 !CloudMaps.CanReuseFine(6, true, 0.101, 1, 0f, 3200f, 0.015),
                 "midpoint cadence follows publication while the age limit includes both halves");

@@ -18,6 +18,16 @@ namespace WeatherSurfaces
         internal static long Frame => Interlocked.Read(ref _frame);
         internal static double Ms(long ticks) => ticks * 1000.0 / Stopwatch.Frequency;
 
+        // Optional breakdowns inside an existing CPU call. Zero is the disabled
+        // sentinel so a normal frame never pays for these clock reads or trace writes.
+        internal static void Leg(ref long start, string label)
+        {
+            if (start == 0) return;
+            long now = Perf.Now();
+            Put("cpu", label, Ms(now - start));
+            start = now;
+        }
+
         internal static string Command(string option, string[] args)
         {
             Session s = Volatile.Read(ref _active);

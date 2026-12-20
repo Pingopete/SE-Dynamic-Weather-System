@@ -10,10 +10,11 @@ namespace WeatherSurfaces
     // together so it can fall back on the same frame without allocating them at startup.
     internal static unsafe partial class Sky
     {
-        // Frames the new drawing must have drawn in a row before the kept pictures are let go: a frame where it fails now and then
-        // (the old drawing stands in for it) should not have them made and freed each time.
+        // Consecutive frames without a classic walk before the kept pictures are let go. A sporadic fallback
+        // should not have them made and freed each time.
         private const int KeptIdleMost = 300;
         private static int _keptIdle;
+        private static bool NeedsHistory(bool cloud, bool drawnNew) => cloud && !drawnNew;
 
         /// <summary>Drawing thread, once a frame, after the new drawing has drawn or not: `wanted` when the old drawing is to draw this frame.</summary>
         private static void KeptPictures(Device device, bool wanted)

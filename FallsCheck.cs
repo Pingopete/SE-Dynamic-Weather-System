@@ -47,6 +47,10 @@ namespace WeatherSurfaces
                         switch (part)
                         {
                             case "card": Card(); break;
+                            case "pacing":
+                                Scene(3, Middle, CellRule.StockDepth);
+                                Say(Sky.CheckPacing(Middle));
+                                break;
                             case "map": TheMap(); break;
                             case "ground": TheGround(); break;
                             case "flashes": Flashes(); break;
@@ -822,6 +826,18 @@ namespace WeatherSurfaces
             Scene(10, Middle, CellRule.StockDepth);
             using (ConditionsView view = Conditions.Take())
                 CloudCells.Step(view, Middle, 0f, 3200f, 5, true);
+            using (ConditionsView view = Conditions.Take())
+            {
+                bool exact = true;
+                foreach (Vector3 way in new[] { Middle, Vector3.Normalize(Middle + Conditions.East(Middle) * 0.002f) })
+                {
+                    CloudAsk.CameraPair(view, Middle, view.At(Middle), way, out var over, out var comes);
+                    CloudAsk.Over(Middle, out var direct);
+                    CloudAsk.Over(way, out var source);
+                    exact &= over.Equals(direct) && comes.Equals(source);
+                }
+                Judge(exact, "batched overhead and slanted cloud queries agree with the individual samples");
+            }
             Vector3D camera = (Vector3D)Middle * (Planets.Now.LowGround + 2.0);
             Sky.NoteNewHere(camera);
             Judge(Sky.NewHere != null && Planets.AirHere, "with the new weather it is known at the camera what the weather does there");

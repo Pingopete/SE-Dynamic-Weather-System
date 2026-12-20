@@ -86,6 +86,8 @@ namespace WeatherSurfaces
                 // without it a closed deck would leave the land near black. Faded in with it.)
                 Flat = told.Amount * MathHelper.Clamp(WeatherState.OvercastFlat, 0f, 1f);
                 told.Budget = (int)(14336f * MathHelper.Clamp(WeatherState.LatticeWork, 0.1f, 4f));
+                CloudMaps.Load next = CloudMaps.TakeLoad();
+                told.CloudWork = bare ? CloudMaps.Load.Normal : next;
                 Run(device, told);
                 if (ShelterFeed.MenuOpen() || now - _saidAt > 10 * Stopwatch.Frequency)
                 {

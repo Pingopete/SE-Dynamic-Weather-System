@@ -306,6 +306,21 @@ namespace WeatherSurfaces
             _context.UpdateSubresource(ref job, _run);
         }
 
+        // Only the tail of a repeat sweep can borrow time. Debt is one frame
+        // deep, repaid in full on the next call, never accumulated. The cursor
+        // in Asked keeps every sample, including those spanning several frames.
+        private static int _carry;
+        internal static int Reserve(int budget, int carry, CloudMaps.Load load)
+        {
+            if (carry != 0) return 0;
+            if (load == CloudMaps.Load.Fine) return budget / 2;
+            if (load == CloudMaps.Load.Split) return budget / 4;
+            return 0;
+        }
+
+        internal static bool MayWait(bool settled, bool linking, int sweep, bool begun) =>
+            !linking && (settled || (begun && sweep > 0));
+
         // Points ask, the ones that matter most first, until this frame's share of the work is done.
         private static void Ask(Told told)
         {
@@ -337,12 +352,16 @@ namespace WeatherSurfaces
                 field.Unlinked = false;
             }
 
-            int left = told.Budget;
+            int repay = Math.Min(_carry, told.Budget / 2);
+            int reserve = Reserve(told.Budget, repay, told.CloudWork);
+            int left = told.Budget + repay;
+            _carry = 0;
             while (left > 0)
             {
                 Field best = null;
                 int bestF = 0, bestN = 0;
                 float least = float.MaxValue;
+                bool protectedWork = false;
                 for (int f = 0; f < Fields; f++)
                 {
                     Field field = Now[f / 2]?.Of[f % 2];
@@ -350,6 +369,10 @@ namespace WeatherSurfaces
                     {
                         // (The wide lattice of a grid a little before its fine one: it has few points and stands in for it. The nearest grid before the others, but not by more than two goes.)
                         Asked one = field.Asks[n];
+                        // Keep the full allowance while any new points, changed
+                        // blocks, links or initial light fields are still waiting.
+                        if (reserve != 0 && !MayWait(one.Settled, one.Linking, one.Sweep, field.Begun))
+                            protectedWork = true;
                         // (And what only follows the sun when nothing else waits.)
                         float key = (one.Settled ? 20f : 0f) + one.Sweep + f / 2 * 0.3f + (f % 2 == 0 ? 0.2f : 0f) + (one.Linking ? 0.4f : 0f);
                         if (key >= least)
@@ -364,6 +387,12 @@ namespace WeatherSurfaces
                 if (best == null)
                     break;
                 Asked ask = best.Asks[bestN];
+                int available = protectedWork ? left : left - reserve;
+                if (available <= 0)
+                {
+                    _carry = left;
+                    break;
+                }
                 if (ask.Linking)
                 {
                     // (Looking at what lies between the points costs about an eighth of asking them.)
@@ -381,7 +410,7 @@ namespace WeatherSurfaces
                 else
                 {
                     // (Again: never the go that is without what is thrown on, and not the lines of the last time.)
-                    int count = Math.Min(Math.Max(left, 64) + 63 & ~63, ask.Count - ask.At);
+                    int count = Math.Min(Math.Max(available, 64) + 63 & ~63, ask.Count - ask.At);
                     Sweep(bestF, best, ask, ask.At, count, ask.Again ? 100 + best.Turns % 1000 : ask.Sweep);
                     left -= count + 64;
                     ask.At += count;
@@ -419,6 +448,9 @@ namespace WeatherSurfaces
                 for (int n = 0; field != null && n < field.Asks.Count; n++)
                     _asksLeft += field.Asks[n].Count * (field.Asks[n].Last - field.Asks[n].Sweep) - (field.Asks[n].Linking ? 0 : field.Asks[n].At);
             }
+            if (PerfTrace.On)
+                PerfTrace.Put("light_schedule", "cloud_load,budget,repaid,deferred,spent,queued",
+                    (int)told.CloudWork, told.Budget, repay, _carry, told.Budget + repay - left, _asksLeft);
         }
 
         private static void Sweep(int f, Field field, in Asked ask, int first, int count, int sweep)
@@ -537,6 +569,7 @@ namespace WeatherSurfaces
         /// <summary>Everything of it on the card, and all that is known. (Begun again from nothing with the next frame that wants it.)</summary>
         public static void Release()
         {
+            _carry = 0;
             _handed = false;
             foreach (Own own in Owns)
                 foreach (Field field in own.Of)

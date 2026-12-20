@@ -53,6 +53,7 @@ namespace WeatherSurfaces
             public float Amount = 1f, Floor, Strength = 1f, MirrorWater = 0.44f, MirrorDull = 0.05f;
             public float Seconds = 1f / 60f;
             public int Budget = 14336;                  // points asked in a frame, of Rays lines each
+            public CloudMaps.Load CloudWork;
             public LandBox Land;
             public ShaderResourceView Shade;            // the shadow of cloud on what is in view (red: how much of the sun is kept off; green: how much of the place there is anything at), or none
             public bool Bare;                           // no air here: no sky but what stands in it

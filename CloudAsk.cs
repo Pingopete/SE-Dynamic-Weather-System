@@ -66,6 +66,50 @@ namespace WeatherSurfaces
             }
         }
 
+        // Reuse the air sample that selected the precipitation's origin. Both
+        // directions see one generation, with condition lookups outside the gate.
+        internal static void CameraPair(ConditionsView view, Vector3 way, Condition air, Vector3 from,
+            out CloudHere over, out CloudHere source)
+        {
+            bool same = way.X == from.X && way.Y == from.Y && way.Z == from.Z;
+            over = new CloudHere { Air = air };
+            source = new CloudHere { Air = same ? air : view.At(from) };
+            long waiting = 0, sampling = 0;
+            bool trace = PerfTrace.On;
+            for (;;)
+            {
+                CloudInterval now = CloudCells.Now;
+                bool held = false;
+                try
+                {
+                    long start = trace ? Perf.Now() : 0;
+                    if (now != null)
+                    {
+                        Monitor.Enter(now.Gate, ref held);
+                        if (trace) waiting += Perf.Now() - start;
+                        // The worker recycles old intervals. Never read one it just replaced.
+                        if (now != CloudCells.Now) continue;
+                    }
+                    if (trace) start = Perf.Now();
+                    CloudShowers.Map showers = CloudShowers.Now;
+                    Fill(view, showers, now, way, true, ref over);
+                    if (same) source = over;
+                    else Fill(view, showers, now, from, true, ref source);
+                    if (trace) sampling = Perf.Now() - start;
+                    break;
+                }
+                finally
+                {
+                    if (held) Monitor.Exit(now.Gate);
+                }
+            }
+            if (trace)
+            {
+                PerfTrace.Put("cpu", "weather: cloud pair gate wait", PerfTrace.Ms(waiting));
+                PerfTrace.Put("cpu", "weather: cloud pair sampling", PerfTrace.Ms(sampling));
+            }
+        }
+
         /// <summary>
         /// The same for many places at once: they are all of one moment, and the cells are held only once for all of them. `lumps`: whether the edge of the cloud is told to the metre, with the lumps that
         /// are drawn on its sides near by: for what lies on the ground it need not be, and that is many times as quick.

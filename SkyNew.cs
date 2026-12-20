@@ -250,6 +250,12 @@ namespace WeatherSurfaces
 
         private static bool FallsFrom(Resolved use, Vector3D place, out Falling falls)
         {
+            using (ConditionsView view = Conditions.Take())
+                return FallsFrom(use, place, view, out falls);
+        }
+
+        private static bool FallsFrom(Resolved use, Vector3D place, ConditionsView view, out Falling falls)
+        {
             falls = default(Falling);
             if (!RainPlanet(out Vector3D rainCentre, out falls.Low))
                 return false;
@@ -258,14 +264,11 @@ namespace WeatherSurfaces
             if (r < 1f)
                 return false;
             Vector3 way = falls.Way = falls.From = rel / r;
-            using (ConditionsView view = Conditions.Take())
-            {
-                if (!view.Weather)
-                    return false;
-                falls.Air = view.At(way);
-                falls.Clock = view.Clock;
-                falls.Depth = view.Depth;
-            }
+            if (!view.Weather)
+                return false;
+            falls.Air = view.At(way);
+            falls.Clock = view.Clock;
+            falls.Depth = view.Depth;
 
             float u = (float)(Math.Atan2(way.Z, way.X) / (Math.PI * 2.0) + 0.5), v = (float)(0.5 - Math.Asin(MathHelper.Clamp(way.Y, -1f, 1f)) / Math.PI);
             float ground = falls.Ground = LiftEased(u, v).X * WeatherMap.GroundLift;
@@ -306,7 +309,18 @@ namespace WeatherSurfaces
                 try
                 {
                     Resolved use = Resolved.Now;
-                    if (FallsFrom(use, camera, out Falling falls) && CloudAsk.Over(falls.Way, out CloudHere over) && CloudAsk.Over(falls.From, out CloudHere comes))
+                    Falling falls;
+                    CloudHere over, comes;
+                    bool known;
+                    using (ConditionsView view = Conditions.Take())
+                    {
+                        known = FallsFrom(use, camera, view, out falls);
+                        if (known)
+                            CloudAsk.CameraPair(view, falls.Way, falls.Air, falls.From, out over, out comes);
+                        else
+                            over = comes = default;
+                    }
+                    if (known)
                     {
                         float ramp = CloudFalls.Ramp(ref falls.Air, comes.Swell, falls.Depth, falls.Over);
                         now = new HereNew

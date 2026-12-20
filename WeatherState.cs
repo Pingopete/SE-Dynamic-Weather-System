@@ -721,10 +721,13 @@ namespace WeatherSurfaces
 
         public static void UpdateFromGame()
         {
+            long step = PerfTrace.On ? Perf.Now() : 0;
             WindSound.Update();
             RainSound.Update();
             SnowSound.Update();
+            PerfTrace.Leg(ref step, "weather: audio");
             WeatherSurfaces.Lightning.Update(ShelterFeed.CameraNow);
+            PerfTrace.Leg(ref step, "weather: lightning");
             if (++_tick % 6 != 0)
                 return;
 
@@ -742,7 +745,9 @@ namespace WeatherSurfaces
             Gravity = gravity.Length() / 9.81f;
             AirDensity = ReadAirDensity(position);
             AirPressure = MathHelper.Clamp(AirDensity, 0f, 1f);
+            PerfTrace.Leg(ref step, "weather: drops, gravity and air");
             Sky.NoteNewHere(position);
+            PerfTrace.Leg(ref step, "weather: cloud pair including wait");
             FollowNewWeather();
             FallSpeedNow = FallOf(Materials.Now);
 
@@ -751,7 +756,9 @@ namespace WeatherSurfaces
             // The weather model, where it is running and allowed to, sets the storm strength here from
             // the rain on its map, and is what "auto" wind means. The strength set by hand is kept and
             // comes back when the model lets go.
+            PerfTrace.Leg(ref step, "weather: wind and frame");
             IndoorsHere = Scene.SealedAt(position);
+            PerfTrace.Leg(ref step, "weather: sealed space");
             bool driving = SkyDrive && SkyModel && WeatherMap.HereValid;
 
             // What falls is what the cold makes of it: snow where the ground is at freezing or
@@ -792,6 +799,7 @@ namespace WeatherSurfaces
                 Intensity = IntensityHand;
             }
 
+            PerfTrace.Leg(ref step, "weather: precipitation at camera");
             _rainDriving = raining;
             _driving = driving;
 
@@ -803,6 +811,7 @@ namespace WeatherSurfaces
                 + "% overcast; the light of the sky is at " + (AmbientDim * 100f).ToString("0", System.Globalization.CultureInfo.InvariantCulture) + "%.";
 
             HeightOverGround(position);
+            PerfTrace.Leg(ref step, "weather: overcast and ground");
             float angle = WindAngle;
             float speed = WindSpeed;
             if (driving)
@@ -849,6 +858,7 @@ namespace WeatherSurfaces
             WindDirection = DirectionFromAngle(angle);
             GroundFlow = WindDirection * WindSpeedNow - Up * FallSpeedNow;
             DustAir.Update(position, OverGround, 6f / 60f);     // (every sixth update of the game)
+            PerfTrace.Leg(ref step, "weather: gusts and dust");
         }
 
         /// <summary>

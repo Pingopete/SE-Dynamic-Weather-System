@@ -152,6 +152,24 @@ async function analyse(read) {
                 sample(g, "Count  discarded ray requests", c);
                 if (spike && c > 0) spike.discarded = (spike.discarded || 0) + c;
                 break;
+            case "sky_history": {
+                const change = numeric(row[9]), ms = numeric(row[10]);
+                if (![-1, 0, 1].includes(change) || !(ms >= 0)) { result.bad++; break; }
+                if (change) sample(g, change > 0 ? "Call   create classic history" : "Call   release classic history", ms);
+                if (a > 0) sample(g, "Count  classic walks in field views", numeric(row[8]));
+                if (b && !c && a === 0) sample(g, "Count  near renderer fallbacks", 1);
+                break;
+            }
+            case "light_schedule":
+                sample(g, "Count  light budget", b);
+                sample(g, "Count  light budget repaid", c);
+                sample(g, "Count  light budget deferred", numeric(row[8]));
+                sample(g, "Count  light work spent", numeric(row[9]));
+                sample(g, "Count  light queries remaining", numeric(row[10]));
+                break;
+            case "map_schedule":
+                if (c === 1) sample(g, "Count  abandoned first halves", 1);
+                break;
             case "maps":
                 if (count(a) && a > 0) {
                     g.maps.set(id, (g.maps.get(id) || 0) | a);

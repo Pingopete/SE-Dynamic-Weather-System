@@ -5273,7 +5273,8 @@ float4 PSVolumeCopy(VOut i) : SV_Target
 
                 // The kept picture is only built on if it is of the frame before this, from near enough the same place.
                 Vector3D moved = _wasCamera - camera;
-                bool cloud = WeatherState.SkyShow == 0;
+                int skyShow = Resolved.Now.SkyShow;
+                bool cloud = skyShow == 0;
                 if (passed > 0.5 || moved.LengthSquared() > 2000.0 * 2000.0 || !cloud)
                     _keptGood = false;
 
@@ -5311,6 +5312,8 @@ float4 PSVolumeCopy(VOut i) : SV_Target
                 bool mapped = maps != null && mapSettings != null && !maps.IsDisposed && !mapSettings.IsDisposed && !MoonShadow.Holds;
                 Constants data = FrameConstants(centre, camera, groundRadius, topRadius, sun, view, projection, true, scale, turn, nudgeX, nudgeY, smallWide, smallTall, moved, stirred, shaded, cloud, mapped,
                     nearKnown, nearMiddle, nearEast, nearNorth, nearLevel);
+                // Use the same field selection in PSDraw and in the history decision, even during a menu change.
+                data.Ground.Z = skyShow;
                 // Skip the extra flake lookups too when even the strongest gust
                 // cannot lift snow. Dust can still use the terrain heights.
                 if (!nearKnown || !hasLooseSnow || data.DriftMore.Y * data.DriftMore.Z * (1f + maxGain) * (1f + data.Gusty.W) <= data.Drifty.Z)
@@ -5394,8 +5397,18 @@ float4 PSVolumeCopy(VOut i) : SV_Target
                     GpuTime.Close(_context, "the new drawing of the cloud: near rays and the planet's map");
                 }
 
-                KeptPictures(device, !drawnNew);       // Classic targets are also needed on the first frame of a fallback.
-                if (cloud && !drawnNew)
+                // Field views return in PSDraw before reading classic textures. Real fallbacks
+                // still need the whole set immediately, including their first frame.
+                bool classic = NeedsHistory(cloud, drawnNew);
+                bool tracingHistory = PerfTrace.On;
+                bool hadHistory = Kept[0] != null;
+                long historyStart = tracingHistory ? Perf.Now() : 0;
+                KeptPictures(device, classic);
+                if (tracingHistory)
+                    PerfTrace.Put("sky_history", "sky_show,requested,drawn_new,classic,change,ms",
+                        skyShow, requested ? 1 : 0, drawnNew ? 1 : 0, classic ? 1 : 0,
+                        (Kept[0] != null ? 1 : 0) - (hadHistory ? 1 : 0), PerfTrace.Ms(Perf.Now() - historyStart));
+                if (classic)
                 {
                     // 0. The rain, by itself (PSRain).
                     if (_rainShader != null)
@@ -5539,7 +5552,7 @@ float4 PSVolumeCopy(VOut i) : SV_Target
 
                 GpuTime.Close(_context, "the map of rain round the camera");
                 // (The kept cloud by blocks, for the cloud's outline: only where the walk goes through one pixel in many.)
-                if (cloud && !drawnNew && data.Span.W > 0.5f && data.Real.X > 1.5f)
+                if (classic && data.Span.W > 0.5f && data.Real.X > 1.5f)
                 {
                     BlocksRun(_context, KeptView[into], KeptFarView[into], KeptUpView[into], smallWide, smallTall);
                     GpuTime.Close(_context, "the kept cloud by blocks, for the cloud's outline");
@@ -5773,7 +5786,7 @@ float4 PSVolumeCopy(VOut i) : SV_Target
                 if (cloud)
                 {
                     _keptNow = into;
-                    _keptGood = !drawnNew;      // (the kept pictures were not drawn into: the old way begins again from nothing)
+                    _keptGood = classic;
                     _drawnTicks = now;
                 }
 
