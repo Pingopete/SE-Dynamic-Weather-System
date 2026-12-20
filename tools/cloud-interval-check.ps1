@@ -165,6 +165,31 @@ try {
         throw 'Unexpected reach of storm wind across the date line'
     }
     Write-Host 'Storm wind passed pole and high-latitude footprint checks'
+    # Keep the east-west gradient fixed. Weak lift should have the same
+    # pull below the cell sizing floor, without changing the sampled rise.
+    [Array]::Clear($cells, 0, $cells.Length)
+    $one = $cells[0]
+    for ($j = $y - 1; $j -le $y + 1; $j++) {
+        for ($k = 2; $k -le 10; $k++) {
+            $one.Rising = 1
+            $cells[$j * $width + $x + $k] = $one
+        }
+    }
+    foreach ($rise in 0.0, 0.2, 0.7) {
+        $one.Rising = [float]$rise
+        for ($j = $y - 1; $j -le $y + 1; $j++) {
+            for ($k = -1; $k -le 1; $k++) { $cells[$j * $width + $x + $k] = $one }
+        }
+        $testField.Make($view, 100000)
+        $sample = $cells[0]
+        $pullE = $pullN = [float]0
+        $testField.At($point, [ref]$sample, [ref]$pullE, [ref]$pullN)
+        if (!([Math]::Abs($sample.Rising - $rise) -lt 0.00001 -and $pullE -gt 0)) { throw 'Invalid lift sample' }
+        if ($rise -eq 0) { $weak = $pullE }
+        if ($rise -eq 0.2 -and [Math]::Abs($pullE / $weak - 1) -gt 0.001) { throw 'Weak lift amplified the pull' }
+        if ($rise -eq 0.7 -and !($pullE -lt $weak)) { throw 'Lost the response to stronger lift' }
+    }
+    Write-Host 'Lift passed weak and strong updraft checks'
     Test-CloudInterval 'storm' $storm $later $wide 1900
     if (!$reused.DomeCount -or !$reused.SwellCount -or !$reused.AnvilCount) { throw 'Storm did not exercise all three buffers' }
     # At a handover the replacement can be far from its predecessor. Check

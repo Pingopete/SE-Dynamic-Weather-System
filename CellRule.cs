@@ -19,7 +19,7 @@ namespace WeatherSurfaces
 
         // The weakest rising air that cells are sized by. Where the air hardly rises at all there is cloud too, low flat heaps and sheets of them: with no rising air
         // to size them by they came out so small that half of the cloud asked for was not there (asked 0.43 of the sky, drawn 0.23).
-        private const float Still = 0.35f;
+        internal const float Still = 0.35f;
 
         public readonly float Radius, Depth;                // the low ground's radius and the weather's depth, metres
         public readonly float[] Spacing = new float[3], Life = new float[3];

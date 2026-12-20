@@ -182,7 +182,9 @@ namespace WeatherSurfaces
                 for (int x = 0; x < W; x++)
                 {
                     float* r = v + (x + y * W) * Each;
-                    float here = r[RisingAt] + 0.3f;
+                    // The cell is already sized as still air below this floor.
+                    // Do not amplify its pull as the local rise falls further.
+                    float here = Math.Max(r[RisingAt], CellRule.Still) + 0.3f;
                     Vector3 way = Conditions.Way(x, y), wind = Conditions.Along(way, r[Condition.FirstWind], r[Condition.FirstWind + 1]);
                     int left = (x + W - across) & (W - 1), right = (x + across) & (W - 1);
                     r[Condition.Numbers] = (v[(right + y * W) * Each + RisingAt] - v[(left + y * W) * Each + RisingAt]) / (2f * across * east) / here;
