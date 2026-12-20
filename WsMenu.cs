@@ -1249,8 +1249,6 @@ namespace WeatherSurfaces
                 v => WeatherState.FlakesHand = v, 1f,
                 new AutoSwitch(() => WeatherState.FlakesAuto, v => WeatherState.FlakesAuto = v),
                 "AUTO follows falling snow at the player. Turn it off to test snow, visor impacts and hiss even under clear skies. Return to AUTO for natural weather.");
-            AddSlider(ref y, "Sunlit flake sparkle", 0f, 2f, 2, () => WeatherState.SnowSparkle, v => WeatherState.SnowSparkle = v, 1f, null,
-                "Glints on tumbling flakes. Strongest looking towards the sun. Zero disables them.");
             AddSlider(ref y, "Flake size (x)", 0.2f, 8f, 2, () => WeatherState.SnowFlakeSize, v => WeatherState.SnowFlakeSize = v, 1f, null,
                 "How big each flake is.");
             AddSlider(ref y, "Far flake width (x)", 0.1f, 6f, 2, () => WeatherState.SnowFlakeGrow, v => WeatherState.SnowFlakeGrow = v, 1f, null,
@@ -1261,6 +1259,8 @@ namespace WeatherSurfaces
                 "How fast flakes are seen to go by.");
             AddSlider(ref y, "Flake brightness (x)", 0f, 4f, 2, () => WeatherState.SnowFlakeBright, v => WeatherState.SnowFlakeBright = v, 1f, null,
                 "Scales the light on falling and windblown flakes. They still darken in shade.");
+            AddSlider(ref y, "Sparkle brightness (x)", 0f, 12f, 2, () => WeatherState.SnowSparkle, v => WeatherState.SnowSparkle = v, 1f, null,
+                "Sunlight glints on falling and windblown flakes. Strongest looking toward the sun. 1x is normal, 0 turns glints off.");
             AddSlider(ref y, "Flake opacity (x)", 0f, 4f, 2, () => WeatherState.SnowFlakeShow, v => WeatherState.SnowFlakeShow = v, 1f, null,
                 "How solid flakes are.");
             AddSlider(ref y, "Lamps on flakes", 0f, 4f, 2, () => WeatherState.SnowFlakeLamp, v => WeatherState.SnowFlakeLamp = v, 4f, null,

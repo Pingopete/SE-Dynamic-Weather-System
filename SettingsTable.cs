@@ -556,7 +556,7 @@ namespace WeatherSurfaces
             Number("snowDriftWind", nameof(WeatherState.SnowDriftWind), () => WeatherState.SnowDriftWind, v => WeatherState.SnowDriftWind = v, 7f, 1f, 20f).Slider(MenuPage.Precipitation, "Blowing snow wind (m/s)", 1f, 20f, 1).In("m/s").ByPlanet(PlanetRule.Fall);
             Number("farRedden", nameof(WeatherState.FarRedden), () => WeatherState.FarRedden, v => WeatherState.FarRedden = v, 0.1877f, 0f, 1f);
             Number("planetSky", nameof(WeatherState.PlanetSky), () => WeatherState.PlanetSky, v => WeatherState.PlanetSky = v, 1f, 0f, 2f).Slider(MenuPage.Atmosphere, "Planet's sky colour", 0f, 2f, 2);
-            Number("snowSparkle", nameof(WeatherState.SnowSparkle), () => WeatherState.SnowSparkle, v => WeatherState.SnowSparkle = v, 1f, 0f, 2f).Slider(MenuPage.Precipitation, "Sunlit flake sparkle", 0f, 2f, 2);
+            Number("snowSparkle", nameof(WeatherState.SnowSparkle), () => WeatherState.SnowSparkle, v => WeatherState.SnowSparkle = v, 1f, 0f, 12f).Slider(MenuPage.Precipitation, "Sparkle brightness (x)", 0f, 12f, 2).In("x");
             Number("snowFlakeSize", nameof(WeatherState.SnowFlakeSize), () => WeatherState.SnowFlakeSize, v => WeatherState.SnowFlakeSize = v, 1f, 0.2f, 8f).Slider(MenuPage.Precipitation, "Flake size (x)", 0.2f, 8f, 2).In("x");
             Number("snowFlakeGrow", nameof(WeatherState.SnowFlakeGrow), () => WeatherState.SnowFlakeGrow, v => WeatherState.SnowFlakeGrow = v, 1f, 0.1f, 6f).Slider(MenuPage.Precipitation, "Far flake width (x)", 0.1f, 6f, 2);
             Number("snowFlakeFar", nameof(WeatherState.SnowFlakeFar), () => WeatherState.SnowFlakeFar, v => WeatherState.SnowFlakeFar = v, 85.637f, 35f, 600f).Slider(MenuPage.Precipitation, "Far flake range (m)", 35f, 600f, 0).In("m");

@@ -417,7 +417,7 @@ float SnowGlint(float3 direction, float3 sunlight, float sunOn, float2 seed, flo
     float side = sin(phase.y + seed.y * 6.2831853);
     float turn = cos(phase.x * (2.0 + floor(seed.y * 3.0)) + seed.x * 6.2831853 + side * 0.65);
     float flash = smoothstep(0.944, 1.0, turn) * smoothstep(0.20, 0.85, side);
-    return weatherLook.z * beam * flash * (0.30 + 2.10 * pow(facing, 10.0)) * (1.0 - smoothstep(18.0, 54.0, away));
+    return min(weatherLook.z, 2.0) * beam * flash * (0.30 + 2.10 * pow(facing, 10.0)) * (1.0 - smoothstep(18.0, 54.0, away));
 }
 
 bool DropThere(uint2 lot, uint number, out Drop drop)
@@ -553,6 +553,12 @@ bool DropThere(uint2 lot, uint number, out Drop drop)
         float outside = max(dot(local, luma), 0.0);
         float contrast = saturate((outside - dot(light, luma)) / max(outside, 0.001));
         fades *= 1.0 - 0.72 * smoothstep(0.20, 0.96, contrast);
+
+        // Keep the original 0-2x response for silhouette contrast and the
+        // refraction mask. Beyond 2x only boost the sunlit facet's radiance.
+        // gathers already includes the 2x gain, shadow and distance falloff.
+        if (weatherLook.z > 2.0)
+            light += beam * (gathers * (1.4 * (weatherLook.z - 2.0)));
     }
     else
     {

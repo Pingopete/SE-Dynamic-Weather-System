@@ -53,7 +53,8 @@ public static class WeatherHdrCheck {
         bool mountain=flakes && sky.Contains("Drawn SunView(");
         string near=mountain ? (string)a.GetType("WeatherSurfaces.Sky",true).GetProperty("NearText",flags).GetValue(null,null) : "";
         string extra=mountain ? @"
-static const float4 weatherLook=1, sunGives=1, planet=float4(0,-1,0,1), drifty=float4(1,10,4,200), tall=0, tuneC=1;
+static float4 weatherLook=1;
+static const float4 sunGives=1, planet=float4(0,-1,0,1), drifty=float4(1,10,4,200), tall=0, tuneC=1;
 static const float4 sunHere=1, nearAt=float4(0,0,0,600), ground=0, shift=0;
 static float visibility=1;
 static float edge=0.0;
@@ -99,6 +100,16 @@ void WeatherProbe(uint x) {
     float4 bank=float4(0,1,0,1);
     Output[uint2(x,8)]=float4(SnowGlint(dir,1,0,0,phase,2),SnowGlint(dir,1,1,0,phase,2),
         SnowGlint(-dir,1,1,0,phase,2),SnowGlint(dir,0,1,0,phase,2));
+    if(x>0) {
+        weatherLook.z=x==1 ? 0.0 : (x==2 ? 1.0 : (x==3 ? 2.0 : 12.0));
+        float gathers=SnowGlint(dir,1,1,0,phase,2);
+        float3 beam=1, light=0;
+        "+Regex.Match(rain,@"light \+= beam \* \(gathers [^;]+;").Value+@"
+        float before=light.x;
+        "+Regex.Match(rain,@"if \(weatherLook\.z > 2\.0\)\s+light \+= beam [^;]+;").Value+@"
+        Output[uint2(x,8)]=float4(before,light.x,gathers,SnowGlint(dir,1,0,0,phase,2));
+        weatherLook.z=1;
+    }
     Output[uint2(x,9)]=float4(RainWith(bank,0),RainWith(bank,16),RainFull(bank),RainWith(0,0));
     float visible=1, mass=0, middle=0, first=-1;
     float3 light=0;
@@ -231,6 +242,13 @@ void CS(uint3 id : SV_DispatchThreadID) {
         Check(pixels,3,4,2,1,2,0.5f);
         if(mountain) {
             Check(pixels,8,0,0,2.4f,0.3f,0);
+            if(rain.Contains("if (weatherLook.z > 2.0)")) {
+                Check(pixels,8,1,0,0,0,0);
+                Check(pixels,8,2,6.72f,6.72f,2.4f,0);
+                Check(pixels,8,3,13.44f,13.44f,4.8f,0);
+                Check(pixels,8,4,13.44f,80.64f,4.8f,0);
+                Console.WriteLine("Passed 0x, 1x, 2x and 12x glints, capped silhouette input and zero glints in shadow.");
+            }
             Check(pixels,9,0,0.01f,0,0.01f,0);
             Check(pixels,10,0,0.75f,0.25f,0.25f,2);
             float partial=pixels[11*N*4+2];
