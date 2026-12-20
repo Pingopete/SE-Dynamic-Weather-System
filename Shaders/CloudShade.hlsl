@@ -15,6 +15,7 @@ cbuffer CloudShadeWork : register(b9)
     float4 workC;       // its middle, a way out from the planet's middle; w: the radius the light is taken at, metres from the planet's middle
     float4 workD;       // x, y: how far the wind has carried it, metres east and north; z: the radius its places are measured at; w: places a side
     float4 workS;       // x: the shortest step through low cloud, metres; y: the longest; z: the most looks at low cloud; w: looks at the high sheet
+    float4 workSun;     // xyz: one direction for all rows of this picture
 };
 
 float PSShadeMap(VOut i) : SV_Target
@@ -22,12 +23,12 @@ float PSShadeMap(VOut i) : SV_Target
     float2 m = (i.pos.xy / workD.w * 2.0 - 1.0) * workE.w;
     float2 e = (m + workD.xy) / workD.z;
     float3 w = normalize(workC.xyz * sqrt(saturate(1.0 - dot(e, e))) + workE.xyz * e.x + workN.xyz * e.y);
-    float high = dot(w, sun.xyz);
+    float high = dot(w, workSun.xyz);
     [branch] if (high < 0.02)
         return 1.0;
 
     float3 rel = w * workC.w;
-    float leaves = MeetsFrom(rel + planet.xyz, sun.xyz, planet.w + more.x + sunGives.w).y;
+    float leaves = MeetsFrom(rel + planet.xyz, workSun.xyz, planet.w + more.x + sunGives.w).y;
     float sum = 0.0;
 
     // The low cloud.
@@ -44,9 +45,9 @@ float PSShadeMap(VOut i) : SV_Target
     {
         if (t >= leaves || looks >= most)
             break;
-        float3 q = rel + sun.xyz * t;
+        float3 q = rel + workSun.xyz * t;
         float within;
-        float clear = ClearAhead(q, sun.xyz, 0, size, within);
+        float clear = ClearAhead(q, workSun.xyz, 0, size, within);
         [branch] if (!MayLow)
         {
             t += max(clear, 1.0);
@@ -56,10 +57,10 @@ float PSShadeMap(VOut i) : SV_Target
         // (Each look stands for a stretch of the line: no more than an eighth of the way it has to go through the cloud of these
         // blocks, so that a small cloud is not stepped over.)
         float stride = clamp(within / 8.0, workS.x, workS.y);
-        float3 c = q + sun.xyz * (0.5 * stride), pc = c + planet.xyz;
+        float3 c = q + workSun.xyz * (0.5 * stride), pc = c + planet.xyz;
         LookWide = stride;
         LookRise = stride * high;
-        LookWay = sun.xyz * stride;
+        LookWay = workSun.xyz * stride;
         float h, rainy, open;
         float d = Cloud(pc, true, length(pc), h, rainy, open);
         float takes = 1.0 + 1.2 * rainy;
@@ -79,9 +80,9 @@ float PSShadeMap(VOut i) : SV_Target
     {
         if (t >= leaves)
             break;
-        float3 q = rel + sun.xyz * t;
+        float3 q = rel + workSun.xyz * t;
         float within;
-        float clear = ClearAhead(q, sun.xyz, 1, size, within);
+        float clear = ClearAhead(q, workSun.xyz, 1, size, within);
         [branch] if (!MayHigh)
         {
             t += max(clear, 1.0);
@@ -91,10 +92,10 @@ float PSShadeMap(VOut i) : SV_Target
         float through = clamp(min(within, leaves - t), 1.0, 1e5), stride = through / workS.w;
         [loop] for (int j = 0; j < (int)workS.w; j++)
         {
-            float3 c = q + sun.xyz * (stride * (j + 0.5)), pc = c + planet.xyz;
+            float3 c = q + workSun.xyz * (stride * (j + 0.5)), pc = c + planet.xyz;
             LookWide = stride;
             LookRise = stride * high;
-            LookWay = sun.xyz * stride;
+            LookWay = workSun.xyz * stride;
             float h, rainy, open;
             sum += Cloud(pc, true, length(pc), h, rainy, open) * stride;
         }

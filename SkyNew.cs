@@ -143,7 +143,7 @@ namespace WeatherSurfaces
             {
                 try
                 {
-                    CloudShade.Run(device, context, data.Planet, _puffView, wait);
+                    CloudShade.Run(device, context, data.Planet, data.Sun, _puffView, wait);
                 }
                 catch (Exception ex)
                 {

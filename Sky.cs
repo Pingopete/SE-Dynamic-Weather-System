@@ -6738,7 +6738,7 @@ float4 PSVolumeCopy(VOut i) : SV_Target
                             {
                                 Device = device, Context = context, Width = wide, Height = tall, CameraFromMiddle = -middleExact,
                                 Ahead = forward, Right = right, Upward = up, Sun = sunNow, TanX = lensX, TanY = lensY,
-                                Low = _testData.Planet.W, Depth = Math.Max(CloudMaps.SlabHigh - CloudMaps.SlabLow, 1000f), Seconds = 1.0 / 60.0, Rate = 1.0,
+                                Low = _testData.Planet.W, Depth = Math.Max(CloudMaps.SlabHigh - CloudMaps.SlabLow, 1000f), Seconds = 1.0 / 60.0, Rate = Math.Max(TestClockRate, 0f),
                                 Velocity = (Vector3D)(gone - oneWas) * 60.0, Wind = (Vector3D)right * TestDrawWind, Jumped = shot == 0,
                                 Depth3D = solidView, Maps = null, MapSettings = null, Moved = oneWas - gone, WasBack = -oneForward,
                             };
@@ -8007,8 +8007,8 @@ float4 PSVolumeCopy(VOut i) : SV_Target
         // ---- The light volume (see VolShade in the shader) ----
         //
         // Two of them: the one in use, and the one being worked out, a few levels each frame from the top down. When the last
-        // level is done they change places. So what is read is always whole, and all of one moment and one layout; it is some
-        // frames old, which for where cloud shadow falls is nothing.
+        // level is done they change places. Every slice uses the same layout and sun direction.
+        // The weather maps themselves can move during the build.
         private static readonly Texture3D[] Vol = new Texture3D[2];
         private static readonly ShaderResourceView[] VolView = new ShaderResourceView[2];
         private static readonly RenderTargetView[][] VolLevel = new RenderTargetView[2][];
@@ -8018,6 +8018,7 @@ float4 PSVolumeCopy(VOut i) : SV_Target
         private static PixelShader _volShader, _volCopyShader;
         private static int _volSide, _volDeep, _volNow, _volNext = -1, _volFlatInto;
         private static bool _volGood;
+        private static CloudSun _volSun;
         private static Vector3 _volUp, _volEast, _volNorth, _fillUp, _fillEast, _fillNorth;
         private static float _volRange, _volBend, _fillRange, _fillBend, _volSpread, _fillSpread;       // (the last two: how the cells of each widen on a large planet, 0 on any other: farOff.w in the shader)
         public static string VolumeStatus = "off";
@@ -8200,7 +8201,7 @@ float4 PSVolumeCopy(VOut i) : SV_Target
                 for (int n = 0; n < levels; n++)
                 {
                     int into = 1 - _volNow;
-                    if (_volNext < 0)
+                    if (_volSun.Begin(data.Sun, CloudMaps.DrawnClock, _volNext < 0))
                     {
                         // A new one begun. Laid out where the camera is now: as far out as cloud can be seen from there (the
                         // top of the weather, over the edge of the ground), and as the one in use is laid out if the camera
@@ -8254,6 +8255,9 @@ float4 PSVolumeCopy(VOut i) : SV_Target
                     }
 
                     Constants fill = data;
+                    // PSVolume integrates the ray from the previous slice. Turning
+                    // it here would join two different paths through the cloud.
+                    fill.Sun = new Vector4(_volSun.Direction, data.Sun.W);
                     fill.VolUp = new Vector4(_fillUp, _fillRange);
                     fill.VolEast = new Vector4(_fillEast, _fillBend);
                     fill.VolNorth = new Vector4(_fillNorth, 0f);

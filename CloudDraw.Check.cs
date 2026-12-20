@@ -164,8 +164,32 @@ void CSCheck(uint3 id : SV_DispatchThreadID)
             said.Add(string.Format(inv, "Flat far cloud on four radii at 0.25, 0.5, 1, 1.5 and Off, greatest fade error {0:0.0e0} (bar 1e-5)", worstFade));
             bool edges = CheckEdges();
             said.Add("Cloud edges follow Detail for near rays and draw scale and build-up for classic rendering: " + (edges ? "ok" : "FAILED"));
-            said.Add(wrong == 0 && lines >= 1000 && worstFade <= 1e-5 && edges ? "CLOUD DRAW CHECK PASSED" : "CLOUD DRAW CHECK FAILED");
+            bool sun = CheckSun();
+            said.Add("One sun per light volume or shadow map, bounded restart on sun and clock jumps: " + (sun ? "ok" : "FAILED"));
+            said.Add(wrong == 0 && lines >= 1000 && worstFade <= 1e-5 && edges && sun ? "CLOUD DRAW CHECK PASSED" : "CLOUD DRAW CHECK FAILED");
             return said.ToArray();
+        }
+
+        private static bool CheckSun()
+        {
+            foreach (int steps in new[] { 8, 64 })
+            {
+                var build = new CloudSun();
+                Vector4 high = new Vector4(0f, 1f, 0f, 0f), low = new Vector4(1f, 0f, 0f, 0f);
+                if (!build.Begin(high, 10, true)) return false;
+                // Ordinary motion and drift don't turn rays part way through a build.
+                for (int n = 1; n < steps / 2; n++)
+                    if (build.Begin(new Vector4(0.0001f * n, 1f, 0f, n), 10 + n, false)
+                        || build.Direction != new Vector3(0f, 1f, 0f)) return false;
+                if (!build.Begin(low, 50, false)) return false;
+                for (int n = 1; n < steps; n++)
+                    if (build.Begin(n % 2 == 0 ? low : high, 50 + n, false)
+                        || build.Direction != new Vector3(1f, 0f, 0f)) return false;
+                if (!build.Begin(high, 120, true) || !build.Begin(high, 100, false)) return false;
+                if (!build.Begin(high, 100, true) || !build.Begin(high, 701, false)) return false;
+                if (!build.Begin(high, 701, true) || build.Begin(high, 701, false)) return false;
+            }
+            return true;
         }
 
         private static bool CheckEdges()

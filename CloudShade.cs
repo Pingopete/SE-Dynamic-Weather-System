@@ -12,6 +12,31 @@ using Vector4 = VRageMath.Vector4;
 
 namespace WeatherSurfaces
 {
+    // Keep one sun direction while the GPU builds a light volume or shadow map
+    // over several frames. On a sudden change, discard only the partial result.
+    // Allow one restart per result so that a continuous sweep still produces light.
+    internal struct CloudSun
+    {
+        private Vector3 _previous;
+        private double _clock;
+        private bool _restarted;
+        public Vector3 Direction { get; private set; }
+
+        public bool Begin(Vector4 sun, double clock, bool fresh)
+        {
+            var current = new Vector3(sun.X, sun.Y, sun.Z);
+            // Squared chord for half a degree, as for the far cloud pictures.
+            bool jumped = (current - _previous).LengthSquared() > 0.000076154f
+                || clock < _clock || clock - _clock > 600.0;
+            _previous = current;
+            _clock = clock;
+            if (!fresh && (!jumped || _restarted)) return false;
+            _restarted = !fresh;
+            Direction = current;
+            return true;
+        }
+    }
+
     internal static unsafe partial class Sky
     {
         /// <summary>For the checks: 1 = no pictures of the light on far ground (CloudShade), the shadow is read from the light volume everywhere, as before.</summary>
@@ -51,7 +76,7 @@ namespace WeatherSurfaces
         [StructLayout(LayoutKind.Sequential)]
         private struct WorkData
         {
-            public Vector4 E, N, C, D, S;
+            public Vector4 E, N, C, D, S, Sun;
         }
 
         private static readonly Frame[] Shown = new Frame[Maps], Work = new Frame[Maps];
@@ -63,6 +88,7 @@ namespace WeatherSurfaces
         private static Buffer _read, _workData;
         private static Device _device;
         private static int _working = -1, _row, _turn;
+        private static CloudSun _sun;
         private static double _clock = double.NaN;
         private static bool _any;
 
@@ -79,7 +105,7 @@ namespace WeatherSurfaces
         /// sky's constants (`data`: as handed to the card), samplers and vertex shader set on `context`. `puff`: the sky's block of noise.
         /// Leaves the target and the viewport changed: the caller sets its own again.
         /// </summary>
-        public static void Run(Device device, DeviceContext context, Vector4 planet, ShaderResourceView puff, bool all)
+        public static void Run(Device device, DeviceContext context, Vector4 planet, Vector4 sun, ShaderResourceView puff, bool all)
         {
             if (!CloudMaps.Ready || Sky.TestShadeOff > 0.5f)
                 return;
@@ -104,13 +130,16 @@ namespace WeatherSurfaces
                     Carry(ref Work[k], view, (float)since);
                 }
 
-                if (all)
+                if (all || since < 0.0 || since > 600.0)
                     _working = -1;
                 int levels = all ? Maps : 1;
                 for (int done = 0; done < levels; done++)
                 {
-                    if (_working < 0)
-                        Begin(all ? done : Next(foot, radius), foot, radius, planet.W, view);
+                    if (_sun.Begin(sun, view.Clock, _working < 0))
+                    {
+                        int k = _working >= 0 ? _working : all ? done : Next(foot, radius);
+                        Begin(k, foot, radius, planet.W, view);
+                    }
                     int rows = all ? Texels : Rows;
                     Draw(context, puff, radius, big, _row, Math.Min(rows, Texels - _row));
                     _row += rows;
@@ -199,6 +228,7 @@ namespace WeatherSurfaces
             Frame f = Work[_working];
             var data = new WorkData
             {
+                Sun = new Vector4(_sun.Direction, 0f),
                 E = new Vector4(f.East, f.Half),
                 N = new Vector4(f.North, 2f * f.Half / Texels),
                 C = new Vector4(f.Middle, f.Key),
