@@ -79,7 +79,8 @@ namespace WeatherSurfaces
 
             // (The highest part of a cell that leans stands well to one side of its foot. What the maps hold is all of it; whoever asks takes only as much as has cloud right over it: Under.)
             float soft = Soft * rule.Depth / CellRule.StockDepth, wide1 = Math.Max(one.Radius, one.Spread), foot = -1e6f;
-            bool rains = one.Rain >= 0.01f && off < 1.5f * one.Radius + one.Lean.Length() * one.Height, covers = steady && sum.Foot < 0.4f * soft && off < 1.3f * wide1 + soft;
+            // Rains and NewRains sharpen even weak showers above 0.002.
+            bool rains = one.Rain > 0.002f && off < 1.5f * one.Radius + one.Lean.Length() * one.Height, covers = steady && sum.Foot < 0.4f * soft && off < 1.3f * wide1 + soft;
             if (!rains && !covers)
                 return;
             int made = rule.Domes(ref one, 0f, 1e9f, domes);
@@ -107,8 +108,14 @@ namespace WeatherSurfaces
                     ref Dome ball = ref domes[n];
                     if (ball.Ball < 0.5f || ball.Radius <= 0f)
                         continue;
-                    // (As PSDomes has a ball at the height of the base: outside it the distance counts twice.)
-                    float inside = ball.Radius - (float)Math.Sqrt(((way - ball.At) * rule.Radius).LengthSquared() + (ball.Height - ball.Radius) * (ball.Height - ball.Radius));
+                    // Outside a ball PSDomes doubles the distance. Beyond the soft
+                    // edge even a ball directly overhead contributes nothing.
+                    float centre = ball.Height - ball.Radius;
+                    if (Math.Abs(centre) >= ball.Radius + 0.3f * soft)
+                        continue;
+                    // VSDomes carries the whole ball along with its centre.
+                    Vector3 moved = Vector3.Normalize(ball.At + ball.Leans * (centre / rule.Radius));
+                    float inside = ball.Radius - (float)Math.Sqrt(((way - moved) * rule.Radius).LengthSquared() + centre * centre);
                     foot = Math.Max(foot, inside < 0f ? 2f * inside : inside);
                 }
             }

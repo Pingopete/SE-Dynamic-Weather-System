@@ -266,8 +266,13 @@ Targets PSDomes(Drawn i)
         }
     }
 
-    // (Without them it would be a plain round disc, and from high up heaps and the flat bodies that broken sheets are made of lay there like coins: there its outline goes in and out by lumps half as wide as it is, of its own. And no further
-    // out than its own square of the map lets its edges stand.)
+    // Keep the physical foot used by CloudOver independent of the view-dependent
+    // heads and outline noise. At the base InsideAt narrows the column by sqrt(0.7).
+    // A ball has already moved with the lean of its centre in VSDomes.
+    float centre = ball ? height - radius : 0.0;
+    float foot = radius * (ball ? 1.0 : sqrt(0.7)) - sqrt(off2 + centre * centre);
+
+    // Coarser maps use outline noise where they cannot resolve the individual heads.
     float plain = 1.0 - heads;
     [branch] if (plain > 0.01)
     {
@@ -299,6 +304,10 @@ Targets PSDomes(Drawn i)
         else
             HeadsOfColumn(at, float2(dot(i.b.xyz, east), dot(i.b.xyz, north)), radius, height, rv, heads, holds, margin, asuint(i.c.z), zs, got);
     }
+
+    // Only the lower pass contains the base. Keep the shared middle slice intact.
+    if (passY.z == 0.0)
+        got[0].x = foot;
 
     [unroll] for (uint e = 0; e < DomeGroups; e++)
     {
