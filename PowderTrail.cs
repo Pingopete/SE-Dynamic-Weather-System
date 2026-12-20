@@ -10,7 +10,9 @@ namespace WeatherSurfaces
     {
         private const int Side = NearGround.Side;
         private const float Cell = NearGround.Cell;
-        private float[] _air = new float[Side * Side], _next = new float[Side * Side];
+        // Interpolate the moments of powder mass, height and launch exposure.
+        // Empty valley cells must never pull a suspended plume down to their floor.
+        private Vector3[] _air = new Vector3[Side * Side], _next = new Vector3[Side * Side];
         private int _x, _y;
         private Vector3D _drift;
         private double _time = double.NaN;
@@ -24,7 +26,7 @@ namespace WeatherSurfaces
 
         public bool Step(Vector4[] ground, bool supply, int x, int y, Vector3 east, Vector3 north,
                          Vector3D drift, double seconds, float wind, float threshold, float strength, Vector3D anchor,
-                         float maxGain = WindExposure.MaxGain)
+                         float maxGain = WindExposure.MaxGain, float lifetime = 1f)
         {
             bool had = Active;
             if (wind * (1f + maxGain) * (1f + strength) <= threshold || (!supply && !had))
@@ -44,8 +46,10 @@ namespace WeatherSurfaces
             float down = y - _y - Vector3.Dot(moved, north) / Cell;
             // Thins to about a third in 1.5 weather seconds. Beyond three
             // lifetimes the residue is below the renderer's 5% cutoff.
-            bool carry = had && dt >= 0 && dt < 4.5 && Math.Abs(left) < Side && Math.Abs(down) < Side;
-            float keep = carry ? (float)Math.Exp(-dt / 1.5) : 0f;
+            float decay = 1.5f * MathHelper.Clamp(lifetime, 0.25f, 4f);
+            bool carry = had && dt >= 0 && dt < 3 * decay && Math.Abs(left) < Side && Math.Abs(down) < Side;
+            float keep = carry ? (float)Math.Exp(-dt / decay) : 0f;
+            float settling = carry ? (float)dt * 0.72f : 0f;
             int dx = carry ? (int)Math.Floor(left) : 0, dy = carry ? (int)Math.Floor(down) : 0;
             float u = left - dx, v = down - dy;
             // A lull can pass over fresh powder without picking any up. Only
@@ -77,30 +81,42 @@ namespace WeatherSurfaces
                                 lifted = 0f;
                         }
                     }
+                    float baseHeight = ground[n].X, exposure = ground[n].Z;
                     int column = i + dx;
-                    if (inside && column >= 0 && column < Side - 1 && lifted < keep && ground[n].X > NearGround.Unknown * 0.5f)
+                    if (inside && column >= 0 && column < Side - 1 && ground[n].X > NearGround.Unknown * 0.5f)
                     {
                         int a = row * Side + column;
-                        float r = MathHelper.Lerp(_air[a], _air[a + 1], u);
-                        float s = MathHelper.Lerp(_air[a + Side], _air[a + Side + 1], u);
-                        float from = MathHelper.Lerp(r, s, v) * keep;
-                        // Keep the faint leading edge between fractional steps.
-                        // Cutting each interpolation at 5% slows the visible puff.
-                        if (from > lifted)
-                            lifted = from;
+                        Vector3 r = Vector3.Lerp(_air[a], _air[a + 1], u);
+                        Vector3 s = Vector3.Lerp(_air[a + Side], _air[a + Side + 1], u);
+                        Vector3 from = Vector3.Lerp(r, s, v);
+                        if (from.X > 0.00001f)
+                        {
+                            float high = from.Y / from.X - settling;
+                            float passing = from.X * keep;
+                            // Keep a crest's wind exposure while suspended. Snow
+                            // hitting a steep wall cannot teleport up its face.
+                            if (high >= baseHeight - Cell && (passing > lifted || (passing > 0.05f && high > baseHeight + 2f)))
+                            {
+                                if (high > baseHeight)
+                                {
+                                    baseHeight = high;
+                                    exposure = Math.Max(exposure, from.Z / from.X);
+                                }
+                                lifted = passing;
+                            }
+                        }
                     }
 
                     // Never add the same powder again when it passes over
                     // another snowy cell. Never put it into the ground record.
-                    _next[n] = lifted;
+                    _next[n] = new Vector3(lifted, lifted * baseHeight, lifted * exposure);
                     any |= lifted > 0.05f;
-                    float floor = Math.Max(ground[n].Y, 0.05f);
-                    if ((lifted > floor || (had && _air[n] > floor)) && (!had || lifted != _air[n]))
+                    if ((lifted > 0.05f || (had && _air[n].X > 0.05f)) && (!had || _next[n] != _air[n]))
                         changed = true;
                 }
             }
 
-            float[] old = _air;
+            Vector3[] old = _air;
             _air = _next;
             _next = old;
             _x = x;
@@ -111,15 +127,29 @@ namespace WeatherSurfaces
             return changed;
         }
 
-        internal float At(int n) => Active && _air[n] > 0.05f ? _air[n] : 0f;
+        internal float At(int n) => Active && _air[n].X > 0.05f ? _air[n].X : 0f;
+
+        internal Vector4 Layer(int n, Vector4 cell)
+        {
+            float mass = At(n);
+            if (mass == 0f || cell.X <= NearGround.Unknown * 0.5f)
+                return cell;
+            float h = _air[n].Y / mass;
+            if (h > cell.X + 0.05f || mass > cell.Y)
+            {
+                cell.X = Math.Max(cell.X, h);
+                cell.Y = mass;
+                cell.Z = _air[n].Z / mass;
+            }
+            return cell;
+        }
 
         public void AddTo(Vector4[] picture)
         {
             if (!Active)
                 return;
-            for (int n = 0; n < picture.Length; n++)
-                if (_air[n] > 0.05f && _air[n] > picture[n].Y && picture[n].X > NearGround.Unknown * 0.5f)
-                    picture[n].Y = _air[n];
+            for (int n = 0; n < _air.Length; n++)
+                picture[n] = Layer(n, picture[n]);
         }
     }
 }

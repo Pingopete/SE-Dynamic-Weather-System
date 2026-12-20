@@ -49,14 +49,50 @@ public static class WeatherHdrCheck {
             : "float4 VisorOutput(float3 v,float3 original){return float4(v,1);}\n";
         // Test the actual flake, near extinction and glare functions against
         // deterministic incident lighting and a shadow ending 4 m from the eye.
-        bool mountain=rain.Contains("float SnowGlint(");
+        bool flakes=rain.Contains("float SnowGlint(");
+        bool mountain=flakes && sky.Contains("Drawn SunView(");
+        string near=mountain ? (string)a.GetType("WeatherSurfaces.Sky",true).GetProperty("NearText",flags).GetValue(null,null) : "";
         string extra=mountain ? @"
-static const float4 weatherLook=1, sunGives=1, planet=0, drifty=float4(1,10,4,200), tall=0, tuneC=1;
+static const float4 weatherLook=1, sunGives=1, planet=float4(0,-1,0,1), drifty=float4(1,10,4,200), tall=0, tuneC=1;
+static const float4 sunHere=1, nearAt=float4(0,0,0,600), ground=0, shift=0;
+static float visibility=1;
+static float edge=0.0;
+static const float4 oneSize=1, oneGrid=0, oneLast=1, oneRain=1;
+#define NEAR_RAYS 1
+float AirDamp(float3 p){return 0.5;}
+// A branch at five metres with a sky opening on its right, a solid wall further left.
+struct VOut { float2 uv; };
+struct Rained { float distance; };
+struct DriftProfile { float unused; };
+static DriftProfile blowingNow;
+float3 Line(float2 uv, out float stretch){stretch=1;return float3(0,0,1);}
+float Solid(float3 dir,float2 uv,float stretch){return uv.x<=edge ? 5.0 : 1e9;}
+float2 Meets(float3 dir,float radius){return -1;}
+void DriftWalk(VOut i, float3 dir, float solid){}
+Rained RainWalk(VOut i, float3 dir, float solid){Rained r; r.distance=solid;return r;}
+float DepthAt(float2 uv){return uv.x > 0.5 ? 0.0 : 0.2;}
 float3 Sunlight(float3 p){return float3(1,0.5,0.25);}
 float VolumeSun(float3 p,bool filtered){return step(4.0,p.z);}
-"+Part(sky,"float3 SolarGlare(")+Part(sky,"float DriftFlakes(")+Part(sky,"float RainWith(")
+"+Regex.Replace(Regex.Replace(Part(near,"float SunOpening("),@"float cloud = OneA[^\n]*","float cloud = 1.0-visibility;"),
+        @"float rain = oneRain[^\n]*","float rain = 0;")
+ +Part(sky,"float SunVisible(")+Part(sky,"Drawn SunView(")
+ +Part(sky,"Rained RainOnly(").Replace("Depth.SampleLevel(Exact, saturate(uv + off * footprint), 0)","DepthAt(saturate(uv + off * footprint))")
+ +Part(Regex.Replace(near,@"float OneUpTo\([^\n]*;",""),"float OneUpTo(")+Part(sky,"float DriftFlakes(")+Part(sky,"float RainWith(")
  +Part(sky,"float RainFull(")+Part(sky,"void DriftGather(")+Part(sky,"float3 WindColours(")
  +Part(rain,"float SnowGlint(")+@"
+float RainReach(){return 100;}
+static const float4 falls=0, rooms=0;
+static float4 fixture;
+"
+ +Regex.Match(rain,@"(?ms)^float DropsFor\(float there\)\s*\{.*?^\}").Value+"\n"
+ +Regex.Replace(Part(rain,"float DropRain("),@"RainMap\.SampleLevel\([^\n]*\);","fixture;")+@"
+float CountAt(float factor,float amount) {
+    fixture=float4(amount,1,0,1);
+    snowLook.z=factor;
+    float share,count;
+    DropRain(0,share,count);
+    return count;
+}
 void WeatherProbe(uint x) {
     float3 dir=float3(0,0,1);
     float2 phase=float2(-0.325,1.57079633);
@@ -69,20 +105,41 @@ void WeatherProbe(uint x) {
     DriftGather(2,log(2.0),200,visible,mass,middle,first,dir,light);
     DriftGather(6,log(2.0),200,visible,mass,middle,first,dir,light);
     Output[uint2(x,10)]=float4(mass,light.x,visible,first);
-    float3 direct=SolarGlare(dir,1e9,1);
-    Output[uint2(x,11)]=float4(SolarGlare(dir,30,1).x,SolarGlare(dir,1e9,0).x,
-        SolarGlare(dir,1e9,0.25).x/direct.x,direct.x>direct.y && direct.y>direct.z ? 1:0);
+    edge=1;
+    float blocked=SunView(0,dir,30,1,1).light.x;
+    edge=0.5;
+    float opening=SunVisible(dir);
+    edge=0;
+    visibility=0;
+    float covered=SunView(0,dir,1e9,0,1).light.x;
+    visibility=1;
+    float3 direct=SunView(0,dir,1e9,1,1).light.rgb;
+    visibility=0.25;
+    Output[uint2(x,11)]=float4(blocked,covered,SunView(0,dir,1e9,0.25,1).light.x/direct.x,
+        direct.x>50 && direct.x>direct.y && direct.y>direct.z ? 1:0);
+    float halfCount=CountAt(0.5,0), standard=CountAt(1,0), twice=CountAt(2,0), off=CountAt(0,0.005);
+    Output[uint2(x,16)]=float4(halfCount, standard, twice, off-DropsFor(0.5));
+    edge=0.5;
+    VOut i; i.uv=float2(0.46,0.5);
+    float gap=RainOnly(i,0.1).distance;
+    float classic=RainOnly(i,0.0).distance;
+    i.uv.x=0.2;
+    Output[uint2(x,13)]=float4(gap>1e8,classic,RainOnly(i,0.1).distance,RainWith(bank,-8));
+    float f=OneUpTo(1,6,0.65,5);
+    Output[uint2(x,14)]=float4(OneUpTo(10,20,0.65,5),OneUpTo(10,20,0.65,gap), f>0 && f<1,opening>0.35 && opening<0.65);
     Output[uint2(x,12)]=float4(WindColours(4),WindColours(30).x);
 }" : "void WeatherProbe(uint x){}";
         string hlsl=@"Texture2D<float4> BehindRain : register(t5);
 SamplerState Smooth : register(s3);
 RWTexture2D<float4> Output : register(u0);
 static const float4 roomsLit=0, falls4=0;
-static const float4 sun=float4(0,0,1,0), lens=1;
+static const float4 sun=float4(0,0,1,0), lens=float4(1,1,0,1);
 static const float4 right=float4(1,0,0,0), up=float4(0,1,0,0), back=float4(0,0,-1,0);
 static const float4 dropSway=float4(0,0,0.125,0.125);
 float DropSolid(float2 uv){return 5;}
-"+extra+Part(sky,"struct Drawn","};")+finite+Part(sky,"Drawn Lay(")+Part(rain,"struct DropSeen","};")+drop+glass+@"
+static const uint4 dropMost=0;
+static float4 snowLook=1;
+"+Part(sky,"struct Drawn","};")+finite+Part(sky,"Drawn Lay(")+extra+Part(rain,"struct DropSeen","};")+drop+glass+@"
 [numthreads(1,1,1)]
 void CS(uint3 id : SV_DispatchThreadID) {
     WeatherProbe(id.x);
@@ -107,6 +164,8 @@ void CS(uint3 id : SV_DispatchThreadID) {
     // Also exercise the refracted sample for a glint on the last case.
     if(id.x==7)i.light.w=1;
     Output[uint2(id.x,4)]=PSDrop(i);
+    snowLook.w=2;
+    Output[uint2(id.x,15)]=PSDrop(i);
     Output[uint2(id.x,5)]=VisorOutput(add,scene);
     i.more.w=0;
     i.light=float4(30000,30000,30000,0);
@@ -125,7 +184,7 @@ void CS(uint3 id : SV_DispatchThreadID) {
             SampleDescription=new SampleDescription(1,0), Usage=ResourceUsage.Default,
             BindFlags=BindFlags.ShaderResource
         };
-        int rows=mountain ? 13 : N;
+        int rows=17;
         var target=desc;target.Width=N;target.Height=rows;target.BindFlags=BindFlags.UnorderedAccess;
         var stage=target;stage.Usage=ResourceUsage.Staging;stage.BindFlags=BindFlags.None;stage.CpuAccessFlags=CpuAccessFlags.Read;
         var pixels=new float[N*rows*4];
@@ -174,12 +233,21 @@ void CS(uint3 id : SV_DispatchThreadID) {
             Check(pixels,8,0,0,2.4f,0.3f,0);
             Check(pixels,9,0,0.01f,0,0.01f,0);
             Check(pixels,10,0,0.75f,0.25f,0.25f,2);
-            Check(pixels,11,0,0,0,0.25f,1);
+            float partial=pixels[11*N*4+2];
+            if(partial<0.19f || partial>0.25f) throw new Exception("wrong partial sun attenuation "+partial);
+            Check(pixels,11,0,0,0,partial,1);
+            Check(pixels,13,0,1,5,5,0);
+            Check(pixels,14,0,0,1,1,1);
+            Check(pixels,15,4,4,2,4,0.5f);
+            Check(pixels,16,0,0.5f,1,2,0);
+            Console.WriteLine("Passed 0.5x, 1x and 2x powder counts and preserved falling snow with powder off.");
+            Console.WriteLine("Passed thin branch, gap, wall, front mist, cliff floor and independent flake brightness checks.");
             Check(pixels,12,0,0,0.76f,1,1);
             Console.WriteLine("Passed backlighting, shadow, dry drift, glare occlusion, warm tint and wind colour checks.");
             Check(pixels,4,4,2,1,2,0.5f);
             Check(pixels,4,7,0.5f,1,2,0.5f);
-        } else Check(pixels,4,4,501,501,501,0.5f);
+        } else if (flakes) Check(pixels,4,4,2,1,2,0.5f);
+        else Check(pixels,4,4,501,501,501,0.5f);
         Check(pixels,5,3,60000,2,4,1);
         Check(pixels,5,4,4,2,4,1);
         Check(pixels,6,4,7500,7500,7500,0.25f);

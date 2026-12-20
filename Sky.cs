@@ -79,7 +79,7 @@ cbuffer Sky : register(b0)
     float4 stormy;      // the first noise that bites into the sides of towers: x = the width of its block, y = how strongly, z = how far in it reaches, w = which kind of noise
     float4 stormy2;     // the second, the same
     float4 airy;        // x = how much less the air counts looked straight through than looked along (1 = the same), y = the height over which the mist near the ground thins to about a third, metres, z = how much of the way the cloud base follows broad high ground up, w = which kind of noise the second edge of regular cloud is made of
-    float4 sunHere;     // reserved to preserve the constants layout. Direct sunlight is coloured in the surface pass.
+    float4 sunHere;     // solar disc gain, glare radius, ray intensity, local atmospheric density
     float4 eyes;        // x = how far the eye has closed down for what is bright in view (0 not at all, 1 fully: no stars), y = 1 if stars are to fade in bright light at all, z = how sharply the haze near the ground falls off with height (1 = steadily), w = one more than how much humidity counts for where that haze is
     float4 hazy;        // x = how much the haze near the ground comes and goes in drifting patches (0 = even), y = made-up offline scene with no model humidity
     float4 tall;        // x = how much rising it takes to get a tower from a low heap to the top of the weather, y = how thick falling rain is in the air (0 = none is drawn), z = how much of the wind slants it, w = how far an anvil streams downwind (0 to 1)
@@ -1847,7 +1847,7 @@ Rained RainWalk(VOut i, float3 dir, float solid)
 // it lies on is drawn: the last few metres of each line of sight that ends on snowy ground.
 // How high a place (from the camera) is over the ground: the real ground, as the game has it, near the camera. A great
 // height where that is not known (further off than the square of ground that is kept, or not asked about yet).
-float OverGround(float3 q, out float loose, out float gain)
+float OverLayer(float3 q, bool powder, out float loose, out float gain)
 {
     loose = gain = 0.0;
     if (nearAt.w < 1.0)
@@ -1856,6 +1856,9 @@ float OverGround(float3 q, out float loose, out float gain)
     float2 at = float2(dot(d, nearEast.xyz), dot(d, nearNorth.xyz)) / (2.0 * nearAt.w) + 0.5;
     if (any(at < 0.01) || any(at > 0.99))
         return 1e6;
+    // Top half stores the transported snow base. Dust and wind keep
+    // measuring against the bottom half's real ground.
+    at.y = (at.y + (powder ? 0.0 : 1.0)) * 0.5;
     float3 surface = NearGround.SampleLevel(Smooth, at, 0).xyz;
     float high = surface.x;
     if (high < -3000.0)
@@ -1867,6 +1870,11 @@ float OverGround(float3 q, out float loose, out float gain)
     [branch] if (farOff.y > 0.5)
         return OverBase(q, r) - ((nearEast.w - planet.w) + high);
     return r - (nearEast.w + high);
+}
+
+float OverGround(float3 q, out float loose, out float gain)
+{
+    return OverLayer(q, false, loose, gain);
 }
 
 // Terrain changes both the local speed and the share of short gusts.
@@ -1960,7 +1968,7 @@ void DriftWalk(VOut i, float3 dir, float solid)
             float t = unit * k * k + pace * frac(grain + k * 0.61803399);
             float3 q = dir * t;
             float loose, gain;
-            float over = OverGround(q, loose, gain);
+            float over = OverLayer(q, true, loose, gain);
             if (loose <= 0.05 || over > deepest || over < -3.0)
                 continue;
 
@@ -1976,7 +1984,7 @@ void DriftWalk(VOut i, float3 dir, float solid)
             float t = solid - fine * (4.0 - n + grain) / 5.0;
             float3 q = dir * t;
             float loose, gain;
-            float over = OverGround(q, loose, gain);
+            float over = OverLayer(q, true, loose, gain);
             if (loose <= 0.05 || over > deepest || over < -3.0)
                 continue;
 
@@ -2004,7 +2012,7 @@ void DriftWalk(VOut i, float3 dir, float solid)
 
 // PSOneRain and the classic pass share this walk, including the same depth lookup.
 // DustOn then sees the combined opacity and puts dust behind both.
-Rained RainOnly(VOut i)
+Rained RainOnly(VOut i, float2 footprint)
 {
     blowingNow = (DriftProfile)0;
     bool blows = drifty.x > 0.001 && nearAt.w * 0.96 >= 3.0;
@@ -2015,6 +2023,26 @@ Rained RainOnly(VOut i)
     float stretch;
     float3 dir = Line(uv, stretch);
     float solid = Solid(dir, uv, stretch);
+    // A weather pixel spans several branches and gaps. If it hit a
+    // foreground silhouette, use the deeper ray of that footprint for
+    // the shared volume. OneTake clips it to each full-resolution leaf.
+    // Leave continuous ground and the classic temporal path unchanged.
+    [branch] if (blows && footprint.x > 0.0 && solid < drifty.w)
+    {
+        float farthest = solid;
+        [unroll] for (int n = 0; n < 8; n++)
+        {
+            float2 off = float2((n + (n >= 4)) % 3, (n + (n >= 4)) / 3) - 1.0;
+            float raw = Depth.SampleLevel(Exact, saturate(uv + off * footprint), 0);
+            float z = raw > 0.0 ? abs(lens.w / (raw + lens.z)) * stretch : 1e9;
+            farthest = max(farthest, z);
+        }
+        if (farthest > solid + max(1.0, 0.12 * solid))
+        {
+            float2 earth = Meets(dir, ground.x);
+            solid = earth.y >= earth.x && earth.x > 0.0 ? min(farthest, earth.x) : farthest;
+        }
+    }
     [branch] if (blows)
         DriftWalk(i, dir, solid);
     return RainWalk(i, dir, solid);
@@ -2050,7 +2078,7 @@ void DriftOn(VOut i, inout Rained o)
 // Falling and blowing snow share the rain picture. Dust lies behind it (DustAir.hlsl).
 Rained RainAndDrift(VOut i, bool dust)
 {
-    Rained o = RainOnly(i);
+    Rained o = RainOnly(i, 0.0);
     if (dust)
         DustOn(i, o);
     DriftOn(i, o);
@@ -3077,7 +3105,7 @@ float4 PSRainMap(VOut i) : SV_Target
     // a hillside the flakes were all up the slope from the camera, at every height there, and there were none at the
     // camera or below it, however the camera moved.
     float loose, gain;
-    float over = OverGround(place, loose, gain);
+    float over = OverLayer(place, true, loose, gain);
     if (over > 1e5)
         over = drifty2.x;
     float lifted = 0.0, billows = 0.0;
@@ -3106,7 +3134,7 @@ float DriftFlakes(float density)
 
 float RainWith(float4 m, float up)
 {
-    if (m.g <= 0.01)
+    if (m.g <= 0.01 || m.b + up < -3.0)
         return m.r;
     float deep = drifty.y * (0.45 + 1.1 * m.g), high = max(m.b + up, 0.0) / max(deep, 0.01);
     if (high >= 1.0)
@@ -3627,28 +3655,98 @@ bool WindOnGround(float3 p, out float3 paint)
     // must use only the local source cell, even under a passing plume.
     float3 d = p - nearAt.xyz;
     float2 at = float2(dot(d, nearEast.xyz), dot(d, nearNorth.xyz)) / (2.0 * nearAt.w) + 0.5;
-    float source = NearGround.SampleLevel(Exact, at, 0).w;
+    float source = NearGround.SampleLevel(Exact, at * float2(1.0, 0.5), 0).w;
     float lift = drifty.x > 0.001 ? LiftFrom(speed) * source : 0.0;
     float white = max(dot(sunGives.rgb, float3(0.3, 0.5, 0.2)), 0.15);
     paint = WindColours(weatherLook.x > 1.5 ? 30.0 * saturate(lift) : speed) * (0.52 * white);
     return true;
 }
 
-// The game already draws a disc (inner/outer dot 0.9992/0.99875).
-// Add radiance before bloom, never brighten a foreground surface. The same
-// transmittance that hides the disc hides the corona behind rain and clouds.
-float3 SolarGlare(float3 dir, float solid, float through)
+// Project the solar disc into the same buffers as the sky. The taps are
+// fixed on the sun, so a ridge crossing cannot leave a halo on the sky above it.
+float SunOpening(float2 uv)
 {
-    float d = max(0.0, 1.0 - dot(dir, sun.xyz));
-    [branch] if (weatherLook.y <= 0.0 || solid < 1e8 || through <= 0.001 || d >= 0.035)
+    if (any(uv < 0.0) || any(uv > 1.0))
         return 0.0;
-    float r2 = d / 0.001;
-    float disc = (1.0 - smoothstep(0.80, 1.25, r2)) * (1.0 - 0.24 * saturate(r2));
-    float halo = (1.25 / (0.28 + r2 * r2) + 0.13 * exp2(-r2 * 0.20)) * (1.0 - smoothstep(18.0, 35.0, r2));
-    float3 tint = saturate(Sunlight(-planet.xyz));
-    float3 white = clamp(sunGives.rgb, 0.0, 128.0);
-    return white * tint * (weatherLook.y * saturate(through)) *
-        (disc * 13.0 * float3(1.0, 0.985, 0.95) + halo * float3(1.0, 0.90, 0.75));
+    float reach;
+    float3 ray = Line(uv, reach);
+    if (Solid(ray, uv, reach) < 1e8)
+        return 0.0;
+#ifdef NEAR_RAYS
+    float2 pos = uv * oneSize.xy;
+    float2 at = ((pos + oneGrid.xy) / oneLast.z + 0.5) / oneLast.xy;
+    float cloud = OneA.SampleLevel(Smooth, at, 0).a;
+    float rain = oneRain.x > 0.5 ? OneFall.SampleLevel(Smooth, (pos / oneRain.z - 0.5) / max(oneRain.xy, 1.0), 0).a : 0.0;
+#else
+    float cloud = Was.SampleLevel(Smooth, uv, 0).a;
+    float rain = rooms.w > 0.5 ? WasRain.SampleLevel(Smooth, uv, 0).a : RainNow.SampleLevel(Smooth, uv - shift.xy, 0).a;
+#endif
+    return saturate(1.0 - cloud) * saturate(1.0 - rain);
+}
+
+float SunVisible(float3 v)
+{
+    float2 scale = float2(0.5, -0.5) / (max(v.z, 0.05) * lens.xy);
+    float2 centre = 0.5 + v.xy * scale;
+    float2 radius = 0.04472 * scale;
+    // Equal area rings. All pixels in a wave ask for the same samples.
+    float open = SunOpening(centre);
+    [loop] for (int n = 0; n < 16; n++)
+    {
+        float angle = 2.39996323 * n;
+        open += SunOpening(centre + radius * sqrt((n + 1.0) / 17.0) * float2(cos(angle), sin(angle)));
+    }
+    return open / 17.0;
+}
+
+// Optical veil over both foreground and sky. The disc has its own per-pixel
+// occlusion and never shines through a solid. All light enters before bloom.
+Drawn SunView(float3 light, float3 dir, float solid, float shows, float3 tint)
+{
+    float r2 = max(0.0, 1000.0 * (1.0 - dot(dir, sun.xyz)));
+    float radius = max(0.25, sunHere.y);
+    float halo2 = r2 / (radius * radius);
+    [branch] if ((r2 >= 1.25 || sunHere.x <= 0.0 || solid < 1e8) && (halo2 >= 50.0 || weatherLook.y <= 0.0))
+        return Lay(light, shows, tint);
+
+    float3 transmission = saturate(Sunlight(-planet.xyz));
+    float3 source = clamp(sunGives.rgb, 0.0, 128.0) * transmission;
+    float3 added = 0.0;
+    if (solid >= 1e8)
+    {
+        float disc = (1.0 - smoothstep(0.80, 1.25, r2)) * (1.0 - 0.24 * saturate(r2));
+        added = source * float3(1.0, 0.991, 0.972) * (disc * 68.0 * sunHere.x * saturate(shows));
+    }
+
+    float3 v = float3(dot(sun.xyz, right.xyz), dot(sun.xyz, up.xyz), -dot(sun.xyz, back.xyz));
+    [branch] if (weatherLook.y > 0.0 && v.z > 0.05 && halo2 < 50.0)
+    {
+        float open = SunVisible(v);
+        float wet = saturate(AirDamp(normalize(-planet.xyz)));
+        float air = saturate(sunHere.w);
+        float mist = air * (0.35 + 0.65 * wet);
+        float r = sqrt(halo2);
+        float3 axis = normalize(right.xyz - sun.xyz * v.x);
+        float phi = atan2(dot(dir, cross(sun.xyz, axis)), dot(dir, axis) + 1e-6);
+        // Uneven angular spacing and fine paired rays. No animated noise.
+        float bend = phi + 0.019 * sin(9.0 * phi) + 0.013 * sin(5.0 * phi);
+        float strand = pow(abs(cos(17.0 * bend)), 30.0) * (0.62 + 0.38 * cos(26.0 * phi))
+                     + 0.48 * pow(abs(sin(31.0 * phi)), 18.0);
+        float glint = 4.0 * open * (1.0 - open);
+        float rays = sunHere.z * strand * smoothstep(0.55, 1.05, r) * exp2(-1.42 * r)
+                   * (1.65 + 3.0 * glint) * (1.0 - 0.55 * mist);
+        float core = 10.0 / (0.72 + halo2 * halo2);
+        float wide = (0.14 + 0.42 * mist) * exp2(-0.80 * r);
+        float strength = weatherLook.y * open * (1.0 - smoothstep(29.0, 50.0, halo2));
+        float veil = saturate(strength * (0.24 + 0.16 * mist) * exp2(-0.64 * r) * transmission.r);
+        // Concentrate the sharp halo on open sky. Only the soft optical
+        // veil crosses an occluding silhouette, and only while the sun shows.
+        float path = solid < 1e8 ? 0.0 : saturate(shows);
+        added += source * float3(1.0, 0.935, 0.82) * strength * ((core + rays) * path + wide);
+        light *= 1.0 - veil;
+        tint *= 1.0 - veil;
+    }
+    return Lay(light + added, shows, tint);
 }
 
 Drawn PSDraw(VOut i)
@@ -3947,7 +4045,7 @@ Drawn PSDraw(VOut i)
         }
 
         float showsHere = air.a * through * behind.a * shaded;
-        return Lay(added + SolarGlare(dir, solid, showsHere), showsHere, tinted);
+        return SunView(added, dir, solid, showsHere, tinted);
     }
 
     // The game's air: shafts as a dimming and brightening of the picture. Shadowed air is darker,
@@ -3956,7 +4054,7 @@ Drawn PSDraw(VOut i)
     float shafts = 1.0 - 0.55 * (1.0 - exp(-air.g * tuneE.y * 1.5)) * seen;
     float3 beams = Sunlight(-planet.xyz) * float3(1.0, 0.95, 0.85) * air.b * tuneE.y * ground.y * sunGives.rgb * 0.6 * seen;
     float shows = (1.0 - cloud.a) * shaded * shafts;
-    return Lay(cloud.rgb * shafts + beams + SolarGlare(dir, solid, shows), shows, Stars(dir, solid, cloud.rgb * shafts + beams));
+    return SunView(cloud.rgb * shafts + beams, dir, solid, shows, Stars(dir, solid, cloud.rgb * shafts + beams));
 }
 
 // Filling the light volume, a level at a time from the top of the weather down (volFill.x: which). Above the top there is
@@ -4267,7 +4365,7 @@ float4 PSVolumeCopy(VOut i) : SV_Target
         private static ShaderResourceView _liftView;
         private static Texture2D _near;                 // how high the ground really is round the camera (NearGround)
         private static ShaderResourceView _nearView;
-        private static readonly VRageMath.Vector4[] NearHigh = new VRageMath.Vector4[NearGround.Side * NearGround.Side];
+        private static readonly VRageMath.Vector4[] NearHigh = new VRageMath.Vector4[2 * NearGround.Side * NearGround.Side];
         private static int _nearVersion = -1, _nearSent = -2;
         private static Texture2D _kept;                 // how much of what falls is snow at each place on the map, and what lies on the ground there
         private static ShaderResourceView _keptView;
@@ -4439,6 +4537,7 @@ float4 PSVolumeCopy(VOut i) : SV_Target
 
         public static void Draw(Device device, RenderTargetView target, int width, int height, Matrix view, Matrix projection)
         {
+            SunFlare.Active = false;
             NoteFrame();
             Diag.Draw.At("Sky.Draw: waiting for Sky.Gate");
             lock (Gate)
@@ -4730,11 +4829,13 @@ float4 PSVolumeCopy(VOut i) : SV_Target
             };
             FromHere(ref data, frame.Out);
             WalkConstants(use, ref data);
-            AirConstants(use.Air, Planets.Now.Sky?.DensityAt(frame.Middle.Length()) ?? 1f, ref data);
+            float localAir = Planets.Now.Sky?.DensityAt(frame.Middle.Length()) ?? 1f;
+            AirConstants(use.Air, localAir, ref data);
             if (frame.ShadowOnly)
                 return data;
 
             data.WeatherLook = new Vector4(WeatherState.WindMap, use.SunGlare, use.SnowSparkle, 0f);
+            data.SunHere = new Vector4(use.SunBrightness, use.SunSpread, use.SunRays, localAir);
             data.Trust = new Vector4(0f, 0f, frame.TrustSnow, 0f);
             // (Always: something solid has its own picture of the cloud only where it cuts the cloud short. It was a switch while
             // rain was walked with the cloud; with the rain in a pass of its own there is nothing left for the other way to be right about,
@@ -4747,7 +4848,7 @@ float4 PSVolumeCopy(VOut i) : SV_Target
             data.NearEast = frame.NearEast;
             data.NearNorth = new Vector4(frame.NearNorth, instead?.DriftBright ?? use.SnowDriftBright);
             // (How bright snow on the ground is: up to 2.2 times goes into its colour, in the ground's own shader; the rest is lit brighter.)
-            data.SnowLook = new Vector4(instead?.SnowLit ?? Math.Max(use.SnowBright / 2.2f, 1f), 1f, 0f, 0f);
+            data.SnowLook = new Vector4(instead?.SnowLit ?? Math.Max(use.SnowBright / 2.2f, 1f), 1f, use.SnowDriftFlakes, use.SnowFlakeBright);
             DustAir.Pack(use, ref data.Dusty, ref data.Dusty2, ref data.Dusty3);
             data.Snowy = new Vector4(Materials.Snow.CurtainSharp(use), Materials.Snow.CurtainDetail(use), Materials.Snow.CurtainRipple(use), use.FarRedden);
             data.Trust2 = new Vector4(use.SnowDensity, use.CloudOvercast, instead?.RainSoften ?? use.RainSoften, Materials.Snow.CurtainFall(use));         // the air is built up over frames in the keeping, and taken from there
@@ -5196,7 +5297,7 @@ float4 PSVolumeCopy(VOut i) : SV_Target
                 bool nearKnown = NearGround.Read(NearHigh, ref _nearVersion, out Vector3D nearMiddle, out Vector3 nearEast, out Vector3 nearNorth, out float nearLevel, out bool hasLooseSnow, out float maxGain) && _near != null;
                 VRageMath.Vector4 surface = nearKnown && hasLooseSnow
                     ? NearGround.Sample(NearHigh, (Vector3)(camera - nearMiddle), nearEast, nearNorth) : VRageMath.Vector4.Zero;
-                float above = surface.Y > 0f ? Math.Max(0f, (float)((camera - centre).Length() - nearLevel) - surface.X) : 0f;
+                float above = surface.Y > 0f ? (float)((camera - centre).Length() - nearLevel) - surface.X : 0f;
                 NoteDrift((float)Math.Min(passed, 0.1), surface.Y, above, surface.Z);
                 if (nearKnown && _nearVersion != _nearSent)
                 {
@@ -5666,6 +5767,7 @@ float4 PSVolumeCopy(VOut i) : SV_Target
                 GpuTime.Close(_context, "the sky's light for the world (most frames none: it is worked out one frame in four)");
                 using (CommandList commands = _context.FinishCommandList(false))
                     device.ImmediateContext.ExecuteCommandList(commands, true);
+                SunFlare.Active = data.WeatherLook.Y > 0f && data.RoomsLit.Y < 0.5f && data.Ground.Z <= 0.5f;
                 GpuTime.Boundary(device.ImmediateContext, "sky end");
 
                 if (cloud)
@@ -6072,8 +6174,8 @@ float4 PSVolumeCopy(VOut i) : SV_Target
         private static void NoteDrift(float seconds, float lying, float above, float gain)
         {
             float now = 0f;
-            if (!WeatherState.IndoorsHere && WeatherState.WeatherAir > 0.05f)
-                now = Airborne(ShelterFeed.CameraNow - (Vector3D)WeatherState.Up * above, lying, above, gain);
+            if (above >= -3f && !WeatherState.IndoorsHere && WeatherState.WeatherAir > 0.05f)
+                now = Airborne(ShelterFeed.CameraNow - (Vector3D)WeatherState.Up * above, lying, Math.Max(above, 0f), gain);
             _driftHere += (now - _driftHere) * Math.Min(1f, seconds * 4f);
         }
 
@@ -6122,7 +6224,7 @@ float4 PSVolumeCopy(VOut i) : SV_Target
                 // (Near freezing some of each: the flakes' share of what falls, by the same rule as what lands, WeatherState.FlakesWanted.)
                 // (Where one of the two is set by hand and the other is not, it is that one that falls, however warm or cold it is: rain by hand came to nothing
                 // wherever the weather had it cold enough for snow.)
-                bool inPowder = DriftHere > 0.002f && falling.SnowBlows && WeatherState.FlakesAuto && WeatherState.DropsAuto;
+                bool inPowder = use.SnowDriftFlakes > 0f && DriftHere > 0.002f && falling.SnowBlows && WeatherState.FlakesAuto && WeatherState.DropsAuto;
                 bool powderAlone = inPowder && WeatherState.RainHere < 0.002f;
                 float flakesWanted = !WeatherState.FlakesAuto || powderAlone ? 1f : !WeatherState.DropsAuto ? 0f : WeatherState.FlakesWanted;
                 bool snowing = flakesWanted > 0f;
@@ -8179,7 +8281,7 @@ float4 PSVolumeCopy(VOut i) : SV_Target
             _near = GpuMemory.Made(new Texture2D(device, new Texture2DDescription
             {
                 Width = NearGround.Side,
-                Height = NearGround.Side,
+                Height = 2 * NearGround.Side,
                 ArraySize = 1,
                 MipLevels = 1,
                 Format = Format.R32G32B32A32_Float,

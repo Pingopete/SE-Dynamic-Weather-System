@@ -187,7 +187,7 @@ namespace WeatherSurfaces
                         Resolved use = Resolved.Now;
                         float wind = Materials.Now.SnowBlows ? WeatherState.WindSpeedSteady * use.SnowDriftLikely : 0f;
                         changed |= Trail.Step(High, _loose > 0, _cx, _cy, _east, _north, drift, seconds,
-                            wind, use.SnowDriftWind, strength, _anchor, _windMax);
+                            wind, use.SnowDriftWind, strength, _anchor, _windMax, use.SnowDriftLife);
                     }
                     if (changed)
                         _version++;     // (only then: the drawing sends the whole square to the card again each time this moves on)
@@ -382,7 +382,7 @@ namespace WeatherSurfaces
             {
                 Vector4 cell = grid[i];
                 if (trail != null)
-                    cell.Y = Math.Max(cell.Y, trail.At(i));
+                    cell = trail.Layer(i, cell);
                 return cell;
             }
             Vector4 sample = Vector4.Lerp(Vector4.Lerp(ReadCell(n), ReadCell(n + 1), u),
@@ -409,6 +409,10 @@ namespace WeatherSurfaces
                 if (version != _version)
                 {
                     Array.Copy(High, into, High.Length);
+                    // Keep the measured terrain for dust and the ground wind view.
+                    // Only the first half follows the airborne base over a cliff.
+                    if (into.Length >= 2 * High.Length)
+                        Array.Copy(High, 0, into, High.Length, High.Length);
                     Trail.AddTo(into);
                     // W belongs to the native survey only on the CPU. Expose
                     // the pre-transport source separately for the lift view.

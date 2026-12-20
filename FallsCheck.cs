@@ -792,6 +792,28 @@ namespace WeatherSurfaces
                 bare[j * side + side / 2 - 1].X = NearGround.Unknown;
             Sample(bare, 0, -1, 15);
             Judge(picture[centre - 1].Y == 0f && !trail.Active, "unknown terrain cannot receive or relay a puff");
+
+            Vector4 CrossRidge(float life, float destination, float seconds)
+            {
+                var mountain = new Vector4[side * side];
+                mountain[centre] = new Vector4(80f, 1f, 0.25f, 0f);
+                mountain[centre + 1].X = destination;
+                trail.Clear();
+                trail.Step(mountain, true, 0, 0, Vector3.Right, Vector3.Up,
+                    Vector3D.Zero, 0, 12.5f, 7f, 0f, Vector3D.Zero, lifetime: life);
+                trail.Step(mountain, false, 0, 0, Vector3.Right, Vector3.Up,
+                    new Vector3D(NearGround.Cell, 0, 0), seconds, 12.5f, 7f, 0f, Vector3D.Zero, lifetime: life);
+                var layer = trail.Layer(centre + 1, mountain[centre + 1]);
+                Judge(mountain[centre + 1].X == destination && mountain[centre + 1].Y == 0f,
+                    "the drift never paints or raises ground below it");
+                return layer;
+            }
+            var detached = CrossRidge(1f, 0f, 1f);
+            Judge(detached.X > 79f && detached.X < 80f && detached.Y > 0.5f && detached.Y < 0.52f &&
+                Math.Abs(detached.Z - 0.25f) < 0.001f, "powder leaves an 80 m cliff at ridge height with its exposure and settles slowly");
+            Judge(CrossRidge(0.25f, 0f, 2f).Y == 0f && CrossRidge(4f, 0f, 2f).Y > 0.7f,
+                "lifetime changes persistence across open air");
+            Judge(CrossRidge(4f, 110f, 1f).Y == 0f, "a solid wall blocks the plume");
         }
 
         private static void Mixed()

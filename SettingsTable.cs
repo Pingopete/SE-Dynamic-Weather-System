@@ -367,6 +367,9 @@ namespace WeatherSurfaces
             Number("skyMirrorDull", nameof(WeatherState.SkyMirrorDull), () => WeatherState.SkyMirrorDull, v => WeatherState.SkyMirrorDull = v, 2.5797f, 0f, 8f).Slider(MenuPage.Surface, "Wet reflection", 0f, 8f, 2);
             Number("puddles", nameof(WeatherState.Puddles), () => WeatherState.Puddles, v => WeatherState.Puddles = v, 1f, 0f, 3f).Slider(MenuPage.Surface, "Puddles", 0f, 3f, 2);
             Number("wetKeeps", nameof(WeatherState.WetKeeps), () => WeatherState.WetKeeps, v => WeatherState.WetKeeps = v, 1f, 0f, 1f).Slider(MenuPage.Surface, "Dry under cover", 0f, 1f, 2);
+            Number("sunBrightness", nameof(WeatherState.SunBrightness), () => WeatherState.SunBrightness, v => WeatherState.SunBrightness = v, 1f, 0f, 4f).Slider(MenuPage.Lighting, "Sun brightness", 0f, 4f, 2);
+            Number("sunSpread", nameof(WeatherState.SunSpread), () => WeatherState.SunSpread, v => WeatherState.SunSpread = v, 1f, 0.25f, 2f).Slider(MenuPage.Lighting, "Glare spread", 0.25f, 2f, 2);
+            Number("sunRays", nameof(WeatherState.SunRays), () => WeatherState.SunRays, v => WeatherState.SunRays = v, 0.65f, 0f, 2f).Slider(MenuPage.Lighting, "Sun rays", 0f, 2f, 2);
             Number("sunGlare", nameof(WeatherState.SunGlare), () => WeatherState.SunGlare, v => WeatherState.SunGlare = v, 1f, 0f, 2f).Slider(MenuPage.Lighting, "Sun glare", 0f, 2f, 2);
             Number("skyLight", nameof(WeatherState.SkyLight), () => WeatherState.SkyLight, v => WeatherState.SkyLight = v, 0.0198f, 0f, 8f).Slider(MenuPage.Lighting, "Sky light on the world", 0f, 0.1f, 4);
             Switch("lattice", nameof(WeatherState.Lattice), () => WeatherState.Lattice, v => WeatherState.Lattice = v, false).Toggle(MenuPage.Lighting, "Light finds its way indoors");
@@ -544,6 +547,8 @@ namespace WeatherSurfaces
             Number("snowDrift", nameof(WeatherState.SnowDrift), () => WeatherState.SnowDrift, v => WeatherState.SnowDrift = v, 0f, 0f, 5f).Slider(MenuPage.Precipitation, "Blowing snow", 0f, 5f, 2);
             Number("snowDriftHeight", nameof(WeatherState.SnowDriftHeight), () => WeatherState.SnowDriftHeight, v => WeatherState.SnowDriftHeight = v, 5f, 0.5f, 40f).Slider(MenuPage.Precipitation, "Blowing snow depth (m)", 0.5f, 40f, 1).In("m").ByPlanet(PlanetRule.Same);
             Number("snowBright", nameof(WeatherState.SnowBright), () => WeatherState.SnowBright, v => WeatherState.SnowBright = v, 8f, 0.6f, 8f).Slider(MenuPage.Surface, "Ground snow brightness", 0.6f, 8f, 2);
+            Number("snowDriftFlakes", nameof(WeatherState.SnowDriftFlakes), () => WeatherState.SnowDriftFlakes, v => WeatherState.SnowDriftFlakes = v, 1f, 0f, 4f).Slider(MenuPage.Precipitation, "Blown flakes (x)", 0f, 4f, 2).In("x");
+            Number("snowDriftLife", nameof(WeatherState.SnowDriftLife), () => WeatherState.SnowDriftLife, v => WeatherState.SnowDriftLife = v, 1f, 0.25f, 4f).Slider(MenuPage.Precipitation, "Drift lifetime (x)", 0.25f, 4f, 2).In("x");
             Number("snowDriftBright", nameof(WeatherState.SnowDriftBright), () => WeatherState.SnowDriftBright, v => WeatherState.SnowDriftBright = v, 1f, 0f, 5f).Slider(MenuPage.Precipitation, "Blowing snow brightness", 0f, 5f, 2);
             Number("snowDriftWhite", nameof(WeatherState.SnowDriftWhite), () => WeatherState.SnowDriftWhite, v => WeatherState.SnowDriftWhite = v, 0.6f, 0f, 1f).Slider(MenuPage.Precipitation, "Blowing snow whiteness", 0f, 1f, 2);
             Number("snowDriftLikely", nameof(WeatherState.SnowDriftLikely), () => WeatherState.SnowDriftLikely, v => WeatherState.SnowDriftLikely = v, 1f, 0f, 4f).Slider(MenuPage.Precipitation, "Blowing snow ease", 0f, 4f, 2);
@@ -556,6 +561,7 @@ namespace WeatherSurfaces
             Number("snowFlakeGrow", nameof(WeatherState.SnowFlakeGrow), () => WeatherState.SnowFlakeGrow, v => WeatherState.SnowFlakeGrow = v, 1f, 0.1f, 6f).Slider(MenuPage.Precipitation, "Far flake width (x)", 0.1f, 6f, 2);
             Number("snowFlakeFar", nameof(WeatherState.SnowFlakeFar), () => WeatherState.SnowFlakeFar, v => WeatherState.SnowFlakeFar = v, 85.637f, 35f, 600f).Slider(MenuPage.Precipitation, "Far flake range (m)", 35f, 600f, 0).In("m");
             Number("snowFlakeSpeed", nameof(WeatherState.SnowFlakeSpeed), () => WeatherState.SnowFlakeSpeed, v => WeatherState.SnowFlakeSpeed = v, 1f, 0.05f, 4f).Slider(MenuPage.Precipitation, "Flake speed (x)", 0.05f, 4f, 2).In("x");
+            Number("snowFlakeBright", nameof(WeatherState.SnowFlakeBright), () => WeatherState.SnowFlakeBright, v => WeatherState.SnowFlakeBright = v, 1f, 0f, 4f).Slider(MenuPage.Precipitation, "Flake brightness (x)", 0f, 4f, 2).In("x");
             Number("snowFlakeShow", nameof(WeatherState.SnowFlakeShow), () => WeatherState.SnowFlakeShow, v => WeatherState.SnowFlakeShow = v, 1f, 0f, 4f).Slider(MenuPage.Precipitation, "Flake opacity (x)", 0f, 4f, 2).In("x");
             Number("snowFlakeLamp", nameof(WeatherState.SnowFlakeLamp), () => WeatherState.SnowFlakeLamp, v => WeatherState.SnowFlakeLamp = v, 4f, 0f, 4f).Slider(MenuPage.Precipitation, "Lamps on flakes", 0f, 4f, 2);
             Number("snowSharp", nameof(WeatherState.SnowSharp), () => WeatherState.SnowSharp, v => WeatherState.SnowSharp = v, 3f, 0.25f, 20f).Slider(MenuPage.Precipitation, "Snow shower edge", 0.25f, 20f, 2);

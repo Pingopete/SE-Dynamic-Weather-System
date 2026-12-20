@@ -160,6 +160,12 @@ namespace WeatherSurfaces
         public static float AirStepsFar = 64f;      // how many steps the air beyond the nearest stretch is walked in
         public static volatile int WindMap;             // session only: 1 ground speed, 2 loose snow lifted
         public static float SunGlare = 1f;
+        public static float SunBrightness = 1f;
+        public static float SunSpread = 1f;
+        public static float SunRays = 0.65f;
+        public static float SnowDriftFlakes = 1f;
+        public static float SnowDriftLife = 1f;
+        public static float SnowFlakeBright = 1f;
         public static float SnowSparkle = 1f;
         public static float SnowVolume = 0.4f;
         public static float RainVolume = 0.6368f;      // how loud the rain is (0 = no rain sound)

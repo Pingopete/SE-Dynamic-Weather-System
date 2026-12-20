@@ -78,6 +78,7 @@ namespace WeatherSurfaces
                 Visor.Apply(_harmony);
                 StockWeather.Apply(_harmony);
                 SunShadow.Apply(_harmony);
+                SunFlare.Apply(_harmony);
                 MoonShadow.Apply(_harmony);
                 WorldStore.Apply(_harmony);
                 // VanillaWeather.Apply(_harmony) is left out on purpose: the game's own weather is to run

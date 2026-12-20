@@ -155,14 +155,22 @@ float DropSolid(float2 uv)
 // How hard it rains or snows at a place `p` metres east, north and up of the camera, as a share of the hardest. What is
 // falling is asked where the curtain it belongs to crosses the camera's height; snow blown along the ground is asked
 // straight under the place itself, with how high the place is: it goes by the ground there.
-float DropRain(float3 p, out float driftShare)
+float DropsFor(float there);
+float DropRain(float3 p, out float driftShare, out float count)
 {
     float scale = 1.0 / (2.0 * RainReach());
     float4 fallen = RainMap.SampleLevel(Smooth, saturate(0.5 + (p.xy - falls.xy * (p.z * 0.9 * rooms.z)) * scale), 0);
     float4 blown = RainMap.SampleLevel(Smooth, saturate(0.5 + p.xy * scale), 0);
     float total = RainWith(float4(fallen.r, blown.gba), p.z);
-    driftShare = saturate((total - fallen.r) / max(total, 1e-6));
-    return saturate(total / max(tall.y, 0.01));
+    float base = max(tall.y, 0.01);
+    float shower = saturate(fallen.r / base), all = saturate(total / base);
+    // Scale only the additional particle count. Density above 1x can
+    // request more slots even where the normal count has saturated.
+    float natural = DropsFor(shower);
+    float powder = max(0.0, DropsFor(all) - natural) * snowLook.z;
+    count = natural + powder;
+    driftShare = powder / max(count, 1e-6);
+    return all;
 }
 
 // Whether a grid's blocks stand between a lamp and a place its light would fall (both from the
@@ -244,6 +252,8 @@ void CSDropBricks(uint3 id : SV_DispatchThreadID)
         }
 
         have = DropsFor(saturate(most * 1.15 / max(tall.y, 0.01)));
+        if (drifty.x > 0.001)
+            have *= max(snowLook.z, 1.0);
     }
 
     // (The places are in order of how hard it has to rain for a drop to be there: so only the first so many are looked at.)
@@ -428,9 +438,9 @@ bool DropThere(uint2 lot, uint number, out Drop drop)
     uint4 more = DropChance(chance.wxyz);
     float4 vary = (more >> 8) * (1.0 / 16777216.0);
     // Wind-borne powder stays snow even if the local shower is rain.
-    float rains = 1.0, driftShare = 0.0;
+    float rains = 1.0, driftShare = 0.0, many = 1.0;
     [branch] if (falls.z > 0.5)
-        rains = DropRain(p, driftShare);
+        rains = DropRain(p, driftShare, many);
     bool flake = vary.x < lerp(trust.z, 1.0, driftShare);
     // (A flake does not come straight down as a drop does: it is light and flat, and slides a few centimetres from side to side, each in its own time.)
     if (flake)
@@ -457,7 +467,7 @@ bool DropThere(uint2 lot, uint number, out Drop drop)
     float shows = min(own1 / wide * stands * stands * dropFewer.z, 1.0) / sqrt(stretched) * (0.4 + 0.6 * vary.w) * dropWide.w * (flake ? dropLong.w : 1.0);
 
     // Whether it rains hard enough there for this one to be there.
-    float places = dropReach[level].z * (flake ? dropFewer.y : dropFewer.x), many = falls.z > 0.5 ? DropsFor(rains) : 1.0;
+    float places = dropReach[level].z * (flake ? dropFewer.y : dropFewer.x);
     fades *= saturate((places * many - (number + own.y)) / max(places * 0.1, 1e-3));
     if (fades * shows <= 0.003)
         return false;
@@ -723,7 +733,9 @@ float4 PSDrop(DropSeen i) : SV_Target
             float pickup = saturate(i.light.w) * middle * saturate(solar.z);
             light += min(max(incident - behind, 0.0), light) * pickup;
         }
-        result = float4(light * hides, hides);
+        // Scale final incident light after shade, glints and refraction.
+        // Geometry, opacity and the adaptive silhouette remain unchanged.
+        result = float4(light * (hides * ((dropMost.w & 2u) != 0 ? 1.0 : snowLook.w)), hides);
     }
     else
     {

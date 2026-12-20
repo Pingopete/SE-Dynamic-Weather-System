@@ -477,7 +477,7 @@ OneRained PSOneRain(VOut i)
 {
     OneRained o;
     i.uv = i.pos.xy * oneRain.z * oneSize.zw;       // (its cells are so many pixels wide, whether or not the window is a whole number of them across)
-    Rained r = RainOnly(i);
+    Rained r = RainOnly(i, oneRain.z * oneSize.zw * 0.46);
     // (And the dust in the air, behind the rain: DustAir.hlsl. It needs no rain: this is drawn while there is dust too, CloudDrawNear.cs.)
     [branch] if (dusty.x > 0.0)
         DustOn(i, r);

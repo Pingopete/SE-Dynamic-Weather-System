@@ -886,8 +886,16 @@ namespace WeatherSurfaces
                 "Faint light of the stars at night. 0: black.");
             AddSlider(ref y, "Starlight blue", 0f, 1f, 2, () => WeatherState.StarBlue, v => WeatherState.StarBlue = v, 0.5f, null,
                 "0: grey. 1: strong blue.");
+            AddSection(ref y, "Sun");
+            AddSlider(ref y, "Sun brightness", 0f, 4f, 2, () => WeatherState.SunBrightness, v => WeatherState.SunBrightness = v, 1f, null,
+                "Brightness of the solar disc. Zero leaves the original game disc.");
             AddSlider(ref y, "Sun glare", 0f, 2f, 2, () => WeatherState.SunGlare, v => WeatherState.SunGlare = v, 1f, null,
-                "Bright sun centre and glow through clear sky. Zero keeps the original sun.");
+                "Intensity of the glow, rays and local loss of contrast. Zero restores the game's glow.");
+            AddSlider(ref y, "Glare spread", 0.25f, 2f, 2, () => WeatherState.SunSpread, v => WeatherState.SunSpread = v, 1f, null,
+                "Width of the glow and the veil around the visible sun.");
+            AddSlider(ref y, "Sun rays", 0f, 2f, 2, () => WeatherState.SunRays, v => WeatherState.SunRays = v, 0.65f, null,
+                "Fine rays from the exposed part of the sun. Zero removes them.");
+            AddSection(ref y, "Sky lighting");
             AddSlider(ref y, "Sky light on the world", 0f, 0.1f, 4, () => WeatherState.SkyLight, v => WeatherState.SkyLight = v, 0.0198f, null,
                 "Sets the sky light on surfaces when indoor lighting is off. With indoor lighting on, use Sky light (x) for brightness. Zero here disables sky light in both modes.");
             AddToggle(ref y, "Light finds its way indoors", () => WeatherState.Lattice, v => WeatherState.Lattice = v,
@@ -1220,6 +1228,10 @@ namespace WeatherSurfaces
                 "How deep the blown layer is.");
             AddSlider(ref y, "Blowing snow ease", 0f, 4f, 2, () => WeatherState.SnowDriftLikely, v => WeatherState.SnowDriftLikely = v, 1f, null,
                 "How readily the wind lifts snow.");
+            AddSlider(ref y, "Blown flakes (x)", 0f, 4f, 2, () => WeatherState.SnowDriftFlakes, v => WeatherState.SnowDriftFlakes = v, 1f, null,
+                "Scales the extra flakes carried by blowing snow in Auto. Zero leaves the mist and natural snowfall.");
+            AddSlider(ref y, "Drift lifetime (x)", 0.25f, 4f, 2, () => WeatherState.SnowDriftLife, v => WeatherState.SnowDriftLife = v, 1f, null,
+                "How long lifted snow stays airborne. At 1x it fades to a third in about 1.5 weather seconds.");
             AddSlider(ref y, "Blowing snow brightness", 0f, 5f, 2, () => WeatherState.SnowDriftBright, v => WeatherState.SnowDriftBright = v, 1f, null,
                 "How bright blown snow is.");
             AddSlider(ref y, "Blowing snow whiteness", 0f, 1f, 2, () => WeatherState.SnowDriftWhite, v => WeatherState.SnowDriftWhite = v, 0.6f, null,
@@ -1247,6 +1259,8 @@ namespace WeatherSurfaces
                 "Outer limit for individual snowflakes.");
             AddSlider(ref y, "Flake speed (x)", 0.05f, 4f, 2, () => WeatherState.SnowFlakeSpeed, v => WeatherState.SnowFlakeSpeed = v, 1f, null,
                 "How fast flakes are seen to go by.");
+            AddSlider(ref y, "Flake brightness (x)", 0f, 4f, 2, () => WeatherState.SnowFlakeBright, v => WeatherState.SnowFlakeBright = v, 1f, null,
+                "Scales the light on falling and windblown flakes. They still darken in shade.");
             AddSlider(ref y, "Flake opacity (x)", 0f, 4f, 2, () => WeatherState.SnowFlakeShow, v => WeatherState.SnowFlakeShow = v, 1f, null,
                 "How solid flakes are.");
             AddSlider(ref y, "Lamps on flakes", 0f, 4f, 2, () => WeatherState.SnowFlakeLamp, v => WeatherState.SnowFlakeLamp = v, 4f, null,
