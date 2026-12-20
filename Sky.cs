@@ -3564,46 +3564,54 @@ Drawn PSDraw(VOut i)
     float cut = 0.0;
     bool keptAir = tuneC.z > 0.5 && rooms.w > 0.5;      // the air built up over frames (PSKeep): then only the rest is joined up here
     float shadow = 0.0, weights = 0.0, aired = 0.0, cloudAt = 0.0, sawTo = 0.0, beganAt = 0.0, middleAt = 0.0, plains = 0.0;
-    [unroll] for (int n = 0; n < 9; n++)
+    // The grid has already resolved air and extinction in PSKeep. With the shadow already laid
+    // and neither flash lit, none of the nine Far, Flash or RainFar taps contribute. Keep the
+    // original gather for unshaded receivers, light strikes and every non-grid path.
+    bool resolved = keptAir && airGrid.y > 0.5 && (tuneF.w == 1.0 || tuneE.x == 0.0)
+                    && flashAt[0].w <= 0.0 && flashAt[1].w <= 0.0;
+    [branch] if (!resolved)
     {
-        float2 step = float2(n - (n / 3) * 3, n / 3) - 1.0;
-        float2 cell = (corner + step + 0.5) * shift.zw;
-        float4 seen = Far.SampleLevel(Exact, cell, 0);
-        float2 off = step - part;
-        // (Each cell by how near it is, falling to nothing where the nine stop: see PSKeep.)
-        float near2 = saturate(1.0 - dot(off, off) / 2.25);
-        float weight = near2 * near2 + 1e-4;
-        weight /= 0.03 + abs(min(seen.b, 1e6 * scaled.x) - min(solid, 1e6 * scaled.x)) / max(min(solid, 1e6 * scaled.x), 1.0);
-        shadow += seen.g * weight;
-        weights += weight;
-
-        float has = 1.0;
-        if (tuneC.z > 0.5)
-            has = saturate(seen.a) * ((seen.a > 1.5) == clouded ? 1.0 : 0.03);
-        if (!keptAir)
+        [unroll] for (int n = 0; n < 9; n++)
         {
-            air += Air.SampleLevel(Exact, cell, 0) * weight * has;
-            behind += Behind.SampleLevel(Exact, cell, 0) * weight * has;
+            float2 step = float2(n - (n / 3) * 3, n / 3) - 1.0;
+            float2 cell = (corner + step + 0.5) * shift.zw;
+            float4 seen = Far.SampleLevel(Exact, cell, 0);
+            float2 off = step - part;
+            // (Each cell by how near it is, falling to nothing where the nine stop: see PSKeep.)
+            float near2 = saturate(1.0 - dot(off, off) / 2.25);
+            float weight = near2 * near2 + 1e-4;
+            weight /= 0.03 + abs(min(seen.b, 1e6 * scaled.x) - min(solid, 1e6 * scaled.x)) / max(min(solid, 1e6 * scaled.x), 1.0);
+            shadow += seen.g * weight;
+            weights += weight;
+
+            float has = 1.0;
+            if (tuneC.z > 0.5)
+                has = saturate(seen.a) * ((seen.a > 1.5) == clouded ? 1.0 : 0.03);
+            if (!keptAir)
+            {
+                air += Air.SampleLevel(Exact, cell, 0) * weight * has;
+                behind += Behind.SampleLevel(Exact, cell, 0) * weight * has;
+            }
+
+            float4 struck = Flash.SampleLevel(Exact, cell, 0);
+            flash += struck.rgb * weight * has;
+            rainFlash += RainFar.SampleLevel(Exact, cell, 0).rgb * weight * has;
+            cut += struck.a * weight;
+            cloudAt += min(seen.r, 400000.0 * scaled.x) * weight * has;
+            // (Where the cloud and rain on a line begin and where their middle is, for what a solid thing hides of them: joined
+            // up between the cells by nearness alone, and only from cells that had any. The weights above lean hard towards the
+            // cells that saw something as far off as what is here, which on a hillside is one cell or another by turns: taken
+            // by those, a far slope in rain came out in square patches, rain on one and none on the next.)
+            float plain = seen.a > 2.25 ? exp(-dot(off, off) * 0.45) : 0.0;
+            beganAt += min(seen.g, 400000.0 * scaled.x) * plain;
+            middleAt += min(seen.r, 400000.0 * scaled.x) * plain;
+            plains += plain;
+            sawTo += min(seen.b, 1e6 * scaled.x) * weight * has;
+            aired += weight * has;
         }
 
-        float4 struck = Flash.SampleLevel(Exact, cell, 0);
-        flash += struck.rgb * weight * has;
-        rainFlash += RainFar.SampleLevel(Exact, cell, 0).rgb * weight * has;
-        cut += struck.a * weight;
-        cloudAt += min(seen.r, 400000.0 * scaled.x) * weight * has;
-        // (Where the cloud and rain on a line begin and where their middle is, for what a solid thing hides of them: joined
-        // up between the cells by nearness alone, and only from cells that had any. The weights above lean hard towards the
-        // cells that saw something as far off as what is here, which on a hillside is one cell or another by turns: taken
-        // by those, a far slope in rain came out in square patches, rain on one and none on the next.)
-        float plain = seen.a > 2.25 ? exp(-dot(off, off) * 0.45) : 0.0;
-        beganAt += min(seen.g, 400000.0 * scaled.x) * plain;
-        middleAt += min(seen.r, 400000.0 * scaled.x) * plain;
-        plains += plain;
-        sawTo += min(seen.b, 1e6 * scaled.x) * weight * has;
-        aired += weight * has;
+        shadow /= weights;
     }
-
-    shadow /= weights;
     bool haveAir = aired > weights * 0.0005;
     air /= max(aired, 1e-6);
     behind /= max(aired, 1e-6);
@@ -4794,6 +4802,9 @@ float4 PSVolumeCopy(VOut i) : SV_Target
                     context.InputAssembler.InputLayout = null;
                     context.VertexShader.Set(_vs);
                     context.PixelShader.SetConstantBuffer(0, _shadeConstants);
+                    // PSShade checks recOn.w for the overcast beam. This deferred
+                    // context does not inherit the sky pass's light record.
+                    context.PixelShader.SetConstantBuffer(12, _recNow);
                     context.PixelShader.SetSampler(0, _round);
                     context.PixelShader.SetSampler(1, _exact);
                     context.PixelShader.SetSampler(2, _tile);
