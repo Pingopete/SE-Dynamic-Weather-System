@@ -584,8 +584,30 @@ namespace WeatherSurfaces
             }
         }
 
+        private static void CheckRidges()
+        {
+            Judge(NearGround.Ridges.Exposure(0, 0) == 0 && NearGround.Ridges.Exposure(-0.3f, 0.3f) == 0
+                && NearGround.Ridges.Exposure(0.3f, -0.3f) == 0 && NearGround.Ridges.Exposure(0, 0.5f) > 0.99f,
+                "only convex crests and lee drops qualify, never an unbroken slope");
+            var rows = new Vector4[64 * 38];
+            Vector3 a = Vector3.Right, b = Vector3.Up, c = Vector3.Backward;
+            bool packed = true;
+            for (int n = 0; n < 64; n++)
+                packed &= Sky.BinRidge(rows, n, -c * 600, a * 80, b * 12, c * 30, a, b, c, 1, 1);
+            int middle = 20 * 64 + 32;
+            Judge(packed && rows[middle] == new Vector4(65535f) && rows[128] == Vector4.Zero
+                && !Sky.BinRidge(rows, 0, c * 600, a, b, c, a, b, c, 1, 1)
+                && !Sky.BinRidge(rows, 0, a * 800 - c * 600, a, b, c, a, b, c, 1, 1),
+                "ridge tiles hold all 64 bits and reject offscreen and behind-camera boxes");
+            Array.Clear(rows, 0, rows.Length);
+            Judge(Sky.BinRidge(rows, 63, -c * 10, a * 5, b * 5, c * 30, a, b, c, 1, 1)
+                && rows[middle].W == 32768f && rows[128].W == 32768f && rows[rows.Length - 1].W == 32768f,
+                "near-plane straddlers cover the viewport including both corners");
+        }
+
         private static void GustField()
         {
+            CheckRidges();
             Scene(10, Middle, CellRule.StockDepth);
             var start = new Vector3D(4095.75, -32.5, 128.25);
             var wind = new Vector3(10f, 0f, 0f);

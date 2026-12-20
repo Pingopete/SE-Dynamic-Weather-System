@@ -52,6 +52,7 @@ namespace WeatherSurfaces
                 if (!_laid)
                     return;
                 _laid = false;
+                Ridges.Clear();
                 Native.Reset();
                 _version++;
             }
@@ -62,9 +63,9 @@ namespace WeatherSurfaces
 
         // At most half a grid of ground can be visible in the drifting layer.
         // Start filling a whole grid out so descent has time to populate it.
-        internal static bool InReach(double distanceSquared, float maxRadius)
+        internal static bool InReach(double distanceSquared, float maxRadius, float ridgeRange = 0f)
         {
-            double outer = (double)maxRadius + Side * Cell;
+            double outer = (double)maxRadius + Math.Max(Side * Cell, ridgeRange);
             return distanceSquared <= outer * outer;
         }
 
@@ -178,6 +179,12 @@ namespace WeatherSurfaces
                     if (changed)
                         _remaining = High.Length;
                     bool moved = Math.Abs(dx) >= 2 || Math.Abs(dy) >= 2;
+                    try { Ridges.Update(planet, middle, camera); }
+                    catch (Exception ex)
+                    {
+                        Ridges.Suspend(planet.EntityId);
+                        Plugin.Log("Distant snow survey suspended on this planet: " + ex.Message);
+                    }
                     bool cleared = Native.Update(planet, middle, camera, changed || moved);
                     changed |= RefreshWind(changed) || cleared;
                     changed |= RefreshSnow(middle);

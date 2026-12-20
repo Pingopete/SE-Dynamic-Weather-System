@@ -128,6 +128,9 @@
             float least = max(ordinary * 0.3, 6.0 * scaled3.x), stride = min(pace, max(last - edge, 1.0));
             // (In cloud a step is looked at where the light that is seen of it comes from: its middle, if it is short; not deeper in than half of what hides a thing, if it is long. A long step
             // from far off was looked at in its dark middle, a short one at its bright surface, and a level sheet seen from orbit had bright rings where the steps were short.)
+            // Spend the extra samples only in an occupied nearby cloud.
+            if (inside && !icy && edge < localWeather.x)
+                stride = min(stride, lerp(28.0, 8.0, LocalWeight(edge)) + 0.18 * edge);
             float t = inside ? edge + min(stride, hides) * 0.5 : edge;
             float3 p = Stood(dir, t) * t, rel = p - planet.xyz;       // (where the place stands, put back up where the game lets the far world down; `t` is still how far off it is seen)
             float upward = 1.0;         // (of a stretch of the ice: 1 if it climbs, -1 if it goes down)
@@ -250,7 +253,9 @@
                 tally.z += 1.0;
 
                 // Whether the sun gets here at all, past what is solid: the game's own shadow near by, the map of the ground further off (as for the old cloud).
-                float gameShadow = tuneC.w > 0.5 && t < 4000.0 ? lerp(1.0, SunReaches(p), saturate(2.0 - t / 2000.0)) : 1.0;
+                float gameShadow = 1.0;
+                [branch] if (tuneC.w > 0.5 && t < 4000.0)
+                    gameShadow = lerp(1.0, WeatherSun(p, t, dir, icy ? 0.0 : min(stride, hides)), saturate(2.0 - t / 2000.0));
                 float3 stored = 0.0;
                 bool inVolume = false;
                 if (byVolume)
@@ -360,6 +365,10 @@
                     shade.w = shape * 1.2 * FillFar(recCloud.w * belowFar, FillReturn(above)) * groundLit * groundSeen;
                 }
 
+
+                // Leave the directional glint, lightning and optical density alone.
+                if (!icy)
+                    shade.yzw *= InteriorFill(p, t, deep, d, over, exp(-between) * sunShows);
 
                 // (Haze where the air is not walked, and what the air in front takes out of the light: as for the old cloud.)
                 hazes = 0.0;

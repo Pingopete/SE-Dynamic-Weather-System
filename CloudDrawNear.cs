@@ -93,6 +93,7 @@ namespace WeatherSurfaces
             context.PixelShader.SetShaderResource(9, _liftView);
             context.PixelShader.SetShaderResource(26, _keptView);
             context.PixelShader.SetShaderResource(27, _nearView);
+            if (held.LocalWeather.Z > 0f) context.PixelShader.SetShaderResource(88, _ridgeView);
             context.PixelShader.SetShaderResource(2, _puffView);
             context.PixelShader.SetShaderResource(10, _blueView);
             ConditionsCard.Bind(context.PixelShader);       // (the conditions' maps, for the dust in the air, which is there under a clear sky too, when the cloud's maps that bind them are not drawn: DustAir.hlsl)
@@ -104,6 +105,7 @@ namespace WeatherSurfaces
 
             _nearRays.Mark = mark;
             _nearRays.Run(context, ref held, depth, held.Ground.X + 3000f, moved, -wasBack, NearTolerance * NearEase, NearTolerance * 0.5f * Math.Max(1f, NearEase * 0.5f), TestNearGrain * Math.Max(1f, Math.Min(NearEase, 3f)), TestNearRide > 0.5f, WeatherSurfaces.Lightning.Active);
+            if (held.LocalWeather.Z > 0f) context.PixelShader.SetShaderResource(88, null);
             context.PixelShader.SetShaderResource(8, null);
             context.PixelShader.SetConstantBuffer(4, null);
         }
@@ -431,7 +433,7 @@ namespace WeatherSurfaces
                     Ride(ref data, moved, wasForward, pixel);
                 else
                     _x = _y = 0f;
-                bool rains = data.Tall.Y > 0.001f || data.Dusty.X > 0f || data.Drifty.X > 0.001f;      // (the rain's picture has the dust in the air in it too, DustAir.hlsl, and the snow blown over the ground, DriftOn)
+                bool rains = data.Tall.Y > 0.001f || data.Dusty.X > 0f || data.Drifty.X > 0.001f || data.LocalWeather.Z > 0f;      // (the rain's picture has the dust in the air in it too, DustAir.hlsl, and the snow blown over the ground, DriftOn)
                 Level last = _levels[_levels.Length - 1];
                 bool lots = TestNearLots < 3.5f;
                 _n = new OneNumbers

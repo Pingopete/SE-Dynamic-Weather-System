@@ -50,6 +50,7 @@ public static class WeatherHdrCheck {
         // Test the actual flake, near extinction and glare functions against
         // deterministic incident lighting and a shadow ending 4 m from the eye.
         bool flakes=rain.Contains("float SnowGlint(");
+        bool volumes=sky.Contains("float LocalWeight(");
         bool mountain=flakes && sky.Contains("Drawn SunView(");
         string near=mountain ? (string)a.GetType("WeatherSurfaces.Sky",true).GetProperty("NearText",flags).GetValue(null,null) : "";
         string extra=mountain ? @"
@@ -64,7 +65,17 @@ float AirDamp(float3 p){return 0.5;}
 // A branch at five metres with a sky opening on its right, a solid wall further left.
 struct VOut { float2 uv; };
 struct Rained { float distance; };
-struct DriftProfile { float unused; };
+struct DriftProfile { float at, sun, hides; };
+static float4 localWeather=float4(120,1,0,1);
+static const float4 ridgeFlow=float4(1,0,0,0), gusty=0, herePos=0;
+static float OneRainAt=-1;
+float WsGustNoise(float3 p,uint period){return 0.5;}
+float DriftLifts(float3 p,float gain){return 1;}
+float4 TestRidge(int3 loc){
+    if(loc.y>1) return float4(0,0,0,32768);
+    if(loc.x!=63) return float4(0,0,0,0);
+    return loc.y==0 ? float4(0,0,300,1) : float4(40,30,15,0);
+}
 static DriftProfile blowingNow;
 float3 Line(float2 uv, out float stretch){stretch=1;return float3(0,0,1);}
 float Solid(float3 dir,float2 uv,float stretch){return uv.x<=edge ? 5.0 : 1e9;}
@@ -74,9 +85,12 @@ Rained RainWalk(VOut i, float3 dir, float solid){Rained r; r.distance=solid;retu
 float DepthAt(float2 uv){return uv.x > 0.5 ? 0.0 : 0.2;}
 float3 Sunlight(float3 p){return float3(1,0.5,0.25);}
 float VolumeSun(float3 p,bool filtered){return step(4.0,p.z);}
+float SunReaches(float3 p){return VolumeSun(p,false);}
 "+Regex.Replace(Regex.Replace(Part(near,"float SunOpening("),@"float cloud = OneA[^\n]*","float cloud = 1.0-visibility;"),
         @"float rain = oneRain[^\n]*","float rain = 0;")
  +Part(sky,"float SunVisible(")+Part(sky,"Drawn SunView(")
+ +(volumes ? Part(sky,"float LocalWeight(")+Part(sky,"float WeatherSun(")+Part(sky,"float InteriorFill(")
+    +Part(sky,"float2 PlumeInterval(")+Part(sky,"float RidgeBlend(")+Part(sky,"void RidgeWalk(").Replace("RidgePlumes.Load(","TestRidge(") : "")
  +Part(sky,"Rained RainOnly(").Replace("Depth.SampleLevel(Exact, saturate(uv + off * footprint), 0)","DepthAt(saturate(uv + off * footprint))")
  +Part(Regex.Replace(near,@"float OneUpTo\([^\n]*;",""),"float OneUpTo(")+Part(sky,"float DriftFlakes(")+Part(sky,"float RainWith(")
  +Part(sky,"float RainFull(")+Part(sky,"void DriftGather(")+Part(sky,"float3 WindColours(")
@@ -116,6 +130,21 @@ void WeatherProbe(uint x) {
     DriftGather(2,log(2.0),200,visible,mass,middle,first,dir,light);
     DriftGather(6,log(2.0),200,visible,mass,middle,first,dir,light);
     Output[uint2(x,10)]=float4(mass,light.x,visible,first);
+    "+(volumes ? @"
+    if(x==1) Output[uint2(x,10)]=float4(WeatherSun(1*dir,1,dir,2),WeatherSun(4*dir,4,dir,2),WeatherSun(8*dir,8,dir,2),LocalWeight(120));
+    float enclosed=InteriorFill(dir,1,50,1,10,0);
+    if(x==2) Output[uint2(x,10)]=float4(InteriorFill(dir,1,0,1,10,0),enclosed<0.6,InteriorFill(dir,1,50,1,10,1)>enclosed,InteriorFill(dir,120,50,1,10,0));
+    if(x==3) Output[uint2(x,10)]=float4(PlumeInterval(-6*dir,dir,6),RidgeBlend(285,570,1800),RidgeBlend(570,570,1800));
+    if(x==4) {
+        localWeather.z=1800;
+        blowingNow=(DriftProfile)0;
+        RidgeWalk(0.5,dir,200);
+        float hidden=blowingNow.hides;
+        RidgeWalk(0.5,dir,500);
+        Output[uint2(x,10)]=float4(hidden,blowingNow.hides>0.01,blowingNow.sun,RidgeBlend(1800,570,1800));
+        localWeather.z=0;
+    }
+    " : "")+@"
     edge=1;
     float blocked=SunView(0,dir,30,1,1).light.x;
     edge=0.5;
@@ -251,6 +280,13 @@ void CS(uint3 id : SV_DispatchThreadID) {
             }
             Check(pixels,9,0,0.01f,0,0.01f,0);
             Check(pixels,10,0,0.75f,0.25f,0.25f,2);
+            if(volumes) {
+                Check(pixels,10,1,0,0.75f,1,0);
+                Check(pixels,10,2,1,1,1,1);
+                Check(pixels,10,3,5,6,0,1);
+                Check(pixels,10,4,0,1,1,0);
+                Console.WriteLine("Passed local shadow edge, cloud depth and light, clipped ridge 63, near and far fades.");
+            }
             float partial=pixels[11*N*4+2];
             if(partial<0.19f || partial>0.25f) throw new Exception("wrong partial sun attenuation "+partial);
             Check(pixels,11,0,0,0,partial,1);

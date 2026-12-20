@@ -334,7 +334,7 @@ namespace WeatherSurfaces
 
                 // (And the ground close round the camera, in detail: for what lies on it. It is this planet's ground, so not from a
                 // moon or a planet without air, where the ground close by is another's and nothing blows over it.)
-                if (Planets.Now.Bare == null && NearGround.InReach(Vector3D.DistanceSquared(camera, middle), sky.MaxRadius))
+                if (Planets.Now.Bare == null && NearGround.InReach(Vector3D.DistanceSquared(camera, middle), sky.MaxRadius, Resolved.Now.RidgeSnowRange))
                     NearGround.Update(planet, middle, camera);
                 else
                     NearGround.Reset();

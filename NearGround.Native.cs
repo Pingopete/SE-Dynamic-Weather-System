@@ -92,7 +92,7 @@ namespace WeatherSurfaces
                     _reach = reach;
                     _altitude = altitude;
                 }
-                if (!_dirty && _job == null && _left == 0) return false;
+                if (!_dirty && _job == null && _left == 0 && !Ridges.On) return false;
 
                 bool cleared = false;
                 MatrixD into = planet.PositionComp.WorldMatrixInvScaled;
@@ -106,6 +106,7 @@ namespace WeatherSurfaces
                         _edited = BoundingBoxI.CreateInvalid();
                         _dirty = false;
                     }
+                    Ridges.Edited(box, ref into);
                     Vector3I centre = Vector3I.Round(Vector3D.Transform(camera, into));
                     int border = (int)(2 * Side * Cell);
                     if (box.Intersects(new BoundingBoxI(centre - border, centre + border)))
@@ -138,20 +139,25 @@ namespace WeatherSurfaces
                     {
                         for (int i = 0; i < done.Result; i++)
                         {
-                            int x = Cells[i] % Side + _x - _cx, y = Cells[i] / Side + _y - _cy;
-                            if ((uint)x >= Side || (uint)y >= Side) continue;
-                            int n = x + y * Side;
-                            if (High[n].W != 0f || Point(n, middle, ref into) != Points[i]) continue;
                             byte id = Found[i];
                             if (Kinds[id] == 0)
                             {
                                 var material = id == 255 ? null : MyDefinitionManager.Static.GetVoxelMaterialDefinition(id);
                                 Kinds[id] = (sbyte)(IsSnow(material?.Id.SubtypeName) ? 1 : -1);
                             }
+                            if (Cells[i] < 0)
+                            {
+                                Ridges.Verified(~Cells[i], Points[i], Kinds[id], ref into);
+                                continue;
+                            }
+                            int x = Cells[i] % Side + _x - _cx, y = Cells[i] / Side + _y - _cy;
+                            if ((uint)x >= Side || (uint)y >= Side) continue;
+                            int n = x + y * Side;
+                            if (High[n].W != 0f || Point(n, middle, ref into) != Points[i]) continue;
                             High[n].W = Kinds[id];
                             if (Kinds[id] > 0) { Snowy++; _remaining = High.Length; }
                         }
-                        if (done.Result < _requested) _left = High.Length;
+                        if (done.Result < _requested && Cells[done.Result] >= 0) _left = High.Length;
                     }
                 }
 
@@ -167,6 +173,8 @@ namespace WeatherSurfaces
                     Cells[count] = n;
                     Points[count++] = Point(n, middle, ref into);
                 }
+                if (Ridges.On)
+                    count = Ridges.Append(Cells, Points, count, ref into);
                 if (count > 0)
                 {
                     _x = _cx; _y = _cy;

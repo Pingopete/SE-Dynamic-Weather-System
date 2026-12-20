@@ -832,6 +832,12 @@ namespace WeatherSurfaces
             AddSlider(ref y, "Bright under cloud", 0f, 3f, 2, () => WeatherState.BrightUnderCloud, v => WeatherState.BrightUnderCloud = v, 1f, null,
                 "How bright the light under cloud is.");
 
+            AddSection(ref y, "Local volume lighting");
+            AddSlider(ref y, "Near shadows (m)", 0f, 180f, 0, () => WeatherState.LocalShadowRange, v => WeatherState.LocalShadowRange = v, 120f, null,
+                "Finer shadows inside snow, rain and clouds near the camera. Zero keeps the previous 64 m snow shadows and disables the cloud interior effect.");
+            AddSlider(ref y, "Cloud interior depth (x)", 0f, 2f, 2, () => WeatherState.CloudInterior, v => WeatherState.CloudInterior = v, 1f, null,
+                "Dims the soft light in dense cloud pockets over the near shadow range. Zero keeps the original fill light.");
+
             AddSection(ref y, "Light volume");
             AddSlider(ref y, "Shadow grid size", 64f, 384f, 0, () => WeatherState.LightVolSide, v => WeatherState.LightVolSide = v, 384f, null,
                 "Cells across the shadow grid. More: sharper, costs more.");
@@ -1237,7 +1243,9 @@ namespace WeatherSurfaces
             AddSlider(ref y, "Blowing snow whiteness", 0f, 1f, 2, () => WeatherState.SnowDriftWhite, v => WeatherState.SnowDriftWhite = v, 0.6f, null,
                 "Neutralises blue sky bounce in the shade. Direct sunlight retains its sunset colour.");
             AddSlider(ref y, "Blowing snow distance (m)", 20f, 570f, 0, () => WeatherState.SnowDriftFar, v => WeatherState.SnowDriftFar = v, 300f, null,
-                "How far blown snow is drawn.");
+                "Range of detailed local snow. Distant ridge plumes have their own range.");
+            AddSlider(ref y, "Ridge plume range (m)", 0f, 2400f, 0, () => WeatherState.RidgeSnowRange, v => WeatherState.RidgeSnowRange = v, 0f, null,
+                "Optional distant snow on exposed crests. Set above the local distance to blend it in. Zero keeps only local snow.");
             AddSlider(ref y, "Blowing snow wind (m/s)", 1f, 20f, 1, () => WeatherState.SnowDriftWind, v => WeatherState.SnowDriftWind = v, 7f, null,
                 "Wind at which snow starts to lift.");
 

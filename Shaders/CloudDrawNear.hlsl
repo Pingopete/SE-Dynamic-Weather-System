@@ -482,7 +482,7 @@ OneRained PSOneRain(VOut i)
     [branch] if (dusty.x > 0.0)
         DustOn(i, r);
     // RainOnly has already resolved visibility. Add only the exposed drift light here.
-    [branch] if (drifty.x > 0.001)
+    [branch] if (drifty.x > 0.001 || localWeather.z > 0.0)
         DriftOn(i, r);
     o.rain = r.rain;
     o.at = float4(float2(max(OneRainAt, 0.0), max(r.more.a * scaled.z, 0.5)) * r.rain.a, blowingNow.hides, 0.0);
@@ -499,7 +499,7 @@ OneRained PSOneRainSoft(VOut i)
     // visible against the sky. A separable binomial filter [1 5 10 10 5 1]
     // has the same centre and uses nine bilinear taps at weather resolution.
     // Filter premultiplied light, opacity and moments with identical weights.
-    [branch] if (drifty.x > 0.001 && nearAt.w > 1.0)
+    [branch] if ((drifty.x > 0.001 || localWeather.z > 0.0) && nearAt.w > 1.0)
     {
         [unroll] for (int k = 0; k < 9; k++)
         {
@@ -537,7 +537,7 @@ void OneTake(float2 pos, float2 uv, float3 dir, float solid, out float4 cloud, o
     cloud = OneA.SampleLevel(Smooth, at, 0);
     float2 part = OneD.SampleLevel(Smooth, at, 0).rg;
     float share = part.g > 0.003 ? saturate(part.r / part.g) : 0.5, lost = 1.0;
-    [branch] if ((firm || struck || (oneRain.x > 0.5 && drifty.x > 0.001)) && cloud.a > 0.002)
+    [branch] if ((firm || struck || (oneRain.x > 0.5 && (drifty.x > 0.001 || localWeather.z > 0.0))) && cloud.a > 0.002)
     {
         float4 place = OneB.SampleLevel(Smooth, at, 0), body = OneC.SampleLevel(Smooth, at, 0);
         cloudAt = (place.y + place.w) / cloud.a;
