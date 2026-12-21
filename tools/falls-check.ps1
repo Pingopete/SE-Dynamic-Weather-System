@@ -2,6 +2,7 @@
 # the lightning, the gusts and the ground record that ask them). Run after building; the game is not needed.
 #
 #   pacing    WARP on a deferred context, complete vs split maps, camera motion, fallback and debug transitions
+#   forecast  a heavy frame is announced to the light from all round when, and only when, domes of a fine square are drawn in it
 #   card      the processor finds the same rain as the shaders draw, at 200 places in each of six made-up weathers, out of the
 #             cloud and near the ground; and the showers stand where they are drawn
 #   map       the showers of the whole planet come to what the weather model has them come to, in three weathers

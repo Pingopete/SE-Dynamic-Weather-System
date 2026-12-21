@@ -59,6 +59,10 @@ namespace WeatherSurfaces
                             case "heard": Heard(); break;
                             case "mixed": Mixed(); break;
                             case "gusts": GustField(); break;
+                            case "forecast":
+                                Scene(3, Middle, CellRule.StockDepth);
+                                Say(Sky.CheckForecast(Middle));
+                                break;
                             default: Judge(false, "there is no part \"" + part + "\""); break;
                         }
 
