@@ -87,7 +87,7 @@ namespace WeatherSurfaces
 
         /// <summary>How hard it is raining for the ear, 0 to 1: nothing where the storm does not act (StormHere), which is wherever there is no air; near freezing, the rain's share of what falls.</summary>
         internal static float Heard => WeatherState.RainVolume > 0.001f
-            ? MathHelper.Clamp(WeatherState.StormHere, 0f, 1f) * WeatherState.ShareWhere(LoopsFor) * (WeatherState.IndoorsHere ? 0.45f : 1f) : 0f;
+            ? MathHelper.Clamp(WeatherState.StormHere, 0f, 1f) * WeatherState.ShareWhere(LoopsFor) * (WeatherState.IndoorsHere || LocalWeatherSound.InSealedSeat ? 0.45f : 1f) : 0f;
 
         private static readonly Func<Material, bool> LoopsFor = m => m.RainLoops;
 
@@ -116,7 +116,7 @@ namespace WeatherSurfaces
 
                 Status = "Rain sound: light " + (Light.Volume * 100f).ToString("0", System.Globalization.CultureInfo.InvariantCulture)
                     + "%, heavy " + (Heavy.Volume * 100f).ToString("0", System.Globalization.CultureInfo.InvariantCulture) + "%"
-                    + (WeatherState.IndoorsHere ? " (indoors)." : ".");
+                    + (WeatherState.IndoorsHere ? " (indoors)." : LocalWeatherSound.InSealedSeat ? " (sealed cockpit)." : ".");
             }
             catch (Exception ex)
             {

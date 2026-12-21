@@ -20,6 +20,7 @@
   </PropertyGroup>
   <ItemGroup>
     <EmbeddedResource Include="Sounds\RainLocal.wav" LogicalName="RainLocal.wav" />
+    <EmbeddedResource Include="Sounds\RainInteriorLoop.wav" LogicalName="RainInteriorLoop.wav" />
     <EmbeddedResource Include="Shaders\Overlay.hlsli" LogicalName="Overlay.hlsli" />
     <EmbeddedResource Include="Shaders\Conditions.hlsl" LogicalName="Conditions.hlsl" />
     <EmbeddedResource Include="Shaders\WorldSun.hlsli" LogicalName="WorldSun.hlsli" />

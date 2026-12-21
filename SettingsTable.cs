@@ -429,6 +429,7 @@ namespace WeatherSurfaces
             Number("snowVolume", nameof(WeatherState.SnowVolume), () => WeatherState.SnowVolume, v => WeatherState.SnowVolume = v, 0.4f, 0f, 2f).Slider(MenuPage.Player, "Snow hiss", 0f, 2f, 2);
             Number("rainVolume", nameof(WeatherState.RainVolume), () => WeatherState.RainVolume, v => WeatherState.RainVolume = v, 0.6368f, 0f, 2f).Slider(MenuPage.Player, "Rain sound", 0f, 2f, 2);
             Number("localRainVolume", nameof(WeatherState.LocalRainVolume), () => WeatherState.LocalRainVolume, v => WeatherState.LocalRainVolume = v, 0.6f, 0f, 2f).Slider(MenuPage.Player, "Local rain", 0f, 2f, 2);
+            Number("interiorRainVolume", nameof(WeatherState.InteriorRainVolume), () => WeatherState.InteriorRainVolume, v => WeatherState.InteriorRainVolume = v, 1f, 0f, 2f).Slider(MenuPage.Player, "Interior rain (x)", 0f, 2f, 2);
             Number("windVolume", nameof(WeatherState.WindVolume), () => WeatherState.WindVolume, v => WeatherState.WindVolume = v, 0.6f, 0f, 2f).Slider(MenuPage.Player, "Wind volume", 0f, 2f, 2);
             Number("gustiness", nameof(WeatherState.Gustiness), () => WeatherState.Gustiness, v => WeatherState.Gustiness = v, 1.5559f, 0f, 2f).Slider(MenuPage.Precipitation, "Gusts (x)", 0f, 2f, 2);
             Number("grassBend", nameof(WeatherState.GrassBend), () => WeatherState.GrassBend, v => WeatherState.GrassBend = v, 1.0164f, 0f, 3f).Slider(MenuPage.Precipitation, "Grass bend (x)", 0f, 3f, 2);

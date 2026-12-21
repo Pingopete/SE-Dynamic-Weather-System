@@ -35,7 +35,11 @@ namespace WeatherSurfaces
 
         // Instantaneous liquid precipitation. Keep the slower storm envelope
         // and its indoor attenuation for the general rain ambience.
-        public static float LocalRain => WeatherAir > 0.05f && !IndoorsHere
+        public static float LocalRain => IndoorsHere ? 0f : RainOutside;
+
+        // The same with no regard to a sealed room: how hard it rains outside
+        // at this place, for the sound of it heard from under cover.
+        public static float RainOutside => WeatherAir > 0.05f
             ? MathHelper.Clamp((_rainDriving ? RainHere : StrengthHere) * WaterShare, 0f, 1f) : 0f;
 
         // Drops on glass: how hard it rains on the panes (AUTO: as hard as at the camera), and how many land for that.
