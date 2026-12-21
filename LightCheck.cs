@@ -35,6 +35,7 @@ namespace WeatherSurfaces
             public ulong[] Cells;
             public uint[] Bright;
             public bool Away;
+            public Vector3 Velocity;
 
             public Thing(long id, double size, Vector3I min, Vector3I dims, MatrixD world)
             {
@@ -422,7 +423,7 @@ namespace WeatherSurfaces
                     }
 
                 if (!thing.Away)
-                    told.Grids[told.Count++] = new FallShadow.Grid { Id = thing.Id, WorldInv = thing.Inv, Size = thing.Size, Min = thing.Min, Dims = thing.Dims, AtX = x0 };
+                    told.Grids[told.Count++] = new FallShadow.Grid { Id = thing.Id, WorldInv = thing.Inv, Size = thing.Size, Min = thing.Min, Dims = thing.Dims, AtX = x0, Velocity = thing.Velocity };
                 x0 += thing.Dims.X;
             }
 
@@ -615,6 +616,8 @@ namespace WeatherSurfaces
                     Draw(device, hardware, vanilla, folder);
                 if (what.Contains("moves"))
                     Moves(device);
+                if (what.Contains("swap"))
+                    Swap(device, paths);
                 LightLattice.Release();
                 _ground = null;
                 _skyView?.Dispose();

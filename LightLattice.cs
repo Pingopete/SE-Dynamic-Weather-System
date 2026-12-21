@@ -81,6 +81,7 @@ namespace WeatherSurfaces
             public Vector3I Low, Size;                  // which points, counted as the grid counts them (Field.First)
             public int Sweep, Last, At;                 // which go it is in (-1: they are first to be said to be not known), how many goes it is to have, and how far this one has got
             public bool Again;                          // the points know an answer, and the new one is mixed into it
+            public bool Anew;                           // (with Again) what they know is of things as they no longer are: the first two goes take its place, the later ones make a plain mean from the second on
             public float Mix;                           // how much of it is mixed in at each go; nought: less from go to go
             public bool Settled;                        // nothing has come or gone: what lies between the points need not be looked at again
             public bool Linking;                        // what lies between the points is being looked at (after the first go)
@@ -115,12 +116,20 @@ namespace WeatherSurfaces
             public FallShadow.Blocks Blocks;            // the picture its points last went by, and where the grid was in it
             public int AtX;
             public Vector3I WasMin, WasDims;
-            public bool Rests, RestKnown;
+            public bool Rests, RestKnown, Rested;
             public float Still;                         // seconds it has stood still
             public Vector3D Ahead;
             public uint Near;                           // others at rest whose blocks its points were told of, a bit for each place in the list
-            public long[] NearIds = new long[0];
+            public readonly List<Stood> Beside = new List<Stood>();     // the same, each as it stood when the points were last told of it
             public bool Seen;
+        }
+
+        // Another thing at rest beside one, as it stood: where its box was.
+        private struct Stood
+        {
+            public long Id;
+            public MatrixD Inv;                         // from the world to its own metres
+            public BoundingBoxD Box;                    // its cells, in its own metres
         }
 
         private static readonly List<Own> Owns = new List<Own>();
@@ -382,30 +391,64 @@ namespace WeatherSurfaces
                 own.Rests = own.Still > 1f;
             }
 
+            // A grid that has come to rest beside another thing, or gone from beside it, is new to that thing's points only near where it stands or stood: those ask again,
+            // the rest keep what they know (Reach). All of a grid's own points ask again, as they always did, when it comes to rest or gets under way itself, and when the
+            // land comes beside it or goes: that is one grid's points, not the land's and every neighbour's.
+            // (Anew, not mixed in: what such points knew was the light without the other thing, or with it. Mixed in over four goes a sixth of that stayed, sky under a
+            // ship that had landed, and only the next asking of everything took more of it away. One go more than that, since the first is not kept: what it had thrown on
+            // to it came off surfaces that had not asked yet.)
             for (int n = 0; n < Grids; n++)
             {
                 Own own = Now[n];
                 if (own == null)
                     continue;
-                var ids = new List<long>();
                 own.Near = 0;
                 for (int m = 0; m < Grids && own.Rests; m++)
+                    if (m != n && Now[m] != null && Now[m].Rests && Beside(told, n, m))
+                        own.Near |= 1u << m;
+                bool all = own.Rests != own.Rested && (own.Beside.Count > 0 || own.Near != 0);
+                own.Rested = own.Rests;
+                for (int k = own.Beside.Count - 1; k >= 0; k--)
                 {
-                    if (m == n || Now[m] == null || !Now[m].Rests || !Beside(told, n, m))
+                    Stood was = own.Beside[k];
+                    int m = 0;
+                    while (m < Grids && ((own.Near >> m & 1) == 0 || Now[m].Id != was.Id))
+                        m++;
+                    if (m < Grids)
                         continue;
-                    own.Near |= 1u << m;
-                    ids.Add(Now[m].Id);
+                    if (was.Id == long.MinValue)
+                        all = true;
+                    else if (!all)
+                        Reach(told, n, was.Box, MatrixD.Invert(was.Inv), AgainSweeps + 1, anew: true);
+                    own.Beside.RemoveAt(k);
                 }
 
-                ids.Sort();
-                bool same = ids.Count == own.NearIds.Length;
-                for (int k = 0; k < ids.Count && same; k++)
-                    same = ids[k] == own.NearIds[k];
-                if (same)
-                    continue;
-                own.NearIds = ids.ToArray();
-                for (int l = 0; l < 2; l++)
-                    Again(own.Of[l], null, AgainSweeps);
+                for (int m = 0; m < Grids; m++)
+                {
+                    if ((own.Near >> m & 1) == 0)
+                        continue;
+                    Own other = Now[m];
+                    var stands = new Stood { Id = other.Id, Inv = InvOf(told, m), Box = new BoundingBoxD(((Vector3D)other.Min - 0.5) * other.Size, ((Vector3D)(other.Min + other.Dims) - 0.5) * other.Size) };
+                    int k = 0;
+                    while (k < own.Beside.Count && own.Beside[k].Id != stands.Id)
+                        k++;
+                    if (k < own.Beside.Count)
+                    {
+                        // (As it stands now, for when it goes: it rests, but blocks may have been put on it, and the land's box goes along with the camera.)
+                        own.Beside[k] = stands;
+                        continue;
+                    }
+
+                    if (m == Land)
+                        all = true;
+                    else if (!all)
+                        Reach(told, n, stands.Box, MatrixD.Invert(stands.Inv), AgainSweeps + 1, anew: true);
+                    own.Beside.Add(stands);
+                }
+
+                for (int l = 0; l < 2 && all; l++)
+                    if (own.Of[l] != null && !Unasked(own.Of[l]))
+                        Again(own.Of[l], null, AgainSweeps + 1, true);
             }
         }
 
@@ -424,8 +467,8 @@ namespace WeatherSurfaces
 
         private static MatrixD InvOf(Told told, int n) => n == Land ? told.Land.WorldInv : told.Grids[n].WorldInv;
 
-        // Asks a box of a lattice's points again (null: all of them), and mixes the new answer into the old one.
-        private static void Again(Field field, BoundingBoxI? box, int goes)
+        // Asks a box of a lattice's points again (null: all of them), and mixes the new answer into the old one; or with `anew` puts it in its place.
+        private static void Again(Field field, BoundingBoxI? box, int goes, bool anew = false)
         {
             if (field == null)
                 return;
@@ -443,10 +486,14 @@ namespace WeatherSurfaces
             {
                 Asked had = field.Asks[n];
                 if (had.Again && Vector3I.Max(had.Low, low) == had.Low && Vector3I.Min(had.Low + had.Size, high) == had.Low + had.Size)
+                {
+                    // (What the one within was to put right is still to be put right.)
+                    anew |= had.Anew;
                     field.Asks.RemoveAt(n);
+                }
             }
 
-            field.Asks.Add(new Asked { Low = low, Size = high - low, Last = goes, Again = true });
+            field.Asks.Add(new Asked { Low = low, Size = high - low, Last = goes, Again = true, Anew = anew });
         }
 
         // What the sun throws back off the walls is kept for the way it stood when the points asked. It goes slowly round, and quickly when a ship turns under it: the points ask
@@ -516,16 +563,34 @@ namespace WeatherSurfaces
         {
             double size = Now[n].Size;
             var box = new BoundingBoxD(((Vector3D)cells.Min - 0.5) * size, ((Vector3D)cells.Max + 0.5) * size);
-            if (m != n)
-                box = box.TransformFast(MatrixD.Invert(InvOf(told, n)) * InvOf(told, m));
+            Reach(told, m, box, m == n ? (MatrixD?)null : MatrixD.Invert(InvOf(told, n)), AgainSweeps + 4, true);
+        }
+
+        // The points of m within reach of a box ask again: the box, in the metres of axes that `out_` takes to the world (none: m's own), and twelve metres round it.
+        // (Further off the box is a small piece of what a point sees, and what it knew stays until it asks again for another reason.)
+        private static void Reach(Told told, int m, BoundingBoxD box, MatrixD? out_, int goes, bool always = false, bool anew = false)
+        {
+            if (out_.HasValue)
+                box = box.TransformFast(out_.Value * InvOf(told, m));
             box = box.GetInflated(Math.Min(12.0, 24.0 * Now[m].Size));
             double half = Now[m].Size * 0.5;
             for (int l = 0; l < 2; l++)
             {
                 Field field = Now[m].Of[l];
-                if (field != null)
-                    Again(field, new BoundingBoxI(Round((box.Min + half) / field.Step, false), Round((box.Max + half) / field.Step, true) + 1), AgainSweeps + 4);
+                // (One of which nothing has been asked yet finds everything as it is in its first goes.)
+                if (field != null && (always || !Unasked(field)))
+                    Again(field, new BoundingBoxI(Round((box.Min + half) / field.Step, false), Round((box.Max + half) / field.Step, true) + 1), goes, anew);
             }
+        }
+
+        private static bool Unasked(Field field)
+        {
+            if (field.Begun || field.Turns != 0)
+                return false;
+            foreach (Asked ask in field.Asks)
+                if (ask.Again || ask.Sweep > 0 || ask.At != 0 || ask.Linking)
+                    return false;
+            return true;
         }
 
         private static bool Differs(FallShadow.Blocks was, int wasX, Vector3I wasMin, Vector3I wasDims, FallShadow.Blocks now, int x0, Vector3I min, Vector3I dims, out BoundingBoxI cells, bool within = false)

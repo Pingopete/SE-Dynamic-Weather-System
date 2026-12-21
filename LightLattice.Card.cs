@@ -300,7 +300,7 @@ namespace WeatherSurfaces
             Vector3I low = ask.Low - of.First;
             var job = new Job
             {
-                Field = f, First = first, Count = count, Sweep = sweep, LowX = low.X, LowY = low.Y, LowZ = low.Z, Mix = !ask.Again ? 0 : ask.Mix > 0f ? (int)(1000f * ask.Mix) : (int)(1000f / (2f + 0.6f * ask.Sweep)),
+                Field = f, First = first, Count = count, Sweep = sweep, LowX = low.X, LowY = low.Y, LowZ = low.Z, Mix = !ask.Again ? 0 : ask.Mix > 0f ? (int)(1000f * ask.Mix) : ask.Anew ? 1000 / Math.Max(ask.Sweep, 1) : (int)(1000f / (2f + 0.6f * ask.Sweep)),
                 ManyX = ask.Size.X, ManyY = ask.Size.Y, ManyZ = ask.Size.Z, Rays = Rays,
             };
             _context.UpdateSubresource(ref job, _run);
@@ -374,7 +374,7 @@ namespace WeatherSurfaces
                         Asked one = field.Asks[n];
                         // Keep the full allowance while any new points, changed
                         // blocks, links or initial light fields are still waiting.
-                        if (reserve != 0 && !MayWait(one.Settled, one.Linking, one.Sweep, field.Begun))
+                        if (reserve != 0 && !MayWait(one.Settled, one.Linking, one.Anew ? one.Sweep - 1 : one.Sweep, field.Begun))
                             protectedWork = true;
                         // (And what only follows the sun when nothing else waits.)
                         float key = (one.Settled ? 20f : 0f) + one.Sweep + f / 2 * 0.3f + (f % 2 == 0 ? 0.2f : 0f) + (one.Linking ? 0.4f : 0f);
@@ -487,8 +487,25 @@ namespace WeatherSurfaces
             return said.ToString();
         }
 
+        /// <summary>For the check: how many points all the lattices in use have, and how many have been asked since everything was let go (each go of a point counts).</summary>
+        internal static long PointsInUse
+        {
+            get
+            {
+                long all = 0;
+                foreach (Own own in Owns)
+                    foreach (Field one in own.Of)
+                        all += one?.Count ?? 0;
+                return all;
+            }
+        }
+
+        internal static long PointsAsked;
+
         private static void Sweep(int f, Field field, in Asked ask, int first, int count, int sweep)
         {
+            if (sweep != 99)
+                PointsAsked += count;
             // (In the first two goes the mean of the goes is begun; see the shader for how a later one is added.)
             for (int done = 0; done < count; done += 65536)
             {
@@ -628,6 +645,7 @@ namespace WeatherSurfaces
 
             _device = null;
             _asksLeft = 0;
+            PointsAsked = 0;
         }
     }
 }
