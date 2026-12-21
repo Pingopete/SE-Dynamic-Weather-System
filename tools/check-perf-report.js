@@ -180,6 +180,57 @@ async function test() {
     for (const damaged of [shot.filter(s=>!s.includes("rain_faces")), shot.filter(s=>!s.includes("pixel_result")),
         shot.filter(s=>!s.includes("legacy")), [...shot,shot[6]], [...shot,row(1,"pixel_bins","legacy",63,4)]])
         check(format(await run(damaged)).includes("No valid masks"), "must reject incomplete or corrupt masks");
+
+    // ---- `/ws perf frame`: made-up tests whose answer is known (tools/frame-test-flight.js) ----
+    const make = require("./frame-test-flight.js");
+    const { limitedBy, ledgerNames, ledgerPart } = require("./perf-report.js");
+    const plainRun = await run(make.frameTest("plain", 1)), plain = plainRun.frameTest, plainText = format(plainRun);
+    check(plain && plain.trials === 14 && plain.holds === 57 && plainRun.bad === 0 && plain.hitches > 0, "the frame test is read whole, hitches left out");
+    check(Math.abs(plain.fullMs - 20.1) < 0.15 && plain.limit === "the card" && Math.abs(plain.waits - 6) < 0.1 && Math.abs(plain.gameBusy - 6) < 0.1, "frame time and what holds it up");
+    check(Math.abs(plain.ledger.reduce((a, b) => a + b, 0) - plain.fullMs) < 0.02 && Math.abs(plain.ledger[9] - 7.87) < 0.1, "the ledger adds up to the frame");
+    check(plain.noise > 0.05 && plain.noise < 0.8, "noise from the full holds");
+    for (const r of plain.rows) {
+        const truth = make.truth[r.mode][0];
+        check(r.name === make.trialList[r.mode - 1][0] && r.good === 2, "trials by name, both counted: " + r.name);
+        check(Math.abs(r.saved - truth) < 0.45, "saving near the truth: " + r.name + " " + r.saved.toFixed(2) + " for " + truth);
+        if (truth >= 0.5) check(r.says === "saves", "a real saving is said: " + r.name);
+        if (Math.abs(truth) <= 0.05) check(r.says === "none", "nothing saved is no clear difference: " + r.name);
+        if (truth <= -0.5) check(r.says === "slower", "slower with it off is said: " + r.name);
+        check(r.says === "none" ? Math.abs(r.saved) <= r.noise : Math.abs(r.saved) > r.noise, "never a difference within its noise");
+    }
+    check(Math.abs(plain.rows[7].parts[9] - 4.3) < 0.3 && Math.abs(plain.rows[5].parts[7] - 1.6) < 0.3 && Math.abs(plain.rows[13].parts[7] - 1.4) < 0.3, "which part of the frame a saving comes out of");
+    check(plainText.includes("FRAME TEST (frame complete)") && plainText.includes("bounce light refresh: no clear difference") &&
+        plainText.includes("glass drops: slower with it off") && plainText.includes("from: our sky +4.3"), "the table in words");
+    let wrongly = 0, nothings = 0;
+    for (let seed = 1; seed <= 20; seed++)
+        for (const r of (await run(make.frameTest("nothing", seed))).frameTest.rows) { nothings++; if (r.says !== "none") wrongly++; }
+    check(nothings === 280 && wrongly <= 14, "with nothing saved, at most one trial in twenty is called a difference (" + wrongly + " of " + nothings + ")");
+    const turned = (await run(make.frameTest("turned", 2))).frameTest;
+    check(turned.rows[2].good === 1 && turned.rows[2].why === "the view turned" && turned.rows[2].says !== "invalid" && Number.isNaN(turned.rows[2].first) &&
+        turned.rows[3].says === "invalid" && turned.rows[3].why === "the view turned" && turned.rows[4].good === 2, "a turned view costs the trial it was in, and no other");
+    const rained = (await run(make.frameTest("rain", 3))).frameTest;
+    check(rained.rows[4].says === "invalid" && rained.rows[4].why === "the weather changed" && rained.rows[3].good === 2, "changed weather");
+    const refusedRun = (await run(make.frameTest("refused", 4))).frameTest;
+    check(refusedRun.rows[8].says === "invalid" && refusedRun.rows[8].why === "it could not be switched off here" && refusedRun.rows[7].says === "saves", "a part that could not rest");
+    const earlyRun = await run(make.frameTest("early", 5)), early = earlyRun.frameTest;
+    check(earlyRun.end.reason === "stop" && early.holds < 30 && early.rows[0].good === 1 && early.rows[0].says === "saves" && early.rows[13].says === "invalid" &&
+        early.rows[13].why === "too few frames" && format(earlyRun).includes("(one trial only, too few frames)"), "stopped early: what was measured is said, the rest is not");
+    const capped = (await run(make.frameTest("cap", 6))).frameTest;
+    check(capped.limit === "the game's frame cap of 60" && capped.rows.every(r => r.says === "none"), "at the frame cap");
+    check((await run(make.frameTest("busy", 7))).frameTest.limit === "the drawing thread", "held up by the drawing thread");
+    check(limitedBy(20, 14, 6, 0.3, 16.7, 0, 1, false) === "the card, or the screen's refresh (VSync is on)" &&
+        limitedBy(33.3, 10, 0.2, 23, 33.3, 0, 0, true) === "the game thread: frames wait for its updates" &&
+        limitedBy(20, 10, 0.2, 9, 16.7, 0, 0, false) === "a wait between frames that is neither the card nor drawing" &&
+        limitedBy(20, NaN, NaN, NaN, 16.7, 0, 0, false).startsWith("not known"), "what holds a frame up, the other cases");
+    const cheaper = await run(make.frameTest("plain", 8, make.plan(), { 8: 2.3 }));
+    const both = format(cheaper, plainRun);
+    check(both.includes("FRAME TESTS COMPARED") && /cloud drawing: costs less now/.test(both) && /air grid: no clear difference/.test(both) &&
+        !/costs more now/.test(both), "two frame tests held against each other");
+    check(ledgerNames.length === 11 && ledgerPart("window", "lighting start to shadow start") === 6 && ledgerPart("stage", "remaining resolve") === 8 &&
+        ledgerPart("window", "frame start to lighting start") === -1 && format(result).includes("  game lighting"), "the ledger's parts");
+    const watched = format(await run([header, row(1, "start", "test"), row(9, "watch", "older objects and terrain", 2.6, 9, 20.1, 26.5, 1, 0),
+        row(1, "frame", "f", 20), row(2, "frame", "f", 21), row(2, "end", "watch", 0)]));
+    check(watched.includes("Saved by the watch: older objects and terrain got slower, 2.6 to 9.0 ms a frame (whole frame 20.1 to 26.5)"), "what the watch saved says why");
     console.log("PERFORMANCE REPORT CHECK PASSED");
 }
 
