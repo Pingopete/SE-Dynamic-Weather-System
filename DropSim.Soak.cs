@@ -219,7 +219,10 @@ namespace WeatherSurfaces
 
             // What the rain leaves on this map's glass where nothing keeps it off, for a square that lies under a roof and has none to look at: how many sit and
             // run to a square metre, and how large some of them are. (Glass out in the rain that comes into the square is given them: SeedEntered.)
-            private void Reckon(Plane plane)
+            // (`whole`: as Soak fills a square: with room for only so many running drops, so that every place is run over less often where more
+            // would go, and more is left sitting (the wider levels have many times more than there is room for); and with no more sitting than
+            // there are places for.)
+            private void Reckon(Plane plane, bool whole = false)
             {
                 float landed = _soaked * _evenAll, pace = _falling * _rain * _evenAll, x = _centre.X, y = _centre.Y;
                 plane.Dense = plane.DenseRuns = 0f;
@@ -233,6 +236,12 @@ namespace WeatherSurfaces
                     often = Sweeps(lets, landed, out float go);
                     Drive(x, y, lets, out float wantX, out float wantY, out _, out _);
                     plane.DenseRuns = go * pace * RunsFor / (Math.Max((float)Math.Sqrt(wantX * wantX + wantY * wantY), 0.03f) * _pace);
+                    float runs = plane.DenseRuns * 4f * _set.Reach * _set.Reach;
+                    if (whole && runs > MaxMoving * 0.95f)
+                    {
+                        often *= MaxMoving * 0.95f / runs;
+                        plane.DenseRuns *= MaxMoving * 0.95f / runs;
+                    }
                 }
 
                 float tail = Tail(often, landed), before = Before(often, landed), loses = pace > 0.01f ? 4.5e-9f / pace : 0f;
@@ -246,6 +255,9 @@ namespace WeatherSurfaces
                 }
 
                 plane.Dense = 30f * before * plane.SizesKnown / plane.Sizes.Length;
+                // (And no more than there are places for, as in Soak.)
+                if (whole)
+                    plane.Dense = Math.Min(plane.Dense, MaxSitting * 0.98f / (4f * _set.Reach * _set.Reach));
             }
 
 

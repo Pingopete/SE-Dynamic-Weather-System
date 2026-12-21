@@ -82,6 +82,13 @@ namespace WeatherSurfaces
         private const int HashSide = 512;           // buckets across one period, 8 mm each
         private const int Slices = 15;              // a sitting drop is looked at once in this many frames
 
+        // A map that is short of drops is begun anew once the camera has come to rest: after so long without travel. One step without travel is
+        // not rest: the game moves the camera at its updates, and a frame drawn between two of them finds it where it was. (That one step used to
+        // count: in flight 193502 it began 77 to 80 maps anew in 113 s while the player was moving, some 6 ms and 6 to 7 MB to send each, and each
+        // time the drops on the glass changed places.) A fifth of a second is a dozen updates on end, and less than the quarter second after which
+        // a paused game is given no more steps (ShelterFeed.RunDrops), so glass that is short when the game is paused is still made good.
+        private const float RestSeconds = 0.2f;
+
         public struct Inputs
         {
             public long Grid;               // which grid the maps belong to; they start afresh when it changes
@@ -147,6 +154,9 @@ namespace WeatherSurfaces
             public readonly float[] Sizes = new float[128];     // and how large some of them were: for glass that comes into the square when there is nothing in it to go by
             public int SizesKnown;
             public bool Thin;           // it has gone faster than it could be filled, and is short of drops
+            public float Rest;          // for so many seconds on end the square has stayed where it was (see RestSeconds)
+            public float ShortX, ShortY;    // where the square was when it was found short
+            public bool Renewed;        // since then it has gone further than it is wide: all it holds has been laid as on a map begun anew
             public readonly Drop[] Moving = new Drop[MaxMoving];
             public int MovingCount;
 
@@ -164,8 +174,8 @@ namespace WeatherSurfaces
             {
                 Used = FreeCount = Count = Cursor = MovingCount = 0;
                 Landing = 0f;
-                HiddenSeconds = 0f;
-                Placed = Thin = false;
+                HiddenSeconds = Rest = 0f;
+                Placed = Thin = Renewed = false;
                 Seeding = SeedingRuns = Dense = DenseRuns = 0f;
                 SizesKnown = 0;
             }
@@ -542,6 +552,16 @@ float4 PSRub(DropOut i) : SV_Target
                     continue;
                 }
 
+                // Each level is worked in its own lengths: real metres divided by its scale. In
+                // those lengths every level is the same size and holds drops of the same sizes,
+                // so one set of rules serves them all.
+                int level = map / 3, axis = map % 3;
+                Vector2 centre = Across(input.Camera, axis) / Scales[level];
+
+                // How long the square has stayed where it was (also while nothing looks at it: it is then begun anew, if it is short, the moment it is looked at again).
+                float wentX = Math.Abs(centre.X - plane.LastX), wentY = Math.Abs(centre.Y - plane.LastY);
+                plane.Rest = plane.Placed && Math.Max(wentX, wentY) < 0.01f * set.Reach ? plane.Rest + seconds : 0f;
+
                 // Leave both the detailed state and its texture in place. The
                 // compact pane history still tracks exposure in PaneShadow.
                 wanted++;
@@ -553,18 +573,17 @@ float4 PSRub(DropOut i) : SV_Target
                     continue;
                 }
 
-                // Each level is worked in its own lengths: real metres divided by its scale. In
-                // those lengths every level is the same size and holds drops of the same sizes,
-                // so one set of rules serves them all.
-                int level = map / 3, axis = map % 3;
-                Vector2 centre = Across(input.Camera, axis) / Scales[level];
-
                 // It begins anew when something near comes to read it, and when the camera has gone further than the square is wide at one go (into a
                 // seat, to another camera, out of the ship in third person): there it is given all the drops that the rain has put on things by now.
-                // (And when it has come to rest after going faster than the strip it newly takes in could be filled: see SeedEntered.)
-                float wentX = Math.Abs(centre.X - plane.LastX), wentY = Math.Abs(centre.Y - plane.LastY);
+                // (And when it has come to rest after going faster than the strip it newly takes in could be filled: see SeedEntered. That one can
+                // wait its turn as it is, with the drops it has: only one map is begun at a step, and the others used to stand empty until theirs.)
+                // (And one that has gone further than it is wide since it was found short holds nothing from before: every strip of it has been
+                // filled as a map begun anew is. It is short no longer, and there is nothing to begin anew.)
                 bool expired = plane.HiddenSeconds >= PaneShadow.Dries;
-                bool begins = !plane.Placed || expired || wentX > set.Reach || wentY > set.Reach || plane.Thin && Math.Max(wentX, wentY) < 0.01f * set.Reach;
+                bool rested = plane.Thin && plane.Rest >= RestSeconds;
+                if (rested && plane.Renewed)
+                    rested = plane.Thin = plane.Renewed = false;
+                bool begins = !plane.Placed || expired || wentX > set.Reach || wentY > set.Reach || rested && begun == 0;
                 if (plane.HiddenSeconds > 0f)
                 {
                     if (!begins) resumed++;
@@ -595,7 +614,7 @@ float4 PSRub(DropOut i) : SV_Target
                     starts++;
                     if (trace)
                         PerfTrace.Put("drop_start", set.Name, !plane.Placed ? 1 : expired ? 2 :
-                            wentX > set.Reach || wentY > set.Reach ? 3 : 4, map);
+                            wentX > set.Reach || wentY > set.Reach ? 3 : 4, map, plane.Rest);
                 }
                 MapStep job = set.Jobs[map];
                 job.Prepare(plane, map, ref input, begins, elapsed, drawn, trace);
@@ -1428,7 +1447,15 @@ float4 PSRub(DropOut i) : SV_Target
             // that glass has been out in the same rain as the rest. So the strip is given drops at once,
             // as many to the square metre as the rest of the square holds, each the size of a drop
             // picked from those already there. They are ordinary drops from then on.
-            private const int MostSeeded = 4000;
+            //
+            // A strip that wants more than MostSeeded marks the map as short (Thin): it has gone too fast for what is left of it to say what the
+            // new glass should hold, and it is begun anew once the camera is at rest (RestSeconds). It used to be begun anew within a few frames,
+            // by the first drawn frame that found the camera where it was. So that glass in view is no barer until the rest than it was then, a
+            // map that is short is filled, strip by strip, as one begun anew is: with as many drops as that much rain leaves (Reckon, the sums
+            // of Soak), up to MostFilled a step; and the drops it has left behind give up their places at once (ClearLeft), not when their turn
+            // comes round. Once it has gone further than it is wide in this way, with no strip cut short, all it holds is new, and it need not
+            // be begun anew at all (Plane.Renewed). A map that is not short is filled as it always was.
+            private const int MostSeeded = 4000, MostFilled = 24000;
 
             private void SeedEntered(Plane plane, float drawn)
             {
@@ -1443,7 +1470,16 @@ float4 PSRub(DropOut i) : SV_Target
                 float areaX = ax * side, areaY = (side - ax) * ay, area = areaX + areaY;
                 // (As many as where nothing keeps the rain off, and then each only with the chance that the rain has had there: the rest of the square may lie
                 // under a roof and hold hardly any, and the glass that comes into it be out in the rain, or the other way about.)
-                if (_shade == null)
+                bool renewing = plane.Thin && _even;
+                if (renewing)
+                {
+                    if (Math.Abs(_centre.X - plane.ShortX) >= side || Math.Abs(_centre.Y - plane.ShortY) >= side)
+                        plane.Renewed = true;
+                    ClearLeft(plane, dx, dy);
+                    if (area > 0f)
+                        Reckon(plane, true);
+                }
+                else if (_shade == null)
                 {
                     plane.Dense = plane.Count / (side * side);
                     plane.DenseRuns = plane.MovingCount / (side * side);
@@ -1464,7 +1500,7 @@ float4 PSRub(DropOut i) : SV_Target
                     return;
 
                 // (With nearly all of the square under a roof there is nothing to count: it is reckoned, now and then.)
-                if (_shade != null && _shadeOpen <= 0.3f && (plane.Dense <= 0f || (_set.Frame & 63) < 2))
+                if (!renewing && _shade != null && _shadeOpen <= 0.3f && (plane.Dense <= 0f || (_set.Frame & 63) < 2))
                     Reckon(plane);
                 if (plane.Dense <= 0f)
                     return;
@@ -1472,24 +1508,56 @@ float4 PSRub(DropOut i) : SV_Target
                 plane.Seeding += plane.Dense * area;
                 int seed = (int)plane.Seeding;
                 plane.Seeding -= seed;
-                if (seed > MostSeeded)
+                if (!renewing && seed > MostSeeded)
                 {
                     seed = MostSeeded;
                     plane.Thin = true;
+                    if (_even)
+                    {
+                        // Short from this step on, and this strip is the first to be filled so.
+                        renewing = true;
+                        plane.ShortX = _centre.X - dx;
+                        plane.ShortY = _centre.Y - dy;
+                        plane.Renewed = false;
+                        ClearLeft(plane, dx, dy);
+                        Reckon(plane, true);
+                        seed = (int)(plane.Dense * area);
+                        plane.Seeding = 0f;
+                    }
+                }
+
+                if (renewing && seed > MostFilled)
+                {
+                    // (Not all that this strip wants: from here the map is short as if it had just been found so.)
+                    seed = MostFilled;
+                    plane.ShortX = _centre.X;
+                    plane.ShortY = _centre.Y;
+                    plane.Renewed = false;
                 }
 
                 for (int n = 0; n < seed; n++)
                 {
+                    // (No room left: a map that holds all it can. The rest would be turned away one by one.)
+                    if (renewing && plane.FreeCount == 0 && plane.Used >= MaxSitting)
+                        break;
+
                     InStrip(ax, ay, areaX, area, dx, dy, out float x, out float y);
                     if (_shadeLate != null && Rng.NextDouble() >= Shade(_shadeLate, x, y))
                         continue;
 
+                    // (A map that is short takes the sizes that Reckon has for it, and its drops are not kept off one another: as Soak lays them.)
                     float r = 0f;
-                    for (int tries = 0; tries < 4 && r <= 0f && (_shade == null || plane.Count > 200); tries++)
-                        r = plane.Sitting[Rng.Next(plane.Used)].R;
-                    if (r <= 0f && _shade != null && plane.SizesKnown > 0)
+                    if (renewing)
                         r = plane.Sizes[Rng.Next(plane.SizesKnown)];
-                    if (r <= 0f || Touching(plane, x, y, r) >= 0)
+                    else
+                    {
+                        for (int tries = 0; tries < 4 && r <= 0f && (_shade == null || plane.Count > 200); tries++)
+                            r = plane.Sitting[Rng.Next(plane.Used)].R;
+                        if (r <= 0f && _shade != null && plane.SizesKnown > 0)
+                            r = plane.Sizes[Rng.Next(plane.SizesKnown)];
+                    }
+
+                    if (r <= 0f || !renewing && Touching(plane, x, y, r) >= 0)
                         continue;
 
                     if (AddSitting(plane, x, y, r, 0.6f + 0.8f * (float)Rng.NextDouble()))
@@ -1510,6 +1578,59 @@ float4 PSRub(DropOut i) : SV_Target
                     d.Phase = (float)Rng.NextDouble();
                     d.KinkLeft = 0f;
                     plane.Moving[plane.MovingCount++] = d;
+                }
+            }
+
+            // The drops the square has left behind as it moved on by (dx, dy), let go at once: every one in the columns and rows of buckets that
+            // its trailing edges have crossed which now lies outside it. (StepSitting lets them go as it comes to them, within Slices steps; a
+            // map that holds all it can has no room for the new glass's drops until then.)
+            private void ClearLeft(Plane plane, float dx, float dy)
+            {
+                if (plane.Count == 0)
+                    return;
+
+                float reach = _set.Reach, scale = _set.HashScale;
+                int side = _set.HashSide, mask = side - 1;
+                if (dx != 0f)
+                {
+                    float edge = dx > 0f ? _centre.X - reach : _centre.X + reach;
+                    int from = FloorCell(Math.Min(edge, edge - dx) * scale), to = FloorCell(Math.Max(edge, edge - dx) * scale);
+                    if (to - from >= side) { from = 0; to = mask; }
+                    for (int column = from; column <= to; column++)
+                        for (int row = 0, bucket = column & mask; row < side; row++, bucket += side)
+                            if (plane.Buckets[bucket] != 0) ClearBucket(plane, bucket);
+                }
+
+                if (dy != 0f)
+                {
+                    float edge = dy > 0f ? _centre.Y - reach : _centre.Y + reach;
+                    int from = FloorCell(Math.Min(edge, edge - dy) * scale), to = FloorCell(Math.Max(edge, edge - dy) * scale);
+                    if (to - from >= side) { from = 0; to = mask; }
+                    for (int row = from; row <= to; row++)
+                        for (int column = 0, bucket = (row & mask) * side; column < side; column++, bucket++)
+                            if (plane.Buckets[bucket] != 0) ClearBucket(plane, bucket);
+                }
+            }
+
+            // (A bucket serves every place one period apart, so each drop in it is asked where it really is.)
+            private void ClearBucket(Plane plane, int bucket)
+            {
+                float reach = _set.Reach;
+                Bead[] beads = plane.Sitting;
+                int head = plane.Buckets[bucket], previous = 0;
+                while (head != 0)
+                {
+                    int next = beads[head - 1].Next;
+                    if (Math.Abs(beads[head - 1].X - _centre.X) > reach || Math.Abs(beads[head - 1].Y - _centre.Y) > reach)
+                    {
+                        if (previous == 0) plane.Buckets[bucket] = next;
+                        else beads[previous - 1].Next = next;
+                        FreeSitting(plane, head - 1);
+                    }
+                    else
+                        previous = head;
+
+                    head = next;
                 }
             }
 

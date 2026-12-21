@@ -398,6 +398,41 @@ namespace WeatherSurfaces
             DropSim.Move(DropSim.Main, ref input);
             Judge(Wall.Count > still * 0.6f, "flying past at eighty metres a second and stopping: at the least " + least + " on the way, " + Wall.Count + " two steps after stopping");
 
+            // A frame drawn between two updates of the game finds the camera where it was. That is not rest: the map, short of drops as it is at that speed,
+            // is filled as it goes, as a map begun anew is filled, and is not begun anew. (One such frame used to begin it anew.) Once it has gone further
+            // than it is wide it holds nothing else, and there is nothing to begin anew when the camera stops.
+            DropSim.Main.Wipe[0] = false;       // (Render takes this back after a map has begun)
+            least = int.MaxValue;
+            for (int i = 0; i < 120; i++)
+            {
+                if (i % 6 != 5)
+                    input.Camera += new Vector3(0f, 0f, 80f / 60f);
+                DropSim.Move(DropSim.Main, ref input);
+                least = Math.Min(least, Wall.Count);
+            }
+
+            Judge(Wall.Thin && !DropSim.Main.Wipe[0] && least > still * 0.6f, "the same with every sixth frame drawn before the game has moved the camera on: "
+                + (DropSim.Main.Wipe[0] ? "the map was begun anew on the way" : "the map is not begun anew on the way") + ", and holds at the least " + least);
+            for (int i = 0; i < 15; i++)
+                DropSim.Move(DropSim.Main, ref input);
+            Judge(!DropSim.Main.Wipe[0] && !Wall.Thin && Wall.Count > still * 0.6f, "and stopped: " + (DropSim.Main.Wipe[0] ? "begun anew" : "not begun anew, as all of it was filled on the way")
+                + ", with " + Wall.Count + " a quarter of a second on");
+
+            // One hop too far to fill at a step, and no further than the map is wide: part of it is as it was, and it is begun anew, but only once the
+            // camera has stood for a fifth of a second.
+            DropSim.Main.Wipe[0] = false;
+            input.Camera += new Vector3(0f, 0f, 1.5f);
+            DropSim.Move(DropSim.Main, ref input);
+            bool marked = Wall.Thin;
+            for (int i = 0; i < 6; i++)
+                DropSim.Move(DropSim.Main, ref input);
+            bool early = DropSim.Main.Wipe[0];
+            for (int i = 0; i < 9; i++)
+                DropSim.Move(DropSim.Main, ref input);
+            Judge(marked && !early && DropSim.Main.Wipe[0] && !Wall.Thin && Wall.Count > still * 0.6f, "one hop of a metre and a half and a stop: " + (marked ? "short of drops, " : "not found short, ")
+                + (early ? "begun anew within a tenth of a second" : "not begun anew within a tenth of a second") + (DropSim.Main.Wipe[0] ? ", begun anew" : ", not begun anew") + " after a quarter, with " + Wall.Count);
+            DropSim.Main.Wipe[0] = false;
+
             input.Grid = 77;
             input.Up = Vector3.Backward;
             input.Fall = new Vector3(-4f, 0f, -8f);
