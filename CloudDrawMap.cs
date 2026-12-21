@@ -295,8 +295,8 @@ namespace WeatherSurfaces
         /// <summary>A line for the menu: leaves, photographs, the change and the pace.</summary>
         internal string Tell()
         {
-            return string.Format(CultureInfo.InvariantCulture, "map: {0} leaves in view, {1} photographed this frame of {2} kept, places {3:0.00} px, T {4:0.00} s",
-                Plan.Count, Plan.ShotCount, Plan.Stored, Plan.FineNow, Plan.Pace);
+            return string.Format(CultureInfo.InvariantCulture, "map: {0} leaves in view, {1} photographed this frame of {2} kept ({5} of directions told of, cloud from {6:0.0} km), places {3:0.00} px, T {4:0.00} s",
+                Plan.Count, Plan.ShotCount, Plan.Stored, Plan.FineNow, Plan.Pace, Plan.Known, Plan.KnownNearest > 0 ? 0.001 / Plan.KnownNearest : 0.0);
         }
 
         /// <summary>Lets go of everything on the card and every photograph (hot reload, device lost, another planet).</summary>

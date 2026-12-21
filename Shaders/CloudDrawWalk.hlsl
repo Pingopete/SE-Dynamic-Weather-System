@@ -10,7 +10,7 @@
 
 struct OneAnswers { float4 a; float4 b; float4 c; float4 d; float4 f; float4 e; };
 
-RWByteAddressBuffer NearCounts : register(u5);       // Sums: for each kind, lines, looks and lines that came to the most looks (words 0 to 2 near rays, 3 to 5 the map's places)
+RWByteAddressBuffer NearCounts : register(u5);       // Sums: for each kind, lines, looks and lines that came to the most looks (words 0 to 2 near rays, 3 to 5 the map's places); words 64 on: what each photograph holds (CSNear)
 RWStructuredBuffer<uint4> ShotOut : register(u6);    // the map's places' answers, packed: slot x 5,184 + place
 
 // (Until the map's Shaders/CloudDrawMapLine.hlsl stands with MapLine in it: the stub it will have, which finds nothing to walk. For proof R1, oneLook.y over 0
@@ -191,7 +191,28 @@ void CSNear(uint3 id : SV_DispatchThreadID)
     uint kind = ask.what >> 31;
     [branch] if (kind == 1)
     {
-        ShotOut[((ask.what >> 13) & 63) * DrawPlaces + (ask.what & 8191)] = MapAsked(ask);
+        uint slot = (ask.what >> 13) & 63;
+        uint4 shot = MapAsked(ask);
+        ShotOut[slot * DrawPlaces + (ask.what & 8191)] = shot;
+        // What the photograph holds, for the plan (MapPlan.Told; words 64 + 3 slot on, the greatest of each over its places): how near its nearest cloud stands (1/km) and how far
+        // its furthest goes (as far behind a line's middle as its beginning is in front of it; m), both from the camera and both as a float's bits, which for numbers over
+        // nothing are in the same order as the numbers; and its tile + 1, so that the plan knows whose count this is. Only photographs of directions: by these the plan tells how
+        // wrong one is once the camera has gone on (MapPlan.Gone). A place that hides less than a thirtieth is not seen to be out of place and does not count.
+        [branch] if (oneLook.w > 0.5)
+        {
+            MapLeaf l = MapShots[slot];
+            NearCounts.InterlockedMax(4 * (66 + 3 * slot), l.tile + 1u);
+            float hides = f16tof32(shot.y >> 16);
+            [branch] if (shot.w != 0u && MapDirs(l) && hides > 0.0333)
+            {
+                float middle = 1000.0 * f16tof32(shot.z) / hides, first = min(1000.0 * f16tof32(shot.z >> 16) / hides, middle);
+                [branch] if (isfinite(middle) && isfinite(first) && middle > 0.0)
+                {
+                    NearCounts.InterlockedMax(4 * (64 + 3 * slot), asuint(1000.0 / max(first, 1.0)));
+                    NearCounts.InterlockedMax(4 * (65 + 3 * slot), asuint(2.0 * middle - first));
+                }
+            }
+        }
     }
     else
     {

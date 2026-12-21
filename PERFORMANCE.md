@@ -473,11 +473,14 @@ single duration in milliseconds for a named timing.
   the distance fade is disabled, whether the nearest map skipped its scheduled
   rebuild, and the age of its weather in seconds. The optional fifth value
   `split_half` is 1 for preparation, 2 for publication and 0 otherwise.
-  Split refresh requires the `WS_SPLIT_FINE` build symbol. The default build
-  uses the original schedule and allocates no scratch layers for the split.
-  With a stationary eye and stable weather, turn seven can draw the first
-  half of the nearest domes into a 30 MiB scratch texture. Turn zero
-  finishes the other half or falls back to a whole refresh if inputs changed.
+  The nearest map is drawn again on its own turn once its weather is older
+  than 0.175 s (`CloudMaps.FineAge`; on turn zero already when it would be so
+  by turn two), when its square moves (a thirty-second of its half width) or
+  when its inputs change. Until then it keeps, at any frame rate and speed.
+  On turns seven, three and five the first half of the nearest domes is drawn
+  into a 30 MiB scratch texture a frame ahead, when a frame is no more than
+  0.1 s of the weather. The next turn finishes the other half or falls back
+  to a whole refresh if inputs changed.
   Map age counts from preparation. Only publication sets bit zero of
   `level_mask` for a split. Count both frames when comparing GPU cost.
   Use `tools/dome-compare.ps1 -Before <old> -After <new> -SplitAcrossFrames`
