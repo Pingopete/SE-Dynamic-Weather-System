@@ -546,6 +546,7 @@ void CSShadowCheck(uint3 id : SV_DispatchThreadID)
                     if (RainDirections.Bake(device, state, state.Count) != 0)
                         throw new InvalidOperationException("Reprojected unchanged grid");
                     RainDirections.BindMaps(context.ComputeShader);
+                    RainDirections.BindSeen(context.ComputeShader);
                 }
                 context.ComputeShader.Set(shader);
                 FallShadow.Bind(context.ComputeShader);
@@ -574,7 +575,11 @@ void CSShadowCheck(uint3 id : SV_DispatchThreadID)
                 context.ComputeShader.SetUnorderedAccessView(0, null);
                 context.ComputeShader.SetShaderResource(70, null);
                 FallShadow.Unbind(context.ComputeShader);
-                if (project) RainDirections.Unbind(context.ComputeShader);
+                if (project)
+                {
+                    RainDirections.Unbind(context.ComputeShader);
+                    context.ComputeShader.SetConstantBuffer(RainDirections.SeenSlot, null);
+                }
                 if (mapFaces)
                 {
                     RainFaces.Release();

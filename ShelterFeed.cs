@@ -1207,7 +1207,10 @@ namespace WeatherSurfaces
             if (RainFaces.Ready)
                 RainFaces.Bind(context.PixelShader);
             if (RainDirections.Ready)
+            {
                 RainDirections.Bind(context.PixelShader);
+                RainDirections.BindSeen(context.PixelShader);
+            }
             Buffer constants = _constants;
             if (constants == null)
                 return;

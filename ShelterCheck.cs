@@ -46,6 +46,7 @@ namespace WeatherSurfaces
                     Country(hardware);
                     Left(hardware);
                     Paths(hardware, previousPaths);
+                    Trim(hardware);
                     Drips();
                 }
                 catch (Exception ex)

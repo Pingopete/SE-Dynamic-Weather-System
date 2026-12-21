@@ -94,6 +94,9 @@ namespace WeatherSurfaces
             new Case { Name = "rain-under-snowy-hills", Falls = 0.8f, Wet = 0.8f, LandWet = 0.5f, LandSnow = 0.7f },
             new Case { Name = "rain-just-over", Over = 5f, Wet = 0.6f, LandWet = 0.6f },
             new Case { Name = "fair" },
+            // (Rain on ground that holds no wet yet, with the shadow of what stands over it handed over: there the ground asks nothing about where the rain lands, and
+            // must come out as it did when it asked.)
+            new Case { Name = "rain-on-dry-ground", Falls = 1f, Wet = 1f, Canopy = true },
 
             // The same rain with something standing over a part of the deck and of the ground, and an hour's wet with nothing falling any more (OverlayCheck.Left.cs).
             new Case { Name = "rain-under-a-canopy", Falls = 1f, Wet = 1f, LandWet = 0.9f, Canopy = true, Must = Must.BeLookedAt },
@@ -1026,6 +1029,23 @@ namespace WeatherSurfaces
             }
         }
 
+        // The ground of the two ground views in rain that has not wetted it yet, by one text of the overlay and by the other: on whatever draws, the processor too.
+        private static void SayDryTimes(StringBuilder said, Overlay now, Overlay was, Case test)
+        {
+            said.Append("; the ground's shader, ms to a million pixels of it:");
+            foreach (View view in new[] { Views[6], Views[7] })
+            {
+                int pixels = 0;
+                float[] kinds = ReadFloats(view.Surfaces[1]);
+                for (int n = 3; n < kinds.Length; n += 4)
+                    pixels += Math.Abs(kinds[n] - 3f) < 0.5f ? 1 : 0;
+                Give(_frameBuffer, MakeFrameConstants(test, view));
+                Give(_extraBuffer, MakeConstants(test, view));
+                double took = Takes(now, test, view, Math.Max(pixels, 1)), tookWas = Takes(was, test, view, Math.Max(pixels, 1));
+                said.Append(" ").Append(view.Name).Append(" ").Append(took.ToString("0.0", CultureInfo.InvariantCulture)).Append(" (").Append(tookWas.ToString("0.0", CultureInfo.InvariantCulture)).Append(" with the one compared with)");
+            }
+        }
+
         // ---- comparing -----------------------------------------------------------------------------------------------
 
         private static readonly string[] Channels =
@@ -1472,6 +1492,8 @@ namespace WeatherSurfaces
                             said.Append("; and AS IT IS, on all but the ground: ").Append(asItIs.Said());
                     }
 
+                    if (test.Name == "rain-on-dry-ground" && other != null)
+                        SayDryTimes(said, one_, other, test);
                     if (test.Net)
                         said.Append("; ").Append(OnTheWindow());
                     if (test.Net && !test.Roof)
