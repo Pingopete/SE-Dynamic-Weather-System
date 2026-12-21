@@ -264,6 +264,9 @@ namespace WeatherSurfaces
             var none = new bool[9];
             Judge(Ask(new Scene.GlassItem[0], Vector3.Zero, none) == "none", "no glass: none");
             Judge(Ask(new[] { Pane(new Vector3(40f, 0f, 0f), Vector3.Right) }, Vector3.Zero, none) == "none", "a window forty metres off: none");
+            Judge(Ask(new[] { Pane(new Vector3(16f, 16f, 0f), Vector3.Right, 0.5f) }, Vector3.Zero, none) == "none", "a diagonal pane outside the rain and warm-up sphere: none");
+            Judge(Ask(new[] { Pane(new Vector3(16f, 16f, 0f), Vector3.Right, 8f) }, Vector3.Zero, none) == "X3", "a large diagonal pane reaching into view retains the outer map");
+            Judge(Ask(new[] { Pane(new Vector3(1.7f, 1.7f, 1.7f), Vector3.Left, 0.1f) }, Vector3.Zero, none) == "X1, X2", "inner map corners still read both levels");
             Say("      a window twelve metres off: " + Ask(new[] { Pane(new Vector3(12f, 0f, 0f), Vector3.Right) }, Vector3.Zero, none));
             Judge(Ask(new[] { Pane(new Vector3(12f, 0f, 0f), Vector3.Right) }, Vector3.Zero, none) == "X3", "that is the far one alone, along the way it faces");
             Judge(Ask(new[] { Pane(new Vector3(0.5f, 0f, 0f), Vector3.Left, 0.6f) }, Vector3.Zero, none) == "X1", "the pane of a cockpit before one's face: the near one alone");

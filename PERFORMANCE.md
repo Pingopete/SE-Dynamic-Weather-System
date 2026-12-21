@@ -81,6 +81,16 @@ number of samples and the drawing settings before comparing.
 - **Call** and **Update** count individual CPU events. They can overlap the
   render hooks or each other. **Plan** gives the three planner intervals.
   Timings within each category are ordered by total observed time.
+- **Grid water** and **visor water** split each CPU droplet update into
+  moving drops and collisions, stationary drops and releases, seeding,
+  arrivals, and packing the final draw list. These times sit inside the
+  simulation and instances call. Stationary drops are packed as they are
+  visited. The separate GPU water map pass can overlap this CPU work.
+  `drop_maps` counts requested maps, maps stepped on this update, new
+  starts, all retained drops, the moving subset and submitted instances
+  including wrap copies. `drop_cpu` records the five times in ms. For a
+  turn test keep the camera position fixed and use `/ws perf mark away`
+  and `/ws perf mark base` after settling into each direction.
 - The three longest intervals in each section include the largest measured
   GPU pass and CPU call when available, plus the camera height, pitch and
   planner limits. A positive pitch looks up. GC flags come from changes

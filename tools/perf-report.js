@@ -123,6 +123,15 @@ async function analyse(read) {
                 if (kind === "gpu") g.gpu.add(id);
                 break;
             }
+            case "drop_maps":
+            case "drop_cpu": {
+                const counts = kind === "drop_maps";
+                const fields = counts ? ["wanted maps", "stepped maps", "starts", "drops", "moving drops", "instances"]
+                    : ["moving and contacts", "sitting and releases", "seeding", "arrivals", "packing and edge copies"];
+                const prefix = (counts ? "Count  " : "Call   ") + safe(row[4]) + " water: ";
+                fields.forEach((field, i) => sample(g, prefix + field, numeric(row[5 + i])));
+                break;
+            }
             case "cpu":
             case "update":
                 if (a >= 0) {

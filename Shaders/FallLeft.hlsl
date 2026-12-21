@@ -41,18 +41,19 @@ float FallLeftBlocks(float3 place, float3 normal, bool lands, bool near, out boo
     float stands = lands ? 1.0 : fallStands[max(own, 0)].w;
     float3 slowly = lands ? float3(0.0, 0.0, 0.0) : fallStands[max(own, 0)].xyz;
 
+    // Each candidate uses the velocity of the surface receiving the rain.
+    float3 up = slowly - fallGoes[FALL_LASTING].xyz;
+    up /= max(length(up), 1e-3);
+    float leans = dot(up, normal);
+    float3 side = normalize(cross(up, abs(up.x) < 0.7 ? float3(1.0, 0.0, 0.0) : float3(0.0, 1.0, 0.0))), other = cross(up, side);
+    float3 centreWay = up + normal * max(FALL_LEFT_ALONG - leans, 0.0);
+
     float3 through = 1.0, more = 1.0, rest = 1.0;       // what gets past, line by line
     [loop] for (int e = 0; e < count; e++)
     {
         float counts = e == own ? 1.0 : min(stands, fallStands[e].w);
         [branch] if (counts > 0.01)
         {
-            // Back up the way it came: past this grid for its own faces, and past the thing that got it for what stands over that.
-            float3 up = (e == own ? fallStands[e].xyz : slowly) - fallGoes[FALL_LASTING].xyz;
-            up /= max(length(up), 1e-3);
-            float leans = dot(up, normal);
-            float3 side = normalize(cross(up, abs(up.x) < 0.7 ? float3(1.0, 0.0, 0.0) : float3(0.0, 1.0, 0.0))), other = cross(up, side);
-
             // (Moved out of the part its own face lies in, as FallPastBlocksOn does it. A line that goes along a slanting face begins a part further out: the face is known here as steps.)
             float3 cell = FallInCells(e, place);
             [branch] if (all(cell > -0.4) && all(cell < fallBox[e].xyz + 0.4))
@@ -62,6 +63,18 @@ float FallLeftBlocks(float3 place, float3 normal, bool lands, bool near, out boo
                 [loop] for (int k = 0; k < 3 && FallLevelAt(e, cell) > 0; k++)
                     cell += leaves * 0.125;
                 cell += leaves * (leans < 0.5 ? 0.125 : 0.0);
+            }
+            else
+            {
+                // All nine offsets fit a unit disk. Projecting onto the allowed
+                // half-space cannot increase their distance from the centre ray.
+                // Reject a box only if every ray points away on the same axis.
+                // Pad the bound for rounding and the nearly-parallel ray guard.
+                float3 centre = FallTurned(e, centreWay);
+                float3 extent = float3(length(fallRow[e * 3].xyz), length(fallRow[e * 3 + 1].xyz), length(fallRow[e * 3 + 2].xyz))
+                    * (FALL_LEFT_WAVERS + 0.01);
+                if (any((cell < 0.0) && (centre < -extent)) || any((cell > fallBox[e].xyz) && (centre > extent)))
+                    continue;
             }
 
             // (The six others only where the first do not agree: most of a floor is wholly in the rain or wholly out of it.)
@@ -82,6 +95,10 @@ float FallLeftBlocks(float3 place, float3 normal, bool lands, bool near, out boo
                 if (n == 2 && any(through < 0.98) && any(through > 0.02))
                     lines = 9;
             }
+            // The primary rays determine whether the rest count. Once all are
+            // blocked, subsequent grids cannot reopen them.
+            if (through.x == 0.0 && (!near || all(through == 0.0)))
+                return 0.0;
         }
     }
 
@@ -136,6 +153,10 @@ float FallLeft(float3 place, float3 normal, bool lands, out bool knows)
     [branch] if (fallHead.y < 0.5 || dot(fallGoes[FALL_LASTING].xyz, fallGoes[FALL_LASTING].xyz) < 1e-6)
         return 1.0;
 
+    float blocks = FallLeftBlocks(place, normal, lands, dot(place, place) < 150.0 * 150.0, knows);
+    [branch] if (blocks == 0.0)
+        return 0.0;
+
     // The ground over it. Of a slope that is turned from the rain the map says that the hill itself stands in the way. But no hillside stays dry in the rain for
     // its slant alone: water runs down it, and the wet side of a hill and its lee are in the record already, as far as they are to be seen. So such a slope keeps
     // half, where nothing stands right over it. (Flat ground in the lee of a cliff is dry: there the drops are seen not to fall either.)
@@ -145,6 +166,5 @@ float FallLeft(float3 place, float3 normal, bool lands, out bool knows)
     [branch] if (past < 1.0 && turned < 1.0)
         past = lerp(max(past, 0.5 * FallLeftGround(place, normal, FALL_STRAIGHT)), past, turned);
 
-    float blocks = FallLeftBlocks(place, normal, lands, dot(place, place) < 150.0 * 150.0, knows);
     return past * blocks;
 }

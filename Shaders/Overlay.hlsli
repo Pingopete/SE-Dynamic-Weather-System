@@ -105,7 +105,7 @@ cbuffer WS_Extra : register(b12)
     float4 ws_wetOn[18];        // how wet each thing is: a pair of vectors (its +X +Y +Z sides, then its -X -Y -Z ones) for the ground where the camera is, and then for each entry in turn
     float4 ws_snowOn[18];       // how much snow lies on it, the same way
     float4 ws_dustOn[18];       // and how much dust
-    float4 ws_loose;            // how much there is about of each that is loose, as it falls now: x = rain, y = snow, z = dust (0 to 1); w = 1 when set
+    float4 ws_loose;            // loose rain, snow, dust (0 to 1); w >= 1 when set, 2 if no snow/dust layer can show on glass
     float4 ws_look[4];          // how snow looks lying on a surface, and then how dust does, two vectors each: colour and how glossy; x = how much of a surface a full cover hides, y = how much sooner creases fill, z = how much darker it is when wet
     float4 ws_lies;             // the record of what lies on the planet's ground (WS_Record): x = how many cells it has round the planet, y = how many from pole to pole, z = 1 when what is coming down on the ground is there to be read too (WS_Falling), w = (always 0: it said that there is a record, when that had no heights in it, and a shader from then must not read this one. Now ws_flat.w says so)
     float4 ws_near;             // the finer levels of that record, round the camera (WS_RecordNear): x = how many there are (0 = none), y = of how many of them what is coming down is there to be read too, z = which slice that begins at
@@ -519,12 +519,14 @@ float3 WS_Lookup(float3 camRel, float3 n, float3 geomN, float probe, bool terrai
                 float rawOut = WS_MapAt(e, cell + dir * min(probe, 0.15)), keptOut = WS_KeptOut(rawOut);
                 bool onlyCovered = WS_OnlyCovered(rawOut);
 
+                // Visit only nonempty subsets of the axes the face leans along, in the
+                // same ascending order (ties retain the first sample). On a flat wall
+                // there is just one neighbour. Nothing can improve on fully open.
+                uint axes = (uint)dot(abs(towards), float3(1, 2, 4));
                 [loop]
-                for (int k = 1; k < 8; k++)
+                for (uint k = (0u - axes) & axes; k != 0u && keptOut > 0.0; k = (k - axes) & axes)
                 {
                     float3 pick = float3(k & 1, (k >> 1) & 1, (k >> 2) & 1);
-                    if (any(pick > abs(towards) + 0.5))
-                        continue; // uses an axis this face does not lean along
 
                     // (A cell under cover counts as a hair less shut than a sealed or a solid one, so beside those it is the one that stands.)
                     rawOut = WS_MapAt(e, home + pick * towards);
@@ -537,6 +539,7 @@ float3 WS_Lookup(float3 camRel, float3 n, float3 geomN, float probe, bool terrai
                     WS_onlyCovered = 0.0;
                 shelter.x = max(shelter.x, keptOut);
 
+#ifdef WS_GLASS_PASS
                 // Is this surface part of a window pane? A flat pane lies right on the boundary of its
                 // block's cell, and its glass is only a few centimetres thick, so asking one spot
                 // gives an answer that flips between the pane's cell and the one beside it as the
@@ -553,7 +556,17 @@ float3 WS_Lookup(float3 camRel, float3 n, float3 geomN, float probe, bool terrai
                 }
 
                 shelter.z = max(shelter.z, isPane);
+#endif
             }
+
+            // The first owner stands. Further grids can only increase shelter or
+            // identify a pane. Keep testing overlaps until both answers are final.
+            bool sealedHere = shelter.x >= 1.0 && WS_onlyCovered < 0.5;
+#ifdef WS_GLASS_PASS
+            sealedHere = sealedHere && shelter.z > 0.5;
+#endif
+            if (!shelterOn || sealedHere)
+                break;
         }
     }
 
@@ -2021,6 +2034,13 @@ void WS_ApplyGlass(PixelInterface pixel, inout float4 color, out float weight)
         float3 n = normalize(pixel.custom.normal);
         float3 camRel = ReconstructWorldPosition(pixel.screen_position.z, screen_to_uv(pixel.screen_position.xy));
 
+        // WS_Rain returns zero for every channel outside its range. During pure
+        // rain we can skip even the two grid lookups. Older feeds set w to 1.
+        bool inRainRange = length(camRel) < WS_RAIN_RANGE;
+        [branch]
+        if (!inRainRange && ws_tune.w > 0.5 && ws_loose.w > 1.5 && !WS_DebugView())
+            return;
+
         // A window pane is thin and see-through, so what has settled on its far side shows too:
         // from indoors you see the back of the snow on the outside of the window. For a pane,
         // work the amount out for both sides and draw whichever side has more.
@@ -2044,7 +2064,7 @@ void WS_ApplyGlass(PixelInterface pixel, inout float4 color, out float weight)
 
         // The first part: water on the pane.
         [branch]
-        if (WS_Watered(max(mostNear.x, mostFar.x)))
+        if (inRainRange && WS_Watered(max(mostNear.x, mostFar.x)))
         {
             // For rain, which side counts must not hang on which has the deeper build-up: the two are
             // often all but equal, the answer then changed from frame to frame, and with it whether

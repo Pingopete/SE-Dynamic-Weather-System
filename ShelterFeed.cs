@@ -857,7 +857,10 @@ namespace WeatherSurfaces
             Material inUse = Materials.Now;
             Put(f + 20, frame.GroundBuilt.Of(inUse));
             PutBuilt(f, 0, ref frame.GroundBuilt);
-            Put(f + LooseIndex, _loose, 1f);
+            // A weighted side blend cannot exceed the largest face. Leave a margin
+            // below the 0.002 layer threshold and include the unowned fallback.
+            bool rainOnly = _loose.Y + _loose.Z < 0.001f &&
+                frame.GroundBuilt.Snow.Most + frame.GroundBuilt.Dust.Most < 0.001f;
             PutLook(f + LookIndex, Materials.Snow);
             PutLook(f + LookIndex + 8, Materials.Dust);
             Vector3D planetCentre = frame.PlanetCentre;
@@ -973,7 +976,9 @@ namespace WeatherSurfaces
                 Put(e + 12, entry.Size, entry.AtlasX < 0f || mapsBound ? entry.AtlasX : -1f);
                 Put(e + 16, entry.Built.Of(inUse));
                 PutBuilt(f, 1 + i, ref entry.Built);
+                rainOnly = rainOnly && entry.Built.Snow.Most + entry.Built.Dust.Most < 0.001f;
             }
+            Put(f + LooseIndex, _loose, rainOnly ? 2f : 1f);
         }
 
         // What has built up of each material on the ground (which 0) or on an entry (its number and one).

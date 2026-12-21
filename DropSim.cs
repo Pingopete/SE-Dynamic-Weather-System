@@ -1,4 +1,5 @@
 using System;
+using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using SharpDX.D3DCompiler;
 using SharpDX.Direct3D;
@@ -367,6 +368,7 @@ float4 PSRub(DropOut i) : SV_Target
         private static Vector3 _down3, _air3;
         private static int _axis, _surfaceN;
         private static float _gravityK, _windK, _shearK, _surfaceInv;
+        private static float _axialShear;
         private static Vector3[] _surface;
         private static Vector2 _centre;
         private static Vector3 _fall3;      // unit; zero when rain lands evenly
@@ -456,6 +458,9 @@ float4 PSRub(DropOut i) : SV_Target
             }
 
             int flat = 0, begun = 0;
+            bool trace = PerfTrace.On;
+            int wanted = 0, stepped = 0, starts = 0;
+            long moving = 0, sitting = 0, seeding = 0, arrivals = 0, packing = 0;
             _drawn = 0;
             for (int map = 0; map < set.MapCount; map++)
             {
@@ -480,6 +485,7 @@ float4 PSRub(DropOut i) : SV_Target
                 // those lengths every level is the same size and holds drops of the same sizes,
                 // so one set of rules serves them all.
                 int level = map / 3, axis = map % 3;
+                wanted++;
                 OnMap(ref input, level, axis);
 
                 // It begins anew when something near comes to read it, and when the camera has gone further than the square is wide at one go (into a
@@ -508,6 +514,8 @@ float4 PSRub(DropOut i) : SV_Target
 
                 // Order matters for what is drawn: sitting drops first, then moving ones.
                 FirstSitting[map] = _drawn;
+                long stamp = trace ? Perf.Now() : 0;
+                stepped++;
                 if (begins)
                 {
                     plane.Clear();
@@ -516,13 +524,19 @@ float4 PSRub(DropOut i) : SV_Target
                     plane.LastX = _centre.X;
                     plane.LastY = _centre.Y;
                     Soak(plane, input.Soaked, drawn);
+                    starts++;
+                    if (trace) Charge(ref stamp, ref seeding);
                 }
                 else
                 {
                     StepMoving(plane);
+                    if (trace) Charge(ref stamp, ref moving);
                     StepSitting(plane, drawn);
+                    if (trace) Charge(ref stamp, ref sitting);
                     SeedEntered(plane, drawn);
+                    if (trace) Charge(ref stamp, ref seeding);
                     Arrive(plane, drawn);
+                    if (trace) Charge(ref stamp, ref arrivals);
                 }
 
                 OverEdges(FirstSitting[map]);
@@ -547,9 +561,24 @@ float4 PSRub(DropOut i) : SV_Target
                 Wipe(ref flat, _centre.X - set.Reach, _centre.Y - edge, _centre.X + set.Reach, _centre.Y - set.Reach);
                 Wipe(ref flat, _centre.X - set.Reach, _centre.Y + set.Reach, _centre.X + set.Reach, _centre.Y + edge);
                 BandVertices[map] = flat - bandStart;
+                if (trace) Charge(ref stamp, ref packing);
+            }
+
+            // Two rows per update, never per drop. Timings are inside Move.
+            if (trace)
+            {
+                PerfTrace.Put("drop_maps", set.Name, wanted, stepped, starts, set.DropCount, set.MovingCount, _drawn);
+                PerfTrace.Put("drop_cpu", set.Name, PerfTrace.Ms(moving), PerfTrace.Ms(sitting), PerfTrace.Ms(seeding), PerfTrace.Ms(arrivals), PerfTrace.Ms(packing));
             }
 
             _flatUsed = flat;
+        }
+
+        private static void Charge(ref long stamp, ref long total)
+        {
+            long now = Perf.Now();
+            total += now - stamp;
+            stamp = now;
         }
 
         private static int _flatUsed;
@@ -646,6 +675,8 @@ float4 PSRub(DropOut i) : SV_Target
             _gravityK = gravity;
             _windK = wind;
             _shearK = density / 400f;
+            // A known pane uses a different rounding order from the fallback.
+            _axialShear = (air2.X * air2.X + air2.Y * air2.Y) * _shearK;
             Scene.SurfaceMap surface = input.Surfaces != null && level < input.Surfaces.Length ? input.Surfaces[level] : null;
             _surface = surface != null && surface.Grid == input.Grid ? surface.Normals[axis] : null;
             _surfaceN = surface != null ? surface.N : 1;
@@ -826,9 +857,10 @@ float4 PSRub(DropOut i) : SV_Target
             float downX = _downX, downY = _downY, airX = _airX, airY = _airY, shearPerSize = _shearPerSize;
             if (_surface != null)
             {
-                int cell = ((int)Math.Floor(x * _surfaceInv) & (_surfaceN - 1)) + ((int)Math.Floor(y * _surfaceInv) & (_surfaceN - 1)) * _surfaceN;
-                Vector3 n = _surface[cell];
-                if (n.X != 0f || n.Y != 0f || n.Z != 0f)
+                Vector3 n = NormalAt(x, y);
+                // On an axis-aligned pane projecting onto the face only changes
+                // the component that Across discards. Keep sloped panes exact.
+                if (_axis == 0 ? n.Y != 0f || n.Z != 0f : _axis == 1 ? n.X != 0f || n.Z != 0f : n.X != 0f || n.Y != 0f)
                 {
                     Vector2 d2 = Across(_down3 - n * Vector3.Dot(_down3, n), _axis);
                     Vector2 a2 = Across(_air3 - n * Vector3.Dot(_air3, n), _axis);
@@ -838,6 +870,8 @@ float4 PSRub(DropOut i) : SV_Target
                     airY = a2.Y * _windK;
                     shearPerSize = (a2.X * a2.X + a2.Y * a2.Y) * _shearK;
                 }
+                else if (n.X != 0f || n.Y != 0f || n.Z != 0f)
+                    shearPerSize = _axialShear;
             }
 
             float shear = shearPerSize * size;
@@ -877,7 +911,7 @@ float4 PSRub(DropOut i) : SV_Target
             float facing;
             Vector3 n = Vector3.Zero;
             if (_surface != null)
-                n = _surface[((int)Math.Floor(x * _surfaceInv) & (_surfaceN - 1)) + ((int)Math.Floor(y * _surfaceInv) & (_surfaceN - 1)) * _surfaceN];
+                n = NormalAt(x, y);
 
             if (n.X != 0f || n.Y != 0f || n.Z != 0f)
                 facing = -Vector3.Dot(n, _fall3);
@@ -892,7 +926,7 @@ float4 PSRub(DropOut i) : SV_Target
         {
             const int last = PaneShadow.Side - 1;
             float ax = x * _shadeK - 0.5f, ay = y * _shadeK - 0.5f;
-            int ix = (int)Math.Floor(ax), iy = (int)Math.Floor(ay);
+            int ix = FloorCell(ax), iy = FloorCell(ay);
             ax -= ix;
             ay -= iy;
             int x0 = ix & last, x1 = (ix + 1) & last, y0 = (iy & last) * PaneShadow.Side, y1 = ((iy + 1) & last) * PaneShadow.Side;
@@ -1302,11 +1336,27 @@ float4 PSRub(DropOut i) : SV_Target
             return (float)Math.Pow(x, 1.0 / 3.0);
         }
 
+        // Coordinates are in the grid's local frame. Keep floor semantics on the
+        // negative side of the wrap without round-tripping through a double.
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private static int FloorCell(float value)
+        {
+            int cell = (int)value;
+            return value < cell ? cell - 1 : cell;
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private static Vector3 NormalAt(float x, float y)
+        {
+            int mask = _surfaceN - 1;
+            return _surface[(FloorCell(x * _surfaceInv) & mask) + (FloorCell(y * _surfaceInv) & mask) * _surfaceN];
+        }
+
         private static int Bucket(float x, float y)
         {
             float scale = _set.HashScale;
-            int bx = (int)Math.Floor(x * scale) & (_set.HashSide - 1);
-            int by = (int)Math.Floor(y * scale) & (_set.HashSide - 1);
+            int bx = FloorCell(x * scale) & (_set.HashSide - 1);
+            int by = FloorCell(y * scale) & (_set.HashSide - 1);
             return bx + by * _set.HashSide;
         }
 
@@ -1316,7 +1366,7 @@ float4 PSRub(DropOut i) : SV_Target
             if (plane.Count == 0) return -1;
             int side = _set.HashSide, mask = side - 1;
             float scale = _set.HashScale;
-            int cx = (int)Math.Floor(x * scale), cy = (int)Math.Floor(y * scale);
+            int cx = FloorCell(x * scale), cy = FloorCell(y * scale);
             // Preserve first-hit order, including across a wrap. Most buckets are empty.
             int left = (cx - 1) & mask, mid = cx & mask, right = (cx + 1) & mask;
             int[] buckets = plane.Buckets;
@@ -1367,8 +1417,8 @@ float4 PSRub(DropOut i) : SV_Target
 
             ref Instance o = ref Instances[_drawn++];
             float u = x * _set.InversePeriod, v = y * _set.InversePeriod;
-            o.U = u - (float)Math.Floor(u);
-            o.V = v - (float)Math.Floor(v);
+            o.U = u - FloorCell(u);
+            o.V = v - FloorCell(v);
             o.AX = 1f;
             o.AY = 0f;
             o.Long = r * drawn * _set.InversePeriod;
@@ -1403,8 +1453,8 @@ float4 PSRub(DropOut i) : SV_Target
             float back = Math.Max(front * (1f + 0.8f * moving), speed * seconds * _pace * 1.5f);
 
             float u = d.X * _set.InversePeriod, v = d.Y * _set.InversePeriod;
-            o.U = u - (float)Math.Floor(u);
-            o.V = v - (float)Math.Floor(v);
+            o.U = u - FloorCell(u);
+            o.V = v - FloorCell(v);
             o.AX = ax;
             o.AY = ay;
             o.Long = back * _set.InversePeriod;

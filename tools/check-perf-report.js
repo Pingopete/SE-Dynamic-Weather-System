@@ -14,6 +14,8 @@ async function test() {
         row(4, "sky_history", "classic", 0, 1, 0, 1, 1, 40),
         row(3, "sky_history", "classic", 5, 1, 0, 0, 0, 0),
         row(4, "light_schedule", "light", 1, 14336, 0, 7168, 7168, 60000),
+        row(4, "drop_maps", "grid", 9, 6, 1, 100, 20, 34),
+        row(4, "drop_cpu", "grid", 1, 2, 0.25, 0.3, 0.125),
         row(4, "map_schedule", "schedule", 0, 3, 1, 0.017, 8),
         row(4, "cpu", "rain", 2), row(4, "cpu", "rain", 3), row(4, "planner", "p", 1, 2, 3, 4, 51, 6),
         row(4, "node_limit", "n"), row(4, "cut", "c"), row(4, "maps", "m", 3, 101),
@@ -40,6 +42,8 @@ async function test() {
     check(metric("Window sky end to next frame").sum === 12 && flight.gpu.size === 2 &&
         format(result).includes("shadow 1920x1080, volume used 0, sharp requested 1"), "GPU windows stay separate from passes");
     check(metric("Part   light").sum === 3 && metric("Call   rain").n === 2, "detail and CPU calls");
+    check(metric("Count  grid water: stepped maps").max === 6 && metric("Count  grid water: instances").max === 34 &&
+        metric("Call   grid water: sitting and releases").max === 2 && metric("Call   grid water: packing and edge copies").max === 0.125, "water maps and phases");
     check(metric("Count  peak batch requests").max === 524390 && metric("Count  discarded ray requests").sum === 102, "per-batch limit");
     check(!first.samples.has("Count  discarded ray requests") && format(result).includes("102 ray requests discarded"), "unknown and overfull batches");
     check(metric("MiB    plugin GPU memory").max === 2 && flight.maps.size === 1, "memory and map refresh");

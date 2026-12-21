@@ -379,7 +379,10 @@ namespace WeatherSurfaces
                 Vector3 centre = own ? items[i].Centre : Vector3.Transform(items[i].Centre, toSim);
                 float far = Math.Max(Math.Abs(centre.X - eye.X), Math.Max(Math.Abs(centre.Y - eye.Y), Math.Abs(centre.Z - eye.Z)));
                 float radius = items[i].Radius;
-                if (far - radius > most)
+                // Rain cuts off by distance even at the corners of the outer cube.
+                // Keep the full warm-up margin and the whole model sphere. Inner
+                // transitions still use the largest coordinate, as in the shader.
+                if (far - radius > most || (centre - eye).LengthSquared() > (most + radius) * (most + radius))
                     continue;
 
                 foreach (Vector3 face in items[i].Faces)
@@ -397,8 +400,10 @@ namespace WeatherSurfaces
                             if ((axis == 0 ? x : axis == 1 ? y : z) < top)
                                 continue;
                             int map = level * 3 + axis;
+                            if (want[map])
+                                continue;
                             bool on = had[map];
-                            want[map] |= far - radius < reach * (on ? 1.4f : 1.15f) && far + radius > from * (on ? 0.7f : 0.85f);
+                            want[map] = far - radius < reach * (on ? 1.4f : 1.15f) && far + radius > from * (on ? 0.7f : 0.85f);
                         }
                     }
                 }
