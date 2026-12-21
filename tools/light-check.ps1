@@ -4,8 +4,9 @@
 # "draw": the game's own lighting shader, patched as the plugin patches it, draws that place: how it looks and what it costs.
 # "moves": a camera that goes along while the lattices are first asked: every lattice must still come to be used.
 # "swap": a ship goes from among the nearest grids, comes back, drives and comes to rest: only the points near it may ask again, and the light must be as right as asked from nothing.
+# "pace": work that can wait keeps to its share of the card's time, by made-up answers of the card and on the lattices themselves; with no clock it is one count of points; new work has the whole count.
 #
-# Usage:  powershell -ExecutionPolicy Bypass -File tools\light-check.ps1 [-What points,draw,moves,swap] [-Hardware] [-Pictures <folder for the pictures>] [-Paths 1500]
+# Usage:  powershell -ExecutionPolicy Bypass -File tools\light-check.ps1 [-What points,draw,moves,swap,pace] [-Hardware] [-Pictures <folder for the pictures>] [-Paths 1500]
 # -Hardware only through docs-research/tools/night/card.ps1. The last line is LIGHT CHECK PASSED or LIGHT CHECK FAILED.
 param(
     [string]$PluginDll = (Join-Path $PSScriptRoot "..\bin\Debug\net48\Weather Surfaces.dll"),

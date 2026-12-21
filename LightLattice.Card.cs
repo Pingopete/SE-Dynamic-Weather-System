@@ -48,6 +48,7 @@ namespace WeatherSurfaces
                 Release();
             _device = device;
             Ready(device);
+            TimeOpen(device);
             GpuTime.Open(_context);
             CommonShaderStage stage = _context.ComputeShader;
             Meet(told);
@@ -85,7 +86,11 @@ namespace WeatherSurfaces
             stage.SetShaderResource(1, null);
             GpuTime.Close(_context, "light by lattices: the sky as numbers");
 
+            // (The card's own time for the asking, which the next frames' share of work that can wait goes by: LightLattice.Pace.cs.)
+            Timed timing = _timing;
+            TimeMark(timing?.From);
             Ask(told);
+            TimeMark(timing?.To);
             GpuTime.Close(_context, "light by lattices: asking anew");
             Relight();
             GpuTime.Close(_context, "light by lattices: lit by the sky of now");
@@ -96,7 +101,7 @@ namespace WeatherSurfaces
             stage.SetConstantBuffer(RunSlot, null);
             stage.SetConstantBuffer(DiscsSlot, null);
             using (CommandList commands = _context.FinishCommandList(false))
-                device.ImmediateContext.ExecuteCommandList(commands, true);
+                Hand(device, commands);
             _handed = true;
         }
 
@@ -306,16 +311,12 @@ namespace WeatherSurfaces
             _context.UpdateSubresource(ref job, _run);
         }
 
-        // Only the tail of a repeat sweep can borrow time. Debt is one frame
-        // deep, repaid in full on the next call, never accumulated. The cursor
-        // in Asked keeps every sample, including those spanning several frames.
-        private static int _carry;
+        // How much of an allowance is held back in a frame the cloud maps have announced as heavy: half before a fine square's domes, a quarter where a
+        // half-drawn one or the second fine square follows. Ask holds back so much of the time for work that can wait, and owes none of it to a later
+        // frame: what waits is done at its own pace anyway. (`carry`: from when it was owed. Ask gives nought.)
         internal static int Reserve(int budget, int carry, CloudMaps.Load load)
         {
             if (carry != 0) return 0;
-            // A large repayment on L1 simply transfers the spike from L0.
-            // Keep more work on L0 when L1 follows and spread an unencumbered
-            // L1 over its cheaper successor. Never borrow on a repayment frame.
             if (load == CloudMaps.Load.Fine || load == CloudMaps.Load.Second) return budget / 2;
             if (load == CloudMaps.Load.Split || load == CloudMaps.Load.FineBeforeSecond) return budget / 4;
             return 0;
@@ -346,6 +347,7 @@ namespace WeatherSurfaces
                     Sweep(f, field, ask, 0, ask.Count, 99);
                     if (!all)
                         Link(f, field, ask, 0, ask.Size.Z + 1);
+                    Spent[f] += ask.Count / 64 + (all ? 0 : (ask.Size.Z + 1) * ask.Size.X * ask.Size.Y / 8) + 64;
                     ask.Sweep = 0;
                     field.Asks[n] = ask;
                 }
@@ -355,16 +357,19 @@ namespace WeatherSurfaces
                 field.Unlinked = false;
             }
 
-            int repay = Math.Min(_carry, told.Budget / 2);
-            int reserve = Reserve(told.Budget, repay, told.CloudWork);
-            int left = told.Budget + repay;
-            _carry = 0;
+            // What cannot wait (MayWait: points that know nothing, what lies between them, lattices not ready) has the whole count of points and goes first. What can
+            // wait has a share of the card's time of its own, by what a point of each lattice is found to cost (LightLattice.Pace.cs), and less of it in a frame the
+            // cloud maps have announced as heavy. Nothing is owed to a later frame.
+            int left = told.Budget, spent = 0, waited = 0;
+            bool limited = told.WaitMs > 0f;
+            float waitMs = told.WaitMs * (1f - Reserve(1024, 0, told.CloudWork) / 1024f), allowed = waitMs, costly = 0f;
+            // (So many points of it whatever they cost: it must come to an end, and the card must go on being asked what it costs.)
+            int waitLeast = told.Budget / 32;
             while (left > 0)
             {
                 Field best = null;
                 int bestF = 0, bestN = 0;
                 float least = float.MaxValue;
-                bool protectedWork = false;
                 for (int f = 0; f < Fields; f++)
                 {
                     Field field = Now[f / 2]?.Of[f % 2];
@@ -372,12 +377,11 @@ namespace WeatherSurfaces
                     {
                         // (The wide lattice of a grid a little before its fine one: it has few points and stands in for it. The nearest grid before the others, but not by more than two goes.)
                         Asked one = field.Asks[n];
-                        // Keep the full allowance while any new points, changed
-                        // blocks, links or initial light fields are still waiting.
-                        if (reserve != 0 && !MayWait(one.Settled, one.Linking, one.Anew ? one.Sweep - 1 : one.Sweep, field.Begun))
-                            protectedWork = true;
+                        bool wait = MayWait(one.Settled, one.Linking, one.Anew ? one.Sweep - 1 : one.Sweep, field.Begun);
+                        if (wait && limited && waitMs <= 0f && waitLeast <= 0)
+                            continue;
                         // (And what only follows the sun when nothing else waits.)
-                        float key = (one.Settled ? 20f : 0f) + one.Sweep + f / 2 * 0.3f + (f % 2 == 0 ? 0.2f : 0f) + (one.Linking ? 0.4f : 0f);
+                        float key = (wait ? 1000f : 0f) + (one.Settled ? 20f : 0f) + one.Sweep + f / 2 * 0.3f + (f % 2 == 0 ? 0.2f : 0f) + (one.Linking ? 0.4f : 0f);
                         if (key >= least)
                             continue;
                         least = key;
@@ -390,12 +394,15 @@ namespace WeatherSurfaces
                 if (best == null)
                     break;
                 Asked ask = best.Asks[bestN];
-                int available = protectedWork ? left : left - reserve;
-                if (available <= 0)
+                bool waits = least >= 1000f && limited;
+                int available = left;
+                float cost = 0f;
+                if (waits)
                 {
-                    _carry = left;
-                    break;
+                    cost = costly = CostOf(best, bestF);
+                    available = Pace.Points(Math.Max(waitMs, 0f), cost, Math.Max(waitLeast, 0), left);
                 }
+
                 if (ask.Linking)
                 {
                     // (Looking at what lies between the points costs about an eighth of asking them.)
@@ -403,7 +410,10 @@ namespace WeatherSurfaces
                     if (slices > 0)
                     {
                         Link(bestF, best, ask, ask.At, slices);
-                        left -= slices * slice / 8 + 64;
+                        int took = slices * slice / 8 + 64;
+                        left -= took;
+                        spent += took;
+                        Spent[bestF] += took;
                     }
                     ask.At += slices;
                     if (ask.At > ask.Size.Z)
@@ -420,7 +430,16 @@ namespace WeatherSurfaces
                     if (count > 0)
                     {
                         Sweep(bestF, best, ask, ask.At, count, ask.Again ? 100 + best.Turns % 1000 : ask.Sweep);
-                        left -= count + 64;
+                        int took = count + 64;
+                        left -= took;
+                        spent += took;
+                        Spent[bestF] += took;
+                        if (waits)
+                        {
+                            waited += took;
+                            waitMs -= took * cost;
+                            waitLeast -= took;
+                        }
                     }
                     ask.At += count;
                     if (ask.At >= ask.Count)
@@ -459,9 +478,28 @@ namespace WeatherSurfaces
                 for (int n = 0; field != null && n < field.Asks.Count; n++)
                     _asksLeft += field.Asks[n].Count * (field.Asks[n].Last - field.Asks[n].Sweep) - (field.Asks[n].Linking ? 0 : field.Asks[n].At);
             }
+            LastSpent = spent;
+            LastWaited = waited;
             if (PerfTrace.On)
-                PerfTrace.Put("light_schedule", "cloud_load,budget,repaid,deferred,spent,queued",
-                    (int)told.CloudWork, told.Budget, repay, _carry, told.Budget + repay - left, _asksLeft);
+            {
+                // (Nothing is put off and repaid any more: those two stay nought, for the reports that read them.)
+                PerfTrace.Put("light_schedule", "cloud_load,budget,repaid,deferred,spent,queued", (int)told.CloudWork, told.Budget, 0, 0, spent, _asksLeft);
+                PerfTrace.Put("light_pace", "wait_ms,waited,first,point_cost_ms_per_million,answer_ms,answered", allowed, waited, spent - waited, costly * 1e6f, _answer, Answered ? 1 : 0);
+            }
+        }
+
+        private static void TimeMark(Query at)
+        {
+            if (at == null || _timing == null)
+                return;
+            try
+            {
+                _context.End(at);
+            }
+            catch (Exception ex)
+            {
+                TimeRefused(ex);
+            }
         }
 
         // Whether any other of the asks that first cover a lattice is short of two goes.
@@ -620,8 +658,14 @@ namespace WeatherSurfaces
         /// <summary>Everything of it on the card, and all that is known. (Begun again from nothing with the next frame that wants it.)</summary>
         public static void Release()
         {
-            _carry = 0;
             _handed = false;
+            LetClocks();
+            _timing = null;
+            _clockRefused = false;
+            _unanswered = Pace.Stale;
+            _answer = -1f;
+            Array.Clear(KindCost, 0, KindCost.Length);
+            LastSpent = LastWaited = 0;
             foreach (Own own in Owns)
                 foreach (Field field in own.Of)
                     Let(field);

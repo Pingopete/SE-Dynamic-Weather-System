@@ -53,6 +53,7 @@ namespace WeatherSurfaces
             public float Amount = 1f, Floor, Strength = 1f, MirrorWater = 0.44f, MirrorDull = 0.05f;
             public float Seconds = 1f / 60f;
             public int Budget = 14336;                  // points asked in a frame, of Rays lines each
+            public float WaitMs;                        // and of those, how much of the card's time a frame may go to work that could wait, ms (LightLattice.Pace.cs); nought: as much as the points allow
             public CloudMaps.Load CloudWork;
             public LandBox Land;
             public ShaderResourceView Shade;            // the shadow of cloud on what is in view (red: how much of the sun is kept off; green: how much of the place there is anything at), or none
@@ -104,6 +105,9 @@ namespace WeatherSurfaces
             public float Ready;
             public int Turns;                           // how often its points have asked again: each time their lines go other ways
             public Vector3 SunThen;                     // where the sun was, in the grid's own axes, as they last did
+            public float Cost;                          // what asking a point of it is found to cost the card, ms; nought: not known yet (LightLattice.Pace.cs)
+            public float HeardA, HeardB;                // how far out the card's last two answers were that it was in
+            public int Kind;
             public int Count => Many.X * Many.Y * Many.Z;
         }
 
