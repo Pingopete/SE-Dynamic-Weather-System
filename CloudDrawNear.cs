@@ -128,8 +128,10 @@ namespace WeatherSurfaces
         private sealed class NearRays : IDisposable
         {
             private const int Bins = 192, Late = 4;
+            // The walk's counts: 64 words of its own, then three for each photograph of the map's (what it holds: CSNear, MapPlan.Told).
+            private const int SumWords = 64 + 3 * MapPlan.MostShots;
             // Read-only inputs to UpdateSubresource and SetShaderResources. The driver copies them on each call.
-            private static readonly int[] EmptySums = new int[64], EmptyBins = new int[Bins];
+            private static readonly int[] EmptySums = new int[SumWords], EmptyBins = new int[Bins];
             private static readonly int[] EmptyArgs = { 0, 1, 1, 0, 6, 0, 0, 0 };    // zero groups and rows, six corners per row
             private static readonly ShaderResourceView[] NoInputs = new ShaderResourceView[64];
             private readonly int Widest;                        // how wide the first squares are, pixels
@@ -250,9 +252,9 @@ namespace WeatherSurfaces
                 int most = last.Across * last.Down;
                 // (The list of lines, both kinds, as near-far-plan.md 5.2 has it: 524,288 entries of 16 bytes. The counts of the walk, and the map's packed answers, which CSNear writes.)
                 _list = GpuMemory.Made(new Buffer(device, new BufferDescription { SizeInBytes = ListMost * 16, Usage = ResourceUsage.Default, BindFlags = BindFlags.ShaderResource | BindFlags.UnorderedAccess, OptionFlags = ResourceOptionFlags.BufferStructured, StructureByteStride = 16 }), "CloudDrawNear.list");
-                _sums = GpuMemory.Made(new Buffer(device, new BufferDescription { SizeInBytes = 64 * 4, Usage = ResourceUsage.Default, BindFlags = BindFlags.UnorderedAccess, OptionFlags = ResourceOptionFlags.BufferAllowRawViews }), "CloudDrawNear.sums");
-                _sumsTo = Raw(device, _sums, 64);
-                _sumsRead = GpuMemory.Made(new Buffer(device, new BufferDescription { SizeInBytes = 64 * 4, Usage = ResourceUsage.Staging, CpuAccessFlags = CpuAccessFlags.Read }), "CloudDrawNear.sumsRead");
+                _sums = GpuMemory.Made(new Buffer(device, new BufferDescription { SizeInBytes = SumWords * 4, Usage = ResourceUsage.Default, BindFlags = BindFlags.UnorderedAccess, OptionFlags = ResourceOptionFlags.BufferAllowRawViews }), "CloudDrawNear.sums");
+                _sumsTo = Raw(device, _sums, SumWords);
+                _sumsRead = GpuMemory.Made(new Buffer(device, new BufferDescription { SizeInBytes = SumWords * 4, Usage = ResourceUsage.Staging, CpuAccessFlags = CpuAccessFlags.Read }), "CloudDrawNear.sumsRead");
                 _shots = GpuMemory.Made(new Buffer(device, new BufferDescription { SizeInBytes = 40 * 5184 * 16, Usage = ResourceUsage.Default, BindFlags = BindFlags.ShaderResource | BindFlags.UnorderedAccess, OptionFlags = ResourceOptionFlags.BufferStructured, StructureByteStride = 16 }), "CloudDrawNear.shots");
                 _shotsTo = new UnorderedAccessView(device, _shots);
                 _listSee = new ShaderResourceView(device, _list);
@@ -265,7 +267,7 @@ namespace WeatherSurfaces
                 for (int n = 0; n < Late; n++)
                 {
                     _copied[n] = new Query(device, new QueryDescription { Type = QueryType.Event });
-                    _sumsLate[n] = GpuMemory.Made(new Buffer(device, new BufferDescription { SizeInBytes = 64 * 4, Usage = ResourceUsage.Staging, CpuAccessFlags = CpuAccessFlags.Read }), "CloudDrawNear.sumsLate[]");
+                    _sumsLate[n] = GpuMemory.Made(new Buffer(device, new BufferDescription { SizeInBytes = SumWords * 4, Usage = ResourceUsage.Staging, CpuAccessFlags = CpuAccessFlags.Read }), "CloudDrawNear.sumsLate[]");
                     _toldRead[n] = GpuMemory.Made(new Buffer(device, new BufferDescription { SizeInBytes = Bins * 4, Usage = ResourceUsage.Staging, CpuAccessFlags = CpuAccessFlags.Read }), "CloudDrawNear.toldRead[]");
                 }
                 _numbers = GpuMemory.Made(new Buffer(device, Marshal.SizeOf(typeof(OneNumbers)), ResourceUsage.Default, BindFlags.ConstantBuffer, CpuAccessFlags.None, ResourceOptionFlags.None, 0), "CloudDrawNear.numbers");
@@ -835,6 +837,7 @@ namespace WeatherSurfaces
                 int times = Waits ? Math.Max((int)TestNearTimes, 1) : 1;
                 near = (sums[0] + sums[1] / 55.0) / times;
                 map = (sums[3] + sums[4] / 55.0) / times;
+                for (int n = 0; n < MapSeen.Length; n++) MapSeen[n] = sums[64 + n];
                 if (traceStart != 0)
                 {
                     uint lines = sums[0], looks = sums[1], capped = sums[2], farLines = sums[3], farLooks = sums[4], farCapped = sums[5];
@@ -850,6 +853,9 @@ namespace WeatherSurfaces
                 else reads.UnmapSubresource(from, 0);
                 return true;
             }
+
+            /// <summary>What the card found in each of the map's photographs of the frame Work has just told of, three words a slot (MapPlan.Told).</summary>
+            public readonly uint[] MapSeen = new uint[3 * MapPlan.MostShots];
 
             /// <summary>How many frames late Work tells.</summary>
             public const int Later = Late;

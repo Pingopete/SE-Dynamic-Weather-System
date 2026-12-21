@@ -42,6 +42,7 @@ namespace WeatherSurfaces
         public const double MostWalkMs = 30;        // (18 Dec: a walk ran away for 28 s, making nodes without end, and the game stood waiting on it)         // leaves in view at the most (MapLeaves)
         public const int PlacesInTile = Tile * Tile;    // 5,184 rays a photograph
         public const double Wanted = 0.35;          // a leaf less wrong than this many pixels is left alone
+        public const double NetWanted = 8 * Wanted; // and a leaf of the net, three levels coarser
         public const double ComeIn = 0.12;          // seconds over which a new photograph is laid over the old one
         public const double RipeIn = 0.25;          // seconds over which a leaf that has just been photographed passes from the near rays to the map
         public const double MostSlide = 6;          // places a photograph's content may have slid before it no longer counts
@@ -122,6 +123,10 @@ namespace WeatherSurfaces
             public double Angle, CosAngle, SinAngle;    // the angle from its middle to its furthest corner
             public double RipeFrom = double.NaN;        // since when the map has had something ripe to draw this leaf with (the drawing's clock; NaN: it has not)
             public long RipeSeen;                       // the last frame it was in view
+            public Node[] Round;                        // (directions) the eight leaves round it on its level, found when first asked for (RoundOf)
+            public long RoundFrame;                     // the frame RoundNearest was worked out in
+            public double RoundNearest;                 // the nearest cloud that may stand in the leaves round it, 1/m (NearestRound)
+            public long NearOnly;                       // (directions) the last frame the walk found all of its cloud nearer than the map begins: the near rays have it
         }
 
         // A photograph kept in the store.
@@ -139,12 +144,18 @@ namespace WeatherSurfaces
             public double WentX, WentY;         // how far the lattice has ridden with the wind, places
             public float LayX, LayY;
             public long Seen;                   // the last frame it was drawn
+            public long Born;                   // the frame it was taken in
             public double G, WindSpeed;         // width of its places (m; directions: radians x the reach), its wind's speed
             public long SunFrame;               // the frame the sun's angle since was worked out for
             public double SunDegrees;
             public Shot Was;                    // the photograph it replaces, while the new one comes in
             public double Interval;             // the time since the photograph before it of the same leaf (s; 0: none)
             public Vector3D[] Ends = new Vector3D[8];   // S3 and S1 at its four corners as PLACES (from the planet's middle): they ride with the photograph
+            // What the card found in it (Told, some frames after it was taken; directions only): how near the nearest cloud it holds stands and how far the furthest goes,
+            // both as 1/m from its camera, by the map's own share of them. NaN: not said yet. 0 and 0: it holds no cloud. Until the card has told (Untold), a photograph
+            // that replaces another goes by what that one held: it is of the same directions, a moment later.
+            public double Nearest = double.NaN, Furthest;
+            public bool Untold = true;
         }
 
         private readonly Dictionary<long, Node> _nodes = new Dictionary<long, Node>();
@@ -490,6 +501,7 @@ namespace WeatherSurfaces
                 PerfTrace.Put("tiles", "ball,directions,net,shots,empty,cut", BallLeaves, DirectionLeaves, NetLeaves,
                     ShotCount, Empty, _cut ? 1 : 0);
                 PerfTrace.Put("levels", "directions,net,detail,pace,stored,work", DirectionLevel, NetLevel, FineNow, Pace, Stored, work);
+                PerfTrace.Put("map_asks", "candidates,told_of,asked_work,took_work", _candidateCount, Known, Asked, Took);
             }
             SayIfLong(t0, t3);
         }
@@ -538,6 +550,11 @@ namespace WeatherSurfaces
             double perSecond = work / dt, waits = perSecond > 0 ? _backlog / perSecond : 1e9;
             double want = _fineAuto * Math.Sqrt(Math.Max(leaves / 900.0, Math.Min(waits / 0.33, 4)));
             want = Math.Max(0.35, Math.Min(2.8, want));
+            // (The directions come in whole levels, each of four times the leaves: where the next would be over the mark that the sum above keeps to, `fine` stops short of asking
+            // for it. Without this it went on to the next level whenever nothing was waiting, found 1,400 leaves there and came back, to and fro every second or two with all the
+            // photographs of a level asked for each time. While the camera moved that was hidden: every leaf was always waiting (Gone).)
+            if (_dirLevel >= 0 && BallLeaves + 4 * DirectionLeaves > 900)
+                want = Math.Max(want, Math.Min(2.8, 1.05 * Math.PI / 2 / Side / (_w * 0.8 * Math.Pow(2, _dirLevel + 0.14))));
             _fineAuto += Math.Max(-4 * step, Math.Min(8 * step, want - _fineAuto));
         }
 
@@ -692,7 +709,7 @@ namespace WeatherSurfaces
             {
                 double s3, s1;
                 EndsAt(n.N, out s3, out s1);
-                if (1.15 * Math.Max(Math.Max(WayOut(n.N), Math.Max(WayOut(n.C0), WayOut(n.C1))), Math.Max(WayOut(n.C2), WayOut(n.C3))) < s3) return;
+                if (1.15 * Math.Max(Math.Max(WayOut(n.N), Math.Max(WayOut(n.C0), WayOut(n.C1))), Math.Max(WayOut(n.C2), WayOut(n.C3))) < s3) { n.NearOnly = _frame; return; }
             }
             _want.Add(new Want { Key = key, Node = n, Dirs = true, Share = ShareDirs(n), Dist = Math.Max(5000, enter + 0.5 * (_top - _rp) + DirsReach()), C = 0 });
         }
@@ -773,7 +790,8 @@ namespace WeatherSurfaces
                 TileTravel(n, moved, t, out double x, out double y);
                 double offset = Math.Max(Math.Abs(x - s.LayX), Math.Abs(y - s.LayY));
                 slid = offset;
-                wrong = Math.Max(wrong, 8 * Math.Max(Math.Abs(x), Math.Abs(y)));
+                // (Aside of the leaf's own lines: of its middle's, and of its corners' by as much as they stand off it.)
+                wrong = Math.Max(wrong, Gone(s, n, t, x, y, across + n.Half * Math.Abs(along)));
             }
             else slid = (h * across / t + wind) / s.G;
             // Taken when the map began much nearer than it does now (the camera has sped up since): it holds cloud that goes by too fast to be shown from a photograph. Laid on all
@@ -793,11 +811,138 @@ namespace WeatherSurfaces
         }
 
 
+        private const int ToldLate = 6;     // frames: the near rays' counts are read four frames late (NearRays.Later), and a frame or two may be lost
+
+        // Whether what a photograph holds is known: told by the card, or for the first frames taken over from the photograph it replaced.
+        private bool Tells(Shot s) => !double.IsNaN(s.Nearest) && (!s.Untold || _frame - s.Born <= ToldLate);
+
+        /// <summary>(Checks.) True: a photograph of directions is as wrong as the camera has gone since, whatever it holds: 8 x the places, as it was until 21 December 2026.</summary>
+        public static bool TestGoneOld;
+
+        /// <summary>
+        /// How wrong a photograph of directions is for the way the camera has gone since it was taken, pixels. `x`, `y`: how far that is in places at the distance `t` its cloud is
+        /// reckoned at (TileTravel); `aside`: the same way, metres, as far as it lies across the leaf's lines.
+        ///
+        /// Until 21 December 2026 this was 8 x the places gone, whatever the photograph held: a third of a pixel after 0.044 of a place, which at the home base is 0.4 m, so every
+        /// step of a walk asked for all thousand leaves again and the map spent all it was given. But the drawing does not show a photograph where it was taken: it reads how far off
+        /// the cloud at a pixel stands (its middle distance) and looks the photograph up where THAT cloud stood (PSFar, MapHere). Cloud at that one distance is then shown where it
+        /// is. What is left wrong is what stands nearer or further than the distance the lookup went by: another body in front or behind on the same line, or the next place's
+        /// across an outline. Seen from where the camera is now it stands `aside` x (1/its distance - 1/the lookup's) off its true direction, and both distances lie between the
+        /// nearest and the furthest cloud in the photograph. So the photograph is at most
+        ///     aside x (1/nearest - 1/furthest) / w   pixels
+        /// wrong, and that is what the card tells of every photograph (Told): a deck seen from below, or a bank on the horizon, is all at nearly one distance and keeps for many
+        /// metres; a tower's outline before far cloud is as wrong as it was reckoned before, and is asked for as before.
+        /// The other thing that ends a photograph is its edge of four places: the lookup goes as far to the side as the NEAREST cloud slides, in this leaf or coming in from the
+        /// leaves round it, which may be many times what `x` and `y` say (they go by the reckoned distance). It is asked for when that comes within a place and a half of the
+        /// edge on the side the camera goes to (and when `x`, `y` themselves do, so that it is taken again before `good` falls).
+        /// Never more than it was: a photograph the card has not told of yet, or with cloud close by, is asked for exactly as before.
+        /// </summary>
+        private double Gone(Shot s, Node n, double t, double x, double y, double aside)
+        {
+            double was = 8 * Math.Max(Math.Abs(x), Math.Abs(y));
+            if (was <= Wanted || TestGoneOld) return was;
+            // (The card tells four frames late. Until it has, the photograph is not asked for again for the way gone: a tenth of a second at the most, as while it comes in.)
+            if (!Tells(s)) return double.IsNaN(s.Nearest) && _frame - s.Born <= ToldLate ? 0 : was;
+            double left = aside * (s.Nearest - s.Furthest) / _w;
+            if (left >= was) return was;
+            // (How many times further the nearest cloud slides than the reckoned: never less than as reckoned.)
+            double k = Math.Max(1, t * Math.Max(s.Nearest, NearestRound(s, n)));
+            double ahead = Math.Max(Math.Abs(x) * k - s.LayX * Math.Sign(x), Math.Abs(y) * k - s.LayY * Math.Sign(y));
+            double edge = 32 * Math.Max(0, Math.Min(1, (ahead - 2.5) / 1.5));
+            return Math.Min(was, Math.Max(left, edge));
+        }
+
+        // The nearest cloud that may come into a leaf of directions from the eight round it, 1/m: what the card told of their photographs if they are drawn now, else as near as
+        // the map begins at all (a little past S3, where its share of the cloud is still under a sixth: the photograph's own beginning, as far as its places are from the camera now).
+        private double NearestRound(Shot s, Node n)
+        {
+            if (n.RoundFrame == _frame) return n.RoundNearest;
+            double nearest = 0, begins = -1;
+            foreach (Node other in RoundOf(n))
+            {
+                if (other == null) continue;
+                Shot o = other.Shot;
+                if (o != null && Tells(o) && o.Seen >= _frame - 1) { nearest = Math.Max(nearest, o.Nearest); continue; }
+                if (other.NearOnly == _frame) continue;       // (nothing of the map's there: none of it can come in)
+                if (begins < 0)
+                {
+                    begins = 0;
+                    if (_v.Cut)
+                    {
+                        for (int i = 0; i < 8; i += 2) begins += (s.Ends[i] - _v.Camera).Length();
+                        begins *= 0.25 * 1.25;
+                    }
+                }
+                nearest = Math.Max(nearest, begins > 1 ? 1 / begins : 1);     // (no cut: cloud may stand at the camera)
+            }
+            n.RoundFrame = _frame;
+            return n.RoundNearest = nearest;
+        }
+
+        // The eight leaves round a leaf of directions on its own level (over the cube's edges too: the direction a leaf further on would have, and the leaf that holds it).
+        private Node[] RoundOf(Node n)
+        {
+            if (n.Round != null) return n.Round;
+            int f = FaceOf(n.Key), level = LevelOf(n.Key), x = XOf(n.Key), y = YOf(n.Key), side = 1 << level, k = 0;
+            var round = new Node[8];
+            for (int dy = -1; dy <= 1; dy++)
+                for (int dx = -1; dx <= 1; dx++)
+                {
+                    if (dx == 0 && dy == 0) continue;
+                    int nx = x + dx, ny = y + dy, nf = f;
+                    if (nx < 0 || ny < 0 || nx >= side || ny >= side) LeafOf(Way(f, level, nx + 0.5, ny + 0.5), level, out nf, out nx, out ny);
+                    long key = KeyOf(true, nf, level, nx, ny);
+                    round[k++] = key == n.Key ? null : NodeOf(key);
+                }
+            return n.Round = round;
+        }
+
+        // The photographs asked for in each of the last frames, by the number the drawing gives its frames: the card tells some frames late what it found in them.
+        private struct Batch { public long Frame; public int Count; public Shot[] Shots; }
+        private readonly Batch[] _asked = new Batch[8];
+        private readonly Shot[] _taken = new Shot[MostShots];
+        /// <summary>How many of the photographs of directions drawn in the last frame the card has told of, and how near the nearest cloud in them stands, 1/m (for the menu line and the checks).</summary>
+        public int Known;
+        public double KnownNearest;
+
+        /// <summary>After Plan, once a frame: notes which photographs this frame asked for under the drawing's own number of the frame (`walked` false: the card was not given them).</summary>
+        public void Kept(long frame, bool walked)
+        {
+            ref Batch a = ref _asked[(int)(frame & 7)];
+            if (a.Shots == null) a.Shots = new Shot[MostShots];
+            a.Frame = frame;
+            a.Count = walked ? ShotCount : 0;
+            Array.Copy(_taken, a.Shots, a.Count);
+        }
+
+        /// <summary>
+        /// What the card found in the photographs of the frame numbered `frame` (CSNear, words 64 on of its counts; three to a photograph, by its slot): the greatest 1000/first
+        /// distance of its places that hide anything (as a float's bits, 1/km), the greatest far end of them (2 x middle - first, metres, as a float's bits), and its tile + 1,
+        /// by which a count that belongs to another frame's photograph is told apart and left out.
+        /// </summary>
+        public void Told(long frame, uint[] words)
+        {
+            ref Batch a = ref _asked[(int)(frame & 7)];
+            if (a.Shots == null || a.Frame != frame) return;
+            for (int i = 0; i < a.Count; i++)
+            {
+                Shot s = a.Shots[i];
+                if (s == null || !DirsOf(s.Key) || words[3 * i + 2] != (uint)s.TileAt + 1) continue;
+                float near = new Bits { U = words[3 * i] }.F, far = new Bits { U = words[3 * i + 1] }.F;
+                if (!(near >= 0) || !(far >= 0) || float.IsInfinity(near) || float.IsInfinity(far)) continue;
+                s.Nearest = near * 0.001;
+                s.Furthest = far > 1 ? Math.Min(1.0 / far, s.Nearest) : 0;
+                s.Untold = false;
+            }
+            a.Count = 0;
+        }
+
         private void Choose(double work)
         {
             long q0 = Stopwatch.GetTimestamp();
             _cands.Clear();
-            int empty = 0, drawn = 0;
+            int empty = 0, drawn = 0, known = 0;
+            double knownNearest = 0;
             Asked = 0;
             _backlog = 0;
             for (int i = 0; i < _want.Count; i++)
@@ -811,6 +956,7 @@ namespace WeatherSurfaces
                 w.Own = own;
                 double good = 0, judged = 0;
                 if (own != null) judged = Judge(own, w.Node, w.Dirs, w.Dist, out good);
+                if (own != null && w.Dirs && !w.Net && !own.Untold) { known++; knownNearest = Math.Max(knownNearest, own.Nearest); }
                 w.Good = good;
                 _want[i] = w;
                 if (good > 0) wrong = judged;
@@ -831,7 +977,10 @@ namespace WeatherSurfaces
                     if (wrong >= 64) up = 99;
                 }
                 if (!w.Net) { drawn++; if (up >= 2) empty++; }
-                if (wrong <= Wanted) continue;
+                // (The net's places are eight times as wide as a leaf's, and it is never laid as it is (Record: an ancestor more than a level coarser is not ripe): it is asked
+                // for when it is as wrong by its own places as a leaf by its. It used to be asked for like a leaf and got only what the leaves left over, which was nothing
+                // while the camera moved; now that the leaves leave much over (Gone), it would have taken four photographs a frame that nobody sees.)
+                if (wrong <= (w.Net ? NetWanted : Wanted)) continue;
                 // Replacing a tile again during the blend drops its older image
                 // immediately. Finish the current fade while the tile is usable.
                 if (good >= 1 && own.Was != null && _v.Time - own.Taken < ComeIn) continue;
@@ -852,6 +1001,8 @@ namespace WeatherSurfaces
                 }
             }
             Empty = drawn > 0 ? empty / (double)drawn : 0;
+            Known = known;
+            KnownNearest = knownNearest;
             long q1 = Stopwatch.GetTimestamp();
             // Sorted: by share x wrongness, then the older, then the lower key. No chance anywhere.
             // One plain number for each, sorted by the framework's own fast sort of numbers: the order (as a float's bits,
@@ -931,7 +1082,7 @@ namespace WeatherSurfaces
             int tile = NewTile();
             if (tile < 0) return;
             Shot old = c.Node.Shot;
-            var s = new Shot { Key = c.Key, Node = c.Node, TileAt = tile, Taken = _v.Time, Ck = _v.Camera, Sun = _v.Sun, Seen = _frame };
+            var s = new Shot { Key = c.Key, Node = c.Node, TileAt = tile, Taken = _v.Time, Ck = _v.Camera, Sun = _v.Sun, Seen = _frame, Born = _frame };
             s.FlatFrom = _v.FlatFrom;
             s.Weather = _weather;
             if (_v.Air != null && _v.Air.Weather)
@@ -954,7 +1105,7 @@ namespace WeatherSurfaces
                 if (old.Was != null) { Free(old.Was); old.Was = null; }
             }
             else if (old != null) { if (old.Was != null) { Free(old.Was); old.Was = null; } Free(old); }
-            if (old != null) s.Interval = _v.Time - old.Taken;
+            if (old != null) { s.Interval = _v.Time - old.Taken; s.Nearest = old.Nearest; s.Furthest = old.Furthest; }
             Corners(s, c.Node, c.Dirs);
             s.LayX = (float)(s.WentX - Math.Round(s.WentX));
             s.LayY = (float)(s.WentY - Math.Round(s.WentY));
@@ -963,6 +1114,7 @@ namespace WeatherSurfaces
             c.Node.Shot = s;
             var ask = new ShotAsk { Key = c.Key, Slot = ShotCount, Work = cost, Wrong = c.Wrong };
             Record(ref ask.Record, c.Key, c.Node, s, 1f, 0);
+            _taken[ShotCount] = s;
             Shots[ShotCount++] = ask;
         }
 
@@ -1595,8 +1747,231 @@ namespace WeatherSurfaces
                 !CloudMaps.CanReuseFine(6, true, double.NaN, 1.0, 0f, 3200f),
                 "changed inputs, old maps, clock jumps and fast weather keep the fine rebuild");
 
+            GoneCheck(Must, said);
+
             said.Add(faults == 0 ? "MAP PLAN CHECK PASSED" : "MAP PLAN CHECK FAILED (" + faults + ")");
             return said.ToArray();
+        }
+
+        // ---------------------------------------------------------------- the checks of Gone (21 December 2026)
+
+        /// <summary>
+        /// (Checks.) The drawing's own lookup (PSFar and MapHere of CloudDrawMap.hlsl) done in doubles on a made-up sky, in the plane through the photograph's camera, the
+        /// camera now and the leaf's middle. `depth`: how far off the cloud stands at each of a tile's 72 places, seen from the photograph's camera (m). The camera has gone
+        /// `aside` metres across the leaf's middle line and `along` metres along it. For every quarter of a pixel of the leaf: the middle distance is read at the pixel's own
+        /// place, the photograph is looked up where cloud at that distance on the pixel's line stood, and what it holds there is put on the screen at the pixel. Returns how
+        /// far, in pixels of `w` radians, the worst of what is put stands from the direction it is truly in now. `bound`: what Gone says of it. `edge`: how many places past
+        /// the tile's last whole place a lookup went (under nothing: none did).
+        /// </summary>
+        internal static double GoneModel(double[] depth, double placeAngle, double aside, double along, double w, out double bound, out double edge)
+        {
+            double Depth(double p)
+            {
+                p = Math.Max(0.5, Math.Min(Tile - 0.5, p)) - 0.5;
+                int i = Math.Min((int)p, Tile - 2);
+                return depth[i] + (depth[i + 1] - depth[i]) * (p - i);
+            }
+            double nearest = double.MaxValue, furthest = 0, worst = 0;
+            foreach (double d in depth) { nearest = Math.Min(nearest, d); furthest = Math.Max(furthest, d); }
+            // (As Judge gives it to Gone: across the middle's line, and across the corners' by as much as they stand off it.)
+            bound = (Math.Abs(aside) + 0.5 * Tile * placeAngle * Math.Abs(along)) * (1 / nearest - 1 / furthest) / w;
+            edge = double.NegativeInfinity;
+            for (double p = Edge; p <= Edge + Side; p += 0.25 * w / placeAngle)
+            {
+                double pixel = (p - 0.5 * Tile) * placeAngle, s = Depth(p);
+                double q = 0.5 * Tile + Math.Atan2(aside + s * Math.Sin(pixel), along + s * Math.Cos(pixel)) / placeAngle;
+                edge = Math.Max(edge, Math.Max(0.5 - q, q - (Tile - 0.5)));
+                double there = (Math.Max(0.5, Math.Min(Tile - 0.5, q)) - 0.5 * Tile) * placeAngle, d = Depth(q);
+                double truly = Math.Atan2(d * Math.Sin(there) - aside, d * Math.Cos(there) - along);
+                worst = Math.Max(worst, Math.Abs(truly - pixel) / w);
+            }
+            return worst;
+        }
+
+        private static void GoneCheck(Action<bool, string> Must, List<string> said)
+        {
+            var ci = CultureInfo.InvariantCulture;
+            // The owner's window: 3840 x 2160, 70 degrees down; directions at level 5.
+            double w = 2 * Math.Tan(35 * Math.PI / 180) / 2160, pa = Math.PI / 2 / (Side * 32.0);
+            var rnd = new Random(21);
+            // (1) What is left wrong after the drawing's own lookup is never more than Gone says, on skies of four kinds; and how much it is.
+            var skies = new List<KeyValuePair<string, double[]>>();
+            double[] Sky(Func<int, double> at) { var d = new double[Tile]; for (int i = 0; i < Tile; i++) d[i] = at(i); return d; }
+            skies.Add(new KeyValuePair<string, double[]>("a deck 700 m up seen from below, 10 degrees up", Sky(i => 700 / Math.Sin(10 * Math.PI / 180 + (i + 0.5 - 0.5 * Tile) * pa))));
+            skies.Add(new KeyValuePair<string, double[]>("the same deck 30 degrees up", Sky(i => 700 / Math.Sin(30 * Math.PI / 180 + (i + 0.5 - 0.5 * Tile) * pa))));
+            skies.Add(new KeyValuePair<string, double[]>("a lumpy bank 9 km off", Sky(i => 9000 + 150 * Math.Sin(i * 0.9) + 80 * Math.Sin(i * 2.3 + 1))));
+            skies.Add(new KeyValuePair<string, double[]>("a tower 1.5 km off before a bank at 12 km", Sky(i => i >= 26 && i < 44 ? 1500 + 3 * (i - 26) : 12000)));
+            skies.Add(new KeyValuePair<string, double[]>("bodies at random, 1.2 to 30 km", null));
+            bool within = true, deckKeeps = true, towerAsked = true;
+            foreach (var sky in skies)
+            {
+                double worstShare = 0, atOld = 0, atNew = 0, metres = 0;
+                for (int n = 0; n < (sky.Value == null ? 400 : 1); n++)
+                {
+                    double[] depth = sky.Value;
+                    if (depth == null)
+                    {
+                        depth = new double[Tile];
+                        double here = 1200 * Math.Pow(25, rnd.NextDouble());
+                        for (int i = 0; i < Tile; i++) { if (rnd.Next(9) == 0) here = 1200 * Math.Pow(25, rnd.NextDouble()); depth[i] = here * (1 + 0.01 * rnd.NextDouble()); }
+                    }
+                    foreach (double gone in new[] { 0.1, 0.4, 1, 2.5, 6, 15, 40 })
+                        foreach (double turn in new[] { 0.0, 0.5, 1.0, -0.7 })
+                        {
+                            double aside = gone * Math.Cos(turn * Math.PI / 2), along = gone * Math.Sin(turn * Math.PI / 2);
+                            double left = GoneModel(depth, pa, aside, along, w, out double bound, out double edge);
+                            // (Only while no lookup has left the tile: past that the photograph is asked for by its edge, below.)
+                            if (edge > 0) continue;
+                            if (left > bound * 1.02 + 0.004) within = false;
+                            if (bound > 0.05) worstShare = Math.Max(worstShare, left / bound);
+                        }
+                    // How far the camera may go aside before Gone asks for it (a third of a pixel), and what is truly wrong then; and what was wrong when it was asked for before (0.044 of a place at 7.3 km: 0.25 m).
+                    double near = double.MaxValue, far = 0;
+                    foreach (double d in depth) { near = Math.Min(near, d); far = Math.Max(far, d); }
+                    // (By what is left wrong, or by the nearest cloud's slide coming within a place and a half of the edge: whichever is first.)
+                    metres = Math.Min(Wanted * w / (1 / near - 1 / far), (2.5 + 1.5 * Wanted / 32) * pa * near);
+                    atNew = Math.Max(atNew, GoneModel(depth, pa, metres, 0, w, out _, out _));
+                    atOld = Math.Max(atOld, GoneModel(depth, pa, Wanted / 8 * pa * 7280, 0, w, out _, out _));
+                }
+                said.Add(string.Format(ci, "         {0}: asked for after {1:0.00} m aside ({2:0.00} m before), {3:0.000} px truly wrong then ({4:0.000} before); at most {5:0.00} of what Gone says",
+                    sky.Key, metres, Wanted / 8 * pa * 7280, atNew, atOld, worstShare));
+                if (atNew > Wanted * 1.02) within = false;
+                if (sky.Key.StartsWith("a deck") && metres < 1.0) deckKeeps = false;
+                if (sky.Key.StartsWith("a tower") && metres > 0.45) towerAsked = false;
+            }
+            Must(within, "what the drawing's lookup leaves wrong is never more than Gone reckons, and under a third of a pixel when the photograph is asked for");
+            Must(deckKeeps && towerAsked, "a deck from below keeps for over a metre of walking; a tower before far cloud is asked for as soon as before");
+
+            // (2) The edge: while the nearest cloud has slid less than 3.5 places on, no lookup leaves the tile; Gone asks before that (from 2.5).
+            {
+                double[] deck = skies[1].Value;
+                double nearest = double.MaxValue;
+                foreach (double d in deck) nearest = Math.Min(nearest, d);
+                GoneModel(deck, pa, 3.4 * pa * nearest, 0, w, out _, out double inside);
+                GoneModel(deck, pa, 4.3 * pa * nearest, 0, w, out _, out double outside);
+                Must(inside <= 0 && outside > 0, string.Format(ci, "the lookup stays in the tile while the nearest cloud has slid 3.4 places ({0:0.00}), and leaves it at 4.3 ({1:0.00})", inside, outside));
+            }
+
+            // (3) Judge itself, at the owner's window from under the ball: a photograph of a far bank is left alone after 0.45 m (it was asked for), one with a tower before far
+            // cloud is asked for as before, one the card has not told of exactly as before, and all of them once the nearest cloud nears the edge.
+            {
+                View v = StockView(-840, 4, 0, true);
+                v.Width = 3840; v.Height = 2160; v.TanX = v.TanY * v.Width / v.Height;
+                v.Moving = Vector3D.Zero; v.Rate = 0; v.WeatherTime = 50;
+                var plan = new MapPlan { _v = v, _rp = v.Low + 0.2 * v.Depth, _top = v.Low + v.Depth, _r = v.Camera.Length(), _w = 2 * v.TanY / v.Height, _weather = 50, _frame = 9 };
+                LeafOf(Vector3D.Normalize(v.Ahead + v.Upward * 0.05), 5, out int face, out int lx, out int ly);
+                Node leaf = plan.NodeOf(KeyOf(true, face, 5, lx, ly));
+                const double dist = 7280;
+                Shot Photo(double nearest, double furthest)
+                {
+                    var s = new Shot { Key = leaf.Key, Node = leaf, Ck = v.Camera, Sun = v.Sun, Weather = 50, G = leaf.PlaceAngle * dist, Nearest = nearest, Furthest = furthest, Untold = double.IsNaN(nearest) };
+                    plan.Corners(s, leaf, true);
+                    return s;
+                }
+                foreach (Node other in plan.RoundOf(leaf)) other.Shot = new Shot { Key = other.Key, Node = other, Nearest = 1 / 9000.0, Seen = 9, Untold = false };
+                Vector3D aside = Vector3D.Normalize(Vector3D.Cross(leaf.N, v.Camera));
+                double Wrong(Shot s, double metres, bool old)
+                {
+                    plan._v.Camera = v.Camera + aside * metres;
+                    plan._frame++;      // (the leaves round it are asked again)
+                    foreach (Node other in plan.RoundOf(leaf)) if (other.Shot != null) other.Shot.Seen = plan._frame;
+                    TestGoneOld = old;
+                    try { return plan.Judge(s, leaf, true, dist, out _); }
+                    finally { TestGoneOld = false; plan._v.Camera = v.Camera; }
+                }
+                Shot bank = Photo(1 / 9000.0, 1 / 10500.0), tower = Photo(1 / 1500.0, 1 / 20000.0), untold = Photo(double.NaN, 0), none = Photo(0, 0);
+                double bankNew = Wrong(bank, 0.45, false), bankOld = Wrong(bank, 0.45, true), towerNew = Wrong(tower, 0.45, false), towerOld = Wrong(tower, 0.45, true);
+                Must(bankOld > Wanted && bankNew <= Wanted && Wrong(none, 0.45, false) <= Wanted,
+                    string.Format(ci, "0.45 m aside: a far bank's photograph is left alone ({0:0.000} px wrong; it was asked for at {1:0.000})", bankNew, bankOld));
+                Must(towerNew > Wanted && towerNew <= towerOld && Wrong(untold, 0.45, false) == Wrong(untold, 0.45, true) && Wrong(untold, 0.45, true) == bankOld,
+                    string.Format(ci, "0.45 m aside: a tower before far cloud is still asked for ({0:0.000} px, {1:0.000} before), and a photograph not told of as before", towerNew, towerOld));
+                // (The bank 9 km off slides 2.5 places after 17 m; what is 7.3 km off as reckoned after 14 m.)
+                Must(Wrong(bank, 12, false) <= Wanted && Wrong(bank, 19, false) > 2 && Wrong(none, 12, false) <= Wanted && Wrong(none, 19, false) > 2,
+                    string.Format(ci, "a far bank's photograph is asked for when its cloud nears the tile's edge: {0:0.000} px wrong after 12 m, {1:0.0} after 19 m", Wrong(bank, 12, false), Wrong(bank, 19, false)));
+                // (Cloud 1.2 km off in a leaf beside it comes over the edge six times sooner.)
+                plan.RoundOf(leaf)[3].Shot.Nearest = 1 / 1200.0;
+                double beside = Wrong(bank, 4, false);
+                plan.RoundOf(leaf)[3].Shot = null;
+                Must(beside > 2 && Wrong(bank, 0.45, false) <= Wanted && Wrong(bank, 4, false) > Wanted,
+                    string.Format(ci, "near cloud in the leaf beside it, or a leaf beside it with no photograph, ends it sooner ({0:0.0} px after 4 m)", beside));
+            }
+
+            // (4) The plan under a deck at the owner's window, the weather's clock stopped, walking: photographs a frame as it was and as it is.
+            foreach (double deck in new[] { 700.0, 2500.0 })
+                foreach (double speed in new[] { 2.0, 5.0 })
+                    foreach (bool sideways in new[] { true, false })
+                    {
+                        if (deck > 700 && (speed < 5 || !sideways)) continue;
+                        double before = GoneWalk(speed, sideways, deck, true, false, out double emptyBefore, out _, out double msBefore), after = GoneWalk(speed, sideways, deck, false, false, out double emptyAfter, out int told, out double msAfter);
+                        double towers = GoneWalk(speed, sideways, deck, false, true, out _, out _);
+                        Must(after <= 0.4 * before && emptyAfter <= emptyBefore + 0.001 && towers >= 0.9 * before && told > 300,
+                            string.Format(ci, "walking {0:0} m/s {1} under a deck {8:0} m up, 3840 x 2160, clock stopped: {2:0.0} photographs a frame (it was {3:0.0}); with towers before far cloud everywhere {4:0.0}; empty {5:0.000} ({6:0.000}); {7} told of; the plan {9:0.00} ms a frame ({10:0.00})",
+                                speed, sideways ? "sideways" : "ahead", after, before, towers, emptyAfter, emptyBefore, told, deck, msAfter, msBefore));
+                    }
+        }
+
+        // (Checks.) Ten seconds of walking under a deck `deckUp` metres over the camera, the weather's clock stopped; the card's answers are made up here from the deck's own
+        // distances (or, `towers`, a body 1.3 times as far as the map begins in every photograph, before cloud 30 km off) and told five frames late, as in the game.
+        // Returns the photographs a frame over the last four seconds.
+        private static double GoneWalk(double speed, bool sideways, double deckUp, bool old, bool towers, out double empty, out int told) => GoneWalk(speed, sideways, deckUp, old, towers, out empty, out told, out _);
+
+        private static double GoneWalk(double speed, bool sideways, double deckUp, bool old, bool towers, out double empty, out int told, out double planMs)
+        {
+            TestGoneOld = old;
+            try
+            {
+                var plan = new MapPlan();
+                View at = StockView(-840, 4, 0, true);
+                Vector3D up = Vector3D.Normalize(at.Camera), east = Vector3D.Normalize(Vector3D.Cross(at.Ahead, up)), north = Vector3D.Cross(up, east);
+                Vector3D way = sideways ? east : north, start = at.Camera;
+                double deck = start.Length() + deckUp;
+                var late = new Queue<KeyValuePair<long, uint[]>>();
+                int shots = 0;
+                long ticks = 0;
+                empty = 0;
+                for (int frame = 0; frame < 600; frame++)
+                {
+                    View v = at;
+                    v.Width = 3840; v.Height = 2160; v.TanX = v.TanY * v.Width / v.Height;
+                    v.Time = frame / 60.0; v.WeatherTime = 50; v.Rate = 0;
+                    v.Camera = start + way * (speed * v.Time);
+                    v.Moving = way * speed;
+                    if (late.Count > 4) { var answer = late.Dequeue(); plan.Told(answer.Key, answer.Value); }
+                    // (What takes 23 photographs a frame: as many as were taken walking at the home base, 21 December 2026.)
+                    plan.Plan(v, 23 * Cost(7280) + 1);
+                    plan.Kept(frame, true);
+                    var words = new uint[3 * MostShots];
+                    for (int i = 0; i < plan.ShotCount; i++)
+                    {
+                        long key = plan.Shots[i].Key;
+                        words[3 * i + 2] = plan.Shots[i].Record.TileAt + 1;
+                        if (!DirsOf(key)) continue;
+                        // Where the lines of the tile's corners (with its edge) and middle meet the deck from the camera; none where they go down.
+                        double nearest = double.MaxValue, furthest = 0, r = v.Camera.Length();
+                        Vector3D here = v.Camera / r;
+                        for (int c = 0; c < 5; c++)
+                        {
+                            Vector3D d = Way(FaceOf(key), LevelOf(key), XOf(key) + (c == 4 ? 0.5 : (c & 1) * 1.125 - 0.0625), YOf(key) + (c == 4 ? 0.5 : (c >> 1) * 1.125 - 0.0625));
+                            double b = Vector3D.Dot(here, d) * r, t = -b + Math.Sqrt(Math.Max(0, b * b - r * r + deck * deck));
+                            if (b <= 0) { nearest = double.MaxValue; furthest = 0; break; }
+                            nearest = Math.Min(nearest, t); furthest = Math.Max(furthest, t + 200);
+                        }
+                        Ends(v.Camera, Way(FaceOf(key), LevelOf(key), XOf(key) + 0.5, YOf(key) + 0.5), plan._rp, plan._w, v.Moving, plan.Pace, v.Rate, v.Slide, v.Fixed, out double s3, out double s1);
+                        if (furthest <= s3) continue;       // (all of it nearer than the map begins: the photograph holds nothing)
+                        nearest = Math.Max(nearest, 0.8 * s1);
+                        if (towers) { nearest = 1.3 * s3; furthest = 30000; }
+                        furthest = Math.Max(furthest, nearest);
+                        words[3 * i] = new Bits { F = (float)(1000 / nearest) }.U;
+                        words[3 * i + 1] = new Bits { F = (float)furthest }.U;
+                    }
+                    late.Enqueue(new KeyValuePair<long, uint[]>(frame, words));
+                    if (frame >= 360) { shots += plan.ShotCount; empty = Math.Max(empty, plan.Empty); ticks += plan._walkTicks + plan._chooseTicks + plan._recordsTicks; }
+                }
+                told = plan.Known;
+                planMs = ticks * 1000.0 / Stopwatch.Frequency / 240.0;
+                return shots / 240.0;
+            }
+            finally { TestGoneOld = false; }
         }
 
         // The stock planet (low ground 60 km, weather 5,700 m deep), the owner's window, a camera at a height flying north at 300 m/s.

@@ -210,6 +210,7 @@ namespace WeatherSurfaces
                     mapWork = TestDrawWork;
                 // (The plan reckons a photograph's cost by its distance alone; what they really cost is counted, some frames late.)
                 _mapOn = WeatherState.DrawShow != 4 && MapPlan(ref f, mapWork / _mapDearer);
+                _map?.Plan.Kept(_frames, _mapOn);
                 MapTook[(int)(_frames++ % MapTook.Length)] = _mapOn ? _map.Plan.Took : 0.0;
 
                 // b8: the cut's numbers for every shader of the new drawing.
@@ -300,6 +301,8 @@ namespace WeatherSurfaces
                     _nearWork = _nearWork <= 0.0 ? near : _nearWork + (near - _nearWork) * 0.25;
                     _mapWork = _mapWork <= 0.0 ? map : _mapWork + (map - _mapWork) * 0.25;
                     double took = MapTook[(int)((_frames + MapTook.Length - (_nearRays.Waits ? 1 : NearRays.Later)) % MapTook.Length)];
+                    // (And what that frame's photographs hold: by that the plan knows how long each keeps while the camera goes on.)
+                    _map?.Plan.Told(_frames - (_nearRays.Waits ? 1 : NearRays.Later), _nearRays.MapSeen);
                     if (took > 0.0 && map > 0.0)
                         _mapDearer += (Math.Min(Math.Max(map / took, 0.5), 2.5) - _mapDearer) * 0.1;
                     double over = _nearWork / Math.Max(lid - (_mapOn ? _mapWork : 0.0), lid / 4.0);
