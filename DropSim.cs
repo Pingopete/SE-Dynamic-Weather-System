@@ -297,12 +297,16 @@ namespace WeatherSurfaces
         private static Device _device;
         private static DeviceContext _context;
         private static SamplerState _sampler;
-        // Avoid asking the driver to rename the maximum-size allocation twice
-        // per frame. Three ordinary uploads per set, plus the full cold path.
-        private const int StreamCount = 3, Ordinary = 49152, VisorCount = 16384;
-        private static readonly Buffer[] Flats = new Buffer[2 * StreamCount], Streams = new Buffer[2 * StreamCount];
-        private static int _glassSlot, _visorSlot;
-        private static Buffer _large;
+        // Instances go up in pieces of at most `Ordinary`, each into the next buffer of one ring that every frame uses, so a map that begins (some
+        // 150,000 instances) needs no buffer of its own. (A maximum-size buffer used only then stalled the drawing thread for up to 56 ms in its copy:
+        // flight 193502, 12 times in 113 s. The 3,638 ordinary uploads of that flight never took over 4.1 ms.) A small visor frame keeps its own.
+        // Ring: enough that a frame of the largest size (MaxInstances, four pieces) for both sets never writes one buffer twice.
+        private const int StreamCount = 3, Ordinary = 49152, VisorCount = 16384, Ring = 8;
+        private static readonly Buffer[] Flats = new Buffer[2 * StreamCount], Streams = new Buffer[Ring + StreamCount];
+        private static int _glassSlot, _visorSlot, _ringSlot;
+        // Per piece of this frame's instances: the buffer it went into. Draw picks the piece an instance range lies in.
+        private static readonly Buffer[] Pieces = new Buffer[(MaxInstances + Ordinary - 1) / Ordinary];
+        private static int _pieceSize, _bound;
         private static VertexShader _vsFlat, _vsDrop;
         private static PixelShader _psMoving, _psSitting, _psRub, _psFlat;
         private static InputLayout _flatLayout, _dropLayout;
@@ -701,10 +705,24 @@ float4 PSRub(DropOut i) : SV_Target
             if (grid) _glassSlot = (_glassSlot + 1) % StreamCount;
             else _visorSlot = (_visorSlot + 1) % StreamCount;
             Buffer flat = Flats[slot];
-            bool large = _drawn > (grid ? Ordinary : VisorCount);
-            Buffer instances = large ? _large : Streams[slot];
-            Upload(flat, Flat, _flatUsed * sizeof(Vertex), "flat", slot);
-            Upload(instances, Instances, _drawn * sizeof(Instance), "instances", large ? -1 : slot);
+            Upload(flat, Flat, 0, _flatUsed * sizeof(Vertex), "flat", slot);
+            if (!grid && _drawn <= VisorCount)
+            {
+                _pieceSize = VisorCount;
+                Pieces[0] = Streams[Ring + slot - StreamCount];
+                Upload(Pieces[0], Instances, 0, _drawn * sizeof(Instance), "instances", slot);
+            }
+            else
+            {
+                _pieceSize = Ordinary;
+                for (int first = 0, piece = 0; first < _drawn; first += Ordinary, piece++)
+                {
+                    int ring = _ringSlot;
+                    _ringSlot = (_ringSlot + 1) % Ring;
+                    Pieces[piece] = Streams[ring];
+                    Upload(Pieces[piece], Instances, first, Math.Min(Ordinary, _drawn - first) * sizeof(Instance), "instances", ring);
+                }
+            }
             PerfTrace.Leg(ref step, grid ? "windows: buffers" : "visor: water buffers");
 
             GpuTime.Open(_context);
@@ -738,7 +756,7 @@ float4 PSRub(DropOut i) : SV_Target
                 }
 
                 _context.InputAssembler.InputLayout = _dropLayout;
-                _context.InputAssembler.SetVertexBuffers(0, new VertexBufferBinding(instances, sizeof(Instance), 0));
+                _bound = -1;
                 _context.VertexShader.Set(_vsDrop);
 
                 // Moving drops rub out the sitting water under them; then the sitting drops looked
@@ -764,7 +782,19 @@ float4 PSRub(DropOut i) : SV_Target
 
             _context.PixelShader.Set(shader);
             _context.OutputMerger.SetBlendState(blend);
-            _context.DrawInstanced(6, count, 0, first);
+            // A range across the end of a piece is drawn as two, one after the other with the same state: the same order of drops, the same picture.
+            while (count > 0)
+            {
+                int piece = first / _pieceSize, at = first - piece * _pieceSize, take = Math.Min(count, _pieceSize - at);
+                if (piece != _bound)
+                {
+                    _context.InputAssembler.SetVertexBuffers(0, new VertexBufferBinding(Pieces[piece], sizeof(Instance), 0));
+                    _bound = piece;
+                }
+                _context.DrawInstanced(6, take, 0, at);
+                first += take;
+                count -= take;
+            }
         }
 
         // The map repeats, so a drop that reaches over an edge of it must be drawn at the far edge as well: those few are listed again there. (Every
@@ -1705,7 +1735,7 @@ float4 PSRub(DropOut i) : SV_Target
                 Quad(ref used, Math.Max(0f, u0 - su), Math.Max(0f, w0 - sw), Math.Min(1f, u1 - su), Math.Min(1f, w1 - sw), 0f, 0f, 0f, 0f);
         }
 
-        private static void Upload<T>(Buffer buffer, T[] data, int bytes, string kind, int slot) where T : unmanaged
+        private static void Upload<T>(Buffer buffer, T[] data, int first, int bytes, string kind, int slot) where T : unmanaged
         {
             if (bytes == 0) return;
             bool trace = PerfTrace.On;
@@ -1715,7 +1745,7 @@ float4 PSRub(DropOut i) : SV_Target
             {
                 if (trace) mapped = Perf.Now();
                 fixed (T* from = data)
-                    System.Buffer.MemoryCopy(from, (void*)box.DataPointer, bytes, bytes);
+                    System.Buffer.MemoryCopy(from + first, (void*)box.DataPointer, bytes, bytes);
                 if (trace) copied = Perf.Now();
             }
             finally { _context.UnmapSubresource(buffer, 0); }
@@ -1776,16 +1806,15 @@ float4 PSRub(DropOut i) : SV_Target
                 MaximumLod = float.MaxValue,
             });
 
-            for (int i = 0; i < Streams.Length; i++)
-            {
+            for (int i = 0; i < Flats.Length; i++)
                 Flats[i] = GpuMemory.Made(new Buffer(device, new BufferDescription(
                     MaxFlat * sizeof(Vertex), ResourceUsage.Dynamic, BindFlags.VertexBuffer, CpuAccessFlags.Write, ResourceOptionFlags.None, 0)), "DropSim.flatBuffer");
-                int count = i < StreamCount ? Ordinary : VisorCount;
+            for (int i = 0; i < Streams.Length; i++)
+            {
+                int count = i < Ring ? Ordinary : VisorCount;
                 Streams[i] = GpuMemory.Made(new Buffer(device, new BufferDescription(
                     count * sizeof(Instance), ResourceUsage.Dynamic, BindFlags.VertexBuffer, CpuAccessFlags.Write, ResourceOptionFlags.None, 0)), "DropSim.stream");
             }
-            _large = GpuMemory.Made(new Buffer(device, new BufferDescription(
-                MaxInstances * sizeof(Instance), ResourceUsage.Dynamic, BindFlags.VertexBuffer, CpuAccessFlags.Write, ResourceOptionFlags.None, 0)), "DropSim.instanceBuffer");
 
             using (ShaderBin.Built vsFlat = ShaderBin.Compile(ShaderSource, "VSFlat", "vs_5_0"))
             using (ShaderBin.Built vsDrop = ShaderBin.Compile(ShaderSource, "VSDrop", "vs_5_0"))
@@ -1904,12 +1933,11 @@ float4 PSRub(DropOut i) : SV_Target
             ReleaseMaps(_visor);
             if (_set != _main && _set != _visor) ReleaseMaps(_set);
             Dispose(ref _sampler);
-            for (int i = 0; i < Streams.Length; i++)
-            {
+            for (int i = 0; i < Flats.Length; i++)
                 Dispose(ref Flats[i]);
+            for (int i = 0; i < Streams.Length; i++)
                 Dispose(ref Streams[i]);
-            }
-            Dispose(ref _large);
+            Array.Clear(Pieces, 0, Pieces.Length);
             Dispose(ref _vsFlat);
             Dispose(ref _vsDrop);
             Dispose(ref _psMoving);
