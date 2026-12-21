@@ -29,7 +29,7 @@ namespace WeatherSurfaces
     internal static partial class FallShadow
     {
         /// <summary>The slots it sits in, in the sky's shaders and the game's alike. The game uses constants 0 to 7 and textures up to 29. Must match FallShadow.hlsl.</summary>
-        public const int ConstantSlot = 11, BlocksSlot = 84, GroundSlot = 85;
+        public const int ConstantSlot = 11, BlocksSlot = 84, GroundSlot = 85, PathsSlot = 86;
 
         /// <summary>The ways of falling: that of what is falling now, gusts and all, a slow mean of it, and straight down. Must match FALL_NOW, FALL_LASTING and FALL_STRAIGHT.</summary>
         public const int Falling = 0, Lasting = 1, Straight = 2, Ways = 3;
@@ -58,6 +58,7 @@ namespace WeatherSurfaces
             public double Size;                     // metres to a cell
             public Vector3I Min, Dims;
             public int AtX;                         // where it starts in the picture
+            public ushort[] Paths;                   // six directional bounds in local cells, null until RainPaths finishes
             public Vector3 Velocity;
             public Vector3 Slowly;                  // a slow mean of that while something falls: how it stood to what a fall has left on it
             public float Stands;                    // how long it has stood where it stands: 0 under way or just come to rest, 1 a minute and a half and more
@@ -262,7 +263,11 @@ namespace WeatherSurfaces
         private static readonly Vector4[] Numbers = new Vector4[Vectors];
         private static readonly State Mine = new State();
         private static Buffer _constants;
-        private static Texture3D _blocks;
+        private static Texture3D _blocks, _paths;
+        private static ShaderResourceView _pathsView;
+        private static readonly ushort[][] SentPaths = new ushort[RainStops.Most][];
+        private static readonly int[] SentPathsAt = new int[RainStops.Most];
+        private static bool _pathsFailed;
         private static Texture2D _ground;
         private static ShaderResourceView _blocksView, _groundView;
         private static Blocks _sentBlocks;
@@ -357,6 +362,19 @@ namespace WeatherSurfaces
             GridsNow = grids;
             GroundNow = ground;
             Lay(Numbers, state, grids, ground);
+            if (grids > 0 && !_pathsFailed)
+            {
+                try
+                {
+                    Numbers[1 + Lasting].W = SendPaths(device, context, state);
+                }
+                catch (Exception ex)
+                {
+                    _pathsFailed = true;
+                    ReleasePaths();
+                    Plugin.Log("Rain path cache unavailable. Using full traces. " + ex.Message);
+                }
+            }
             if (_constants == null)
                 _constants = GpuMemory.Made(new Buffer(device, new BufferDescription(Vectors * 16, ResourceUsage.Default, BindFlags.ConstantBuffer, CpuAccessFlags.None, ResourceOptionFlags.None, 0)), "FallShadow.constants");
             context.UpdateSubresource(Numbers, _constants);
@@ -475,6 +493,7 @@ namespace WeatherSurfaces
             stage.SetConstantBuffer(ConstantSlot, _constants);
             stage.SetShaderResource(BlocksSlot, _blocksView);
             stage.SetShaderResource(GroundSlot, _groundView);
+            stage.SetShaderResource(PathsSlot, _pathsView);
         }
 
         public static void Unbind(CommonShaderStage stage)
@@ -482,10 +501,62 @@ namespace WeatherSurfaces
             stage.SetConstantBuffer(ConstantSlot, null);
             stage.SetShaderResource(BlocksSlot, null);
             stage.SetShaderResource(GroundSlot, null);
+            stage.SetShaderResource(PathsSlot, null);
+        }
+
+        // Never read a previous occupant's bounds, including while a door change is
+        // being processed. The validity mask and block picture go up in the same frame.
+        private static unsafe int SendPaths(Device device, DeviceContext context, State state)
+        {
+            int mask = 0;
+            for (int n = 0; n < state.Count; n++)
+            {
+                ref Grid g = ref state.Grids[n];
+                if (g.Paths == null)
+                {
+                    SentPaths[n] = null;
+                    continue;
+                }
+
+                if (_paths == null)
+                {
+                    var desc = _blocks.Description;
+                    desc.Format = Format.R16_UInt;
+                    _paths = GpuMemory.Made(new Texture3D(device, desc), "FallShadow.paths");
+                    _pathsView = new ShaderResourceView(device, _paths);
+                }
+                // A change on a neighbouring grid only affects this upload if the
+                // packing moved it. A reordered entry also changes the array identity.
+                if (!ReferenceEquals(SentPaths[n], g.Paths) || SentPathsAt[n] != g.AtX)
+                {
+                    int pitch = g.Dims.X * sizeof(ushort);
+                    var region = new ResourceRegion(g.AtX, 0, 0, g.AtX + g.Dims.X, g.Dims.Y, g.Dims.Z);
+                    fixed (ushort* cells = g.Paths)
+                        context.UpdateSubresource(new SharpDX.DataBox((IntPtr)cells, pitch, pitch * g.Dims.Y), _paths, 0, region);
+                    SentPaths[n] = g.Paths;
+                    SentPathsAt[n] = g.AtX;
+                }
+                mask |= 1 << n;
+            }
+            for (int n = state.Count; n < SentPaths.Length; n++)
+                SentPaths[n] = null;
+            return mask;
+        }
+
+        private static void ReleasePaths()
+        {
+            Array.Clear(SentPaths, 0, SentPaths.Length);
+            ShaderResourceView view = _pathsView;
+            Texture3D texture = _paths;
+            _pathsView = null;
+            _paths = null;
+            try { view?.Dispose(); } catch { }
+            try { texture?.Dispose(); } catch { }
         }
 
         private static void ReleaseBlocks()
         {
+            ReleasePaths();
             _sentBlocks = null;
             ShaderResourceView view = _blocksView;
             Texture3D texture = _blocks;
@@ -509,6 +580,7 @@ namespace WeatherSurfaces
         /// <summary>Everything of it on the card, with the rest of the plugin's pictures. (Made again with the next frame that wants it.)</summary>
         public static void Release()
         {
+            _pathsFailed = false;
             GridsNow = 0;
             GroundNow = false;
             ReleaseBlocks();

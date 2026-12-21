@@ -55,6 +55,9 @@ void CSShadowCheck(uint3 id : SV_DispatchThreadID)
                 deck.Fill(new Vector3I(2, 1, 4), new Vector3I(2, 3, 19));        // a wall standing free, across the wind
                 var blocks = new FallShadow.Blocks { Cells = deck.Cells, X = 24, Y = 8, Z = 24 };
                 FallShadow.State state = StateOf(new[] { deck }, blocks, camera, falls);
+                var paths = new RainPaths(deck.Dims);
+                paths.Step(blocks, 0, long.MaxValue);
+                state.Grids[0].Paths = paths.Ready;
 
                 // Along the middle of the deck from upwind to downwind, at the level of its top: the deck's own cell x is (metres + 30) / 2.5.
                 const int count = 512;

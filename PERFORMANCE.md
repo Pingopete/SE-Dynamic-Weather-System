@@ -57,6 +57,29 @@ same compiled shader, so the delta estimates marginal runtime cost. It
 cannot measure all plugin overhead or reproduce an unmodified game. The
 ordinary breakdown below the comparison mixes both kinds of frames.
 
+## Checking cached rain paths
+
+Each nearby grid builds six directional bounds from its local block mask
+and shut doors. The two-byte entry per cell covers every starting point
+in that cell. The shader checks the current wind, surface normal, transform
+and receiving grid velocity before using a bound. Uncertain paths retain
+the fine trace. Moving and docked grids follow the same rules. A door or
+structural edit invalidates that grid's bounds when its block mask changes.
+The original trace remains active while the replacement builds in slices
+of about 0.25 ms per game update.
+
+Run `tools/shelter-check.ps1 -Hardware -PreviousPaths <previous FallLeft.hlsl>`
+to compare the previous shader with the cached one. Without a reference the
+same shader runs with and without the cache. Each case checks 131,072
+exposure and ownership answers. GPU timestamps cover 24 dispatches of the
+listed sample size, excluding readback. The scattered stress cases time
+8,192 requests each to avoid long dispatches. These are synthetic timings.
+
+For a base comparison use the same resolution, stationary camera and frozen
+weather as the original material run. Allow a few seconds after loading or
+structural changes. Compare both rain-path deltas and the neighbouring full
+frame times. Check windward walls, open doors and a ship moving off its pad.
+
 ## Checking the nearest cloud map
 
 Hold a view for 20 seconds with `/ws perf mark steady`, then use

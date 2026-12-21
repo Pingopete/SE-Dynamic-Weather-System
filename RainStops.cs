@@ -57,6 +57,7 @@ namespace WeatherSurfaces
             public int AtX = -1;                        // where it starts in the picture of all of them, -1: not in it
             public ulong[] Light;                       // the same as light sees them (panes let most of it through), and the colour of each cell; null: nobody goes by it
             public uint[] Bright;
+            public RainPaths Paths;
             public long Made;
             public volatile bool Changed = true;
             public bool Hooked;
@@ -144,6 +145,7 @@ namespace WeatherSurfaces
                     LookAtDoors();
                 if (_repack)
                     Pack();
+                PreparePaths();
                 HandOut(camera);
                 if (Grids.Count == 0)
                     Status = "Blocks over the rain: none within " + Reach + " m.";
@@ -317,8 +319,10 @@ namespace WeatherSurfaces
             _making = null;
             Blocks.Clear();
             done.Made = now;
-            bool same = done.Cells != null && done.Min == _min && done.Dims == _dims && Same(done.Cells, _cells) && Same(done.Doors, Doors)
-                && (done.Light == null) == (_light == null) && (_light == null || Same(done.Light, _light) && Same(done.Bright, _bright));
+            bool sameCover = done.Cells != null && done.Min == _min && done.Dims == _dims && Same(done.Cells, _cells) && Same(done.Doors, Doors);
+            if (!sameCover)
+                done.Paths = null;
+            bool same = sameCover && (done.Light == null) == (_light == null) && (_light == null || Same(done.Light, _light) && Same(done.Bright, _bright));
             _spare = same ? _cells : done.Cells;
             if (!same)
             {
@@ -470,6 +474,7 @@ namespace WeatherSurfaces
                         continue;
                     door.Shut = shut;
                     one.Doors[n] = door;
+                    one.Paths = null;
                     _repack = true;
                 }
             }
@@ -562,10 +567,37 @@ namespace WeatherSurfaces
                     Grid = one.Grid,
                     Is = new FallShadow.Grid
                     {
+                        Paths = one.Paths?.Ready,
                         Id = one.Grid.EntityId, WorldInv = one.Grid.PositionComp.WorldMatrixNormalizedInv, Size = one.Grid.GridSize,
                         Min = one.Min, Dims = one.Dims, AtX = one.AtX, Velocity = one.Grid.Physics?.LinearVelocity ?? Vector3.Zero,
                     },
                 };
+            }
+        }
+
+        // Reuse work on unchanged neighbours even when another grid edits or a door
+        // moves. Fill clears every published reference when the layout changes.
+        private static void PreparePaths()
+        {
+            long until = Stopwatch.GetTimestamp() + Slice / 4;
+            foreach (One one in Grids)
+            {
+                if (one.AtX < 0 || one.Paths?.Ready != null)
+                    continue;
+
+                one.Paths = one.Paths ?? new RainPaths(one.Dims);
+                if (!one.Paths.Step(_packed, one.AtX, until))
+                    break;
+
+                // Find can reorder Grids without changing the packed layout.
+                lock (Gate)
+                {
+                    for (int n = 0; n < _out; n++)
+                        if (ReferenceEquals(Out[n].Grid, one.Grid))
+                            Out[n].Is.Paths = one.Paths.Ready;
+                }
+                if (Stopwatch.GetTimestamp() >= until)
+                    break;
             }
         }
 

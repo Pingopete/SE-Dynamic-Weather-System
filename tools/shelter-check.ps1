@@ -18,6 +18,7 @@
 param(
     [string]$PluginDll = (Join-Path $PSScriptRoot "..\bin\Debug\net48\Weather Surfaces.dll"),
     [string]$GameBin = "H:\SteamLibrary\steamapps\common\SpaceEngineers\Bin64",
+    [string]$PreviousPaths = "",  # optional previous Shaders/FallLeft.hlsl for a full comparison
     [switch]$Hardware
 )
 
@@ -49,7 +50,8 @@ $all = [Reflection.BindingFlags]"Public,NonPublic,Static,Instance"
 $type = $plugin.GetType("WeatherSurfaces.ShelterCheck")
 if ($type -eq $null) { Write-Output "SHELTER CHECK FAILED: this build has no ShelterCheck."; exit 1 }
 
-$said = [string]$type.GetMethod("Run", $all).Invoke($null, @([bool]$Hardware))
+$previous = if ($PreviousPaths) { [IO.File]::ReadAllText((Resolve-Path $PreviousPaths).Path) } else { $null }
+$said = [string]$type.GetMethod("Run", $all).Invoke($null, @([bool]$Hardware, $previous))
 $lines = @($said -split "`n" | Where-Object { $_ })
 $lines | ForEach-Object { Write-Output $_ }
 $faults = @($lines | Where-Object { $_ -match "^\s*FAULT" }).Count

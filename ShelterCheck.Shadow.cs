@@ -491,7 +491,7 @@ void CSShadowCheck(uint3 id : SV_DispatchThreadID)
 
         // Puts the questions (a place and a way out for each, nought for a place in the air) to the shader's text as the sky has it, with a state handed over as the game's would be.
         // `ms`: how long that took, from the first being asked to the last being done.
-        private static Vector4[] Put(Device device, FallShadow.State state, Vector4[] places, int rounds, out double ms, string question = Question)
+        private static Vector4[] Put(Device device, FallShadow.State state, Vector4[] places, int rounds, out double ms, string question = Question, int timedPaths = 0)
         {
             DeviceContext context = device.ImmediateContext;
             string text = Sky.NewText + question;
@@ -543,12 +543,16 @@ void CSShadowCheck(uint3 id : SV_DispatchThreadID)
                 context.CopyResource(says, back);
                 context.MapSubresource(back, 0, MapMode.Read, SharpDX.Direct3D11.MapFlags.None);
                 context.UnmapSubresource(back, 0);
+                // The warm-up above writes the full result, even if only a subset
+                // of the same requests is repeated for the timing sample.
+                double gpu = timedPaths > 0 ? TimePaths(device, context, timedPaths, rounds) : 0;
                 long began = Stopwatch.GetTimestamp();
-                for (int n = 0; n < rounds; n++)
-                    context.Dispatch(count / 64, 1, 1);
+                if (timedPaths == 0)
+                    for (int n = 0; n < rounds; n++)
+                        context.Dispatch(count / 64, 1, 1);
                 context.CopyResource(says, back);
                 SharpDX.DataBox box = context.MapSubresource(back, 0, MapMode.Read, SharpDX.Direct3D11.MapFlags.None);
-                ms = (Stopwatch.GetTimestamp() - began) * 1000.0 / Stopwatch.Frequency;
+                ms = timedPaths > 0 ? gpu : (Stopwatch.GetTimestamp() - began) * 1000.0 / Stopwatch.Frequency;
                 var said = new Vector4[count];
                 fixed (Vector4* to = said)
                     System.Buffer.MemoryCopy((void*)box.DataPointer, to, count * 16, count * 16);

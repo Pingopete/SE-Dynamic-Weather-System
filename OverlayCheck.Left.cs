@@ -55,6 +55,9 @@ namespace WeatherSurfaces
 
             var state = new FallShadow.State { Camera = view.Camera, CameraThen = view.Camera, Count = 1, Keeps = WeatherState.WetKeeps, Blocks = new FallShadow.Blocks { Cells = cells, X = MapSize.X, Y = MapSize.Y, Z = MapSize.Z } };
             state.Grids[0] = new FallShadow.Grid { Id = 1, WorldInv = MatrixD.Invert(_base), Size = 2.5, Min = MapLow, Dims = MapSize, Stands = 1f };
+            var paths = new RainPaths(MapSize);
+            paths.Step(state.Blocks, 0, long.MaxValue);
+            state.Grids[0].Paths = paths.Ready;
             Vector3D rock = Vector3D.Transform((Vector3D)RockOver, _base);
             for (int way = 0; way < FallShadow.Ways; way++)
             {

@@ -1,0 +1,158 @@
+using System;
+using SharpDX.Direct3D;
+using SharpDX.Direct3D11;
+using VRageMath;
+using Device = SharpDX.Direct3D11.Device;
+
+namespace WeatherSurfaces
+{
+    internal static unsafe partial class ShelterCheck
+    {
+        [System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Sequential, Size = 16)]
+        private struct Clock
+        {
+            public long Frequency;
+            public int Disjoint;
+        }
+
+        // A wall-clock measurement includes driver scheduling and staging copies.
+        // Only used by this offline comparison, never in the game.
+        private static double TimePaths(Device device, DeviceContext context, int count, int rounds)
+        {
+            var stamps = new Query[rounds + 1];
+            using (var span = new Query(device, new QueryDescription { Type = QueryType.TimestampDisjoint }))
+            try
+            {
+                for (int n = 0; n <= rounds; n++)
+                    stamps[n] = new Query(device, new QueryDescription { Type = QueryType.Timestamp });
+                context.Begin(span);
+                context.End(stamps[0]);
+                for (int n = 1; n <= rounds; n++)
+                {
+                    context.Dispatch(count / 64, 1, 1);
+                    context.End(stamps[n]);
+                }
+                context.End(span);
+                context.Flush();
+                long limit = System.Diagnostics.Stopwatch.GetTimestamp() + System.Diagnostics.Stopwatch.Frequency * 10;
+                Clock clock;
+                while (!context.GetData(span, AsynchronousFlags.DoNotFlush, out clock))
+                {
+                    if (System.Diagnostics.Stopwatch.GetTimestamp() >= limit)
+                        return double.NaN;
+                    System.Threading.Thread.Sleep(1);
+                }
+                if (clock.Disjoint != 0 || clock.Frequency <= 0)
+                    return double.NaN;
+                var durations = new long[rounds];
+                long last = 0;
+                for (int n = 0; n <= rounds; n++)
+                {
+                    if (!context.GetData(stamps[n], AsynchronousFlags.DoNotFlush, out long tick))
+                        return double.NaN;
+                    if (n > 0)
+                        durations[n - 1] = tick - last;
+                    last = tick;
+                }
+                Array.Sort(durations);
+                return (durations[(rounds - 1) / 2] + durations[rounds / 2]) * 500.0 / clock.Frequency;
+            }
+            finally
+            {
+                foreach (var stamp in stamps)
+                    stamp?.Dispose();
+            }
+        }
+
+        // Optionally pass in a previous FallLeft.hlsl to compare the entire shader
+        // (including the grid rejection). Otherwise compare with no cache available.
+        private static void Paths(bool hardware, string previous)
+        {
+            Say("Grid-local rain paths, compared with full walks:");
+            using (var device = new Device(hardware ? DriverType.Hardware : DriverType.Warp, SharpDX.Direct3D11.DeviceCreationFlags.None))
+            {
+                const int width = 512, rows = 256;
+                var ask = new Vector4[width * rows * 2];
+                var deck = New("base", BlocksCamera, Vector3.Zero, 2.5, new Vector3I(48, 20, 48), Vector3.Zero);
+                deck.Fill(Vector3I.Zero, new Vector3I(47, 0, 47));
+                deck.Fill(new Vector3I(1, 4, 1), new Vector3I(23, 4, 46));
+                deck.Fill(new Vector3I(23, 1, 0), new Vector3I(23, 3, 12));
+                deck.Fill(new Vector3I(29, 5, 20), new Vector3I(36, 5, 28), TopLayer(), 0.4f);
+                var packed = new FallShadow.Blocks { Cells = deck.Cells, X = 48, Y = 20, Z = 48 };
+                var state = StateOf(new[] { deck }, packed, BlocksCamera, BlocksFalls);
+                for (int i = 0; i < ask.Length / 2; i++)
+                {
+                    // A group of 64 adjacent pixels covers an 8x8 tile.
+                    int x = i % 8 + i / 64 % (width / 8) * 8, y = i / 8 % 8 + i / (width * 8) * 8;
+                    ask[2 * i] = new Vector4((x + 0.5f) * 115f / width - 58f, 1.25f, (y + 0.5f) * 115f / rows - 58f, 0f);
+                    ask[2 * i + 1] = new Vector4(Vector3.Up, 0f);
+                }
+
+                ComparePaths(device, state, ask, previous, hardware, "deck, open air, solid roof and grating");
+                int bottom = 10 + 48 * (1 + 20 * 10);
+                ushort[] closed = state.Grids[0].Paths;
+                Judge(((closed[bottom] >> 4) & 3) == 2 && ((closed[bottom + 31] >> 4) & 3) == 1, "the roof and clear deck both use cached answers");
+                var opened = new FallShadow.Blocks { Cells = (ulong[])deck.Cells.Clone(), X = 48, Y = 20, Z = 48 };
+                int hatch = 2 * (bottom + 48 * 3);
+                opened.Cells[hatch] = opened.Cells[hatch + 1] = 0;
+                state.Blocks = opened;
+                state.Goes[FallShadow.Lasting] = new Vector3(0f, -8f, 0f);
+                ComparePaths(device, state, ask, previous, hardware, "roof opened in vertical rain");
+                Judge(((state.Grids[0].Paths[bottom] >> 4) & 3) == 0, "the opening forces a detailed trace");
+
+                var grids = MadeGrids(out packed);
+                state = StateOf(grids, packed, BlocksCamera, BlocksFalls);
+                ComparePaths(device, state, ask, previous, hardware, "same view with six grids");
+                var random = new Random(73099);
+                for (int i = 0; i < ask.Length / 2; i++)
+                {
+                    var grid = grids[i % grids.Length];
+                    var p = (Vector3D)grid.Min + new Vector3D(random.NextDouble() * grid.Dims.X, random.NextDouble() * grid.Dims.Y, random.NextDouble() * grid.Dims.Z) - 0.5;
+                    int axis = i / grids.Length % 6;
+                    var face = (axis % 3 == 0 ? Vector3.Right : axis % 3 == 1 ? Vector3.Up : Vector3.Forward) * (axis < 3 ? 1f : -1f);
+                    ask[2 * i] = new Vector4((Vector3)(Vector3D.Transform(p * grid.Size, grid.World) - BlocksCamera), i % 7 == 0 ? 1f : 0f);
+                    ask[2 * i + 1] = new Vector4((Vector3)Vector3D.TransformNormal(face, grid.World), 0f);
+                }
+                ComparePaths(device, state, ask, previous, hardware, "six grids, moving ships, thin panels and terrain", 8192);
+                state.Grids[1].Stands = 0.4f;
+                state.Grids[3].Stands = 0f;
+                state.Goes[FallShadow.Lasting] = new Vector3(-10f, -4f, 1.3f);
+                ComparePaths(device, state, ask, previous, hardware, "wind turned, moving and recently docked grids", 8192);
+            }
+        }
+
+        private static void ComparePaths(Device device, FallShadow.State state, Vector4[] ask, string previous, bool hardware, string title, int sample = 0)
+        {
+            int rounds = hardware ? 24 : 1;
+            int timed = !hardware ? 0 : sample > 0 ? sample : ask.Length / 2;
+            for (int n = 0; n < state.Count; n++)
+                state.Grids[n].Paths = null;
+            var full = Put(device, state, ask, rounds, out double before, previous == null ? LeftText : previous + "\n" + LeftQuestion, timed);
+            for (int n = 0; n < state.Count; n++)
+            {
+                ref FallShadow.Grid grid = ref state.Grids[n];
+                var paths = new RainPaths(grid.Dims);
+                // Interrupt after one slice, just as in a busy game update.
+                if (!paths.Step(state.Blocks, grid.AtX, 0))
+                {
+                    if (paths.Ready != null)
+                        throw new InvalidOperationException("An incomplete cache reached the renderer");
+                    paths.Step(state.Blocks, grid.AtX, long.MaxValue);
+                }
+                grid.Paths = paths.Ready;
+            }
+            var cached = Put(device, state, ask, rounds, out double after, LeftText, timed);
+            int changed = 0;
+            float worst = 0f;
+            for (int i = 0; i < full.Length; i++)
+            {
+                float delta = Math.Abs(full[i].X - cached[i].X);
+                worst = Math.Max(worst, delta);
+                if (!(delta <= 1e-5f) || full[i].Y != cached[i].Y)
+                    changed++;
+            }
+            Judge(changed == 0, title + ": " + changed + " of " + full.Length + " differ above 0.00001, max " + N(worst, "G4")
+                + (hardware ? " (" + rounds + " dispatches of " + timed + ", median GPU ms " + N(before, "0.0000") + " -> " + N(after, "0.0000") + ")" : ""));
+        }
+    }
+}

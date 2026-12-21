@@ -16,6 +16,24 @@
 // any side no two lie close behind one another.
 static const float2 FallLeftLines[9] = { float2(0.17, 0.98), float2(-0.94, -0.34), float2(0.77, -0.64), float2(0.60, 0.23), float2(-0.50, 0.50), float2(-0.10, -0.64), float2(0.28, -0.22), float2(-0.10, 0.22), float2(-0.18, -0.09) };
 
+// Two bits for each of +X,-X,+Y,-Y,+Z,-Z in the grid's own frame (RainPaths.cs).
+// The spare w of the lasting fall marks the grids ready in this frame.
+Texture3D<uint> FallPaths : register(t86);
+
+// The offset disk has radius extent. The difference of any two absolute
+// components changes by at most sqrt(2) * extent. Only reuse one answer
+// when every one of the nine rays stays inside the same cone.
+uint FallPathAnswer(uint paths, float3 way, float extent)
+{
+    float3 a = abs(way);
+    // Leave a margin for nearly tied crossings and the offsets used by FallSolidOnLine.
+    uint shift = a.x > a.y ? (a.x > a.z ? 0u : 8u) : (a.y > a.z ? 4u : 8u);
+    float along = shift == 0u ? way.x : (shift == 4u ? way.y : way.z);
+    float across = max(min(a.x, a.y), min(max(a.x, a.y), a.z));
+    uint answer = (paths >> (shift + (along < 0.0 ? 2u : 0u))) & 3u;
+    return across + 1.42 * extent < 0.98 * abs(along) ? answer : 0u;
+}
+
 // The share past the blocks. `lands`: the ground, which is no grid's. `knows`: false for a block that is of no grid known here, and then nothing is said of it.
 float FallLeftBlocks(float3 place, float3 normal, bool lands, bool near, out bool knows)
 {
@@ -56,6 +74,9 @@ float FallLeftBlocks(float3 place, float3 normal, bool lands, bool near, out boo
         {
             // (Moved out of the part its own face lies in, as FallPastBlocksOn does it. A line that goes along a slanting face begins a part further out: the face is known here as steps.)
             float3 cell = FallInCells(e, place);
+            float3 centre = FallTurned(e, centreWay);
+            float extent = fallSpeed[e].w * (FALL_LEFT_WAVERS + 0.01);
+            float3 box = fallBox[e].xyz;
             [branch] if (all(cell > -0.4) && all(cell < fallBox[e].xyz + 0.4))
             {
                 float3 leaves = normalize(FallTurned(e, normal));
@@ -63,17 +84,33 @@ float FallLeftBlocks(float3 place, float3 normal, bool lands, bool near, out boo
                 [loop] for (int k = 0; k < 3 && FallLevelAt(e, cell) > 0; k++)
                     cell += leaves * 0.125;
                 cell += leaves * (leans < 0.5 ? 0.125 : 0.0);
+                [branch] if ((((uint)fallGoes[FALL_LASTING].w >> e) & 1u) && all(cell >= 0.0) && all(cell < box))
+                {
+                    uint paths = FallPaths.Load(int4((int3)cell + int3((int)(fallBox[e].w + 0.5), 0, 0), 0));
+                    uint answer = FallPathAnswer(paths, centre, extent);
+                    if (answer == 1u)
+                        continue;
+                    // A moving or newly parked grid can count fractionally. Keep
+                    // its original per-ray weighting and partial-shadow rules.
+                    if (answer == 2u && counts == 1.0 && all(frac(cell) > 0.002))
+                        return 0.0;
+                }
             }
-            else
+            [branch] if (any(cell < 0.0) || any(cell > box))
             {
                 // All nine offsets fit a unit disk. Projecting onto the allowed
                 // half-space cannot increase their distance from the centre ray.
-                // Reject a box only if every ray points away on the same axis.
                 // Pad the bound for rounding and the nearly-parallel ray guard.
-                float3 centre = FallTurned(e, centreWay);
-                float3 extent = float3(length(fallRow[e * 3].xyz), length(fallRow[e * 3 + 1].xyz), length(fallRow[e * 3 + 2].xyz))
-                    * (FALL_LEFT_WAVERS + 0.01);
-                if (any((cell < 0.0) && (centre < -extent)) || any((cell > fallBox[e].xyz) && (centre > extent)))
+                if (any((cell < 0.0) && (centre < -extent)) || any((cell > box) && (centre > extent)))
+                    continue;
+
+                // Earliest possible arrival, allowing the fastest component of any
+                // ray on each axis. If even the slowest has already left on a
+                // different axis, the entire bundle misses this grid.
+                float3 arrival = max(-cell, cell - box) / (abs(centre) + extent);
+                float first = max(arrival.x, max(arrival.y, arrival.z));
+                if (any(cell + (centre + extent) * first < -0.01 && centre < -extent) ||
+                    any(cell + (centre - extent) * first > box + 0.01 && centre > extent))
                     continue;
             }
 

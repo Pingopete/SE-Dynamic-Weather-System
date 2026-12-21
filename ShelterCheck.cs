@@ -30,7 +30,7 @@ namespace WeatherSurfaces
 
         private static string N(double value, string form = "0.##") { return value.ToString(form, Plain); }
 
-        public static string Run(bool hardware)
+        public static string Run(bool hardware, string previousPaths = null)
         {
             _said = new List<string>();
             var thread = new Thread(() =>
@@ -45,6 +45,7 @@ namespace WeatherSurfaces
                     ByHand();
                     Country(hardware);
                     Left(hardware);
+                    Paths(hardware, previousPaths);
                     Drips();
                 }
                 catch (Exception ex)
