@@ -180,6 +180,14 @@ namespace WeatherSurfaces
             public float Height, BackRatio, Trail, Pad; // height at the middle; how drawn out its back is; how much trail it lays
         }
 
+        // A sitting drop as the graphics card gets it: a round stamp is all it is, so four numbers say it all (Sit). A third of the bytes of an
+        // Instance, and sitting drops are nearly all there is to send when a map begins: some 2 MB then, where it was 6 to 7.
+        [StructLayout(LayoutKind.Sequential)]
+        private struct Stamp
+        {
+            public float U, V, Long, Height;            // middle (0 to 1 across the map), half-size in map units, height at the middle
+        }
+
         [StructLayout(LayoutKind.Sequential)]
         private struct Vertex
         {
@@ -192,8 +200,12 @@ namespace WeatherSurfaces
         // (Made on first use and let go in Reset: a hot reload leaves the old copy of this class loaded for good, and with it whatever its
         // statics still hold, some 48 MB with the two sets' drops.)
         private static Instance[] _instances;
+        private static Stamp[] _stampList;
         private static Vertex[] _flat;
+        // Moving drops (and the paths laid behind them when a map begins) are listed in Instances, sitting drops in Stamps. First* and *Drawn count
+        // in each list's own records. Together they never hold more than MaxInstances (_drawn counts both, _sat the stamps among them).
         private static Instance[] Instances => _instances ?? (_instances = new Instance[MaxInstances]);
+        private static Stamp[] Stamps => _stampList ?? (_stampList = new Stamp[MaxInstances]);
         private static Vertex[] Flat => _flat ?? (_flat = new Vertex[MaxFlat]);
         private static readonly int[] FirstFlat = new int[Maps], BandVertices = new int[Maps];
         private static readonly int[] FirstSitting = new int[Maps], SittingDrawn = new int[Maps], FirstMoving = new int[Maps], MovingDrawn = new int[Maps];
@@ -297,22 +309,32 @@ namespace WeatherSurfaces
         private static Device _device;
         private static DeviceContext _context;
         private static SamplerState _sampler;
-        // Instances go up in pieces of at most `Ordinary`, each into the next buffer of one ring that every frame uses, so a map that begins (some
-        // 150,000 instances) needs no buffer of its own. (A maximum-size buffer used only then stalled the drawing thread for up to 56 ms in its copy:
-        // flight 193502, 12 times in 113 s. The 3,638 ordinary uploads of that flight never took over 4.1 ms.) A small visor frame keeps its own.
-        // Ring: enough that a frame of the largest size (MaxInstances, four pieces) for both sets never writes one buffer twice.
+        // What is to be drawn goes up into the next buffer of one ring that every frame uses: stamps first, instances after them, in one piece
+        // whenever both fit (nearly always: a map that begins sends some 2.3 MB). What does not fit goes up in pieces, each list in its own, a piece
+        // filling at most one buffer. So no buffer is ever larger than an ordinary frame's, and none is used only now and then. (A maximum-size
+        // buffer used only when a map began stalled the drawing thread for up to 56 ms in its copy: flight 193502, 12 times in 113 s. The 3,638
+        // ordinary uploads of that flight never took over 4.1 ms.) A small visor frame keeps its own small buffers.
+        // Ring: enough that the largest frames of both sets together (five pieces and three) never write one buffer twice.
         private const int StreamCount = 3, Ordinary = 49152, VisorCount = 16384, Ring = 8;
         private static readonly Buffer[] Flats = new Buffer[2 * StreamCount], Streams = new Buffer[Ring + StreamCount];
         private static int _glassSlot, _visorSlot, _ringSlot;
-        // Per piece of this frame's instances: the buffer it went into. Draw picks the piece an instance range lies in.
-        private static readonly Buffer[] Pieces = new Buffer[(MaxInstances + Ordinary - 1) / Ordinary];
-        private static int _pieceSize, _bound;
-        private static VertexShader _vsFlat, _vsDrop;
+
+        // One list as it lies on the graphics card this frame: the buffers its pieces went into, how many records a piece holds, how long a
+        // record is, and where in the first buffer it begins. Draw picks the piece a range lies in.
+        private struct Sent
+        {
+            public Buffer[] Pieces;
+            public int PieceSize, Stride, Offset;
+        }
+
+        private static Sent _sentStamps = new Sent { Pieces = new Buffer[(MaxInstances * sizeof(Stamp) + Ordinary * sizeof(Instance) - 1) / (Ordinary * sizeof(Instance))], Stride = sizeof(Stamp) };
+        private static Sent _sentInstances = new Sent { Pieces = new Buffer[(MaxInstances + Ordinary - 1) / Ordinary], Stride = sizeof(Instance) };
+        private static VertexShader _vsFlat, _vsDrop, _vsSit;
         private static PixelShader _psMoving, _psSitting, _psRub, _psFlat;
-        private static InputLayout _flatLayout, _dropLayout;
+        private static InputLayout _flatLayout, _dropLayout, _sitLayout;
         private static BlendState _blendMoving, _blendSitting, _blendRub, _blendFade, _blendOff;
         private static RasterizerState _raster;
-        private static int _drawn;
+        private static int _drawn, _sat;
 
         /// <summary>The main maps, for the shader. Null until the first step.</summary>
         public static ShaderResourceView View => _main?.View;
@@ -357,6 +379,22 @@ DropOut VSDrop(DropIn i)
     return o;
 }
 
+// A sitting drop, from its four numbers: middle, half-size, height. The same corners, to the last bit, as VSDrop makes of a drop that looks along
+// (1, 0), is as wide as it is long and has its edge at 1: every product there is by one or by nothing.
+struct SitIn { float4 a : TEXCOORD0; uint id : SV_VertexID; };
+
+DropOut VSSit(SitIn i)
+{
+    float2 c = corners[i.id];
+    float2 p = i.a.xy + c * i.a.z;
+
+    DropOut o;
+    o.pos = float4(p.x * 2.0 - 1.0, 1.0 - p.y * 2.0, 0.0, 1.0);
+    o.loc = c;
+    o.par = float3(i.a.w, 1.0, 0.0);
+    return o;
+}
+
 // loc: x along the drop's travel, y across, its edge at 1. par: x = height at its middle,
 // y = how much longer its back is than its front (1 = round), z = how much trail it lays.
 float Shape(DropOut i)
@@ -394,7 +432,7 @@ float4 PSRub(DropOut i) : SV_Target
         /// <summary>Every shader this draws with: its text, its name in the text, and what kind it is.</summary>
         internal static void Shaders(System.Collections.Generic.List<string[]> into)
         {
-            foreach (string one in new[] { "VSFlat:vs_5_0", "VSDrop:vs_5_0", "PSMoving:ps_5_0", "PSSitting:ps_5_0", "PSRub:ps_5_0", "PSFlat:ps_5_0" })
+            foreach (string one in new[] { "VSFlat:vs_5_0", "VSDrop:vs_5_0", "VSSit:vs_5_0", "PSMoving:ps_5_0", "PSSitting:ps_5_0", "PSRub:ps_5_0", "PSFlat:ps_5_0" })
                 into.Add(new[] { ShaderSource, one.Split(':')[0], one.Split(':')[1] });
         }
 
@@ -484,7 +522,7 @@ float4 PSRub(DropOut i) : SV_Target
             bool trace = PerfTrace.On;
             int wanted = 0, stepped = 0, starts = 0, paused = 0, resumed = 0, stale = 0;
             long moving = 0, sitting = 0, seeding = 0, arrivals = 0, packing = 0;
-            _drawn = 0;
+            _drawn = _sat = 0;
             for (int map = 0; map < set.MapCount; map++)
             {
                 Plane plane = set.Planes[map];
@@ -705,22 +743,43 @@ float4 PSRub(DropOut i) : SV_Target
             if (grid) _glassSlot = (_glassSlot + 1) % StreamCount;
             else _visorSlot = (_visorSlot + 1) % StreamCount;
             Buffer flat = Flats[slot];
-            Upload(flat, Flat, 0, _flatUsed * sizeof(Vertex), "flat", slot);
-            if (!grid && _drawn <= VisorCount)
+            fixed (Vertex* vertices = Flat)
+                Upload(flat, vertices, _flatUsed * sizeof(Vertex), null, 0, "flat", slot);
+            int sat = _sat, moved = _drawn - _sat, room = Ordinary * sizeof(Instance);
+            int satBytes = sat * sizeof(Stamp), movedBytes = moved * sizeof(Instance);
+            bool small = !grid && satBytes + movedBytes <= VisorCount * sizeof(Instance);
+            fixed (Stamp* stamps = Stamps)
+            fixed (Instance* instances = Instances)
             {
-                _pieceSize = VisorCount;
-                Pieces[0] = Streams[Ring + slot - StreamCount];
-                Upload(Pieces[0], Instances, 0, _drawn * sizeof(Instance), "instances", slot);
-            }
-            else
-            {
-                _pieceSize = Ordinary;
-                for (int first = 0, piece = 0; first < _drawn; first += Ordinary, piece++)
+                if (small || satBytes + movedBytes <= room)
                 {
-                    int ring = _ringSlot;
-                    _ringSlot = (_ringSlot + 1) % Ring;
-                    Pieces[piece] = Streams[ring];
-                    Upload(Pieces[piece], Instances, first, Math.Min(Ordinary, _drawn - first) * sizeof(Instance), "instances", ring);
+                    // One buffer for both: the stamps, and after them the instances.
+                    int ring = small ? slot : NextInRing();
+                    Buffer both = small ? Streams[Ring + slot - StreamCount] : Streams[ring];
+                    _sentStamps.Pieces[0] = _sentInstances.Pieces[0] = both;
+                    _sentStamps.PieceSize = _sentInstances.PieceSize = int.MaxValue;
+                    _sentStamps.Offset = 0;
+                    _sentInstances.Offset = satBytes;
+                    Upload(both, stamps, satBytes, instances, movedBytes, "instances", ring);
+                }
+                else
+                {
+                    _sentStamps.PieceSize = room / sizeof(Stamp);
+                    _sentInstances.PieceSize = Ordinary;
+                    _sentStamps.Offset = _sentInstances.Offset = 0;
+                    for (int first = 0, piece = 0; first < sat; first += _sentStamps.PieceSize, piece++)
+                    {
+                        int ring = NextInRing();
+                        _sentStamps.Pieces[piece] = Streams[ring];
+                        Upload(Streams[ring], stamps + first, Math.Min(_sentStamps.PieceSize, sat - first) * sizeof(Stamp), null, 0, "instances", ring);
+                    }
+
+                    for (int first = 0, piece = 0; first < moved; first += Ordinary, piece++)
+                    {
+                        int ring = NextInRing();
+                        _sentInstances.Pieces[piece] = Streams[ring];
+                        Upload(Streams[ring], instances + first, Math.Min(Ordinary, moved - first) * sizeof(Instance), null, 0, "instances", ring);
+                    }
                 }
             }
             PerfTrace.Leg(ref step, grid ? "windows: buffers" : "visor: water buffers");
@@ -755,15 +814,11 @@ float4 PSRub(DropOut i) : SV_Target
                     }
                 }
 
-                _context.InputAssembler.InputLayout = _dropLayout;
-                _bound = -1;
-                _context.VertexShader.Set(_vsDrop);
-
                 // Moving drops rub out the sitting water under them; then the sitting drops looked
                 // at this frame are redrawn; then the moving drops themselves.
-                Draw(_psRub, _blendRub, FirstMoving[map], MovingDrawn[map]);
-                Draw(_psSitting, _blendSitting, FirstSitting[map], SittingDrawn[map]);
-                Draw(_psMoving, _blendMoving, FirstMoving[map], MovingDrawn[map]);
+                Draw(ref _sentInstances, _dropLayout, _vsDrop, _psRub, _blendRub, FirstMoving[map], MovingDrawn[map]);
+                Draw(ref _sentStamps, _sitLayout, _vsSit, _psSitting, _blendSitting, FirstSitting[map], SittingDrawn[map]);
+                Draw(ref _sentInstances, _dropLayout, _vsDrop, _psMoving, _blendMoving, FirstMoving[map], MovingDrawn[map]);
             }
 
             GpuTime.Close(_context, ReferenceEquals(set, _main) ? "drops on glass and surfaces: their water maps" : "drops on the visor: their water map");
@@ -775,22 +830,27 @@ float4 PSRub(DropOut i) : SV_Target
             }
         }
 
-        private static void Draw(PixelShader shader, BlendState blend, int first, int count)
+        private static int NextInRing()
+        {
+            int ring = _ringSlot;
+            _ringSlot = (_ringSlot + 1) % Ring;
+            return ring;
+        }
+
+        private static void Draw(ref Sent sent, InputLayout layout, VertexShader vertex, PixelShader shader, BlendState blend, int first, int count)
         {
             if (count <= 0)
                 return;
 
+            _context.InputAssembler.InputLayout = layout;
+            _context.VertexShader.Set(vertex);
             _context.PixelShader.Set(shader);
             _context.OutputMerger.SetBlendState(blend);
             // A range across the end of a piece is drawn as two, one after the other with the same state: the same order of drops, the same picture.
             while (count > 0)
             {
-                int piece = first / _pieceSize, at = first - piece * _pieceSize, take = Math.Min(count, _pieceSize - at);
-                if (piece != _bound)
-                {
-                    _context.InputAssembler.SetVertexBuffers(0, new VertexBufferBinding(Pieces[piece], sizeof(Instance), 0));
-                    _bound = piece;
-                }
+                int piece = first / sent.PieceSize, at = first - piece * sent.PieceSize, take = Math.Min(count, sent.PieceSize - at);
+                _context.InputAssembler.SetVertexBuffers(0, new VertexBufferBinding(sent.Pieces[piece], sent.Stride, piece == 0 ? sent.Offset : 0));
                 _context.DrawInstanced(6, take, 0, at);
                 first += take;
                 count -= take;
@@ -802,7 +862,7 @@ float4 PSRub(DropOut i) : SV_Target
         private static void OverEdges(int first)
         {
             Instance[] list = Instances;
-            for (int i = first, end = _drawn; i < end; i++)
+            for (int i = first, end = _drawn - _sat; i < end; i++)
             {
                 float reach = list[i].Long + list[i].Wide, u = list[i].U, v = list[i].V;
                 float du = u < reach ? 1f : u > 1f - reach ? -1f : 0f, dv = v < reach ? 1f : v > 1f - reach ? -1f : 0f;
@@ -814,7 +874,32 @@ float4 PSRub(DropOut i) : SV_Target
                     float addU = (copy & 1) != 0 ? du : 0f, addV = (copy & 2) != 0 ? dv : 0f;
                     if ((copy & 1) != 0 && du == 0f || (copy & 2) != 0 && dv == 0f)
                         continue;
-                    ref Instance o = ref list[_drawn++];
+                    ref Instance o = ref list[_drawn++ - _sat];
+                    o = list[i];
+                    o.U += addU;
+                    o.V += addV;
+                }
+            }
+        }
+
+        // The same for the sitting drops. (As wide as long: what was Long + Wide.)
+        private static void StampsOverEdges(int first)
+        {
+            Stamp[] list = Stamps;
+            for (int i = first, end = _sat; i < end; i++)
+            {
+                float reach = list[i].Long + list[i].Long, u = list[i].U, v = list[i].V;
+                float du = u < reach ? 1f : u > 1f - reach ? -1f : 0f, dv = v < reach ? 1f : v > 1f - reach ? -1f : 0f;
+                if (du == 0f && dv == 0f)
+                    continue;
+
+                for (int copy = 1; copy < 4 && _drawn < MaxInstances; copy++)
+                {
+                    float addU = (copy & 1) != 0 ? du : 0f, addV = (copy & 2) != 0 ? dv : 0f;
+                    if ((copy & 1) != 0 && du == 0f || (copy & 2) != 0 && dv == 0f)
+                        continue;
+                    _drawn++;
+                    ref Stamp o = ref list[_sat++];
                     o = list[i];
                     o.U += addU;
                     o.V += addV;
@@ -894,7 +979,7 @@ float4 PSRub(DropOut i) : SV_Target
             private Plane _plane;
             private bool _begin, _trace;
             private float _drawSize;
-            private Instance[] _stamps;
+            private Stamp[] _stamps;
             private int _stampCount;
             internal long Moving, Sitting, Seeding, Arrivals, ContactTicks;
             internal int ContactSamples, MovingSteps;
@@ -902,7 +987,7 @@ float4 PSRub(DropOut i) : SV_Target
 
             // At most one map begins in Move. Its much larger scratch buffers
             // are shared across frames and never accessed by ongoing maps.
-            private static Instance[] _cold;
+            private static Stamp[] _cold;
             internal MapStep(int seed)
             {
                 Rng = new Random(seed);
@@ -929,7 +1014,7 @@ float4 PSRub(DropOut i) : SV_Target
                 long stamp = _trace ? Perf.Now() : 0;
                 if (_begin)
                 {
-                    if (_cold == null) _cold = new Instance[MaxSitting];
+                    if (_cold == null) _cold = new Stamp[MaxSitting];
                     plane.Clear();
                     plane.Placed = true;
                     plane.LastX = _centre.X;
@@ -953,30 +1038,33 @@ float4 PSRub(DropOut i) : SV_Target
             internal void Pack()
             {
                 int map = Map;
-                FirstSitting[map] = _drawn;
+                FirstSitting[map] = _sat;
                 int take = Math.Min(_stampCount, MaxInstances - MaxMoving - _drawn);
                 if (take > 0)
                 {
-                    Array.Copy(_begin ? _cold : _stamps, 0, Instances, _drawn, take);
+                    Array.Copy(_begin ? _cold : _stamps, 0, Stamps, _sat, take);
+                    _sat += take;
                     _drawn += take;
                 }
-                OverEdges(FirstSitting[map]);
-                SittingDrawn[map] = _drawn - FirstSitting[map];
-                FirstMoving[map] = _drawn;
+                StampsOverEdges(FirstSitting[map]);
+                SittingDrawn[map] = _sat - FirstSitting[map];
+                FirstMoving[map] = _drawn - _sat;
+                Instance[] instances = Instances;
                 for (int i = 0; i < _plane.MovingCount && _drawn < MaxInstances; i++)
-                    Describe(ref _plane.Moving[i], ref Instances[_drawn++], _seconds, _drawSize);
+                    Describe(ref _plane.Moving[i], ref instances[_drawn++ - _sat], _seconds, _drawSize);
                 if (_begin)
                     for (int i = 0; i < _laidCount && _drawn < MaxInstances; i++)
-                        Instances[_drawn++] = _laid[i];
+                        instances[_drawn++ - _sat] = _laid[i];
                 OverEdges(FirstMoving[map]);
-                MovingDrawn[map] = _drawn - FirstMoving[map];
+                MovingDrawn[map] = _drawn - _sat - FirstMoving[map];
                 _surface = null;
                 _shade = _shadeLate = _soakMask = null;
             }
 
             internal static void ReleaseScratch()
             {
-                _cold = _laid = null;
+                _cold = null;
+                _laid = null;
                 _passed = null;
             }
             private float _downX, _downY, _airX, _airY, _shearPerSize, _seconds;
@@ -1639,23 +1727,15 @@ float4 PSRub(DropOut i) : SV_Target
             {
                 if (!_begin)
                 {
-                    if (_stamps == null) _stamps = new Instance[MaxSitting / Slices + 4096];
+                    if (_stamps == null) _stamps = new Stamp[MaxSitting / Slices + 4096];
                     if (_stampCount == _stamps.Length) Array.Resize(ref _stamps, _stampCount * 2);
                 }
-                ref Instance o = ref (_begin ? _cold : _stamps)[_stampCount++];
+                ref Stamp o = ref (_begin ? _cold : _stamps)[_stampCount++];
                 float u = x * _set.InversePeriod, v = y * _set.InversePeriod;
                 o.U = u - FloorCell(u);
                 o.V = v - FloorCell(v);
-                o.AX = 1f;
-                o.AY = 0f;
                 o.Long = r * drawn * _set.InversePeriod;
-                o.Wide = o.Long;
-                o.LocX = 1f;
-                o.LocY = 1f;
                 o.Height = Math.Min(1f, r * (1f / FullRadius));
-                o.BackRatio = 1f;
-                o.Trail = 0f;
-                o.Pad = 0f;
             }
 
             // A moving drop as a rectangle along its travel.
@@ -1735,8 +1815,10 @@ float4 PSRub(DropOut i) : SV_Target
                 Quad(ref used, Math.Max(0f, u0 - su), Math.Max(0f, w0 - sw), Math.Min(1f, u1 - su), Math.Min(1f, w1 - sw), 0f, 0f, 0f, 0f);
         }
 
-        private static void Upload<T>(Buffer buffer, T[] data, int first, int bytes, string kind, int slot) where T : unmanaged
+        // One buffer, filled anew with one run of bytes, or with two, the second straight after the first.
+        private static void Upload(Buffer buffer, void* first, int firstBytes, void* second, int secondBytes, string kind, int slot)
         {
+            int bytes = firstBytes + secondBytes;
             if (bytes == 0) return;
             bool trace = PerfTrace.On;
             long begin = trace ? Perf.Now() : 0, mapped = 0, copied = 0;
@@ -1744,8 +1826,8 @@ float4 PSRub(DropOut i) : SV_Target
             try
             {
                 if (trace) mapped = Perf.Now();
-                fixed (T* from = data)
-                    System.Buffer.MemoryCopy(from + first, (void*)box.DataPointer, bytes, bytes);
+                if (firstBytes > 0) System.Buffer.MemoryCopy(first, (void*)box.DataPointer, firstBytes, firstBytes);
+                if (secondBytes > 0) System.Buffer.MemoryCopy(second, (byte*)box.DataPointer + firstBytes, secondBytes, secondBytes);
                 if (trace) copied = Perf.Now();
             }
             finally { _context.UnmapSubresource(buffer, 0); }
@@ -1825,6 +1907,14 @@ float4 PSRub(DropOut i) : SV_Target
             {
                 _vsFlat = new VertexShader(device, vsFlat.Bytecode);
                 _vsDrop = new VertexShader(device, vsDrop.Bytecode);
+                using (ShaderBin.Built vsSit = ShaderBin.Compile(ShaderSource, "VSSit", "vs_5_0"))
+                {
+                    _vsSit = new VertexShader(device, vsSit.Bytecode);
+                    _sitLayout = new InputLayout(device, vsSit.Bytecode, new[]
+                    {
+                        new InputElement("TEXCOORD", 0, Format.R32G32B32A32_Float, 0, 0, InputClassification.PerInstanceData, 1),
+                    });
+                }
                 _psMoving = new PixelShader(device, moving.Bytecode);
                 _psSitting = new PixelShader(device, sitting.Bytecode);
                 _psRub = new PixelShader(device, rub.Bytecode);
@@ -1937,9 +2027,12 @@ float4 PSRub(DropOut i) : SV_Target
                 Dispose(ref Flats[i]);
             for (int i = 0; i < Streams.Length; i++)
                 Dispose(ref Streams[i]);
-            Array.Clear(Pieces, 0, Pieces.Length);
+            Array.Clear(_sentStamps.Pieces, 0, _sentStamps.Pieces.Length);
+            Array.Clear(_sentInstances.Pieces, 0, _sentInstances.Pieces.Length);
             Dispose(ref _vsFlat);
             Dispose(ref _vsDrop);
+            Dispose(ref _vsSit);
+            Dispose(ref _sitLayout);
             Dispose(ref _psMoving);
             Dispose(ref _psSitting);
             Dispose(ref _psRub);
@@ -1964,6 +2057,7 @@ float4 PSRub(DropOut i) : SV_Target
             _visor = null;
             _set = null;
             _instances = null;
+            _stampList = null;
             Array.Clear(Steps, 0, Steps.Length);
             MapStep.ReleaseScratch();
             _flat = null;
