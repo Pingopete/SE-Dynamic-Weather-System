@@ -748,6 +748,35 @@ void CSTrimCheck(uint3 id : SV_DispatchThreadID)
                     }
                 }
 
+                // And what of the hall is not yet surveyed and lies outside its box keeps the rain off too, though the hall has no map to go by: places in the
+                // very cells of four more along its roof, which were in the rain while there was nothing there.
+                var beside = new Vector4[2 * 4096];
+                var random = new Random(3319);
+                for (int n = 0; n < beside.Length / 2; n++)
+                {
+                    var cell = new Vector3D(grids[0].Dims.X + 0.25 + random.NextDouble() * 3.5, grids[0].Dims.Y - 0.9 + random.NextDouble() * 0.8, 0.25 + random.NextDouble() * (grids[0].Dims.Z - 0.5));
+                    beside[2 * n] = new Vector4(OfCell(grids[0], cell, BlocksCamera), 1f);
+                    beside[2 * n + 1] = new Vector4(Vector3.Up, 0f);
+                }
+
+                Vector4[] bare = AskTrim(device, text, beside, bind);
+                state.Grids[0].Guard = true;
+                state.Grids[0].CoverMin = new Vector3(grids[0].Dims.X, grids[0].Dims.Y - 1, 0);
+                state.Grids[0].CoverMax = new Vector3(grids[0].Dims.X + 4, grids[0].Dims.Y, grids[0].Dims.Z);
+                FallShadow.Send(device, context, state);
+                int pending = RainDirections.Bake(device, state, state.Count);
+                Vector4[] covered = AskTrim(device, text, beside, bind);
+                int besideOpen = 0, besideWet = 0;
+                for (int n = 0; n < beside.Length / 2; n++)
+                {
+                    besideOpen += bare[2 * n].X > 0.5f ? 1 : 0;
+                    besideWet += covered[2 * n].X != 0f ? 1 : 0;
+                }
+
+                state.Grids[0].Guard = false;
+                Judge(pending == 0 && besideOpen > beside.Length / 16 && besideWet == 0, "and a grid that keeps no map keeps the rain off under its new blocks outside its box as well: of " + beside.Length / 2 + " places in them ("
+                    + besideOpen + " in the rain before there were any) " + besideWet + " get any rain");
+
                 // Room again: everything is drawn for the wind as it is now.
                 RainDirections.Limit = limit;
                 FallShadow.Send(device, context, state);

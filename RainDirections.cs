@@ -259,8 +259,15 @@ namespace WeatherSurfaces
                 Rows[6 * i + 1] = from < 0 ? default(Vector4) : Sent[6 * from + 1];
                 Rows[6 * i + 2] = Rows[6 * i + 3] = default(Vector4);
                 if (from >= 0) continue;
-                Rows[6 * i + 4] = new Vector4(0, 0, 0, 1);
-                Rows[6 * i + 5] = new Vector4(g.Dims.X, g.Dims.Y, g.Dims.Z, 0);
+                // (With whatever of it is not yet surveyed and lies outside its box: one box round both.)
+                Vector3 low = Vector3.Zero, high = new Vector3(g.Dims.X, g.Dims.Y, g.Dims.Z);
+                if (g.Guard)
+                {
+                    low = Vector3.Min(low, g.CoverMin);
+                    high = Vector3.Max(high, g.CoverMax);
+                }
+                Rows[6 * i + 4] = new Vector4(low, 1);
+                Rows[6 * i + 5] = new Vector4(high, 0);
             }
             LaySeen(state, count);
             var context = device.ImmediateContext;
