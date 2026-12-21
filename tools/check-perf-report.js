@@ -114,6 +114,17 @@ async function test() {
     check(modeReport.some(x=>/^omit 1 1\s+-\s+-/.test(x)) && modeReport.some(x=>/^omit 1 2\s+1\.000/.test(x)),
         "gaps cannot become savings");
     check(!modeReport.some(x=>x.includes("Warning")), "steady controls");
+    const shelterRows = series.map(line => line.replace("omit 1", "previous cache"));
+    for (let n = 1; n <= id; n++) {
+        const phase = Math.floor((n-1)/19), mode = phase%2 ? Math.min((phase+1)/2,(33-phase)/2) : 0;
+        shelterRows.push(row(n,"rain_cache","data",6,63,0,-8,0,1),
+            row(n,"stage","instanced geometry and materials",10-mode), row(n,"stage","legacy geometry and materials",2));
+    }
+    const shelter = (await run(shelterRows)).materials;
+    check(shelter.filter(s=>s.includes("87.5%")).length === 2 &&
+        !shelter.some(s=>s.includes("Warning")), "shelter geometry ratio, paired trials and grid readiness");
+    const cold = (await run(shelterRows.map(line=>line.replace("data\t6\t63","data\t6\t31")))).materials;
+    check(cold.some(s=>s.includes("Warning - cache readiness")), "cold caches reported");
     const movement = await run([...series,row(id, "direction", "d", 1,0,0,0,0,1)]);
     check(movement.materials.filter(x=>x.includes("Warning")).length === 2, "camera and weather warnings");
     let rejected = false;

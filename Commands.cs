@@ -260,14 +260,14 @@ namespace WeatherSurfaces
                     break;
 
                 case "perf":
-                    if (option == "stop" || option == "start" || option == "materials" || option == "mark" || option == "status")
+                    if (option == "stop" || option == "start" || option == "materials" || option == "shelter" || option == "mark" || option == "status")
                     {
                         Say(PerfTrace.Command(option, args));
                         break;
                     }
                     if (option != null && option != "on" && option != "off")
                     {
-                        Say("Use /ws perf on, off, start, materials, mark <text>, status or stop.");
+                        Say("Use /ws perf on, off, start, materials, shelter, mark <text>, status or stop.");
                         break;
                     }
                     if (PerfTrace.On && option != "on")

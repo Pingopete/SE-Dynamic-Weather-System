@@ -8,6 +8,15 @@ namespace WeatherSurfaces
             "full", "opaque objects", "rain paths", "rain paths and room maps",
             "wet finish", "snow and dust", "terrain", "glass", "all overlays"
         };
+        // Same schedule and recorder format as materials. Keep the slot number
+        // in the trace and send the matching independent shader selector.
+        internal static readonly string[] ShelterNames = {
+            "full", "previous cache", "uncached", "skip detailed traces", "skip grid occlusion",
+            "skip edge jitter", "skip extra rays", "rain paths", "all overlays"
+        };
+        private static readonly int[] ShelterModes = { 0, 9, 10, 11, 12, 13, 14, 2, 8 };
+        internal static int ShelterMode(int slot) => ShelterModes[slot];
+
         internal const int HoldMs = 1750;
         // Leave time after the last full hold to drain delayed GPU timings.
         internal static readonly int DurationMs = (4 * (Names.Length - 1) + 1) * HoldMs + 1250;

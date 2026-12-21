@@ -169,6 +169,7 @@ Texture2DArray<float4> WS_RecordNear : register(t44);
 #include "FallShadow.hlsl"
 
 // And how much of what has fallen landed on one place of a surface, which is asked of it: what the wet on floors and ground and the puddles go by.
+#define WS_SHELTER_TEST ws_landAt.x
 #include "FallLeft.hlsl"
 
 // The camera offset the plugin sends is wrapped to this many metres, so every noise
@@ -725,7 +726,7 @@ float WS_OpenToRain(float3 camRel, float3 geomN, bool terrain, float3 shelter)
         float3 p = camRel + WS_CAM_MOD;
         float close = saturate(1.0 - length(camRel) / 80.0);
         float3 stray = 0.0;
-        [branch] if (close > 0.0)
+        [branch] if (close > 0.0 && (terrain || WS_SHELTER_TEST != 13))
             stray = (float3(WS_Noise(p * 2.0, 512.0), WS_Noise(p.yzx * 2.0 + 61.0, 512.0), WS_Noise(p.zxy * 2.0 + 23.0, 512.0)) - 0.5) * (0.5 * close);
         stray -= geomN * dot(stray, geomN);
 

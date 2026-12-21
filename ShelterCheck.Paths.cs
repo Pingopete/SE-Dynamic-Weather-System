@@ -68,6 +68,7 @@ namespace WeatherSurfaces
         // (including the grid rejection). Otherwise compare with no cache available.
         private static void Paths(bool hardware, string previous)
         {
+            CheckOctants();
             Say("Grid-local rain paths, compared with full walks:");
             using (var device = new Device(hardware ? DriverType.Hardware : DriverType.Warp, SharpDX.Direct3D11.DeviceCreationFlags.None))
             {
@@ -90,7 +91,7 @@ namespace WeatherSurfaces
 
                 ComparePaths(device, state, ask, previous, hardware, "deck, open air, solid roof and grating");
                 int bottom = 10 + 48 * (1 + 20 * 10);
-                ushort[] closed = state.Grids[0].Paths;
+                uint[] closed = state.Grids[0].Paths;
                 Judge(((closed[bottom] >> 4) & 3) == 2 && ((closed[bottom + 31] >> 4) & 3) == 1, "the roof and clear deck both use cached answers");
                 var opened = new FallShadow.Blocks { Cells = (ulong[])deck.Cells.Clone(), X = 48, Y = 20, Z = 48 };
                 int hatch = 2 * (bottom + 48 * 3);
@@ -119,6 +120,48 @@ namespace WeatherSurfaces
                 state.Goes[FallShadow.Lasting] = new Vector3(-10f, -4f, 1.3f);
                 ComparePaths(device, state, ask, previous, hardware, "wind turned, moving and recently docked grids", 8192);
             }
+        }
+
+        private static void CheckOctants()
+        {
+            // An enclosed cell in a packed grid with padding on all sides.
+            var dim = new Vector3I(7, 5, 6);
+            var packed = new FallShadow.Blocks { X = 11, Y = 6, Z = 6, Cells = new ulong[2 * 11 * 6 * 6] };
+            int Index(int x, int y, int z) => 2 * (2 + x + 11 * (y + 6 * z));
+            for (int z = 1; z <= 3; z++)
+            for (int y = 1; y <= 3; y++)
+            for (int x = 1; x <= 3; x++)
+                if (x != 2 || y != 2 || z != 2)
+                    packed.Cells[Index(x,y,z)] = packed.Cells[Index(x,y,z) + 1] = ulong.MaxValue;
+            var room = new RainPaths(dim);
+            room.Step(packed, 2, long.MaxValue);
+            int mid = 2 + 7 * (2 + 5 * 2);
+            Judge((room.Ready[mid] >> 16) == 0xaaaa, "enclosed air is sheltered in all eight octants");
+
+            packed.Cells[Index(3,3,3)] = 1;
+            packed.Cells[Index(3,3,3) + 1] = 0;
+            var open = new RainPaths(dim);
+            while (!open.Step(packed, 2, 0))
+                if (open.Ready != null) throw new InvalidOperationException("Published an incomplete octant sweep");
+            Judge((open.Ready[mid] >> 16) == 0xaaa8, "a diagonal partial block reopens only its own octant");
+            bool exact = true;
+            for (int z = 0; z < dim.Z; z++)
+            for (int y = 0; y < dim.Y; y++)
+            for (int x = 0; x < dim.X; x++)
+            for (int oct = 0; oct < 8; oct++)
+            {
+                int dx = (oct & 1) == 0 ? 1 : -1, dy = (oct & 2) == 0 ? 1 : -1, dz = (oct & 4) == 0 ? 1 : -1;
+                bool clear = true;
+                for (int k = z; k >= 0 && k < dim.Z; k += dz)
+                for (int j = y; j >= 0 && j < dim.Y; j += dy)
+                for (int i = x; i >= 0 && i < dim.X; i += dx)
+                    clear &= packed.Cells[Index(i,j,k)] == 0;
+                exact &= clear == ((open.Ready[x + 7 * (y + 5 * z)] & (1u << (16 + 2 * oct))) != 0);
+            }
+            Judge(exact, "every cached open octant matches direct enumeration");
+            var flat = new RainPaths(new Vector3I(1, 1, 1));
+            flat.Step(packed, 2, long.MaxValue);
+            Judge((flat.Ready[0] >> 16) == 0x5555, "one empty cell is open in all directions");
         }
 
         private static void ComparePaths(Device device, FallShadow.State state, Vector4[] ask, string previous, bool hardware, string title, int sample = 0)

@@ -58,7 +58,7 @@ namespace WeatherSurfaces
             public double Size;                     // metres to a cell
             public Vector3I Min, Dims;
             public int AtX;                         // where it starts in the picture
-            public ushort[] Paths;                   // six directional bounds in local cells, null until RainPaths finishes
+            public uint[] Paths;                   // directional visibility in local cells, null until RainPaths finishes
             public Vector3 Velocity;
             public Vector3 Slowly;                  // a slow mean of that while something falls: how it stood to what a fall has left on it
             public float Stands;                    // how long it has stood where it stands: 0 under way or just come to rest, 1 a minute and a half and more
@@ -265,7 +265,7 @@ namespace WeatherSurfaces
         private static Buffer _constants;
         private static Texture3D _blocks, _paths;
         private static ShaderResourceView _pathsView;
-        private static readonly ushort[][] SentPaths = new ushort[RainStops.Most][];
+        private static readonly uint[][] SentPaths = new uint[RainStops.Most][];
         private static readonly int[] SentPathsAt = new int[RainStops.Most];
         private static bool _pathsFailed;
         private static Texture2D _ground;
@@ -375,6 +375,15 @@ namespace WeatherSurfaces
                     Plugin.Log("Rain path cache unavailable. Using full traces. " + ex.Message);
                 }
             }
+            if (PerfTrace.TestingShelter)
+            {
+                // This reports readiness, not ray hits. The latter depend on
+                // the actual pixel and wind direction, measured by the A/B.
+                Vector3 flow = state.Goes[Lasting];
+                PerfTrace.Put("rain_cache", "grids,ready_mask,wind_x,wind_y,wind_z,strength",
+                    grids, Numbers[1 + Lasting].W, flow.X, flow.Y, flow.Z, state.Keeps);
+            }
+
             if (_constants == null)
                 _constants = GpuMemory.Made(new Buffer(device, new BufferDescription(Vectors * 16, ResourceUsage.Default, BindFlags.ConstantBuffer, CpuAccessFlags.None, ResourceOptionFlags.None, 0)), "FallShadow.constants");
             context.UpdateSubresource(Numbers, _constants);
@@ -521,7 +530,7 @@ namespace WeatherSurfaces
                 if (_paths == null)
                 {
                     var desc = _blocks.Description;
-                    desc.Format = Format.R16_UInt;
+                    desc.Format = Format.R32_UInt;
                     _paths = GpuMemory.Made(new Texture3D(device, desc), "FallShadow.paths");
                     _pathsView = new ShaderResourceView(device, _paths);
                 }
@@ -529,9 +538,9 @@ namespace WeatherSurfaces
                 // packing moved it. A reordered entry also changes the array identity.
                 if (!ReferenceEquals(SentPaths[n], g.Paths) || SentPathsAt[n] != g.AtX)
                 {
-                    int pitch = g.Dims.X * sizeof(ushort);
+                    int pitch = g.Dims.X * sizeof(uint);
                     var region = new ResourceRegion(g.AtX, 0, 0, g.AtX + g.Dims.X, g.Dims.Y, g.Dims.Z);
-                    fixed (ushort* cells = g.Paths)
+                    fixed (uint* cells = g.Paths)
                         context.UpdateSubresource(new SharpDX.DataBox((IntPtr)cells, pitch, pitch * g.Dims.Y), _paths, 0, region);
                     SentPaths[n] = g.Paths;
                     SentPathsAt[n] = g.AtX;

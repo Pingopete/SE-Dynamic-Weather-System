@@ -16,7 +16,12 @@
 // any side no two lie close behind one another.
 static const float2 FallLeftLines[9] = { float2(0.17, 0.98), float2(-0.94, -0.34), float2(0.77, -0.64), float2(0.60, 0.23), float2(-0.50, 0.50), float2(-0.10, -0.64), float2(0.28, -0.22), float2(-0.10, 0.22), float2(-0.18, -0.09) };
 
-// Two bits for each of +X,-X,+Y,-Y,+Z,-Z in the grid's own frame (RainPaths.cs).
+// RainPaths.cs packs axis proofs, empty/solid flags and eight octant proofs.
+// Only the material comparison changes the selector. Other consumers have
+// no dependency on the overlay constants.
+#ifndef WS_SHELTER_TEST
+#define WS_SHELTER_TEST 0
+#endif
 // The spare w of the lasting fall marks the grids ready in this frame.
 Texture3D<uint> FallPaths : register(t86);
 
@@ -31,7 +36,75 @@ uint FallPathAnswer(uint paths, float3 way, float extent)
     float along = shift == 0u ? way.x : (shift == 4u ? way.y : way.z);
     float across = max(min(a.x, a.y), min(max(a.x, a.y), a.z));
     uint answer = (paths >> (shift + (along < 0.0 ? 2u : 0u))) & 3u;
-    return across + 1.42 * extent < 0.98 * abs(along) ? answer : 0u;
+    // When the bundle straddles a sign plane, intersect both octants.
+    uint oct = (way.x < 0.0 ? 1u : 0u) | (way.y < 0.0 ? 2u : 0u) | (way.z < 0.0 ? 4u : 0u);
+    uint signs = paths >> 16;
+    if (a.x <= extent) signs &= ((signs & 0x3333u) << 2) | ((signs & 0xccccu) >> 2);
+    if (a.y <= extent) signs &= ((signs & 0x0f0fu) << 4) | ((signs & 0xf0f0u) >> 4);
+    if (a.z <= extent) signs &= (signs << 8) | (signs >> 8);
+    return ((signs >> (oct * 2u)) & 3u) | (across + 1.42 * extent < 0.98 * abs(along) ? answer : 0u);
+}
+
+// The lasting rain can reuse static space all the way along a ray, even if
+// its origin was ambiguous. A sign never changes on a straight line. An
+// empty octant or clear dominant cone therefore ends the walk. The sampling
+// positions and attenuation inside partial cells match FallSolidOnLine.
+float FallTrace(int e, float3 cell, float3 way, bool cached)
+{
+    float3 box = fallBox[e].xyz;
+    int3 last = (int3)(box + 0.5) - 1, starts = int3((int)(fallBox[e].w + 0.5), 0, 0);
+    float3 per = 1.0 / (abs(way) < 1e-5 ? 1e-5 : way);
+    float3 ahead = per > 0.0 ? 1.0 : 0.0;       // which side of a cell the line leaves it by
+    float3 one = -cell * per, other = (box - cell) * per, goesIn = min(one, other), goesOut = max(one, other);
+    float t = max(max(goesIn.x, goesIn.y), max(goesIn.z, 0.0)), end = min(min(goesOut.x, goesOut.y), min(goesOut.z, 1e5));
+    float through = 1.0;
+    float3 aw = abs(way);
+    uint major = aw.x > aw.y ? (aw.x > aw.z ? 0u : 8u) : (aw.y > aw.z ? 4u : 8u);
+    float side = max(min(aw.x, aw.y), min(max(aw.x, aw.y), aw.z));
+    float axis = major == 0u ? way.x : major == 4u ? way.y : way.z;
+    uint axisBit = side < 0.98 * abs(axis) ? 1u << (major + (axis < 0.0 ? 2u : 0u)) : 0u;
+    uint shift = 16u + (way.x < 0.0 ? 2u : 0u) + (way.y < 0.0 ? 4u : 0u) + (way.z < 0.0 ? 8u : 0u);
+    uint clear = axisBit | (1u << shift);
+    [loop] for (int n = 0; n < 500 && t < end; n++)
+    {
+        int3 c = clamp((int3)floor(cell + way * (t + 5e-4)), 0, last);
+        uint data = cached ? FallPaths.Load(int4(c + starts, 0)) : 0;
+        if ((data & clear) != 0u)
+            break;
+        float3 edges = (c + ahead - cell) * per;
+        float leaves = min(edges.x, min(edges.y, edges.z));
+        [branch] if ((data & 4096u) == 0)
+        {
+            if (t < leaves && (data & 8192u) != 0)
+                return 1.0;
+            uint4 full = FallBlocks.Load(int4(c + starts, 0));
+            if (!cached && !any(full))
+            {
+                t = max(leaves, t + 1e-3);
+                continue;
+            }
+            [loop] for (int k = 0; k < 12 && t < min(leaves, end); k++)
+            {
+                int3 p = clamp((int3)floor((cell + way * (t + 5e-4) - c) * 4.0), 0, 3);
+                int part = p.x + p.y * 4 + p.z * 16;
+                uint word = part < 32 ? (part < 16 ? full.x : full.y) : (part < 48 ? full.z : full.w);
+                uint level = (word >> ((part & 15) * 2)) & 3;
+                if (level == 3)
+                    return 1.0;
+                edges = (c + (p + ahead) * 0.25 - cell) * per;
+                float next = max(min(edges.x, min(edges.y, edges.z)), t + 1e-3);
+                through *= exp2(FallLetsLog[level] * 4.0 * (min(next, end) - t));
+                t = next;
+            }
+
+            if (through < 0.02)
+                return 1.0;
+        }
+
+        t = max(leaves, t + 1e-3);
+    }
+
+    return 1.0 - through;
 }
 
 // The share past the blocks. `lands`: the ground, which is no grid's. `knows`: false for a block that is of no grid known here, and then nothing is said of it.
@@ -56,6 +129,8 @@ float FallLeftBlocks(float3 place, float3 normal, bool lands, bool near, out boo
     knows = lands || own >= 0;
     if (!knows)
         return 1.0;
+    if (!lands && WS_SHELTER_TEST == 12)
+        return 1.0;
     float stands = lands ? 1.0 : fallStands[max(own, 0)].w;
     float3 slowly = lands ? float3(0.0, 0.0, 0.0) : fallStands[max(own, 0)].xyz;
 
@@ -76,6 +151,7 @@ float FallLeftBlocks(float3 place, float3 normal, bool lands, bool near, out boo
             float3 cell = FallInCells(e, place);
             float3 centre = FallTurned(e, centreWay);
             float extent = fallSpeed[e].w * (FALL_LEFT_WAVERS + 0.01);
+            bool cached = (((uint)fallGoes[FALL_LASTING].w >> e) & 1u) != 0 && (lands || WS_SHELTER_TEST != 10);
             float3 box = fallBox[e].xyz;
             [branch] if (all(cell > -0.4) && all(cell < fallBox[e].xyz + 0.4))
             {
@@ -84,15 +160,18 @@ float FallLeftBlocks(float3 place, float3 normal, bool lands, bool near, out boo
                 [loop] for (int k = 0; k < 3 && FallLevelAt(e, cell) > 0; k++)
                     cell += leaves * 0.125;
                 cell += leaves * (leans < 0.5 ? 0.125 : 0.0);
-                [branch] if ((((uint)fallGoes[FALL_LASTING].w >> e) & 1u) && all(cell >= 0.0) && all(cell < box))
+                [branch] if (cached && all(cell >= 0.0) && all(cell < box))
                 {
                     uint paths = FallPaths.Load(int4((int3)cell + int3((int)(fallBox[e].w + 0.5), 0, 0), 0));
+                    if (!lands && WS_SHELTER_TEST == 9)
+                        paths &= 0xffffu;
                     uint answer = FallPathAnswer(paths, centre, extent);
                     if (answer == 1u)
                         continue;
                     // A moving or newly parked grid can count fractionally. Keep
                     // its original per-ray weighting and partial-shadow rules.
-                    if (answer == 2u && counts == 1.0 && all(frac(cell) > 0.002))
+                    // Stay clear of first-step rounding and the 500-cell limit.
+                    if (answer == 2u && counts == 1.0 && all(abs(frac(cell) - 0.5) < 0.498) && all(box <= 96.0))
                         return 0.0;
                 }
             }
@@ -115,6 +194,8 @@ float FallLeftBlocks(float3 place, float3 normal, bool lands, bool near, out boo
             }
 
             // (The six others only where the first do not agree: most of a floor is wholly in the rain or wholly out of it.)
+            if (!lands && WS_SHELTER_TEST == 11)
+                continue;
             int lines = near ? 3 : 1;
             [loop] for (int n = 0; n < lines; n++)
             {
@@ -123,13 +204,13 @@ float FallLeftBlocks(float3 place, float3 normal, bool lands, bool near, out boo
                 way += normal * max(FALL_LEFT_ALONG - dot(way, normal), 0.0);
                 way = FallTurned(e, way);
                 way /= max(max(abs(way.x), max(abs(way.y), abs(way.z))), 1e-6);
-                float past = 1.0 - counts * FallSolidOnLine(e, cell, way, 0.0, 1e5);
+                float past = 1.0 - counts * FallTrace(e, cell, way, cached && (lands || WS_SHELTER_TEST != 9));
                 int which = n % 3;
                 float3 its = float3(which == 0 ? past : 1.0, which == 1 ? past : 1.0, which == 2 ? past : 1.0);
                 through *= n < 3 ? its : 1.0;
                 more *= n >= 3 && n < 6 ? its : 1.0;
                 rest *= n >= 6 ? its : 1.0;
-                if (n == 2 && any(through < 0.98) && any(through > 0.02))
+                if (n == 2 && (lands || WS_SHELTER_TEST != 14) && any(through < 0.98) && any(through > 0.02))
                     lines = 9;
             }
             // The primary rays determine whether the rest count. Once all are

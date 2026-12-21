@@ -122,6 +122,9 @@ async function analyse(read) {
         const test = material.get(id);
         if (test) {
             if (kind === "missing") test.missing = true;
+            if (kind === "rain_cache") test.cache = { count:a, mask:b, strength:numeric(row[10]) };
+            if (kind === "stage" && a >= 0 && (row[4] === "instanced geometry and materials" || row[4] === "legacy geometry and materials"))
+                test.pass.set(row[4], a);
             if (kind === "pass" && a >= 0) test.pass.set(row[4], (test.pass.get(row[4]) || 0) + a);
             if (kind === "direction") { test.direction = [a,b,c]; test.speed = numeric(row[10]); }
             if (kind === "view") { test.motion = c; test.size = row[8] + "x" + row[9]; }
@@ -287,7 +290,20 @@ function compareMaterials(rows) {
         output.push("Warning - camera movement, resolution change or missing view data. Repeat with a fixed camera.");
     if (valid.some(f => f.speed !== 0) || rain.length !== valid.length || Math.max(...rain)-Math.min(...rain) > 0.01)
         output.push("Warning - weather may have changed. Check rain and the weather clock.");
+    const shelter = rows.some(f => f.cache || f.name === "previous cache");
+    if (shelter) {
+        output[0] = "Rain shelter comparison in ms. Full minus trial. Negative values for previous cache or uncached mean the new cache helped.";
+        const ready = valid.filter(f => f.cache && f.cache.count > 0 && f.cache.strength > 0 &&
+            f.cache.mask === (1 << f.cache.count) - 1).length;
+        output.push("All tracked grids cached with shelter active on " + ready + " of " + valid.length + " settled frames.");
+        if (ready < valid.length || !ready) output.push("Warning - cache readiness or active shelter could not be confirmed throughout.");
+        for (const f of valid) {
+            const geometry = f.pass.get("instanced geometry and materials") + f.pass.get("legacy geometry and materials");
+            if (Number.isFinite(geometry)) f.pass.set("geometry", geometry);
+        }
+    }
     const columns = ["frame", "instance surfaces", "legacy surfaces", "instance depth", "legacy depth", "transparency"];
+    if (shelter) columns.push("geometry");
     const medians = holds.map(hold => columns.map(key => {
         const sample = hold.map(f => key === "frame" ? f.ms : f.pass.get(key)).filter(Number.isFinite);
         return sample.length >= 8 ? summary(sample).p50 : NaN;
@@ -295,7 +311,7 @@ function compareMaterials(rows) {
     const field = x => (Number.isFinite(x) ? x.toFixed(3) : "-").padStart(10);
     const line = (name, values) => name.padEnd(31) + values.map(field).join("");
     output.push("Included " + valid.length + " settled frames. Excluded " + (rows.length-valid.length) + " with gaps.",
-        "Bypass / trial".padEnd(31) + ["Frame","Instances","Legacy","I. depth","L. depth","Transp."].map(x=>x.padStart(10)).join(""));
+        "Bypass / trial".padEnd(31) + ["Frame","Instances","Legacy","I. depth","L. depth","Transp."].concat(shelter ? ["Geometry"] : []).map(x=>x.padStart(10)).join(""));
     const full = medians.filter((_,i) => i%2 === 0);
     output.push(line("Full (median of full holds)", columns.map((_,k) => {
         const values = full.map(m => m[k]).filter(Number.isFinite);
@@ -310,6 +326,16 @@ function compareMaterials(rows) {
         const first = 2*mode-1, second = 32-first;
         const name = (holds[first][0] || holds[second][0])?.name || "mode " + mode;
         output.push(line(name+" 1", delta(first)), line(name+" 2", delta(second)));
+    }
+    if (shelter) {
+        // The broad geometry stage includes the game and our material shader.
+        // Take the difference before dividing. Avoid extrapolating over missing trials.
+        for (const [index, phase] of [13, 19].entries()) {
+            const rain = delta(phase).at(-1), all = delta(phase + (index ? -2 : 2)).at(-1);
+            if (rain > 0 && all > 0)
+                output.push("Round " + (index+1) + " rain paths " + rain.toFixed(3) + " ms / all weather materials " +
+                    all.toFixed(3) + " ms = " + (100*rain/all).toFixed(1) + "% of recoverable geometry time.");
+        }
     }
     output.push("Instances and Legacy time visible surfaces. Depth includes shadow draws. Transp. includes glass.",
         "The ordinary breakdown below includes both full and bypass frames. Avoid adding nested timings.");
