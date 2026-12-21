@@ -201,6 +201,34 @@ float WS_Noise(float3 p, float period)
     return lerp(lerp(x00, x10, f.y), lerp(x01, x11, f.y), f.z);
 }
 
+// WS_Noise(p, 512.0), the same numbers at a third of the work: for the three that move the edge of what has been rained on (WS_OpenToRain), which every wet
+// pixel near by asks. A period of 512 goes round by `& 511` on the whole numbers themselves, which is what WS_Hash's own wrap comes to for every whole
+// number; so each corner is wrapped and multiplied once for each axis (six products, not twenty-four) and the eight are mixed four at a time. The corners,
+// their hashes and the order they are mixed in are WS_Noise's own: tools\shelter-check.ps1 holds the two against each other. Only for this period.
+float WS_Noise512(float3 p)
+{
+    float3 i = floor(p);
+    float3 f = p - i;
+    f = f * f * (3.0 - 2.0 * f);
+
+    int3 c = (int3)i;
+    uint2 x = (uint2(c.x, c.x + 1) & 511u) * 73856093u, y = (uint2(c.y, c.y + 1) & 511u) * 19349663u, z = (uint2(c.z, c.z + 1) & 511u) * 83492791u;
+    uint4 xy = uint4(x.x ^ y.x, x.y ^ y.x, x.x ^ y.y, x.y ^ y.y);
+    uint4 low = xy ^ z.x, high = xy ^ z.y;
+    low ^= low >> 13;
+    low *= 0x5bd1e995u;
+    low ^= low >> 15;
+    high ^= high >> 13;
+    high *= 0x5bd1e995u;
+    high ^= high >> 15;
+    float4 a = (float4)(low & 0x00FFFFFFu) * (1.0 / 16777215.0), b = (float4)(high & 0x00FFFFFFu) * (1.0 / 16777215.0);
+
+    // (x00, x10, x01, x11 of WS_Noise, then along y, then along z.)
+    float4 along = lerp(float4(a.xz, b.xz), float4(a.yw, b.yw), f.x);
+    float2 across = lerp(along.xz, along.yw, f.y);
+    return lerp(across.x, across.y, f.z);
+}
+
 // Build-up for a surface facing `nLocal` in an object's own frame, from that object's six
 // side values. A surface facing between two sides gets a mix of them.
 float WS_SideBlend(float3 nLocal, float3 depthPos, float3 depthNeg)
@@ -730,7 +758,7 @@ float WS_OpenToRain(float3 camRel, float3 geomN, bool terrain, float3 shelter)
         float close = saturate(1.0 - length(camRel) / 80.0);
         float3 stray = 0.0;
         [branch] if (close > 0.0 && (terrain || WS_SHELTER_TEST != 13))
-            stray = (float3(WS_Noise(p * 2.0, 512.0), WS_Noise(p.yzx * 2.0 + 61.0, 512.0), WS_Noise(p.zxy * 2.0 + 23.0, 512.0)) - 0.5) * (0.5 * close);
+            stray = (float3(WS_Noise512(p * 2.0), WS_Noise512(p.yzx * 2.0 + 61.0), WS_Noise512(p.zxy * 2.0 + 23.0)) - 0.5) * (0.5 * close);
         stray -= geomN * dot(stray, geomN);
 
         bool knows;
