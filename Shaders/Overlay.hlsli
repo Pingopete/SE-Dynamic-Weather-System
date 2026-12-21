@@ -1697,7 +1697,12 @@ void WS_Apply(PixelInterface pixel, inout MaterialOutputInterface output, float3
         [branch]
         if ((terrain || !WS_TEST_RAIN_PATHS) && WS_Watered(WS_wetWhole.y))
         {
-            openToRain = WS_OpenToRain(camRel, geomN, terrain, shelter);
+            // (And only where the answer comes to anything. It is multiplied by the wet that is held here, and but for that it reaches only the drops that land: on the
+            // ground they are let in by how wet it is, on anything else they are left out with "drops on glass only". So where no wet is held and no drops are drawn,
+            // dry ground in the rain and the ground of other bodies, nothing is asked, and all that follows comes out as it did.)
+            [branch]
+            if (max(WS_wetWhole.x, WS_wetWhole.y) > 0.0 || (!terrain && ws_rain.w < 1.5))
+                openToRain = WS_OpenToRain(camRel, geomN, terrain, shelter);
             laid.x = WS_wetWhole.x * openToRain;
             most.x = WS_wetWhole.y * openToRain;
         }
