@@ -84,6 +84,7 @@ namespace WeatherSurfaces
             public float Mix;                           // how much of it is mixed in at each go; nought: less from go to go
             public bool Settled;                        // nothing has come or gone: what lies between the points need not be looked at again
             public bool Linking;                        // what lies between the points is being looked at (after the first go)
+            public bool Founding;                       // one of the asks that together cover a lattice not yet begun, for the first time (a move clips them and adds the sides that come in)
             public int Count => Size.X * Size.Y * Size.Z;
         }
 
@@ -259,7 +260,7 @@ namespace WeatherSurfaces
                     made.Ready = field.Ready;
                 }
 
-                made.Asks.Add(new Asked { Low = low, Size = many, Last = FirstSweeps, Again = made.Begun });
+                made.Asks.Add(new Asked { Low = low, Size = many, Last = FirstSweeps, Again = made.Begun, Founding = !made.Begun });
                 Let(field);
                 own.Of[l] = made;
             }
@@ -347,7 +348,7 @@ namespace WeatherSurfaces
                 newSize[k] = wide;
                 if (d > 0)
                     newLow[k] = lo[k] + size[k] - wide;
-                field.Asks.Add(new Asked { Low = newLow, Size = newSize, Sweep = -1, Last = FirstSweeps - 2 });
+                field.Asks.Add(new Asked { Low = newLow, Size = newSize, Sweep = -1, Last = FirstSweeps - 2, Founding = !field.Begun });
                 if (d < 0)
                     lo[k] += wide;
                 size[k] -= wide;

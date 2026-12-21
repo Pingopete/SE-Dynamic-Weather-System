@@ -434,7 +434,9 @@ namespace WeatherSurfaces
                     }
                 }
 
-                if (ask.Sweep >= 2 && ask.Size == best.Many)
+                // (Begun: every point has had two goes. A lattice that goes along with the camera may be clipped while it is being asked for the first time; what is left
+                // of its first ask and the sides that came in still cover it all, so it is begun once none of those is short of two goes.)
+                if (ask.Sweep >= 2 && (ask.Size == best.Many || ask.Founding && !Founding(best, bestN)))
                     best.Begun = true;
                 if (ask.Sweep >= ask.Last && !ask.Again && !ask.Settled && ask.Size == best.Many && bestF / 2 != Land)
                 {
@@ -460,6 +462,29 @@ namespace WeatherSurfaces
             if (PerfTrace.On)
                 PerfTrace.Put("light_schedule", "cloud_load,budget,repaid,deferred,spent,queued",
                     (int)told.CloudWork, told.Budget, repay, _carry, told.Budget + repay - left, _asksLeft);
+        }
+
+        // Whether any other of the asks that first cover a lattice is short of two goes.
+        private static bool Founding(Field field, int except)
+        {
+            for (int n = 0; n < field.Asks.Count; n++)
+                if (n != except && field.Asks[n].Founding && field.Asks[n].Sweep < 2)
+                    return true;
+            return false;
+        }
+
+        /// <summary>For the check: the lattices in use that are not begun yet, by grid and kind; empty when all are.</summary>
+        internal static string Unbegun()
+        {
+            var said = new System.Text.StringBuilder();
+            for (int f = 0; f < Fields; f++)
+            {
+                Field field = Now[f / 2]?.Of[f % 2];
+                if (field != null && !field.Begun)
+                    said.Append(f / 2 == Land ? "land" : "grid " + Now[f / 2].Id).Append(f % 2 == 0 ? " fine" : " wide").Append(" (").Append(field.Asks.Count).Append(" asks); ");
+            }
+
+            return said.ToString();
         }
 
         private static void Sweep(int f, Field field, in Asked ask, int first, int count, int sweep)

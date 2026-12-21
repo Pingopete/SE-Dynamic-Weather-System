@@ -613,6 +613,8 @@ namespace WeatherSurfaces
                     Land();
                 if (what.Contains("draw"))
                     Draw(device, hardware, vanilla, folder);
+                if (what.Contains("moves"))
+                    Moves(device);
                 LightLattice.Release();
                 _ground = null;
                 _skyView?.Dispose();
