@@ -489,6 +489,11 @@ namespace WeatherSurfaces
             long t2 = Stopwatch.GetTimestamp();
             Diag.Draw.At("MapPlan.Plan: records");
             Lay();
+            double back = 0;
+            int counted = 0;
+            for (int k = 0; k < Count; k++)
+                if (Leaves[k].Weight > 0 || Leaves[k].Kind == 3) { back += 1 - Leaves[k].Ripe; counted++; }
+            GivenBack = counted > 0 ? back / counted : 0;
             long t3 = Stopwatch.GetTimestamp();
             Diag.Draw.At("MapPlan.Plan", true);
             _walkTicks = t1 - t0;
@@ -503,7 +508,7 @@ namespace WeatherSurfaces
                 PerfTrace.Put("tiles", "ball,directions,net,shots,empty,cut", BallLeaves, DirectionLeaves, NetLeaves,
                     ShotCount, Empty, _cut ? 1 : 0);
                 PerfTrace.Put("levels", "directions,net,detail,pace,stored,work", DirectionLevel, NetLevel, FineNow, Pace, Stored, work);
-                PerfTrace.Put("map_asks", "candidates,told_of,asked_work,took_work", _candidateCount, Known, Asked, Took);
+                PerfTrace.Put("map_asks", "candidates,told_of,asked_work,took_work,given_back,fine_most", _candidateCount, Known, Asked, Took, GivenBack, _fineMost);
             }
             SayIfLong(t0, t3);
         }
@@ -523,7 +528,7 @@ namespace WeatherSurfaces
         }
 
         // T and `fine` follow what the photographs do, slowly: T by the middle age of the photographs of the leaves in view,
-        // `fine` (when not given) the smallest between 0.35 and 2.8 with which no more than 900 leaves are in view and the work
+        // `fine` (when not given) the smallest between 0.35 and 2.8 (5.6 in flight too fast for the map: _fineMost) with which no more than 900 leaves are in view and the work
         // takes every photograph that is asked for within a third of a second. It begins at 2.8, so an empty store is filled in a few
         // tenths of a second and grows finer from there, and goes back towards it where the camera flies too fast for the work there is.
         private void Steer(double dt, double work)
@@ -551,17 +556,37 @@ namespace WeatherSurfaces
             int leaves = BallLeaves + DirectionLeaves;
             double perSecond = work / dt, waits = perSecond > 0 ? _backlog / perSecond : 1e9;
             double want = _fineAuto * Math.Sqrt(Math.Max(leaves / 900.0, Math.Min(waits / 0.33, 4)));
-            want = Math.Max(0.35, Math.Min(2.8, want));
+            // (Coarser than 2.8 only while leaves in view are given back to the near rays for want of photographs: see GivenBack.)
+            bool givesBack = GivenBack > GiveBackMost && _v.Moving.LengthSquared() > FastFlight * FastFlight;
+            if (givesBack) _fineMost = Math.Min(FineMost * FineFast, _fineMost + 2.0 * FineMost * dt);
+            else if (waits < 0.5 || GivenBack < 0.25 * GiveBackMost) _fineMost = Math.Max(FineMost, _fineMost - 0.12 * FineMost * dt);
+            want = Math.Max(0.35, Math.Min(_fineMost, want));
+            // (And never finer while over a tenth of the leaves in view have nothing to be drawn with: a leaf with nothing counts a quarter of a photograph in what
+            // waits, so a map that was mostly empty looked as if it had time to spare, and the leaves were made finer just when none of them could be filled: at 16 to
+            // 94 km/s `fine` went from 0.66 to 0.53 with nine leaves in ten empty, flight of 21 December 2026.)
+            if (Empty > EmptyMost) want = Math.Max(want, _fineAuto);
             // (The directions come in whole levels, each of four times the leaves: where the next would be over the mark that the sum above keeps to, `fine` stops short of asking
             // for it. Without this it went on to the next level whenever nothing was waiting, found 1,400 leaves there and came back, to and fro every second or two with all the
             // photographs of a level asked for each time. While the camera moved that was hidden: every leaf was always waiting (Gone). Only from the finest level that 2.8 itself
             // can hold: a coarser one is always left again, as before, however many leaves the next has.)
             if (_dirLevel >= Math.Ceiling(Math.Log(Math.PI / 2 / Side / (_w * 0.8 * 2.8), 2) + 0.14) && BallLeaves + 4 * DirectionLeaves > 900)
                 want = Math.Max(want, Math.Min(2.8, 1.05 * Math.PI / 2 / Side / (_w * 0.8 * Math.Pow(2, _dirLevel + 0.14))));
-            _fineAuto += Math.Max(-4 * step, Math.Min(8 * step, want - _fineAuto));
+            _fineAuto += Math.Max(-4 * step, Math.Min((givesBack ? 30 : 8) * step, want - _fineAuto));      // (three times as fast there: at 0.8 a second it took 3.5 s to come to 5.6)
         }
 
         private double _fineAuto = 2.8, _backlog, _purse;
+        /// <summary>How coarse the leaves may be made for want of time, pixels a place; and how many times that again while the camera flies so fast that
+        /// leaves in view are given back to the near rays (GivenBack over GiveBackMost). In fast flight from high up (9 km at 600 m/s, at 4K) a third of
+        /// the leaves were drawn from photographs two or more levels coarser, which are not ripe, so leaf-shaped patches of the picture went over to the
+        /// near rays and back, nine leaves a frame: the diamonds the owner saw on far cloud (18 December 2026). Half as fine there, the map keeps up.
+        /// (From the copy night-far, 641ef70. FineFast 1: no coarser in fast flight, as it was.)</summary>
+        public static double FineMost = 2.8, FineFast = 2.0;
+        public const double GiveBackMost = 0.03, FastFlight = 50;      // (m/s: not for a map still filling after a start, which gives back everything)
+        public static double EmptyMost = 0.1;                          // (over 1: leaves are made finer whatever is empty, as it was)
+        private double _fineMost = FineMost;
+
+        /// <summary>The share of the leaves in view (by how unripe they are) that the near rays draw in place of the map, the last frame.</summary>
+        public double GivenBack;
         public double FineNow => _fine;
 
         private bool InWindow(Vector3D p, double radius, double tx, double ty)
@@ -1396,6 +1421,7 @@ namespace WeatherSurfaces
             _splitWas.Clear();
             _lastTime = double.NaN;
             _fineAuto = 2.8;
+            _fineMost = FineMost;
             _dirLevel = -1;
             _sunTime = double.NaN;
             _liveUntil = double.NegativeInfinity;
@@ -1759,9 +1785,104 @@ namespace WeatherSurfaces
 
             GoneCheck(Must, said);
             ShareCheck(Must);
+            FastCheck(Must);
 
             said.Add(faults == 0 ? "MAP PLAN CHECK PASSED" : "MAP PLAN CHECK FAILED (" + faults + ")");
             return said.ToArray();
+        }
+
+        // ---------------------------------------------------------------- the checks of the leaves in fast flight (21 December 2026; the flights of 641ef70, copy night-far)
+
+        // (Checks.) Eight seconds of level flight at the owner's window with the cut in force and the map given today's whole share (it is lifted at such speeds). No card:
+        // every photograph asked for counts as taken. Over the last four seconds: the share of the view given back to the near rays, the leaves that pass between the map
+        // and the near rays a frame (ripe in one frame and not in the next, or the other way), the share of leaves with nothing, the widest and the narrowest `fine`; and
+        // `finer`: how often `fine` went down in a frame in which over a tenth of the leaves in view were empty.
+        private static void FlownFast(double height, double speed, double pitch, double fps, double work, double fast, double emptyMost, out double back, out double flips, out double empty, out double fineMost, out double fineLeast, out int finer)
+        {
+            double keptFast = FineFast, keptEmpty = EmptyMost;
+            FineFast = fast; EmptyMost = emptyMost;
+            try
+            {
+                var plan = new MapPlan();
+                var ripe = new Dictionary<ulong, bool>();
+                var now = new Dictionary<ulong, bool>();
+                back = flips = empty = 0; fineMost = 0; fineLeast = 99; finer = 0;
+                double was = 0, emptyWas = 0;
+                int frames = (int)(8 * fps), half = frames / 2;
+                for (int frame = 0; frame < frames; frame++)
+                {
+                    View v = StockView(height, pitch, frame / fps, true, speed);
+                    v.Width = 3840; v.Height = 2160; v.TanX = v.TanY * v.Width / v.Height;
+                    plan.Plan(v, work);
+                    now.Clear();
+                    for (int i = 0; i < plan.Count; i++)
+                    {
+                        ulong id = (ulong)plan.Leaves[i].What << 44 | (ulong)plan.Leaves[i].X << 22 | plan.Leaves[i].Y;
+                        now[id] = (now.TryGetValue(id, out bool r) && r) || plan.Leaves[i].Ripe >= 0.5f;
+                    }
+                    if (frame >= half)
+                    {
+                        foreach (var leaf in now)
+                            if (ripe.TryGetValue(leaf.Key, out bool before) && before != leaf.Value) flips += 1.0 / (frames - half);
+                        back += plan.GivenBack / (frames - half);
+                        empty += plan.Empty / (frames - half);
+                        fineMost = Math.Max(fineMost, plan.FineNow); fineLeast = Math.Min(fineLeast, plan.FineNow);
+                    }
+                    // (`fine` of a frame was settled in the frame before, by what was empty then.)
+                    if (frame > 1 && emptyWas > 0.1 && plan.FineNow < was - 1e-9) finer++;
+                    was = plan.FineNow;
+                    emptyWas = plan.Empty;
+                    ripe.Clear();
+                    foreach (var leaf in now) ripe[leaf.Key] = leaf.Value;
+                }
+            }
+            finally { FineFast = keptFast; EmptyMost = keptEmpty; }
+        }
+
+        private static void FastCheck(Action<bool, string> Must)
+        {
+            var ci = CultureInfo.InvariantCulture;
+            // (Height over the ball, speed, degrees up or down, frames a second, the map's work a frame: today's whole share at 60 frames a second, and half the lid's two
+            // thirds at 45, as where the near rays have much to do. The last number: 1 where the leaves were at their coarsest and the map still did not keep up.)
+            bool never = true, noWorse = true, better = true;
+            foreach (var flight in new[] {
+                new[] { 9000.0, 150, -30, 60, 133700, 0 }, new[] { 9000.0, 600, -30, 60, 133700, 0 }, new[] { 9000.0, 1500, -30, 45, 89000, 0 }, new[] { 9000.0, 3000, -30, 45, 89000, 0 },
+                new[] { 34000.0, 3000, -30, 45, 89000, 0 }, new[] { 34000.0, 20000, -30, 45, 89000, 1 },
+                new[] { -840.0, 100, 4, 60, 133700, 1 }, new[] { -840.0, 300, 4, 45, 89000, 1 }, new[] { 300.0, 300, -5, 45, 89000, 1 }, new[] { 2000.0, 600, -10, 45, 89000, 1 } })
+            {
+                FlownFast(flight[0], flight[1], flight[2], flight[3], flight[4], 1, 2, out double backWas, out double flipsWas, out double emptyWas, out double mostWas, out double leastWas, out int finerWas);
+                FlownFast(flight[0], flight[1], flight[2], flight[3], flight[4], 2, 0.1, out double back, out double flips, out double empty, out double most, out double least, out int finer);
+                never &= finer == 0;
+                noWorse &= back <= backWas + 0.02;
+                if (flight[5] > 0) better &= back <= 0.7 * backWas && flips <= flipsWas;
+                else if (flight[1] <= 150) noWorse &= most <= 2.8 && Math.Abs(back - backWas) <= 0.002;
+                Must(true, string.Format(ci, "{0:0.0} km over the ball at {1:0} m/s, 3840 x 2160: given back {2:0.000} (it was {3:0.000}), leaves passing over a frame {4:0.0} ({5:0.0}), empty {6:0.000} ({7:0.000}), fine {8:0.00} to {9:0.00} ({10:0.00} to {11:0.00}), made finer while empty {12} times ({13})",
+                    flight[0] / 1000, flight[1], back, backWas, flips, flipsWas, empty, emptyWas, least, most, leastWas, mostWas, finer, finerWas));
+            }
+            Must(never, "the leaves are never made finer while over a tenth of those in view are empty");
+            Must(better, "where the leaves were at their coarsest and the map did not keep up, under three quarters as much of the view is given back and fewer leaves pass over");
+            Must(noWorse, "elsewhere no more is given back than before (within 0.02); at 150 m/s nothing changes");
+
+            // After such a flight the leaves come back to what they were: 100 m/s under the ball for six seconds, then at rest.
+            {
+                var plan = new MapPlan();
+                int flown = 0, rested = 0;
+                double coarsest = 0;
+                Vector3D stop = Vector3D.Zero;
+                for (int frame = 0; frame < 1500; frame++)
+                {
+                    View v = StockView(-840, 4, Math.Min(frame, 360) / 60.0, true, 100);
+                    v.Time = frame / 60.0;
+                    v.Width = 3840; v.Height = 2160; v.TanX = v.TanY * v.Width / v.Height;
+                    if (frame > 360) v.Moving = Vector3D.Zero;
+                    plan.Plan(v, 133700);
+                    if (frame == 360) flown = plan.DirectionLevel;
+                    if (frame <= 360) coarsest = Math.Max(coarsest, plan.FineNow);
+                    rested = plan.DirectionLevel;
+                }
+                Must(coarsest > 2.8 && rested == 5 && plan.FineNow <= 2.8 && plan.Empty == 0,
+                    string.Format(ci, "100 m/s under the ball: fine to {0:0.00}, directions at level {1}; at rest again level {2}, fine {3:0.00}, no leaf empty", coarsest, flown, rested, plan.FineNow));
+            }
         }
 
         // ---------------------------------------------------------------- the checks of the map's share (21 December 2026)
@@ -2049,11 +2170,11 @@ namespace WeatherSurfaces
         }
 
         // The stock planet (low ground 60 km, weather 5,700 m deep), the owner's window, a camera at a height flying north at 300 m/s.
-        private static View StockView(double height, double downDeg, double time, bool cut = false)
+        private static View StockView(double height, double downDeg, double time, bool cut = false, double speed = 300)
         {
             double low = 60000, rp = low + 0.2 * 5700;
             Vector3D up = Vector3D.Normalize(new Vector3D(0.48, 0.31, 0.82)), east = Vector3D.Normalize(Vector3D.Cross(new Vector3D(0, 0, 1), up)), north = Vector3D.Cross(up, east);
-            Vector3D at = up * (rp + height) + north * (300 * time);
+            Vector3D at = up * (rp + height) + north * (speed * time);
             up = Vector3D.Normalize(at);
             north = Vector3D.Normalize(Vector3D.Cross(up, east));
             double a = downDeg * Math.PI / 180;
@@ -2062,7 +2183,7 @@ namespace WeatherSurfaces
             return new View
             {
                 Camera = at, Ahead = ahead, Right = Vector3D.Cross(ahead, upward), Upward = upward, Sun = Vector3D.Normalize(new Vector3D(0.4, 0.7, 0.3)),
-                TanX = tanX, TanY = tanY, Width = 2740, Height = 1434, Low = low, Depth = 5700, Time = time, Rate = 1, Moving = north * 300, Slide = 1, Cut = cut,
+                TanX = tanX, TanY = tanY, Width = 2740, Height = 1434, Low = low, Depth = 5700, Time = time, Rate = 1, Moving = north * speed, Slide = 1, Cut = cut,
             };
         }
     }
