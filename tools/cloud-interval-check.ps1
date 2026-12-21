@@ -35,6 +35,20 @@ function Test-CloudInterval([string]$name, $first, $last, [float[]]$reach, [floa
     $fresh = [Activator]::CreateInstance($intervalType)
     $fresh.Make($rule, $first, $last, $foot, $reach, $above)
     $reused.Make($rule, $first, $last, $foot, $reach, $above)
+    # The prefiltered list must match a fresh scan and preserve tie order.
+    $charged = $intervalType.GetField('Charged', [Reflection.BindingFlags]'NonPublic,Instance').GetValue($reused)
+    foreach ($k in 1,2) {
+        $cursor = 0
+        $cellsA = $reused.A.Cells[$k]
+        $cellsB = $reused.B.Cells[$k]
+        $n = [Math]::Min($reused.A.Count[$k], $reused.B.Count[$k])
+        for ($j = 0; $j -lt $n; $j++) {
+            if ([Math]::Max($cellsA[$j].Charge, $cellsB[$j].Charge) -lt [float]0.03) { continue }
+            if ($cursor -ge $charged[$k].Count -or $charged[$k][$cursor] -ne $j) { throw "$name storm order changed at $k/$j" }
+            $cursor++
+        }
+        if ($cursor -ne $charged[$k].Count) { throw "$name stale storm candidates" }
+    }
     foreach ($kind in 'Dome', 'Swell', 'Anvil') {
         $count = $kind + 'Count'
         $buffer = $kind + 's'

@@ -1,4 +1,6 @@
 using System;
+using System.Collections.Generic;
+using System.Threading;
 using System.Threading.Tasks;
 using VRageMath;
 
@@ -12,7 +14,38 @@ namespace WeatherSurfaces
     /// </summary>
     internal sealed class CloudInterval
     {
-        public readonly object Gate = new object();     // held while this is being made, and by whoever reads it
+        // Published cells are immutable. Ground workers, the camera and lightning
+        // can read together. Recycling an old buffer still waits for every reader.
+        private readonly ReaderWriterLockSlim _gate = new ReaderWriterLockSlim();
+
+        internal readonly struct Access : IDisposable
+        {
+            private readonly ReaderWriterLockSlim _lock;
+            private readonly bool _write;
+
+            internal Access(ReaderWriterLockSlim gate, bool write)
+            {
+                _lock = gate;
+                _write = write;
+                if (write) gate.EnterWriteLock();
+                else gate.EnterReadLock();
+            }
+
+            public void Dispose()
+            {
+                if (_write) _lock.ExitWriteLock();
+                else _lock?.ExitReadLock();
+            }
+        }
+
+        internal Access Read() => new Access(_gate, false);
+        internal Access Write() => new Access(_gate, true);
+
+        // Collect in original cell order during the existing worker pass.
+        // The game thread still interpolates at its own clock for every query.
+        internal const float MinimumCharge = 0.03f;
+        internal readonly List<int>[] Charged = { null, new List<int>(), new List<int>() };
+
         public long Number;                     // the greater, the later it was made
         public CellRule Rule;
         public double From, To;                 // the weather's clock
@@ -69,8 +102,16 @@ namespace WeatherSurfaces
                 }
 
                 if (kind > 0)
+                {
+                    List<int> candidates = Charged[kind];
+                    candidates.Clear();
                     for (int n = 0; n < count; n++)
+                    {
                         Lay(rule, from, ref A.Cells[kind][n], ref B.Cells[kind][n]);
+                        if (Math.Max(A.Cells[kind][n].Charge, B.Cells[kind][n].Charge) >= MinimumCharge)
+                            candidates.Add(n);
+                    }
+                }
             }
         }
 
@@ -91,6 +132,8 @@ namespace WeatherSurfaces
         /// <summary>Lets go of what it holds, for when the new weather is turned off.</summary>
         public void Empty()
         {
+            Charged[1].Clear();
+            Charged[2].Clear();
             Domes = new Dome[0];
             DomeCount = SwellCount = AnvilCount = 0;
             for (int n = 0; n < _parts.Length; n++)

@@ -294,10 +294,10 @@ void main(uint3 i : SV_DispatchThreadID)
         {
             float3 ow = LLOut(g, o), dw = LLTurnOut(g, d);
             float best = hit ? t : LL_FAR;
-            [loop] for (uint h = 0; h < LL_GRIDS; h++)
+            // Visit the same neighbours in ascending order, skipping empty slots.
+            [loop] for (uint rest = near; rest != 0; rest &= rest - 1u)
             {
-                if (((near >> h) & 1) == 0)
-                    continue;
+                uint h = firstbitlow(rest);
                 float t9, by = 1.0;
                 int a9;
                 if (LLMarch(h, LLInto(h, ow), LLTurnInto(h, dw), best, t9, a9, by))
@@ -378,9 +378,11 @@ void main(uint3 i : SV_DispatchThreadID)
                 [branch] if (lit && near != 0)
                 {
                     float3 xw = LLOut(g, xs);
-                    [loop] for (uint h = 0; h < LL_GRIDS && lit; h++)
-                        if ((near >> h) & 1)
-                            lit = !LLMarch(h, LLInto(h, xw), LLTurnInto(h, llSun.xyz), LL_FAR, ts, as, by);
+                    [loop] for (uint rest = near; rest != 0 && lit; rest &= rest - 1u)
+                    {
+                        uint h = firstbitlow(rest);
+                        lit = !LLMarch(h, LLInto(h, xw), LLTurnInto(h, llSun.xyz), LL_FAR, ts, as, by);
+                    }
                 }
 
                 if (lit)

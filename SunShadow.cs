@@ -47,6 +47,9 @@ namespace WeatherSurfaces
 
                 _contextOf = rc => device.GetValue(rc, null) as DeviceContext;
                 harmony.Patch(render, prefix: new HarmonyMethod(typeof(SunShadow), nameof(BeforeLighting)));
+                SceneTimings.Apply(harmony);
+                try { harmony.Patch(render, postfix: new HarmonyMethod(typeof(SunShadow), nameof(AfterLighting))); }
+                catch (Exception ex) { Plugin.Log("Skipping lighting end measurement: " + ex.Message); }
 
                 Type managers = AccessTools.TypeByName("VRage.Render11.Common.MyManagers");
                 _shadows = managers != null ? AccessTools.Field(managers, "Shadows") : null;
@@ -124,6 +127,13 @@ namespace WeatherSurfaces
                     Plugin.Log("Shafts of light: could not reach the game's shadow maps (" + ex.Message + "); only cloud will cast them.");
                 }
             }
+        }
+
+        private static void AfterLighting(object __0)
+        {
+            if (!PerfTrace.On || __0 == null) return;
+            try { GpuTime.Stage(_contextOf(__0), "lighting end"); }
+            catch (Exception) { } // Optional timing only.
         }
 
         // Whichever thread the game is setting its lighting down on. __0 is the list being written, __2 the picture of where the sun reaches.

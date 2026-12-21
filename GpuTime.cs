@@ -24,7 +24,7 @@ namespace WeatherSurfaces
     /// </summary>
     internal static class GpuTime
     {
-        private const int Marks = 96, Frames = 6;
+        private const int Marks = 112, Frames = 6;
 
         private sealed class Frame
         {
@@ -32,11 +32,12 @@ namespace WeatherSurfaces
             // A deferred pass can leave an unanswered query in its slot. Keep the
             // stage boundaries in a separate pool so changing passes cannot move
             // the next frame's sky or shadow boundary onto that same query.
-            public readonly Query[] Stages = new Query[12];
+            public readonly Query[] Stages = new Query[20];
             public readonly Query[] Submitted = new Query[Marks];
             public readonly string[] Name = new string[Marks];
             public readonly long[] Times = new long[Marks], Source = new long[Marks];
             public readonly bool[] Detail = new bool[Marks];
+            public readonly bool[] StageOnly = new bool[Marks];
             public readonly string[] Window = new string[Marks];
             public Query Whole;
             public int Count, StageCount;
@@ -203,13 +204,14 @@ namespace WeatherSurfaces
             // Immediate-context boundaries bracket the game's work too. Never add
             // them to plugin totals. Span missing boundaries with the actual
             // endpoint names, leaving the narrower intervals unknown.
+            if (PerfTrace.On) ReadStages(frame, whole.Frequency);
             int boundary = frame.Window[0] == null || times[0] == 0 ? -1 : 0;
             int parent = 0;
             for (int m = 1; m < frame.Count; m++)
             {
                 if (frame.Window[m] != null)
                 {
-                    if (times[m] == 0) continue;
+                    if (frame.StageOnly[m] || times[m] == 0) continue;
                     if (PerfTrace.On && boundary >= 0)
                         Record(frame, boundary, m, whole.Frequency, "window", frame.Window[boundary] + " to " + frame.Window[m]);
                     boundary = m;
@@ -276,7 +278,38 @@ namespace WeatherSurfaces
             if (PerfTrace.On) Mark(context, null, window: point);
         }
 
-        private static void Mark(DeviceContext context, string name, bool detail = false, string window = null, long source = -1)
+        // Keep the original windows comparable with older recordings. The deferred
+        // lighting markers can arrive before immediate geometry submissions. Pair
+        // only adjacent execution endpoints, never inferred or missing samples.
+        private static readonly string[] Points = { "frame start", "geometry start", "legacy geometry end",
+            "instance geometry end", "decals end", "resolve start", "lighting start", "shadow end",
+            "lighting end", "resolve end", "sky start" };
+        private static readonly string[] StageNames = { "setup and wait for geometry", "legacy geometry and materials",
+            "instanced geometry and materials", "depth and decals", "foliage and occlusion",
+            "resolve before lighting", null, "game lighting", "remaining resolve", "after resolve to sky" };
+        private static readonly int[] Slots = new int[Points.Length];
+
+        private static void ReadStages(Frame frame, long frequency)
+        {
+            // Read is serialized by Sync. A repeated point makes its intervals ambiguous.
+            for (int i = 0; i < Slots.Length; i++) Slots[i] = -1;
+            for (int m = 0; m < frame.Count; m++)
+            {
+                if (frame.Window[m] == null) continue;
+                int i = Array.IndexOf(Points, frame.Window[m]);
+                if (i >= 0) Slots[i] = Slots[i] == -1 ? m : -2;
+            }
+            for (int i = 0; i < StageNames.Length; i++)
+                if (StageNames[i] != null && Slots[i] >= 0 && Slots[i + 1] >= 0)
+                    Record(frame, Slots[i], Slots[i + 1], frequency, "stage", StageNames[i]);
+        }
+
+        internal static void Stage(DeviceContext context, string point)
+        {
+            if (PerfTrace.On) Mark(context, null, window: point, stageOnly: true);
+        }
+
+        private static void Mark(DeviceContext context, string name, bool detail = false, string window = null, long source = -1, bool stageOnly = false)
         {
             if (!On || context == null)
                 return;
@@ -294,6 +327,7 @@ namespace WeatherSurfaces
                         return;
                     }
                     frame.Source[frame.Count] = source < 0 ? PerfTrace.Frame : source;
+                    frame.StageOnly[frame.Count] = stageOnly;
                     frame.Window[frame.Count] = window;
                     frame.Detail[frame.Count] = detail;
                     frame.Name[frame.Count] = name;
@@ -332,10 +366,12 @@ namespace WeatherSurfaces
                     NewFrame(device);
                     // A multiple of five shifts these slots on reuse of the six-frame ring.
                     if (n % 5 == 0) Boundary(device.ImmediateContext, "before test");
+                    Stage(context, "legacy geometry end");
                     Open(context);
                     context.ClearRenderTargetView(target, new SharpDX.Mathematics.Interop.RawColor4(1, 0, 0, 1));
                     Detail(context, "test subpass");
                     Close(context, "a test part");
+                    Stage(device.ImmediateContext, "geometry start");
                     using (CommandList commands = context.FinishCommandList(false))
                         device.ImmediateContext.ExecuteCommandList(commands, true);
                     Boundary(device.ImmediateContext, "after test");

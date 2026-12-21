@@ -50,8 +50,19 @@ namespace WeatherSurfaces
         public static double TookMs => _took * 1000.0;
         public static int Made;
 
-        /// <summary>What there is now, or null. Hold its Gate while reading it.</summary>
+        /// <summary>What there is now, or null. Use ReadCurrent when another thread can recycle it.</summary>
         public static CloudInterval Now => Volatile.Read(ref _now);
+
+        internal static CloudInterval.Access ReadCurrent(out CloudInterval cells)
+        {
+            while ((cells = Now) != null)
+            {
+                var read = cells.Read();
+                if (cells == Now) return read;
+                read.Dispose();
+            }
+            return default;
+        }
 
         // What the rule of the cells was made for.
         private struct Asked : IEquatable<Asked>
@@ -174,7 +185,7 @@ namespace WeatherSurfaces
             _work = new Task<bool>(() =>
             {
                 long began = Stopwatch.GetTimestamp();
-                lock (into.Gate)
+                using (into.Write())
                 {
                     // The conditions at both ends. (The shown clock runs a step behind the model, so what the later end has is known already. Where the weather stands still
                     // both ends have the same conditions, and the cells go on living by the clock given here, should it start again.)
@@ -287,7 +298,7 @@ namespace WeatherSurfaces
             _evenOf = -1;
             _baseHigh = 0f;
             foreach (CloudInterval one in Three)
-                lock (one.Gate)
+                using (one.Write())
                     one.Empty();
         }
     }

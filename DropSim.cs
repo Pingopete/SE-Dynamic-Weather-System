@@ -188,6 +188,7 @@ namespace WeatherSurfaces
             public readonly string Name;
             public readonly float Period, Reach;    // metres the maps repeat over; half the side of the square in use
             public readonly int Resolution, HashSide, Levels;
+            public readonly float InversePeriod, HashScale;
             public readonly int OnlyAxis;           // -1: a map for each axis; otherwise only that axis has one
             public readonly Plane[] Planes;
             public readonly Faults.Part Fault;      // what stops when an error comes out of a step of it
@@ -206,6 +207,8 @@ namespace WeatherSurfaces
             public Set(string name, float period, float reach, int resolution, int hashSide, int levels, int onlyAxis, Faults.Part fault)
             {
                 Fault = fault;
+                InversePeriod = 1f / period;
+                HashScale = hashSide / period;
                 Name = name; Period = period; Reach = reach; Resolution = resolution; HashSide = hashSide; Levels = levels; OnlyAxis = onlyAxis;
                 Planes = new Plane[levels * 3];
                 for (int i = 0; i < Planes.Length; i++)
@@ -394,7 +397,9 @@ float4 PSRub(DropOut i) : SV_Target
                     CreateMaps(device);
 
                 Faults.Trip(set.Fault);
+                long step = PerfTrace.On ? Perf.Now() : 0;
                 Move(set, ref input);
+                PerfTrace.Leg(ref step, ReferenceEquals(set, _main) ? "windows: drop simulation and instances" : "visor: drop simulation and instances");
                 Render(device);
                 return true;
             }
@@ -673,8 +678,11 @@ float4 PSRub(DropOut i) : SV_Target
             if (!any)
                 return;
 
+            bool grid = ReferenceEquals(set, _main);
+            long step = PerfTrace.On ? Perf.Now() : 0;
             Upload(_flatBuffer, Flat, _flatUsed * sizeof(Vertex));
             Upload(_instanceBuffer, Instances, _drawn * sizeof(Instance));
+            PerfTrace.Leg(ref step, grid ? "windows: buffers" : "visor: water buffers");
 
             GpuTime.Open(_context);
             _context.InputAssembler.PrimitiveTopology = PrimitiveTopology.TriangleList;
@@ -719,7 +727,11 @@ float4 PSRub(DropOut i) : SV_Target
 
             GpuTime.Close(_context, ReferenceEquals(set, _main) ? "drops on glass and surfaces: their water maps" : "drops on the visor: their water map");
             using (CommandList commands = _context.FinishCommandList(false))
+            {
+                PerfTrace.Leg(ref step, grid ? "windows: record water maps" : "visor: record water map");
                 device.ImmediateContext.ExecuteCommandList(commands, true);
+                PerfTrace.Leg(ref step, grid ? "windows: submit water maps" : "visor: submit water map");
+            }
         }
 
         private static void Draw(PixelShader shader, BlendState blend, int first, int count)
@@ -1039,11 +1051,17 @@ float4 PSRub(DropOut i) : SV_Target
                 }
 
                 plane.R[i] = r;
+                // Drive has no side effects. At capacity this drop can only stay put.
+                if (plane.MovingCount == MaxMoving)
+                {
+                    Sit(x, y, r, drawn);
+                    continue;
+                }
 
                 // Heavy enough, or blown hard enough, to break its grip: it lets go.
                 Drive(x, y, r, out float wantX, out float wantY, out float flat, out float torn);
                 float grip = GripSpeed(r, plane.Grip[i]);
-                if (wantX * wantX + wantY * wantY > grip * grip && plane.MovingCount < MaxMoving)
+                if (wantX * wantX + wantY * wantY > grip * grip)
                 {
                     plane.Moving[plane.MovingCount++] = new Drop
                     {
@@ -1286,7 +1304,7 @@ float4 PSRub(DropOut i) : SV_Target
 
         private static int Bucket(float x, float y)
         {
-            float scale = _set.HashSide / _set.Period;
+            float scale = _set.HashScale;
             int bx = (int)Math.Floor(x * scale) & (_set.HashSide - 1);
             int by = (int)Math.Floor(y * scale) & (_set.HashSide - 1);
             return bx + by * _set.HashSide;
@@ -1295,20 +1313,29 @@ float4 PSRub(DropOut i) : SV_Target
         // The first sitting drop overlapping a circle.
         private static int Touching(Plane plane, float x, float y, float r)
         {
-            float scale = _set.HashSide / _set.Period;
+            if (plane.Count == 0) return -1;
+            int side = _set.HashSide, mask = side - 1;
+            float scale = _set.HashScale;
             int cx = (int)Math.Floor(x * scale), cy = (int)Math.Floor(y * scale);
+            // Preserve first-hit order, including across a wrap. Most buckets are empty.
+            int left = (cx - 1) & mask, mid = cx & mask, right = (cx + 1) & mask;
+            int[] buckets = plane.Buckets;
             for (int oy = -1; oy <= 1; oy++)
-            for (int ox = -1; ox <= 1; ox++)
             {
-                int bucket = ((cx + ox) & (_set.HashSide - 1)) + ((cy + oy) & (_set.HashSide - 1)) * _set.HashSide;
-                for (int j = plane.Buckets[bucket] - 1; j >= 0; j = plane.Next[j] - 1)
+                int row = ((cy + oy) & mask) * side;
+                int a = buckets[row + left], b = buckets[row + mid], c = buckets[row + right];
+                if ((a | b | c) == 0) continue;
+                for (int col = 0; col < 3; col++)
                 {
-                    float dx = plane.X[j] - x, dy = plane.Y[j] - y, reach = (plane.R[j] + r) * 0.8f;
-                    if (dx * dx + dy * dy < reach * reach)
-                        return j;
+                    int first = col == 0 ? a : col == 1 ? b : c;
+                    for (int j = first - 1; j >= 0; j = plane.Next[j] - 1)
+                    {
+                        float dx = plane.X[j] - x, dy = plane.Y[j] - y, reach = (plane.R[j] + r) * 0.8f;
+                        if (dx * dx + dy * dy < reach * reach)
+                            return j;
+                    }
                 }
             }
-
             return -1;
         }
 
@@ -1339,12 +1366,12 @@ float4 PSRub(DropOut i) : SV_Target
                 return;
 
             ref Instance o = ref Instances[_drawn++];
-            float u = x * (1f / _set.Period), v = y * (1f / _set.Period);
+            float u = x * _set.InversePeriod, v = y * _set.InversePeriod;
             o.U = u - (float)Math.Floor(u);
             o.V = v - (float)Math.Floor(v);
             o.AX = 1f;
             o.AY = 0f;
-            o.Long = r * drawn * (1f / _set.Period);
+            o.Long = r * drawn * _set.InversePeriod;
             o.Wide = o.Long;
             o.LocX = 1f;
             o.LocY = 1f;
@@ -1375,19 +1402,19 @@ float4 PSRub(DropOut i) : SV_Target
             float front = d.R * drawn * (1f + moving * (0.3f + Math.Min(speed * 0.8f, 1.2f)) + 2f * flat);
             float back = Math.Max(front * (1f + 0.8f * moving), speed * seconds * _pace * 1.5f);
 
-            float u = d.X * (1f / _set.Period), v = d.Y * (1f / _set.Period);
+            float u = d.X * _set.InversePeriod, v = d.Y * _set.InversePeriod;
             o.U = u - (float)Math.Floor(u);
             o.V = v - (float)Math.Floor(v);
             o.AX = ax;
             o.AY = ay;
-            o.Long = back * (1f / _set.Period);
-            o.Wide = d.R * drawn * 1.15f * (1f / _set.Period);
+            o.Long = back * _set.InversePeriod;
+            o.Wide = d.R * drawn * 1.15f * _set.InversePeriod;
             o.LocX = back / front;
             o.LocY = 1.15f;
 
             float full = Math.Min(1f, d.R * (1f / FullRadius));
             o.Height = full * (1f - flat);
-            o.BackRatio = back / front;
+            o.BackRatio = o.LocX;
 
             // What the head loses, the streak gains: a flattened drop lays a strong trail whatever
             // its size, so at speed the surface fills with streaks. Only air fast enough to tear
@@ -1428,20 +1455,13 @@ float4 PSRub(DropOut i) : SV_Target
                 Quad(ref used, Math.Max(0f, u0 - su), Math.Max(0f, w0 - sw), Math.Min(1f, u1 - su), Math.Min(1f, w1 - sw), 0f, 0f, 0f, 0f);
         }
 
-        private static void Upload<T>(Buffer buffer, T[] data, int bytes) where T : struct
+        private static void Upload<T>(Buffer buffer, T[] data, int bytes) where T : unmanaged
         {
             SharpDX.DataBox box = _context.MapSubresource(buffer, 0, MapMode.WriteDiscard, MapFlags.None);
             if (bytes > 0)
             {
-                GCHandle pin = GCHandle.Alloc(data, GCHandleType.Pinned);
-                try
-                {
-                    System.Buffer.MemoryCopy((void*)pin.AddrOfPinnedObject(), (void*)box.DataPointer, bytes, bytes);
-                }
-                finally
-                {
-                    pin.Free();
-                }
+                fixed (T* from = data)
+                    System.Buffer.MemoryCopy(from, (void*)box.DataPointer, bytes, bytes);
             }
 
             _context.UnmapSubresource(buffer, 0);

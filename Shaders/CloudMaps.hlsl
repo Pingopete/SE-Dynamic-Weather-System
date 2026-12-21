@@ -56,8 +56,30 @@ float SpotHolds(float out1) { return passY.y * (passY.x < nestG.z ? 1.0 + smooth
 // So far from the middle of this square a way is, as a share of the half width.
 float OutOn(float3 way) { return length(float2(dot(way, passE1.xyz), dot(way, passN1.xyz))) * nestG.x / passX.y; }
 
+// Spacing, size, offset and core narrowing as shares of the dome's half width.
+static const float HeadsApart = 0.72, HeadSize = 0.34, HeadsOut = 0.74, HeadsBare = 0.14;
+static const uint DomeGroups = 6;
+
+// The heights and profile widths are constant over a dome's entire quad.
+float4 SliceFraction(uint n, float count)
+{
+    float4 slices = min(float4(0, 1, 2, 3) + n * 4.0, 21.0) + passY.z * 3.0;
+    return slices / count;
+}
+float4 SliceHeight(float4 x)
+{
+    return passE1.w * x * (SliceA + (1.0 - SliceA) * x);
+}
+float4 ProfileWidth(float4 z, float radius, float height, float waist, float turn)
+{
+    float4 up = saturate(z / height);
+    float4 below = 1.0 - saturate(z / min(0.4 * height, 0.9 * radius));
+    return radius * sqrt(1.0 - 0.3 * below * below) * (1.0 - 0.3 * up * up) * (1.0 + waist * sin(6.2831853 * z / (1.9 * radius) + turn) * saturate(z / (0.6 * radius)));
+}
 struct Drawn
 {
+    nointerpolation float4 coreWidth[DomeGroups] : WIDTH;
+    nointerpolation float4 rainWidth[DomeGroups] : RAINWIDTH;
     float4 at : SV_Position;
     nointerpolation float4 a : A;       // where it is now (direction), radius now
     nointerpolation float4 b : B;       // lean, height now
@@ -68,7 +90,7 @@ struct Drawn
 Drawn VSDomes(uint corner : SV_VertexID, uint which : SV_InstanceID)
 {
     Dome one = Domes[which];
-    Drawn o;
+    Drawn o = (Drawn)0;
     float since = passX.x, R = nestG.x, texel = passY.y;
     float3 way = one.at + one.moves * since, lean = one.leans;
     float radius = max(one.radius + one.radiusGrows * since, 0.0), height = max(one.height + one.heightGrows * since, 0.0), reach = passX.z;
@@ -126,6 +148,18 @@ Drawn VSDomes(uint corner : SV_VertexID, uint which : SV_InstanceID)
         }
     }
     o.at = gone ? float4(2, 2, 2, 1) : float4(spot.x, -spot.y, 0.5, 1.0);
+    [branch] if (!gone && !ball)
+    {
+        float rv = max(min(height, radius), 1.0);
+        float holds = SpotHolds(OutOn(way)), heads = smoothstep(0.8, 1.9, HeadSize * rv / holds), bare = 1.0 - HeadsBare * heads;
+        [unroll] for (uint n = 0; n < DomeGroups; n++)
+        {
+            float4 z = SliceHeight(SliceFraction(n, 3.0 * SliceLayers(passY.x)));
+            o.coreWidth[n] = ProfileWidth(z, radius * bare, height - (1.0 - bare) * rv, one.waist, one.turn);
+            if (one.rain > 0.0)
+                o.rainWidth[n] = ProfileWidth(z, radius, height, one.waist, one.turn);
+        }
+    }
     return o;
 }
 
@@ -147,11 +181,9 @@ float3 RoughOffset(float3 off, float3 lean, float offLean, float lean2, float he
 
 // How far inside a column of cloud four heights are, metres (less than nothing outside): it stands on the base, a little tucked in at its foot,
 // gets narrower upward, is pinched in and out by `waist`, and has a round top.
-float4 InsideAt(float4 z, float off2, float offLean, float lean2, float radius, float height, float rv, float waist, float turn)
+float4 InsideAt(float4 z, float off2, float offLean, float lean2, float4 wide, float height, float rv)
 {
-    float4 d = sqrt(max(off2 - 2.0 * z * offLean + z * z * lean2, 0.0)), up = saturate(z / height);
-    float4 below = 1.0 - saturate(z / min(0.4 * height, 0.9 * radius));
-    float4 wide = radius * sqrt(1.0 - 0.3 * below * below) * (1.0 - 0.3 * up * up) * (1.0 + waist * sin(6.2831853 * z / (1.9 * radius) + turn) * saturate(z / (0.6 * radius)));
+    float4 d = sqrt(max(off2 - 2.0 * z * offLean + z * z * lean2, 0.0));
     float4 dn = d / wide, zc = max(z - (height - rv), 0.0) / rv;
     float4 k0 = sqrt(dn * dn + zc * zc) + 1e-5, k1 = sqrt(dn * dn / (wide * wide) + zc * zc / (rv * rv)) + 1e-7;
     return k0 * (1.0 - k0) / k1;
@@ -160,7 +192,6 @@ float4 InsideAt(float4 z, float off2, float offLean, float lean2, float radius, 
 // Heads on a head. Rising air rolls out into lumps, those into smaller ones, and no dome of any size is smooth: so every one carries heads a third as wide as it is itself, in rings round it from
 // its top down, and the widest of those carry smaller ones again, as far as the spots of this square can hold them. They belong to their dome: they are laid out by its own draw and in its own axes,
 // the same ones in every square, and grow, rise and go with it. (The heads that they make are the cloud's own shape: they are there with every edge switched off.)
-static const float HeadsApart = 0.72, HeadSize = 0.34, HeadsOut = 0.74, HeadsBare = 0.14;      // shares of the dome's half width: from one head to the next; how wide a head is (half); how far out its middle is; and how much narrower the dome itself gets for them
 
 uint HeadMix(uint h) { h ^= h >> 15; h *= 0x2C1B3C6Du; h ^= h >> 12; h *= 0x297A2D39u; return h ^ (h >> 15); }
 float4 HeadDraw(uint h) { return float4(h & 255, (h >> 8) & 255, (h >> 16) & 255, h >> 24) / 255.0; }
@@ -171,7 +202,7 @@ float HeadFirst(float2 at, float turn, float many) { return floor(frac(atan2(at.
 
 // The seven render targets overlap by one height. Six groups of four
 // hold the 22 distinct heights, with the last height repeated for padding.
-static const uint DomeGroups = 6;
+
 
 void HeadOn(float d2, float z1, float r1, float4 zs[DomeGroups], inout float4 got[DomeGroups])
 {
@@ -268,10 +299,8 @@ Targets PSDomes(Drawn i)
     float count = 3.0 * SliceLayers(passY.x);
     [unroll] for (uint n = 0; n < DomeGroups; n++)
     {
-        float4 slices = min(float4(0, 1, 2, 3) + n * 4.0, 21.0) + passY.z * 3.0;
-        float4 x = slices / count;
-        fractions[n] = x;
-        zs[n] = last * x * (SliceA + (1.0 - SliceA) * x);
+        fractions[n] = SliceFraction(n, count);
+        zs[n] = SliceHeight(fractions[n]);
     }
     // (A shower comes out of the plain column, as the processor has it (CloudFalls.Inside): not out of its heads or the lumps of its outline, which go by how fine the spots of this square are, and so
     // by where the camera is. Its rim is sharp: so many metres from all of it to none, CloudFalls.ShowerRim. Worked out before the lumps below move the place.)
@@ -289,7 +318,7 @@ Targets PSDomes(Drawn i)
     {
         [unroll] for (uint r = 0; r < DomeGroups; r++)
         {
-            float4 inRain = InsideAt(zs[r], off2, offLean, lean2, radius, height, rv, i.c.y, i.c.z);
+            float4 inRain = InsideAt(zs[r], off2, offLean, lean2, i.rainWidth[r], height, rv);
             rainMost = max(rainMost, max(max(inRain.x, inRain.y), max(inRain.z, inRain.w)));
         }
     }
@@ -349,7 +378,7 @@ Targets PSDomes(Drawn i)
     else
     {
         [unroll] for (uint n = 0; n < DomeGroups; n++)
-            got[n] = InsideAt(zs[n], off2, offLean, lean2, radius * bare, height - (1.0 - bare) * rv, rv * bare, i.c.y, i.c.z);
+            got[n] = InsideAt(zs[n], off2, offLean, lean2, i.coreWidth[n], height - (1.0 - bare) * rv, rv * bare);
         [branch] if (heads > 0.0)
             HeadsOfColumn(at, lean, radius, height, rv, heads, holds, margin, asuint(i.c.z), zs, got);
     }

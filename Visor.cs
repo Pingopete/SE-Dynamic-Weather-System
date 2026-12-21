@@ -1463,7 +1463,7 @@ float4 PSBake(VOut i) : SV_Target
         private static PixelShader _ps, _psGlass, _psBake, _psBlur, _psDiff, _psFinal;
         private static Buffer _blurConstants;
         private static Texture2D _wet;
-        private static ShaderResourceView _wetView;
+        private static ShaderResourceView _wetView, _focusView;
 
         // A picture to draw into and read back: the blurred copies.
         private sealed class Pane
@@ -1537,6 +1537,7 @@ float4 PSBake(VOut i) : SV_Target
             }
 
             _light = _far = _diff = null;
+            Dispose(ref _focusView);
             Dispose(ref _wetView);
             Dispose(ref _wet);
         }
@@ -1644,6 +1645,8 @@ float4 PSBake(VOut i) : SV_Target
         private static ShaderResourceView _copyView;
         private static RenderTargetView _target;
         private static IntPtr _sceneKey;
+        private static Texture2DDescription _sceneDescription;
+        private static Format _sceneFormat;
         private static int _width, _height;
         private static bool _coarse;
 
@@ -1825,6 +1828,7 @@ float4 PSBake(VOut i) : SV_Target
                 if (!visor)
                     return;
 
+                long step = PerfTrace.On ? Perf.Now() : 0;
                 EnsureDirt(device);
 
                 if (Math.Abs(projection.M11) < 1e-4f || Math.Abs(projection.M22) < 1e-4f)
@@ -1880,6 +1884,7 @@ float4 PSBake(VOut i) : SV_Target
                     _snowShown = _snowAny;
                 }
 
+                PerfTrace.Leg(ref step, "visor: prepare glass and textures");
                 CopyScene(_copy, _copyView);
 
                 GpuTime.Open(_context);
@@ -1957,7 +1962,7 @@ float4 PSBake(VOut i) : SV_Target
                 if (focus > 0.001f)
                 {
                     float spread = 0.9f * focus;
-                    CopyScene(_wet, _wetView);
+                    CopyScene(_wet, _focusView);
                     _context.OutputMerger.SetBlendState(null);
                     Blur(_psDiff, _wetView, _copyView, _diff[0], new Vector2(spread / _diff[0].Width, 0f), 2f);
                     Blur(_psBlur, _diff[0].View, null, _diff[1], new Vector2(0f, spread / _diff[1].Height), 0f);
@@ -1973,7 +1978,11 @@ float4 PSBake(VOut i) : SV_Target
 
                 GpuTime.Close(_context, "the visor: its glass, drops, mist and wear");
                 using (CommandList commands = _context.FinishCommandList(false))
+                {
+                    PerfTrace.Leg(ref step, "visor: record glass and focus");
                     device.ImmediateContext.ExecuteCommandList(commands, true);
+                    PerfTrace.Leg(ref step, "visor: submit glass and focus");
+                }
                 Perf.Took("draw: visor picture (handing it over)", started, 3.0);
                 Perf.RenderSpent(started);
             }
@@ -1988,13 +1997,7 @@ float4 PSBake(VOut i) : SV_Target
         // into it and make a copy of the same size to read the world from.
         private static bool Adopt(Device device, ShaderResourceView world)
         {
-            Dispose(ref _target);
-            Dispose(ref _copyView);
-            Dispose(ref _copy);
-            Dispose(ref _scene);
-            ReleasePanes();
-            _sceneKey = IntPtr.Zero;
-
+            long step = PerfTrace.On ? Perf.Now() : 0;
             Texture2D scene = world.ResourceAs<Texture2D>();
             Texture2DDescription description = scene.Description;
             if (description.SampleDescription.Count != 1 || (description.BindFlags & BindFlags.RenderTarget) == 0)
@@ -2005,7 +2008,15 @@ float4 PSBake(VOut i) : SV_Target
                 return false;
             }
 
+            // The game can rotate its colour targets without changing the layout.
+            // Only the destination view belongs to that target. The copies and
+            // blur buffers are completely overwritten before being sampled.
             Format format = world.Description.Format;
+            bool reuse = _sceneKey != IntPtr.Zero && _sceneFormat == format &&
+                _sceneDescription.Equals(description);
+            _sceneKey = IntPtr.Zero;
+            Dispose(ref _target);
+            Dispose(ref _scene);
             _scene = scene;
             _width = description.Width;
             _height = description.Height;
@@ -2015,6 +2026,18 @@ float4 PSBake(VOut i) : SV_Target
                 Dimension = RenderTargetViewDimension.Texture2D,
             });
 
+            if (reuse)
+            {
+                _sceneKey = world.NativePointer;
+                PerfTrace.Leg(ref step, "visor: change target and reuse buffers");
+                return true;
+            }
+
+            _sceneDescription = description;
+            _sceneFormat = format;
+            Dispose(ref _copyView);
+            Dispose(ref _copy);
+            ReleasePanes();
             description.Usage = ResourceUsage.Default;
             description.CpuAccessFlags = CpuAccessFlags.None;
             var readDescription = new ShaderResourceViewDescription { Format = format, Dimension = ShaderResourceViewDimension.Texture2D };
@@ -2054,11 +2077,19 @@ float4 PSBake(VOut i) : SV_Target
             wetRead.Texture2D.MostDetailedMip = 0;
             wetRead.Texture2D.MipLevels = _coarse ? -1 : 1;
             _wetView = new ShaderResourceView(device, _wet, wetRead);
+            // The focus difference uses only mip 2 from this second wet copy.
+            // Glass still gets the complete chain on the first copy.
+            if (_coarse)
+            {
+                wetRead.Texture2D.MipLevels = Math.Min(like.MipLevels, 3);
+                _focusView = new ShaderResourceView(device, _wet, wetRead);
+            }
             _light = new[] { new Pane(device, _width / 2, _height / 2, format), new Pane(device, _width / 2, _height / 2, format) };
             _far = new[] { new Pane(device, _width / 4, _height / 4, format), new Pane(device, _width / 4, _height / 4, format) };
             _diff = new[] { new Pane(device, _width / 4, _height / 4, Format.R16G16B16A16_Float), new Pane(device, _width / 4, _height / 4, Format.R16G16B16A16_Float) };
 
             _sceneKey = world.NativePointer;
+            PerfTrace.Leg(ref step, "visor: allocate scene buffers");
             return true;
         }
 

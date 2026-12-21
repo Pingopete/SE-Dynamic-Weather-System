@@ -170,7 +170,9 @@ namespace WeatherSurfaces
                 // on another as much further or nearer as its storms are in sight: PlanetFactors.LightningReach.)
                 Vector3 east = WeatherState.East, north = WeatherState.North;
                 double within = Resolved.Now.Planet.LightningReach;
+                long step = PerfTrace.On ? Perf.Now() : 0;
                 StormsInReach(camera, within, now);
+                PerfTrace.Leg(ref step, "lightning: check storm list");
 
                 float all = 0f;
                 for (int i = Spots.Count - 1; i >= 0; i--)
@@ -301,6 +303,7 @@ namespace WeatherSurfaces
                 }
 
                 // Thunder, when the sound has had time to arrive; and flashes that are over and heard are forgotten.
+                PerfTrace.Leg(ref step, "lightning: flash and thunder preparation");
                 lock (Sync)
                 {
                     for (int i = Flashes.Count - 1; i >= 0; i--)
@@ -341,6 +344,7 @@ namespace WeatherSurfaces
                 }
 
                 ThunderVoice.Tidy();
+                PerfTrace.Leg(ref step, "lightning: sound and cleanup");
                 // (For the status page alone: put together only while the menu is open, not at every update as it was.)
                 if (!WsMenu.IsOpen)
                     return;

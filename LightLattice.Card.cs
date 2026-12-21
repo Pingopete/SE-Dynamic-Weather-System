@@ -313,8 +313,11 @@ namespace WeatherSurfaces
         internal static int Reserve(int budget, int carry, CloudMaps.Load load)
         {
             if (carry != 0) return 0;
-            if (load == CloudMaps.Load.Fine) return budget / 2;
-            if (load == CloudMaps.Load.Split) return budget / 4;
+            // A large repayment on L1 simply transfers the spike from L0.
+            // Keep more work on L0 when L1 follows and spread an unencumbered
+            // L1 over its cheaper successor. Never borrow on a repayment frame.
+            if (load == CloudMaps.Load.Fine || load == CloudMaps.Load.Second) return budget / 2;
+            if (load == CloudMaps.Load.Split || load == CloudMaps.Load.FineBeforeSecond) return budget / 4;
             return 0;
         }
 

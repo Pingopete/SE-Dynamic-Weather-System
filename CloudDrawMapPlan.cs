@@ -1562,13 +1562,18 @@ namespace WeatherSurfaces
                 bool conserved = true;
                 for (int i = 0; i < 256; i++)
                 {
-                    var load = (CloudMaps.Load)((i / 3) % 4);
+                    var load = (CloudMaps.Load)((i / 3) % 5);
                     int deferred = LightLattice.Reserve(budget, owed, load);
                     conserved &= deferred >= 0 && deferred <= budget / 2 && (owed == 0 || deferred == 0);
                     total += budget + owed - deferred;
                     owed = deferred;
                     conserved &= total + owed == (i + 1) * budget;
                 }
+                Must(LightLattice.Reserve(budget, 0, CloudMaps.Load.FineBeforeSecond) == budget / 4 &&
+                    LightLattice.Reserve(budget, budget / 4, CloudMaps.Load.Second) == 0 &&
+                    LightLattice.Reserve(budget, 0, CloudMaps.Load.Second) == budget / 2 &&
+                    LightLattice.Reserve(budget, budget / 2, CloudMaps.Load.Fine) == 0,
+                    "balance consecutive detailed maps without delaying any repayment");
                 Must(conserved, "repay lighting budget on the next turn at " + budget + " points");
             }
             Must(CloudMaps.CanReuseFine(4, true, 0.075, 1, 0f, 3200f, 0.015) &&

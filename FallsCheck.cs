@@ -826,6 +826,9 @@ namespace WeatherSurfaces
                 Math.Abs(Sky.DriftDepth(10f, 0f, 1f, passing, age) - 15.5f) < 1e-4f &&
                 Math.Abs(Sky.DriftDepth(10f, 0.01f, 1f, passing, age) - 15.5f * (1f + 0.01f * age)) < 1e-4f,
                 "thickness grows from launch while the base stays put and zero growth holds the starting thickness");
+            Judge(Sky.DriftBelow(10f, 3f, 0f) == 0f && Sky.DriftBelow(10f, 0f, 1f) == 0f &&
+                Sky.DriftBelow(10f, 3f, 0.5f) == 7.5f && Sky.DriftBelow(10f, 3f, 1f) == 15f,
+                "the underside starts firm and grows down by half the upward gain without lowering the path");
             Sample(bare, 2, 1, 3);
             Judge(Math.Abs(picture[centre - 1].W / passing - age) < 1e-5f, "a grid shift does not age paused powder");
             Judge(picture[centre - 1].Y == passing, "a paused puff stays in world space as the ground grid moves");

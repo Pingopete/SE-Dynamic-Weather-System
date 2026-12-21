@@ -35,7 +35,9 @@ try {
         if ($gpu.Count -lt 10 -or $detail.Count -ne 2*$gpu.Count) { throw 'Missing timing data' }
         if (@($rows | Where-Object kind -eq 'cpu').Count -ne 1 -or @($rows | Where-Object kind -eq 'mark').Count -ne 1) { throw 'Missing CPU or marker' }
         foreach ($g in $gpu) {
-            $parts = @($detail | Where-Object frame -eq $g.frame)
+            $stage = @($rows | Where-Object { $_.kind -eq 'stage' -and $_.frame -eq $g.frame })
+        if (($stage.name -join '|') -ne 'setup and wait for geometry|legacy geometry and materials') { throw 'Stage order mismatch' }
+        $parts = @($detail | Where-Object frame -eq $g.frame)
             $windows = @($rows | Where-Object { $_.kind -eq 'window' -and $_.frame -eq $g.frame })
             $expected = if (([long]$g.frame - $base - 1) % 5 -eq 0) {
                 'frame start to before test|before test to after test|after test to next frame'

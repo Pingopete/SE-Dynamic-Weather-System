@@ -105,17 +105,18 @@ async function analyse(read) {
         if (row.length !== 11) return;
         const id = numeric(row[1]), kind = row[3], g = frames.get(id);
         if (!g) {
-            if (kind === "gpu" || kind === "detail" || kind === "window") result.unpaired++;
+            if (kind === "gpu" || kind === "detail" || kind === "window" || kind === "stage") result.unpaired++;
             return;
         }
         const a = numeric(row[5]), b = numeric(row[6]), c = numeric(row[7]);
         const spike = g.slowest.get(id);
         switch (kind) {
             case "gpu":
+            case "stage":
             case "window":
             case "detail": {
                 if (!(a >= 0)) { result.bad++; g.missing.add(id); break; }
-                const key = (kind === "gpu" ? "GPU    " : kind === "window" ? "Window " : "Part   ") + safe(row[4]);
+                const key = (kind === "gpu" ? "GPU    " : kind === "window" ? "Window " : kind === "stage" ? "Stage  " : "Part   ") + safe(row[4]);
                 let spans = g.timings.get(key);
                 if (!spans) g.timings.set(key, spans = new Map());
                 spans.set(id, (spans.get(id) || 0) + a);
@@ -253,10 +254,10 @@ function format(current, before) {
     notes(current, before ? "Candidate" : "Flight");
     out.push("Times in ms. Parts are inside GPU passes. CPU calls may overlap. Missing rows stay unknown.",
              "GPU samples count frames reporting each pass. Call and update samples count individual events.");
-    out.push("Windows include all work and waits between GPU timestamps. They overlap plugin passes.");
+    out.push("Windows and stages include GPU work and waits. Stages subdivide windows. Both overlap plugin passes.");
     const title = g => g.label === null ? "Unmarked" : g.label + (g.occurrence > 1 ? " #" + g.occurrence : "");
     const same = (a, b) => a.label === b.label && a.occurrence === b.occurrence;
-    const classes = ["Frame", "Window", "GPU", "Map", "Part", "CPU", "Call", "Update", "Plan", "Count", "Metres", "m/s", "MiB", "s"];
+    const classes = ["Frame", "Window", "Stage", "GPU", "Map", "Part", "CPU", "Call", "Update", "Plan", "Count", "Metres", "m/s", "MiB", "s"];
     const order = key => classes.indexOf(key.split(" ")[0]);
     const field = x => " " + x.toFixed(3).padStart(9);
     function describe(g, prefix) {

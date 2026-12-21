@@ -201,7 +201,7 @@ namespace WeatherSurfaces
         private static Vector4 _preparedEye;
         private static int _preparedTurn;
         private static int _cooldown;
-        internal enum Load { Normal, Fine, Split, Second }
+        internal enum Load { Normal, Fine, Split, Second, FineBeforeSecond }
         private static Load _nextLoad;
 
         // Lighting precedes the sky on the render thread. Consume a forecast only
@@ -422,7 +422,8 @@ namespace WeatherSurfaces
                     double age = _clock - Squares[0].Drawn, lead = _published - Squares[0].Drawn;
                     if ((next & 1) == 0 && !CanReuseFine(next, same, age + dt, view.Rate, moved, half, lead))
                     {
-                        _nextLoad = Load.Fine;
+                        // Turn zero is immediately followed by the other dense, 43-slice map.
+                        _nextLoad = next == 0 ? Load.FineBeforeSecond : Load.Fine;
                         // Do not speculate on a borderline reuse or while a new list is uploading.
                         prepare = _cooldown == 0 && _shown.DomeCount >= 8192 && _shown.Number == now.Number &&
                             !CanReuseFine(next, same, age, view.Rate, moved, half, lead) &&

@@ -739,7 +739,9 @@ namespace WeatherSurfaces
                 _simAt = (Vector3)local;
 
                 // What keeps the rain off the glass near by: asked before any drop lands.
+                long shelterStart = PerfTrace.On ? Perf.Now() : 0;
                 input.Kept = PaneShadow.For(device, Frame, i, (Vector3)local, input.Seconds, Math.Max(quick, 0.05f), MapsWanted);
+                PerfTrace.Leg(ref shelterStart, "windows: pane shelter");
 
                 if (DropSim.Step(DropSim.Main, device, ref input))
                 {

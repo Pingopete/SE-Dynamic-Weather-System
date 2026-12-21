@@ -42,7 +42,8 @@ namespace WeatherSurfaces
     /// </summary>
     internal static class CloudAsk
     {
-        [ThreadStatic] private static int[] _near;
+        [ThreadStatic] private static int[] _near, _seen;
+        [ThreadStatic] private static int _stamp;
         [ThreadStatic] private static Dome[] _domes;
 
         private static float Sat(float v) => v < 0f ? 0f : v > 1f ? 1f : v;
@@ -58,10 +59,7 @@ namespace WeatherSurfaces
                     return false;
                 }
 
-                CloudInterval now = CloudCells.Now;
-                if (now == null)
-                    return Over(view, null, way, true, out here);
-                lock (now.Gate)
+                using (CloudCells.ReadCurrent(out CloudInterval now))
                     return Over(view, now, way, true, out here);
             }
         }
@@ -76,32 +74,19 @@ namespace WeatherSurfaces
             source = new CloudHere { Air = same ? air : view.At(from) };
             long waiting = 0, sampling = 0;
             bool trace = PerfTrace.On;
-            for (;;)
+            long start = trace ? Perf.Now() : 0;
+            using (CloudCells.ReadCurrent(out CloudInterval now))
             {
-                CloudInterval now = CloudCells.Now;
-                bool held = false;
-                try
+                if (trace)
                 {
-                    long start = trace ? Perf.Now() : 0;
-                    if (now != null)
-                    {
-                        Monitor.Enter(now.Gate, ref held);
-                        if (trace) waiting += Perf.Now() - start;
-                        // The worker recycles old intervals. Never read one it just replaced.
-                        if (now != CloudCells.Now) continue;
-                    }
-                    if (trace) start = Perf.Now();
-                    CloudShowers.Map showers = CloudShowers.Now;
-                    Fill(view, showers, now, way, true, ref over);
-                    if (same) source = over;
-                    else Fill(view, showers, now, from, true, ref source);
-                    if (trace) sampling = Perf.Now() - start;
-                    break;
+                    waiting = Perf.Now() - start;
+                    start = Perf.Now();
                 }
-                finally
-                {
-                    if (held) Monitor.Exit(now.Gate);
-                }
+                CloudShowers.Map showers = CloudShowers.Now;
+                Fill(view, showers, now, way, true, ref over);
+                if (same) source = over;
+                else Fill(view, showers, now, from, true, ref source);
+                if (trace) sampling = Perf.Now() - start;
             }
             if (trace)
             {
@@ -118,18 +103,12 @@ namespace WeatherSurfaces
         {
             using (ConditionsView view = Conditions.Take())
             {
-                CloudInterval now = CloudCells.Now;
-                if (now == null || !view.Weather)
+                if (!view.Weather)
                 {
-                    for (int n = 0; n < count; n++)
-                        if (view.Weather)
-                            Over(view, null, ways[n], lumps, out into[n]);
-                        else
-                            into[n] = new CloudHere();
-                    return view.Weather;
+                    Array.Clear(into, 0, count);
+                    return false;
                 }
-
-                lock (now.Gate)
+                using (CloudCells.ReadCurrent(out CloudInterval now))
                     for (int n = 0; n < count; n++)
                         Over(view, now, ways[n], lumps, out into[n]);
                 return true;
@@ -158,7 +137,7 @@ namespace WeatherSurfaces
                     // before reading any cells. A change discards the entire partial row.
                     if (CloudCells.Now != now)
                         break;  // Don't queue behind a worker already rebuilding this interval.
-                    lock (now.Gate)
+                    using (now.Read())
                     {
                         if (CloudCells.Now != now || Volatile.Read(ref now.Number) != number || now.Rule?.Radius != view.LowGround)
                             break;
@@ -261,10 +240,19 @@ namespace WeatherSurfaces
             {
                 // Includes the far end of a patch that changed lifetime.
                 int got = now.A.Of(kind).Near(way, near), count = Math.Min(now.A.Count[kind], now.B.Count[kind]);
+                if (got == 0) continue;
+                // Two boxes can return the same cell. Preserve first-seen order
+                // without rescanning the whole prefix on each hit.
+                if (_seen == null || _seen.Length < count) _seen = new int[count];
+                if (unchecked(++_stamp) == 0)
+                {
+                    Array.Clear(_seen, 0, _seen.Length);
+                    _stamp = 1;
+                }
                 for (int i = 0; i < got; i++)
                 {
-                    if (near[i] >= count || Array.IndexOf(near, near[i], 0, i) >= 0)
-                        continue;       // (a place can be in two boxes' list at once)
+                    if (near[i] >= count || _seen[near[i]] == _stamp) continue;
+                    _seen[near[i]] = _stamp;
                     Cell one = now.At(kind, near[i], clock);
                     // (The width under which no lump of a cell is drawn, from where the picture is taken: CloudInterval.Join.)
                     float least = lumps ? 2.4f * 0.0018f * (float)Math.Sqrt((one.Way - now.Foot).LengthSquared() * rule.Radius * rule.Radius + now.Above * now.Above) : 1e9f;
@@ -276,29 +264,29 @@ namespace WeatherSurfaces
         /// <summary>The storms within so many metres of a place, the strongest first. Gives how many. `rate`: how fast the weather's clock is running: so many seconds of it to one of the player's, 0 while it stands still.</summary>
         public static int Storms(Vector3 way, float within, Storm[] into, out double rate)
         {
-            CloudInterval now = CloudCells.Now;
+            long start = PerfTrace.On ? Perf.Now() : 0;
             double clock;
             using (ConditionsView view = Conditions.Take())
             {
                 clock = view.Clock;
                 rate = view.Rate;
-                if (now == null || !view.Weather)
+                if (!view.Weather)
                     return 0;
             }
 
             int found = 0;
-            lock (now.Gate)
+            PerfTrace.Leg(ref start, "weather: storm conditions");
+            using (CloudCells.ReadCurrent(out CloudInterval now))
             {
+                PerfTrace.Leg(ref start, "weather: lightning cloud wait");
+                if (now == null || into.Length == 0) return 0;
                 CellRule rule = now.Rule;
                 for (int kind = 2; kind >= 1 && rule != null; kind--)
                 {
-                    int count = Math.Min(now.A.Count[kind], now.B.Count[kind]);
-                    for (int n = 0; n < count; n++)
+                    foreach (int n in now.Charged[kind])
                     {
-                        if (Math.Max(now.A.Cells[kind][n].Charge, now.B.Cells[kind][n].Charge) < 0.03f)
-                            continue;
                         Cell one = now.At(kind, n, clock);
-                        if (one.Charge < 0.03f || (one.Way - way).Length() * rule.Radius > within)
+                        if (one.Charge < CloudInterval.MinimumCharge || (one.Way - way).Length() * rule.Radius > within)
                             continue;
                         var storm = new Storm
                         {
@@ -321,6 +309,7 @@ namespace WeatherSurfaces
                 }
             }
 
+            PerfTrace.Leg(ref start, "weather: storm selection");
             return found;
         }
 
@@ -329,11 +318,8 @@ namespace WeatherSurfaces
         /// <summary>Whether the cells round a place are known one by one: it lies well within what is drawn. (Further off there is only how many of them there are: CellOdds, CloudShowers.)</summary>
         public static bool Knows(Vector3 way)
         {
-            CloudInterval now = CloudCells.Now;
-            if (now == null)
-                return false;
-            lock (now.Gate)
-                return now.Rule != null && now.Foot != Vector3.Zero && (now.Foot - way).Length() * now.Rule.Radius < 0.5f * Math.Min(now.A.Reach[1], now.A.Reach[2]);
+            using (CloudCells.ReadCurrent(out CloudInterval now))
+                return now?.Rule != null && now.Foot != Vector3.Zero && (now.Foot - way).Length() * now.Rule.Radius < 0.5f * Math.Min(now.A.Reach[1], now.A.Reach[2]);
         }
 
         [ThreadStatic] private static Storm[] _heard;

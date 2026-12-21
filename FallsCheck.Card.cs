@@ -211,7 +211,7 @@ FallsTold PSGustCheck(VOut i)
                 using (ConditionsView view = Conditions.Take())
                     clock = view.Clock;
                 CloudInterval now = CloudCells.Now;
-                lock (now.Gate)
+                using (now.Read())
                     for (int kind = 1; kind < 3; kind++)
                         for (int n = 0; n < Math.Min(now.A.Count[kind], now.B.Count[kind]); n++)
                         {

@@ -1947,11 +1947,13 @@ float DriftLifts(float3 set, float gain)
 
 // The powder mass decays exponentially. Recover the launch supply for
 // thickness only, leaving the fading mass and the moving base independent.
-float DriftDepth(float lift, float loose, float age)
+float DriftDepth(float lift, float loose, float age, out float down)
 {
     float growth = tuneB.z;
     float launch = saturate(loose * exp(3.0 * age));
-    return drifty.y * (0.45 + 1.1 * lift * launch) * (1.0 + growth * age);
+    float start = drifty.y * (0.45 + 1.1 * lift * launch);
+    down = 0.5 * start * growth * age;
+    return start * (1.0 + growth * age);
 }
 
 float Drift(float3 q, float over, float loose, float gain, float age)
@@ -1961,12 +1963,14 @@ float Drift(float3 q, float over, float loose, float gain, float age)
     float lifts = lift * loose;
     if (lifts <= 0.01)
         return 0.0;
-    float high = max(over, 0.0) / DriftDepth(lift, loose, age);
-    if (high >= 1.0)
+    // Keep the launch edge and upper shape. Let older billows taper below
+    // the advected surface too, using the same noise without a second lookup.
+    float down, depth = DriftDepth(lift, loose, age, down);
+    float underside = max(-over - 0.25, 0.0) / (2.75 + down);
+    float high = max(max(over, 0.0) / depth, underside * (down / (2.75 + down)));
+    if (high >= 1.0 || underside >= 1.0)
         return 0.0;
-    // Fade across the underside of a detached sheet. A grazing sample
-    // used to jump from peak density to zero as it passed the -3 m guard.
-    float edge = smoothstep(-3.0, -0.25, over) * (1.0 - smoothstep(0.85, 1.0, high));
+    float edge = smoothstep(-3.0 - down, -0.25, over) * (1.0 - smoothstep(0.85, 1.0, high));
     return exp(-3.2 * high) * saturate((DriftBillow(set) - 0.28 - 0.36 * high) * 3.0) * lifts * edge;
 }
 
@@ -2010,6 +2014,7 @@ void DriftWalk(VOut i, float3 dir, float solid)
     float through = 1.0, gathered = 0.0, middle = 0.0, first = -1.0;
     float3 lighting = 0.0;
     float deepest = drifty.y * 1.55 * (1.0 + tuneB.z);
+    float bottom = -3.0 - 0.5 * drifty.y * 1.55 * tuneB.z;
 
     // It is a real layer of the air, a few metres deep, lying on the real ground, and it is walked as one: all along the
     // line of sight, and wherever the line is within the layer's depth of the ground under it there is blown snow on
@@ -2034,7 +2039,7 @@ void DriftWalk(VOut i, float3 dir, float solid)
             float loose, gain;
             float centreOver = OverLayer(dir * (start + 0.5 * pace), true, loose, gain);
             float margin = 0.8 * pace;
-            if (centreOver > deepest + margin || centreOver < -3.0 - margin)
+            if (centreOver > deepest + margin || centreOver < bottom - margin)
                 continue;
 
             int parts = (int)clamp(ceil(pace / lerp(10.0, 2.2, LocalWeight(start))), 1.0, 4.0);
@@ -2044,7 +2049,7 @@ void DriftWalk(VOut i, float3 dir, float solid)
                 float t = start + (j + 0.25 + 0.50 * frac(grain + (k + j) * 0.61803399)) * stepSize;
                 float3 q = dir * t;
                 float age, over = OverLayer(q, true, loose, gain, age);
-                if (loose <= 0.05 || over > deepest || over < -3.0) continue;
+                if (loose <= 0.05 || over > deepest || over < bottom) continue;
                 DriftGather(t, Drift(q - aloft * over, over, loose, gain, age) * thicken * stepSize, limit, through, gathered, middle, first, dir, lighting);
             }
         }
@@ -2060,7 +2065,7 @@ void DriftWalk(VOut i, float3 dir, float solid)
             float3 q = dir * t;
             float loose, gain;
             float age, over = OverLayer(q, true, loose, gain, age);
-            if (loose <= 0.05 || over > deepest || over < -3.0)
+            if (loose <= 0.05 || over > deepest || over < bottom)
                 continue;
 
             DriftGather(t, Drift(q - aloft * over, over, loose, gain, age) * thicken * fine / count, limit, through, gathered, middle, first, dir, lighting);
@@ -6268,6 +6273,11 @@ float4 PSVolumeCopy(VOut i) : SV_Target
             return height * (0.45f + 1.1f * lift * launch) * (1f + growth * age);
         }
 
+        internal static float DriftBelow(float start, float growth, float age) => 0.5f * start * growth * age;
+
+        private static float DriftBottom(Resolved use) =>
+            -3f - DriftBelow(1.55f * use.SnowDriftHeight, 0.01f * use.SnowDriftGrowth, 1f);
+
         private static float Airborne(Vector3D ground, float lying, float above, float gain, float ageMass)
         {
             Resolved use = Resolved.Now;
@@ -6279,12 +6289,16 @@ float4 PSVolumeCopy(VOut i) : SV_Target
             float begins = use.SnowDriftWind;
             float lift = Smooth(begins, begins + Math.Max(begins * 0.8f, 2f), speed);
             float lifts = lift * lying;
-            float deep = DriftDepth(use.SnowDriftHeight, 0.01f * use.SnowDriftGrowth, lift, lying, Sat(ageMass / lying));
-            float high = above / Math.Max(deep, 0.1f);
-            if (lifts <= 0.01f || high >= 1f || high < 0f)
+            float age = Sat(ageMass / lying), growth = 0.01f * use.SnowDriftGrowth;
+            float start = DriftDepth(use.SnowDriftHeight, 0f, lift, lying, age);
+            float down = DriftBelow(start, growth, age), deep = start * (1f + growth * age);
+            float underside = Math.Max(-above - 0.25f, 0f) / (2.75f + down);
+            float high = Math.Max(above / Math.Max(deep, 0.1f), underside * (down / (2.75f + down)));
+            if (lifts <= 0.01f || high >= 1f || underside >= 1f)
                 return 0f;
+            float edge = Smooth(-3f - down, -0.25f, above) * (1f - Smooth(0.85f, 1f, high));
             return Sat((float)Math.Exp(-3.2f * high) * Sat((Gusts.Billow(set) - 0.28f - 0.36f * high) * 3f)
-                * lifts * Math.Min(use.SnowDrift, 1.5f));
+                * lifts * edge * Math.Min(use.SnowDrift, 1.5f));
         }
 
         internal static float PowderAtFeet(Vector3D feet)
@@ -6293,16 +6307,16 @@ float4 PSVolumeCopy(VOut i) : SV_Target
                 return 0f;
             Vector3D radial = feet - Planets.Now.Sky.Centre;
             double height = radial.Length() - level - cell.X;
-            if (height < -3.0 || height > 1.55 * Resolved.Now.SnowDriftHeight * (1.0 + 0.01 * Resolved.Now.SnowDriftGrowth))
+            if (height < DriftBottom(Resolved.Now) || height > 1.55 * Resolved.Now.SnowDriftHeight * (1.0 + 0.01 * Resolved.Now.SnowDriftGrowth))
                 return 0f;
-            return Airborne(feet - Vector3D.Normalize(radial) * height, cell.Y, (float)Math.Max(height, 0.0), cell.Z, cell.W);
+            return Airborne(feet - Vector3D.Normalize(radial) * height, cell.Y, (float)height, cell.Z, cell.W);
         }
 
         private static void NoteDrift(float seconds, float lying, float above, float gain, float ageMass)
         {
             float now = 0f;
-            if (above >= -3f && !WeatherState.IndoorsHere && WeatherState.WeatherAir > 0.05f)
-                now = Airborne(ShelterFeed.CameraNow - (Vector3D)WeatherState.Up * above, lying, Math.Max(above, 0f), gain, ageMass);
+            if (above >= DriftBottom(Resolved.Now) && !WeatherState.IndoorsHere && WeatherState.WeatherAir > 0.05f)
+                now = Airborne(ShelterFeed.CameraNow - (Vector3D)WeatherState.Up * above, lying, above, gain, ageMass);
             _driftHere += (now - _driftHere) * Math.Min(1f, seconds * 4f);
         }
 
