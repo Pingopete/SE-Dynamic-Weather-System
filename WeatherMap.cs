@@ -459,6 +459,7 @@ namespace WeatherSurfaces
         private static void Stop(string status)
         {
             NearGround.Reset();
+            NearGround.Ridges.Forget();
             PeakPlumes.Reset();
             // (The stepping thread is told to end before the world is given its weather to keep. While a weather is run in, that thread
             // takes the lock round its steps again as soon as it has let go of it, and the game waited a tenth of a second and more for its turn.)

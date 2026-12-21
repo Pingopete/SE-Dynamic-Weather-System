@@ -703,7 +703,7 @@ namespace WeatherSurfaces
             AddSlider(ref y, "High cloud (x)", 0f, 3f, 2, () => WeatherState.ModelHigh, v => WeatherState.ModelHigh = v, 1f, null,
                 "Sets how much background cirrus forms. Adjust its fibres under Clouds, High clouds.");
             AddSlider(ref y, "Dust storms (x)", 0f, 3f, 2, () => WeatherState.ModelDust, v => WeatherState.ModelDust = v, 1f, null,
-                "Dust lifted from dry ground.");
+                "Dust lifted from dry ground. Below 1, storms also need stronger gusts. Humid, sheltered valleys lift less dust.");
             AddSlider(ref y, "Planet spin (x)", 0f, 3f, 2, () => WeatherState.ModelSpin, v => WeatherState.ModelSpin = v, 1f, null,
                 "Bends wind into belts and lows. Mild.");
 
@@ -903,8 +903,8 @@ namespace WeatherSurfaces
                 "Width of the glow and the veil around the visible sun.");
             AddSlider(ref y, "Sun rays", 0f, 2f, 2, () => WeatherState.SunRays, v => WeatherState.SunRays = v, 0.65f, null,
                 "Fine rays from the exposed part of the sun. Zero removes them.");
-            AddSlider(ref y, "Silver lining intensity", 0f, 6f, 2, () => WeatherState.SilverLining, v => WeatherState.SilverLining = v, 1f, null,
-                "Bright rims where sunlight shines through thin parts of any cloud, including cirrus. Zero turns off the extra rim light.");
+            AddSlider(ref y, "Silver lining intensity", 0f, 12f, 2, () => WeatherState.SilverLining, v => WeatherState.SilverLining = v, 1f, null,
+                "Brightens sunlit edges on all clouds, including cirrus. Thick cloud blocks the light. Zero turns off the extra rim light.");
             AddSlider(ref y, "Silver lining spread (x)", 0.25f, 8f, 2, () => WeatherState.SilverSpread, v => WeatherState.SilverSpread = v, 1f, null,
                 "How far around the sun cloud rims brighten. 1 keeps the original angle. Higher values widen it without raising peak brightness.");
             AddSection(ref y, "Sky lighting");
@@ -1238,8 +1238,10 @@ namespace WeatherSurfaces
                 "Snow the wind lifts off the ground. 0: none.");
             AddSlider(ref y, "Blowing snow depth (m)", 0.5f, 40f, 1, () => WeatherState.SnowDriftHeight, v => WeatherState.SnowDriftHeight = v, 5f, null,
                 "Starting thickness of nearby blowing snow in a moderate gust. Stronger gusts lift a deeper layer.");
-            AddSlider(ref y, "Height growth (%)", 0f, 100f, 0, () => WeatherState.SnowDriftGrowth, v => WeatherState.SnowDriftGrowth = v, 20f, null,
-                "How much thicker nearby blowing snow can get as it travels. The base follows the same path. At zero the layer fades without growing.");
+            AddSlider(ref y, "Height growth (%)", 0f, 300f, 0, () => WeatherState.SnowDriftGrowth, v => WeatherState.SnowDriftGrowth = v, 20f, null,
+                "Thickness gained during the lifetime of nearby blowing snow. 100% doubles the starting depth and 300% quadruples it. This leaves the base on its path.");
+            AddSlider(ref y, "Terrain following (%)", 0f, 100f, 0, () => WeatherState.SnowDriftFollow, v => WeatherState.SnowDriftFollow = v, 50f, null,
+                "How strongly nearby blowing snow bends downhill as it travels. Zero keeps the slow natural settling. Higher settings bring snow back towards the slope sooner.");
             AddSlider(ref y, "Blowing snow ease", 0f, 4f, 2, () => WeatherState.SnowDriftLikely, v => WeatherState.SnowDriftLikely = v, 1f, null,
                 "How readily the wind lifts snow.");
             AddSlider(ref y, "Blown flake fall (x)", 0f, 2f, 2, () => WeatherState.SnowDriftFall, v => WeatherState.SnowDriftFall = v, 1f, null,
@@ -1251,7 +1253,7 @@ namespace WeatherSurfaces
             AddSlider(ref y, "Blowing snow brightness", 0f, 5f, 2, () => WeatherState.SnowDriftBright, v => WeatherState.SnowDriftBright = v, 1f, null,
                 "How bright blown snow is.");
             AddSlider(ref y, "Blowing snow whiteness", 0f, 1f, 2, () => WeatherState.SnowDriftWhite, v => WeatherState.SnowDriftWhite = v, 0.6f, null,
-                "Neutralises blue sky bounce in the shade. Direct sunlight retains its sunset colour.");
+                "Softens blue daylight in shade. Preserves sunset, starlight and moonlight colours.");
             AddSlider(ref y, "Blowing snow distance (m)", 20f, 570f, 0, () => WeatherState.SnowDriftFar, v => WeatherState.SnowDriftFar = v, 300f, null,
                 "Range of detailed local snow. Distant ridge plumes have their own range.");
             AddSlider(ref y, "Ridge plume range (km)", 0f, 100f, 1, () => WeatherState.HorizonPlumeKm, v => WeatherState.HorizonPlumeKm = v, 0f, null,

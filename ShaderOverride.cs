@@ -121,7 +121,8 @@ namespace WeatherSurfaces
                 + "#define WS_SKYLIGHT_H__\r\n"
                 + source.Substring(at);
         }
-        private const string GrassShader = @"Foliage\Foliage.hlsl";
+        internal const string GrassShader = @"Foliage\Foliage.hlsl";
+        internal const string GrassMacro = "WS_GRASS_PIXEL";
         private static readonly string GrassBlock = @"
 // ---- Weather Surfaces: gusts in the grass --------------------------------------------------------
 #include <Math/Math.hlsli>
@@ -200,6 +201,8 @@ float4 WsGrassWaves(float3 local, float4 row0, float4 row1, float4 row2, float3 
             new Variant(@"Geometry\Materials\Standard\Pixel.hlsl", "RENDERING_PASS=0", "USE_SIMPLE_INSTANCING", "USE_SIMPLE_INSTANCING_COLORING"),
             new Variant(@"Geometry\Materials\Standard\Pixel.hlsl", "RENDERING_PASS=0", "METALNESS_COLORABLE", "USE_SIMPLE_INSTANCING", "USE_SIMPLE_INSTANCING_COLORING"),
             new Variant(@"Geometry\Materials\Standard\Pixel.hlsl", "RENDERING_PASS=0", "BUILD_TANGENT_IN_PIXEL"),
+            new Variant(@"Geometry\Materials\Standard\Pixel.hlsl", "RENDERING_PASS=0", "USE_GENERIC_INSTANCING", "DISTANCE_FADE"),
+            new Variant(@"Geometry\Materials\AlphaMasked\Pixel.hlsl", "RENDERING_PASS=0", "USE_GENERIC_INSTANCING", "DISTANCE_FADE", "ALPHA_MASKED"),
             new Variant(@"Geometry\Materials\Standard\Pixel.hlsl", "RENDERING_PASS=0", "USE_TEXTURE_INDICES"),
             new Variant(@"Geometry\Materials\Standard\Pixel.hlsl", "RENDERING_PASS=0", "STATIC_DECAL", "USE_COLORMETAL_TEXTURE", "USE_NORMALGLOSS_TEXTURE", "USE_EXTENSIONS_TEXTURE", "USE_SIMPLE_INSTANCING", "USE_SIMPLE_INSTANCING_COLORING"),
             new Variant(@"Geometry\Materials\Standard\Pixel.hlsl", "RENDERING_PASS=2", "USE_SIMPLE_INSTANCING", "USE_SIMPLE_INSTANCING_COLORING"),
@@ -326,7 +329,12 @@ float4 WsGrassWaves(float3 local, float4 row0, float4 row1, float4 row2, float3 
 
                 string randomPath = Path.Combine(vanillaShadersDir, RandomRelativePath);
                 if (File.Exists(randomPath) && File.Exists(Path.Combine(vanillaShadersDir, GrassShader)))
-                    plan.Files.Add(new KeyValuePair<string, string>(RandomRelativePath, PatchRandom(File.ReadAllText(randomPath))));
+                {
+                    string random = PatchRandom(File.ReadAllText(randomPath));
+                    if (markTerrain)
+                        random += MarkGrass;
+                    plan.Files.Add(new KeyValuePair<string, string>(RandomRelativePath, random));
+                }
                 plan.Files.Add(new KeyValuePair<string, string>(TargetRelativePath, patched));
                 plan.Files.Add(new KeyValuePair<string, string>(TerrainRelativePath, patchedTerrain));
                 plan.Files.Add(new KeyValuePair<string, string>(GlassRelativePath, patchedGlass));
@@ -404,6 +412,18 @@ float4 WsGrassWaves(float3 local, float4 row0, float4 row1, float4 row2, float3 
                 else if (grassAt >= 0)
                 {
                     sb.AppendLine("Grass shader builds with the gusts in it.");
+                    if (plan.Files[grassAt].Value.EndsWith(MarkGrass, StringComparison.Ordinal))
+                    {
+                        foreach (var macros in new[] { new[] { GrassMacro }, new[] { GrassMacro, "ROCK_FOLIAGE" } })
+                        {
+                            if (!TryCompileStage(vanillaShadersDir, stagingDir, GrassShader, "__pixel_shader", "ps_5_0", out grassError, null, macros))
+                            {
+                                log = sb + "Grass lighting validation failed: " + grassError;
+                                return false;
+                            }
+                        }
+                        sb.AppendLine("Grass and rock pixel shaders build with the local sky marker enabled.");
+                    }
                 }
 
                 // The game's lighting, which is where the light of the sky goes in. The same rule: if it will not build with it, it is left out.
@@ -536,6 +556,16 @@ void WS_WritePlant(out GbufferOutput output, float3 color, float metal, float gl
         output.gbuffer1.a = 1.0 / 3.0;
 }
 #define GbufferWrite WS_WritePlant
+#endif
+";
+
+        // Grass bypasses PixelUtilsMaterials. Reuse the same output wrapper
+        // after the game's clip, only in its dedicated non-rock pixel pass.
+        private const string MarkGrass = @"
+#if defined(" + GrassMacro + @") && !defined(ROCK_FOLIAGE)
+#define WS_MARK_FOLIAGE
+static const bool wsLocalPlant = true;
+" + MarkFoliage + @"
 #endif
 ";
 
@@ -852,7 +882,7 @@ void WS_WriteTerrain(out GbufferOutput output, float3 color, float metal, float 
 
             foreach (string dependency in new[] { "Frame.hlsli", @"Geometry\PixelTemplateBase.hlsli", "Common.hlsli", @"Math\Math.hlsli",
                 BufferWriter, @"GBuffer\GBuffer.hlsli", @"Geometry\Passes\GBuffer\PixelStage.hlsli", @"Geometry\VertexTemplateBase.hlsli",
-                LightingShader, @"Lighting\LightDefs.hlsli" })
+                LightingShader, @"Lighting\LightDefs.hlsli", GrassShader, @"Foliage\GrassFoliage.hlsli", @"Foliage\RockFoliage.hlsli" })
             {
                 string path = Path.Combine(vanillaDir, dependency);
                 sb.Append(File.Exists(path) ? File.ReadAllText(path) : "<missing>").Append('\0');

@@ -88,6 +88,23 @@ namespace WeatherSurfaces
                 // Four adjacent places on the throwaway map. The wettest at the ground is dry aloft,
                 // and the two half-full places have different temperatures and water content.
                 int mistAt = FN / 2;
+                var basin = on._air;
+                basin.Land.Height[mistAt] = basin.Floor[mistAt] = 0f;
+                basin.Region[mistAt] = basin.Depth * 0.12f;
+                basin.GroundE[mistAt] = basin.GroundN[mistAt] = 0f;
+                basin.Ts[mistAt] = 2f;
+                Line(basin.MistHumidity(mistAt, 0.90f) > 0.96f && basin.MistHumidity(mistAt, 0.6f) == 0.6f,
+                    "a cold calm basin only adds mist in already humid air");
+                basin.GroundE[mistAt] = 7f;
+                Line(basin.MistHumidity(mistAt, 0.9f) == 0.9f, "strong wind prevents pooling");
+                basin.GroundE[mistAt] = basin.Region[mistAt] = 0f;
+                Line(basin.MistHumidity(mistAt, 0.9f) == 0.9f, "a cold plain does not gain valley mist");
+                Line(AirModel.LiftDust(2f, 1f, 0.07f, 0.3f, 0f) == 0f &&
+                    AirModel.LiftDust(9f, 1f, 0.07f, 0.3f, 0f) == 0.07f &&
+                    AirModel.LiftDust(2f, 1f, 1f, 0.3f, 0f) == 0.5f &&
+                    AirModel.LiftDust(2f, 1f, 1f, 0.3f, 1f) < 0.03f &&
+                    AirModel.LiftDust(9f, 1f, 1f, 0.95f, 1f) == 0f &&
+                    AirModel.LiftDust(9f, 1f, 0f, 0f, 0f) == 0f, "dust respects weak settings, shelter and saturated air");
                 for (int k = 0; k < 4; k++)
                 {
                     int i = mistAt + k;

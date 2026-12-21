@@ -5,7 +5,51 @@ namespace WeatherSurfaces
 {
     internal static unsafe partial class Sky
     {
-        private static readonly NearGround.Crest[] RidgeSources = new NearGround.Crest[128];
+        private static readonly NearGround.Crest[] RidgeSources = new NearGround.Crest[128 + CrestHistory.Capacity];
+        private static readonly CrestHistory DrawnCrests = new CrestHistory();
+
+        // Render-thread cache of confirmed, visible launch points. The survey
+        // can move on (or shut down at altitude) without retiring those points.
+        // Wind, lighting, view, distance and the near handoff are still live.
+        internal sealed class CrestHistory
+        {
+            internal const int Capacity = 128;
+            private readonly NearGround.Crest[] _entries = new NearGround.Crest[Capacity];
+            private long _planet;
+            private int _revision, _count;
+
+            internal void Clear() => _count = 0;
+
+            internal int Append(NearGround.Crest[] dest, int current, long planet, int revision, Vector3D camera)
+            {
+                if (_planet != planet || _revision != revision)
+                {
+                    Clear();
+                    _planet = planet;
+                    _revision = revision;
+                }
+                int total = current;
+                for (int n = 0; n < _count && total < dest.Length; n++)
+                {
+                    // Leave the inner kilometre to the live snow survey.
+                    if (Vector3D.DistanceSquared(camera, _entries[n].Source) >= 1000.0 * 1000.0)
+                        dest[total++] = _entries[n];
+                }
+                return total;
+            }
+
+            internal void Remember(NearGround.Crest crest)
+            {
+                // The rolling grid reuses site numbers, so match in world space.
+                int at = 0;
+                while (at < _count && Vector3D.DistanceSquared(_entries[at].Source, crest.Source) > 60.0 * 60.0)
+                    at++;
+                if (at == _count && _count < Capacity) _count++;
+                at = Math.Min(at, Capacity - 1);
+                if (at > 0) Array.Copy(_entries, 0, _entries, 1, at);
+                _entries[0] = crest;
+            }
+        }
 
         // Project a conservative box around the tilted ellipsoid. A near-plane
         // crossing must never discard a visible tile. Each mask word is an

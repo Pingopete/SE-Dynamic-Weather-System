@@ -116,6 +116,38 @@ namespace WeatherSurfaces
             return 1f + AirRules.LidMoist * Sat((0.5f - dry) * 5f) * (1f - arid);
         }
 
+        // A low area surrounded by higher ground, close to the local floor.
+        // A plain at sea level and an exposed mountainside are not basins.
+        internal float Shelter(int i)
+        {
+            float h = Land.Height[i];
+            return Ease(0.015f * Depth, 0.09f * Depth, Region[i] - Math.Max(h, 0f))
+                * (1f - Ease(0.01f * Depth, 0.06f * Depth, h - Floor[i]));
+        }
+
+        // Only the graphical mist sees this small allowance for cold air
+        // pooling below the weather cell. Never add moisture to the model.
+        internal float MistHumidity(int i, float rh)
+        {
+            if (rh <= 0.72f || rh >= 1f || Ts[i] >= 15f) return Sat(rh);
+            float wind2 = GroundE[i] * GroundE[i] + GroundN[i] * GroundN[i];
+            float pool = Shelter(i) * (1f - Ease(4f, 36f, wind2)) * (1f - Ease(3f, 15f, Ts[i]));
+            return Sat(rh + 0.08f * Ease(0.72f, 0.94f, rh) * pool);
+        }
+
+        internal static float LiftDust(float ratio, float loose, float amount, float rh, float shelter)
+        {
+            if (amount <= 0f || loose <= 0f || ratio <= 1f || rh >= 0.95f) return 0f;
+            // At low settings require stronger gusts as well as less dust.
+            // Bound the cubic before scaling so a very fast wind cannot
+            // silently turn a 0.07 storm setting into a full-strength wall.
+            ratio *= (0.45f + 0.55f * Sat(amount)) * (1f - 0.45f * shelter);
+            if (ratio <= 1f) return 0f;
+            float dry = 1f - Ease(0.60f, 0.95f, rh);
+            float lifted = Sat(loose * (ratio * ratio * ratio - ratio) / 12f);
+            return Sat(lifted * amount * dry);
+        }
+
         /// <summary>The weather as everything else is told of it: every number of every cell, from what the last step found.</summary>
         public void Tell(Condition[] cells)
         {
@@ -173,7 +205,7 @@ namespace WeatherSurfaces
 
                     float r = blow * (1f + 0.35f * Math.Min(rises, 1.5f)) / (lifts * (1f + Land.Rough[i])),     // (rising air brings the wind from higher up down in gusts)
                           loose = Land.Dust[i] * (1f - Sat(3f * Soil[i])) * (1f - Land.Frozen[i]);
-                    c.Dust = r > 1f ? Sat(loose * (r * r * r - r) / 12f * By.Dust) : 0f;
+                    c.Dust = r > 1f && loose > 0f && By.Dust > 0f ? LiftDust(r, loose, By.Dust, rh, Shelter(i)) : 0f;
 
                     c.Drizzle = Sat(Drizzle[i] * By.Rain);
                     c.Snow = Sat((1.5f - Ts[i]) * 0.5f);                            // (Land.Cold)

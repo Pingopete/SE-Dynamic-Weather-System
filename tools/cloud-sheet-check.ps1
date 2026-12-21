@@ -120,8 +120,9 @@ void CS(uint3 id : SV_DispatchThreadID){
     Output[uint2(id.x,2)]=float4(DepthOf(0,0),DepthOf(0,1120),DepthOf(0,448),DepthOf(2000,1120)-DepthOf(2000,0));
     Output[uint2(id.x,3)]=float4(Added(1,1,0,0,false,1),Added(1,1,0,0,true,1),Added(1,1,10,0,true,1),Added(1,3,10,0,true,1));
     Output[uint2(id.x,4)]=float4(Added(0,1,0,0,true,1),Added(2,3,0,0,true,1),Added(1,1,0,8,false,1),Added(1,1,0,0,true,0));
+    Output[uint2(id.x,5)]=float4(Added(6,2.5,8,1,false,1),Added(12,2.5,8,1,false,1),Added(12,2.5,8,1,true,1),Added(12,2.5,8,1,false,0));
 }";
-        const int N=9, rows=5;
+        const int N=9, rows=6;
         var input = new float[8*8*4];
         for(int i=0;i<64;i++) {input[i*4]=1; input[i*4+1]=(i%2==0 ? 6100:6600); input[i*4+2]=125;}
         var desc = new Texture2DDescription {
@@ -179,6 +180,11 @@ void CS(uint3 id : SV_DispatchThreadID){
         if(!(pixels[t]>2 && Math.Abs(pixels[t]-pixels[t+1])<0.001 && pixels[t+2]>0
             && pixels[t+3]>pixels[t+2] && pixels[t+3]<pixels[t] && pixels[u]==0
             && Math.Abs(pixels[u+1]-2*pixels[t])<0.001 && pixels[u+2]<0.001 && pixels[u+3]==0))bad++;
+        int v=N*20;
+        Console.WriteLine("Lining at 8 degrees and 2.5x spread, optical depth 1. Water 6 to 12 {0:F3} to {1:F3}, ice 12 {2:F3}, shadow {3:F3}.",
+            pixels[v],pixels[v+1],pixels[v+2],pixels[v+3]);
+        if(!(pixels[v]>0 && Math.Abs(2*pixels[v]-pixels[v+1])<0.001
+            && Math.Abs(pixels[v+2]-pixels[v+1])<0.001 && pixels[v+3]==0))bad++;
         return bad;
     }
 }

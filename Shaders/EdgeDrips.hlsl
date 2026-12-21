@@ -53,7 +53,7 @@ void CSDrips(uint3 id : SV_DispatchThreadID)
     [branch] if (!hidden && away > 0.15)
     {
         float3 p = float3(dot(at, fallsSide.xyz), dot(at, fallsNorth.xyz), dot(at, fallsUp.xyz)), dir = at / away;
-        DropShone on = DropLitAt(at, p);
+        DropShone on = DropLitAt(at, p, false);
         float gathers = 0.0;
         // (Each gathers its light along ways turned by an angle of its own, as any drop does: from how wide it is, which is its own.)
         // (And it carries four fifths of the light a drop really does, at any distance: one drop by itself is seen by that, or not at all. The rain is seen by there being thousands.)

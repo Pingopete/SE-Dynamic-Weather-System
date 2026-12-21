@@ -442,20 +442,21 @@ void AirAllRound(float3 rel, out float3 fromSky, out float3 fromGround)
     fromGround = Sunlight(up * tuneF.y) * max(dot(up, sun.xyz), 0.0) * 0.25;
 }
 
-void AllRound(float3 rel, out float3 fromSky, out float3 fromGround)
+float AllRound(float3 rel, out float3 fromSky, out float3 fromGround)
 {
     [branch] if (recOn.x > 0.5)
     {
         // (The record: what falls on a sheet that looks up, and on one that looks down.)
         float3 mean;
-        RecAmbient(rel, RecAt(rel), fromSky, fromGround, mean);
+        float daylight = RecAmbient(rel, RecAt(rel), fromSky, fromGround, mean);
         fromSky *= airGives.rgb;
         fromGround *= airGives.rgb;
-        return;
+        return daylight;
     }
 
     AirAllRound(rel, fromSky, fromGround);
     fromSky *= airGives.rgb;
+    return 1.0;
 }
 
 // What the planet's own colours change in what a stretch of air sends to the eye, for one line of sight: so much more (or
@@ -1825,11 +1826,12 @@ Rained RainWalk(VOut i, float3 dir, float solid)
             // same shadow. Whichever of the two is darker. The underside of the cloud and the top of its curtain then
             // match, as they do.
             // (With the record of light that is what the cloud over the place lets down, grey: LitUnder has both.)
-            float3 evenly = LitUnder(rel, round4.r, shade);
+            float daylight;
+            float3 evenly = LitUnder(rel, round4.r, shade, daylight);
             [branch] if (snowing > 0.0)
             {
                 float lying = saturate(Kept.SampleLevel(Round, place, 0.0).g * 2.5);
-                evenly = SnowDiffuse(evenly, lying, snowing);
+                evenly = SnowDiffuse(evenly, lying, snowing * daylight);
             }
             // (And a fall thick enough to hide what is behind it is lit from this side only: the light from beyond it has
             // the whole of it to come through. Half, at the most.)
@@ -2137,12 +2139,14 @@ void DriftOn(VOut i, inout Rained o)
     float sunOn = exp(-shade) * blowingNow.sun;
     // Total cover colours the light. Only the loose fraction supplies particles.
     float lying = saturate(Kept.SampleLevel(Round, MapPlace(normalize(relP)), 0.0).g * 2.5);
-    float3 evenly = SnowDiffuse(LitUnder(relP, 0.0, shade), lying, 1.0);
+    float daylight;
+    float3 evenly = LitUnder(relP, 0.0, shade, daylight);
+    evenly = SnowDiffuse(evenly, lying, daylight);
     float way = 0.75 + 0.25 * min(0.4224 / pow(max(1.5776 - 1.52 * dot(dir, sun.xyz), 0.002), 1.5), 12.0);
     float spread = SpreadIn(shade, 0.0);
-    // Neutralise the sky/ground bounce only. The direct beam keeps its
+    // Neutralise only daylight bounce. The direct beam keeps its
     // atmospheric extinction even at maximum powder whiteness.
-    evenly = lerp(evenly, dot(evenly, float3(0.3, 0.5, 0.2)), saturate(drifty2.w));
+    evenly = lerp(evenly, dot(evenly, float3(0.3, 0.5, 0.2)), saturate(drifty2.w) * daylight);
     float3 lights = (Sunlight(relP) * (sunOn * way + spread) + evenly * 2.0) * (tuneG.x * 0.25 / 1.1) * sunGives.rgb * nearNorth.w;
 
     o.rain.rgb += blowingNow.hides * lights;

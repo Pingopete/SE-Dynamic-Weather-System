@@ -72,7 +72,33 @@ Texture2D<float4> DropWide : register(t74);         // see PSDropWide
 
 // ---- the light that is the same for all of them ------------------------------------------------------------------------
 
-// Sixteen by sixteen places round the camera, as far out as drops are drawn: how much of the sun's light comes past the cloud. And in a row under them: the sunlight, the light of the sky, and the light off the ground.
+// The GBA channels after the rain value hold direct sunlight for snow
+// below, level with and above the camera. Share the expensive ridge and
+// cloud tests across 16 x 16 sites, keeping local cascades per particle.
+float FlakeSun(float3 p)
+{
+    float3 rel = p - planet.xyz;
+    float r = max(length(rel), 1.0);
+    float tangent = sqrt(max(0.0, (r - tuneF.y) * (r + tuneF.y)));
+    float open = smoothstep(-0.005, 0.005, (dot(rel, sun.xyz) + tangent) / r);
+    [branch] if (open <= 0.0) return 0.0;
+    open *= 1.0 - Ridge(p, 12);
+    [branch] if (open <= 0.0) return 0.0;
+    // Same cloud detail and four sample offsets as PSShade. Diffuse
+    // transmission is already present in the separately sampled sky.
+    float direct = 0.0;
+    [loop] for (int n = 0; n < 4; ++n)
+        direct += CloudBeam(max(ShadeAt(p, 10, true, (n + 0.5) * 0.25), 0.0));
+    return open * (0.25 * direct);
+}
+
+float FlakeVisibility(float3 light, float up, float radius)
+{
+    float h = clamp(up / max(0.6 * radius, 0.01), -1.0, 1.0);
+    return lerp(light.y, h < 0.0 ? light.x : light.z, abs(h));
+}
+
+// The last row stores sunlight, sky light, ground light and diffuse light.
 // Texel 3 of that row holds the mean diffuse light for all nearby flakes.
 float4 PSDropSky(VOut i) : SV_Target
 {
@@ -80,25 +106,31 @@ float4 PSDropSky(VOut i) : SV_Target
     if (at.y >= 16)
     {
         // (With the record of light: what the cloud over the camera lets down, grey, and not the light of a clear sky.)
+        float daylight;
         float3 fromSky, fromGround, mean;
         [branch] if (recOn.w > 0.5)
         {
-            RecUnder(-planet.xyz, fromSky, fromGround, mean);
+            daylight = RecUnder(-planet.xyz, fromSky, fromGround, mean);
             fromSky *= airGives.rgb;
             fromGround *= airGives.rgb;
         }
         else
-            AllRound(-planet.xyz, fromSky, fromGround);
+            daylight = AllRound(-planet.xyz, fromSky, fromGround);
         if (at.x == 3)
         {
             float lying = saturate(Kept.SampleLevel(Round, MapPlace(normalize(-planet.xyz)), 0.0).g * 2.5);
-            return float4(0.5 * SnowDiffuse(fromSky + fromGround, lying, 1.0), 1.0);
+            return float4(0.5 * SnowDiffuse(fromSky + fromGround, lying, daylight), 1.0);
         }
         return float4(at.x == 0 ? Sunlight(-planet.xyz) : at.x == 1 ? fromSky : fromGround, 1.0);
     }
 
     float2 off = ((at + 0.5) / 8.0 - 1.0) * fallsAt.w;
-    return Passes(Shade(fallsSide.xyz * off.x + fallsNorth.xyz * off.y, 4));
+    float3 p = fallsSide.xyz * off.x + fallsNorth.xyz * off.y;
+    float rain = Passes(Shade(p, 4));
+    [branch] if (trust.z <= 0.0 && (drifty.x <= 0.001 || snowLook.z <= 0.0))
+        return rain;
+    float3 riseAt = fallsUp.xyz * (0.6 * fallsAt.w);
+    return float4(rain, FlakeSun(p - riseAt), FlakeSun(p), FlakeSun(p + riseAt));
 }
 
 float3 DropSnowLight()
@@ -340,11 +372,12 @@ struct DropShone
     float passes, sunOn;        // how much of the sun's light comes past the cloud there, and past everything
 };
 
-DropShone DropLitAt(float3 at, float3 p)
+DropShone DropLitAt(float3 at, float3 p, bool flake)
 {
     float3 sunlight = DropSky.Load(int3(0, 16, 0)).rgb, fromSky = DropSky.Load(int3(1, 16, 0)).rgb;
-    float passes = DropSky.SampleLevel(Smooth, clamp(8.0 + p.xy / fallsAt.w * 8.0, 0.5, 15.5) / float2(16.0, 17.0), 0).r;
-    float sunOn = passes;
+    float4 sky = DropSky.SampleLevel(Smooth, clamp(8.0 + p.xy / fallsAt.w * 8.0, 0.5, 15.5) / float2(16.0, 17.0), 0);
+    float passes = sky.r;
+    float sunOn = flake ? FlakeVisibility(sky.gba, p.z, fallsAt.w) : passes;
     [branch] if (tuneC.w > 0.5)
         sunOn *= VolumeSun(at, true);
 
@@ -541,7 +574,7 @@ bool DropThere(uint2 lot, uint number, out Drop drop)
 
     // ---- its light, worked out where it is ----
 
-    DropShone on = DropLitAt(at, p);
+    DropShone on = DropLitAt(at, p, flake);
 
     // What is between the drop and the eye: the rain itself (evenly, by how hard it falls here and there), and the air.
     float3 dir = at / away;

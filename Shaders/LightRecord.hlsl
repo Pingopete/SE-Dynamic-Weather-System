@@ -42,13 +42,14 @@ float3 RecMoonThrough(float height, float up)
 
 // Sky light, ground light and twice the mean over all directions share the same path through the air.
 // Evaluate each moon once. The compiler drops any unused outputs and their table reads.
-void RecAmbient(float3 rel, float2 at, out float3 down, out float3 up, out float3 mean)
+// Return the daylight fraction so snow can soften daytime blue without greying moonlight or stars.
+float RecAmbient(float3 rel, float2 at, out float3 down, out float3 up, out float3 mean)
 {
     down = RecRead(at, 2);
     up = RecRead(at, 3);
     mean = RecRead(at, 1);
     [branch] if (recStar.w < 0.5)
-        return;
+        return 1.0;
 
     float3 sky = recStar.rgb, groundLight = recStar.rgb * 0.18, allRound = recStar.rgb * 1.18;
     float r = max(length(rel), 1e-4);
@@ -64,9 +65,12 @@ void RecAmbient(float3 rel, float2 at, out float3 down, out float3 up, out float
     }
 
     // Smoothly hand over from daylight to starlight without an extra contribution in full sun.
+    float day = dot(down, down);
+    float night = dot(sky, sky);
     down = sqrt(down * down + sky * sky);
     up = sqrt(up * up + groundLight * groundLight);
     mean = sqrt(mean * mean + allRound * allRound);
+    return day / max(day + night, 1e-18);
 }
 
 float3 Sunlight(float3 rel);    // (further on in the sky's text)

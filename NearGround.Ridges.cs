@@ -30,6 +30,8 @@ namespace WeatherSurfaces
             private static readonly Site[] Sites = new Site[Count];
             private static readonly int[] Picks = new int[128];
             private static int _pickCount, _sample, _ask, _frame;
+            private static int _revision;
+            internal static void Forget() { lock (Gate) _revision++; }
             private static long _body, _suspended;
             internal static void Suspend(long planet)
             {
@@ -196,6 +198,7 @@ namespace WeatherSurfaces
 
             internal static void Edited(BoundingBoxI box, ref MatrixD into)
             {
+                _revision++;
                 if (!On) return;
                 for (int i = 0; i < Count; ++i)
                 {
@@ -205,10 +208,11 @@ namespace WeatherSurfaces
                 }
             }
 
-            internal static int Copy(Crest[] dest, long planet)
+            internal static int Copy(Crest[] dest, long planet, out int revision)
             {
                 lock (Gate)
                 {
+                    revision = _revision;
                     if (!_laid || !On || _body != planet || _body != _planet) return 0;
                     int count = 0;
                     for (int i = 0; i < _pickCount && count < dest.Length; ++i)

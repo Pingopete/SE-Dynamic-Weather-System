@@ -90,10 +90,10 @@ float4 LetsDown(float3 rel)
 }
 
 // The light from all round at a place in the air, cloud and all: on a sheet that looks up, on one that looks down, and twice the mean over all ways.
-void RecUnder(float3 rel, out float3 down, out float3 up, out float3 mean)
+float RecUnder(float3 rel, out float3 down, out float3 up, out float3 mean)
 {
     float2 at = RecAt(rel);
-    RecAmbient(rel, at, down, up, mean);
+    float daylight = RecAmbient(rel, at, down, up, mean);
     [branch] if (recOn.w > 0.5)
     {
         float4 lets = LetsDown(rel);
@@ -109,6 +109,7 @@ void RecUnder(float3 rel, out float3 down, out float3 up, out float3 mean)
         down = under;
         up = thrown;
     }
+    return daylight;
 }
 
 // How much of the sky there is to be seen from a place in the air: less down in a valley than over its ridges. From the weather model's map of the ground, taken
@@ -145,18 +146,24 @@ float3 AirLitEvenly(float3 rel, float cover)
 
 // The same for what is in the air (rain, snow, dust): what comes down on it and what comes up, and `below`, how much is taken off that for the cloud over it
 // (`shade`: how much cloud is between it and the sun). With the record nothing more is to be taken off.
-float3 LitUnder(float3 rel, float cover, float shade)
+float3 LitUnder(float3 rel, float cover, float shade, out float daylight)
 {
     float3 skyOn, groundOn;
     [branch] if (recOn.w > 0.5)
     {
         float3 mean;
-        RecUnder(rel, skyOn, groundOn, mean);
+        daylight = RecUnder(rel, skyOn, groundOn, mean);
         return (skyOn + groundOn) * airGives.rgb * SkyOpen(rel);
     }
 
-    AllRound(rel, skyOn, groundOn);
+    daylight = AllRound(rel, skyOn, groundOn);
     return (skyOn + groundOn) * min(UnderCloud(rel, cover), 1.0 - 0.85 * trust2.y * (1.0 - Passes(shade)));
+}
+
+float3 LitUnder(float3 rel, float cover, float shade)
+{
+    float daylight;
+    return LitUnder(rel, cover, shade, daylight);
 }
 
 // Multiple scattering in snow softens the blue of the sky, especially over lying snow.

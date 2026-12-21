@@ -585,9 +585,10 @@ bool WS_Active(bool terrain)
 // which draws what lies over the ground apart from the wet.)
 static float3 WS_landNow = float3(0.0, 0.0, 0.0);
 
-// Only a surviving, unowned plant pixel can ask for the local outdoor
-// sky in LightDir. A tracked grid with cutouts still has its room lighting.
-#if defined(WS_OPAQUE_PASS) && defined(ALPHA_MASKED) && !defined(USE_VOXEL_DATA)
+// The environment sector draws opaque trunks with both generic instances
+// and distance fade. Leaves use the cutout path. Keep the ownership, planet
+// and character tests below for both, including when grids have cutouts.
+#if defined(WS_OPAQUE_PASS) && !defined(USE_VOXEL_DATA) && (defined(ALPHA_MASKED) || (defined(USE_GENERIC_INSTANCING) && defined(DISTANCE_FADE)))
 #define WS_MARK_FOLIAGE
 static bool wsLocalPlant = false;
 #endif

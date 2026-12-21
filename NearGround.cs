@@ -195,7 +195,7 @@ namespace WeatherSurfaces
                         Resolved use = Resolved.Now;
                         float wind = Materials.Now.SnowBlows ? WeatherState.WindSpeedSteady * use.SnowDriftLikely : 0f;
                         changed |= Trail.Step(High, _loose > 0, _cx, _cy, _east, _north, drift, seconds,
-                            wind, use.SnowDriftWind, strength, _anchor, _windMax, use.SnowDriftLife);
+                            wind, use.SnowDriftWind, strength, _anchor, _windMax, use.SnowDriftLife, 0.01f * use.SnowDriftFollow);
                     }
                     if (changed)
                         _version++;     // (only then: the drawing sends the whole square to the card again each time this moves on)
@@ -359,10 +359,22 @@ namespace WeatherSurfaces
             }
         }
 
-        // Sample the uploaded grid as OverGround does. The visor and local
-        // deposition must see the same slope and supply as the visible flakes.
-        internal static Vector4 Sample(Vector4[] grid, Vector3 offset, Vector3 east, Vector3 north) =>
-            Sample(grid, offset, east, north, null);
+        // Share the filtered display layer with local deposition and the visor.
+        private static readonly Vector4[] Powder = new Vector4[Side * Side];
+        private static int _powderVersion = -1;
+
+        private static Vector4[] PowderLayer()
+        {
+            if (_powderVersion != _version)
+            {
+                Array.Copy(High, Powder, High.Length);
+                for (int n = 0; n < Powder.Length; n++)
+                    Powder[n].W = 0f;
+                Trail.AddTo(Powder, _lastTrailBlend);
+                _powderVersion = _version;
+            }
+            return Powder;
+        }
 
         internal static bool PowderAt(Vector3D position, out Vector4 sample, out float level)
         {
@@ -373,12 +385,12 @@ namespace WeatherSurfaces
                 if (!_laid || (_loose == 0 && !Trail.Active))
                     return false;
                 Vector3 centre = _east * (_cx * Cell) + _north * (_cy * Cell);
-                sample = Sample(High, (Vector3)(position - _anchor) - centre, _east, _north, Trail);
+                sample = Sample(PowderLayer(), (Vector3)(position - _anchor) - centre, _east, _north);
                 return sample.Y > 0.05f;
             }
         }
 
-        private static Vector4 Sample(Vector4[] grid, Vector3 offset, Vector3 east, Vector3 north, PowderTrail trail)
+        internal static Vector4 Sample(Vector4[] grid, Vector3 offset, Vector3 east, Vector3 north)
         {
             float x = Vector3.Dot(offset, east) / Cell + (Side - 1) * 0.5f;
             float y = Vector3.Dot(offset, north) / Cell + (Side - 1) * 0.5f;
@@ -386,15 +398,8 @@ namespace WeatherSurfaces
                 return Empty;
             int n = (int)x + (int)y * Side;
             float u = x - (int)x, v = y - (int)y;
-            Vector4 ReadCell(int i)
-            {
-                Vector4 cell = grid[i];
-                if (trail != null)
-                    cell = trail.Layer(i, cell);
-                return cell;
-            }
-            Vector4 sample = Vector4.Lerp(Vector4.Lerp(ReadCell(n), ReadCell(n + 1), u),
-                Vector4.Lerp(ReadCell(n + Side), ReadCell(n + Side + 1), u), v);
+            Vector4 sample = Vector4.Lerp(Vector4.Lerp(grid[n], grid[n + 1], u),
+                Vector4.Lerp(grid[n + Side], grid[n + Side + 1], u), v);
             return sample.X < -3000f ? Empty : sample;
         }
 
@@ -425,16 +430,11 @@ namespace WeatherSurfaces
                 }
                 if (version != _version)
                 {
-                    Array.Copy(High, into, High.Length);
+                    Array.Copy(PowderLayer(), into, High.Length);
                     // Keep the measured terrain for dust and the ground wind view.
                     // Only the first half follows the airborne base over a cliff.
                     if (into.Length >= 2 * High.Length)
                         Array.Copy(High, 0, into, High.Length, High.Length);
-                    // W in the display half carries mass times age. The terrain
-                    // half retains the original snow source for the lift view.
-                    for (int n = 0; n < High.Length; n++)
-                        into[n].W = 0f;
-                    Trail.AddTo(into, blend);
                     version = _version;
                 }
 

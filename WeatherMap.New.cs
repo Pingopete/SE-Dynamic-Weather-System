@@ -545,7 +545,7 @@ namespace WeatherSurfaces
         ///   Rain      Falls, above (each step fills it as well, for what lands)
         ///   AirE, AirN   the wind at the height of the cloud
         ///   Updraft   how hard air rises under heaps of cloud, and far harder where they can grow into storms and some do
-        ///   GroundHumidity   relative humidity at the ground for mist, as in AirModel.Tell
+        ///   GroundHumidity   effective mist humidity, including cold air pooling in sheltered valleys
         ///   Rise      broad rising less sinking (only looked at)
         ///   Warm      how warm the ground is now: the sun's part of it is in it already
         ///   humid     so much that DryShare gives back how far up dry air puts the base of the cloud
@@ -568,7 +568,7 @@ namespace WeatherSurfaces
                     Updraft[at] = 0.10f * Math.Min(rises, 1.5f) + 0.30f * Math.Min(rises * air.Breaks[at], 2.5f) * AirModel.Sat(40f * air.Showers[at]);
                     // Lift.a used to carry slope lift, which the drawing no longer reads. The cloud's Dry
                     // mixes in the upper air and would hide a humid valley under a dry layer.
-                    GroundHumidity[at] = (byte)(255f * AirModel.Sat(air.Damp[at] / AirModel.Full(ts)) + 0.5f);
+                    GroundHumidity[at] = (byte)(255f * air.MistHumidity(at, air.Damp[at] / AirModel.Full(ts)) + 0.5f);
                     Warm[at] = ts;
                     float dry = AirModel.Sat(air.Over[at] * perDry);
                     _humid[at] = (1f - dry) * MathHelper.Clamp(Saturation(ts), 0.05f, 1f);

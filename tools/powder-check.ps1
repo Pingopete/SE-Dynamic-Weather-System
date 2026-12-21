@@ -40,6 +40,25 @@ public static class PowderCheck {
         var flags=BindingFlags.NonPublic | BindingFlags.Public | BindingFlags.Static;
         string sky=(string)a.GetType("WeatherSurfaces.Sky",true).GetProperty("NewText",flags).GetValue(null,null);
         bool grows=sky.Contains("float DriftDepth(");
+bool night=sky.Contains("float RecAmbient(");
+        string flakes=(string)a.GetType("WeatherSurfaces.RainDrops",true).GetMethod("TextOf",flags).Invoke(null,new object[]{sky});
+        bool ridges=flakes.Contains("float FlakeSun(");
+        string shadowSource=ridges?@"
+static const float4 tuneF=float4(0,60000,0,0);
+static float4 sun;
+float Ridge(float3 p,int looks){return p.x>0 ? 1.0:0.0;}
+float ShadeAt(float3 p,int looks,bool whole,float shift){return p.z>0 && whole && looks==10 ? 8.0:0.0;}
+"+Regex.Match(sky,@"float CloudBeam\(float thick\) \{[^}]+\}").Value+"\n"+
+        Part(flakes,"float FlakeSun(")+Part(flakes,"float FlakeVisibility("):"";
+string nightSource=night?@"
+static const float3 RecSeen=float3(0.2126,0.7152,0.0722);
+static const float4 snowLook=1;
+static float4 recStar;
+static const float4 recMoonAt[1]={float4(0,1,0,0.01)};
+static const float4 recMoonLit[1]={float4(0.001,0.002,0.004,1)};
+float3 RecMoonThrough(float altitude,float high){return 1.0;}
+float3 RecRead(float2 at,int slot){return at.x*float3(0.5,0.8,1.5);}
+"+Part(sky,"float RecAmbient(")+Part(sky,"float3 SnowDiffuse("):"";
         string hlsl=@"
 RWTexture2D<float4> Output:register(u0);
 struct VOut {float4 pos;};
@@ -70,6 +89,7 @@ float Drift(float3 p,float over,float loose,float gain){return exp(-3.2*over/15.
 float Drift(float3 p,float over,float loose,float gain,float age){return Drift(p,over,loose,gain);}
 "+(grows?Part(sky,"float DriftDepth("):"")+(sky.Contains("float LocalWeight(")?Part(sky,"float LocalWeight("):"")
 +Part(sky,"void DriftGather(")+Regex.Replace(Part(sky,"void DriftWalk("),@"Blue\.Load\(.*?\)\) \+ tuneD.y","phase + tuneD.y")+@"
+" + nightSource + shadowSource + @"
 [numthreads(8,8,1)]
 void CS(uint3 id:SV_DispatchThreadID) {
     phase=(id.x+0.5)/128.0;
@@ -81,14 +101,37 @@ void CS(uint3 id:SV_DispatchThreadID) {
     float filtered=VolumeSun(p,true);
     ValidCascades=2;
     Output[id.xy]=float4(blowingNow.hides,blowingNow.sun,filtered,VolumeSun(p,true));
-"+(grows?@"
+"+(ridges?@"
+    sun=float4(0,1,0,0);
+    float open=FlakeSun(float3(0,0,0));
+    float blocked=FlakeSun(float3(1,0,0));
+    float overcast=FlakeSun(float3(0,0,1));
+    sun.y=-1;
+    if(open!=1 || blocked!=0 || abs(overcast-exp(-0.53*8.0))>0.0001 || FlakeSun(0)!=0) Output[id.xy]=-1;
+    float interpolated=FlakeVisibility(float3(0,0.5,1),(phase-0.5)*120,100);
+    if(abs(interpolated-phase)>0.0001) Output[id.xy]=-1;
+" : "")+(night?@"
+    // Starlight alone, moonlight alone, full daylight and a mixed transition.
+    uint mode=id.y%4;
+    recStar=mode==0 || mode==3 ? float4(0.00055,0.0009,0.0019,1) : float4(0,0,0,mode==1?2:1);
+    float3 skyLight,bounce,brilliance;
+    float sunlight=mode==2?1:(mode==3?0.001:0);
+    float day=RecAmbient(float3(0,1,0),float2(sunlight,0),skyLight,bounce,brilliance);
+    float3 ambient=skyLight+bounce;
+    float3 powder=SnowDiffuse(ambient,1.0,day);
+    if(mode<2 && (day>0.0001 || any(abs(powder-ambient)>1e-7) || powder.b<3*powder.r || powder.r<0.0005)) Output[id.xy]=-1;
+    if(mode==2 && (abs(day-1)>1e-5 || powder.b>=ambient.b)) Output[id.xy]=-1;
+    if(mode==3 && !(day>0 && day<1)) Output[id.xy]=-1;
+" : "")+(grows?@"
     float age=id.x/127.0, remaining=exp(-3.0*age);
     float steady=DriftDepth(1,remaining,age);
     tuneB.z=0.01;
     float slight=DriftDepth(1,remaining,age);
     tuneB.z=0.2;
     float thick=DriftDepth(1,remaining,age);
-    if(!(abs(thick-15.5*(1+0.2*age))<0.001 && abs(steady-15.5)<0.001 && abs(slight-15.5*(1+0.01*age))<0.001))
+    tuneB.z=3.0;
+float maximum=DriftDepth(1,remaining,age);
+if(!(abs(maximum-15.5*(1+3.0*age))<0.001 && abs(thick-15.5*(1+0.2*age))<0.001 && abs(steady-15.5)<0.001 && abs(slight-15.5*(1+0.01*age))<0.001))
         Output[id.xy]=-1;
 " : "")+@"
 }";
@@ -152,7 +195,9 @@ void CS(uint3 id:SV_DispatchThreadID) {
             opacity+=sum/rows;
             variance+=(squares/N-sum*sum)/rows;
         }
-        if(grows)Console.WriteLine("Passed 128 ages, 15.5 m to 18.6 m with 20% growth, 15.655 m at 1% and steady depth at zero.");
+        if(ridges)Console.WriteLine("Passed direct flake visibility with mocked ridge and cloud samples. Clear 1, blocked 0, depth 8 about 0.0144, below horizon 0, and 128 height samples.");
+        if(night)Console.WriteLine("Passed blue stars, moonlight, mixed ambient and daytime snow diffusion.");
+        if(grows)Console.WriteLine("Passed 128 ages, 15.5 m to 62 m with 300% growth, 18.6 m at 20%, 15.655 m at 1% and steady depth at zero.");
         Console.WriteLine("Passed filtered D3D11 cascade edge and invalid-cascade fallback.");
         double rms=Math.Sqrt(variance);
         Console.WriteLine("64 crest distances from 350 to 500 m, 128 jitter phases each, fully lit.");

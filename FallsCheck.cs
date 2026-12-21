@@ -598,6 +598,25 @@ namespace WeatherSurfaces
                 && PeakPlumes.Fade(1000f, 570f, 100000f) == 1f && PeakPlumes.Fade(2400f, 570f, 100000f) == 1f
                 && PeakPlumes.Fade(30000f, 570f, 100000f) == 1f && PeakPlumes.Fade(100000f, 570f, 100000f) == 0f
                 && PeakPlumes.Fade(600f, 570f, 0f) == 0f, "one range covers mid and far peaks, with a bounded terrain survey");
+            var memory = new Sky.CrestHistory();
+            var buffer = new NearGround.Crest[128 + Sky.CrestHistory.Capacity];
+            Vector3D away = new Vector3D(10000, 0, 0);
+            memory.Append(buffer, 0, 1, 10, away);
+            var summit = new NearGround.Crest { Site = 9, Source = Vector3D.Zero, Powder = 0.9f };
+            memory.Remember(summit);
+            memory.Remember(summit);
+            Judge(memory.Append(buffer, 0, 1, 10, Vector3D.Zero) == 0 &&
+                memory.Append(buffer, 0, 1, 10, away) == 1 && buffer[0].Powder == 0.9f,
+                "a drawn crest survives leaving the local survey and the live survey owns close returns");
+            for (int p = 1; p <= 200; p++)
+            {
+                summit.Source = new Vector3D(0, p * 80, 0);
+                memory.Remember(summit);
+            }
+            Judge(memory.Append(buffer, 128, 1, 10, away) == buffer.Length && buffer[128].Source == summit.Source
+                && memory.Append(buffer, 0, 1, 11, away) == 0, "bounded world-space history, invalidated by edits");
+            memory.Remember(summit);
+            Judge(memory.Append(buffer, 0, 2, 11, away) == 0, "crests never follow the camera to another planet");
             Judge(RainDrops.PowderStep(0f, 1f, 0f, 2f) == 0 && RainDrops.PowderStep(0f, 1f, 1.5f, 2f) == 3
                 && RainDrops.PowderStep(-2f, 0.5f, 0f, 2f) == -1, "level blowing flakes retain camera travel at zero fall");
             var rows = new Vector4[64 * 38];
@@ -802,6 +821,7 @@ namespace WeatherSurfaces
                 "powder crosses downwind onto bare terrain without depositing there or appearing upwind");
             float age = picture[centre + 1].W / passing;
             Judge(Math.Abs(age - 1f / 4.5f) < 1e-5f && picture[centre + 1].X == 0f &&
+                Math.Abs(Sky.DriftDepth(10f, 3f, 1f, passing, age) - 15.5f * (1f + 3f * age)) < 1e-4f &&
                 Math.Abs(Sky.DriftDepth(10f, 0.2f, 1f, passing, age) - 15.5f * (1f + 0.2f * age)) < 1e-4f &&
                 Math.Abs(Sky.DriftDepth(10f, 0f, 1f, passing, age) - 15.5f) < 1e-4f &&
                 Math.Abs(Sky.DriftDepth(10f, 0.01f, 1f, passing, age) - 15.5f * (1f + 0.01f * age)) < 1e-4f,
@@ -846,7 +866,7 @@ namespace WeatherSurfaces
             Sample(bare, 0, -1, 15);
             Judge(picture[centre - 1].Y == 0f && !trail.Active, "unknown terrain cannot receive or relay a puff");
 
-            Vector4 CrossRidge(float life, float destination, float seconds)
+            Vector4 CrossRidge(float life, float destination, float seconds, float follow = 0.5f)
             {
                 var mountain = new Vector4[side * side];
                 mountain[centre] = new Vector4(80f, 1f, 0.25f, 0f);
@@ -855,13 +875,22 @@ namespace WeatherSurfaces
                 trail.Step(mountain, true, 0, 0, Vector3.Right, Vector3.Up,
                     Vector3D.Zero, 0, 12.5f, 7f, 0f, Vector3D.Zero, lifetime: life);
                 trail.Step(mountain, false, 0, 0, Vector3.Right, Vector3.Up,
-                    new Vector3D(NearGround.Cell, 0, 0), seconds, 12.5f, 7f, 0f, Vector3D.Zero, lifetime: life);
+                    new Vector3D(NearGround.Cell, 0, 0), seconds, 12.5f, 7f, 0f, Vector3D.Zero, lifetime: life, follow: follow);
                 var layer = trail.Layer(centre + 1, mountain[centre + 1]);
                 Judge(mountain[centre + 1].X == destination && mountain[centre + 1].Y == 0f,
                     "the drift never paints or raises ground below it");
                 return layer;
             }
-            var detached = CrossRidge(1f, 0f, 1f);
+            var detached = CrossRidge(1f, 0f, 1f, 0f);
+            Judge(Math.Abs(CrossRidge(1f, 0f, 1f).X - 76.155f) < 0.001f &&
+                Math.Abs(CrossRidge(1f, 0f, 1f, 1f).X - 66.78f) < 0.001f,
+                "half and full terrain following limit descent to a quarter and all of horizontal travel plus settling");
+            var cliff = new Vector4[side * side];
+            cliff[centre] = new Vector4(80f, 1f, 0f, 0f);
+            cliff[centre + 1] = cliff[centre + 2] = cliff[centre + 3] = new Vector4(0f, 1f, 0f, 0f);
+            PowderTrail.Feather(cliff);
+            Judge(cliff[centre].Y == 1f && cliff[centre + 1].X == 80f && cliff[centre + 1].Y == 0f &&
+                cliff[centre + 2].Y == 0f && cliff[centre + 3].Y == 1f, "no vertical ribbon between ridge and valley");
             Judge(detached.X > 79f && detached.X < 80f && detached.Y > 0.5f && detached.Y < 0.52f &&
                 Math.Abs(detached.Z - 0.25f) < 0.001f, "powder leaves an 80 m cliff at ridge height with its exposure and settles slowly");
             Judge(CrossRidge(0.25f, 0f, 2f).Y == 0f && CrossRidge(4f, 0f, 2f).Y > 0.7f,

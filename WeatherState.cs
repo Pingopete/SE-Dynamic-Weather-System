@@ -169,6 +169,7 @@ namespace WeatherSurfaces
         public static float SnowDriftFall = 1f;
         public static float SnowDriftLife = 1f;
         public static float SnowDriftGrowth = 20f;
+        public static float SnowDriftFollow = 50f;
         public static float PlumeSize = 1f;
         public static float PlumeTail = 1f;
         public static float PlumeHeightOffset = 0f;

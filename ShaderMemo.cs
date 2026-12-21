@@ -147,16 +147,19 @@ namespace WeatherSurfaces
         {
             ShaderMacro[] macros = __args[1] as ShaderMacro[];
 
-            // The overlay can only tell a glass pane from the other transparent materials if it is told:
-            // every one of them goes through the same pass with the same defines. So the glass material's
-            // pixel shader gets one extra define. Without the overlay installed it changes nothing.
+            // Restrict the wrappers to their own pixel shaders. Random.hlsli is
+            // shared with streaming, tone mapping and particle emission.
             try
             {
-                if (IsGlassPixelShader(filepath) && macros != null && !HasGlassMacro(macros))
+                string marker = IsGlassPixelShader(filepath) ? ShaderOverride.GlassMacro : null;
+                if (filepath != null && filepath.Replace('/', '\\').EndsWith(@"\" + ShaderOverride.GrassShader, StringComparison.OrdinalIgnoreCase)
+                    && __args[2]?.ToString() == "ps_5_0")
+                    marker = ShaderOverride.GrassMacro;
+                if (marker != null && macros != null && !HasMacro(macros, marker))
                 {
                     var extended = new ShaderMacro[macros.Length + 1];
                     macros.CopyTo(extended, 0);
-                    extended[macros.Length] = new ShaderMacro(ShaderOverride.GlassMacro, null);
+                    extended[macros.Length] = new ShaderMacro(marker, null);
                     macros = extended;
                     __args[1] = extended;
                 }
@@ -224,9 +227,11 @@ namespace WeatherSurfaces
 
         // ---- offline check of the define injection (tools/check.ps1) ------------------------------------------
 
+        private enum ProbeProfile { vs_5_0, ps_5_0, gs_5_0 }
+
         // Same shape and parameter names as the game's Compile, so the very same patch methods can be put on it.
         [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
-        private static byte[] ProbeTarget(string filepath, ShaderMacro[] macros, int profile, string sourceDescriptor, bool invalidateCache)
+        private static byte[] ProbeTarget(string filepath, ShaderMacro[] macros, ProbeProfile profile, string sourceDescriptor, bool invalidateCache)
         {
             var sb = new StringBuilder();
             foreach (ShaderMacro macro in macros)
@@ -235,7 +240,7 @@ namespace WeatherSurfaces
         }
 
         /// <summary>
-        /// Puts the real prefix and postfix on a stand-in method and calls it, to prove that the glass define
+        /// Puts the real prefix and postfix on a stand-in method and calls it, to prove that each define
         /// actually reaches the patched method's arguments. Returns null when it does, otherwise what went wrong.
         /// </summary>
         internal static string ProbeInjection(Harmony harmony)
@@ -247,14 +252,18 @@ namespace WeatherSurfaces
             try
             {
                 var macros = new[] { new ShaderMacro("RENDERING_PASS", 5) };
-                string glass = Encoding.ASCII.GetString(ProbeTarget(@"C:\Game\Content\Shaders\Geometry\Materials\Glass\Pixel.hlsl", macros, 1, "glass", false));
-                string holo = Encoding.ASCII.GetString(ProbeTarget(@"C:\Game\Content\Shaders\Geometry\Materials\Holo\Pixel.hlsl", macros, 1, "holo", false));
-                string vertex = Encoding.ASCII.GetString(ProbeTarget(@"C:\Game\Content\Shaders\Geometry\Materials\Glass\Vertex.hlsl", macros, 0, "glass vs", false));
+                string glass = Encoding.ASCII.GetString(ProbeTarget(@"C:\Game\Content\Shaders\Geometry\Materials\Glass\Pixel.hlsl", macros, ProbeProfile.ps_5_0, "glass", false));
+                string holo = Encoding.ASCII.GetString(ProbeTarget(@"C:\Game\Content\Shaders\Geometry\Materials\Holo\Pixel.hlsl", macros, ProbeProfile.ps_5_0, "holo", false));
+                string vertex = Encoding.ASCII.GetString(ProbeTarget(@"C:\Game\Content\Shaders\Geometry\Materials\Glass\Vertex.hlsl", macros, ProbeProfile.vs_5_0, "glass vs", false));
 
                 if (glass != "RENDERING_PASS;" + ShaderOverride.GlassMacro + ";")
                     return "the glass pixel shader was compiled with [" + glass + "]";
                 if (holo != "RENDERING_PASS;" || vertex != "RENDERING_PASS;")
                     return "another shader was given the glass define: [" + holo + "] [" + vertex + "]";
+                const string grass = @"C:\Game\Content\Shaders\Foliage\Foliage.hlsl";
+                if (Encoding.ASCII.GetString(ProbeTarget(grass, Array.Empty<ShaderMacro>(), ProbeProfile.ps_5_0, "grass", false)) != ShaderOverride.GrassMacro + ";"
+                    || ProbeTarget(grass, Array.Empty<ShaderMacro>(), ProbeProfile.gs_5_0, "grass gs", false).Length != 0)
+                    return "the grass marker must reach only the pixel shader";
                 if (macros.Length != 1)
                     return "the caller's own define list was altered";
                 return null;
@@ -270,11 +279,11 @@ namespace WeatherSurfaces
             return filepath != null && filepath.Replace('/', '\\').EndsWith(GlassPixelShader, StringComparison.OrdinalIgnoreCase);
         }
 
-        private static bool HasGlassMacro(ShaderMacro[] macros)
+        private static bool HasMacro(ShaderMacro[] macros, string marker)
         {
             foreach (ShaderMacro macro in macros)
             {
-                if (macro.Name == ShaderOverride.GlassMacro)
+                if (macro.Name == marker)
                     return true;
             }
 

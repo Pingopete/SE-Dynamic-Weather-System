@@ -28,7 +28,7 @@ namespace WeatherSurfaces
 
         public bool Step(Vector4[] ground, bool supply, int x, int y, Vector3 east, Vector3 north,
                          Vector3D drift, double seconds, float wind, float threshold, float strength, Vector3D anchor,
-                         float maxGain = WindExposure.MaxGain, float lifetime = 1f)
+                         float maxGain = WindExposure.MaxGain, float lifetime = 1f, float follow = 0.5f)
         {
             bool had = Active;
             if (wind * (1f + maxGain) * (1f + strength) <= threshold || (!supply && !had))
@@ -53,6 +53,14 @@ namespace WeatherSurfaces
             float keep = carry ? (float)Math.Exp(-dt / decay) : 0f;
             float ageStep = carry ? (float)dt / (3f * decay) : 0f;
             float settling = carry ? (float)dt * 0.72f : 0f;
+            // Follow the drop in proportion to horizontal travel, independent of
+            // the camera and update rate. Ease into the lower slope. Even at
+            // maximum follow a cliff can take at most one metre per metre blown.
+            float eastward = Vector3.Dot(moved, east), northward = Vector3.Dot(moved, north);
+            float travel = carry && dt > 0 ? (float)Math.Sqrt(eastward * eastward + northward * northward) : 0f;
+            follow = MathHelper.Clamp(follow, 0f, 1f);
+            float maxDrop = travel * follow * follow;
+            float approach = 1f - (float)Math.Exp(-travel * follow / Cell);
             int dx = carry ? (int)Math.Floor(left) : 0, dy = carry ? (int)Math.Floor(down) : 0;
             float u = left - dx, v = down - dy;
             // A lull can pass over fresh powder without picking any up. Only
@@ -89,12 +97,13 @@ namespace WeatherSurfaces
                     if (inside && column >= 0 && column < Side - 1 && ground[n].X > NearGround.Unknown * 0.5f)
                     {
                         int a = row * Side + column;
-                        Vector4 r = Vector4.Lerp(_air[a], _air[a + 1], u);
-                        Vector4 s = Vector4.Lerp(_air[a + Side], _air[a + Side + 1], u);
-                        Vector4 from = Vector4.Lerp(r, s, v);
+                        Vector4 r = Mix(_air[a], _air[a + 1], u);
+                        Vector4 s = Mix(_air[a + Side], _air[a + Side + 1], u);
+                        Vector4 from = Mix(r, s, v);
                         if (from.X > 0.00001f)
                         {
                             float high = from.Y / from.X - settling;
+                            high -= Math.Min(maxDrop, Math.Max(0f, high - baseHeight) * approach);
                             float passing = from.X * keep;
                             // Keep a crest's wind exposure while suspended. Snow
                             // hitting a steep wall cannot teleport up its face.
@@ -139,6 +148,25 @@ namespace WeatherSurfaces
             return changed;
         }
 
+        // One vertical layer per column. Never average a crest and a valley
+        // into a third, fictitious height during transport or display blending.
+        // Keep the upper contribution until it fades below the visible cutoff.
+        private const float Separate = Cell * 1.25f;
+
+        private static Vector4 Mix(Vector4 a, Vector4 b, float t)
+        {
+            if (a.X > 0f && b.X > 0f)
+            {
+                float gap = a.Y * b.X - b.Y * a.X;
+                if (Math.Abs(gap) > Separate * a.X * b.X)
+                {
+                    Vector4 upper = gap > 0f ? a * (1f - t) : b * t;
+                    return upper.X > 0.05f ? upper : (gap > 0f ? b * t : a * (1f - t));
+                }
+            }
+            return Vector4.Lerp(a, b, t);
+        }
+
         internal float At(int n) => Active && _air[n].X > 0.05f ? _air[n].X : 0f;
 
         internal Vector4 Layer(int n, Vector4 cell)
@@ -179,9 +207,45 @@ namespace WeatherSurfaces
                 {
                     int x = n % Side + _shiftX, y = n / Side + _shiftY;
                     if ((uint)x < Side && (uint)y < Side)
-                        parcel = Vector4.Lerp(_next[y * Side + x], parcel, blend);
+                        parcel = Mix(_next[y * Side + x], parcel, blend);
                 }
                 picture[n] = Layer(parcel, picture[n]);
+            }
+            Feather(picture);
+        }
+
+        // The GPU linearly filters all four texels, including the heights of
+        // empty cells. Give a suspended edge a dry border at its own height,
+        // then leave any remaining discontinuity dry on both sides. This
+        // affects only the display copy, never supply or future transport.
+        internal static void Feather(Vector4[] picture)
+        {
+            bool cliff = false;
+            for (int y = 1; y < Side - 1; y++)
+            for (int n = y * Side + 1; n < (y + 1) * Side - 1; n++)
+            {
+                if (picture[n].Y <= 0.05f) continue;
+                float h = picture[n].X;
+                for (int row = n - Side; row <= n + Side; row += Side)
+                for (int i = row - 1; i <= row + 1; i++)
+                {
+                    if (picture[i].X >= h - Separate || picture[i].X <= NearGround.Unknown * 0.5f) continue;
+                    picture[i] = new Vector4(h, 0f, picture[n].Z, 0f);
+                    cliff = true;
+                }
+            }
+            if (!cliff) return;
+            for (int y = 1; y < Side - 1; y++)
+            for (int n = y * Side + 1; n < (y + 1) * Side - 1; n++)
+            {
+                if (picture[n].Y <= 0.05f) continue;
+                float top = picture[n].X + Separate;
+                for (int row = n - Side; row <= n + Side; row += Side)
+                    if (picture[row - 1].X > top || picture[row].X > top || picture[row + 1].X > top)
+                    {
+                        picture[n].Y = picture[n].W = 0f;
+                        break;
+                    }
             }
         }
     }

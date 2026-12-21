@@ -154,10 +154,15 @@ namespace WeatherSurfaces
             float local = use.SnowDriftFar;
             // Slider is a percentage of full height. The ellipsoid uses half axes.
             float offset = use.PlumeHeightOffset * 0.02f;
-            if (end <= 0.65f * local || Planets.Now.Bare != null) return 0;
+            if (end <= 0.65f * local || Planets.Now.Bare != null)
+            {
+                DrawnCrests.Clear();
+                return 0;
+            }
             long key = Planets.Now.Sky?.Key ?? 0L;
             int available = PeakPlumes.Copy(key, Peaks);
-            int crests = NearGround.Ridges.Copy(RidgeSources, key);
+            int current = NearGround.Ridges.Copy(RidgeSources, key, out int revision);
+            int crests = DrawnCrests.Append(RidgeSources, current, key, revision, camera);
             if (available + crests == 0) return 0;
             Vector3 planet = new Vector3(data.Planet.X, data.Planet.Y, data.Planet.Z);
             Vector3 right = new Vector3(data.Right.X, data.Right.Y, data.Right.Z);
@@ -168,19 +173,23 @@ namespace WeatherSurfaces
             using (ConditionsView weather = Conditions.Take())
             {
                 if (!weather.Weather || weather.Key != key) return 0;
-                // Keep the original 32 summit slots and up to 16 extra fine
-                // crests. Only the source surveys differ. Both use the same
-                // wind, size, phase rate, screen bins and analytic shader.
+                // Up to 32 global summits and 16 fresh crests. Recalled crests
+                // borrow spare slots within the same 48-plume draw budget.
                 int fineCount = 0;
                 for (int i = 0; i < available + crests; i++)
                 {
                     int j = i - available;
                     bool fine = j >= 0;
                     if (!fine && count >= 32) { i = available - 1; continue; }
-                    if (fineCount >= 16) break;
+                    if (count >= 48) break;
+                    if (fine && j < current && fineCount >= 16)
+                    {
+                        i = available + current - 1;
+                        continue;
+                    }
                     Vector3 source = (Vector3)((fine ? RidgeSources[j].Source : Peaks[i].Source) - camera);
                     float d = source.Length();
-                    float fade = PeakPlumes.Fade(d, local, fine ? PeakPlumes.CrestRange(use.HorizonPlumeKm) : end);
+                    float fade = PeakPlumes.Fade(d, local, end);
                     if (fade <= 0f) continue;
                     // Bound the whole plume before interpolating the weather.
                     float size = (70f + Math.Min(d * 0.005f, 360f)) * use.PlumeSize;
@@ -208,7 +217,11 @@ namespace WeatherSurfaces
                     PeakData[count] = new Vector4(source, fade * lift * snow);
                     PeakData[64 + count] = new Vector4(wind, shape.X);
                     PeakData[64 * 38 + count] = new Vector4(phase, shape.Y, shape.Z, shape.W);
-                    if (fine) fineCount++;
+                    if (fine && j < current)
+                    {
+                        DrawnCrests.Remember(RidgeSources[j]);
+                        fineCount++;
+                    }
                     count++;
                 }
             }
