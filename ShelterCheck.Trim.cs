@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.IO;
 using System.Text;
 using SharpDX.D3DCompiler;
@@ -21,6 +22,7 @@ namespace WeatherSurfaces
             {
                 EdgeNoise(device);
                 GroundGathers(device);
+                SeenRows(device);
             }
         }
 
@@ -47,7 +49,9 @@ namespace WeatherSurfaces
         }
 
         // Puts places (a vector each) to a compute shader CSTrimCheck that reads them from TrimAsk and writes a vector for each to TrimSays.
-        private static Vector4[] AskTrim(Device device, string text, Vector4[] places, Action<DeviceContext> bind = null)
+        private static double _trimMs;      // how long the last asking took on the device it was put to: one going over all the places, the least of five times sixteen, milliseconds
+
+        private static Vector4[] AskTrim(Device device, string text, Vector4[] places, Action<DeviceContext> bind = null, string entry = "CSTrimCheck")
         {
             DeviceContext context = device.ImmediateContext;
             int count = places.Length;
@@ -60,14 +64,26 @@ namespace WeatherSurfaces
             using (var back = new Buffer(device, new BufferDescription(count * 16, ResourceUsage.Staging, BindFlags.None, CpuAccessFlags.Read, ResourceOptionFlags.None, 0)))
             using (var askView = new ShaderResourceView(device, ask))
             using (var saysView = new UnorderedAccessView(device, says))
-            using (ShaderBin.Built code = ShaderBin.Compile(text, "CSTrimCheck", "cs_5_0"))
+            using (ShaderBin.Built code = ShaderBin.Compile(text, entry, "cs_5_0"))
             using (var shader = new ComputeShader(device, code.Bytecode))
             {
                 context.ComputeShader.Set(shader);
                 bind?.Invoke(context);
                 context.ComputeShader.SetShaderResource(70, askView);
                 context.ComputeShader.SetUnorderedAccessView(0, saysView);
-                context.Dispatch((count + 63) / 64, 1, 1);
+                _trimMs = double.MaxValue;
+                for (int go = 0; go < 5; go++)
+                {
+                    const int Over = 16;
+                    long began = System.Diagnostics.Stopwatch.GetTimestamp();
+                    for (int n = 0; n < Over; n++)
+                        context.Dispatch((count + 63) / 64, 1, 1);
+                    context.CopyResource(says, back);
+                    context.MapSubresource(back, 0, MapMode.Read, SharpDX.Direct3D11.MapFlags.None);
+                    context.UnmapSubresource(back, 0);
+                    _trimMs = Math.Min(_trimMs, (System.Diagnostics.Stopwatch.GetTimestamp() - began) * 1000.0 / System.Diagnostics.Stopwatch.Frequency / Over);
+                }
+
                 context.ComputeShader.SetUnorderedAccessView(0, null);
                 context.ComputeShader.SetShaderResource(70, null);
                 context.ComputeShader.Set(null);
@@ -109,6 +125,10 @@ void CSTrimCheck(uint3 id : SV_DispatchThreadID)
     float3 apart = abs(was - now);
     TrimSays[id.x] = float4(max(apart.x, max(apart.y, apart.z)), any(was != now) ? 1.0 : 0.0, now.x, was.x);
 }
+[numthreads(64, 1, 1)]
+void CSWas(uint3 id : SV_DispatchThreadID) { float3 p = TrimAsk[id.x].xyz; TrimSays[id.x] = float4(" + was + @", 0.0); }
+[numthreads(64, 1, 1)]
+void CSNow(uint3 id : SV_DispatchThreadID) { float3 p = TrimAsk[id.x].xyz; TrimSays[id.x] = float4(" + now + @", 0.0); }
 float4 PSWas(float4 q : Q) : SV_Target { float3 p = q.xyz; return float4((" + was + @" - 0.5) * q.w, 1.0); }
 float4 PSNow(float4 q : Q) : SV_Target { float3 p = q.xyz; return float4((" + now + @" - 0.5) * q.w, 1.0); }
 ";
@@ -138,8 +158,13 @@ float4 PSNow(float4 q : Q) : SV_Target { float3 p = q.xyz; return float4((" + no
             }
 
             int before = Instructions(text, "PSWas", "ps_5_0"), after = Instructions(text, "PSNow", "ps_5_0");
+            AskTrim(device, text, places, null, "CSWas");
+            double msWas = _trimMs;
+            AskTrim(device, text, places, null, "CSNow");
+            double msNow = _trimMs;
             Judge(used && others == 0 && flat < count / 100 && after * 2 < before, "the edge of the wet is moved by the same noise with shared corners: of " + count + " places " + others
-                + " get another number (furthest apart " + N(worst, "G3") + "), in " + after + " instructions where it was " + before + (used ? "" : "; but the overlay does not ask it so"));
+                + " get another number (furthest apart " + N(worst, "G3") + "), in " + after + " instructions where it was " + before + "; on this device " + N(msNow * 1e6 / count, "0.0") + " ms a million places where it was "
+                + N(msWas * 1e6 / count, "0.0") + (used ? "" : "; but the overlay does not ask it so"));
         }
 
         // FallLeftGround as it was, with nine Loads: what the one with four Gathers is held against.
@@ -270,6 +295,245 @@ void CSTrimCheck(uint3 id : SV_DispatchThreadID)
             Judge(others == 0 && gathers == 4 && loads == 0 && part > count / 10 && none > 100 && all > count / 100, "the maps of the ground are read by " + gathers + " Gathers and " + loads + " Loads where it was nine Loads: of " + count
                 + " places, " + part + " of them at an edge, " + none + " dry and " + all + " open, " + others + " get another share (furthest apart " + N(worst, "G3") + "); " + after + " instructions where it was " + before
                 + " (the whole answer on the mean " + N(sum / count, "0.000") + ")");
+        }
+
+        // FallProjectedExposure as it was, by the table every time: the cell of every grid, three rows of the table read for each, and the depth only looked
+        // up after. What the one that goes by the surface's own rows is held against. (FallNewCover and FallDepthOpen are still there, for the drops.)
+        private const string ExposureByTable = @"
+float FallProjectedExposureWas(float3 place, float3 normal, int own, int count)
+{
+    float through = 1.0;
+    float stands = own < 0 ? 1.0 : fallStands[max(0,own)].w;
+    [loop] for (int e = 0; e < count && through > 0.0; e++)
+    {
+        float3 cell = FallInCells(e, place);
+        [branch] if (own >= 0 && e == max(own, 0))
+        {
+            float3 n = FallTurned(e, normal) / fallSpeed[e].w;
+            cell += n * 0.03125;
+            [loop] for (int i = 0; i < 3 && FallLevelAt(e, cell) > 0; ++i)
+                cell += n * 0.125;
+        }
+        float weight = e == own ? 1.0 : min(stands, fallStands[e].w);
+        if (FallNewCover(e, cell, FallUp(e, fallGoes[FALL_LASTING].xyz))) return 0.0;
+        [branch] if (weight > 0.01)
+            through *= lerp(1.0, FallDepthOpen(e, cell, 0), weight);
+    }
+    return through;
+}
+
+// (Whose surface it is, as FallLeftBlocks finds it.)
+int TrimOwner(float3 place, float3 normal, bool lands)
+{
+    int count = (int)(fallHead.x + 0.5), own = -1;
+    bool held = false;
+    [loop] for (int g = 0; g < count && !lands && !held; g++)
+    {
+        float3 cell = FallInCells(g, place);
+        [branch] if (all(cell > -0.4) && all(cell < fallBox[g].xyz + 0.4))
+        {
+            held = FallLevelAt(g, cell - normalize(FallTurned(g, normal)) * 0.0625) > 0;
+            own = own < 0 || held ? g : own;
+        }
+    }
+    return own;
+}
+";
+
+        private static int[] OccupiedOf(Made grid)
+        {
+            var cells = new List<int>();
+            for (int n = 0; n < grid.Cells.Length / 2; n++)
+                if ((grid.Cells[2 * n] | grid.Cells[2 * n + 1]) != 0)
+                    cells.Add(n);
+            return cells.ToArray();
+        }
+
+        private static Vector3 OfCell(Made grid, Vector3D cell, Vector3D camera)
+        {
+            return (Vector3)(Vector3D.Transform((cell - 0.5 + (Vector3D)grid.Min) * grid.Size, grid.World) - camera);
+        }
+
+        // The surface's own rows for the lasting maps, on six grids at once: a hall, a bridge, a small ship, a large one under way, and two roofs, one of which has
+        // blocks not yet surveyed that lie outside its old box. Every answer against the one the table gave; then the camera and the ship move on, and nothing may
+        // be drawn again for that.
+        private static void SeenRows(Device device)
+        {
+            DeviceContext context = device.ImmediateContext;
+            Made[] grids = MadeGrids(out FallShadow.Blocks packed);
+            FallShadow.State state = StateOf(grids, packed, BlocksCamera, BlocksFalls);
+            for (int n = 0; n < grids.Length; n++)
+                state.Grids[n].Occupied = OccupiedOf(grids[n]);
+            const int Ship = 3, Roof = 4, Bridge = 1;
+            state.Grids[Ship].Mobile = true;
+            state.Grids[Bridge].Stands = 0.4f;
+
+            string both = ShaderText.Get("RainDirections.hlsl") + ShaderText.Get("FallLeft.hlsl", "#define WS_FACE_TEST\n#define WS_SHELTER_TEST 16") + ExposureByTable;
+            string text = Sky.NewText + both + TrimAsks + @"
+[numthreads(64, 1, 1)]
+void CSTrimCheck(uint3 id : SV_DispatchThreadID)
+{
+    float4 place = TrimAsk[id.x * 2];
+    float3 normal = TrimAsk[id.x * 2 + 1].xyz;
+    bool lands = place.w > 0.5, knows;
+    int own = TrimOwner(place.xyz, normal, lands), count = (int)(fallHead.x + 0.5);
+    TrimSays[id.x * 2] = float4(FallProjectedExposure(place.xyz, normal, own, count), FallProjectedExposureWas(place.xyz, normal, own, count), own, FallLeft(place.xyz, normal, lands, knows));
+    TrimSays[id.x * 2 + 1] = 0.0;
+}
+[numthreads(64, 1, 1)]
+void CSNow(uint3 id : SV_DispatchThreadID)
+{
+    float4 place = TrimAsk[id.x * 2];
+    TrimSays[id.x * 2] = FallProjectedExposure(place.xyz, TrimAsk[id.x * 2 + 1].xyz, (int)TrimAsk[id.x * 2 + 1].w, (int)(fallHead.x + 0.5));
+}
+[numthreads(64, 1, 1)]
+void CSWas(uint3 id : SV_DispatchThreadID)
+{
+    float4 place = TrimAsk[id.x * 2];
+    TrimSays[id.x * 2] = FallProjectedExposureWas(place.xyz, TrimAsk[id.x * 2 + 1].xyz, (int)TrimAsk[id.x * 2 + 1].w, (int)(fallHead.x + 0.5));
+}
+";
+            // Places on the faces of every grid, in the air and on the ground all round, and under the blocks that are not yet surveyed.
+            const int count = 1 << 17, under = 4096;
+            var places = new Vector4[2 * count];
+            var random = new Random(40117);
+            Vector3 up = Vector3.Normalize(-BlocksFalls);
+            for (int n = 0; n < count; n++)
+            {
+                if (n < under)
+                {
+                    // (Under the new cover, up to three cells below it, moved to where the rain that the cover stops would have come down.)
+                    double below = 0.5 + random.NextDouble() * 3.0;
+                    var cell = new Vector3D(9.0 + random.NextDouble() * 2.0, 1.0 - below, 2.0 + random.NextDouble() * 4.0);
+                    Vector3 at = OfCell(grids[Roof], cell, BlocksCamera);
+                    Vector3 local = (Vector3)Vector3D.TransformNormal((Vector3D)up, MatrixD.Invert(grids[Roof].World));
+                    at -= (Vector3)Vector3D.TransformNormal((Vector3D)(new Vector3(local.X / local.Y, 0f, local.Z / local.Y) * (float)(below * 2.5)), grids[Roof].World);
+                    places[2 * n] = new Vector4(at, 1f);
+                    places[2 * n + 1] = new Vector4(Vector3.Up, 0f);
+                }
+                else if (n % 2 == 0)
+                {
+                    Made grid = grids[n / 2 % grids.Length];
+                    var p = new Vector3D(random.NextDouble() * (grid.Dims.X + 2) - 1, random.NextDouble() * (grid.Dims.Y + 2) - 1, random.NextDouble() * (grid.Dims.Z + 2) - 1);
+                    int axis = n / 12 % 6;
+                    Vector3 face = (axis % 3 == 0 ? Vector3.Right : axis % 3 == 1 ? Vector3.Up : Vector3.Forward) * (axis < 3 ? 1f : -1f);
+                    // (Every third on a face of a cell itself, where a block's own face is.)
+                    if (n % 3 == 0)
+                        p.SetDim(axis % 3, Math.Round(p.GetDim(axis % 3)));
+                    places[2 * n] = new Vector4(OfCell(grid, p, BlocksCamera), n % 14 == 0 ? 1f : 0f);
+                    places[2 * n + 1] = new Vector4((Vector3)Vector3D.TransformNormal((Vector3D)face, grid.World), 0f);
+                }
+                else
+                {
+                    places[2 * n] = new Vector4((float)(random.NextDouble() * 140.0 - 70.0), (float)(random.NextDouble() * 80.0 - 12.0), (float)(random.NextDouble() * 140.0 - 70.0), 1f);
+                    places[2 * n + 1] = new Vector4(Vector3.Up, 0f);
+                }
+            }
+
+            Action<DeviceContext> bind = c =>
+            {
+                FallShadow.Bind(c.ComputeShader);
+                RainDirections.BindMaps(c.ComputeShader);
+                RainDirections.BindSeen(c.ComputeShader);
+            };
+            try
+            {
+                // First with no new blocks: most of the places that will lie under them are in the rain.
+                FallShadow.Release();
+                FallShadow.Send(device, context, state);
+                RainDirections.Bake(device, state, state.Count);
+                Vector4[] says = AskTrim(device, text, places, bind);
+                int open = 0;
+                for (int n = 0; n < under; n++)
+                    open += says[2 * n].X > 0.5f && says[2 * n].Y > 0.5f ? 1 : 0;
+
+                // (Four cells more along the roof's own x, past the end of its box of eight, not yet in its map.)
+                state.Grids[Roof].Guard = true;
+                state.Grids[Roof].CoverMin = new Vector3(8, 1, 0);
+                state.Grids[Roof].CoverMax = new Vector3(12, 2, 8);
+                FallShadow.Release();
+                FallShadow.Send(device, context, state);
+                int first = RainDirections.Bake(device, state, state.Count), again = RainDirections.Bake(device, state, state.Count);
+                says = AskTrim(device, text, places, bind);
+                string stood = Apart(says, count, under, out bool same, out int coverWet);
+                // (How long each takes on this device, with whose surface each place is handed to it: every third on the hall's, the rest on nothing's.)
+                var timed = (Vector4[])places.Clone();
+                for (int n = 0; n < count; n++)
+                    timed[2 * n + 1].W = says[2 * n].Z;
+                AskTrim(device, text, timed, bind, "CSWas");
+                double msWas = _trimMs;
+                AskTrim(device, text, timed, bind, "CSNow");
+                double msNow = _trimMs;
+
+                // With the roof that has the new blocks counting for nothing yet (it has only just come to rest): they keep the rain off all the same.
+                state.Grids[Roof].Stands = 0f;
+                FallShadow.Send(device, context, state);
+                int lighter = RainDirections.Bake(device, state, state.Count);
+                says = AskTrim(device, text, places, bind);
+                Apart(says, count, under, out bool sameLight, out int coverWetLight);
+                state.Grids[Roof].Stands = 1f;
+
+                // The camera goes on, and the ship: the same places of the world, and of the ship, are asked again from where the camera is now.
+                var by = new Vector3D(5.5, 1.25, -3.75);
+                var shipBy = new Vector3D(7.0, 0.0, 2.5);
+                state.Camera = state.CameraThen = BlocksCamera + by;
+                grids[Ship].World.Translation += shipBy;
+                state.Grids[Ship].WorldInv = MatrixD.Invert(grids[Ship].World);
+                FallShadow.Send(device, context, state);
+                int moved = RainDirections.Bake(device, state, state.Count);
+                for (int n = 0; n < count; n++)
+                    places[2 * n] -= new Vector4((Vector3)by, 0f);
+                says = AskTrim(device, text, places, bind);
+                string went = Apart(says, count, under, out bool sameMoved, out int coverWetMoved);
+
+                Judge(same && sameLight && coverWet + coverWetLight + coverWetMoved == 0 && open > under / 2 && first >= state.Count && again == 0,
+                    "six grids by the surface's own rows, one under way and one with new blocks outside its old box: " + stood + "; rain gets past the new blocks at " + coverWet
+                    + " of " + under + " places under them (" + open + " of which were in the rain before there were any), and at " + coverWetLight + " while their grid counts for nothing yet (" + first + " maps drawn, then " + again
+                    + "); on this device " + N(msNow * 1e6 / count, "0.0") + " ms a million places where it was " + N(msWas * 1e6 / count, "0.0"));
+                Judge(sameMoved && moved == 0 && lighter == 0, "the camera and the ship move on: " + went + "; maps drawn again for that " + moved + ", and for a grid's standing " + lighter);
+            }
+            finally
+            {
+                context.ComputeShader.SetConstantBuffer(RainDirections.SeenSlot, null);
+                RainDirections.Unbind(context.ComputeShader);
+                FallShadow.Unbind(context.ComputeShader);
+                FallShadow.Release();
+            }
+
+            // What the shader is: nothing of the table read for a surface, and how much shorter.
+            string alone = Sky.NewText + both + "\nfloat4 PSNow(float4 q : Q) : SV_Target { return FallProjectedExposure(q.xyz, float3(0.0, 1.0, 0.0), (int)q.w, (int)(fallHead.x + 0.5)); }\n"
+                + "float4 PSWas(float4 q : Q) : SV_Target { return FallProjectedExposureWas(q.xyz, float3(0.0, 1.0, 0.0), (int)q.w, (int)(fallHead.x + 0.5)); }\n";
+            int before = Instructions(alone, "PSWas", "ps_5_0"), after = Instructions(alone, "PSNow", "ps_5_0"), table, tableWas;
+            using (ShaderBin.Built code = ShaderBin.Compile(alone, "PSNow", "ps_5_0"))
+                table = Times(code.Bytecode.Disassemble(), ", t122.");
+            using (ShaderBin.Built code = ShaderBin.Compile(alone, "PSWas", "ps_5_0"))
+                tableWas = Times(code.Bytecode.Disassemble(), ", t122.");
+            Judge(table == 0 && tableWas > 0, "a surface reads the table of the maps " + table + " times for each grid where it was " + tableWas + " (" + after + " instructions, " + before + " before)");
+        }
+
+        // How far the two answers are apart over all the places, in words; whether that is near enough to the same; and at how many of the places under the new cover any rain is let by.
+        private static string Apart(Vector4[] says, int count, int under, out bool same, out int coverWet)
+        {
+            int others = 0, far = 0, dry = 0, part = 0, owned = 0;
+            double worst = 0.0;
+            coverWet = 0;
+            for (int n = 0; n < count; n++)
+            {
+                Vector4 one = says[2 * n];
+                double apart = Math.Abs(one.X - one.Y);
+                others += one.X != one.Y ? 1 : 0;
+                far += apart > 0.01 ? 1 : 0;
+                worst = Math.Max(worst, apart);
+                dry += one.Y <= 0f ? 1 : 0;
+                part += one.Y > 0f && one.Y < 1f ? 1 : 0;
+                owned += one.Z >= 0f ? 1 : 0;
+                if (n < under && (one.X != 0f || one.Y != 0f))
+                    coverWet++;
+            }
+
+            // (A place that lies on the very line between two texels of a map, or two steps of its depth, may fall to the other side by the last bit of its number.)
+            same = far <= count / 2000 && dry > count / 50 && part > count / 200 && owned > count / 50;
+            return "of " + count + " places (" + dry + " dry, " + part + " under something that lets some by, " + owned + " on a grid of their own) " + others + " get another share, " + far + " of them by more than a hundredth (most " + N(worst, "G3") + ")";
         }
     }
 }

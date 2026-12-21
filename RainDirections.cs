@@ -13,12 +13,17 @@ namespace WeatherSurfaces
     {
         internal const int Selector = 16;
         private const int Table = 122, Depth = 123, Pages = 124;
+        // What a surface reads of the lasting maps (Shaders\RainDirections.hlsl, FallSeen): its own constants, nine vectors a grid.
+        internal const int SeenSlot = 9, SeenEach = 9;
         private const int Limit = 8 * 1024 * 1024;
         private static readonly Vector4[] Rows = new Vector4[6 * RainStops.Most];
         private static readonly Vector4[] Sent = new Vector4[Rows.Length];
+        // The surface's rows follow the camera and every ship under way, frame by frame. They are sent by themselves and are no part
+        // of Rows and Sent: a map is drawn again only when its own direction or its blocks change.
+        private static readonly Vector4[] Seen = new Vector4[SeenEach * RainStops.Most];
         private static readonly Page[] Grids = new Page[RainStops.Most];
         private static readonly bool[] Dirty = new bool[RainStops.Most * 2];
-        private static Buffer _table, _atlas, _job;
+        private static Buffer _table, _atlas, _job, _seenRows;
         private static ShaderResourceView _description, _depth;
         private static UnorderedAccessView _write;
         private static ComputeShader _clear, _draw;
@@ -76,6 +81,8 @@ namespace WeatherSurfaces
                 _table = GpuMemory.Made(new Buffer(device, Rows.Length * 16, ResourceUsage.Default, BindFlags.ShaderResource,
                     CpuAccessFlags.None, ResourceOptionFlags.BufferStructured, 16), "RainDirections.table");
                 _description = new ShaderResourceView(device, _table);
+                _seenRows = GpuMemory.Made(new Buffer(device, Seen.Length * 16, ResourceUsage.Default, BindFlags.ConstantBuffer,
+                    CpuAccessFlags.None, ResourceOptionFlags.None, 0), "RainDirections.seen");
             }
             if (size <= _capacity) return;
             _depth?.Dispose();
@@ -144,6 +151,69 @@ namespace WeatherSurfaces
             return start;
         }
 
+        // A place in the lasting map of one grid, as three rows over a place in its cells (texel along, texel across, depth), and the
+        // same over a place counted from the camera. It is what FallAxes, the turned depth and FallProjectUV come to, in one step.
+        private static void LaySeen(FallShadow.State state, int count)
+        {
+            Array.Clear(Seen, 0, Seen.Length);
+            var d = new double[4];
+            var u = new double[4];
+            var v = new double[4];
+            for (int i = 0; i < count; ++i)
+            {
+                ref FallShadow.Grid g = ref state.Grids[i];
+                int at = SeenEach * i;
+                Vector4 tile = Rows[6 * i], wind = Rows[6 * i + 1];
+                int z = (int)Math.Abs(tile.X) - 1;
+                if (z < 0 || z > 2) continue;
+                int x = (z + 1) % 3, y = (z + 2) % 3;
+                double scale = tile.Y, depth = wind.Z;
+                bool turned = tile.X < 0;
+                Array.Clear(d, 0, 4);
+                Array.Clear(u, 0, 4);
+                Array.Clear(v, 0, 4);
+                d[z] = turned ? -scale : scale;
+                d[3] = turned ? depth : 0;
+                u[x] = scale;
+                v[y] = scale;
+                for (int k = 0; k < 4; ++k)
+                {
+                    u[k] -= wind.X * d[k];
+                    v[k] -= wind.Y * d[k];
+                }
+                u[3] += Math.Max(wind.X, 0f) * depth + 1;
+                v[3] += Math.Max(wind.Y, 0f) * depth + 1;
+
+                // (The rows from a place to a cell, as FallShadow.LayGrid has them.)
+                MatrixD to = MatrixD.CreateTranslation(state.CameraThen) * g.WorldInv;
+                double size = g.Size;
+                Vector4D cx = new Vector4D(to.M11 / size, to.M21 / size, to.M31 / size, to.M41 / size + 0.5 - g.Min.X);
+                Vector4D cy = new Vector4D(to.M12 / size, to.M22 / size, to.M32 / size, to.M42 / size + 0.5 - g.Min.Y);
+                Vector4D cz = new Vector4D(to.M13 / size, to.M23 / size, to.M33 / size, to.M43 / size + 0.5 - g.Min.Z);
+                Seen[at] = Through(u, cx, cy, cz);
+                Seen[at + 1] = Through(v, cx, cy, cz);
+                Seen[at + 2] = Through(d, cx, cy, cz);
+                Seen[at + 3] = new Vector4((float)u[0], (float)u[1], (float)u[2], (float)u[3]);
+                Seen[at + 4] = new Vector4((float)v[0], (float)v[1], (float)v[2], (float)v[3]);
+                Seen[at + 5] = new Vector4((float)d[0], (float)d[1], (float)d[2], (float)d[3]);
+                Seen[at + 6] = new Vector4(tile.W, wind.W, wind.Z, tile.Z);
+                Seen[at + 7] = Rows[6 * i + 4];
+                Seen[at + 8] = Rows[6 * i + 5];
+            }
+        }
+
+        private static Vector4 Through(double[] row, Vector4D x, Vector4D y, Vector4D z)
+        {
+            Vector4D r = x * row[0] + y * row[1] + z * row[2];
+            return new Vector4((float)r.X, (float)r.Y, (float)r.Z, (float)(r.W + row[3]));
+        }
+
+        /// <summary>The surface's own rows, for the stage that draws surfaces (and for what asks as a surface does).</summary>
+        internal static void BindSeen(CommonShaderStage stage)
+        {
+            stage.SetConstantBuffer(SeenSlot, _seenRows);
+        }
+
         internal static void Bind(CommonShaderStage stage)
         {
             if (Ready) BindMaps(stage);
@@ -167,6 +237,8 @@ namespace WeatherSurfaces
             // Retry when the layout changes instead of disabling future grids.
             if (size > Limit || size <= 0) return -1;
             Prepare(device, size);
+            LaySeen(state, count);
+            device.ImmediateContext.UpdateSubresource(Seen, _seenRows);
             int jobs = 0;
             for (int e = 0; e < count; ++e)
             {
@@ -280,11 +352,12 @@ namespace WeatherSurfaces
             _atlas?.Dispose();
             _table?.Dispose();
             _job?.Dispose();
+            _seenRows?.Dispose();
             _draw?.Dispose();
             _clear?.Dispose();
             _description = _depth = null;
             _write = null;
-            _atlas = _table = _job = null;
+            _atlas = _table = _job = _seenRows = null;
             _draw = _clear = null;
             _capacity = 0;
         }

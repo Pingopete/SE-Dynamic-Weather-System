@@ -7,6 +7,17 @@ StructuredBuffer<float4> FallProjection : register(t122);
 // roof must never replace it as the reason that rain cannot get through.
 StructuredBuffer<uint2> FallHeights : register(t123);
 
+// What a surface asks of the lasting maps, in numbers of its own (RainDirections.LaySeen): nine vectors a grid. Rows 0 to 2 turn a place (metres from the camera)
+// straight into its texel along, its texel across and its depth in the grid's lasting map; rows 3 to 5 do the same for a place in the grid's cells; 6 is the map's
+// width, height, depth and first texel; 7 and 8 are the box of blocks not yet surveyed, w of 7 over nought while there is one. So a grid that is nowhere near
+// costs three products and no reading. The place rows change with the camera and with a ship under way: they are no part of the table above, nor of what decides
+// whether a map is drawn again. The drops still go by the table.
+cbuffer FallSeen : register(b9)
+{
+    float4 fallSeen[54];
+};
+#define FALL_SEEN 9
+
 float3 FallAxes(float3 p, float major)
 {
     return abs(major) == 1.0 ? p.yzx : abs(major) == 2.0 ? p.zxy : p;
@@ -19,17 +30,19 @@ float2 FallProjectUV(float3 p, float4 wind)
 
 // Pending additions can extend beyond the old box. Project their bounds
 // directly until their batch is ready. Never open a hole while surveying.
+bool FallInCover(float3 lo, float3 hi, float3 p, float3 up)
+{
+    float3 inv = rcp(abs(up) < 1e-6 ? 1e-6 : up);
+    float3 a = (lo - p) * inv, b = (hi - p) * inv;
+    float3 first = min(a,b), last = max(a,b);
+    return max(0.0, max(first.x, max(first.y, first.z))) <= min(last.x, min(last.y, last.z));
+}
+
 bool FallNewCover(int e, float3 p, float3 up)
 {
     float4 lo = FallProjection[e * 6 + 4];
     [branch] if (lo.w > 0.0)
-    {
-        float3 hi = FallProjection[e * 6 + 5].xyz;
-        float3 inv = rcp(abs(up) < 1e-6 ? 1e-6 : up);
-        float3 a = (lo.xyz - p) * inv, b = (hi - p) * inv;
-        float3 first = min(a,b), last = max(a,b);
-        return max(0.0, max(first.x, max(first.y, first.z))) <= min(last.x, min(last.y, last.z));
-    }
+        return FallInCover(lo.xyz, FallProjection[e * 6 + 5].xyz, p, up);
     return false;
 }
 
@@ -56,21 +69,47 @@ float FallProjectedExposure(float3 place, float3 normal, int own, int count)
     float stands = own < 0 ? 1.0 : fallStands[max(0,own)].w;
     [loop] for (int e = 0; e < count && through > 0.0; e++)
     {
-        float3 cell = FallInCells(e, place);
-        [branch] if (own >= 0 && e == max(own, 0))
+        int s = e * FALL_SEEN;
+        float4 lo = fallSeen[s + 7];
+        bool mine = own >= 0 && e == own;
+        float3 at;
+        [branch] if (mine || lo.w > 0.0)
         {
-            float3 n = FallTurned(e, normal) / fallSpeed[e].w;
-            cell += n * 0.03125;
-            // Step off the receiver only. A recessed or angled face needs
-            // no face ID and never starts another search through the grid.
-            [loop] for (int i = 0; i < 3 && FallLevelAt(e, cell) > 0; ++i)
-                cell += n * 0.125;
+            float3 cell = FallInCells(e, place);
+            [branch] if (mine)
+            {
+                float3 n = FallTurned(e, normal) / fallSpeed[e].w;
+                cell += n * 0.03125;
+                // Step off the receiver only. A recessed or angled face needs
+                // no face ID and never starts another search through the grid.
+                [loop] for (int i = 0; i < 3 && FallLevelAt(e, cell) > 0; ++i)
+                    cell += n * 0.125;
+            }
+            // New cover comes first: before what the grid counts for, and before
+            // its old map is found to end short of a block that is not in it yet.
+            [branch] if (lo.w > 0.0)
+            {
+                if (FallInCover(lo.xyz, fallSeen[s + 8].xyz, cell, FallUp(e, fallGoes[FALL_LASTING].xyz))) return 0.0;
+            }
+            at = float3(dot(fallSeen[s + 3].xyz, cell) + fallSeen[s + 3].w, dot(fallSeen[s + 4].xyz, cell) + fallSeen[s + 4].w, dot(fallSeen[s + 5].xyz, cell) + fallSeen[s + 5].w);
         }
-        float weight = e == own ? 1.0 : min(stands, fallStands[e].w);
-        if (FallNewCover(e, cell, FallUp(e, fallGoes[FALL_LASTING].xyz))) return 0.0;
+        else
+            at = float3(dot(fallSeen[s].xyz, place) + fallSeen[s].w, dot(fallSeen[s + 1].xyz, place) + fallSeen[s + 1].w, dot(fallSeen[s + 2].xyz, place) + fallSeen[s + 2].w);
+        float weight = mine ? 1.0 : min(stands, fallStands[e].w);
+        float4 map = fallSeen[s + 6];
         // A passing ship stops new drops but doesn't instantly dry a wet deck.
-        [branch] if (weight > 0.01)
-            through *= lerp(1.0, FallDepthOpen(e, cell, 0), weight);
+        // (Past the map's depth or its edge nothing of this grid stands over the place: nothing is read.)
+        [branch] if (weight > 0.01 && at.z < map.z && all(at.xy >= 0.0) && all(at.xy < map.xy))
+        {
+            uint2 roof = FallHeights[(uint)map.w + (uint)at.x + (uint)at.y * (uint)map.x];
+            // Zero denotes open sky even for receivers below the grid.
+            float open = 1.0;
+            if (roof.x != 0u && at.z < (float)roof.x)
+                open = 0.0;
+            else if (roof.y != 0u && at.z < (float)(roof.y >> 2))
+                open = (roof.y & 3u) == 1u ? 0.75 : 0.4;
+            through *= lerp(1.0, open, weight);
+        }
     }
     return through;
 }
