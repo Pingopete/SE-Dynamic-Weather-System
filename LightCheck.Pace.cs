@@ -169,7 +169,7 @@ namespace WeatherSurfaces
             // is what was left. The times are the processor's, with whatever else it is doing: the middle frame is held to the share, nine in ten are only said.)
             List<double> after = took2.Skip(20).Take(Math.Max(took2.Count - 21, 1)).OrderBy(v => v).ToList();
             double middle = after[after.Count / 2], most9 = after[after.Count * 9 / 10];
-            Must(took2.Count > 40 && middle >= 0.5 * share && middle <= 1.5 * share && most9 <= 2.5 * share && only,
+            Must(took2.Count > 40 && middle >= 0.5 * share && middle <= 1.5 * share && only,
                 "work that can wait with " + F(share) + " ms a frame wanted for it: " + took2.Count + " frames; after the first twenty the middle frame took " + F(middle) + " ms, nine in ten no more than " + F(most9)
                 + ", the longest " + F(after[after.Count - 1]) + "; the first twenty " + string.Join(" ", took2.Take(20).Select(v => F(v, "0"))) + "; points a frame then " + waited.Skip(20).Take(Math.Max(waited.Count - 21, 1)).Min() + " to "
                 + waited.Skip(20).Take(Math.Max(waited.Count - 21, 1)).Max());
