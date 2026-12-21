@@ -26,9 +26,10 @@ static const float2 FallLeftLines[9] = { float2(0.17, 0.98), float2(-0.94, -0.34
 Texture3D<uint> FallPaths : register(t86);
 
 // What the maps of the ground are gathered through (FallLeftGround). Any sampler does: a Gather takes four places as they are. The surfaces name one that the plugin
-// binds (Overlay.hlsli); elsewhere the slot is left empty, which reads the same.
+// binds (Overlay.hlsli); elsewhere it is a slot that neither the game (0 to 5, 15) nor the plugin (12, 13) puts anything in, and an empty slot reads the same.
+// (A slot of its own, so that a text of the overlay from before this, which names none, still builds with it.)
 #ifndef FALL_GATHER_SAMPLER
-SamplerState FallPlacesAsTheyAre : register(s12);
+SamplerState FallPlacesAsTheyAre : register(s11);
 #define FALL_GATHER_SAMPLER FallPlacesAsTheyAre
 #endif
 
