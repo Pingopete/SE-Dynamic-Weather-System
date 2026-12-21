@@ -456,7 +456,7 @@ namespace WeatherSurfaces
                     {
                         // Turn zero is immediately followed by the other dense, 43-slice map.
                         _nextLoad = !DomesDue(0, foot, half, view, since, fade, before) ? Load.Normal : next == 0 ? Load.FineBeforeSecond : Load.Fine;
-                        // Do not speculate on a borderline reuse or while a new list is uploading.
+                        // Not while a new list is uploading.
                         prepare = _cooldown == 0 && _shown.DomeCount >= 8192 && _shown.Number == now.Number &&
                             CanSplitFine(next, same, dt, (eye - lastEye).LengthSquared(),
                                 (float)far - lastEye.Length(), half);
@@ -468,10 +468,13 @@ namespace WeatherSurfaces
                         SameGrid(_prepared, foot, half, view);
                 }
                 // The frame test (FrameTest.cs): the maps as they stand go on being read and carried by the wind.
+                // (And nothing heavy is announced for the frame to come: while they rest they grow old, and the light from all round would make room on five turns
+                // in eight for domes that are not drawn.)
                 if (!all && FrameTest.Skips(FrameTest.Maps))
                 {
                     due = -1;
                     prepare = finish = false;
+                    _nextLoad = Load.Normal;
                 }
                 // Do not start a scratch half for unchanged geometry. A snap,
                 // clock advance or changed input on the next frame still draws in full.

@@ -103,6 +103,27 @@ namespace WeatherSurfaces
                 Frame(1000f, 0.9, 0.0, false, out _, out _);
                 Stretch("the clock standing, after the camera has jumped a kilometre", 1000f, 0.9, 0.0, 9, false);
                 Stretch("and standing there", 1000f, 0.9, 0.0, 17, true);
+                // (The innermost square is drawn again by its weather's age, on whichever even turn it has come to: at 30 ms a frame on turns 6, 4 and 0 by turns, at 50 ms
+                // on 4 and 0, each with its first half a frame ahead; and over 0.1 s a frame on every even turn, in one piece.)
+                Frame(1000f, 1.0, 0.0, true, out _, out _);
+                Stretch("the clock running, 30 ms a frame", 1000f, 1.03, 0.03, 33, false);
+                Frame(1000f, 2.1, 0.0, true, out _, out _);
+                Stretch("the clock running, 50 ms a frame", 1000f, 2.15, 0.05, 25, false);
+                Frame(1000f, 3.5, 0.0, true, out _, out _);
+                Stretch("the clock running, 110 ms a frame", 1000f, 3.61, 0.11, 17, false);
+                // (The frame test's rest of the maps, FrameTest.Maps: nothing is drawn, so nothing is announced; and they are drawn and announced again after it.)
+                Frame(1000f, 5.5, 0.0, true, out _, out _);
+                FrameTest.Set(FrameTest.Maps);
+                try
+                {
+                    Stretch("the clock running, 30 ms a frame, the maps resting for the frame test", 1000f, 5.53, 0.03, 25, true);
+                }
+                finally
+                {
+                    FrameTest.Clear();
+                }
+
+                Stretch("and after the rest", 1000f, 6.28, 0.03, 25, false);
                 if (faults != 0)
                     lines.Add("  FAULT  the frame to come is not announced as it turns out");
                 return string.Join("\n", lines);
