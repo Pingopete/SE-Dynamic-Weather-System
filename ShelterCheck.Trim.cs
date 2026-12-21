@@ -23,6 +23,8 @@ namespace WeatherSurfaces
                 EdgeNoise(device);
                 GroundGathers(device);
                 SeenRows(device);
+                NoLines(device);
+                KeptMaps(device);
             }
         }
 
@@ -534,6 +536,234 @@ void CSWas(uint3 id : SV_DispatchThreadID)
             // (A place that lies on the very line between two texels of a map, or two steps of its depth, may fall to the other side by the last bit of its number.)
             same = far <= count / 2000 && dry > count / 50 && part > count / 200 && owned > count / 50;
             return "of " + count + " places (" + dry + " dry, " + part + " under something that lets some by, " + owned + " on a grid of their own) " + others + " get another share, " + far + " of them by more than a hundredth (most " + N(worst, "G3") + ")";
+        }
+
+        // Places for a surface to ask about: on the faces of every grid and a cell beyond them (every third on a face of a cell itself, some as the ground would ask),
+        // and in the air and on the ground all round, a few of them high over everything.
+        private static Vector4[] SurfacePlaces(Made[] grids, int seed, int count)
+        {
+            var places = new Vector4[2 * count];
+            var random = new Random(seed);
+            for (int n = 0; n < count; n++)
+            {
+                if (n % 2 == 0)
+                {
+                    Made grid = grids[n / 2 % grids.Length];
+                    var p = new Vector3D(random.NextDouble() * (grid.Dims.X + 2) - 1, random.NextDouble() * (grid.Dims.Y + 2) - 1, random.NextDouble() * (grid.Dims.Z + 2) - 1);
+                    int axis = n / 12 % 6;
+                    Vector3 face = (axis % 3 == 0 ? Vector3.Right : axis % 3 == 1 ? Vector3.Up : Vector3.Forward) * (axis < 3 ? 1f : -1f);
+                    if (n % 3 == 0)
+                        p.SetDim(axis % 3, Math.Round(p.GetDim(axis % 3)));
+                    places[2 * n] = new Vector4(OfCell(grid, p, BlocksCamera), n % 14 == 0 ? 1f : 0f);
+                    places[2 * n + 1] = new Vector4((Vector3)Vector3D.TransformNormal((Vector3D)face, grid.World), 0f);
+                }
+                else
+                {
+                    places[2 * n] = new Vector4((float)(random.NextDouble() * 140.0 - 70.0), n % 16 == 1 ? (float)(90.0 + random.NextDouble() * 30.0) : (float)(random.NextDouble() * 80.0 - 12.0), (float)(random.NextDouble() * 140.0 - 70.0), n % 4 == 1 ? 0f : 1f);
+                    places[2 * n + 1] = new Vector4(Vector3.Up, 0f);
+                }
+            }
+
+            return places;
+        }
+
+        private static string BlocksText(int mode)
+        {
+            return Sky.NewText + ShaderText.Get("RainDirections.hlsl") + ShaderText.Get("FallLeft.hlsl", "#define WS_FACE_TEST\n#define WS_SHELTER_TEST " + mode) + TrimAsks + @"
+[numthreads(64, 1, 1)]
+void CSTrimCheck(uint3 id : SV_DispatchThreadID)
+{
+    float4 place = TrimAsk[id.x * 2];
+    bool knows;
+    float left = FallLeftBlocks(place.xyz, TrimAsk[id.x * 2 + 1].xyz, place.w > 0.5, true, knows);
+    TrimSays[id.x * 2] = float4(left, knows ? 1.0 : 0.0, 0.0, 0.0);
+    TrimSays[id.x * 2 + 1] = 0.0;
+}
+float4 PSBlocks(float4 q : Q) : SV_Target { bool knows; return FallLeftBlocks(q.xyz, float3(0.0, 1.0, 0.0), q.w > 0.5, true, knows); }
+";
+        }
+
+        // With the maps of the fall wanted and not to be had (RainDirections.Safe): no line is gone along through the blocks, and nowhere is wetter than the lines would have it.
+        private static void NoLines(Device device)
+        {
+            DeviceContext context = device.ImmediateContext;
+            Made[] grids = MadeGrids(out FallShadow.Blocks packed);
+            FallShadow.State state = StateOf(grids, packed, BlocksCamera, BlocksFalls);
+            state.Grids[1].Stands = 0.4f;
+            const int count = 1 << 16;
+            Vector4[] places = SurfacePlaces(grids, 77003, count);
+            string lines = BlocksText(0), none = BlocksText(RainDirections.Safe);
+            Action<DeviceContext> bind = c => FallShadow.Bind(c.ComputeShader);
+            try
+            {
+                string told = "";
+                bool good = true;
+                for (int round = 0; round < 2; round++)
+                {
+                    // (First with what is kept of each grid's ways ready, then before any of it is: then a grid's own box is all that is known.)
+                    for (int n = 0; n < grids.Length; n++)
+                    {
+                        var paths = new RainPaths(grids[n].Dims);
+                        paths.Step(packed, grids[n].AtX, long.MaxValue);
+                        state.Grids[n].Paths = round == 0 ? paths.Ready : null;
+                    }
+
+                    FallShadow.Release();
+                    FallShadow.Send(device, context, state);
+                    Vector4[] traced = AskTrim(device, lines, places, bind);
+                    double msLines = _trimMs;
+                    Vector4[] safe = AskTrim(device, none, places, bind);
+                    double msNone = _trimMs;
+                    int wetter = 0, known = 0, open = 0, openTraced = 0, high = 0, highOpen = 0, drier = 0;
+                    for (int n = 0; n < count; n++)
+                    {
+                        float a = safe[2 * n].X, b = traced[2 * n].X;
+                        wetter += a > b + 1e-5f ? 1 : 0;
+                        drier += a < b - 0.5f ? 1 : 0;
+                        known += safe[2 * n].Y != 0f ? 1 : 0;
+                        open += a >= 1f ? 1 : 0;
+                        openTraced += b >= 1f ? 1 : 0;
+                        if (places[2 * n].Y > 85f)
+                        {
+                            high++;
+                            highOpen += a >= 1f ? 1 : 0;
+                        }
+                    }
+
+                    good &= wetter == 0 && known == 0 && highOpen == high && high > 100 && (round == 1 || open > count / 8);
+                    told += (round == 0 ? "" : "; before any of that is ready ") + wetter + " of " + count + " places are wetter than the lines have them, " + open + " are in the rain (" + openTraced + " by the lines), "
+                        + drier + " dry that the lines have wet, " + highOpen + " of " + high + " high over everything are in the rain, " + known + " are said to be known; on this device "
+                        + N(msNone * 1e6 / count, "0.0") + " ms a million places (" + N(msLines * 1e6 / count, "0.0") + " by the lines)";
+                }
+
+                // And with no grid at all everything is in the rain.
+                FallShadow.Release();
+                FallShadow.Send(device, context, StateOf(new Made[0], packed, BlocksCamera, BlocksFalls));
+                Vector4[] bare = AskTrim(device, none, places, bind);
+                int shut = 0;
+                for (int n = 0; n < count; n++)
+                    shut += bare[2 * n].X != 1f ? 1 : 0;
+
+                int loops, loopsLines, after, before;
+                using (ShaderBin.Built code = ShaderBin.Compile(none, "PSBlocks", "ps_5_0"))
+                using (var read = new ShaderReflection(code.Bytecode))
+                {
+                    loops = Times(code.Bytecode.Disassemble(), "endloop");
+                    after = read.Description.InstructionCount;
+                }
+
+                using (ShaderBin.Built code = ShaderBin.Compile(lines, "PSBlocks", "ps_5_0"))
+                using (var read = new ShaderReflection(code.Bytecode))
+                {
+                    loopsLines = Times(code.Bytecode.Disassemble(), "endloop");
+                    before = read.Description.InstructionCount;
+                }
+
+                Judge(good && shut == 0 && loops <= 3 && loopsLines > loops, "with no maps of the fall and no lines: " + told + "; with no grid " + shut + " places are kept dry; built for that alone it has " + loops
+                    + " loops (whose surface, each grid, off its own face) and " + after + " instructions, where the lines take " + loopsLines + " and " + before);
+            }
+            finally
+            {
+                FallShadow.Unbind(context.ComputeShader);
+                FallShadow.Release();
+            }
+        }
+
+        // A layout of the maps that does not fit: every grid keeps the map last drawn of it, by its own name and its own cells whatever slot it has come to, and a grid
+        // that has changed since keeps the rain off everything under its box.
+        private static void KeptMaps(Device device)
+        {
+            DeviceContext context = device.ImmediateContext;
+            Made[] grids = MadeGrids(out FallShadow.Blocks packed);
+            FallShadow.State state = StateOf(grids, packed, BlocksCamera, BlocksFalls);
+            for (int n = 0; n < grids.Length; n++)
+                state.Grids[n].Occupied = OccupiedOf(grids[n]);
+            const int count = 1 << 16;
+            Vector4[] places = SurfacePlaces(grids, 60421, count);
+            string text = Sky.NewText + ShaderText.Get("RainDirections.hlsl") + ShaderText.Get("FallLeft.hlsl", "#define WS_FACE_TEST\n#define WS_SHELTER_TEST 16") + TrimAsks + @"
+[numthreads(64, 1, 1)]
+void CSTrimCheck(uint3 id : SV_DispatchThreadID)
+{
+    float4 place = TrimAsk[id.x * 2];
+    bool knows;
+    float left = FallLeftBlocks(place.xyz, TrimAsk[id.x * 2 + 1].xyz, place.w > 0.5, true, knows);
+    TrimSays[id.x * 2] = float4(left, knows ? 1.0 : 0.0, 0.0, 0.0);
+    TrimSays[id.x * 2 + 1] = 0.0;
+}
+";
+            Action<DeviceContext> bind = c =>
+            {
+                FallShadow.Bind(c.ComputeShader);
+                RainDirections.BindMaps(c.ComputeShader);
+                RainDirections.BindSeen(c.ComputeShader);
+            };
+            int limit = RainDirections.Limit;
+            try
+            {
+                FallShadow.Release();
+                FallShadow.Send(device, context, state);
+                int first = RainDirections.Bake(device, state, state.Count);
+                Vector4[] stood = AskTrim(device, text, places, bind);
+
+                // The wind turns, and the layout it asks for does not fit: nothing is drawn, and every answer is as it was.
+                RainDirections.Limit = 64;
+                state.Goes[FallShadow.Lasting] = new Vector3(-6f, -7f, 2.5f);
+                FallShadow.Send(device, context, state);
+                int kept = RainDirections.Bake(device, state, state.Count);
+                Vector4[] says = AskTrim(device, text, places, bind);
+                int others = 0;
+                for (int n = 0; n < count; n++)
+                    others += says[2 * n].X != stood[2 * n].X ? 1 : 0;
+
+                // Two grids change places in the list (the picture of the blocks stays as it is): each still has its own map.
+                FallShadow.Grid moved = state.Grids[4];
+                state.Grids[4] = state.Grids[5];
+                state.Grids[5] = moved;
+                FallShadow.Send(device, context, state);
+                int swapped = RainDirections.Bake(device, state, state.Count);
+                says = AskTrim(device, text, places, bind);
+                int othersSwapped = 0;
+                for (int n = 0; n < count; n++)
+                    othersSwapped += says[2 * n].X != stood[2 * n].X ? 1 : 0;
+
+                // The hall's blocks are no longer the ones its map was drawn of: its map is not gone by, and its whole box keeps the rain off. (With the wind as it was
+                // at first, so that what its box keeps off can be held against what its map did: by another wind the box's shade lies elsewhere.)
+                state.Goes[FallShadow.Lasting] = BlocksFalls;
+                state.Grids[0].Occupied = (int[])state.Grids[0].Occupied.Clone();
+                FallShadow.Send(device, context, state);
+                int changed = RainDirections.Bake(device, state, state.Count);
+                says = AskTrim(device, text, places, bind);
+                int wetter = 0, drier = 0, underHall = 0, underHallWet = 0;
+                MatrixD hall = MatrixD.Invert(grids[0].World);
+                for (int n = 0; n < count; n++)
+                {
+                    wetter += says[2 * n].X > stood[2 * n].X ? 1 : 0;
+                    drier += says[2 * n].X < stood[2 * n].X ? 1 : 0;
+                    // (In the hall's box, off its rim.)
+                    Vector3D cell = Vector3D.Transform(BlocksCamera + (Vector3D)new Vector3(places[2 * n].X, places[2 * n].Y, places[2 * n].Z), hall) / grids[0].Size + 0.5 - (Vector3D)grids[0].Min;
+                    if (cell.X > 1 && cell.Y > 1 && cell.Z > 1 && cell.X < grids[0].Dims.X - 1 && cell.Y < grids[0].Dims.Y - 1 && cell.Z < grids[0].Dims.Z - 1)
+                    {
+                        underHall++;
+                        underHallWet += says[2 * n].X != 0f ? 1 : 0;
+                    }
+                }
+
+                // Room again: everything is drawn for the wind as it is now.
+                RainDirections.Limit = limit;
+                FallShadow.Send(device, context, state);
+                int again = RainDirections.Bake(device, state, state.Count), settled = RainDirections.Bake(device, state, state.Count);
+                Judge(first >= state.Count && kept == 0 && others == 0 && swapped == 0 && othersSwapped == 0 && changed == 0 && wetter == 0 && drier > 0 && underHall > 100 && underHallWet == 0 && again > 0 && settled == 0,
+                    "a layout of the maps that does not fit keeps each grid's last map: " + others + " of " + count + " places answer otherwise after the wind has turned, " + othersSwapped + " after two grids have changed places in the list; with the hall's blocks changed "
+                    + wetter + " are wetter and " + drier + " drier, and of " + underHall + " in its box " + underHallWet + " get any rain; maps drawn meanwhile " + (kept + swapped + changed) + ", and " + again + " once there is room again (then " + settled + ")");
+            }
+            finally
+            {
+                RainDirections.Limit = limit;
+                context.ComputeShader.SetConstantBuffer(RainDirections.SeenSlot, null);
+                RainDirections.Unbind(context.ComputeShader);
+                FallShadow.Unbind(context.ComputeShader);
+                FallShadow.Release();
+            }
         }
     }
 }

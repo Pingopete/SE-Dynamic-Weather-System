@@ -110,8 +110,8 @@ namespace WeatherSurfaces
                     RainDirections.Observe(state);
                     Judge(RainDirections.Frame(device, PerfTrace.MaterialMode()) == 16 && RainDirections.Ready,
                         "normal play prepares the projection without an active test");
-                    Judge(RainDirections.Frame(device, 23) == 7 && !RainDirections.Ready,
-                        "a missing snapshot drops only the projection bit");
+                    Judge(RainDirections.Frame(device, 23) == (7 | RainDirections.Safe) && !RainDirections.Ready,
+                        "a missing snapshot drops the projection bit and says that no lines are to be traced in its place");
                     RainDirections.Observe(state);
                     Judge(RainDirections.Frame(device, 23) == 23 && RainDirections.Ready,
                         "a new snapshot restores projection during the glass comparison");

@@ -12,15 +12,25 @@ namespace WeatherSurfaces
     internal static class RainDirections
     {
         internal const int Selector = 16;
+        // What the surfaces are told in a frame that wanted the maps and cannot have them (WS_SHELTER_TEST, Shaders\FallLeft.hlsl): no line is gone along
+        // through the blocks for that, ever. Dry wherever the maps of the rooms have a roof or what is kept of a grid cannot prove the way clear. Only a
+        // comparison that somebody asked for (a number without Selector to begin with) still has the old lines.
+        internal const int Safe = 32;
         private const int Table = 122, Depth = 123, Pages = 124;
         // What a surface reads of the lasting maps (Shaders\RainDirections.hlsl, FallSeen): its own constants, nine vectors a grid.
         internal const int SeenSlot = 9, SeenEach = 9;
-        private const int Limit = 8 * 1024 * 1024;
+        internal static int Limit = 8 * 1024 * 1024;       // (not a constant: the check makes it small, to see what is kept when a layout does not fit)
         private static readonly Vector4[] Rows = new Vector4[6 * RainStops.Most];
         private static readonly Vector4[] Sent = new Vector4[Rows.Length];
         // The surface's rows follow the camera and every ship under way, frame by frame. They are sent by themselves and are no part
         // of Rows and Sent: a map is drawn again only when its own direction or its blocks change.
         private static readonly Vector4[] Seen = new Vector4[SeenEach * RainStops.Most];
+        // Whose map lies where Sent says, slot by slot: the grid, its box and the very list of cells it was drawn from. A map is only ever
+        // kept for the grid it was drawn of, as it was then, whatever slot that grid has come to since.
+        private static readonly long[] BakedId = new long[RainStops.Most];
+        private static readonly int[][] BakedCells = new int[RainStops.Most][];
+        private static readonly Vector3I[] BakedDims = new Vector3I[RainStops.Most], BakedMin = new Vector3I[RainStops.Most];
+        private static bool _tableKept;         // the table on the card is one that Keep put together, not what Sent says
         private static readonly Page[] Grids = new Page[RainStops.Most];
         private static readonly bool[] Dirty = new bool[RainStops.Most * 2];
         private static Buffer _table, _atlas, _job, _seenRows;
@@ -96,6 +106,7 @@ namespace WeatherSurfaces
             _depth = new ShaderResourceView(device, _atlas);
             _write = new UnorderedAccessView(device, _atlas);
             Array.Clear(Sent, 0, Sent.Length);
+            Array.Clear(BakedCells, 0, BakedCells.Length);
         }
 
         // The major axis always points upstream. Quantization moves the shadow
@@ -164,6 +175,9 @@ namespace WeatherSurfaces
                 ref FallShadow.Grid g = ref state.Grids[i];
                 int at = SeenEach * i;
                 Vector4 tile = Rows[6 * i], wind = Rows[6 * i + 1];
+                Seen[at + 7] = Rows[6 * i + 4];
+                Seen[at + 8] = Rows[6 * i + 5];
+                // (A grid with no map has only its cover: a map of no size is never read.)
                 int z = (int)Math.Abs(tile.X) - 1;
                 if (z < 0 || z > 2) continue;
                 int x = (z + 1) % 3, y = (z + 2) % 3;
@@ -197,8 +211,6 @@ namespace WeatherSurfaces
                 Seen[at + 4] = new Vector4((float)v[0], (float)v[1], (float)v[2], (float)v[3]);
                 Seen[at + 5] = new Vector4((float)d[0], (float)d[1], (float)d[2], (float)d[3]);
                 Seen[at + 6] = new Vector4(tile.W, wind.W, wind.Z, tile.Z);
-                Seen[at + 7] = Rows[6 * i + 4];
-                Seen[at + 8] = Rows[6 * i + 5];
             }
         }
 
@@ -230,12 +242,52 @@ namespace WeatherSurfaces
             stage.SetShaderResource(Depth, null);
         }
 
+        // The layout that is wanted does not fit. Each grid that is the very one a map was last drawn of keeps that map, by the wind as it
+        // was then; any other has none, and its whole box counts as cover not yet surveyed: dry under it, never a hole. Nothing is drawn.
+        private static bool Keep(Device device, FallShadow.State state, int count)
+        {
+            if (_table == null || _seenRows == null || _depth == null) return false;
+            for (int i = 0; i < count; ++i)
+            {
+                ref FallShadow.Grid g = ref state.Grids[i];
+                int from = -1;
+                for (int j = 0; j < RainStops.Most && from < 0; ++j)
+                    if (BakedCells[j] != null && BakedId[j] == g.Id && ReferenceEquals(BakedCells[j], g.Occupied) &&
+                        BakedDims[j] == g.Dims && BakedMin[j] == g.Min && Sent[6 * j].X != 0)
+                        from = j;
+                Rows[6 * i] = from < 0 ? default(Vector4) : Sent[6 * from];
+                Rows[6 * i + 1] = from < 0 ? default(Vector4) : Sent[6 * from + 1];
+                Rows[6 * i + 2] = Rows[6 * i + 3] = default(Vector4);
+                if (from >= 0) continue;
+                Rows[6 * i + 4] = new Vector4(0, 0, 0, 1);
+                Rows[6 * i + 5] = new Vector4(g.Dims.X, g.Dims.Y, g.Dims.Z, 0);
+            }
+            LaySeen(state, count);
+            var context = device.ImmediateContext;
+            context.UpdateSubresource(Seen, _seenRows);
+            context.UpdateSubresource(Rows, _table);
+            _tableKept = true;
+            return true;
+        }
+
+        private static void Note(FallShadow.State state, int count)
+        {
+            for (int e = 0; e < RainStops.Most; ++e)
+            {
+                BakedCells[e] = e < count ? state.Grids[e].Occupied : null;
+                if (e >= count) continue;
+                BakedId[e] = state.Grids[e].Id;
+                BakedDims[e] = state.Grids[e].Dims;
+                BakedMin[e] = state.Grids[e].Min;
+            }
+        }
+
         internal static int Bake(Device device, FallShadow.State state, int count)
         {
             int size = Layout(state, count);
             // A long thin grid at a diagonal can exceed the atlas budget.
             // Retry when the layout changes instead of disabling future grids.
-            if (size > Limit || size <= 0) return -1;
+            if (size > Limit || size <= 0) return Keep(device, state, count) ? 0 : -1;
             Prepare(device, size);
             LaySeen(state, count);
             device.ImmediateContext.UpdateSubresource(Seen, _seenRows);
@@ -254,12 +306,14 @@ namespace WeatherSurfaces
                     if (dirty) ++jobs;
                 }
             }
-            bool update = jobs > 0;
+            bool update = jobs > 0 || _tableKept;
             for (int r = 0; r < Rows.Length && !update; r++) update = Rows[r] != Sent[r];
+            Note(state, count);
             if (!update) return 0;
             var context = device.ImmediateContext;
             context.UpdateSubresource(Rows, _table);
             Array.Copy(Rows, Sent, Rows.Length);
+            _tableKept = false;
             if (jobs == 0) return 0;
             var stage = context.ComputeShader;
             GpuTime.Open(context);
@@ -329,21 +383,28 @@ namespace WeatherSurfaces
                 }
                 if (trace) PerfTrace.Put("rain_directions", "active,layout,grids,mobile,pending,projects",
                     Ready ? 1 : 0, stamp, valid ? count : 0, mobile, coarse, jobs);
-                return Ready ? trial : trial & ~Selector;
+                return Ready ? trial : Without(trial);
             }
             catch (Exception ex)
             {
                 Release();
                 _failed = true;
-                Plugin.Log("Rain projection disabled, using the original shelter path. " + ex);
-                return trial & ~Selector;
+                Plugin.Log("Rain projection disabled: surfaces stay dry wherever a roof or any block may stand over them, and no rays are traced. " + ex);
+                return Without(trial);
             }
             finally { _seen = null; }
         }
 
+        // What the surfaces are told when there are no maps: if maps were wanted, that there are none and no lines either.
+        private static int Without(int trial)
+        {
+            return (trial & Selector) != 0 ? (trial & ~Selector) | Safe : trial;
+        }
+
         internal static void Release()
         {
-            Ready = _failed = false;
+            Ready = _failed = _tableKept = false;
+            Array.Clear(BakedCells, 0, BakedCells.Length);
             _seen = null;
             foreach (Page page in Grids) page?.Dispose();
             _description?.Dispose();
