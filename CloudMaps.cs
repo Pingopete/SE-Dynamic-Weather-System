@@ -429,7 +429,7 @@ namespace WeatherSurfaces
                 if (all) Array.Clear(DomesDrawn, 0, Levels);
                 bool reused = false, prepare = false, finish = false;
                 int next = (_turn + 1) % (2 * (Levels - 1));
-                _nextLoad = next == 1 ? Load.Second : Load.Normal;
+                _nextLoad = next == 1 && DomesDue(1, foot, half, view, since, fade, before) ? Load.Second : Load.Normal;
                 if (_cooldown > 0) _cooldown--;
                 if (!all && Squares[0].Good && _clock >= before)
                 {
@@ -444,7 +444,7 @@ namespace WeatherSurfaces
                     if ((next & 1) == 0 && !CanReuseFine(next, same, age + dt, view.Rate, moved, half, lead))
                     {
                         // Turn zero is immediately followed by the other dense, 43-slice map.
-                        _nextLoad = next == 0 ? Load.FineBeforeSecond : Load.Fine;
+                        _nextLoad = !DomesDue(0, foot, half, view, since, fade, before) ? Load.Normal : next == 0 ? Load.FineBeforeSecond : Load.Fine;
                         // Do not speculate on a borderline reuse or while a new list is uploading.
                         prepare = _cooldown == 0 && _shown.DomeCount >= 8192 && _shown.Number == now.Number &&
                             !CanReuseFine(next, same, age, view.Rate, moved, half, lead) &&

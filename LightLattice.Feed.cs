@@ -92,7 +92,10 @@ namespace WeatherSurfaces
                 // (The sun's beam under cloud goes by paper 7's rule only while this light is shown: the rest of the cloud's light is in the sky's light here, and
                 // without it a closed deck would leave the land near black. Faded in with it.)
                 Flat = told.Amount * MathHelper.Clamp(WeatherState.OvercastFlat, 0f, 1f);
-                told.Budget = (int)(14336f * MathHelper.Clamp(WeatherState.LatticeWork, 0.1f, 4f));
+                float work = MathHelper.Clamp(WeatherState.LatticeWork, 0.1f, 4f);
+                told.Budget = (int)(14336f * work);
+                // (Of the card's time, for what can wait: two and a half milliseconds a frame at the owner's 1.69. What cannot wait has all of Budget.)
+                told.WaitMs = 1.5f * work;
                 CloudMaps.Load next = CloudMaps.TakeLoad();
                 told.CloudWork = bare ? CloudMaps.Load.Normal : next;
                 Run(device, told);
