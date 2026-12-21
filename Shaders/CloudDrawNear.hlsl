@@ -31,7 +31,7 @@ cbuffer One : register(b7)
     float4 oneWasUp;      // w: how far above it
     float4 oneWasBack;    // w: 1 = there was such a frame
     float4 oneWasAt;      // w: how far off the cloud is that most of the window shows, metres (0: not known)
-    float4 oneFirm;       // x: the tolerance for an outline, steps of 255 (oneRule.x is that for everything else); y: how wide the widest squares are, pixels; z: a second lot of fewer lines than this is not walked
+    float4 oneFirm;       // x: the tolerance for an outline, steps of 255 (oneRule.x is that for everything else); y: how wide the widest squares are, pixels; z: a second lot of fewer lines than this is not walked, w: current / previous lens extent
 };
 
 Texture2D<float4> OneA : register(t70);         // the whole line: light, how much it hides
@@ -215,7 +215,9 @@ void CSOneCut(uint3 id : SV_DispatchThreadID)
 
     // Cloud that stands nearer than what its corners found, close enough to reach into the square. (Only where the corners have not caught it themselves.)
     bool4 missed = past > 0.0 && by < 0.75 * oneGrid.z && past * ends > 1000.0;
-    bool sure = OneMost(off) < 0.5 * oneRule.x;
+    // Avoid a fourfold change in tolerance for a tiny prediction error.
+    // Keep already refined edges a little longer when the camera moves.
+    float confidence = 1.0 - smoothstep(0.35, 0.65, OneMost(off) / max(oneRule.x, 1e-4));
     // (An outline, where some of the four have the world behind them and others hardly any of it, or where one cloud stands in front of another, has a tolerance of its own, half as much:
     // a wavy edge is seen at once, a lump a little too smooth is not. And when there is too much to do the surfaces get coarser first.)
     float rule = oneRule.x;
@@ -224,7 +226,7 @@ void CSOneCut(uint3 id : SV_DispatchThreadID)
         float4 hide = OneA.GatherAlpha(Exact, four);
         rule = lerp(rule, min(rule, oneFirm.x), max(smoothstep(0.1, 0.4, OneMost(hide) - OneLeast(hide)), smoothstep(0.1, 0.3, 1.0 - OneLeast(firsts) / max(OneMost(firsts), 1e-6)))) * (held ? 0.8 : 1.0);
     }
-    bool cut = apart > (sure ? 4.0 : 1.0) * rule || !sure && any(missed) && oneGrid.z > 2.5 && (all(missed) || oneGrid.z > 4.5);
+    bool cut = apart > (1.0 + 3.0 * confidence) * rule || confidence < (held ? 0.65 : 0.5) && any(missed) && oneGrid.z > 2.5 && (all(missed) || oneGrid.z > 4.5);
 
     // And no square so wide that a small cloud could stand in it unseen: by where its middle line comes down into the layer of cloud, or meets cloud.
     if (!cut)
@@ -350,7 +352,7 @@ float2 NearWas(float2 p, float far)
     float3 was = float3(dot(at, oneWasRight.xyz), dot(at, oneWasUp.xyz), -dot(at, oneWasBack.xyz));
     if (was.z < 0.1)
         return -1e6;
-    return (float2(was.x, -was.y) / was.z / lens.xy * 0.5 + 0.5) * oneSize.xy;
+    return (float2(was.x, -was.y) / was.z / lens.xy * oneFirm.w * 0.5 + 0.5) * oneSize.xy;
 }
 
 // How far off the nearest cloud was round a place of the window a frame ago, as a thousand over its metres (0: none).
@@ -469,6 +471,17 @@ void CSOneFar(uint3 id : SV_DispatchThreadID)
         OneArgsTo.InterlockedAdd(4 * (uint)clamp(log2(1000.0 / at) * 8.0, 0.0, 191.0), 1);
 }
 
+float SkyOpacity(float nearOpacity, float2 pos, float2 at)
+{
+    [branch] if (cutUse.z < 0.5 || nearOpacity >= 1.0) return nearOpacity;
+    int3 px = int3(min(pos, oneSize.xy - 1.0), 0);
+    float opacity = FarLight.Load(px).a;
+    [branch] if (!(opacity > 0.002) || !isfinite(opacity)) return nearOpacity;
+    float4 past = OneE.SampleLevel(Smooth, at, 0);
+    float2 weight = FarDistance.Load(px).zw;
+    return saturate(nearOpacity + FarOpacity(opacity, past, saturate(weight.x / max(weight.y, 1e-4))));
+}
+
 // ---- the rain, by itself ----
 
 struct OneRained { float4 rain : SV_Target0; float4 at : SV_Target1; float4 flash : SV_Target2; };
@@ -482,7 +495,7 @@ OneRained PSOneRain(VOut i)
     [branch] if (dusty.x > 0.0)
         DustOn(i, r);
     // RainOnly has already resolved visibility. Add only the exposed drift light here.
-    [branch] if (drifty.x > 0.001 || localWeather.z > 0.0)
+    [branch] if (drifty.x > 0.001)
         DriftOn(i, r);
     o.rain = r.rain;
     o.at = float4(float2(max(OneRainAt, 0.0), max(r.more.a * scaled.z, 0.5)) * r.rain.a, blowingNow.hides, weatherEnd);
@@ -503,7 +516,7 @@ OneRained PSOneRainSoft(VOut i)
     float z = OneFallAt.Load(int3(cell, 0)).w;
     OneRained o = (OneRained)0;
     float sum = 0.0;
-    bool drift = (drifty.x > 0.001 || localWeather.z > 0.0) && nearAt.w > 1.0;
+    bool drift = drifty.x > 0.001 && nearAt.w > 1.0;
     // Centred 1 2 2 2 1 gives every phase of the 4x4 jitter equal weight.
     // For powder use a smoother binomial kernel. Centre is always valid.
     [loop] for (int y = -2; y <= 2; ++y)
@@ -583,39 +596,48 @@ OneRained FallAtPixel(float2 pos, float z, bool struck)
     return o;
 }
 
-// Far summit powder. A single analytic chord per candidate, no extra
-// volume walk or history. The 32-bit list belongs to this screen tile.
-// The same slot holds the separate close ridges only during PSOneRain.
-void SummitSnow(float2 uv, float3 dir, float solid, inout float4 cloud, inout float share, inout float cloudAt)
+// One analytic chord per binned plume, from nearby ridges to the horizon.
+// No additional volume walk or history. Return mass and its distance moment.
+float2 SummitMass(float2 uv, float3 dir, float solid)
 {
     int2 tile = clamp(int2(uv * float2(64,36)), int2(0,0), int2(63,35));
-    uint2 words = (uint2)RidgePlumes.Load(int3(tile.x,tile.y+2,0)).xy;
-    uint bits = words.x | (words.y << 16);
+    uint4 words = (uint4)RidgePlumes.Load(int3(tile.x,tile.y+2,0));
+    uint2 bits = words.xz | (words.yw << 16);
     float mass = 0.0, weighted = 0.0;
-    [loop] while (bits != 0u)
+    [loop] while ((bits.x | bits.y) != 0u)
     {
-        uint n = firstbitlow(bits);
-        bits &= bits - 1u;
+        uint n;
+        if (bits.x != 0u) { n = firstbitlow(bits.x); bits.x &= bits.x - 1u; }
+        else { n = 32u + firstbitlow(bits.y); bits.y &= bits.y - 1u; }
         float4 src = RidgePlumes.Load(int3(n,0,0)), wind = RidgePlumes.Load(int3(n,1,0));
         float3 up = normalize(src.xyz - planet.xyz), side = cross(up, wind.xyz);
-        float3 extent = wind.w * float3(1.0, 0.4, 0.22);
-        float3 centre = src.xyz + wind.xyz * extent.x * 0.75 + up * extent.z * 0.52;
+        float4 profile = RidgePlumes.Load(int3(n,38,0));
+        float3 extent = float3(wind.w, profile.yz);
+        float3 centre = src.xyz + wind.xyz * profile.w + up * extent.z * 0.52;
         float3 eye = -float3(dot(centre,wind.xyz),dot(centre,side),dot(centre,up)) / extent;
         float3 ray = float3(dot(dir,wind.xyz),dot(dir,side),dot(dir,up)) / extent;
         float2 span = PlumeInterval(eye, ray, solid);
         [branch] if (span.y <= span.x) continue;
         float t = 0.5 * (span.x + span.y);
         float3 q = eye + t * ray;
-        float phase = RidgePlumes.Load(int3(n,38,0)).x;
+        float phase = profile.x;
         float grain = WsGustNoise(q * float3(2.5,2,2) - float3(phase,0,0),64u);
         float core = saturate(1.0 - dot(q,q));
         float w = src.w * core * (1.0 - 0.55 * q.x) * smoothstep(0.1,0.85,grain)
-            * min((span.y - span.x) / extent.y, 2.0) * 0.42;
+            * min((span.y - span.x) / extent.y, 2.0) * 0.42
+            * smoothstep(0.4 * ridgeFlow.x, 0.8 * ridgeFlow.x, t);
         mass += w;
         weighted += w * t;
     }
+    return float2(mass, weighted);
+}
+
+void SummitSnow(float2 uv, float3 dir, float solid, inout float4 cloud, inout float share, inout float cloudAt)
+{
+    float2 sum = SummitMass(uv, dir, solid);
+    float mass = sum.x;
     [branch] if (mass < 0.001) return;
-    float t = weighted / mass;
+    float t = sum.y / mass;
     float3 rel = dir * t - planet.xyz;
     float shade = ShadeAt(dir * t, 2, false, 0.5);
     float3 light = (Sunlight(rel) * exp(-shade) + 2.0 * LitUnder(rel, 0.0, shade))
@@ -658,7 +680,7 @@ void OneTake(float2 pos, float2 uv, float3 dir, float solid, out float4 cloud, o
 
     // The map's far cloud behind the near one (the joiner's, Shaders/CloudDrawLay.hlsl; nothing while the map is off).
     LayFar(pos, uv, dir, solid, OneE.SampleLevel(Smooth, at, 0), cloud, share, cloudAt);
-    [branch] if (ridgeFlow.w > 0.0 && solid > 1800.0)
+    [branch] if (ridgeFlow.w > 0.0 && solid > 0.4 * ridgeFlow.x)
         SummitSnow(uv, dir, solid, cloud, share, cloudAt);
 
     [branch] if (oneRain.x > 0.5)

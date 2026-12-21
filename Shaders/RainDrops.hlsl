@@ -37,6 +37,8 @@ cbuffer DropFrame : register(b1)
     float4 dropCrowd;       // x: how much of a line of sight the drops cover in the heaviest rain, one behind another (1: as much as there is of it); y: nearer than this, metres, a drop is one of the near ones, which are drawn last; z: how many of those there is room for; w: how far a flake's line lies across the way they all go, as a share of its length
     float4 dropFewer;       // what share of the drops (x) and of the flakes (y) is drawn: at speed each is a long line, and fewer of them say as much; z: how much stronger each is for those left out so that the picture is not drawn over too many times; w: the greater of the two shares in use
     float4 dropLight;       // x: what share of the drops is drawn for the speed alone (as dropFewer.x, before what is left out for the picture's sake); y: the faintest a drop drawn out long is made; z: how long at the most one further off is drawn, metres; w: how much of the light of a real drop it is given, 1 for two fifths of it
+    float4 dropPowderGo;     // xyz direction past the camera, w streak length
+    float4 dropPowderHere[3]; // independent vertical position within each brick
     int4 dropBrick[12];     // for each level: the brick of the field the camera is in
     float4 dropHere[12];    // xyz: where in that brick the camera is, metres east, north and up; w: the side of a brick, metres
     float4 dropReach[12];   // x: the nearest distance at which a drop of this level is given up, metres (the furthest is twice that); y: as far as any of it is looked for; z: how many places a brick has in the heaviest rain; w: how steeply they are given up with the distance (1: by its square. More in the first level, where every drop is there further out than that comes to)
@@ -212,8 +214,7 @@ float DropFallen(float3 p)
 }
 
 // One brick of one level, a thread each.
-[numthreads(64, 1, 1)]
-void CSDropBricks(uint3 id : SV_DispatchThreadID)
+void DropBricks(uint3 id, bool powder)
 {
     uint level = id.y, n = id.x;
     if (n >= DROP_SIDE * DROP_SIDE * DROP_SIDE || level >= dropMost.z)
@@ -221,10 +222,12 @@ void CSDropBricks(uint3 id : SV_DispatchThreadID)
 
     uint3 place = uint3(n % DROP_SIDE, (n / DROP_SIDE) % DROP_SIDE, n / (DROP_SIDE * DROP_SIDE));
     float side = dropHere[level].w;
-    float3 middle = (float3((int3)place - DROP_HALF) + 0.5) * side - dropHere[level].xyz;
+    float3 origin = dropHere[level].xyz;
+    if (powder) origin.z = dropPowderHere[level >> 2][level & 3];
+    float3 middle = (float3((int3)place - DROP_HALF) + 0.5) * side - origin;
 
     // Near enough? (A drop is taken to stand where its middle is, so a brick is given the length of one and its sway besides.)
-    float round = side * 0.8661 + max(max(dropLong.x, dropLight.z), dropLong.y) * 0.7 + 0.1;
+    float round = side * 0.8661 + max(max(dropLong.x, dropLight.z), powder ? dropPowderGo.w : dropLong.y) * 0.7 + 0.1;
     if (length(middle) - round > dropReach[level].y)
         return;
 
@@ -240,24 +243,19 @@ void CSDropBricks(uint3 id : SV_DispatchThreadID)
     if (falls.z > 0.5)
     {
         float scale = 1.0 / (2.0 * RainReach()), most = 0.0;
-        float2 here = middle.xy - falls.xy * (middle.z * 0.9 * rooms.z);
+        float2 here = powder ? middle.xy : middle.xy - falls.xy * (middle.z * 0.9 * rooms.z);
         [unroll] for (int y = -1; y <= 1; y++)
-            [unroll] for (int x = -1; x <= 1; x++)
-                most = max(most, RainMost.SampleLevel(Exact, saturate(0.5 + (here + float2(x, y) * (side * 0.5)) * scale), 0));
-        [branch] if (drifty.x > 0.001)
+        [unroll] for (int x = -1; x <= 1; x++)
         {
-            [unroll] for (int y2 = -1; y2 <= 1; y2++)
-                [unroll] for (int x2 = -1; x2 <= 1; x2++)
-                    most = max(most, RainMost.SampleLevel(Exact, saturate(0.5 + (middle.xy + float2(x2, y2) * (side * 0.5)) * scale), 0));
+            float2 upper = RainMost.SampleLevel(Exact, saturate(0.5 + (here + float2(x, y) * (side * 0.5)) * scale), 0);
+            most = max(most, powder ? upper.y : upper.x);
         }
-
         have = DropsFor(saturate(most * 1.15 / max(tall.y, 0.01)));
-        if (drifty.x > 0.001)
-            have *= max(snowLook.z, 1.0);
+        if (powder) have *= snowLook.z;
     }
 
     // (The places are in order of how hard it has to rain for a drop to be there: so only the first so many are looked at.)
-    uint places = (uint)ceil(dropReach[level].z * have * dropFewer.w);
+    uint places = (uint)ceil(dropReach[level].z * have * (powder ? dropFewer.y : dropFewer.w));
     if (places == 0)
         return;
 
@@ -265,7 +263,15 @@ void CSDropBricks(uint3 id : SV_DispatchThreadID)
     DropCounts.InterlockedAdd(0, lots, first);
     uint which = place.x | (place.y << 6) | (place.z << 12) | (level << 18);
     [loop] for (uint k = 0; k < lots && first + k < dropMost.y; k++)
-        DropLotsOut[first + k] = uint2(which | ((min(places - k * DROP_LOT, DROP_LOT) - 1) << 22), k * DROP_LOT);
+        DropLotsOut[first + k] = uint2(which | ((min(places - k * DROP_LOT, DROP_LOT) - 1) << 22), (powder ? 0x80000000u : 0u) | (k * DROP_LOT));
+}
+
+[numthreads(64, 1, 1)]
+void CSDropBricks(uint3 id : SV_DispatchThreadID)
+{
+    DropBricks(id, false);
+    [branch] if (falls.z > 0.5 && drifty.x > 0.001 && snowLook.z > 0.0)
+        DropBricks(id, true);
 }
 
 // What was counted, as orders for the card: never more than there is room for.
@@ -425,8 +431,18 @@ bool DropThere(uint2 lot, uint number, out Drop drop)
     drop = (Drop)0;
     uint level = (lot.x >> 18) & 15;
     int3 off = int3(lot.x & 63, (lot.x >> 6) & 63, (lot.x >> 12) & 63) - DROP_HALF;
-    uint4 chance = DropChance(uint4(asuint(dropBrick[level].xyz + off), number | (level << 24)));
-    float3 p = (off + (chance.xyz >> 8) * (1.0 / 16777216.0)) * dropHere[level].w - dropHere[level].xyz;      // metres east, north and up of the camera
+    // The high bit tags a powder lot. Keep its seeds and Z phase
+    // independent even when a cloud shower overlaps a gust.
+    bool powder = (lot.y & 0x80000000u) != 0u;
+    int3 brick = dropBrick[level].xyz;
+    float3 origin = dropHere[level].xyz;
+    if (powder)
+    {
+        brick.z = dropBrick[level].w;
+        origin.z = dropPowderHere[level >> 2][level & 3];
+    }
+    uint4 chance = DropChance(uint4(asuint(brick + off), number | (level << 24) | (lot.y & 0x80000000u)));
+    float3 p = (off + (chance.xyz >> 8) * (1.0 / 16777216.0)) * dropHere[level].w - origin;
     float2 own = float2(chance.w & 0xFFFF, chance.w >> 16) * (1.0 / 65536.0);
 
     // Near enough: by this drop's own distance, and by how far off drops are drawn at all.
@@ -441,7 +457,9 @@ bool DropThere(uint2 lot, uint number, out Drop drop)
     float rains = 1.0, driftShare = 0.0, many = 1.0;
     [branch] if (falls.z > 0.5)
         rains = DropRain(p, driftShare, many);
-    bool flake = vary.x < lerp(trust.z, 1.0, driftShare);
+    many *= powder ? driftShare : 1.0 - driftShare;
+    if (many <= 0.0) return false;
+    bool flake = powder || vary.x < trust.z;
     // (A flake does not come straight down as a drop does: it is light and flat, and slides a few centimetres from side to side, each in its own time.)
     if (flake)
         p.xy += float2(sin(dropSway.x + vary.y * 6.2831853), cos(dropSway.y + vary.y * 6.2831853)) * 0.035;
@@ -455,7 +473,8 @@ bool DropThere(uint2 lot, uint number, out Drop drop)
         stretched = DropFar(away, own1, least);
     longer *= stretched;
     float wide = max(own1, least * away);
-    float3 v = DropInView(at), go = DropInView(dropGo.xyz) * ((flake ? dropLong.y : dropLong.x) * longer * 0.5);
+    float3 v = DropInView(at), go = DropInView(powder ? dropPowderGo.xyz : dropGo.xyz)
+        * ((powder ? dropPowderGo.w : (flake ? dropLong.y : dropLong.x)) * longer * 0.5);
     float3 a = v - go, b = v + go;
     float2 spare = (wide * 1.5) * sqrt(1.0 + lens.xy * lens.xy);
     if (max(a.z, b.z) < 0.2 || any(min(abs(a.xy) * sign(a.xy * b.xy) - lens.xy * a.z, abs(b.xy) - lens.xy * b.z) > spare))
@@ -586,7 +605,8 @@ bool DropThere(uint2 lot, uint number, out Drop drop)
 
     drop.light = f32tof16(light.r) | (f32tof16(light.g) << 16);
     drop.more = f32tof16(light.b) | (f32tof16(gathers) << 16);
-    drop.kind = f32tof16(longer) | (flake ? 0x10000 : 0) | ((more.y & 127) << 17) | (sized << 24);
+    // Length is positive, leaving the half's sign bit free for the source.
+    drop.kind = f32tof16(longer) | (powder ? 0x8000 : 0) | (flake ? 0x10000 : 0) | ((more.y & 127) << 17) | (sized << 24);
     return true;
 }
 
@@ -607,7 +627,7 @@ void CSDropPlaces(uint3 group : SV_GroupID, uint one : SV_GroupIndex)
     Drop drop = (Drop)0;
     bool there = false;
     [branch] if (one <= ((lot.x >> 22) & (DROP_LOT - 1)))
-        there = DropThere(lot, lot.y + one, drop);
+        there = DropThere(lot, (lot.y & 0x7fffffffu) + one, drop);
 
     // (The drops of a group are counted among themselves first, and the group asks for room once: thousands of groups asking once each, not a million drops.)
     uint mine = 0;
@@ -651,10 +671,12 @@ DropSeen VSDrop(uint id : SV_VertexID)
     uint corner = id % 6;
     corner = corner < 3 ? corner : corner == 3 ? 2 : corner == 4 ? 1 : 3;
     bool flake = (drop.kind & 0x10000) != 0, far = corner >= 2;
-    float longer = f16tof32(drop.kind & 0xFFFF), away = length(drop.at), own = (flake ? dropWide.y : dropWide.x) * DropSize((drop.kind >> 24) / 255.0, flake);
+    bool powder = (drop.kind & 0x8000) != 0;
+    float longer = f16tof32(drop.kind & 0x7FFF), away = length(drop.at), own = (flake ? dropWide.y : dropWide.x) * DropSize((drop.kind >> 24) / 255.0, flake);
 
     // Its two ends: where it is at the beginning and at the end of one look. (What of it is behind the eye is cut off.)
-    float3 v = DropInView(drop.at), go = DropInView(dropGo.xyz) * ((flake ? dropLong.y : dropLong.x) * longer * 0.5);
+    float3 v = DropInView(drop.at), go = DropInView(powder ? dropPowderGo.xyz : dropGo.xyz)
+        * ((powder ? dropPowderGo.w : (flake ? dropLong.y : dropLong.x)) * longer * 0.5);
     if (flake)
     {
         // (Each flake slides a way of its own as it comes down: no two go quite alike, unless they go past so fast that it does not show.)

@@ -92,7 +92,7 @@ namespace WeatherSurfaces
         /// A coarse field spread smoothly over the fine map (a cubic B-spline: its slope has no creases, so a wind worked
         /// out from it has none). It evens the field out by a little (about half a coarse cell).
         /// </summary>
-        public static unsafe void Spread(float[] coarse, float[] fine)
+        public static unsafe void Spread(float[] coarse, float[] fine, bool windComponent = false)
         {
             float[] rows = _spread ?? (_spread = new float[(CH + 4) * W]);
             fixed (float* from = coarse, mid = rows, to = fine, w = Spline)
@@ -108,6 +108,10 @@ namespace WeatherSurfaces
                         float* q = w + k * 4;
                         t[x] = s[(b - 1 + turn) & (CW - 1)] * q[0] + s[(b + turn) & (CW - 1)] * q[1] + s[(b + 1 + turn) & (CW - 1)] * q[2] + s[(b + 2 + turn) & (CW - 1)] * q[3];
                     }
+                    // Beyond either pole the half-turn in longitude reverses
+                    // both local horizontal axes. Scalars keep their sign.
+                    if (windComponent && turn != 0)
+                        for (int x = 0; x < W; x++) t[x] = -t[x];
                 }
                 for (int y = 0; y < H; y++)
                 {

@@ -84,6 +84,14 @@ float DrawAirShare(float2 uv, float3 dir, float t)
     return saturate(dot(upTo, weigh) / max(dot(whole, weigh), 1e-9));
 }
 
+// The glare and the visible sky must agree on the far cloud left
+// after the two surveys overlap, including during a handover.
+float FarOpacity(float opacity, float4 past, float nearer)
+{
+    float share = saturate(lerp(past.x, past.y, nearer));
+    return max(min(opacity, 1.0) * share - past.z * nearer, 0.0);
+}
+
 // `cloud`: the near rays' cloud at this pixel, in front of what is solid there (light, hides); `share`: the share of the air in front of it;
 // `cloudAt`: how far off its middle is (m); `past`: how much of the far cloud shows here, as the near rays round about found it (what their near
 // cloud leaves to see where the map begins, times ripe: x where the furthest of the photographs round about begins, y where the nearest does; z what the
@@ -119,7 +127,7 @@ void LayFar(float2 pos, float2 uv, float3 dir, float solid, float4 past, inout f
     float nearer = saturate(told.z / max(told.w, 1e-4));
     float4 f = float4(far.rgb * (min(far.a, 1.0) / far.a), min(far.a, 1.0)) * saturate(lerp(past.x, past.y, nearer));
     // (Its own light, and not a share of this pixel's: where bright ice stands before a dark deck it is the ice that both have, and taken back in the colour of the two together it left bright strips.)
-    float wasLit = dot(f.rgb, float3(0.3, 0.5, 0.2)), leaves = max(f.a - past.z * nearer, 0.0), colourOf = wasLit / max(f.a, 1e-4);
+    float wasLit = dot(f.rgb, float3(0.3, 0.5, 0.2)), leaves = FarOpacity(far.a, past, nearer), colourOf = wasLit / max(f.a, 1e-4);
     f = float4(f.rgb * (clamp(wasLit - past.w * nearer, 0.3 * colourOf * leaves, 2.0 * colourOf * leaves) / max(wasLit, 1e-6)), leaves);
     [branch] if (solid < 1e8)
         f *= at.x < solid ? OneUpTo(at.x, max(at.y, at.x), min(far.a, 1.0), solid) : 0.0;

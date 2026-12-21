@@ -201,11 +201,18 @@ namespace WeatherSurfaces
 
         // A detached camera can be on the other side of a shower, even
         // inside the normal 60 m camera readback allowance.
-        internal static float FallingSnowAt(Vector3D place)
+        internal static void FallingAt(Vector3D place, out float rain, out float flakes)
         {
-            if (!NewRainAt(place, out float rate, out float snow, false))
-                return 0f;
-            return rate * (WeatherState.Mixes ? Sat(snow) : WeatherState.SnowShare);
+            // One weather lookup for both sounds. Never use the camera's
+            // falling rate or drift contribution for a detached listener.
+            bool model = WeatherState.SkyModel && WeatherState.SkyDrive;
+            float rate = 0f, snow = 0f;
+            bool sampled = model && NewRainAt(place, out rate, out snow, false);
+            bool mixed = sampled && WeatherState.Mixes;
+            float liquid = mixed ? 1f - Sat(snow) : WeatherState.WaterShare;
+            float rainRate = model && WeatherState.IntensityAuto ? rate : WeatherState.IntensityToSave;
+            rain = Sat(rainRate * liquid);
+            flakes = rate * (mixed ? Sat(snow) : WeatherState.SnowShare);
         }
 
         private static bool NewRainAt(Vector3D place, out float rate, out float snow, bool camera)

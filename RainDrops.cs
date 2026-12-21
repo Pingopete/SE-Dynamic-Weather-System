@@ -69,7 +69,8 @@ namespace WeatherSurfaces
         {
             public Vector4 Go, Long, Wide, Sway;
             public int Most, Lots, LevelCount, Pictures;
-            public Vector4 Crowd, Fewer, Light;
+            public Vector4 Crowd, Fewer, Light, PowderGo;
+            public fixed float PowderHere[Levels];
             public fixed int Brick[Levels * 4];
             public fixed float Here[Levels * 4];
             public fixed float Reach[Levels * 4];
@@ -95,6 +96,12 @@ namespace WeatherSurfaces
 
         // ---- the field's motion -----------------------------------------------------------------------------------------
 
+        // Powder shares horizontal advection, but integrates its own vertical phase.
+        private static double _powderAt;
+        private static float _powderDown;
+        internal static double PowderStep(float cameraZ, float share, float down, float seconds)
+            => (double)cameraZ * share + (double)down * seconds;
+
         private static Vector3D _at;        // where the camera is in the field, metres east, north and up of where it began
         private static Vector3 _flow;       // how fast the drops go, metres a second east, north and up; and the camera
         private static Vector3 _speed;
@@ -105,7 +112,7 @@ namespace WeatherSurfaces
 
         /// <summary>One frame on. `moved`: how far the camera has gone since the last, metres east, north and up; `flow`: how fast what falls goes, likewise, metres a second;
         /// `pace`: the setting for how fast the drops go, which `flow` has in it; `slides`: how much they slide as one moves, 1 as they should.</summary>
-        internal static void Move(Vector3 moved, Vector3 flow, float seconds, float pace, float slides)
+        internal static void Move(Vector3 moved, Vector3 flow, float seconds, float pace, float slides, float powderDown)
         {
             if (seconds <= 0f)
                 return;
@@ -127,6 +134,8 @@ namespace WeatherSurfaces
             _going = true;
             float share = SlidesBy(_speed.Length(), pace, slides);
             _felt = _speed * share;
+            _powderDown = powderDown;
+            _powderAt += PowderStep(moved.Z, share, powderDown, seconds);
             _at += (Vector3D)moved * share - (Vector3D)_flow * seconds;
             double fell = -_flow.Z * seconds;
             _swayOne = (_swayOne + fell * 2.3) % (2.0 * Math.PI);
@@ -152,6 +161,8 @@ namespace WeatherSurfaces
         internal static void Put(Vector3D at, Vector3 flow, Vector3 speed)
         {
             _at = at;
+            _powderAt = at.Z;
+            _powderDown = -flow.Z * Resolved.Now.SnowDriftFall;
             _flow = flow;
             _speed = _felt = speed;
             _going = true;
@@ -301,6 +312,10 @@ namespace WeatherSurfaces
             float still = _flow.Length(), drop = DrawnOut(speed, want.Length), dropStill = DrawnOut(still, want.Length), flake = FlakeDrawnOut(speed), flakeStill = FlakeDrawnOut(still);
             float dropWide = 0.0025f * want.Size, flakeWide = 0.009f * want.Size;
             frame.Go = new Vector4(go, (float)full);
+            Vector3 powder = want.East * past.X + want.North * past.Y - want.Up * (_powderDown + _felt.Z);
+            float powderSpeed = powder.Length();
+            frame.PowderGo = new Vector4(powderSpeed > 0.02f ? powder / powderSpeed : Vector3.Zero,
+                FlakeDrawnOut(powderSpeed));
             AtSpeed(Math.Min((dropStill + 2f * dropWide) / (drop + 2f * dropWide), 1f), 0.2f, 0.3f, out float fewer, out float fainter);
             AtSpeed(Math.Min((flakeStill + 2f * flakeWide) / (flake + 2f * flakeWide), 1f), 0.25f, 0.4f, out float fewerFlakes, out float fainterFlakes);
             // (A drop is made fainter for how fast it crosses the picture by itself, in the shader: against how long it is drawn for one standing still, and the share of them drawn for the speed.)
@@ -359,6 +374,9 @@ namespace WeatherSurfaces
                 frame.Brick[n * 4] = (int)(long)brick.X;
                 frame.Brick[n * 4 + 1] = (int)(long)brick.Y;
                 frame.Brick[n * 4 + 2] = (int)(long)brick.Z;
+                double powderBrick = Math.Floor(_powderAt / side);
+                frame.Brick[n * 4 + 3] = (int)(long)powderBrick;
+                frame.PowderHere[n] = (float)(_powderAt - powderBrick * side);
                 frame.Here[n * 4] = (float)(_at.X - brick.X * side);
                 frame.Here[n * 4 + 1] = (float)(_at.Y - brick.Y * side);
                 frame.Here[n * 4 + 2] = (float)(_at.Z - brick.Z * side);

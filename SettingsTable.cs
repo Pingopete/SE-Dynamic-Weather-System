@@ -163,7 +163,7 @@ namespace WeatherSurfaces
         // choice of which were shown (wxLook...: 2026-12-15, when four sliders a look took their place: CloudLooks). A file that still has them is read as
         // before: a name the table does not have is passed over without complaint, and it is not written again. They
         // are listed so that none is taken for a new setting by mistake (TableFaults looks).
-        internal static readonly string[] Retired = CloudLooks.Retired("rainLargeSize", "finerFar", "keepCloudOff", "keepSolidOff", "keepAirOff", "keepByMotion", "keepCutOnly", "exactPixels", "rainStreaksAuto", "snowPaintFar", "snowPaintFade",
+        internal static readonly string[] Retired = CloudLooks.Retired("ridgeSnowRange", "rainLargeSize", "finerFar", "keepCloudOff", "keepSolidOff", "keepAirOff", "keepByMotion", "keepCutOnly", "exactPixels", "rainStreaksAuto", "snowPaintFar", "snowPaintFade",
             // (The switch between the old weather and the new, 15 December: there is only the one weather now. And two settings only
             // the old weather's model read: how much the sun's heating counted, and how many pressure systems it kept going.)
             "newWeather", "dailyHeating", "skySystems",
@@ -426,6 +426,7 @@ namespace WeatherSurfaces
             Number("airStepsFar", nameof(WeatherState.AirStepsFar), () => WeatherState.AirStepsFar, v => WeatherState.AirStepsFar = v, 64f, 8f, 64f).Slider(MenuPage.Settings, "Far air steps", 8f, 64f, 0).RoundedOff();
             Number("snowVolume", nameof(WeatherState.SnowVolume), () => WeatherState.SnowVolume, v => WeatherState.SnowVolume = v, 0.4f, 0f, 2f).Slider(MenuPage.Player, "Snow hiss", 0f, 2f, 2);
             Number("rainVolume", nameof(WeatherState.RainVolume), () => WeatherState.RainVolume, v => WeatherState.RainVolume = v, 0.6368f, 0f, 2f).Slider(MenuPage.Player, "Rain sound", 0f, 2f, 2);
+            Number("localRainVolume", nameof(WeatherState.LocalRainVolume), () => WeatherState.LocalRainVolume, v => WeatherState.LocalRainVolume = v, 0.6f, 0f, 2f).Slider(MenuPage.Player, "Local rain", 0f, 2f, 2);
             Number("windVolume", nameof(WeatherState.WindVolume), () => WeatherState.WindVolume, v => WeatherState.WindVolume = v, 0.6f, 0f, 2f).Slider(MenuPage.Player, "Wind volume", 0f, 2f, 2);
             Number("gustiness", nameof(WeatherState.Gustiness), () => WeatherState.Gustiness, v => WeatherState.Gustiness = v, 1.5559f, 0f, 2f).Slider(MenuPage.Precipitation, "Gusts (x)", 0f, 2f, 2);
             Number("grassBend", nameof(WeatherState.GrassBend), () => WeatherState.GrassBend, v => WeatherState.GrassBend = v, 1.0164f, 0f, 3f).Slider(MenuPage.Precipitation, "Grass bend (x)", 0f, 3f, 2);
@@ -547,9 +548,11 @@ namespace WeatherSurfaces
             Number("snowDrift", nameof(WeatherState.SnowDrift), () => WeatherState.SnowDrift, v => WeatherState.SnowDrift = v, 0f, 0f, 5f).Slider(MenuPage.Precipitation, "Blowing snow", 0f, 5f, 2);
             Number("snowDriftHeight", nameof(WeatherState.SnowDriftHeight), () => WeatherState.SnowDriftHeight, v => WeatherState.SnowDriftHeight = v, 5f, 0.5f, 40f).Slider(MenuPage.Precipitation, "Blowing snow depth (m)", 0.5f, 40f, 1).In("m").ByPlanet(PlanetRule.Same);
             Number("snowBright", nameof(WeatherState.SnowBright), () => WeatherState.SnowBright, v => WeatherState.SnowBright = v, 8f, 0.6f, 8f).Slider(MenuPage.Surface, "Ground snow brightness", 0.6f, 8f, 2);
+            Number("snowDriftFall", nameof(WeatherState.SnowDriftFall), () => WeatherState.SnowDriftFall, v => WeatherState.SnowDriftFall = v, 1f, 0f, 2f).Slider(MenuPage.Precipitation, "Blown flake fall (x)", 0f, 2f, 2).In("x");
             Number("snowDriftFlakes", nameof(WeatherState.SnowDriftFlakes), () => WeatherState.SnowDriftFlakes, v => WeatherState.SnowDriftFlakes = v, 1f, 0f, 4f).Slider(MenuPage.Precipitation, "Blown flakes (x)", 0f, 4f, 2).In("x");
-            Number("horizonPlumeKm", nameof(WeatherState.HorizonPlumeKm), () => WeatherState.HorizonPlumeKm, v => WeatherState.HorizonPlumeKm = v, 0f, 0f, 100f).Slider(MenuPage.Precipitation, "Distant plumes (km)", 0f, 100f, 0).In("km");
-            Number("ridgeSnowRange", nameof(WeatherState.RidgeSnowRange), () => WeatherState.RidgeSnowRange, v => WeatherState.RidgeSnowRange = v, 0f, 0f, 2400f).Slider(MenuPage.Precipitation, "Ridge plume range (m)", 0f, 2400f, 0).In("m");
+            Number("horizonPlumeKm", nameof(WeatherState.HorizonPlumeKm), () => WeatherState.HorizonPlumeKm, v => WeatherState.HorizonPlumeKm = v, 0f, 0f, 100f).Slider(MenuPage.Precipitation, "Ridge plume range (km)", 0f, 100f, 1).In("km");
+            Number("plumeSize", nameof(WeatherState.PlumeSize), () => WeatherState.PlumeSize, v => WeatherState.PlumeSize = v, 1f, 0.25f, 3f).Slider(MenuPage.Precipitation, "Ridge plume size", 0.25f, 3f, 2);
+            Number("plumeTail", nameof(WeatherState.PlumeTail), () => WeatherState.PlumeTail, v => WeatherState.PlumeTail = v, 1f, 0.5f, 4f).Slider(MenuPage.Precipitation, "Ridge plume tail", 0.5f, 4f, 2);
             Number("localShadowRange", nameof(WeatherState.LocalShadowRange), () => WeatherState.LocalShadowRange, v => WeatherState.LocalShadowRange = v, 120f, 0f, 180f).Slider(MenuPage.Lighting, "Near shadows (m)", 0f, 180f, 0).In("m");
             Number("cloudInterior", nameof(WeatherState.CloudInterior), () => WeatherState.CloudInterior, v => WeatherState.CloudInterior = v, 1f, 0f, 2f).Slider(MenuPage.Lighting, "Cloud interior depth (x)", 0f, 2f, 2).In("x");
             Number("snowDriftLife", nameof(WeatherState.SnowDriftLife), () => WeatherState.SnowDriftLife, v => WeatherState.SnowDriftLife = v, 1f, 0.25f, 4f).Slider(MenuPage.Precipitation, "Drift lifetime (x)", 0.25f, 4f, 2).In("x");

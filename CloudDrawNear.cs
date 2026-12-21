@@ -93,7 +93,6 @@ namespace WeatherSurfaces
             context.PixelShader.SetShaderResource(9, _liftView);
             context.PixelShader.SetShaderResource(26, _keptView);
             context.PixelShader.SetShaderResource(27, _nearView);
-            if (held.LocalWeather.Z > 0f) context.PixelShader.SetShaderResource(88, _ridgeView);
             context.PixelShader.SetShaderResource(2, _puffView);
             context.PixelShader.SetShaderResource(10, _blueView);
             ConditionsCard.Bind(context.PixelShader);       // (the conditions' maps, for the dust in the air, which is there under a clear sky too, when the cloud's maps that bind them are not drawn: DustAir.hlsl)
@@ -105,7 +104,6 @@ namespace WeatherSurfaces
 
             _nearRays.Mark = mark;
             _nearRays.Run(context, ref held, depth, held.Ground.X + 3000f, moved, -wasBack, NearTolerance * NearEase, NearTolerance * 0.5f * Math.Max(1f, NearEase * 0.5f), TestNearGrain * Math.Max(1f, Math.Min(NearEase, 3f)), TestNearRide > 0.5f, WeatherSurfaces.Lightning.Active);
-            if (held.LocalWeather.Z > 0f) context.PixelShader.SetShaderResource(88, null);
             context.PixelShader.SetShaderResource(8, null);
             context.PixelShader.SetConstantBuffer(4, null);
         }
@@ -433,7 +431,7 @@ namespace WeatherSurfaces
                     Ride(ref data, moved, wasForward, pixel);
                 else
                     _x = _y = 0f;
-                bool rains = data.Tall.Y > 0.001f || data.Dusty.X > 0f || data.Drifty.X > 0.001f || data.LocalWeather.Z > 0f;      // (the rain's picture has the dust in the air in it too, DustAir.hlsl, and the snow blown over the ground, DriftOn)
+                bool rains = data.Tall.Y > 0.001f || data.Dusty.X > 0f || data.Drifty.X > 0.001f;      // (the rain's picture has the dust in the air in it too, DustAir.hlsl, and the snow blown over the ground, DriftOn)
                 Level last = _levels[_levels.Length - 1];
                 bool lots = TestNearLots < 3.5f;
                 _n = new OneNumbers
@@ -448,7 +446,7 @@ namespace WeatherSurfaces
                     WasUp = _wasUp,
                     WasBack = new Vector4(_wasBack.X, _wasBack.Y, _wasBack.Z, _was && moved.LengthSquared() < 4e6f ? 1f : 0f),
                     WasAt = new Vector4(moved, Distance),
-                    Firm = new Vector4(firm, Widest, TestNearLots > 2.5f ? 0f : 24000f * Math.Max(WeatherState.DrawDetail, 0.25f) * Wide * Tall / 3.93e6f, 0f),
+                    Firm = new Vector4(firm, Widest, TestNearLots > 2.5f ? 0f : 24000f * Math.Max(WeatherState.DrawDetail, 0.25f) * Wide * Tall / 3.93e6f, _lastLensX > 0f ? data.Lens.X / _lastLensX : 1f),
                 };
                 if (MapPlaces > 0)
                     _n.Look = new Vector4(_n.Look.X, MapPlaces, 0f, 1f);
@@ -588,6 +586,7 @@ namespace WeatherSurfaces
                 _wasRight = new Vector4(data.Right.X, data.Right.Y, data.Right.Z, _x);
                 _wasUp = new Vector4(data.Up.X, data.Up.Y, data.Up.Z, _y);
                 _wasBack = data.Back;
+                _lastLensX = data.Lens.X;
                 _was = lots;
                 // What the walk counted: for the governor, some frames late (Work).
                 int slot = _runs % Late;
@@ -939,7 +938,9 @@ namespace WeatherSurfaces
                 if (traceStart != 0) PerfTrace.Put("cpu", "draw: distance readback", PerfTrace.Ms(mapTicks));
             }
 
-            // The squares go along with the cloud that most of the window shows: by as much as that has moved over the screen since the last frame. So each ray meets the place of the cloud it met before.
+            private float _lastLensX;
+
+            // Move the sample grid with the clouds.
             private void Ride(ref Constants data, Vector3 moved, Vector3 wasForward, float pixel)
             {
                 if (Distance <= 0f) return;

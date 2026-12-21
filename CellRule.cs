@@ -521,9 +521,26 @@ namespace WeatherSurfaces
             cell.Charge = Sat((at.Base + up - Math.Max(at.Base, at.Freeze)) / (0.35f * Depth) - 0.2f) * Sat((up - 1.1f * lid) / (0.25f * Depth)) * Sat(1f + (at.Freeze - at.Base) / (0.3f * Depth)) * GoesOn(at.Unstable);
             cell.Charge *= cell.Charge;
             // (A large cell's anvil, and the one its patch's last cell left, go by the greatest height the tower gets to in its life: CellRule.Anvil.cs, after this.)
-            // Rising air takes time to get up, and the wind higher up carries it off on the way: it leans by the shear over how fast it rises, 12 m/s for a cell of strength 1.
-            cell.Lean = Conditions.Along(cell.Way, at.ShearE, at.ShearN) * (0.35f / (12f * (float)Math.Sqrt(Math.Max(strength, 0.4f))));
+            cell.Lean = CloudLean(Conditions.Along(cell.Way, at.ShearE, at.ShearN), strength, own / Depth);
             cell.Rain = Math.Min(cell.Rain * Rains, 1f);
+        }
+
+        // Shear is measured across the whole weather layer. A shallow puff
+        // cannot sustain the same tilt as a deep tower. Preserve gentle lean
+        // exactly, then roll off the excess along the wind. Use the mature
+        // climb so growth, anvil placement and precipitation share one axis.
+        internal static Vector3 CloudLean(Vector3 shear, float strength, float climb)
+        {
+            Vector3 lean = shear * (0.35f / (12f * (float)Math.Sqrt(Math.Max(strength, 0.4f))));
+            float limit = Mixed(0.38f, 0.68f, Ease(0.08f, 0.75f, climb));
+            float start = 0.6f * limit;
+            float slope2 = lean.LengthSquared();
+            if (slope2 <= start * start) return lean;
+
+            float slope = (float)Math.Sqrt(slope2);
+            float excess = slope - start;
+            float tilted = start + excess * (limit - start) / (excess + limit - start);
+            return lean * (tilted / slope);
         }
 
         // ---- from cells to domes ------------------------------------------------------------------------------------

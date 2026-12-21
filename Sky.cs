@@ -151,8 +151,8 @@ cbuffer Sky : register(b0)
     float4 roomsLit;    // x = how many grids have a map in roomRow and roomBox, for the game's lighting (PSGather); y = how much of what we draw of the planet's sky is held back, seen from far off, while the game's own air and cloud come in by as much (FarPlanets.cs): 0 none; z = how strong the sun is on the world (Sun on the world); w = how far the sun's beam under cloud goes by paper 7's rule (LightLattice.Flat)
     float4 dusty;       // dust in the air (DustAir.hlsl, DustAir.cs): x = how much of it is drawn (0 = none, and nothing of it is worked out), y = how deep the sheets blowing along the ground are, metres, z = how high the haze goes, metres, w = how far off the sheets are drawn, metres
     float4 dusty2;      // rgb = the colour dust sends light on in, times how bright it is set, w = how thick the sheets are (a scale)
-    float4 localWeather; // close shadow range, cloud interior depth, active ridge range and strength
-    float4 ridgeFlow;    // tangent wind direction and count of distant summits
+    float4 localWeather; // close shadow range and cloud interior depth
+    float4 ridgeFlow;    // local snow range, two unused channels, visible plume count
     float4 dusty3;      // x = the radius of the planet's low ground, metres, which the weather's heights are over
 };
 
@@ -176,7 +176,7 @@ Texture2D<float2> Lit : register(t7);   // small: cloud shadow on what the game 
 Texture2D<float4> RainNow : register(t23);     // small, this frame's: the rain falling under the cloud on each line, as far as whatever is solid (see PSRain): rgb = its light, a = how much it hides
 Texture2D<float4> RainFar : register(t24);     // with it: rgb = lightning's light on that rain (never kept), a = how far off the middle of the rain is (0: none)
 Texture2D<float4> WasRain : register(t25);     // kept, full size: the rain, built up over frames (see PSKeep)
-Texture2D<float> RainMost : register(t22);     // smaller still: the most rain anywhere near each place of RainMap (see PSRainMost)
+Texture2D<float2> RainMost : register(t22);     // smaller still: the most rain anywhere near each place of RainMap (see PSRainMost)
 Texture2D<float4> RainMap : register(t15);     // small: how hard it is raining round the camera at the camera's height, as drawn, and the snow blown along the ground under each place of it (see PSRainMap), for the drops seen falling to go by
 Texture2D<float4> ProbeSky : register(t14);    // tiny: the light of the whole sky and the ground by direction (see PSProbe), for adding up into the light that falls on a surface
 Texture2D<float4> BehindRain : register(t13);  // a copy of the finished picture, sky and cloud and all, as it is before the falling drops go over it: what they bend (RainDrops.hlsl)
@@ -1942,10 +1942,13 @@ float Drift(float3 q, float over, float loose, float gain)
     float lifts = DriftLifts(set, gain) * loose;
     if (lifts <= 0.01)
         return 0.0;
-    float high = over / (drifty.y * (0.45 + 1.1 * lifts));
+    float high = max(over, 0.0) / (drifty.y * (0.45 + 1.1 * lifts));
     if (high >= 1.0)
         return 0.0;
-    return exp(-3.2 * high) * saturate((DriftBillow(set) - 0.28 - 0.36 * high) * 3.0) * lifts;
+    // Fade across the underside of a detached sheet. A grazing sample
+    // used to jump from peak density to zero as it passed the -3 m guard.
+    float edge = smoothstep(-3.0, -0.25, over) * (1.0 - smoothstep(0.85, 1.0, high));
+    return exp(-3.2 * high) * saturate((DriftBillow(set) - 0.28 - 0.36 * high) * 3.0) * lifts * edge;
 }
 
 //@DustAir.hlsl
@@ -2023,7 +2026,7 @@ void DriftWalk(VOut i, float3 dir, float solid)
                 float3 q = dir * t;
                 float over = OverLayer(q, true, loose, gain);
                 if (loose <= 0.05 || over > deepest || over < -3.0) continue;
-                DriftGather(t, Drift(q - aloft * over, max(over, 0.0), loose, gain) * thicken * stepSize, limit, through, gathered, middle, first, dir, lighting);
+                DriftGather(t, Drift(q - aloft * over, over, loose, gain) * thicken * stepSize, limit, through, gathered, middle, first, dir, lighting);
             }
         }
     }
@@ -2041,7 +2044,7 @@ void DriftWalk(VOut i, float3 dir, float solid)
             if (loose <= 0.05 || over > deepest || over < -3.0)
                 continue;
 
-            DriftGather(t, Drift(q - aloft * over, max(over, 0.0), loose, gain) * thicken * fine / count, limit, through, gathered, middle, first, dir, lighting);
+            DriftGather(t, Drift(q - aloft * over, over, loose, gain) * thicken * fine / count, limit, through, gathered, middle, first, dir, lighting);
         }
     }
 
@@ -2066,7 +2069,8 @@ void DriftWalk(VOut i, float3 dir, float solid)
 
 // Screen bins only bound the work. The plume lives in world space and
 // follows its upwind source over a drop. Two rows of up to 64 ellipsoids,
-// then 64 x 36 conservative tiles with four exact 16-bit masks per tile.
+// then 64 x 36 conservative tiles with four exact 16-bit masks per tile,
+// then a row of phase, width, height and centre offset.
 Texture2D<float4> RidgePlumes : register(t88);
 
 float2 PlumeInterval(float3 eye, float3 ray, float solid)
@@ -2078,63 +2082,6 @@ float2 PlumeInterval(float3 eye, float3 ray, float solid)
     return float2(max(focus - halfSpan, 0.0), min(focus + halfSpan, solid));
 }
 
-float RidgeBlend(float t, float localEnd, float farEnd)
-{
-    return smoothstep(0.5 * localEnd, localEnd, t) * (1.0 - smoothstep(0.80 * farEnd, farEnd, t));
-}
-
-void RidgeWalk(float2 uv, float3 dir, float solid)
-{
-    int2 tile = clamp(int2(uv * float2(64,36)), int2(0,0), int2(63,35));
-    uint4 words = (uint4)RidgePlumes.Load(int3(tile.x, tile.y + 2, 0));
-    uint2 bits = words.xz | (words.yw << 16);
-    float mass = 0.0, middle = 0.0, first = solid;
-    [loop] while ((bits.x | bits.y) != 0u)
-    {
-        uint part = bits.x != 0u ? 0u : 1u;
-        uint m = part == 0u ? bits.x : bits.y;
-        uint n = part * 32u + firstbitlow(m);
-        if (part == 0u) bits.x &= m - 1u; else bits.y &= m - 1u;
-        float4 src = RidgePlumes.Load(int3(n,0,0));
-        float4 size = RidgePlumes.Load(int3(n,1,0));
-        float3 vertical = normalize(src.xyz - planet.xyz);
-        float3 across = normalize(cross(vertical, ridgeFlow.xyz));
-        float3 along = cross(across, vertical);
-        float3 centre = src.xyz + along * (size.x * 0.75) + vertical * (size.z * 0.52);
-        float3 eye = -float3(dot(centre, along),dot(centre, across),dot(centre, vertical)) / size.xyz;
-        float3 ray = float3(dot(dir, along),dot(dir, across),dot(dir, vertical)) / size.xyz;
-        float2 span = PlumeInterval(eye, ray, solid);
-        [branch] if (span.y <= span.x) continue;
-        float at = 0.5 * (span.x + span.y);
-        float3 q = eye + at * ray;
-        float fade = RidgeBlend(at, min(drifty.w, nearAt.w * 0.96), localWeather.z);
-        float3 wind = dir * at + herePos.xyz - gusty.xyz;
-        float lift = DriftLifts(wind, size.w);
-        [branch] if (lift * fade <= 0.001) continue;
-        // Integrated chord with a soft core, fading downwind. The pattern
-        // uses the same 4096 m wrap as the local gusts and never follows UV.
-        float detail = 0.7 * WsGustNoise(wind / 32.0,128u) + 0.3 * WsGustNoise(wind / 8.0,512u);
-        float depth = saturate(1.0 - dot(q,q)) * (span.y - span.x) * (1.0 - 0.48 * q.x);
-        float thick = depth * (0.009 * localWeather.w) * src.w * fade * lift * smoothstep(0.17, 0.79, detail);
-        mass += thick;
-        middle += thick * at;
-        if (thick > 0.0005) first = min(first, span.x);
-    }
-    [branch] if (mass <= 0.001) return;
-    float where = middle / mass;
-    float visible = (1.0 - blowingNow.hides) * (1.0 - exp(-mass));
-    float lit = 1.0;
-    [branch] if (tuneC.w > 0.5)
-        lit = VolumeSun(dir * where, true);
-    float total = blowingNow.hides + visible;
-    blowingNow.at = lerp(blowingNow.at, where, visible / total);
-    blowingNow.sun = lerp(blowingNow.sun, lit, visible / total);
-    blowingNow.hides = total;
-#ifdef NEAR_RAYS
-    OneRainAt = OneRainAt < 0.0 ? first : min(OneRainAt, first);
-#endif
-}
-
 // PSOneRain and the classic pass share this walk, including the same depth lookup.
 // DustOn then sees the combined opacity and puts dust behind both.
 static float weatherEnd = 1e9;
@@ -2142,8 +2089,7 @@ Rained RainOnly(VOut i)
 {
     blowingNow = (DriftProfile)0;
     bool blows = drifty.x > 0.001 && nearAt.w * 0.96 >= 3.0;
-    bool ridges = localWeather.z > 0.0;
-    if (tall.y <= 0.001 && !blows && !ridges && dusty.x <= 0.0)
+    if (tall.y <= 0.001 && !blows && dusty.x <= 0.0)
         return (Rained)0;
 
     float2 uv = i.uv + shift.xy;
@@ -2155,8 +2101,6 @@ Rained RainOnly(VOut i)
     weatherEnd = solid;
     [branch] if (blows)
         DriftWalk(i, dir, solid);
-    [branch] if (ridges && solid > 0.5 * drifty.w)
-        RidgeWalk(uv, dir, solid);
     return RainWalk(i, dir, solid);
 }
 
@@ -3267,11 +3211,17 @@ float RainFull(float4 m)
 float4 PSRainMost(VOut i) : SV_Target
 {
     int2 middle = int2(i.pos.xy) * 8 + 4;
-    float most = 0.0;
+    // Bound each particle field separately. A powder-only brick need
+    // not enqueue any falling precipitation, or vice versa.
+    float2 most = 0.0;
     [loop] for (int y = -12; y < 12; y++)
         [loop] for (int x = -12; x < 12; x++)
-            most = max(most, RainFull(RainMap.Load(int3(clamp(middle + int2(x, y), 0, 383), 0))));
-    return most;
+            {
+            float4 m = RainMap.Load(int3(clamp(middle + int2(x, y), 0, 383), 0));
+            float total = RainFull(m);
+            most = max(most, float2(m.r, total > m.r ? total : 0.0));
+        }
+    return float4(most, 0.0, 0.0);
 }
 
 // (r: at the camera. g: the most anywhere on the map, so the plugin knows whether there are any drops to draw at all.)
@@ -3774,6 +3724,14 @@ bool WindOnGround(float3 p, out float3 paint)
     return true;
 }
 
+// Filter sky coverage for the optical halo only. The disc still
+// respects the exact depth of each pixel. Never average depth values.
+float SunCoverage(float4 depths, float2 f)
+{
+    float4 open = 1.0 - sign(saturate(depths));
+    return lerp(lerp(open.w, open.z, f.x), lerp(open.x, open.y, f.x), f.y);
+}
+
 // Project the solar disc into the same buffers as the sky. The taps are
 // fixed on the sun, so a ridge crossing cannot leave a halo on the sky above it.
 float SunOpening(float2 uv)
@@ -3782,18 +3740,21 @@ float SunOpening(float2 uv)
         return 0.0;
     float reach;
     float3 ray = Line(uv, reach);
-    if (Solid(ray, uv, reach) < 1e8)
-        return 0.0;
 #ifdef NEAR_RAYS
+    float2 earth = Meets(ray, ground.x);
+    if (earth.y >= earth.x && earth.x > 0.0) return 0.0;
     float2 pos = uv * oneSize.xy;
+    float coverage = SunCoverage(Depth.GatherRed(Smooth, uv), frac(pos - 0.5));
+    if (coverage <= 0.0) return 0.0;
     float2 at = ((pos + oneGrid.xy) / oneLast.z + 0.5) / oneLast.xy;
-    float cloud = OneA.SampleLevel(Smooth, at, 0).a;
+    float cloud = SkyOpacity(OneA.SampleLevel(Smooth, at, 0).a, pos, at);
     float rain = oneRain.x > 0.5 ? OneFall.SampleLevel(Smooth, pos / (oneRain.z * max(oneRain.xy, 1.0)), 0).a : 0.0;
 #else
+    float coverage = Solid(ray, uv, reach) < 1e8 ? 0.0 : 1.0;
     float cloud = Was.SampleLevel(Smooth, uv, 0).a;
     float rain = rooms.w > 0.5 ? WasRain.SampleLevel(Smooth, uv, 0).a : RainNow.SampleLevel(Smooth, uv - shift.xy, 0).a;
 #endif
-    return saturate(1.0 - cloud) * saturate(1.0 - rain);
+    return coverage * saturate(1.0 - cloud) * saturate(1.0 - rain);
 }
 
 float SunVisible(float3 v)
@@ -4077,7 +4038,7 @@ Drawn PSDraw(VOut i)
 #ifdef NEAR_RAYS
     bool localBank = driftOpacity > 0.001;
 #else
-    bool localBank = (drifty.x > 0.001 || localWeather.z > 0.0) && rainAt <= max(drifty.w, localWeather.z);
+    bool localBank = drifty.x > 0.001 && rainAt <= drifty.w;
 #endif
     float frontRain = RainFrontWeight(rainAt, cloudAt, UnderBase(-planet.xyz), localBank);
     float showRain = 1.0 - cloudOnly * (1.0 - frontRain), showCloud = 1.0 - rain.a * frontRain;
@@ -5075,7 +5036,7 @@ float4 PSVolumeCopy(VOut i) : SV_Target
             frame.SnowBlows = Materials.Now.SnowBlows;
             if (nearKnown)
             {
-                frame.NearAt = new Vector4((Vector3)(nearMiddle - ShelterFeed.CameraNow), NearGround.Side * NearGround.Cell * 0.5f);
+                frame.NearAt = new Vector4((Vector3)(nearMiddle - camera), NearGround.Side * NearGround.Cell * 0.5f);
                 frame.NearEast = new Vector4(nearEast, nearLevel);
                 frame.NearNorth = nearNorth;
             }
@@ -5420,7 +5381,6 @@ float4 PSVolumeCopy(VOut i) : SV_Target
                     nearKnown, nearMiddle, nearEast, nearNorth, nearLevel);
                 // Use the same field selection in PSDraw and in the history decision, even during a menu change.
                 data.Ground.Z = skyShow;
-                int plumes = PackRidges(device, camera, ref data);
                 int peaks = cloud && CloudDraw.On ? PackPeaks(device, camera, ref data) : 0;
                 // Skip the extra flake lookups too when even the strongest gust
                 // cannot lift snow. Dust can still use the terrain heights.
@@ -5437,7 +5397,7 @@ float4 PSVolumeCopy(VOut i) : SV_Target
                     var radial = camera - centre;
                     PerfTrace.Put("peaks", "range_km,visible", Resolved.Now.HorizonPlumeKm, peaks);
                     PerfTrace.Put("volume_light", "range_m,interior,ridge_m,plumes,shadow_maps,local_powder",
-                        data.LocalWeather.X, data.LocalWeather.Y, data.LocalWeather.Z, plumes, mapped ? 1 : 0, data.Drifty.X);
+                        data.LocalWeather.X, data.LocalWeather.Y, Resolved.Now.HorizonPlumeKm * 1000f, peaks, mapped ? 1 : 0, data.Drifty.X);
                     PerfTrace.Put("view", "altitude_m,radius_m,speed_m_s,width,height,cloud_here",
                         radial.Length() - groundRadius, groundRadius, passed > 0 ? moved.Length() / passed : -1, width, height, CloudHere);
                     PerfTrace.Put("direction", "x,y,z,up_dot,sun_dot,weather_speed", -back.X, -back.Y, -back.Z,
@@ -5529,7 +5489,6 @@ float4 PSVolumeCopy(VOut i) : SV_Target
                         _context.Rasterizer.SetViewport(0, 0, smallWide, smallTall);
                         bool dusty = data.Dusty.X > 0f && _rainDustShader != null;     // (the dust in the air with it: DustAir.hlsl)
                         _context.PixelShader.Set(dusty ? _rainDustShader : _rainShader);
-                        if (plumes > 0) _context.PixelShader.SetShaderResource(88, _ridgeView);
                         FallShadow.Bind(_context.PixelShader);
                         _context.PixelShader.SetShaderResource(0, _mapView);
                         _context.PixelShader.SetShaderResource(9, _liftView);
@@ -5547,7 +5506,6 @@ float4 PSVolumeCopy(VOut i) : SV_Target
                         }
 
                         _context.Draw(3, 0);
-                        if (plumes > 0) _context.PixelShader.SetShaderResource(88, null);
                         _context.PixelShader.SetShaderResource(8, null);
                         _context.PixelShader.SetConstantBuffer(4, null);
                         _context.OutputMerger.SetRenderTargets((RenderTargetView)null);
@@ -5652,7 +5610,7 @@ float4 PSVolumeCopy(VOut i) : SV_Target
                     if (_rainMostShader != null)
                     {
                         if (_rainMost == null)
-                            Target(device, 48, 48, Format.R16_Float, out _rainMost, out _rainMostTarget, out _rainMostView);
+                            Target(device, 48, 48, Format.R16G16_Float, out _rainMost, out _rainMostTarget, out _rainMostView);
                         _context.OutputMerger.SetRenderTargets(_rainMostTarget);
                         _context.Rasterizer.SetViewport(0, 0, 48, 48);
                         _context.PixelShader.Set(_rainMostShader);
@@ -5694,7 +5652,6 @@ float4 PSVolumeCopy(VOut i) : SV_Target
                 _context.PixelShader.SetShaderResource(21, _flashView);
                 _context.PixelShader.SetShaderResource(24, _rainFarView);
                 _context.PixelShader.SetShaderResource(25, KeptRainView[into]);
-                // The near rain pass has finished using slot 88 for its own ridge data.
                 if (drawnNew && peaks > 0) _context.PixelShader.SetShaderResource(88, _peakView);
                 _context.Draw(3, 0);
                 if (drawnNew && peaks > 0) _context.PixelShader.SetShaderResource(88, null);
@@ -6434,7 +6391,8 @@ float4 PSVolumeCopy(VOut i) : SV_Target
                 _rainWay = new Vector4(through.LengthSquared() > 0.01f ? Vector3.Normalize(through) : -up,
                     Materials.Seen(use, _flakes, m => m.LampLit));
                 RainDrops.Move(new Vector3(Vector3.Dot(moved, east), Vector3.Dot(moved, north), Vector3.Dot(moved, up)),
-                    new Vector3(leanWhole.X, leanWhole.Y, -1f) * (down * Materials.Seen(use, _flakes, m => m.Pace)), seconds, Materials.Seen(use, _flakes, m => m.Pace), use.RainStreakSlide);
+                    new Vector3(leanWhole.X, leanWhole.Y, -1f) * (down * Materials.Seen(use, _flakes, m => m.Pace)), seconds, Materials.Seen(use, _flakes, m => m.Pace), use.RainStreakSlide,
+                WeatherState.FallOf(Materials.Snow) * use.SnowFlakeSpeed * use.SnowDriftFall);
                 // What keeps the drops off is found by going back up the very way they go, as they are moved (RainDrops.Flow, with its own
                 // easing into a gust): so the edge of a dry place slants as the drops at it slant, in a gust too. (It used to be put together
                 // apart from that, from the lean as the rain map has it, and in a gust the two differed for a second or so.)
@@ -9167,8 +9125,6 @@ float4 PSVolumeCopy(VOut i) : SV_Target
             Dispose(ref _blue);
             Dispose(ref _puffView);
             Dispose(ref _puff);
-            Dispose(ref _ridgeView);
-            Dispose(ref _ridgeTex);
             Dispose(ref _peakView);
             Dispose(ref _peakTex);
             Dispose(ref _nearView);

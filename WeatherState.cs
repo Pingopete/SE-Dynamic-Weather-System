@@ -164,15 +164,18 @@ namespace WeatherSurfaces
         public static float SunSpread = 1f;
         public static float SunRays = 0.65f;
         public static float SnowDriftFlakes = 1f;
+        public static float SnowDriftFall = 1f;
         public static float SnowDriftLife = 1f;
-        public static float RidgeSnowRange = 0f;
+        public static float PlumeSize = 1f;
+        public static float PlumeTail = 1f;
         public static float HorizonPlumeKm = 0f;
         public static float LocalShadowRange = 120f;
         public static float CloudInterior = 1f;
         public static float SnowFlakeBright = 1f;
         public static float SnowSparkle = 1f;
         public static float SnowVolume = 0.4f;
-        public static float RainVolume = 0.6368f;      // how loud the rain is (0 = no rain sound)
+        public static float RainVolume = 0.6368f;      // light and heavy rain around the camera
+        public static float LocalRainVolume = 0.6f;   // drops reaching the character
         public static float WindVolume = 0.6f;      // how loud the wind is (0 = no wind sound)
 
         /// <summary>The strength to save: the one set by hand, whoever has it just now.</summary>
@@ -728,7 +731,7 @@ namespace WeatherSurfaces
             long step = PerfTrace.On ? Perf.Now() : 0;
             WindSound.Update();
             RainSound.Update();
-            SnowSound.Update();
+            LocalWeatherSound.Update();
             PerfTrace.Leg(ref step, "weather: audio");
             WeatherSurfaces.Lightning.Update(ShelterFeed.CameraNow);
             PerfTrace.Leg(ref step, "weather: lightning");

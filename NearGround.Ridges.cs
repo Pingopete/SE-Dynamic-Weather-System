@@ -9,7 +9,8 @@ namespace WeatherSurfaces
         internal struct Crest
         {
             public Vector3D Source;
-            public float Powder, Gain;
+            public float Powder;
+            public int Site;
         }
 
         // Access under Gate only. The persistent coarse survey is independent
@@ -23,7 +24,7 @@ namespace WeatherSurfaces
                 public int X, Y;
                 public bool Measured, Probe;
                 public Vector3D Surface;
-                public float Height, Gain, Target, Powder;
+                public float Height, Target, Powder;
                 public sbyte Material;
             }
             private static readonly Site[] Sites = new Site[Count];
@@ -79,7 +80,6 @@ namespace WeatherSurfaces
                 float holds = Holds(west * scale, east * scale, south * scale, north * scale);
                 if (holds <= 0f) return 0f;
                 s.Probe = true;
-                s.Gain = WindExposure.Gain(rise, rise, drop);
                 // Positive only on native snow or recorded dry, loose paint.
                 Lying cover = GroundRecord.At(record, (Vector3)(s.Surface - middle), s.Height);
                 return Available(cover, holds, s.Material > 0) * exposed;
@@ -88,8 +88,8 @@ namespace WeatherSurfaces
             internal static void Update(MyPlanet planet, Vector3D middle, Vector3D camera)
             {
                 Resolved use = Resolved.Now;
-                float range = use.RidgeSnowRange;
-                if (range <= use.SnowDriftFar || !Materials.Now.SnowBlows || use.SnowDrift <= 0.001f)
+                float range = PeakPlumes.CrestRange(use.HorizonPlumeKm);
+                if (range <= use.SnowDriftFar * 0.65f)
                 {
                     Clear();
                     return;
@@ -215,7 +215,7 @@ namespace WeatherSurfaces
                     {
                         ref Site s = ref Sites[Picks[i]];
                         if (!s.Measured || s.Powder <= 0.02f) continue;
-                        dest[count++] = new Crest { Source = s.Surface, Powder = s.Powder, Gain = s.Gain };
+                        dest[count++] = new Crest { Source = s.Surface, Powder = s.Powder, Site = Picks[i] };
                     }
                     return count;
                 }

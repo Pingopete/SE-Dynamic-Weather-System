@@ -96,6 +96,8 @@ namespace WeatherSurfaces
         private static void ApplyLines(string[] lines, bool preset)
         {
             var edges = new HashSet<string>(StringComparer.Ordinal);
+            float? oldRidgeKm = null;
+            bool hasPlumeKm = false;
             foreach (string line in lines)
             {
                 int split = line.IndexOf('=');
@@ -105,6 +107,12 @@ namespace WeatherSurfaces
                 string key = line.Substring(0, split).Trim();
                 try
                 {
+                    if (key == "ridgeSnowRange")
+                    {
+                        oldRidgeKm = Clamp(line.Substring(split + 1), 0f, 0f, 2400f) / 1000f;
+                        continue;
+                    }
+                    if (key == "horizonPlumeKm") hasPlumeKm = true;
                     Apply(key, line.Substring(split + 1).Trim());
                     if (key.StartsWith("wxEdge", StringComparison.Ordinal))
                         edges.Add(key);
@@ -113,6 +121,10 @@ namespace WeatherSurfaces
                 {
                 }
             }
+
+            // A file or preset with either former range keeps its longest enabled reach.
+            if (oldRidgeKm.HasValue)
+                WeatherState.HorizonPlumeKm = Math.Max(hasPlumeKm ? WeatherState.HorizonPlumeKm : 0f, oldRidgeKm.Value);
 
             // The old Ice sliders now edit cirrus. Seed missing controls from the
             // same file only, after parsing so an explicit key always wins.

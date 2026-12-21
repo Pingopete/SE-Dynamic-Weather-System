@@ -589,6 +589,17 @@ namespace WeatherSurfaces
             Judge(NearGround.Ridges.Exposure(0, 0) == 0 && NearGround.Ridges.Exposure(-0.3f, 0.3f) == 0
                 && NearGround.Ridges.Exposure(0.3f, -0.3f) == 0 && NearGround.Ridges.Exposure(0, 0.5f) > 0.99f,
                 "only convex crests and lee drops qualify, never an unbroken slope");
+            Vector4 original = PeakPlumes.Shape(100f, 1f), longer = PeakPlumes.Shape(100f, 2f);
+            Judge(original == new Vector4(100f, 40f, 22f, 75f) &&
+                longer.W - longer.X == original.W - original.X && longer.W + longer.X == 350f
+                && longer.Y == original.Y && longer.Z == original.Z && PeakPlumes.Shape(200f, 1f) == original * 2f,
+                "plume scale is uniform and doubling the tail leaves the crest, width and height fixed");
+            Judge(PeakPlumes.CrestRange(100f) == 2400f && PeakPlumes.Fade(300f, 570f, 100000f) == 0f
+                && PeakPlumes.Fade(1000f, 570f, 100000f) == 1f && PeakPlumes.Fade(2400f, 570f, 100000f) == 1f
+                && PeakPlumes.Fade(30000f, 570f, 100000f) == 1f && PeakPlumes.Fade(100000f, 570f, 100000f) == 0f
+                && PeakPlumes.Fade(600f, 570f, 0f) == 0f, "one range covers mid and far peaks, with a bounded terrain survey");
+            Judge(RainDrops.PowderStep(0f, 1f, 0f, 2f) == 0 && RainDrops.PowderStep(0f, 1f, 1.5f, 2f) == 3
+                && RainDrops.PowderStep(-2f, 0.5f, 0f, 2f) == -1, "level blowing flakes retain camera travel at zero fall");
             var rows = new Vector4[64 * 38];
             Vector3 a = Vector3.Right, b = Vector3.Up, c = Vector3.Backward;
             bool packed = true;
@@ -812,6 +823,14 @@ namespace WeatherSurfaces
             }
             float distance = moment * NearGround.Cell / Math.Max(mass, 0.001f);
             Judge(Math.Abs(distance - 25f) < 1.5f, "at quarter-second cadence the visible puff centre travels " + N(distance, "0.00") + " m in two seconds at 12.5 m/s");
+            trail.Clear();
+            Sample(strip, 0, 0, 12);
+            Sample(bare, 0, 0.25f, 12.25);
+            Array.Copy(bare, picture, bare.Length);
+            trail.AddTo(picture, trail.Blend(12.375));
+            Judge(trail.Blend(12.25) == 0f && trail.Blend(12.5) == 1f &&
+                Math.Abs(picture[centre + 1].Y - 0.5f * trail.At(centre + 1)) < 1e-5f,
+                "display interpolates transport between steps while the source stays unchanged");
             trail.Clear();
             Sample(strip, 0, 0, 14);
             for (int j = 0; j < side; j++)

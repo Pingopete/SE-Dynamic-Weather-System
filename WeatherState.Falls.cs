@@ -33,6 +33,11 @@ namespace WeatherSurfaces
         public static float LocalSnow => WeatherAir > 0.05f && !IndoorsHere
             ? MathHelper.Clamp((_rainDriving ? RainHere : StrengthHere) * SnowShare, 0f, 1f) : 0f;
 
+        // Instantaneous liquid precipitation. Keep the slower storm envelope
+        // and its indoor attenuation for the general rain ambience.
+        public static float LocalRain => WeatherAir > 0.05f && !IndoorsHere
+            ? MathHelper.Clamp((_rainDriving ? RainHere : StrengthHere) * WaterShare, 0f, 1f) : 0f;
+
         // Drops on glass: how hard it rains on the panes (AUTO: as hard as at the camera), and how many land for that.
         public static bool GlassAuto = true;
         public static float GlassHand = 1f;

@@ -24,6 +24,24 @@ namespace WeatherSurfaces
         private static GroundSurvey _reading;
         private static int _next, _count;
 
+        // Fine crest discovery stays within the rolling survey even at 100 km.
+        internal static float CrestRange(float km) => Math.Min(km * 1000f, 2400f);
+
+        internal static Vector4 Shape(float scale, float tail)
+        {
+            // Half axes and centre along the wind. Anchor the upwind end a
+            // quarter scale before the crest, even as the tail gets longer.
+            float along = scale * (0.25f + 1.75f * tail) * 0.5f;
+            return new Vector4(along, scale * 0.4f, scale * 0.22f, along - scale * 0.25f);
+        }
+
+        internal static float Fade(float d, float local, float end)
+        {
+            if (d <= 0.65f * local || d >= end) return 0f;
+            return MathHelper.Clamp((d / local - 0.65f) / 0.35f, 0f, 1f)
+                * MathHelper.Clamp((1f - d / end) / 0.15f, 0f, 1f);
+        }
+
         internal static void Reset()
         {
             if (_reading == null) return;
@@ -69,7 +87,7 @@ namespace WeatherSurfaces
         internal static void Update(MyPlanet planet, Vector3D centre, Vector3D camera)
         {
             float range = Resolved.Now.HorizonPlumeKm * 1000f;
-            GroundSurvey survey = range > 2000f && Planets.Now.Bare == null ? GroundSurvey.Of(planet.EntityId) : null;
+            GroundSurvey survey = range > 0f && Planets.Now.Bare == null ? GroundSurvey.Of(planet.EntityId) : null;
             if (survey == null) { Reset(); return; }
             if (!ReferenceEquals(_reading, survey))
             {
@@ -118,14 +136,27 @@ namespace WeatherSurfaces
             return (planet - source * along).LengthSquared() >= radius * radius;
         }
 
+        private static bool AlreadyPacked(Vector3 source, int count)
+        {
+            // The two surveys can find the same crest within one 80 m cell diagonal.
+            for (int i = 0; i < count; i++)
+            {
+                Vector4 p = PeakData[i];
+                if (Vector3.DistanceSquared(source, new Vector3(p.X, p.Y, p.Z)) < 120f * 120f) return true;
+            }
+            return false;
+        }
+
         private static int PackPeaks(Device device, Vector3D camera, ref Constants data)
         {
             Resolved use = Resolved.Now;
             float end = use.HorizonPlumeKm * 1000f;
-            if (end <= 2000f || Planets.Now.Bare != null) return 0;
+            float local = use.SnowDriftFar;
+            if (end <= 0.65f * local || Planets.Now.Bare != null) return 0;
             long key = Planets.Now.Sky?.Key ?? 0L;
             int available = PeakPlumes.Copy(key, Peaks);
-            if (available == 0) return 0;
+            int crests = NearGround.Ridges.Copy(RidgeSources, key);
+            if (available + crests == 0) return 0;
             Vector3 planet = new Vector3(data.Planet.X, data.Planet.Y, data.Planet.Z);
             Vector3 right = new Vector3(data.Right.X, data.Right.Y, data.Right.Z);
             Vector3 up = new Vector3(data.Up.X, data.Up.Y, data.Up.Z);
@@ -135,17 +166,28 @@ namespace WeatherSurfaces
             using (ConditionsView weather = Conditions.Take())
             {
                 if (!weather.Weather || weather.Key != key) return 0;
-                for (int i = 0; i < available && count < 32; i++)
+                // Keep the original 32 summit slots and up to 16 extra fine
+                // crests. Only the source surveys differ. Both use the same
+                // wind, size, phase rate, screen bins and analytic shader.
+                int fineCount = 0;
+                for (int i = 0; i < available + crests; i++)
                 {
-                    Vector3 source = (Vector3)(Peaks[i].Source - camera);
+                    int j = i - available;
+                    bool fine = j >= 0;
+                    if (!fine && count >= 32) { i = available - 1; continue; }
+                    if (fineCount >= 16) break;
+                    Vector3 source = (Vector3)((fine ? RidgeSources[j].Source : Peaks[i].Source) - camera);
                     float d = source.Length();
-                    if (d <= 2000f || d >= end) continue;
+                    float fade = PeakPlumes.Fade(d, local, fine ? PeakPlumes.CrestRange(use.HorizonPlumeKm) : end);
+                    if (fade <= 0f) continue;
                     // Bound the whole plume before interpolating the weather.
-                    float size = 70f + Math.Min(d * 0.005f, 360f);
-                    float pad = 2.5f * size, depth = -Vector3.Dot(source, back) + pad;
+                    float size = (70f + Math.Min(d * 0.005f, 360f)) * use.PlumeSize;
+                    float pad = size * 1.25f * (1.75f * use.PlumeTail + 0.7f);
+                    float depth = -Vector3.Dot(source, back) + pad;
                     if (depth <= 0f || Math.Abs(Vector3.Dot(source, right)) > depth * data.Lens.X + pad ||
                         Math.Abs(Vector3.Dot(source, up)) > depth * data.Lens.Y + pad ||
                         !PeakVisible(source, planet, data.Ground.X)) continue;
+                    if (fine && AlreadyPacked(source, count)) continue;
                     Vector3 vertical = Vector3.Normalize(source - planet);
                     // The model's wind aloft is a proxy for exposed crest wind.
                     Condition air = weather.At(vertical);
@@ -154,15 +196,17 @@ namespace WeatherSurfaces
                     float lift = MathHelper.Clamp((speed * use.SnowDriftLikely - use.SnowDriftWind) / 9f, 0f, 1f);
                     if (speed < 0.01f || lift <= 0f) continue;
                     wind /= speed;
-                    float fade = MathHelper.Clamp((d - 2000f) / 500f, 0f, 1f) * MathHelper.Clamp((end - d) / (0.15f * end), 0f, 1f);
-                    float length = size * (0.8f + 0.45f * lift);
-                    Vector3 a = wind * length, c = vertical * (length * 0.22f);
-                    Vector3 mid = source + a * 0.75f + c * 0.52f;
-                    if (!BinRidge(PeakData, count, mid, a, Vector3.Cross(vertical, a) * 0.4f, c,
-                        right, up, back, data.Lens.X, data.Lens.Y)) continue;
-                    PeakData[count] = new Vector4(source, fade * lift * Peaks[i].Snow);
-                    PeakData[64 + count] = new Vector4(wind, length);
-                    PeakData[64 * 38 + count] = new Vector4((float)((weather.Clock * 0.35 + i * 3.71) % 64.0), 0f, 0f, 0f);
+                    Vector4 shape = PeakPlumes.Shape(size * (0.8f + 0.45f * lift), use.PlumeTail);
+                    Vector3 a = wind * shape.X, b = Vector3.Cross(vertical, wind) * shape.Y, c = vertical * shape.Z;
+                    Vector3 mid = source + wind * shape.W + c * 0.52f;
+                    if (!BinRidge(PeakData, count, mid, a, b, c, right, up, back, data.Lens.X, data.Lens.Y)) continue;
+                    float snow = fine ? RidgeSources[j].Powder : Peaks[i].Snow;
+                    int seed = fine ? RidgeSources[j].Site : i;
+                    float phase = (float)((weather.Clock * 0.35 + seed * 3.71) % 64.0);
+                    PeakData[count] = new Vector4(source, fade * lift * snow);
+                    PeakData[64 + count] = new Vector4(wind, shape.X);
+                    PeakData[64 * 38 + count] = new Vector4(phase, shape.Y, shape.Z, shape.W);
+                    if (fine) fineCount++;
                     count++;
                 }
             }
@@ -178,7 +222,7 @@ namespace WeatherSurfaces
                 _peakView = new ShaderResourceView(device, _peakTex);
             }
             _context.UpdateSubresource(PeakData, _peakTex, 0, 64 * 16);
-            data.RidgeFlow.W = count;
+            data.RidgeFlow = new Vector4(local, 0f, 0f, count);
             return count;
         }
     }

@@ -77,7 +77,8 @@ namespace WeatherSurfaces
 
             // It leans by the shear over how fast its tower rose (Shape), and as the tower falls together the wind up there takes it away: the shear over the wind lower down that the tower's foot goes with.
             // (Little by little, from three quarters of the tower's life to a little after its end: begun all at once, the turn in its path was cut short by the straight lines of the intervals, a jump of 175 m.)
-            Vector3 shear = Conditions.Along(way, at.ShearE, at.ShearN), lean = shear * (0.35f / (12f * (float)Math.Sqrt(Math.Max(strength, 0.4f))));
+            Vector3 shear = Conditions.Along(way, at.ShearE, at.ShearN);
+            Vector3 lean = CloudLean(shear, strength, own / Depth);
             float blows = lean.Length();
             anvil.Way = Vector3.Normalize(way + lean * (reached / Radius) + shear * (float)(Drifted(age) * period / Radius));
             anvil.Along = blows > 1e-4f ? lean / blows : Conditions.East(way);

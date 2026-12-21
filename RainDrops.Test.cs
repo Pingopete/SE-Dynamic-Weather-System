@@ -425,7 +425,7 @@ namespace WeatherSurfaces
             if (_rainMap == null)
                 Target(device, side, side, Format.R32G32B32A32_Float, out _rainMap, out _rainMapTarget, out _rainMapView);
             if (_rainMost == null)
-                Target(device, 48, 48, Format.R16_Float, out _rainMost, out _rainMostTarget, out _rainMostView);
+                Target(device, 48, 48, Format.R16G16_Float, out _rainMost, out _rainMostTarget, out _rainMostView);
             context.OutputMerger.SetBlendState(null);
             if (TestShower > 0f)
             {

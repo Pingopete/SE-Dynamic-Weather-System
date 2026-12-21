@@ -15,13 +15,15 @@ namespace WeatherSurfaces
         private Vector3[] _air = new Vector3[Side * Side], _next = new Vector3[Side * Side];
         private int _x, _y;
         private Vector3D _drift;
-        private double _time = double.NaN;
+        private double _time = double.NaN, _blendSeconds;
+        private int _shiftX, _shiftY;
         public bool Active { get; private set; }
 
         public void Clear()
         {
             Active = false;
             _time = double.NaN;
+            _blendSeconds = 0.0;
         }
 
         public bool Step(Vector4[] ground, bool supply, int x, int y, Vector3 east, Vector3 north,
@@ -116,6 +118,11 @@ namespace WeatherSurfaces
                 }
             }
 
+            // After swapping, _next still holds the previous transport step.
+            // Retain its grid offset so a camera move cannot drag it sideways.
+            _shiftX = x - _x;
+            _shiftY = y - _y;
+            _blendSeconds = carry && changed && any && dt > 0.0 && dt <= 0.5 ? Math.Min(dt, 0.25) : 0.0;
             Vector3[] old = _air;
             _air = _next;
             _next = old;
@@ -131,25 +138,44 @@ namespace WeatherSurfaces
 
         internal Vector4 Layer(int n, Vector4 cell)
         {
-            float mass = At(n);
-            if (mass == 0f || cell.X <= NearGround.Unknown * 0.5f)
+            return Layer(Active ? _air[n] : Vector3.Zero, cell);
+        }
+
+        private static Vector4 Layer(Vector3 parcel, Vector4 cell)
+        {
+            float mass = parcel.X;
+            if (mass <= 0.05f || cell.X <= NearGround.Unknown * 0.5f)
                 return cell;
-            float h = _air[n].Y / mass;
+            float h = parcel.Y / mass;
             if (h > cell.X + 0.05f || mass > cell.Y)
             {
                 cell.X = Math.Max(cell.X, h);
                 cell.Y = mass;
-                cell.Z = _air[n].Z / mass;
+                cell.Z = parcel.Z / mass;
             }
             return cell;
         }
 
-        public void AddTo(Vector4[] picture)
+        internal float Blend(double now)
+            => _blendSeconds > 0.0 ? MathHelper.Clamp((float)((now - _time) / _blendSeconds), 0f, 1f) : 1f;
+
+        // Blend the conserved moments before dividing by mass. Otherwise
+        // an empty cell pulls a plume down into the valley as it fades.
+        public void AddTo(Vector4[] picture, float blend = 1f)
         {
             if (!Active)
                 return;
             for (int n = 0; n < _air.Length; n++)
-                picture[n] = Layer(n, picture[n]);
+            {
+                Vector3 parcel = _air[n];
+                if (blend < 1f)
+                {
+                    int x = n % Side + _shiftX, y = n / Side + _shiftY;
+                    if ((uint)x < Side && (uint)y < Side)
+                        parcel = Vector3.Lerp(_next[y * Side + x], parcel, blend);
+                }
+                picture[n] = Layer(parcel, picture[n]);
+            }
         }
     }
 }

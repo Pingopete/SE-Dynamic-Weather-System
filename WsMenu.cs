@@ -487,7 +487,9 @@ namespace WeatherSurfaces
                 AddSlider(ref y, "Visor bending", 0f, 20f, 1, () => WeatherState.RainVisorBend, v => WeatherState.RainVisorBend = v, 9.5948f, null,
                     "How far water on the visor bends the view. 0: none.");
                 AddSlider(ref y, "Rain sound", 0f, 2f, 2, () => WeatherState.RainVolume, v => WeatherState.RainVolume = v, 0.6368f, null,
-                    "Loudness of the rain sound.");
+                    "General rain around the camera. Still audible indoors. Zero mutes this layer.");
+                AddSlider(ref y, "Local rain", 0f, 2f, 2, () => WeatherState.LocalRainVolume, v => WeatherState.LocalRainVolume = v, 0.6f, null,
+                    "Recorded rain hitting your character. Fades under cover. Zero mutes this layer.");
             }
             else if (_playerKind == KindSnow)
             {
@@ -1234,6 +1236,8 @@ namespace WeatherSurfaces
                 "How deep the blown layer is.");
             AddSlider(ref y, "Blowing snow ease", 0f, 4f, 2, () => WeatherState.SnowDriftLikely, v => WeatherState.SnowDriftLikely = v, 1f, null,
                 "How readily the wind lifts snow.");
+            AddSlider(ref y, "Blown flake fall (x)", 0f, 2f, 2, () => WeatherState.SnowDriftFall, v => WeatherState.SnowDriftFall = v, 1f, null,
+                "Downward speed of powder lifted from the ground. Zero follows the wind horizontally. Falling snow and rain keep their speed.");
             AddSlider(ref y, "Blown flakes (x)", 0f, 4f, 2, () => WeatherState.SnowDriftFlakes, v => WeatherState.SnowDriftFlakes = v, 1f, null,
                 "Scales the extra flakes carried by blowing snow in Auto. Zero leaves the mist and natural snowfall.");
             AddSlider(ref y, "Drift lifetime (x)", 0.25f, 4f, 2, () => WeatherState.SnowDriftLife, v => WeatherState.SnowDriftLife = v, 1f, null,
@@ -1244,10 +1248,12 @@ namespace WeatherSurfaces
                 "Neutralises blue sky bounce in the shade. Direct sunlight retains its sunset colour.");
             AddSlider(ref y, "Blowing snow distance (m)", 20f, 570f, 0, () => WeatherState.SnowDriftFar, v => WeatherState.SnowDriftFar = v, 300f, null,
                 "Range of detailed local snow. Distant ridge plumes have their own range.");
-            AddSlider(ref y, "Ridge plume range (m)", 0f, 2400f, 0, () => WeatherState.RidgeSnowRange, v => WeatherState.RidgeSnowRange = v, 0f, null,
-                "Nearby exposed crests. Set above the local distance to blend them in. Zero disables this layer.");
-            AddSlider(ref y, "Distant plumes (km)", 0f, 100f, 0, () => WeatherState.HorizonPlumeKm, v => WeatherState.HorizonPlumeKm = v, 0f, null,
-                "Lightweight wind streaks on snowy peaks beyond 2 km. Try 30 to 100 km. Zero disables them.");
+            AddSlider(ref y, "Ridge plume range (km)", 0f, 100f, 1, () => WeatherState.HorizonPlumeKm, v => WeatherState.HorizonPlumeKm = v, 0f, null,
+                "One range for snowy ridges from the edge of local blowing snow to the horizon. Zero turns off all ridge plumes.");
+            AddSlider(ref y, "Ridge plume size", 0.25f, 3f, 2, () => WeatherState.PlumeSize, v => WeatherState.PlumeSize = v, 1f, null,
+                "Scales length, width and height together. 1 keeps the original distant plume size.");
+            AddSlider(ref y, "Ridge plume tail", 0.5f, 4f, 2, () => WeatherState.PlumeTail, v => WeatherState.PlumeTail = v, 1f, null,
+                "Extends the downwind tail beyond the crest. 2 doubles its reach without widening or lifting the plume.");
             AddSlider(ref y, "Blowing snow wind (m/s)", 1f, 20f, 1, () => WeatherState.SnowDriftWind, v => WeatherState.SnowDriftWind = v, 7f, null,
                 "Wind at which snow starts to lift.");
 
@@ -1255,7 +1261,7 @@ namespace WeatherSurfaces
             AddSlider(ref y, "Snowflakes", 0f, 40f, 1, () => WeatherState.SnowFlakes, v => WeatherState.SnowFlakes = v, 0.7323f, null,
                 "Density scale for the local snowfall. 3 is ordinary and 15 is thick.");
             AddSlider(ref y, "Snowfall intensity", 0f, 1f, 2,
-                () => WeatherState.FlakesAuto ? SnowSound.AtPlayer : WeatherState.FlakesHand,
+                () => WeatherState.FlakesAuto ? LocalWeatherSound.SnowAtPlayer : WeatherState.FlakesHand,
                 v => WeatherState.FlakesHand = v, 1f,
                 new AutoSwitch(() => WeatherState.FlakesAuto, v => WeatherState.FlakesAuto = v),
                 "AUTO follows falling snow at the player. Turn it off to test snow, visor impacts and hiss even under clear skies. Return to AUTO for natural weather.");
@@ -1518,7 +1524,7 @@ namespace WeatherSurfaces
                 .Append((Gusts.Strength * 100f).ToString("0", CultureInfo.InvariantCulture)).AppendLine("%.");
             sb.AppendLine(WindSound.Status);
             sb.AppendLine(RainSound.Status);
-            sb.AppendLine(SnowSound.Status);
+            sb.AppendLine(LocalWeatherSound.Status);
             sb.AppendLine(Sky.FallsStatus);
             sb.AppendLine(EdgeDrips.Status);
             sb.AppendLine(Lightning.Status);

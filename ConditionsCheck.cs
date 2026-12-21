@@ -48,6 +48,7 @@ namespace WeatherSurfaces
                 {
                     Shape();
                     Reading();
+                    PolarWindAndLean();
                     Time();
                     Crowd();
                     Content(scene, steps, folder, tag ?? string.Empty, each);
@@ -111,6 +112,53 @@ namespace WeatherSurfaces
         }
 
         // ---- is what is read what was written -----------------------------------------------------------------------
+
+        private static void PolarWindAndLean()
+        {
+            // Project a fixed wind onto each local frame. It must survive
+            // interpolation across both poles without cancellation.
+            var e = new float[Globe.CN];
+            var n = new float[Globe.CN];
+            var east = new float[Globe.N];
+            var north = new float[Globe.N];
+            Vector3 wind = new Vector3(12f, 0f, 16f);
+            for (int i = 0; i < e.Length; i++)
+            {
+                Globe.Axes(Globe.CWay(i % Globe.CW, i / Globe.CW), out Vector3 x, out Vector3 y);
+                e[i] = Vector3.Dot(wind, x);
+                n[i] = Vector3.Dot(wind, y);
+            }
+            Globe.Spread(e, east, windComponent: true);
+            Globe.Spread(n, north, windComponent: true);
+            float worst = 0f;
+            for (int row = 0; row < 6; row++)
+                for (int pole = 0; pole < 2; pole++)
+                    for (int x = 0; x < Globe.W; x++)
+                    {
+                        int y = pole == 0 ? row : Globe.H - 1 - row, i = y * Globe.W + x;
+                        Vector3 way = Globe.Way(x, y);
+                        Vector3 expected = wind - way * Vector3.Dot(way, wind);
+                        worst = Math.Max(worst, (Conditions.Along(way, east[i], north[i]) - expected).Length());
+                    }
+            Judge(worst < 0.03f, "upper wind across the two poles, worst error " + N(worst) + " m/s");
+
+            bool bounded = true;
+            foreach (float climb in new[] { 0.05f, 0.4f, 1f })
+            {
+                float previous = 0f;
+                for (int i = 0; i <= 600; i++)
+                {
+                    Vector3 shear = wind * (i / 40f);
+                    Vector3 lean = CellRule.CloudLean(shear, 1f, climb);
+                    float slope = lean.Length();
+                    bounded &= slope >= previous && slope <= (climb < 0.08f ? 0.38f : 0.68f)
+                        && Vector3.Dot(lean, shear) >= 0f && Vector3.Cross(lean, shear).Length() < 0.0001f;
+                    if (i <= 12) bounded &= lean == shear * (0.35f / 12f);
+                    previous = slope;
+                }
+            }
+            Judge(bounded, "calm through extreme shear preserves direction and ordinary tilt, with less lean for shallow clouds");
+        }
 
         private static void Reading()
         {

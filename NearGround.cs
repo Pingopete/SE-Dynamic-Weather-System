@@ -33,6 +33,7 @@ namespace WeatherSurfaces
         private static readonly Vector4[] High = new Vector4[Side * Side];
         private static readonly Vector4[] Spare = new Vector4[Side * Side];
         private static readonly PowderTrail Trail = new PowderTrail();
+        private static float _lastTrailBlend = 1f;
         private static long _planet, _picture;
         private static int _loose, _nextCover, _remaining;
         private static Vector3D _anchor;
@@ -413,6 +414,15 @@ namespace WeatherSurfaces
                 loose = _laid && (_loose > 0 || Trail.Active);
                 if (!_laid)
                     return false;
+                // Advance only the display between transport steps. Keep the
+                // actual ground, deposition, shadows and physics at their own cadence.
+                Gusts.Travel(out double now, out _);
+                float blend = Trail.Blend(now);
+                if (blend != _lastTrailBlend)
+                {
+                    _lastTrailBlend = blend;
+                    _version++;
+                }
                 if (version != _version)
                 {
                     Array.Copy(High, into, High.Length);
@@ -420,7 +430,7 @@ namespace WeatherSurfaces
                     // Only the first half follows the airborne base over a cliff.
                     if (into.Length >= 2 * High.Length)
                         Array.Copy(High, 0, into, High.Length, High.Length);
-                    Trail.AddTo(into);
+                    Trail.AddTo(into, blend);
                     // W belongs to the native survey only on the CPU. Expose
                     // the pre-transport source separately for the lift view.
                     for (int n = 0; n < High.Length; n++)

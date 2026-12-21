@@ -119,7 +119,9 @@ namespace WeatherSurfaces
         /// <summary>The weather as everything else is told of it: every number of every cell, from what the last step found.</summary>
         public void Tell(Condition[] cells)
         {
-            Spread(CSteerE, _upE); Spread(CSteerN, _upN); Dips(); Level();
+            Spread(CSteerE, _upE, windComponent: true);
+            Spread(CSteerN, _upN, windComponent: true);
+            Dips(); Level();
             float D = Depth, tall = D / 5700f, perLid = 1f / Math.Max(By.Lid, 0.1f), lifts = 7f * (float)Math.Sqrt(Gravity / 9.81f / Math.Max(Density, 0.05f));
             Bands(cy =>
             {

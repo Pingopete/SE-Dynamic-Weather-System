@@ -74,9 +74,10 @@ static const float4 dusty=0;
 float WsGustNoise(float3 p,uint period){return 0.5;}
 float DriftLifts(float3 p,float gain){return 1;}
 float4 TestRidge(int3 loc){
+    if(loc.y==38) return float4(0,30,15,30);
     if(loc.y>1) return float4(0,0,0,32768);
     if(loc.x!=63) return float4(0,0,0,0);
-    return loc.y==0 ? float4(0,0,300,1) : float4(40,30,15,0);
+    return loc.y==0 ? float4(0,0,300,1) : float4(1,0,0,40);
 }
 static DriftProfile blowingNow;
 float3 Line(float2 uv, out float stretch){stretch=1;return float3(0,0,1);}
@@ -88,12 +89,15 @@ float DepthAt(float2 uv){return uv.x > 0.5 ? 0.0 : 0.2;}
 float3 Sunlight(float3 p){return float3(1,0.5,0.25);}
 float VolumeSun(float3 p,bool filtered){return step(4.0,p.z);}
 float SunReaches(float3 p){return VolumeSun(p,false);}
-"+Regex.Replace(Regex.Replace(Part(near,"float SunOpening("),@"float cloud = OneA[^\n]*","float cloud = 1.0-visibility;"),
+"+Part(sky,"float SunCoverage(")+Part(near,"float FarOpacity(")
++Regex.Replace(Regex.Replace(Part(near,"float SunOpening(")
+.Replace("SunCoverage(Depth.GatherRed(Smooth, uv), frac(pos - 0.5))","(uv.x<=edge ? 0.0 : 1.0)"),
+@"float cloud = SkyOpacity[^\n]*","float cloud = 1.0-visibility;"),
         @"float rain = oneRain[^\n]*","float rain = 0;")
  +Part(sky,"float SunVisible(")+Part(sky,"Drawn SunView(")
  +(sheet ? Regex.Match(sky,@"(?m)^float HighUpTo\([^\n]+").Value+"\n"+Part(sky,"float4 HighPart(")+Part(sky,"float RainFrontWeight(") : "")
  +(volumes ? Part(sky,"float LocalWeight(")+Part(sky,"float WeatherSun(")+Part(sky,"float InteriorFill(")
-    +Part(sky,"float2 PlumeInterval(")+Part(sky,"float RidgeBlend(")+Part(sky,"void RidgeWalk(").Replace("RidgePlumes.Load(","TestRidge(") : "")
+    +Part(sky,"float2 PlumeInterval(")+Part(near,"float2 SummitMass(").Replace("RidgePlumes.Load(","TestRidge(") : "")
  +Part(sky,"Rained RainOnly(").Replace("Depth.SampleLevel(Exact, saturate(uv + off * footprint), 0)","DepthAt(saturate(uv + off * footprint))")
  +(sky.Contains("Rained RainOnly(VOut i)") ? "float EndAt(VOut i) { RainOnly(i); return weatherEnd; }" :
     "float EndAt(VOut i) { return RainOnly(i,0.0).distance; }")
@@ -139,15 +143,10 @@ void WeatherProbe(uint x) {
     if(x==1) Output[uint2(x,10)]=float4(WeatherSun(1*dir,1,dir,2),WeatherSun(4*dir,4,dir,2),WeatherSun(8*dir,8,dir,2),LocalWeight(120));
     float enclosed=InteriorFill(dir,1,50,1,10,0);
     if(x==2) Output[uint2(x,10)]=float4(InteriorFill(dir,1,0,1,10,0),enclosed<0.6,InteriorFill(dir,1,50,1,10,1)>enclosed,InteriorFill(dir,120,50,1,10,0));
-    if(x==3) Output[uint2(x,10)]=float4(PlumeInterval(-6*dir,dir,6),RidgeBlend(285,570,1800),RidgeBlend(570,570,1800));
+    if(x==3) Output[uint2(x,10)]=float4(PlumeInterval(-6*dir,dir,6),SummitMass(0.5,dir,10).x,SummitMass(0.5,dir,500).x>0.01);
     if(x==4) {
-        localWeather.z=1800;
-        blowingNow=(DriftProfile)0;
-        RidgeWalk(0.5,dir,200);
-        float hidden=blowingNow.hides;
-        RidgeWalk(0.5,dir,500);
-        Output[uint2(x,10)]=float4(hidden,blowingNow.hides>0.01,blowingNow.sun,RidgeBlend(1800,570,1800));
-        localWeather.z=0;
+        float2 hidden=SummitMass(0.5,dir,200),shown=SummitMass(0.5,dir,500);
+        Output[uint2(x,10)]=float4(hidden.x,shown.x>0.01,shown.y>0,hidden.y);
     }
     " : "")+(sheet ? @"
     // Cross cloud base in front of a far cloud and behind a near one.
@@ -163,6 +162,9 @@ void WeatherProbe(uint x) {
     float blocked=SunView(0,dir,30,1,1).light.x;
     edge=0.5;
     float opening=SunVisible(dir);
+    float4 boundary=float4(0,1,1,0);
+    Output[uint2(x,17)]=float4(SunCoverage(boundary,float2(0.25,0.5)), SunCoverage(boundary,float2(0.75,0.5)),
+        FarOpacity(0.5,float4(0.5,0.6,0.1,0),1), FarOpacity(0.5,float4(0,0,0,0),0));
     edge=0;
     visibility=0;
     float covered=SunView(0,dir,1e9,0,1).light.x;
@@ -239,7 +241,7 @@ void CS(uint3 id : SV_DispatchThreadID) {
             SampleDescription=new SampleDescription(1,0), Usage=ResourceUsage.Default,
             BindFlags=BindFlags.ShaderResource
         };
-        int rows=17;
+        int rows=18;
         var target=desc;target.Width=N;target.Height=rows;target.BindFlags=BindFlags.UnorderedAccess;
         var stage=target;stage.Usage=ResourceUsage.Staging;stage.BindFlags=BindFlags.None;stage.CpuAccessFlags=CpuAccessFlags.Read;
         var pixels=new float[N*rows*4];
@@ -306,7 +308,7 @@ void CS(uint3 id : SV_DispatchThreadID) {
                     Check(pixels,10,7,0.375f,1,0.5f,1);
                     Console.WriteLine("Passed rain order across cloud base, near powder and level rays through a sloping anvil.");
                 }
-                Console.WriteLine("Passed local shadow edge, cloud depth and light, clipped ridge 63, near and far fades.");
+                Console.WriteLine("Passed local shadow edge, cloud depth and light, clipped ridge 63, visible and occluded chord.");
             }
             float partial=pixels[11*N*4+2];
             if(partial<0.19f || partial>0.25f) throw new Exception("wrong partial sun attenuation "+partial);
@@ -315,6 +317,8 @@ void CS(uint3 id : SV_DispatchThreadID) {
             Check(pixels,14,0,0,1,1,1);
             Check(pixels,15,4,4,2,4,0.5f);
             Check(pixels,16,0,0.5f,1,2,0);
+        Check(pixels,17,0,0.75f,0.25f,0.2f,0);
+        Console.WriteLine("Passed subpixel sun coverage and far cloud overlap checks.");
             Console.WriteLine("Passed 0.5x, 1x and 2x powder counts and preserved falling snow with powder off.");
             Console.WriteLine("Passed thin branch, gap, wall, front mist, cliff floor and independent flake brightness checks.");
             Check(pixels,12,0,0,0.76f,1,1);

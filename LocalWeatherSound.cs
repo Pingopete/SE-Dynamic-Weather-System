@@ -9,24 +9,19 @@ using VRageMath;
 
 namespace WeatherSurfaces
 {
-    // One local, non-positional voice on the same effects bus as thunder.
-    // The noise stays continuous across gusts. Only its gain and filter move.
-    internal static class SnowSound
+    // Character exposure is shared by falling rain, snow and blowing powder.
+    // RainSound handles the game's broader camera-based rain ambience.
+    internal static class LocalWeatherSound
     {
         internal const int Rate = 48000;
-        private static float[] _noise;
-        private static DataStream _data;
-        private static SourceVoice _voice;
-        private static object _audio;
-        private static XAudio2 _engine;
-        private static FieldInfo _mixer;
+        private static readonly Loop Snow = new Loop(false);
+        private static readonly Loop Rain = new Loop(true);
         private static long _last, _next, _retry;
-        private static float _level, _quiet, _fall, _powder, _air, _tone;
+        private static float _fall, _powder, _rain, _air, _tone;
         private static bool _open, _rsp;
-        public static string Status = "Snow hiss idle.";
-        // Also feed the AUTO readout with the character's measurement in third person.
+        public static string Status = "Local precipitation idle.";
         private static float _atPlayer = -1f;
-        internal static float AtPlayer => _atPlayer >= 0f ? _atPlayer : WeatherState.LocalSnow;
+        internal static float SnowAtPlayer => _atPlayer >= 0f ? _atPlayer : WeatherState.LocalSnow;
 
         internal static float[] Noise()
         {
@@ -49,28 +44,120 @@ namespace WeatherSurfaces
         internal static float Follow(float level, float target, float seconds) =>
             level + (target - level) * (1f - (float)Math.Exp(-seconds / (target > level ? 0.035f : 0.095f)));
 
-        private static void Start(object audio)
+        // Embedded in the byte-loaded logic image, so the recording travels
+        // with a hot reload and never needs a path to the source recording.
+        internal static DataStream Recording()
         {
-            const BindingFlags flags = BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public;
-            _audio = audio;
-            _mixer = audio.GetType().GetField("m_audioEngine", flags);
-            _engine = _mixer?.GetValue(audio) as XAudio2;
-            var sends = audio.GetType().GetField("m_gameAudioVoiceDesc", flags)?.GetValue(audio) as VoiceSendDescriptor[];
-            if (_engine == null || _engine.IsDisposed || sends == null)
-                throw new InvalidOperationException("Game effects bus unavailable.");
-            if (_noise == null)
-                _noise = Noise();
-            _data = new DataStream(_noise.Length * sizeof(float), true, true);
-            _data.WriteRange(_noise);
-            _data.Position = 0;
-            _voice = new SourceVoice(_engine, WaveFormat.CreateIeeeFloatWaveFormat(Rate, 2), VoiceFlags.UseFilter);
-            _voice.SetOutputVoices(sends);
-            _voice.SetVolume(0f);
-            _voice.SubmitSourceBuffer(new AudioBuffer
+            using (var file = typeof(LocalWeatherSound).Assembly.GetManifestResourceStream("RainLocal.wav"))
+            using (var wave = new SoundStream(file ?? throw new InvalidOperationException("Missing local rain recording.")))
             {
-                Stream = _data, AudioBytes = (int)_data.Length, LoopCount = AudioBuffer.LoopInfinite
-            }, null);
-            _voice.Start();
+                if (wave.Format.Encoding != WaveFormatEncoding.Pcm || wave.Format.SampleRate != Rate ||
+                    wave.Format.Channels != 2 || wave.Format.BitsPerSample != 16)
+                    throw new InvalidOperationException("Expected 48 kHz stereo PCM16 rain.");
+                return wave.ToDataStream();
+            }
+        }
+
+        // Independent looping voices on the game's effects bus. Keep the
+        // buffer through brief lulls, changing only the gain and filter.
+        private sealed class Loop
+        {
+            private readonly bool _rain;
+            private DataStream _data;
+            private SourceVoice _voice;
+            private object _audio;
+            private XAudio2 _engine;
+            private FieldInfo _mixer;
+            private long _retry;
+            private float _quiet;
+            internal float Level { get; private set; }
+
+            internal Loop(bool rain) { _rain = rain; }
+
+            private void Start(object audio)
+            {
+                const BindingFlags flags = BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public;
+                _audio = audio;
+                _mixer = audio.GetType().GetField("m_audioEngine", flags);
+                _engine = _mixer?.GetValue(audio) as XAudio2;
+                var sends = audio.GetType().GetField("m_gameAudioVoiceDesc", flags)?.GetValue(audio) as VoiceSendDescriptor[];
+                if (_engine == null || _engine.IsDisposed || sends == null)
+                    throw new InvalidOperationException("Game effects bus unavailable.");
+
+                if (_data == null)
+                {
+                    if (_rain)
+                        _data = Recording();
+                    else
+                    {
+                        var noise = Noise();
+                        _data = new DataStream(noise.Length * sizeof(float), true, true);
+                        _data.WriteRange(noise);
+                    }
+                }
+                _data.Position = 0;
+                var format = _rain ? new WaveFormat(Rate, 16, 2) : WaveFormat.CreateIeeeFloatWaveFormat(Rate, 2);
+                _voice = new SourceVoice(_engine, format, VoiceFlags.UseFilter);
+                _voice.SetOutputVoices(sends);
+                _voice.SetVolume(0f);
+                _voice.SubmitSourceBuffer(new AudioBuffer
+                {
+                    Stream = _data, AudioBytes = (int)_data.Length, LoopCount = AudioBuffer.LoopInfinite
+                }, null);
+                _voice.Start();
+            }
+
+            internal void Update(object audio, long now, float target, float dt, bool refresh)
+            {
+                if (now < _retry) return;
+                try
+                {
+                    if (_voice != null && (_audio != audio || _engine.IsDisposed || _mixer.GetValue(audio) != _engine))
+                        Stop();
+                    Level = Follow(Level, target, dt);
+                    _quiet = target > 0f ? 0f : _quiet + dt;
+                    if (_voice == null)
+                    {
+                        if (Level <= 0.00001f) return;
+                        Start(audio);
+                        refresh = true;
+                    }
+                    if (refresh && _open)
+                        _voice.SetFilterParameters(new FilterParameters
+                        {
+                            Type = FilterType.LowPassFilter, OneOverQ = 1.4142f,
+                            Frequency = (float)(2 * Math.Sin(Math.PI * MathHelper.Clamp(_tone, 30f, 8000f) / Rate))
+                        }, 0);
+                    _voice.SetVolume(Level);
+                    if (_quiet > 2f) ReleaseVoice();
+                }
+                catch (Exception ex)
+                {
+                    Stop();
+                    _retry = now + 10 * Stopwatch.Frequency;
+                    Plugin.Log((_rain ? "Local rain" : "Snow hiss") + " unavailable. " + ex.Message);
+                }
+            }
+
+            private void ReleaseVoice()
+            {
+                if (_voice != null)
+                {
+                    try { if (!_engine.IsDisposed) _voice.DestroyVoice(); } catch { }
+                    try { _voice.Dispose(); } catch { }
+                    _voice = null;
+                }
+                _engine = null;
+                _audio = null;
+                Level = _quiet = 0f;
+            }
+
+            internal void Stop()
+            {
+                ReleaseVoice();
+                _data?.Dispose();
+                _data = null;
+            }
         }
 
         // A raw source voice does not pass through RSP's cue hooks. Consult
@@ -152,23 +239,41 @@ namespace WeatherSurfaces
         {
             bool nearby = Vector3D.DistanceSquared(head, camera) <= 4.0;
             _air = nearby ? WeatherState.WeatherAir : MathHelper.Clamp(Planets.Now.Sky?.Planet?.GetAirDensity(head) ?? 0f, 0f, 1f);
-            _open = false;
-            _fall = _powder = 0f;
+            _open = _rsp = false;
+            _fall = _powder = _rain = 0f;
             if (_air <= 0.05f) return;
 
+            if (nearby)
+            {
+                _fall = WeatherState.LocalSnow;
+                _rain = WeatherState.LocalRain;
+            }
+            else
+                Sky.FallingAt(head, out _rain, out _fall);
+
             if (!WeatherState.FlakesAuto)
+            {
                 _fall = MathHelper.Clamp(WeatherState.FlakesHand, 0f, 1f);
+                _rain = 0f;
+            }
             else
             {
-                _fall = nearby ? WeatherState.LocalSnow : Sky.FallingSnowAt(head);
                 _powder = Sky.PowderAtFeet(feet);
+                if (!WeatherState.DropsAuto)
+                {
+                    _rain = MathHelper.Clamp(WeatherState.DropsHand, 0f, 1f);
+                    _fall = 0f;
+                }
             }
-            if (_fall + _powder <= 0.0001f || (nearby ? WeatherState.IndoorsHere : Scene.SealedAt(head)))
+            if (_rain + _fall + _powder <= 0.0001f || (nearby ? WeatherState.IndoorsHere : Scene.SealedAt(head)))
                 return;
             _open = Visor.OpenAt(head);
             _tone = 80f * (float)Math.Pow(100.0, _air);
             _rsp = Listener.Read(now, ref _air, ref _tone);
         }
+
+        internal static float RainGain(float rate, float air, bool exposed) =>
+            exposed ? 0.7f * MathHelper.Clamp(WeatherState.LocalRainVolume, 0f, 2f) * air * rate : 0f;
 
         public static void Update()
         {
@@ -179,16 +284,13 @@ namespace WeatherSurfaces
                 var person = MySession.Static?.LocalCharacter;
                 var camera = MySector.MainCamera;
                 var audio = VRage.Audio.MyAudio.Static;
-                float setting = MathHelper.Clamp(WeatherState.SnowVolume, 0f, 2f);
-                bool listen = setting > 0f && audio != null;
+                float snow = MathHelper.Clamp(WeatherState.SnowVolume, 0f, 2f);
+                bool listen = (snow > 0f || WeatherState.LocalRainVolume > 0f) && audio != null;
                 if ((!listen && !WsMenu.IsOpen) || person == null || camera == null || Sandbox.MySandboxGame.IsPaused)
                 {
                     Stop();
                     return;
                 }
-                if (_voice != null && (!listen || _audio != audio || _engine.IsDisposed || _mixer.GetValue(audio) != _engine))
-                    Stop();
-
                 float dt = _last == 0 ? 1f / 60f : Math.Min(0.1f, (float)(now - _last) / Stopwatch.Frequency);
                 _last = now;
                 bool measure = now >= _next;
@@ -199,51 +301,35 @@ namespace WeatherSurfaces
                     Measure(now, person.PositionComp.WorldAABB.Center + (VRageMath.Vector3D)person.WorldMatrix.Up * 0.6, feet, camera.Position);
                 }
                 _atPlayer = WeatherState.FlakesAuto ? (_open ? _fall : 0f) : -1f;
-                if (!listen) return;
-                float hit = _open ? Math.Min(_fall + _powder * 0.6f, 1f) : 0f;
-                _level = Follow(_level, 0.075f * setting * _air * hit, dt);
-                _quiet = hit > 0f ? 0f : _quiet + dt;
-                if (_voice == null && _level > 0.00001f) Start(audio);
-                if (_voice != null)
+                if (audio == null)
                 {
-                    if (measure && _open)
-                        _voice.SetFilterParameters(new FilterParameters
-                        {
-                            Type = FilterType.LowPassFilter, OneOverQ = 1.4142f,
-                            Frequency = (float)(2 * Math.Sin(Math.PI * MathHelper.Clamp(_tone, 30f, 8000f) / Rate))
-                        }, 0);
-                    _voice.SetVolume(_level);
-                    if (_quiet > 2f) Stop();
+                    Snow.Stop();
+                    Rain.Stop();
+                    return;
                 }
+                float hit = _open ? Math.Min(_fall + _powder * 0.6f, 1f) : 0f;
+                Snow.Update(audio, now, 0.075f * snow * _air * hit, dt, measure);
+                Rain.Update(audio, now, RainGain(_rain, _air, _open), dt, measure);
                 if (measure && WsMenu.IsOpen)
-                    Status = $"Snow hiss | falling {_fall:P0}, drift {_powder:P0}, gain {_level:F4}" + (_rsp ? " (RSP)" : "");
+                    Status = $"Local rain {(_open ? _rain : 0f):P0}, gain {Rain.Level:F4} | Snow hiss {_fall:P0}, drift {_powder:P0}, gain {Snow.Level:F4}" + (_rsp ? " (RSP)" : "");
             }
             catch (Exception ex)
             {
                 Stop();
                 _retry = now + 10 * Stopwatch.Frequency;
-                Status = "Snow hiss unavailable. " + ex.Message;
+                Status = "Local precipitation unavailable. " + ex.Message;
                 Plugin.Log(Status);
             }
         }
 
         public static void Stop()
         {
-            if (_voice != null)
-            {
-                try { if (!_engine.IsDisposed) _voice.DestroyVoice(); } catch { }
-                try { _voice.Dispose(); } catch { }
-                _voice = null;
-            }
-            _data?.Dispose();
-            _data = null;
-            _engine = null;
-            _audio = null;
+            Snow.Stop();
+            Rain.Stop();
             _atPlayer = -1f;
             _last = _next = 0;
-            _level = _quiet = 0f;
-            _rsp = false;
-            Status = "Snow hiss idle.";
+            _rsp = _open = false;
+            Status = "Local precipitation idle.";
         }
     }
 }
