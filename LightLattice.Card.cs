@@ -280,14 +280,46 @@ namespace WeatherSurfaces
                 for (int n = 0; n < Grids; n++)
                     if (Now[n] != null && Now[n].Rests && Now[n].Of[l] != null && Now[n].Of[l].Ready > 0f)
                         order[count++] = (uint)(n * 2 + l);
+            int rests = count;
             for (int n = 0; n < Grids; n++)
                 for (int l = 0; l < 2; l++)
                     if (Now[n] != null && !Now[n].Rests && Now[n].Of[l] != null && Now[n].Of[l].Ready > 0f)
                         order[count++] = (uint)(n * 2 + l) + 256u;
+            // (What spares the shader going through the list where it has nothing to find: how many of them rest, in the fifteenth place, which is no lattice's; and
+            // how far from the camera the farthest corner of any of them lies, with a little over so that rounding never leaves a surface out that is in one.)
+            order[14] = (uint)rests;
+            for (int k = 0; k < count; k++)
+                Numbers[WrapAt + k].W = order[k];
+            double reach = 0.0;
+            for (int k = 0; k < count; k++)
+            {
+                int f = (int)(order[k] & 255u), n = f / 2;
+                Vector4 from = Numbers[FromAt + f], many = Numbers[ManyAt + f];
+                var at = new Vector3D(Numbers[RowsAt + n * 3].W, Numbers[RowsAt + n * 3 + 1].W, Numbers[RowsAt + n * 3 + 2].W);
+                for (int corner = 0; corner < 8; corner++)
+                {
+                    var far = new Vector3D(from.X + ((corner & 1) != 0 ? (many.X - 1.0) * from.W : 0.0), from.Y + ((corner & 2) != 0 ? (many.Y - 1.0) * from.W : 0.0), from.Z + ((corner & 4) != 0 ? (many.Z - 1.0) * from.W : 0.0));
+                    reach = Math.Max(reach, (far - at).Length());
+                }
+            }
+
+            Numbers[TurnAt] = new Vector4(0f, 0f, 0f, count > 0 ? (float)(reach * 1.001 + 0.05) : 0f);
             for (int k = 0; k < 4; k++)
                 Numbers[OrderAt + k] = new Vector4(Bits(order[k * 4]), Bits(order[k * 4 + 1]), Bits(order[k * 4 + 2]), Bits(order[k * 4 + 3]));
             Numbers[HeadAt] = new Vector4(1f, told.Amount, told.Floor, count);
         }
+
+        /// <summary>For the check: one lattice as the shaders are told of it now (false: not in use), and how far the list reaches.</summary>
+        internal static bool LatticeNow(int f, out Vector4 from, out Vector4 many, out float ready, out Vector4[] rows)
+        {
+            from = Numbers[FromAt + f];
+            many = Numbers[ManyAt + f];
+            ready = Numbers[PlaceAt + f].W;
+            rows = new[] { Numbers[RowsAt + f / 2 * 3], Numbers[RowsAt + f / 2 * 3 + 1], Numbers[RowsAt + f / 2 * 3 + 2] };
+            return many.X > 0f;
+        }
+
+        internal static float ReachNow => Numbers[TurnAt].W;
 
         private static int Wrapped(int at, int many) => (at % many + many) % many;
         private static unsafe float Bits(uint v) => *(float*)&v;

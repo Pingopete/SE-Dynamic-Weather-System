@@ -114,15 +114,22 @@ LLLight LLAsk(float3 p, float3 n, float3 r)
     float3 shareR = 1.0, flies = 1.0, fliesR = 1.0, rest = 0.0, restR = 0.0;
     float left = 1.0, room = 0.0, scale = max(LLSky[LL_SAYS + 1].x, 1e-9), least = max(LLSky[LL_SAYS].w * 0.1, 1e-9);
     float3 eye = -p / max(length(p), 1e-3), skyN = LLOpenSky(n);
-    uint count = min((uint)(llHead.w + 0.5), LL_FIELDS), was = 99;
+    // (Those that rest come first in the list, llOrder[3].z of them. Once nothing is left for them the rest of them is passed over at one go: each would be passed over
+    // by itself. And no lattice reaches further from the camera than llTurn.w: a surface beyond that is in none of them, and the list is not gone through for it.)
+    uint count = dot(p, p) < llTurn.w * llTurn.w ? min((uint)(llHead.w + 0.5), LL_FIELDS) : 0, rests = llOrder[3].z, was = 99;
     float3 q = 0.0, gn = 0.0, gr = 0.0;
     float flying = 0.0;
     [loop] for (uint k = 0; k < count; k++)
     {
-        uint one = llOrder[k >> 2][k & 3], f = one & 255, g = f / 2;
-        bool away = one > 255;
-        if (!away && left < 0.004)
+        if (left < 0.004 && k < rests)
+        {
+            k = rests - 1;
             continue;
+        }
+
+        // (The same number as llOrder[k >> 2][k & 3], which the compiler picks out with thirty instructions.)
+        uint one = (uint)(llWrap[k].w + 0.5), f = one & 255, g = f / 2;
+        bool away = one > 255;
         float3 l = LLInto(g, p), a = (l - llFrom[f].xyz) / llFrom[f].w, b = llMany[f].xyz - 1.0 - a;
         float in1 = min(min(a.x, min(a.y, a.z)), min(b.x, min(b.y, b.z)));
         [branch] if (in1 > 0.0)

@@ -620,6 +620,8 @@ namespace WeatherSurfaces
                     Swap(device, paths);
                 if (what.Contains("pace"))
                     Paced(device);
+                if (what.Contains("same"))
+                    Same(device);
                 LightLattice.Release();
                 _ground = null;
                 _skyView?.Dispose();
