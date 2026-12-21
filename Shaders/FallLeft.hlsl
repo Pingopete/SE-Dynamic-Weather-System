@@ -25,6 +25,13 @@ static const float2 FallLeftLines[9] = { float2(0.17, 0.98), float2(-0.94, -0.34
 // The spare w of the lasting fall marks the grids ready in this frame.
 Texture3D<uint> FallPaths : register(t86);
 
+// What the maps of the ground are gathered through (FallLeftGround). Any sampler does: a Gather takes four places as they are. The surfaces name one that the plugin
+// binds (Overlay.hlsli); elsewhere the slot is left empty, which reads the same.
+#ifndef FALL_GATHER_SAMPLER
+SamplerState FallPlacesAsTheyAre : register(s12);
+#define FALL_GATHER_SAMPLER FallPlacesAsTheyAre
+#endif
+
 #ifdef WS_FACE_TEST
 // Only /ws perf faces and pixels bind these. The first word identifies the owner,
 // followed by a dense cell-to-page index (zero means no page).
@@ -325,10 +332,15 @@ float FallLeftGround(float3 place, float3 normal, uint way)
                 float2 off = at.xy - middle - 0.5;
                 float3 x = float3(0.5 * (0.5 - off.x) * (0.5 - off.x), 0.75 - off.x * off.x, 0.5 * (0.5 + off.x) * (0.5 + off.x));
                 float3 y = float3(0.5 * (0.5 - off.y) * (0.5 - off.y), 0.75 - off.y * off.y, 0.5 * (0.5 + off.y) * (0.5 + off.y));
+                // (Read by four Gathers, each the four places round one corner of the middle place, as they are: the same nine heights as nine Loads gave. The
+                // corners lie half a place from every middle, and all nine are inside the map wherever it is trusted at all, so nothing is blended and nothing goes round.)
+                float3 corner = float3(middle * (1.0 / FALL_PLACES), map);
+                float4 low = FallGround.Gather(FALL_GATHER_SAMPLER, corner), east = FallGround.Gather(FALL_GATHER_SAMPLER, corner, int2(1, 0));
+                float4 north = FallGround.Gather(FALL_GATHER_SAMPLER, corner, int2(0, 1)), far = FallGround.Gather(FALL_GATHER_SAMPLER, corner, int2(1, 1));
                 float got = 0.0;
                 [unroll] for (int n = 0; n < 3; n++)
                 {
-                    float3 tops = float3(FallGround.Load(int4(middle + int2(-1, n - 1), map, 0)), FallGround.Load(int4(middle + int2(0, n - 1), map, 0)), FallGround.Load(int4(middle + int2(1, n - 1), map, 0)));
+                    float3 tops = n == 0 ? float3(low.wz, east.z) : n == 1 ? float3(low.xy, east.y) : float3(north.xy, far.y);
                     got += dot(tops > at.z ? 0.0 : x, 1.0) * (n == 0 ? y.x : n == 1 ? y.y : y.z);
                 }
 

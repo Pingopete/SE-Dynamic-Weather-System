@@ -171,6 +171,7 @@ Texture2DArray<float4> WS_RecordNear : register(t44);
 // And how much of what has fallen landed on one place of a surface, which is asked of it: what the wet on floors and ground and the puddles go by.
 #define WS_SHELTER_TEST ws_landAt.x
 #define WS_FACE_TEST
+#define FALL_GATHER_SAMPLER WS_WaterSampler
 #include "RainDirections.hlsl"
 #include "FallLeft.hlsl"
 

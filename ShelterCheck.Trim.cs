@@ -20,6 +20,7 @@ namespace WeatherSurfaces
             using (var device = new Device(hardware ? DriverType.Hardware : DriverType.Warp, DeviceCreationFlags.None))
             {
                 EdgeNoise(device);
+                GroundGathers(device);
             }
         }
 
@@ -139,6 +140,136 @@ float4 PSNow(float4 q : Q) : SV_Target { float3 p = q.xyz; return float4((" + no
             int before = Instructions(text, "PSWas", "ps_5_0"), after = Instructions(text, "PSNow", "ps_5_0");
             Judge(used && others == 0 && flat < count / 100 && after * 2 < before, "the edge of the wet is moved by the same noise with shared corners: of " + count + " places " + others
                 + " get another number (furthest apart " + N(worst, "G3") + "), in " + after + " instructions where it was " + before + (used ? "" : "; but the overlay does not ask it so"));
+        }
+
+        // FallLeftGround as it was, with nine Loads: what the one with four Gathers is held against.
+        private const string GroundLoads = @"
+float FallLeftGroundLoads(float3 place, float3 normal, uint way)
+{
+    float said = 0.0, rest = 1.0;
+    [loop] for (uint map = way * 2; map < way * 2 + 2 && rest > 0.0; map++)
+    {
+        [branch] if (fallLies[map].x > 0.5)
+        {
+            float4 from = float4(place + normal * fallLies[map].y, 1.0);
+            float3 at = float3(dot(fallMap[map * 3], from), dot(fallMap[map * 3 + 1], from), dot(fallMap[map * 3 + 2], from));
+            float2 in_ = min(at.xy, FALL_PLACES - at.xy);
+            float trust = saturate((min(in_.x, in_.y) - 1.0) * 0.1) * rest;
+            [branch] if (trust > 0.0)
+            {
+                int2 middle = (int2)at.xy;
+                float2 off = at.xy - middle - 0.5;
+                float3 x = float3(0.5 * (0.5 - off.x) * (0.5 - off.x), 0.75 - off.x * off.x, 0.5 * (0.5 + off.x) * (0.5 + off.x));
+                float3 y = float3(0.5 * (0.5 - off.y) * (0.5 - off.y), 0.75 - off.y * off.y, 0.5 * (0.5 + off.y) * (0.5 + off.y));
+                float got = 0.0;
+                [unroll] for (int n = 0; n < 3; n++)
+                {
+                    float3 tops = float3(FallGround.Load(int4(middle + int2(-1, n - 1), map, 0)), FallGround.Load(int4(middle + int2(0, n - 1), map, 0)), FallGround.Load(int4(middle + int2(1, n - 1), map, 0)));
+                    got += dot(tops > at.z ? 0.0 : x, 1.0) * (n == 0 ? y.x : n == 1 ? y.y : y.z);
+                }
+
+                said += trust * got;
+                rest -= trust;
+            }
+        }
+    }
+
+    return said + max(rest, 0.0);
+}
+";
+
+        private static int Times(string text, string word)
+        {
+            int times = 0;
+            for (int at = text.IndexOf(word, StringComparison.Ordinal); at >= 0; at = text.IndexOf(word, at + word.Length, StringComparison.Ordinal))
+                times++;
+            return times;
+        }
+
+        // The maps of the ground, read by four Gathers: on maps of rough ground with holes in it, a fine and a coarse one for the mean way and for straight down,
+        // at places all over them and past their ends, the same share as nine Loads give.
+        private static void GroundGathers(Device device)
+        {
+            Vector3D camera = BlocksCamera;
+            Vector3 up = Vector3.Normalize(new Vector3(0.2f, 0.9f, -0.3f)), east = Vector3.Normalize(Vector3.Cross(up, new Vector3(0.1f, 0.3f, 0.9f))), north = Vector3.Cross(up, east);
+            var state = new FallShadow.State { Camera = camera, CameraThen = camera, Keeps = 1f };
+            var random = new Random(9041);
+            for (int way = 0; way < FallShadow.Ways; way++)
+            {
+                Vector2 lean = way == FallShadow.Straight ? Vector2.Zero : new Vector2(0.6f, -0.25f);
+                state.Goes[way] = (east * lean.X + north * lean.Y - up) * 8f;
+                for (int m = 0; m < 2 && way != FallShadow.Falling; m++)
+                {
+                    var high = new float[RainTops.Side * RainTops.Side];
+                    for (int n = 0; n < high.Length; n++)
+                        high[n] = random.Next(4) == 0 ? RainTops.None : (float)(random.NextDouble() * 12.0 - 6.0);
+                    state.Grounds[way * 2 + m] = new FallShadow.Ground { High = high, Place = m == 0 ? 1f : 4f, At = camera + (Vector3D)(east * 3.3f + up * 0.7f), East = east, North = north, Up = up, Lean = lean, FirstX = -RainTops.Side / 2, FirstY = -RainTops.Side / 2 };
+                }
+            }
+
+            string both = Sky.NewText + ShaderText.Get("FallLeft.hlsl") + GroundLoads;
+            string text = both + TrimAsks + @"
+[numthreads(64, 1, 1)]
+void CSTrimCheck(uint3 id : SV_DispatchThreadID)
+{
+    float3 place = TrimAsk[id.x * 2].xyz, normal = TrimAsk[id.x * 2 + 1].xyz;
+    float2 now = float2(FallLeftGround(place, normal, FALL_LASTING), FallLeftGround(place, normal, FALL_STRAIGHT));
+    float2 was = float2(FallLeftGroundLoads(place, normal, FALL_LASTING), FallLeftGroundLoads(place, normal, FALL_STRAIGHT));
+    TrimSays[id.x * 2] = float4(now, was);
+    bool knows;
+    TrimSays[id.x * 2 + 1] = float4(FallLeft(place, normal, true, knows), 0.0, 0.0, 0.0);
+}
+";
+            const int count = 1 << 17;
+            var places = new Vector4[2 * count];
+            for (int n = 0; n < count; n++)
+            {
+                // (Out to 300 m: past the end of the fine map, 64 m, and of the coarse one, 256 m. Every fourth close by, where the fine one is.)
+                double reach = n % 4 == 0 ? 75.0 : 300.0;
+                Vector3 at = east * (float)((random.NextDouble() * 2.0 - 1.0) * reach) + north * (float)((random.NextDouble() * 2.0 - 1.0) * reach) + up * (float)(random.NextDouble() * 16.0 - 8.0);
+                Vector3 normal = Vector3.Normalize(up + east * (float)(random.NextDouble() - 0.5) + north * (float)(random.NextDouble() - 0.5));
+                places[2 * n] = new Vector4(at, 0f);
+                places[2 * n + 1] = new Vector4(normal, 0f);
+            }
+
+            FallShadow.Release();
+            FallShadow.Send(device, device.ImmediateContext, state);
+            Vector4[] says;
+            try
+            {
+                says = AskTrim(device, text, places, context => FallShadow.Bind(context.ComputeShader));
+            }
+            finally
+            {
+                FallShadow.Unbind(device.ImmediateContext.ComputeShader);
+                FallShadow.Release();
+            }
+
+            int others = 0, part = 0, none = 0, all = 0;
+            double worst = 0.0, sum = 0.0;
+            for (int n = 0; n < count; n++)
+            {
+                Vector4 one = says[2 * n];
+                others += one.X != one.Z || one.Y != one.W ? 1 : 0;
+                worst = Math.Max(worst, Math.Max(Math.Abs(one.X - one.Z), Math.Abs(one.Y - one.W)));
+                part += one.X > 0.001f && one.X < 0.999f ? 1 : 0;
+                none += one.X <= 0.001f ? 1 : 0;
+                all += one.X >= 0.999f ? 1 : 0;
+                sum += says[2 * n + 1].X;
+            }
+
+            string alone = both + "\nfloat4 PSNow(float4 q : Q) : SV_Target { return FallLeftGround(q.xyz, float3(0.0, 1.0, 0.0), (uint)q.w); }\nfloat4 PSWas(float4 q : Q) : SV_Target { return FallLeftGroundLoads(q.xyz, float3(0.0, 1.0, 0.0), (uint)q.w); }\n";
+            int before = Instructions(alone, "PSWas", "ps_5_0"), after = Instructions(alone, "PSNow", "ps_5_0"), gathers, loads;
+            using (ShaderBin.Built code = ShaderBin.Compile(alone, "PSNow", "ps_5_0"))
+            {
+                string listing = code.Bytecode.Disassemble();
+                gathers = Times(listing, "gather4");
+                loads = Times(listing, "ld_indexable");
+            }
+
+            Judge(others == 0 && gathers == 4 && loads == 0 && part > count / 10 && none > 100 && all > count / 100, "the maps of the ground are read by " + gathers + " Gathers and " + loads + " Loads where it was nine Loads: of " + count
+                + " places, " + part + " of them at an edge, " + none + " dry and " + all + " open, " + others + " get another share (furthest apart " + N(worst, "G3") + "); " + after + " instructions where it was " + before
+                + " (the whole answer on the mean " + N(sum / count, "0.000") + ")");
         }
     }
 }
