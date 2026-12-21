@@ -415,7 +415,7 @@ namespace WeatherSurfaces
     }
 
     /// <summary>
-    /// The line "Dynamic Weather System: compiling shaders..." in the top right corner while shaders are being built because of this
+    /// The line "Dynamic Weather System: compiling shaders..." at the top of the screen, left of the game's own warnings in the right corner, while shaders are being built because of this
     /// plugin, so that whoever plays knows why the game is slow or stands still for a while after a world has loaded.
     ///
     /// What counts as building, and what says so:
@@ -538,10 +538,13 @@ namespace WeatherSurfaces
                 _size = MyGuiManager.MeasureString(Font, Texts[3], Scale);       // (as wide as it gets, so that it does not move as the dots come and go)
             }
 
-            // The top right corner, where the game itself only ever puts the list of its developers' keys. Sizes are in the game's
-            // own measure for screens, which goes with the height of the picture: the same share of it at 1920x1080 and at 3840x2160.
+            // At the top, towards the right. The corner itself is the game's: its warnings ("Experimental mode", "Unsafe grids", a slow server) come up there
+            // just after a world has loaded, in a box 441 by 124 of the game's 1600 by 1200, drawn at two thirds, 4 of 1080 in from the right edge
+            // (MyGuiScreenHudSpace.DrawPerformanceWarning, and the same at the main menu). So the notice ends a little to the left of where that box begins.
+            // Sizes are in the game's own measure for screens, which goes with the height of the picture: the same share of it at 1920x1080 and at 3840x2160.
             const float edge = 0.008f, padX = 0.006f, padY = 0.003f;
-            var corner = new Vector2(MyGuiManager.GetMaxMouseCoord().X - edge, MyGuiManager.GetMinMouseCoord().Y + edge);
+            const float gameWarning = 441f / 1600f / 1.5f + 4f / 1440f;
+            var corner = new Vector2(MyGuiManager.GetMaxMouseCoord().X - gameWarning - edge, MyGuiManager.GetMinMouseCoord().Y + edge);
             var boxSize = new Vector2(_size.X + 2f * padX, _size.Y + 2f * padY);
             var boxAt = new Vector2(corner.X - boxSize.X, corner.Y);
             MyGuiManager.DrawRectangle(boxAt, boxSize, new Color(0, 0, 0, 150));

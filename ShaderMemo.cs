@@ -62,7 +62,8 @@ namespace WeatherSurfaces
 
                 harmony.Patch(compile,
                     prefix: new HarmonyMethod(typeof(ShaderMemo), nameof(Prefix)),
-                    postfix: new HarmonyMethod(typeof(ShaderMemo), nameof(Postfix)));
+                    postfix: new HarmonyMethod(typeof(ShaderMemo), nameof(Postfix)),
+                    finalizer: new HarmonyMethod(typeof(ShaderMemo), nameof(Finalizer)));
                 Ready = true;
                 return true;
             }
@@ -219,6 +220,16 @@ namespace WeatherSurfaces
             }
 
             return true;
+        }
+
+        // The compiler throws when a shader will not build, and the postfix below is then never reached: without this the notice on the screen
+        // would take that shader to be in hand still, for up to a minute. What was thrown goes on to the game as it was.
+        private static void Finalizer(Exception __exception)
+        {
+            if (__exception == null)
+                return;
+            Interlocked.Exchange(ref _lastEnd, Stopwatch.GetTimestamp());
+            _started = 0;
         }
 
         private static void Postfix(string filepath, ShaderMacro[] macros, object[] __args, byte[] __result)
