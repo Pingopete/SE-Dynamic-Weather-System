@@ -181,6 +181,40 @@ public static class TestSoundGuard {
         check(ownerSame && ownerMost < knee, "at the owner's settings (local rain 2, rain 0.6368, interior 1) nothing is turned down at any rate or place: together at most "
               + ownerMost.ToString("0.00", ci) + ", under the knee");
 
+        // (A gain that is no number, from whatever fault, must not reach a voice, and must not take the other three with it.)
+        foreach (float bad in new[] { float.NaN, float.PositiveInfinity, float.NegativeInfinity, -1f }) for (int at = 0; at < 4; at++) {
+            args[0] = 1.4f; args[1] = 0.5f; args[2] = 0.4f; args[3] = 0.8f; args[at] = bad;
+            float together = (float)limit.Invoke(null, args); float sum = 0f;
+            for (int i = 0; i < 4; i++) {
+                float g = (float)args[i];
+                if (float.IsNaN(g) || float.IsInfinity(g) || g < 0f || g * peaks[i] > 1.0005f) throw new Exception("a gain that is no number reaches a voice");
+                sum += g * levels[i];
+            }
+            if (float.IsNaN(together) || together > ceiling || Math.Abs(sum - together) > 1e-4f) throw new Exception("a gain that is no number breaks the sum");
+        }
+        check(true, "a gain that is not a number, without end or below nothing on any one voice leaves all four finite, under the ceiling and under full scale");
+
+        // (The switch between the local voice and the interior one is at equal power: the limit turns both by one factor, so it still is.)
+        set("LocalRainVolume", 2f); set("InteriorRainVolume", 1f);
+        foreach (float cues in new[] { 0f, 0.5f, 1.6f }) {
+            float least = float.MaxValue, mostPower = 0f; float was = -1f; bool even = true;
+            for (int mx = 0; mx <= 100; mx++) {
+                double turn = mx / 100.0 * Math.PI / 2;
+                args[0] = 1.4f * (float)Math.Cos(turn); args[1] = 1.4f * (float)Math.Sin(turn); args[2] = cues * 0.5f; args[3] = cues;
+                float a0 = (float)args[0], a1 = (float)args[1];
+                limit.Invoke(null, args);
+                float l = (float)args[0], n = (float)args[1], power = l * l + n * n;
+                if (a0 > 1e-4f && a1 > 1e-4f && Math.Abs(l / a0 - n / a1) > 1e-5f) even = false;      // one factor for both
+                least = Math.Min(least, power); mostPower = Math.Max(mostPower, power);
+                if (was >= 0f && Math.Abs(power - was) > 0.02f * 1.96f) even = false;                 // and no step on the way
+                was = power;
+            }
+            Console.WriteLine("  switching between the local voice and the interior one with the general rain at " + cues.ToString("0.0", ci)
+                + ": power of the two together between " + (least / 1.96f).ToString("0.000", ci) + " and " + (mostPower / 1.96f).ToString("0.000", ci) + " of what was asked");
+            check(even && (cues > 0.5f || (least > 1.9599f && mostPower < 1.9601f)),
+                  "through the switch both voices are turned by the same factor and without a step" + (cues > 0.5f ? "" : ", and at this level not at all (equal power exactly)"));
+        }
+
         var softOf = m("Soft"); float last = 0f; bool rising = true, smooth = true;
         for (int i = 0; i <= 4000; i++) {
             float t = i / 1000f, s = (float)softOf.Invoke(null, new object[] { t });

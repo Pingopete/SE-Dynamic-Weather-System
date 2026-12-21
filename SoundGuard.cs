@@ -69,6 +69,7 @@ namespace WeatherSurfaces
         private static PropertyInfo _native;
         private static Type _nativeOf;
         private static long _lookAgain, _saidAt;
+        private static bool _said;      // what the log was last told: RSP found, or not
 
         /// <summary>How many times a filter has been set right since the plugin was loaded, and the last of them.</summary>
         internal static int SetRight { get; private set; }
@@ -99,10 +100,11 @@ namespace WeatherSurfaces
             {
             }
 
-            if ((found == null) != (_written == null))
+            if ((found != null) != _said)
                 Plugin.Log(found != null
                     ? "Sound guard: Realistic Sound Plus found; the low-pass it leaves on our rain and wind sounds is watched."
                     : "Sound guard: Realistic Sound Plus is not there (or keeps no record this build can read); nothing to watch.");
+            _said = found != null;
             _written = found;
         }
 
@@ -131,7 +133,9 @@ namespace WeatherSurfaces
                 long now = System.Diagnostics.Stopwatch.GetTimestamp();
                 if (now >= _lookAgain)
                     Find(now);
-                if (_written == null || !voice.IsValid)
+                // (Only a voice that is playing: one that has stopped cannot run away, and a filter is not written to a
+                // voice the engine is no longer working through.)
+                if (_written == null || !voice.IsValid || !voice.IsPlaying)
                     return;
                 if (!_written(voice, out string type, out float hertz, out float oneOverQ, out float rate, out double ago))
                 {
@@ -201,6 +205,8 @@ namespace WeatherSurfaces
         internal static float Soft(float total) =>
             total <= Knee ? Math.Max(total, 0f) : Knee + (Ceiling - Knee) * (1f - (float)Math.Exp(-(total - Knee) / (Ceiling - Knee)));
 
+        private static float Real(float gain) => gain > 0f ? gain : 0f;      // (not a number, or below nothing: nothing)
+
         /// <summary>
         /// The gains to set on the four rain voices for the gains asked for (what goes to SetVolume). First none is
         /// let above full scale at its own loudest sample; then, if together they come over the knee, all four are
@@ -208,10 +214,11 @@ namespace WeatherSurfaces
         /// </summary>
         internal static float Limit(ref float local, ref float interior, ref float light, ref float heavy)
         {
-            local = Math.Min(Math.Max(local, 0f), 1f / LocalPeak);
-            interior = Math.Min(Math.Max(interior, 0f), 1f / InteriorPeak);
-            light = Math.Min(Math.Max(light, 0f), 1f / LightPeak);
-            heavy = Math.Min(Math.Max(heavy, 0f), 1f / HeavyPeak);
+            // (A gain that is not a number is nothing: left in, it would make the sum no number and so all four gains.)
+            local = Math.Min(Real(local), 1f / LocalPeak);
+            interior = Math.Min(Real(interior), 1f / InteriorPeak);
+            light = Math.Min(Real(light), 1f / LightPeak);
+            heavy = Math.Min(Real(heavy), 1f / HeavyPeak);
             float total = local * LocalLevel + interior * InteriorLevel + light * LightLevel + heavy * HeavyLevel;
             if (total <= Knee)
                 return total;
@@ -234,15 +241,15 @@ namespace WeatherSurfaces
 
         private static void Note(float local, float interior, float light, float heavy)
         {
-            Asked = Math.Min(local, 1f / LocalPeak) * LocalLevel + Math.Min(interior, 1f / InteriorPeak) * InteriorLevel
-                + Math.Min(light, 1f / LightPeak) * LightLevel + Math.Min(heavy, 1f / HeavyPeak) * HeavyLevel;
+            Asked = Math.Min(Real(local), 1f / LocalPeak) * LocalLevel + Math.Min(Real(interior), 1f / InteriorPeak) * InteriorLevel
+                + Math.Min(Real(light), 1f / LightPeak) * LightLevel + Math.Min(Real(heavy), 1f / HeavyPeak) * HeavyLevel;
         }
 
         /// <summary>The two general rain loops (RainSound): the gains asked for come back as the gains to set.</summary>
         internal static void Cues(ref float light, ref float heavy)
         {
-            _light = Math.Max(light, 0f);
-            _heavy = Math.Max(heavy, 0f);
+            _light = Real(light);
+            _heavy = Real(heavy);
             Note(_local, _interior, _light, _heavy);
             float local = _local, interior = _interior;
             Together = Limit(ref local, ref interior, ref light, ref heavy);
@@ -251,8 +258,8 @@ namespace WeatherSurfaces
         /// <summary>The two voices of the rain at the character's own place (LocalWeatherSound): the same.</summary>
         internal static void Local(ref float local, ref float interior)
         {
-            _local = Math.Max(local, 0f);
-            _interior = Math.Max(interior, 0f);
+            _local = Real(local);
+            _interior = Real(interior);
             Note(_local, _interior, _light, _heavy);
             float light = _light, heavy = _heavy;
             Together = Limit(ref local, ref interior, ref light, ref heavy);
